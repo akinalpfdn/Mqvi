@@ -615,6 +615,9 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 }
 .adp-submenu-item:hover { background:var(--bg-h); }
 .adp-submenu-item.selected { color:var(--t0); }
+.adp-submenu-item:disabled { cursor:default;opacity:.5; }
+.adp-submenu-item:disabled:hover { background:transparent; }
+.adp-note { font-size:13px;color:var(--t2);margin-bottom:6px; }
 .adp-submenu-label { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0; }
 .adp-submenu-check {
   width:10px;height:10px;border-radius:50%;

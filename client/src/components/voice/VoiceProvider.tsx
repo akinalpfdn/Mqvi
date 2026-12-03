@@ -19,7 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { LiveKitRoom, RoomAudioRenderer } from "@livekit/components-react";
-import { DisconnectReason, ExternalE2EEKeyProvider, LogLevel, setLogLevel, VideoPreset } from "livekit-client";
+import { DisconnectReason, ExternalE2EEKeyProvider, LogLevel, setLogLevel } from "livekit-client";
 import type { AudioCaptureOptions, RoomOptions } from "livekit-client";
 
 setLogLevel(LogLevel.warn);
@@ -29,7 +29,6 @@ import { decideAfterVoiceDrop } from "../../stores/shared/voiceDropDecision";
 import { useToastStore } from "../../stores/toastStore";
 import { useTranslation } from "react-i18next";
 import { useNativeVoice, nativeVoiceConnect, onNativeVoiceActiveSpeakers, onNativeVoiceDisconnected } from "../../utils/nativePlugins";
-import { sharpShareEncoding } from "../../utils/publishEngine";
 import { VOICE_CONNECT_FAILURE, watchVoiceConnect, type VoiceConnectWatch } from "../../utils/voiceConnectWatch";
 import { errorReporting } from "../../errorReporting";
 import VoiceStateManager from "./VoiceStateManager";
@@ -46,7 +45,6 @@ function VoiceProvider({ children }: VoiceProviderProps) {
   const livekitToken = useVoiceStore((s) => s.livekitToken);
   const e2eePassphrase = useVoiceStore((s) => s.e2eePassphrase);
   const leaveVoiceChannel = useVoiceStore((s) => s.leaveVoiceChannel);
-  const inputDevice = useVoiceStore((s) => s.inputDevice);
 
   const isInVoice = !!livekitUrl && !!livekitToken;
 
@@ -335,37 +333,21 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     [tE2ee]
   );
 
-  // Stable ref — LiveKitRoom does reference comparison on props
+  // Read once per connection. LiveKit builds a new Room whenever its options change, so a mic or
+  // share-quality change mid-call used to drop the whole call: the mic now moves with
+  // switchActiveDevice (useSavedAudioDevices), and share encoding is given per share.
   const audioCaptureDefaults: AudioCaptureOptions = useMemo(
-    () => ({
-      channelCount: 1,
-      noiseSuppression: true,
-      autoGainControl: true,
-      echoCancellation: true,
-      ...(inputDevice ? { deviceId: inputDevice } : {}),
-    }),
-    [inputDevice]
-  );
-
-  const screenShareQuality = useVoiceStore((s) => s.screenShareQuality);
-
-  /** Screen share publish defaults — adapts to quality setting. */
-  const publishDefaults = useMemo(
     () => {
-      const is720 = screenShareQuality === "720p";
+      const inputDevice = useVoiceStore.getState().inputDevice;
       return {
-        // Shared with the helper's sharp engine, so an HDR share streams like any other.
-        screenShareEncoding: sharpShareEncoding(screenShareQuality),
-        screenShareSimulcastLayers: is720
-          ? [new VideoPreset(1280, 720, 800_000, 15)]
-          : [
-              new VideoPreset(1280, 720, 1_500_000, 30),
-              new VideoPreset(1280, 720, 800_000, 15),
-            ],
-        videoCodec: "vp9" as const,
+        channelCount: 1,
+        noiseSuppression: true,
+        autoGainControl: true,
+        echoCancellation: true,
+        ...(inputDevice ? { deviceId: inputDevice } : {}),
       };
     },
-    [screenShareQuality]
+    [isConnected]
   );
 
   // Attach E2EE config when passphrase + worker are available
@@ -374,7 +356,6 @@ function VoiceProvider({ children }: VoiceProviderProps) {
 
     const base: RoomOptions = {
       audioCaptureDefaults,
-      publishDefaults,
       webAudioMix: true,
       // adaptiveStream: SFU sends lower quality layer when subscriber viewport is small.
       // Without this, full-res is sent regardless of viewer size → bandwidth waste → packet loss.
@@ -392,7 +373,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     }
 
     return base;
-  }, [isConnected, audioCaptureDefaults, publishDefaults, e2eePassphrase, keyProvider, e2eeWorker]);
+  }, [isConnected, audioCaptureDefaults, e2eePassphrase, keyProvider, e2eeWorker]);
 
   // LiveKitRoom always rendered — connect prop toggles connection.
   // display:contents makes wrapper invisible to flex/grid layout.

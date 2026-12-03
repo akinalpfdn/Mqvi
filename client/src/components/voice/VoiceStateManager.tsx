@@ -21,12 +21,13 @@ import type {
 import { useVoiceStore } from "../../stores/voiceStore";
 import { applyMicSubscriptions, shouldReceiveMic as receiveMic, silencedMicsKey } from "../../utils/micSubscription";
 import { isStartFailureWorthReporting } from "../../utils/shareStartFailure";
-import type { NoiseReductionMode } from "../../stores/slices/voiceSettingsSlice";
+import { browserSharePublishOptions, browserShareResolution } from "../../utils/publishEngine";
 import { usePushToTalk } from "../../hooks/usePushToTalk";
 import { RNNoiseProcessor } from "../../audio/RNNoiseProcessor";
 import { GtcrnProcessor } from "../../audio/GtcrnProcessor";
 import { GtcrnUnsupportedSampleRateError } from "../../audio/gtcrnSampleRate";
 import { VadGateProcessor } from "../../audio/VadGateProcessor";
+import { desiredProcessor, ensureProcessor, type ProcessorKind } from "../../audio/micProcessorChoice";
 import { useSystemAudioCapture } from "../../hooks/useSystemAudioCapture";
 import { useMicHealthReport } from "../../hooks/useMicHealthReport";
 import type { MicTrailEvent } from "../../audio/micHealth";
@@ -42,8 +43,6 @@ import i18n from "../../i18n";
 /** Both processors expose setMicSensitivity and setInputVolume */
 type AudioProcessor = RNNoiseProcessor | GtcrnProcessor | VadGateProcessor;
 
-/** Which processor the current settings call for. "none" means publish the track untouched. */
-type ProcessorKind = "rnnoise" | "gtcrn" | "vadgate" | "none";
 
 /**
  * One place that turns a kind into an instance. Both application sites (the settings effect and
@@ -157,6 +156,79 @@ function VoiceStateManager() {
   //   iOS: ReplayKit + LiveKit Swift SDK. Android: MediaProjection + LiveKit Android SDK.
   // Electron/Browser: getDisplayMedia. Share audio is its own effect below — on Electron it
   // belongs to the share, not to this engine (the helper engines draw video without it).
+  /**
+   * Publishes the browser engine's share at the current quality, and flips the store when the OS
+   * ends it (the "stop sharing" overlay, the captured window closing): LiveKit doesn't auto-unpublish
+   * on track end.
+   */
+  async function publishBrowserShare(isCancelled: () => boolean) {
+    const quality = useVoiceStore.getState().screenShareQuality;
+    await localParticipant.setScreenShareEnabled(
+      true,
+      {
+        // Electron takes share audio from the native capture instead: getDisplayMedia's
+        // loopback would carry our own voice chat back into the stream.
+        audio: isElectron() ? false : useVoiceStore.getState().screenShareAudio,
+        resolution: browserShareResolution(quality),
+        contentHint: "motion",
+      },
+      browserSharePublishOptions(quality)
+    );
+    if (isCancelled()) return;
+
+    sharePublishedAtRef.current = Date.now();
+    const mst = localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track?.mediaStreamTrack;
+    mst?.addEventListener("ended", () => {
+      if (useVoiceStore.getState().isStreaming) {
+        reportShareStoppedItself("track_ended", sharePublishedAtRef.current);
+        useVoiceStore.getState().setStreaming(false);
+      }
+    }, { once: true });
+  }
+
+  /**
+   * A quality change mid-share restarts the share in place, on the same source, without the store
+   * ever showing it stopped. Electron only: a browser re-opens its source picker on any restart, so
+   * on the web the quality picker is locked while sharing instead.
+   */
+  async function restartShareAtQuality() {
+    const vs = useVoiceStore.getState();
+    const sourceId = vs.pickedShareSourceId;
+    if (!sourceId) return;
+
+    if (vs.isNativeCapturing && vs.nativeCapture) {
+      const { engine } = vs.nativeCapture;
+      // An asked-for stop: main does not report it as the helper dying.
+      await window.electronAPI?.stopGameCapture();
+      const result = await vs.startNativeCapture(sourceId, engine);
+      if (!result.ok) {
+        vs.stopNativeCapture();
+        useToastStore
+          .getState()
+          .addToast("error", tVoice(engine === "sharp_hdr" ? "sharpCaptureStopped" : "smoothCaptureStopped"));
+      }
+      return;
+    }
+
+    if (vs.isStreaming && localParticipant.isScreenShareEnabled) {
+      // Skips the picker for this one request; the source is the one already being shared.
+      await window.electronAPI?.setPrePickedSource?.(sourceId);
+      await localParticipant.setScreenShareEnabled(false);
+      await publishBrowserShare(() => false);
+    }
+  }
+
+  const screenShareQuality = useVoiceStore((s) => s.screenShareQuality);
+  const appliedShareQualityRef = useRef(screenShareQuality);
+  useEffect(() => {
+    if (appliedShareQualityRef.current === screenShareQuality) return;
+    appliedShareQualityRef.current = screenShareQuality;
+    if (!isElectron()) return;
+    restartShareAtQuality().catch((err: unknown) => {
+      console.error("[VoiceStateManager] Failed to restart the share at the new quality:", err);
+    });
+  }, [screenShareQuality]);
+
   useEffect(() => {
     if (!initialSyncDone.current) return;
 
@@ -184,32 +256,7 @@ function VoiceStateManager() {
           await startNativeScreenShare(response.data.url, response.data.token);
           if (!cancelled) sharePublishedAtRef.current = Date.now();
         } else {
-          const ssq = useVoiceStore.getState().screenShareQuality;
-          const ssRes = ssq === "720p"
-            ? { width: 1280, height: 720, frameRate: 30 }
-            : { width: 1920, height: 1080, frameRate: 30 };
-          await localParticipant.setScreenShareEnabled(true, {
-            // Electron takes share audio from the native capture instead: getDisplayMedia's
-            // loopback would carry our own voice chat back into the stream.
-            audio: isElectron() ? false : screenShareAudio,
-            resolution: ssRes,
-            contentHint: "motion",
-          });
-        }
-
-        // External stop (OS "stop sharing" overlay or captured window/game closing):
-        // LiveKit doesn't auto-unpublish on track end, so flip the store ourselves.
-        if (!useNativeScreenShare && !cancelled) {
-          sharePublishedAtRef.current = Date.now();
-          const mst = localParticipant
-            .getTrackPublication(Track.Source.ScreenShare)
-            ?.track?.mediaStreamTrack;
-          mst?.addEventListener("ended", () => {
-            if (useVoiceStore.getState().isStreaming) {
-              reportShareStoppedItself("track_ended", sharePublishedAtRef.current);
-              useVoiceStore.getState().setStreaming(false);
-            }
-          }, { once: true });
+          await publishBrowserShare(() => cancelled);
         }
       } else {
         sharePublishedAtRef.current = null;
@@ -793,19 +840,27 @@ function VoiceStateManager() {
     return kind === "none" ? null : kind;
   }
 
-  function getDesiredProcessor(mode: NoiseReductionMode, sens: number): ProcessorKind {
-    if (mode === "standard") return "rnnoise";
-    if (mode === "strong") return "gtcrn";
-    // Denoising off, but the sensitivity gate is a separate control and still applies.
-    if (sens < 100) return "vadgate";
-    return "none";
+  /**
+   * The mic track's processor, read from the track: LiveKit destroys it with the track on a
+   * disconnect, so remembering it outlives it. Keeps processorRef (the mic-health reader) in step.
+   */
+  function liveProcessor(): AudioProcessor | null {
+    const track = localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
+    // Only processors created here are ever attached to the mic track.
+    const live = (track?.getProcessor() as AudioProcessor | undefined) ?? null;
+    processorRef.current = live;
+    return live;
+  }
+
+  function processorKindOf(processor: AudioProcessor | null): ProcessorKind {
+    if (!processor) return "none";
+    if (processor instanceof RNNoiseProcessor) return "rnnoise";
+    if (processor instanceof GtcrnProcessor) return "gtcrn";
+    return "vadgate";
   }
 
   function getCurrentProcessorType(): ProcessorKind {
-    if (!processorRef.current) return "none";
-    if (processorRef.current instanceof RNNoiseProcessor) return "rnnoise";
-    if (processorRef.current instanceof GtcrnProcessor) return "gtcrn";
-    return "vadgate";
+    return processorKindOf(liveProcessor());
   }
 
   // Reports a mic that should be sending and is not, with its cause (audio/micHealth).
@@ -819,13 +874,13 @@ function VoiceStateManager() {
     const audioTrack = pub?.track as LocalAudioTrack | undefined;
     if (!audioTrack) return;
 
-    const desired = getDesiredProcessor(noiseReductionMode, micSensitivity);
-    const current = getCurrentProcessorType();
+    const desired = desiredProcessor(noiseReductionMode, micSensitivity, inputVolume);
+    const live = liveProcessor();
 
-    if (desired === current) {
-      if (processorRef.current && desired !== "none") {
-        processorRef.current.setMicSensitivity(micSensitivity);
-        processorRef.current.setInputVolume(inputVolume);
+    if (desired === processorKindOf(live)) {
+      if (live) {
+        live.setMicSensitivity(micSensitivity);
+        live.setInputVolume(inputVolume);
       }
       return;
     }
@@ -835,11 +890,10 @@ function VoiceStateManager() {
     async function switchProcessor() {
       if (cancelled) return;
 
-      if (processorRef.current) {
+      if (audioTrack!.getProcessor()) {
         await audioTrack!.stopProcessor();
-        processorRef.current = null;
-        // Previous processor removed
       }
+      processorRef.current = null;
 
       if (cancelled) return;
 
@@ -870,27 +924,19 @@ function VoiceStateManager() {
     return () => { cancelled = true; };
   }, [noiseReductionMode, micSensitivity, inputVolume, localParticipant]);
 
-  // Apply processor when mic track is first published (settings already active on join).
-  // The effect above won't catch this since noiseReduction/micSensitivity haven't changed.
+  // Apply processor when a mic track is published (settings already active on join, and again for the
+  // new track a rejoin publishes). The effect above won't catch this since the settings haven't changed.
   useEffect(() => {
     function handleLocalTrackPublished(pub: LocalTrackPublication) {
       if (pub.source !== Track.Source.Microphone) return;
-      if (processorRef.current) return; // already applied
-
-      const desired = getDesiredProcessor(noiseReductionRef.current, micSensitivityRef.current);
-      if (desired === "none") return;
-
       const audioTrack = pub.track as LocalAudioTrack | undefined;
       if (!audioTrack) return;
 
-      const processor = createProcessor(
-        desired,
-        micSensitivityRef.current,
-        inputVolumeRef.current
-      );
-      processorRef.current = processor;
-      audioTrack.setProcessor(processor)
-        .then(() => { /* processor applied */ })
+      const desired = desiredProcessor(noiseReductionRef.current, micSensitivityRef.current, inputVolumeRef.current);
+      ensureProcessor<AudioProcessor>(audioTrack, desired, (kind) => createProcessor(kind, micSensitivityRef.current, inputVolumeRef.current))
+        .then((attached) => {
+          if (attached) processorRef.current = attached;
+        })
         .catch((err) => {
           processorRef.current = null;
           if (handleStrongUnavailable(err)) return;
@@ -902,9 +948,16 @@ function VoiceStateManager() {
         });
     }
 
+    // The disconnect stops the track and destroys its processor.
+    function handleDisconnected() {
+      processorRef.current = null;
+    }
+
     room.on(RoomEvent.LocalTrackPublished, handleLocalTrackPublished);
+    room.on(RoomEvent.Disconnected, handleDisconnected);
     return () => {
       room.off(RoomEvent.LocalTrackPublished, handleLocalTrackPublished);
+      room.off(RoomEvent.Disconnected, handleDisconnected);
     };
   }, [room]);
 

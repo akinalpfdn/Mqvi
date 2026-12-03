@@ -20,6 +20,7 @@ import GameShareRow from "../voice/GameShareRow";
 import type { ScreenShareQuality } from "../../stores/voiceStore";
 import type { NoiseReductionMode } from "../../stores/slices/voiceSettingsSlice";
 import { createPortal } from "react-dom";
+import { isElectron } from "../../utils/constants";
 
 /** Slider order, quietest processing first. Drives both the stops and the thumb position. */
 const NOISE_REDUCTION_MODES: readonly NoiseReductionMode[] = ["off", "standard", "strong"];
@@ -458,6 +459,9 @@ function ScreenShareQualityPopup({
   const { t } = useTranslation("settings");
   const quality = useVoiceStore((s) => s.screenShareQuality);
   const setQuality = useVoiceStore((s) => s.setScreenShareQuality);
+  const isStreaming = useVoiceStore((s) => s.isStreaming);
+  // A browser re-opens its source picker on any restart, so a running web share keeps its quality.
+  const isLocked = isStreaming && !isElectron();
   const popupRef = useRef<HTMLDivElement>(null);
 
   const rect = anchorEl.getBoundingClientRect();
@@ -503,10 +507,12 @@ function ScreenShareQualityPopup({
     >
       <div className="adp-section">
         <div className="adp-label">{t("screenShareQuality")}</div>
+        {isLocked && <div className="adp-note">{t("screenShareQualityLocked")}</div>}
         {options.map((opt) => (
           <button
             key={opt.value}
             className={`adp-submenu-item${quality === opt.value ? " selected" : ""}`}
+            disabled={isLocked}
             onClick={() => { setQuality(opt.value); onClose(); }}
           >
             <span className="adp-submenu-label">{opt.label}</span>
