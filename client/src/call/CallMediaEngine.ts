@@ -32,6 +32,8 @@ export type CallEngineEvents = {
   /** The peer said goodbye over the media path; faster than the server, and it works while the
    * server cannot reach a suspended page. */
   onPeerHungUp(): void;
+  /** The microphone went away and no other could be opened: the call is still up, but silent. */
+  onMicrophoneLost?(): void;
 };
 
 export type CallEngineStart = {

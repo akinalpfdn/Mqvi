@@ -7,10 +7,27 @@ vi.mock("../api/calls", () => ({ fetchIceServers, fetchIceServersForRecovery: vi
 import { WebCallEngine } from "./WebCallEngine";
 import type { CallEngineEvents } from "./CallMediaEngine";
 
-type FakeTrack = { kind: string; label: string; enabled: boolean; stop: ReturnType<typeof vi.fn>; live: boolean };
+type FakeTrack = {
+  kind: string;
+  label: string;
+  enabled: boolean;
+  stop: ReturnType<typeof vi.fn>;
+  live: boolean;
+  // The engine watches the mic for being unplugged; these tests never end a track.
+  addEventListener: () => void;
+  removeEventListener: () => void;
+};
 
 function track(kind: string, label: string): FakeTrack {
-  const t: FakeTrack = { kind, label, enabled: true, live: true, stop: vi.fn() };
+  const t: FakeTrack = {
+    kind,
+    label,
+    enabled: true,
+    live: true,
+    stop: vi.fn(),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
   t.stop.mockImplementation(() => {
     t.live = false;
   });

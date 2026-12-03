@@ -105,6 +105,7 @@
   "callUnavailable": "This user is no longer available",
   "callAlreadyInCall": "You are already in a call",
   "callFailed": "The call could not be started",
+  "callMicrophoneLost": "Your microphone was disconnected and no other one is available. The other side can't hear you.",
   "callNoAnswer": "No answer",
   "endCall": "End Call",
   "acceptCall": "Accept",

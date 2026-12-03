@@ -105,6 +105,7 @@
   "callUnavailable": "Bu kullanıcı artık mevcut değil",
   "callAlreadyInCall": "Zaten bir aramadasın",
   "callFailed": "Arama başlatılamadı",
+  "callMicrophoneLost": "Mikrofonun çıkarıldı ve kullanılabilecek başka mikrofon yok. Karşı taraf seni duyamıyor.",
   "callNoAnswer": "Cevap yok",
   "endCall": "Aramayı Bitir",
   "acceptCall": "Kabul Et",
