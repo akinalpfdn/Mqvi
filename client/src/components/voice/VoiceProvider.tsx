@@ -29,7 +29,7 @@ import { decideAfterVoiceDrop } from "../../stores/shared/voiceDropDecision";
 import { RejoinBudget, REJOIN_WINDOW_MS, retryWhileOffline } from "../../stores/shared/voiceRejoin";
 import { useToastStore } from "../../stores/toastStore";
 import { useTranslation } from "react-i18next";
-import { useNativeVoice, nativeVoiceConnect, onNativeVoiceActiveSpeakers, onNativeVoiceDisconnected } from "../../utils/nativePlugins";
+import { usesNativeVoice, nativeVoiceConnect, onNativeVoiceActiveSpeakers, onNativeVoiceDisconnected } from "../../utils/nativePlugins";
 import { VOICE_CONNECT_FAILURE, watchVoiceConnect, type VoiceConnectWatch } from "../../utils/voiceConnectWatch";
 import { errorReporting } from "../../errorReporting";
 import VoiceStateManager from "./VoiceStateManager";
@@ -64,7 +64,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
 
   // iOS: native SDK handles voice connection — don't connect JS SDK.
   // JS LiveKitRoom stays mounted (for context) but with connect=false.
-  const isNativeVoice = useNativeVoice();
+  const isNativeVoice = usesNativeVoice();
   const isConnected = isInVoice && !isNativeVoice;
 
   // ─── E2EE Key Provider ───

@@ -15,7 +15,7 @@ vi.mock("@livekit/components-react", () => ({
   useParticipants: () => roomParticipants.current,
   useIsSpeaking: () => false,
 }));
-vi.mock("../../utils/nativePlugins", () => ({ useNativeVoice: () => nativeVoice.current }));
+vi.mock("../../utils/nativePlugins", () => ({ usesNativeVoice: () => nativeVoice.current }));
 vi.mock("../../stores/voiceStore", async () => {
   const { create } = await import("zustand");
   return {

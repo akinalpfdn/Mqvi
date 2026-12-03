@@ -19,7 +19,7 @@ vi.mock("@livekit/components-react", () => ({
 vi.mock("./VoiceStateManager", () => ({ default: () => null }));
 vi.mock("./NativeVoiceStateSync", () => ({ default: () => null }));
 vi.mock("../../utils/nativePlugins", () => ({
-  useNativeVoice: () => false,
+  usesNativeVoice: () => false,
   nativeVoiceConnect: vi.fn(),
   onNativeVoiceActiveSpeakers: vi.fn(async () => () => {}),
   onNativeVoiceDisconnected: vi.fn(async () => () => {}),

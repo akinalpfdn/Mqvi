@@ -179,13 +179,13 @@ interface NativeVoicePluginInterface {
 const NativeVoice = registerPlugin<NativeVoicePluginInterface>("NativeVoice");
 
 /** Whether native voice should be used (iOS Capacitor only) */
-export function useNativeVoice(): boolean {
+export function usesNativeVoice(): boolean {
   return isCapacitor() && getCapacitorPlatform() === "ios";
 }
 
 /** Connect to LiveKit room natively (iOS). Audio works in background. */
 export async function nativeVoiceConnect(url: string, token: string, isMuted: boolean, isDeafened: boolean): Promise<boolean> {
-  if (!useNativeVoice()) return false;
+  if (!usesNativeVoice()) return false;
   const result = await NativeVoice.connect({ url, token, isMuted, isDeafened });
   return result.connected;
 }
@@ -195,7 +195,7 @@ let voiceReleased: Promise<void> = Promise.resolve();
 
 /** Disconnect native voice. */
 export async function nativeVoiceDisconnect(): Promise<void> {
-  if (!useNativeVoice()) return;
+  if (!usesNativeVoice()) return;
   const done = NativeVoice.disconnect();
   voiceReleased = done.then(
     () => undefined,
@@ -211,32 +211,32 @@ export function nativeVoiceReleased(): Promise<void> {
 
 /** Set mic enabled/disabled on native voice. */
 export async function nativeVoiceSetMic(enabled: boolean): Promise<void> {
-  if (!useNativeVoice()) return;
+  if (!usesNativeVoice()) return;
   await NativeVoice.setMicEnabled({ enabled });
 }
 
 /** Everyone's playout volume in the native room: the numbers VoiceStateManager gives the page's room. */
 export async function nativeVoiceSetRemoteVolumes(gains: RemoteAudioGains): Promise<void> {
-  if (!useNativeVoice()) return;
+  if (!usesNativeVoice()) return;
   await NativeVoice.setRemoteVolumes(gains);
 }
 
 /** Set deafened state on native voice. */
 export async function nativeVoiceSetDeafened(deafened: boolean): Promise<void> {
-  if (!useNativeVoice()) return;
+  if (!usesNativeVoice()) return;
   await NativeVoice.setDeafened({ deafened });
 }
 
 /** Listen for who is speaking in the native room: the page has no LiveKit room of its own on iOS. */
 export async function onNativeVoiceActiveSpeakers(handler: (userIds: string[]) => void): Promise<() => void> {
-  if (!useNativeVoice()) return () => {};
+  if (!usesNativeVoice()) return () => {};
   const listener = await NativeVoice.addListener("nativeVoiceActiveSpeakers", (data) => handler(data.userIds));
   return () => listener.remove();
 }
 
 /** Listen for unexpected native voice disconnect. */
 export async function onNativeVoiceDisconnected(handler: (error: string) => void): Promise<() => void> {
-  if (!useNativeVoice()) return () => {};
+  if (!usesNativeVoice()) return () => {};
   const listener = await NativeVoice.addListener("nativeVoiceDisconnected", (data) => handler(data.error));
   return () => listener.remove();
 }
@@ -247,7 +247,7 @@ export async function onNativeVoiceDisconnected(handler: (error: string) => void
  * path that clears voice state (leave, kick, AFK, replaced) must call this.
  */
 export function stopNativeVoiceSession(): void {
-  if (useNativeVoice()) void nativeVoiceDisconnect();
+  if (usesNativeVoice()) void nativeVoiceDisconnect();
   void stopVoiceCallService();
 }
 

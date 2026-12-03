@@ -19,7 +19,7 @@ import type { VoiceState, VoiceStateUpdateData, VoiceTokenResponse } from "../ty
 import * as voiceApi from "../api/voice";
 import {
   startVoiceCallService,
-  useNativeVoice, nativeVoiceConnect, stopNativeVoiceSession,
+  usesNativeVoice, nativeVoiceConnect, stopNativeVoiceSession,
   nativeVoiceSetMic, nativeVoiceSetDeafened, stopNativeScreenShare,
 } from "../utils/nativePlugins";
 import { ensureMicPermission } from "../utils/devicePermissions";
@@ -339,7 +339,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
       // iOS: connect natively (audio works in background)
       // Other platforms: VoiceProvider connects via LiveKitRoom props
-      if (useNativeVoice()) {
+      if (usesNativeVoice()) {
         await nativeVoiceConnect(response.data.url, response.data.token, initialMuted, initialDeafened);
       }
 
@@ -486,13 +486,13 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
     if (isDeafened) {
       set({ isDeafened: false, isMuted: !isMuted });
-      if (useNativeVoice()) {
+      if (usesNativeVoice()) {
         nativeVoiceSetDeafened(false);
         nativeVoiceSetMic(isMuted); // was muted, now toggling
       }
     } else {
       set({ isMuted: !isMuted });
-      if (useNativeVoice()) {
+      if (usesNativeVoice()) {
         nativeVoiceSetMic(isMuted); // was muted → enable, was unmuted → disable
       }
     }
@@ -507,14 +507,14 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     if (!isDeafened) {
       // Deafen on -> mute also on (Discord behavior)
       set({ isDeafened: true, isMuted: true });
-      if (useNativeVoice()) {
+      if (usesNativeVoice()) {
         nativeVoiceSetDeafened(true);
         nativeVoiceSetMic(false);
       }
     } else {
       // Deafen off -> unmute too (Discord behavior)
       set({ isDeafened: false, isMuted: false });
-      if (useNativeVoice()) {
+      if (usesNativeVoice()) {
         nativeVoiceSetDeafened(false);
         nativeVoiceSetMic(true);
       }

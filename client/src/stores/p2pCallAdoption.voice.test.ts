@@ -8,7 +8,7 @@ vi.mock("../api/voice", () => ({ getVoiceToken: vi.fn(async () => ({ success: tr
 vi.mock("../api/client", () => ({ ensureFreshToken: vi.fn(async () => true) }));
 vi.mock("../utils/devicePermissions", () => ({ ensureMicPermission: vi.fn(async () => true) }));
 vi.mock("../utils/nativePlugins", () => ({
-  useNativeVoice: () => true, nativeVoiceConnect: connect, stopNativeVoiceSession: vi.fn(),
+  usesNativeVoice: () => true, nativeVoiceConnect: connect, stopNativeVoiceSession: vi.fn(),
   startVoiceCallService: vi.fn(), stopVoiceCallService: vi.fn(),
 }));
 vi.mock("./serverStore", () => ({ useServerStore: { getState: () => ({ activeServerId: "server" }) } }));
