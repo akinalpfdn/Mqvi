@@ -83,16 +83,6 @@ export async function handleVoiceEvent(
 
       const myVoiceChannel = vs.currentVoiceChannelId;
       const selfEntry = syncData.states.find((s) => s.user_id === myId);
-      const liveKitStillConnected = !!vs.livekitToken;
-
-      console.warn("[ws] voice_states_sync handler", {
-        timestamp: new Date().toISOString(),
-        myVoiceChannel,
-        selfEntryChannel: selfEntry?.channel_id,
-        liveKitStillConnected,
-        willReassert: !!(myVoiceChannel && selfEntry?.channel_id !== myVoiceChannel),
-        willRecover: !myVoiceChannel && !!selfEntry,
-      });
 
       if (myVoiceChannel) {
         // Client thinks it's in voice — re-assert if server doesn't agree.
@@ -101,7 +91,6 @@ export async function handleVoiceEvent(
         // to re-assert regardless of LiveKit connection state.
         const matches = selfEntry?.channel_id === myVoiceChannel;
         if (!matches) {
-          console.warn("[ws] voice_states_sync RE-ASSERT sendVoiceJoin", { channel: myVoiceChannel, liveKitStillConnected });
           ctx.sendVoiceJoin(myVoiceChannel);
         }
       } else if (selfEntry) {
@@ -112,11 +101,7 @@ export async function handleVoiceEvent(
         // auto-recover. A fresh tab/window must never claim voice just because
         // the backend still remembers the user being in voice from another tab.
         const recoveryAllowed = isVoiceRecoveryAllowed(selfEntry.channel_id);
-        if (!recoveryAllowed) {
-          console.warn("[ws] voice_states_sync F5 RECOVERY skipped — not the owning tab", { channel: selfEntry.channel_id });
-          return true;
-        }
-        console.warn("[ws] voice_states_sync F5 RECOVERY path", { channel: selfEntry.channel_id });
+        if (!recoveryAllowed) return true;
         void (async () => {
           // joinVoiceChannel scopes the token request to activeServerId;
           // jump to the correct server first if different.

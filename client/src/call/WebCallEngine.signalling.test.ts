@@ -180,7 +180,7 @@ describe("web engine answering a caller's first offer", () => {
 /** A mute made before the stream exists reaches it. */
 describe("web engine mute before the microphone is open", () => {
   it("should open the stream with the microphone already muted", async () => {
-    const audio = { kind: "audio", enabled: true, stop: () => {} };
+    const audio = { kind: "audio", enabled: true, stop: () => {}, addEventListener: () => {}, removeEventListener: () => {} };
     const stream = {
       getTracks: () => [audio],
       getAudioTracks: () => [audio],
@@ -188,10 +188,11 @@ describe("web engine mute before the microphone is open", () => {
     } as unknown as MediaStream;
     getUserMedia.mockResolvedValue(stream);
 
-    const { engine } = await receiver();
+    const { engine, ev } = await receiver();
     engine.setMicEnabled(false);
     await engine.acceptRemoteOffer("offer-1");
 
     expect(audio.enabled).toBe(false);
+    expect(ev.onConnectionLost).not.toHaveBeenCalled(); // the stream was taken, not failed
   });
 });
