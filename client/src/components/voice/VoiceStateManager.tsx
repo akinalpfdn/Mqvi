@@ -146,7 +146,9 @@ function VoiceStateManager() {
   // Screen share audio capture (Electron only) — see the effect further down.
   const systemAudioCapture = useSystemAudioCapture();
   const systemAudioCaptureRef = useRef(systemAudioCapture);
-  systemAudioCaptureRef.current = systemAudioCapture;
+  useEffect(() => {
+    systemAudioCaptureRef.current = systemAudioCapture;
+  });
 
   /** When the current browser or phone share went live; null while none is. */
   const sharePublishedAtRef = useRef<number | null>(null);
@@ -688,7 +690,9 @@ function VoiceStateManager() {
 
   // Latest-ref for volume state — avoids re-registering TrackSubscribed listener on every change
   const volumeRef = useRef({ userVolumes, screenShareVolumes, masterVolume, isDeafened, isServerDeafened });
-  volumeRef.current = { userVolumes, screenShareVolumes, masterVolume, isDeafened, isServerDeafened };
+  useEffect(() => {
+    volumeRef.current = { userVolumes, screenShareVolumes, masterVolume, isDeafened, isServerDeafened };
+  });
 
   // Server deafen overrides local state — all audio is silenced when server deafened
   const effectiveDeafened = isDeafened || isServerDeafened;
@@ -831,7 +835,10 @@ function VoiceStateManager() {
   });
 
   // Reports a mic that should be sending and is not, with its cause (audio/micHealth).
-  noteMicRef.current = useMicHealthReport(room, () => processorRef.current, currentKind);
+  const noteMic = useMicHealthReport(room, () => processorRef.current, currentKind);
+  useEffect(() => {
+    noteMicRef.current = noteMic;
+  }, [noteMic]);
 
   // Screen share subscription control.
   // autoSubscribe stays true (audio tracks auto-subscribe).
