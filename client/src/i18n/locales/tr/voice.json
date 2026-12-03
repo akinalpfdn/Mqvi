@@ -25,6 +25,7 @@
   "screenPickerStarting": "Başlatılıyor…",
   "voiceConnected": "Ses Bağlı",
   "voiceReconnecting": "Yeniden bağlanılıyor…",
+  "micNotRestored": "Bağlantı koptuktan sonra mikrofonun geri gelmedi. Kanala yeniden gir ya da mikrofonunu kontrol et.",
   "noOneInVoice": "Bu ses kanalında kimse yok",
   "screenShareLimit": "Maksimum 2 ekran paylaşımına ulaşıldı",
   "screenShareVolume": "Ekran Paylaşımı Sesi",

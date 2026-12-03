@@ -22,6 +22,7 @@ import { applyMicSubscriptions, shouldReceiveMic as receiveMic, silencedMicsKey 
 import { isStartFailureWorthReporting } from "../../utils/shareStartFailure";
 import { browserSharePublishOptions, browserShareResolution } from "../../utils/publishEngine";
 import { restartShareAtQuality } from "../../utils/shareQualityRestart";
+import { restoreMicAfterReconnect } from "../../utils/micRestore";
 import { usePushToTalk } from "../../hooks/usePushToTalk";
 import { RNNoiseProcessor } from "../../audio/RNNoiseProcessor";
 import { GtcrnProcessor } from "../../audio/GtcrnProcessor";
@@ -454,17 +455,28 @@ function VoiceStateManager() {
       useVoiceStore.getState().markVoiceReconnecting();
     }
 
+    // Pending restores of the last reconnect; cancelled by the next one and when the room goes away.
+    let cancelMicRestore: (() => void) | null = null;
+    let volumesTimer: ReturnType<typeof setTimeout> | null = null;
+
     function handleReconnected() {
       useVoiceStore.getState().clearVoiceReconnecting();
-      const { isMuted: currentMuted, inputMode: currentMode, isServerMuted: srvMuted } = useVoiceStore.getState();
-      const shouldEnable = currentMode === "push_to_talk" ? false : (!currentMuted && !srvMuted);
 
       // Wait for PeerConnection to stabilize before re-enabling mic
-      setTimeout(() => {
-        localParticipant.setMicrophoneEnabled(shouldEnable).catch((err: unknown) => {
-          console.error("[VoiceStateManager] Failed to restore mic after reconnect:", err);
-        });
+      cancelMicRestore?.();
+      cancelMicRestore = restoreMicAfterReconnect({
+        wanted: () => {
+          const { isMuted: currentMuted, inputMode: currentMode, isServerMuted: srvMuted } = useVoiceStore.getState();
+          return currentMode === "push_to_talk" ? false : !currentMuted && !srvMuted;
+        },
+        setEnabled: (on) => localParticipant.setMicrophoneEnabled(on),
+        isEnabled: () => localParticipant.isMicrophoneEnabled,
+        onGaveUp: () => useToastStore.getState().addToast("error", tVoice("micNotRestored"), 8_000),
+      });
 
+      if (volumesTimer) clearTimeout(volumesTimer);
+      volumesTimer = setTimeout(() => {
+        volumesTimer = null;
         // Re-apply volumes and screen share subscriptions — RemoteParticipant objects may have been recreated
         const { userVolumes: vols, screenShareVolumes: ssVols, masterVolume: master, isDeafened: deaf, isServerDeafened: srvDeaf, watchingScreenShares: wsShares } =
           useVoiceStore.getState();
@@ -518,6 +530,8 @@ function VoiceStateManager() {
     room.on(RoomEvent.ParticipantPermissionsChanged, handleLocalPermissionsChanged);
 
     return () => {
+      cancelMicRestore?.();
+      if (volumesTimer) clearTimeout(volumesTimer);
       room.off(RoomEvent.Connected, handleConnected);
       room.off(RoomEvent.Reconnecting, handleReconnecting);
       room.off(RoomEvent.Reconnected, handleReconnected);
@@ -823,7 +837,8 @@ function VoiceStateManager() {
     reason: voiceApi.NoiseReductionFailureReason,
     detail: string
   ) {
-    const serverId = useServerStore.getState().activeServerId;
+    // The voice channel's server, not the one on screen (see reportShareStoppedItself).
+    const serverId = useVoiceStore.getState().currentVoiceServerId ?? useServerStore.getState().activeServerId;
     const channelId = useVoiceStore.getState().currentVoiceChannelId;
     if (!serverId || !channelId) return;
     void voiceApi.reportNoiseReductionFailure(serverId, channelId, engine, reason, detail);

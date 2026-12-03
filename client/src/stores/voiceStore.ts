@@ -180,7 +180,8 @@ type VoiceCoreState = {
 };
 
 type VoiceCoreActions = {
-  joinVoiceChannel: (channelId: string) => Promise<VoiceTokenResponse | null>;
+  /** serverId defaults to the server on screen; a force move passes the one its event names. */
+  joinVoiceChannel: (channelId: string, serverId?: string) => Promise<VoiceTokenResponse | null>;
   /** Hot-swap LiveKit token without disconnect cycle — used for auto-rejoin. */
   refreshVoiceToken: (channelId: string) => Promise<VoiceTokenResponse | null>;
   /** refreshVoiceToken, saying why there is no token: a rejoin retries only a request that got no answer. */
@@ -272,9 +273,9 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   registerOnLeave: (fn) => set({ _onLeaveCallback: fn }),
   registerWsSend: (fn) => set({ _wsSend: fn }),
 
-  joinVoiceChannel: async (channelId: string) => {
+  joinVoiceChannel: async (channelId: string, explicitServerId?: string) => {
     try {
-      const serverId = useServerStore.getState().activeServerId;
+      const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
       if (!serverId) return null;
 
       // On mobile, ensure microphone permission before proceeding

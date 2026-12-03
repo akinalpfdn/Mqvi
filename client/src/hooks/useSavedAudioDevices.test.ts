@@ -157,6 +157,22 @@ describe("useSavedAudioDevices — speaker", () => {
     await waitFor(() => expect(room.getActiveDevice("audiooutput")).toBe("headset"));
   });
 
+  // "Default" is stored as "". Choosing it mid-call left the call on the headset until a rejoin.
+  it("should go back to the system default when Default is chosen mid-call", async () => {
+    devices = [...BUILTIN, ...HEADSET];
+    const room = connectedRoom();
+    const { rerender } = renderHook(
+      ({ out }: { out: string }) => useSavedAudioDevices(room, room.localParticipant, "", out),
+      { initialProps: { out: "headset" } }
+    );
+    await waitFor(() => expect(room.getActiveDevice("audiooutput")).toBe("headset"));
+
+    rerender({ out: "" });
+
+    // LiveKit records "default" as the device it stands for: the built-in speakers' group here.
+    await waitFor(() => expect(room.getActiveDevice("audiooutput")).toBe("speakers"));
+  });
+
   // The PC flow: the app opens with the headset off, and the headset is switched on mid-call.
   it("should move to the saved speaker when it is plugged in after the call started", async () => {
     rememberAudioDevices([device("audiooutput", "headset")]);

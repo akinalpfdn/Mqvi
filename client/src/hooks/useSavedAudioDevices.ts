@@ -21,12 +21,15 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
   // switchActiveDevice stores the speaker on the Room, so tracks that arrive later play on it too.
   // LiveKit moves off a speaker that is unplugged by itself, and never onto one plugged in later.
   useEffect(() => {
-    if (!outputDevice) return;
+    // "Default" is stored as "": it must still move the call off a speaker chosen before it.
+    const target = outputDevice || "default";
     let cancelled = false;
     let toldMissing = false;
 
     async function applyOutputDevice() {
-      const status = await savedDeviceStatus("audiooutput", outputDevice).catch(() => "unknown" as const);
+      const status = followsOS(target)
+        ? ("present" as const)
+        : await savedDeviceStatus("audiooutput", target).catch(() => "unknown" as const);
       if (cancelled) return;
       if (status === "missing" || status === "foreign") {
         if (status === "missing" && !toldMissing) {
@@ -37,7 +40,7 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
       }
       toldMissing = false;
       try {
-        await room.switchActiveDevice("audiooutput", outputDevice);
+        await room.switchActiveDevice("audiooutput", target);
       } catch (err) {
         console.error("[useSavedAudioDevices] Failed to switch output device:", err);
       }

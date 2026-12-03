@@ -171,15 +171,18 @@ export async function handleVoiceEvent(
     }
 
     case "voice_force_move": {
-      const forceMoveData = msg.d as { channel_id: string; channel_name?: string };
+      const forceMoveData = msg.d as { channel_id: string; channel_name?: string; server_id?: string };
       const voiceStore = useVoiceStore.getState();
 
       // Preserve user's mute/deafen state across the move
       const prevMuted = voiceStore.isMuted;
       const prevDeafened = voiceStore.isDeafened;
+      // The target's server, never the one on screen. An older server names none; an admin's move
+      // stays in the voice channel's own server.
+      const targetServerId = forceMoveData.server_id ?? voiceStore.currentVoiceServerId ?? undefined;
 
       voiceStore.leaveVoiceChannel();
-      voiceStore.joinVoiceChannel(forceMoveData.channel_id).then((tokenResp) => {
+      voiceStore.joinVoiceChannel(forceMoveData.channel_id, targetServerId).then((tokenResp) => {
         if (tokenResp) {
           // Restore mute/deafen state that was cleared by leave+join cycle
           useVoiceStore.setState({ isMuted: prevMuted, isDeafened: prevDeafened });
@@ -191,10 +194,10 @@ export async function handleVoiceEvent(
               .find((ch) => ch.id === forceMoveData.channel_id)?.name
             ?? "";
           const srvState = useServerStore.getState();
-          const activeSrv = srvState.activeServer
-            ?? srvState.servers.find((s) => s.id === srvState.activeServerId);
-          const serverInfo = activeSrv
-            ? { serverId: activeSrv.id, serverName: activeSrv.name, serverIconUrl: activeSrv.icon_url }
+          const voiceSrvId = useVoiceStore.getState().currentVoiceServerId;
+          const voiceSrv = srvState.servers.find((s) => s.id === voiceSrvId);
+          const serverInfo = voiceSrv
+            ? { serverId: voiceSrv.id, serverName: voiceSrv.name, serverIconUrl: voiceSrv.icon_url }
             : undefined;
           useUIStore.getState().openTab(forceMoveData.channel_id, "voice", channelName, serverInfo);
         }
