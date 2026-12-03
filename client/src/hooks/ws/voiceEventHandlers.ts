@@ -206,19 +206,16 @@ export async function handleVoiceEvent(
     }
 
     case "voice_force_disconnect":
-      console.warn("[ws] voice_force_disconnect RECEIVED", { timestamp: new Date().toISOString() });
       useVoiceStore.getState().handleForceDisconnect();
       return true;
 
     case "voice_afk_kick": {
-      console.warn("[ws] voice_afk_kick RECEIVED", { timestamp: new Date().toISOString() });
       const afkData = msg.d as { channel_name: string; server_name: string };
       useVoiceStore.getState().handleAFKKick(afkData.channel_name, afkData.server_name);
       return true;
     }
 
     case "voice_replaced":
-      console.warn("[ws] voice_replaced RECEIVED", { timestamp: new Date().toISOString() });
       useVoiceStore.getState().handleVoiceReplaced();
       return true;
 
