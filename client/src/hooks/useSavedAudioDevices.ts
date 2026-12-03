@@ -64,19 +64,33 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
   }, [room, outputDevice]);
 
   // LiveKit leaves a call on the mic it began with. Not exact: a mic that later disappears must
-  // restart on the default, not fail. A muted mic takes the change when it is next unmuted.
+  // restart on the default, not fail. A muted mic takes the change when it is next unmuted. With no
+  // mic published yet (joined muted, push-to-talk not pressed) the switch still updates the Room's
+  // capture defaults, which are fixed when the call connects: the first unmute reads them.
   useEffect(() => {
-    if (!inputDevice || followsOS(inputDevice)) return;
+    // "Default" is stored as "": it must still move the call off a mic chosen before it.
+    const target = inputDevice || "default";
     let cancelled = false;
 
     async function applyInputDevice() {
+      if (!followsOS(target)) {
+        const status = await savedDeviceStatus("audioinput", target).catch(() => "unknown" as const);
+        if (cancelled || status !== "present") return;
+      }
       const track = localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
-      if (!track) return; // not published yet: the capture defaults already ask for this device
-      const status = await savedDeviceStatus("audioinput", inputDevice).catch(() => "unknown" as const);
-      if (cancelled || status !== "present") return;
-      if (cancelled || (await track.getDeviceId(false)) === inputDevice) return;
+      if (track) {
+        if (followsOS(target)) {
+          // A mic asked for without a device, or as "default", already follows the OS.
+          const asked = track.constraints.deviceId;
+          const askedId = typeof asked === "string" ? asked : undefined;
+          if (asked === undefined || (askedId !== undefined && followsOS(askedId))) return;
+        } else if ((await track.getDeviceId(false)) === target) {
+          return;
+        }
+      }
+      if (cancelled) return;
       try {
-        await room.switchActiveDevice("audioinput", inputDevice, false);
+        await room.switchActiveDevice("audioinput", target, false);
       } catch (err) {
         console.error("[useSavedAudioDevices] Failed to switch input device:", err);
       }
