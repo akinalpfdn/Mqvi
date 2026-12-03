@@ -71,6 +71,7 @@ export function useGameDetection(isInVoice: boolean) {
             setPickedShareSourceId(game.sourceId);
             return;
           }
+          if (result.cancelled) return; // the call ended while the helper came up
           // The helper couldn't come up. Say so and record it, then fall through to the browser
           // with the same window rather than leaving the user with a button that did nothing. No
           // cancel path here, unlike the picker — the row is one click, so every failure is real.

@@ -19,6 +19,10 @@ export type VoiceScreenShareSlice = {
   focusScreenShare: (userId: string) => void;
   /** Clear watch state for a streamer who has stopped sharing or disconnected. */
   removeWatchScreenShare: (userId: string) => void;
+  /** Stop watching a share that went away while its streamer still shows as sharing; tells the server. */
+  dropWatchScreenShare: (userId: string) => void;
+  /** After a presence resync: stop watching anyone not sharing in our channel any more. */
+  pruneWatchesToLiveShares: () => void;
 };
 
 export const createVoiceScreenShareSlice: StateCreator<
@@ -58,6 +62,25 @@ export const createVoiceScreenShareSlice: StateCreator<
     const next = { ...watchingScreenShares };
     delete next[userId];
     set({ watchingScreenShares: next });
+  },
+
+  dropWatchScreenShare: (userId: string) => {
+    const { watchingScreenShares, _wsSend } = get();
+    if (!watchingScreenShares[userId]) return;
+    get().removeWatchScreenShare(userId);
+    _wsSend?.("screen_share_watch", { streamer_user_id: userId, watching: false });
+  },
+
+  pruneWatchesToLiveShares: () => {
+    const { watchingScreenShares, voiceStates, currentVoiceChannelId } = get();
+    const sharing = new Set(
+      (currentVoiceChannelId ? voiceStates[currentVoiceChannelId] ?? [] : [])
+        .filter((s) => s.is_streaming)
+        .map((s) => s.user_id)
+    );
+    for (const userId of Object.keys(watchingScreenShares)) {
+      if (!sharing.has(userId)) get().removeWatchScreenShare(userId);
+    }
   },
 
   focusScreenShare: (userId: string) => {

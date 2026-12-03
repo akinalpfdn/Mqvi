@@ -158,6 +158,12 @@ function ScreenPicker() {
           return;
         }
 
+        if (!result.ok && result.cancelled) {
+          // The call ended while the helper came up: there is no share left to fall back to.
+          window.electronAPI?.sendScreenPickerResult(null);
+          setSources(null);
+          return;
+        }
         if (!result.ok) reportNativeFallback(result);
 
         // The helper carries the video, so cancel getDisplayMedia; if it never started, fall

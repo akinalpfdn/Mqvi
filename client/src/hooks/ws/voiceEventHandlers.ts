@@ -27,6 +27,10 @@ export async function handleVoiceEvent(
       const prevStreaming = prevStates.find((s) => s.user_id === voiceData.user_id)?.is_streaming ?? false;
       const myUserId = useAuthStore.getState().user?.id;
       voiceState.handleVoiceStateUpdate(voiceData);
+      // Presence is what says a share ended; a LiveKit track going away may be a restart.
+      if (voiceData.action === "leave" || !voiceData.is_streaming) {
+        voiceState.removeWatchScreenShare(voiceData.user_id);
+      }
 
       const isMe = voiceData.user_id === myUserId;
       const myChannelId = voiceState.currentVoiceChannelId;
@@ -72,6 +76,7 @@ export async function handleVoiceEvent(
       const vs = useVoiceStore.getState();
       vs.handleVoiceStatesSync(syncData.states);
       vs.applyChannelTimers(syncData.channel_timers ?? {});
+      useVoiceStore.getState().pruneWatchesToLiveShares();
 
       const myId = useAuthStore.getState().user?.id;
       if (!myId) return true;
@@ -135,6 +140,7 @@ export async function handleVoiceEvent(
       // the user's own channel is always included, and the other servers are untouched.
       const d = msg.d as { server_id: string; states: VoiceState[]; channel_timers?: Record<string, number> };
       useVoiceStore.getState().handleVoiceServerStatesSync(d.server_id, d.states, d.channel_timers ?? {});
+      useVoiceStore.getState().pruneWatchesToLiveShares();
       return true;
     }
 

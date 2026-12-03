@@ -6,7 +6,7 @@
  * speaking detection, screen share subscriptions, and RTT polling.
  */
 
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocalParticipant, useRoomContext } from "@livekit/components-react";
 import { RoomEvent, ParticipantEvent, ConnectionState, Track, LocalAudioTrack as LKLocalAudioTrack } from "livekit-client";
@@ -21,7 +21,8 @@ import { useVoiceStore } from "../../stores/voiceStore";
 import { applyMicSubscriptions, shouldReceiveMic as receiveMic, silencedMicsKey } from "../../utils/micSubscription";
 import { isStartFailureWorthReporting } from "../../utils/shareStartFailure";
 import { browserSharePublishOptions, browserShareResolution } from "../../utils/publishEngine";
-import { restartShareAtQuality } from "../../utils/shareQualityRestart";
+import { restartShareAtQuality, createShareRestartQueue } from "../../utils/shareQualityRestart";
+import { createShareWatchGrace } from "../../utils/shareWatchGrace";
 import { restoreMicAfterReconnect } from "../../utils/micRestore";
 import { usePushToTalk } from "../../hooks/usePushToTalk";
 import { RNNoiseProcessor } from "../../audio/RNNoiseProcessor";
@@ -165,7 +166,7 @@ function VoiceStateManager() {
    * ends it (the "stop sharing" overlay, the captured window closing): LiveKit doesn't auto-unpublish
    * on track end.
    */
-  async function publishBrowserShare(isCancelled: () => boolean) {
+  const publishBrowserShare = useCallback(async (isCancelled: () => boolean) => {
     const quality = useVoiceStore.getState().screenShareQuality;
     await localParticipant.setScreenShareEnabled(
       true,
@@ -188,7 +189,15 @@ function VoiceStateManager() {
         useVoiceStore.getState().setStreaming(false);
       }
     }, { once: true });
-  }
+  }, [localParticipant]);
+
+  /** Set while a quality restart takes the browser share's track down and up again. */
+  const shareRestartingRef = useRef(false);
+  const [shareRestarts] = useState(() =>
+    createShareRestartQueue((err: unknown) => {
+      console.error("[VoiceStateManager] Failed to restart the share at the new quality:", err);
+    })
+  );
 
   const screenShareQuality = useVoiceStore((s) => s.screenShareQuality);
   const appliedShareQualityRef = useRef(screenShareQuality);
@@ -198,31 +207,39 @@ function VoiceStateManager() {
     // Electron only: a browser re-opens its source picker on any restart, so on the web the quality
     // picker is locked while sharing instead.
     if (!isElectron()) return;
-    const vs = useVoiceStore.getState();
-    restartShareAtQuality({
-      state: () => useVoiceStore.getState(),
-      isBrowserSharePublished: () => localParticipant.isScreenShareEnabled,
-      stopBrowserShare: async () => {
-        await localParticipant.setScreenShareEnabled(false);
-      },
-      publishBrowserShare: () => publishBrowserShare(() => false),
-      stopHelper: async () => {
-        await window.electronAPI?.stopGameCapture();
-      },
-      startNativeCapture: vs.startNativeCapture,
-      stopNativeCapture: vs.stopNativeCapture,
-      prePickSource: async (sourceId) => {
-        await window.electronAPI?.setPrePickedSource?.(sourceId);
-      },
-      onNativeRestartFailed: (engine) => {
-        useToastStore
-          .getState()
-          .addToast("error", tVoice(engine === "sharp_hdr" ? "sharpCaptureStopped" : "smoothCaptureStopped"));
-      },
-    }).catch((err: unknown) => {
-      console.error("[VoiceStateManager] Failed to restart the share at the new quality:", err);
-    });
-  }, [screenShareQuality]);
+    void shareRestarts.request(() =>
+      restartShareAtQuality({
+        state: () => useVoiceStore.getState(),
+        isBrowserSharePublished: () => localParticipant.isScreenShareEnabled,
+        // Not setScreenShareEnabled(false): that also unpublishes Electron's share audio.
+        stopBrowserShare: async () => {
+          const video = localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track;
+          if (video) await localParticipant.unpublishTrack(video);
+        },
+        publishBrowserShare: () => publishBrowserShare(() => !useVoiceStore.getState().isStreaming),
+        setRestarting: (restarting) => {
+          shareRestartingRef.current = restarting;
+        },
+        endBrowserShare: () => {
+          reportShareStoppedItself("start_failed", null, "quality restart");
+          useVoiceStore.getState().setStreaming(false);
+        },
+        stopHelper: async () => {
+          await window.electronAPI?.stopGameCapture();
+        },
+        startNativeCapture: useVoiceStore.getState().startNativeCapture,
+        stopNativeCapture: useVoiceStore.getState().stopNativeCapture,
+        prePickSource: async (sourceId) => {
+          await window.electronAPI?.setPrePickedSource?.(sourceId);
+        },
+        onNativeRestartFailed: (engine) => {
+          useToastStore
+            .getState()
+            .addToast("error", i18n.t(engine === "sharp_hdr" ? "voice:sharpCaptureStopped" : "voice:smoothCaptureStopped"));
+        },
+      })
+    );
+  }, [screenShareQuality, localParticipant, publishBrowserShare, shareRestarts]);
 
   useEffect(() => {
     if (!initialSyncDone.current) return;
@@ -287,7 +304,7 @@ function VoiceStateManager() {
     });
 
     return () => { cancelled = true; };
-  }, [isStreaming, screenShareAudio, localParticipant]);
+  }, [isStreaming, screenShareAudio, localParticipant, publishBrowserShare]);
 
   // Mirror local streaming state to the server on every change, whatever the
   // trigger (button, OS "stop sharing", window/game close, track drop). Other
@@ -473,7 +490,7 @@ function VoiceStateManager() {
         },
         setEnabled: (on) => localParticipant.setMicrophoneEnabled(on),
         isEnabled: () => localParticipant.isMicrophoneEnabled,
-        onGaveUp: () => useToastStore.getState().addToast("error", tVoice("micNotRestored"), 8_000),
+        onGaveUp: () => useToastStore.getState().addToast("error", i18n.t("voice:micNotRestored"), 8_000),
       });
 
       if (volumesTimer) clearTimeout(volumesTimer);
@@ -840,6 +857,19 @@ function VoiceStateManager() {
     noteMicRef.current = noteMic;
   }, [noteMic]);
 
+  // A watched share whose streamer is still sharing per presence is being restarted (shareWatchGrace).
+  const [shareWatchGrace] = useState(() =>
+    createShareWatchGrace({
+      isStillSharing: (userId) => {
+        const { currentVoiceChannelId, voiceStates } = useVoiceStore.getState();
+        if (!currentVoiceChannelId) return false;
+        return (voiceStates[currentVoiceChannelId] ?? []).some((s) => s.user_id === userId && s.is_streaming);
+      },
+      dropWatch: (userId) => useVoiceStore.getState().dropWatchScreenShare(userId),
+    })
+  );
+  useEffect(() => () => shareWatchGrace.dispose(), [shareWatchGrace]);
+
   // Screen share subscription control.
   // autoSubscribe stays true (audio tracks auto-subscribe).
   // Screen share tracks are manually controlled: unsubscribe on publish,
@@ -860,7 +890,9 @@ function VoiceStateManager() {
         publication.source === Track.Source.ScreenShare ||
         publication.source === Track.Source.ScreenShareAudio
       ) {
-        const watching = useVoiceStore.getState().watchingScreenShares[resolveUserId(participant.identity)] ?? false;
+        const userId = resolveUserId(participant.identity);
+        if (publication.source === Track.Source.ScreenShare) shareWatchGrace.shareBack(userId);
+        const watching = useVoiceStore.getState().watchingScreenShares[userId] ?? false;
         publication.setSubscribed(watching);
       } else if (publication.source === Track.Source.Microphone) {
         publication.setSubscribed(shouldReceiveMic(participant.identity));
@@ -871,7 +903,7 @@ function VoiceStateManager() {
     return () => {
       room.off(RoomEvent.TrackPublished, handleTrackPublished);
     };
-  }, [room]);
+  }, [room, shareWatchGrace]);
 
   // Effect C: Toggle microphone subscriptions when deafen or local mute changes.
   // Also applies on (re)mount — handles the "join already deafened" case
@@ -891,6 +923,7 @@ function VoiceStateManager() {
   useEffect(() => {
     function handleLocalTrackUnpublished(pub: LocalTrackPublication) {
       if (pub.source !== Track.Source.ScreenShare) return;
+      if (shareRestartingRef.current) return; // a quality restart, not the share ending
       const { isStreaming: streaming } = useVoiceStore.getState();
       if (streaming) {
         reportShareStoppedItself("unpublished", sharePublishedAtRef.current);
@@ -913,11 +946,11 @@ function VoiceStateManager() {
       participant: RemoteParticipant
     ) {
       if (publication.source !== Track.Source.ScreenShare) return;
-      useVoiceStore.getState().removeWatchScreenShare(resolveUserId(participant.identity));
+      shareWatchGrace.shareGone(resolveUserId(participant.identity));
     }
 
     function handleParticipantDisconnected(participant: RemoteParticipant) {
-      useVoiceStore.getState().removeWatchScreenShare(resolveUserId(participant.identity));
+      shareWatchGrace.shareGone(resolveUserId(participant.identity));
     }
 
     room.on(RoomEvent.TrackUnpublished, handleRemoteTrackUnpublished);
@@ -926,7 +959,7 @@ function VoiceStateManager() {
       room.off(RoomEvent.TrackUnpublished, handleRemoteTrackUnpublished);
       room.off(RoomEvent.ParticipantDisconnected, handleParticipantDisconnected);
     };
-  }, [room]);
+  }, [room, shareWatchGrace]);
 
   // Effect B: Subscribe/unsubscribe when watchingScreenShares changes.
   useEffect(() => {

@@ -103,12 +103,14 @@ const initialMuteState = loadMuteState();
  *
  * `reason` is absent when nothing was attempted — no active channel, no Electron bridge. That is
  * not a fallback and must not be announced or logged as one; only the two real failures carry a
- * reason, along with what is needed to report them.
+ * reason, along with what is needed to report them. `cancelled`: the share was stopped, or the call
+ * ended, while the helper came up — nothing to report and nothing to fall back to.
  */
 export type NativeCaptureFailure =
-  | { ok: false; reason?: undefined }
+  | { ok: false; reason?: undefined; cancelled?: true }
   | {
       ok: false;
+      cancelled?: undefined;
       engine: NativeEngine;
       reason: voiceApi.ScreenShareFallbackReason;
       detail?: string;
@@ -157,6 +159,8 @@ type VoiceCoreState = {
   e2eePassphrase: string | null;
   /** Monotonically increasing — discards stale API responses */
   _joinGeneration: number;
+  /** Bumped by every helper start and stop: a start that sees it move was overtaken. */
+  _nativeCaptureEpoch: number;
 
   /** Currently speaking users — transient, not persisted */
   activeSpeakers: Record<string, boolean>;
@@ -260,6 +264,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   livekitToken: null,
   e2eePassphrase: null,
   _joinGeneration: 0,
+  _nativeCaptureEpoch: 0,
   activeSpeakers: {},
   channelTimers: {},
   rtt: 0,
@@ -458,6 +463,8 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       isStreaming: false,
       isNativeCapturing: false,
       nativeCapture: null,
+      // A helper still coming up for this session must not claim the next one.
+      _nativeCaptureEpoch: get()._nativeCaptureEpoch + 1,
       pickedShareSourceId: null,
       // Server mute/deafen belong to the session; the next channel must not inherit them.
       isServerMuted: false,
@@ -534,9 +541,15 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     // nothing was attempted.
     if (!hasCaptureHelper(window.electronAPI.platform)) return { ok: false };
 
+    const epoch = get()._nativeCaptureEpoch + 1;
+    set({ _nativeCaptureEpoch: epoch });
+    const overtaken = () => get()._nativeCaptureEpoch !== epoch;
+
     // Screen-token = the {userId}_ss identity + the room's E2EE passphrase; the native helper
     // publishes with these, so it decrypts on every client exactly like any screen share.
     const resp = await voiceApi.getScreenShareToken(serverId, channelId);
+    // A stop here finds no helper in main to end; this start must not bring one up after it.
+    if (overtaken()) return { ok: false, cancelled: true };
     if (!resp.success || !resp.data?.e2ee_passphrase) {
       return { ok: false, engine, reason: "no_token", detail: resp.error, serverId, channelId };
     }
@@ -555,6 +568,8 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         ? { engine: "sharp" as const, maxBitrate: sharpShareEncoding(quality).maxBitrate }
         : {}),
     });
+    // Main ends a helper that a later stop or start overtook; the store must not claim it.
+    if (overtaken()) return { ok: false, cancelled: true };
     if (!res.started) {
       return { ok: false, engine, reason: "helper_failed", detail: res.error, serverId, channelId };
     }
@@ -604,7 +619,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
   stopNativeCapture: () => {
     void window.electronAPI?.stopGameCapture();
-    set({ isNativeCapturing: false, nativeCapture: null });
+    set({ isNativeCapturing: false, nativeCapture: null, _nativeCaptureEpoch: get()._nativeCaptureEpoch + 1 });
   },
 
   endNativeCaptureByHelper: (exitCode, said) => {
