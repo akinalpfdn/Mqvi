@@ -20,7 +20,7 @@ import * as voiceApi from "../api/voice";
 import {
   startVoiceCallService,
   useNativeVoice, nativeVoiceConnect, stopNativeVoiceSession,
-  nativeVoiceSetMic, nativeVoiceSetDeafened,
+  nativeVoiceSetMic, nativeVoiceSetDeafened, stopNativeScreenShare,
 } from "../utils/nativePlugins";
 import { ensureMicPermission } from "../utils/devicePermissions";
 import { ensureFreshToken, isTransientStatus } from "../api/client";
@@ -438,6 +438,13 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     // Stop the helper if a share is running in it (it outlives the JS otherwise).
     if (get().isNativeCapturing) {
       void window.electronAPI?.stopGameCapture();
+    }
+    // The phone's share runs in its own native room. VoiceStateManager stops it when isStreaming
+    // turns off, but it unmounts in the same update that clears it below, so it never would.
+    if (get().isStreaming) {
+      stopNativeScreenShare().catch((err: unknown) => {
+        console.error("[voiceStore] Failed to stop the native screen share:", err);
+      });
     }
 
     set({
