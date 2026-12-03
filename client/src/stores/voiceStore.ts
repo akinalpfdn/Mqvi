@@ -180,6 +180,11 @@ type VoiceCoreActions = {
   /** Hot-swap LiveKit token without disconnect cycle — used for auto-rejoin. */
   refreshVoiceToken: (channelId: string) => Promise<VoiceTokenResponse | null>;
   leaveVoiceChannel: () => void;
+  /**
+   * Local teardown shared by every way out of voice — a leave, a kick, an AFK kick, a deleted
+   * channel. `extra` carries what only one path sets. Sends nothing to the server.
+   */
+  _teardownSession: (extra?: Partial<VoiceStore>) => void;
   toggleMute: () => void;
   toggleDeafen: () => void;
   setStreaming: (isStreaming: boolean) => void;
@@ -367,16 +372,22 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   leaveVoiceChannel: () => {
-    clearVoiceRecoveryMark();
-    stopNativeVoiceSession();
-
     // Send unwatch WS events for all active screen share watches before clearing
-    const { watchingScreenShares, _wsSend, currentVoiceChannelId, voiceStates } = get();
+    const { watchingScreenShares, _wsSend } = get();
     if (_wsSend) {
       for (const streamerId of Object.keys(watchingScreenShares)) {
         _wsSend("screen_share_watch", { streamer_user_id: streamerId, watching: false });
       }
     }
+
+    get()._teardownSession({ _joinGeneration: get()._joinGeneration + 1 });
+  },
+
+  _teardownSession: (extra) => {
+    clearVoiceRecoveryMark();
+    stopNativeVoiceSession();
+
+    const { currentVoiceChannelId, voiceStates } = get();
 
     // Proactively scrub our own entry from the participant map. The server's
     // voice_state_update(leave) may never reach us — e.g. when leaving a server
@@ -413,14 +424,15 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       isStreaming: false,
       isNativeCapturing: false,
       nativeCapture: null,
-  pickedShareSourceId: null,
+      pickedShareSourceId: null,
+      // Server mute/deafen belong to the session; the next channel must not inherit them.
       isServerMuted: false,
       isServerDeafened: false,
       activeSpeakers: {},
       watchingScreenShares: {},
       screenShareViewers: {},
       rtt: 0,
-      _joinGeneration: get()._joinGeneration + 1,
+      ...extra,
     });
 
     // Release AudioContext memory (2-5MB + accumulated node refs)

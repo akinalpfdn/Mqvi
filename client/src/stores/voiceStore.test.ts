@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useVoiceStore } from "./voiceStore";
 import * as voiceApi from "../api/voice";
 
@@ -326,6 +326,84 @@ describe("voiceStore", () => {
       expect(state.isMuted).toBe(true);
       expect(state.isDeafened).toBe(true);
       expect(state.isStreaming).toBe(false);
+    });
+  });
+
+  // A forced exit (admin kick, refused join, AFK, deleted channel or server, a drop the server says
+  // not to rejoin) must leave the client exactly as a normal leave does. Before, these paths kept
+  // the native share streaming and carried server mute/deafen into the next channel.
+  describe("forced exits clean up like a leave", () => {
+    type ElectronWindow = { electronAPI?: { stopGameCapture: () => Promise<void> } };
+
+    const exits: Array<[string, () => void]> = [
+      ["force disconnect", () => useVoiceStore.getState().handleForceDisconnect()],
+      ["AFK kick", () => useVoiceStore.getState().handleAFKKick("General", "Home")],
+      ["replaced", () => useVoiceStore.getState().handleVoiceReplaced()],
+      ["leave", () => useVoiceStore.getState().leaveVoiceChannel()],
+    ];
+
+    let stopGameCapture: ReturnType<typeof vi.fn<() => Promise<void>>>;
+
+    beforeEach(() => {
+      stopGameCapture = vi.fn(async (): Promise<void> => {});
+      (window as unknown as ElectronWindow).electronAPI = { stopGameCapture };
+      useVoiceStore.setState({
+        currentVoiceChannelId: "ch1",
+        currentVoiceServerId: "srv1",
+        isNativeCapturing: true,
+        nativeCapture: { engine: "smooth", startedAt: 1 },
+        pickedShareSourceId: "screen:1",
+        isServerMuted: true,
+        isServerDeafened: true,
+      });
+    });
+
+    afterEach(() => {
+      delete (window as unknown as ElectronWindow).electronAPI;
+    });
+
+    it.each(exits)("should stop a running native share on %s", (_name, exit) => {
+      exit();
+
+      expect(stopGameCapture).toHaveBeenCalledTimes(1);
+      const s = useVoiceStore.getState();
+      expect(s.isNativeCapturing).toBe(false);
+      expect(s.nativeCapture).toBeNull();
+      expect(s.pickedShareSourceId).toBeNull();
+    });
+
+    it.each(exits)("should not carry server mute or deafen into the next channel after %s", (_name, exit) => {
+      exit();
+
+      const s = useVoiceStore.getState();
+      expect(s.isServerMuted).toBe(false);
+      expect(s.isServerDeafened).toBe(false);
+    });
+
+    it.each(exits)("should leave no voice connection behind after %s", (_name, exit) => {
+      exit();
+
+      const s = useVoiceStore.getState();
+      expect(s.currentVoiceChannelId).toBeNull();
+      expect(s.currentVoiceServerId).toBeNull();
+      expect(s.livekitToken).toBeNull();
+    });
+
+    it("should not cancel a join the user started elsewhere when a forced exit arrives", () => {
+      const generation = useVoiceStore.getState()._joinGeneration;
+
+      useVoiceStore.getState().handleForceDisconnect();
+
+      expect(useVoiceStore.getState()._joinGeneration).toBe(generation);
+    });
+
+    it("should keep the AFK notice and the replaced flag their own paths set", () => {
+      useVoiceStore.getState().handleAFKKick("General", "Home");
+      expect(useVoiceStore.getState().afkKickInfo).toEqual({ channelName: "General", serverName: "Home" });
+
+      useVoiceStore.setState({ currentVoiceChannelId: "ch1" });
+      useVoiceStore.getState().handleVoiceReplaced();
+      expect(useVoiceStore.getState().wasReplaced).toBe(true);
     });
   });
 

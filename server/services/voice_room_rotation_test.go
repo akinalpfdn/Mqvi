@@ -122,7 +122,8 @@ func TestRoomName_UnrotatedChannelKeepsTodaysNameEverywhere(t *testing.T) {
 	s.removeParticipantFromLiveKit("srv1", "ch1", "someone", "")
 	s.enforceServerMicMuteAtSFU("srv1", "ch1", "member", true, true)
 
-	want := []string{"ListParticipants srv1:ch1", "RemoveParticipant srv1:ch1", "UpdateParticipant srv1:ch1"}
+	// Two removals: the user, then their screen share participant.
+	want := []string{"ListParticipants srv1:ch1", "RemoveParticipant srv1:ch1", "RemoveParticipant srv1:ch1", "UpdateParticipant srv1:ch1"}
 	if got := sfu.callLog(); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("LiveKit calls %v, want %v", got, want)
 	}
@@ -246,8 +247,15 @@ func TestRoomName_ChannelDeleteTeardownReachesTheRotatedRoom(t *testing.T) {
 	store.mu.Unlock()
 	s.removeParticipantFromLiveKit("srv1", "ch1", "member", "")
 
-	if got := sfu.callLog(); len(got) != 1 || got[0] != "RemoveParticipant srv1:ch1:abc" {
-		t.Fatalf("teardown calls %v, want RemoveParticipant on srv1:ch1:abc", got)
+	// The user and their screen share participant, both in the rotated room.
+	got := sfu.callLog()
+	if len(got) != 2 {
+		t.Fatalf("teardown calls %v, want the user's and the share's removal", got)
+	}
+	for _, call := range got {
+		if call != "RemoveParticipant srv1:ch1:abc" {
+			t.Fatalf("teardown calls %v, want RemoveParticipant on srv1:ch1:abc", got)
+		}
 	}
 }
 

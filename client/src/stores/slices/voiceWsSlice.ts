@@ -11,8 +11,6 @@
 import type { StateCreator } from "zustand";
 import type { VoiceState, VoiceStateUpdateData } from "../../types";
 import type { VoiceStore } from "../voiceStore";
-import { clearVoiceRecoveryMark } from "../shared/voiceRecovery";
-import { stopNativeVoiceSession } from "../../utils/nativePlugins";
 
 export type VoiceWsSlice = {
   afkKickInfo: { channelName: string; serverName: string } | null;
@@ -53,7 +51,7 @@ export const createVoiceWsSlice: StateCreator<
   [],
   [],
   VoiceWsSlice
-> = (set) => ({
+> = (set, get) => ({
   afkKickInfo: null,
 
   handleVoiceStateUpdate: (data: VoiceStateUpdateData) => {
@@ -207,62 +205,23 @@ export const createVoiceWsSlice: StateCreator<
     });
   },
 
+  // Forced exits do not bump _joinGeneration: the event does not say which session it is about, and
+  // a late one would cancel a join the user has just started for another channel.
   handleForceDisconnect: () => {
-    clearVoiceRecoveryMark();
-    stopNativeVoiceSession();
     // Admin force-disconnected us — same cleanup as leave but no WS event sent
     // (server already cleared state). isMuted/isDeafened preserved.
-    set({
-      currentVoiceChannelId: null,
-      currentVoiceServerId: null,
-      livekitUrl: null,
-      livekitToken: null,
-      e2eePassphrase: null,
-      isStreaming: false,
-      activeSpeakers: {},
-      watchingScreenShares: {},
-      screenShareViewers: {},
-      rtt: 0,
-    });
+    get()._teardownSession();
   },
 
   handleAFKKick: (channelName: string, serverName: string) => {
-    clearVoiceRecoveryMark();
-    stopNativeVoiceSession();
-    set({
-      currentVoiceChannelId: null,
-      currentVoiceServerId: null,
-      livekitUrl: null,
-      livekitToken: null,
-      e2eePassphrase: null,
-      isStreaming: false,
-      activeSpeakers: {},
-      watchingScreenShares: {},
-      screenShareViewers: {},
-      rtt: 0,
-      afkKickInfo: { channelName, serverName },
-    });
+    get()._teardownSession({ afkKickInfo: { channelName, serverName } });
   },
 
   dismissAFKKick: () => set({ afkKickInfo: null }),
 
   handleVoiceReplaced: () => {
-    clearVoiceRecoveryMark();
-    stopNativeVoiceSession();
     // Another session took over voice — leave silently, skip auto-rejoin.
-    set({
-      wasReplaced: true,
-      currentVoiceChannelId: null,
-      currentVoiceServerId: null,
-      livekitUrl: null,
-      livekitToken: null,
-      e2eePassphrase: null,
-      isStreaming: false,
-      activeSpeakers: {},
-      watchingScreenShares: {},
-      screenShareViewers: {},
-      rtt: 0,
-    });
+    get()._teardownSession({ wasReplaced: true });
   },
 
   handleScreenShareViewerUpdate: (data) => {

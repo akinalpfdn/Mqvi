@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -52,7 +53,19 @@ func newCountingSFU(t *testing.T, roster ...string) *countingSFU {
 			}
 			msg = resp
 		case strings.HasSuffix(r.URL.Path, "/RemoveParticipant"):
-			c.removes.Add(1)
+			// Counts the user's own participant only: every removal also asks for "{id}_ss", the
+			// screen share, and these tests are about whether the user was removed.
+			raw, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read body: %v", err)
+			}
+			var in livekit.RoomParticipantIdentity
+			if err := proto.Unmarshal(raw, &in); err != nil {
+				t.Errorf("decode: %v", err)
+			}
+			if !strings.HasSuffix(in.Identity, "_ss") {
+				c.removes.Add(1)
+			}
 			msg = &livekit.RemoveParticipantResponse{}
 		default:
 			t.Errorf("unexpected LiveKit call %s", r.URL.Path)
