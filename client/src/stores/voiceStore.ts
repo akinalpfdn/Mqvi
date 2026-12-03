@@ -23,7 +23,8 @@ import {
   nativeVoiceSetMic, nativeVoiceSetDeafened,
 } from "../utils/nativePlugins";
 import { ensureMicPermission } from "../utils/devicePermissions";
-import { ensureFreshToken } from "../api/client";
+import { ensureFreshToken, isTransientStatus } from "../api/client";
+import type { TokenOutcome } from "./shared/voiceRejoin";
 import { useToastStore } from "./toastStore";
 import i18n from "../i18n";
 import { useServerStore } from "./serverStore";
@@ -166,6 +167,9 @@ type VoiceCoreState = {
   /** Set when another session takes over voice — prevents auto-rejoin loop */
   wasReplaced: boolean;
 
+  /** When the voice connection started trying to come back; null while it is up. */
+  voiceReconnectingSince: number | null;
+
   /** channelId → call start time (Unix ms). Populated by server; empty when channel has no participants. */
   channelTimers: Record<string, number>;
 
@@ -179,6 +183,11 @@ type VoiceCoreActions = {
   joinVoiceChannel: (channelId: string) => Promise<VoiceTokenResponse | null>;
   /** Hot-swap LiveKit token without disconnect cycle — used for auto-rejoin. */
   refreshVoiceToken: (channelId: string) => Promise<VoiceTokenResponse | null>;
+  /** refreshVoiceToken, saying why there is no token: a rejoin retries only a request that got no answer. */
+  requestVoiceToken: (channelId: string) => Promise<TokenOutcome<VoiceTokenResponse>>;
+  /** Marks the voice connection as coming back, from now unless it already was; returns since when. */
+  markVoiceReconnecting: () => number;
+  clearVoiceReconnecting: () => void;
   leaveVoiceChannel: () => void;
   /**
    * Local teardown shared by every way out of voice — a leave, a kick, an AFK kick, a deleted
@@ -254,6 +263,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   channelTimers: {},
   rtt: 0,
   wasReplaced: false,
+  voiceReconnectingSince: null,
   _onLeaveCallback: null,
   _wsSend: null,
 
@@ -338,21 +348,26 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   refreshVoiceToken: async (channelId: string) => {
+    const outcome = await get().requestVoiceToken(channelId);
+    return "token" in outcome ? outcome.token : null;
+  },
+
+  requestVoiceToken: async (channelId: string) => {
     try {
       const serverId = get().currentVoiceServerId ?? useServerStore.getState().activeServerId;
-      if (!serverId) return null;
+      if (!serverId) return { failure: "refused" };
 
       await ensureFreshToken();
       const response = await voiceApi.getVoiceToken(serverId, channelId);
 
       if (!response.success || !response.data) {
-        return null;
+        return { failure: isTransientStatus(response.httpStatus) ? "transient" : "refused" };
       }
 
       // Left or moved while the token was fetched (a force disconnect, a force move): writing it
       // now would connect the room again behind the user's back. connect follows the token alone.
       if (get().currentVoiceChannelId !== channelId) {
-        return null;
+        return { failure: "left" };
       }
 
       // Hot-swap only connection credentials — keep all other state intact.
@@ -364,11 +379,22 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         e2eePassphrase: response.data.e2ee_passphrase ?? null,
       });
 
-      return response.data;
+      return { token: response.data };
     } catch (err) {
+      // No answer at all (offline, DNS, the auth refresh failing on the network).
       console.error("[voiceStore] refreshVoiceToken error:", err);
-      return null;
+      return { failure: "transient" };
     }
+  },
+
+  markVoiceReconnecting: () => {
+    const since = get().voiceReconnectingSince ?? Date.now();
+    if (get().voiceReconnectingSince === null) set({ voiceReconnectingSince: since });
+    return since;
+  },
+
+  clearVoiceReconnecting: () => {
+    if (get().voiceReconnectingSince !== null) set({ voiceReconnectingSince: null });
   },
 
   leaveVoiceChannel: () => {
@@ -432,6 +458,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       watchingScreenShares: {},
       screenShareViewers: {},
       rtt: 0,
+      voiceReconnectingSince: null,
       ...extra,
     });
 

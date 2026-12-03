@@ -93,6 +93,7 @@ function UserBar({
 
   const endNrDrag = useCallback(() => setNrDragging(false), []);
   const rtt = useVoiceStore((s) => s.rtt);
+  const isReconnecting = useVoiceStore((s) => s.voiceReconnectingSince !== null);
   const isInVoice = !!currentVoiceChannelId;
   const isPanelOpen = useSoundboardStore((s) => s.isPanelOpen);
   const togglePanel = useSoundboardStore((s) => s.togglePanel);
@@ -196,8 +197,8 @@ function UserBar({
       {isInVoice && (
         <div className="ub-voice-row" data-tour="voice-panel">
           <div className="ub-voice-info">
-            <span className="ub-voice-label">{t("voiceConnected")}</span>
-            {rtt > 0 && (
+            <span className="ub-voice-label">{t(isReconnecting ? "voiceReconnecting" : "voiceConnected")}</span>
+            {!isReconnecting && rtt > 0 && (
               <div className="ub-ping-tooltip">
                 <span className={`ub-ping-value ${pingColor}`}>{rtt} ms</span>
               </div>

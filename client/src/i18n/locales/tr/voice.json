@@ -24,6 +24,7 @@
   "hdrSharpFellBack": "HDR düzeltmesi başlatılamadı — Net Görüntü olduğu gibi paylaşılıyor; HDR içerik aşırı parlak görünebilir.",
   "screenPickerStarting": "Başlatılıyor…",
   "voiceConnected": "Ses Bağlı",
+  "voiceReconnecting": "Yeniden bağlanılıyor…",
   "noOneInVoice": "Bu ses kanalında kimse yok",
   "screenShareLimit": "Maksimum 2 ekran paylaşımına ulaşıldı",
   "screenShareVolume": "Ekran Paylaşımı Sesi",

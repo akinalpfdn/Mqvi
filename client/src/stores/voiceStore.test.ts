@@ -4,7 +4,10 @@ import * as voiceApi from "../api/voice";
 
 // Mock external dependencies that voiceStore imports at module level
 vi.mock("../api/voice", () => ({ getVoiceToken: vi.fn() }));
-vi.mock("../api/client", () => ({ ensureFreshToken: vi.fn() }));
+vi.mock("../api/client", async () => ({
+  ensureFreshToken: vi.fn(),
+  isTransientStatus: (await vi.importActual<typeof import("../api/client")>("../api/client")).isTransientStatus,
+}));
 vi.mock("../utils/sounds", () => ({
   playJoinSound: vi.fn(),
   playLeaveSound: vi.fn(),
@@ -38,6 +41,7 @@ function resetStore() {
     preMuteVolumes: {},
     rtt: 0,
     wasReplaced: false,
+    voiceReconnectingSince: null,
     _onLeaveCallback: null,
     _wsSend: null,
   });
@@ -202,6 +206,76 @@ describe("voiceStore", () => {
 
       expect(await useVoiceStore.getState().refreshVoiceToken("vc")).not.toBeNull();
       expect(useVoiceStore.getState().livekitToken).toBe("t");
+    });
+  });
+
+  // A rejoin retries a token request only when there was no answer; a refusal or a left channel is final.
+  describe("requestVoiceToken", () => {
+    type TokenAnswer = Awaited<ReturnType<typeof voiceApi.getVoiceToken>>;
+
+    beforeEach(() => {
+      useVoiceStore.setState({ currentVoiceChannelId: "vc", currentVoiceServerId: "srv1", livekitToken: null });
+    });
+
+    it.each([
+      ["no response", 0],
+      ["a server error", 503],
+      ["rate limiting", 429],
+    ])("should call %s worth retrying", async (_name, httpStatus) => {
+      vi.mocked(voiceApi.getVoiceToken).mockResolvedValueOnce({ success: false, httpStatus } as TokenAnswer);
+
+      expect(await useVoiceStore.getState().requestVoiceToken("vc")).toEqual({ failure: "transient" });
+    });
+
+    it("should call a request that threw worth retrying", async () => {
+      vi.mocked(voiceApi.getVoiceToken).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+      expect(await useVoiceStore.getState().requestVoiceToken("vc")).toEqual({ failure: "transient" });
+    });
+
+    it("should call a refusal final", async () => {
+      vi.mocked(voiceApi.getVoiceToken).mockResolvedValueOnce({ success: false, httpStatus: 403 } as TokenAnswer);
+
+      expect(await useVoiceStore.getState().requestVoiceToken("vc")).toEqual({ failure: "refused" });
+    });
+
+    it("should report a channel the user left meanwhile", async () => {
+      vi.mocked(voiceApi.getVoiceToken).mockResolvedValueOnce(
+        { success: true, data: { token: "t", url: "wss://lk", channel_id: "vc" } } as TokenAnswer
+      );
+      useVoiceStore.setState({ currentVoiceChannelId: "other" });
+
+      expect(await useVoiceStore.getState().requestVoiceToken("vc")).toEqual({ failure: "left" });
+      expect(useVoiceStore.getState().livekitToken).toBeNull();
+    });
+  });
+
+  // The rejoin's 90 s window runs from when the connection started trying to come back — the SDK's
+  // own attempts included — so a later mark must not move it.
+  describe("voice reconnecting", () => {
+    it("should keep the first moment the connection started coming back", () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(1_000);
+        const first = useVoiceStore.getState().markVoiceReconnecting();
+        vi.setSystemTime(45_000);
+
+        expect(useVoiceStore.getState().markVoiceReconnecting()).toBe(first);
+        expect(first).toBe(1_000);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("should clear when the connection is back or the user is out of voice", () => {
+      useVoiceStore.getState().markVoiceReconnecting();
+      useVoiceStore.getState().clearVoiceReconnecting();
+      expect(useVoiceStore.getState().voiceReconnectingSince).toBeNull();
+
+      useVoiceStore.setState({ currentVoiceChannelId: "vc" });
+      useVoiceStore.getState().markVoiceReconnecting();
+      useVoiceStore.getState().leaveVoiceChannel();
+      expect(useVoiceStore.getState().voiceReconnectingSince).toBeNull();
     });
   });
 

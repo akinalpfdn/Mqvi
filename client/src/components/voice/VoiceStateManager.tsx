@@ -448,7 +448,14 @@ function VoiceStateManager() {
 
     // Restore mic and volumes after SDK internal reconnect.
     // RoomEvent.Reconnected fires when LiveKit reconnects without our intervention.
+    // The SDK's own reconnect attempts count as the connection coming back, for the voice panel and
+    // for the rejoin's window, which runs from here.
+    function handleReconnecting() {
+      useVoiceStore.getState().markVoiceReconnecting();
+    }
+
     function handleReconnected() {
+      useVoiceStore.getState().clearVoiceReconnecting();
       const { isMuted: currentMuted, inputMode: currentMode, isServerMuted: srvMuted } = useVoiceStore.getState();
       const shouldEnable = currentMode === "push_to_talk" ? false : (!currentMuted && !srvMuted);
 
@@ -506,11 +513,13 @@ function VoiceStateManager() {
     }
 
     room.on(RoomEvent.Connected, handleConnected);
+    room.on(RoomEvent.Reconnecting, handleReconnecting);
     room.on(RoomEvent.Reconnected, handleReconnected);
     room.on(RoomEvent.ParticipantPermissionsChanged, handleLocalPermissionsChanged);
 
     return () => {
       room.off(RoomEvent.Connected, handleConnected);
+      room.off(RoomEvent.Reconnecting, handleReconnecting);
       room.off(RoomEvent.Reconnected, handleReconnected);
       room.off(RoomEvent.ParticipantPermissionsChanged, handleLocalPermissionsChanged);
       initialSyncDone.current = false;
