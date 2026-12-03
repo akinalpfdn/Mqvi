@@ -168,13 +168,16 @@ export async function handleSystemEvent(
     }
 
     case "presence_update": {
-      const data = msg.d as { user_id: string; status: UserStatus };
+      const data = msg.d as { user_id: string; status: UserStatus; pref_status?: UserStatus };
       useMemberStore.getState().handlePresenceUpdate(data.user_id, data.status);
       // Sidebar friends list filters by status — without this update friends
       // appear stuck online/offline until the Friends tab is reopened.
       useFriendStore.getState().handlePresenceUpdate(data.user_id, data.status);
       const myId = useAuthStore.getState().user?.id;
       if (data.user_id === myId) {
+        // The pick rides only on the copy sent to this user's own devices; picked elsewhere, it
+        // still drives this device's picker and idle detection. Set first: the visible status wins.
+        if (data.pref_status) useAuthStore.getState().setManualStatus(data.pref_status);
         useAuthStore.getState().updateUser({ status: data.status });
       }
       return true;
@@ -217,7 +220,7 @@ export async function handleSystemEvent(
       useDMStore.getState().handleDMAuthorUpdate(updatedMember.id, authorPatch);
       const myUserId = useAuthStore.getState().user?.id;
       if (updatedMember.id === myUserId) {
-        useChannelStore.getState().fetchChannels();
+        useChannelStore.getState().refreshServerChannels(serverId);
       }
       return true;
     }
@@ -237,7 +240,7 @@ export async function handleSystemEvent(
       const role = msg.d as Role;
       useMemberStore.getState().handleRoleUpdate(serverId, role);
       useRoleStore.getState().handleRoleUpdate(serverId, role);
-      useChannelStore.getState().fetchChannels();
+      useChannelStore.getState().refreshServerChannels(serverId);
       return true;
     }
     case "role_delete": {
@@ -246,7 +249,7 @@ export async function handleSystemEvent(
       const roleId = (msg.d as { id: string }).id;
       useMemberStore.getState().handleRoleDelete(serverId, roleId);
       useRoleStore.getState().handleRoleDelete(serverId, roleId);
-      useChannelStore.getState().fetchChannels();
+      useChannelStore.getState().refreshServerChannels(serverId);
       return true;
     }
     case "roles_reorder": {
