@@ -345,19 +345,17 @@ function VoiceProvider({ children }: VoiceProviderProps) {
   // Read once per connection. LiveKit builds a new Room whenever its options change, so a mic or
   // share-quality change mid-call used to drop the whole call: the mic now moves with
   // switchActiveDevice (useSavedAudioDevices), and share encoding is given per share.
-  const audioCaptureDefaults: AudioCaptureOptions = useMemo(
-    () => {
-      const inputDevice = useVoiceStore.getState().inputDevice;
-      return {
-        channelCount: 1,
-        noiseSuppression: true,
-        autoGainControl: true,
-        echoCancellation: true,
-        ...(inputDevice ? { deviceId: inputDevice } : {}),
-      };
-    },
-    [isConnected]
-  );
+  const audioCaptureDefaults: AudioCaptureOptions | undefined = useMemo(() => {
+    if (!isConnected) return undefined;
+    const inputDevice = useVoiceStore.getState().inputDevice;
+    return {
+      channelCount: 1,
+      noiseSuppression: true,
+      autoGainControl: true,
+      echoCancellation: true,
+      ...(inputDevice ? { deviceId: inputDevice } : {}),
+    };
+  }, [isConnected]);
 
   // Attach E2EE config when passphrase + worker are available
   const roomOptions: RoomOptions | undefined = useMemo(() => {
