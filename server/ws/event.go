@@ -247,8 +247,11 @@ const (
 )
 
 // VoiceLeaveData — the call the app is leaving. Empty for clients before ownership: any call of theirs.
+// LeaveID names this leave: the app sends it over the websocket and over HTTP, and the server acts
+// on it once, so the copy that arrives second cannot end a call made in between.
 type VoiceLeaveData struct {
 	ChannelID string `json:"channel_id,omitempty"`
+	LeaveID   string `json:"leave_id,omitempty"`
 }
 
 // VoiceReplacedData names the call the app no longer holds.

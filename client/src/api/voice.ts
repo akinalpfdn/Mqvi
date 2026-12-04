@@ -22,10 +22,10 @@ export async function getVoiceToken(serverId: string, channelId: string) {
  * Leaves this app's call over HTTP: a leave sent into a half-open websocket is lost, this one is not.
  * Scoped to the call and the app, so a late one never ends a call made since.
  */
-export async function leaveVoiceSession(channelId: string, instanceId: string) {
+export async function leaveVoiceSession(channelId: string, instanceId: string, leaveId: string) {
   return apiClient<{ left: boolean }>(`/voice/leave`, {
     method: "POST",
-    body: { channel_id: channelId, instance_id: instanceId },
+    body: { channel_id: channelId, instance_id: instanceId, leave_id: leaveId },
   });
 }
 

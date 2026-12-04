@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 const h = vi.hoisted(() => ({ leaveVoiceSession: vi.fn() }));
 vi.mock("../../api/voice", () => ({ leaveVoiceSession: h.leaveVoiceSession }));
 vi.mock("../../utils/deviceId", () => ({ INSTANCE_ID: "app-1" }));
+vi.mock("../../utils/randomId", () => ({ randomId: () => "leave-1" }));
 
 import { announceVoiceLeave, replayVoiceLeave, forgetVoiceLeave, pendingVoiceLeave } from "./voiceLeaveOutbox";
 import { useVoiceStore } from "../voiceStore";
@@ -35,8 +36,8 @@ describe("a leave the app decided", () => {
     announceVoiceLeave("vc");
     await settle();
 
-    expect(wsSend).toHaveBeenCalledWith("voice_leave", { channel_id: "vc" });
-    expect(leavesOverHttp()).toEqual([["vc", "app-1"]]);
+    expect(wsSend).toHaveBeenCalledWith("voice_leave", { channel_id: "vc", leave_id: "leave-1" });
+    expect(leavesOverHttp()).toEqual([["vc", "app-1", "leave-1"]]);
     expect(pendingVoiceLeave()).toBeNull();
   });
 
@@ -49,8 +50,9 @@ describe("a leave the app decided", () => {
     replayVoiceLeave();
     await settle();
 
-    expect(leavesOverHttp()).toEqual([["vc", "app-1"], ["vc", "app-1"]]);
-    expect(wsSend).toHaveBeenLastCalledWith("voice_leave", { channel_id: "vc" });
+    // The same leave, so the server acts on it once whichever copy lands first.
+    expect(leavesOverHttp()).toEqual([["vc", "app-1", "leave-1"], ["vc", "app-1", "leave-1"]]);
+    expect(wsSend).toHaveBeenLastCalledWith("voice_leave", { channel_id: "vc", leave_id: "leave-1" });
     expect(pendingVoiceLeave()).toBeNull();
   });
 
@@ -92,7 +94,7 @@ describe("a leave the app decided", () => {
     announceVoiceLeave("vc");
     await settle();
 
-    expect(wsSend).toHaveBeenCalledWith("voice_leave", { channel_id: "vc" });
+    expect(wsSend).toHaveBeenCalledWith("voice_leave", { channel_id: "vc", leave_id: "leave-1" });
     expect(leavesOverHttp()).toHaveLength(0);
     expect(pendingVoiceLeave()).toBeNull();
   });

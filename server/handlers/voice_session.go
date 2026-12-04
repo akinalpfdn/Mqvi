@@ -13,7 +13,7 @@ import (
 
 // voiceSessionService is what VoiceSessionHandler needs of the voice service.
 type voiceSessionService interface {
-	LeaveVoice(userID, app, channelID string) bool
+	LeaveVoice(userID, app, channelID, leaveID string) bool
 	VoiceSelf(userID, app string) models.VoiceSelf
 }
 
@@ -45,11 +45,12 @@ func (h *VoiceSessionHandler) Leave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Both required: an unscoped leave would end whatever call the user is in, on any device.
-	if req.ChannelID == "" || req.InstanceID == "" || len(req.InstanceID) > models.MaxInstanceIDLength {
+	if req.ChannelID == "" || req.InstanceID == "" || len(req.InstanceID) > models.MaxInstanceIDLength ||
+		len(req.LeaveID) > models.MaxInstanceIDLength {
 		pkg.ErrorWithMessage(w, http.StatusBadRequest, "channel_id and instance_id are required")
 		return
 	}
-	left := h.voiceService.LeaveVoice(user.ID, req.InstanceID, req.ChannelID)
+	left := h.voiceService.LeaveVoice(user.ID, req.InstanceID, req.ChannelID, req.LeaveID)
 	pkg.JSON(w, http.StatusOK, map[string]bool{"left": left})
 }
 

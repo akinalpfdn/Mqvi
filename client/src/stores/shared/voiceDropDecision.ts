@@ -52,11 +52,13 @@ export type VoiceDropAction =
   | { action: "move"; target: VoiceMoveTarget };
 
 /**
- * decideAfterVoiceDrop for a server that says whose a call is (`ready.voice_ownership`). It asks
- * after a removal and after a duplicate identity — another app of the user connecting under the same
- * identity, which used to be rejoined blindly and took the call straight back (the device
- * ping-pong). A plain drop is rejoined without asking. Without the capability, or when the server
- * gives no answer, the decision is decideAfterVoiceDrop's.
+ * decideAfterVoiceDrop for a server that says whose a call is (`ready.voice_ownership`). It asks after
+ * every drop: a duplicate identity is another app of the user connecting under the same identity, and
+ * a phone waking up after another device took its call reads its own drop as a network one — either
+ * reconnecting blindly cut the other device off. The caller fetches the rejoin's token meanwhile, so
+ * the question costs no time. A plain drop the server cannot account for is rejoined (a restart
+ * forgets every call); a removal it cannot account for is not, as before. Without the capability, or
+ * with no answer, the decision is decideAfterVoiceDrop's.
  */
 export async function decideAfterVoiceDropOwned(params: {
   ownership: boolean;
@@ -66,12 +68,11 @@ export async function decideAfterVoiceDropOwned(params: {
   removedBySFU: boolean;
   duplicateIdentity: boolean;
 }): Promise<VoiceDropAction> {
-  const { ownership, channelId, removedBySFU, duplicateIdentity } = params;
+  const { ownership, channelId, removedBySFU } = params;
   const legacy = async (): Promise<VoiceDropAction> => ({
     action: await decideAfterVoiceDrop({ ...params, removedBySFU }),
   });
   if (!ownership) return legacy();
-  if (!removedBySFU && !duplicateIdentity) return { action: "rejoin" };
 
   let res;
   try {
@@ -81,7 +82,7 @@ export async function decideAfterVoiceDropOwned(params: {
   }
   if (!res.success || !res.data) return legacy();
 
-  return actionFromSelf(res.data, channelId);
+  return actionFromSelf(res.data, channelId, removedBySFU ? "drop" : "rejoin");
 }
 
 /**
@@ -92,19 +93,24 @@ export async function decideAfterVoiceDropOwned(params: {
 export async function decideAfterResync(channelId: string): Promise<VoiceDropAction> {
   try {
     const res = await getVoiceSelf(INSTANCE_ID);
-    if (res.success && res.data) return actionFromSelf(res.data, channelId);
+    // An end the server cannot name is re-asserted: a restart forgets every call, and this question
+    // can overtake the app's own re-register — dropping then would cut everyone off at each deploy.
+    if (res.success && res.data) return actionFromSelf(res.data, channelId, "rejoin");
   } catch {
     // no answer: as before
   }
   return { action: "rejoin" };
 }
 
-function actionFromSelf(self: VoiceSelf, channelId: string): VoiceDropAction {
+/** unknownEnd is what to do when the user is not in voice and the server cannot say why. */
+function actionFromSelf(self: VoiceSelf, channelId: string, unknownEnd: "rejoin" | "drop"): VoiceDropAction {
   if (self.owner === "other") return { action: "replaced" };
   if (self.owner === "this") {
     if (!self.channel_id || self.channel_id === channelId) return { action: "rejoin" };
     return { action: "move", target: { channelId: self.channel_id, serverId: self.server_id } };
   }
   // Not in voice: a call the server reaped as abandoned is rejoined; one ended on purpose is not.
-  return { action: self.ended === "reaped" ? "rejoin" : "drop" };
+  if (self.ended === "reaped") return { action: "rejoin" };
+  if (self.ended === "left" || self.ended === "removed") return { action: "drop" };
+  return { action: unknownEnd };
 }

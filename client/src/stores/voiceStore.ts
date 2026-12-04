@@ -193,6 +193,13 @@ type VoiceCoreActions = {
   refreshVoiceToken: (channelId: string) => Promise<VoiceTokenResponse | null>;
   /** refreshVoiceToken, saying why there is no token: a rejoin retries only a request that got no answer. */
   requestVoiceToken: (channelId: string) => Promise<TokenOutcome<VoiceTokenResponse>>;
+  /**
+   * requestVoiceToken without connecting: the token is returned, not written. A rejoin fetches it
+   * while it asks the server whose the call is, and connects only if the answer is "this app's".
+   */
+  fetchVoiceToken: (channelId: string) => Promise<TokenOutcome<VoiceTokenResponse>>;
+  /** Connects with a token fetched for channelId; false when the app left or moved since. */
+  applyVoiceToken: (channelId: string, token: VoiceTokenResponse) => boolean;
   /** Marks the voice connection as coming back, from now unless it already was; returns since when. */
   markVoiceReconnecting: () => number;
   clearVoiceReconnecting: () => void;
@@ -367,6 +374,28 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   requestVoiceToken: async (channelId: string) => {
+    const outcome = await get().fetchVoiceToken(channelId);
+    if (!("token" in outcome)) return outcome;
+    return get().applyVoiceToken(channelId, outcome.token) ? outcome : { failure: "left" };
+  },
+
+  applyVoiceToken: (channelId: string, token: VoiceTokenResponse) => {
+    // Left or moved while the token was fetched (a force disconnect, a force move): writing it
+    // now would connect the room again behind the user's back. connect follows the token alone.
+    if (get().currentVoiceChannelId !== channelId) return false;
+
+    // Hot-swap only connection credentials — keep all other state intact.
+    // This avoids the connect=false→true transition that causes LiveKitRoom
+    // to create multiple Room instances (the DUPLICATE_IDENTITY ping-pong).
+    set({
+      livekitUrl: token.url,
+      livekitToken: token.token,
+      e2eePassphrase: token.e2ee_passphrase ?? null,
+    });
+    return true;
+  },
+
+  fetchVoiceToken: async (channelId: string) => {
     try {
       const serverId = get().currentVoiceServerId ?? useServerStore.getState().activeServerId;
       if (!serverId) return { failure: "refused" };
@@ -377,22 +406,6 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       if (!response.success || !response.data) {
         return { failure: isTransientStatus(response.httpStatus) ? "transient" : "refused" };
       }
-
-      // Left or moved while the token was fetched (a force disconnect, a force move): writing it
-      // now would connect the room again behind the user's back. connect follows the token alone.
-      if (get().currentVoiceChannelId !== channelId) {
-        return { failure: "left" };
-      }
-
-      // Hot-swap only connection credentials — keep all other state intact.
-      // This avoids the connect=false→true transition that causes LiveKitRoom
-      // to create multiple Room instances (the DUPLICATE_IDENTITY ping-pong).
-      set({
-        livekitUrl: response.data.url,
-        livekitToken: response.data.token,
-        e2eePassphrase: response.data.e2ee_passphrase ?? null,
-      });
-
       return { token: response.data };
     } catch (err) {
       // No answer at all (offline, DNS, the auth refresh failing on the network).

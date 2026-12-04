@@ -340,16 +340,52 @@ func (s *voiceService) joined(userID, serverID string) {
 
 // LeaveChannel is a leave from a client that names no app or call: whatever call the user is in.
 func (s *voiceService) LeaveChannel(userID string) error {
-	s.LeaveVoice(userID, "", "")
+	s.LeaveVoice(userID, "", "", "")
 	return nil
+}
+
+// maxSeenLeaves bounds the leave ids kept per user; an honest app has one or two in flight.
+const maxSeenLeaves = 16
+
+// firstSightOfLeaveLocked records leaveID for userID and reports whether it is new. An empty id is
+// a client before leave ids, always new. Caller holds s.mu.
+func (s *voiceService) firstSightOfLeaveLocked(userID, leaveID string, now time.Time) bool {
+	if leaveID == "" {
+		return true
+	}
+	seen := s.seenLeaves[userID]
+	if _, ok := seen[leaveID]; ok {
+		return false
+	}
+	if seen == nil {
+		seen = make(map[string]time.Time)
+		s.seenLeaves[userID] = seen
+	}
+	if len(seen) >= maxSeenLeaves {
+		oldest, oldestAt := "", now
+		for id, at := range seen {
+			if at.Before(oldestAt) {
+				oldest, oldestAt = id, at
+			}
+		}
+		delete(seen, oldest)
+	}
+	seen[leaveID] = now
+	return true
 }
 
 // LeaveVoice ends userID's call when app may act on it (see sameApp) and, if channelID is named, the
 // call is there. Anything else is a leave that arrived late — another app took the call over, or the
-// user moved on — and leaving then would end a call this app no longer has. A join still waiting to
-// be decided is left too, if it is this app's. Returns whether a call ended.
-func (s *voiceService) LeaveVoice(userID, app, channelID string) bool {
+// user moved on — and leaving then would end a call this app no longer has. leaveID is acted on once:
+// a leave comes over the websocket and over HTTP, and the copy arriving second — after the user came
+// straight back to the same channel — must not end the new call. A join still waiting to be decided
+// is left too, if it is this app's. Returns whether a call ended.
+func (s *voiceService) LeaveVoice(userID, app, channelID, leaveID string) bool {
 	s.mu.Lock()
+	if !s.firstSightOfLeaveLocked(userID, leaveID, time.Now()) {
+		s.mu.Unlock()
+		return false
+	}
 	s.cancelDeferredJoinOfLocked(userID, app)
 	s.mu.Unlock()
 	left := s.leaveWhere(userID, models.VoiceEndLeft, func(st *models.VoiceState) bool {
@@ -390,11 +426,21 @@ type endedCall struct {
 	at   time.Time
 }
 
-// pruneEndedCallsLocked forgets ends older than voiceEndMemory. Caller holds s.mu.
+// pruneEndedCallsLocked forgets ends, and leave ids, older than voiceEndMemory. Caller holds s.mu.
 func (s *voiceService) pruneEndedCallsLocked(now time.Time) {
 	for userID, e := range s.endedCalls {
 		if now.Sub(e.at) >= voiceEndMemory {
 			delete(s.endedCalls, userID)
+		}
+	}
+	for userID, seen := range s.seenLeaves {
+		for id, at := range seen {
+			if now.Sub(at) >= voiceEndMemory {
+				delete(seen, id)
+			}
+		}
+		if len(seen) == 0 {
+			delete(s.seenLeaves, userID)
 		}
 	}
 }

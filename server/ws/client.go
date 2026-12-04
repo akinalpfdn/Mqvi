@@ -415,7 +415,7 @@ func (c *Client) handleVoiceLeave(event Event) {
 			return
 		}
 	}
-	c.hub.onVoiceLeave(c.userID, c.instanceID, data.ChannelID)
+	c.hub.onVoiceLeave(c.userID, c.instanceID, data.ChannelID, data.LeaveID)
 }
 
 func (c *Client) handleVoiceActivity() {

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -305,7 +306,7 @@ func TestOwnership_LeaveEndsOnlyThisAppsCallThere(t *testing.T) {
 		h := newAudienceHarness(t)
 		h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
 
-		left := h.svc.LeaveVoice("insider", c.app, c.channelID)
+		left := h.svc.LeaveVoice("insider", c.app, c.channelID, "")
 
 		inVoice := h.svc.GetUserVoiceState("insider") != nil
 		if left != c.wantLeft || inVoice == c.wantLeft {
@@ -319,7 +320,7 @@ func TestOwnership_AStaleAppsLeaveDoesNotEndTheNewCall(t *testing.T) {
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
 	h.joinFrom("insider", openCh, appPC, ws.VoiceIntentJoin)
 
-	if h.svc.LeaveVoice("insider", appPhone, openCh) {
+	if h.svc.LeaveVoice("insider", appPhone, openCh, "") {
 		t.Fatal("the phone's late leave ended the PC's call")
 	}
 	if h.svc.GetUserVoiceState("insider") == nil {
@@ -356,7 +357,7 @@ func TestOwnership_AnotherAppsLeaveKeepsThisAppsDeferredJoin(t *testing.T) {
 	h.svc.deferredJoins["insider"] = deferredJoin{gen: 1, channelID: openCh, app: appPhone}
 	h.svc.mu.Unlock()
 
-	h.svc.LeaveVoice("insider", appPC, "")
+	h.svc.LeaveVoice("insider", appPC, "", "")
 
 	h.svc.mu.Lock()
 	_, kept := h.svc.deferredJoins["insider"]
@@ -365,7 +366,7 @@ func TestOwnership_AnotherAppsLeaveKeepsThisAppsDeferredJoin(t *testing.T) {
 		t.Fatal("another app's leave cancelled the phone's join")
 	}
 
-	h.svc.LeaveVoice("insider", appPhone, "")
+	h.svc.LeaveVoice("insider", appPhone, "", "")
 
 	h.svc.mu.Lock()
 	_, kept = h.svc.deferredJoins["insider"]
@@ -453,7 +454,7 @@ func TestOwnership_SelfNamesTheCall(t *testing.T) {
 func TestOwnership_SelfSaysTheUserLeft(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
-	h.svc.LeaveVoice("insider", appPhone, openCh)
+	h.svc.LeaveVoice("insider", appPhone, openCh, "")
 
 	if got := h.svc.VoiceSelf("insider", appPhone).Ended; got != models.VoiceEndLeft {
 		t.Fatalf("ended = %q, want left", got)
@@ -488,7 +489,7 @@ func TestOwnership_SelfSaysTheCallWasReaped(t *testing.T) {
 func TestOwnership_SelfForgetsTheEndOfAnOldCall(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
-	h.svc.LeaveVoice("insider", appPhone, openCh)
+	h.svc.LeaveVoice("insider", appPhone, openCh, "")
 	h.svc.mu.Lock()
 	h.svc.endedCalls["insider"] = endedCall{kind: models.VoiceEndLeft, at: time.Now().Add(-voiceEndMemory)}
 	h.svc.mu.Unlock()
@@ -501,9 +502,9 @@ func TestOwnership_SelfForgetsTheEndOfAnOldCall(t *testing.T) {
 func TestOwnership_ANewCallForgetsHowTheLastEnded(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
-	h.svc.LeaveVoice("insider", appPhone, openCh)
+	h.svc.LeaveVoice("insider", appPhone, openCh, "")
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
-	h.svc.LeaveVoice("insider", appPhone, "")
+	h.svc.LeaveVoice("insider", appPhone, "", "")
 
 	h.svc.mu.Lock()
 	h.svc.endedCalls["insider"] = endedCall{kind: models.VoiceEndReaped, at: time.Now()}
@@ -515,5 +516,46 @@ func TestOwnership_ANewCallForgetsHowTheLastEnded(t *testing.T) {
 	h.svc.mu.Unlock()
 	if remembered {
 		t.Fatal("a new call kept the end of the last one")
+	}
+}
+
+// A leave comes over the websocket and over HTTP. The user leaving and coming straight back to the
+// same channel must not lose the new call to the copy that arrived second.
+func TestOwnership_ALeaveIsActedOnOnce(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+
+	if !h.svc.LeaveVoice("insider", appPhone, openCh, "leave-1") {
+		t.Fatal("the first copy did not end the call")
+	}
+	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+
+	if h.svc.LeaveVoice("insider", appPhone, openCh, "leave-1") {
+		t.Fatal("the second copy of an earlier leave ended the call made since")
+	}
+	if h.svc.GetUserVoiceState("insider") == nil {
+		t.Fatal("the new call is gone")
+	}
+	if !h.svc.LeaveVoice("insider", appPhone, openCh, "leave-2") {
+		t.Fatal("a new leave did not end the call")
+	}
+}
+
+func TestOwnership_LeaveIDsAreBoundedAndForgotten(t *testing.T) {
+	h := newAudienceHarness(t)
+	for i := 0; i < maxSeenLeaves+5; i++ {
+		h.svc.LeaveVoice("insider", appPhone, openCh, fmt.Sprintf("leave-%d", i))
+	}
+	h.svc.mu.Lock()
+	kept := len(h.svc.seenLeaves["insider"])
+	h.svc.pruneEndedCallsLocked(time.Now().Add(voiceEndMemory))
+	_, remembered := h.svc.seenLeaves["insider"]
+	h.svc.mu.Unlock()
+
+	if kept != maxSeenLeaves {
+		t.Fatalf("kept %d leave ids, want %d", kept, maxSeenLeaves)
+	}
+	if remembered {
+		t.Fatal("leave ids outlived voiceEndMemory")
 	}
 }

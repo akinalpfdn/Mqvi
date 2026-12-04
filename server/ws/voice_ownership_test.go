@@ -57,21 +57,24 @@ func TestVoiceLeave_SaysWhichAppAndCall(t *testing.T) {
 		name        string
 		data        any
 		wantChannel string
+		wantLeave   string
 	}{
-		{"a leave naming its call", VoiceLeaveData{ChannelID: "vc"}, "vc"},
-		{"a client before ownership, empty payload", map[string]any{}, ""},
-		{"a client before ownership, no payload", nil, ""},
+		{"a leave naming its call", VoiceLeaveData{ChannelID: "vc", LeaveID: "l1"}, "vc", "l1"},
+		{"a client before ownership, empty payload", map[string]any{}, "", ""},
+		{"a client before ownership, no payload", nil, "", ""},
 	}
 	for _, tc := range cases {
 		h := newHub()
-		var calls [][3]string
-		h.onVoiceLeave = func(userID, app, channelID string) { calls = append(calls, [3]string{userID, app, channelID}) }
+		var calls [][4]string
+		h.onVoiceLeave = func(userID, app, channelID, leaveID string) {
+			calls = append(calls, [4]string{userID, app, channelID, leaveID})
+		}
 		c := join(h, "u1", nil, nil)
 		c.hub, c.instanceID = h, "phone"
 
 		c.handleVoiceLeave(Event{Op: OpVoiceLeave, Data: tc.data})
 
-		if len(calls) != 1 || calls[0] != [3]string{"u1", "phone", tc.wantChannel} {
+		if len(calls) != 1 || calls[0] != [4]string{"u1", "phone", tc.wantChannel, tc.wantLeave} {
 			t.Errorf("%s: the service saw %v", tc.name, calls)
 		}
 	}

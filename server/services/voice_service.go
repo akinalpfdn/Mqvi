@@ -99,7 +99,7 @@ type VoiceService interface {
 	// JoinVoice is a voice_join: a join takes the call over from another app of the user, a re-assert
 	// never does. LeaveVoice ends the call only for the app holding it, and only in channelID if named.
 	JoinVoice(join ws.VoiceJoin) error
-	LeaveVoice(userID, app, channelID string) bool
+	LeaveVoice(userID, app, channelID, leaveID string) bool
 	// VoiceSelf is the user's call as one app of theirs sees it: where, and whether it is that app's.
 	VoiceSelf(userID, app string) models.VoiceSelf
 	// DisconnectUserFromServer and DisconnectUserFromChannel remove the user from voice only while
@@ -223,6 +223,8 @@ type voiceService struct {
 
 	// userID -> how and when their last call ended, for VoiceSelf (VoiceEndMemory). Guarded by mu.
 	endedCalls map[string]endedCall
+	// userID -> leave id -> when first seen: a leave is acted on once (see LeaveVoice). Guarded by mu.
+	seenLeaves map[string]map[string]time.Time
 
 	// userID -> the background try of a join that could not be decided (see deferJoin). Guarded by mu.
 	deferredJoins   map[string]deferredJoin
@@ -271,6 +273,7 @@ func NewVoiceService(
 		roomNameStore:      roomNameStore,
 		deferredJoins:      make(map[string]deferredJoin),
 		endedCalls:         make(map[string]endedCall),
+		seenLeaves:         make(map[string]map[string]time.Time),
 		joinRetryDelays:    defaultJoinRetryDelays,
 	}
 	s.egress = newVoiceEgress(hub, serverOnline, visibility, urlSigner, func(message string, metadata map[string]string) {

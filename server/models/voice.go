@@ -59,9 +59,10 @@ const (
 type VoiceLeaveRequest struct {
 	ChannelID  string `json:"channel_id"`
 	InstanceID string `json:"instance_id"`
+	LeaveID    string `json:"leave_id"` // the same leave's id as its websocket copy
 }
 
-// MaxInstanceIDLength bounds an app id, as the websocket handshake does.
+// MaxInstanceIDLength bounds an app id, as the websocket handshake does, and a leave id.
 const MaxInstanceIDLength = 64
 
 type VoiceTokenRequest struct {

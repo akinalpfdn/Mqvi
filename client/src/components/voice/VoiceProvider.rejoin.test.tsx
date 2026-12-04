@@ -66,7 +66,8 @@ const ME = "me";
 const wsSend = vi.fn();
 const leaveVoiceChannel = vi.fn();
 const handleForceDisconnect = vi.fn();
-const requestVoiceToken = vi.fn();
+// The rejoin's token is fetched apart from connecting with it (the server is asked meanwhile).
+const fetchVoiceToken = vi.fn();
 
 beforeEach(() => {
   h.nativeVoice = false;
@@ -79,7 +80,7 @@ beforeEach(() => {
   wsSend.mockReset();
   leaveVoiceChannel.mockReset();
   handleForceDisconnect.mockReset();
-  requestVoiceToken.mockReset().mockResolvedValue({ token: { token: "new", url: "wss://lk" } });
+  fetchVoiceToken.mockReset().mockResolvedValue({ token: { token: "new", url: "wss://lk" } });
   // Fixture: the drop decision reads only the id.
   useAuthStore.setState({ user: { id: ME } as unknown as User });
   useVoiceStore.setState({
@@ -93,7 +94,7 @@ beforeEach(() => {
     _wsSend: wsSend,
     leaveVoiceChannel,
     handleForceDisconnect,
-    requestVoiceToken,
+    fetchVoiceToken,
   });
 });
 
@@ -172,7 +173,7 @@ describe("a LiveKit drop while in voice (web)", () => {
   });
 
   it("should give up with a notice when the new token is refused", async () => {
-    requestVoiceToken.mockResolvedValue({ failure: "refused" });
+    fetchVoiceToken.mockResolvedValue({ failure: "refused" });
     render(<VoiceProvider>{null}</VoiceProvider>);
 
     act(() => h.room.onDisconnected?.(undefined));
@@ -262,12 +263,47 @@ describe("a drop against a server that says whose the call is", () => {
   }
 
   it("should re-register a rejoin as a re-assert", async () => {
+    serverSays({ owner: "this", channel_id: "vc" });
     render(<VoiceProvider>{null}</VoiceProvider>);
 
     act(() => h.room.onDisconnected?.(undefined));
 
     await vi.waitFor(() => expect(wsSend).toHaveBeenCalledWith("voice_join", { channel_id: "vc", intent: "reassert" }));
-    expect(h.getVoiceSelf).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().livekitToken).toBe("new");
+  });
+
+  // A phone waking after the PC took its call reads its own drop as a network one. Reconnecting
+  // blindly cut the PC off for a moment; it now asks first and never connects.
+  it("should never connect after a plain drop when another device holds the call", async () => {
+    serverSays({ owner: "other", channel_id: "vc" });
+    render(<VoiceProvider>{null}</VoiceProvider>);
+
+    act(() => h.room.onDisconnected?.(undefined));
+
+    await vi.waitFor(() => expect(useVoiceStore.getState().wasReplaced).toBe(true));
+    expect(useVoiceStore.getState().livekitToken).not.toBe("new");
+    expect(rejoinsSent()).toEqual([]);
+  });
+
+  it("should ask and fetch the token at once", async () => {
+    h.getVoiceSelf.mockReturnValue(new Promise(() => {}));
+    render(<VoiceProvider>{null}</VoiceProvider>);
+
+    act(() => h.room.onDisconnected?.(undefined));
+
+    await vi.waitFor(() => expect(fetchVoiceToken).toHaveBeenCalledWith("vc"));
+    expect(h.getVoiceSelf).toHaveBeenCalledTimes(1);
+    expect(useVoiceStore.getState().livekitToken).toBe("live");
+  });
+
+  // A restart forgets every call; a plain drop it cannot account for is rejoined, as before.
+  it("should rejoin a plain drop the server cannot account for", async () => {
+    serverSays({ owner: "none" });
+    render(<VoiceProvider>{null}</VoiceProvider>);
+
+    act(() => h.room.onDisconnected?.(undefined));
+
+    await vi.waitFor(() => expect(rejoinsSent()).toEqual(["vc"]));
   });
 
   it("should let the call go, sending no leave, when another device of the user took it", async () => {
@@ -313,13 +349,16 @@ describe("a drop against a server that says whose the call is", () => {
   });
 
   it("should tell the server when it gives the call up because no token can be had", async () => {
-    requestVoiceToken.mockResolvedValue({ failure: "refused" });
+    serverSays({ owner: "this", channel_id: "vc" });
+    fetchVoiceToken.mockResolvedValue({ failure: "refused" });
     render(<VoiceProvider>{null}</VoiceProvider>);
 
     act(() => h.room.onDisconnected?.(undefined));
 
     await vi.waitFor(() => expect(leaveVoiceChannel).toHaveBeenCalledTimes(1));
-    expect(leavesSent()).toEqual([["voice_leave", { channel_id: "vc" }]]);
-    await vi.waitFor(() => expect(h.leaveVoiceSession).toHaveBeenCalledWith("vc", expect.any(String)));
+    expect(leavesSent()).toEqual([["voice_leave", { channel_id: "vc", leave_id: expect.any(String) }]]);
+    await vi.waitFor(() =>
+      expect(h.leaveVoiceSession).toHaveBeenCalledWith("vc", expect.any(String), leavesSent()[0][1].leave_id)
+    );
   });
 });

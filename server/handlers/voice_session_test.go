@@ -18,12 +18,12 @@ import (
 // "whose call is this" after a drop. Only the caller's call, always scoped to an app.
 
 type voiceSessionStub struct {
-	leaves [][3]string
+	leaves [][4]string
 	selfOf [][2]string
 }
 
-func (s *voiceSessionStub) LeaveVoice(userID, app, channelID string) bool {
-	s.leaves = append(s.leaves, [3]string{userID, app, channelID})
+func (s *voiceSessionStub) LeaveVoice(userID, app, channelID, leaveID string) bool {
+	s.leaves = append(s.leaves, [4]string{userID, app, channelID, leaveID})
 	return true
 }
 
@@ -42,12 +42,12 @@ func TestVoiceSessionLeave_EndsTheCallersCallForThatAppAndChannel(t *testing.T) 
 	rec := httptest.NewRecorder()
 
 	h.Leave(rec, asCaller(httptest.NewRequest(http.MethodPost, "/api/voice/leave",
-		strings.NewReader(`{"channel_id":"vc","instance_id":"phone"}`))))
+		strings.NewReader(`{"channel_id":"vc","instance_id":"phone","leave_id":"l1"}`))))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200", rec.Code)
 	}
-	if len(svc.leaves) != 1 || svc.leaves[0] != [3]string{"caller", "phone", "vc"} {
+	if len(svc.leaves) != 1 || svc.leaves[0] != [4]string{"caller", "phone", "vc", "l1"} {
 		t.Fatalf("the service saw %v", svc.leaves)
 	}
 }

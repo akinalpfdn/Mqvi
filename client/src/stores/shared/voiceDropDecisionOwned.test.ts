@@ -35,9 +35,27 @@ beforeEach(() => {
 });
 
 describe("decideAfterVoiceDropOwned", () => {
-  it("should rejoin a plain drop without asking", async () => {
-    expect(await decideAfterVoiceDropOwned({ ...removal, removedBySFU: false })).toEqual({ action: "rejoin" });
-    expect(self).not.toHaveBeenCalled();
+  const plainDrop = { ...removal, removedBySFU: false };
+
+  // A phone waking after another device took its call sees a plain drop too.
+  it("should ask after a plain drop as well", async () => {
+    serverSays({ owner: "other", channel_id: "vc" });
+    expect(await decideAfterVoiceDropOwned(plainDrop)).toEqual({ action: "replaced" });
+  });
+
+  it("should rejoin a plain drop the server cannot account for", async () => {
+    serverSays({ owner: "none" });
+    expect(await decideAfterVoiceDropOwned(plainDrop)).toEqual({ action: "rejoin" });
+  });
+
+  it("should rejoin a plain drop when the server gives no answer", async () => {
+    self.mockResolvedValue({ success: false, error: "offline" });
+    expect(await decideAfterVoiceDropOwned(plainDrop)).toEqual({ action: "rejoin" });
+  });
+
+  it("should drop a plain drop whose call was ended on purpose", async () => {
+    serverSays({ owner: "none", ended: "removed" });
+    expect(await decideAfterVoiceDropOwned(plainDrop)).toEqual({ action: "drop" });
   });
 
   it("should ask this app's question, naming the app", async () => {

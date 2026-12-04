@@ -131,6 +131,25 @@ describe("a resync that does not show this app in its call", () => {
     expect(sendVoiceJoin).not.toHaveBeenCalled();
   });
 
+  // A server restart forgets every call; the question can also overtake the app's own re-register.
+  it("should re-assert a call the server cannot say ended", async () => {
+    serverSays({ owner: "none" });
+
+    await resync([]);
+
+    await vi.waitFor(() => expect(sendVoiceJoin).toHaveBeenCalledWith("c1", "reassert"));
+    expect(teardown).not.toHaveBeenCalled();
+  });
+
+  it("should end a call the user left from another app meanwhile", async () => {
+    serverSays({ owner: "none", ended: "left" });
+
+    await resync([]);
+
+    await vi.waitFor(() => expect(teardown).toHaveBeenCalledTimes(1));
+    expect(sendVoiceJoin).not.toHaveBeenCalled();
+  });
+
   it("should re-assert as before when the server gives no answer", async () => {
     api.getVoiceSelf.mockResolvedValue({ success: false, error: "offline" });
 
