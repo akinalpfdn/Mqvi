@@ -34,10 +34,9 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
 
         Task { @MainActor in
+            let room = Room(delegate: self)
+            self.room = room
             do {
-                let room = Room(delegate: self)
-                self.room = room
-
                 // Configure for screen share — broadcast capture mode (ReplayKit extension)
                 let roomOptions = RoomOptions(
                     defaultScreenShareCaptureOptions: ScreenShareCaptureOptions(
@@ -47,13 +46,29 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 )
 
                 try await room.connect(url: url, token: token, roomOptions: roomOptions)
+                // stop() during the connect disconnected this room and let it go.
+                guard self.room === room else {
+                    await room.disconnect()
+                    call.reject("Screen share was stopped before it started", "CANCELLED")
+                    return
+                }
 
                 // Enable screen share — this triggers the system broadcast picker
                 try await room.localParticipant.setScreenShare(enabled: true)
+                guard self.room === room else {
+                    await room.disconnect()
+                    call.reject("Screen share was stopped before it started", "CANCELLED")
+                    return
+                }
                 self.isScreenSharing = true
 
                 call.resolve(["started": true])
             } catch {
+                // Only this start's room: after a stop and a newer start, self.room is someone else's.
+                guard self.room === room else {
+                    call.reject("Screen share was stopped before it started", "CANCELLED")
+                    return
+                }
                 self.cleanup()
                 call.reject("Failed to start screen share: \(error.localizedDescription)")
             }

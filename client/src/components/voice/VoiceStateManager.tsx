@@ -191,8 +191,12 @@ function VoiceStateManager() {
     }, { once: true });
   }, [localParticipant]);
 
-  /** Set while a quality restart takes the browser share's track down and up again. */
+  /**
+   * Set while a quality restart takes the browser share's track down and up again. The ref is for
+   * the unpublish handler, which runs before React re-renders; the state holds presence up meanwhile.
+   */
   const shareRestartingRef = useRef(false);
+  const [isShareRestarting, setShareRestarting] = useState(false);
   const [shareRestarts] = useState(() =>
     createShareRestartQueue((err: unknown) => {
       console.error("[VoiceStateManager] Failed to restart the share at the new quality:", err);
@@ -219,6 +223,7 @@ function VoiceStateManager() {
         publishBrowserShare: () => publishBrowserShare(() => !useVoiceStore.getState().isStreaming),
         setRestarting: (restarting) => {
           shareRestartingRef.current = restarting;
+          setShareRestarting(restarting);
         },
         endBrowserShare: () => {
           reportShareStoppedItself("start_failed", null, "quality restart");
@@ -266,7 +271,12 @@ function VoiceStateManager() {
           }
 
           await startNativeScreenShare(response.data.url, response.data.token);
-          if (!cancelled) sharePublishedAtRef.current = Date.now();
+          if (cancelled) {
+            // Stopped, or the call left, while the system prompt was up: the stop found no room yet.
+            if (!useVoiceStore.getState().isStreaming) await stopNativeScreenShare();
+            return;
+          }
+          sharePublishedAtRef.current = Date.now();
         } else {
           await publishBrowserShare(() => cancelled);
         }
@@ -328,7 +338,9 @@ function VoiceStateManager() {
   // while they were still reading window titles in the picker — and told them again that it
   // stopped if the picker was cancelled.
   const isSharing = isStreaming || isNativeCapturing;
-  const isSharePublished = isScreenShareEnabled || isNativeCapturing;
+  // A quality restart's moment without a video track is not the share stopping: presence ending it
+  // would drop every viewer.
+  const isSharePublished = isScreenShareEnabled || isNativeCapturing || isShareRestarting;
 
   // Screen share audio (Electron). Scoped to the picked source by the native capture: a shared
   // window contributes only its own audio — not the film playing next to it — while a shared
@@ -941,6 +953,9 @@ function VoiceStateManager() {
   // Without this, watchingScreenShares keeps the entry → grid stays in compact
   // mode (icons stuck top-aligned + small) even though no share is visible.
   useEffect(() => {
+    // A participant that leaves unpublishes each track first (TrackUnpublished), so this also
+    // covers a sharer or a `{id}_ss` helper leaving. A sharer's own participant leaving says nothing
+    // about a helper share, which goes on under `{id}_ss`.
     function handleRemoteTrackUnpublished(
       publication: RemoteTrackPublication,
       participant: RemoteParticipant
@@ -949,15 +964,9 @@ function VoiceStateManager() {
       shareWatchGrace.shareGone(resolveUserId(participant.identity));
     }
 
-    function handleParticipantDisconnected(participant: RemoteParticipant) {
-      shareWatchGrace.shareGone(resolveUserId(participant.identity));
-    }
-
     room.on(RoomEvent.TrackUnpublished, handleRemoteTrackUnpublished);
-    room.on(RoomEvent.ParticipantDisconnected, handleParticipantDisconnected);
     return () => {
       room.off(RoomEvent.TrackUnpublished, handleRemoteTrackUnpublished);
-      room.off(RoomEvent.ParticipantDisconnected, handleParticipantDisconnected);
     };
   }, [room, shareWatchGrace]);
 

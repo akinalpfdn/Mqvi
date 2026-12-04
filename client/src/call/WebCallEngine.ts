@@ -591,7 +591,20 @@ export class WebCallEngine implements CallMediaEngine {
     replacement.enabled = this.micEnabled;
     // Swapping the outgoing track needs no renegotiation.
     const sender = this.pc?.getSenders().find((s) => s.track === ended || s.track?.kind === "audio");
-    await sender?.replaceTrack(replacement);
+    try {
+      await sender?.replaceTrack(replacement);
+    } catch (err) {
+      replacement.stop();
+      if (this.closed) return;
+      console.error("[p2p] Could not send the replacement microphone:", err);
+      this.events.onMicrophoneLost?.();
+      return;
+    }
+    // Ended while the swap was in flight: close() stopped what it found, which may not be this one.
+    if (this.closed) {
+      replacement.stop();
+      return;
+    }
     this.localStream?.removeTrack(ended);
     this.localStream?.addTrack(replacement);
     this.watchMicrophone(replacement);

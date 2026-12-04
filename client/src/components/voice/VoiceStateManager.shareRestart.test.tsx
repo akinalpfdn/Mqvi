@@ -2,16 +2,22 @@
  * A share-quality change restarts the share in place, run through the real VoiceStateManager and its
  * LiveKit event handlers. The room is a fake that emits what LiveKit emits: unpublishing a local
  * track fires LocalTrackUnpublished, and setScreenShareEnabled(false) also unpublishes the share's
- * audio. Before, the restart's own unpublish read as the share ending: the share stopped, its audio
- * went, a false "unpublished" stop was reported, and viewers were dropped from watching.
+ * audio, and useLocalParticipant's isScreenShareEnabled follows the publications as LiveKit's does.
+ * Before, the restart's own unpublish read as the share ending: the share stopped, its audio went, a
+ * false "unpublished" stop was reported, and presence told the server the share was off, which
+ * dropped every viewer.
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, render, waitFor } from "@testing-library/react";
 import { RoomEvent, Track, ConnectionState } from "livekit-client";
 
 const h = vi.hoisted(() => ({
   room: null as unknown as FakeRoom,
   reportScreenShareStop: vi.fn(),
+  capacitor: false,
+  getScreenShareToken: vi.fn(),
+  startNativeScreenShare: vi.fn(),
+  stopNativeScreenShare: vi.fn(),
 }));
 
 type Listener = (...args: unknown[]) => void;
@@ -43,6 +49,8 @@ class FakeLocalParticipant extends Emitter {
   isSpeaking = false;
   isMicrophoneEnabled = false;
   pubs = new Map<Track.Source, FakePub>();
+  /** useLocalParticipant's subscription: it re-renders on LocalTrackPublished/Unpublished. */
+  onShareChange: (() => void) | null = null;
   private room: FakeRoom;
   constructor(room: FakeRoom) {
     super();
@@ -58,7 +66,10 @@ class FakeLocalParticipant extends Emitter {
   publishTrack = vi.fn(async () => undefined);
   setScreenShareEnabled = vi.fn(async (on: boolean, capture?: { resolution?: { width: number } }) => {
     if (on) {
+      // getDisplayMedia takes a moment; React renders in between, as it does for real.
+      await new Promise((resolve) => setTimeout(resolve, 20));
       this.pubs.set(Track.Source.ScreenShare, pub(Track.Source.ScreenShare, capture?.resolution?.width));
+      this.onShareChange?.();
       return;
     }
     // LiveKit: a screen share cannot be muted, so it is unpublished — and its audio with it.
@@ -72,6 +83,7 @@ class FakeLocalParticipant extends Emitter {
       if (p.track !== track) continue;
       this.pubs.delete(source);
       this.room.emit(RoomEvent.LocalTrackUnpublished, p, this);
+      this.onShareChange?.();
     }
   });
 }
@@ -86,10 +98,23 @@ function pub(source: Track.Source, width?: number): FakePub {
   return { source, width, track: { mediaStreamTrack: { addEventListener: () => {} } } };
 }
 
-vi.mock("@livekit/components-react", () => ({
-  useRoomContext: () => h.room,
-  useLocalParticipant: () => ({ localParticipant: h.room.localParticipant, isScreenShareEnabled: false }),
-}));
+vi.mock("@livekit/components-react", async () => {
+  const React = await import("react");
+  return {
+    useRoomContext: () => h.room,
+    useLocalParticipant: () => {
+      const lp = h.room.localParticipant;
+      const [isScreenShareEnabled, setEnabled] = React.useState(lp.isScreenShareEnabled);
+      React.useEffect(() => {
+        lp.onShareChange = () => setEnabled(lp.isScreenShareEnabled);
+        return () => {
+          lp.onShareChange = null;
+        };
+      }, [lp]);
+      return { localParticipant: lp, isScreenShareEnabled };
+    },
+  };
+});
 vi.mock("../../hooks/usePushToTalk", () => ({ usePushToTalk: () => {} }));
 vi.mock("../../hooks/useMicProcessor", () => ({
   useMicProcessor: () => ({ processorRef: { current: null }, currentKind: "none" }),
@@ -104,12 +129,19 @@ vi.mock("../../audio/GtcrnProcessor", () => ({ GtcrnProcessor: class {} }));
 vi.mock("../../audio/VadGateProcessor", () => ({ VadGateProcessor: class {} }));
 vi.mock("../../utils/constants", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/constants")>()),
-  isElectron: () => true,
-  isCapacitor: () => false,
+  isElectron: () => !h.capacitor,
+  isCapacitor: () => h.capacitor,
 }));
 vi.mock("../../api/voice", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/voice")>()),
   reportScreenShareStop: h.reportScreenShareStop,
+  getScreenShareToken: h.getScreenShareToken,
+}));
+vi.mock("../../utils/nativePlugins", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/nativePlugins")>()),
+  startNativeScreenShare: h.startNativeScreenShare,
+  stopNativeScreenShare: h.stopNativeScreenShare,
+  onNativeScreenShareStopped: async () => () => {},
 }));
 
 import VoiceStateManager from "./VoiceStateManager";
@@ -119,7 +151,11 @@ const wsSend = vi.fn();
 
 beforeEach(() => {
   h.room = new FakeRoom();
+  h.capacitor = false;
   h.reportScreenShareStop.mockReset();
+  h.getScreenShareToken.mockReset();
+  h.startNativeScreenShare.mockReset();
+  h.stopNativeScreenShare.mockReset().mockResolvedValue(undefined);
   wsSend.mockReset();
   Object.defineProperty(window, "electronAPI", {
     configurable: true,
@@ -174,6 +210,22 @@ describe("restarting a browser share at a new quality", () => {
     expect(lp.getTrackPublication(Track.Source.ScreenShareAudio)).toBeDefined();
   });
 
+  // The server clears a share's viewers when presence says it stopped.
+  it("should never tell the server the share stopped while it restarts", async () => {
+    const lp = await sharing();
+    await waitFor(() =>
+      expect(wsSend).toHaveBeenCalledWith("voice_state_update_request", expect.objectContaining({ is_streaming: true }))
+    );
+
+    act(() => useVoiceStore.setState({ screenShareQuality: "1080p" }));
+
+    await waitFor(() => expect(lp.getTrackPublication(Track.Source.ScreenShare)?.width).toBe(1920));
+    expect(wsSend).not.toHaveBeenCalledWith(
+      "voice_state_update_request",
+      expect.objectContaining({ is_streaming: false })
+    );
+  });
+
   it("should not report the restart as the share stopping by itself", async () => {
     const lp = await sharing();
 
@@ -215,13 +267,16 @@ describe("watching a share that restarts", () => {
     expect(back.publication.setSubscribed).toHaveBeenCalledWith(true);
   });
 
+  // LiveKit unpublishes a leaving participant's tracks before it says the participant left.
   it("should keep watching across a helper restart, which replaces the {id}_ss participant", () => {
     watchingBob(true);
     render(<VoiceStateManager />);
+    const old = remoteShare("bob_ss");
     const back = remoteShare("bob_ss");
 
     act(() => {
-      h.room.emit(RoomEvent.ParticipantDisconnected, { identity: "bob_ss" });
+      h.room.emit(RoomEvent.TrackUnpublished, old.publication, old.participant);
+      h.room.emit(RoomEvent.ParticipantDisconnected, old.participant);
       h.room.emit(RoomEvent.TrackPublished, back.publication, back.participant);
     });
 
@@ -237,5 +292,52 @@ describe("watching a share that restarts", () => {
     act(() => h.room.emit(RoomEvent.TrackUnpublished, old.publication, old.participant));
 
     expect(useVoiceStore.getState().watchingScreenShares.bob).toBeUndefined();
+  });
+
+  // A helper share runs under bob_ss; bob's own participant dropping says nothing about it.
+  describe("with fake timers", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("should keep watching a helper share when the streamer's own participant drops", () => {
+      watchingBob(true);
+      render(<VoiceStateManager />);
+
+      act(() => {
+        h.room.emit(RoomEvent.ParticipantDisconnected, { identity: "bob", trackPublications: new Map() });
+        vi.advanceTimersByTime(20_000);
+      });
+
+      expect(useVoiceStore.getState().watchingScreenShares.bob).toBe(true);
+    });
+  });
+});
+
+describe("a phone share still starting when the call is left", () => {
+  // The system's capture prompt can be up for as long as the user takes. A leave or kick in that
+  // time stops a share that has no room yet; the start then finishes and must be stopped too.
+  it("should stop the share once its start finishes", async () => {
+    h.capacitor = true;
+    h.getScreenShareToken.mockResolvedValue({ success: true, data: { url: "wss://lk", token: "tok" } });
+    let finishStart!: (started: boolean) => void;
+    h.startNativeScreenShare.mockImplementation(
+      () => new Promise<boolean>((resolve) => {
+        finishStart = resolve;
+      })
+    );
+    const { unmount } = render(<VoiceStateManager />);
+    act(() => useVoiceStore.setState({ isStreaming: true }));
+    await waitFor(() => expect(h.startNativeScreenShare).toHaveBeenCalled());
+
+    unmount(); // the call left
+    act(() => useVoiceStore.setState({ isStreaming: false }));
+    h.stopNativeScreenShare.mockClear();
+    finishStart(true);
+
+    await waitFor(() => expect(h.stopNativeScreenShare).toHaveBeenCalledTimes(1));
   });
 });

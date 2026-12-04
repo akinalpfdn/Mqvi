@@ -65,6 +65,7 @@ function events() {
     onScreenShareEnded: vi.fn(),
     onConnectionLost: vi.fn(),
     onPeerHungUp: vi.fn(),
+    onMicrophoneLost: vi.fn(),
   } satisfies CallEngineEvents;
 }
 
@@ -154,4 +155,34 @@ describe("the call's microphone", () => {
 
     expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
+
+  it("should release the replacement microphone when the call ends during the swap", async () => {
+    const { engine } = await voiceCall();
+    let finishSwap!: () => void;
+    audioSender.replaceTrack = vi.fn(() => new Promise<void>((resolve) => {
+      finishSwap = resolve;
+    }));
+
+    audioSender.track!.end();
+    await vi.waitFor(() => expect(audioSender.replaceTrack).toHaveBeenCalled());
+    engine.close();
+    finishSwap();
+    const replacement = (await getUserMedia.mock.results[1].value).getAudioTracks()[0] as FakeTrack;
+
+    await vi.waitFor(() => expect(replacement.stop).toHaveBeenCalled());
+  });
+
+  it("should release the replacement and tell the user when it cannot be sent", async () => {
+    const { ev } = await voiceCall();
+    audioSender.replaceTrack = vi.fn(async () => {
+      throw new Error("InvalidStateError");
+    });
+
+    audioSender.track!.end();
+    await vi.waitFor(() => expect(ev.onMicrophoneLost).toHaveBeenCalled());
+    const replacement = (await getUserMedia.mock.results[1].value).getAudioTracks()[0] as FakeTrack;
+
+    expect(replacement.stop).toHaveBeenCalled();
+  });
 });
+

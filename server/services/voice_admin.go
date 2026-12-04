@@ -392,7 +392,7 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 	// Tell client to switch LiveKit rooms, after the events describing the move.
 	s.emitToUserLocked(targetServerID, targetUserID, ws.Event{
 		Op:   ws.OpVoiceForceMove,
-		Data: ws.VoiceForceMoveData{ChannelID: targetChannelID, ServerID: targetServerID},
+		Data: ws.VoiceForceMoveData{ChannelID: targetChannelID, ServerID: targetServerID, ChannelName: channel.Name},
 	})
 
 	s.mu.Unlock()

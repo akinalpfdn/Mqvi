@@ -49,6 +49,11 @@ class ScreenSharePlugin : Plugin() {
     private var pendingToken: String? = null
     /** Set while stop() tears the share down, so the projection ending then is not reported as the user's. */
     @Volatile private var stoppingByRequest = false
+    /** Bumped by stop(), on the main thread: a start still connecting sees it and gives up. */
+    private var startGeneration = 0
+
+    /** stop() came while this share was starting. */
+    private class StartCancelled : Exception("screen share was stopped before it started")
 
     @PluginMethod
     fun start(call: PluginCall) {
@@ -82,38 +87,53 @@ class ScreenSharePlugin : Plugin() {
         }
 
         val mediaProjectionData = result.data!!
-        val url = pendingUrl!!
-        val token = pendingToken!!
+        val url = pendingUrl
+        val token = pendingToken
         pendingUrl = null
         pendingToken = null
+        if (url == null || token == null) {
+            // stop() came while the system prompt was up: there is no share to start any more.
+            call.reject("Screen share was stopped before it started", "CANCELLED")
+            return
+        }
+        val generation = startGeneration
 
         scope.launch {
+            var newRoom: Room? = null
             try {
                 // A previous share's room that was never stopped must not be overwritten while live.
                 cleanup()
-                val newRoom = LiveKit.create(context)
-                room = newRoom
+                val startedRoom = LiveKit.create(context)
+                newRoom = startedRoom
+                room = startedRoom
                 roomEvents = scope.launch {
-                    newRoom.events.collect { event ->
-                        if (event is RoomEvent.Disconnected) handleRoomClosed(newRoom)
+                    startedRoom.events.collect { event ->
+                        if (event is RoomEvent.Disconnected) handleRoomClosed(startedRoom)
                     }
                 }
 
-                newRoom.connect(url, token)
+                startedRoom.connect(url, token)
+                if (generation != startGeneration) throw StartCancelled()
 
                 // LiveKit Android SDK handles MediaProjection internally via ScreenCaptureParams.
                 // onStop is how the app learns the capture ended without it: nothing else tells JS,
                 // and the share would stay "live" with nothing on the wire.
                 val params = ScreenCaptureParams(mediaProjectionData, onStop = { handleProjectionStopped() })
-                newRoom.localParticipant.setScreenShareEnabled(true, params)
-                liveRoom = newRoom
+                startedRoom.localParticipant.setScreenShareEnabled(true, params)
+                if (generation != startGeneration) throw StartCancelled()
+                liveRoom = startedRoom
 
                 val ret = JSObject()
                 ret.put("started", true)
                 call.resolve(ret)
             } catch (e: Exception) {
-                call.reject("Failed to start screen share: ${e.message}")
-                cleanup()
+                // Only this start's room: after a stop and a newer start, `room` is someone else's.
+                if (newRoom != null && room === newRoom) cleanup()
+                if (generation != startGeneration) {
+                    call.reject("Screen share was stopped before it started", "CANCELLED")
+                } else {
+                    call.reject("Failed to start screen share: ${e.message}")
+                }
             }
         }
     }
@@ -121,6 +141,9 @@ class ScreenSharePlugin : Plugin() {
     @PluginMethod
     fun stop(call: PluginCall) {
         scope.launch {
+            startGeneration++
+            pendingUrl = null
+            pendingToken = null
             stoppingByRequest = true
             try {
                 cleanup()

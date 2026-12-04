@@ -1,9 +1,11 @@
 /**
- * Restarts a running share at a new quality, in place: the same source, and the store never showing
- * the share as stopped — presence, and through it the server's viewer list, follows that flag.
- * Viewers still see the old track or helper go away; they keep watching while presence says the
- * share is on (shareWatchGrace.ts). Electron only — a browser re-opens its source picker on any
- * restart, so on the web the quality picker is locked while sharing instead.
+ * Restarts a running share at a new quality, in place: the same source, and presence never saying
+ * the share stopped — the server clears its viewers when it does. The helper keeps
+ * isNativeCapturing up; the browser share has no track for a moment, so VoiceStateManager holds
+ * presence up while `setRestarting` is on. Viewers still see the old track or helper go away; they
+ * keep watching while presence says the share is on (shareWatchGrace.ts). Electron only — a browser
+ * re-opens its source picker on any restart, so on the web the quality picker is locked while
+ * sharing instead.
  */
 import type { NativeEngine } from "./publishEngine";
 
