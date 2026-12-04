@@ -444,7 +444,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     if (get().isNativeCapturing) {
       void window.electronAPI?.stopGameCapture();
     }
-    // The phone's share runs in its own native room. VoiceStateManager stops it when isStreaming
+    // The phone's share runs in its own native room. PhoneScreenShareSync stops it when isStreaming
     // turns off, but it unmounts in the same update that clears it below, so it never would.
     if (get().isStreaming) {
       stopNativeScreenShare().catch((err: unknown) => {
@@ -573,8 +573,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     if (!res.started) {
       return { ok: false, engine, reason: "helper_failed", detail: res.error, serverId, channelId };
     }
-    // Presence is derived from (isStreaming || isNativeCapturing) in VoiceStateManager — one
-    // sharing concept, two engines — so nothing to broadcast here.
+    // VoiceStateManager announces the share from isNativeCapturing, so nothing to broadcast here.
     set({ isNativeCapturing: true, nativeCapture: { engine, startedAt: Date.now() } });
     return { ok: true };
   },

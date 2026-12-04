@@ -37,7 +37,7 @@ import type { MicTrailEvent } from "../../audio/micHealth";
 import { startShareAudioRun } from "../../utils/shareAudioRun";
 import { useSavedAudioDevices } from "../../hooks/useSavedAudioDevices";
 import { isElectron, isCapacitor, resolveUserId } from "../../utils/constants";
-import { startNativeScreenShare, stopNativeScreenShare, onNativeScreenShareStopped } from "../../utils/nativePlugins";
+import { announceShare, reportShareStoppedItself } from "../../utils/sharePresence";
 import * as voiceApi from "../../api/voice";
 import { useServerStore } from "../../stores/serverStore";
 import { useToastStore } from "../../stores/toastStore";
@@ -65,24 +65,6 @@ function createProcessor(
     case "vadgate":
       return new VadGateProcessor(sensitivity, inputVolume);
   }
-}
-
-/**
- * Reports a share started here — the browser's or the phone's — that ended without the stop button.
- * The voice channel's own server, not the one on screen: the user may be browsing another server
- * while in voice. Helper engines report their own — see voiceStore.endNativeCaptureByHelper.
- */
-function reportShareStoppedItself(
-  reason: voiceApi.ScreenShareStopReason,
-  startedAt: number | null,
-  detail?: string,
-  engine: voiceApi.StopReportEngine = "browser"
-) {
-  const { currentVoiceServerId, currentVoiceChannelId } = useVoiceStore.getState();
-  const serverId = currentVoiceServerId ?? useServerStore.getState().activeServerId;
-  if (!serverId || !currentVoiceChannelId) return;
-  const aliveMs = startedAt === null ? 0 : Date.now() - startedAt;
-  void voiceApi.reportScreenShareStop(serverId, currentVoiceChannelId, engine, reason, aliveMs, detail);
 }
 
 /** See utils/micSubscription — a silenced mic is never received, or it plays for ~1s on join. */
@@ -151,15 +133,13 @@ function VoiceStateManager() {
     systemAudioCaptureRef.current = systemAudioCapture;
   });
 
-  /** When the current browser or phone share went live; null while none is. */
+  /** When the current browser share went live; null while none is. */
   const sharePublishedAtRef = useRef<number | null>(null);
   /** Which run of the screen-share audio effect owns the capture process — see that effect. */
   const audioRunRef = useRef(0);
 
-  // Sync isStreaming -> LiveKit screen share video.
-  // Capacitor (iOS/Android): native plugin via separate LiveKit connection.
-  //   iOS: ReplayKit + LiveKit Swift SDK. Android: MediaProjection + LiveKit Android SDK.
-  // Electron/Browser: getDisplayMedia. Share audio is its own effect below — on Electron it
+  // Sync isStreaming -> LiveKit screen share video (Electron/browser: getDisplayMedia). The phone's
+  // share is native and runs in PhoneScreenShareSync. Share audio is its own effect below — on Electron it
   // belongs to the share, not to this engine (the helper engines draw video without it).
   /**
    * Publishes the browser engine's share at the current quality, and flips the store when the OS
@@ -247,47 +227,18 @@ function VoiceStateManager() {
   }, [screenShareQuality, localParticipant, publishBrowserShare, shareRestarts]);
 
   useEffect(() => {
-    if (!initialSyncDone.current) return;
+    if (!initialSyncDone.current || isCapacitor()) return;
 
     let cancelled = false;
-    const useNativeScreenShare = isCapacitor();
 
     async function toggleScreenShare() {
       if (cancelled) return;
 
       if (isStreaming) {
-        if (useNativeScreenShare) {
-          // Capacitor (iOS/Android): native screen share plugin. The voice channel's server, not the
-          // one on screen — a token asked of the server being browsed is refused.
-          const serverId =
-            useVoiceStore.getState().currentVoiceServerId ?? useServerStore.getState().activeServerId;
-          const channelId = useVoiceStore.getState().currentVoiceChannelId;
-          if (!serverId || !channelId) return;
-
-          const response = await voiceApi.getScreenShareToken(serverId, channelId);
-          if (cancelled || !response.success || !response.data) {
-            console.error("[VoiceStateManager] Failed to get screen share token:", response.error);
-            return;
-          }
-
-          await startNativeScreenShare(response.data.url, response.data.token);
-          if (cancelled) {
-            // Stopped, or the call left, while the system prompt was up: the stop found no room yet.
-            if (!useVoiceStore.getState().isStreaming) await stopNativeScreenShare();
-            return;
-          }
-          sharePublishedAtRef.current = Date.now();
-        } else {
-          await publishBrowserShare(() => cancelled);
-        }
+        await publishBrowserShare(() => cancelled);
       } else {
         sharePublishedAtRef.current = null;
-        if (useNativeScreenShare) {
-          // Capacitor: stop native screen share
-          await stopNativeScreenShare();
-        } else {
-          await localParticipant.setScreenShareEnabled(false);
-        }
+        await localParticipant.setScreenShareEnabled(false);
       }
     }
 
@@ -298,13 +249,13 @@ function VoiceStateManager() {
       if (!useVoiceStore.getState().isNativeCapturing) {
         console.error("[VoiceStateManager] Failed to toggle screen share:", err);
         const worthReporting = isStartFailureWorthReporting({
-          platform: useNativeScreenShare ? "mobile" : isElectron() ? "electron" : "web",
+          platform: isElectron() ? "electron" : "web",
           pickedShareSourceId: useVoiceStore.getState().pickedShareSourceId,
           err,
         });
         if (isStreaming && worthReporting) {
           const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-          reportShareStoppedItself("start_failed", null, detail, useNativeScreenShare ? "mobile" : "browser");
+          reportShareStoppedItself("start_failed", null, detail);
         }
       }
       // Either way the JS engine isn't streaming. Presence stays up via isNativeCapturing.
@@ -332,7 +283,7 @@ function VoiceStateManager() {
   // isSharePublished = "a track is actually on the wire". `isScreenShareEnabled` is the SDK's own
   // !!getTrackPublication(ScreenShare), so it flips only once getDisplayMedia has resolved — i.e.
   // after the user picked. `isNativeCapturing` is already publish-accurate: the helper sets it
-  // after it reports ready.
+  // after it reports ready. A phone's share is announced by PhoneScreenShareSync.
   //
   // Only presence uses the second one. Sending intent told the whole channel someone was streaming
   // while they were still reading window titles in the picker — and told them again that it
@@ -402,36 +353,8 @@ function VoiceStateManager() {
     if (!initialSyncDone.current) return;
     if (streamingSentRef.current === isSharePublished) return;
     streamingSentRef.current = isSharePublished;
-    useVoiceStore.getState()._wsSend?.("voice_state_update_request", {
-      is_streaming: isSharePublished,
-      // The ceiling the sharer picked, sent only when starting — the server clears it on stop.
-      share_quality: isSharePublished ? useVoiceStore.getState().screenShareQuality : undefined,
-    });
+    announceShare(isSharePublished);
   }, [isSharePublished]);
-
-  // Capacitor: listen for native screen share stopped (user stops externally)
-  useEffect(() => {
-    if (!isCapacitor()) return;
-
-    let removeListener: (() => void) | null = null;
-
-    onNativeScreenShareStopped(() => {
-      // Sync store state — native screen share was stopped externally (Control Center on iOS, the
-      // system notification on Android). Stopping it from the app clears isStreaming first, so a
-      // share still marked live here ended on its own — reported like the browser's.
-      const { isStreaming: currentlyStreaming } = useVoiceStore.getState();
-      if (currentlyStreaming) {
-        reportShareStoppedItself("track_ended", sharePublishedAtRef.current, undefined, "mobile");
-        useVoiceStore.getState().setStreaming(false);
-      }
-    }).then((cleanup) => {
-      removeListener = cleanup;
-    });
-
-    return () => {
-      removeListener?.();
-    };
-  }, []);
 
   // Raise EventEmitter limit — we attach many room listeners here + SDK internals
   useEffect(() => {

@@ -11,6 +11,7 @@
  * Always-mounted children:
  * - RoomAudioRenderer: keeps remote audio playing across tab switches
  * - VoiceStateManager: syncs store <-> LiveKit state (mute/deafen/PTT/volume)
+ * - PhoneScreenShareSync: the phone's native screen share, on Android and on iOS's native voice
  *
  * E2EE: Server generates a random passphrase per voice room.
  * ExternalE2EEKeyProvider.setKey(passphrase) activates SFrame encryption
@@ -34,6 +35,8 @@ import { VOICE_CONNECT_FAILURE, watchVoiceConnect, type VoiceConnectWatch } from
 import { errorReporting } from "../../errorReporting";
 import VoiceStateManager from "./VoiceStateManager";
 import NativeVoiceStateSync from "./NativeVoiceStateSync";
+import PhoneScreenShareSync from "./PhoneScreenShareSync";
+import { isCapacitor } from "../../utils/constants";
 
 /**
  * The rejoin's token: retried while the network is down, until the server would let the user go
@@ -403,6 +406,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
       {isConnected && !isNativeVoice && <RoomAudioRenderer />}
       {isConnected && !isNativeVoice && <VoiceStateManager />}
       {isInVoice && isNativeVoice && <NativeVoiceStateSync />}
+      {isInVoice && isCapacitor() && <PhoneScreenShareSync />}
       {children}
     </LiveKitRoom>
   );

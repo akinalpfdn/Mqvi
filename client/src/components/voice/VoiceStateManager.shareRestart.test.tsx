@@ -14,10 +14,6 @@ import { RoomEvent, Track, ConnectionState } from "livekit-client";
 const h = vi.hoisted(() => ({
   room: null as unknown as FakeRoom,
   reportScreenShareStop: vi.fn(),
-  capacitor: false,
-  getScreenShareToken: vi.fn(),
-  startNativeScreenShare: vi.fn(),
-  stopNativeScreenShare: vi.fn(),
 }));
 
 type Listener = (...args: unknown[]) => void;
@@ -129,19 +125,12 @@ vi.mock("../../audio/GtcrnProcessor", () => ({ GtcrnProcessor: class {} }));
 vi.mock("../../audio/VadGateProcessor", () => ({ VadGateProcessor: class {} }));
 vi.mock("../../utils/constants", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/constants")>()),
-  isElectron: () => !h.capacitor,
-  isCapacitor: () => h.capacitor,
+  isElectron: () => true,
+  isCapacitor: () => false,
 }));
 vi.mock("../../api/voice", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/voice")>()),
   reportScreenShareStop: h.reportScreenShareStop,
-  getScreenShareToken: h.getScreenShareToken,
-}));
-vi.mock("../../utils/nativePlugins", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../utils/nativePlugins")>()),
-  startNativeScreenShare: h.startNativeScreenShare,
-  stopNativeScreenShare: h.stopNativeScreenShare,
-  onNativeScreenShareStopped: async () => () => {},
 }));
 
 import VoiceStateManager from "./VoiceStateManager";
@@ -151,11 +140,7 @@ const wsSend = vi.fn();
 
 beforeEach(() => {
   h.room = new FakeRoom();
-  h.capacitor = false;
   h.reportScreenShareStop.mockReset();
-  h.getScreenShareToken.mockReset();
-  h.startNativeScreenShare.mockReset();
-  h.stopNativeScreenShare.mockReset().mockResolvedValue(undefined);
   wsSend.mockReset();
   Object.defineProperty(window, "electronAPI", {
     configurable: true,
@@ -314,30 +299,5 @@ describe("watching a share that restarts", () => {
 
       expect(useVoiceStore.getState().watchingScreenShares.bob).toBe(true);
     });
-  });
-});
-
-describe("a phone share still starting when the call is left", () => {
-  // The system's capture prompt can be up for as long as the user takes. A leave or kick in that
-  // time stops a share that has no room yet; the start then finishes and must be stopped too.
-  it("should stop the share once its start finishes", async () => {
-    h.capacitor = true;
-    h.getScreenShareToken.mockResolvedValue({ success: true, data: { url: "wss://lk", token: "tok" } });
-    let finishStart!: (started: boolean) => void;
-    h.startNativeScreenShare.mockImplementation(
-      () => new Promise<boolean>((resolve) => {
-        finishStart = resolve;
-      })
-    );
-    const { unmount } = render(<VoiceStateManager />);
-    act(() => useVoiceStore.setState({ isStreaming: true }));
-    await waitFor(() => expect(h.startNativeScreenShare).toHaveBeenCalled());
-
-    unmount(); // the call left
-    act(() => useVoiceStore.setState({ isStreaming: false }));
-    h.stopNativeScreenShare.mockClear();
-    finishStart(true);
-
-    await waitFor(() => expect(h.stopNativeScreenShare).toHaveBeenCalledTimes(1));
   });
 });
