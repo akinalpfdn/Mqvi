@@ -1,0 +1,444 @@
+package services
+
+import (
+	"context"
+	"testing"
+
+	"github.com/akinalp/mqvi/models"
+	"github.com/akinalp/mqvi/ws"
+)
+
+// A user's call belongs to the running app that joined it (the websocket's instance_id). Before, the
+// server kept one call per user with no owner: joining from a second device left the first one in
+// voice, sharing its screen, and a stale device's re-assert or leave could take the call back or end
+// it. These cover each decision of the join, the leave and the signals that only the owner may get.
+
+const (
+	appPhone = "app-phone"
+	appPC    = "app-pc"
+)
+
+func (h *audienceHarness) joinFrom(userID, channelID, app, intent string) {
+	h.t.Helper()
+	if err := h.svc.JoinVoice(ws.VoiceJoin{
+		UserID: userID, Username: userID, DisplayName: userID, ChannelID: channelID, App: app, Intent: intent,
+	}); err != nil {
+		h.t.Fatalf("join %s → %s from %q: %v", userID, channelID, app, err)
+	}
+}
+
+func (h *audienceHarness) owner(userID, app string) string {
+	h.t.Helper()
+	return h.svc.VoiceSelf(userID, app).Owner
+}
+
+func countOp(events []ws.Event, op string) int {
+	n := 0
+	for _, e := range events {
+		if e.Op == op {
+			n++
+		}
+	}
+	return n
+}
+
+// replacedTo returns the voice_replaced events sent to one app of the user.
+func replacedTo(h *audienceHarness, userID, app string) []ws.VoiceReplacedData {
+	var out []ws.VoiceReplacedData
+	for _, e := range h.log.toApp(userID, app) {
+		if e.Op == ws.OpVoiceReplaced {
+			out = append(out, e.Data.(ws.VoiceReplacedData))
+		}
+	}
+	return out
+}
+
+// ─── Join ───
+
+func TestOwnership_TheJoiningAppOwnsANewCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+
+	if got := h.owner("insider", appPhone); got != models.VoiceOwnerThis {
+		t.Fatalf("the joining app sees owner %q, want this", got)
+	}
+	if got := h.owner("insider", appPC); got != models.VoiceOwnerOther {
+		t.Fatalf("another app sees owner %q, want other", got)
+	}
+}
+
+func TestOwnership_ARe_assertWithNoCallCreatesIt(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentReassert)
+
+	if got := h.owner("insider", appPhone); got != models.VoiceOwnerThis {
+		t.Fatalf("owner %q after a re-assert with no call, want this", got)
+	}
+}
+
+// The April 2026 rule: the same app coming back — on a new socket, re-asserting or joining again —
+// changes nothing and tells no one.
+func TestOwnership_TheOwningAppComingBackChangesNothing(t *testing.T) {
+	for _, intent := range []string{ws.VoiceIntentReassert, ws.VoiceIntentJoin, ""} {
+		h := newAudienceHarness(t)
+		h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+		h.join("member", openCh)
+		h.log.reset()
+
+		h.joinFrom("insider", openCh, appPhone, intent)
+
+		if events := h.log.to("insider"); len(events) != 0 {
+			t.Fatalf("intent %q: the owning app was sent %s", intent, opsOf(events))
+		}
+		if events := h.log.to("member"); len(events) != 0 {
+			t.Fatalf("intent %q: the channel was sent %s", intent, opsOf(events))
+		}
+		if got := h.owner("insider", appPhone); got != models.VoiceOwnerThis {
+			t.Fatalf("intent %q: owner %q, want this", intent, got)
+		}
+	}
+}
+
+// A client that names no app keeps the rules it had, on either side.
+func TestOwnership_AnUnnamedClientKeepsTheOldRules(t *testing.T) {
+	t.Run("an unnamed call is adopted by the first app that re-registers it", func(t *testing.T) {
+		h := newAudienceHarness(t)
+		h.join("insider", openCh) // no app
+		h.log.reset()
+
+		h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentReassert)
+
+		if events := h.log.to("insider"); len(events) != 0 {
+			t.Fatalf("adopting the call sent %s", opsOf(events))
+		}
+		if got := h.owner("insider", appPC); got != models.VoiceOwnerOther {
+			t.Fatalf("after adoption another app sees owner %q, want other", got)
+		}
+	})
+	t.Run("an unnamed client re-registering a named call changes nothing", func(t *testing.T) {
+		h := newAudienceHarness(t)
+		h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+		h.log.reset()
+
+		h.join("insider", openCh) // no app
+
+		if events := h.log.to("insider"); len(events) != 0 {
+			t.Fatalf("an unnamed re-register sent %s", opsOf(events))
+		}
+		if got := h.owner("insider", appPhone); got != models.VoiceOwnerThis {
+			t.Fatalf("owner %q after an unnamed re-register, want this", got)
+		}
+	})
+}
+
+// The device test of 2026-12-04: the phone in voice and sharing, the PC joins the same channel.
+func TestOwnership_AJoinFromAnotherAppTakesTheCallOverInPlace(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+	h.join("member", openCh)
+	muted, streaming, quality := true, true, "1080p"
+	if err := h.svc.UpdateStateFrom("insider", appPhone, &muted, nil, &streaming, &quality); err != nil {
+		t.Fatal(err)
+	}
+	serverDeafen := true
+	if err := h.svc.AdminUpdateState(context.Background(), "admin", "insider", nil, &serverDeafen); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.mu.Lock()
+	h.svc.states["insider"].IsServerMuted = true // the SFU half of a server mute is not under test
+	h.svc.mu.Unlock()
+	h.svc.WatchScreenShare("member", "insider", true)
+	h.log.reset()
+
+	if err := h.svc.JoinVoice(ws.VoiceJoin{
+		UserID: "insider", Username: "insider", DisplayName: "insider", ChannelID: openCh,
+		IsDeafened: true, App: appPC, Intent: ws.VoiceIntentJoin,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("only the phone is told, once, naming the call", func(t *testing.T) {
+		got := replacedTo(h, "insider", appPhone)
+		if len(got) != 1 || got[0].ChannelID != openCh {
+			t.Fatalf("the phone got %+v, want one voice_replaced for %s", got, openCh)
+		}
+		if n := len(replacedTo(h, "insider", appPC)) + len(replacedTo(h, "insider", "")); n != 0 {
+			t.Fatalf("voice_replaced also reached the PC or every connection (%d)", n)
+		}
+	})
+	t.Run("the PC owns the call", func(t *testing.T) {
+		if got := h.owner("insider", appPC); got != models.VoiceOwnerThis {
+			t.Fatalf("PC sees owner %q, want this", got)
+		}
+	})
+	t.Run("what belonged to the phone goes, what the server decided stays", func(t *testing.T) {
+		st := h.svc.GetUserVoiceState("insider")
+		if st.IsMuted || !st.IsDeafened {
+			t.Errorf("mute/deafen = %v/%v, want the PC's false/true", st.IsMuted, st.IsDeafened)
+		}
+		if st.IsStreaming || st.ShareQuality != "" {
+			t.Errorf("the phone's share survived: streaming=%v quality=%q", st.IsStreaming, st.ShareQuality)
+		}
+		if !st.IsServerMuted || !st.IsServerDeafened {
+			t.Errorf("server mute/deafen = %v/%v, want both kept", st.IsServerMuted, st.IsServerDeafened)
+		}
+		if n := h.svc.GetScreenShareViewerCount("insider"); n != 0 {
+			t.Errorf("the phone's share still has %d viewers", n)
+		}
+	})
+	t.Run("the channel sees one update, no leave or join", func(t *testing.T) {
+		var actions []string
+		for _, e := range h.log.to("member") {
+			if e.Op == ws.OpVoiceStateUpdate {
+				d := e.Data.(ws.VoiceStateUpdateBroadcast)
+				if d.UserID == "insider" {
+					actions = append(actions, d.Action)
+				}
+			}
+		}
+		if len(actions) != 1 || actions[0] != "update" {
+			t.Fatalf("member saw %v for the takeover, want [update]", actions)
+		}
+		if countOp(h.log.to("member"), ws.OpScreenShareViewerUpdate) == 0 {
+			t.Fatal("the viewer was not told the share ended")
+		}
+	})
+}
+
+// Mobile apps update a few days after the server. An old app sends no intent; one waking up and
+// re-registering the call another device took over must not end that device's call (user, 2026-12-04).
+func TestOwnership_AnotherAppWithNoIntentDoesNotTakeTheCallOver(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("insider", openCh, appPC, ws.VoiceIntentJoin)
+	h.join("member", openCh)
+	h.log.reset()
+
+	h.joinFrom("insider", openCh, appPhone, "")
+
+	if got := h.owner("insider", appPC); got != models.VoiceOwnerThis {
+		t.Fatalf("PC sees owner %q after an old app's re-register, want this", got)
+	}
+	if n := len(h.log.to("insider")) + len(h.log.to("member")); n != 0 {
+		t.Fatalf("an old app's re-register sent %d events", n)
+	}
+}
+
+// Another channel is a move today too; the app that held the call is now told, instead of being left
+// looking connected to a room it was taken out of.
+func TestOwnership_AnotherAppWithNoIntentElsewhereEndsTheOldCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("insider", openCh, appPC, ws.VoiceIntentJoin)
+	h.log.reset()
+
+	h.joinFrom("insider", otherCh, appPhone, "")
+
+	if got := replacedTo(h, "insider", appPC); len(got) != 1 || got[0].ChannelID != openCh {
+		t.Fatalf("the PC got %+v, want one voice_replaced for %s", got, openCh)
+	}
+	if st := h.svc.GetUserVoiceState("insider"); st == nil || st.ChannelID != otherCh {
+		t.Fatalf("state %+v, want the call in %s", st, otherCh)
+	}
+}
+
+func TestOwnership_AJoinFromAnotherAppElsewhereEndsTheOldCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+	h.log.reset()
+
+	h.joinFrom("insider", otherCh, appPC, ws.VoiceIntentJoin)
+
+	got := replacedTo(h, "insider", appPhone)
+	if len(got) != 1 || got[0].ChannelID != openCh {
+		t.Fatalf("the phone got %+v, want one voice_replaced for %s", got, openCh)
+	}
+	if st := h.svc.GetUserVoiceState("insider"); st == nil || st.ChannelID != otherCh {
+		t.Fatalf("state %+v, want the call in %s", st, otherCh)
+	}
+	if got := h.owner("insider", appPC); got != models.VoiceOwnerThis {
+		t.Fatalf("PC sees owner %q, want this", got)
+	}
+}
+
+// A device that lost the call coming back — a websocket reconnect, an SFU drop — takes nothing back.
+func TestOwnership_AStaleAppsRe_assertTakesNothingBack(t *testing.T) {
+	for _, channel := range []string{openCh, hiddenCh} {
+		h := newAudienceHarness(t)
+		h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+		h.joinFrom("insider", openCh, appPC, ws.VoiceIntentJoin)
+		h.join("member", openCh)
+		h.log.reset()
+
+		h.joinFrom("insider", channel, appPhone, ws.VoiceIntentReassert)
+
+		if st := h.svc.GetUserVoiceState("insider"); st == nil || st.ChannelID != openCh {
+			t.Fatalf("re-assert of %s: state %+v, want the PC's call in %s untouched", channel, st, openCh)
+		}
+		if got := h.owner("insider", appPC); got != models.VoiceOwnerThis {
+			t.Fatalf("re-assert of %s: PC sees owner %q, want this", channel, got)
+		}
+		if got := replacedTo(h, "insider", appPhone); len(got) != 1 {
+			t.Fatalf("re-assert of %s: the phone got %+v, want one voice_replaced", channel, got)
+		}
+		if n := len(h.log.toApp("insider", appPC)) + len(h.log.to("member")); n != 0 {
+			t.Fatalf("re-assert of %s: %d events reached the PC or the channel", channel, n)
+		}
+	}
+}
+
+// ─── Leave and state updates ───
+
+func TestOwnership_LeaveEndsOnlyThisAppsCallThere(t *testing.T) {
+	cases := []struct {
+		name      string
+		app       string
+		channelID string
+		wantLeft  bool
+	}{
+		{"the owning app, its channel", appPhone, openCh, true},
+		{"the owning app, no channel named", appPhone, "", true},
+		{"the owning app, a channel it moved out of", appPhone, hiddenCh, false},
+		{"another app of the user", appPC, openCh, false},
+		{"a client that names no app", "", "", true},
+	}
+	for _, c := range cases {
+		h := newAudienceHarness(t)
+		h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+
+		left := h.svc.LeaveVoice("insider", c.app, c.channelID)
+
+		inVoice := h.svc.GetUserVoiceState("insider") != nil
+		if left != c.wantLeft || inVoice == c.wantLeft {
+			t.Errorf("%s: left=%v inVoice=%v, want left=%v", c.name, left, inVoice, c.wantLeft)
+		}
+	}
+}
+
+func TestOwnership_AStaleAppsLeaveDoesNotEndTheNewCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+	h.joinFrom("insider", openCh, appPC, ws.VoiceIntentJoin)
+
+	if h.svc.LeaveVoice("insider", appPhone, openCh) {
+		t.Fatal("the phone's late leave ended the PC's call")
+	}
+	if h.svc.GetUserVoiceState("insider") == nil {
+		t.Fatal("the PC's call is gone")
+	}
+}
+
+func TestOwnership_AStaleAppsStateUpdateIsIgnored(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+	h.joinFrom("insider", openCh, appPC, ws.VoiceIntentJoin)
+	streaming := true
+	if err := h.svc.UpdateStateFrom("insider", appPC, nil, nil, &streaming, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.log.reset()
+
+	stopped := false
+	if err := h.svc.UpdateStateFrom("insider", appPhone, nil, nil, &stopped, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if !h.svc.GetUserVoiceState("insider").IsStreaming {
+		t.Fatal("the phone's share ending turned off the PC's share")
+	}
+	if events := h.log.to("member"); len(events) != 0 {
+		t.Fatalf("the channel was sent %s for a stale app's update", opsOf(events))
+	}
+}
+
+func TestOwnership_AnotherAppsLeaveKeepsThisAppsDeferredJoin(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.svc.mu.Lock()
+	h.svc.deferredJoins["insider"] = deferredJoin{gen: 1, channelID: openCh, app: appPhone}
+	h.svc.mu.Unlock()
+
+	h.svc.LeaveVoice("insider", appPC, "")
+
+	h.svc.mu.Lock()
+	_, kept := h.svc.deferredJoins["insider"]
+	h.svc.mu.Unlock()
+	if !kept {
+		t.Fatal("another app's leave cancelled the phone's join")
+	}
+
+	h.svc.LeaveVoice("insider", appPhone, "")
+
+	h.svc.mu.Lock()
+	_, kept = h.svc.deferredJoins["insider"]
+	h.svc.mu.Unlock()
+	if kept {
+		t.Fatal("the phone's own leave left its join waiting")
+	}
+}
+
+// ─── Signals for the app holding the call ───
+
+func TestOwnership_AMoveReachesOnlyTheAppInTheCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("wanderer", openCh, appPhone, ws.VoiceIntentJoin)
+	h.log.reset()
+
+	if err := h.svc.MoveUser(context.Background(), "admin", "wanderer", hiddenCh); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := countOp(h.log.toApp("wanderer", appPhone), ws.OpVoiceForceMove); n != 1 {
+		t.Fatalf("the app in the call got %d force moves, want 1", n)
+	}
+	if n := countOp(h.log.toApp("wanderer", ""), ws.OpVoiceForceMove); n != 0 {
+		t.Fatalf("a force move went to every connection of the user (%d)", n)
+	}
+}
+
+func TestOwnership_ADisconnectReachesOnlyTheAppInTheCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("member", openCh, appPhone, ws.VoiceIntentJoin)
+	h.log.reset()
+
+	if err := h.svc.AdminDisconnectUser(context.Background(), "admin", "member"); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := countOp(h.log.toApp("member", appPhone), ws.OpVoiceForceDisconnect); n != 1 {
+		t.Fatalf("the app in the call got %d force disconnects, want 1", n)
+	}
+	if n := countOp(h.log.toApp("member", ""), ws.OpVoiceForceDisconnect); n != 0 {
+		t.Fatalf("a force disconnect went to every connection of the user (%d)", n)
+	}
+}
+
+func TestOwnership_AnUnnamedCallsSignalsReachEveryConnection(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.join("wanderer", openCh) // no app
+	h.log.reset()
+
+	if err := h.svc.MoveUser(context.Background(), "admin", "wanderer", hiddenCh); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := countOp(h.log.toApp("wanderer", ""), ws.OpVoiceForceMove); n != 1 {
+		t.Fatalf("the unnamed call's force move reached every connection %d times, want 1", n)
+	}
+}
+
+// ─── Self ───
+
+func TestOwnership_SelfWithNoCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	if got := h.svc.VoiceSelf("insider", appPhone); got != (models.VoiceSelf{Owner: models.VoiceOwnerNone}) {
+		t.Fatalf("self = %+v, want owner none", got)
+	}
+}
+
+func TestOwnership_SelfNamesTheCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("insider", otherCh, appPhone, ws.VoiceIntentJoin)
+
+	got := h.svc.VoiceSelf("insider", appPhone)
+	if got.ChannelID != otherCh || got.ServerID != otherSrv || got.Owner != models.VoiceOwnerThis {
+		t.Fatalf("self = %+v, want %s on %s owned by this app", got, otherCh, otherSrv)
+	}
+}

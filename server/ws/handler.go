@@ -470,6 +470,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 			MutedServerIDs:  mutedServerIDs,
 			MutedChannelIDs: mutedChannelIDs,
 			PrefStatus:      prefStatus,
+			VoiceOwnership:  true,
 		},
 	})
 

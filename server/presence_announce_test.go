@@ -42,6 +42,9 @@ func (r *presenceRecorder) BroadcastToUsers(userIDs []string, e ws.Event) {
 func (r *presenceRecorder) BroadcastToUser(userID string, e ws.Event) {
 	r.BroadcastToUsers([]string{userID}, e)
 }
+func (r *presenceRecorder) BroadcastToUserApp(userID, _ string, e ws.Event) {
+	r.BroadcastToUser(userID, e)
+}
 
 // Everyone entitled to the user's presence sees the visible status; only the user's own devices
 // learn the pick — which is how they keep their status pickers in step with each other.

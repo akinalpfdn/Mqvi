@@ -126,6 +126,9 @@ const (
 	OpVoiceForceMove       = "voice_force_move"
 	OpVoiceForceDisconnect = "voice_force_disconnect"
 	OpVoiceAFKKick         = "voice_afk_kick" // user kicked for inactivity
+	// OpVoiceReplaced tells an app that the call it held now belongs to another app of the user,
+	// or that a call it re-asserts is not its own. Sent to that app's connections only.
+	OpVoiceReplaced = "voice_replaced"
 )
 
 // P2P Call signaling flow:
@@ -194,6 +197,9 @@ type ReadyData struct {
 	MutedServerIDs  []string          `json:"muted_server_ids"`
 	MutedChannelIDs []string          `json:"muted_channel_ids"`
 	PrefStatus      string            `json:"pref_status"`
+	// VoiceOwnership: this server binds a call to the app that joined it (voice_join intent, scoped
+	// and replayable leaves, /api/voice/self). A client only relies on those when this is set.
+	VoiceOwnership bool `json:"voice_ownership"`
 }
 
 type PresenceData struct {
@@ -228,6 +234,26 @@ type VoiceJoinData struct {
 	ChannelID  string `json:"channel_id"`
 	IsMuted    bool   `json:"is_muted,omitempty"`
 	IsDeafened bool   `json:"is_deafened,omitempty"`
+	// Intent is VoiceIntentJoin or VoiceIntentReassert; empty is a join (clients before ownership).
+	Intent string `json:"intent,omitempty"`
+}
+
+// A voice_join's intent. A join is the user (or the app on their behalf) asking for this call, and
+// takes it over from another app of theirs. A re-assert is an app telling the server it is still in
+// the call it had — after a websocket reconnect or an SFU drop — and never takes a call from another.
+const (
+	VoiceIntentJoin     = "join"
+	VoiceIntentReassert = "reassert"
+)
+
+// VoiceLeaveData — the call the app is leaving. Empty for clients before ownership: any call of theirs.
+type VoiceLeaveData struct {
+	ChannelID string `json:"channel_id,omitempty"`
+}
+
+// VoiceReplacedData names the call the app no longer holds.
+type VoiceReplacedData struct {
+	ChannelID string `json:"channel_id"`
 }
 
 // VoiceStateUpdateRequestData — nil pointer = no change (partial update).

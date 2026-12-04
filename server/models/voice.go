@@ -24,7 +24,34 @@ type VoiceState struct {
 	// MovedIn: put in this channel by someone else's move, which stands in for the access they may
 	// lack here. Server-side only.
 	MovedIn bool `json:"-"`
+	// OwnerApp is the running app (the websocket's instance_id) whose call this is: only it may
+	// re-assert or leave it, and only it is told it was moved, kicked or replaced. Empty for a
+	// client that names no app, which keeps the rules from before ownership. Server-side only.
+	// Not the LiveKit "instance" a channel's room lives on (voice_instance.go).
+	OwnerApp string `json:"-"`
 }
+
+// VoiceSelf is a user's own call as one app of theirs sees it: where it is, and whose it is.
+type VoiceSelf struct {
+	ChannelID string `json:"channel_id,omitempty"`
+	ServerID  string `json:"server_id,omitempty"`
+	Owner     string `json:"owner"` // VoiceOwnerThis, VoiceOwnerOther or VoiceOwnerNone
+}
+
+const (
+	VoiceOwnerThis  = "this"  // the asking app holds the call
+	VoiceOwnerOther = "other" // another app of the user holds it
+	VoiceOwnerNone  = "none"  // the user is not in voice
+)
+
+// VoiceLeaveRequest is an app leaving its call over HTTP, for when its websocket may be half-open.
+type VoiceLeaveRequest struct {
+	ChannelID  string `json:"channel_id"`
+	InstanceID string `json:"instance_id"`
+}
+
+// MaxInstanceIDLength bounds an app id, as the websocket handshake does.
+const MaxInstanceIDLength = 64
 
 type VoiceTokenRequest struct {
 	ChannelID string `json:"channel_id"`

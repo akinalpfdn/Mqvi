@@ -342,6 +342,24 @@ func (s *voiceService) removeParticipantFromLiveKit(serverID, channelID, userID,
 	s.removeIdentity(ctx, roomClient, roomName, channelID, userID, userID+"_ss", true)
 }
 
+// removeScreenShareFromLiveKit removes only userID's screen-share participant from channelID's room:
+// for a call another app of the user took over, whose own connection keeps the user's identity.
+// Best-effort, like removeParticipantFromLiveKit. MUST NOT be called under s.mu.
+func (s *voiceService) removeScreenShareFromLiveKit(serverID, channelID, userID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	roomClient, room, err := s.newLiveKitRoomClient(ctx, serverID, channelID, "")
+	if errors.Is(err, errChannelNotBound) {
+		return
+	}
+	if err != nil {
+		log.Printf("[voice] removeScreenShare: room client init failed for server %s: %v", serverID, err)
+		return
+	}
+	s.removeIdentity(ctx, roomClient, room.name, channelID, userID, userID+"_ss", true)
+}
+
 // removeIdentity removes one participant from roomName. quietIfMissing skips logging a participant
 // that is not there, for identities whose absence is the normal case.
 func (s *voiceService) removeIdentity(ctx context.Context, roomClient *lksdk.RoomServiceClient, roomName, channelID, userID, identity string, quietIfMissing bool) {

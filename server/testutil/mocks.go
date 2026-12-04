@@ -619,6 +619,8 @@ type MockBroadcaster struct {
 	BroadcastToAllFn          func(event ws.Event)
 	BroadcastToAllExceptFn    func(excludeUserID string, event ws.Event)
 	BroadcastToUserFn         func(userID string, event ws.Event)
+	// BroadcastToUserAppFn; when nil, an app-scoped send goes to BroadcastToUserFn, as the hub does for no app.
+	BroadcastToUserAppFn func(userID, app string, event ws.Event)
 	BroadcastToUsersFn        func(userIDs []string, event ws.Event)
 	BroadcastToServerFn       func(serverID string, event ws.Event)
 	BroadcastToServerExceptFn func(serverID, excludeUserID string, event ws.Event)
@@ -638,6 +640,13 @@ func (m *MockBroadcaster) BroadcastToUser(userID string, event ws.Event) {
 	if m.BroadcastToUserFn != nil {
 		m.BroadcastToUserFn(userID, event)
 	}
+}
+func (m *MockBroadcaster) BroadcastToUserApp(userID, app string, event ws.Event) {
+	if m.BroadcastToUserAppFn != nil {
+		m.BroadcastToUserAppFn(userID, app, event)
+		return
+	}
+	m.BroadcastToUser(userID, event)
 }
 func (m *MockBroadcaster) BroadcastToUsers(userIDs []string, event ws.Event) {
 	if m.BroadcastToUsersFn != nil {

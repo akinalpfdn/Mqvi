@@ -9,8 +9,8 @@ import "testing"
 func TestVoiceJoin_ReregisterOnANewConnectionEndsNothing(t *testing.T) {
 	h := newHub()
 	var joined []string
-	h.onVoiceJoin = func(_, _, _, _, channelID string, _, _ bool) bool {
-		joined = append(joined, channelID)
+	h.onVoiceJoin = func(join VoiceJoin) bool {
+		joined = append(joined, join.ChannelID)
 		return false
 	}
 	stale := join(h, "u1", nil, nil)

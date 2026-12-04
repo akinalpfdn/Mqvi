@@ -37,6 +37,9 @@ func newScopeRecorder() *scopeRecorder { return &scopeRecorder{toServer: map[str
 func (r *scopeRecorder) BroadcastToAll(e ws.Event)                 { r.toAll = append(r.toAll, e) }
 func (r *scopeRecorder) BroadcastToAllExcept(_ string, e ws.Event) { r.toAll = append(r.toAll, e) }
 func (r *scopeRecorder) BroadcastToUser(uid string, e ws.Event)    { r.BroadcastToUsers([]string{uid}, e) }
+func (r *scopeRecorder) BroadcastToUserApp(uid, _ string, e ws.Event) {
+	r.BroadcastToUsers([]string{uid}, e)
+}
 func (r *scopeRecorder) BroadcastToUsers(uids []string, e ws.Event) {
 	r.toUsers = append(r.toUsers, sentToUsers{uids, e})
 }

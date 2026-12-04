@@ -162,7 +162,7 @@ func init() {
 		OpTyping:                (*Client).handleTyping,
 		OpPresenceUpdate:        (*Client).handlePresenceUpdate,
 		OpVoiceJoin:             (*Client).handleVoiceJoin,
-		OpVoiceLeave:            func(c *Client, _ Event) { c.handleVoiceLeave() },
+		OpVoiceLeave:            (*Client).handleVoiceLeave,
 		OpVoiceStateUpdateReq:   (*Client).handleVoiceStateUpdate,
 		OpVoiceAdminStateUpdate: (*Client).handleVoiceAdminStateUpdate,
 		OpVoiceMoveUser:         (*Client).handleVoiceMoveUser,
@@ -381,26 +381,41 @@ func (c *Client) handleVoiceJoin(event Event) {
 		return
 	}
 
-	// Note: no voice_replaced broadcast here. Real multi-session handover is
-	// already signaled by the SFU's DUPLICATE_IDENTITY disconnect on the
-	// superseded session; adding a WS broadcast caused a ghost-pointer race
-	// (stale Client struct in the hub map received the event after reconnect,
-	// disconnecting the live session). Client handles DUPLICATE_IDENTITY
-	// directly in VoiceProvider.handleDisconnected.
-
+	// Never answered with anything for the user's other connections: in April 2026 a voice_replaced
+	// sent to all of them reached the same app's stale socket after a reconnect and ended its own
+	// call. A takeover is decided by the service, which tells only the app that lost the call — an
+	// app, not a connection, so a reconnecting app is never mistaken for another.
 	if c.hub.onVoiceJoin != nil {
 		info := c.hub.getUserInfo(c.userID)
-		if c.hub.onVoiceJoin(c.userID, info.Username, info.DisplayName, info.AvatarURL, data.ChannelID, data.IsMuted, data.IsDeafened) {
+		if c.hub.onVoiceJoin(VoiceJoin{
+			UserID:      c.userID,
+			Username:    info.Username,
+			DisplayName: info.DisplayName,
+			AvatarURL:   info.AvatarURL,
+			ChannelID:   data.ChannelID,
+			IsMuted:     data.IsMuted,
+			IsDeafened:  data.IsDeafened,
+			App:         c.instanceID,
+			Intent:      data.Intent,
+		}) {
 			// This connection only: another device of the same user may be in voice legitimately.
 			c.sendEvent(Event{Op: OpVoiceForceDisconnect})
 		}
 	}
 }
 
-func (c *Client) handleVoiceLeave() {
-	if c.hub.onVoiceLeave != nil {
-		c.hub.onVoiceLeave(c.userID)
+func (c *Client) handleVoiceLeave(event Event) {
+	if c.hub.onVoiceLeave == nil {
+		return
 	}
+	var data VoiceLeaveData
+	// A leave with no payload is a client before ownership: any call of the user's.
+	if dataBytes, err := json.Marshal(event.Data); err == nil && event.Data != nil {
+		if err := json.Unmarshal(dataBytes, &data); err != nil {
+			return
+		}
+	}
+	c.hub.onVoiceLeave(c.userID, c.instanceID, data.ChannelID)
 }
 
 func (c *Client) handleVoiceActivity() {
@@ -421,7 +436,7 @@ func (c *Client) handleVoiceStateUpdate(event Event) {
 	}
 
 	if c.hub.onVoiceStateUpdate != nil {
-		c.hub.onVoiceStateUpdate(c.userID, data.IsMuted, data.IsDeafened, data.IsStreaming, data.ShareQuality)
+		c.hub.onVoiceStateUpdate(c.userID, c.instanceID, data.IsMuted, data.IsDeafened, data.IsStreaming, data.ShareQuality)
 	}
 }
 

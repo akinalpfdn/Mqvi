@@ -27,12 +27,25 @@ func (s *voiceService) emitChannelLocked(serverID, channelID string, event ws.Ev
 	s.egress.channelEvent(serverID, channelID, append(s.participantsLocked(channelID), also...), event)
 }
 
-// emitToUserLocked queues a signal for one user in order with the server's voice events.
-func (s *voiceService) emitToUserLocked(serverID, userID string, event ws.Event) {
+// emitToAppLocked queues a signal for one app of a user — the app holding the call it is about — in
+// order with the server's voice events. An empty app reaches all of the user's connections.
+func (s *voiceService) emitToAppLocked(serverID, userID, app string, event ws.Event) {
 	if serverID == "" {
 		return
 	}
-	s.egress.toUser(serverID, userID, event)
+	s.egress.toApp(serverID, userID, app, event)
+}
+
+// sameApp reports whether app may act on a call owned by owner: the same running app, or either side
+// unnamed (a client from before ownership, which keeps the rules it had).
+func sameApp(owner, app string) bool {
+	return owner == "" || app == "" || owner == app
+}
+
+// ownedElsewhereLocked reports whether userID's call belongs to another app than app. Caller holds s.mu.
+func (s *voiceService) ownedElsewhereLocked(userID, app string) bool {
+	st, ok := s.states[userID]
+	return ok && !sameApp(st.OwnerApp, app)
 }
 
 // replaceIfHiddenLocked resyncs userID's view of serverID when they joined or left one of
@@ -69,15 +82,28 @@ func (s *voiceService) serverSnapshotLocked(serverID string) voiceSnapshot {
 	return snap
 }
 
+// JoinChannel is a join from a client that names no app: the rules from before ownership.
 func (s *voiceService) JoinChannel(userID, username, displayName, avatarURL, channelID string, isMuted, isDeafened bool) error {
-	// The websocket's own join replaces any background try still waiting.
+	return s.JoinVoice(ws.VoiceJoin{
+		UserID: userID, Username: username, DisplayName: displayName, AvatarURL: avatarURL,
+		ChannelID: channelID, IsMuted: isMuted, IsDeafened: isDeafened,
+	})
+}
+
+func (s *voiceService) JoinVoice(join ws.VoiceJoin) error {
+	req := voiceJoinRequest{
+		userID: join.UserID, username: join.Username, displayName: join.DisplayName, avatarURL: join.AvatarURL,
+		channelID: join.ChannelID, isMuted: join.IsMuted, isDeafened: join.IsDeafened,
+		app: join.App, intent: join.Intent,
+	}
+	// The websocket's own join replaces any background try still waiting — unless it is another app
+	// re-asserting a call that is not its own, which changes nothing.
 	s.mu.Lock()
-	s.cancelDeferredJoinLocked(userID)
+	if req.intent != ws.VoiceIntentReassert || !s.ownedElsewhereLocked(req.userID, req.app) {
+		s.cancelDeferredJoinLocked(req.userID)
+	}
 	s.mu.Unlock()
-	_, err := s.join(voiceJoinRequest{
-		userID: userID, username: username, displayName: displayName, avatarURL: avatarURL,
-		channelID: channelID, isMuted: isMuted, isDeafened: isDeafened,
-	}, 0)
+	_, err := s.join(req, 0)
 	return err
 }
 
@@ -95,7 +121,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 
 	// Already in this channel: the websocket re-asserting it after a reconnect, which needs no
 	// authorization, so none is read. Checked again under the lock below.
-	reassert := s.isInChannel(userID, channelID)
+	alreadyHere := s.isInChannel(userID, channelID)
 
 	// Resolve channel's parent server before locking — all voice broadcasts are server-scoped. A
 	// read that fails is not a missing channel: the join is tried again (deferJoin).
@@ -110,7 +136,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 
 	// Resolved before the lock: the permission lookup may hit the database.
 	decision, authErr := joinAllowed, error(nil)
-	if !reassert {
+	if !alreadyHere {
 		decision, authErr = s.joinAuthorized(userID, channel)
 	}
 
@@ -125,7 +151,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 	// reconnect re-assert and passes; anything else is a new join and needs authorization.
 	existing, inVoice := s.states[userID]
 	sameChannel := inVoice && existing.ChannelID == channelID
-	if reassert && !sameChannel {
+	if alreadyHere && !sameChannel {
 		// Left, moved or removed since the check above: a new join after all, so it is authorized
 		// now, and decided on the state as it is then.
 		s.mu.Unlock()
@@ -133,6 +159,16 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		s.mu.Lock()
 		existing, inVoice = s.states[userID]
 		sameChannel = inVoice && existing.ChannelID == channelID
+	}
+	// A re-assert from an app whose call this is not — a device that lost it to another, coming back
+	// on a reconnect or after an SFU drop — takes nothing back. Only that app is told it lost it.
+	if req.intent == ws.VoiceIntentReassert && inVoice && !sameApp(existing.OwnerApp, req.app) {
+		s.emitToAppLocked(serverID, userID, req.app, ws.Event{
+			Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: channelID},
+		})
+		s.mu.Unlock()
+		log.Printf("[voice] re-assert refused user=%s channel=%s: the call belongs to another app", userID, channelID)
+		return serverID, nil
 	}
 	if !sameChannel {
 		switch decision {
@@ -151,9 +187,27 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		oldChannelID = existing.ChannelID
 		oldServerID = existing.ServerID
 
+		// Another app of the user joins the channel this one is in: the call changes hands in place.
+		// Only on an explicit join — a client that sends no intent keeps the silent refresh it had.
+		if oldChannelID == channelID && !sameApp(existing.OwnerApp, req.app) && req.intent == ws.VoiceIntentJoin {
+			wasStreaming := existing.IsStreaming
+			s.takeOverLocked(existing, req, serverID)
+			s.mu.Unlock()
+			// The new app connects under the same identity, so only the old app's share goes.
+			if wasStreaming {
+				go s.removeScreenShareFromLiveKit(serverID, channelID, userID)
+			}
+			log.Printf("[voice] call taken over user=%s channel=%s by another app", userID, channelID)
+			s.joined(userID, serverID)
+			return serverID, nil
+		}
+
 		// Same-channel rejoin (WS reconnect) — silently refresh state, no broadcast.
 		// This prevents false leave/join sounds for everyone in the channel.
 		if oldChannelID == channelID {
+			if existing.OwnerApp == "" {
+				existing.OwnerApp = req.app
+			}
 			existing.Username = username
 			existing.DisplayName = displayName
 			existing.AvatarURL = avatarURL
@@ -168,6 +222,13 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 			return serverID, nil
 		}
 
+		// Another app of the user joins elsewhere: the app that held the call is told first, in the
+		// old server's order, then the call ends there as any leave does.
+		if !sameApp(existing.OwnerApp, req.app) {
+			s.emitToAppLocked(oldServerID, userID, existing.OwnerApp, ws.Event{
+				Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: oldChannelID},
+			})
+		}
 		releasedInstance = s.removeVoiceStateLocked(existing)
 	}
 
@@ -188,6 +249,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		IsMuted:      isMuted,
 		IsDeafened:   isDeafened,
 		LastActivity: time.Now(),
+		OwnerApp:     req.app,
 	}
 	delete(s.livekitAbsentSince, userID) // fresh session — reset LiveKit absence grace
 
@@ -228,6 +290,46 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 	return serverID, nil
 }
 
+// takeOverLocked hands userID's call in its channel to the app req came from. What belongs to the
+// device goes with the old app: its mute and deafen (the new app's own are taken from the join), and
+// its screen share — viewers included, as when a streamer leaves. What the server decided stays: a
+// server mute or deafen, and a move's access. The channel sees one update, no leave and join; the old
+// app alone is told it lost the call. Caller holds s.mu.
+func (s *voiceService) takeOverLocked(state *models.VoiceState, req voiceJoinRequest, serverID string) {
+	oldApp := state.OwnerApp
+	s.emitToAppLocked(serverID, state.UserID, oldApp, ws.Event{
+		Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: state.ChannelID},
+	})
+	s.leaveSharesLocked(state, serverID, state.ChannelID)
+
+	state.OwnerApp = req.app
+	state.Username = req.username
+	state.DisplayName = req.displayName
+	state.AvatarURL = req.avatarURL
+	state.IsMuted = req.isMuted
+	state.IsDeafened = req.isDeafened
+	state.IsStreaming = false
+	state.ShareQuality = ""
+	state.LastActivity = time.Now()
+	delete(s.livekitAbsentSince, state.UserID) // the new app is connecting now
+
+	s.emitChannelLocked(serverID, state.ChannelID, ws.Event{
+		Op: ws.OpVoiceStateUpdate,
+		Data: ws.VoiceStateUpdateBroadcast{
+			UserID:           state.UserID,
+			ChannelID:        state.ChannelID,
+			Username:         state.Username,
+			DisplayName:      state.DisplayName,
+			AvatarURL:        s.urlSigner.SignURL(state.AvatarURL),
+			IsMuted:          state.IsMuted,
+			IsDeafened:       state.IsDeafened,
+			IsServerMuted:    state.IsServerMuted,
+			IsServerDeafened: state.IsServerDeafened,
+			Action:           "update",
+		},
+	})
+}
+
 // joined runs the join callback, outside s.mu.
 func (s *voiceService) joined(userID, serverID string) {
 	if s.onJoined != nil {
@@ -235,13 +337,42 @@ func (s *voiceService) joined(userID, serverID string) {
 	}
 }
 
+// LeaveChannel is a leave from a client that names no app or call: whatever call the user is in.
 func (s *voiceService) LeaveChannel(userID string) error {
-	// A join still waiting to be decided is left too.
-	s.mu.Lock()
-	s.cancelDeferredJoinLocked(userID)
-	s.mu.Unlock()
-	s.leaveWhere(userID, nil, nil, nil)
+	s.LeaveVoice(userID, "", "")
 	return nil
+}
+
+// LeaveVoice ends userID's call when app may act on it (see sameApp) and, if channelID is named, the
+// call is there. Anything else is a leave that arrived late — another app took the call over, or the
+// user moved on — and leaving then would end a call this app no longer has. A join still waiting to
+// be decided is left too, if it is this app's. Returns whether a call ended.
+func (s *voiceService) LeaveVoice(userID, app, channelID string) bool {
+	s.mu.Lock()
+	s.cancelDeferredJoinOfLocked(userID, app)
+	s.mu.Unlock()
+	left := s.leaveWhere(userID, func(st *models.VoiceState) bool {
+		return sameApp(st.OwnerApp, app) && (channelID == "" || st.ChannelID == channelID)
+	}, nil, nil)
+	if !left && channelID != "" {
+		log.Printf("[voice] leave ignored user=%s channel=%s: not this app's call there", userID, channelID)
+	}
+	return left
+}
+
+// VoiceSelf is userID's call as app sees it.
+func (s *voiceService) VoiceSelf(userID, app string) models.VoiceSelf {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	st, ok := s.states[userID]
+	if !ok {
+		return models.VoiceSelf{Owner: models.VoiceOwnerNone}
+	}
+	owner := models.VoiceOwnerThis
+	if !sameApp(st.OwnerApp, app) {
+		owner = models.VoiceOwnerOther
+	}
+	return models.VoiceSelf{ChannelID: st.ChannelID, ServerID: st.ServerID, Owner: owner}
 }
 
 // isInChannel reports whether userID is in voice in channelID right now.
@@ -276,12 +407,14 @@ func (s *voiceService) leaveWhere(userID string, match func(*models.VoiceState) 
 	}
 	channelID := state.ChannelID
 	serverID := state.ServerID
+	// The app holding the call is the one told; read before the state goes.
+	app := state.OwnerApp
 	if before != nil {
-		s.emitToUserLocked(serverID, userID, *before)
+		s.emitToAppLocked(serverID, userID, app, *before)
 	}
 	releasedInstance := s.removeVoiceStateLocked(state)
 	if after != nil {
-		s.emitToUserLocked(serverID, userID, *after)
+		s.emitToAppLocked(serverID, userID, app, *after)
 	}
 	s.mu.Unlock()
 
@@ -377,12 +510,19 @@ func (s *voiceService) leaveSharesLocked(state *models.VoiceState, serverID, cha
 	}
 }
 
+// UpdateState is a state update from a client that names no app.
 func (s *voiceService) UpdateState(userID string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) error {
+	return s.UpdateStateFrom(userID, "", isMuted, isDeafened, isStreaming, shareQuality)
+}
+
+// UpdateStateFrom applies an app's own mute, deafen and share to the user's call — only when the call
+// is that app's: an app that lost it to another reporting its share ended must not end the new one's.
+func (s *voiceService) UpdateStateFrom(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	state, ok := s.states[userID]
-	if !ok {
+	if !ok || !sameApp(state.OwnerApp, app) {
 		return nil
 	}
 

@@ -19,6 +19,7 @@ type fakeHub struct{}
 func (fakeHub) BroadcastToAll(ws.Event)                           {}
 func (fakeHub) BroadcastToAllExcept(string, ws.Event)             {}
 func (fakeHub) BroadcastToUser(string, ws.Event)                  {}
+func (fakeHub) BroadcastToUserApp(string, string, ws.Event)       {}
 func (fakeHub) BroadcastToUsers([]string, ws.Event)               {}
 func (fakeHub) BroadcastToServer(string, ws.Event)                {}
 func (fakeHub) BroadcastToServerExcept(string, string, ws.Event)  {}
@@ -421,6 +422,10 @@ func (h *recordingHub) BroadcastToUser(userID string, e ws.Event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.sent = append(h.sent, sentEvent{userID: userID, event: e})
+}
+
+func (h *recordingHub) BroadcastToUserApp(userID, _ string, e ws.Event) {
+	h.BroadcastToUser(userID, e)
 }
 
 func (h *recordingHub) eventsFor(userID, op string) []ws.Event {

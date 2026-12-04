@@ -295,11 +295,11 @@ func (e *voiceEgress) channelEvent(serverID, channelID string, always []string, 
 	})
 }
 
-// toUser delivers a signal meant for one user (force move, force disconnect, AFK kick) in order
-// with the server's voice events.
-func (e *voiceEgress) toUser(serverID, userID string, event ws.Event) {
+// toApp delivers a signal meant for the app holding a user's call (force move, force disconnect, AFK
+// kick, replaced) in order with the server's voice events. An empty app is all of the user's connections.
+func (e *voiceEgress) toApp(serverID, userID, app string, event ws.Event) {
 	e.submit(serverID, func() {
-		e.hub.BroadcastToUser(userID, event)
+		e.hub.BroadcastToUserApp(userID, app, event)
 	})
 }
 

@@ -396,7 +396,8 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 	}
 
 	// Tell client to switch LiveKit rooms, after the events describing the move.
-	s.emitToUserLocked(targetServerID, targetUserID, ws.Event{
+	// The app holding the call switches rooms; another app of the user is not in voice and must not join.
+	s.emitToAppLocked(targetServerID, targetUserID, state.OwnerApp, ws.Event{
 		Op:   ws.OpVoiceForceMove,
 		Data: ws.VoiceForceMoveData{ChannelID: targetChannelID, ServerID: targetServerID, ChannelName: channel.Name},
 	})
