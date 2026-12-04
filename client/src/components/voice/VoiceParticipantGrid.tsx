@@ -18,7 +18,7 @@ import { useParticipants } from "@livekit/components-react";
 import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { isScreenShareIdentity } from "../../utils/constants";
-import { useNativeVoice } from "../../utils/nativePlugins";
+import { usesNativeVoice } from "../../utils/nativePlugins";
 import type { VoiceState } from "../../types";
 import VoiceParticipant from "./VoiceParticipant";
 import NativeVoiceParticipant from "./NativeVoiceParticipant";
@@ -96,7 +96,7 @@ function NativeParticipants() {
 }
 
 function VoiceParticipantGrid() {
-  return useNativeVoice() ? <NativeParticipants /> : <RoomParticipants />;
+  return usesNativeVoice() ? <NativeParticipants /> : <RoomParticipants />;
 }
 
 export default VoiceParticipantGrid;

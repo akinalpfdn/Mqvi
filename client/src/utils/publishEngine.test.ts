@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { choosePublishEngine, hasCaptureHelper, resolvePublishEngine, sharpShareEncoding } from "./publishEngine";
+import { browserSharePublishOptions, browserShareResolution, choosePublishEngine, hasCaptureHelper, resolvePublishEngine, sharpShareEncoding } from "./publishEngine";
 
 // The routing decides whether an HDR streamer's viewers get a correct picture or a blown-out one,
 // and whether a machine without a hardware encoder ever tries the helper. Every branch is a real
@@ -81,5 +81,32 @@ describe("hasCaptureHelper", () => {
     expect(hasCaptureHelper("linux")).toBe(false);
     // The browser has no electronAPI at all.
     expect(hasCaptureHelper(undefined)).toBe(false);
+  });
+});
+
+// These used to be the Room's publish defaults. Moved to the share itself so a quality change no
+// longer rebuilds the Room; what a share publishes must not change with the move.
+describe("browserSharePublishOptions", () => {
+  it("should publish 720p as one VP9 layer at sharp's 720p bitrate", () => {
+    const o = browserSharePublishOptions("720p");
+    expect(o.videoCodec).toBe("vp9");
+    expect(o.screenShareEncoding).toEqual(sharpShareEncoding("720p"));
+    expect(o.screenShareSimulcastLayers?.map((l) => [l.width, l.height, l.encoding.maxBitrate, l.encoding.maxFramerate])).toEqual([
+      [1280, 720, 800_000, 15],
+    ]);
+  });
+
+  it("should publish 1080p with two 720p simulcast layers", () => {
+    const o = browserSharePublishOptions("1080p");
+    expect(o.screenShareEncoding).toEqual(sharpShareEncoding("1080p"));
+    expect(o.screenShareSimulcastLayers?.map((l) => [l.width, l.height, l.encoding.maxBitrate, l.encoding.maxFramerate])).toEqual([
+      [1280, 720, 1_500_000, 30],
+      [1280, 720, 800_000, 15],
+    ]);
+  });
+
+  it("should capture at the chosen size", () => {
+    expect(browserShareResolution("720p")).toEqual({ width: 1280, height: 720, frameRate: 30 });
+    expect(browserShareResolution("1080p")).toEqual({ width: 1920, height: 1080, frameRate: 30 });
   });
 });

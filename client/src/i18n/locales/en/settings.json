@@ -225,6 +225,7 @@
   "shortcutDeafen": "Toggle deafen",
   "shortcutReset": "Reset",
   "screenShareQuality": "Screen Share Quality",
+  "screenShareQualityLocked": "Can't be changed while sharing in the browser",
   "screenShareAudio": "Screen Share Audio",
   "screenShareAudioDesc": "Share system audio when screen sharing (game, music). Voice chat audio is automatically excluded.",
   "screenShareAudioDescBrowser": "Share system audio when screen sharing. May cause echo in voice chat.",

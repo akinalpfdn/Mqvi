@@ -34,10 +34,9 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
 
         Task { @MainActor in
+            let room = Room(delegate: self)
+            self.room = room
             do {
-                let room = Room(delegate: self)
-                self.room = room
-
                 // Configure for screen share — broadcast capture mode (ReplayKit extension)
                 let roomOptions = RoomOptions(
                     defaultScreenShareCaptureOptions: ScreenShareCaptureOptions(
@@ -47,13 +46,29 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 )
 
                 try await room.connect(url: url, token: token, roomOptions: roomOptions)
+                // stop() during the connect disconnected this room and let it go.
+                guard self.room === room else {
+                    await room.disconnect()
+                    call.reject("Screen share was stopped before it started", "CANCELLED")
+                    return
+                }
 
                 // Enable screen share — this triggers the system broadcast picker
                 try await room.localParticipant.setScreenShare(enabled: true)
+                guard self.room === room else {
+                    await room.disconnect()
+                    call.reject("Screen share was stopped before it started", "CANCELLED")
+                    return
+                }
                 self.isScreenSharing = true
 
                 call.resolve(["started": true])
             } catch {
+                // Only this start's room: after a stop and a newer start, self.room is someone else's.
+                guard self.room === room else {
+                    call.reject("Screen share was stopped before it started", "CANCELLED")
+                    return
+                }
                 self.cleanup()
                 call.reject("Failed to start screen share: \(error.localizedDescription)")
             }
@@ -75,16 +90,20 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 
     // RoomDelegate — detect when screen share track is unpublished (e.g., user stops from Control Center)
     public func room(_ room: Room, participant: LocalParticipant, didUnpublishTrack publication: LocalTrackPublication) {
-        if publication.source == .screenShareVideo {
-            Task { @MainActor in
-                await self.stopScreenShare()
-                self.notifyListeners("screenShareStopped", data: [:])
-            }
+        guard publication.source == .screenShareVideo else { return }
+        Task { @MainActor [weak self] in
+            // Our own stop lets the room go before unpublishing, so only a share that ended elsewhere
+            // gets here; an old room's late unpublish must not end a newer share.
+            guard let self, self.room === room else { return }
+            await self.stopScreenShare()
+            self.notifyListeners("screenShareStopped", data: [:])
         }
     }
 
     private func stopScreenShare() async {
         guard let room = self.room else { return }
+        // Let go first: the unpublish below reaches the delegate, which acts only on the room held.
+        cleanup()
 
         do {
             try await room.localParticipant.setScreenShare(enabled: false)
@@ -93,7 +112,6 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
 
         await room.disconnect()
-        cleanup()
     }
 
     private func cleanup() {

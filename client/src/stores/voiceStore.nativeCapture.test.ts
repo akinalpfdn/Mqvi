@@ -161,3 +161,37 @@ describe("endNativeCaptureByHelper", () => {
     expect(voiceApi.reportScreenShareStop).not.toHaveBeenCalled();
   });
 });
+
+// A stop, or the call ending, while the helper comes up must end the share; the start must not
+// bring it back afterwards, and nobody may fall back or warn about it.
+describe("startNativeCapture overtaken by a stop", () => {
+  it("should not mark the share live when it was stopped while the token was fetched", async () => {
+    vi.mocked(voiceApi.getScreenShareToken).mockImplementation(async () => {
+      useVoiceStore.getState().stopNativeCapture();
+      return {
+        success: true,
+        data: { url: "wss://lk", token: "tok", e2ee_passphrase: "pass", channel_id: "c1" },
+      } as Awaited<ReturnType<typeof voiceApi.getScreenShareToken>>;
+    });
+
+    const result = await useVoiceStore.getState().startNativeCapture("screen:1:0", "smooth");
+
+    expect(result).toEqual({ ok: false, cancelled: true });
+    expect(startGameCapture).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().isNativeCapturing).toBe(false);
+  });
+
+  it("should not mark the share live when the call ended while the helper came up", async () => {
+    startGameCapture.mockImplementation(async () => {
+      useVoiceStore.getState()._teardownSession();
+      return { started: true };
+    });
+
+    const result = await useVoiceStore.getState().startNativeCapture("screen:1:0", "smooth");
+
+    expect(result).toEqual({ ok: false, cancelled: true });
+    expect(useVoiceStore.getState().isNativeCapturing).toBe(false);
+    expect(voiceApi.reportScreenShareFallback).not.toHaveBeenCalled();
+  });
+});
+

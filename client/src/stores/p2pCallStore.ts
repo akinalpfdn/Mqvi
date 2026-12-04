@@ -27,6 +27,7 @@ import { startVoiceCallService, stopVoiceCallService } from "../utils/nativePlug
 import type { P2PCall, P2PCallType, P2PSignalPayload } from "../types";
 import { useAuthStore } from "./authStore";
 import { useToastStore } from "./toastStore";
+import { useVoiceStore } from "./voiceStore";
 import { registerP2PCallControl } from "./shared/p2pCallControl";
 import { leaveVoiceForCall } from "./shared/voiceControl";
 import { remoteVideo } from "./shared/p2pRemoteVideo";
@@ -179,7 +180,7 @@ function createEngine(events: CallEngineEvents): CallMediaEngine {
   if (getCapacitorPlatform() === "ios") {
     return new NativeCallEngine(events);
   }
-  return new WebCallEngine(events);
+  return new WebCallEngine(events, { inputDevice: () => useVoiceStore.getState().inputDevice });
 }
 
 // ─── Store ───
@@ -480,6 +481,9 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
       },
       onPeerHungUp: () => {
         if (isCurrentCall()) get().handlePeerHungUp(callId);
+      },
+      onMicrophoneLost: () => {
+        if (isCurrentCall()) useToastStore.getState().addToast("error", i18n.t("common:callMicrophoneLost"), 8_000);
       },
     });
 

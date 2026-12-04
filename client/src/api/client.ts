@@ -81,16 +81,13 @@ async function doRefresh(): Promise<boolean> {
       // Only clear tokens on explicit auth rejection — 5xx/429/network errors
       // don't mean the token is invalid, just that the server/network failed.
       if (res.status === 401 || res.status === 403) {
-        console.warn(`[apiClient] refresh endpoint returned ${res.status} — CLEARING TOKENS`, {
-          timestamp: new Date().toISOString(),
-        });
+        // The one line here that means a real sign-out, not the usual 401-then-refresh.
+        console.warn(`[apiClient] refresh rejected (${res.status}) — signing out`);
         clearTokens();
         // Genuine rejection — notify authStore to tear down the session and route to
         // login. Only on 401/403 (never 5xx/network), so a transient blip can't force
         // a logout. Idempotent on the receiver, so parallel 401s are safe.
         onAuthRejected?.();
-      } else {
-        console.warn(`[apiClient] refresh endpoint returned ${res.status} — tokens preserved`);
       }
       return false;
     }
@@ -130,29 +127,16 @@ type RequestOptions = {
  * Shared by the fetch and XHR transports so the refresh policy cannot drift between them.
  */
 async function withTokenRefresh<T>(
-  label: string,
   send: (token: string | null) => Promise<XhrResult<T>>
 ): Promise<APIResponse<T>> {
   const token = getAccessToken();
   const first = await send(token);
   if (first.status !== 401) return withStatus(first);
 
-  if (!getRefreshToken()) {
-    console.warn(`[api] 401 on ${label} but NO refresh_token in storage`, { hadAuthHeader: !!token });
-    return withStatus(first);
-  }
+  if (!getRefreshToken()) return withStatus(first);
 
-  console.warn(`[api] 401 on ${label} — attempting refresh`, {
-    timestamp: new Date().toISOString(),
-    hadAuthHeader: !!token,
-  });
   const refreshed = await refreshAccessToken();
-  console.warn(`[api] refresh result: ${refreshed}`, {
-    hasAccessTokenAfter: !!getAccessToken(),
-    hasRefreshTokenAfter: !!getRefreshToken(),
-  });
   if (!refreshed) {
-    console.warn(`[api] refresh FAILED on ${label} — returning original 401`);
     // Tokens still stored means the refresh did not get an answer (network, 5xx), not a
     // rejection: report no response, so callers treat it as the server being away.
     return getRefreshToken() ? { ...first.response, httpStatus: 0 } : withStatus(first);
@@ -265,7 +249,7 @@ export async function apiClient<T>(
   options: RequestOptions = {}
 ): Promise<APIResponse<T>> {
   const { method = "GET", body, headers: extraHeaders, signal } = options;
-  return withTokenRefresh<T>(`${method} ${endpoint}`, (token) =>
+  return withTokenRefresh<T>((token) =>
     sendFetch<T>(endpoint, method, body, extraHeaders, signal, token)
   );
 }
@@ -411,7 +395,7 @@ async function uploadRequest<T>(
   options: UploadOptions = {}
 ): Promise<APIResponse<T>> {
   const { method = "POST", headers, signal, onProgress } = options;
-  return withTokenRefresh<T>(`${method} ${endpoint}`, (token) =>
+  return withTokenRefresh<T>((token) =>
     sendXhr<T>(endpoint, body, method, headers, signal, onProgress, token)
   );
 }

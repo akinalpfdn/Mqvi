@@ -11,29 +11,45 @@
  * Always-mounted children:
  * - RoomAudioRenderer: keeps remote audio playing across tab switches
  * - VoiceStateManager: syncs store <-> LiveKit state (mute/deafen/PTT/volume)
+ * - PhoneScreenShareSync: the phone's native screen share, on Android and on iOS's native voice
  *
  * E2EE: Server generates a random passphrase per voice room.
  * ExternalE2EEKeyProvider.setKey(passphrase) activates SFrame encryption
  * via LiveKit's built-in e2ee-worker.
  */
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LiveKitRoom, RoomAudioRenderer } from "@livekit/components-react";
-import { DisconnectReason, ExternalE2EEKeyProvider, LogLevel, setLogLevel, VideoPreset } from "livekit-client";
+import { DisconnectReason, ExternalE2EEKeyProvider, LogLevel, setLogLevel } from "livekit-client";
 import type { AudioCaptureOptions, RoomOptions } from "livekit-client";
 
 setLogLevel(LogLevel.warn);
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { decideAfterVoiceDrop } from "../../stores/shared/voiceDropDecision";
+import { RejoinBudget, REJOIN_WINDOW_MS, retryWhileOffline } from "../../stores/shared/voiceRejoin";
 import { useToastStore } from "../../stores/toastStore";
 import { useTranslation } from "react-i18next";
-import { useNativeVoice, nativeVoiceConnect, onNativeVoiceActiveSpeakers, onNativeVoiceDisconnected } from "../../utils/nativePlugins";
-import { sharpShareEncoding } from "../../utils/publishEngine";
+import { usesNativeVoice, nativeVoiceConnect, onNativeVoiceActiveSpeakers, onNativeVoiceDisconnected } from "../../utils/nativePlugins";
 import { VOICE_CONNECT_FAILURE, watchVoiceConnect, type VoiceConnectWatch } from "../../utils/voiceConnectWatch";
 import { errorReporting } from "../../errorReporting";
 import VoiceStateManager from "./VoiceStateManager";
 import NativeVoiceStateSync from "./NativeVoiceStateSync";
+import PhoneScreenShareSync from "./PhoneScreenShareSync";
+import { isCapacitor } from "../../utils/constants";
+
+/**
+ * The rejoin's token: retried while the network is down, until the server would let the user go
+ * (REJOIN_WINDOW_MS after the connection started trying to come back).
+ */
+function rejoinToken(channelId: string, stillHere: () => boolean) {
+  const since = useVoiceStore.getState().markVoiceReconnecting();
+  return retryWhileOffline({
+    attempt: () => useVoiceStore.getState().requestVoiceToken(channelId),
+    deadline: since + REJOIN_WINDOW_MS,
+    shouldStop: () => !stillHere(),
+  });
+}
 
 type VoiceProviderProps = {
   children: React.ReactNode;
@@ -46,13 +62,12 @@ function VoiceProvider({ children }: VoiceProviderProps) {
   const livekitToken = useVoiceStore((s) => s.livekitToken);
   const e2eePassphrase = useVoiceStore((s) => s.e2eePassphrase);
   const leaveVoiceChannel = useVoiceStore((s) => s.leaveVoiceChannel);
-  const inputDevice = useVoiceStore((s) => s.inputDevice);
 
   const isInVoice = !!livekitUrl && !!livekitToken;
 
   // iOS: native SDK handles voice connection — don't connect JS SDK.
   // JS LiveKitRoom stays mounted (for context) but with connect=false.
-  const isNativeVoice = useNativeVoice();
+  const isNativeVoice = usesNativeVoice();
   const isConnected = isInVoice && !isNativeVoice;
 
   // ─── E2EE Key Provider ───
@@ -109,29 +124,21 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     };
   }, [isConnected, livekitToken]);
 
+  // Rejoins left in this session; see RejoinBudget for what gives them back.
+  const [rejoinBudget] = useState(() => new RejoinBudget());
+
   const handleConnected = useCallback(() => {
     roomConnectedRef.current = true;
     connectWatchRef.current?.connected();
-  }, []);
+    rejoinBudget.connected();
+    useVoiceStore.getState().clearVoiceReconnecting();
+  }, [rejoinBudget]);
 
-  // Track rejoin attempts to prevent infinite loops
-  const rejoinAttemptsRef = useRef(0);
-  const MAX_REJOIN_ATTEMPTS = 2;
-
-  // Reset rejoin counter when user explicitly joins a DIFFERENT channel.
-  // Only track non-null channels so auto-rejoin (leave→rejoin same channel)
-  // doesn't reset the counter.
-  const prevChannelRef = useRef<string | null>(null);
+  // A join or leave the user makes moves the generation; a rejoin's token swap does not.
+  const joinGeneration = useVoiceStore((s) => s._joinGeneration);
   useEffect(() => {
-    const channelId = useVoiceStore.getState().currentVoiceChannelId;
-    if (channelId && channelId !== prevChannelRef.current) {
-      rejoinAttemptsRef.current = 0;
-    }
-    // Only update ref for non-null channels to avoid null→same-channel reset
-    if (channelId) {
-      prevChannelRef.current = channelId;
-    }
-  });
+    rejoinBudget.joinedByUser();
+  }, [rejoinBudget, joinGeneration]);
 
   /**
    * onDisconnected — handles LiveKit disconnect events.
@@ -146,6 +153,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
   const handleDisconnected = useCallback(
     (reason?: DisconnectReason) => {
       roomConnectedRef.current = false;
+      rejoinBudget.disconnected();
       // iOS native voice: JS SDK isn't used — ignore all JS disconnect events
       if (isNativeVoice) return;
 
@@ -173,8 +181,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
 
       // Server-initiated or SDK-internal disconnect while user was in voice.
       if (currentVoiceChannelId) {
-        if (rejoinAttemptsRef.current < MAX_REJOIN_ATTEMPTS) {
-          rejoinAttemptsRef.current++;
+        if (rejoinBudget.take()) {
           const channelToRejoin = currentVoiceChannelId;
 
           const removedBySFU =
@@ -198,7 +205,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
             // leaveVoiceChannel+joinVoiceChannel caused connect=false→true thrash
             // which made LiveKitRoom create 2 Room instances, each triggering
             // DUPLICATE_IDENTITY on the SFU and consuming rejoin attempts.
-            return useVoiceStore.getState().refreshVoiceToken(channelToRejoin).then((tokenResp) => {
+            return rejoinToken(channelToRejoin, stillHere).then((tokenResp) => {
               if (!stillHere()) return; // left or moved while the token was fetched
               if (tokenResp && _wsSend) {
                 _wsSend("voice_join", { channel_id: channelToRejoin });
@@ -219,7 +226,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
       }
       leaveVoiceChannel();
     },
-    [leaveVoiceChannel, t]
+    [leaveVoiceChannel, rejoinBudget, t]
   );
 
   /**
@@ -242,8 +249,8 @@ function VoiceProvider({ children }: VoiceProviderProps) {
       // Store already left (explicit leave raced the native callback).
       if (!currentVoiceChannelId) return;
 
-      if (rejoinAttemptsRef.current < MAX_REJOIN_ATTEMPTS) {
-        rejoinAttemptsRef.current++;
+      rejoinBudget.disconnected();
+      if (rejoinBudget.take()) {
         const channelToRejoin = currentVoiceChannelId;
         const stillHere = () => useVoiceStore.getState().currentVoiceChannelId === channelToRejoin;
 
@@ -261,13 +268,16 @@ function VoiceProvider({ children }: VoiceProviderProps) {
               useVoiceStore.getState().handleForceDisconnect();
               return true;
             }
-            const tokenResp = await useVoiceStore.getState().refreshVoiceToken(channelToRejoin);
+            const tokenResp = await rejoinToken(channelToRejoin, stillHere);
             if (!stillHere()) return true; // left or moved while the token was fetched
             if (!tokenResp || !_wsSend) return false;
             const { isMuted, isDeafened } = useVoiceStore.getState();
             const connected = await nativeVoiceConnect(tokenResp.url, tokenResp.token, isMuted, isDeafened);
             if (!connected) return false;
             _wsSend("voice_join", { channel_id: channelToRejoin });
+            // The JS room never connects on iOS, so the native connect is this path's "connected".
+            rejoinBudget.connected();
+            useVoiceStore.getState().clearVoiceReconnecting();
             return true;
           })
           .catch(() => false)
@@ -283,7 +293,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
       useToastStore.getState().addToast("error", t("youWereDisconnected"), 6000);
       leaveVoiceChannel();
     },
-    [leaveVoiceChannel, t]
+    [leaveVoiceChannel, rejoinBudget, t]
   );
 
   useEffect(() => {
@@ -335,38 +345,20 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     [tE2ee]
   );
 
-  // Stable ref — LiveKitRoom does reference comparison on props
-  const audioCaptureDefaults: AudioCaptureOptions = useMemo(
-    () => ({
+  // Read once per connection. LiveKit builds a new Room whenever its options change, so a mic or
+  // share-quality change mid-call used to drop the whole call: the mic now moves with
+  // switchActiveDevice (useSavedAudioDevices), and share encoding is given per share.
+  const audioCaptureDefaults: AudioCaptureOptions | undefined = useMemo(() => {
+    if (!isConnected) return undefined;
+    const inputDevice = useVoiceStore.getState().inputDevice;
+    return {
       channelCount: 1,
       noiseSuppression: true,
       autoGainControl: true,
       echoCancellation: true,
       ...(inputDevice ? { deviceId: inputDevice } : {}),
-    }),
-    [inputDevice]
-  );
-
-  const screenShareQuality = useVoiceStore((s) => s.screenShareQuality);
-
-  /** Screen share publish defaults — adapts to quality setting. */
-  const publishDefaults = useMemo(
-    () => {
-      const is720 = screenShareQuality === "720p";
-      return {
-        // Shared with the helper's sharp engine, so an HDR share streams like any other.
-        screenShareEncoding: sharpShareEncoding(screenShareQuality),
-        screenShareSimulcastLayers: is720
-          ? [new VideoPreset(1280, 720, 800_000, 15)]
-          : [
-              new VideoPreset(1280, 720, 1_500_000, 30),
-              new VideoPreset(1280, 720, 800_000, 15),
-            ],
-        videoCodec: "vp9" as const,
-      };
-    },
-    [screenShareQuality]
-  );
+    };
+  }, [isConnected]);
 
   // Attach E2EE config when passphrase + worker are available
   const roomOptions: RoomOptions | undefined = useMemo(() => {
@@ -374,7 +366,6 @@ function VoiceProvider({ children }: VoiceProviderProps) {
 
     const base: RoomOptions = {
       audioCaptureDefaults,
-      publishDefaults,
       webAudioMix: true,
       // adaptiveStream: SFU sends lower quality layer when subscriber viewport is small.
       // Without this, full-res is sent regardless of viewer size → bandwidth waste → packet loss.
@@ -392,7 +383,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     }
 
     return base;
-  }, [isConnected, audioCaptureDefaults, publishDefaults, e2eePassphrase, keyProvider, e2eeWorker]);
+  }, [isConnected, audioCaptureDefaults, e2eePassphrase, keyProvider, e2eeWorker]);
 
   // LiveKitRoom always rendered — connect prop toggles connection.
   // display:contents makes wrapper invisible to flex/grid layout.
@@ -415,6 +406,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
       {isConnected && !isNativeVoice && <RoomAudioRenderer />}
       {isConnected && !isNativeVoice && <VoiceStateManager />}
       {isInVoice && isNativeVoice && <NativeVoiceStateSync />}
+      {isInVoice && isCapacitor() && <PhoneScreenShareSync />}
       {children}
     </LiveKitRoom>
   );

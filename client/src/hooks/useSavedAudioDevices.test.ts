@@ -131,9 +131,9 @@ function connectedRoom(): Room {
   return room;
 }
 
-/** Publishes a real LocalAudioTrack as the room's microphone, captured from deviceId. */
-function publishMic(room: Room, deviceId: string): LocalAudioTrack {
-  const constraints: MediaTrackConstraints = { deviceId, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+/** Publishes a real LocalAudioTrack as the room's microphone, captured from deviceId; `asked` is what it was opened with. */
+function publishMic(room: Room, deviceId: string, asked: string = deviceId): LocalAudioTrack {
+  const constraints: MediaTrackConstraints = { deviceId: asked, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   const track = new LocalAudioTrack(fakeMic(deviceId, constraints), constraints, false);
   track.source = Track.Source.Microphone;
   // The room only reads source and track from a publication here; a real one needs a server's TrackInfo.
@@ -155,6 +155,22 @@ describe("useSavedAudioDevices — speaker", () => {
     renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", "headset"));
 
     await waitFor(() => expect(room.getActiveDevice("audiooutput")).toBe("headset"));
+  });
+
+  // "Default" is stored as "". Choosing it mid-call left the call on the headset until a rejoin.
+  it("should go back to the system default when Default is chosen mid-call", async () => {
+    devices = [...BUILTIN, ...HEADSET];
+    const room = connectedRoom();
+    const { rerender } = renderHook(
+      ({ out }: { out: string }) => useSavedAudioDevices(room, room.localParticipant, "", out),
+      { initialProps: { out: "headset" } }
+    );
+    await waitFor(() => expect(room.getActiveDevice("audiooutput")).toBe("headset"));
+
+    rerender({ out: "" });
+
+    // LiveKit records "default" as the device it stands for: the built-in speakers' group here.
+    await waitFor(() => expect(room.getActiveDevice("audiooutput")).toBe("speakers"));
   });
 
   // The PC flow: the app opens with the headset off, and the headset is switched on mid-call.
@@ -330,7 +346,7 @@ describe("useSavedAudioDevices — microphone", () => {
 
   it("should leave a mic that follows the OS default to the OS", async () => {
     const room = connectedRoom();
-    publishMic(room, "builtin-mic");
+    publishMic(room, "builtin-mic", "default");
 
     renderHook(() => useSavedAudioDevices(room, room.localParticipant, "default", ""));
     plugIn(...HEADSET);
@@ -352,5 +368,41 @@ describe("useSavedAudioDevices — microphone", () => {
     await track.unmute();
 
     expect(await track.getDeviceId(false)).toBe("headset-mic");
+  });
+
+  // The Room's options are fixed when the call connects, so before this a change to "Default" left
+  // the call on the mic chosen before it.
+  it("should go back to the system default mic when Default is chosen mid-call", async () => {
+    devices = [...BUILTIN, ...HEADSET];
+    const room = connectedRoom();
+    const track = publishMic(room, "headset-mic");
+
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", ""));
+
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalled());
+    const audio = getUserMedia.mock.calls[0][0].audio as MediaTrackConstraints;
+    expect(audio.deviceId).toBe("default");
+    expect(await track.getDeviceId(false)).toBe("builtin-mic");
+  });
+
+  // Joined muted, or push-to-talk not pressed yet: no mic is published, and the first unmute opens
+  // the mic the Room's capture defaults name — fixed when the call connected.
+  it("should open the first unmute on a mic chosen before it", async () => {
+    devices = [...BUILTIN, ...HEADSET];
+    const room = new Room({ webAudioMix: true, audioCaptureDefaults: { deviceId: "builtin-mic" } });
+    room.state = ConnectionState.Connected;
+
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "headset-mic", ""));
+
+    await waitFor(() => expect(room.options.audioCaptureDefaults?.deviceId).toBe("headset-mic"));
+  });
+
+  it("should open the first unmute on the system default when Default is chosen before it", async () => {
+    const room = new Room({ webAudioMix: true, audioCaptureDefaults: { deviceId: "headset-mic" } });
+    room.state = ConnectionState.Connected;
+
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", ""));
+
+    await waitFor(() => expect(room.options.audioCaptureDefaults?.deviceId).toBe("default"));
   });
 });

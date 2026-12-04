@@ -258,6 +258,11 @@ type VoiceDisconnectUserData struct {
 // VoiceForceMoveData — server tells client to switch to a different channel.
 type VoiceForceMoveData struct {
 	ChannelID string `json:"channel_id"`
+	// ServerID is the target channel's server; a self-move can cross servers, and the client must
+	// not guess it from the server on screen.
+	ServerID string `json:"server_id"`
+	// ChannelName titles the voice tab: the client only knows the channels of the server on screen.
+	ChannelName string `json:"channel_name"`
 }
 
 // VoiceStateUpdateBroadcast — broadcast payload when a user's voice state changes.

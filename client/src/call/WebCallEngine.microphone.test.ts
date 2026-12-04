@@ -1,0 +1,205 @@
+/**
+ * A DM call captures from the microphone chosen in voice settings, and survives that microphone
+ * being unplugged: before, every call used the system default, and an unplugged mic left the call
+ * running silent.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const { fetchIceServers } = vi.hoisted(() => ({ fetchIceServers: vi.fn() }));
+vi.mock("../api/calls", () => ({ fetchIceServers, fetchIceServersForRecovery: vi.fn() }));
+
+import { WebCallEngine } from "./WebCallEngine";
+import type { CallEngineEvents } from "./CallMediaEngine";
+
+type FakeTrack = {
+  kind: string;
+  label: string;
+  enabled: boolean;
+  stop: () => void;
+  end: () => void;
+  addEventListener: (type: string, fn: () => void) => void;
+  removeEventListener: (type: string, fn: () => void) => void;
+};
+
+function track(kind: string, label: string): FakeTrack {
+  const listeners = new Set<() => void>();
+  return {
+    kind,
+    label,
+    enabled: true,
+    stop: vi.fn(),
+    end: () => listeners.forEach((fn) => fn()),
+    addEventListener: (type, fn) => {
+      if (type === "ended") listeners.add(fn);
+    },
+    removeEventListener: (type, fn) => {
+      if (type === "ended") listeners.delete(fn);
+    },
+  };
+}
+
+function stream(tracks: FakeTrack[]) {
+  const list = [...tracks];
+  return {
+    getTracks: () => [...list],
+    getAudioTracks: () => list.filter((t) => t.kind === "audio"),
+    getVideoTracks: () => list.filter((t) => t.kind === "video"),
+    addTrack: (t: FakeTrack) => list.push(t),
+    removeTrack: (t: FakeTrack) => list.splice(list.indexOf(t), 1),
+  };
+}
+
+let audioSender: { track: FakeTrack | null; replaceTrack: ReturnType<typeof vi.fn> };
+const getUserMedia = vi.fn();
+const originalPC = globalThis.RTCPeerConnection;
+
+function events() {
+  return {
+    onLocalDescription: vi.fn(),
+    onIceCandidate: vi.fn(),
+    onRemoteStream: vi.fn(),
+    onLocalStream: vi.fn(),
+    onRemoteVideo: vi.fn(),
+    onLocalVideo: vi.fn(),
+    onIceRestartNeeded: vi.fn(),
+    onScreenShareEnded: vi.fn(),
+    onConnectionLost: vi.fn(),
+    onPeerHungUp: vi.fn(),
+    onMicrophoneLost: vi.fn(),
+  } satisfies CallEngineEvents;
+}
+
+beforeEach(() => {
+  fetchIceServers.mockReset().mockResolvedValue([]);
+  audioSender = {
+    track: null,
+    replaceTrack: vi.fn(async (t: FakeTrack | null) => {
+      audioSender.track = t;
+    }),
+  };
+  globalThis.RTCPeerConnection = function FakeRTCPeerConnection() {
+    return {
+      connectionState: "new",
+      signalingState: "stable",
+      close: vi.fn(),
+      addTrack: vi.fn((t: FakeTrack) => {
+        if (t.kind === "audio") audioSender.track = t;
+      }),
+      getSenders: () => [audioSender],
+      getReceivers: () => [],
+      createDataChannel: () => ({ readyState: "connecting", send: vi.fn(), onmessage: null }),
+    };
+  } as unknown as typeof RTCPeerConnection;
+
+  let mics = 0;
+  getUserMedia.mockReset().mockImplementation(async () => stream([track("audio", `mic-${++mics}`)]));
+  Object.defineProperty(globalThis.navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+});
+
+afterEach(() => {
+  globalThis.RTCPeerConnection = originalPC;
+});
+
+async function voiceCall(inputDevice = "") {
+  const ev = events();
+  const engine = new WebCallEngine(ev, { inputDevice: () => inputDevice });
+  await engine.start({ callId: "c1", callType: "voice", isCaller: true });
+  return { engine, ev };
+}
+
+function audioConstraints(call: number): MediaTrackConstraints {
+  return (getUserMedia.mock.calls[call][0] as MediaStreamConstraints).audio as MediaTrackConstraints;
+}
+
+describe("the call's microphone", () => {
+  it("should capture from the microphone chosen in voice settings", async () => {
+    await voiceCall("usb-mic");
+
+    expect(audioConstraints(0).deviceId).toEqual({ ideal: "usb-mic" });
+  });
+
+  it("should leave the choice to the system when none is set", async () => {
+    await voiceCall("");
+
+    expect(audioConstraints(0).deviceId).toBeUndefined();
+  });
+
+  it("should carry on with another microphone when the one in use is unplugged", async () => {
+    await voiceCall("usb-mic");
+    const unplugged = audioSender.track!;
+
+    unplugged.end();
+    await vi.waitFor(() => expect(audioSender.replaceTrack).toHaveBeenCalled());
+
+    expect(audioSender.track?.label).toBe("mic-2");
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+  });
+
+  it("should keep a muted call muted on the replacement microphone", async () => {
+    const { engine } = await voiceCall();
+    engine.setMicEnabled(false);
+
+    audioSender.track!.end();
+    await vi.waitFor(() => expect(audioSender.replaceTrack).toHaveBeenCalled());
+
+    expect(audioSender.track?.enabled).toBe(false);
+  });
+
+  it("should mute the replacement microphone when the user mutes during the swap", async () => {
+    const { engine } = await voiceCall();
+    let finishSwap!: () => void;
+    audioSender.replaceTrack = vi.fn((t: FakeTrack) => new Promise<void>((resolve) => {
+      audioSender.track = t;
+      finishSwap = resolve;
+    }));
+
+    audioSender.track!.end();
+    await vi.waitFor(() => expect(audioSender.replaceTrack).toHaveBeenCalled());
+    engine.setMicEnabled(false);
+    finishSwap();
+    const replacement = (await getUserMedia.mock.results[1].value).getAudioTracks()[0] as FakeTrack;
+
+    await vi.waitFor(() => expect(replacement.enabled).toBe(false));
+  });
+
+  it("should not reopen a microphone for a call that has ended", async () => {
+    const { engine } = await voiceCall();
+    const inUse = audioSender.track!;
+    engine.close();
+
+    inUse.end();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it("should release the replacement microphone when the call ends during the swap", async () => {
+    const { engine } = await voiceCall();
+    let finishSwap!: () => void;
+    audioSender.replaceTrack = vi.fn(() => new Promise<void>((resolve) => {
+      finishSwap = resolve;
+    }));
+
+    audioSender.track!.end();
+    await vi.waitFor(() => expect(audioSender.replaceTrack).toHaveBeenCalled());
+    engine.close();
+    finishSwap();
+    const replacement = (await getUserMedia.mock.results[1].value).getAudioTracks()[0] as FakeTrack;
+
+    await vi.waitFor(() => expect(replacement.stop).toHaveBeenCalled());
+  });
+
+  it("should release the replacement and tell the user when it cannot be sent", async () => {
+    const { ev } = await voiceCall();
+    audioSender.replaceTrack = vi.fn(async () => {
+      throw new Error("InvalidStateError");
+    });
+
+    audioSender.track!.end();
+    await vi.waitFor(() => expect(ev.onMicrophoneLost).toHaveBeenCalled());
+    const replacement = (await getUserMedia.mock.results[1].value).getAudioTracks()[0] as FakeTrack;
+
+    expect(replacement.stop).toHaveBeenCalled();
+  });
+});
+

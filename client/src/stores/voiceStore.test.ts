@@ -1,10 +1,13 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useVoiceStore } from "./voiceStore";
 import * as voiceApi from "../api/voice";
 
 // Mock external dependencies that voiceStore imports at module level
 vi.mock("../api/voice", () => ({ getVoiceToken: vi.fn() }));
-vi.mock("../api/client", () => ({ ensureFreshToken: vi.fn() }));
+vi.mock("../api/client", async () => ({
+  ensureFreshToken: vi.fn(),
+  isTransientStatus: (await vi.importActual<typeof import("../api/client")>("../api/client")).isTransientStatus,
+}));
 vi.mock("../utils/sounds", () => ({
   playJoinSound: vi.fn(),
   playLeaveSound: vi.fn(),
@@ -38,6 +41,7 @@ function resetStore() {
     preMuteVolumes: {},
     rtt: 0,
     wasReplaced: false,
+    voiceReconnectingSince: null,
     _onLeaveCallback: null,
     _wsSend: null,
   });
@@ -205,6 +209,76 @@ describe("voiceStore", () => {
     });
   });
 
+  // A rejoin retries a token request only when there was no answer; a refusal or a left channel is final.
+  describe("requestVoiceToken", () => {
+    type TokenAnswer = Awaited<ReturnType<typeof voiceApi.getVoiceToken>>;
+
+    beforeEach(() => {
+      useVoiceStore.setState({ currentVoiceChannelId: "vc", currentVoiceServerId: "srv1", livekitToken: null });
+    });
+
+    it.each([
+      ["no response", 0],
+      ["a server error", 503],
+      ["rate limiting", 429],
+    ])("should call %s worth retrying", async (_name, httpStatus) => {
+      vi.mocked(voiceApi.getVoiceToken).mockResolvedValueOnce({ success: false, httpStatus } as TokenAnswer);
+
+      expect(await useVoiceStore.getState().requestVoiceToken("vc")).toEqual({ failure: "transient" });
+    });
+
+    it("should call a request that threw worth retrying", async () => {
+      vi.mocked(voiceApi.getVoiceToken).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+      expect(await useVoiceStore.getState().requestVoiceToken("vc")).toEqual({ failure: "transient" });
+    });
+
+    it("should call a refusal final", async () => {
+      vi.mocked(voiceApi.getVoiceToken).mockResolvedValueOnce({ success: false, httpStatus: 403 } as TokenAnswer);
+
+      expect(await useVoiceStore.getState().requestVoiceToken("vc")).toEqual({ failure: "refused" });
+    });
+
+    it("should report a channel the user left meanwhile", async () => {
+      vi.mocked(voiceApi.getVoiceToken).mockResolvedValueOnce(
+        { success: true, data: { token: "t", url: "wss://lk", channel_id: "vc" } } as TokenAnswer
+      );
+      useVoiceStore.setState({ currentVoiceChannelId: "other" });
+
+      expect(await useVoiceStore.getState().requestVoiceToken("vc")).toEqual({ failure: "left" });
+      expect(useVoiceStore.getState().livekitToken).toBeNull();
+    });
+  });
+
+  // The rejoin's 90 s window runs from when the connection started trying to come back — the SDK's
+  // own attempts included — so a later mark must not move it.
+  describe("voice reconnecting", () => {
+    it("should keep the first moment the connection started coming back", () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(1_000);
+        const first = useVoiceStore.getState().markVoiceReconnecting();
+        vi.setSystemTime(45_000);
+
+        expect(useVoiceStore.getState().markVoiceReconnecting()).toBe(first);
+        expect(first).toBe(1_000);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("should clear when the connection is back or the user is out of voice", () => {
+      useVoiceStore.getState().markVoiceReconnecting();
+      useVoiceStore.getState().clearVoiceReconnecting();
+      expect(useVoiceStore.getState().voiceReconnectingSince).toBeNull();
+
+      useVoiceStore.setState({ currentVoiceChannelId: "vc" });
+      useVoiceStore.getState().markVoiceReconnecting();
+      useVoiceStore.getState().leaveVoiceChannel();
+      expect(useVoiceStore.getState().voiceReconnectingSince).toBeNull();
+    });
+  });
+
   describe("handleVoiceStatesSync", () => {
     it("should group states by channel_id", () => {
       useVoiceStore.getState().handleVoiceStatesSync([
@@ -326,6 +400,84 @@ describe("voiceStore", () => {
       expect(state.isMuted).toBe(true);
       expect(state.isDeafened).toBe(true);
       expect(state.isStreaming).toBe(false);
+    });
+  });
+
+  // A forced exit (admin kick, refused join, AFK, deleted channel or server, a drop the server says
+  // not to rejoin) must leave the client exactly as a normal leave does. Before, these paths kept
+  // the native share streaming and carried server mute/deafen into the next channel.
+  describe("forced exits clean up like a leave", () => {
+    type ElectronWindow = { electronAPI?: { stopGameCapture: () => Promise<void> } };
+
+    const exits: Array<[string, () => void]> = [
+      ["force disconnect", () => useVoiceStore.getState().handleForceDisconnect()],
+      ["AFK kick", () => useVoiceStore.getState().handleAFKKick("General", "Home")],
+      ["replaced", () => useVoiceStore.getState().handleVoiceReplaced()],
+      ["leave", () => useVoiceStore.getState().leaveVoiceChannel()],
+    ];
+
+    let stopGameCapture: ReturnType<typeof vi.fn<() => Promise<void>>>;
+
+    beforeEach(() => {
+      stopGameCapture = vi.fn(async (): Promise<void> => {});
+      (window as unknown as ElectronWindow).electronAPI = { stopGameCapture };
+      useVoiceStore.setState({
+        currentVoiceChannelId: "ch1",
+        currentVoiceServerId: "srv1",
+        isNativeCapturing: true,
+        nativeCapture: { engine: "smooth", startedAt: 1 },
+        pickedShareSourceId: "screen:1",
+        isServerMuted: true,
+        isServerDeafened: true,
+      });
+    });
+
+    afterEach(() => {
+      delete (window as unknown as ElectronWindow).electronAPI;
+    });
+
+    it.each(exits)("should stop a running native share on %s", (_name, exit) => {
+      exit();
+
+      expect(stopGameCapture).toHaveBeenCalledTimes(1);
+      const s = useVoiceStore.getState();
+      expect(s.isNativeCapturing).toBe(false);
+      expect(s.nativeCapture).toBeNull();
+      expect(s.pickedShareSourceId).toBeNull();
+    });
+
+    it.each(exits)("should not carry server mute or deafen into the next channel after %s", (_name, exit) => {
+      exit();
+
+      const s = useVoiceStore.getState();
+      expect(s.isServerMuted).toBe(false);
+      expect(s.isServerDeafened).toBe(false);
+    });
+
+    it.each(exits)("should leave no voice connection behind after %s", (_name, exit) => {
+      exit();
+
+      const s = useVoiceStore.getState();
+      expect(s.currentVoiceChannelId).toBeNull();
+      expect(s.currentVoiceServerId).toBeNull();
+      expect(s.livekitToken).toBeNull();
+    });
+
+    it("should not cancel a join the user started elsewhere when a forced exit arrives", () => {
+      const generation = useVoiceStore.getState()._joinGeneration;
+
+      useVoiceStore.getState().handleForceDisconnect();
+
+      expect(useVoiceStore.getState()._joinGeneration).toBe(generation);
+    });
+
+    it("should keep the AFK notice and the replaced flag their own paths set", () => {
+      useVoiceStore.getState().handleAFKKick("General", "Home");
+      expect(useVoiceStore.getState().afkKickInfo).toEqual({ channelName: "General", serverName: "Home" });
+
+      useVoiceStore.setState({ currentVoiceChannelId: "ch1" });
+      useVoiceStore.getState().handleVoiceReplaced();
+      expect(useVoiceStore.getState().wasReplaced).toBe(true);
     });
   });
 

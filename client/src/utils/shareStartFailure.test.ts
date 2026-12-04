@@ -43,6 +43,11 @@ describe("isStartFailureWorthReporting", () => {
     expect(isStartFailureWorthReporting({ platform: "mobile", pickedShareSourceId: null, err: declined })).toBe(false);
   });
 
+  it("should not report a phone share stopped while it was starting", () => {
+    const stopped = pluginError("Screen share was stopped before it started", "CANCELLED");
+    expect(isStartFailureWorthReporting({ platform: "mobile", pickedShareSourceId: null, err: stopped })).toBe(false);
+  });
+
   it("should report a phone share that failed to start", () => {
     const failed = pluginError("Failed to start screen share: connect timed out");
     expect(isStartFailureWorthReporting({ platform: "mobile", pickedShareSourceId: null, err: failed })).toBe(true);

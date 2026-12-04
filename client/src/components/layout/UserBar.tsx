@@ -17,7 +17,7 @@ import AudioDevicePopup from "./AudioDevicePopup";
 import { useSoundboardStore } from "../../stores/soundboardStore";
 import SoundboardPanel from "../soundboard/SoundboardPanel";
 import GameShareRow from "../voice/GameShareRow";
-import type { ScreenShareQuality } from "../../stores/voiceStore";
+import ScreenShareQualityPopup from "./ScreenShareQualityPopup";
 import type { NoiseReductionMode } from "../../stores/slices/voiceSettingsSlice";
 import { createPortal } from "react-dom";
 
@@ -93,6 +93,7 @@ function UserBar({
 
   const endNrDrag = useCallback(() => setNrDragging(false), []);
   const rtt = useVoiceStore((s) => s.rtt);
+  const isReconnecting = useVoiceStore((s) => s.voiceReconnectingSince !== null);
   const isInVoice = !!currentVoiceChannelId;
   const isPanelOpen = useSoundboardStore((s) => s.isPanelOpen);
   const togglePanel = useSoundboardStore((s) => s.togglePanel);
@@ -196,8 +197,8 @@ function UserBar({
       {isInVoice && (
         <div className="ub-voice-row" data-tour="voice-panel">
           <div className="ub-voice-info">
-            <span className="ub-voice-label">{t("voiceConnected")}</span>
-            {rtt > 0 && (
+            <span className="ub-voice-label">{t(isReconnecting ? "voiceReconnecting" : "voiceConnected")}</span>
+            {!isReconnecting && rtt > 0 && (
               <div className="ub-ping-tooltip">
                 <span className={`ub-ping-value ${pingColor}`}>{rtt} ms</span>
               </div>
@@ -444,78 +445,6 @@ function UserBar({
         />
       )}
     </div>
-  );
-}
-
-/** Minimal popup for screen share quality selection. */
-function ScreenShareQualityPopup({
-  anchorEl,
-  onClose,
-}: {
-  anchorEl: HTMLElement;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation("settings");
-  const quality = useVoiceStore((s) => s.screenShareQuality);
-  const setQuality = useVoiceStore((s) => s.setScreenShareQuality);
-  const popupRef = useRef<HTMLDivElement>(null);
-
-  const rect = anchorEl.getBoundingClientRect();
-  const top = rect.top - 6;
-  const left = rect.left;
-
-  const options: { value: ScreenShareQuality; label: string }[] = [
-    { value: "720p", label: "720p 30fps" },
-    { value: "1080p", label: "1080p 30fps" },
-  ];
-
-  // Close on outside click (ignore anchor — chevron toggles itself)
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      const target = e.target as Node;
-      if (popupRef.current?.contains(target)) return;
-      if (anchorEl.contains(target)) return;
-      onClose();
-    }
-    // Cancel on cleanup — otherwise StrictMode's mount-time setup→cleanup→setup
-    // leaks a listener (rAF fires after cleanup) that later closes the popup.
-    const rafId = requestAnimationFrame(() => document.addEventListener("mousedown", handleClick));
-    return () => {
-      cancelAnimationFrame(rafId);
-      document.removeEventListener("mousedown", handleClick);
-    };
-  }, [onClose, anchorEl]);
-
-  // Close on Escape
-  useEffect(() => {
-    function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    document.addEventListener("keydown", handleKey);
-    return () => document.removeEventListener("keydown", handleKey);
-  }, [onClose]);
-
-  return createPortal(
-    <div
-      ref={popupRef}
-      className="adp-popup"
-      style={{ top, left, transform: "translateY(-100%)" }}
-    >
-      <div className="adp-section">
-        <div className="adp-label">{t("screenShareQuality")}</div>
-        {options.map((opt) => (
-          <button
-            key={opt.value}
-            className={`adp-submenu-item${quality === opt.value ? " selected" : ""}`}
-            onClick={() => { setQuality(opt.value); onClose(); }}
-          >
-            <span className="adp-submenu-label">{opt.label}</span>
-            {quality === opt.value && <div className="adp-submenu-check" />}
-          </button>
-        ))}
-      </div>
-    </div>,
-    document.body
   );
 }
 

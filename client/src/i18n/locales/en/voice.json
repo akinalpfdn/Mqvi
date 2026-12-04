@@ -24,6 +24,8 @@
   "hdrSharpFellBack": "HDR correction could not start — sharing with Sharp Video as is; HDR content may look overexposed.",
   "screenPickerStarting": "Starting…",
   "voiceConnected": "Voice Connected",
+  "voiceReconnecting": "Reconnecting…",
+  "micNotRestored": "Your microphone didn't come back after the connection dropped. Rejoin the channel or check your microphone.",
   "noOneInVoice": "No one is in this voice channel",
   "screenShareLimit": "Maximum of 2 screen shares reached",
   "screenShareVolume": "Screen Share Volume",

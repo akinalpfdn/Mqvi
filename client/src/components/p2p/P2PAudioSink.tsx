@@ -9,6 +9,21 @@
 
 import { useRef, useEffect, useCallback } from "react";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { useVoiceStore } from "../../stores/voiceStore";
+
+/** AudioContext.setSinkId is missing from the DOM lib and from older browsers. */
+type SinkTarget = { setSinkId?: (sinkId: string) => Promise<void> };
+
+/**
+ * Points the output at the speaker chosen in voice settings ("" = system default). A device that is
+ * not plugged in rejects and leaves the output where it was, so the call keeps playing.
+ */
+function applySink(target: SinkTarget, deviceId: string): void {
+  if (typeof target.setSinkId !== "function") return;
+  target.setSinkId(deviceId).catch((err: unknown) => {
+    console.warn("[p2p] Could not switch the call to the chosen speaker:", err);
+  });
+}
 
 function P2PAudioSink() {
   const remoteStream = useP2PCallStore((s) => s.remoteStream);
@@ -16,6 +31,9 @@ function P2PAudioSink() {
   // Deafened plays nothing and keeps the volume setting for after.
   const isDeafened = useP2PCallStore((s) => s.isDeafened);
   const volume = isDeafened ? 0 : remoteVolume;
+  const outputDevice = useVoiceStore((s) => s.outputDevice);
+  // Read when the amplified path creates its context, which can be long after the choice.
+  const outputDeviceRef = useRef(outputDevice);
 
   const audioRef = useRef<HTMLAudioElement>(null);
 
@@ -43,6 +61,13 @@ function P2PAudioSink() {
   }, [remoteStream]);
 
   useEffect(() => {
+    outputDeviceRef.current = outputDevice;
+    if (audioRef.current) applySink(audioRef.current, outputDevice);
+    // DOM lib has no AudioContext.setSinkId; SinkTarget only names the optional method.
+    if (audioCtxRef.current) applySink(audioCtxRef.current as unknown as SinkTarget, outputDevice);
+  }, [outputDevice]);
+
+  useEffect(() => {
     const audioEl = audioRef.current;
     if (!audioEl) return;
 
@@ -61,6 +86,8 @@ function P2PAudioSink() {
       if (!ctx) {
         ctx = new AudioContext();
         audioCtxRef.current = ctx;
+        // See the output-device effect for why the cast.
+        applySink(ctx as unknown as SinkTarget, outputDeviceRef.current);
       }
       if (sourceStreamRef.current !== remoteStream) {
         sourceNodeRef.current?.disconnect();

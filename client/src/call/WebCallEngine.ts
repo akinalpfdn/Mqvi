@@ -37,14 +37,20 @@ async function openCamera(facing: CameraFacing): Promise<MediaStreamTrack | null
   }
 }
 
-async function getMediaStream(callType: P2PCallType): Promise<MediaStream> {
+/** The call's microphone: the one chosen in voice settings when it is there, otherwise any. */
+function microphoneConstraints(inputDevice: string): MediaTrackConstraints {
+  return {
+    channelCount: 1,
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+    ...(inputDevice ? { deviceId: { ideal: inputDevice } } : {}),
+  };
+}
+
+async function getMediaStream(callType: P2PCallType, inputDevice: string): Promise<MediaStream> {
   return navigator.mediaDevices.getUserMedia({
-    audio: {
-      channelCount: 1,
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    },
+    audio: microphoneConstraints(inputDevice),
     video: callType === "video"
       ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }
       : false,
@@ -66,10 +72,16 @@ function applyDegradationPreference(pc: RTCPeerConnection): void {
   }
 }
 
+export type WebCallEngineOptions = {
+  /** The microphone chosen in voice settings, read when one is opened; "" for the system's. */
+  inputDevice?: () => string;
+};
+
 export class WebCallEngine implements CallMediaEngine {
   readonly rendersVideoNatively = false;
 
   private readonly events: CallEngineEvents;
+  private readonly inputDevice: () => string;
 
   private pc: RTCPeerConnection | null = null;
   /** Serializes incoming offers; see acceptRemoteOffer. */
@@ -95,8 +107,9 @@ export class WebCallEngine implements CallMediaEngine {
   private facing: CameraFacing = "front";
   private readonly recovery: IceRecovery;
 
-  constructor(events: CallEngineEvents) {
+  constructor(events: CallEngineEvents, options: WebCallEngineOptions = {}) {
     this.events = events;
+    this.inputDevice = options.inputDevice ?? (() => "");
     this.recovery = new IceRecovery({
       isCaller: () => this.opts?.isCaller ?? false,
       isAlive: () => !this.closed && this.pc !== null,
@@ -138,7 +151,7 @@ export class WebCallEngine implements CallMediaEngine {
     this.recovery.armFirstConnect();
     if (!opts.isCaller) return; // the receiver builds its connection from the first offer
 
-    const stream = await getMediaStream(opts.callType);
+    const stream = await getMediaStream(opts.callType, this.inputDevice());
     if (this.closed) {
       stream.getTracks().forEach((t) => t.stop());
       return;
@@ -175,7 +188,7 @@ export class WebCallEngine implements CallMediaEngine {
 
       if (!this.localStream) {
         try {
-          const stream = await getMediaStream(this.opts.callType);
+          const stream = await getMediaStream(this.opts.callType, this.inputDevice());
           if (this.closed) {
             stream.getTracks().forEach((t) => t.stop());
             return;
@@ -552,10 +565,60 @@ export class WebCallEngine implements CallMediaEngine {
     });
   }
 
+  /** An unplugged microphone ends its track; the call carries on with another one. */
+  private watchMicrophone(track: MediaStreamTrack): void {
+    track.addEventListener("ended", () => void this.replaceMicrophone(track), { once: true });
+  }
+
+  private async replaceMicrophone(ended: MediaStreamTrack): Promise<void> {
+    if (this.closed) return;
+    let replacement: MediaStreamTrack | undefined;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: microphoneConstraints(this.inputDevice()) });
+      replacement = stream.getAudioTracks()[0];
+    } catch (err) {
+      console.error("[p2p] No microphone to replace the one that went away:", err);
+    }
+    if (!replacement) {
+      this.events.onMicrophoneLost?.();
+      return;
+    }
+    if (this.closed) {
+      replacement.stop();
+      return;
+    }
+
+    replacement.enabled = this.micEnabled;
+    // Swapping the outgoing track needs no renegotiation.
+    const sender = this.pc?.getSenders().find((s) => s.track === ended || s.track?.kind === "audio");
+    try {
+      await sender?.replaceTrack(replacement);
+    } catch (err) {
+      replacement.stop();
+      if (this.closed) return;
+      console.error("[p2p] Could not send the replacement microphone:", err);
+      this.events.onMicrophoneLost?.();
+      return;
+    }
+    // Ended while the swap was in flight: close() stopped what it found, which may not be this one.
+    if (this.closed) {
+      replacement.stop();
+      return;
+    }
+    this.localStream?.removeTrack(ended);
+    this.localStream?.addTrack(replacement);
+    // A mute or unmute made during the swap reached only the stream's old track.
+    replacement.enabled = this.micEnabled;
+    this.watchMicrophone(replacement);
+  }
+
   private setLocalStream(stream: MediaStream): void {
     // A mute made before the stream existed has to reach it, or the microphone goes live under
     // a button that says it is muted.
-    for (const track of stream.getAudioTracks()) track.enabled = this.micEnabled;
+    for (const track of stream.getAudioTracks()) {
+      track.enabled = this.micEnabled;
+      this.watchMicrophone(track);
+    }
     this.localStream = stream;
     this.events.onLocalStream(stream);
     this.events.onLocalVideo(stream.getVideoTracks().some((track) => track.enabled));

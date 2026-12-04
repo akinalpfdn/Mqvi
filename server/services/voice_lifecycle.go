@@ -336,24 +336,36 @@ func (s *voiceService) removeParticipantFromLiveKit(serverID, channelID, userID,
 	}
 	roomName := room.name
 
-	_, err = roomClient.RemoveParticipant(ctx, &livekit.RoomParticipantIdentity{
+	s.removeIdentity(ctx, roomClient, roomName, channelID, userID, userID, false)
+	// The desktop helper's screen share is a second participant. A user removed from voice must not
+	// keep streaming through it; most have none, so its absence is not worth a line.
+	s.removeIdentity(ctx, roomClient, roomName, channelID, userID, userID+"_ss", true)
+}
+
+// removeIdentity removes one participant from roomName. quietIfMissing skips logging a participant
+// that is not there, for identities whose absence is the normal case.
+func (s *voiceService) removeIdentity(ctx context.Context, roomClient *lksdk.RoomServiceClient, roomName, channelID, userID, identity string, quietIfMissing bool) {
+	_, err := roomClient.RemoveParticipant(ctx, &livekit.RoomParticipantIdentity{
 		Room:     roomName,
-		Identity: userID,
+		Identity: identity,
 	})
 	if err != nil {
-		meta := map[string]string{"room": roomName, "channel_id": channelID, "error": err.Error()}
+		meta := map[string]string{"room": roomName, "channel_id": channelID, "identity": identity, "error": err.Error()}
 		if strings.Contains(err.Error(), "not_found") || strings.Contains(err.Error(), "not found") {
+			if quietIfMissing {
+				return
+			}
 			// Expected when participant already left LiveKit (e.g. network drop, orphan sweep after LiveKit timeout)
-			log.Printf("[voice] removeParticipant: user=%s room=%s already gone (not found)", userID, roomName)
+			log.Printf("[voice] removeParticipant: %s room=%s already gone (not found)", identity, roomName)
 			s.logWarn(models.LogCategoryVoice, &userID, "removeParticipant: participant already left LiveKit", meta)
 		} else {
-			log.Printf("[voice] removeParticipant: user=%s room=%s result: %v", userID, roomName, err)
+			log.Printf("[voice] removeParticipant: %s room=%s result: %v", identity, roomName, err)
 			s.logError(models.LogCategoryVoice, &userID, "removeParticipant: LiveKit API call failed", meta)
 		}
 		return
 	}
 
-	log.Printf("[voice] removeParticipant: successfully removed user=%s from room=%s", userID, roomName)
+	log.Printf("[voice] removeParticipant: successfully removed %s from room=%s", identity, roomName)
 }
 
 // StartAFKChecker periodically checks for inactive voice users and kicks them.

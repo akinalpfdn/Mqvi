@@ -19,11 +19,12 @@ import type { VoiceState, VoiceStateUpdateData, VoiceTokenResponse } from "../ty
 import * as voiceApi from "../api/voice";
 import {
   startVoiceCallService,
-  useNativeVoice, nativeVoiceConnect, stopNativeVoiceSession,
-  nativeVoiceSetMic, nativeVoiceSetDeafened,
+  usesNativeVoice, nativeVoiceConnect, stopNativeVoiceSession,
+  nativeVoiceSetMic, nativeVoiceSetDeafened, stopNativeScreenShare,
 } from "../utils/nativePlugins";
 import { ensureMicPermission } from "../utils/devicePermissions";
-import { ensureFreshToken } from "../api/client";
+import { ensureFreshToken, isTransientStatus } from "../api/client";
+import type { TokenOutcome } from "./shared/voiceRejoin";
 import { useToastStore } from "./toastStore";
 import i18n from "../i18n";
 import { useServerStore } from "./serverStore";
@@ -102,12 +103,14 @@ const initialMuteState = loadMuteState();
  *
  * `reason` is absent when nothing was attempted — no active channel, no Electron bridge. That is
  * not a fallback and must not be announced or logged as one; only the two real failures carry a
- * reason, along with what is needed to report them.
+ * reason, along with what is needed to report them. `cancelled`: the share was stopped, or the call
+ * ended, while the helper came up — nothing to report and nothing to fall back to.
  */
 export type NativeCaptureFailure =
-  | { ok: false; reason?: undefined }
+  | { ok: false; reason?: undefined; cancelled?: true }
   | {
       ok: false;
+      cancelled?: undefined;
       engine: NativeEngine;
       reason: voiceApi.ScreenShareFallbackReason;
       detail?: string;
@@ -156,6 +159,8 @@ type VoiceCoreState = {
   e2eePassphrase: string | null;
   /** Monotonically increasing — discards stale API responses */
   _joinGeneration: number;
+  /** Bumped by every helper start and stop: a start that sees it move was overtaken. */
+  _nativeCaptureEpoch: number;
 
   /** Currently speaking users — transient, not persisted */
   activeSpeakers: Record<string, boolean>;
@@ -165,6 +170,9 @@ type VoiceCoreState = {
 
   /** Set when another session takes over voice — prevents auto-rejoin loop */
   wasReplaced: boolean;
+
+  /** When the voice connection started trying to come back; null while it is up. */
+  voiceReconnectingSince: number | null;
 
   /** channelId → call start time (Unix ms). Populated by server; empty when channel has no participants. */
   channelTimers: Record<string, number>;
@@ -176,10 +184,21 @@ type VoiceCoreState = {
 };
 
 type VoiceCoreActions = {
-  joinVoiceChannel: (channelId: string) => Promise<VoiceTokenResponse | null>;
+  /** serverId defaults to the server on screen; a force move passes the one its event names. */
+  joinVoiceChannel: (channelId: string, serverId?: string) => Promise<VoiceTokenResponse | null>;
   /** Hot-swap LiveKit token without disconnect cycle — used for auto-rejoin. */
   refreshVoiceToken: (channelId: string) => Promise<VoiceTokenResponse | null>;
+  /** refreshVoiceToken, saying why there is no token: a rejoin retries only a request that got no answer. */
+  requestVoiceToken: (channelId: string) => Promise<TokenOutcome<VoiceTokenResponse>>;
+  /** Marks the voice connection as coming back, from now unless it already was; returns since when. */
+  markVoiceReconnecting: () => number;
+  clearVoiceReconnecting: () => void;
   leaveVoiceChannel: () => void;
+  /**
+   * Local teardown shared by every way out of voice — a leave, a kick, an AFK kick, a deleted
+   * channel. `extra` carries what only one path sets. Sends nothing to the server.
+   */
+  _teardownSession: (extra?: Partial<VoiceStore>) => void;
   toggleMute: () => void;
   toggleDeafen: () => void;
   setStreaming: (isStreaming: boolean) => void;
@@ -245,10 +264,12 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   livekitToken: null,
   e2eePassphrase: null,
   _joinGeneration: 0,
+  _nativeCaptureEpoch: 0,
   activeSpeakers: {},
   channelTimers: {},
   rtt: 0,
   wasReplaced: false,
+  voiceReconnectingSince: null,
   _onLeaveCallback: null,
   _wsSend: null,
 
@@ -257,9 +278,9 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   registerOnLeave: (fn) => set({ _onLeaveCallback: fn }),
   registerWsSend: (fn) => set({ _wsSend: fn }),
 
-  joinVoiceChannel: async (channelId: string) => {
+  joinVoiceChannel: async (channelId: string, explicitServerId?: string) => {
     try {
-      const serverId = useServerStore.getState().activeServerId;
+      const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
       if (!serverId) return null;
 
       // On mobile, ensure microphone permission before proceeding
@@ -318,7 +339,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
       // iOS: connect natively (audio works in background)
       // Other platforms: VoiceProvider connects via LiveKitRoom props
-      if (useNativeVoice()) {
+      if (usesNativeVoice()) {
         await nativeVoiceConnect(response.data.url, response.data.token, initialMuted, initialDeafened);
       }
 
@@ -333,21 +354,26 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   refreshVoiceToken: async (channelId: string) => {
+    const outcome = await get().requestVoiceToken(channelId);
+    return "token" in outcome ? outcome.token : null;
+  },
+
+  requestVoiceToken: async (channelId: string) => {
     try {
       const serverId = get().currentVoiceServerId ?? useServerStore.getState().activeServerId;
-      if (!serverId) return null;
+      if (!serverId) return { failure: "refused" };
 
       await ensureFreshToken();
       const response = await voiceApi.getVoiceToken(serverId, channelId);
 
       if (!response.success || !response.data) {
-        return null;
+        return { failure: isTransientStatus(response.httpStatus) ? "transient" : "refused" };
       }
 
       // Left or moved while the token was fetched (a force disconnect, a force move): writing it
       // now would connect the room again behind the user's back. connect follows the token alone.
       if (get().currentVoiceChannelId !== channelId) {
-        return null;
+        return { failure: "left" };
       }
 
       // Hot-swap only connection credentials — keep all other state intact.
@@ -359,24 +385,41 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         e2eePassphrase: response.data.e2ee_passphrase ?? null,
       });
 
-      return response.data;
+      return { token: response.data };
     } catch (err) {
+      // No answer at all (offline, DNS, the auth refresh failing on the network).
       console.error("[voiceStore] refreshVoiceToken error:", err);
-      return null;
+      return { failure: "transient" };
     }
   },
 
-  leaveVoiceChannel: () => {
-    clearVoiceRecoveryMark();
-    stopNativeVoiceSession();
+  markVoiceReconnecting: () => {
+    const since = get().voiceReconnectingSince ?? Date.now();
+    if (get().voiceReconnectingSince === null) set({ voiceReconnectingSince: since });
+    return since;
+  },
 
+  clearVoiceReconnecting: () => {
+    if (get().voiceReconnectingSince !== null) set({ voiceReconnectingSince: null });
+  },
+
+  leaveVoiceChannel: () => {
     // Send unwatch WS events for all active screen share watches before clearing
-    const { watchingScreenShares, _wsSend, currentVoiceChannelId, voiceStates } = get();
+    const { watchingScreenShares, _wsSend } = get();
     if (_wsSend) {
       for (const streamerId of Object.keys(watchingScreenShares)) {
         _wsSend("screen_share_watch", { streamer_user_id: streamerId, watching: false });
       }
     }
+
+    get()._teardownSession({ _joinGeneration: get()._joinGeneration + 1 });
+  },
+
+  _teardownSession: (extra) => {
+    clearVoiceRecoveryMark();
+    stopNativeVoiceSession();
+
+    const { currentVoiceChannelId, voiceStates } = get();
 
     // Proactively scrub our own entry from the participant map. The server's
     // voice_state_update(leave) may never reach us — e.g. when leaving a server
@@ -401,6 +444,13 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     if (get().isNativeCapturing) {
       void window.electronAPI?.stopGameCapture();
     }
+    // The phone's share runs in its own native room. PhoneScreenShareSync stops it when isStreaming
+    // turns off, but it unmounts in the same update that clears it below, so it never would.
+    if (get().isStreaming) {
+      stopNativeScreenShare().catch((err: unknown) => {
+        console.error("[voiceStore] Failed to stop the native screen share:", err);
+      });
+    }
 
     set({
       voiceStates: newVoiceStates,
@@ -413,14 +463,18 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       isStreaming: false,
       isNativeCapturing: false,
       nativeCapture: null,
-  pickedShareSourceId: null,
+      // A helper still coming up for this session must not claim the next one.
+      _nativeCaptureEpoch: get()._nativeCaptureEpoch + 1,
+      pickedShareSourceId: null,
+      // Server mute/deafen belong to the session; the next channel must not inherit them.
       isServerMuted: false,
       isServerDeafened: false,
       activeSpeakers: {},
       watchingScreenShares: {},
       screenShareViewers: {},
       rtt: 0,
-      _joinGeneration: get()._joinGeneration + 1,
+      voiceReconnectingSince: null,
+      ...extra,
     });
 
     // Release AudioContext memory (2-5MB + accumulated node refs)
@@ -432,13 +486,13 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
     if (isDeafened) {
       set({ isDeafened: false, isMuted: !isMuted });
-      if (useNativeVoice()) {
+      if (usesNativeVoice()) {
         nativeVoiceSetDeafened(false);
         nativeVoiceSetMic(isMuted); // was muted, now toggling
       }
     } else {
       set({ isMuted: !isMuted });
-      if (useNativeVoice()) {
+      if (usesNativeVoice()) {
         nativeVoiceSetMic(isMuted); // was muted → enable, was unmuted → disable
       }
     }
@@ -453,14 +507,14 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     if (!isDeafened) {
       // Deafen on -> mute also on (Discord behavior)
       set({ isDeafened: true, isMuted: true });
-      if (useNativeVoice()) {
+      if (usesNativeVoice()) {
         nativeVoiceSetDeafened(true);
         nativeVoiceSetMic(false);
       }
     } else {
       // Deafen off -> unmute too (Discord behavior)
       set({ isDeafened: false, isMuted: false });
-      if (useNativeVoice()) {
+      if (usesNativeVoice()) {
         nativeVoiceSetDeafened(false);
         nativeVoiceSetMic(true);
       }
@@ -487,9 +541,15 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     // nothing was attempted.
     if (!hasCaptureHelper(window.electronAPI.platform)) return { ok: false };
 
+    const epoch = get()._nativeCaptureEpoch + 1;
+    set({ _nativeCaptureEpoch: epoch });
+    const overtaken = () => get()._nativeCaptureEpoch !== epoch;
+
     // Screen-token = the {userId}_ss identity + the room's E2EE passphrase; the native helper
     // publishes with these, so it decrypts on every client exactly like any screen share.
     const resp = await voiceApi.getScreenShareToken(serverId, channelId);
+    // A stop here finds no helper in main to end; this start must not bring one up after it.
+    if (overtaken()) return { ok: false, cancelled: true };
     if (!resp.success || !resp.data?.e2ee_passphrase) {
       return { ok: false, engine, reason: "no_token", detail: resp.error, serverId, channelId };
     }
@@ -508,11 +568,12 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         ? { engine: "sharp" as const, maxBitrate: sharpShareEncoding(quality).maxBitrate }
         : {}),
     });
+    // Main ends a helper that a later stop or start overtook; the store must not claim it.
+    if (overtaken()) return { ok: false, cancelled: true };
     if (!res.started) {
       return { ok: false, engine, reason: "helper_failed", detail: res.error, serverId, channelId };
     }
-    // Presence is derived from (isStreaming || isNativeCapturing) in VoiceStateManager — one
-    // sharing concept, two engines — so nothing to broadcast here.
+    // VoiceStateManager announces the share from isNativeCapturing, so nothing to broadcast here.
     set({ isNativeCapturing: true, nativeCapture: { engine, startedAt: Date.now() } });
     return { ok: true };
   },
@@ -557,7 +618,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
   stopNativeCapture: () => {
     void window.electronAPI?.stopGameCapture();
-    set({ isNativeCapturing: false, nativeCapture: null });
+    set({ isNativeCapturing: false, nativeCapture: null, _nativeCaptureEpoch: get()._nativeCaptureEpoch + 1 });
   },
 
   endNativeCaptureByHelper: (exitCode, said) => {

@@ -27,6 +27,10 @@ export async function handleVoiceEvent(
       const prevStreaming = prevStates.find((s) => s.user_id === voiceData.user_id)?.is_streaming ?? false;
       const myUserId = useAuthStore.getState().user?.id;
       voiceState.handleVoiceStateUpdate(voiceData);
+      // Presence is what says a share ended; a LiveKit track going away may be a restart.
+      if (voiceData.action === "leave" || !voiceData.is_streaming) {
+        voiceState.removeWatchScreenShare(voiceData.user_id);
+      }
 
       const isMe = voiceData.user_id === myUserId;
       const myChannelId = voiceState.currentVoiceChannelId;
@@ -42,8 +46,10 @@ export async function handleVoiceEvent(
         else if (prevStreaming && !voiceData.is_streaming) playLeaveSound();
       }
 
-      // Enforce server mute/deafen on self — update store so VoiceStateManager syncs to LiveKit
-      if (isMe && voiceData.action === "update") {
+      // Enforce server mute/deafen on self — update store so VoiceStateManager syncs to LiveKit. An
+      // admin's change comes as "update"; the server's join of this session says what it starts with.
+      const joinsMySession = voiceData.action === "join" && voiceData.channel_id === myChannelId;
+      if (isMe && (voiceData.action === "update" || joinsMySession)) {
         useVoiceStore.setState({
           isServerMuted: voiceData.is_server_muted,
           isServerDeafened: voiceData.is_server_deafened,
@@ -72,22 +78,13 @@ export async function handleVoiceEvent(
       const vs = useVoiceStore.getState();
       vs.handleVoiceStatesSync(syncData.states);
       vs.applyChannelTimers(syncData.channel_timers ?? {});
+      useVoiceStore.getState().pruneWatchesToLiveShares();
 
       const myId = useAuthStore.getState().user?.id;
       if (!myId) return true;
 
       const myVoiceChannel = vs.currentVoiceChannelId;
       const selfEntry = syncData.states.find((s) => s.user_id === myId);
-      const liveKitStillConnected = !!vs.livekitToken;
-
-      console.warn("[ws] voice_states_sync handler", {
-        timestamp: new Date().toISOString(),
-        myVoiceChannel,
-        selfEntryChannel: selfEntry?.channel_id,
-        liveKitStillConnected,
-        willReassert: !!(myVoiceChannel && selfEntry?.channel_id !== myVoiceChannel),
-        willRecover: !myVoiceChannel && !!selfEntry,
-      });
 
       if (myVoiceChannel) {
         // Client thinks it's in voice — re-assert if server doesn't agree.
@@ -96,8 +93,13 @@ export async function handleVoiceEvent(
         // to re-assert regardless of LiveKit connection state.
         const matches = selfEntry?.channel_id === myVoiceChannel;
         if (!matches) {
-          console.warn("[ws] voice_states_sync RE-ASSERT sendVoiceJoin", { channel: myVoiceChannel, liveKitStillConnected });
           ctx.sendVoiceJoin(myVoiceChannel);
+        } else {
+          // An admin's change made while the websocket was down reached no one.
+          useVoiceStore.setState({
+            isServerMuted: selfEntry.is_server_muted,
+            isServerDeafened: selfEntry.is_server_deafened,
+          });
         }
       } else if (selfEntry) {
         // F5 recovery: backend still has us in voice (within the 35s orphan
@@ -107,11 +109,7 @@ export async function handleVoiceEvent(
         // auto-recover. A fresh tab/window must never claim voice just because
         // the backend still remembers the user being in voice from another tab.
         const recoveryAllowed = isVoiceRecoveryAllowed(selfEntry.channel_id);
-        if (!recoveryAllowed) {
-          console.warn("[ws] voice_states_sync F5 RECOVERY skipped — not the owning tab", { channel: selfEntry.channel_id });
-          return true;
-        }
-        console.warn("[ws] voice_states_sync F5 RECOVERY path", { channel: selfEntry.channel_id });
+        if (!recoveryAllowed) return true;
         void (async () => {
           // joinVoiceChannel scopes the token request to activeServerId;
           // jump to the correct server first if different.
@@ -121,6 +119,11 @@ export async function handleVoiceEvent(
               srvStore.setActiveServer(selfEntry.server_id);
             }
           }
+          // The server kept its mute and deafen for the session being resumed.
+          useVoiceStore.setState({
+            isServerMuted: selfEntry.is_server_muted,
+            isServerDeafened: selfEntry.is_server_deafened,
+          });
           const tokenResp = await vs.joinVoiceChannel(selfEntry.channel_id);
           if (tokenResp) {
             ctx.sendVoiceJoin(selfEntry.channel_id);
@@ -135,6 +138,7 @@ export async function handleVoiceEvent(
       // the user's own channel is always included, and the other servers are untouched.
       const d = msg.d as { server_id: string; states: VoiceState[]; channel_timers?: Record<string, number> };
       useVoiceStore.getState().handleVoiceServerStatesSync(d.server_id, d.states, d.channel_timers ?? {});
+      useVoiceStore.getState().pruneWatchesToLiveShares();
       return true;
     }
 
@@ -171,51 +175,56 @@ export async function handleVoiceEvent(
     }
 
     case "voice_force_move": {
-      const forceMoveData = msg.d as { channel_id: string; channel_name?: string };
+      const forceMoveData = msg.d as { channel_id: string; channel_name?: string; server_id?: string };
       const voiceStore = useVoiceStore.getState();
 
       // Preserve user's mute/deafen state across the move
       const prevMuted = voiceStore.isMuted;
       const prevDeafened = voiceStore.isDeafened;
+      // The server carries its own mute and deafen into the target channel and sends no update for
+      // them; deafen is enforced only here, so dropping it let a server-deafened user hear the room.
+      const { isServerMuted, isServerDeafened } = voiceStore;
+      // The target's server, never the one on screen. An older server names none; an admin's move
+      // stays in the voice channel's own server.
+      const targetServerId = forceMoveData.server_id ?? voiceStore.currentVoiceServerId ?? undefined;
 
       voiceStore.leaveVoiceChannel();
-      voiceStore.joinVoiceChannel(forceMoveData.channel_id).then((tokenResp) => {
-        if (tokenResp) {
-          // Restore mute/deafen state that was cleared by leave+join cycle
-          useVoiceStore.setState({ isMuted: prevMuted, isDeafened: prevDeafened });
-          ctx.sendVoiceJoin(forceMoveData.channel_id);
+      // Before the join, so the new room never runs without them. A later join that starts a new
+      // session is told its own by the server's join event.
+      useVoiceStore.setState({ isServerMuted, isServerDeafened });
+      voiceStore.joinVoiceChannel(forceMoveData.channel_id, targetServerId).then((tokenResp) => {
+        if (!tokenResp) return;
+        // Restore mute/deafen state that was cleared by leave+join cycle
+        useVoiceStore.setState({ isMuted: prevMuted, isDeafened: prevDeafened });
+        ctx.sendVoiceJoin(forceMoveData.channel_id);
 
-          const channelName = forceMoveData.channel_name
-            ?? useChannelStore.getState().categories
-              .flatMap((cg) => cg.channels)
-              .find((ch) => ch.id === forceMoveData.channel_id)?.name
-            ?? "";
-          const srvState = useServerStore.getState();
-          const activeSrv = srvState.activeServer
-            ?? srvState.servers.find((s) => s.id === srvState.activeServerId);
-          const serverInfo = activeSrv
-            ? { serverId: activeSrv.id, serverName: activeSrv.name, serverIconUrl: activeSrv.icon_url }
-            : undefined;
-          useUIStore.getState().openTab(forceMoveData.channel_id, "voice", channelName, serverInfo);
-        }
+        const channelName = forceMoveData.channel_name
+          ?? useChannelStore.getState().categories
+            .flatMap((cg) => cg.channels)
+            .find((ch) => ch.id === forceMoveData.channel_id)?.name
+          ?? "";
+        const srvState = useServerStore.getState();
+        const voiceSrvId = useVoiceStore.getState().currentVoiceServerId;
+        const voiceSrv = srvState.servers.find((s) => s.id === voiceSrvId);
+        const serverInfo = voiceSrv
+          ? { serverId: voiceSrv.id, serverName: voiceSrv.name, serverIconUrl: voiceSrv.icon_url }
+          : undefined;
+        useUIStore.getState().openTab(forceMoveData.channel_id, "voice", channelName, serverInfo);
       });
       return true;
     }
 
     case "voice_force_disconnect":
-      console.warn("[ws] voice_force_disconnect RECEIVED", { timestamp: new Date().toISOString() });
       useVoiceStore.getState().handleForceDisconnect();
       return true;
 
     case "voice_afk_kick": {
-      console.warn("[ws] voice_afk_kick RECEIVED", { timestamp: new Date().toISOString() });
       const afkData = msg.d as { channel_name: string; server_name: string };
       useVoiceStore.getState().handleAFKKick(afkData.channel_name, afkData.server_name);
       return true;
     }
 
     case "voice_replaced":
-      console.warn("[ws] voice_replaced RECEIVED", { timestamp: new Date().toISOString() });
       useVoiceStore.getState().handleVoiceReplaced();
       return true;
 

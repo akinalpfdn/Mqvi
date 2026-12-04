@@ -1,0 +1,89 @@
+/**
+ * The rules for getting back into voice after the connection drops.
+ *
+ * - A session gets two rejoins at a time. A connection that then stays up for a minute, or a join
+ *   the user makes, gives them back; a connection dropping within the minute does not, which is
+ *   what stops a connect-and-drop loop.
+ * - A rejoin's token request is retried while the network is down, until the server would give up
+ *   on the user anyway (`livekitAbsentGrace`, 90 s after the drop began). A refusal is never retried.
+ */
+
+export const MAX_REJOIN_ATTEMPTS = 2;
+/** How long a connection must stay up before the rejoins it used are given back. */
+export const REJOIN_STABLE_MS = 60_000;
+/** How long after a drop the server still keeps the user in the channel (server livekitAbsentGrace). */
+export const REJOIN_WINDOW_MS = 90_000;
+const RETRY_DELAYS_MS = [2_000, 4_000, 8_000];
+
+export class RejoinBudget {
+  private used = 0;
+  private stableTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Takes a rejoin; false when none is left. */
+  take(): boolean {
+    if (this.used >= MAX_REJOIN_ATTEMPTS) return false;
+    this.used++;
+    return true;
+  }
+
+  connected(): void {
+    this.cancelStableTimer();
+    this.stableTimer = setTimeout(() => {
+      this.stableTimer = null;
+      this.used = 0;
+    }, REJOIN_STABLE_MS);
+  }
+
+  disconnected(): void {
+    this.cancelStableTimer();
+  }
+
+  joinedByUser(): void {
+    this.cancelStableTimer();
+    this.used = 0;
+  }
+
+  private cancelStableTimer(): void {
+    if (this.stableTimer) clearTimeout(this.stableTimer);
+    this.stableTimer = null;
+  }
+}
+
+/** A token request's result: the token, or why there is none. */
+export type TokenOutcome<T> =
+  | { token: T }
+  /** No answer: the network or the server is down. Worth trying again. */
+  | { failure: "transient" }
+  /** The server said no, or the user left or moved meanwhile. Trying again changes nothing. */
+  | { failure: "refused" | "left" };
+
+/** Waits ms, or until the network comes back. */
+function waitOrOnline(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    window.addEventListener("online", done);
+  });
+}
+
+/** Requests a token until it comes, the failure is not a network one, the deadline passes, or the user leaves. */
+export async function retryWhileOffline<T>(opts: {
+  attempt: () => Promise<TokenOutcome<T>>;
+  deadline: number;
+  shouldStop: () => boolean;
+}): Promise<T | null> {
+  for (let i = 0; ; i++) {
+    if (opts.shouldStop()) return null;
+    const outcome = await opts.attempt();
+    if ("token" in outcome) return outcome.token;
+    if (outcome.failure !== "transient") return null;
+
+    const left = opts.deadline - Date.now();
+    if (left <= 0) return null;
+    await waitOrOnline(Math.min(RETRY_DELAYS_MS[Math.min(i, RETRY_DELAYS_MS.length - 1)], left));
+  }
+}
