@@ -28,17 +28,52 @@ class FakeProcessor {
   }
 }
 
+/**
+ * Follows LocalAudioTrack: set and stop share one lock, and a processor is visible through
+ * getProcessor() only once its init() is done. A fake that attached at once hid the window in which
+ * a settings change saw no processor and did nothing.
+ */
 class FakeTrack {
   processor: FakeProcessor | undefined;
+  private lock: Promise<void> = Promise.resolve();
+  private initGate: Promise<void> | null = null;
   getProcessor() {
     return this.processor;
   }
-  async setProcessor(p: FakeProcessor) {
-    this.processor = p;
+  setProcessor(p: FakeProcessor) {
+    return this.locked(async () => {
+      await (this.initGate ?? Promise.resolve());
+      this.processor = p;
+    });
   }
-  async stopProcessor() {
-    this.processor = undefined;
+  stopProcessor() {
+    return this.locked(async () => {
+      this.processor = undefined;
+    });
   }
+  /** Keeps every init() pending until the returned function is called. */
+  holdInit(): () => void {
+    let release!: () => void;
+    this.initGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    return () => {
+      this.initGate = null;
+      release();
+    };
+  }
+  private locked(run: () => Promise<void>): Promise<void> {
+    const result = this.lock.then(run);
+    this.lock = result.catch(() => {});
+    return result;
+  }
+}
+
+/** Lets queued processor work run to the end. */
+async function settle() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 }
 
 /** A room that emits the two events the hook listens to, and a participant holding one mic track. */
@@ -66,8 +101,9 @@ function fakeCall() {
       return mic;
     },
     /** Publishes a new mic track, as joining or rejoining does. */
-    async publishMic() {
+    async publishMic(prepare?: (track: FakeTrack) => void) {
       mic = new FakeTrack();
+      prepare?.(mic);
       await act(async () => {
         emit(RoomEvent.LocalTrackPublished, { source: Track.Source.Microphone, track: mic });
       });
@@ -163,6 +199,61 @@ describe("useMicProcessor", () => {
 
     expect(mic.processor?.kind).toBe("vadgate");
     expect(mic.processor?.inputVolume).toBe(150);
+  });
+
+  it("should leave the mic unprocessed when denoising is turned off while it is still starting", async () => {
+    const call = fakeCall();
+    const off: Settings = { mode: "off", sensitivity: 100, inputVolume: 100 };
+    const { rerender } = mount(call, off);
+    const mic = await call.publishMic();
+    const release = mic.holdInit();
+
+    await act(async () => {
+      rerender(standard);
+    });
+    await act(async () => {
+      rerender(off);
+    });
+    release();
+    await settle();
+
+    expect(mic.processor).toBeUndefined();
+  });
+
+  it("should drop a gate still starting when the sensitivity goes back to open", async () => {
+    const call = fakeCall();
+    const open: Settings = { mode: "off", sensitivity: 100, inputVolume: 100 };
+    const { rerender } = mount(call, open);
+    const mic = await call.publishMic();
+    const release = mic.holdInit();
+
+    await act(async () => {
+      rerender({ ...open, sensitivity: 80 });
+    });
+    await act(async () => {
+      rerender(open);
+    });
+    release();
+    await settle();
+
+    expect(mic.processor).toBeUndefined();
+  });
+
+  it("should apply a settings change made while the joining track's processor is starting", async () => {
+    const call = fakeCall();
+    const { rerender } = mount(call, standard);
+    let release = () => {};
+    const mic = await call.publishMic((track) => {
+      release = track.holdInit();
+    });
+
+    await act(async () => {
+      rerender({ mode: "off", sensitivity: 100, inputVolume: 100 });
+    });
+    release();
+    await settle();
+
+    expect(mic.processor).toBeUndefined();
   });
 
   it("should forget the processor a disconnect destroyed", async () => {

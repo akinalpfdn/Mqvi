@@ -46,8 +46,10 @@ export async function handleVoiceEvent(
         else if (prevStreaming && !voiceData.is_streaming) playLeaveSound();
       }
 
-      // Enforce server mute/deafen on self — update store so VoiceStateManager syncs to LiveKit
-      if (isMe && voiceData.action === "update") {
+      // Enforce server mute/deafen on self — update store so VoiceStateManager syncs to LiveKit. An
+      // admin's change comes as "update"; the server's join of this session says what it starts with.
+      const joinsMySession = voiceData.action === "join" && voiceData.channel_id === myChannelId;
+      if (isMe && (voiceData.action === "update" || joinsMySession)) {
         useVoiceStore.setState({
           isServerMuted: voiceData.is_server_muted,
           isServerDeafened: voiceData.is_server_deafened,
@@ -92,6 +94,12 @@ export async function handleVoiceEvent(
         const matches = selfEntry?.channel_id === myVoiceChannel;
         if (!matches) {
           ctx.sendVoiceJoin(myVoiceChannel);
+        } else {
+          // An admin's change made while the websocket was down reached no one.
+          useVoiceStore.setState({
+            isServerMuted: selfEntry.is_server_muted,
+            isServerDeafened: selfEntry.is_server_deafened,
+          });
         }
       } else if (selfEntry) {
         // F5 recovery: backend still has us in voice (within the 35s orphan
@@ -111,6 +119,11 @@ export async function handleVoiceEvent(
               srvStore.setActiveServer(selfEntry.server_id);
             }
           }
+          // The server kept its mute and deafen for the session being resumed.
+          useVoiceStore.setState({
+            isServerMuted: selfEntry.is_server_muted,
+            isServerDeafened: selfEntry.is_server_deafened,
+          });
           const tokenResp = await vs.joinVoiceChannel(selfEntry.channel_id);
           if (tokenResp) {
             ctx.sendVoiceJoin(selfEntry.channel_id);
@@ -168,30 +181,35 @@ export async function handleVoiceEvent(
       // Preserve user's mute/deafen state across the move
       const prevMuted = voiceStore.isMuted;
       const prevDeafened = voiceStore.isDeafened;
+      // The server carries its own mute and deafen into the target channel and sends no update for
+      // them; deafen is enforced only here, so dropping it let a server-deafened user hear the room.
+      const { isServerMuted, isServerDeafened } = voiceStore;
       // The target's server, never the one on screen. An older server names none; an admin's move
       // stays in the voice channel's own server.
       const targetServerId = forceMoveData.server_id ?? voiceStore.currentVoiceServerId ?? undefined;
 
       voiceStore.leaveVoiceChannel();
+      // Before the join, so the new room never runs without them. A later join that starts a new
+      // session is told its own by the server's join event.
+      useVoiceStore.setState({ isServerMuted, isServerDeafened });
       voiceStore.joinVoiceChannel(forceMoveData.channel_id, targetServerId).then((tokenResp) => {
-        if (tokenResp) {
-          // Restore mute/deafen state that was cleared by leave+join cycle
-          useVoiceStore.setState({ isMuted: prevMuted, isDeafened: prevDeafened });
-          ctx.sendVoiceJoin(forceMoveData.channel_id);
+        if (!tokenResp) return;
+        // Restore mute/deafen state that was cleared by leave+join cycle
+        useVoiceStore.setState({ isMuted: prevMuted, isDeafened: prevDeafened });
+        ctx.sendVoiceJoin(forceMoveData.channel_id);
 
-          const channelName = forceMoveData.channel_name
-            ?? useChannelStore.getState().categories
-              .flatMap((cg) => cg.channels)
-              .find((ch) => ch.id === forceMoveData.channel_id)?.name
-            ?? "";
-          const srvState = useServerStore.getState();
-          const voiceSrvId = useVoiceStore.getState().currentVoiceServerId;
-          const voiceSrv = srvState.servers.find((s) => s.id === voiceSrvId);
-          const serverInfo = voiceSrv
-            ? { serverId: voiceSrv.id, serverName: voiceSrv.name, serverIconUrl: voiceSrv.icon_url }
-            : undefined;
-          useUIStore.getState().openTab(forceMoveData.channel_id, "voice", channelName, serverInfo);
-        }
+        const channelName = forceMoveData.channel_name
+          ?? useChannelStore.getState().categories
+            .flatMap((cg) => cg.channels)
+            .find((ch) => ch.id === forceMoveData.channel_id)?.name
+          ?? "";
+        const srvState = useServerStore.getState();
+        const voiceSrvId = useVoiceStore.getState().currentVoiceServerId;
+        const voiceSrv = srvState.servers.find((s) => s.id === voiceSrvId);
+        const serverInfo = voiceSrv
+          ? { serverId: voiceSrv.id, serverName: voiceSrv.name, serverIconUrl: voiceSrv.icon_url }
+          : undefined;
+        useUIStore.getState().openTab(forceMoveData.channel_id, "voice", channelName, serverInfo);
       });
       return true;
     }

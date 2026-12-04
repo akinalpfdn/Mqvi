@@ -145,6 +145,23 @@ describe("the call's microphone", () => {
     expect(audioSender.track?.enabled).toBe(false);
   });
 
+  it("should mute the replacement microphone when the user mutes during the swap", async () => {
+    const { engine } = await voiceCall();
+    let finishSwap!: () => void;
+    audioSender.replaceTrack = vi.fn((t: FakeTrack) => new Promise<void>((resolve) => {
+      audioSender.track = t;
+      finishSwap = resolve;
+    }));
+
+    audioSender.track!.end();
+    await vi.waitFor(() => expect(audioSender.replaceTrack).toHaveBeenCalled());
+    engine.setMicEnabled(false);
+    finishSwap();
+    const replacement = (await getUserMedia.mock.results[1].value).getAudioTracks()[0] as FakeTrack;
+
+    await vi.waitFor(() => expect(replacement.enabled).toBe(false));
+  });
+
   it("should not reopen a microphone for a call that has ended", async () => {
     const { engine } = await voiceCall();
     const inUse = audioSender.track!;

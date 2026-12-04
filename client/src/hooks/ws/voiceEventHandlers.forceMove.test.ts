@@ -60,7 +60,13 @@ beforeEach(() => {
     { id: "srv-browsed", name: "Browsed", icon_url: null },
   ] as unknown as ServerListItem[];
   useServerStore.setState({ servers, activeServerId: "srv-browsed", activeServer: null });
-  useVoiceStore.setState({ currentVoiceChannelId: "vc-old", currentVoiceServerId: "srv-voice", livekitToken: "old" });
+  useVoiceStore.setState({
+    currentVoiceChannelId: "vc-old",
+    currentVoiceServerId: "srv-voice",
+    livekitToken: "old",
+    isServerMuted: false,
+    isServerDeafened: false,
+  });
 });
 
 describe("voice_force_move", () => {
@@ -70,6 +76,17 @@ describe("voice_force_move", () => {
     expect(vi.mocked(getVoiceToken).mock.calls[0][0]).toBe("srv-voice");
     expect(useVoiceStore.getState().currentVoiceServerId).toBe("srv-voice");
     expect(voiceTabServer("vc-new")).toBe("srv-voice");
+  });
+
+  // The server carries its mute and deafen into the target channel; the client dropping them left a
+  // server-deafened user hearing the new channel (deafen is enforced only by the client).
+  it("should keep a server mute and deafen through the move", async () => {
+    useVoiceStore.setState({ isServerMuted: true, isServerDeafened: true });
+
+    await deliver(forceMove({ channel_id: "vc-new", server_id: "srv-voice" }));
+
+    await vi.waitFor(() => expect(useVoiceStore.getState().isServerDeafened).toBe(true));
+    expect(useVoiceStore.getState().isServerMuted).toBe(true);
   });
 
   it("should stay on the voice channel's server when an older server names none", async () => {

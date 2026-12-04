@@ -320,6 +320,24 @@ func (s *voiceService) removeVoiceStateLocked(state *models.VoiceState) string {
 		},
 	}, userID)
 
+	s.leaveSharesLocked(state, serverID, channelID)
+
+	if s.countInChannelLocked(channelID) == 0 {
+		s.stopChannelTimerLocked(channelID, serverID, userID)
+	}
+
+	// Clean up E2EE passphrase if room is empty (forward secrecy).
+	releasedInstance := s.cleanupRoomPassphraseIfEmpty(channelID)
+
+	// A participant who could not see the channel keeps its participants until told otherwise.
+	s.replaceIfHiddenLocked(serverID, userID, channelID)
+	return releasedInstance
+}
+
+// leaveSharesLocked is the screen-share side of a user leaving channelID: a share they ran there
+// ends, and they stop counting as a viewer of anyone's. Caller holds s.mu.
+func (s *voiceService) leaveSharesLocked(state *models.VoiceState, serverID, channelID string) {
+	userID := state.UserID
 	// A streamer leaving ends the share: clear its viewer set and tell the channel.
 	if state.IsStreaming {
 		delete(s.screenShareViewers, userID)
@@ -357,17 +375,6 @@ func (s *voiceService) removeVoiceStateLocked(state *models.VoiceState) string {
 			}, userID)
 		}
 	}
-
-	if s.countInChannelLocked(channelID) == 0 {
-		s.stopChannelTimerLocked(channelID, serverID, userID)
-	}
-
-	// Clean up E2EE passphrase if room is empty (forward secrecy).
-	releasedInstance := s.cleanupRoomPassphraseIfEmpty(channelID)
-
-	// A participant who could not see the channel keeps its participants until told otherwise.
-	s.replaceIfHiddenLocked(serverID, userID, channelID)
-	return releasedInstance
 }
 
 func (s *voiceService) UpdateState(userID string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) error {

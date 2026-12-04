@@ -90,16 +90,20 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 
     // RoomDelegate — detect when screen share track is unpublished (e.g., user stops from Control Center)
     public func room(_ room: Room, participant: LocalParticipant, didUnpublishTrack publication: LocalTrackPublication) {
-        if publication.source == .screenShareVideo {
-            Task { @MainActor in
-                await self.stopScreenShare()
-                self.notifyListeners("screenShareStopped", data: [:])
-            }
+        guard publication.source == .screenShareVideo else { return }
+        Task { @MainActor [weak self] in
+            // Our own stop lets the room go before unpublishing, so only a share that ended elsewhere
+            // gets here; an old room's late unpublish must not end a newer share.
+            guard let self, self.room === room else { return }
+            await self.stopScreenShare()
+            self.notifyListeners("screenShareStopped", data: [:])
         }
     }
 
     private func stopScreenShare() async {
         guard let room = self.room else { return }
+        // Let go first: the unpublish below reaches the delegate, which acts only on the room held.
+        cleanup()
 
         do {
             try await room.localParticipant.setScreenShare(enabled: false)
@@ -108,7 +112,6 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
 
         await room.disconnect()
-        cleanup()
     }
 
     private func cleanup() {

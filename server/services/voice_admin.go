@@ -317,6 +317,12 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 	// Capture before reassignment to detect the target's 0 → 1 transition.
 	targetWasEmpty := s.countInChannelLocked(targetChannelID) == 0
 
+	// The client tears its session down on a move, share included, and its join in the target is a
+	// re-assert that changes nothing: a share carried over would stay "live" with no track.
+	s.leaveSharesLocked(state, sourceServerID, sourceChannelID)
+	state.IsStreaming = false
+	state.ShareQuality = ""
+
 	state.ChannelID = targetChannelID
 	state.ChannelName = channel.Name
 	state.ServerID = targetServerID

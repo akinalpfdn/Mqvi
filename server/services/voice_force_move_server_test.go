@@ -69,3 +69,70 @@ func TestForceMove_NamesTheTargetChannel(t *testing.T) {
 		t.Fatalf("force move names channel %q, want %q", got, otherCh)
 	}
 }
+
+// The client ends its share when it is moved, and its join in the target re-asserts a state the move
+// already wrote. A share carried over stayed "live" there with no track: viewers saw nothing, it held
+// a share slot, and a streamer is never AFK-kicked.
+func TestForceMove_EndsTheMoversShare(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.join("insider", openCh)
+	h.join("member", openCh)
+	yes := true
+	if err := h.svc.UpdateState("insider", nil, nil, &yes, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.WatchScreenShare("member", "insider", true)
+	h.log.reset()
+
+	if err := h.svc.MoveUser(context.Background(), "admin", "insider", hiddenCh); err != nil {
+		t.Fatal(err)
+	}
+	h.join("insider", hiddenCh) // the client's re-assert after the move
+
+	h.svc.mu.RLock()
+	streaming := h.svc.states["insider"].IsStreaming
+	h.svc.mu.RUnlock()
+	if streaming {
+		t.Fatal("moved streamer is still marked streaming")
+	}
+	if n := h.svc.GetScreenShareViewerCount("insider"); n != 0 {
+		t.Fatalf("moved streamer keeps %d viewers", n)
+	}
+	for _, e := range h.log.to("admin") {
+		if d, ok := e.Data.(ws.VoiceStateUpdateBroadcast); ok && d.Action == "join" && d.ChannelID == hiddenCh && d.IsStreaming {
+			t.Fatal("the move announced the streamer as still sharing in the target")
+		}
+	}
+	requireViewerLeave(t, h.log.to("member"), "insider", "")
+}
+
+func TestForceMove_DropsTheMoverFromSharesTheyWatched(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.join("insider", openCh)
+	h.join("member", openCh)
+	yes := true
+	if err := h.svc.UpdateState("insider", nil, nil, &yes, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.WatchScreenShare("member", "insider", true)
+	h.log.reset()
+
+	if err := h.svc.MoveUser(context.Background(), "admin", "member", hiddenCh); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := h.svc.GetScreenShareViewerCount("insider"); n != 0 {
+		t.Fatalf("streamer still counts %d viewers after the viewer was moved out", n)
+	}
+	requireViewerLeave(t, h.log.to("insider"), "insider", "member")
+}
+
+func requireViewerLeave(t *testing.T, events []ws.Event, streamerID, viewerID string) {
+	t.Helper()
+	for _, e := range events {
+		if d, ok := e.Data.(ws.ScreenShareViewerUpdateData); ok && d.StreamerUserID == streamerID && d.ViewerUserID == viewerID && d.Action == "leave" {
+			return
+		}
+	}
+	t.Fatalf("no viewer leave for streamer %s, viewer %q; got %s", streamerID, viewerID, opsOf(events))
+}

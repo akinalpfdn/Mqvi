@@ -607,6 +607,8 @@ export class WebCallEngine implements CallMediaEngine {
     }
     this.localStream?.removeTrack(ended);
     this.localStream?.addTrack(replacement);
+    // A mute or unmute made during the swap reached only the stream's old track.
+    replacement.enabled = this.micEnabled;
     this.watchMicrophone(replacement);
   }
 
