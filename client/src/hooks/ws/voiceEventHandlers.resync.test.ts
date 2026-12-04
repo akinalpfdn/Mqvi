@@ -6,6 +6,11 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 vi.mock("../../i18n", () => ({ default: { t: (k: string) => k } }));
+const api = vi.hoisted(() => ({ getVoiceSelf: vi.fn() }));
+vi.mock("../../api/voice", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../api/voice")>()),
+  getVoiceSelf: api.getVoiceSelf,
+}));
 vi.mock("../../utils/sounds", () => ({
   playJoinSound: vi.fn(),
   playLeaveSound: vi.fn(),
@@ -40,9 +45,11 @@ beforeEach(() => {
     livekitToken: "live",
     voiceStates: {},
     wasReplaced: false,
+    serverVoiceOwnership: false,
     leaveVoiceChannel,
     _teardownSession: teardown,
   });
+  api.getVoiceSelf.mockReset();
 });
 
 async function resync(states: ReturnType<typeof entry>[]) {
@@ -63,7 +70,7 @@ describe("a resync while in a call", () => {
   it("should re-assert the call when the server has lost it, and keep it", async () => {
     await resync([entry("someone", "c1")]);
 
-    expect(sendVoiceJoin.mock.calls).toEqual([["c1"]]);
+    expect(sendVoiceJoin.mock.calls).toEqual([["c1", "reassert"]]);
     stillInTheCall();
   });
 
@@ -72,5 +79,63 @@ describe("a resync while in a call", () => {
 
     expect(sendVoiceJoin).not.toHaveBeenCalled();
     stillInTheCall();
+  });
+});
+
+// VOWN: while the socket was down the server may have moved or removed the call. Re-asserting the old
+// channel undid an admin's move or kick; against a server that says whose a call is, the app asks.
+describe("a resync that does not show this app in its call", () => {
+  const joinVoiceChannel = vi.fn();
+
+  beforeEach(() => {
+    joinVoiceChannel.mockReset().mockResolvedValue({ token: "t", url: "wss://lk", channel_id: "target" });
+    useVoiceStore.setState({ serverVoiceOwnership: true, joinVoiceChannel });
+  });
+
+  function serverSays(answer: object) {
+    api.getVoiceSelf.mockResolvedValue({ success: true, data: answer });
+  }
+
+  it("should end the call an admin ended while the socket was down", async () => {
+    serverSays({ owner: "none", ended: "removed" });
+
+    await resync([entry("someone", "c1")]);
+
+    await vi.waitFor(() => expect(teardown).toHaveBeenCalledTimes(1));
+    expect(sendVoiceJoin).not.toHaveBeenCalled();
+  });
+
+  it("should follow a move made while the socket was down", async () => {
+    serverSays({ owner: "this", channel_id: "target", server_id: "s1" });
+
+    await resync([entry(ME, "target")]);
+
+    await vi.waitFor(() => expect(sendVoiceJoin).toHaveBeenCalledWith("target", "join"));
+    expect(sendVoiceJoin).not.toHaveBeenCalledWith("c1", "reassert");
+  });
+
+  it("should re-assert a call the server reaped", async () => {
+    serverSays({ owner: "none", ended: "reaped" });
+
+    await resync([entry("someone", "c1")]);
+
+    await vi.waitFor(() => expect(sendVoiceJoin).toHaveBeenCalledWith("c1", "reassert"));
+  });
+
+  it("should let go of a call another device took over", async () => {
+    serverSays({ owner: "other", channel_id: "c1" });
+
+    await resync([entry(ME, "c1")].map((e) => ({ ...e, channel_id: "elsewhere" })));
+
+    await vi.waitFor(() => expect(teardown).toHaveBeenCalledWith({ wasReplaced: true }));
+    expect(sendVoiceJoin).not.toHaveBeenCalled();
+  });
+
+  it("should re-assert as before when the server gives no answer", async () => {
+    api.getVoiceSelf.mockResolvedValue({ success: false, error: "offline" });
+
+    await resync([entry("someone", "c1")]);
+
+    await vi.waitFor(() => expect(sendVoiceJoin).toHaveBeenCalledWith("c1", "reassert"));
   });
 });

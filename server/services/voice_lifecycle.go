@@ -172,6 +172,7 @@ func (s *voiceService) sweepOrphanStates() {
 	// through cleanupRoomPassphraseIfEmpty. A candidate is still in s.states at this point, so the
 	// occupancy this sweep reads is unchanged by the move.
 	s.sweepAbandonedBindingsLocked()
+	s.pruneEndedCallsLocked(now)
 
 	s.mu.Unlock()
 
@@ -248,7 +249,7 @@ func (s *voiceService) sweepOrphanStates() {
 		// Grace expired and the SFU agrees — confirmed abandoned session.
 		channelID := state.ChannelID
 		serverID := state.ServerID
-		releasedInstance := s.removeVoiceStateLocked(state)
+		releasedInstance := s.removeVoiceStateLocked(state, models.VoiceEndReaped)
 		orphans = append(orphans, orphanEntry{userID: c.userID, channelID: channelID, serverID: serverID, instanceID: releasedInstance})
 		reason := "absent from SFU"
 		if ceiled[c.userID] {
@@ -483,7 +484,7 @@ func (s *voiceService) sweepAFKUsers() {
 
 		// Only from the channel that was idle: a user who moved since joined somewhere new, and that
 		// join reset their activity. The notice is queued just before the leave.
-		s.leaveWhere(entry.userID, inVoiceChannel(entry.channelID), &ws.Event{
+		s.leaveWhere(entry.userID, models.VoiceEndRemoved, inVoiceChannel(entry.channelID), &ws.Event{
 			Op: ws.OpVoiceAFKKick,
 			Data: ws.VoiceAFKKickData{
 				ChannelID:   entry.channelID,
@@ -680,7 +681,7 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 
 		// Confirmed phantom — reap. Absent from the SFU already, so no teardown follows.
 		channelID := state.ChannelID
-		s.removeVoiceStateLocked(state)
+		s.removeVoiceStateLocked(state, models.VoiceEndReaped)
 
 		log.Printf("[voice] livekit reconcile: reaped phantom user=%s channel=%s (absent from SFU for %s)", a.userID, channelID, now.Sub(first).Round(time.Second))
 		s.logWarn(models.LogCategoryVoice, &a.userID, "livekit reconcile: phantom voice state removed", map[string]string{

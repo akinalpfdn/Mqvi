@@ -168,8 +168,11 @@ type VoiceCoreState = {
   /** LiveKit signal server round-trip time (ms) */
   rtt: number;
 
-  /** Set when another session takes over voice — prevents auto-rejoin loop */
+  /** Set when another app of the user took the call over: the drop that follows is not rejoined. Cleared on every join. */
   wasReplaced: boolean;
+
+  /** The server binds a call to the app that joined it (`ready.voice_ownership`): intents, scoped leaves, /voice/self. */
+  serverVoiceOwnership: boolean;
 
   /** When the voice connection started trying to come back; null while it is up. */
   voiceReconnectingSince: number | null;
@@ -228,6 +231,7 @@ type VoiceCoreActions = {
   setActiveSpeakers: (speakerIds: string[]) => void;
   registerOnLeave: (fn: (() => void) | null) => void;
   registerWsSend: (fn: ((op: string, data?: unknown) => void) | null) => void;
+  setServerVoiceOwnership: (supported: boolean) => void;
 };
 
 export type VoiceStore =
@@ -269,6 +273,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   channelTimers: {},
   rtt: 0,
   wasReplaced: false,
+  serverVoiceOwnership: false,
   voiceReconnectingSince: null,
   _onLeaveCallback: null,
   _wsSend: null,
@@ -277,6 +282,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
   registerOnLeave: (fn) => set({ _onLeaveCallback: fn }),
   registerWsSend: (fn) => set({ _wsSend: fn }),
+  setServerVoiceOwnership: (supported) => set({ serverVoiceOwnership: supported }),
 
   joinVoiceChannel: async (channelId: string, explicitServerId?: string) => {
     try {
@@ -331,6 +337,8 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         livekitToken: response.data.token,
         e2eePassphrase: response.data.e2ee_passphrase ?? null,
         isStreaming: false,
+        // A takeover of the previous call must not silence this one's first real drop.
+        wasReplaced: false,
       });
 
       // Remember this tab owns the voice session — enables F5 recovery

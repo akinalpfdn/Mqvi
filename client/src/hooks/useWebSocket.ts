@@ -29,7 +29,8 @@ import {
   WS_MAX_RECONNECT_ATTEMPTS,
   getCapacitorPlatform,
 } from "../utils/constants";
-import type { WSMessage, UserStatus } from "../types";
+import type { WSMessage, UserStatus, VoiceJoinIntent } from "../types";
+import { forgetVoiceLeave } from "../stores/shared/voiceLeaveOutbox";
 import { handleChannelEvent } from "./ws/channelEventHandlers";
 import { handleDMEvent } from "./ws/dmEventHandlers";
 import { handleVoiceEvent } from "./ws/voiceEventHandlers";
@@ -250,23 +251,27 @@ export function useWebSocket() {
     }
   }, []);
 
-  const sendVoiceJoin = useCallback((channelId: string) => {
+  const sendVoiceJoin = useCallback((channelId: string, intent: VoiceJoinIntent) => {
+    // A leave still waiting belongs to a call that is over; replayed now it could end this one.
+    forgetVoiceLeave();
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       const { isMuted, isDeafened } = useVoiceStore.getState();
       wsRef.current.send(
         JSON.stringify({
           op: "voice_join",
-          d: { channel_id: channelId, is_muted: isMuted, is_deafened: isDeafened },
+          d: { channel_id: channelId, is_muted: isMuted, is_deafened: isDeafened, intent },
         })
       );
     }
   }, []);
 
-  const sendVoiceLeave = useCallback(() => {
+  /** A channel switch's leave: websocket only, since the join that follows moves the call anyway. */
+  const sendVoiceLeave = useCallback((channelId: string) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(
         JSON.stringify({
           op: "voice_leave",
+          d: { channel_id: channelId },
         })
       );
     }

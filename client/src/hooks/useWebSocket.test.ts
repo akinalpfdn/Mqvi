@@ -21,6 +21,8 @@ vi.mock("../stores/p2pCallStore", () => ({
     }),
   },
 }));
+const { forgetVoiceLeave } = vi.hoisted(() => ({ forgetVoiceLeave: vi.fn() }));
+vi.mock("../stores/shared/voiceLeaveOutbox", () => ({ forgetVoiceLeave }));
 vi.mock("../stores/voiceStore", () => ({
   useVoiceStore: { getState: () => ({ isMuted: false, isDeafened: false }) },
 }));
@@ -553,5 +555,34 @@ describe("useWebSocket and a call the previous page left running", () => {
     renderHook(() => useWebSocket());
     await advance(2_000);
     expect(sockets()).toHaveLength(1);
+  });
+});
+
+// VOWN: a join says whether it asks for the call or re-registers one; a new join forgets a leave
+// still waiting, which replayed later would end the call just made.
+describe("useWebSocket voice messages", () => {
+  function sentOps() {
+    return latest().sent.map((raw) => JSON.parse(raw) as { op: string; d?: Record<string, unknown> });
+  }
+
+  it("should send a join with its intent and forget a leave still waiting", async () => {
+    forgetVoiceLeave.mockClear();
+    const { result } = await connect();
+
+    act(() => result.current.sendVoiceJoin("vc", "reassert"));
+
+    expect(sentOps()).toContainEqual({
+      op: "voice_join",
+      d: { channel_id: "vc", is_muted: false, is_deafened: false, intent: "reassert" },
+    });
+    expect(forgetVoiceLeave).toHaveBeenCalledTimes(1);
+  });
+
+  it("should name the call a channel switch leaves", async () => {
+    const { result } = await connect();
+
+    act(() => result.current.sendVoiceLeave("old"));
+
+    expect(sentOps()).toContainEqual({ op: "voice_leave", d: { channel_id: "old" } });
   });
 });

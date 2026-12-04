@@ -221,6 +221,9 @@ type voiceService struct {
 	membership       ServerMembershipChecker
 	roomNameStore    ChannelRoomNameStore
 
+	// userID -> how and when their last call ended, for VoiceSelf (VoiceEndMemory). Guarded by mu.
+	endedCalls map[string]endedCall
+
 	// userID -> the background try of a join that could not be decided (see deferJoin). Guarded by mu.
 	deferredJoins   map[string]deferredJoin
 	deferredJoinGen uint64
@@ -267,6 +270,7 @@ func NewVoiceService(
 		membership:         membership,
 		roomNameStore:      roomNameStore,
 		deferredJoins:      make(map[string]deferredJoin),
+		endedCalls:         make(map[string]endedCall),
 		joinRetryDelays:    defaultJoinRetryDelays,
 	}
 	s.egress = newVoiceEgress(hub, serverOnline, visibility, urlSigner, func(message string, metadata map[string]string) {

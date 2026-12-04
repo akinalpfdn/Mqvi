@@ -7,6 +7,8 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 vi.mock("../../i18n", () => ({ default: { t: (k: string) => k } }));
+const outbox = vi.hoisted(() => ({ announceVoiceLeave: vi.fn(), replayVoiceLeave: vi.fn() }));
+vi.mock("../../stores/shared/voiceLeaveOutbox", () => outbox);
 
 import { handleSystemEvent } from "./systemEventHandlers";
 import { useVoiceStore } from "../../stores/voiceStore";
@@ -33,6 +35,8 @@ beforeEach(() => {
   leaveVoiceChannel.mockReset();
   teardown.mockReset();
   refreshVoiceToken.mockReset();
+  outbox.announceVoiceLeave.mockReset();
+  outbox.replayVoiceLeave.mockReset();
   // Everything else `ready` refreshes goes to the network; not under test here.
   useP2PCallStore.setState({ setSessionId: vi.fn(), resumeCallAfterReconnect: vi.fn() });
   useMemberStore.setState({ handleReady: vi.fn() });
@@ -53,6 +57,7 @@ beforeEach(() => {
   });
 });
 
+// The re-register is a re-assert: it never takes the call from another app of the user (VOWN).
 async function reconnect() {
   await handleSystemEvent(ready, { sendVoiceJoin } as unknown as WSHandlerContext, () => {});
 }
@@ -69,7 +74,7 @@ describe("a websocket reconnect while in voice", () => {
   it("should re-register the same channel once and keep the call when LiveKit is still up", async () => {
     await reconnect();
 
-    expect(sendVoiceJoin.mock.calls).toEqual([["vc"]]);
+    expect(sendVoiceJoin.mock.calls).toEqual([["vc", "reassert"]]);
     expect(refreshVoiceToken).not.toHaveBeenCalled();
     expect(useVoiceStore.getState().livekitToken).toBe("live");
     stillInTheCall();
@@ -81,7 +86,7 @@ describe("a websocket reconnect while in voice", () => {
 
     await reconnect();
 
-    await vi.waitFor(() => expect(sendVoiceJoin.mock.calls).toEqual([["vc"]]));
+    await vi.waitFor(() => expect(sendVoiceJoin.mock.calls).toEqual([["vc", "reassert"]]));
     expect(refreshVoiceToken).toHaveBeenCalledWith("vc");
     stillInTheCall();
   });
@@ -94,6 +99,8 @@ describe("a websocket reconnect while in voice", () => {
 
     await vi.waitFor(() => expect(leaveVoiceChannel).toHaveBeenCalledTimes(1));
     expect(sendVoiceJoin).not.toHaveBeenCalled();
+    // VOWN: given up for good, so the server is told — before, others saw the user until the sweep.
+    expect(outbox.announceVoiceLeave).toHaveBeenCalledWith("vc");
   });
 
   it("should neither re-register nor leave when the user moved on while the token was fetched", async () => {
@@ -120,5 +127,25 @@ describe("a websocket reconnect outside voice", () => {
 
     expect(sendVoiceJoin).not.toHaveBeenCalled();
     expect(refreshVoiceToken).not.toHaveBeenCalled();
+  });
+});
+
+describe("what ready says about voice", () => {
+  it("should learn whether the server binds a call to the app that joined it", async () => {
+    await handleSystemEvent(
+      { op: "ready", d: { session_id: "s", online_user_ids: [], voice_ownership: true }, seq: 1 } as unknown as WSMessage,
+      { sendVoiceJoin } as unknown as WSHandlerContext,
+      () => {}
+    );
+    expect(useVoiceStore.getState().serverVoiceOwnership).toBe(true);
+
+    await reconnect(); // a server that does not say so
+    expect(useVoiceStore.getState().serverVoiceOwnership).toBe(false);
+  });
+
+  it("should send again a leave the dead socket may have swallowed", async () => {
+    await reconnect();
+
+    expect(outbox.replayVoiceLeave).toHaveBeenCalledTimes(1);
   });
 });

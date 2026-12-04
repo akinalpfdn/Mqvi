@@ -442,7 +442,7 @@ func (s *voiceService) AdminDisconnectUser(ctx context.Context, disconnecterUser
 
 	// Only from the channel the permission was checked against; a target who moved meanwhile is not
 	// disconnected from somewhere the mover may hold no rights (they can retry).
-	if !s.leaveWhere(targetUserID, inVoiceChannel(channelID), nil, &ws.Event{Op: ws.OpVoiceForceDisconnect}) {
+	if !s.leaveWhere(targetUserID, models.VoiceEndRemoved, inVoiceChannel(channelID), nil, &ws.Event{Op: ws.OpVoiceForceDisconnect}) {
 		return fmt.Errorf("%w: target user is not in a voice channel", pkg.ErrBadRequest)
 	}
 

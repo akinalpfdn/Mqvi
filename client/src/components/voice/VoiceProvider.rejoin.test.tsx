@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   nativeDropped: null as ((error: string) => void) | null,
   nativeVoiceConnect: vi.fn(),
   getVoiceStates: vi.fn(),
+  getVoiceSelf: vi.fn(),
+  leaveVoiceSession: vi.fn(),
   addToast: vi.fn(),
 }));
 
@@ -29,7 +31,8 @@ vi.mock("@livekit/components-react", () => ({
 vi.mock("./VoiceStateManager", () => ({ default: () => null }));
 vi.mock("./NativeVoiceStateSync", () => ({ default: () => null }));
 vi.mock("./PhoneScreenShareSync", () => ({ default: () => null }));
-vi.mock("../../utils/nativePlugins", () => ({
+vi.mock("../../utils/nativePlugins", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/nativePlugins")>()),
   usesNativeVoice: () => h.nativeVoice,
   nativeVoiceConnect: h.nativeVoiceConnect,
   onNativeVoiceActiveSpeakers: vi.fn(async () => () => {}),
@@ -41,6 +44,8 @@ vi.mock("../../utils/nativePlugins", () => ({
 vi.mock("../../api/voice", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/voice")>()),
   getVoiceStates: h.getVoiceStates,
+  getVoiceSelf: h.getVoiceSelf,
+  leaveVoiceSession: h.leaveVoiceSession,
 }));
 vi.mock("../../stores/toastStore", () => ({
   useToastStore: { getState: () => ({ addToast: h.addToast }) },
@@ -68,6 +73,8 @@ beforeEach(() => {
   h.nativeDropped = null;
   h.nativeVoiceConnect.mockReset().mockResolvedValue(true);
   h.getVoiceStates.mockReset();
+  h.getVoiceSelf.mockReset();
+  h.leaveVoiceSession.mockReset().mockResolvedValue({ success: true, data: { left: true }, httpStatus: 200 });
   h.addToast.mockReset();
   wsSend.mockReset();
   leaveVoiceChannel.mockReset();
@@ -82,6 +89,7 @@ beforeEach(() => {
     currentVoiceChannelId: "vc",
     currentVoiceServerId: "srv",
     wasReplaced: false,
+    serverVoiceOwnership: false,
     _wsSend: wsSend,
     leaveVoiceChannel,
     handleForceDisconnect,
@@ -231,5 +239,87 @@ describe("a native voice drop while in voice (iOS)", () => {
     await vi.waitFor(() => expect(rejoinsSent()).toEqual(["vc"]));
     expect(h.nativeVoiceConnect).toHaveBeenCalledWith("wss://lk", "new", expect.any(Boolean), expect.any(Boolean));
     stillInTheCall();
+  });
+});
+
+// Against a server that binds a call to the app that joined it (VOWN). Before, a second device of the
+// user connecting under the same identity was rejoined blindly — taking the call straight back — and
+// a call given up after a drop was never announced, so the user stayed in the channel for everyone.
+describe("a drop against a server that says whose the call is", () => {
+  const joinVoiceChannel = vi.fn();
+
+  beforeEach(() => {
+    joinVoiceChannel.mockReset().mockResolvedValue({ token: "t", url: "wss://lk", channel_id: "target" });
+    useVoiceStore.setState({ serverVoiceOwnership: true, joinVoiceChannel });
+  });
+
+  function serverSays(answer: object) {
+    h.getVoiceSelf.mockResolvedValue({ success: true, data: answer });
+  }
+
+  function leavesSent() {
+    return wsSend.mock.calls.filter(([op]) => op === "voice_leave");
+  }
+
+  it("should re-register a rejoin as a re-assert", async () => {
+    render(<VoiceProvider>{null}</VoiceProvider>);
+
+    act(() => h.room.onDisconnected?.(undefined));
+
+    await vi.waitFor(() => expect(wsSend).toHaveBeenCalledWith("voice_join", { channel_id: "vc", intent: "reassert" }));
+    expect(h.getVoiceSelf).not.toHaveBeenCalled();
+  });
+
+  it("should let the call go, sending no leave, when another device of the user took it", async () => {
+    serverSays({ owner: "other", channel_id: "vc" });
+    render(<VoiceProvider>{null}</VoiceProvider>);
+
+    act(() => h.room.onDisconnected?.(DisconnectReason.DUPLICATE_IDENTITY));
+
+    await vi.waitFor(() => expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull());
+    expect(useVoiceStore.getState().wasReplaced).toBe(true);
+    expect(rejoinsSent()).toEqual([]);
+    expect(leavesSent()).toEqual([]);
+    expect(h.leaveVoiceSession).not.toHaveBeenCalled();
+  });
+
+  it("should follow a move whose signal has not arrived yet", async () => {
+    serverSays({ owner: "this", channel_id: "target", server_id: "srv" });
+    render(<VoiceProvider>{null}</VoiceProvider>);
+
+    act(() => h.room.onDisconnected?.(DisconnectReason.PARTICIPANT_REMOVED));
+
+    await vi.waitFor(() => expect(wsSend).toHaveBeenCalledWith("voice_join", { channel_id: "target", intent: "join" }));
+    expect(joinVoiceChannel).toHaveBeenCalledWith("target", "srv");
+  });
+
+  it("should rejoin a call the server reaped", async () => {
+    serverSays({ owner: "none", ended: "reaped" });
+    render(<VoiceProvider>{null}</VoiceProvider>);
+
+    act(() => h.room.onDisconnected?.(DisconnectReason.PARTICIPANT_REMOVED));
+
+    await vi.waitFor(() => expect(rejoinsSent()).toEqual(["vc"]));
+  });
+
+  it("should drop a call that was ended on purpose", async () => {
+    serverSays({ owner: "none", ended: "removed" });
+    render(<VoiceProvider>{null}</VoiceProvider>);
+
+    act(() => h.room.onDisconnected?.(DisconnectReason.PARTICIPANT_REMOVED));
+
+    await vi.waitFor(() => expect(handleForceDisconnect).toHaveBeenCalledTimes(1));
+    expect(rejoinsSent()).toEqual([]);
+  });
+
+  it("should tell the server when it gives the call up because no token can be had", async () => {
+    requestVoiceToken.mockResolvedValue({ failure: "refused" });
+    render(<VoiceProvider>{null}</VoiceProvider>);
+
+    act(() => h.room.onDisconnected?.(undefined));
+
+    await vi.waitFor(() => expect(leaveVoiceChannel).toHaveBeenCalledTimes(1));
+    expect(leavesSent()).toEqual([["voice_leave", { channel_id: "vc" }]]);
+    await vi.waitFor(() => expect(h.leaveVoiceSession).toHaveBeenCalledWith("vc", expect.any(String)));
   });
 });

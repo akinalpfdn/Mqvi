@@ -11,6 +11,8 @@
 import type { StateCreator } from "zustand";
 import type { VoiceState, VoiceStateUpdateData } from "../../types";
 import type { VoiceStore } from "../voiceStore";
+import { useToastStore } from "../toastStore";
+import i18n from "../../i18n";
 
 export type VoiceWsSlice = {
   afkKickInfo: { channelName: string; serverName: string } | null;
@@ -35,7 +37,8 @@ export type VoiceWsSlice = {
   updateUserInfo: (userId: string, displayName: string, avatarUrl: string) => void;
   handleForceDisconnect: () => void;
   handleAFKKick: (channelName: string, serverName: string) => void;
-  handleVoiceReplaced: () => void;
+  /** Another app of the user took the call in channelId over; a call this app has since moved on to stays. */
+  handleVoiceReplaced: (channelId: string) => void;
   handleScreenShareViewerUpdate: (data: {
     streamer_user_id: string;
     channel_id: string;
@@ -219,9 +222,11 @@ export const createVoiceWsSlice: StateCreator<
 
   dismissAFKKick: () => set({ afkKickInfo: null }),
 
-  handleVoiceReplaced: () => {
-    // Another session took over voice — leave silently, skip auto-rejoin.
+  handleVoiceReplaced: (channelId: string) => {
+    // No leave is sent: the call is the other app's now, and a leave would end it.
+    if (get().currentVoiceChannelId !== channelId) return;
     get()._teardownSession({ wasReplaced: true });
+    useToastStore.getState().addToast("info", i18n.t("voice:voiceMovedToAnotherDevice"), 6000);
   },
 
   handleScreenShareViewerUpdate: (data) => {

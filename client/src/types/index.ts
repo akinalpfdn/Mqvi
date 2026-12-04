@@ -315,6 +315,22 @@ export type VoiceTokenResponse = {
   e2ee_passphrase?: string;
 };
 
+/**
+ * A voice_join's intent. A join asks for the call and takes it over from another app of the user; a
+ * re-assert tells the server this app is still in the call it had, and never takes one from another.
+ */
+export type VoiceJoinIntent = "join" | "reassert";
+
+/** GET /api/voice/self — the user's own call as this app sees it. */
+export type VoiceSelf = {
+  channel_id?: string;
+  server_id?: string;
+  /** "this": this app holds the call; "other": another app of the user does; "none": not in voice. */
+  owner: "this" | "other" | "none";
+  /** Why the last call ended, for a user not in voice: rejoin a reaped call, never one ended on purpose. */
+  ended?: "left" | "removed" | "reaped";
+};
+
 /** voice_state_update WS event payload. */
 export type VoiceStateUpdateData = {
   user_id: string;

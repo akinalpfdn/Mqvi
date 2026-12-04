@@ -229,7 +229,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 				Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: oldChannelID},
 			})
 		}
-		releasedInstance = s.removeVoiceStateLocked(existing)
+		releasedInstance = s.removeVoiceStateLocked(existing, "")
 	}
 
 	// The websocket join landed, so the token-time marker (or a deferred join's) has done its job.
@@ -252,6 +252,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		OwnerApp:     req.app,
 	}
 	delete(s.livekitAbsentSince, userID) // fresh session — reset LiveKit absence grace
+	delete(s.endedCalls, userID)
 
 	s.emitChannelLocked(serverID, channelID, ws.Event{
 		Op: ws.OpVoiceStateUpdate,
@@ -351,7 +352,7 @@ func (s *voiceService) LeaveVoice(userID, app, channelID string) bool {
 	s.mu.Lock()
 	s.cancelDeferredJoinOfLocked(userID, app)
 	s.mu.Unlock()
-	left := s.leaveWhere(userID, func(st *models.VoiceState) bool {
+	left := s.leaveWhere(userID, models.VoiceEndLeft, func(st *models.VoiceState) bool {
 		return sameApp(st.OwnerApp, app) && (channelID == "" || st.ChannelID == channelID)
 	}, nil, nil)
 	if !left && channelID != "" {
@@ -366,13 +367,36 @@ func (s *voiceService) VoiceSelf(userID, app string) models.VoiceSelf {
 	defer s.mu.RUnlock()
 	st, ok := s.states[userID]
 	if !ok {
-		return models.VoiceSelf{Owner: models.VoiceOwnerNone}
+		self := models.VoiceSelf{Owner: models.VoiceOwnerNone}
+		if e, ok := s.endedCalls[userID]; ok && time.Since(e.at) < voiceEndMemory {
+			self.Ended = e.kind
+		}
+		return self
 	}
 	owner := models.VoiceOwnerThis
 	if !sameApp(st.OwnerApp, app) {
 		owner = models.VoiceOwnerOther
 	}
 	return models.VoiceSelf{ChannelID: st.ChannelID, ServerID: st.ServerID, Owner: owner}
+}
+
+// voiceEndMemory is how long VoiceSelf remembers why a call ended: long enough for an app whose
+// connection dropped to come back and ask, short enough to say nothing about a later call.
+const voiceEndMemory = 2 * time.Minute
+
+// endedCall is how and when a user's last call ended.
+type endedCall struct {
+	kind string // models.VoiceEnd*
+	at   time.Time
+}
+
+// pruneEndedCallsLocked forgets ends older than voiceEndMemory. Caller holds s.mu.
+func (s *voiceService) pruneEndedCallsLocked(now time.Time) {
+	for userID, e := range s.endedCalls {
+		if now.Sub(e.at) >= voiceEndMemory {
+			delete(s.endedCalls, userID)
+		}
+	}
 }
 
 // isInChannel reports whether userID is in voice in channelID right now.
@@ -384,11 +408,11 @@ func (s *voiceService) isInChannel(userID, channelID string) bool {
 }
 
 func (s *voiceService) DisconnectUserFromServer(userID, serverID string) bool {
-	return s.leaveWhere(userID, func(st *models.VoiceState) bool { return st.ServerID == serverID }, nil, nil)
+	return s.leaveWhere(userID, models.VoiceEndRemoved, func(st *models.VoiceState) bool { return st.ServerID == serverID }, nil, nil)
 }
 
 func (s *voiceService) DisconnectUserFromChannel(userID, channelID string) bool {
-	return s.leaveWhere(userID, inVoiceChannel(channelID), nil, nil)
+	return s.leaveWhere(userID, models.VoiceEndRemoved, inVoiceChannel(channelID), nil, nil)
 }
 
 func inVoiceChannel(channelID string) func(*models.VoiceState) bool {
@@ -397,8 +421,9 @@ func inVoiceChannel(channelID string) func(*models.VoiceState) bool {
 
 // leaveWhere takes userID out of voice if match accepts their current state (nil matches any).
 // Deciding and removing under one lock is what lets a caller act on an earlier snapshot: a user who
-// moved since is left alone. before/after are queued for the user around the leave.
-func (s *voiceService) leaveWhere(userID string, match func(*models.VoiceState) bool, before, after *ws.Event) bool {
+// moved since is left alone. before/after are queued for the user around the leave. end is why the
+// call ended (models.VoiceEnd*).
+func (s *voiceService) leaveWhere(userID, end string, match func(*models.VoiceState) bool, before, after *ws.Event) bool {
 	s.mu.Lock()
 	state, ok := s.states[userID]
 	if !ok || (match != nil && !match(state)) {
@@ -412,7 +437,7 @@ func (s *voiceService) leaveWhere(userID string, match func(*models.VoiceState) 
 	if before != nil {
 		s.emitToAppLocked(serverID, userID, app, *before)
 	}
-	releasedInstance := s.removeVoiceStateLocked(state)
+	releasedInstance := s.removeVoiceStateLocked(state, end)
 	if after != nil {
 		s.emitToAppLocked(serverID, userID, app, *after)
 	}
@@ -428,13 +453,18 @@ func (s *voiceService) leaveWhere(userID string, match func(*models.VoiceState) 
 
 // removeVoiceStateLocked is the one way a user leaves voice: the state and its trackers go, and the
 // leave, the screen-share viewer bookkeeping, the timer stop and a hidden-channel resync are queued.
-// Returns the instance the channel was released from, for the SFU teardown. Caller holds s.mu.
-func (s *voiceService) removeVoiceStateLocked(state *models.VoiceState) string {
+// end is why the call ended (models.VoiceEnd*), remembered for VoiceSelf; empty when it did not end
+// but moved on to another channel. Returns the instance the channel was released from, for the SFU
+// teardown. Caller holds s.mu.
+func (s *voiceService) removeVoiceStateLocked(state *models.VoiceState, end string) string {
 	userID := state.UserID
 	channelID := state.ChannelID
 	serverID := state.ServerID
 
 	delete(s.states, userID)
+	if end != "" {
+		s.endedCalls[userID] = endedCall{kind: end, at: time.Now()}
+	}
 	delete(s.livekitAbsentSince, userID)
 	delete(s.offlineSince, userID)
 	delete(s.sfuPresentAt, userID)
@@ -724,7 +754,7 @@ func (s *voiceService) GetAllVoiceStates() []models.VoiceState {
 }
 
 func (s *voiceService) DisconnectUser(userID string) {
-	s.leaveWhere(userID, nil, nil, nil)
+	s.leaveWhere(userID, models.VoiceEndRemoved, nil, nil, nil)
 }
 
 func (s *voiceService) GetStreamCount(channelID string) int {

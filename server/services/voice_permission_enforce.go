@@ -81,7 +81,7 @@ func (s *voiceService) enforceVoicePermissionForParticipant(p models.VoiceState)
 		// ConnectVoice against the now-fresh cache). Tell the target's own client to tear its
 		// LiveKit session down cleanly (same signal as an admin force-disconnect).
 		// Only from the channel the permission was lost in: a user who moved since may hold it there.
-		s.leaveWhere(p.UserID, inVoiceChannel(p.ChannelID), nil, &ws.Event{Op: ws.OpVoiceForceDisconnect})
+		s.leaveWhere(p.UserID, models.VoiceEndRemoved, inVoiceChannel(p.ChannelID), nil, &ws.Event{Op: ws.OpVoiceForceDisconnect})
 		return
 	}
 

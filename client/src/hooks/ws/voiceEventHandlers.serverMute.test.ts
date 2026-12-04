@@ -98,4 +98,14 @@ describe("own server mute and deafen", () => {
 
     expect(serverFlags()).toEqual({ isServerMuted: true, isServerDeafened: true });
   });
+
+  // A reload is a new app: its recovery takes the call over from the page it replaced.
+  it("should resume a session after a reload with a join", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: null, currentVoiceServerId: null });
+    vi.mocked(ctx.sendVoiceJoin).mockClear();
+
+    await handleVoiceEvent(event("voice_states_sync", { states: [entry("c1", false, false)] }), ctx);
+
+    await vi.waitFor(() => expect(ctx.sendVoiceJoin).toHaveBeenCalledWith("c1", "join"));
+  });
 });

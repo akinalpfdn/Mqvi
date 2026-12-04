@@ -412,7 +412,7 @@ describe("voiceStore", () => {
     const exits: Array<[string, () => void]> = [
       ["force disconnect", () => useVoiceStore.getState().handleForceDisconnect()],
       ["AFK kick", () => useVoiceStore.getState().handleAFKKick("General", "Home")],
-      ["replaced", () => useVoiceStore.getState().handleVoiceReplaced()],
+      ["replaced", () => useVoiceStore.getState().handleVoiceReplaced("ch1")],
       ["leave", () => useVoiceStore.getState().leaveVoiceChannel()],
     ];
 
@@ -476,7 +476,7 @@ describe("voiceStore", () => {
       expect(useVoiceStore.getState().afkKickInfo).toEqual({ channelName: "General", serverName: "Home" });
 
       useVoiceStore.setState({ currentVoiceChannelId: "ch1" });
-      useVoiceStore.getState().handleVoiceReplaced();
+      useVoiceStore.getState().handleVoiceReplaced("ch1");
       expect(useVoiceStore.getState().wasReplaced).toBe(true);
     });
   });
@@ -487,7 +487,7 @@ describe("voiceStore", () => {
         currentVoiceChannelId: "ch1",
         livekitUrl: "wss://lk.example.com",
       });
-      useVoiceStore.getState().handleVoiceReplaced();
+      useVoiceStore.getState().handleVoiceReplaced("ch1");
       const state = useVoiceStore.getState();
       expect(state.wasReplaced).toBe(true);
       expect(state.currentVoiceChannelId).toBeNull();

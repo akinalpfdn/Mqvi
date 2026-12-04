@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/ws"
@@ -440,5 +441,79 @@ func TestOwnership_SelfNamesTheCall(t *testing.T) {
 	got := h.svc.VoiceSelf("insider", appPhone)
 	if got.ChannelID != otherCh || got.ServerID != otherSrv || got.Owner != models.VoiceOwnerThis {
 		t.Fatalf("self = %+v, want %s on %s owned by this app", got, otherCh, otherSrv)
+	}
+}
+
+// ─── Why the last call ended ───
+//
+// An app whose connection dropped asks the server what became of its call. A call the server reaped
+// as abandoned is rejoined; one ended on purpose is not. Before, a drop that landed after a reap was
+// answered "drop", where it used to rejoin.
+
+func TestOwnership_SelfSaysTheUserLeft(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+	h.svc.LeaveVoice("insider", appPhone, openCh)
+
+	if got := h.svc.VoiceSelf("insider", appPhone).Ended; got != models.VoiceEndLeft {
+		t.Fatalf("ended = %q, want left", got)
+	}
+}
+
+func TestOwnership_SelfSaysTheUserWasRemoved(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("member", openCh, appPhone, ws.VoiceIntentJoin)
+	if err := h.svc.AdminDisconnectUser(context.Background(), "admin", "member"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := h.svc.VoiceSelf("member", appPhone).Ended; got != models.VoiceEndRemoved {
+		t.Fatalf("ended = %q, want removed", got)
+	}
+}
+
+func TestOwnership_SelfSaysTheCallWasReaped(t *testing.T) {
+	sfu := newCountingSFU(t) // room open, nobody in it
+	s, _ := sfuHarness(t, sfu)
+	putInVoice(s, "u1", "ch1")
+	expireGrace(s, "u1")
+
+	s.sweepOrphanStates()
+
+	if got := s.VoiceSelf("u1", appPhone).Ended; got != models.VoiceEndReaped {
+		t.Fatalf("ended = %q, want reaped", got)
+	}
+}
+
+func TestOwnership_SelfForgetsTheEndOfAnOldCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+	h.svc.LeaveVoice("insider", appPhone, openCh)
+	h.svc.mu.Lock()
+	h.svc.endedCalls["insider"] = endedCall{kind: models.VoiceEndLeft, at: time.Now().Add(-voiceEndMemory)}
+	h.svc.mu.Unlock()
+
+	if got := h.svc.VoiceSelf("insider", appPhone).Ended; got != "" {
+		t.Fatalf("ended = %q for a call that ended %s ago, want nothing", got, voiceEndMemory)
+	}
+}
+
+func TestOwnership_ANewCallForgetsHowTheLastEnded(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+	h.svc.LeaveVoice("insider", appPhone, openCh)
+	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+	h.svc.LeaveVoice("insider", appPhone, "")
+
+	h.svc.mu.Lock()
+	h.svc.endedCalls["insider"] = endedCall{kind: models.VoiceEndReaped, at: time.Now()}
+	h.svc.mu.Unlock()
+	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+
+	h.svc.mu.Lock()
+	_, remembered := h.svc.endedCalls["insider"]
+	h.svc.mu.Unlock()
+	if remembered {
+		t.Fatal("a new call kept the end of the last one")
 	}
 }
