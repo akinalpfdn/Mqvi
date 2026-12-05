@@ -66,7 +66,6 @@ export async function decideAfterVoiceDropOwned(params: {
   userId: string | null;
   channelId: string;
   removedBySFU: boolean;
-  duplicateIdentity: boolean;
 }): Promise<VoiceDropAction> {
   const { ownership, channelId, removedBySFU } = params;
   const legacy = async (): Promise<VoiceDropAction> => ({
@@ -83,23 +82,6 @@ export async function decideAfterVoiceDropOwned(params: {
   if (!res.success || !res.data) return legacy();
 
   return actionFromSelf(res.data, channelId, removedBySFU ? "drop" : "rejoin");
-}
-
-/**
- * What to do with the call in channelId when the server's voice list, after a websocket reconnect,
- * does not show this app in it: the server may have moved or removed the call while the socket was
- * down, and re-asserting the old channel undid that. With no answer, the call is re-asserted as before.
- */
-export async function decideAfterResync(channelId: string): Promise<VoiceDropAction> {
-  try {
-    const res = await getVoiceSelf(INSTANCE_ID);
-    // An end the server cannot name is re-asserted: a restart forgets every call, and this question
-    // can overtake the app's own re-register — dropping then would cut everyone off at each deploy.
-    if (res.success && res.data) return actionFromSelf(res.data, channelId, "rejoin");
-  } catch {
-    // no answer: as before
-  }
-  return { action: "rejoin" };
 }
 
 /** unknownEnd is what to do when the user is not in voice and the server cannot say why. */

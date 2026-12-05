@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -22,8 +23,15 @@ const (
 
 func (h *audienceHarness) joinFrom(userID, channelID, app, intent string) {
 	h.t.Helper()
+	h.joinAs(userID, channelID, app, intent, "")
+}
+
+// joinAs is joinFrom naming the join (ws.VoiceJoinData.JoinID).
+func (h *audienceHarness) joinAs(userID, channelID, app, intent, joinID string) {
+	h.t.Helper()
 	if err := h.svc.JoinVoice(ws.VoiceJoin{
 		UserID: userID, Username: userID, DisplayName: userID, ChannelID: channelID, App: app, Intent: intent,
+		JoinID: joinID,
 	}); err != nil {
 		h.t.Fatalf("join %s → %s from %q: %v", userID, channelID, app, err)
 	}
@@ -568,13 +576,13 @@ func TestOwnership_LeaveIDsAreBoundedAndForgotten(t *testing.T) {
 
 func TestOwnership_ARe_assertAfterAMoveFollowsTheMove(t *testing.T) {
 	h := newAudienceHarness(t)
-	h.joinFrom("wanderer", openCh, appPhone, ws.VoiceIntentJoin)
+	h.joinAs("wanderer", openCh, appPhone, ws.VoiceIntentJoin, "j1")
 	if err := h.svc.MoveUser(context.Background(), "admin", "wanderer", hiddenCh); err != nil {
 		t.Fatal(err)
 	}
 	h.log.reset() // the move signal went to the app's dead socket
 
-	h.joinFrom("wanderer", openCh, appPhone, ws.VoiceIntentReassert)
+	h.joinAs("wanderer", openCh, appPhone, ws.VoiceIntentReassert, "j1")
 
 	if got := h.svc.VoiceSelf("wanderer", appPhone).ChannelID; got != hiddenCh {
 		t.Fatalf("the re-assert put the user in %q, want them left in %q", got, hiddenCh)
@@ -604,11 +612,11 @@ func TestOwnership_ARe_assertAfterAnEndOnPurposeStaysEnded(t *testing.T) {
 	}
 	for name, end := range ends {
 		h := newAudienceHarness(t)
-		h.joinFrom("member", openCh, appPhone, ws.VoiceIntentJoin)
+		h.joinAs("member", openCh, appPhone, ws.VoiceIntentJoin, "j1")
 		end(h)
 		h.log.reset()
 
-		h.joinFrom("member", openCh, appPhone, ws.VoiceIntentReassert)
+		h.joinAs("member", openCh, appPhone, ws.VoiceIntentReassert, "j1")
 
 		if got := h.owner("member", appPhone); got != models.VoiceOwnerNone {
 			t.Fatalf("%s: the re-assert set the call up again (owner %q)", name, got)
@@ -621,7 +629,7 @@ func TestOwnership_ARe_assertAfterAnEndOnPurposeStaysEnded(t *testing.T) {
 		}
 
 		// Joining again is a new call, as any join is.
-		h.joinFrom("member", openCh, appPhone, ws.VoiceIntentJoin)
+		h.joinAs("member", openCh, appPhone, ws.VoiceIntentJoin, "j2")
 		if got := h.owner("member", appPhone); got != models.VoiceOwnerThis {
 			t.Fatalf("%s: a join after the end left owner %q, want this", name, got)
 		}
@@ -671,5 +679,73 @@ func TestOwnership_AnOldClientAfterAReloadStillMutesAndLeaves(t *testing.T) {
 	}
 	if st := h.svc.GetUserVoiceState("member"); st != nil {
 		t.Fatalf("the reloaded page's leave was ignored: still in %s", st.ChannelID)
+	}
+}
+
+// ─── A join lost on the way ───
+//
+// A join sent into a closed or half-open socket never arrives, though the app is in the new room. When
+// the socket is back the app re-asserts the call it joined; the server must not take that for an app
+// that was moved or kicked while away — it pulled the user back to the old channel, or out of voice.
+
+func TestOwnership_ARe_assertOfASwitchWhoseJoinWasLostAppliesTheSwitch(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "j1")
+	h.log.reset() // the switch's leave and join went into a dead socket
+
+	h.joinAs("insider", hiddenCh, appPhone, ws.VoiceIntentReassert, "j2")
+
+	if got := h.svc.VoiceSelf("insider", appPhone); got.Owner != models.VoiceOwnerThis || got.ChannelID != hiddenCh {
+		t.Fatalf("self = %+v, want the call in %s, where the app is", got, hiddenCh)
+	}
+	if n := countOp(h.log.toApp("insider", appPhone), ws.OpVoiceForceMove); n != 0 {
+		t.Fatalf("the app was sent back %d times", n)
+	}
+}
+
+func TestOwnership_ARe_assertOfAJoinLostAfterALeaveAppliesTheJoin(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "j1")
+	h.svc.LeaveVoice("insider", appPhone, openCh, "l1") // reached the server over HTTP
+	h.log.reset()
+
+	h.joinAs("insider", hiddenCh, appPhone, ws.VoiceIntentReassert, "j2")
+
+	if got := h.svc.VoiceSelf("insider", appPhone); got.Owner != models.VoiceOwnerThis || got.ChannelID != hiddenCh {
+		t.Fatalf("self = %+v, want the call in %s", got, hiddenCh)
+	}
+	if n := countOp(h.log.toApp("insider", appPhone), ws.OpVoiceForceDisconnect); n != 0 {
+		t.Fatalf("the app was told to drop the call it just joined (%d)", n)
+	}
+}
+
+// A lost join is still a join: it is authorized as one.
+func TestOwnership_ARe_assertOfALostJoinIsAuthorized(t *testing.T) {
+	connect := models.PermViewChannel | models.PermConnectVoice | models.PermSpeak
+	svc, _ := newAuthzVoiceService(t, grants{"u1:vc": connect})
+	if err := svc.JoinVoice(ws.VoiceJoin{UserID: "u1", ChannelID: "vc", App: appPhone, Intent: ws.VoiceIntentJoin, JoinID: "j1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	err := svc.JoinVoice(ws.VoiceJoin{UserID: "u1", ChannelID: "vc2", App: appPhone, Intent: ws.VoiceIntentReassert, JoinID: "j2"})
+
+	if !errors.Is(err, ErrVoiceJoinRefused) {
+		t.Fatalf("a re-assert into a channel the user may not connect to returned %v, want refused", err)
+	}
+	if st := svc.GetUserVoiceState("u1"); st == nil || st.ChannelID != "vc" {
+		t.Fatalf("the refused join moved the user: %+v", st)
+	}
+}
+
+// The admin's move keeps the call's join id, so the re-assert that follows is still recognised.
+func TestOwnership_AMoveKeepsTheCallsJoinID(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("wanderer", openCh, appPhone, ws.VoiceIntentJoin, "j1")
+	if err := h.svc.MoveUser(context.Background(), "admin", "wanderer", hiddenCh); err != nil {
+		t.Fatal(err)
+	}
+
+	if st := h.svc.GetUserVoiceState("wanderer"); st == nil || st.JoinID != "j1" {
+		t.Fatalf("after the move the call is %+v, want join id j1", st)
 	}
 }

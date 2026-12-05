@@ -262,13 +262,17 @@ describe("a drop against a server that says whose the call is", () => {
     return wsSend.mock.calls.filter(([op]) => op === "voice_leave");
   }
 
-  it("should re-register a rejoin as a re-assert", async () => {
+  // Mute and the call's join id go with it: a re-assert whose join never arrived is applied as the join.
+  it("should re-register a rejoin as a re-assert of this call", async () => {
     serverSays({ owner: "this", channel_id: "vc" });
+    useVoiceStore.setState({ voiceJoinId: "j1", isMuted: true });
     render(<VoiceProvider>{null}</VoiceProvider>);
 
     act(() => h.room.onDisconnected?.(undefined));
 
-    await vi.waitFor(() => expect(wsSend).toHaveBeenCalledWith("voice_join", { channel_id: "vc", intent: "reassert" }));
+    await vi.waitFor(() => expect(wsSend).toHaveBeenCalledWith("voice_join", {
+      channel_id: "vc", is_muted: true, is_deafened: false, intent: "reassert", join_id: "j1",
+    }));
     expect(useVoiceStore.getState().livekitToken).toBe("new");
   });
 
@@ -325,7 +329,7 @@ describe("a drop against a server that says whose the call is", () => {
 
     act(() => h.room.onDisconnected?.(DisconnectReason.PARTICIPANT_REMOVED));
 
-    await vi.waitFor(() => expect(wsSend).toHaveBeenCalledWith("voice_join", { channel_id: "target", intent: "join" }));
+    await vi.waitFor(() => expect(wsSend).toHaveBeenCalledWith("voice_join", expect.objectContaining({ channel_id: "target", intent: "join" })));
     expect(joinVoiceChannel).toHaveBeenCalledWith("target", "srv");
   });
 

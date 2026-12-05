@@ -22,7 +22,6 @@ const removal = {
   userId: "me",
   channelId: "vc",
   removedBySFU: true,
-  duplicateIdentity: false,
 };
 
 function serverSays(answer: VoiceSelf) {
@@ -37,7 +36,8 @@ beforeEach(() => {
 describe("decideAfterVoiceDropOwned", () => {
   const plainDrop = { ...removal, removedBySFU: false };
 
-  // A phone waking after another device took its call sees a plain drop too.
+  // A duplicate identity — another app of the user connecting — and a phone waking after another
+  // device took its call are plain drops too.
   it("should ask after a plain drop as well", async () => {
     serverSays({ owner: "other", channel_id: "vc" });
     expect(await decideAfterVoiceDropOwned(plainDrop)).toEqual({ action: "replaced" });
@@ -67,13 +67,6 @@ describe("decideAfterVoiceDropOwned", () => {
   it("should let the call go when another app of the user holds it", async () => {
     serverSays({ owner: "other", channel_id: "vc" });
     expect(await decideAfterVoiceDropOwned(removal)).toEqual({ action: "replaced" });
-  });
-
-  it("should ask after a duplicate identity rather than rejoin it", async () => {
-    serverSays({ owner: "other", channel_id: "vc" });
-    expect(
-      await decideAfterVoiceDropOwned({ ...removal, removedBySFU: false, duplicateIdentity: true })
-    ).toEqual({ action: "replaced" });
   });
 
   it("should rejoin when the call is still this app's here", async () => {
@@ -109,7 +102,7 @@ describe("decideAfterVoiceDropOwned", () => {
 
   it("should decide as before against a server that does not bind calls to apps", async () => {
     expect(
-      await decideAfterVoiceDropOwned({ ...removal, ownership: false, removedBySFU: false, duplicateIdentity: true })
+      await decideAfterVoiceDropOwned({ ...removal, ownership: false, removedBySFU: false })
     ).toEqual({ action: "rejoin" });
     expect(self).not.toHaveBeenCalled();
   });

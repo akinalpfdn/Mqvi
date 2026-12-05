@@ -49,9 +49,10 @@ func TestVoiceJoin_SaysWhichAppSentItAndWhy(t *testing.T) {
 	c := join(h, "u1", nil, nil)
 	c.hub, c.instanceID, c.voiceApp = h, "phone", "phone"
 
-	c.handleVoiceJoin(Event{Op: OpVoiceJoin, Data: VoiceJoinData{ChannelID: "vc", IsMuted: true, Intent: VoiceIntentReassert}})
+	c.handleVoiceJoin(Event{Op: OpVoiceJoin, Data: VoiceJoinData{ChannelID: "vc", IsMuted: true, Intent: VoiceIntentReassert, JoinID: "j1"}})
 
-	if got.UserID != "u1" || got.App != "phone" || got.Intent != VoiceIntentReassert || got.ChannelID != "vc" || !got.IsMuted {
+	if got.UserID != "u1" || got.App != "phone" || got.Intent != VoiceIntentReassert || got.ChannelID != "vc" || !got.IsMuted ||
+		got.JoinID != "j1" {
 		t.Fatalf("the service saw %+v", got)
 	}
 }
@@ -155,5 +156,20 @@ func TestVoiceLeave_WithAnOverlongLeaveID_IsDropped(t *testing.T) {
 
 	if calls != 1 {
 		t.Fatalf("the service saw %d leaves, want only the one with a 64-character id", calls)
+	}
+}
+
+func TestVoiceJoin_WithAnOverlongJoinID_IsDropped(t *testing.T) {
+	h := newHub()
+	calls := 0
+	h.onVoiceJoin = func(VoiceJoin) bool { calls++; return false }
+	c := join(h, "u1", nil, nil)
+	c.hub, c.instanceID, c.voiceApp = h, "phone", "phone"
+
+	c.handleVoiceJoin(Event{Op: OpVoiceJoin, Data: VoiceJoinData{ChannelID: "vc", JoinID: strings.Repeat("x", 65)}})
+	c.handleVoiceJoin(Event{Op: OpVoiceJoin, Data: VoiceJoinData{ChannelID: "vc", JoinID: strings.Repeat("x", 64)}})
+
+	if calls != 1 {
+		t.Fatalf("the service saw %d joins, want only the one with a 64-character id", calls)
 	}
 }

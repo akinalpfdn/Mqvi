@@ -236,6 +236,8 @@ type VoiceJoinData struct {
 	IsDeafened bool   `json:"is_deafened,omitempty"`
 	// Intent is VoiceIntentJoin or VoiceIntentReassert; empty is a join (clients before ownership).
 	Intent string `json:"intent,omitempty"`
+	// JoinID names the join that started the app's call: new on a join, the call's own on a re-assert.
+	JoinID string `json:"join_id,omitempty"`
 }
 
 // A voice_join's intent. A join is the user (or the app on their behalf) asking for this call, and

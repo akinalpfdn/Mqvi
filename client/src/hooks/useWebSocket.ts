@@ -255,11 +255,17 @@ export function useWebSocket() {
     // A leave still waiting belongs to a call that is over; replayed now it could end this one.
     forgetVoiceLeave();
     if (wsRef.current?.readyState === WebSocket.OPEN) {
-      const { isMuted, isDeafened } = useVoiceStore.getState();
+      const { isMuted, isDeafened, voiceJoinId } = useVoiceStore.getState();
       wsRef.current.send(
         JSON.stringify({
           op: "voice_join",
-          d: { channel_id: channelId, is_muted: isMuted, is_deafened: isDeafened, intent },
+          d: {
+            channel_id: channelId,
+            is_muted: isMuted,
+            is_deafened: isDeafened,
+            intent,
+            ...(voiceJoinId ? { join_id: voiceJoinId } : {}),
+          },
         })
       );
     }

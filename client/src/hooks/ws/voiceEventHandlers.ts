@@ -12,7 +12,6 @@ import type { WSMessage, VoiceState, VoiceStateUpdateData, VoiceMessage } from "
 import type { WSHandlerContext } from "./types";
 import { isVoiceRecoveryAllowed } from "../../stores/shared/voiceRecovery";
 import { followVoiceMove } from "../../stores/shared/voiceMove";
-import { decideAfterResync } from "../../stores/shared/voiceDropDecision";
 
 export async function handleVoiceEvent(
   msg: WSMessage,
@@ -90,31 +89,10 @@ export async function handleVoiceEvent(
         // Client thinks it's in voice — re-assert if server doesn't agree. A re-assert of the call
         // still there refreshes it silently (no broadcast, no leave/join sounds).
         const matches = selfEntry?.channel_id === myVoiceChannel;
-        if (!matches && !vs.serverVoiceOwnership) {
+        if (!matches) {
+          // The server decides by the call's join id: a move or a kick made while the socket was down
+          // is answered with the move or the disconnect, a join that never arrived is applied.
           ctx.sendVoiceJoin(myVoiceChannel, "reassert");
-        } else if (!matches) {
-          // The server may have moved or removed the call while the socket was down; re-asserting
-          // the old channel undid that. Ask it, and do what a drop would.
-          void decideAfterResync(myVoiceChannel).then((decision) => {
-            const now = useVoiceStore.getState();
-            if (now.currentVoiceChannelId !== myVoiceChannel) return; // moved on meanwhile
-            switch (decision.action) {
-              case "rejoin":
-                ctx.sendVoiceJoin(myVoiceChannel, "reassert");
-                return;
-              case "drop":
-                now.handleForceDisconnect();
-                return;
-              case "replaced":
-                now.handleVoiceReplaced(myVoiceChannel);
-                return;
-              case "move":
-                followVoiceMove(decision.target, (channelId) => ctx.sendVoiceJoin(channelId, "join"));
-                return;
-              case "stay":
-                return;
-            }
-          });
         } else {
           // An admin's change made while the websocket was down reached no one.
           useVoiceStore.setState({

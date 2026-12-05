@@ -86,7 +86,7 @@ func (s *voiceService) JoinVoice(join ws.VoiceJoin) error {
 	req := voiceJoinRequest{
 		userID: join.UserID, username: join.Username, displayName: join.DisplayName, avatarURL: join.AvatarURL,
 		channelID: join.ChannelID, isMuted: join.IsMuted, isDeafened: join.IsDeafened,
-		app: join.App, intent: join.Intent,
+		app: join.App, intent: join.Intent, joinID: join.JoinID,
 	}
 	// The websocket's own join replaces any background try still waiting — unless it is another app
 	// re-asserting a call that is not its own, which changes nothing.
@@ -205,6 +205,9 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 			if existing.OwnerApp == "" {
 				existing.OwnerApp = req.app
 			}
+			if req.joinID != "" {
+				existing.JoinID = req.joinID
+			}
 			existing.Username = username
 			existing.DisplayName = displayName
 			existing.AvatarURL = avatarURL
@@ -247,6 +250,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		IsDeafened:   isDeafened,
 		LastActivity: time.Now(),
 		OwnerApp:     req.app,
+		JoinID:       req.joinID,
 	}
 	delete(s.livekitAbsentSince, userID) // fresh session — reset LiveKit absence grace
 	delete(s.endedCalls, userID)
@@ -289,12 +293,17 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 }
 
 // answerStaleReassertLocked handles a re-assert of a call that is not in the channel it names, from the
-// app holding it: the app was away while the server moved or ended the call, and taking it back would
-// undo a move or a kick. A moved call is followed, one ended by a leave or a removal stays ended — the
-// app is told either way, as the signal it missed is gone. A call the server reaped, or never heard of
-// (it restarted), is set up again. Reports whether the re-assert was answered here. Caller holds s.mu.
+// app holding it. If the call it names (req.joinID) is the one the server has, the app was away while
+// the server moved or ended it, and taking it back would undo a move or a kick: a moved call is
+// followed, one ended by a leave or a removal stays ended, and the app is told either way, as the
+// signal it missed is gone. A call it does not know was joined on a socket that died with the join
+// still in it; that re-assert is the join, and so is one for a call the server reaped or never heard
+// of (it restarted). Reports whether the re-assert was answered here. Caller holds s.mu.
 func (s *voiceService) answerStaleReassertLocked(existing *models.VoiceState, inVoice bool, req voiceJoinRequest, serverID string) bool {
 	if inVoice {
+		if !sameJoin(existing.JoinID, req.joinID) {
+			return false
+		}
 		s.emitToAppLocked(existing.ServerID, req.userID, req.app, ws.Event{
 			Op: ws.OpVoiceForceMove,
 			Data: ws.VoiceForceMoveData{
@@ -304,11 +313,18 @@ func (s *voiceService) answerStaleReassertLocked(existing *models.VoiceState, in
 		return true
 	}
 	ended, ok := s.endedCalls[req.userID]
-	if !ok || ended.kind == models.VoiceEndReaped || time.Since(ended.at) >= voiceEndMemory {
+	if !ok || ended.kind == models.VoiceEndReaped || time.Since(ended.at) >= voiceEndMemory ||
+		!sameJoin(ended.joinID, req.joinID) {
 		return false
 	}
 	s.emitToAppLocked(serverID, req.userID, req.app, ws.Event{Op: ws.OpVoiceForceDisconnect})
 	return true
+}
+
+// sameJoin reports whether a re-assert naming joinID is about the call started by callJoinID. A side
+// with no id (a client or a call from before join ids) cannot tell, and is taken to be.
+func sameJoin(callJoinID, joinID string) bool {
+	return callJoinID == "" || joinID == "" || callJoinID == joinID
 }
 
 // takeOverLocked hands userID's call in its channel to the app req came from. What belongs to the
@@ -324,6 +340,7 @@ func (s *voiceService) takeOverLocked(state *models.VoiceState, req voiceJoinReq
 	s.leaveSharesLocked(state, serverID, state.ChannelID)
 
 	state.OwnerApp = req.app
+	state.JoinID = req.joinID
 	state.Username = req.username
 	state.DisplayName = req.displayName
 	state.AvatarURL = req.avatarURL
@@ -436,8 +453,9 @@ const voiceEndMemory = 2 * time.Minute
 
 // endedCall is how and when a user's last call ended.
 type endedCall struct {
-	kind string // models.VoiceEnd*
-	at   time.Time
+	kind   string // models.VoiceEnd*
+	at     time.Time
+	joinID string // the ended call's models.VoiceState.JoinID
 }
 
 // pruneEndedCallsLocked forgets ends, and leave ids, older than voiceEndMemory. Caller holds s.mu.
@@ -523,7 +541,7 @@ func (s *voiceService) removeVoiceStateLocked(state *models.VoiceState, end stri
 
 	delete(s.states, userID)
 	if end != "" {
-		s.endedCalls[userID] = endedCall{kind: end, at: time.Now()}
+		s.endedCalls[userID] = endedCall{kind: end, at: time.Now(), joinID: state.JoinID}
 	}
 	delete(s.livekitAbsentSince, userID)
 	delete(s.offlineSince, userID)

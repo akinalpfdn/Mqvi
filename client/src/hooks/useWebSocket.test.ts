@@ -24,7 +24,7 @@ vi.mock("../stores/p2pCallStore", () => ({
 const { forgetVoiceLeave } = vi.hoisted(() => ({ forgetVoiceLeave: vi.fn() }));
 vi.mock("../stores/shared/voiceLeaveOutbox", () => ({ forgetVoiceLeave }));
 vi.mock("../stores/voiceStore", () => ({
-  useVoiceStore: { getState: () => ({ isMuted: false, isDeafened: false }) },
+  useVoiceStore: { getState: () => ({ isMuted: false, isDeafened: false, voiceJoinId: "j1" }) },
 }));
 vi.mock("../utils/constants", () => ({
   WS_URL: "ws://test/ws",
@@ -565,7 +565,7 @@ describe("useWebSocket voice messages", () => {
     return latest().sent.map((raw) => JSON.parse(raw) as { op: string; d?: Record<string, unknown> });
   }
 
-  it("should send a join with its intent and forget a leave still waiting", async () => {
+  it("should send a join with its intent and its call's join id, and forget a leave still waiting", async () => {
     forgetVoiceLeave.mockClear();
     const { result } = await connect();
 
@@ -573,7 +573,7 @@ describe("useWebSocket voice messages", () => {
 
     expect(sentOps()).toContainEqual({
       op: "voice_join",
-      d: { channel_id: "vc", is_muted: false, is_deafened: false, intent: "reassert" },
+      d: { channel_id: "vc", is_muted: false, is_deafened: false, intent: "reassert", join_id: "j1" },
     });
     expect(forgetVoiceLeave).toHaveBeenCalledTimes(1);
   });

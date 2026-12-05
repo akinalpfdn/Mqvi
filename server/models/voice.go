@@ -29,6 +29,10 @@ type VoiceState struct {
 	// client that names no app, which keeps the rules from before ownership. Server-side only.
 	// Not the LiveKit "instance" a channel's room lives on (voice_instance.go).
 	OwnerApp string `json:"-"`
+	// JoinID names the join that started this call (see ws.VoiceJoinData.JoinID); a move keeps it.
+	// A re-assert carrying it is from an app that saw this call; one carrying another was sent by an
+	// app whose join never arrived. Server-side only.
+	JoinID string `json:"-"`
 }
 
 // VoiceSelf is a user's own call as one app of theirs sees it: where it is, and whose it is.

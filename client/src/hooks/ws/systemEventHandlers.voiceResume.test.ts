@@ -9,6 +9,8 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 vi.mock("../../i18n", () => ({ default: { t: (k: string) => k } }));
 const outbox = vi.hoisted(() => ({ announceVoiceLeave: vi.fn(), replayVoiceLeave: vi.fn() }));
 vi.mock("../../stores/shared/voiceLeaveOutbox", () => outbox);
+const api = vi.hoisted(() => ({ getVoiceToken: vi.fn(), getVoiceSelf: vi.fn() }));
+vi.mock("../../api/voice", async (importOriginal) => ({ ...(await importOriginal<object>()), ...api }));
 
 import { handleSystemEvent } from "./systemEventHandlers";
 import { useVoiceStore } from "../../stores/voiceStore";
@@ -28,13 +30,13 @@ const ready = { op: "ready", d: { session_id: "s", online_user_ids: [] }, seq: 1
 const sendVoiceJoin = vi.fn();
 const leaveVoiceChannel = vi.fn();
 const teardown = vi.fn();
-const refreshVoiceToken = vi.fn();
 
 beforeEach(() => {
   sendVoiceJoin.mockReset();
   leaveVoiceChannel.mockReset();
   teardown.mockReset();
-  refreshVoiceToken.mockReset();
+  api.getVoiceToken.mockReset();
+  api.getVoiceSelf.mockReset();
   outbox.announceVoiceLeave.mockReset();
   outbox.replayVoiceLeave.mockReset();
   // Everything else `ready` refreshes goes to the network; not under test here.
@@ -53,7 +55,6 @@ beforeEach(() => {
     wasReplaced: false,
     leaveVoiceChannel,
     _teardownSession: teardown,
-    refreshVoiceToken,
   });
 });
 
@@ -71,81 +72,29 @@ function stillInTheCall() {
 }
 
 describe("a websocket reconnect while in voice", () => {
-  it("should re-register the same channel once and keep the call when LiveKit is still up", async () => {
+  it("should re-register the same channel once and keep the call", async () => {
     await reconnect();
 
     expect(sendVoiceJoin.mock.calls).toEqual([["vc", "reassert"]]);
-    expect(refreshVoiceToken).not.toHaveBeenCalled();
     expect(useVoiceStore.getState().livekitToken).toBe("live");
     stillInTheCall();
   });
 
-  it("should take a new token and re-register when LiveKit dropped too", async () => {
-    useVoiceStore.setState({ livekitToken: null });
-    refreshVoiceToken.mockResolvedValue({ token: "new", url: "wss://lk" });
-
+  // The server answers the re-assert. Fetching a token here connected the room before anyone asked
+  // whose the call was — another device that had taken it over was cut off by the duplicate identity.
+  it("should neither fetch a token nor ask anything before the server answers", async () => {
     await reconnect();
 
-    await vi.waitFor(() => expect(sendVoiceJoin.mock.calls).toEqual([["vc", "reassert"]]));
-    expect(refreshVoiceToken).toHaveBeenCalledWith("vc");
-    stillInTheCall();
+    expect(api.getVoiceToken).not.toHaveBeenCalled();
+    expect(api.getVoiceSelf).not.toHaveBeenCalled();
+    expect(outbox.announceVoiceLeave).not.toHaveBeenCalled();
   });
 
-  it("should leave when LiveKit dropped and no new token can be had", async () => {
-    useVoiceStore.setState({ livekitToken: null });
-    refreshVoiceToken.mockResolvedValue(null);
-
-    await reconnect();
-
-    await vi.waitFor(() => expect(leaveVoiceChannel).toHaveBeenCalledTimes(1));
-    expect(sendVoiceJoin).not.toHaveBeenCalled();
-    // VOWN: given up for good, so the server is told — before, others saw the user until the sweep.
-    expect(outbox.announceVoiceLeave).toHaveBeenCalledWith("vc");
-  });
-
-  it("should neither re-register nor leave when the user moved on while the token was fetched", async () => {
-    useVoiceStore.setState({ livekitToken: null });
-    let answer!: (token: unknown) => void;
-    refreshVoiceToken.mockReturnValue(new Promise((resolve) => (answer = resolve)));
-
-    await reconnect();
-    useVoiceStore.setState({ currentVoiceChannelId: "elsewhere" });
-    answer(null);
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(sendVoiceJoin).not.toHaveBeenCalled();
-    expect(leaveVoiceChannel).not.toHaveBeenCalled();
-  });
-});
-
-describe("a websocket reconnect outside voice", () => {
-  it("should not join voice", async () => {
-    useVoiceStore.setState({ currentVoiceChannelId: null, currentVoiceServerId: null, livekitToken: null });
+  it("should re-register nothing when the app is not in voice", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: null, livekitToken: null });
 
     await reconnect();
 
     expect(sendVoiceJoin).not.toHaveBeenCalled();
-    expect(refreshVoiceToken).not.toHaveBeenCalled();
-  });
-});
-
-describe("what ready says about voice", () => {
-  it("should learn whether the server binds a call to the app that joined it", async () => {
-    await handleSystemEvent(
-      { op: "ready", d: { session_id: "s", online_user_ids: [], voice_ownership: true }, seq: 1 } as unknown as WSMessage,
-      { sendVoiceJoin } as unknown as WSHandlerContext,
-      () => {}
-    );
-    expect(useVoiceStore.getState().serverVoiceOwnership).toBe(true);
-
-    await reconnect(); // a server that does not say so
-    expect(useVoiceStore.getState().serverVoiceOwnership).toBe(false);
-  });
-
-  it("should send again a leave the dead socket may have swallowed", async () => {
-    await reconnect();
-
-    expect(outbox.replayVoiceLeave).toHaveBeenCalledTimes(1);
   });
 });

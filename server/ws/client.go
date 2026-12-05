@@ -385,6 +385,10 @@ func (c *Client) handleVoiceJoin(event Event) {
 		log.Printf("[ws] voice_join without channel_id from user %s", c.userID)
 		return
 	}
+	// Kept on the call and its end; no honest client sends a longer one.
+	if len(data.JoinID) > models.MaxInstanceIDLength {
+		return
+	}
 
 	// Never answered with anything for the user's other connections: in April 2026 a voice_replaced
 	// sent to all of them reached the same app's stale socket after a reconnect and ended its own
@@ -402,6 +406,7 @@ func (c *Client) handleVoiceJoin(event Event) {
 			IsDeafened:  data.IsDeafened,
 			App:         c.voiceApp,
 			Intent:      data.Intent,
+			JoinID:      data.JoinID,
 		}) {
 			// This connection only: another device of the same user may be in voice legitimately.
 			c.sendEvent(Event{Op: OpVoiceForceDisconnect})

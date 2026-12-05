@@ -34,6 +34,7 @@ type voiceJoinRequest struct {
 	// takes a call over in place: an old app waking up must not end the call another device is in.
 	app    string
 	intent string
+	joinID string
 }
 
 // deferredJoin is the background try a user is waiting on; gen tells a stale timer from the

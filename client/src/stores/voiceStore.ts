@@ -38,6 +38,7 @@ import {
 } from "../utils/sounds";
 import { markVoiceActive, clearVoiceRecoveryMark } from "./shared/voiceRecovery";
 import { endP2PCallForVoice } from "./shared/p2pCallControl";
+import { randomId } from "../utils/randomId";
 import {
   createVoiceSettingsSlice,
   type VoiceSettingsSlice,
@@ -171,6 +172,13 @@ type VoiceCoreState = {
   /** Set when another app of the user took the call over: the drop that follows is not rejoined. Cleared on every join. */
   wasReplaced: boolean;
 
+  /**
+   * Names the join that started this call; every voice_join for it carries it. New with the call, so a
+   * re-assert sent before the join itself names the call the app is in — the server applies a re-assert
+   * it has no record of as the join that never reached it, and answers one it has with a move or a drop.
+   */
+  voiceJoinId: string | null;
+
   /** The server binds a call to the app that joined it (`ready.voice_ownership`): intents, scoped leaves, /voice/self. */
   serverVoiceOwnership: boolean;
 
@@ -189,13 +197,10 @@ type VoiceCoreState = {
 type VoiceCoreActions = {
   /** serverId defaults to the server on screen; a force move passes the one its event names. */
   joinVoiceChannel: (channelId: string, serverId?: string) => Promise<VoiceTokenResponse | null>;
-  /** Hot-swap LiveKit token without disconnect cycle — used for auto-rejoin. */
-  refreshVoiceToken: (channelId: string) => Promise<VoiceTokenResponse | null>;
-  /** refreshVoiceToken, saying why there is no token: a rejoin retries only a request that got no answer. */
-  requestVoiceToken: (channelId: string) => Promise<TokenOutcome<VoiceTokenResponse>>;
   /**
-   * requestVoiceToken without connecting: the token is returned, not written. A rejoin fetches it
-   * while it asks the server whose the call is, and connects only if the answer is "this app's".
+   * A rejoin's LiveKit token, returned and not written, saying why there is none: the rejoin retries
+   * only a request that got no answer. It is fetched while the server is asked whose the call is, and
+   * applied (applyVoiceToken) only if the answer is "this app's".
    */
   fetchVoiceToken: (channelId: string) => Promise<TokenOutcome<VoiceTokenResponse>>;
   /** Connects with a token fetched for channelId; false when the app left or moved since. */
@@ -280,6 +285,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   channelTimers: {},
   rtt: 0,
   wasReplaced: false,
+  voiceJoinId: null,
   serverVoiceOwnership: false,
   voiceReconnectingSince: null,
   _onLeaveCallback: null,
@@ -346,6 +352,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         isStreaming: false,
         // A takeover of the previous call must not silence this one's first real drop.
         wasReplaced: false,
+        voiceJoinId: randomId(),
       });
 
       // Remember this tab owns the voice session — enables F5 recovery
@@ -366,17 +373,6 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       console.error("[voiceStore] Voice join error:", err);
       return null;
     }
-  },
-
-  refreshVoiceToken: async (channelId: string) => {
-    const outcome = await get().requestVoiceToken(channelId);
-    return "token" in outcome ? outcome.token : null;
-  },
-
-  requestVoiceToken: async (channelId: string) => {
-    const outcome = await get().fetchVoiceToken(channelId);
-    if (!("token" in outcome)) return outcome;
-    return get().applyVoiceToken(channelId, outcome.token) ? outcome : { failure: "left" };
   },
 
   applyVoiceToken: (channelId: string, token: VoiceTokenResponse) => {
@@ -409,7 +405,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       return { token: response.data };
     } catch (err) {
       // No answer at all (offline, DNS, the auth refresh failing on the network).
-      console.error("[voiceStore] refreshVoiceToken error:", err);
+      console.error("[voiceStore] fetchVoiceToken error:", err);
       return { failure: "transient" };
     }
   },
@@ -495,6 +491,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       screenShareViewers: {},
       rtt: 0,
       voiceReconnectingSince: null,
+      voiceJoinId: null,
       ...extra,
     });
 

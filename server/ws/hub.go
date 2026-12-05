@@ -138,6 +138,8 @@ type VoiceJoin struct {
 	App string
 	// Intent is VoiceIntentJoin or VoiceIntentReassert; empty is a join.
 	Intent string
+	// JoinID is VoiceJoinData.JoinID; empty for clients before join ids.
+	JoinID string
 }
 
 // VoiceJoinCallback — user wants to join a voice channel.
