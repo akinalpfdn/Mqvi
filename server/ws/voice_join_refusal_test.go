@@ -36,7 +36,7 @@ func sentOps(t *testing.T, c *Client) []string {
 // legitimately, and a user-wide disconnect would end that call too.
 func TestVoiceJoinRefused_TellsOnlyTheAskingConnection(t *testing.T) {
 	h := &Hub{unregister: make(chan *Client, 2)}
-	h.onVoiceJoin = func(_, _, _, _, _ string, _, _ bool) bool { return true }
+	h.onVoiceJoin = func(VoiceJoin) bool { return true }
 
 	asking := refusalTestClient(h, "u1")
 	sibling := refusalTestClient(h, "u1")
@@ -53,7 +53,7 @@ func TestVoiceJoinRefused_TellsOnlyTheAskingConnection(t *testing.T) {
 
 func TestVoiceJoinAccepted_SendsNothingBack(t *testing.T) {
 	h := &Hub{unregister: make(chan *Client, 2)}
-	h.onVoiceJoin = func(_, _, _, _, _ string, _, _ bool) bool { return false }
+	h.onVoiceJoin = func(VoiceJoin) bool { return false }
 
 	c := refusalTestClient(h, "u1")
 	c.handleVoiceJoin(Event{Op: OpVoiceJoin, Data: VoiceJoinData{ChannelID: "vc"}})

@@ -62,7 +62,7 @@ func newAudienceHarness(t *testing.T) *audienceHarness {
 
 func (h *audienceHarness) join(userID, channelID string) {
 	h.t.Helper()
-	if err := h.svc.JoinChannel(userID, userID, userID, "", channelID, false, false); err != nil {
+	if err := joinWithoutApp(h.svc, userID, userID, userID, "", channelID, false, false); err != nil {
 		h.t.Fatalf("join %s → %s: %v", userID, channelID, err)
 	}
 }
@@ -153,13 +153,13 @@ func TestHiddenVoice_StateUpdatesAndLeaveStayInside(t *testing.T) {
 	h.log.reset()
 
 	yes, no := true, false
-	if err := h.svc.UpdateState("insider", &yes, nil, &yes, nil); err != nil {
+	if err := updateWithoutApp(h.svc, "insider", &yes, nil, &yes, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.UpdateState("insider", nil, nil, &no, nil); err != nil { // stream ends: viewer count reset
+	if err := updateWithoutApp(h.svc, "insider", nil, nil, &no, nil); err != nil { // stream ends: viewer count reset
 		t.Fatal(err)
 	}
-	if err := h.svc.LeaveChannel("insider"); err != nil {
+	if err := leaveWithoutApp(h.svc, "insider"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -180,14 +180,14 @@ func TestHiddenVoice_ScreenShareViewersStayInside(t *testing.T) {
 	h.join("insider", hiddenCh)
 	h.join("admin", hiddenCh)
 	yes := true
-	if err := h.svc.UpdateState("insider", nil, nil, &yes, nil); err != nil {
+	if err := updateWithoutApp(h.svc, "insider", nil, nil, &yes, nil); err != nil {
 		t.Fatal(err)
 	}
 	h.log.reset()
 
 	h.svc.WatchScreenShare("admin", "insider", true)
 	h.svc.WatchScreenShare("admin", "insider", false)
-	if err := h.svc.LeaveChannel("insider"); err != nil { // streamer leaves: final count goes out
+	if err := leaveWithoutApp(h.svc, "insider"); err != nil { // streamer leaves: final count goes out
 		t.Fatal(err)
 	}
 
@@ -212,7 +212,7 @@ func TestHiddenVoice_ScreenShareWatchFromOutsideTellsNothing(t *testing.T) {
 			h := newAudienceHarness(t)
 			h.join("insider", hiddenCh)
 			yes := true
-			if err := h.svc.UpdateState("insider", nil, nil, &yes, nil); err != nil {
+			if err := updateWithoutApp(h.svc, "insider", nil, nil, &yes, nil); err != nil {
 				t.Fatal(err)
 			}
 			tc.setup(h)
@@ -238,7 +238,7 @@ func TestHiddenVoice_ScreenShareUnwatchByNonViewerIsIgnored(t *testing.T) {
 	h.join("insider", hiddenCh)
 	h.join("admin", hiddenCh)
 	yes := true
-	if err := h.svc.UpdateState("insider", nil, nil, &yes, nil); err != nil {
+	if err := updateWithoutApp(h.svc, "insider", nil, nil, &yes, nil); err != nil {
 		t.Fatal(err)
 	}
 	h.svc.WatchScreenShare("admin", "insider", true)
@@ -325,7 +325,7 @@ func TestHiddenVoice_LeavingAHiddenChannelClearsIt(t *testing.T) {
 	}
 	h.log.reset()
 
-	if err := h.svc.LeaveChannel("wanderer"); err != nil {
+	if err := leaveWithoutApp(h.svc, "wanderer"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -354,7 +354,7 @@ func TestHiddenVoice_ALeaverWhoCannotSeeTheChannelIsStillTold(t *testing.T) {
 	}
 	h.log.reset()
 
-	if err := h.svc.LeaveChannel("wanderer"); err != nil {
+	if err := leaveWithoutApp(h.svc, "wanderer"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -366,7 +366,7 @@ func TestHiddenVoice_ALeaverWhoCannotSeeTheChannelIsStillTold(t *testing.T) {
 func TestHiddenVoice_NoResyncForAVisibleChannel(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.join("member", openCh)
-	if err := h.svc.LeaveChannel("member"); err != nil {
+	if err := leaveWithoutApp(h.svc, "member"); err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range h.log.to("member") {

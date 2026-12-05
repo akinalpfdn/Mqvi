@@ -38,6 +38,7 @@ import {
 } from "../utils/sounds";
 import { markVoiceActive, clearVoiceRecoveryMark } from "./shared/voiceRecovery";
 import { endP2PCallForVoice } from "./shared/p2pCallControl";
+import { randomId } from "../utils/randomId";
 import {
   createVoiceSettingsSlice,
   type VoiceSettingsSlice,
@@ -168,8 +169,16 @@ type VoiceCoreState = {
   /** LiveKit signal server round-trip time (ms) */
   rtt: number;
 
-  /** Set when another session takes over voice — prevents auto-rejoin loop */
+  /** Set when another app of the user took the call over: the drop that follows is not rejoined. Cleared on every join. */
   wasReplaced: boolean;
+
+  /** Names this call on every voice_join and leave. Written with the channel, so nothing sent can name the last call. */
+  voiceJoinId: string | null;
+  /** The server said it applied this call's join (`voice_joined`). Until then the join is re-sent as one. */
+  voiceJoinAcked: boolean;
+
+  /** The server binds a call to the app that joined it (`ready.voice_ownership`): intents, scoped leaves, /voice/self. */
+  serverVoiceOwnership: boolean;
 
   /** When the voice connection started trying to come back; null while it is up. */
   voiceReconnectingSince: number | null;
@@ -183,13 +192,18 @@ type VoiceCoreState = {
   _wsSend: ((op: string, data?: unknown) => void) | null;
 };
 
+/** A call the server already has, continued under its join id: followed after a move, recovered after a reload. */
+export type VoiceCallContinued = { joinId: string; acked: boolean };
+
 type VoiceCoreActions = {
-  /** serverId defaults to the server on screen; a force move passes the one its event names. */
-  joinVoiceChannel: (channelId: string, serverId?: string) => Promise<VoiceTokenResponse | null>;
-  /** Hot-swap LiveKit token without disconnect cycle — used for auto-rejoin. */
-  refreshVoiceToken: (channelId: string) => Promise<VoiceTokenResponse | null>;
-  /** refreshVoiceToken, saying why there is no token: a rejoin retries only a request that got no answer. */
-  requestVoiceToken: (channelId: string) => Promise<TokenOutcome<VoiceTokenResponse>>;
+  /** serverId defaults to the server on screen; `call` continues a call the server has (a move, a reload). */
+  joinVoiceChannel: (channelId: string, serverId?: string, call?: VoiceCallContinued) => Promise<VoiceTokenResponse | null>;
+  /** The server applied the join joinId. */
+  acknowledgeVoiceJoin: (joinId: string) => void;
+  /** A rejoin's token, returned and not written (see applyVoiceToken), or why there is none. */
+  fetchVoiceToken: (channelId: string) => Promise<TokenOutcome<VoiceTokenResponse>>;
+  /** Connects with a token fetched for channelId; false when the app left or moved since. */
+  applyVoiceToken: (channelId: string, token: VoiceTokenResponse) => boolean;
   /** Marks the voice connection as coming back, from now unless it already was; returns since when. */
   markVoiceReconnecting: () => number;
   clearVoiceReconnecting: () => void;
@@ -228,6 +242,7 @@ type VoiceCoreActions = {
   setActiveSpeakers: (speakerIds: string[]) => void;
   registerOnLeave: (fn: (() => void) | null) => void;
   registerWsSend: (fn: ((op: string, data?: unknown) => void) | null) => void;
+  setServerVoiceOwnership: (supported: boolean) => void;
 };
 
 export type VoiceStore =
@@ -269,6 +284,9 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   channelTimers: {},
   rtt: 0,
   wasReplaced: false,
+  voiceJoinId: null,
+  voiceJoinAcked: false,
+  serverVoiceOwnership: false,
   voiceReconnectingSince: null,
   _onLeaveCallback: null,
   _wsSend: null,
@@ -277,8 +295,13 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
   registerOnLeave: (fn) => set({ _onLeaveCallback: fn }),
   registerWsSend: (fn) => set({ _wsSend: fn }),
+  setServerVoiceOwnership: (supported) => set({ serverVoiceOwnership: supported }),
 
-  joinVoiceChannel: async (channelId: string, explicitServerId?: string) => {
+  acknowledgeVoiceJoin: (joinId) => {
+    if (get().voiceJoinId === joinId) set({ voiceJoinAcked: true });
+  },
+
+  joinVoiceChannel: async (channelId: string, explicitServerId?: string, call?: VoiceCallContinued) => {
     try {
       const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
       if (!serverId) return null;
@@ -331,11 +354,15 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         livekitToken: response.data.token,
         e2eePassphrase: response.data.e2ee_passphrase ?? null,
         isStreaming: false,
+        // A takeover of the previous call must not silence this one's first real drop.
+        wasReplaced: false,
+        voiceJoinId: call?.joinId ?? randomId(),
+        voiceJoinAcked: call?.acked ?? false,
       });
 
       // Remember this tab owns the voice session — enables F5 recovery
       // for THIS tab only, prevents unrelated tabs/windows from auto-joining.
-      markVoiceActive(channelId);
+      markVoiceActive(channelId, get().voiceJoinId ?? "");
 
       // iOS: connect natively (audio works in background)
       // Other platforms: VoiceProvider connects via LiveKitRoom props
@@ -353,12 +380,23 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     }
   },
 
-  refreshVoiceToken: async (channelId: string) => {
-    const outcome = await get().requestVoiceToken(channelId);
-    return "token" in outcome ? outcome.token : null;
+  applyVoiceToken: (channelId: string, token: VoiceTokenResponse) => {
+    // Left or moved while the token was fetched (a force disconnect, a force move): writing it
+    // now would connect the room again behind the user's back. connect follows the token alone.
+    if (get().currentVoiceChannelId !== channelId) return false;
+
+    // Hot-swap only connection credentials — keep all other state intact.
+    // This avoids the connect=false→true transition that causes LiveKitRoom
+    // to create multiple Room instances (the DUPLICATE_IDENTITY ping-pong).
+    set({
+      livekitUrl: token.url,
+      livekitToken: token.token,
+      e2eePassphrase: token.e2ee_passphrase ?? null,
+    });
+    return true;
   },
 
-  requestVoiceToken: async (channelId: string) => {
+  fetchVoiceToken: async (channelId: string) => {
     try {
       const serverId = get().currentVoiceServerId ?? useServerStore.getState().activeServerId;
       if (!serverId) return { failure: "refused" };
@@ -369,26 +407,10 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       if (!response.success || !response.data) {
         return { failure: isTransientStatus(response.httpStatus) ? "transient" : "refused" };
       }
-
-      // Left or moved while the token was fetched (a force disconnect, a force move): writing it
-      // now would connect the room again behind the user's back. connect follows the token alone.
-      if (get().currentVoiceChannelId !== channelId) {
-        return { failure: "left" };
-      }
-
-      // Hot-swap only connection credentials — keep all other state intact.
-      // This avoids the connect=false→true transition that causes LiveKitRoom
-      // to create multiple Room instances (the DUPLICATE_IDENTITY ping-pong).
-      set({
-        livekitUrl: response.data.url,
-        livekitToken: response.data.token,
-        e2eePassphrase: response.data.e2ee_passphrase ?? null,
-      });
-
       return { token: response.data };
     } catch (err) {
       // No answer at all (offline, DNS, the auth refresh failing on the network).
-      console.error("[voiceStore] refreshVoiceToken error:", err);
+      console.error("[voiceStore] fetchVoiceToken error:", err);
       return { failure: "transient" };
     }
   },
@@ -425,9 +447,10 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     // voice_state_update(leave) may never reach us — e.g. when leaving a server
     // removes us from that server's broadcast index before the voice leave fires.
     // Without this, rejoining the server would show ourselves as a phantom voice
-    // participant until another event rebuilds the map.
+    // participant until another event rebuilds the map. Not when another app of the user took the
+    // call: the user is still in voice there, and the server's list says where.
     let newVoiceStates = voiceStates;
-    if (currentVoiceChannelId && voiceStates[currentVoiceChannelId]) {
+    if (!extra?.wasReplaced && currentVoiceChannelId && voiceStates[currentVoiceChannelId]) {
       const ownId = getOwnUserId();
       if (ownId) {
         const filtered = voiceStates[currentVoiceChannelId].filter((s) => s.user_id !== ownId);
@@ -474,6 +497,8 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       screenShareViewers: {},
       rtt: 0,
       voiceReconnectingSince: null,
+      voiceJoinId: null,
+      voiceJoinAcked: false,
       ...extra,
     });
 

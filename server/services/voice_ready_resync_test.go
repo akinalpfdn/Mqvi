@@ -62,7 +62,7 @@ func TestReadyResync_ALeaveAfterTheReadIsRepaired(t *testing.T) {
 	h.join("insider", openCh)
 	h.join("wanderer", openCh)
 	_, _, mark := h.svc.ReadyVoiceStates(context.Background(), "member", []string{audServer})
-	if err := h.svc.LeaveChannel("wanderer"); err != nil {
+	if err := leaveWithoutApp(h.svc, "wanderer"); err != nil {
 		t.Fatal(err)
 	}
 	h.log.reset()

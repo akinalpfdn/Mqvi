@@ -111,9 +111,10 @@ func (v *viewTable) BuildVisibilityFilter(_ context.Context, userID, _ string) (
 	return f, nil
 }
 
-// delivery is one event as a user's connection receives it.
+// delivery is one event as a user's connection receives it. app is set for a send to one app of the user.
 type delivery struct {
 	to    string
+	app   string
 	event ws.Event
 }
 
@@ -126,9 +127,26 @@ type deliveryLog struct {
 func (l *deliveryLog) broadcaster() *recordingBroadcaster { return &recordingBroadcaster{log: l} }
 
 func (l *deliveryLog) add(to string, e ws.Event) {
+	l.addForApp(to, "", e)
+}
+
+func (l *deliveryLog) addForApp(to, app string, e ws.Event) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.all = append(l.all, delivery{to: to, event: e})
+	l.all = append(l.all, delivery{to: to, app: app, event: e})
+}
+
+// toApp returns the events userID received that were sent to one app of theirs, in order.
+func (l *deliveryLog) toApp(userID, app string) []ws.Event {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []ws.Event
+	for _, d := range l.all {
+		if d.to == userID && d.app == app {
+			out = append(out, d.event)
+		}
+	}
+	return out
 }
 
 // to returns the events userID received, in order.
@@ -158,6 +176,9 @@ func (b *recordingBroadcaster) BroadcastToAllExcept(string, ws.Event)           
 func (b *recordingBroadcaster) BroadcastToServer(string, ws.Event)               {}
 func (b *recordingBroadcaster) BroadcastToServerExcept(string, string, ws.Event) {}
 func (b *recordingBroadcaster) BroadcastToUser(userID string, e ws.Event)        { b.log.add(userID, e) }
+func (b *recordingBroadcaster) BroadcastToUserApp(userID, app string, e ws.Event) {
+	b.log.addForApp(userID, app, e)
+}
 func (b *recordingBroadcaster) BroadcastToUsers(userIDs []string, e ws.Event) {
 	seen := map[string]bool{}
 	for _, uid := range userIDs {

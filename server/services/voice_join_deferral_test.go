@@ -269,7 +269,7 @@ func TestDeferredJoin_ALeaveCancelsIt(t *testing.T) {
 	h.perms.set(true, nil)
 	_ = join(h.svc, "u1", "vc")
 
-	if err := h.svc.LeaveChannel("u1"); err != nil {
+	if err := leaveWithoutApp(h.svc, "u1"); err != nil {
 		t.Fatal(err)
 	}
 	h.perms.set(false, grants{"u1:vc": connect})

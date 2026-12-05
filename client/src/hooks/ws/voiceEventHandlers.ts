@@ -4,15 +4,15 @@
  */
 
 import { useVoiceStore } from "../../stores/voiceStore";
-import { useChannelStore } from "../../stores/channelStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useAuthStore } from "../../stores/authStore";
-import { useUIStore } from "../../stores/uiStore";
 import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
 import { playJoinSound, playLeaveSound } from "../../utils/sounds";
 import type { WSMessage, VoiceState, VoiceStateUpdateData, VoiceMessage } from "../../types";
 import type { WSHandlerContext } from "./types";
-import { isVoiceRecoveryAllowed } from "../../stores/shared/voiceRecovery";
+import { isVoiceRecoveryAllowed, voiceRecoveryJoinId } from "../../stores/shared/voiceRecovery";
+import { reassertIntent } from "../../stores/shared/voiceJoin";
+import { followVoiceMove } from "../../stores/shared/voiceMove";
 
 export async function handleVoiceEvent(
   msg: WSMessage,
@@ -87,13 +87,13 @@ export async function handleVoiceEvent(
       const selfEntry = syncData.states.find((s) => s.user_id === myId);
 
       if (myVoiceChannel) {
-        // Client thinks it's in voice — re-assert if server doesn't agree.
-        // Server's JoinChannel has a same-channel rejoin path that silently
-        // refreshes state (no broadcast, no leave/join sounds). Always safe
-        // to re-assert regardless of LiveKit connection state.
+        // Client thinks it's in voice — re-assert if server doesn't agree. A re-assert of the call
+        // still there refreshes it silently (no broadcast, no leave/join sounds).
         const matches = selfEntry?.channel_id === myVoiceChannel;
         if (!matches) {
-          ctx.sendVoiceJoin(myVoiceChannel);
+          // The server decides by the call's join id: a move or a kick made while the socket was down
+          // is answered with the move or the disconnect, a join that never arrived is applied.
+          ctx.sendVoiceJoin(myVoiceChannel, reassertIntent());
         } else {
           // An admin's change made while the websocket was down reached no one.
           useVoiceStore.setState({
@@ -124,9 +124,17 @@ export async function handleVoiceEvent(
             isServerMuted: selfEntry.is_server_muted,
             isServerDeafened: selfEntry.is_server_deafened,
           });
-          const tokenResp = await vs.joinVoiceChannel(selfEntry.channel_id);
+          // The call this tab was in, by its join id: the server hands it over only if it is still
+          // that call, and not one another device took while the tab slept.
+          const joinId = voiceRecoveryJoinId();
+          const tokenResp = await vs.joinVoiceChannel(
+            selfEntry.channel_id,
+            undefined,
+            joinId ? { joinId, acked: false } : undefined
+          );
           if (tokenResp) {
-            ctx.sendVoiceJoin(selfEntry.channel_id);
+            // A reload is a new app: this join takes the call over from the page it replaced.
+            ctx.sendVoiceJoin(selfEntry.channel_id, "join");
           }
         })();
       }
@@ -175,42 +183,13 @@ export async function handleVoiceEvent(
     }
 
     case "voice_force_move": {
-      const forceMoveData = msg.d as { channel_id: string; channel_name?: string; server_id?: string };
-      const voiceStore = useVoiceStore.getState();
-
-      // Preserve user's mute/deafen state across the move
-      const prevMuted = voiceStore.isMuted;
-      const prevDeafened = voiceStore.isDeafened;
-      // The server carries its own mute and deafen into the target channel and sends no update for
-      // them; deafen is enforced only here, so dropping it let a server-deafened user hear the room.
-      const { isServerMuted, isServerDeafened } = voiceStore;
-      // The target's server, never the one on screen. An older server names none; an admin's move
-      // stays in the voice channel's own server.
-      const targetServerId = forceMoveData.server_id ?? voiceStore.currentVoiceServerId ?? undefined;
-
-      voiceStore.leaveVoiceChannel();
-      // Before the join, so the new room never runs without them. A later join that starts a new
-      // session is told its own by the server's join event.
-      useVoiceStore.setState({ isServerMuted, isServerDeafened });
-      voiceStore.joinVoiceChannel(forceMoveData.channel_id, targetServerId).then((tokenResp) => {
-        if (!tokenResp) return;
-        // Restore mute/deafen state that was cleared by leave+join cycle
-        useVoiceStore.setState({ isMuted: prevMuted, isDeafened: prevDeafened });
-        ctx.sendVoiceJoin(forceMoveData.channel_id);
-
-        const channelName = forceMoveData.channel_name
-          ?? useChannelStore.getState().categories
-            .flatMap((cg) => cg.channels)
-            .find((ch) => ch.id === forceMoveData.channel_id)?.name
-          ?? "";
-        const srvState = useServerStore.getState();
-        const voiceSrvId = useVoiceStore.getState().currentVoiceServerId;
-        const voiceSrv = srvState.servers.find((s) => s.id === voiceSrvId);
-        const serverInfo = voiceSrv
-          ? { serverId: voiceSrv.id, serverName: voiceSrv.name, serverIconUrl: voiceSrv.icon_url }
-          : undefined;
-        useUIStore.getState().openTab(forceMoveData.channel_id, "voice", channelName, serverInfo);
-      });
+      const d = msg.d as { channel_id: string; channel_name?: string; server_id?: string };
+      // The server sends this to the app in the call only; an older one sends it to every app of the
+      // user, and an idle one must not join (followVoiceMove ignores it).
+      followVoiceMove(
+        { channelId: d.channel_id, serverId: d.server_id, channelName: d.channel_name },
+        (channelId) => ctx.sendVoiceJoin(channelId, reassertIntent())
+      );
       return true;
     }
 
@@ -224,9 +203,19 @@ export async function handleVoiceEvent(
       return true;
     }
 
-    case "voice_replaced":
-      useVoiceStore.getState().handleVoiceReplaced();
+    case "voice_joined": {
+      const d = msg.d as { join_id: string };
+      useVoiceStore.getState().acknowledgeVoiceJoin(d.join_id);
       return true;
+    }
+
+    case "voice_replaced": {
+      const d = msg.d as { channel_id?: string } | undefined;
+      // An older server named no call; it was always this app's current one.
+      const channelId = d?.channel_id ?? useVoiceStore.getState().currentVoiceChannelId;
+      if (channelId) useVoiceStore.getState().handleVoiceReplaced(channelId);
+      return true;
+    }
 
     default:
       return false;

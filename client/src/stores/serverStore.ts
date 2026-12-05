@@ -8,6 +8,7 @@ import { useChannelStore } from "./channelStore";
 import { useReadStateStore } from "./readStateStore";
 import { useE2EEStore } from "./e2eeStore";
 import { useVoiceStore } from "./voiceStore";
+import { announceVoiceLeave } from "./shared/voiceLeaveOutbox";
 import { useUIStore } from "./uiStore";
 import type { Server, ServerListItem, CreateServerRequest } from "../types";
 
@@ -317,8 +318,8 @@ export const useServerStore = create<ServerState>((set, get) => ({
     // Notify backend so other members see us drop out immediately — otherwise
     // orphan cleanup (35s grace) would leave a ghost participant in the sidebar.
     const voiceState = useVoiceStore.getState();
-    if (voiceState.currentVoiceServerId === serverId) {
-      voiceState._wsSend?.("voice_leave", {});
+    if (voiceState.currentVoiceServerId === serverId && voiceState.currentVoiceChannelId) {
+      announceVoiceLeave(voiceState.currentVoiceChannelId);
       voiceState.leaveVoiceChannel();
     }
 

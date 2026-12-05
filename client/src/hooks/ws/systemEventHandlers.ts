@@ -22,6 +22,8 @@ import { useJoinRequestStore } from "../../stores/joinRequestStore";
 import { getOpenConversations } from "../../stores/uiStore";
 import { mapWithConcurrency } from "../../utils/concurrency";
 import { useGuideStore } from "../../stores/guideStore";
+import { replayVoiceLeave } from "../../stores/shared/voiceLeaveOutbox";
+import { reassertIntent } from "../../stores/shared/voiceJoin";
 import type {
   WSMessage,
   MemberWithRoles,
@@ -95,6 +97,7 @@ export async function handleSystemEvent(
         muted_server_ids: string[];
         muted_channel_ids: string[];
         pref_status: string;
+        voice_ownership?: boolean;
       };
 
       // Identifies this connection among the user's other devices — see handleCallAccept.
@@ -127,38 +130,22 @@ export async function handleSystemEvent(
       // confirm the session now — a rejection signs out, a success refreshes the cached user.
       if (!useAuthStore.getState().isSessionConfirmed) void useAuthStore.getState().initialize();
 
+      // Before anything voice sends: what this server understands of a leave and a join.
+      useVoiceStore.getState().setServerVoiceOwnership(data.voice_ownership === true);
+      // A leave sent into the socket that just died may never have arrived.
+      replayVoiceLeave();
+
       // Voice re-registration on WS reconnect.
       // LiveKit (WebRTC/UDP) is independent from WS (TCP). A WS blip doesn't
       // take LiveKit down, but the backend's orphan cleanup tracks presence via
       // the Hub (WS). Without re-registering voice_join, the backend removes our
       // voice state after 35s of WS absence — even if LiveKit audio is flowing.
       //
-      // Server's JoinChannel has a same-channel rejoin path that silently refreshes
-      // state without any broadcast (no leave/join sounds). Safe to always send.
+      // Names the call's join; a join the server never acknowledged goes again as one. The server
+      // answers a call moved, ended or taken over meanwhile. An SFU drop is VoiceProvider's to heal.
       {
-        const voiceState = useVoiceStore.getState();
-        const previousChannel = voiceState.currentVoiceChannelId;
-        const liveKitStillConnected = !!voiceState.livekitToken;
-
-        if (previousChannel && !liveKitStillConnected) {
-          // LiveKit also dropped — hot-swap token to avoid connect=false→true thrash
-          console.warn("[ws ready] Voice resume — LiveKit dropped, refreshing token", { channel: previousChannel });
-          voiceState.refreshVoiceToken(previousChannel).then((tokenResp) => {
-            // Left or moved meanwhile — nothing of ours to resume, and leaving would end the new call.
-            if (useVoiceStore.getState().currentVoiceChannelId !== previousChannel) return;
-            if (tokenResp) {
-              ctx.sendVoiceJoin(previousChannel);
-            } else {
-              console.warn("[ws ready] Voice token refresh failed — user needs to rejoin manually");
-              voiceState.leaveVoiceChannel();
-            }
-          });
-        } else if (previousChannel && liveKitStillConnected) {
-          // LiveKit still connected — just re-register with backend so orphan
-          // cleanup doesn't remove our state. Server silently refreshes (no broadcast).
-          console.warn("[ws ready] Voice re-register — LiveKit still connected", { channel: previousChannel });
-          ctx.sendVoiceJoin(previousChannel);
-        }
+        const previousChannel = useVoiceStore.getState().currentVoiceChannelId;
+        if (previousChannel) ctx.sendVoiceJoin(previousChannel, reassertIntent());
       }
       // A reconnect may have missed what the user did elsewhere; the first connect is covered
       // by GuideBootstrap's own load.

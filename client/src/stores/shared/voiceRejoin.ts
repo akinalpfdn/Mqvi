@@ -54,8 +54,8 @@ export type TokenOutcome<T> =
   | { token: T }
   /** No answer: the network or the server is down. Worth trying again. */
   | { failure: "transient" }
-  /** The server said no, or the user left or moved meanwhile. Trying again changes nothing. */
-  | { failure: "refused" | "left" };
+  /** The server said no. Trying again changes nothing. */
+  | { failure: "refused" };
 
 /** Waits ms, or until the network comes back. */
 function waitOrOnline(ms: number): Promise<void> {

@@ -135,7 +135,7 @@ func TestVoiceJoinChannel(t *testing.T) {
 		broadcasts = append(broadcasts, event)
 	}
 
-	err := svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	err := joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -168,9 +168,9 @@ func TestVoiceJoinChannel_SwitchChannels(t *testing.T) {
 	}
 
 	// Join ch1
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 	// Switch to ch2
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch2", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch2", false, false)
 
 	state := svc.GetUserVoiceState("u1")
 	if state == nil {
@@ -197,11 +197,11 @@ func TestVoiceJoinChannel_SameChannelRejoin(t *testing.T) {
 	}
 
 	// Join ch1
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 	broadcasts = nil // reset
 
 	// Rejoin same channel (WS reconnect scenario)
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 
 	// Should produce zero broadcasts — silent rejoin
 	if len(broadcasts) != 0 {
@@ -226,10 +226,10 @@ func TestVoiceLeaveChannel(t *testing.T) {
 		broadcasts = append(broadcasts, event)
 	}
 
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 	broadcasts = nil // reset
 
-	err := svc.LeaveChannel("u1")
+	err := leaveWithoutApp(svc, "u1")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestVoiceLeaveChannel_NotInVoice(t *testing.T) {
 	svc, _ := newTestVoiceService()
 
 	// Leave when not in voice should be a no-op
-	err := svc.LeaveChannel("u1")
+	err := leaveWithoutApp(svc, "u1")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -258,13 +258,13 @@ func TestVoiceUpdateState(t *testing.T) {
 	svc, hub := newTestVoiceService()
 	hub.BroadcastToUsersFn = func(_ []string, _ ws.Event) {}
 
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 
 	truev := true
 	falsev := false
 
 	// Mute
-	_ = svc.UpdateState("u1", &truev, nil, nil, nil)
+	_ = updateWithoutApp(svc, "u1", &truev, nil, nil, nil)
 	state := svc.GetUserVoiceState("u1")
 	if !state.IsMuted {
 		t.Error("expected muted=true")
@@ -274,21 +274,21 @@ func TestVoiceUpdateState(t *testing.T) {
 	}
 
 	// Deafen
-	_ = svc.UpdateState("u1", nil, &truev, nil, nil)
+	_ = updateWithoutApp(svc, "u1", nil, &truev, nil, nil)
 	state = svc.GetUserVoiceState("u1")
 	if !state.IsDeafened {
 		t.Error("expected deafened=true")
 	}
 
 	// Unmute
-	_ = svc.UpdateState("u1", &falsev, nil, nil, nil)
+	_ = updateWithoutApp(svc, "u1", &falsev, nil, nil, nil)
 	state = svc.GetUserVoiceState("u1")
 	if state.IsMuted {
 		t.Error("expected muted=false after unmute")
 	}
 
 	// Start streaming
-	_ = svc.UpdateState("u1", nil, nil, &truev, nil)
+	_ = updateWithoutApp(svc, "u1", nil, nil, &truev, nil)
 	state = svc.GetUserVoiceState("u1")
 	if !state.IsStreaming {
 		t.Error("expected streaming=true")
@@ -299,7 +299,7 @@ func TestVoiceUpdateState_NotInVoice(t *testing.T) {
 	svc, _ := newTestVoiceService()
 
 	truev := true
-	err := svc.UpdateState("u1", &truev, nil, nil, nil)
+	err := updateWithoutApp(svc, "u1", &truev, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("update state for non-voice user should be no-op, got: %v", err)
 	}
@@ -309,9 +309,9 @@ func TestVoiceGetChannelParticipants(t *testing.T) {
 	svc, hub := newTestVoiceService()
 	hub.BroadcastToUsersFn = func(_ []string, _ ws.Event) {}
 
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
-	_ = svc.JoinChannel("u2", "bob", "Bob", "", "ch1", false, false)
-	_ = svc.JoinChannel("u3", "charlie", "Charlie", "", "ch2", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u2", "bob", "Bob", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u3", "charlie", "Charlie", "", "ch2", false, false)
 
 	ch1Participants := svc.GetChannelParticipants("ch1")
 	if len(ch1Participants) != 2 {
@@ -333,8 +333,8 @@ func TestVoiceGetAllVoiceStates(t *testing.T) {
 	svc, hub := newTestVoiceService()
 	hub.BroadcastToUsersFn = func(_ []string, _ ws.Event) {}
 
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
-	_ = svc.JoinChannel("u2", "bob", "Bob", "", "ch2", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u2", "bob", "Bob", "", "ch2", false, false)
 
 	all := svc.GetAllVoiceStates()
 	if len(all) != 2 {
@@ -346,7 +346,7 @@ func TestVoiceDisconnectUser(t *testing.T) {
 	svc, hub := newTestVoiceService()
 	hub.BroadcastToUsersFn = func(_ []string, _ ws.Event) {}
 
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 
 	svc.DisconnectUser("u1")
 
@@ -360,21 +360,21 @@ func TestVoiceGetStreamCount(t *testing.T) {
 	svc, hub := newTestVoiceService()
 	hub.BroadcastToUsersFn = func(_ []string, _ ws.Event) {}
 
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
-	_ = svc.JoinChannel("u2", "bob", "Bob", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u2", "bob", "Bob", "", "ch1", false, false)
 
 	if svc.GetStreamCount("ch1") != 0 {
 		t.Error("expected 0 streams initially")
 	}
 
 	truev := true
-	_ = svc.UpdateState("u1", nil, nil, &truev, nil)
+	_ = updateWithoutApp(svc, "u1", nil, nil, &truev, nil)
 
 	if svc.GetStreamCount("ch1") != 1 {
 		t.Errorf("stream count = %d, want 1", svc.GetStreamCount("ch1"))
 	}
 
-	_ = svc.UpdateState("u2", nil, nil, &truev, nil)
+	_ = updateWithoutApp(svc, "u2", nil, nil, &truev, nil)
 
 	if svc.GetStreamCount("ch1") != 2 {
 		t.Errorf("stream count = %d, want 2", svc.GetStreamCount("ch1"))
@@ -390,7 +390,7 @@ func TestVoiceGetUserVoiceChannelID(t *testing.T) {
 		t.Error("expected empty channel ID for non-voice user")
 	}
 
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 
 	if svc.GetUserVoiceChannelID("u1") != "ch1" {
 		t.Errorf("channel ID = %q, want %q", svc.GetUserVoiceChannelID("u1"), "ch1")
@@ -401,12 +401,12 @@ func TestVoiceScreenShareViewerTracking(t *testing.T) {
 	svc, hub := newTestVoiceService()
 	hub.BroadcastToUsersFn = func(_ []string, _ ws.Event) {}
 
-	_ = svc.JoinChannel("streamer", "alice", "Alice", "", "ch1", false, false)
-	_ = svc.JoinChannel("viewer1", "bob", "Bob", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "streamer", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "viewer1", "bob", "Bob", "", "ch1", false, false)
 
 	// Start streaming
 	truev := true
-	_ = svc.UpdateState("streamer", nil, nil, &truev, nil)
+	_ = updateWithoutApp(svc, "streamer", nil, nil, &truev, nil)
 
 	// Watch
 	svc.WatchScreenShare("viewer1", "streamer", true)
@@ -425,11 +425,11 @@ func TestVoiceCleanupViewersForStreamer(t *testing.T) {
 	svc, hub := newTestVoiceService()
 	hub.BroadcastToUsersFn = func(_ []string, _ ws.Event) {}
 
-	_ = svc.JoinChannel("streamer", "alice", "Alice", "", "ch1", false, false)
-	_ = svc.JoinChannel("v1", "bob", "Bob", "", "ch1", false, false)
-	_ = svc.JoinChannel("v2", "carol", "Carol", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "streamer", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "v1", "bob", "Bob", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "v2", "carol", "Carol", "", "ch1", false, false)
 	truev := true
-	_ = svc.UpdateState("streamer", nil, nil, &truev, nil)
+	_ = updateWithoutApp(svc, "streamer", nil, nil, &truev, nil)
 
 	svc.WatchScreenShare("v1", "streamer", true)
 	svc.WatchScreenShare("v2", "streamer", true)
@@ -449,7 +449,7 @@ func TestVoiceState_ServerMuteDeafen(t *testing.T) {
 	svc, hub := newTestVoiceService()
 	hub.BroadcastToUsersFn = func(_ []string, _ ws.Event) {}
 
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 
 	state := svc.GetUserVoiceState("u1")
 	if state.IsServerMuted || state.IsServerDeafened {

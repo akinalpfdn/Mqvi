@@ -377,6 +377,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 		authSessionID: claims.SessionID,
 		deviceID:      deviceID,
 		instanceID:    instanceID,
+		voiceApp:      voiceAppFor(r.URL.Query(), instanceID),
 		nativeMedia:   r.URL.Query().Get("native_media") == "1",
 		nativeDevices: h.nativeDevices,
 		send:          make(chan []byte, sendBufferSize),
@@ -470,6 +471,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 			MutedServerIDs:  mutedServerIDs,
 			MutedChannelIDs: mutedChannelIDs,
 			PrefStatus:      prefStatus,
+			VoiceOwnership:  true,
 		},
 	})
 
@@ -518,4 +520,13 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 	go client.WritePump()
 	go client.eventPump()
 	client.ReadPump()
+}
+
+// voiceAppFor is the app a connection's voice messages name (Client.voiceApp): its instance_id when
+// the client says it binds calls to apps, none otherwise.
+func voiceAppFor(query url.Values, instanceID string) string {
+	if query.Get("voice_ownership") != "1" {
+		return ""
+	}
+	return instanceID
 }

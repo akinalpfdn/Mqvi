@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useVoiceStore } from "./voiceStore";
 import * as voiceApi from "../api/voice";
+import type { VoiceTokenResponse } from "../types";
 
 // Mock external dependencies that voiceStore imports at module level
 vi.mock("../api/voice", () => ({ getVoiceToken: vi.fn() }));
@@ -178,39 +179,39 @@ describe("voiceStore", () => {
     });
   });
 
-  describe("refreshVoiceToken", () => {
+  describe("applyVoiceToken", () => {
+    type TokenAnswer = Awaited<ReturnType<typeof voiceApi.getVoiceToken>>;
+    const token: VoiceTokenResponse = { token: "t", url: "wss://lk", channel_id: "vc" };
+
     // A force disconnect handled while the token request is in flight must not be undone by the
     // response: the room connects whenever a token is present.
     it("should not write a token for a channel the user left meanwhile", async () => {
-      type TokenAnswer = Awaited<ReturnType<typeof voiceApi.getVoiceToken>>;
       let answer: (v: TokenAnswer) => void = () => {};
       vi.mocked(voiceApi.getVoiceToken).mockReturnValueOnce(
         new Promise<TokenAnswer>((resolve) => { answer = resolve; })
       );
       useVoiceStore.setState({ currentVoiceChannelId: "vc", currentVoiceServerId: "srv1", livekitToken: null });
 
-      const pending = useVoiceStore.getState().refreshVoiceToken("vc");
+      const pending = useVoiceStore.getState().fetchVoiceToken("vc");
       await Promise.resolve();
       useVoiceStore.setState({ currentVoiceChannelId: null }); // force disconnect lands
-      answer({ success: true, data: { token: "t", url: "wss://lk", channel_id: "vc" } } as TokenAnswer);
+      answer({ success: true, data: token } as TokenAnswer);
+      const outcome = await pending;
 
-      expect(await pending).toBeNull();
+      expect("token" in outcome && useVoiceStore.getState().applyVoiceToken("vc", outcome.token)).toBe(false);
       expect(useVoiceStore.getState().livekitToken).toBeNull();
     });
 
-    it("should write the token while the user is still in the channel", async () => {
-      vi.mocked(voiceApi.getVoiceToken).mockResolvedValueOnce(
-        { success: true, data: { token: "t", url: "wss://lk", channel_id: "vc" } } as Awaited<ReturnType<typeof voiceApi.getVoiceToken>>
-      );
+    it("should write the token while the user is still in the channel", () => {
       useVoiceStore.setState({ currentVoiceChannelId: "vc", currentVoiceServerId: "srv1", livekitToken: null });
 
-      expect(await useVoiceStore.getState().refreshVoiceToken("vc")).not.toBeNull();
+      expect(useVoiceStore.getState().applyVoiceToken("vc", token)).toBe(true);
       expect(useVoiceStore.getState().livekitToken).toBe("t");
     });
   });
 
-  // A rejoin retries a token request only when there was no answer; a refusal or a left channel is final.
-  describe("requestVoiceToken", () => {
+  // A rejoin retries a token request only when there was no answer; a refusal is final.
+  describe("fetchVoiceToken", () => {
     type TokenAnswer = Awaited<ReturnType<typeof voiceApi.getVoiceToken>>;
 
     beforeEach(() => {
@@ -224,28 +225,25 @@ describe("voiceStore", () => {
     ])("should call %s worth retrying", async (_name, httpStatus) => {
       vi.mocked(voiceApi.getVoiceToken).mockResolvedValueOnce({ success: false, httpStatus } as TokenAnswer);
 
-      expect(await useVoiceStore.getState().requestVoiceToken("vc")).toEqual({ failure: "transient" });
+      expect(await useVoiceStore.getState().fetchVoiceToken("vc")).toEqual({ failure: "transient" });
     });
 
     it("should call a request that threw worth retrying", async () => {
       vi.mocked(voiceApi.getVoiceToken).mockRejectedValueOnce(new TypeError("Failed to fetch"));
 
-      expect(await useVoiceStore.getState().requestVoiceToken("vc")).toEqual({ failure: "transient" });
+      expect(await useVoiceStore.getState().fetchVoiceToken("vc")).toEqual({ failure: "transient" });
     });
 
     it("should call a refusal final", async () => {
       vi.mocked(voiceApi.getVoiceToken).mockResolvedValueOnce({ success: false, httpStatus: 403 } as TokenAnswer);
 
-      expect(await useVoiceStore.getState().requestVoiceToken("vc")).toEqual({ failure: "refused" });
+      expect(await useVoiceStore.getState().fetchVoiceToken("vc")).toEqual({ failure: "refused" });
     });
 
-    it("should report a channel the user left meanwhile", async () => {
-      vi.mocked(voiceApi.getVoiceToken).mockResolvedValueOnce(
-        { success: true, data: { token: "t", url: "wss://lk", channel_id: "vc" } } as TokenAnswer
-      );
-      useVoiceStore.setState({ currentVoiceChannelId: "other" });
+    it("should not connect: the token is returned, not written", async () => {
+      vi.mocked(voiceApi.getVoiceToken).mockResolvedValueOnce({ success: true, data: { token: "t", url: "wss://lk", channel_id: "vc" } } as TokenAnswer);
 
-      expect(await useVoiceStore.getState().requestVoiceToken("vc")).toEqual({ failure: "left" });
+      expect(await useVoiceStore.getState().fetchVoiceToken("vc")).toHaveProperty("token");
       expect(useVoiceStore.getState().livekitToken).toBeNull();
     });
   });
@@ -412,7 +410,7 @@ describe("voiceStore", () => {
     const exits: Array<[string, () => void]> = [
       ["force disconnect", () => useVoiceStore.getState().handleForceDisconnect()],
       ["AFK kick", () => useVoiceStore.getState().handleAFKKick("General", "Home")],
-      ["replaced", () => useVoiceStore.getState().handleVoiceReplaced()],
+      ["replaced", () => useVoiceStore.getState().handleVoiceReplaced("ch1")],
       ["leave", () => useVoiceStore.getState().leaveVoiceChannel()],
     ];
 
@@ -476,7 +474,7 @@ describe("voiceStore", () => {
       expect(useVoiceStore.getState().afkKickInfo).toEqual({ channelName: "General", serverName: "Home" });
 
       useVoiceStore.setState({ currentVoiceChannelId: "ch1" });
-      useVoiceStore.getState().handleVoiceReplaced();
+      useVoiceStore.getState().handleVoiceReplaced("ch1");
       expect(useVoiceStore.getState().wasReplaced).toBe(true);
     });
   });
@@ -487,7 +485,7 @@ describe("voiceStore", () => {
         currentVoiceChannelId: "ch1",
         livekitUrl: "wss://lk.example.com",
       });
-      useVoiceStore.getState().handleVoiceReplaced();
+      useVoiceStore.getState().handleVoiceReplaced("ch1");
       const state = useVoiceStore.getState();
       expect(state.wasReplaced).toBe(true);
       expect(state.currentVoiceChannelId).toBeNull();
@@ -595,6 +593,48 @@ describe("voiceStore", () => {
       const state = useVoiceStore.getState();
       expect(state.currentVoiceChannelId).toBe("ch1");
       expect(state.isMuted).toBe(true);
+    });
+
+    // Written with the channel: a re-assert sent before the join itself must name this call, or the
+    // server reads it as the previous call coming back and moves the user back there.
+    it("should name each call it starts with a new join id, together with the channel", async () => {
+      const seen: (string | null)[] = [];
+      const unsubscribe = useVoiceStore.subscribe((state, prev) => {
+        if (state.currentVoiceChannelId !== prev.currentVoiceChannelId) seen.push(state.voiceJoinId);
+      });
+      await useVoiceStore.getState().joinVoiceChannel("ch1");
+      const first = useVoiceStore.getState().voiceJoinId;
+      await useVoiceStore.getState().joinVoiceChannel("ch2");
+      unsubscribe();
+
+      expect(first).toBeTruthy();
+      expect(useVoiceStore.getState().voiceJoinId).not.toBe(first);
+      expect(seen).toEqual([first, useVoiceStore.getState().voiceJoinId]);
+    });
+
+    it("should continue a call under its join id and acknowledgement", async () => {
+      await useVoiceStore.getState().joinVoiceChannel("ch1", undefined, { joinId: "j-moved", acked: true });
+
+      expect(useVoiceStore.getState().voiceJoinId).toBe("j-moved");
+      expect(useVoiceStore.getState().voiceJoinAcked).toBe(true);
+    });
+
+    it("should hold a new call unacknowledged until the server applies its join", async () => {
+      await useVoiceStore.getState().joinVoiceChannel("ch1");
+      const joinId = useVoiceStore.getState().voiceJoinId!; // set by the join just made
+      expect(useVoiceStore.getState().voiceJoinAcked).toBe(false);
+
+      useVoiceStore.getState().acknowledgeVoiceJoin("another");
+      expect(useVoiceStore.getState().voiceJoinAcked).toBe(false);
+      useVoiceStore.getState().acknowledgeVoiceJoin(joinId);
+      expect(useVoiceStore.getState().voiceJoinAcked).toBe(true);
+    });
+
+    it("should forget the join id when the call ends", async () => {
+      await useVoiceStore.getState().joinVoiceChannel("ch1");
+      useVoiceStore.getState().leaveVoiceChannel();
+
+      expect(useVoiceStore.getState().voiceJoinId).toBeNull();
     });
   });
 

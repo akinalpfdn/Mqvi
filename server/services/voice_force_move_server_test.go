@@ -78,7 +78,7 @@ func TestForceMove_EndsTheMoversShare(t *testing.T) {
 	h.join("insider", openCh)
 	h.join("member", openCh)
 	yes := true
-	if err := h.svc.UpdateState("insider", nil, nil, &yes, nil); err != nil {
+	if err := updateWithoutApp(h.svc, "insider", nil, nil, &yes, nil); err != nil {
 		t.Fatal(err)
 	}
 	h.svc.WatchScreenShare("member", "insider", true)
@@ -111,7 +111,7 @@ func TestForceMove_DropsTheMoverFromSharesTheyWatched(t *testing.T) {
 	h.join("insider", openCh)
 	h.join("member", openCh)
 	yes := true
-	if err := h.svc.UpdateState("insider", nil, nil, &yes, nil); err != nil {
+	if err := updateWithoutApp(h.svc, "insider", nil, nil, &yes, nil); err != nil {
 		t.Fatal(err)
 	}
 	h.svc.WatchScreenShare("member", "insider", true)

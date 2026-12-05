@@ -7,6 +7,8 @@
 
 import { useCallback } from "react";
 import { useVoiceStore } from "../stores/voiceStore";
+import { announceVoiceLeave } from "../stores/shared/voiceLeaveOutbox";
+import type { VoiceJoinIntent } from "../types";
 
 type VoiceActions = {
   joinVoice: (channelId: string) => Promise<void>;
@@ -17,8 +19,9 @@ type VoiceActions = {
 };
 
 type UseVoiceParams = {
-  sendVoiceJoin: (channelId: string) => void;
-  sendVoiceLeave: () => void;
+  sendVoiceJoin: (channelId: string, intent: VoiceJoinIntent) => void;
+  /** A channel switch's leave, websocket only: the join that follows moves the call anyway. */
+  sendVoiceLeave: (channelId: string) => void;
   sendVoiceStateUpdate: (state: {
     is_muted?: boolean;
     is_deafened?: boolean;
@@ -46,22 +49,24 @@ export function useVoice({
 
       // In a different channel — leave first
       if (currentChannel) {
-        sendVoiceLeave();
+        sendVoiceLeave(currentChannel);
         leaveVoiceChannel();
       }
 
       const tokenData = await joinVoiceChannel(channelId);
       if (!tokenData) return;
 
-      sendVoiceJoin(channelId);
+      // The user asking for this call: it moves here from any other app of theirs.
+      sendVoiceJoin(channelId, "join");
     },
     [joinVoiceChannel, leaveVoiceChannel, sendVoiceJoin, sendVoiceLeave]
   );
 
   const leaveVoice = useCallback(() => {
-    sendVoiceLeave();
+    const channelId = useVoiceStore.getState().currentVoiceChannelId;
+    if (channelId) announceVoiceLeave(channelId);
     leaveVoiceChannel();
-  }, [leaveVoiceChannel, sendVoiceLeave]);
+  }, [leaveVoiceChannel]);
 
   const toggleMute = useCallback(() => {
     storeToggleMute();

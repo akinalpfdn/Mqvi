@@ -29,6 +29,12 @@ type voiceJoinRequest struct {
 	channelID   string
 	isMuted     bool
 	isDeafened  bool
+	// app is the sending connection's running app (empty: a client that names none). intent is
+	// ws.VoiceIntentJoin, ws.VoiceIntentReassert, or empty for a client before ownership, which never
+	// takes a call over in place: an old app waking up must not end the call another device is in.
+	app    string
+	intent string
+	joinID string
 }
 
 // deferredJoin is the background try a user is waiting on; gen tells a stale timer from the
@@ -36,6 +42,8 @@ type voiceJoinRequest struct {
 type deferredJoin struct {
 	gen       uint64
 	channelID string
+	app       string // the app that asked: another app's leave must not cancel it
+	joinID    string // the join it is: a late leave of an earlier call must not cancel it
 }
 
 // joinDecision is joinAuthorized's answer. joinUnknown means a read failed: nothing was decided.
@@ -58,7 +66,7 @@ func (s *voiceService) deferJoin(req voiceJoinRequest, attempt int, cause error)
 		s.mu.Lock()
 		s.deferredJoinGen++
 		gen := s.deferredJoinGen
-		s.deferredJoins[req.userID] = deferredJoin{gen: gen, channelID: req.channelID}
+		s.deferredJoins[req.userID] = deferredJoin{gen: gen, channelID: req.channelID, app: req.app, joinID: req.joinID}
 		s.mu.Unlock()
 		s.markPendingJoin(req.channelID, req.userID, false)
 
@@ -108,7 +116,7 @@ func (s *voiceService) retryDeferredJoin(req voiceJoinRequest, attempt int, gen 
 	if _, inVoice := s.states[req.userID]; !inVoice {
 		// Without the server (its channel could not be read) the signal has no queue to go through;
 		// the client then stays in LiveKit with no voice state, which the reconciliation sweep judges.
-		s.emitToUserLocked(serverID, req.userID, ws.Event{Op: ws.OpVoiceForceDisconnect})
+		s.emitToAppLocked(serverID, req.userID, req.app, ws.Event{Op: ws.OpVoiceForceDisconnect})
 	}
 }
 
@@ -118,6 +126,15 @@ func (s *voiceService) cancelDeferredJoinLocked(userID string) {
 	if d, ok := s.deferredJoins[userID]; ok {
 		delete(s.deferredJoins, userID)
 		s.clearPendingJoinLocked(d.channelID, userID)
+	}
+}
+
+// cancelDeferredJoinOfLocked is cancelDeferredJoinLocked for a leave from app of the call joinID (any,
+// if empty): another app's leave, or a late leave of an earlier call, does not cancel a join this app
+// is waiting on. MUST be called under s.mu.
+func (s *voiceService) cancelDeferredJoinOfLocked(userID, app, joinID string) {
+	if d, ok := s.deferredJoins[userID]; ok && sameApp(d.app, app) && (joinID == "" || d.joinID == joinID) {
+		s.cancelDeferredJoinLocked(userID)
 	}
 }
 

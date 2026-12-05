@@ -101,6 +101,9 @@ type RateLimiters struct {
 	// trigger, so it must not be able to spend the screen-share budget.
 	NoiseReduction *ratelimit.MessageRateLimiter
 	MicHealth      *ratelimit.MessageRateLimiter
+	// An app's own call over HTTP: a leave replayed after a half-open socket, and "whose call is
+	// this" after a drop. A few per drop at most; a loop is what this stops.
+	VoiceSession *ratelimit.MessageRateLimiter
 	// Mark-read gets its own buckets, and DM and channel get one EACH. Not the message limiter:
 	// marking a conversation read must not spend the budget needed to send a message. And not one
 	// shared read bucket either — MessageRateLimiter keys on the user, so a busy channel would
@@ -422,6 +425,7 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 		ScreenShareStop: screenShareStopLimiter,
 		NoiseReduction:  noiseReductionLimiter,
 		MicHealth:       micHealthLimiter,
+		VoiceSession:    ratelimit.NewMessageRateLimiter(30, 1*time.Minute, 30*time.Second),
 		DMRead:          dmReadLimiter,
 		ChannelRead:     channelReadLimiter,
 		DMDelivery:      dmDeliveryLimiter,

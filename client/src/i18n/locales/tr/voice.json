@@ -100,6 +100,7 @@
   "disconnectFromVoice": "Ses Bağlantısını Kes",
   "youWereMoved": "Başka bir kanala taşındınız",
   "youWereDisconnected": "Ses bağlantınız kesildi",
+  "voiceMovedToAnotherDevice": "Ses diğer cihazına geçti",
   "dragToMove": "Başka kanala taşımak için sürükle",
   "voiceChannelLocked": "Bu kanala bağlanma izniniz yok",
   "afkKickTitle": "Uyan Bakalım!",

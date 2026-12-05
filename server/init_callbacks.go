@@ -157,9 +157,9 @@ func registerHubCallbacks(
 
 	// ─── Voice Callbacks ───
 
-	hub.OnVoiceJoin(func(userID, username, displayName, avatarURL, channelID string, isMuted, isDeafened bool) bool {
-		if err := voiceService.JoinChannel(userID, username, displayName, avatarURL, channelID, isMuted, isDeafened); err != nil {
-			log.Printf("[voice] join error user=%s channel=%s: %v", userID, channelID, err)
+	hub.OnVoiceJoin(func(join ws.VoiceJoin) bool {
+		if err := voiceService.JoinVoice(join); err != nil {
+			log.Printf("[voice] join error user=%s channel=%s: %v", join.UserID, join.ChannelID, err)
 			return errors.Is(err, services.ErrVoiceJoinRefused)
 		}
 		return false
@@ -175,13 +175,11 @@ func registerHubCallbacks(
 			log.Printf("[voice] failed to update server voice activity server=%s: %v", serverID, actErr)
 		}
 	})
-	hub.OnVoiceLeave(func(userID string) {
-		if err := voiceService.LeaveChannel(userID); err != nil {
-			log.Printf("[voice] leave error user=%s: %v", userID, err)
-		}
+	hub.OnVoiceLeave(func(userID, app, channelID, leaveID, joinID string) {
+		voiceService.LeaveVoice(userID, app, channelID, leaveID, joinID)
 	})
-	hub.OnVoiceStateUpdate(func(userID string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) {
-		if err := voiceService.UpdateState(userID, isMuted, isDeafened, isStreaming, shareQuality); err != nil {
+	hub.OnVoiceStateUpdate(func(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) {
+		if err := voiceService.UpdateStateFrom(userID, app, isMuted, isDeafened, isStreaming, shareQuality); err != nil {
 			log.Printf("[voice] state update error user=%s: %v", userID, err)
 		}
 	})

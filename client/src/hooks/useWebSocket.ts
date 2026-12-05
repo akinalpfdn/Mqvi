@@ -20,7 +20,6 @@ import { ensureFreshToken } from "../api/client";
 import { getMe } from "../api/auth";
 import { APP_RESUME_EVENT } from "../utils/nativePlugins";
 import { useP2PCallStore } from "../stores/p2pCallStore";
-import { useVoiceStore } from "../stores/voiceStore";
 import {
   WS_URL,
   WS_HEARTBEAT_INTERVAL,
@@ -29,7 +28,8 @@ import {
   WS_MAX_RECONNECT_ATTEMPTS,
   getCapacitorPlatform,
 } from "../utils/constants";
-import type { WSMessage, UserStatus } from "../types";
+import type { WSMessage, UserStatus, VoiceJoinIntent } from "../types";
+import { sendVoiceJoin as sendVoiceJoinVia, sendVoiceSwitchLeave } from "../stores/shared/voiceJoin";
 import { handleChannelEvent } from "./ws/channelEventHandlers";
 import { handleDMEvent } from "./ws/dmEventHandlers";
 import { handleVoiceEvent } from "./ws/voiceEventHandlers";
@@ -250,28 +250,6 @@ export function useWebSocket() {
     }
   }, []);
 
-  const sendVoiceJoin = useCallback((channelId: string) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      const { isMuted, isDeafened } = useVoiceStore.getState();
-      wsRef.current.send(
-        JSON.stringify({
-          op: "voice_join",
-          d: { channel_id: channelId, is_muted: isMuted, is_deafened: isDeafened },
-        })
-      );
-    }
-  }, []);
-
-  const sendVoiceLeave = useCallback(() => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(
-        JSON.stringify({
-          op: "voice_leave",
-        })
-      );
-    }
-  }, []);
-
   /**
    * sendPresenceUpdate — Sends presence status via WS.
    * Called by idle detection (isAuto=true) and manual status picker (isAuto=false).
@@ -323,6 +301,13 @@ export function useWebSocket() {
     queue.push({ op, data: data as QueuedCallOp["data"], at: Date.now() });
     pendingCallOpsRef.current = queue.slice(-MAX_QUEUED_CALL_OPS);
   }, []);
+
+  const sendVoiceJoin = useCallback(
+    (channelId: string, intent: VoiceJoinIntent) => sendVoiceJoinVia(sendWS, channelId, intent),
+    [sendWS]
+  );
+
+  const sendVoiceLeave = useCallback((channelId: string) => sendVoiceSwitchLeave(sendWS, channelId), [sendWS]);
 
   // Register WS sender in P2P call store
   useP2PCallStore.getState().registerSendWS(sendWS);
@@ -434,6 +419,8 @@ export function useWebSocket() {
         const heldCall = useP2PCallStore.getState()._adoptCandidate?.callId;
         socket = new WebSocket(
           `${WS_URL}?token=${token}&device_id=${encodeURIComponent(getDeviceId())}&instance_id=${INSTANCE_ID}` +
+            // This app's voice call is bound to INSTANCE_ID; a client that does not say so keeps the old rules.
+            "&voice_ownership=1" +
             // iOS call media is native and outlives this page's suspension in the background.
             (getCapacitorPlatform() === "ios" ? "&native_media=1" : "") +
             // A call the previous page left running, which this page is about to take over.

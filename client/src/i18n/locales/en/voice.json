@@ -100,6 +100,7 @@
   "disconnectFromVoice": "Disconnect from Voice",
   "youWereMoved": "You were moved to another channel",
   "youWereDisconnected": "You were disconnected from voice",
+  "voiceMovedToAnotherDevice": "Voice moved to your other device",
   "dragToMove": "Drag to move to another channel",
   "voiceChannelLocked": "You do not have permission to connect to this channel",
   "afkKickTitle": "Wakey Wakey!",

@@ -4,7 +4,7 @@
 
 import { apiClient } from "./client";
 import type { MicReport } from "../audio/micHealth";
-import type { VoiceTokenResponse, VoiceState } from "../types";
+import type { VoiceTokenResponse, VoiceState, VoiceSelf } from "../types";
 import type { NativeEngine, PublishEngine } from "../utils/publishEngine";
 
 /**
@@ -16,6 +16,26 @@ export async function getVoiceToken(serverId: string, channelId: string) {
     method: "POST",
     body: { channel_id: channelId },
   });
+}
+
+/**
+ * Leaves this app's call over HTTP: a leave sent into a half-open websocket is lost, this one is not.
+ * Scoped to the app and the call's join, so a late one never ends a call made since.
+ */
+export async function leaveVoiceSession(channelId: string, instanceId: string, leaveId: string, joinId: string | null) {
+  return apiClient<{ left: boolean }>(`/voice/leave`, {
+    method: "POST",
+    body: { channel_id: channelId, instance_id: instanceId, leave_id: leaveId, ...(joinId ? { join_id: joinId } : {}) },
+  });
+}
+
+/**
+ * The user's own call, and whether it is this app's — asked after a drop to decide what to do. joinId
+ * names the call this app holds: one another device took over is answered as that device's.
+ */
+export async function getVoiceSelf(instanceId: string, joinId: string | null) {
+  const join = joinId ? `&join_id=${encodeURIComponent(joinId)}` : "";
+  return apiClient<VoiceSelf>(`/voice/self?instance_id=${encodeURIComponent(instanceId)}${join}`);
 }
 
 /**

@@ -95,3 +95,29 @@ describe("voice_force_move", () => {
     expect(useVoiceStore.getState().currentVoiceServerId).toBe("srv-voice");
   });
 });
+
+// VOWN: an older server sends the move to every app of the user; an idle one joined the target and
+// took the call from the app that was moved.
+describe("voice_force_move reaching an app that is not in a call", () => {
+  it("should not join", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: null, currentVoiceServerId: null, livekitToken: null });
+    const sendVoiceJoin = vi.fn();
+
+    await handleVoiceEvent(forceMove({ channel_id: "vc-new", server_id: "srv-voice" }), { sendVoiceJoin } as unknown as WSHandlerContext);
+    await Promise.resolve();
+
+    expect(getVoiceToken).not.toHaveBeenCalled();
+    expect(sendVoiceJoin).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
+  });
+});
+
+describe("voice_force_move's join", () => {
+  it("should ask for the call in the target", async () => {
+    const sendVoiceJoin = vi.fn();
+
+    await handleVoiceEvent(forceMove({ channel_id: "vc-new", server_id: "srv-voice" }), { sendVoiceJoin } as unknown as WSHandlerContext);
+
+    await vi.waitFor(() => expect(sendVoiceJoin).toHaveBeenCalledWith("vc-new", "join"));
+  });
+});

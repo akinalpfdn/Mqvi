@@ -370,7 +370,7 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 	})
 
 	// Timer transitions AFTER the state-update broadcasts — matches the
-	// state-update-then-timer ordering of JoinChannel/LeaveChannel so clients
+	// state-update-then-timer ordering of JoinVoice/LeaveVoice so clients
 	// process the move (and any ephemeral-chat wipe) before the timer changes.
 	if s.countInChannelLocked(sourceChannelID) == 0 {
 		s.stopChannelTimerLocked(sourceChannelID, sourceServerID, targetUserID)
@@ -396,7 +396,8 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 	}
 
 	// Tell client to switch LiveKit rooms, after the events describing the move.
-	s.emitToUserLocked(targetServerID, targetUserID, ws.Event{
+	// The app holding the call switches rooms; another app of the user is not in voice and must not join.
+	s.emitToAppLocked(targetServerID, targetUserID, state.OwnerApp, ws.Event{
 		Op:   ws.OpVoiceForceMove,
 		Data: ws.VoiceForceMoveData{ChannelID: targetChannelID, ServerID: targetServerID, ChannelName: channel.Name},
 	})
@@ -441,7 +442,7 @@ func (s *voiceService) AdminDisconnectUser(ctx context.Context, disconnecterUser
 
 	// Only from the channel the permission was checked against; a target who moved meanwhile is not
 	// disconnected from somewhere the mover may hold no rights (they can retry).
-	if !s.leaveWhere(targetUserID, inVoiceChannel(channelID), nil, &ws.Event{Op: ws.OpVoiceForceDisconnect}) {
+	if !s.leaveWhere(targetUserID, models.VoiceEndRemoved, inVoiceChannel(channelID), nil, &ws.Event{Op: ws.OpVoiceForceDisconnect}) {
 		return fmt.Errorf("%w: target user is not in a voice channel", pkg.ErrBadRequest)
 	}
 

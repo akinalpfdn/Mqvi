@@ -85,7 +85,7 @@ func TestEgressRetry_SendsTheStateAtRetryTime(t *testing.T) {
 	h, timers := newRetryHarness(t)
 	h.view.failN = 1
 	h.join("insider", hiddenCh)
-	if err := h.svc.LeaveChannel("insider"); err != nil {
+	if err := leaveWithoutApp(h.svc, "insider"); err != nil {
 		t.Fatalf("leave: %v", err)
 	}
 

@@ -110,7 +110,7 @@ func firstStateUpdateIndex(events []ws.Event, channelID, action string) int {
 func TestOrphanSweep_StopsTimerWhenChannelEmpties(t *testing.T) {
 	svc, broadcasts := newTimerTestVoiceService(nil, models.PermViewChannel|models.PermConnectVoice) // u1 offline (empty online set)
 
-	if err := svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false); err != nil {
+	if err := joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false); err != nil {
 		t.Fatalf("join: %v", err)
 	}
 	if got := countChannelTimerEvents(*broadcasts, ws.OpVoiceChannelTimerStart, "ch1"); got != 1 {
@@ -133,7 +133,7 @@ func TestOrphanSweep_StopsTimerWhenChannelEmpties(t *testing.T) {
 func TestAdminDisconnectUser_StopsTimerWhenChannelEmpties(t *testing.T) {
 	svc, broadcasts := newTimerTestVoiceService(nil, models.PermMoveMembers|models.PermViewChannel|models.PermConnectVoice)
 
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 
 	if err := svc.AdminDisconnectUser(context.Background(), "admin", "u1"); err != nil {
 		t.Fatalf("admin disconnect: %v", err)
@@ -151,7 +151,7 @@ func TestAdminDisconnectUser_StopsTimerWhenChannelEmpties(t *testing.T) {
 func TestMoveUser_TimerTransitions(t *testing.T) {
 	svc, broadcasts := newTimerTestVoiceService(nil, models.PermViewChannel|models.PermConnectVoice)
 
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 
 	if err := svc.MoveUser(context.Background(), "u1", "u1", "ch2"); err != nil {
 		t.Fatalf("move: %v", err)
@@ -164,7 +164,7 @@ func TestMoveUser_TimerTransitions(t *testing.T) {
 	}
 
 	// Ordering: the state-update must precede the timer event for each channel,
-	// matching the JoinChannel/LeaveChannel contract.
+	// matching the JoinVoice/LeaveVoice contract.
 	if leave, stop := firstStateUpdateIndex(*broadcasts, "ch1", "leave"), firstTimerIndex(*broadcasts, ws.OpVoiceChannelTimerStop, "ch1"); leave < 0 || stop < 0 || leave > stop {
 		t.Fatalf("expected ch1 leave (%d) before timer-stop (%d)", leave, stop)
 	}
@@ -179,11 +179,11 @@ func TestMoveUser_TimerTransitions(t *testing.T) {
 func TestSameChannelRejoin_ResetsLiveKitAbsenceTracker(t *testing.T) {
 	svc, _ := newTimerTestVoiceService(nil, models.PermViewChannel|models.PermConnectVoice)
 
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 	svc.livekitAbsentSince["u1"] = time.Now().Add(-time.Hour) // reconcile marked absent
 
 	// Silent same-channel rejoin.
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 
 	if _, tracked := svc.livekitAbsentSince["u1"]; tracked {
 		t.Fatal("expected livekitAbsentSince cleared on same-channel rejoin")
@@ -196,7 +196,7 @@ func TestJoinChannel_ResetsLiveKitAbsenceTracker(t *testing.T) {
 	svc, _ := newTimerTestVoiceService(nil, models.PermViewChannel|models.PermConnectVoice)
 
 	svc.livekitAbsentSince["u1"] = time.Now().Add(-time.Hour) // stale from a prior session
-	_ = svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false)
+	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 
 	if _, tracked := svc.livekitAbsentSince["u1"]; tracked {
 		t.Fatal("expected livekitAbsentSince cleared on fresh join")

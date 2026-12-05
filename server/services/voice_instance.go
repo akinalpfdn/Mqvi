@@ -75,7 +75,7 @@ func (s *voiceService) resolveRoomInstance(ctx context.Context, serverID, channe
 	}
 
 	// Claim, unless someone claimed while we were picking. Tokens are minted from an HTTP handler
-	// and `JoinChannel` only arrives later over the websocket, so at this moment neither request
+	// and `JoinVoice` only arrives later over the websocket, so at this moment neither request
 	// can see the other in the voice state — this second check under the lock is the only thing
 	// standing between two simultaneous joiners and two different rooms.
 	s.mu.Lock()

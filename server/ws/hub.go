@@ -32,6 +32,9 @@ type Broadcaster interface {
 	BroadcastToUsers(userIDs []string, event Event)
 	BroadcastToServer(serverID string, event Event)
 	BroadcastToServerExcept(serverID, excludeUserID string, event Event)
+	// BroadcastToUserApp sends to the connections of one running app of the user; an empty app
+	// means all of the user's connections.
+	BroadcastToUserApp(userID, app string, event Event)
 }
 
 // UserStateProvider queries connected user state.
@@ -122,18 +125,36 @@ type SessionDisconnectCallback func(userID, sessionID string, nativeMedia bool)
 
 // ─── Voice Callback Types ───
 
+// VoiceJoin is a voice_join as the service needs it: who, from which app, and what for.
+type VoiceJoin struct {
+	UserID      string
+	Username    string
+	DisplayName string // may be empty if the user hasn't set one
+	AvatarURL   string
+	ChannelID   string
+	IsMuted     bool
+	IsDeafened  bool
+	// App is the sending app (Client.voiceApp); empty for a client that does not bind calls to apps.
+	App string
+	// Intent is VoiceIntentJoin or VoiceIntentReassert; empty is a join.
+	Intent string
+	// JoinID is VoiceJoinData.JoinID; empty for clients before join ids.
+	JoinID string
+}
+
 // VoiceJoinCallback — user wants to join a voice channel.
-// displayName may be empty if the user hasn't set one.
 // It returns true when the join was refused (not authorized), so the hub can tell the connection that
 // asked — not every device of the user — to drop the room it believes it is in.
-type VoiceJoinCallback func(userID, username, displayName, avatarURL, channelID string, isMuted, isDeafened bool) (refused bool)
+type VoiceJoinCallback func(join VoiceJoin) (refused bool)
 
-// VoiceLeaveCallback — user wants to leave a voice channel.
-type VoiceLeaveCallback func(userID string)
+// VoiceLeaveCallback — an app of the user leaves voice. channelID and joinID name the call it leaves
+// and leaveID this leave; all are empty for clients before ownership.
+type VoiceLeaveCallback func(userID, app, channelID, leaveID, joinID string)
 
 // VoiceStateUpdateCallback — user toggled mute/deafen/stream.
 // Nil pointers mean "no change" (partial update).
-type VoiceStateUpdateCallback func(userID string, isMuted, isDeafened, isStreaming *bool, shareQuality *string)
+// app is the sending app (Client.voiceApp): only the app holding the call may change it.
+type VoiceStateUpdateCallback func(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string)
 
 // PresenceManualUpdateCallback — user's visible presence changed (a pick, an auto-idle flip, or a
 // connection coming or going). status is what others see; prefStatus is the user's own pick, which only
@@ -590,6 +611,34 @@ func (h *Hub) BroadcastToAllExcept(excludeUserID string, event Event) {
 			if !client.trySend(data) {
 				go func(c *Client) { h.unregister <- c }(client)
 			}
+		}
+	}
+}
+
+// BroadcastToUserApp sends to every socket of one app of the user, a stale one included; an empty app
+// is every socket of the user.
+func (h *Hub) BroadcastToUserApp(userID, app string, event Event) {
+	if app == "" {
+		h.BroadcastToUser(userID, event)
+		return
+	}
+	event.Seq = h.seq.Add(1)
+
+	data, err := json.Marshal(event)
+	if err != nil {
+		log.Printf("[ws] failed to marshal user app event: %v", err)
+		return
+	}
+
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	for client := range h.clients[userID] {
+		if client.instanceID != app {
+			continue
+		}
+		if !client.trySend(data) {
+			go func(c *Client) { h.unregister <- c }(client)
 		}
 	}
 }

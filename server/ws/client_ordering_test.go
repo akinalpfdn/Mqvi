@@ -9,7 +9,7 @@ import (
 // S6 regression: a connection's inbound events must be handled in arrival order by a
 // single worker (eventPump). A voice_join immediately followed by a voice_state_update
 // must apply the join FULLY before the update runs — otherwise the update hits
-// UpdateState's "no state yet" no-op and the mute/stream flag is silently dropped.
+// UpdateStateFrom's "no state yet" no-op and the mute/stream flag is silently dropped.
 // The old code dispatched each event as `go c.hub.onVoiceX()`, so the two raced.
 func TestClient_EventPump_JoinBeforeUpdate(t *testing.T) {
 	var mu sync.Mutex
@@ -19,7 +19,7 @@ func TestClient_EventPump_JoinBeforeUpdate(t *testing.T) {
 	releaseJoin := make(chan struct{})
 
 	h := &Hub{unregister: make(chan *Client, 8)}
-	h.onVoiceJoin = func(_, _, _, _, _ string, _, _ bool) bool {
+	h.onVoiceJoin = func(VoiceJoin) bool {
 		close(joinStarted)
 		<-releaseJoin // hold the worker inside the join handler
 		mu.Lock()
@@ -27,7 +27,7 @@ func TestClient_EventPump_JoinBeforeUpdate(t *testing.T) {
 		mu.Unlock()
 		return false
 	}
-	h.onVoiceStateUpdate = func(_ string, _, _, _ *bool, _ *string) {
+	h.onVoiceStateUpdate = func(_, _ string, _, _, _ *bool, _ *string) {
 		mu.Lock()
 		order = append(order, "update")
 		mu.Unlock()

@@ -93,13 +93,20 @@ type VoiceService interface {
 	RecordNoiseReductionFailure(userID, channelID, engine, reason, detail string)
 	// RecordMicHealth logs a client's report that its microphone died or came back. Fire-and-forget.
 	RecordMicHealth(userID string, report models.MicHealthReport)
-	JoinChannel(userID, username, displayName, avatarURL, channelID string, isMuted, isDeafened bool) error
-	LeaveChannel(userID string) error
+	// JoinVoice and LeaveVoice act for one app on the call their join id names. An empty app is a
+	// client before ownership, with the rules it had.
+	JoinVoice(join ws.VoiceJoin) error
+	LeaveVoice(userID, app, channelID, leaveID, joinID string) bool
+	// VoiceSelf is the user's call as one app of theirs sees it: where, and whether it is that app's.
+	// joinID is the call the app holds, if any.
+	VoiceSelf(userID, app, joinID string) models.VoiceSelf
 	// DisconnectUserFromServer and DisconnectUserFromChannel remove the user from voice only while
 	// they are still there — a caller acting on an earlier snapshot must not end a call elsewhere.
 	DisconnectUserFromServer(userID, serverID string) bool
 	DisconnectUserFromChannel(userID, channelID string) bool
-	UpdateState(userID string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) error
+	// UpdateStateFrom applies an app's mute, deafen and share to the user's call, only if it is that
+	// app's. An empty app is a client that binds no call to an app.
+	UpdateStateFrom(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) error
 	UpdateUserProfile(userID, username, displayName, avatarURL string)
 	GetChannelParticipants(channelID string) []models.VoiceState
 	GetServerParticipants(serverID string) []models.VoiceState
@@ -212,6 +219,9 @@ type voiceService struct {
 	membership       ServerMembershipChecker
 	roomNameStore    ChannelRoomNameStore
 
+	// Ends, leave ids and takeovers of the users' calls. Guarded by mu.
+	calls voiceCallMemory
+
 	// userID -> the background try of a join that could not be decided (see deferJoin). Guarded by mu.
 	deferredJoins   map[string]deferredJoin
 	deferredJoinGen uint64
@@ -258,6 +268,7 @@ func NewVoiceService(
 		membership:         membership,
 		roomNameStore:      roomNameStore,
 		deferredJoins:      make(map[string]deferredJoin),
+		calls:              newVoiceCallMemory(),
 		joinRetryDelays:    defaultJoinRetryDelays,
 	}
 	s.egress = newVoiceEgress(hub, serverOnline, visibility, urlSigner, func(message string, metadata map[string]string) {
