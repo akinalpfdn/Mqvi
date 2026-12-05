@@ -227,7 +227,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 			s.emitToAppLocked(oldServerID, userID, existing.OwnerApp, ws.Event{
 				Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: oldChannelID},
 			})
-			s.calls.rememberReplaced(userID, existing.OwnerApp, existing.JoinID, time.Now())
+			s.calls.recordFate(userID, existing.JoinID, fateReplaced, time.Now())
 		}
 		releasedInstance = s.removeVoiceStateLocked(existing, "")
 	}
@@ -253,7 +253,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		JoinID:       req.joinID,
 	}
 	delete(s.livekitAbsentSince, userID) // fresh session — reset LiveKit absence grace
-	s.calls.forgetEnd(userID)
+	s.calls.forgetFate(userID, req.joinID)
 
 	s.emitChannelLocked(serverID, channelID, ws.Event{
 		Op: ws.OpVoiceStateUpdate,
@@ -308,8 +308,7 @@ func (s *voiceService) answerKnownJoinLocked(existing *models.VoiceState, inVoic
 		})
 		return true
 	}
-	ended, ok := s.calls.lastEnd(req.userID, time.Now())
-	if !ok || ended.kind == models.VoiceEndReaped || !sameJoin(ended.joinID, req.joinID) {
+	if !s.calls.endedOnPurpose(req.userID, req.joinID, time.Now()) {
 		return false
 	}
 	s.emitToAppLocked(serverID, req.userID, req.app, ws.Event{Op: ws.OpVoiceForceDisconnect})
@@ -341,7 +340,10 @@ func (s *voiceService) takeOverLocked(state *models.VoiceState, req voiceJoinReq
 	s.emitToAppLocked(serverID, state.UserID, oldApp, ws.Event{
 		Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: state.ChannelID},
 	})
-	s.calls.rememberReplaced(state.UserID, oldApp, state.JoinID, time.Now())
+	// A reloaded page recovering the call keeps its join id: the same call, nothing replaced.
+	if state.JoinID != req.joinID {
+		s.calls.recordFate(state.UserID, state.JoinID, fateReplaced, time.Now())
+	}
 	s.leaveSharesLocked(state, serverID, state.ChannelID)
 
 	state.OwnerApp = req.app
@@ -412,14 +414,14 @@ func (s *voiceService) VoiceSelf(userID, app, joinID string) models.VoiceSelf {
 	defer s.mu.RUnlock()
 	st, ok := s.states[userID]
 	if !ok {
-		if s.calls.wasReplaced(userID, joinID, time.Now()) {
+		kind, ok := s.calls.fate(userID, joinID, time.Now())
+		switch {
+		case ok && kind == fateReplaced:
 			return models.VoiceSelf{Owner: models.VoiceOwnerOther}
+		case ok:
+			return models.VoiceSelf{Owner: models.VoiceOwnerNone, Ended: kind}
 		}
-		self := models.VoiceSelf{Owner: models.VoiceOwnerNone}
-		if e, ok := s.calls.lastEnd(userID, time.Now()); ok {
-			self.Ended = e.kind
-		}
-		return self
+		return models.VoiceSelf{Owner: models.VoiceOwnerNone}
 	}
 	owner := models.VoiceOwnerThis
 	if !sameApp(st.OwnerApp, app) || (st.OwnerApp == "" && app != "") {
@@ -492,7 +494,7 @@ func (s *voiceService) removeVoiceStateLocked(state *models.VoiceState, end stri
 
 	delete(s.states, userID)
 	if end != "" {
-		s.calls.recordEnd(userID, end, state.JoinID, time.Now())
+		s.calls.recordFate(userID, state.JoinID, end, time.Now())
 	}
 	delete(s.livekitAbsentSince, userID)
 	delete(s.offlineSince, userID)

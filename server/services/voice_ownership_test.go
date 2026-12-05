@@ -461,22 +461,22 @@ func TestOwnership_SelfNamesTheCall(t *testing.T) {
 
 func TestOwnership_SelfSaysTheUserLeft(t *testing.T) {
 	h := newAudienceHarness(t)
-	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
-	h.svc.LeaveVoice("insider", appPhone, openCh, "", "")
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "j1")
+	h.svc.LeaveVoice("insider", appPhone, openCh, "", "j1")
 
-	if got := h.svc.VoiceSelf("insider", appPhone, "").Ended; got != models.VoiceEndLeft {
+	if got := h.svc.VoiceSelf("insider", appPhone, "j1").Ended; got != models.VoiceEndLeft {
 		t.Fatalf("ended = %q, want left", got)
 	}
 }
 
 func TestOwnership_SelfSaysTheUserWasRemoved(t *testing.T) {
 	h := newAudienceHarness(t)
-	h.joinFrom("member", openCh, appPhone, ws.VoiceIntentJoin)
+	h.joinAs("member", openCh, appPhone, ws.VoiceIntentJoin, "j1")
 	if err := h.svc.AdminDisconnectUser(context.Background(), "admin", "member"); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := h.svc.VoiceSelf("member", appPhone, "").Ended; got != models.VoiceEndRemoved {
+	if got := h.svc.VoiceSelf("member", appPhone, "j1").Ended; got != models.VoiceEndRemoved {
 		t.Fatalf("ended = %q, want removed", got)
 	}
 }
@@ -485,45 +485,65 @@ func TestOwnership_SelfSaysTheCallWasReaped(t *testing.T) {
 	sfu := newCountingSFU(t) // room open, nobody in it
 	s, _ := sfuHarness(t, sfu)
 	putInVoice(s, "u1", "ch1")
+	s.mu.Lock()
+	s.states["u1"].JoinID = "j1"
+	s.mu.Unlock()
 	expireGrace(s, "u1")
 
 	s.sweepOrphanStates()
 
-	if got := s.VoiceSelf("u1", appPhone, "").Ended; got != models.VoiceEndReaped {
+	if got := s.VoiceSelf("u1", appPhone, "j1").Ended; got != models.VoiceEndReaped {
 		t.Fatalf("ended = %q, want reaped", got)
 	}
 }
 
-func TestOwnership_SelfForgetsTheEndOfAnOldCall(t *testing.T) {
+// One slot per user was overwritten by the user's next call: a kick on the phone was forgotten once
+// the PC's call ended, and the phone, waking, set the call up again.
+func TestOwnership_SelfReportsOnlyTheCallAskedAbout(t *testing.T) {
 	h := newAudienceHarness(t)
-	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
-	h.svc.LeaveVoice("insider", appPhone, openCh, "", "")
-	h.svc.mu.Lock()
-	h.svc.calls.ended["insider"] = endedCall{kind: models.VoiceEndLeft, at: time.Now().Add(-voiceEndMemory)}
-	h.svc.mu.Unlock()
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "j1")
+	h.svc.LeaveVoice("insider", appPhone, openCh, "l1", "j1")
+	h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "j2")
+	if err := h.svc.AdminDisconnectUser(context.Background(), "admin", "insider"); err != nil {
+		t.Fatal(err)
+	}
 
-	if got := h.svc.VoiceSelf("insider", appPhone, "").Ended; got != "" {
-		t.Fatalf("ended = %q for a call that ended %s ago, want nothing", got, voiceEndMemory)
+	if got := h.svc.VoiceSelf("insider", appPhone, "j1").Ended; got != models.VoiceEndLeft {
+		t.Fatalf("the phone's call reads %q, want left", got)
+	}
+	if got := h.svc.VoiceSelf("insider", appPC, "j2").Ended; got != models.VoiceEndRemoved {
+		t.Fatalf("the PC's call reads %q, want removed", got)
+	}
+	if got := h.svc.VoiceSelf("insider", appPC, "j3").Ended; got != "" {
+		t.Fatalf("a call never seen reads %q, want nothing", got)
 	}
 }
 
-func TestOwnership_ANewCallForgetsHowTheLastEnded(t *testing.T) {
+func TestOwnership_AFateIsForgottenAfterADay(t *testing.T) {
 	h := newAudienceHarness(t)
-	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
-	h.svc.LeaveVoice("insider", appPhone, openCh, "", "")
-	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
-	h.svc.LeaveVoice("insider", appPhone, "", "", "")
-
 	h.svc.mu.Lock()
-	h.svc.calls.ended["insider"] = endedCall{kind: models.VoiceEndReaped, at: time.Now()}
+	h.svc.calls.recordFate("insider", "j1", models.VoiceEndLeft, time.Now().Add(-callFateMemory))
 	h.svc.mu.Unlock()
-	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
+
+	if got := h.svc.VoiceSelf("insider", appPhone, "j1").Ended; got != "" {
+		t.Fatalf("ended = %q for a call that ended %s ago, want nothing", got, callFateMemory)
+	}
+}
+
+// A reaped call set up again by its re-assert is live: its fate goes.
+func TestOwnership_ACallSetUpAgainForgetsItsFate(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.svc.mu.Lock()
+	h.svc.calls.recordFate("insider", "j1", models.VoiceEndReaped, time.Now())
+	h.svc.mu.Unlock()
+
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentReassert, "j1")
 
 	h.svc.mu.Lock()
-	_, remembered := h.svc.calls.ended["insider"]
+	_, remembered := h.svc.calls.fate("insider", "j1", time.Now())
 	h.svc.mu.Unlock()
 	if remembered {
-		t.Fatal("a new call kept the end of the last one")
+		t.Fatal("the call set up again kept its fate")
 	}
 }
 
@@ -556,7 +576,7 @@ func TestOwnership_LeaveIDsAreBoundedAndForgotten(t *testing.T) {
 	}
 	h.svc.mu.Lock()
 	kept := len(h.svc.calls.leaves["insider"])
-	h.svc.calls.prune(time.Now().Add(voiceEndMemory))
+	h.svc.calls.prune(time.Now().Add(leaveIDMemory))
 	_, remembered := h.svc.calls.leaves["insider"]
 	h.svc.mu.Unlock()
 
@@ -564,7 +584,7 @@ func TestOwnership_LeaveIDsAreBoundedAndForgotten(t *testing.T) {
 		t.Fatalf("kept %d leave ids, want %d", kept, maxSeenLeaves)
 	}
 	if remembered {
-		t.Fatal("leave ids outlived voiceEndMemory")
+		t.Fatal("leave ids outlived leaveIDMemory")
 	}
 }
 
@@ -639,22 +659,22 @@ func TestOwnership_ARe_assertAfterAnEndOnPurposeStaysEnded(t *testing.T) {
 // What the April 2026 fix keeps: a call the server dropped without anyone asking — reaped as
 // abandoned, or lost to a restart — is set up again by the app that still has it.
 func TestOwnership_ARe_assertSetsUpACallTheServerDropped(t *testing.T) {
-	cases := map[string]endedCall{
-		"reaped":              {kind: models.VoiceEndReaped, at: time.Now()},
-		"ended long ago":      {kind: models.VoiceEndRemoved, at: time.Now().Add(-voiceEndMemory)},
+	cases := map[string]callFate{
+		"reaped":              {joinID: "j1", kind: models.VoiceEndReaped, at: time.Now()},
+		"ended a day ago":     {joinID: "j1", kind: models.VoiceEndRemoved, at: time.Now().Add(-callFateMemory)},
 		"unknown (a restart)": {},
 	}
-	for name, ended := range cases {
+	for name, fate := range cases {
 		h := newAudienceHarness(t)
-		if ended.kind != "" {
+		if fate.kind != "" {
 			h.svc.mu.Lock()
-			h.svc.calls.ended["member"] = ended
+			h.svc.calls.recordFate("member", fate.joinID, fate.kind, fate.at)
 			h.svc.mu.Unlock()
 		}
 
-		h.joinFrom("member", openCh, appPhone, ws.VoiceIntentReassert)
+		h.joinAs("member", openCh, appPhone, ws.VoiceIntentReassert, "j1")
 
-		if got := h.svc.VoiceSelf("member", appPhone, ""); got.Owner != models.VoiceOwnerThis || got.ChannelID != openCh {
+		if got := h.svc.VoiceSelf("member", appPhone, "j1"); got.Owner != models.VoiceOwnerThis || got.ChannelID != openCh {
 			t.Fatalf("%s: self = %+v, want the call back in %s", name, got, openCh)
 		}
 	}
@@ -782,18 +802,51 @@ func TestOwnership_AnAppWhoseCallWasTakenOverDoesNotRejoinAfterTheOtherLeft(t *t
 	}
 }
 
-// Devices sleep for hours; the end of a call is remembered for minutes.
-func TestOwnership_ATakeoverIsRememberedLongerThanAnEnd(t *testing.T) {
+// Devices sleep for hours: a kick or a takeover is remembered for a day, not two minutes.
+func TestOwnership_AKickIsRememberedWhileADeviceSleeps(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("member", openCh, appPhone, ws.VoiceIntentJoin, "j1")
+	if err := h.svc.AdminDisconnectUser(context.Background(), "admin", "member"); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.mu.Lock()
+	h.svc.calls.recordFate("member", "j1", models.VoiceEndRemoved, time.Now().Add(-time.Hour))
+	h.svc.mu.Unlock()
+
+	h.joinAs("member", openCh, appPhone, ws.VoiceIntentReassert, "j1")
+
+	if st := h.svc.GetUserVoiceState("member"); st != nil {
+		t.Fatalf("an hour later the phone's re-assert undid the kick: %+v", st)
+	}
+}
+
+// The phone was kicked; the user then joined on the PC and left. The phone wakes.
+func TestOwnership_AKickOutlivesTheUsersNextCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("member", openCh, appPhone, ws.VoiceIntentJoin, "j1")
+	if err := h.svc.AdminDisconnectUser(context.Background(), "admin", "member"); err != nil {
+		t.Fatal(err)
+	}
+	h.joinAs("member", openCh, appPC, ws.VoiceIntentJoin, "j2")
+	h.svc.LeaveVoice("member", appPC, openCh, "l1", "j2")
+
+	h.joinAs("member", openCh, appPhone, ws.VoiceIntentReassert, "j1")
+
+	if st := h.svc.GetUserVoiceState("member"); st != nil {
+		t.Fatalf("the phone's re-assert undid its kick: %+v", st)
+	}
+}
+
+func TestOwnership_ATakeoverIsRememberedForADay(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "phone-1")
 	h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "pc-1")
 	h.svc.LeaveVoice("insider", appPC, openCh, "l1", "pc-1")
 	age := func(by time.Duration) {
 		h.svc.mu.Lock()
-		for i := range h.svc.calls.replaced["insider"] {
-			h.svc.calls.replaced["insider"][i].at = time.Now().Add(-by)
+		for i := range h.svc.calls.fates["insider"] {
+			h.svc.calls.fates["insider"][i].at = time.Now().Add(-by)
 		}
-		h.svc.calls.ended["insider"] = endedCall{kind: models.VoiceEndLeft, at: time.Now().Add(-by), joinID: "pc-1"}
 		h.svc.mu.Unlock()
 	}
 
@@ -802,13 +855,13 @@ func TestOwnership_ATakeoverIsRememberedLongerThanAnEnd(t *testing.T) {
 		t.Fatalf("an hour later the phone is told owner %q, want other", got)
 	}
 
-	age(replacedCallMemory)
+	age(callFateMemory)
 	h.svc.mu.Lock()
 	h.svc.calls.prune(time.Now())
-	_, kept := h.svc.calls.replaced["insider"]
+	_, kept := h.svc.calls.fates["insider"]
 	h.svc.mu.Unlock()
 	if kept {
-		t.Fatalf("a takeover older than %s was kept", replacedCallMemory)
+		t.Fatalf("fates older than %s were kept", callFateMemory)
 	}
 }
 
@@ -825,18 +878,18 @@ func TestOwnership_AnAppWhoseCallWasTakenOverCanJoinAgain(t *testing.T) {
 	}
 }
 
-func TestOwnership_TakeoversKeptPerUserAreBounded(t *testing.T) {
+func TestOwnership_FatesKeptPerUserAreBounded(t *testing.T) {
 	h := newAudienceHarness(t)
-	for i := 0; i < maxReplacedCalls+5; i++ {
+	for i := 0; i < maxCallFates+5; i++ {
 		h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, fmt.Sprintf("phone-%d", i))
 		h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, fmt.Sprintf("pc-%d", i))
 	}
 
 	h.svc.mu.Lock()
-	n := len(h.svc.calls.replaced["insider"])
+	n := len(h.svc.calls.fates["insider"])
 	h.svc.mu.Unlock()
-	if n > maxReplacedCalls {
-		t.Fatalf("%d takeovers kept, want at most %d", n, maxReplacedCalls)
+	if n > maxCallFates {
+		t.Fatalf("%d fates kept, want at most %d", n, maxCallFates)
 	}
 }
 
@@ -1072,6 +1125,17 @@ func TestOwnership_AReloadedPageRecoversItsOwnCall(t *testing.T) {
 	h.joinAs("insider", openCh, "page-2", ws.VoiceIntentReassert, "j1")
 	if got := replacedTo(h, "insider", "page-2"); len(got) != 0 {
 		t.Fatalf("the reloaded page's re-assert of its own call was refused: %+v", got)
+	}
+	h.svc.mu.Lock()
+	_, marked := h.svc.calls.fate("insider", "j1", time.Now())
+	h.svc.mu.Unlock()
+	if marked {
+		t.Fatal("the reload recorded its own live call as taken over")
+	}
+	// The same call continues: its end later is a leave, not "taken over".
+	h.svc.LeaveVoice("insider", "page-2", openCh, "l1", "j1")
+	if got := h.svc.VoiceSelf("insider", "page-2", "j1"); got.Owner != models.VoiceOwnerNone || got.Ended != models.VoiceEndLeft {
+		t.Fatalf("after the reloaded page left, self = %+v, want none, left", got)
 	}
 }
 
