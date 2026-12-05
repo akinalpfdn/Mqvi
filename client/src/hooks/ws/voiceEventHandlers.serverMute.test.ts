@@ -31,6 +31,7 @@ vi.mock("../../stores/shared/voiceRecovery", async () => ({
 }));
 
 import { handleVoiceEvent } from "./voiceEventHandlers";
+import { VOICE_RECOVERY_KEY } from "../../stores/shared/voiceRecovery";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useServerStore } from "../../stores/serverStore";
@@ -107,5 +108,19 @@ describe("own server mute and deafen", () => {
     await handleVoiceEvent(event("voice_states_sync", { states: [entry("c1", false, false)] }), ctx);
 
     await vi.waitFor(() => expect(ctx.sendVoiceJoin).toHaveBeenCalledWith("c1", "join"));
+  });
+
+  // The call this tab was in, by its join id: the server hands it over only if it is still that call,
+  // not one another device took while the tab slept.
+  it("should resume the call under the join id the tab's mark names", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: null, currentVoiceServerId: null, voiceJoinId: null });
+    sessionStorage.setItem(VOICE_RECOVERY_KEY, JSON.stringify({ channelId: "c1", joinId: "j-old" }));
+    vi.mocked(ctx.sendVoiceJoin).mockClear();
+
+    await handleVoiceEvent(event("voice_states_sync", { states: [entry("c1", false, false)] }), ctx);
+
+    await vi.waitFor(() => expect(ctx.sendVoiceJoin).toHaveBeenCalledWith("c1", "join"));
+    expect(useVoiceStore.getState().voiceJoinId).toBe("j-old");
+    sessionStorage.removeItem(VOICE_RECOVERY_KEY);
   });
 });

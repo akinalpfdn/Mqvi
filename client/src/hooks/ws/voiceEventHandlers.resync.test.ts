@@ -45,6 +45,8 @@ beforeEach(() => {
     livekitToken: "live",
     voiceStates: {},
     wasReplaced: false,
+    voiceJoinId: "j1",
+    voiceJoinAcked: true,
     serverVoiceOwnership: false,
     leaveVoiceChannel,
     _teardownSession: teardown,
@@ -101,3 +103,16 @@ describe("a resync that does not show this app in its call", () => {
     stillInTheCall();
   });
 });
+
+describe("the server's acknowledgement of a join", () => {
+  it("should mark this call's join applied, and nothing for another join", async () => {
+    useVoiceStore.setState({ voiceJoinId: "j1", voiceJoinAcked: false });
+
+    await handleVoiceEvent({ op: "voice_joined", d: { channel_id: "c1", join_id: "old" }, seq: 1 } as unknown as WSMessage, { sendVoiceJoin } as unknown as WSHandlerContext);
+    expect(useVoiceStore.getState().voiceJoinAcked).toBe(false);
+
+    await handleVoiceEvent({ op: "voice_joined", d: { channel_id: "c1", join_id: "j1" }, seq: 2 } as unknown as WSMessage, { sendVoiceJoin } as unknown as WSHandlerContext);
+    expect(useVoiceStore.getState().voiceJoinAcked).toBe(true);
+  });
+});
+

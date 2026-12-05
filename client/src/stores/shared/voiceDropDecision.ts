@@ -52,13 +52,8 @@ export type VoiceDropAction =
   | { action: "move"; target: VoiceMoveTarget };
 
 /**
- * decideAfterVoiceDrop for a server that says whose a call is (`ready.voice_ownership`). It asks after
- * every drop: a duplicate identity is another app of the user connecting under the same identity, and
- * a phone waking up after another device took its call reads its own drop as a network one — either
- * reconnecting blindly cut the other device off. The caller fetches the rejoin's token meanwhile, so
- * the question costs no time. A plain drop the server cannot account for is rejoined (a restart
- * forgets every call); a removal it cannot account for is not, as before. Without the capability, or
- * with no answer, the decision is decideAfterVoiceDrop's.
+ * decideAfterVoiceDrop for a server that says whose a call is: it asks after every drop, as reconnecting
+ * blindly cut off another device that took the call. Without the capability or an answer, as before.
  */
 export async function decideAfterVoiceDropOwned(params: {
   ownership: boolean;
@@ -67,9 +62,13 @@ export async function decideAfterVoiceDropOwned(params: {
   channelId: string;
   /** The call this app holds: one another device took over is answered as that device's. */
   joinId: string | null;
+  /** The server acknowledged the call's join; until it has, it knows nothing of the call to answer. */
+  joinAcked: boolean;
   removedBySFU: boolean;
 }): Promise<VoiceDropAction> {
   const { ownership, channelId, removedBySFU } = params;
+  // The join is re-sent with the rejoin, and the server decides it then.
+  if (ownership && !params.joinAcked) return { action: "rejoin" };
   const legacy = async (): Promise<VoiceDropAction> => ({
     action: await decideAfterVoiceDrop({ ...params, removedBySFU }),
   });

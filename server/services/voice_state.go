@@ -42,12 +42,6 @@ func sameApp(owner, app string) bool {
 	return owner == "" || app == "" || owner == app
 }
 
-// ownedElsewhereLocked reports whether userID's call belongs to another app than app. Caller holds s.mu.
-func (s *voiceService) ownedElsewhereLocked(userID, app string) bool {
-	st, ok := s.states[userID]
-	return ok && !sameApp(st.OwnerApp, app)
-}
-
 // replaceIfHiddenLocked resyncs userID's view of serverID when they joined or left one of
 // channelIDs without being able to see it. Caller holds s.mu (read or write).
 func (s *voiceService) replaceIfHiddenLocked(serverID, userID string, channelIDs ...string) {
@@ -88,10 +82,12 @@ func (s *voiceService) JoinVoice(join ws.VoiceJoin) error {
 		channelID: join.ChannelID, isMuted: join.IsMuted, isDeafened: join.IsDeafened,
 		app: join.App, intent: join.Intent, joinID: join.JoinID,
 	}
-	// The websocket's own join replaces any background try still waiting — unless it is another app
-	// re-asserting a call that is not its own, which changes nothing.
+	// A join replaces any background try still waiting; a re-assert, or a join of a call another app
+	// took, only its own app's.
 	s.mu.Lock()
-	if req.intent != ws.VoiceIntentReassert || !s.ownedElsewhereLocked(req.userID, req.app) {
+	if req.intent == ws.VoiceIntentReassert || s.calls.wasReplaced(req.userID, req.joinID, time.Now()) {
+		s.cancelDeferredJoinOfLocked(req.userID, req.app, "")
+	} else {
 		s.cancelDeferredJoinLocked(req.userID)
 	}
 	s.mu.Unlock()
@@ -152,22 +148,20 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		existing, inVoice = s.states[userID]
 		sameChannel = inVoice && existing.ChannelID == channelID
 	}
-	// A re-assert from an app whose call this is not — a device that lost it to another, coming back
-	// on a reconnect or after an SFU drop — takes nothing back. Only that app is told it lost it. The
-	// takeover is remembered: the other app may have left since, and the call that lost is not a join
-	// that never arrived.
-	if req.intent == ws.VoiceIntentReassert &&
-		((inVoice && !sameApp(existing.OwnerApp, req.app)) || s.wasReplacedLocked(userID, req.app, req.joinID)) {
+	// A join is judged by its join id before its intent: one naming a call another app took over, or
+	// a re-assert of a call held by another app, takes nothing back.
+	takenOver := req.joinID != "" && !(inVoice && existing.JoinID == req.joinID) && s.calls.wasReplaced(userID, req.joinID, time.Now())
+	if takenOver || (req.intent == ws.VoiceIntentReassert && inVoice && !sameApp(existing.OwnerApp, req.app)) {
 		s.emitToAppLocked(serverID, userID, req.app, ws.Event{
 			Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: channelID},
 		})
 		s.mu.Unlock()
-		log.Printf("[voice] re-assert refused user=%s channel=%s: the call belongs to another app", userID, channelID)
+		log.Printf("[voice] join refused user=%s channel=%s: the call belongs to another app", userID, channelID)
 		return serverID, nil
 	}
-	if req.intent == ws.VoiceIntentReassert && !sameChannel && s.answerStaleReassertLocked(existing, inVoice, req, serverID) {
+	if !sameChannel && s.answerKnownJoinLocked(existing, inVoice, req, serverID) {
 		s.mu.Unlock()
-		log.Printf("[voice] re-assert refused user=%s channel=%s: the call was moved or ended meanwhile", userID, channelID)
+		log.Printf("[voice] join refused user=%s channel=%s: the call was moved or ended meanwhile", userID, channelID)
 		return serverID, nil
 	}
 	if !sameChannel {
@@ -192,6 +186,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		if oldChannelID == channelID && !sameApp(existing.OwnerApp, req.app) && req.intent == ws.VoiceIntentJoin {
 			wasStreaming := existing.IsStreaming
 			s.takeOverLocked(existing, req, serverID)
+			s.ackJoinLocked(serverID, req)
 			s.mu.Unlock()
 			// The new app connects under the same identity, so only the old app's share goes.
 			if wasStreaming {
@@ -219,6 +214,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 			// LiveKit absence grace so a stale timestamp can't cause a short-grace
 			// reap before the client re-establishes its SFU connection.
 			delete(s.livekitAbsentSince, userID)
+			s.ackJoinLocked(serverID, req)
 			s.mu.Unlock()
 			log.Printf("[voice] same-channel rejoin user=%s channel=%s (no broadcast)", userID, channelID)
 			s.joined(userID, serverID)
@@ -231,7 +227,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 			s.emitToAppLocked(oldServerID, userID, existing.OwnerApp, ws.Event{
 				Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: oldChannelID},
 			})
-			s.rememberReplacedLocked(userID, existing.OwnerApp, existing.JoinID, time.Now())
+			s.calls.rememberReplaced(userID, existing.OwnerApp, existing.JoinID, time.Now())
 		}
 		releasedInstance = s.removeVoiceStateLocked(existing, "")
 	}
@@ -257,7 +253,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		JoinID:       req.joinID,
 	}
 	delete(s.livekitAbsentSince, userID) // fresh session — reset LiveKit absence grace
-	delete(s.endedCalls, userID)
+	s.calls.forgetEnd(userID)
 
 	s.emitChannelLocked(serverID, channelID, ws.Event{
 		Op: ws.OpVoiceStateUpdate,
@@ -281,6 +277,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 
 	// A force-moved user may be in a channel they cannot see: they hold none of its participants.
 	s.replaceIfHiddenLocked(serverID, userID, channelID)
+	s.ackJoinLocked(serverID, req)
 
 	s.mu.Unlock()
 
@@ -296,14 +293,9 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 	return serverID, nil
 }
 
-// answerStaleReassertLocked handles a re-assert of a call that is not in the channel it names, from the
-// app holding it. If the call it names (req.joinID) is the one the server has, the app was away while
-// the server moved or ended it, and taking it back would undo a move or a kick: a moved call is
-// followed, one ended by a leave or a removal stays ended, and the app is told either way, as the
-// signal it missed is gone. A call it does not know was joined on a socket that died with the join
-// still in it; that re-assert is the join, and so is one for a call the server reaped or never heard
-// of (it restarted). Reports whether the re-assert was answered here. Caller holds s.mu.
-func (s *voiceService) answerStaleReassertLocked(existing *models.VoiceState, inVoice bool, req voiceJoinRequest, serverID string) bool {
+// answerKnownJoinLocked answers a join naming the user's call while it is elsewhere: moved (the app
+// follows) or ended on purpose (it stays ended). Caller holds s.mu.
+func (s *voiceService) answerKnownJoinLocked(existing *models.VoiceState, inVoice bool, req voiceJoinRequest, serverID string) bool {
 	if inVoice {
 		if !sameJoin(existing.JoinID, req.joinID) {
 			return false
@@ -316,13 +308,23 @@ func (s *voiceService) answerStaleReassertLocked(existing *models.VoiceState, in
 		})
 		return true
 	}
-	ended, ok := s.endedCalls[req.userID]
-	if !ok || ended.kind == models.VoiceEndReaped || time.Since(ended.at) >= voiceEndMemory ||
-		!sameJoin(ended.joinID, req.joinID) {
+	ended, ok := s.calls.lastEnd(req.userID, time.Now())
+	if !ok || ended.kind == models.VoiceEndReaped || !sameJoin(ended.joinID, req.joinID) {
 		return false
 	}
 	s.emitToAppLocked(serverID, req.userID, req.app, ws.Event{Op: ws.OpVoiceForceDisconnect})
 	return true
+}
+
+// ackJoinLocked tells the app its join was applied: until then it re-sends the join on a reconnect, as
+// a join sent into a dead socket never arrived. Caller holds s.mu.
+func (s *voiceService) ackJoinLocked(serverID string, req voiceJoinRequest) {
+	if req.app == "" || req.joinID == "" {
+		return
+	}
+	s.emitToAppLocked(serverID, req.userID, req.app, ws.Event{
+		Op: ws.OpVoiceJoined, Data: ws.VoiceJoinedData{ChannelID: req.channelID, JoinID: req.joinID},
+	})
 }
 
 // sameJoin reports whether a re-assert naming joinID is about the call started by callJoinID. A call
@@ -332,17 +334,14 @@ func sameJoin(callJoinID, joinID string) bool {
 	return joinID != "" && callJoinID == joinID
 }
 
-// takeOverLocked hands userID's call in its channel to the app req came from. What belongs to the
-// device goes with the old app: its mute and deafen (the new app's own are taken from the join), and
-// its screen share — viewers included, as when a streamer leaves. What the server decided stays: a
-// server mute or deafen, and a move's access. The channel sees one update, no leave and join; the old
-// app alone is told it lost the call. Caller holds s.mu.
+// takeOverLocked hands the call to req's app in place: the old app's mute, deafen and share go with it,
+// server mute and deafen stay, and the channel sees one update. Caller holds s.mu.
 func (s *voiceService) takeOverLocked(state *models.VoiceState, req voiceJoinRequest, serverID string) {
 	oldApp := state.OwnerApp
 	s.emitToAppLocked(serverID, state.UserID, oldApp, ws.Event{
 		Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: state.ChannelID},
 	})
-	s.rememberReplacedLocked(state.UserID, oldApp, state.JoinID, time.Now())
+	s.calls.rememberReplaced(state.UserID, oldApp, state.JoinID, time.Now())
 	s.leaveSharesLocked(state, serverID, state.ChannelID)
 
 	state.OwnerApp = req.app
@@ -381,46 +380,11 @@ func (s *voiceService) joined(userID, serverID string) {
 	}
 }
 
-// maxSeenLeaves bounds the leave ids kept per user; an honest app has one or two in flight.
-const maxSeenLeaves = 16
-
-// firstSightOfLeaveLocked records leaveID for userID and reports whether it is new. An empty id is
-// a client before leave ids, always new. Caller holds s.mu.
-func (s *voiceService) firstSightOfLeaveLocked(userID, leaveID string, now time.Time) bool {
-	if leaveID == "" {
-		return true
-	}
-	seen := s.seenLeaves[userID]
-	if _, ok := seen[leaveID]; ok {
-		return false
-	}
-	if seen == nil {
-		seen = make(map[string]time.Time)
-		s.seenLeaves[userID] = seen
-	}
-	if len(seen) >= maxSeenLeaves {
-		oldest, oldestAt := "", now
-		for id, at := range seen {
-			if at.Before(oldestAt) {
-				oldest, oldestAt = id, at
-			}
-		}
-		delete(seen, oldest)
-	}
-	seen[leaveID] = now
-	return true
-}
-
-// LeaveVoice ends userID's call when app may act on it (see sameApp) and it is the call the leave
-// names: by joinID, which follows the call through a move, or — from a client before join ids — by
-// channelID if named. Anything else is a leave that arrived late — another app took the call over, or
-// the user moved on or joined again — and leaving then would end a call this app no longer has.
-// leaveID is acted on once: a leave comes over the websocket and over HTTP, and the copy arriving
-// second must not end a call made since. A join still waiting to be decided is left too, if it is the
-// one left. Returns whether a call ended.
+// LeaveVoice ends the call app holds that the leave names — by joinID (it follows a move), else by
+// channelID — once per leaveID: a leave arriving late must not end a call made since.
 func (s *voiceService) LeaveVoice(userID, app, channelID, leaveID, joinID string) bool {
 	s.mu.Lock()
-	if !s.firstSightOfLeaveLocked(userID, leaveID, time.Now()) {
+	if !s.calls.firstSightOfLeave(userID, leaveID, time.Now()) {
 		s.mu.Unlock()
 		return false
 	}
@@ -441,20 +405,18 @@ func (s *voiceService) LeaveVoice(userID, app, channelID, leaveID, joinID string
 	return left
 }
 
-// VoiceSelf is userID's call as app sees it. joinID is the call app holds: one another app of the user
-// took over is the other app's, whether or not that app is still in it. A call joined by a client
-// before ownership (no owner) is never a named app's — it would otherwise take it for its own and
-// follow it into another channel, connecting a second time under the same identity.
+// VoiceSelf is userID's call as app, holding the call joinID, sees it. A call taken over is the other
+// app's even after it left; an unowned call (a client before ownership) is never a named app's.
 func (s *voiceService) VoiceSelf(userID, app, joinID string) models.VoiceSelf {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	st, ok := s.states[userID]
 	if !ok {
-		if s.wasReplacedLocked(userID, app, joinID) {
+		if s.calls.wasReplaced(userID, joinID, time.Now()) {
 			return models.VoiceSelf{Owner: models.VoiceOwnerOther}
 		}
 		self := models.VoiceSelf{Owner: models.VoiceOwnerNone}
-		if e, ok := s.endedCalls[userID]; ok && time.Since(e.at) < voiceEndMemory {
+		if e, ok := s.calls.lastEnd(userID, time.Now()); ok {
 			self.Ended = e.kind
 		}
 		return self
@@ -464,91 +426,6 @@ func (s *voiceService) VoiceSelf(userID, app, joinID string) models.VoiceSelf {
 		owner = models.VoiceOwnerOther
 	}
 	return models.VoiceSelf{ChannelID: st.ChannelID, ServerID: st.ServerID, Owner: owner}
-}
-
-// replacedCallMemory is how long a call taken over by another app is remembered as lost by the app
-// that had it: a device can sleep through the takeover, and longer than any end is remembered.
-const replacedCallMemory = 24 * time.Hour
-
-// maxReplacedCalls bounds the takeovers kept per user; each of the user's apps needs only its last.
-const maxReplacedCalls = 8
-
-// replacedCall is a call another app of the user took from app: joinID is the call as app knew it.
-type replacedCall struct {
-	app    string
-	joinID string
-	at     time.Time
-}
-
-// rememberReplacedLocked records that app's call joinID went to another app. A call with no app or
-// join id (a client before ownership) cannot be named again, so there is nothing to keep. Caller
-// holds s.mu.
-func (s *voiceService) rememberReplacedLocked(userID, app, joinID string, now time.Time) {
-	if app == "" || joinID == "" {
-		return
-	}
-	kept := s.replacedCalls[userID]
-	if len(kept) >= maxReplacedCalls {
-		kept = kept[len(kept)-maxReplacedCalls+1:]
-	}
-	s.replacedCalls[userID] = append(kept, replacedCall{app: app, joinID: joinID, at: now})
-}
-
-// wasReplacedLocked reports whether app's call joinID was taken over by another app. Caller holds s.mu.
-func (s *voiceService) wasReplacedLocked(userID, app, joinID string) bool {
-	if app == "" || joinID == "" {
-		return false
-	}
-	for _, r := range s.replacedCalls[userID] {
-		if r.app == app && r.joinID == joinID && time.Since(r.at) < replacedCallMemory {
-			return true
-		}
-	}
-	return false
-}
-
-// voiceEndMemory is how long VoiceSelf remembers why a call ended: long enough for an app whose
-// connection dropped to come back and ask, short enough to say nothing about a later call.
-const voiceEndMemory = 2 * time.Minute
-
-// endedCall is how and when a user's last call ended.
-type endedCall struct {
-	kind   string // models.VoiceEnd*
-	at     time.Time
-	joinID string // the ended call's models.VoiceState.JoinID
-}
-
-// pruneEndedCallsLocked forgets ends and leave ids older than voiceEndMemory, and takeovers older than
-// replacedCallMemory. Caller holds s.mu.
-func (s *voiceService) pruneEndedCallsLocked(now time.Time) {
-	for userID, e := range s.endedCalls {
-		if now.Sub(e.at) >= voiceEndMemory {
-			delete(s.endedCalls, userID)
-		}
-	}
-	for userID, seen := range s.seenLeaves {
-		for id, at := range seen {
-			if now.Sub(at) >= voiceEndMemory {
-				delete(seen, id)
-			}
-		}
-		if len(seen) == 0 {
-			delete(s.seenLeaves, userID)
-		}
-	}
-	for userID, calls := range s.replacedCalls {
-		kept := calls[:0]
-		for _, r := range calls {
-			if now.Sub(r.at) < replacedCallMemory {
-				kept = append(kept, r)
-			}
-		}
-		if len(kept) == 0 {
-			delete(s.replacedCalls, userID)
-		} else {
-			s.replacedCalls[userID] = kept
-		}
-	}
 }
 
 // isInChannel reports whether userID is in voice in channelID right now.
@@ -615,7 +492,7 @@ func (s *voiceService) removeVoiceStateLocked(state *models.VoiceState, end stri
 
 	delete(s.states, userID)
 	if end != "" {
-		s.endedCalls[userID] = endedCall{kind: end, at: time.Now(), joinID: state.JoinID}
+		s.calls.recordEnd(userID, end, state.JoinID, time.Now())
 	}
 	delete(s.livekitAbsentSince, userID)
 	delete(s.offlineSince, userID)

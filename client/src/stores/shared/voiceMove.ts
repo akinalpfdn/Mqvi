@@ -1,8 +1,4 @@
-/**
- * Following the server's move of this app's call to another channel. Reached from the server's
- * `voice_force_move`, and from a drop after which the server says the call is elsewhere now (the
- * removal from the old room can arrive before the move signal does).
- */
+/** Following the server's move of this app's call: its `voice_force_move`, or a drop it answers with a move. */
 import { useVoiceStore } from "../voiceStore";
 import { useChannelStore } from "../channelStore";
 import { useServerStore } from "../serverStore";
@@ -16,10 +12,7 @@ export type VoiceMoveTarget = {
   channelName?: string;
 };
 
-/**
- * Moves this app's call to target and re-registers it there. Does nothing when this app is not in a
- * call — a move reaching an idle app must not start one — or is already in target.
- */
+/** Moves this app's call to target and re-registers it there; an idle app, or one already there, does nothing. */
 export function followVoiceMove(target: VoiceMoveTarget, sendJoin: (channelId: string) => void): void {
   const voiceStore = useVoiceStore.getState();
   if (!voiceStore.currentVoiceChannelId || voiceStore.currentVoiceChannelId === target.channelId) return;
@@ -32,12 +25,15 @@ export function followVoiceMove(target: VoiceMoveTarget, sendJoin: (channelId: s
   const { isServerMuted, isServerDeafened } = voiceStore;
   // The target's server, never the one on screen.
   const targetServerId = target.serverId ?? voiceStore.currentVoiceServerId ?? undefined;
+  // The same call, moved: it keeps its join id, or the server takes the follow for another call.
+  const { voiceJoinId, voiceJoinAcked } = voiceStore;
+  const call = voiceJoinId ? { joinId: voiceJoinId, acked: voiceJoinAcked } : undefined;
 
   voiceStore.leaveVoiceChannel();
   // Before the join, so the new room never runs without them. A later join that starts a new
   // session is told its own by the server's join event.
   useVoiceStore.setState({ isServerMuted, isServerDeafened });
-  void voiceStore.joinVoiceChannel(target.channelId, targetServerId).then((tokenResp) => {
+  void voiceStore.joinVoiceChannel(target.channelId, targetServerId, call).then((tokenResp) => {
     if (!tokenResp) return;
     // Restore mute/deafen state that was cleared by leave+join cycle
     useVoiceStore.setState({ isMuted: prevMuted, isDeafened: prevDeafened });

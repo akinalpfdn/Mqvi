@@ -172,7 +172,7 @@ func (s *voiceService) sweepOrphanStates() {
 	// through cleanupRoomPassphraseIfEmpty. A candidate is still in s.states at this point, so the
 	// occupancy this sweep reads is unchanged by the move.
 	s.sweepAbandonedBindingsLocked()
-	s.pruneEndedCallsLocked(now)
+	s.calls.prune(now)
 
 	s.mu.Unlock()
 

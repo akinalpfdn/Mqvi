@@ -24,10 +24,8 @@ type VoiceState struct {
 	// MovedIn: put in this channel by someone else's move, which stands in for the access they may
 	// lack here. Server-side only.
 	MovedIn bool `json:"-"`
-	// OwnerApp is the running app (the websocket's instance_id) whose call this is: only it may
-	// re-assert or leave it, and only it is told it was moved, kicked or replaced. Empty for a
-	// client that names no app, which keeps the rules from before ownership. Server-side only.
-	// Not the LiveKit "instance" a channel's room lives on (voice_instance.go).
+	// OwnerApp is the app (websocket instance_id) whose call this is; empty for a client before
+	// ownership. Not the LiveKit instance of voice_instance.go. Server-side only.
 	OwnerApp string `json:"-"`
 	// JoinID names the join that started this call (see ws.VoiceJoinData.JoinID); a move keeps it.
 	// A re-assert carrying it is from an app that saw this call; one carrying another was sent by an

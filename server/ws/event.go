@@ -129,6 +129,8 @@ const (
 	// OpVoiceReplaced tells an app that the call it held now belongs to another app of the user,
 	// or that a call it re-asserts is not its own. Sent to that app's connections only.
 	OpVoiceReplaced = "voice_replaced"
+	// OpVoiceJoined tells the app that sent a voice_join that the server applied it.
+	OpVoiceJoined = "voice_joined"
 )
 
 // P2P Call signaling flow:
@@ -261,6 +263,12 @@ type VoiceLeaveData struct {
 // VoiceReplacedData names the call the app no longer holds.
 type VoiceReplacedData struct {
 	ChannelID string `json:"channel_id"`
+}
+
+// VoiceJoinedData names the join the server applied.
+type VoiceJoinedData struct {
+	ChannelID string `json:"channel_id"`
+	JoinID    string `json:"join_id"`
 }
 
 // VoiceStateUpdateRequestData — nil pointer = no change (partial update).

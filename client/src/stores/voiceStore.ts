@@ -172,12 +172,10 @@ type VoiceCoreState = {
   /** Set when another app of the user took the call over: the drop that follows is not rejoined. Cleared on every join. */
   wasReplaced: boolean;
 
-  /**
-   * Names the join that started this call; every voice_join for it carries it. New with the call, so a
-   * re-assert sent before the join itself names the call the app is in — the server applies a re-assert
-   * it has no record of as the join that never reached it, and answers one it has with a move or a drop.
-   */
+  /** Names this call on every voice_join and leave. Written with the channel, so nothing sent can name the last call. */
   voiceJoinId: string | null;
+  /** The server said it applied this call's join (`voice_joined`). Until then the join is re-sent as one. */
+  voiceJoinAcked: boolean;
 
   /** The server binds a call to the app that joined it (`ready.voice_ownership`): intents, scoped leaves, /voice/self. */
   serverVoiceOwnership: boolean;
@@ -194,14 +192,15 @@ type VoiceCoreState = {
   _wsSend: ((op: string, data?: unknown) => void) | null;
 };
 
+/** A call the server already has, continued under its join id: followed after a move, recovered after a reload. */
+export type VoiceCallContinued = { joinId: string; acked: boolean };
+
 type VoiceCoreActions = {
-  /** serverId defaults to the server on screen; a force move passes the one its event names. */
-  joinVoiceChannel: (channelId: string, serverId?: string) => Promise<VoiceTokenResponse | null>;
-  /**
-   * A rejoin's LiveKit token, returned and not written, saying why there is none: the rejoin retries
-   * only a request that got no answer. It is fetched while the server is asked whose the call is, and
-   * applied (applyVoiceToken) only if the answer is "this app's".
-   */
+  /** serverId defaults to the server on screen; `call` continues a call the server has (a move, a reload). */
+  joinVoiceChannel: (channelId: string, serverId?: string, call?: VoiceCallContinued) => Promise<VoiceTokenResponse | null>;
+  /** The server applied the join joinId. */
+  acknowledgeVoiceJoin: (joinId: string) => void;
+  /** A rejoin's token, returned and not written (see applyVoiceToken), or why there is none. */
   fetchVoiceToken: (channelId: string) => Promise<TokenOutcome<VoiceTokenResponse>>;
   /** Connects with a token fetched for channelId; false when the app left or moved since. */
   applyVoiceToken: (channelId: string, token: VoiceTokenResponse) => boolean;
@@ -286,6 +285,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   rtt: 0,
   wasReplaced: false,
   voiceJoinId: null,
+  voiceJoinAcked: false,
   serverVoiceOwnership: false,
   voiceReconnectingSince: null,
   _onLeaveCallback: null,
@@ -297,7 +297,11 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   registerWsSend: (fn) => set({ _wsSend: fn }),
   setServerVoiceOwnership: (supported) => set({ serverVoiceOwnership: supported }),
 
-  joinVoiceChannel: async (channelId: string, explicitServerId?: string) => {
+  acknowledgeVoiceJoin: (joinId) => {
+    if (get().voiceJoinId === joinId) set({ voiceJoinAcked: true });
+  },
+
+  joinVoiceChannel: async (channelId: string, explicitServerId?: string, call?: VoiceCallContinued) => {
     try {
       const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
       if (!serverId) return null;
@@ -352,12 +356,13 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         isStreaming: false,
         // A takeover of the previous call must not silence this one's first real drop.
         wasReplaced: false,
-        voiceJoinId: randomId(),
+        voiceJoinId: call?.joinId ?? randomId(),
+        voiceJoinAcked: call?.acked ?? false,
       });
 
       // Remember this tab owns the voice session — enables F5 recovery
       // for THIS tab only, prevents unrelated tabs/windows from auto-joining.
-      markVoiceActive(channelId);
+      markVoiceActive(channelId, get().voiceJoinId ?? "");
 
       // iOS: connect natively (audio works in background)
       // Other platforms: VoiceProvider connects via LiveKitRoom props
@@ -492,6 +497,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       rtt: 0,
       voiceReconnectingSince: null,
       voiceJoinId: null,
+      voiceJoinAcked: false,
       ...extra,
     });
 

@@ -53,6 +53,8 @@ beforeEach(() => {
     currentVoiceServerId: "srv",
     livekitToken: "live",
     wasReplaced: false,
+    voiceJoinId: "j1",
+    voiceJoinAcked: true,
     leaveVoiceChannel,
     _teardownSession: teardown,
   });
@@ -88,6 +90,17 @@ describe("a websocket reconnect while in voice", () => {
     expect(api.getVoiceToken).not.toHaveBeenCalled();
     expect(api.getVoiceSelf).not.toHaveBeenCalled();
     expect(outbox.announceVoiceLeave).not.toHaveBeenCalled();
+  });
+
+  // A join sent into the socket that died never arrived: re-sent as a re-assert it was refused while
+  // another device held the call, and the call the user just made closed.
+  it("should send the join again while the server has not acknowledged it", async () => {
+    useVoiceStore.setState({ voiceJoinAcked: false });
+
+    await reconnect();
+
+    expect(sendVoiceJoin.mock.calls).toEqual([["vc", "join"]]);
+    stillInTheCall();
   });
 
   it("should re-register nothing when the app is not in voice", async () => {

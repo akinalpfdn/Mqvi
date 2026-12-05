@@ -28,7 +28,7 @@ import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { decideAfterVoiceDropOwned, type VoiceDropAction } from "../../stores/shared/voiceDropDecision";
 import { followVoiceMove } from "../../stores/shared/voiceMove";
-import { sendVoiceJoin } from "../../stores/shared/voiceJoin";
+import { reassertIntent, sendVoiceJoin } from "../../stores/shared/voiceJoin";
 import { announceVoiceLeave } from "../../stores/shared/voiceLeaveOutbox";
 import { RejoinBudget, REJOIN_WINDOW_MS, retryWhileOffline } from "../../stores/shared/voiceRejoin";
 import { useToastStore } from "../../stores/toastStore";
@@ -43,7 +43,7 @@ import { isCapacitor } from "../../utils/constants";
 
 /** Re-registers this app's call after a drop: never takes a call another app of the user holds. */
 function sendReassert(channelId: string) {
-  sendVoiceJoin(useVoiceStore.getState()._wsSend, channelId, "reassert");
+  sendVoiceJoin(useVoiceStore.getState()._wsSend, channelId, reassertIntent());
 }
 
 /** Gives a call up for good after a drop, and tells the server so others stop seeing the user in it. */
@@ -67,7 +67,7 @@ function settleWithoutRejoin(decision: VoiceDropAction, channelId: string): bool
       useVoiceStore.getState().handleVoiceReplaced(channelId);
       return true;
     case "move":
-      followVoiceMove(decision.target, (id) => sendVoiceJoin(useVoiceStore.getState()._wsSend, id, "join"));
+      followVoiceMove(decision.target, (id) => sendVoiceJoin(useVoiceStore.getState()._wsSend, id, reassertIntent()));
       return true;
     case "rejoin":
       return false;
@@ -232,6 +232,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
             userId: useAuthStore.getState().user?.id ?? null,
             channelId: channelToRejoin,
             joinId: useVoiceStore.getState().voiceJoinId,
+            joinAcked: useVoiceStore.getState().voiceJoinAcked,
             removedBySFU,
           }).then((decision) => {
             // The server's own signal (force disconnect / move / replaced) may have been handled meanwhile.
@@ -301,6 +302,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
           userId: useAuthStore.getState().user?.id ?? null,
           channelId: channelToRejoin,
           joinId: useVoiceStore.getState().voiceJoinId,
+          joinAcked: useVoiceStore.getState().voiceJoinAcked,
           removedBySFU: true,
         })
           .then(async (decision) => {

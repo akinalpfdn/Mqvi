@@ -21,6 +21,14 @@ export function sendVoiceJoin(send: WsSend | null | undefined, channelId: string
   });
 }
 
+/**
+ * The intent that re-registers this app's call: a re-assert once the server acknowledged its join,
+ * the join again before that — a join sent into a dead socket never arrived.
+ */
+export function reassertIntent(): VoiceJoinIntent {
+  return useVoiceStore.getState().voiceJoinAcked ? "reassert" : "join";
+}
+
 /** A channel switch's leave of the call in channelId: websocket only, as the join that follows moves the call anyway. */
 export function sendVoiceSwitchLeave(send: WsSend | null | undefined, channelId: string): void {
   const { voiceJoinId } = useVoiceStore.getState();

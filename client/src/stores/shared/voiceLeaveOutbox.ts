@@ -1,15 +1,7 @@
 /**
- * A leave this app decided must reach the server, or the user stays in the channel for everyone else
- * until the orphan sweep (35 s) — or for good, if the websocket the leave went into was half-open.
- *
- * The leave goes over the websocket and over HTTP. It is kept until the server answers the HTTP one,
- * and sent again when the websocket opens and when the network comes back. A new join forgets it, so
- * a leave that landed late can never end a call made since; the server scopes it to this app and the
- * call's join as well. Both copies carry one leave id and the server acts on it once, so the copy
- * that arrives second — after the user came straight back to the same channel — ends nothing.
- *
- * Over HTTP and kept only against a server that binds calls to apps (`ready.voice_ownership`): an
- * older one has no such endpoint, and its websocket leave is the one from before.
+ * A leave reaches the server even through a half-open websocket: it goes over the socket and over HTTP
+ * (servers with `voice_ownership` only) and is re-sent until answered. It names its call's join and one
+ * leave id, so a late copy never ends a call made since; a new join forgets it.
  */
 import { leaveVoiceSession } from "../../api/voice";
 import { isTransientStatus } from "../../api/client";

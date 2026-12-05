@@ -251,7 +251,7 @@ describe("a drop against a server that says whose the call is", () => {
 
   beforeEach(() => {
     joinVoiceChannel.mockReset().mockResolvedValue({ token: "t", url: "wss://lk", channel_id: "target" });
-    useVoiceStore.setState({ serverVoiceOwnership: true, joinVoiceChannel });
+    useVoiceStore.setState({ serverVoiceOwnership: true, joinVoiceChannel, voiceJoinAcked: true });
   });
 
   function serverSays(answer: object) {
@@ -325,14 +325,23 @@ describe("a drop against a server that says whose the call is", () => {
     expect(h.leaveVoiceSession).not.toHaveBeenCalled();
   });
 
-  it("should follow a move whose signal has not arrived yet", async () => {
+  // The same call, moved: it keeps its join id. With a new one the server took the follow for another
+  // call — a takeover meanwhile was undone by it, and a kick after the move by its re-send.
+  it("should follow a move whose signal has not arrived yet, as the same call", async () => {
     serverSays({ owner: "this", channel_id: "target", server_id: "srv" });
+    useVoiceStore.setState({ voiceJoinId: "j1", voiceJoinAcked: true });
+    joinVoiceChannel.mockImplementation(async (channelId: string, _srv: string, call?: { joinId: string; acked: boolean }) => {
+      useVoiceStore.setState({ currentVoiceChannelId: channelId, voiceJoinId: call?.joinId ?? "new", voiceJoinAcked: call?.acked ?? false });
+      return { token: "t", url: "wss://lk", channel_id: channelId };
+    });
     render(<VoiceProvider>{null}</VoiceProvider>);
 
     act(() => h.room.onDisconnected?.(DisconnectReason.PARTICIPANT_REMOVED));
 
-    await vi.waitFor(() => expect(wsSend).toHaveBeenCalledWith("voice_join", expect.objectContaining({ channel_id: "target", intent: "join" })));
-    expect(joinVoiceChannel).toHaveBeenCalledWith("target", "srv");
+    await vi.waitFor(() => expect(wsSend).toHaveBeenCalledWith("voice_join", expect.objectContaining({
+      channel_id: "target", intent: "reassert", join_id: "j1",
+    })));
+    expect(joinVoiceChannel).toHaveBeenCalledWith("target", "srv", { joinId: "j1", acked: true });
   });
 
   it("should rejoin a call the server reaped", async () => {

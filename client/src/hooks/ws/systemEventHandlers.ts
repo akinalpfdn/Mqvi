@@ -23,6 +23,7 @@ import { getOpenConversations } from "../../stores/uiStore";
 import { mapWithConcurrency } from "../../utils/concurrency";
 import { useGuideStore } from "../../stores/guideStore";
 import { replayVoiceLeave } from "../../stores/shared/voiceLeaveOutbox";
+import { reassertIntent } from "../../stores/shared/voiceJoin";
 import type {
   WSMessage,
   MemberWithRoles,
@@ -140,13 +141,11 @@ export async function handleSystemEvent(
       // the Hub (WS). Without re-registering voice_join, the backend removes our
       // voice state after 35s of WS absence — even if LiveKit audio is flowing.
       //
-      // A re-assert of the call still there refreshes it silently (no leave/join sounds). It names
-      // the call's join: one the server moved or ended while the socket was down is answered with a
-      // move or a disconnect, and a join that died with the old socket is applied now. An SFU drop is
-      // VoiceProvider's to heal; the store holds a token for as long as it holds a channel.
+      // Names the call's join; a join the server never acknowledged goes again as one. The server
+      // answers a call moved, ended or taken over meanwhile. An SFU drop is VoiceProvider's to heal.
       {
         const previousChannel = useVoiceStore.getState().currentVoiceChannelId;
-        if (previousChannel) ctx.sendVoiceJoin(previousChannel, "reassert");
+        if (previousChannel) ctx.sendVoiceJoin(previousChannel, reassertIntent());
       }
       // A reconnect may have missed what the user did elsewhere; the first connect is covered
       // by GuideBootstrap's own load.

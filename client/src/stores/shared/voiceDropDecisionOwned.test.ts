@@ -22,6 +22,7 @@ const removal = {
   userId: "me",
   channelId: "vc",
   joinId: "j1",
+  joinAcked: true,
   removedBySFU: true,
 };
 
@@ -100,6 +101,15 @@ describe("decideAfterVoiceDropOwned", () => {
     states.mockResolvedValue({ success: true, data: [] });
     expect(await decideAfterVoiceDropOwned(removal)).toEqual({ action: "drop" });
     expect(states).toHaveBeenCalled();
+  });
+
+  // The PC's click went into a dead socket: the server knows nothing of the call yet, so its answer
+  // ("another device holds it") would close the call the user just made. The rejoin re-sends the join.
+  it("should rejoin without asking while the server has not acknowledged the call's join", async () => {
+    serverSays({ owner: "other", channel_id: "vc" });
+
+    expect(await decideAfterVoiceDropOwned({ ...removal, joinAcked: false })).toEqual({ action: "rejoin" });
+    expect(self).not.toHaveBeenCalled();
   });
 
   it("should decide as before against a server that does not bind calls to apps", async () => {

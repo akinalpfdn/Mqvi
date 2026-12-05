@@ -10,7 +10,8 @@ import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
 import { playJoinSound, playLeaveSound } from "../../utils/sounds";
 import type { WSMessage, VoiceState, VoiceStateUpdateData, VoiceMessage } from "../../types";
 import type { WSHandlerContext } from "./types";
-import { isVoiceRecoveryAllowed } from "../../stores/shared/voiceRecovery";
+import { isVoiceRecoveryAllowed, voiceRecoveryJoinId } from "../../stores/shared/voiceRecovery";
+import { reassertIntent } from "../../stores/shared/voiceJoin";
 import { followVoiceMove } from "../../stores/shared/voiceMove";
 
 export async function handleVoiceEvent(
@@ -92,7 +93,7 @@ export async function handleVoiceEvent(
         if (!matches) {
           // The server decides by the call's join id: a move or a kick made while the socket was down
           // is answered with the move or the disconnect, a join that never arrived is applied.
-          ctx.sendVoiceJoin(myVoiceChannel, "reassert");
+          ctx.sendVoiceJoin(myVoiceChannel, reassertIntent());
         } else {
           // An admin's change made while the websocket was down reached no one.
           useVoiceStore.setState({
@@ -123,7 +124,14 @@ export async function handleVoiceEvent(
             isServerMuted: selfEntry.is_server_muted,
             isServerDeafened: selfEntry.is_server_deafened,
           });
-          const tokenResp = await vs.joinVoiceChannel(selfEntry.channel_id);
+          // The call this tab was in, by its join id: the server hands it over only if it is still
+          // that call, and not one another device took while the tab slept.
+          const joinId = voiceRecoveryJoinId();
+          const tokenResp = await vs.joinVoiceChannel(
+            selfEntry.channel_id,
+            undefined,
+            joinId ? { joinId, acked: false } : undefined
+          );
           if (tokenResp) {
             // A reload is a new app: this join takes the call over from the page it replaced.
             ctx.sendVoiceJoin(selfEntry.channel_id, "join");
@@ -180,7 +188,7 @@ export async function handleVoiceEvent(
       // user, and an idle one must not join (followVoiceMove ignores it).
       followVoiceMove(
         { channelId: d.channel_id, serverId: d.server_id, channelName: d.channel_name },
-        (channelId) => ctx.sendVoiceJoin(channelId, "join")
+        (channelId) => ctx.sendVoiceJoin(channelId, reassertIntent())
       );
       return true;
     }
@@ -192,6 +200,12 @@ export async function handleVoiceEvent(
     case "voice_afk_kick": {
       const afkData = msg.d as { channel_name: string; server_name: string };
       useVoiceStore.getState().handleAFKKick(afkData.channel_name, afkData.server_name);
+      return true;
+    }
+
+    case "voice_joined": {
+      const d = msg.d as { join_id: string };
+      useVoiceStore.getState().acknowledgeVoiceJoin(d.join_id);
       return true;
     }
 

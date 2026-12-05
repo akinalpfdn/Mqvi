@@ -612,6 +612,24 @@ describe("voiceStore", () => {
       expect(seen).toEqual([first, useVoiceStore.getState().voiceJoinId]);
     });
 
+    it("should continue a call under its join id and acknowledgement", async () => {
+      await useVoiceStore.getState().joinVoiceChannel("ch1", undefined, { joinId: "j-moved", acked: true });
+
+      expect(useVoiceStore.getState().voiceJoinId).toBe("j-moved");
+      expect(useVoiceStore.getState().voiceJoinAcked).toBe(true);
+    });
+
+    it("should hold a new call unacknowledged until the server applies its join", async () => {
+      await useVoiceStore.getState().joinVoiceChannel("ch1");
+      const joinId = useVoiceStore.getState().voiceJoinId!; // set by the join just made
+      expect(useVoiceStore.getState().voiceJoinAcked).toBe(false);
+
+      useVoiceStore.getState().acknowledgeVoiceJoin("another");
+      expect(useVoiceStore.getState().voiceJoinAcked).toBe(false);
+      useVoiceStore.getState().acknowledgeVoiceJoin(joinId);
+      expect(useVoiceStore.getState().voiceJoinAcked).toBe(true);
+    });
+
     it("should forget the join id when the call ends", async () => {
       await useVoiceStore.getState().joinVoiceChannel("ch1");
       useVoiceStore.getState().leaveVoiceChannel();

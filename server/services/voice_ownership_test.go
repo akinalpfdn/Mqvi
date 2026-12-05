@@ -499,7 +499,7 @@ func TestOwnership_SelfForgetsTheEndOfAnOldCall(t *testing.T) {
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
 	h.svc.LeaveVoice("insider", appPhone, openCh, "", "")
 	h.svc.mu.Lock()
-	h.svc.endedCalls["insider"] = endedCall{kind: models.VoiceEndLeft, at: time.Now().Add(-voiceEndMemory)}
+	h.svc.calls.ended["insider"] = endedCall{kind: models.VoiceEndLeft, at: time.Now().Add(-voiceEndMemory)}
 	h.svc.mu.Unlock()
 
 	if got := h.svc.VoiceSelf("insider", appPhone, "").Ended; got != "" {
@@ -515,12 +515,12 @@ func TestOwnership_ANewCallForgetsHowTheLastEnded(t *testing.T) {
 	h.svc.LeaveVoice("insider", appPhone, "", "", "")
 
 	h.svc.mu.Lock()
-	h.svc.endedCalls["insider"] = endedCall{kind: models.VoiceEndReaped, at: time.Now()}
+	h.svc.calls.ended["insider"] = endedCall{kind: models.VoiceEndReaped, at: time.Now()}
 	h.svc.mu.Unlock()
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
 
 	h.svc.mu.Lock()
-	_, remembered := h.svc.endedCalls["insider"]
+	_, remembered := h.svc.calls.ended["insider"]
 	h.svc.mu.Unlock()
 	if remembered {
 		t.Fatal("a new call kept the end of the last one")
@@ -555,9 +555,9 @@ func TestOwnership_LeaveIDsAreBoundedAndForgotten(t *testing.T) {
 		h.svc.LeaveVoice("insider", appPhone, openCh, fmt.Sprintf("leave-%d", i), "")
 	}
 	h.svc.mu.Lock()
-	kept := len(h.svc.seenLeaves["insider"])
-	h.svc.pruneEndedCallsLocked(time.Now().Add(voiceEndMemory))
-	_, remembered := h.svc.seenLeaves["insider"]
+	kept := len(h.svc.calls.leaves["insider"])
+	h.svc.calls.prune(time.Now().Add(voiceEndMemory))
+	_, remembered := h.svc.calls.leaves["insider"]
 	h.svc.mu.Unlock()
 
 	if kept != maxSeenLeaves {
@@ -648,7 +648,7 @@ func TestOwnership_ARe_assertSetsUpACallTheServerDropped(t *testing.T) {
 		h := newAudienceHarness(t)
 		if ended.kind != "" {
 			h.svc.mu.Lock()
-			h.svc.endedCalls["member"] = ended
+			h.svc.calls.ended["member"] = ended
 			h.svc.mu.Unlock()
 		}
 
@@ -790,10 +790,10 @@ func TestOwnership_ATakeoverIsRememberedLongerThanAnEnd(t *testing.T) {
 	h.svc.LeaveVoice("insider", appPC, openCh, "l1", "pc-1")
 	age := func(by time.Duration) {
 		h.svc.mu.Lock()
-		for i := range h.svc.replacedCalls["insider"] {
-			h.svc.replacedCalls["insider"][i].at = time.Now().Add(-by)
+		for i := range h.svc.calls.replaced["insider"] {
+			h.svc.calls.replaced["insider"][i].at = time.Now().Add(-by)
 		}
-		h.svc.endedCalls["insider"] = endedCall{kind: models.VoiceEndLeft, at: time.Now().Add(-by), joinID: "pc-1"}
+		h.svc.calls.ended["insider"] = endedCall{kind: models.VoiceEndLeft, at: time.Now().Add(-by), joinID: "pc-1"}
 		h.svc.mu.Unlock()
 	}
 
@@ -804,8 +804,8 @@ func TestOwnership_ATakeoverIsRememberedLongerThanAnEnd(t *testing.T) {
 
 	age(replacedCallMemory)
 	h.svc.mu.Lock()
-	h.svc.pruneEndedCallsLocked(time.Now())
-	_, kept := h.svc.replacedCalls["insider"]
+	h.svc.calls.prune(time.Now())
+	_, kept := h.svc.calls.replaced["insider"]
 	h.svc.mu.Unlock()
 	if kept {
 		t.Fatalf("a takeover older than %s was kept", replacedCallMemory)
@@ -833,7 +833,7 @@ func TestOwnership_TakeoversKeptPerUserAreBounded(t *testing.T) {
 	}
 
 	h.svc.mu.Lock()
-	n := len(h.svc.replacedCalls["insider"])
+	n := len(h.svc.calls.replaced["insider"])
 	h.svc.mu.Unlock()
 	if n > maxReplacedCalls {
 		t.Fatalf("%d takeovers kept, want at most %d", n, maxReplacedCalls)
@@ -942,5 +942,173 @@ func TestOwnership_ALostJoinOverAnOldClientsCallIsApplied(t *testing.T) {
 	}
 	if n := countOp(h.log.toApp("insider", appPC), ws.OpVoiceForceMove); n != 0 {
 		t.Fatalf("the PC was sent into the old phone's channel %d times", n)
+	}
+}
+
+// ─── A join is judged by its join id ───
+
+func joinedTo(h *audienceHarness, userID, app string) []ws.VoiceJoinedData {
+	var out []ws.VoiceJoinedData
+	for _, e := range h.log.toApp(userID, app) {
+		if e.Op == ws.OpVoiceJoined {
+			out = append(out, e.Data.(ws.VoiceJoinedData))
+		}
+	}
+	return out
+}
+
+// The app re-sends a join until the server says it applied it: a join sent into a dead socket never
+// arrived, and re-sent as a re-assert it was refused while another device held the call.
+func TestOwnership_AnAppliedJoinIsAcknowledgedToItsApp(t *testing.T) {
+	cases := map[string]func(h *audienceHarness){
+		"a new call": func(h *audienceHarness) { h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "pc-1") },
+		"a takeover": func(h *audienceHarness) {
+			h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "phone-1")
+			h.log.reset()
+			h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "pc-1")
+		},
+		"a re-registration": func(h *audienceHarness) {
+			h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "pc-1")
+			h.log.reset()
+			h.joinAs("insider", openCh, appPC, ws.VoiceIntentReassert, "pc-1")
+		},
+	}
+	for name, run := range cases {
+		h := newAudienceHarness(t)
+		run(h)
+		if got := joinedTo(h, "insider", appPC); len(got) != 1 || got[0] != (ws.VoiceJoinedData{ChannelID: openCh, JoinID: "pc-1"}) {
+			t.Errorf("%s: the PC was told %+v, want one ack of pc-1", name, got)
+		}
+	}
+}
+
+func TestOwnership_ARefusedJoinIsNotAcknowledged(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "phone-1")
+	h.log.reset()
+
+	h.joinAs("insider", openCh, appPC, ws.VoiceIntentReassert, "pc-1")
+
+	if got := joinedTo(h, "insider", appPC); len(got) != 0 {
+		t.Fatalf("a refused re-assert was acknowledged: %+v", got)
+	}
+}
+
+// The PC's click went into a dead socket while the phone held the call; the PC re-sends it as the join
+// it was. Re-sent as a re-assert, it was refused and the PC's new call closed — the opposite of the click.
+func TestOwnership_AJoinLostWhileAnotherAppHeldTheCallIsApplied(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "phone-1")
+	h.log.reset()
+
+	h.joinAs("insider", hiddenCh, appPC, ws.VoiceIntentJoin, "pc-1")
+
+	if st := h.svc.GetUserVoiceState("insider"); st == nil || st.OwnerApp != appPC || st.ChannelID != hiddenCh {
+		t.Fatalf("the PC's join was not applied: %+v", st)
+	}
+	if got := replacedTo(h, "insider", appPhone); len(got) != 1 {
+		t.Fatalf("the phone was told it lost the call %d times, want 1", len(got))
+	}
+}
+
+// A join naming a call the server already applied is not a new click, whatever its intent: an app
+// re-sending a join whose acknowledgement it missed must not undo a move, a kick or a takeover.
+func TestOwnership_AJoinNamingAKnownCallIsAnsweredAsARe_assert(t *testing.T) {
+	t.Run("moved", func(t *testing.T) {
+		h := newAudienceHarness(t)
+		h.joinAs("wanderer", openCh, appPhone, ws.VoiceIntentJoin, "j1")
+		if err := h.svc.MoveUser(context.Background(), "admin", "wanderer", hiddenCh); err != nil {
+			t.Fatal(err)
+		}
+		h.log.reset()
+
+		h.joinAs("wanderer", openCh, appPhone, ws.VoiceIntentJoin, "j1")
+
+		if st := h.svc.GetUserVoiceState("wanderer"); st == nil || st.ChannelID != hiddenCh {
+			t.Fatalf("the re-sent join undid the move: %+v", st)
+		}
+		if n := countOp(h.log.toApp("wanderer", appPhone), ws.OpVoiceForceMove); n != 1 {
+			t.Fatalf("the app was sent %d moves, want 1", n)
+		}
+	})
+	t.Run("kicked", func(t *testing.T) {
+		h := newAudienceHarness(t)
+		h.joinAs("member", openCh, appPhone, ws.VoiceIntentJoin, "j1")
+		if err := h.svc.AdminDisconnectUser(context.Background(), "admin", "member"); err != nil {
+			t.Fatal(err)
+		}
+
+		h.joinAs("member", openCh, appPhone, ws.VoiceIntentJoin, "j1")
+
+		if st := h.svc.GetUserVoiceState("member"); st != nil {
+			t.Fatalf("the re-sent join undid the kick: %+v", st)
+		}
+	})
+	t.Run("taken over", func(t *testing.T) {
+		h := newAudienceHarness(t)
+		h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "phone-1")
+		h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "pc-1")
+
+		h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "phone-1")
+
+		if got := h.owner("insider", appPC); got != models.VoiceOwnerThis {
+			t.Fatalf("the phone's re-sent join took the call back (PC sees %q)", got)
+		}
+	})
+}
+
+// ─── A reloaded page recovers its call under its join id ───
+
+func TestOwnership_AReloadedPageRecoversItsOwnCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("insider", openCh, "page-1", ws.VoiceIntentJoin, "j1")
+
+	h.joinAs("insider", openCh, "page-2", ws.VoiceIntentJoin, "j1")
+
+	if got := h.owner("insider", "page-2"); got != models.VoiceOwnerThis {
+		t.Fatalf("the reloaded page sees owner %q, want this", got)
+	}
+	h.log.reset()
+	h.joinAs("insider", openCh, "page-2", ws.VoiceIntentReassert, "j1")
+	if got := replacedTo(h, "insider", "page-2"); len(got) != 0 {
+		t.Fatalf("the reloaded page's re-assert of its own call was refused: %+v", got)
+	}
+}
+
+// The tab slept while the phone took the call, missed voice_replaced, and was reloaded with its mark.
+func TestOwnership_AReloadedPageDoesNotTakeACallAnotherDeviceTook(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("insider", openCh, "page-1", ws.VoiceIntentJoin, "j1")
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "phone-1")
+	h.log.reset()
+
+	h.joinAs("insider", openCh, "page-2", ws.VoiceIntentJoin, "j1")
+
+	if got := h.owner("insider", appPhone); got != models.VoiceOwnerThis {
+		t.Fatalf("the reloaded page took the phone's call (phone sees %q)", got)
+	}
+	if got := replacedTo(h, "insider", "page-2"); len(got) != 1 {
+		t.Fatalf("the reloaded page was told %d times it lost the call, want 1", len(got))
+	}
+}
+
+// ─── A join waiting in the background ───
+
+func TestOwnership_AnotherAppsRe_assertKeepsThisAppsDeferredJoin(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "phone-1")
+	h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "pc-1")
+	h.svc.LeaveVoice("insider", appPC, openCh, "l1", "pc-1")
+	h.svc.mu.Lock()
+	h.svc.deferredJoins["insider"] = deferredJoin{gen: 1, channelID: openCh, app: appPC, joinID: "pc-2"}
+	h.svc.mu.Unlock()
+
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentReassert, "phone-1") // the phone's stale re-assert
+
+	h.svc.mu.Lock()
+	_, kept := h.svc.deferredJoins["insider"]
+	h.svc.mu.Unlock()
+	if !kept {
+		t.Fatal("the phone's stale re-assert cancelled the PC's waiting join")
 	}
 }

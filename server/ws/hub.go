@@ -615,10 +615,8 @@ func (h *Hub) BroadcastToAllExcept(excludeUserID string, event Event) {
 	}
 }
 
-// BroadcastToUserApp sends an event to every connection of one running app of the user — each
-// socket it opened, a stale one the server has not dropped yet included, since that is still the
-// same app. Another app of the user (tab, window, device) gets nothing. An empty app is every
-// connection of the user, for a call held by a client that names no app.
+// BroadcastToUserApp sends to every socket of one app of the user, a stale one included; an empty app
+// is every socket of the user.
 func (h *Hub) BroadcastToUserApp(userID, app string, event Event) {
 	if app == "" {
 		h.BroadcastToUser(userID, event)
