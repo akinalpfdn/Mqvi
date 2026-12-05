@@ -447,9 +447,10 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     // voice_state_update(leave) may never reach us — e.g. when leaving a server
     // removes us from that server's broadcast index before the voice leave fires.
     // Without this, rejoining the server would show ourselves as a phantom voice
-    // participant until another event rebuilds the map.
+    // participant until another event rebuilds the map. Not when another app of the user took the
+    // call: the user is still in voice there, and the server's list says where.
     let newVoiceStates = voiceStates;
-    if (currentVoiceChannelId && voiceStates[currentVoiceChannelId]) {
+    if (!extra?.wasReplaced && currentVoiceChannelId && voiceStates[currentVoiceChannelId]) {
       const ownId = getOwnUserId();
       if (ownId) {
         const filtered = voiceStates[currentVoiceChannelId].filter((s) => s.user_id !== ownId);

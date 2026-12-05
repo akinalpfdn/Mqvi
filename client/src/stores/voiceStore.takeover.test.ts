@@ -29,6 +29,11 @@ vi.mock("../utils/sounds", () => ({
 }));
 
 import { useVoiceStore } from "./voiceStore";
+import { useAuthStore } from "./authStore";
+import type { User, VoiceState } from "../types";
+
+const own = (channel_id: string) =>
+  ({ user_id: "me", channel_id, username: "me", display_name: "me", avatar_url: "" }) as VoiceState;
 
 beforeEach(() => {
   h.stopNativeScreenShare.mockReset().mockResolvedValue(undefined);
@@ -38,7 +43,10 @@ beforeEach(() => {
     livekitToken: "live",
     isStreaming: true,
     wasReplaced: false,
+    voiceStates: { vc: [own("vc")] },
   });
+  // Fixture: the store reads only the id.
+  useAuthStore.setState({ user: { id: "me" } as unknown as User });
 });
 
 describe("a call another device of the user took over", () => {
@@ -48,6 +56,20 @@ describe("a call another device of the user took over", () => {
     expect(h.stopNativeScreenShare).toHaveBeenCalledTimes(1);
     expect(useVoiceStore.getState().isStreaming).toBe(false);
     expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
+  });
+
+  // The PC took the call over in the same channel: the user is still there, and the server sends only
+  // an update for them. Scrubbing them here showed the channel empty on the phone.
+  it("should leave the user in the channel list, where the other device holds the call", () => {
+    useVoiceStore.getState().handleVoiceReplaced("vc");
+
+    expect(useVoiceStore.getState().voiceStates.vc?.map((s) => s.user_id)).toEqual(["me"]);
+  });
+
+  it("should still take the user out of the channel list on a leave", () => {
+    useVoiceStore.getState().leaveVoiceChannel();
+
+    expect(useVoiceStore.getState().voiceStates.vc).toBeUndefined();
   });
 
   it("should not keep the takeover flag into the next call", async () => {
