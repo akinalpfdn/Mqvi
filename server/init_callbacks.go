@@ -175,8 +175,8 @@ func registerHubCallbacks(
 			log.Printf("[voice] failed to update server voice activity server=%s: %v", serverID, actErr)
 		}
 	})
-	hub.OnVoiceLeave(func(userID, app, channelID, leaveID string) {
-		voiceService.LeaveVoice(userID, app, channelID, leaveID)
+	hub.OnVoiceLeave(func(userID, app, channelID, leaveID, joinID string) {
+		voiceService.LeaveVoice(userID, app, channelID, leaveID, joinID)
 	})
 	hub.OnVoiceStateUpdate(func(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) {
 		if err := voiceService.UpdateStateFrom(userID, app, isMuted, isDeafened, isStreaming, shareQuality); err != nil {

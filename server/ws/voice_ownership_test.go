@@ -63,23 +63,24 @@ func TestVoiceLeave_SaysWhichAppAndCall(t *testing.T) {
 		data        any
 		wantChannel string
 		wantLeave   string
+		wantJoin    string
 	}{
-		{"a leave naming its call", VoiceLeaveData{ChannelID: "vc", LeaveID: "l1"}, "vc", "l1"},
-		{"a client before ownership, empty payload", map[string]any{}, "", ""},
-		{"a client before ownership, no payload", nil, "", ""},
+		{"a leave naming its call", VoiceLeaveData{ChannelID: "vc", LeaveID: "l1", JoinID: "j1"}, "vc", "l1", "j1"},
+		{"a client before ownership, empty payload", map[string]any{}, "", "", ""},
+		{"a client before ownership, no payload", nil, "", "", ""},
 	}
 	for _, tc := range cases {
 		h := newHub()
-		var calls [][4]string
-		h.onVoiceLeave = func(userID, app, channelID, leaveID string) {
-			calls = append(calls, [4]string{userID, app, channelID, leaveID})
+		var calls [][5]string
+		h.onVoiceLeave = func(userID, app, channelID, leaveID, joinID string) {
+			calls = append(calls, [5]string{userID, app, channelID, leaveID, joinID})
 		}
 		c := join(h, "u1", nil, nil)
 		c.hub, c.instanceID, c.voiceApp = h, "phone", "phone"
 
 		c.handleVoiceLeave(Event{Op: OpVoiceLeave, Data: tc.data})
 
-		if len(calls) != 1 || calls[0] != [4]string{"u1", "phone", tc.wantChannel, tc.wantLeave} {
+		if len(calls) != 1 || calls[0] != [5]string{"u1", "phone", tc.wantChannel, tc.wantLeave, tc.wantJoin} {
 			t.Errorf("%s: the service saw %v", tc.name, calls)
 		}
 	}
@@ -107,7 +108,7 @@ func TestVoiceMessages_FromAClientThatBindsNoCall_NameNoApp(t *testing.T) {
 	h := newHub()
 	var joinApp, leaveApp, updateApp = "-", "-", "-"
 	h.onVoiceJoin = func(j VoiceJoin) bool { joinApp = j.App; return false }
-	h.onVoiceLeave = func(_, app, _, _ string) { leaveApp = app }
+	h.onVoiceLeave = func(_, app, _, _, _ string) { leaveApp = app }
 	h.onVoiceStateUpdate = func(_, app string, _, _, _ *bool, _ *string) { updateApp = app }
 	c := join(h, "u1", nil, nil)
 	c.hub, c.instanceID = h, "page-2"
@@ -144,18 +145,19 @@ func TestVoiceAppFor_IsTheInstanceOnlyWhenTheClientBindsCalls(t *testing.T) {
 }
 
 // The service keeps leave ids for a while; an unbounded one would let a client grow that memory.
-func TestVoiceLeave_WithAnOverlongLeaveID_IsDropped(t *testing.T) {
+func TestVoiceLeave_WithAnOverlongID_IsDropped(t *testing.T) {
 	h := newHub()
 	calls := 0
-	h.onVoiceLeave = func(_, _, _, _ string) { calls++ }
+	h.onVoiceLeave = func(_, _, _, _, _ string) { calls++ }
 	c := join(h, "u1", nil, nil)
 	c.hub, c.instanceID, c.voiceApp = h, "phone", "phone"
 
 	c.handleVoiceLeave(Event{Op: OpVoiceLeave, Data: VoiceLeaveData{ChannelID: "vc", LeaveID: strings.Repeat("x", 65)}})
-	c.handleVoiceLeave(Event{Op: OpVoiceLeave, Data: VoiceLeaveData{ChannelID: "vc", LeaveID: strings.Repeat("x", 64)}})
+	c.handleVoiceLeave(Event{Op: OpVoiceLeave, Data: VoiceLeaveData{ChannelID: "vc", JoinID: strings.Repeat("x", 65)}})
+	c.handleVoiceLeave(Event{Op: OpVoiceLeave, Data: VoiceLeaveData{ChannelID: "vc", LeaveID: strings.Repeat("x", 64), JoinID: strings.Repeat("x", 64)}})
 
 	if calls != 1 {
-		t.Fatalf("the service saw %d leaves, want only the one with a 64-character id", calls)
+		t.Fatalf("the service saw %d leaves, want only the one with 64-character ids", calls)
 	}
 }
 

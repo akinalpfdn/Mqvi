@@ -43,6 +43,7 @@ type deferredJoin struct {
 	gen       uint64
 	channelID string
 	app       string // the app that asked: another app's leave must not cancel it
+	joinID    string // the join it is: a late leave of an earlier call must not cancel it
 }
 
 // joinDecision is joinAuthorized's answer. joinUnknown means a read failed: nothing was decided.
@@ -65,7 +66,7 @@ func (s *voiceService) deferJoin(req voiceJoinRequest, attempt int, cause error)
 		s.mu.Lock()
 		s.deferredJoinGen++
 		gen := s.deferredJoinGen
-		s.deferredJoins[req.userID] = deferredJoin{gen: gen, channelID: req.channelID, app: req.app}
+		s.deferredJoins[req.userID] = deferredJoin{gen: gen, channelID: req.channelID, app: req.app, joinID: req.joinID}
 		s.mu.Unlock()
 		s.markPendingJoin(req.channelID, req.userID, false)
 
@@ -128,10 +129,11 @@ func (s *voiceService) cancelDeferredJoinLocked(userID string) {
 	}
 }
 
-// cancelDeferredJoinOfLocked is cancelDeferredJoinLocked for a leave from app: another app's leave
-// does not cancel a join this one is waiting on. MUST be called under s.mu.
-func (s *voiceService) cancelDeferredJoinOfLocked(userID, app string) {
-	if d, ok := s.deferredJoins[userID]; ok && sameApp(d.app, app) {
+// cancelDeferredJoinOfLocked is cancelDeferredJoinLocked for a leave from app of the call joinID (any,
+// if empty): another app's leave, or a late leave of an earlier call, does not cancel a join this app
+// is waiting on. MUST be called under s.mu.
+func (s *voiceService) cancelDeferredJoinOfLocked(userID, app, joinID string) {
+	if d, ok := s.deferredJoins[userID]; ok && sameApp(d.app, app) && (joinID == "" || d.joinID == joinID) {
 		s.cancelDeferredJoinLocked(userID)
 	}
 }

@@ -18,17 +18,17 @@ import (
 // "whose call is this" after a drop. Only the caller's call, always scoped to an app.
 
 type voiceSessionStub struct {
-	leaves [][4]string
-	selfOf [][2]string
+	leaves [][5]string
+	selfOf [][3]string
 }
 
-func (s *voiceSessionStub) LeaveVoice(userID, app, channelID, leaveID string) bool {
-	s.leaves = append(s.leaves, [4]string{userID, app, channelID, leaveID})
+func (s *voiceSessionStub) LeaveVoice(userID, app, channelID, leaveID, joinID string) bool {
+	s.leaves = append(s.leaves, [5]string{userID, app, channelID, leaveID, joinID})
 	return true
 }
 
-func (s *voiceSessionStub) VoiceSelf(userID, app string) models.VoiceSelf {
-	s.selfOf = append(s.selfOf, [2]string{userID, app})
+func (s *voiceSessionStub) VoiceSelf(userID, app, joinID string) models.VoiceSelf {
+	s.selfOf = append(s.selfOf, [3]string{userID, app, joinID})
 	return models.VoiceSelf{ChannelID: "vc", ServerID: "srv", Owner: models.VoiceOwnerThis}
 }
 
@@ -42,12 +42,12 @@ func TestVoiceSessionLeave_EndsTheCallersCallForThatAppAndChannel(t *testing.T) 
 	rec := httptest.NewRecorder()
 
 	h.Leave(rec, asCaller(httptest.NewRequest(http.MethodPost, "/api/voice/leave",
-		strings.NewReader(`{"channel_id":"vc","instance_id":"phone","leave_id":"l1"}`))))
+		strings.NewReader(`{"channel_id":"vc","instance_id":"phone","leave_id":"l1","join_id":"j1"}`))))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200", rec.Code)
 	}
-	if len(svc.leaves) != 1 || svc.leaves[0] != [4]string{"caller", "phone", "vc", "l1"} {
+	if len(svc.leaves) != 1 || svc.leaves[0] != [5]string{"caller", "phone", "vc", "l1", "j1"} {
 		t.Fatalf("the service saw %v", svc.leaves)
 	}
 }
@@ -58,6 +58,7 @@ func TestVoiceSessionLeave_RefusesALeaveThatIsNotScoped(t *testing.T) {
 		"no channel":         `{"instance_id":"phone"}`,
 		"no app":             `{"channel_id":"vc"}`,
 		"an app id too long": `{"channel_id":"vc","instance_id":"` + strings.Repeat("x", models.MaxInstanceIDLength+1) + `"}`,
+		"a join id too long": `{"channel_id":"vc","instance_id":"phone","join_id":"` + strings.Repeat("x", models.MaxInstanceIDLength+1) + `"}`,
 		"not json":           `leave`,
 	} {
 		svc := &voiceSessionStub{}
@@ -75,9 +76,9 @@ func TestVoiceSessionSelf_AnswersForTheCallerAndApp(t *testing.T) {
 	svc := &voiceSessionStub{}
 	rec := httptest.NewRecorder()
 
-	NewVoiceSessionHandler(svc, nil).Self(rec, asCaller(httptest.NewRequest(http.MethodGet, "/api/voice/self?instance_id=phone", nil)))
+	NewVoiceSessionHandler(svc, nil).Self(rec, asCaller(httptest.NewRequest(http.MethodGet, "/api/voice/self?instance_id=phone&join_id=j1", nil)))
 
-	if rec.Code != http.StatusOK || len(svc.selfOf) != 1 || svc.selfOf[0] != [2]string{"caller", "phone"} {
+	if rec.Code != http.StatusOK || len(svc.selfOf) != 1 || svc.selfOf[0] != [3]string{"caller", "phone", "j1"} {
 		t.Fatalf("status %d, service saw %v", rec.Code, svc.selfOf)
 	}
 	var body struct {

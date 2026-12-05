@@ -20,7 +20,6 @@ import { ensureFreshToken } from "../api/client";
 import { getMe } from "../api/auth";
 import { APP_RESUME_EVENT } from "../utils/nativePlugins";
 import { useP2PCallStore } from "../stores/p2pCallStore";
-import { useVoiceStore } from "../stores/voiceStore";
 import {
   WS_URL,
   WS_HEARTBEAT_INTERVAL,
@@ -30,7 +29,7 @@ import {
   getCapacitorPlatform,
 } from "../utils/constants";
 import type { WSMessage, UserStatus, VoiceJoinIntent } from "../types";
-import { forgetVoiceLeave } from "../stores/shared/voiceLeaveOutbox";
+import { sendVoiceJoin as sendVoiceJoinVia, sendVoiceSwitchLeave } from "../stores/shared/voiceJoin";
 import { handleChannelEvent } from "./ws/channelEventHandlers";
 import { handleDMEvent } from "./ws/dmEventHandlers";
 import { handleVoiceEvent } from "./ws/voiceEventHandlers";
@@ -251,38 +250,6 @@ export function useWebSocket() {
     }
   }, []);
 
-  const sendVoiceJoin = useCallback((channelId: string, intent: VoiceJoinIntent) => {
-    // A leave still waiting belongs to a call that is over; replayed now it could end this one.
-    forgetVoiceLeave();
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      const { isMuted, isDeafened, voiceJoinId } = useVoiceStore.getState();
-      wsRef.current.send(
-        JSON.stringify({
-          op: "voice_join",
-          d: {
-            channel_id: channelId,
-            is_muted: isMuted,
-            is_deafened: isDeafened,
-            intent,
-            ...(voiceJoinId ? { join_id: voiceJoinId } : {}),
-          },
-        })
-      );
-    }
-  }, []);
-
-  /** A channel switch's leave: websocket only, since the join that follows moves the call anyway. */
-  const sendVoiceLeave = useCallback((channelId: string) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(
-        JSON.stringify({
-          op: "voice_leave",
-          d: { channel_id: channelId },
-        })
-      );
-    }
-  }, []);
-
   /**
    * sendPresenceUpdate — Sends presence status via WS.
    * Called by idle detection (isAuto=true) and manual status picker (isAuto=false).
@@ -334,6 +301,13 @@ export function useWebSocket() {
     queue.push({ op, data: data as QueuedCallOp["data"], at: Date.now() });
     pendingCallOpsRef.current = queue.slice(-MAX_QUEUED_CALL_OPS);
   }, []);
+
+  const sendVoiceJoin = useCallback(
+    (channelId: string, intent: VoiceJoinIntent) => sendVoiceJoinVia(sendWS, channelId, intent),
+    [sendWS]
+  );
+
+  const sendVoiceLeave = useCallback((channelId: string) => sendVoiceSwitchLeave(sendWS, channelId), [sendWS]);
 
   // Register WS sender in P2P call store
   useP2PCallStore.getState().registerSendWS(sendWS);

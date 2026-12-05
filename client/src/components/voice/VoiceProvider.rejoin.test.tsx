@@ -273,6 +273,8 @@ describe("a drop against a server that says whose the call is", () => {
     await vi.waitFor(() => expect(wsSend).toHaveBeenCalledWith("voice_join", {
       channel_id: "vc", is_muted: true, is_deafened: false, intent: "reassert", join_id: "j1",
     }));
+    // Asked about this call: one another device took over is answered as that device's.
+    expect(h.getVoiceSelf).toHaveBeenCalledWith(expect.any(String), "j1");
     expect(useVoiceStore.getState().livekitToken).toBe("new");
   });
 
@@ -355,14 +357,15 @@ describe("a drop against a server that says whose the call is", () => {
   it("should tell the server when it gives the call up because no token can be had", async () => {
     serverSays({ owner: "this", channel_id: "vc" });
     fetchVoiceToken.mockResolvedValue({ failure: "refused" });
+    useVoiceStore.setState({ voiceJoinId: "j1" });
     render(<VoiceProvider>{null}</VoiceProvider>);
 
     act(() => h.room.onDisconnected?.(undefined));
 
     await vi.waitFor(() => expect(leaveVoiceChannel).toHaveBeenCalledTimes(1));
-    expect(leavesSent()).toEqual([["voice_leave", { channel_id: "vc", leave_id: expect.any(String) }]]);
+    expect(leavesSent()).toEqual([["voice_leave", { channel_id: "vc", leave_id: expect.any(String), join_id: "j1" }]]);
     await vi.waitFor(() =>
-      expect(h.leaveVoiceSession).toHaveBeenCalledWith("vc", expect.any(String), leavesSent()[0][1].leave_id)
+      expect(h.leaveVoiceSession).toHaveBeenCalledWith("vc", expect.any(String), leavesSent()[0][1].leave_id, "j1")
     );
   });
 });

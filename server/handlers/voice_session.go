@@ -13,8 +13,8 @@ import (
 
 // voiceSessionService is what VoiceSessionHandler needs of the voice service.
 type voiceSessionService interface {
-	LeaveVoice(userID, app, channelID, leaveID string) bool
-	VoiceSelf(userID, app string) models.VoiceSelf
+	LeaveVoice(userID, app, channelID, leaveID, joinID string) bool
+	VoiceSelf(userID, app, joinID string) models.VoiceSelf
 }
 
 // voiceLeaveBodyMax bounds a leave request: two short ids.
@@ -46,15 +46,16 @@ func (h *VoiceSessionHandler) Leave(w http.ResponseWriter, r *http.Request) {
 	}
 	// Both required: an unscoped leave would end whatever call the user is in, on any device.
 	if req.ChannelID == "" || req.InstanceID == "" || len(req.InstanceID) > models.MaxInstanceIDLength ||
-		len(req.LeaveID) > models.MaxInstanceIDLength {
+		len(req.LeaveID) > models.MaxInstanceIDLength || len(req.JoinID) > models.MaxInstanceIDLength {
 		pkg.ErrorWithMessage(w, http.StatusBadRequest, "channel_id and instance_id are required")
 		return
 	}
-	left := h.voiceService.LeaveVoice(user.ID, req.InstanceID, req.ChannelID, req.LeaveID)
+	left := h.voiceService.LeaveVoice(user.ID, req.InstanceID, req.ChannelID, req.LeaveID, req.JoinID)
 	pkg.JSON(w, http.StatusOK, map[string]bool{"left": left})
 }
 
-// Self handles GET /api/voice/self?instance_id=. The caller's call, and whether it is this app's.
+// Self handles GET /api/voice/self?instance_id=&join_id=. The caller's call, and whether it is this
+// app's; join_id names the call the app holds, so a call another app took over is answered as such.
 func (h *VoiceSessionHandler) Self(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.allowed(w, r)
 	if !ok {
@@ -65,7 +66,12 @@ func (h *VoiceSessionHandler) Self(w http.ResponseWriter, r *http.Request) {
 		pkg.ErrorWithMessage(w, http.StatusBadRequest, "instance_id is required")
 		return
 	}
-	pkg.JSON(w, http.StatusOK, h.voiceService.VoiceSelf(user.ID, app))
+	joinID := r.URL.Query().Get("join_id")
+	if len(joinID) > models.MaxInstanceIDLength {
+		pkg.ErrorWithMessage(w, http.StatusBadRequest, "join_id is too long")
+		return
+	}
+	pkg.JSON(w, http.StatusOK, h.voiceService.VoiceSelf(user.ID, app, joinID))
 }
 
 func (h *VoiceSessionHandler) allowed(w http.ResponseWriter, r *http.Request) (*models.User, bool) {

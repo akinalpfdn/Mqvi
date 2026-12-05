@@ -64,6 +64,7 @@ type VoiceLeaveRequest struct {
 	ChannelID  string `json:"channel_id"`
 	InstanceID string `json:"instance_id"`
 	LeaveID    string `json:"leave_id"` // the same leave's id as its websocket copy
+	JoinID     string `json:"join_id"`  // the join of the call being left; when named, the call is matched by it
 }
 
 // MaxInstanceIDLength bounds an app id, as the websocket handshake does, and a leave id.

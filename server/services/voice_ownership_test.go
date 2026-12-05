@@ -39,7 +39,7 @@ func (h *audienceHarness) joinAs(userID, channelID, app, intent, joinID string) 
 
 func (h *audienceHarness) owner(userID, app string) string {
 	h.t.Helper()
-	return h.svc.VoiceSelf(userID, app).Owner
+	return h.svc.VoiceSelf(userID, app, "").Owner
 }
 
 func countOp(events []ws.Event, op string) int {
@@ -314,7 +314,7 @@ func TestOwnership_LeaveEndsOnlyThisAppsCallThere(t *testing.T) {
 		h := newAudienceHarness(t)
 		h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
 
-		left := h.svc.LeaveVoice("insider", c.app, c.channelID, "")
+		left := h.svc.LeaveVoice("insider", c.app, c.channelID, "", "")
 
 		inVoice := h.svc.GetUserVoiceState("insider") != nil
 		if left != c.wantLeft || inVoice == c.wantLeft {
@@ -328,7 +328,7 @@ func TestOwnership_AStaleAppsLeaveDoesNotEndTheNewCall(t *testing.T) {
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
 	h.joinFrom("insider", openCh, appPC, ws.VoiceIntentJoin)
 
-	if h.svc.LeaveVoice("insider", appPhone, openCh, "") {
+	if h.svc.LeaveVoice("insider", appPhone, openCh, "", "") {
 		t.Fatal("the phone's late leave ended the PC's call")
 	}
 	if h.svc.GetUserVoiceState("insider") == nil {
@@ -365,7 +365,7 @@ func TestOwnership_AnotherAppsLeaveKeepsThisAppsDeferredJoin(t *testing.T) {
 	h.svc.deferredJoins["insider"] = deferredJoin{gen: 1, channelID: openCh, app: appPhone}
 	h.svc.mu.Unlock()
 
-	h.svc.LeaveVoice("insider", appPC, "", "")
+	h.svc.LeaveVoice("insider", appPC, "", "", "")
 
 	h.svc.mu.Lock()
 	_, kept := h.svc.deferredJoins["insider"]
@@ -374,7 +374,7 @@ func TestOwnership_AnotherAppsLeaveKeepsThisAppsDeferredJoin(t *testing.T) {
 		t.Fatal("another app's leave cancelled the phone's join")
 	}
 
-	h.svc.LeaveVoice("insider", appPhone, "", "")
+	h.svc.LeaveVoice("insider", appPhone, "", "", "")
 
 	h.svc.mu.Lock()
 	_, kept = h.svc.deferredJoins["insider"]
@@ -438,7 +438,7 @@ func TestOwnership_AnUnnamedCallsSignalsReachEveryConnection(t *testing.T) {
 
 func TestOwnership_SelfWithNoCall(t *testing.T) {
 	h := newAudienceHarness(t)
-	if got := h.svc.VoiceSelf("insider", appPhone); got != (models.VoiceSelf{Owner: models.VoiceOwnerNone}) {
+	if got := h.svc.VoiceSelf("insider", appPhone, ""); got != (models.VoiceSelf{Owner: models.VoiceOwnerNone}) {
 		t.Fatalf("self = %+v, want owner none", got)
 	}
 }
@@ -447,7 +447,7 @@ func TestOwnership_SelfNamesTheCall(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.joinFrom("insider", otherCh, appPhone, ws.VoiceIntentJoin)
 
-	got := h.svc.VoiceSelf("insider", appPhone)
+	got := h.svc.VoiceSelf("insider", appPhone, "")
 	if got.ChannelID != otherCh || got.ServerID != otherSrv || got.Owner != models.VoiceOwnerThis {
 		t.Fatalf("self = %+v, want %s on %s owned by this app", got, otherCh, otherSrv)
 	}
@@ -462,9 +462,9 @@ func TestOwnership_SelfNamesTheCall(t *testing.T) {
 func TestOwnership_SelfSaysTheUserLeft(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
-	h.svc.LeaveVoice("insider", appPhone, openCh, "")
+	h.svc.LeaveVoice("insider", appPhone, openCh, "", "")
 
-	if got := h.svc.VoiceSelf("insider", appPhone).Ended; got != models.VoiceEndLeft {
+	if got := h.svc.VoiceSelf("insider", appPhone, "").Ended; got != models.VoiceEndLeft {
 		t.Fatalf("ended = %q, want left", got)
 	}
 }
@@ -476,7 +476,7 @@ func TestOwnership_SelfSaysTheUserWasRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := h.svc.VoiceSelf("member", appPhone).Ended; got != models.VoiceEndRemoved {
+	if got := h.svc.VoiceSelf("member", appPhone, "").Ended; got != models.VoiceEndRemoved {
 		t.Fatalf("ended = %q, want removed", got)
 	}
 }
@@ -489,7 +489,7 @@ func TestOwnership_SelfSaysTheCallWasReaped(t *testing.T) {
 
 	s.sweepOrphanStates()
 
-	if got := s.VoiceSelf("u1", appPhone).Ended; got != models.VoiceEndReaped {
+	if got := s.VoiceSelf("u1", appPhone, "").Ended; got != models.VoiceEndReaped {
 		t.Fatalf("ended = %q, want reaped", got)
 	}
 }
@@ -497,12 +497,12 @@ func TestOwnership_SelfSaysTheCallWasReaped(t *testing.T) {
 func TestOwnership_SelfForgetsTheEndOfAnOldCall(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
-	h.svc.LeaveVoice("insider", appPhone, openCh, "")
+	h.svc.LeaveVoice("insider", appPhone, openCh, "", "")
 	h.svc.mu.Lock()
 	h.svc.endedCalls["insider"] = endedCall{kind: models.VoiceEndLeft, at: time.Now().Add(-voiceEndMemory)}
 	h.svc.mu.Unlock()
 
-	if got := h.svc.VoiceSelf("insider", appPhone).Ended; got != "" {
+	if got := h.svc.VoiceSelf("insider", appPhone, "").Ended; got != "" {
 		t.Fatalf("ended = %q for a call that ended %s ago, want nothing", got, voiceEndMemory)
 	}
 }
@@ -510,9 +510,9 @@ func TestOwnership_SelfForgetsTheEndOfAnOldCall(t *testing.T) {
 func TestOwnership_ANewCallForgetsHowTheLastEnded(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
-	h.svc.LeaveVoice("insider", appPhone, openCh, "")
+	h.svc.LeaveVoice("insider", appPhone, openCh, "", "")
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
-	h.svc.LeaveVoice("insider", appPhone, "", "")
+	h.svc.LeaveVoice("insider", appPhone, "", "", "")
 
 	h.svc.mu.Lock()
 	h.svc.endedCalls["insider"] = endedCall{kind: models.VoiceEndReaped, at: time.Now()}
@@ -533,18 +533,18 @@ func TestOwnership_ALeaveIsActedOnOnce(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
 
-	if !h.svc.LeaveVoice("insider", appPhone, openCh, "leave-1") {
+	if !h.svc.LeaveVoice("insider", appPhone, openCh, "leave-1", "") {
 		t.Fatal("the first copy did not end the call")
 	}
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
 
-	if h.svc.LeaveVoice("insider", appPhone, openCh, "leave-1") {
+	if h.svc.LeaveVoice("insider", appPhone, openCh, "leave-1", "") {
 		t.Fatal("the second copy of an earlier leave ended the call made since")
 	}
 	if h.svc.GetUserVoiceState("insider") == nil {
 		t.Fatal("the new call is gone")
 	}
-	if !h.svc.LeaveVoice("insider", appPhone, openCh, "leave-2") {
+	if !h.svc.LeaveVoice("insider", appPhone, openCh, "leave-2", "") {
 		t.Fatal("a new leave did not end the call")
 	}
 }
@@ -552,7 +552,7 @@ func TestOwnership_ALeaveIsActedOnOnce(t *testing.T) {
 func TestOwnership_LeaveIDsAreBoundedAndForgotten(t *testing.T) {
 	h := newAudienceHarness(t)
 	for i := 0; i < maxSeenLeaves+5; i++ {
-		h.svc.LeaveVoice("insider", appPhone, openCh, fmt.Sprintf("leave-%d", i))
+		h.svc.LeaveVoice("insider", appPhone, openCh, fmt.Sprintf("leave-%d", i), "")
 	}
 	h.svc.mu.Lock()
 	kept := len(h.svc.seenLeaves["insider"])
@@ -584,7 +584,7 @@ func TestOwnership_ARe_assertAfterAMoveFollowsTheMove(t *testing.T) {
 
 	h.joinAs("wanderer", openCh, appPhone, ws.VoiceIntentReassert, "j1")
 
-	if got := h.svc.VoiceSelf("wanderer", appPhone).ChannelID; got != hiddenCh {
+	if got := h.svc.VoiceSelf("wanderer", appPhone, "").ChannelID; got != hiddenCh {
 		t.Fatalf("the re-assert put the user in %q, want them left in %q", got, hiddenCh)
 	}
 	var moves []ws.VoiceForceMoveData
@@ -608,7 +608,7 @@ func TestOwnership_ARe_assertAfterAnEndOnPurposeStaysEnded(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"left by the user": func(h *audienceHarness) { h.svc.LeaveVoice("member", "", "", "") },
+		"left by the user": func(h *audienceHarness) { h.svc.LeaveVoice("member", "", "", "", "") },
 	}
 	for name, end := range ends {
 		h := newAudienceHarness(t)
@@ -654,7 +654,7 @@ func TestOwnership_ARe_assertSetsUpACallTheServerDropped(t *testing.T) {
 
 		h.joinFrom("member", openCh, appPhone, ws.VoiceIntentReassert)
 
-		if got := h.svc.VoiceSelf("member", appPhone); got.Owner != models.VoiceOwnerThis || got.ChannelID != openCh {
+		if got := h.svc.VoiceSelf("member", appPhone, ""); got.Owner != models.VoiceOwnerThis || got.ChannelID != openCh {
 			t.Fatalf("%s: self = %+v, want the call back in %s", name, got, openCh)
 		}
 	}
@@ -695,7 +695,7 @@ func TestOwnership_ARe_assertOfASwitchWhoseJoinWasLostAppliesTheSwitch(t *testin
 
 	h.joinAs("insider", hiddenCh, appPhone, ws.VoiceIntentReassert, "j2")
 
-	if got := h.svc.VoiceSelf("insider", appPhone); got.Owner != models.VoiceOwnerThis || got.ChannelID != hiddenCh {
+	if got := h.svc.VoiceSelf("insider", appPhone, ""); got.Owner != models.VoiceOwnerThis || got.ChannelID != hiddenCh {
 		t.Fatalf("self = %+v, want the call in %s, where the app is", got, hiddenCh)
 	}
 	if n := countOp(h.log.toApp("insider", appPhone), ws.OpVoiceForceMove); n != 0 {
@@ -706,12 +706,12 @@ func TestOwnership_ARe_assertOfASwitchWhoseJoinWasLostAppliesTheSwitch(t *testin
 func TestOwnership_ARe_assertOfAJoinLostAfterALeaveAppliesTheJoin(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "j1")
-	h.svc.LeaveVoice("insider", appPhone, openCh, "l1") // reached the server over HTTP
+	h.svc.LeaveVoice("insider", appPhone, openCh, "l1", "") // reached the server over HTTP
 	h.log.reset()
 
 	h.joinAs("insider", hiddenCh, appPhone, ws.VoiceIntentReassert, "j2")
 
-	if got := h.svc.VoiceSelf("insider", appPhone); got.Owner != models.VoiceOwnerThis || got.ChannelID != hiddenCh {
+	if got := h.svc.VoiceSelf("insider", appPhone, ""); got.Owner != models.VoiceOwnerThis || got.ChannelID != hiddenCh {
 		t.Fatalf("self = %+v, want the call in %s", got, hiddenCh)
 	}
 	if n := countOp(h.log.toApp("insider", appPhone), ws.OpVoiceForceDisconnect); n != 0 {
@@ -747,5 +747,200 @@ func TestOwnership_AMoveKeepsTheCallsJoinID(t *testing.T) {
 
 	if st := h.svc.GetUserVoiceState("wanderer"); st == nil || st.JoinID != "j1" {
 		t.Fatalf("after the move the call is %+v, want join id j1", st)
+	}
+}
+
+// ─── A call another app took over ───
+//
+// The phone sleeps in a call, the PC takes it over and later leaves. The phone wakes and re-asserts
+// the call it had: it never saw voice_replaced. Read as a join that died with its socket, it joined
+// the user again from a phone in a pocket, microphone open.
+
+func TestOwnership_AnAppWhoseCallWasTakenOverDoesNotRejoinAfterTheOtherLeft(t *testing.T) {
+	takeovers := map[string]string{"in the same channel": openCh, "in another channel": hiddenCh}
+	for name, pcChannel := range takeovers {
+		h := newAudienceHarness(t)
+		h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "phone-1")
+		h.joinAs("insider", pcChannel, appPC, ws.VoiceIntentJoin, "pc-1")
+		h.svc.LeaveVoice("insider", appPC, pcChannel, "l1", "pc-1")
+		h.log.reset()
+
+		h.joinAs("insider", openCh, appPhone, ws.VoiceIntentReassert, "phone-1")
+
+		if st := h.svc.GetUserVoiceState("insider"); st != nil {
+			t.Fatalf("%s: the woken phone is in voice again, in %s", name, st.ChannelID)
+		}
+		if got := replacedTo(h, "insider", appPhone); len(got) != 1 {
+			t.Fatalf("%s: the phone was told it lost the call %d times, want 1", name, len(got))
+		}
+		if events := h.log.to("member"); len(events) != 0 {
+			t.Fatalf("%s: the channel was sent %s", name, opsOf(events))
+		}
+		if got := h.svc.VoiceSelf("insider", appPhone, "phone-1").Owner; got != models.VoiceOwnerOther {
+			t.Fatalf("%s: the phone asking about its call is told owner %q, want other", name, got)
+		}
+	}
+}
+
+// Devices sleep for hours; the end of a call is remembered for minutes.
+func TestOwnership_ATakeoverIsRememberedLongerThanAnEnd(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "phone-1")
+	h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "pc-1")
+	h.svc.LeaveVoice("insider", appPC, openCh, "l1", "pc-1")
+	age := func(by time.Duration) {
+		h.svc.mu.Lock()
+		for i := range h.svc.replacedCalls["insider"] {
+			h.svc.replacedCalls["insider"][i].at = time.Now().Add(-by)
+		}
+		h.svc.endedCalls["insider"] = endedCall{kind: models.VoiceEndLeft, at: time.Now().Add(-by), joinID: "pc-1"}
+		h.svc.mu.Unlock()
+	}
+
+	age(time.Hour)
+	if got := h.svc.VoiceSelf("insider", appPhone, "phone-1").Owner; got != models.VoiceOwnerOther {
+		t.Fatalf("an hour later the phone is told owner %q, want other", got)
+	}
+
+	age(replacedCallMemory)
+	h.svc.mu.Lock()
+	h.svc.pruneEndedCallsLocked(time.Now())
+	_, kept := h.svc.replacedCalls["insider"]
+	h.svc.mu.Unlock()
+	if kept {
+		t.Fatalf("a takeover older than %s was kept", replacedCallMemory)
+	}
+}
+
+// The app that lost the call joining again is a new call, with a new join id.
+func TestOwnership_AnAppWhoseCallWasTakenOverCanJoinAgain(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "phone-1")
+	h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "pc-1")
+
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "phone-2")
+
+	if got := h.owner("insider", appPhone); got != models.VoiceOwnerThis {
+		t.Fatalf("the phone joining again left owner %q, want this", got)
+	}
+}
+
+func TestOwnership_TakeoversKeptPerUserAreBounded(t *testing.T) {
+	h := newAudienceHarness(t)
+	for i := 0; i < maxReplacedCalls+5; i++ {
+		h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, fmt.Sprintf("phone-%d", i))
+		h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, fmt.Sprintf("pc-%d", i))
+	}
+
+	h.svc.mu.Lock()
+	n := len(h.svc.replacedCalls["insider"])
+	h.svc.mu.Unlock()
+	if n > maxReplacedCalls {
+		t.Fatalf("%d takeovers kept, want at most %d", n, maxReplacedCalls)
+	}
+}
+
+// ─── A call joined by a client before ownership ───
+//
+// An old phone's call has no owner. Read as "this" by a new app, it led the PC to follow the old
+// phone into its channel and connect a second time under the same identity — a ping-pong main did not
+// have across channels.
+
+func TestOwnership_ACallOfAClientBeforeOwnershipIsNoNamedAppsCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.join("insider", openCh) // the old phone
+
+	if got := h.svc.VoiceSelf("insider", appPC, "pc-1"); got.Owner != models.VoiceOwnerOther {
+		t.Fatalf("a new app asking is told %+v, want owner other", got)
+	}
+	if got := h.svc.VoiceSelf("insider", "", ""); got.Owner != models.VoiceOwnerThis {
+		t.Fatalf("an old client asking is told %+v, want owner this, as before", got)
+	}
+}
+
+func TestOwnership_AnOldClientJoiningElsewhereTellsTheNewAppItLostTheCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "pc-1")
+	h.log.reset()
+
+	h.join("insider", hiddenCh) // the old phone, no app
+
+	if got := replacedTo(h, "insider", appPC); len(got) != 1 || got[0].ChannelID != openCh {
+		t.Fatalf("the PC was told %+v, want one voice_replaced for %s", got, openCh)
+	}
+	h.log.reset()
+	h.joinAs("insider", openCh, appPC, ws.VoiceIntentReassert, "pc-1")
+	if st := h.svc.GetUserVoiceState("insider"); st == nil || st.ChannelID != hiddenCh {
+		t.Fatalf("the PC's re-assert moved the call: %+v", st)
+	}
+	if n := countOp(h.log.toApp("insider", appPC), ws.OpVoiceForceMove); n != 0 {
+		t.Fatalf("the PC was sent into the old phone's channel %d times", n)
+	}
+}
+
+// ─── A leave names its call's join ───
+
+// The websocket copy of a leave died in a half-open socket and the HTTP copy was slow; meanwhile the
+// user joined the same channel again. The late leave must not end the new call.
+func TestOwnership_ALateLeaveDoesNotEndTheNextCallInTheSameChannel(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "j1")
+	h.svc.mu.Lock()
+	delete(h.svc.states, "insider") // the first leave's effect, without recording its id
+	h.svc.mu.Unlock()
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "j2")
+
+	if h.svc.LeaveVoice("insider", appPhone, openCh, "late", "j1") {
+		t.Fatal("a late leave of the first call ended the second")
+	}
+	if h.owner("insider", appPhone) != models.VoiceOwnerThis {
+		t.Fatal("the second call is gone")
+	}
+}
+
+// The admin moved the call before the app heard of it, and the user pressed leave: the leave names
+// the old channel but the call it means, which is still theirs.
+func TestOwnership_ALeaveEndsItsCallWhereverAMoveTookIt(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("wanderer", openCh, appPhone, ws.VoiceIntentJoin, "j1")
+	if err := h.svc.MoveUser(context.Background(), "admin", "wanderer", hiddenCh); err != nil {
+		t.Fatal(err)
+	}
+
+	if !h.svc.LeaveVoice("wanderer", appPhone, openCh, "l1", "j1") {
+		t.Fatal("the leave of the moved call was ignored; the user stays in voice")
+	}
+}
+
+func TestOwnership_ALateLeaveKeepsTheNextJoinWaiting(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.svc.mu.Lock()
+	h.svc.deferredJoins["insider"] = deferredJoin{gen: 1, channelID: openCh, app: appPhone, joinID: "j2"}
+	h.svc.mu.Unlock()
+
+	h.svc.LeaveVoice("insider", appPhone, openCh, "late", "j1")
+
+	h.svc.mu.Lock()
+	_, kept := h.svc.deferredJoins["insider"]
+	h.svc.mu.Unlock()
+	if !kept {
+		t.Fatal("a late leave of an earlier call cancelled the join waiting now")
+	}
+}
+
+// The old phone's call has no join id: a new app's re-assert never names it, so it is that app's lost
+// join — applied, not answered with a move into the old phone's channel.
+func TestOwnership_ALostJoinOverAnOldClientsCallIsApplied(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.join("insider", hiddenCh) // the old phone
+	h.log.reset()
+
+	h.joinAs("insider", openCh, appPC, ws.VoiceIntentReassert, "pc-1")
+
+	if st := h.svc.GetUserVoiceState("insider"); st == nil || st.ChannelID != openCh || st.OwnerApp != appPC {
+		t.Fatalf("the PC's join was not applied: %+v", st)
+	}
+	if n := countOp(h.log.toApp("insider", appPC), ws.OpVoiceForceMove); n != 0 {
+		t.Fatalf("the PC was sent into the old phone's channel %d times", n)
 	}
 }

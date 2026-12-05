@@ -65,6 +65,8 @@ export async function decideAfterVoiceDropOwned(params: {
   serverId: string | null;
   userId: string | null;
   channelId: string;
+  /** The call this app holds: one another device took over is answered as that device's. */
+  joinId: string | null;
   removedBySFU: boolean;
 }): Promise<VoiceDropAction> {
   const { ownership, channelId, removedBySFU } = params;
@@ -75,7 +77,7 @@ export async function decideAfterVoiceDropOwned(params: {
 
   let res;
   try {
-    res = await getVoiceSelf(INSTANCE_ID);
+    res = await getVoiceSelf(INSTANCE_ID, params.joinId);
   } catch {
     return legacy();
   }

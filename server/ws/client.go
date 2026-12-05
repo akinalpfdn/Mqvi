@@ -426,10 +426,10 @@ func (c *Client) handleVoiceLeave(event Event) {
 		}
 	}
 	// Bounded as over HTTP: the service keeps leave ids for a while.
-	if len(data.LeaveID) > models.MaxInstanceIDLength {
+	if len(data.LeaveID) > models.MaxInstanceIDLength || len(data.JoinID) > models.MaxInstanceIDLength {
 		return
 	}
-	c.hub.onVoiceLeave(c.userID, c.voiceApp, data.ChannelID, data.LeaveID)
+	c.hub.onVoiceLeave(c.userID, c.voiceApp, data.ChannelID, data.LeaveID, data.JoinID)
 }
 
 func (c *Client) handleVoiceActivity() {

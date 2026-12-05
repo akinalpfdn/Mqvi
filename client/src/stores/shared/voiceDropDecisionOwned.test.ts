@@ -21,6 +21,7 @@ const removal = {
   serverId: "srv1",
   userId: "me",
   channelId: "vc",
+  joinId: "j1",
   removedBySFU: true,
 };
 
@@ -58,10 +59,11 @@ describe("decideAfterVoiceDropOwned", () => {
     expect(await decideAfterVoiceDropOwned(plainDrop)).toEqual({ action: "drop" });
   });
 
-  it("should ask this app's question, naming the app", async () => {
+  // The call's join id lets the server answer a call another device took over, even after that device left.
+  it("should ask this app's question, naming the app and its call", async () => {
     serverSays({ owner: "this", channel_id: "vc" });
     await decideAfterVoiceDropOwned(removal);
-    expect(self).toHaveBeenCalledWith("app-1");
+    expect(self).toHaveBeenCalledWith("app-1", "j1");
   });
 
   it("should let the call go when another app of the user holds it", async () => {

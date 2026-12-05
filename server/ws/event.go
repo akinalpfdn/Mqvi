@@ -254,6 +254,8 @@ const (
 type VoiceLeaveData struct {
 	ChannelID string `json:"channel_id,omitempty"`
 	LeaveID   string `json:"leave_id,omitempty"`
+	// JoinID names the join of the call being left (VoiceJoinData.JoinID).
+	JoinID string `json:"join_id,omitempty"`
 }
 
 // VoiceReplacedData names the call the app no longer holds.

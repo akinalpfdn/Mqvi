@@ -22,13 +22,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LiveKitRoom, RoomAudioRenderer } from "@livekit/components-react";
 import { DisconnectReason, ExternalE2EEKeyProvider, LogLevel, setLogLevel } from "livekit-client";
 import type { AudioCaptureOptions, RoomOptions } from "livekit-client";
-import type { VoiceJoinIntent } from "../../types";
 
 setLogLevel(LogLevel.warn);
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { decideAfterVoiceDropOwned, type VoiceDropAction } from "../../stores/shared/voiceDropDecision";
 import { followVoiceMove } from "../../stores/shared/voiceMove";
+import { sendVoiceJoin } from "../../stores/shared/voiceJoin";
 import { announceVoiceLeave } from "../../stores/shared/voiceLeaveOutbox";
 import { RejoinBudget, REJOIN_WINDOW_MS, retryWhileOffline } from "../../stores/shared/voiceRejoin";
 import { useToastStore } from "../../stores/toastStore";
@@ -43,22 +43,7 @@ import { isCapacitor } from "../../utils/constants";
 
 /** Re-registers this app's call after a drop: never takes a call another app of the user holds. */
 function sendReassert(channelId: string) {
-  sendVoiceJoin(channelId, "reassert");
-}
-
-/**
- * A voice_join for this app's call. Mute, deafen and the call's join id go with it: a re-assert whose
- * join never reached the server is applied as that join.
- */
-function sendVoiceJoin(channelId: string, intent: VoiceJoinIntent) {
-  const { _wsSend, isMuted, isDeafened, voiceJoinId } = useVoiceStore.getState();
-  _wsSend?.("voice_join", {
-    channel_id: channelId,
-    is_muted: isMuted,
-    is_deafened: isDeafened,
-    intent,
-    ...(voiceJoinId ? { join_id: voiceJoinId } : {}),
-  });
+  sendVoiceJoin(useVoiceStore.getState()._wsSend, channelId, "reassert");
 }
 
 /** Gives a call up for good after a drop, and tells the server so others stop seeing the user in it. */
@@ -82,7 +67,7 @@ function settleWithoutRejoin(decision: VoiceDropAction, channelId: string): bool
       useVoiceStore.getState().handleVoiceReplaced(channelId);
       return true;
     case "move":
-      followVoiceMove(decision.target, (id) => sendVoiceJoin(id, "join"));
+      followVoiceMove(decision.target, (id) => sendVoiceJoin(useVoiceStore.getState()._wsSend, id, "join"));
       return true;
     case "rejoin":
       return false;
@@ -246,6 +231,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
             serverId: currentVoiceServerId,
             userId: useAuthStore.getState().user?.id ?? null,
             channelId: channelToRejoin,
+            joinId: useVoiceStore.getState().voiceJoinId,
             removedBySFU,
           }).then((decision) => {
             // The server's own signal (force disconnect / move / replaced) may have been handled meanwhile.
@@ -314,6 +300,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
           serverId: currentVoiceServerId,
           userId: useAuthStore.getState().user?.id ?? null,
           channelId: channelToRejoin,
+          joinId: useVoiceStore.getState().voiceJoinId,
           removedBySFU: true,
         })
           .then(async (decision) => {

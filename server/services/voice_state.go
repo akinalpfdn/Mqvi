@@ -153,8 +153,11 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		sameChannel = inVoice && existing.ChannelID == channelID
 	}
 	// A re-assert from an app whose call this is not — a device that lost it to another, coming back
-	// on a reconnect or after an SFU drop — takes nothing back. Only that app is told it lost it.
-	if req.intent == ws.VoiceIntentReassert && inVoice && !sameApp(existing.OwnerApp, req.app) {
+	// on a reconnect or after an SFU drop — takes nothing back. Only that app is told it lost it. The
+	// takeover is remembered: the other app may have left since, and the call that lost is not a join
+	// that never arrived.
+	if req.intent == ws.VoiceIntentReassert &&
+		((inVoice && !sameApp(existing.OwnerApp, req.app)) || s.wasReplacedLocked(userID, req.app, req.joinID)) {
 		s.emitToAppLocked(serverID, userID, req.app, ws.Event{
 			Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: channelID},
 		})
@@ -222,12 +225,13 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 			return serverID, nil
 		}
 
-		// Another app of the user joins elsewhere: the app that held the call is told first, in the
-		// old server's order, then the call ends there as any leave does.
-		if !sameApp(existing.OwnerApp, req.app) {
+		// Another app of the user joins elsewhere — a client before ownership too: the app that held
+		// the call is told first, in the old server's order, then the call ends there as any leave does.
+		if existing.OwnerApp != "" && existing.OwnerApp != req.app {
 			s.emitToAppLocked(oldServerID, userID, existing.OwnerApp, ws.Event{
 				Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: oldChannelID},
 			})
+			s.rememberReplacedLocked(userID, existing.OwnerApp, existing.JoinID, time.Now())
 		}
 		releasedInstance = s.removeVoiceStateLocked(existing, "")
 	}
@@ -321,10 +325,11 @@ func (s *voiceService) answerStaleReassertLocked(existing *models.VoiceState, in
 	return true
 }
 
-// sameJoin reports whether a re-assert naming joinID is about the call started by callJoinID. A side
-// with no id (a client or a call from before join ids) cannot tell, and is taken to be.
+// sameJoin reports whether a re-assert naming joinID is about the call started by callJoinID. A call
+// with no id was joined by a client before ownership, and is no named app's; a re-assert with none
+// cannot say, and is applied as the join it may be, as before join ids.
 func sameJoin(callJoinID, joinID string) bool {
-	return callJoinID == "" || joinID == "" || callJoinID == joinID
+	return joinID != "" && callJoinID == joinID
 }
 
 // takeOverLocked hands userID's call in its channel to the app req came from. What belongs to the
@@ -337,6 +342,7 @@ func (s *voiceService) takeOverLocked(state *models.VoiceState, req voiceJoinReq
 	s.emitToAppLocked(serverID, state.UserID, oldApp, ws.Event{
 		Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: state.ChannelID},
 	})
+	s.rememberReplacedLocked(state.UserID, oldApp, state.JoinID, time.Now())
 	s.leaveSharesLocked(state, serverID, state.ChannelID)
 
 	state.OwnerApp = req.app
@@ -405,35 +411,48 @@ func (s *voiceService) firstSightOfLeaveLocked(userID, leaveID string, now time.
 	return true
 }
 
-// LeaveVoice ends userID's call when app may act on it (see sameApp) and, if channelID is named, the
-// call is there. Anything else is a leave that arrived late — another app took the call over, or the
-// user moved on — and leaving then would end a call this app no longer has. leaveID is acted on once:
-// a leave comes over the websocket and over HTTP, and the copy arriving second — after the user came
-// straight back to the same channel — must not end the new call. A join still waiting to be decided
-// is left too, if it is this app's. Returns whether a call ended.
-func (s *voiceService) LeaveVoice(userID, app, channelID, leaveID string) bool {
+// LeaveVoice ends userID's call when app may act on it (see sameApp) and it is the call the leave
+// names: by joinID, which follows the call through a move, or — from a client before join ids — by
+// channelID if named. Anything else is a leave that arrived late — another app took the call over, or
+// the user moved on or joined again — and leaving then would end a call this app no longer has.
+// leaveID is acted on once: a leave comes over the websocket and over HTTP, and the copy arriving
+// second must not end a call made since. A join still waiting to be decided is left too, if it is the
+// one left. Returns whether a call ended.
+func (s *voiceService) LeaveVoice(userID, app, channelID, leaveID, joinID string) bool {
 	s.mu.Lock()
 	if !s.firstSightOfLeaveLocked(userID, leaveID, time.Now()) {
 		s.mu.Unlock()
 		return false
 	}
-	s.cancelDeferredJoinOfLocked(userID, app)
+	s.cancelDeferredJoinOfLocked(userID, app, joinID)
 	s.mu.Unlock()
 	left := s.leaveWhere(userID, models.VoiceEndLeft, func(st *models.VoiceState) bool {
-		return sameApp(st.OwnerApp, app) && (channelID == "" || st.ChannelID == channelID)
+		if !sameApp(st.OwnerApp, app) {
+			return false
+		}
+		if joinID != "" {
+			return st.JoinID == joinID
+		}
+		return channelID == "" || st.ChannelID == channelID
 	}, nil, nil)
-	if !left && channelID != "" {
-		log.Printf("[voice] leave ignored user=%s channel=%s: not this app's call there", userID, channelID)
+	if !left && (channelID != "" || joinID != "") {
+		log.Printf("[voice] leave ignored user=%s channel=%s: not this app's call", userID, channelID)
 	}
 	return left
 }
 
-// VoiceSelf is userID's call as app sees it.
-func (s *voiceService) VoiceSelf(userID, app string) models.VoiceSelf {
+// VoiceSelf is userID's call as app sees it. joinID is the call app holds: one another app of the user
+// took over is the other app's, whether or not that app is still in it. A call joined by a client
+// before ownership (no owner) is never a named app's — it would otherwise take it for its own and
+// follow it into another channel, connecting a second time under the same identity.
+func (s *voiceService) VoiceSelf(userID, app, joinID string) models.VoiceSelf {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	st, ok := s.states[userID]
 	if !ok {
+		if s.wasReplacedLocked(userID, app, joinID) {
+			return models.VoiceSelf{Owner: models.VoiceOwnerOther}
+		}
 		self := models.VoiceSelf{Owner: models.VoiceOwnerNone}
 		if e, ok := s.endedCalls[userID]; ok && time.Since(e.at) < voiceEndMemory {
 			self.Ended = e.kind
@@ -441,10 +460,51 @@ func (s *voiceService) VoiceSelf(userID, app string) models.VoiceSelf {
 		return self
 	}
 	owner := models.VoiceOwnerThis
-	if !sameApp(st.OwnerApp, app) {
+	if !sameApp(st.OwnerApp, app) || (st.OwnerApp == "" && app != "") {
 		owner = models.VoiceOwnerOther
 	}
 	return models.VoiceSelf{ChannelID: st.ChannelID, ServerID: st.ServerID, Owner: owner}
+}
+
+// replacedCallMemory is how long a call taken over by another app is remembered as lost by the app
+// that had it: a device can sleep through the takeover, and longer than any end is remembered.
+const replacedCallMemory = 24 * time.Hour
+
+// maxReplacedCalls bounds the takeovers kept per user; each of the user's apps needs only its last.
+const maxReplacedCalls = 8
+
+// replacedCall is a call another app of the user took from app: joinID is the call as app knew it.
+type replacedCall struct {
+	app    string
+	joinID string
+	at     time.Time
+}
+
+// rememberReplacedLocked records that app's call joinID went to another app. A call with no app or
+// join id (a client before ownership) cannot be named again, so there is nothing to keep. Caller
+// holds s.mu.
+func (s *voiceService) rememberReplacedLocked(userID, app, joinID string, now time.Time) {
+	if app == "" || joinID == "" {
+		return
+	}
+	kept := s.replacedCalls[userID]
+	if len(kept) >= maxReplacedCalls {
+		kept = kept[len(kept)-maxReplacedCalls+1:]
+	}
+	s.replacedCalls[userID] = append(kept, replacedCall{app: app, joinID: joinID, at: now})
+}
+
+// wasReplacedLocked reports whether app's call joinID was taken over by another app. Caller holds s.mu.
+func (s *voiceService) wasReplacedLocked(userID, app, joinID string) bool {
+	if app == "" || joinID == "" {
+		return false
+	}
+	for _, r := range s.replacedCalls[userID] {
+		if r.app == app && r.joinID == joinID && time.Since(r.at) < replacedCallMemory {
+			return true
+		}
+	}
+	return false
 }
 
 // voiceEndMemory is how long VoiceSelf remembers why a call ended: long enough for an app whose
@@ -458,7 +518,8 @@ type endedCall struct {
 	joinID string // the ended call's models.VoiceState.JoinID
 }
 
-// pruneEndedCallsLocked forgets ends, and leave ids, older than voiceEndMemory. Caller holds s.mu.
+// pruneEndedCallsLocked forgets ends and leave ids older than voiceEndMemory, and takeovers older than
+// replacedCallMemory. Caller holds s.mu.
 func (s *voiceService) pruneEndedCallsLocked(now time.Time) {
 	for userID, e := range s.endedCalls {
 		if now.Sub(e.at) >= voiceEndMemory {
@@ -473,6 +534,19 @@ func (s *voiceService) pruneEndedCallsLocked(now time.Time) {
 		}
 		if len(seen) == 0 {
 			delete(s.seenLeaves, userID)
+		}
+	}
+	for userID, calls := range s.replacedCalls {
+		kept := calls[:0]
+		for _, r := range calls {
+			if now.Sub(r.at) < replacedCallMemory {
+				kept = append(kept, r)
+			}
+		}
+		if len(kept) == 0 {
+			delete(s.replacedCalls, userID)
+		} else {
+			s.replacedCalls[userID] = kept
 		}
 	}
 }

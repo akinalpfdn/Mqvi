@@ -13,7 +13,7 @@ func joinWithoutApp(svc VoiceService, userID, username, displayName, avatarURL, 
 }
 
 func leaveWithoutApp(svc VoiceService, userID string) error {
-	svc.LeaveVoice(userID, "", "", "")
+	svc.LeaveVoice(userID, "", "", "", "")
 	return nil
 }
 

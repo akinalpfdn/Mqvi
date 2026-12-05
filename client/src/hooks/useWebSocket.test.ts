@@ -590,6 +590,6 @@ describe("useWebSocket voice messages", () => {
 
     act(() => result.current.sendVoiceLeave("old"));
 
-    expect(sentOps()).toContainEqual({ op: "voice_leave", d: { channel_id: "old" } });
+    expect(sentOps()).toContainEqual({ op: "voice_leave", d: { channel_id: "old", join_id: "j1" } });
   });
 });

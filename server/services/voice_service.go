@@ -94,12 +94,14 @@ type VoiceService interface {
 	// RecordMicHealth logs a client's report that its microphone died or came back. Fire-and-forget.
 	RecordMicHealth(userID string, report models.MicHealthReport)
 	// JoinVoice is a voice_join: a join takes the call over from another app of the user, a re-assert
-	// never does. LeaveVoice ends the call only for the app holding it, and only in channelID if named.
+	// never does. LeaveVoice ends the call only for the app holding it, and only the call joinID names
+	// (or, without one, the call in channelID if named).
 	// An empty app is a client that binds no call to an app, and keeps the rules from before ownership.
 	JoinVoice(join ws.VoiceJoin) error
-	LeaveVoice(userID, app, channelID, leaveID string) bool
+	LeaveVoice(userID, app, channelID, leaveID, joinID string) bool
 	// VoiceSelf is the user's call as one app of theirs sees it: where, and whether it is that app's.
-	VoiceSelf(userID, app string) models.VoiceSelf
+	// joinID is the call the app holds, if any.
+	VoiceSelf(userID, app, joinID string) models.VoiceSelf
 	// DisconnectUserFromServer and DisconnectUserFromChannel remove the user from voice only while
 	// they are still there — a caller acting on an earlier snapshot must not end a call elsewhere.
 	DisconnectUserFromServer(userID, serverID string) bool
@@ -223,6 +225,8 @@ type voiceService struct {
 	endedCalls map[string]endedCall
 	// userID -> leave id -> when first seen: a leave is acted on once (see LeaveVoice). Guarded by mu.
 	seenLeaves map[string]map[string]time.Time
+	// userID -> calls taken from one app of the user by another (see replacedCall). Guarded by mu.
+	replacedCalls map[string][]replacedCall
 
 	// userID -> the background try of a join that could not be decided (see deferJoin). Guarded by mu.
 	deferredJoins   map[string]deferredJoin
@@ -272,6 +276,7 @@ func NewVoiceService(
 		deferredJoins:      make(map[string]deferredJoin),
 		endedCalls:         make(map[string]endedCall),
 		seenLeaves:         make(map[string]map[string]time.Time),
+		replacedCalls:      make(map[string][]replacedCall),
 		joinRetryDelays:    defaultJoinRetryDelays,
 	}
 	s.egress = newVoiceEgress(hub, serverOnline, visibility, urlSigner, func(message string, metadata map[string]string) {
