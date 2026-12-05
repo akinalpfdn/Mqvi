@@ -1176,3 +1176,46 @@ func TestOwnership_AnotherAppsRe_assertKeepsThisAppsDeferredJoin(t *testing.T) {
 		t.Fatal("the phone's stale re-assert cancelled the PC's waiting join")
 	}
 }
+
+// A reloaded page recovers its call under the same join id; the call is later reaped (the laptop slept
+// past the grace). It was recorded as taken over: /voice/self said "another device", the re-assert was
+// refused and the user lost the call main would have set up again.
+func TestOwnership_ARecoveredCallReapedLaterIsSetUpAgain(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("insider", openCh, "page-1", ws.VoiceIntentJoin, "j1")
+	h.joinAs("insider", openCh, "page-2", ws.VoiceIntentJoin, "j1") // the reload's recovery
+	h.svc.mu.Lock()
+	h.svc.removeVoiceStateLocked(h.svc.states["insider"], models.VoiceEndReaped) // as the orphan sweep does
+	h.svc.mu.Unlock()
+	h.log.reset()
+
+	if got := h.svc.VoiceSelf("insider", "page-2", "j1"); got.Owner != models.VoiceOwnerNone || got.Ended != models.VoiceEndReaped {
+		t.Fatalf("self = %+v, want none, reaped", got)
+	}
+	h.joinAs("insider", openCh, "page-2", ws.VoiceIntentReassert, "j1")
+	if got := replacedTo(h, "insider", "page-2"); len(got) != 0 {
+		t.Fatalf("the re-assert was refused as taken over: %+v", got)
+	}
+	if got := h.owner("insider", "page-2"); got != models.VoiceOwnerThis {
+		t.Fatalf("the call was not set up again (owner %q)", got)
+	}
+}
+
+// The recovery raced an admin's move: the page follows the move under the same join id, which takes the
+// call over in place from the page it replaced — again the same call, not a takeover.
+func TestOwnership_ARecoveryFollowingAMoveKeepsItsCallItsOwn(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("wanderer", openCh, "page-1", ws.VoiceIntentJoin, "j1")
+	if err := h.svc.MoveUser(context.Background(), "admin", "wanderer", hiddenCh); err != nil {
+		t.Fatal(err)
+	}
+	h.joinAs("wanderer", openCh, "page-2", ws.VoiceIntentJoin, "j1")   // the recovery, answered with a move
+	h.joinAs("wanderer", hiddenCh, "page-2", ws.VoiceIntentJoin, "j1") // the move followed
+	h.svc.mu.Lock()
+	h.svc.removeVoiceStateLocked(h.svc.states["wanderer"], models.VoiceEndReaped)
+	h.svc.mu.Unlock()
+
+	if got := h.svc.VoiceSelf("wanderer", "page-2", "j1"); got.Owner != models.VoiceOwnerNone || got.Ended != models.VoiceEndReaped {
+		t.Fatalf("self = %+v, want none, reaped", got)
+	}
+}
