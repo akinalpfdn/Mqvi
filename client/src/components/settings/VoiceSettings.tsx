@@ -1,6 +1,6 @@
 /** VoiceSettings — Voice & Audio settings tab. All settings persisted via voiceStore + localStorage. */
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
 import type { InputMode } from "../../stores/voiceStore";
@@ -22,6 +22,7 @@ import vadGateWorkletPath from "../../audio/vadGateWorklet.js?url";
 import { sensitivityToThreshold } from "../../audio/micSensitivity";
 import { gtcrnSupportsSampleRate } from "../../audio/gtcrnSampleRate";
 import { useToastStore } from "../../stores/toastStore";
+import { useAudioDeviceStore } from "../../stores/audioDeviceStore";
 
 
 /** Segment order, quietest processing first. */
@@ -120,8 +121,21 @@ function VoiceSettings() {
 
 
   // ─── Local state ───
-  const [audioInputs, setAudioInputs] = useState<DeviceOption[]>([]);
-  const [audioOutputs, setAudioOutputs] = useState<DeviceOption[]>([]);
+  const allDevices = useAudioDeviceStore((s) => s.devices);
+  const audioInputs: DeviceOption[] = useMemo(
+    () =>
+      allDevices
+        .filter((d) => d.kind === "audioinput")
+        .map((d, i) => ({ deviceId: d.deviceId, label: d.label || `${t("inputDevice")} ${i + 1}` })),
+    [allDevices, t]
+  );
+  const audioOutputs: DeviceOption[] = useMemo(
+    () =>
+      allDevices
+        .filter((d) => d.kind === "audiooutput")
+        .map((d, i) => ({ deviceId: d.deviceId, label: d.label || `${t("outputDevice")} ${i + 1}` })),
+    [allDevices, t]
+  );
   const [isListeningKey, setIsListeningKey] = useState(false);
   const [listeningShortcut, setListeningShortcut] = useState<null | "mute" | "deafen">(null);
 
@@ -321,40 +335,10 @@ function VoiceSettings() {
   }, [noiseReductionMode]);
 
   // ─── Device enumeration ───
+  // Listed once for the app; opening settings lists nothing while a call runs.
   useEffect(() => {
-    async function loadDevices() {
-      try {
-        // Request mic permission first — labels are empty without it
-        await navigator.mediaDevices.getUserMedia({ audio: true })
-          .then((stream) => {
-            // Close stream immediately after getting permission
-            stream.getTracks().forEach((t) => t.stop());
-          })
-          .catch(() => {});
-
-        const devices = await navigator.mediaDevices.enumerateDevices();
-
-        const inputs: DeviceOption[] = devices
-          .filter((d) => d.kind === "audioinput")
-          .map((d, i) => ({
-            deviceId: d.deviceId,
-            label: d.label || `${t("inputDevice")} ${i + 1}`,
-          }));
-
-        const outputs: DeviceOption[] = devices
-          .filter((d) => d.kind === "audiooutput")
-          .map((d, i) => ({
-            deviceId: d.deviceId,
-            label: d.label || `${t("outputDevice")} ${i + 1}`,
-          }));
-
-        setAudioInputs(inputs);
-        setAudioOutputs(outputs);
-      } catch {}
-    }
-
-    loadDevices();
-  }, [t]);
+    void useAudioDeviceStore.getState().ensureListed();
+  }, []);
 
   // ─── Mute / Deafen shortcut rebind ───
   useEffect(() => {

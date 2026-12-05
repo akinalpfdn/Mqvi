@@ -8,8 +8,9 @@
 import { useEffect } from "react";
 import { RoomEvent, ConnectionState, Track } from "livekit-client";
 import type { LocalParticipant, Room } from "livekit-client";
-import { savedDeviceStatus } from "../utils/savedAudioDevice";
+import { capturesOSDefault, savedDeviceStatus } from "../utils/savedAudioDevice";
 import { useToastStore } from "../stores/toastStore";
+import { useAudioDeviceStore } from "../stores/audioDeviceStore";
 import i18n from "../i18n";
 
 /** Device ids that stand for "whatever the OS uses": LiveKit and the OS move them by themselves. */
@@ -18,6 +19,19 @@ function followsOS(deviceId: string): boolean {
 }
 
 export function useSavedAudioDevices(room: Room, localParticipant: LocalParticipant, inputDevice: string, outputDevice: string): void {
+  // The call has just opened the mic: device names are readable, and listing them now is part of
+  // connecting. Pickers opened during the call then list nothing.
+  useEffect(() => {
+    function listWhenConnected() {
+      if (room.state === ConnectionState.Connected) void useAudioDeviceStore.getState().refresh();
+    }
+    listWhenConnected();
+    room.on(RoomEvent.Connected, listWhenConnected);
+    return () => {
+      room.off(RoomEvent.Connected, listWhenConnected);
+    };
+  }, [room]);
+
   // switchActiveDevice stores the speaker on the Room, so tracks that arrive later play on it too.
   // LiveKit moves off a speaker that is unplugged by itself, and never onto one plugged in later.
   useEffect(() => {
@@ -63,10 +77,10 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
     };
   }, [room, outputDevice]);
 
-  // LiveKit leaves a call on the mic it began with. Not exact: a mic that later disappears must
-  // restart on the default, not fail. A muted mic takes the change when it is next unmuted. With no
-  // mic published yet (joined muted, push-to-talk not pressed) the switch still updates the Room's
-  // capture defaults, which are fixed when the call connects: the first unmute reads them.
+  // LiveKit leaves a call on the mic it began with, even on "Default" when the OS default changes.
+  // Not exact: a mic that later disappears must restart on the default, not fail. A muted mic takes
+  // a saved device when it is next unmuted. With no mic published yet (joined muted, push-to-talk not
+  // pressed) the switch still updates the Room's capture defaults, which the first unmute reads.
   useEffect(() => {
     // "Default" is stored as "": it must still move the call off a mic chosen before it.
     const target = inputDevice || "default";
@@ -80,10 +94,20 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
       const track = localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
       if (track) {
         if (followsOS(target)) {
-          // A mic asked for without a device, or as "default", already follows the OS.
           const asked = track.constraints.deviceId;
           const askedId = typeof asked === "string" ? asked : undefined;
-          if (asked === undefined || (askedId !== undefined && followsOS(askedId))) return;
+          if (asked === undefined || (askedId !== undefined && followsOS(askedId))) {
+            // Opened on the default, but still on the device that was the default then.
+            if (await capturesOSDefault(track.mediaStreamTrack)) return;
+            if (cancelled) return;
+            try {
+              // Same constraints ("default", processing); mute and the noise processor carry over.
+              await track.restartTrack();
+            } catch (err) {
+              console.error("[useSavedAudioDevices] Failed to move the mic to the new default:", err);
+            }
+            return;
+          }
         } else if ((await track.getDeviceId(false)) === target) {
           return;
         }
@@ -96,8 +120,14 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
       }
     }
 
+    // One at a time: plugging a headset in fires devicechange several times, and each check must see
+    // the mic the previous one left, or the mic restarts once per event.
+    let applying = Promise.resolve();
     function applyWhenConnected() {
-      if (room.state === ConnectionState.Connected) void applyInputDevice();
+      if (room.state !== ConnectionState.Connected) return;
+      applying = applying.then(applyInputDevice).catch((err: unknown) => {
+        console.error("[useSavedAudioDevices] Failed to apply the input device:", err);
+      });
     }
 
     applyWhenConnected();

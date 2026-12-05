@@ -6,11 +6,12 @@
  * Chevron expands a submenu to the right with the full device list.
  */
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useSettingsStore } from "../../stores/settingsStore";
+import { useAudioDeviceStore } from "../../stores/audioDeviceStore";
 
 type DeviceOption = {
   deviceId: string;
@@ -27,7 +28,7 @@ function AudioDevicePopup({ kind, anchorEl, onClose }: AudioDevicePopupProps) {
   const { t } = useTranslation("settings");
   const { t: tv } = useTranslation("voice");
   const popupRef = useRef<HTMLDivElement>(null);
-  const [devices, setDevices] = useState<DeviceOption[]>([]);
+  const allDevices = useAudioDeviceStore((s) => s.devices);
   const [showDeviceList, setShowDeviceList] = useState(false);
 
   const inputDevice = useVoiceStore((s) => s.inputDevice);
@@ -45,28 +46,21 @@ function AudioDevicePopup({ kind, anchorEl, onClose }: AudioDevicePopupProps) {
   const selectedDevice = kind === "input" ? inputDevice : outputDevice;
   const setDevice = kind === "input" ? setInputDevice : setOutputDevice;
 
-  // Load device list
+  // Listed once for the app; opening the picker lists nothing while a call runs.
   useEffect(() => {
-    async function load() {
-      try {
-        if (kind === "input") {
-          await navigator.mediaDevices.getUserMedia({ audio: true })
-            .then((stream) => stream.getTracks().forEach((t) => t.stop()))
-            .catch(() => {});
-        }
+    void useAudioDeviceStore.getState().ensureListed();
+  }, []);
 
-        const all = await navigator.mediaDevices.enumerateDevices();
-        const filtered = all
-          .filter((d) => d.kind === (kind === "input" ? "audioinput" : "audiooutput"))
-          .map((d, i) => ({
-            deviceId: d.deviceId,
-            label: d.label || `${kind === "input" ? t("inputDevice") : t("outputDevice")} ${i + 1}`,
-          }));
-        setDevices(filtered);
-      } catch {}
-    }
-    load();
-  }, [kind, t]);
+  const devices: DeviceOption[] = useMemo(
+    () =>
+      allDevices
+        .filter((d) => d.kind === (kind === "input" ? "audioinput" : "audiooutput"))
+        .map((d, i) => ({
+          deviceId: d.deviceId,
+          label: d.label || `${kind === "input" ? t("inputDevice") : t("outputDevice")} ${i + 1}`,
+        })),
+    [allDevices, kind, t]
+  );
 
   // Find active device label
   const activeDevice = devices.find((d) => d.deviceId === selectedDevice)
