@@ -370,7 +370,7 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 	})
 
 	// Timer transitions AFTER the state-update broadcasts — matches the
-	// state-update-then-timer ordering of JoinChannel/LeaveChannel so clients
+	// state-update-then-timer ordering of JoinVoice/LeaveVoice so clients
 	// process the move (and any ephemeral-chat wipe) before the timer changes.
 	if s.countInChannelLocked(sourceChannelID) == 0 {
 		s.stopChannelTimerLocked(sourceChannelID, sourceServerID, targetUserID)

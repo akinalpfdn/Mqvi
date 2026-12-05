@@ -559,3 +559,117 @@ func TestOwnership_LeaveIDsAreBoundedAndForgotten(t *testing.T) {
 		t.Fatal("leave ids outlived voiceEndMemory")
 	}
 }
+
+// ─── A re-assert from an app that was away ───
+//
+// An app's socket comes back and it re-asserts the channel it thinks it is in, before it hears
+// anything. A re-assert treated as a join moved a user back out of a channel an admin moved them to,
+// and set up again a call an admin, or the user, had ended.
+
+func TestOwnership_ARe_assertAfterAMoveFollowsTheMove(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinFrom("wanderer", openCh, appPhone, ws.VoiceIntentJoin)
+	if err := h.svc.MoveUser(context.Background(), "admin", "wanderer", hiddenCh); err != nil {
+		t.Fatal(err)
+	}
+	h.log.reset() // the move signal went to the app's dead socket
+
+	h.joinFrom("wanderer", openCh, appPhone, ws.VoiceIntentReassert)
+
+	if got := h.svc.VoiceSelf("wanderer", appPhone).ChannelID; got != hiddenCh {
+		t.Fatalf("the re-assert put the user in %q, want them left in %q", got, hiddenCh)
+	}
+	var moves []ws.VoiceForceMoveData
+	for _, e := range h.log.toApp("wanderer", appPhone) {
+		if e.Op == ws.OpVoiceForceMove {
+			moves = append(moves, e.Data.(ws.VoiceForceMoveData))
+		}
+	}
+	if len(moves) != 1 || moves[0].ChannelID != hiddenCh || moves[0].ServerID != audServer {
+		t.Fatalf("the app was told %+v, want one move to %s", moves, hiddenCh)
+	}
+	if events := h.log.to("member"); len(events) != 0 {
+		t.Fatalf("the channel the user was moved out of was sent %s", opsOf(events))
+	}
+}
+
+func TestOwnership_ARe_assertAfterAnEndOnPurposeStaysEnded(t *testing.T) {
+	ends := map[string]func(h *audienceHarness){
+		"removed by an admin": func(h *audienceHarness) {
+			if err := h.svc.AdminDisconnectUser(context.Background(), "admin", "member"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"left by the user": func(h *audienceHarness) { h.svc.LeaveVoice("member", "", "", "") },
+	}
+	for name, end := range ends {
+		h := newAudienceHarness(t)
+		h.joinFrom("member", openCh, appPhone, ws.VoiceIntentJoin)
+		end(h)
+		h.log.reset()
+
+		h.joinFrom("member", openCh, appPhone, ws.VoiceIntentReassert)
+
+		if got := h.owner("member", appPhone); got != models.VoiceOwnerNone {
+			t.Fatalf("%s: the re-assert set the call up again (owner %q)", name, got)
+		}
+		if n := countOp(h.log.toApp("member", appPhone), ws.OpVoiceForceDisconnect); n != 1 {
+			t.Fatalf("%s: the app was told to drop the call %d times, want 1", name, n)
+		}
+		if events := h.log.to("insider"); len(events) != 0 {
+			t.Fatalf("%s: the channel was sent %s", name, opsOf(events))
+		}
+
+		// Joining again is a new call, as any join is.
+		h.joinFrom("member", openCh, appPhone, ws.VoiceIntentJoin)
+		if got := h.owner("member", appPhone); got != models.VoiceOwnerThis {
+			t.Fatalf("%s: a join after the end left owner %q, want this", name, got)
+		}
+	}
+}
+
+// What the April 2026 fix keeps: a call the server dropped without anyone asking — reaped as
+// abandoned, or lost to a restart — is set up again by the app that still has it.
+func TestOwnership_ARe_assertSetsUpACallTheServerDropped(t *testing.T) {
+	cases := map[string]endedCall{
+		"reaped":              {kind: models.VoiceEndReaped, at: time.Now()},
+		"ended long ago":      {kind: models.VoiceEndRemoved, at: time.Now().Add(-voiceEndMemory)},
+		"unknown (a restart)": {},
+	}
+	for name, ended := range cases {
+		h := newAudienceHarness(t)
+		if ended.kind != "" {
+			h.svc.mu.Lock()
+			h.svc.endedCalls["member"] = ended
+			h.svc.mu.Unlock()
+		}
+
+		h.joinFrom("member", openCh, appPhone, ws.VoiceIntentReassert)
+
+		if got := h.svc.VoiceSelf("member", appPhone); got.Owner != models.VoiceOwnerThis || got.ChannelID != openCh {
+			t.Fatalf("%s: self = %+v, want the call back in %s", name, got, openCh)
+		}
+	}
+}
+
+// A client released before ownership names no app (see ws.Client.voiceApp), so a reload — a new page —
+// still mutes and leaves the call the old page joined. Bound to the old page, both were ignored.
+func TestOwnership_AnOldClientAfterAReloadStillMutesAndLeaves(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.join("member", openCh) // the page that joined
+	h.join("member", openCh) // the reloaded page re-registering it
+	muted := true
+
+	if err := updateWithoutApp(h.svc, "member", &muted, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.svc.GetUserVoiceState("member"); st == nil || !st.IsMuted {
+		t.Fatalf("the reloaded page's mute was not applied: %+v", st)
+	}
+	if err := leaveWithoutApp(h.svc, "member"); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.svc.GetUserVoiceState("member"); st != nil {
+		t.Fatalf("the reloaded page's leave was ignored: still in %s", st.ChannelID)
+	}
+}

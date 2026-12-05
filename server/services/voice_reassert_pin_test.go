@@ -16,7 +16,7 @@ func TestReassert_KeepsTheSessionAndTellsNoOne(t *testing.T) {
 	h.join("member", openCh)
 
 	muted, deafened, streaming, quality := true, true, true, "1080p"
-	if err := h.svc.UpdateState("insider", &muted, &deafened, &streaming, &quality); err != nil {
+	if err := updateWithoutApp(h.svc, "insider", &muted, &deafened, &streaming, &quality); err != nil {
 		t.Fatal(err)
 	}
 	serverDeafen := true
@@ -31,7 +31,7 @@ func TestReassert_KeepsTheSessionAndTellsNoOne(t *testing.T) {
 	h.log.reset()
 
 	// As the app sends it after a reconnect: its own flags, which the server's record outranks.
-	if err := h.svc.JoinChannel("insider", "insider", "insider", "", openCh, false, false); err != nil {
+	if err := joinWithoutApp(h.svc, "insider", "insider", "insider", "", openCh, false, false); err != nil {
 		t.Fatal(err)
 	}
 

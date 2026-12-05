@@ -140,8 +140,8 @@ export async function handleSystemEvent(
       // the Hub (WS). Without re-registering voice_join, the backend removes our
       // voice state after 35s of WS absence — even if LiveKit audio is flowing.
       //
-      // Server's JoinChannel has a same-channel rejoin path that silently refreshes
-      // state without any broadcast (no leave/join sounds). Safe to always send.
+      // A re-assert of the call still there refreshes it silently (no leave/join sounds). One the
+      // server moved or ended while the socket was down is answered with a move or a disconnect.
       {
         const voiceState = useVoiceStore.getState();
         const previousChannel = voiceState.currentVoiceChannelId;

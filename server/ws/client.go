@@ -69,6 +69,11 @@ type Client struct {
 	// back on a new socket" from "another tab of the same install". Empty for older clients.
 	instanceID string
 
+	// voiceApp is instanceID when the client binds its voice call to the app (it says so with
+	// voice_ownership=1), empty otherwise. A client released before that sends an instance_id too,
+	// new on every page load, and bound by it a reload would leave its call to a page that is gone.
+	voiceApp string
+
 	// The claim is immutable, but registration is checked at disconnect: VoIP token sync can
 	// finish after the handshake. Freezing the verdict there cuts off healthy background calls.
 	nativeMedia   bool
@@ -395,7 +400,7 @@ func (c *Client) handleVoiceJoin(event Event) {
 			ChannelID:   data.ChannelID,
 			IsMuted:     data.IsMuted,
 			IsDeafened:  data.IsDeafened,
-			App:         c.instanceID,
+			App:         c.voiceApp,
 			Intent:      data.Intent,
 		}) {
 			// This connection only: another device of the same user may be in voice legitimately.
@@ -415,7 +420,11 @@ func (c *Client) handleVoiceLeave(event Event) {
 			return
 		}
 	}
-	c.hub.onVoiceLeave(c.userID, c.instanceID, data.ChannelID, data.LeaveID)
+	// Bounded as over HTTP: the service keeps leave ids for a while.
+	if len(data.LeaveID) > models.MaxInstanceIDLength {
+		return
+	}
+	c.hub.onVoiceLeave(c.userID, c.voiceApp, data.ChannelID, data.LeaveID)
 }
 
 func (c *Client) handleVoiceActivity() {
@@ -436,7 +445,7 @@ func (c *Client) handleVoiceStateUpdate(event Event) {
 	}
 
 	if c.hub.onVoiceStateUpdate != nil {
-		c.hub.onVoiceStateUpdate(c.userID, c.instanceID, data.IsMuted, data.IsDeafened, data.IsStreaming, data.ShareQuality)
+		c.hub.onVoiceStateUpdate(c.userID, c.voiceApp, data.IsMuted, data.IsDeafened, data.IsStreaming, data.ShareQuality)
 	}
 }
 

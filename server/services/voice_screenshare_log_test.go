@@ -111,7 +111,7 @@ func TestScreenShareToken_SuccessWritesNothing(t *testing.T) {
 	if _, err := svc.GenerateToken(context.Background(), "u1", "alice", "Alice", "ch1"); err != nil {
 		t.Fatalf("voice token: %v", err)
 	}
-	if err := svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false); err != nil {
+	if err := joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false); err != nil {
 		t.Fatalf("join: %v", err)
 	}
 
@@ -159,7 +159,7 @@ func TestScreenShareToken_RefusalIsRecordedWithACause(t *testing.T) {
 // all — so the row has to tell them apart rather than collapsing both into one code.
 func TestScreenShareToken_DistinguishesWrongChannelFromNoChannel(t *testing.T) {
 	svc, logger := voiceServiceWithLogger()
-	if err := svc.JoinChannel("u1", "alice", "Alice", "", "ch1", false, false); err != nil {
+	if err := joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false); err != nil {
 		t.Fatalf("join: %v", err)
 	}
 

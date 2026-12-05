@@ -82,14 +82,6 @@ func (s *voiceService) serverSnapshotLocked(serverID string) voiceSnapshot {
 	return snap
 }
 
-// JoinChannel is a join from a client that names no app: the rules from before ownership.
-func (s *voiceService) JoinChannel(userID, username, displayName, avatarURL, channelID string, isMuted, isDeafened bool) error {
-	return s.JoinVoice(ws.VoiceJoin{
-		UserID: userID, Username: username, DisplayName: displayName, AvatarURL: avatarURL,
-		ChannelID: channelID, IsMuted: isMuted, IsDeafened: isDeafened,
-	})
-}
-
 func (s *voiceService) JoinVoice(join ws.VoiceJoin) error {
 	req := voiceJoinRequest{
 		userID: join.UserID, username: join.Username, displayName: join.DisplayName, avatarURL: join.AvatarURL,
@@ -168,6 +160,11 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		})
 		s.mu.Unlock()
 		log.Printf("[voice] re-assert refused user=%s channel=%s: the call belongs to another app", userID, channelID)
+		return serverID, nil
+	}
+	if req.intent == ws.VoiceIntentReassert && !sameChannel && s.answerStaleReassertLocked(existing, inVoice, req, serverID) {
+		s.mu.Unlock()
+		log.Printf("[voice] re-assert refused user=%s channel=%s: the call was moved or ended meanwhile", userID, channelID)
 		return serverID, nil
 	}
 	if !sameChannel {
@@ -291,6 +288,29 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 	return serverID, nil
 }
 
+// answerStaleReassertLocked handles a re-assert of a call that is not in the channel it names, from the
+// app holding it: the app was away while the server moved or ended the call, and taking it back would
+// undo a move or a kick. A moved call is followed, one ended by a leave or a removal stays ended — the
+// app is told either way, as the signal it missed is gone. A call the server reaped, or never heard of
+// (it restarted), is set up again. Reports whether the re-assert was answered here. Caller holds s.mu.
+func (s *voiceService) answerStaleReassertLocked(existing *models.VoiceState, inVoice bool, req voiceJoinRequest, serverID string) bool {
+	if inVoice {
+		s.emitToAppLocked(existing.ServerID, req.userID, req.app, ws.Event{
+			Op: ws.OpVoiceForceMove,
+			Data: ws.VoiceForceMoveData{
+				ChannelID: existing.ChannelID, ServerID: existing.ServerID, ChannelName: existing.ChannelName,
+			},
+		})
+		return true
+	}
+	ended, ok := s.endedCalls[req.userID]
+	if !ok || ended.kind == models.VoiceEndReaped || time.Since(ended.at) >= voiceEndMemory {
+		return false
+	}
+	s.emitToAppLocked(serverID, req.userID, req.app, ws.Event{Op: ws.OpVoiceForceDisconnect})
+	return true
+}
+
 // takeOverLocked hands userID's call in its channel to the app req came from. What belongs to the
 // device goes with the old app: its mute and deafen (the new app's own are taken from the join), and
 // its screen share — viewers included, as when a streamer leaves. What the server decided stays: a
@@ -336,12 +356,6 @@ func (s *voiceService) joined(userID, serverID string) {
 	if s.onJoined != nil {
 		s.onJoined(userID, serverID)
 	}
-}
-
-// LeaveChannel is a leave from a client that names no app or call: whatever call the user is in.
-func (s *voiceService) LeaveChannel(userID string) error {
-	s.LeaveVoice(userID, "", "", "")
-	return nil
 }
 
 // maxSeenLeaves bounds the leave ids kept per user; an honest app has one or two in flight.
@@ -584,11 +598,6 @@ func (s *voiceService) leaveSharesLocked(state *models.VoiceState, serverID, cha
 			}, userID)
 		}
 	}
-}
-
-// UpdateState is a state update from a client that names no app.
-func (s *voiceService) UpdateState(userID string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) error {
-	return s.UpdateStateFrom(userID, "", isMuted, isDeafened, isStreaming, shareQuality)
 }
 
 // UpdateStateFrom applies an app's own mute, deafen and share to the user's call — only when the call

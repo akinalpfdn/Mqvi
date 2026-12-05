@@ -156,14 +156,14 @@ func TestVoiceEgress_DeliversInOrderThroughTheQueue(t *testing.T) {
 	)
 
 	yes, no := true, false
-	if err := svc.JoinChannel("u1", "u1", "u1", "", openCh, false, false); err != nil {
+	if err := joinWithoutApp(svc, "u1", "u1", "u1", "", openCh, false, false); err != nil {
 		t.Fatal(err)
 	}
 	for range 20 {
-		_ = svc.UpdateState("u1", &yes, nil, nil, nil)
-		_ = svc.UpdateState("u1", &no, nil, nil, nil)
+		_ = updateWithoutApp(svc, "u1", &yes, nil, nil, nil)
+		_ = updateWithoutApp(svc, "u1", &no, nil, nil, nil)
 	}
-	_ = svc.LeaveChannel("u1")
+	_ = leaveWithoutApp(svc, "u1")
 
 	want := 1 + 1 + 40 + 1 + 1 // join, timer start, 40 updates, leave, timer stop
 	waitFor(t, "every event", func() bool { return len(log.to("watcher")) == want })

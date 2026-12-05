@@ -93,11 +93,9 @@ type VoiceService interface {
 	RecordNoiseReductionFailure(userID, channelID, engine, reason, detail string)
 	// RecordMicHealth logs a client's report that its microphone died or came back. Fire-and-forget.
 	RecordMicHealth(userID string, report models.MicHealthReport)
-	// JoinChannel and LeaveChannel are a client that names no app (the rules from before ownership).
-	JoinChannel(userID, username, displayName, avatarURL, channelID string, isMuted, isDeafened bool) error
-	LeaveChannel(userID string) error
 	// JoinVoice is a voice_join: a join takes the call over from another app of the user, a re-assert
 	// never does. LeaveVoice ends the call only for the app holding it, and only in channelID if named.
+	// An empty app is a client that binds no call to an app, and keeps the rules from before ownership.
 	JoinVoice(join ws.VoiceJoin) error
 	LeaveVoice(userID, app, channelID, leaveID string) bool
 	// VoiceSelf is the user's call as one app of theirs sees it: where, and whether it is that app's.
@@ -106,8 +104,8 @@ type VoiceService interface {
 	// they are still there — a caller acting on an earlier snapshot must not end a call elsewhere.
 	DisconnectUserFromServer(userID, serverID string) bool
 	DisconnectUserFromChannel(userID, channelID string) bool
-	UpdateState(userID string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) error
-	// UpdateStateFrom is UpdateState from one app, applied only to that app's call.
+	// UpdateStateFrom applies an app's mute, deafen and share to the user's call, only if it is that
+	// app's. An empty app is a client that binds no call to an app.
 	UpdateStateFrom(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) error
 	UpdateUserProfile(userID, username, displayName, avatarURL string)
 	GetChannelParticipants(channelID string) []models.VoiceState

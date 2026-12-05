@@ -87,10 +87,8 @@ export async function handleVoiceEvent(
       const selfEntry = syncData.states.find((s) => s.user_id === myId);
 
       if (myVoiceChannel) {
-        // Client thinks it's in voice — re-assert if server doesn't agree.
-        // Server's JoinChannel has a same-channel rejoin path that silently
-        // refreshes state (no broadcast, no leave/join sounds). Always safe
-        // to re-assert regardless of LiveKit connection state.
+        // Client thinks it's in voice — re-assert if server doesn't agree. A re-assert of the call
+        // still there refreshes it silently (no broadcast, no leave/join sounds).
         const matches = selfEntry?.channel_id === myVoiceChannel;
         if (!matches && !vs.serverVoiceOwnership) {
           ctx.sendVoiceJoin(myVoiceChannel, "reassert");

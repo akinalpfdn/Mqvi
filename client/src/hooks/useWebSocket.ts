@@ -439,6 +439,8 @@ export function useWebSocket() {
         const heldCall = useP2PCallStore.getState()._adoptCandidate?.callId;
         socket = new WebSocket(
           `${WS_URL}?token=${token}&device_id=${encodeURIComponent(getDeviceId())}&instance_id=${INSTANCE_ID}` +
+            // This app's voice call is bound to INSTANCE_ID; a client that does not say so keeps the old rules.
+            "&voice_ownership=1" +
             // iOS call media is native and outlives this page's suspension in the background.
             (getCapacitorPlatform() === "ios" ? "&native_media=1" : "") +
             // A call the previous page left running, which this page is about to take over.

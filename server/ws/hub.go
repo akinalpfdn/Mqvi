@@ -134,7 +134,7 @@ type VoiceJoin struct {
 	ChannelID   string
 	IsMuted     bool
 	IsDeafened  bool
-	// App is the sending connection's instance_id; empty for clients that send none.
+	// App is the sending app (Client.voiceApp); empty for a client that does not bind calls to apps.
 	App string
 	// Intent is VoiceIntentJoin or VoiceIntentReassert; empty is a join.
 	Intent string
@@ -151,7 +151,7 @@ type VoiceLeaveCallback func(userID, app, channelID, leaveID string)
 
 // VoiceStateUpdateCallback — user toggled mute/deafen/stream.
 // Nil pointers mean "no change" (partial update).
-// app is the sending connection's running app: only the app holding the call may change it.
+// app is the sending app (Client.voiceApp): only the app holding the call may change it.
 type VoiceStateUpdateCallback func(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string)
 
 // PresenceManualUpdateCallback — user's visible presence changed (a pick, an auto-idle flip, or a

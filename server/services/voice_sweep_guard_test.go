@@ -130,7 +130,7 @@ func livekitErrorStub(t *testing.T, code string, status int) *httptest.Server {
 	return srv
 }
 
-// putInVoice seats a user directly, bypassing JoinChannel: these tests are about the sweeps, and a
+// putInVoice seats a user directly, bypassing JoinVoice: these tests are about the sweeps, and a
 // real join would drag broadcast and timer behaviour into assertions that are not about them.
 func putInVoice(s *voiceService, userID, channelID string) {
 	s.mu.Lock()

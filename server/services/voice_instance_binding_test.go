@@ -744,7 +744,7 @@ func TestTeardown_DoesNotReclaimTheChannelItJustReleased(t *testing.T) {
 	s.states["u1"] = &models.VoiceState{UserID: "u1", ChannelID: "chan1", ServerID: "srv1"}
 	s.mu.Unlock()
 
-	// Exactly what LeaveChannel does: drop the state, release, then tear down off the lock.
+	// Exactly what LeaveVoice does: drop the state, release, then tear down off the lock.
 	s.mu.Lock()
 	delete(s.states, "u1")
 	released := s.cleanupRoomPassphraseIfEmpty("chan1")
@@ -1066,7 +1066,7 @@ func TestPendingJoin_ClearedOnceTheJoinLands(t *testing.T) {
 
 // ── Wiring: the mechanism above is only worth anything if the real paths use it ────────────────
 
-// tokenHarness drives GenerateToken and JoinChannel for real, rather than poking the helpers
+// tokenHarness drives GenerateToken and JoinVoice for real, rather than poking the helpers
 // directly. Testing the mechanism proves it works; only this proves it is switched on.
 func tokenHarness(t *testing.T, perms models.Permission) (*voiceService, *uniqueInstanceGetter) {
 	t.Helper()
@@ -1126,7 +1126,7 @@ func TestJoinChannel_ClearsTheMarkerTheTokenLeft(t *testing.T) {
 	if _, err := s.GenerateToken(context.Background(), "u1", "u", "", "chan1"); err != nil {
 		t.Fatalf("token: %v", err)
 	}
-	if err := s.JoinChannel("u1", "u", "", "", "chan1", false, false); err != nil {
+	if err := joinWithoutApp(s, "u1", "u", "", "", "chan1", false, false); err != nil {
 		t.Fatalf("join: %v", err)
 	}
 

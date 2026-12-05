@@ -98,7 +98,7 @@ func (staleCache) ResolveChannelPermissionsFresh(context.Context, string, string
 }
 
 func join(svc *voiceService, userID, channelID string) error {
-	return svc.JoinChannel(userID, "name-"+userID, "", "", channelID, false, false)
+	return joinWithoutApp(svc, userID, "name-"+userID, "", "", channelID, false, false)
 }
 
 // ─── Attack paths ───

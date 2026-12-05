@@ -578,6 +578,13 @@ describe("useWebSocket voice messages", () => {
     expect(forgetVoiceLeave).toHaveBeenCalledTimes(1);
   });
 
+  // Without it the server reads this app's voice messages as a client from before ownership.
+  it("should tell the server it binds its call to this app", async () => {
+    await connect();
+
+    expect(new URL(latest().url).searchParams.get("voice_ownership")).toBe("1");
+  });
+
   it("should name the call a channel switch leaves", async () => {
     const { result } = await connect();
 
