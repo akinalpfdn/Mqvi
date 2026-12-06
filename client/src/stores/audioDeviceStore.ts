@@ -1,7 +1,9 @@
 /**
- * The machine's audio devices, listed once and again when they change. Device pickers read this and
- * list nothing themselves: listing devices, and the throwaway mic opened for their names, while a call
- * ran disturbed its audio on macOS for half a second (a Bluetooth headset most of all).
+ * The machine's audio devices. Device pickers read this and list nothing themselves. Opening a picker
+ * during a call used to open a throwaway mic for the names and list the devices, and the call's audio
+ * broke up for half a second on macOS (a Bluetooth headset most of all); which of the two did it was
+ * not measured. During a call the list is therefore read again only when the devices change (and by
+ * the call itself); outside one, on every open.
  */
 import { create } from "zustand";
 import { useVoiceStore } from "./voiceStore";
@@ -14,8 +16,11 @@ type AudioDeviceStore = {
   devices: AudioDevice[];
   /** Whether the store follows devicechange already. */
   isListening: boolean;
-  /** Lists the devices unless they are listed with their names already. */
-  ensureListed: () => Promise<void>;
+  /**
+   * Lists the devices for a picker: during a call only if they are not listed with their names yet.
+   * Outside a call, a picker that offers mics opens one first when the names are hidden (no permission yet).
+   */
+  ensureListed: (openMicForNames: boolean) => Promise<void>;
   /** Lists the devices again: they changed, or a call opened the mic and their names are readable. */
   refresh: () => Promise<void>;
 };
@@ -38,6 +43,7 @@ export const useAudioDeviceStore = create<AudioDeviceStore>((set, get) => {
     isListening: false,
 
     refresh: async () => {
+      if (!navigator.mediaDevices) return;
       listenForChanges();
       try {
         const all = await navigator.mediaDevices.enumerateDevices();
@@ -51,14 +57,18 @@ export const useAudioDeviceStore = create<AudioDeviceStore>((set, get) => {
       }
     },
 
-    ensureListed: async () => {
+    ensureListed: async (openMicForNames) => {
+      // Served over plain http there is no media API at all.
+      if (!navigator.mediaDevices) return;
       const { devices } = get();
-      if (devices.length > 0 && devices.every((d) => d.label)) {
-        listenForChanges();
+      const named = devices.length > 0 && devices.every((d) => d.label);
+      if (inCall()) {
+        if (named) listenForChanges();
+        else await get().refresh();
         return;
       }
-      // Names stay hidden until the mic was opened once. Never during a call: that is the disturbance.
-      if (!inCall()) {
+      // Names stay hidden until the mic was opened once.
+      if (!named && openMicForNames) {
         await navigator.mediaDevices
           .getUserMedia({ audio: true })
           .then((stream) => stream.getTracks().forEach((t) => t.stop()))

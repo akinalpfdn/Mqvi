@@ -2,6 +2,7 @@
 
 import { fetchIceServers } from "../api/calls";
 import type { P2PCallType } from "../types";
+import { micDeviceConstraint } from "../utils/savedAudioDevice";
 import type {
   CallEngineEvents,
   CallEngineStart,
@@ -37,24 +38,41 @@ async function openCamera(facing: CameraFacing): Promise<MediaStreamTrack | null
   }
 }
 
-/** The call's microphone: the one chosen in voice settings when it is there, otherwise any. */
-function microphoneConstraints(inputDevice: string): MediaTrackConstraints {
+/**
+ * The call's microphone: the one chosen in voice settings, exactly, when the browser lists it;
+ * otherwise the system default (see micDeviceConstraint — asked for as a preference, Chrome opens the
+ * system default whichever mic was named).
+ */
+async function microphoneConstraints(inputDevice: string): Promise<MediaTrackConstraints> {
+  const devices = inputDevice ? await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]) : [];
+  const deviceId = micDeviceConstraint(devices, inputDevice);
   return {
     channelCount: 1,
     echoCancellation: true,
     noiseSuppression: true,
     autoGainControl: true,
-    ...(inputDevice ? { deviceId: { ideal: inputDevice } } : {}),
+    ...(deviceId ? { deviceId } : {}),
   };
 }
 
+/** Opens the call's media; a chosen mic that is listed but will not open gives way to the default. */
+async function openWithMicrophone(audio: MediaTrackConstraints, video: MediaTrackConstraints | false): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio, video });
+  } catch (err) {
+    if (!audio.deviceId) throw err;
+    console.warn("[p2p] The chosen microphone did not open, using the default:", err);
+    const anyMicrophone = { ...audio };
+    delete anyMicrophone.deviceId;
+    return navigator.mediaDevices.getUserMedia({ audio: anyMicrophone, video });
+  }
+}
+
 async function getMediaStream(callType: P2PCallType, inputDevice: string): Promise<MediaStream> {
-  return navigator.mediaDevices.getUserMedia({
-    audio: microphoneConstraints(inputDevice),
-    video: callType === "video"
-      ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }
-      : false,
-  });
+  return openWithMicrophone(
+    await microphoneConstraints(inputDevice),
+    callType === "video" ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } : false
+  );
 }
 
 /** How long a screen share waits for the renegotiation that adds its video. */
@@ -574,7 +592,7 @@ export class WebCallEngine implements CallMediaEngine {
     if (this.closed) return;
     let replacement: MediaStreamTrack | undefined;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: microphoneConstraints(this.inputDevice()) });
+      const stream = await openWithMicrophone(await microphoneConstraints(this.inputDevice()), false);
       replacement = stream.getAudioTracks()[0];
     } catch (err) {
       console.error("[p2p] No microphone to replace the one that went away:", err);

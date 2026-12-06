@@ -46,10 +46,10 @@ function AudioDevicePopup({ kind, anchorEl, onClose }: AudioDevicePopupProps) {
   const selectedDevice = kind === "input" ? inputDevice : outputDevice;
   const setDevice = kind === "input" ? setInputDevice : setOutputDevice;
 
-  // Listed once for the app; opening the picker lists nothing while a call runs.
+  // Read from the app's list; during a call, opening the picker lists nothing.
   useEffect(() => {
-    void useAudioDeviceStore.getState().ensureListed();
-  }, []);
+    void useAudioDeviceStore.getState().ensureListed(kind === "input");
+  }, [kind]);
 
   const devices: DeviceOption[] = useMemo(
     () =>

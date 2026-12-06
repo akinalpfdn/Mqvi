@@ -12,6 +12,7 @@ import {
   type ShortcutBinding,
 } from "../../stores/slices/voiceSettingsSlice";
 import { isElectron } from "../../utils/constants";
+import { micDeviceConstraint } from "../../utils/savedAudioDevice";
 import { RnnoiseWorkletNode, loadRnnoise, GtcrnWorkletNode, loadGtcrn } from "@sapphi-red/web-noise-suppressor";
 import rnnoiseWorkletPath from "@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url";
 import rnnoiseWasmPath from "@sapphi-red/web-noise-suppressor/rnnoise.wasm?url";
@@ -155,13 +156,15 @@ function VoiceSettings() {
 
   const startMicTest = useCallback(async () => {
     try {
-      // Match real voice pipeline constraints (browser AGC + AEC + NS)
+      // Match real voice pipeline constraints (browser AGC + AEC + NS) and the call's device rule: the
+      // chosen mic exactly when it is listed, otherwise the default (see micDeviceConstraint).
+      const listed = inputDevice ? await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]) : [];
+      const deviceId = micDeviceConstraint(listed, inputDevice);
       const audioConstraints: MediaTrackConstraints = {
         noiseSuppression: true,
         autoGainControl: true,
         echoCancellation: true,
-        // Not exact, like the call: a saved mic that is not plugged in tests the default instead of failing.
-        ...(inputDevice ? { deviceId: inputDevice } : {}),
+        ...(deviceId ? { deviceId } : {}),
       };
       const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
       const ctx = new AudioContext();
@@ -335,9 +338,9 @@ function VoiceSettings() {
   }, [noiseReductionMode]);
 
   // ─── Device enumeration ───
-  // Listed once for the app; opening settings lists nothing while a call runs.
+  // Read from the app's list; during a call, opening settings lists nothing.
   useEffect(() => {
-    void useAudioDeviceStore.getState().ensureListed();
+    void useAudioDeviceStore.getState().ensureListed(true);
   }, []);
 
   // ─── Mute / Deafen shortcut rebind ───

@@ -1,0 +1,66 @@
+/**
+ * Opening the mic when the chosen one will not open. Muted, push-to-talk or not yet published, the mic
+ * is opened inside LiveKit, which does not retry an exact device request (LocalParticipant's
+ * createTracks retries only a plain string), so every unmute failed for good.
+ */
+import { describe, it, expect, vi } from "vitest";
+import type { LocalParticipant, Room } from "livekit-client";
+import { setMicrophoneEnabled } from "./setMicrophoneEnabled";
+
+const busy = () => new DOMException("Could not start audio source", "NotReadableError");
+
+function setup(opts: { published: boolean; asked: ConstrainDOMString; failures: number }) {
+  const room = { options: { audioCaptureDefaults: { deviceId: opts.asked } } } as unknown as Room;
+  const track = { constraints: { deviceId: opts.asked }, setDeviceId: vi.fn(async (id: string) => {
+    track.constraints.deviceId = id;
+    return true;
+  }) };
+  let failures = opts.failures;
+  const participant = {
+    getTrackPublication: () => (opts.published ? { track } : undefined),
+    setMicrophoneEnabled: vi.fn(async () => {
+      if (failures > 0) {
+        failures -= 1;
+        throw busy();
+      }
+    }),
+  } as unknown as LocalParticipant & { setMicrophoneEnabled: ReturnType<typeof vi.fn> };
+  return { room, track, participant };
+}
+
+describe("setMicrophoneEnabled", () => {
+  it("should open a muted mic on the default when the chosen one will not open", async () => {
+    const { room, track, participant } = setup({ published: true, asked: { exact: "usb-headset" }, failures: 1 });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await setMicrophoneEnabled(room, participant, true);
+
+    expect(track.setDeviceId).toHaveBeenCalledWith("default");
+    expect(participant.setMicrophoneEnabled).toHaveBeenCalledTimes(2);
+    expect(room.options.audioCaptureDefaults?.deviceId).toBe("default");
+  });
+
+  it("should publish the first mic on the default when the chosen one will not open", async () => {
+    const { room, participant } = setup({ published: false, asked: { exact: "usb-headset" }, failures: 1 });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await setMicrophoneEnabled(room, participant, true);
+
+    expect(room.options.audioCaptureDefaults?.deviceId).toBe("default");
+    expect(participant.setMicrophoneEnabled).toHaveBeenCalledTimes(2);
+  });
+
+  it("should report the failure when even the default will not open", async () => {
+    const { room, participant } = setup({ published: true, asked: { exact: "usb-headset" }, failures: 2 });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await expect(setMicrophoneEnabled(room, participant, true)).rejects.toThrow("Could not start audio source");
+  });
+
+  it("should not retry a mic that was not asked for exactly", async () => {
+    const { room, participant } = setup({ published: true, asked: "default", failures: 1 });
+
+    await expect(setMicrophoneEnabled(room, participant, true)).rejects.toThrow();
+    expect(participant.setMicrophoneEnabled).toHaveBeenCalledTimes(1);
+  });
+});

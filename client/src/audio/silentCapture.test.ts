@@ -1,16 +1,34 @@
 /**
- * When a dead capture is reopened. Measured on macOS (2026-12-05/06): a headset taken out of the ears
- * leaves its open capture at exact zeros even after it is put back, a new capture then has sound; a
- * real mic never gives exact zeros, a quiet room is -80 to -120 dB; the first second of a Bluetooth
- * mic entering its mic mode is zeros too.
+ * When a dead capture is reopened, and when the user is told. Measured on macOS (2026-12-05/06): a
+ * headset taken out of the ears leaves its open capture at exact zeros even after it is put back, and
+ * a new capture then has sound; a real mic never gives exact zeros, a quiet room is -80 to -120 dB;
+ * the first second of a Bluetooth mic entering its mic mode is zeros too.
  */
 import { describe, it, expect } from "vitest";
 import {
   SilentCaptureWatch,
   SILENT_CHECK_MS,
-  SILENT_RETRY_MS,
+  SILENT_MAX_RESTARTS,
+  SILENT_RECOVERED_SAMPLES,
   isDigitalSilence,
 } from "./silentCapture";
+import type { CaptureSample } from "./silentCapture";
+
+/** Feeds the watch one sample per second; a reopen gives a new capture, as LiveKit's restart does. */
+function run(watch: SilentCaptureWatch, seconds: number, sample: CaptureSample | ((t: number) => CaptureSample), start = 0) {
+  const reopenedAt: number[] = [];
+  let isSilent = false;
+  let capture = start;
+  for (let t = start * 1_000; t < (start + seconds) * 1_000; t += SILENT_CHECK_MS) {
+    const decision = watch.observe(`c${capture}`, typeof sample === "function" ? sample(t) : sample, t);
+    isSilent = decision.isSilent;
+    if (decision.reopen) {
+      reopenedAt.push(t);
+      capture += 1;
+    }
+  }
+  return { reopenedAt, isSilent };
+}
 
 describe("isDigitalSilence", () => {
   it("should call only exact zeros silence, not a quiet room", () => {
@@ -24,9 +42,9 @@ describe("SilentCaptureWatch", () => {
   it("should not reopen a mic for the zeros of a headset entering its mic mode", () => {
     const watch = new SilentCaptureWatch();
 
-    expect(watch.observe("c1", "zero", 0)).toBe(false);
-    expect(watch.observe("c1", "signal", 1_000)).toBe(false);
-    expect(watch.observe("c1", "zero", 2_000)).toBe(false);
+    expect(watch.observe("c1", "zero", 0).reopen).toBe(false);
+    expect(watch.observe("c1", "signal", 1_000).reopen).toBe(false);
+    expect(watch.observe("c1", "zero", 2_000).reopen).toBe(false);
   });
 
   it("should reopen a capture that stays at zeros", () => {
@@ -34,23 +52,15 @@ describe("SilentCaptureWatch", () => {
 
     watch.observe("c1", "zero", 0);
 
-    expect(watch.observe("c1", "zero", 2_000)).toBe(true);
+    expect(watch.observe("c1", "zero", 1_000).reopen).toBe(true);
   });
 
   it("should not count samples it could not take", () => {
     const watch = new SilentCaptureWatch();
 
     watch.observe("c1", "zero", 0);
-    expect(watch.observe("c1", "unknown", 2_000)).toBe(false);
-    expect(watch.observe("c1", "zero", 4_000)).toBe(false);
-  });
-
-  it("should start over for a new capture", () => {
-    const watch = new SilentCaptureWatch();
-
-    watch.observe("c1", "zero", 0);
-
-    expect(watch.observe("c2", "zero", 2_000)).toBe(false);
+    expect(watch.observe("c1", "unknown", 1_000).reopen).toBe(false);
+    expect(watch.observe("c1", "zero", 2_000).reopen).toBe(false);
   });
 
   it("should start over after the mic was muted", () => {
@@ -59,34 +69,95 @@ describe("SilentCaptureWatch", () => {
     watch.observe("c1", "zero", 0);
     watch.reset();
 
-    expect(watch.observe("c1", "zero", 2_000)).toBe(false);
+    expect(watch.observe("c1", "zero", 1_000).reopen).toBe(false);
   });
 
-  // Out of the ears, every reopen is zeros too; the one after they go back in must still come.
-  it("should keep reopening a dead capture, no sooner than the retry gap", () => {
+  // No endless loop on a platform it was not measured on: a few reopens, then the user is told.
+  it("should reopen a few times, further apart, then stop and tell the user", () => {
     const watch = new SilentCaptureWatch();
-    const reopenedAt: number[] = [];
+
+    const { reopenedAt, isSilent } = run(watch, 120, "zero");
+
+    expect(reopenedAt).toHaveLength(SILENT_MAX_RESTARTS);
+    expect(reopenedAt[1] - reopenedAt[0]).toBeGreaterThanOrEqual(5_000);
+    expect(reopenedAt[2] - reopenedAt[1]).toBeGreaterThanOrEqual(10_000);
+    expect(reopenedAt.at(-1)).toBeLessThan(20_000);
+    expect(isSilent).toBe(true);
+  });
+
+  // Measured with the buds out (2026-12-07): each reopened capture gives a sample or two of faint
+  // sound, then zeros. Taken for the mic coming back, that reopened it every nine seconds for good.
+  it("should not take a reopened capture's first moments of sound for the mic coming back", () => {
+    const watch = new SilentCaptureWatch();
     let capture = 0;
-    for (let t = 0; t <= 60_000; t += SILENT_CHECK_MS) {
-      if (watch.observe(`c${capture}`, "zero", t)) {
+    let since = 0;
+    const reopenedAt: number[] = [];
+    let isSilent = false;
+    for (let t = 0; t < 180_000; t += SILENT_CHECK_MS) {
+      const sample: CaptureSample = capture > 0 && t - since === SILENT_CHECK_MS ? "signal" : "zero";
+      const decision = watch.observe(`c${capture}`, sample, t);
+      isSilent = decision.isSilent;
+      if (decision.reopen) {
         reopenedAt.push(t);
         capture += 1;
+        since = t;
       }
     }
 
-    expect(reopenedAt.length).toBeGreaterThan(10);
-    for (let i = 1; i < reopenedAt.length; i++) expect(reopenedAt[i] - reopenedAt[i - 1]).toBeGreaterThanOrEqual(SILENT_RETRY_MS);
+    expect(reopenedAt).toHaveLength(SILENT_MAX_RESTARTS);
+    expect(isSilent).toBe(true);
   });
 
-  it("should reopen within the retry gap of the last try once it is still dead", () => {
+  it("should start the reopens over once the mic has had sound for a while", () => {
     const watch = new SilentCaptureWatch();
-    watch.observe("c1", "zero", 0);
-    expect(watch.observe("c1", "zero", 1_000)).toBe(true);
+    run(watch, 60, "zero");
+    for (let i = 0; i < SILENT_RECOVERED_SAMPLES; i++) watch.observe("back", "signal", 100_000 + i * 1_000);
 
-    watch.observe("c2", "zero", 2_000);
-    expect(watch.observe("c2", "zero", 3_000)).toBe(false);
-    watch.observe("c2", "zero", 1_000 + SILENT_RETRY_MS - 1);
+    expect(run(watch, 5, "zero", 200).reopenedAt).toHaveLength(1);
+  });
 
-    expect(watch.observe("c2", "zero", 1_000 + SILENT_RETRY_MS)).toBe(true);
+  it("should not tell the user while reopens are left", () => {
+    const watch = new SilentCaptureWatch();
+
+    expect(run(watch, 10, "zero").isSilent).toBe(false);
+  });
+
+  it("should try again after the user mutes and unmutes", () => {
+    const watch = new SilentCaptureWatch();
+    run(watch, 60, "zero");
+
+    watch.reset();
+
+    expect(run(watch, 5, "zero", 100).reopenedAt).toHaveLength(1);
+  });
+
+  it("should stop telling the user once the mic has sound", () => {
+    const watch = new SilentCaptureWatch();
+    run(watch, 60, "zero");
+
+    expect(watch.observe("c9", "signal", 61_000).isSilent).toBe(false);
+  });
+
+  // A virtual mic or a hardware mute: zeros that end by themselves are not a dead capture. The first
+  // silence is reopened (nothing tells them apart yet); once the capture comes back by itself after a
+  // run of zeros, its later silences are left alone.
+  it("should leave a capture alone once it came back by itself after a run of zeros", () => {
+    const watch = new SilentCaptureWatch();
+    const speaksAt5s = (t: number): CaptureSample => (t === 5_000 ? "signal" : "zero");
+
+    const { reopenedAt, isSilent } = run(watch, 120, speaksAt5s);
+
+    expect(reopenedAt).toEqual([1_000]);
+    expect(isSilent).toBe(false);
+  });
+
+  it("should still reopen a headset whose first second was zeros", () => {
+    const watch = new SilentCaptureWatch();
+    watch.observe("buds", "zero", 0);
+    watch.observe("buds", "signal", 1_000);
+
+    watch.observe("buds", "zero", 2_000);
+
+    expect(watch.observe("buds", "zero", 3_000).reopen).toBe(true);
   });
 });

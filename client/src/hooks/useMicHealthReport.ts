@@ -16,6 +16,7 @@ import * as voiceApi from "../api/voice";
 import type { MicPlatform, MicProcessorKind } from "../api/voice";
 import { useVoiceStore } from "../stores/voiceStore";
 import { getCapacitorPlatform, isCapacitor, isElectron } from "../utils/constants";
+import { rawCaptureTrack } from "../audio/rawCapture";
 
 const TICK_MS = 2_000;
 
@@ -57,8 +58,8 @@ export type MicProbe = {
 };
 
 /**
- * Reads the mic as it is now. The capture track is the raw one: with a processor attached,
- * LiveKit's `mediaStreamTrack` is the processor's output, and the OS mutes and ends the raw track.
+ * Reads the mic as it is now. The capture track is the raw one (rawCaptureTrack): with a processor
+ * attached, LiveKit's `mediaStreamTrack` is the processor's output, and the OS mutes and ends the raw track.
  */
 export function readMicProbe(
   publication: LocalTrackPublication | undefined,
@@ -67,7 +68,7 @@ export function readMicProbe(
   processor: ProbeableProcessor | null
 ): MicProbe {
   const track = publication?.track as LocalAudioTrack | undefined;
-  const capture = processor?.captureTrack ?? track?.mediaStreamTrack;
+  const capture = track ? rawCaptureTrack(track) : undefined;
   const context = processor?.audioContext;
   return {
     track,

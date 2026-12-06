@@ -8,7 +8,7 @@
 import { useEffect } from "react";
 import { RoomEvent, ConnectionState, ParticipantEvent, Track, TrackEvent } from "livekit-client";
 import type { AudioCaptureOptions, LocalAudioTrack, LocalParticipant, LocalTrack, Room } from "livekit-client";
-import { capturesDevice, savedDeviceStatus } from "../utils/savedAudioDevice";
+import { capturesDevice, listsMic, savedDeviceStatus } from "../utils/savedAudioDevice";
 import { rawCaptureTrack } from "../audio/rawCapture";
 import { useToastStore } from "../stores/toastStore";
 import { useAudioDeviceStore } from "../stores/audioDeviceStore";
@@ -29,15 +29,6 @@ function callProcessing(room: Room): AudioCaptureOptions {
   const processing: AudioCaptureOptions = { ...room.options.audioCaptureDefaults };
   delete processing.deviceId;
   return processing;
-}
-
-/**
- * Whether the browser lists deviceId as a mic. Only a listed id can be asked for exactly: Chrome lists
- * "default" and, on Windows, "communications"; a browser that does not fails an exact request for them.
- */
-async function listsMic(deviceId: string): Promise<boolean> {
-  const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
-  return devices.some((d) => d.kind === "audioinput" && d.deviceId === deviceId);
 }
 
 /** The device id a constraint names, exact or not. */
@@ -128,17 +119,20 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
     async function applyInputDevice(): Promise<boolean> {
       let wanted = target;
       micTrace("input_apply", { target });
+      // Listed once per check, for all three questions below.
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
+      const listed = () => Promise.resolve(devices);
       if (!followsOS(wanted)) {
-        const status = await savedDeviceStatus("audioinput", wanted).catch(() => "unknown" as const);
+        const status = await savedDeviceStatus("audioinput", wanted, listed).catch(() => "unknown" as const);
         micTrace("input_status", { target, status, cancelled });
         if (cancelled || status === "foreign" || status === "unknown") return false;
         // Unplugged: the mic must not stay asked for exactly that device, or an unmute cannot open it.
         if (status === "missing") wanted = "default";
       }
-      const exact = await listsMic(wanted);
+      const exact = listsMic(devices, wanted);
       const track = localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
       if (track) {
-        const onWanted = await capturesDevice(rawCaptureTrack(track)?.getSettings() ?? {}, wanted);
+        const onWanted = await capturesDevice(rawCaptureTrack(track)?.getSettings() ?? {}, wanted, listed);
         const processing = callProcessing(room);
         const lostProcessing = processing.echoCancellation !== undefined && track.constraints.echoCancellation === undefined;
         const asked = unwrapDeviceId(track.constraints.deviceId);
@@ -148,8 +142,10 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
         if (lostProcessing) {
           // LiveKit reopens an ended mic with { deviceId: "default" } alone, dropping echo cancellation,
           // noise suppression and gain control for the rest of the call (measured, 2026-12-05).
+          const deviceId = exact ? { exact: wanted } : wanted;
           try {
-            await track.restartTrack({ ...processing, deviceId: exact ? { exact: wanted } : wanted });
+            await track.restartTrack({ ...processing, deviceId });
+            aimNextMic(deviceId);
             micTrace("input_processing_restored", { wanted });
           } catch (err) {
             micTrace("input_restart_error", { wanted, name: (err as Error)?.name, message: (err as Error)?.message });
@@ -183,10 +179,16 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
       if (cancelled || track.isMuted || rawCaptureTrack(track)?.readyState !== "ended") return;
       try {
         await track.restartTrack({ ...callProcessing(room), deviceId: "default" });
+        aimNextMic("default");
         micTrace("input_reopened_on_default", {});
       } catch (err) {
         console.error("[useSavedAudioDevices] Failed to reopen the mic on the default:", err);
       }
+    }
+
+    /** A mic restarted directly: a mic published later (unmute after a server mute) opens the same device. */
+    function aimNextMic(deviceId: ConstrainDOMString): void {
+      if (room.options.audioCaptureDefaults) room.options.audioCaptureDefaults.deviceId = deviceId;
     }
 
     /** LiveKit reopened the mic on the default without its processing: put the processing back, on the same device. */

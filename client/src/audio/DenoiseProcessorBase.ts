@@ -18,7 +18,7 @@ import type { TrackProcessor, AudioProcessorOptions } from "livekit-client";
 
 import vadGateWorkletPath from "./vadGateWorklet.js?url";
 import { sensitivityToThreshold } from "./micSensitivity";
-import { MIC_TRACE_ENABLED, describeCapture, micTrace } from "./micTrace";
+import { restartOnOwnContext } from "./restartOnOwnContext";
 
 /** What both engine nodes offer: an AudioWorkletNode that owns wasm memory it must release. */
 export type DenoiseEngineNode = AudioWorkletNode & { destroy(): void };
@@ -134,25 +134,9 @@ export abstract class DenoiseProcessorBase
     this.processedTrack = this.destinationNode.stream.getAudioTracks()[0];
   }
 
-  /**
-   * Tears down and rebuilds the graph on LiveKit's new capture track (a device change, a mic that
-   * ended). LiveKit calls this with the track only, no audioContext, whatever its types say: built on
-   * undefined, the graph threw after the old one was gone and the mic went silent for good.
-   */
+  /** Rebuilds the graph on LiveKit's new capture track, on this processor's own context (see restartOnOwnContext). */
   async restart(opts: AudioProcessorOptions): Promise<void> {
-    const audioContext = opts.audioContext ?? this.context;
-    if (MIC_TRACE_ENABLED) {
-      micTrace("processor_restart", { name: this.name, contextGiven: !!opts.audioContext, capture: describeCapture(opts.track) });
-    }
-    if (!audioContext) throw new Error(`${this.name}: restarted before it was initialised`);
-    await this.destroy();
-    try {
-      await this.init({ ...opts, audioContext });
-    } catch (err) {
-      micTrace("processor_restart_error", { name: this.name, error: String(err) });
-      throw err;
-    }
-    micTrace("processor_restarted", { name: this.name, processedTrackId: this.processedTrack?.id ?? null, contextState: audioContext.state });
+    await restartOnOwnContext(this, opts, this.context);
   }
 
   /** Updates the gate threshold. Safe while the processor is inactive. */

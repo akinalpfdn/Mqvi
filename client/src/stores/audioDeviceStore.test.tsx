@@ -1,6 +1,6 @@
 /**
- * Device pickers list nothing themselves. Opening one listed the devices and opened a throwaway mic
- * for their names; during a call on macOS that disturbed the audio for half a second.
+ * Device pickers list nothing themselves. Opening one during a call listed the devices and opened a
+ * throwaway mic for their names, and the call's audio broke up for half a second on macOS.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render } from "@testing-library/react";
@@ -47,19 +47,37 @@ beforeEach(() => {
 });
 
 describe("the audio device list", () => {
-  it("should list the audio devices once, with their names", async () => {
-    await useAudioDeviceStore.getState().ensureListed();
-    await useAudioDeviceStore.getState().ensureListed();
+  it("should list the audio devices once during a call, with their names", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "vc" });
+    await useAudioDeviceStore.getState().ensureListed(true);
+    await useAudioDeviceStore.getState().ensureListed(true);
 
     expect(media.enumerateDevices).toHaveBeenCalledTimes(1);
     expect(useAudioDeviceStore.getState().devices.map((d) => d.label)).toEqual(["Default - MacBook Mic", "Default - AirPods"]);
+  });
+
+  // A browser may not report devicechange while it captures nothing: outside a call the list is read again.
+  it("should list again on every open outside a call", async () => {
+    await useAudioDeviceStore.getState().ensureListed(true);
+    await useAudioDeviceStore.getState().ensureListed(true);
+
+    expect(media.enumerateDevices).toHaveBeenCalledTimes(2);
+  });
+
+  it("should not open the mic for a speaker picker", async () => {
+    media.enumerateDevices.mockResolvedValueOnce(unnamed);
+    await useAudioDeviceStore.getState().refresh();
+
+    await useAudioDeviceStore.getState().ensureListed(false);
+
+    expect(media.getUserMedia).not.toHaveBeenCalled();
   });
 
   it("should open the mic once for the names outside a call", async () => {
     media.enumerateDevices.mockResolvedValueOnce(unnamed);
     await useAudioDeviceStore.getState().refresh();
 
-    await useAudioDeviceStore.getState().ensureListed();
+    await useAudioDeviceStore.getState().ensureListed(true);
 
     expect(media.getUserMedia).toHaveBeenCalledTimes(1);
   });
@@ -72,13 +90,13 @@ describe("the audio device list", () => {
     media.enumerateDevices.mockResolvedValueOnce(unnamed);
     await useAudioDeviceStore.getState().refresh();
 
-    await useAudioDeviceStore.getState().ensureListed();
+    await useAudioDeviceStore.getState().ensureListed(true);
 
     expect(media.getUserMedia).not.toHaveBeenCalled();
   });
 
   it("should list again when the devices change", async () => {
-    await useAudioDeviceStore.getState().ensureListed();
+    await useAudioDeviceStore.getState().ensureListed(true);
     media.enumerateDevices.mockResolvedValue([...named, { kind: "audioinput", deviceId: "airpods", label: "AirPods", groupId: "g2" }]);
 
     media.listeners.forEach((fn) => fn());
@@ -89,7 +107,8 @@ describe("the audio device list", () => {
 });
 
 describe("the device picker", () => {
-  it.each(["input", "output"] as const)("should list nothing when the %s picker opens", async (kind) => {
+  it.each(["input", "output"] as const)("should list nothing when the %s picker opens during a call", async (kind) => {
+    useVoiceStore.setState({ currentVoiceChannelId: "vc" });
     await useAudioDeviceStore.getState().refresh();
     media.enumerateDevices.mockClear();
     const anchor = document.createElement("button");

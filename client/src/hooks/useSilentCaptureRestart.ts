@@ -1,6 +1,7 @@
 /**
- * Reopens the call's mic when its raw capture is live, unmuted and delivering exact digital zeros
- * (see audio/silentCapture for why that means a dead capture, and how often it is retried).
+ * Reopens the call's mic when its raw capture is live, unmuted and delivering exact digital zeros,
+ * a few times, then tells the user and offers a reopen by hand (see audio/silentCapture for why zeros
+ * mean a dead capture, and when it is retried).
  * Desktop and browser only: measured on macOS; in the Android app the effect of an extra audio
  * context on its audio routing is not known (iOS calls do not run this code at all). Only where an
  * audio context can be opened without an output device (Chromium): elsewhere sampling the mic would
@@ -14,6 +15,7 @@ import type { CaptureSample } from "../audio/silentCapture";
 import { micTrace } from "../audio/micTrace";
 import { isCapacitor } from "../utils/constants";
 import { rawCaptureTrack } from "../audio/rawCapture";
+import { useMicSilenceStore } from "../stores/micSilenceStore";
 
 /** Samples one capture at a time, in a context that opens no output device. */
 class CaptureSampler {
@@ -65,27 +67,17 @@ export function useSilentCaptureRestart(room: Room, localParticipant: LocalParti
     if (isCapacitor() || typeof AudioContext === "undefined" || !("setSinkId" in AudioContext.prototype)) return;
     const watch = new SilentCaptureWatch();
     const sampler = new CaptureSampler();
+    const { setSilent, setReconnect } = useMicSilenceStore.getState();
     let restarting = false;
     // LiveKit stops the old capture before it asks for the new one: a reopen that fails leaves the
     // mic stopped, and it is tried again like a silent one.
     let failedCapture: MediaStreamTrack | null = null;
 
-    const timer = setInterval(() => {
-      if (restarting || room.state !== ConnectionState.Connected) return;
-      const track = localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
-      const capture = track ? rawCaptureTrack(track) : undefined;
-      const stoppedByUs = capture !== undefined && capture === failedCapture && capture.readyState === "ended";
-      // Muted or push-to-talk idle, the capture is disabled and its zeros mean nothing. Muted by the
-      // OS (screen lock), a reopen cannot help; the headset taken out is not reported as muted (measured).
-      if (!track || !capture || track.isMuted || !capture.enabled || capture.muted || (capture.readyState !== "live" && !stoppedByUs)) {
-        watch.reset();
-        return;
-      }
-      const sample = stoppedByUs ? "zero" : sampler.sample(capture);
-      if (!watch.observe(capture.id, sample, Date.now())) return;
+    const micTrack = () => localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
 
+    function reopen(track: LocalAudioTrack, capture: MediaStreamTrack, reason: string) {
       restarting = true;
-      micTrace("silent_capture_restart", { capture: capture.label, afterFailure: stoppedByUs });
+      micTrace("silent_capture_restart", { capture: capture.label, reason });
       // Same constraints: the chosen device (exact) and the call's processing.
       track
         .restartTrack()
@@ -101,11 +93,42 @@ export function useSilentCaptureRestart(room: Room, localParticipant: LocalParti
         .finally(() => {
           restarting = false;
         });
+    }
+
+    const timer = setInterval(() => {
+      if (restarting || room.state !== ConnectionState.Connected) return;
+      const track = micTrack();
+      const capture = track ? rawCaptureTrack(track) : undefined;
+      const stoppedByUs = capture !== undefined && capture === failedCapture && capture.readyState === "ended";
+      // Muted or push-to-talk idle, the capture is disabled and its zeros mean nothing. Muted by the
+      // OS (screen lock, macOS input level 0), a reopen cannot help; the headset taken out is not
+      // reported as muted (both measured).
+      if (!track || !capture || track.isMuted || !capture.enabled || capture.muted || (capture.readyState !== "live" && !stoppedByUs)) {
+        watch.reset();
+        setSilent(false);
+        return;
+      }
+      const sample = stoppedByUs ? "zero" : sampler.sample(capture);
+      const decision = watch.observe(capture.id, sample, Date.now());
+      setSilent(decision.isSilent);
+      if (decision.reopen) reopen(track, capture, stoppedByUs ? "after_failure" : "silent");
     }, SILENT_CHECK_MS);
+
+    // The user's own try: the silence starts over, and the mic is reopened at once.
+    setReconnect(() => {
+      const track = micTrack();
+      const capture = track ? rawCaptureTrack(track) : undefined;
+      if (restarting || !track || !capture) return;
+      watch.reset();
+      setSilent(false);
+      reopen(track, capture, "by_hand");
+    });
 
     return () => {
       clearInterval(timer);
       sampler.close();
+      setSilent(false);
+      setReconnect(null);
     };
   }, [room, localParticipant]);
 }

@@ -17,6 +17,7 @@ import AudioDevicePopup from "./AudioDevicePopup";
 import { useSoundboardStore } from "../../stores/soundboardStore";
 import SoundboardPanel from "../soundboard/SoundboardPanel";
 import GameShareRow from "../voice/GameShareRow";
+import MicSilentRow from "../voice/MicSilentRow";
 import ScreenShareQualityPopup from "./ScreenShareQualityPopup";
 import type { NoiseReductionMode } from "../../stores/slices/voiceSettingsSlice";
 import { createPortal } from "react-dom";
@@ -254,6 +255,8 @@ function UserBar({
               ))}
             </div>
           </div>
+          {/* The mic stayed silent after being reopened. Renders nothing otherwise. */}
+          <MicSilentRow />
           {/* The game you're playing, if any — one click, no picker. Renders nothing otherwise. */}
           <GameShareRow
             isInVoice={isInVoice}

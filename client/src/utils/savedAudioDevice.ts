@@ -94,3 +94,18 @@ export async function capturesDevice(
   const device = (await enumerate()).find((d) => d.kind === "audioinput" && d.deviceId === deviceId);
   return !device?.groupId || device.groupId === settings.groupId;
 }
+
+/**
+ * Whether the browser lists deviceId as a mic. Only a listed id can be asked for exactly: Chrome lists
+ * "default" and, on Windows, "communications"; a browser that does not fails an exact request for them.
+ * Asked for as a preference instead, Chrome opens the OS default whichever mic was named (measured on
+ * macOS/Electron, 2026-12-05) — so a listed mic is asked for exactly, and anything else not at all.
+ */
+export function listsMic(devices: Pick<MediaDeviceInfo, "kind" | "deviceId">[], deviceId: string): boolean {
+  return devices.some((d) => d.kind === "audioinput" && d.deviceId === deviceId);
+}
+
+/** The deviceId constraint that opens deviceId (see listsMic), or none: the OS default. */
+export function micDeviceConstraint(devices: Pick<MediaDeviceInfo, "kind" | "deviceId">[], deviceId: string): ConstrainDOMString | undefined {
+  return deviceId && listsMic(devices, deviceId) ? { exact: deviceId } : undefined;
+}

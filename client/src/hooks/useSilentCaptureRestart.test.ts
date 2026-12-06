@@ -8,7 +8,8 @@ import { renderHook } from "@testing-library/react";
 import { ConnectionState } from "livekit-client";
 import type { LocalParticipant, Room } from "livekit-client";
 import { useSilentCaptureRestart } from "./useSilentCaptureRestart";
-import { SILENT_CHECK_MS, SILENT_RETRY_MS } from "../audio/silentCapture";
+import { SILENT_CHECK_MS, SILENT_MAX_RESTARTS, SILENT_RETRY_GAPS_MS } from "../audio/silentCapture";
+import { useMicSilenceStore } from "../stores/micSilenceStore";
 
 /** An analyser that reads exact zeros: a dead capture. */
 class ZeroAudioContext {
@@ -68,7 +69,7 @@ function fakeMic(restart: (mic: { mediaStreamTrack: FakeCapture }) => Promise<vo
 function renderWith(mic: ReturnType<typeof fakeMic>) {
   const room = { state: ConnectionState.Connected } as unknown as Room;
   const participant = { getTrackPublication: () => ({ track: mic }) } as unknown as LocalParticipant;
-  renderHook(() => useSilentCaptureRestart(room, participant));
+  return renderHook(() => useSilentCaptureRestart(room, participant));
 }
 
 const reopenSucceeds = async (mic: { mediaStreamTrack: FakeCapture }) => {
@@ -103,7 +104,7 @@ describe("useSilentCaptureRestart", () => {
     mic.isMuted = true;
     renderWith(mic);
 
-    await vi.advanceTimersByTimeAsync(SILENT_RETRY_MS * 3);
+    await vi.advanceTimersByTimeAsync(30_000);
 
     expect(mic.restartTrack).not.toHaveBeenCalled();
   });
@@ -113,7 +114,7 @@ describe("useSilentCaptureRestart", () => {
     mic.mediaStreamTrack.muted = true;
     renderWith(mic);
 
-    await vi.advanceTimersByTimeAsync(SILENT_RETRY_MS * 3);
+    await vi.advanceTimersByTimeAsync(30_000);
 
     expect(mic.restartTrack).not.toHaveBeenCalled();
   });
@@ -126,7 +127,7 @@ describe("useSilentCaptureRestart", () => {
     const mic = fakeMic(reopenSucceeds);
     renderWith(mic);
 
-    await vi.advanceTimersByTimeAsync(SILENT_RETRY_MS * 3);
+    await vi.advanceTimersByTimeAsync(30_000);
 
     expect(mic.restartTrack).not.toHaveBeenCalled();
   });
@@ -144,8 +145,41 @@ describe("useSilentCaptureRestart", () => {
     expect(mic.restartTrack).toHaveBeenCalledTimes(1);
     expect(mic.mediaStreamTrack.readyState).toBe("ended");
 
-    await vi.advanceTimersByTimeAsync(SILENT_RETRY_MS + SILENT_CHECK_MS * 2);
+    await vi.advanceTimersByTimeAsync(SILENT_RETRY_GAPS_MS[0] + SILENT_CHECK_MS * 2);
 
     expect(mic.restartTrack).toHaveBeenCalledTimes(2);
+  });
+
+  // No endless loop: a mic that stays dead is reopened a few times, then the user is told.
+  it("should stop reopening and tell the user when the mic stays silent", async () => {
+    const mic = fakeMic(reopenSucceeds);
+    renderWith(mic);
+
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(mic.restartTrack).toHaveBeenCalledTimes(SILENT_MAX_RESTARTS);
+    expect(useMicSilenceStore.getState().isSilent).toBe(true);
+  });
+
+  it("should reopen at once when the user asks, and stop telling them", async () => {
+    const mic = fakeMic(reopenSucceeds);
+    renderWith(mic);
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    useMicSilenceStore.getState().reconnect?.();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(mic.restartTrack).toHaveBeenCalledTimes(SILENT_MAX_RESTARTS + 1);
+    expect(useMicSilenceStore.getState().isSilent).toBe(false);
+  });
+
+  it("should tell nothing once the call ends", async () => {
+    const mic = fakeMic(reopenSucceeds);
+    const { unmount } = renderWith(mic);
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    unmount();
+
+    expect(useMicSilenceStore.getState()).toMatchObject({ isSilent: false, reconnect: null });
   });
 });

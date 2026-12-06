@@ -51,6 +51,7 @@ function stream(tracks: FakeTrack[]) {
 
 let audioSender: { track: FakeTrack | null; replaceTrack: ReturnType<typeof vi.fn> };
 const getUserMedia = vi.fn();
+let listedMics: string[] = [];
 const originalPC = globalThis.RTCPeerConnection;
 
 function events() {
@@ -71,6 +72,7 @@ function events() {
 
 beforeEach(() => {
   fetchIceServers.mockReset().mockResolvedValue([]);
+  listedMics = ["default", "usb-mic"];
   audioSender = {
     track: null,
     replaceTrack: vi.fn(async (t: FakeTrack | null) => {
@@ -93,7 +95,10 @@ beforeEach(() => {
 
   let mics = 0;
   getUserMedia.mockReset().mockImplementation(async () => stream([track("audio", `mic-${++mics}`)]));
-  Object.defineProperty(globalThis.navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+  Object.defineProperty(globalThis.navigator, "mediaDevices", {
+    value: { getUserMedia, enumerateDevices: async () => listedMics.map((deviceId) => ({ kind: "audioinput", deviceId })) },
+    configurable: true,
+  });
 });
 
 afterEach(() => {
@@ -112,10 +117,32 @@ function audioConstraints(call: number): MediaTrackConstraints {
 }
 
 describe("the call's microphone", () => {
-  it("should capture from the microphone chosen in voice settings", async () => {
+  // Asked for as a preference, Chrome opens the system default whichever mic was named (measured on
+  // macOS/Electron, 2026-12-05): the call never used the chosen mic.
+  it("should capture from the microphone chosen in voice settings, exactly", async () => {
     await voiceCall("usb-mic");
 
-    expect(audioConstraints(0).deviceId).toEqual({ ideal: "usb-mic" });
+    expect(audioConstraints(0).deviceId).toEqual({ exact: "usb-mic" });
+  });
+
+  it("should use the system default when the chosen microphone is not plugged in", async () => {
+    listedMics = ["default"];
+
+    await voiceCall("usb-mic");
+
+    expect(audioConstraints(0).deviceId).toBeUndefined();
+  });
+
+  it("should fall back to the system default when the chosen microphone will not open", async () => {
+    getUserMedia.mockImplementationOnce(async () => {
+      throw new DOMException("Could not start audio source", "NotReadableError");
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await voiceCall("usb-mic");
+
+    expect(audioConstraints(1).deviceId).toBeUndefined();
+    expect(audioSender.track?.label).toBe("mic-1");
   });
 
   it("should leave the choice to the system when none is set", async () => {
