@@ -36,6 +36,8 @@ import { useMicHealthReport } from "../../hooks/useMicHealthReport";
 import type { MicTrailEvent } from "../../audio/micHealth";
 import { startShareAudioRun } from "../../utils/shareAudioRun";
 import { useSavedAudioDevices } from "../../hooks/useSavedAudioDevices";
+import { useMicTrace } from "../../hooks/useMicTrace";
+import { useSilentCaptureRestart } from "../../hooks/useSilentCaptureRestart";
 import { isElectron, isCapacitor, resolveUserId } from "../../utils/constants";
 import { announceShare, reportShareStoppedItself } from "../../utils/sharePresence";
 import * as voiceApi from "../../api/voice";
@@ -496,6 +498,8 @@ function VoiceStateManager() {
 
   // Saved speaker and microphone, and back on them when they are plugged in mid-call.
   useSavedAudioDevices(room, localParticipant, inputDevice, outputDevice);
+  useMicTrace(room, localParticipant);
+  useSilentCaptureRestart(room, localParticipant);
 
   // RTT polling: try signaling RTT first, fall back to WebRTC stats ICE candidate-pair
   useEffect(() => {

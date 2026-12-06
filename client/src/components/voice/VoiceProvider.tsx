@@ -24,10 +24,13 @@ import { DisconnectReason, ExternalE2EEKeyProvider, LogLevel, setLogLevel } from
 import type { AudioCaptureOptions, RoomOptions } from "livekit-client";
 
 setLogLevel(LogLevel.warn);
+// Development only, with MIC_TRACE_FILE (audio/micTrace): after the level above, which it raises.
+installMicTrace();
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { decideAfterVoiceDropOwned, type VoiceDropAction } from "../../stores/shared/voiceDropDecision";
 import { followVoiceMove } from "../../stores/shared/voiceMove";
+import { installMicTrace } from "../../audio/micTrace";
 import { reassertIntent, sendVoiceJoin } from "../../stores/shared/voiceJoin";
 import { announceVoiceLeave } from "../../stores/shared/voiceLeaveOutbox";
 import { RejoinBudget, REJOIN_WINDOW_MS, retryWhileOffline } from "../../stores/shared/voiceRejoin";

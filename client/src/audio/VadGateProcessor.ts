@@ -18,6 +18,7 @@ import type { TrackProcessor, AudioProcessorOptions } from "livekit-client";
 
 import vadGateWorkletPath from "./vadGateWorklet.js?url";
 import { sensitivityToThreshold } from "./micSensitivity";
+import { MIC_TRACE_ENABLED, describeCapture, micTrace } from "./micTrace";
 
 /** AudioWorklet registration cache — prevents duplicate addModule() calls per AudioContext. */
 const registeredContexts = new WeakMap<AudioContext, Promise<void>>();
@@ -41,6 +42,8 @@ class VadGateProcessor
   private gainNode: GainNode | null = null;
   private vadGateNode: AudioWorkletNode | null = null;
   private destinationNode: MediaStreamAudioDestinationNode | null = null;
+  /** The context init built on: LiveKit's restart passes none (see restart). */
+  private context: AudioContext | null = null;
 
   private initialSensitivity: number;
   private initialInputVolume: number;
@@ -67,6 +70,7 @@ class VadGateProcessor
   /** Builds the audio graph (VAD gate only, no ML denoising — much lighter than RNNoiseProcessor). */
   async init(opts: AudioProcessorOptions): Promise<void> {
     const { audioContext, track } = opts;
+    this.context = audioContext;
 
     await ensureWorkletRegistered(audioContext);
 
@@ -102,9 +106,21 @@ class VadGateProcessor
     this.processedTrack = this.destinationNode.stream.getAudioTracks()[0];
   }
 
+  /** As DenoiseProcessorBase.restart: LiveKit passes the new track and no audioContext. */
   async restart(opts: AudioProcessorOptions): Promise<void> {
+    const audioContext = opts.audioContext ?? this.context;
+    if (MIC_TRACE_ENABLED) {
+      micTrace("processor_restart", { name: this.name, contextGiven: !!opts.audioContext, capture: describeCapture(opts.track) });
+    }
+    if (!audioContext) throw new Error(`${this.name}: restarted before it was initialised`);
     await this.destroy();
-    await this.init(opts);
+    try {
+      await this.init({ ...opts, audioContext });
+    } catch (err) {
+      micTrace("processor_restart_error", { name: this.name, error: String(err) });
+      throw err;
+    }
+    micTrace("processor_restarted", { name: this.name, processedTrackId: this.processedTrack?.id ?? null, contextState: audioContext.state });
   }
 
   /** Updates VAD gate threshold. Same API as RNNoiseProcessor for uniform usage. */

@@ -12,56 +12,59 @@ export type AudioDevice = { kind: AudioDeviceKind; deviceId: string; label: stri
 
 type AudioDeviceStore = {
   devices: AudioDevice[];
+  /** Whether the store follows devicechange already. */
+  isListening: boolean;
   /** Lists the devices unless they are listed with their names already. */
   ensureListed: () => Promise<void>;
   /** Lists the devices again: they changed, or a call opened the mic and their names are readable. */
   refresh: () => Promise<void>;
 };
 
-let listening = false;
-
 function inCall(): boolean {
   return useVoiceStore.getState().currentVoiceChannelId !== null || useP2PCallStore.getState().activeCall !== null;
 }
 
-function listenForChanges(): void {
-  if (listening || !navigator.mediaDevices?.addEventListener) return;
-  listening = true;
-  navigator.mediaDevices.addEventListener("devicechange", () => {
-    void useAudioDeviceStore.getState().refresh();
-  });
-}
+export const useAudioDeviceStore = create<AudioDeviceStore>((set, get) => {
+  function listenForChanges(): void {
+    if (get().isListening || !navigator.mediaDevices?.addEventListener) return;
+    set({ isListening: true });
+    navigator.mediaDevices.addEventListener("devicechange", () => {
+      void get().refresh();
+    });
+  }
 
-export const useAudioDeviceStore = create<AudioDeviceStore>((set, get) => ({
-  devices: [],
+  return {
+    devices: [],
+    isListening: false,
 
-  refresh: async () => {
-    listenForChanges();
-    try {
-      const all = await navigator.mediaDevices.enumerateDevices();
-      set({
-        devices: all
-          .filter((d): d is MediaDeviceInfo & { kind: AudioDeviceKind } => d.kind === "audioinput" || d.kind === "audiooutput")
-          .map((d) => ({ kind: d.kind, deviceId: d.deviceId, label: d.label })),
-      });
-    } catch (err) {
-      console.error("[audioDeviceStore] Failed to list audio devices:", err);
-    }
-  },
-
-  ensureListed: async () => {
-    const { devices } = get();
-    if (devices.length > 0 && devices.every((d) => d.label)) {
+    refresh: async () => {
       listenForChanges();
-      return;
-    }
-    // Names stay hidden until the mic was opened once. Never during a call: that is the disturbance.
-    if (!inCall()) {
-      await navigator.mediaDevices
-        .getUserMedia({ audio: true })
-        .then((stream) => stream.getTracks().forEach((t) => t.stop()))
-        .catch(() => {});
-    }
-    await get().refresh();
-  },
-}));
+      try {
+        const all = await navigator.mediaDevices.enumerateDevices();
+        set({
+          devices: all
+            .filter((d): d is MediaDeviceInfo & { kind: AudioDeviceKind } => d.kind === "audioinput" || d.kind === "audiooutput")
+            .map((d) => ({ kind: d.kind, deviceId: d.deviceId, label: d.label })),
+        });
+      } catch (err) {
+        console.error("[audioDeviceStore] Failed to list audio devices:", err);
+      }
+    },
+
+    ensureListed: async () => {
+      const { devices } = get();
+      if (devices.length > 0 && devices.every((d) => d.label)) {
+        listenForChanges();
+        return;
+      }
+      // Names stay hidden until the mic was opened once. Never during a call: that is the disturbance.
+      if (!inCall()) {
+        await navigator.mediaDevices
+          .getUserMedia({ audio: true })
+          .then((stream) => stream.getTracks().forEach((t) => t.stop()))
+          .catch(() => {});
+      }
+      await get().refresh();
+    },
+  };
+});

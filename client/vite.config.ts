@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { defineConfig } from "vite";
+import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
 // The desktop/web release version (root package.json), stamped into client error reports. A
@@ -13,6 +14,30 @@ function readAppVersion(): string {
 }
 const appVersion = readAppVersion();
 
+// Development-only microphone trace (src/audio/micTrace.ts): with MIC_TRACE_FILE set, the dev server
+// appends the lines the app posts to that file, so a run on real hardware can be read afterwards.
+const micTraceFile = process.env.MIC_TRACE_FILE ?? "";
+function micTracePlugin(): Plugin {
+  return {
+    name: "mqvi-mic-trace",
+    apply: "serve",
+    configureServer(server) {
+      if (!micTraceFile) return;
+      server.middlewares.use("/__mic-trace", (req, res) => {
+        let body = "";
+        req.on("data", (chunk: Buffer) => {
+          body += chunk.toString("utf8");
+        });
+        req.on("end", () => {
+          if (body) appendFileSync(micTraceFile, body.endsWith("\n") ? body : `${body}\n`);
+          res.statusCode = 204;
+          res.end();
+        });
+      });
+    },
+  };
+}
+
 // https://vite.dev/config/
 // command: "serve" → dev server (vite dev), "build" → production build (vite build)
 //
@@ -25,8 +50,11 @@ const appVersion = readAppVersion();
 //   Electron file:// and Capacitor capacitor:// use relative paths.
 //   Absolute "/" → wrong path resolution. Relative "./" works correctly.
 export default defineConfig(({ command }) => ({
-  plugins: [react()],
-  define: { __APP_VERSION__: JSON.stringify(appVersion) },
+  plugins: [react(), micTracePlugin()],
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+    __MIC_TRACE__: JSON.stringify(command === "serve" && micTraceFile !== ""),
+  },
   clearScreen: false,
   server: {
     port: 3030,

@@ -80,17 +80,17 @@ export async function savedDeviceStatus(
 }
 
 /**
- * Whether a mic opened on "default" still captures the device the OS has as its default. Chrome keeps
- * such a mic on the device it opened: a headset that becomes the default later is not followed. A
- * browser that names no device groups cannot tell, and the mic is left as it is.
+ * Whether a capture is on deviceId ("default": the device the OS has as its default now). By group:
+ * Chrome reports a capture opened on the default as "default", whichever device that was, but with
+ * that device's group (measured on macOS/Electron, 2026-12-05). A browser that names no groups
+ * cannot tell, and the capture is taken to be right.
  */
-export async function capturesOSDefault(
-  track: Pick<MediaStreamTrack, "getSettings">,
+export async function capturesDevice(
+  settings: Pick<MediaTrackSettings, "groupId" | "deviceId">,
+  deviceId: string,
   enumerate: () => Promise<MediaDeviceInfo[]> = () => navigator.mediaDevices.enumerateDevices()
 ): Promise<boolean> {
-  const captured = track.getSettings().groupId;
-  if (!captured) return true;
-  const osDefault = (await enumerate()).find((d) => d.kind === "audioinput" && d.deviceId === "default");
-  return !osDefault?.groupId || osDefault.groupId === captured;
+  if (!settings.groupId) return true;
+  const device = (await enumerate()).find((d) => d.kind === "audioinput" && d.deviceId === deviceId);
+  return !device?.groupId || device.groupId === settings.groupId;
 }
-

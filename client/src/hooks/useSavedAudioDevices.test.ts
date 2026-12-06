@@ -1,16 +1,21 @@
 /**
  * Runs the hook against LiveKit's real Room and LocalAudioTrack. The browser is faked underneath
- * them: the device list, `devicechange`, and getUserMedia with the spec's deviceId rules (a plain
- * id is a preference and falls back to another mic; `exact` fails when the mic is gone).
+ * them: the device list, `devicechange`, and getUserMedia as Chrome behaves on macOS/Electron —
+ * measured with a trace on 2026-12-05, not taken from the spec: a plain (ideal) deviceId gets the OS
+ * default whichever mic was asked, reported as "default" but with that mic's group; `exact` gets
+ * the mic asked for, and fails when it is not listed. "default" and "communications" are listed
+ * entries standing for the device that shares their group; a browser that does not list them
+ * (Firefox, Safari) fails an exact request for them.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
-import { ConnectionState, LocalAudioTrack, Room, RoomEvent, Track } from "livekit-client";
+import { ConnectionState, LocalAudioTrack, ParticipantEvent, Room, RoomEvent, Track } from "livekit-client";
 import type { LocalTrackPublication } from "livekit-client";
 
 import { useSavedAudioDevices } from "./useSavedAudioDevices";
 import { rememberAudioDevices } from "../utils/savedAudioDevice";
 import { useToastStore } from "../stores/toastStore";
+import { useAudioDeviceStore } from "../stores/audioDeviceStore";
 
 // ─── Fake browser ───
 
@@ -54,14 +59,16 @@ function makeDefaultMic(micId: string) {
 
 type FakeTrack = MediaStreamTrack & { readyState: MediaStreamTrackState };
 
-function fakeMic(deviceId: string, constraints: MediaTrackConstraints): FakeTrack {
+/** A capture of the physical mic micId, reported to the page as reportedId. */
+function fakeMic(micId: string, constraints: MediaTrackConstraints, reportedId: string = micId): FakeTrack {
+  const groupId = devices.find((d) => d.deviceId === micId)?.groupId ?? `${micId}-group`;
   const track = {
     kind: "audio",
-    id: `mic-${deviceId}-${Math.random()}`,
+    id: `mic-${micId}-${Math.random()}`,
     enabled: true,
     muted: false,
     readyState: "live" as MediaStreamTrackState,
-    getSettings: () => ({ deviceId, groupId: devices.find((d) => d.deviceId === deviceId)?.groupId ?? `${deviceId}-group` }),
+    getSettings: () => ({ deviceId: reportedId, groupId }),
     getConstraints: () => constraints,
     applyConstraints: async () => {},
     stop() {
@@ -74,25 +81,26 @@ function fakeMic(deviceId: string, constraints: MediaTrackConstraints): FakeTrac
   return track as unknown as FakeTrack;
 }
 
-/** getUserMedia's deviceId rule: exact must match, a plain id is preferred and otherwise falls back. */
+const PSEUDO_MICS = ["default", "communications"];
+
+/** getUserMedia as measured: exact gets the listed device (or fails); anything else gets the OS default. */
 function grantMic(constraints: MediaStreamConstraints) {
   const audio = (typeof constraints.audio === "object" ? constraints.audio : {}) as MediaTrackConstraints;
   const requested = audio.deviceId;
-  const mics = devices.filter((d) => d.kind === "audioinput" && d.deviceId !== "default");
-  let chosen: string | undefined;
+  const inputs = devices.filter((d) => d.kind === "audioinput");
+  const mics = inputs.filter((d) => !PSEUDO_MICS.includes(d.deviceId));
+  const listsDefault = inputs.some((d) => d.deviceId === "default");
+  const osDefaultGroup = inputs.find((d) => d.deviceId === "default")?.groupId;
+  const defaultMic = mics.find((d) => d.groupId === osDefaultGroup)?.deviceId ?? mics[0]?.deviceId ?? "none";
+  let track: FakeTrack;
   if (requested && typeof requested === "object" && "exact" in requested) {
-    chosen = mics.find((d) => d.deviceId === requested.exact)?.deviceId;
-    if (!chosen) return Promise.reject(new DOMException("exact device gone", "OverconstrainedError"));
+    const entry = inputs.find((d) => d.deviceId === requested.exact);
+    if (!entry) return Promise.reject(new DOMException("exact device not listed", "OverconstrainedError"));
+    const mic = PSEUDO_MICS.includes(entry.deviceId) ? (mics.find((d) => d.groupId === entry.groupId)?.deviceId ?? "none") : entry.deviceId;
+    track = fakeMic(mic, audio, entry.deviceId);
   } else {
-    const wanted = typeof requested === "string" ? requested : undefined;
-    // "default", or no device, is the mic the OS has as its default: the one sharing its group.
-    const osDefault = devices.find((d) => d.kind === "audioinput" && d.deviceId === "default");
-    const byDefault = mics.find((d) => d.groupId === osDefault?.groupId)?.deviceId;
-    chosen =
-      (wanted === undefined || wanted === "default" ? byDefault : mics.find((d) => d.deviceId === wanted)?.deviceId) ??
-      mics[0]?.deviceId;
+    track = fakeMic(defaultMic, audio, listsDefault ? "default" : defaultMic);
   }
-  const track = fakeMic(chosen ?? "none", audio);
   return Promise.resolve({ getTracks: () => [track] });
 }
 
@@ -143,10 +151,10 @@ function connectedRoom(): Room {
   return room;
 }
 
-/** Publishes a real LocalAudioTrack as the room's microphone, captured from deviceId; `asked` is what it was opened with. */
-function publishMic(room: Room, deviceId: string, asked: string = deviceId): LocalAudioTrack {
+/** Publishes a real LocalAudioTrack as the room's microphone, captured from micId; `asked` is what it was opened with. */
+function publishMic(room: Room, micId: string, asked: string = micId): LocalAudioTrack {
   const constraints: MediaTrackConstraints = { deviceId: asked, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-  const track = new LocalAudioTrack(fakeMic(deviceId, constraints), constraints, false);
+  const track = new LocalAudioTrack(fakeMic(micId, constraints, asked === "default" ? "default" : micId), constraints, false);
   track.source = Track.Source.Microphone;
   // The room only reads source and track from a publication here; a real one needs a server's TrackInfo.
   const publication = { source: Track.Source.Microphone, track, audioTrack: track } as unknown as LocalTrackPublication;
@@ -156,6 +164,17 @@ function publishMic(room: Room, deviceId: string, asked: string = deviceId): Loc
 }
 
 const warnings = () => useToastStore.getState().toasts.filter((t) => t.type === "warning");
+
+/** The physical mic a track captures, by group: a capture opened on the default is reported as "default". */
+function capturedMic(track: LocalAudioTrack): string {
+  const group = track.getSourceTrackSettings().groupId;
+  return devices.find((d) => d.kind === "audioinput" && !PSEUDO_MICS.includes(d.deviceId) && d.groupId === group)?.deviceId ?? "unknown";
+}
+
+/** The audio constraints of every getUserMedia call so far. */
+const micRequests = () => getUserMedia.mock.calls.map(([c]) => (c as MediaStreamConstraints).audio as MediaTrackConstraints);
+
+const settle = () => new Promise((r) => setTimeout(r, 20));
 
 // ─── Speaker ───
 
@@ -297,11 +316,12 @@ describe("useSavedAudioDevices — microphone", () => {
 
     plugIn(...HEADSET);
 
-    await waitFor(async () => expect(await track.getDeviceId(false)).toBe("headset-mic"));
+    await waitFor(() => expect(capturedMic(track)).toBe("headset-mic"));
   });
 
-  // The restart keeps the call's processing constraints and asks for the device as a preference.
-  it("should ask for the saved mic without exact and keep the call's audio processing", async () => {
+  // Asked as a preference, Chrome opened the OS default every time (measured): the chosen mic is
+  // asked for exactly, with the call's processing kept.
+  it("should ask for the saved mic exactly and keep the call's audio processing", async () => {
     const room = connectedRoom();
     publishMic(room, "builtin-mic");
     renderHook(() => useSavedAudioDevices(room, room.localParticipant, "headset-mic", ""));
@@ -309,27 +329,56 @@ describe("useSavedAudioDevices — microphone", () => {
     plugIn(...HEADSET);
 
     await waitFor(() => expect(getUserMedia).toHaveBeenCalled());
-    const audio = getUserMedia.mock.calls[0][0].audio as MediaTrackConstraints;
-    expect(audio.deviceId).toBe("headset-mic");
-    expect(audio).toMatchObject({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
+    expect(micRequests()[0]).toMatchObject({
+      deviceId: { exact: "headset-mic" }, echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+    });
   });
 
-  // Why not exact: after the switch the mic's constraint names the headset. If the headset goes
-  // while the user is muted (or idle on push-to-talk), LiveKit restarts the mic on unmute with that
-  // constraint. Exact would fail there and leave them without a mic.
+  // The user report of 2026-12-05: MacBook chosen with the Buds as the OS default, the call stayed
+  // on the Buds — the MacBook was asked as a preference, and Chrome gave the default.
+  it("should put the call on the chosen mic while another one is the OS default", async () => {
+    devices = [...BUILTIN, ...HEADSET];
+    makeDefaultMic("headset-mic");
+    const room = connectedRoom();
+    const track = publishMic(room, "headset-mic", "default");
+
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "builtin-mic", ""));
+
+    await waitFor(() => expect(capturedMic(track)).toBe("builtin-mic"));
+    await settle();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it("should leave the chosen mic when a headset connecting becomes the OS default", async () => {
+    const room = connectedRoom();
+    const track = publishMic(room, "builtin-mic");
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "builtin-mic", ""));
+    await settle();
+
+    devices = [...devices, ...HEADSET];
+    makeDefaultMic("headset-mic");
+    await settle();
+
+    expect(capturedMic(track)).toBe("builtin-mic");
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  // Exact would fail on unmute if the mic still named the unplugged headset: it is moved to the
+  // default while muted, and opens there on unmute.
   it("should still get a mic on unmute when the saved one was unplugged while muted", async () => {
     const room = connectedRoom();
     const track = publishMic(room, "builtin-mic");
     renderHook(() => useSavedAudioDevices(room, room.localParticipant, "headset-mic", ""));
     plugIn(...HEADSET);
-    await waitFor(async () => expect(await track.getDeviceId(false)).toBe("headset-mic"));
+    await waitFor(() => expect(capturedMic(track)).toBe("headset-mic"));
 
     await track.mute();
     unplug("headset", "headset-mic");
+    await settle();
     (track.mediaStreamTrack as FakeTrack).readyState = "ended";
     await track.unmute();
 
-    expect(await track.getDeviceId(false)).toBe("builtin-mic");
+    expect(capturedMic(track)).toBe("builtin-mic");
     expect(track.isMuted).toBe(false);
   });
 
@@ -340,7 +389,7 @@ describe("useSavedAudioDevices — microphone", () => {
 
     renderHook(() => useSavedAudioDevices(room, room.localParticipant, "headset-mic", ""));
     plugIn(device("audiooutput", "airplay"));
-    await new Promise((r) => setTimeout(r, 20));
+    await settle();
 
     expect(getUserMedia).not.toHaveBeenCalled();
   });
@@ -351,7 +400,7 @@ describe("useSavedAudioDevices — microphone", () => {
 
     renderHook(() => useSavedAudioDevices(room, room.localParticipant, "pc-mic", ""));
     plugIn(device("audioinput", "usb-mic"));
-    await new Promise((r) => setTimeout(r, 20));
+    await settle();
 
     expect(getUserMedia).not.toHaveBeenCalled();
   });
@@ -362,7 +411,7 @@ describe("useSavedAudioDevices — microphone", () => {
 
     renderHook(() => useSavedAudioDevices(room, room.localParticipant, "default", ""));
     plugIn(...HEADSET);
-    await new Promise((r) => setTimeout(r, 20));
+    await settle();
 
     expect(getUserMedia).not.toHaveBeenCalled();
   });
@@ -375,11 +424,11 @@ describe("useSavedAudioDevices — microphone", () => {
     renderHook(() => useSavedAudioDevices(room, room.localParticipant, "headset-mic", ""));
 
     plugIn(...HEADSET);
-    await new Promise((r) => setTimeout(r, 20));
+    await settle();
     expect(getUserMedia).not.toHaveBeenCalled();
     await track.unmute();
 
-    expect(await track.getDeviceId(false)).toBe("headset-mic");
+    expect(capturedMic(track)).toBe("headset-mic");
   });
 
   // The Room's options are fixed when the call connects, so before this a change to "Default" left
@@ -392,9 +441,8 @@ describe("useSavedAudioDevices — microphone", () => {
     renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", ""));
 
     await waitFor(() => expect(getUserMedia).toHaveBeenCalled());
-    const audio = getUserMedia.mock.calls[0][0].audio as MediaTrackConstraints;
-    expect(audio.deviceId).toBe("default");
-    expect(await track.getDeviceId(false)).toBe("builtin-mic");
+    expect(micRequests()[0].deviceId).toEqual({ exact: "default" });
+    expect(capturedMic(track)).toBe("builtin-mic");
   });
 
   // Joined muted, or push-to-talk not pressed yet: no mic is published, and the first unmute opens
@@ -406,7 +454,7 @@ describe("useSavedAudioDevices — microphone", () => {
 
     renderHook(() => useSavedAudioDevices(room, room.localParticipant, "headset-mic", ""));
 
-    await waitFor(() => expect(room.options.audioCaptureDefaults?.deviceId).toBe("headset-mic"));
+    await waitFor(() => expect(room.options.audioCaptureDefaults?.deviceId).toEqual({ exact: "headset-mic" }));
   });
 
   it("should open the first unmute on the system default when Default is chosen before it", async () => {
@@ -415,11 +463,11 @@ describe("useSavedAudioDevices — microphone", () => {
 
     renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", ""));
 
-    await waitFor(() => expect(room.options.audioCaptureDefaults?.deviceId).toBe("default"));
+    await waitFor(() => expect(room.options.audioCaptureDefaults?.deviceId).toEqual({ exact: "default" }));
   });
 
-  // The user report of 2026-12-05: a Bluetooth headset connected mid-call became the OS default; the
-  // UI named it as the mic, and the call went on capturing the Mac's own mic until a rejoin.
+  // ─── Default following the OS ───
+
   it("should move a mic on Default to the device the OS makes the default", async () => {
     const room = connectedRoom();
     const track = publishMic(room, "builtin-mic", "default");
@@ -428,12 +476,11 @@ describe("useSavedAudioDevices — microphone", () => {
     devices = [...devices, ...HEADSET];
     makeDefaultMic("headset-mic");
 
-    await waitFor(async () => expect(await track.getDeviceId(false)).toBe("headset-mic"));
-    const audio = getUserMedia.mock.calls[0][0].audio as MediaTrackConstraints;
-    expect(audio).toMatchObject({ deviceId: "default", echoCancellation: true, noiseSuppression: true, autoGainControl: true });
+    await waitFor(() => expect(capturedMic(track)).toBe("headset-mic"));
+    expect(micRequests()[0]).toMatchObject({ deviceId: { exact: "default" }, echoCancellation: true, noiseSuppression: true, autoGainControl: true });
   });
 
-  it("should keep a muted mic muted when it moves to the new default", async () => {
+  it("should move a muted mic on Default to the new default when it is next unmuted", async () => {
     const room = connectedRoom();
     const track = publishMic(room, "builtin-mic", "default");
     await track.mute();
@@ -441,10 +488,11 @@ describe("useSavedAudioDevices — microphone", () => {
 
     devices = [...devices, ...HEADSET];
     makeDefaultMic("headset-mic");
+    await settle();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    await track.unmute();
 
-    await waitFor(async () => expect(await track.getDeviceId(false)).toBe("headset-mic"));
-    expect(track.isMuted).toBe(true);
-    expect(track.mediaStreamTrack.enabled).toBe(false);
+    expect(capturedMic(track)).toBe("headset-mic");
   });
 
   // Each restart of the mic is heard; a headset's arrival fires devicechange several times.
@@ -458,8 +506,8 @@ describe("useSavedAudioDevices — microphone", () => {
     deviceChangeListeners.forEach((fn) => fn());
     deviceChangeListeners.forEach((fn) => fn());
 
-    await waitFor(async () => expect(await track.getDeviceId(false)).toBe("headset-mic"));
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => expect(capturedMic(track)).toBe("headset-mic"));
+    await settle();
     expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
 
@@ -473,6 +521,198 @@ describe("useSavedAudioDevices — microphone", () => {
     unplug("headset", "headset-mic");
     makeDefaultMic("builtin-mic");
 
-    await waitFor(async () => expect(await track.getDeviceId(false)).toBe("builtin-mic"));
+    await waitFor(() => expect(capturedMic(track)).toBe("builtin-mic"));
+  });
+
+  // With a processor attached LiveKit's mediaStreamTrack is the processor's output, which names no
+  // device; the raw capture is read instead.
+  it("should move a mic on Default to the new default with a processor attached", async () => {
+    const room = connectedRoom();
+    const track = publishMic(room, "builtin-mic", "default");
+    const processedTrack = { getSettings: () => ({}) } as unknown as MediaStreamTrack;
+    // The processor's output: LiveKit returns it as mediaStreamTrack while a processor is attached.
+    // Ours expose the capture they process as captureTrack; LiveKit restarts them on every new one.
+    const processor = {
+      processedTrack,
+      captureTrack: track.mediaStreamTrack,
+      restart: async (opts: { track: MediaStreamTrack }) => {
+        processor.captureTrack = opts.track;
+      },
+    };
+    (track as unknown as { processor: typeof processor }).processor = processor;
+    expect(track.mediaStreamTrack).toBe(processedTrack);
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", ""));
+
+    devices = [...devices, ...HEADSET];
+    makeDefaultMic("headset-mic");
+
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalled());
+    expect(micRequests()[0].deviceId).toEqual({ exact: "default" });
+    await settle();
+  });
+
+  // ─── LiveKit's fall back to the default ───
+  // When a mic's capture ends LiveKit reopens it with restartTrack({ deviceId: "default" }): on the
+  // default whatever was chosen, and with no processing at all (both measured, 2026-12-05).
+
+  /** What LiveKit's LocalParticipant.handleTrackEnded does with a mic that is not muted. */
+  async function liveKitFallsBackToDefault(track: LocalAudioTrack) {
+    await track.restartTrack({ deviceId: "default" });
+  }
+
+  it("should put the chosen mic back, with its processing, when LiveKit reopens it on the default", async () => {
+    devices = [...BUILTIN, ...HEADSET];
+    makeDefaultMic("headset-mic");
+    const room = connectedRoom();
+    const track = publishMic(room, "builtin-mic");
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "builtin-mic", ""));
+    await settle();
+
+    await liveKitFallsBackToDefault(track);
+
+    await waitFor(() => expect(capturedMic(track)).toBe("builtin-mic"));
+    expect(micRequests().at(-1)).toMatchObject({ deviceId: { exact: "builtin-mic" }, echoCancellation: true, noiseSuppression: true });
+  });
+
+  it("should bring the processing back when LiveKit reopens a mic on Default without it", async () => {
+    const room = connectedRoom();
+    const track = publishMic(room, "builtin-mic", "default");
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", ""));
+    await settle();
+
+    await liveKitFallsBackToDefault(track);
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+
+    expect(micRequests()[1]).toMatchObject({ deviceId: { exact: "default" }, echoCancellation: true, noiseSuppression: true, autoGainControl: true });
+    expect(track.constraints.echoCancellation).toBe(true);
+  });
+
+  it("should leave the mic on the default when the chosen one is gone", async () => {
+    devices = [...BUILTIN, ...HEADSET];
+    const room = connectedRoom();
+    const track = publishMic(room, "headset-mic");
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "headset-mic", ""));
+    await settle();
+
+    unplug("headset", "headset-mic");
+    await liveKitFallsBackToDefault(track);
+    await settle();
+
+    expect(capturedMic(track)).toBe("builtin-mic");
+    expect(micRequests().map((a) => JSON.stringify(a.deviceId))).not.toContain(JSON.stringify({ exact: "headset-mic" }));
+  });
+
+  // The chosen mic keeps ending: putting it back forever would restart the mic in a loop, each
+  // restart heard by the room.
+  it("should stop putting the chosen mic back when it keeps being reopened on the default", async () => {
+    devices = [...BUILTIN, ...HEADSET];
+    makeDefaultMic("headset-mic");
+    const room = connectedRoom();
+    const track = publishMic(room, "builtin-mic");
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "builtin-mic", ""));
+    await settle();
+
+    for (let i = 0; i < 6; i++) {
+      await liveKitFallsBackToDefault(track);
+      await waitFor(() => expect(capturedMic(track)).toBe(i < 3 ? "builtin-mic" : "headset-mic"));
+    }
+
+    expect(micRequests().filter((a) => JSON.stringify(a.deviceId) === JSON.stringify({ exact: "builtin-mic" }))).toHaveLength(3);
+  });
+
+  it("should put the processing back, on the default, once it stops putting the chosen mic back", async () => {
+    devices = [...BUILTIN, ...HEADSET];
+    makeDefaultMic("headset-mic");
+    const room = connectedRoom();
+    const track = publishMic(room, "builtin-mic");
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "builtin-mic", ""));
+    await settle();
+    for (let i = 0; i < 3; i++) {
+      await liveKitFallsBackToDefault(track);
+      await waitFor(() => expect(capturedMic(track)).toBe("builtin-mic"));
+    }
+
+    await liveKitFallsBackToDefault(track);
+    await waitFor(() => expect(track.constraints.echoCancellation).toBe(true));
+
+    expect(capturedMic(track)).toBe("headset-mic");
+    expect(micRequests().at(-1)).toMatchObject({ deviceId: "default", echoCancellation: true, noiseSuppression: true });
+  });
+
+  // ─── Browsers that list no "default" (Firefox, Safari) ───
+
+  describe("in a browser that lists no default mic", () => {
+    const FIREFOX = [device("audiooutput", "speakers"), device("audioinput", "builtin-mic"), device("audioinput", "headset-mic")];
+
+    it("should not name a default device for the first unmute", async () => {
+      devices = [...FIREFOX];
+      const room = new Room({ webAudioMix: true, audioCaptureDefaults: { deviceId: "headset-mic" } });
+      room.state = ConnectionState.Connected;
+
+      renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", ""));
+
+      await waitFor(() => expect(room.options.audioCaptureDefaults?.deviceId).toBe("default"));
+    });
+
+    it("should move the mic to the OS default when Default is chosen mid-call", async () => {
+      devices = [...FIREFOX];
+      const room = connectedRoom();
+      const track = publishMic(room, "headset-mic");
+      renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", ""));
+
+      await waitFor(() => expect(capturedMic(track)).toBe("builtin-mic"));
+      expect(track.mediaStreamTrack.readyState).toBe("live");
+      expect(micRequests().map((a) => JSON.stringify(a.deviceId))).not.toContain(JSON.stringify({ exact: "default" }));
+    });
+  });
+
+  // ─── Windows' communications device ───
+
+  it("should keep a mic chosen as the communications device on it, not on the default", async () => {
+    devices = [
+      device("audioinput", "default", "builtin-mic-group"),
+      device("audioinput", "communications", "headset-mic-group"),
+      device("audioinput", "builtin-mic", "builtin-mic-group"),
+      device("audioinput", "headset-mic", "headset-mic-group"),
+    ];
+    const room = connectedRoom();
+    const track = publishMic(room, "builtin-mic", "default");
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "communications", ""));
+
+    await waitFor(() => expect(capturedMic(track)).toBe("headset-mic"));
+    await settle();
+    expect(capturedMic(track)).toBe("headset-mic");
+    expect(micRequests().at(-1)?.deviceId).toEqual({ exact: "communications" });
+  });
+
+  // ─── A switch that fails ───
+  // LiveKit stops the old capture before it asks for the new one: a failed switch left the mic
+  // stopped, published, and silent for the rest of the call.
+
+  it("should reopen the mic on the default when switching it fails", async () => {
+    devices = [...BUILTIN, ...HEADSET];
+    const room = connectedRoom();
+    const track = publishMic(room, "builtin-mic");
+    getUserMedia.mockImplementationOnce(() => Promise.reject(new DOMException("Could not start audio source", "NotReadableError")));
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "headset-mic", ""));
+
+    // Reopened on the default, then put back on the chosen mic now that it opens.
+    await waitFor(() => expect(capturedMic(track)).toBe("headset-mic"));
+    expect(track.mediaStreamTrack.readyState).toBe("live");
+    expect(micRequests()[1]).toMatchObject({ deviceId: "default", echoCancellation: true });
+  });
+
+  // ─── Device names ───
+
+  it("should list the devices again when the mic is first published and their names were hidden", async () => {
+    useAudioDeviceStore.setState({ devices: [{ kind: "audioinput", deviceId: "", label: "" }] });
+    const room = connectedRoom();
+    room.state = ConnectionState.Connecting;
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", ""));
+
+    publishMic(room, "builtin-mic");
+    room.localParticipant.emit(ParticipantEvent.LocalTrackPublished, room.localParticipant.getTrackPublication(Track.Source.Microphone)!);
+
+    await waitFor(() => expect(useAudioDeviceStore.getState().devices.every((d) => d.label)).toBe(true));
   });
 });
