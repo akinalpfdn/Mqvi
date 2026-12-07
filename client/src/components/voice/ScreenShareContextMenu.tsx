@@ -10,8 +10,7 @@ import { useEffect, useRef, useCallback, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
-import { shareEngine } from "../../utils/constants";
-import type { TrackReferenceOrPlaceholder } from "@livekit/components-react";
+import type { ShareEngine } from "../../utils/constants";
 import type { StreamStatsCorner, StreamStatsMode } from "../../stores/slices/voiceSettingsSlice";
 
 const STATS_MODES: StreamStatsMode[] = ["none", "fps", "stats"];
@@ -20,8 +19,8 @@ const CORNERS: StreamStatsCorner[] = ["tl", "tr", "bl", "br"];
 type ScreenShareContextMenuProps = {
   userId: string;
   displayName: string;
-  /** The share this menu belongs to — read for the info line, never modified. */
-  trackRef: TrackReferenceOrPlaceholder;
+  /** How the share is captured, for the info line; null when not known yet. */
+  engine: ShareEngine | null;
   position: { x: number; y: number };
   /** Your own share. The volume control is meaningless on it — you are not listening to yourself —
    *  but everything else here is not, and hiding the whole menu took the stats switch with it. */
@@ -32,7 +31,7 @@ type ScreenShareContextMenuProps = {
 function ScreenShareContextMenu({
   userId,
   displayName,
-  trackRef,
+  engine,
   position,
   isLocalUser,
   onClose,
@@ -44,10 +43,6 @@ function ScreenShareContextMenu({
   const setScreenShareVolume = useVoiceStore((s) => s.setScreenShareVolume);
   const currentVolume = screenShareVolumes[userId] ?? 100;
   const [preMuteVolume, setPreMuteVolume] = useState(currentVolume || 100);
-
-  const engine = trackRef.publication
-    ? shareEngine(trackRef.publication.trackName, trackRef.participant.identity)
-    : null;
 
   // The ceiling the sharer chose, from their voice state — "what they asked for", next to the
   // "what's coming" the live numbers show. voiceStates is grouped by channel, so scan the values.

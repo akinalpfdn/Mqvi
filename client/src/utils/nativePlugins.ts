@@ -176,10 +176,46 @@ interface NativeVoicePluginInterface {
   setAudioProcessing(opts: NativeAudioProcessing): Promise<void>;
   /** Android only so far; the round trip to the media server in ms, absent until there is one. */
   getRtt(): Promise<{ rtt?: number | null }>;
+  /** Receive these users' screen shares (video and audio) and no others. */
+  setWatchedScreenShares(opts: { userIds: string[] }): Promise<void>;
+  /** Where to draw each watched share over the web view, in CSS px of the page. */
+  setScreenShareLayout(opts: NativeScreenShareLayout): Promise<void>;
+  hideScreenShares(): Promise<void>;
+  /** Every screen share published in the room now, watched or not. */
+  getScreenShares(): Promise<{ shares: NativeScreenShare[] }>;
+  /** The receiving end's counters for one watched share; null until it has frames. */
+  getScreenShareStats(opts: { userId: string }): Promise<{ stats?: NativeReceiverStats | null }>;
   addListener(event: "nativeVoiceDisconnected", handler: (data: { error: string }) => void): Promise<{ remove: () => void }>;
   /** Everyone speaking now, this device included; sent whole on every change. */
   addListener(event: "nativeVoiceActiveSpeakers", handler: (data: { userIds: string[] }) => void): Promise<{ remove: () => void }>;
+  /** Every screen share published in the room, sent whole on every change. */
+  addListener(event: "nativeVoiceScreenShares", handler: (data: { shares: NativeScreenShare[] }) => void): Promise<{ remove: () => void }>;
 }
+
+/** A screen share in the native room. `userId` is the sharer's, with a `{id}_ss` helper resolved. */
+export type NativeScreenShare = { userId: string; identity: string; trackName: string };
+
+type ScreenRect = { x: number; y: number; width: number; height: number } | null;
+
+export type NativeScreenShareLayout = {
+  clip: ScreenRect;
+  /** Keyed by user id; null when the box has no size on screen. */
+  shares: Record<string, ScreenRect>;
+  holes: NonNullable<ScreenRect>[];
+  cornerRadius: number;
+};
+
+/** Cumulative receiver counters (inbound-rtp), as getReceiverStats gives them on the web. */
+export type NativeReceiverStats = {
+  timestamp: number;
+  framesDecoded?: number;
+  bytesReceived?: number;
+  frameWidth?: number;
+  frameHeight?: number;
+  framesDropped?: number;
+  mimeType?: string;
+  decoderImplementation?: string;
+};
 
 const NativeVoice = registerPlugin<NativeVoicePluginInterface>("NativeVoice");
 
@@ -271,6 +307,50 @@ export async function onNativeVoiceActiveSpeakers(handler: (userIds: string[]) =
 export async function onNativeVoiceDisconnected(handler: (error: string) => void): Promise<() => void> {
   if (!usesNativeVoice()) return () => {};
   const listener = await NativeVoice.addListener("nativeVoiceDisconnected", (data) => handler(data.error));
+  return () => listener.remove();
+}
+
+/** Tells the native room which users' screen shares to receive. */
+export async function nativeVoiceSetWatchedScreenShares(userIds: string[]): Promise<void> {
+  if (!usesNativeVoice()) return;
+  await NativeVoice.setWatchedScreenShares({ userIds });
+}
+
+export async function nativeVoiceSetScreenShareLayout(layout: NativeScreenShareLayout): Promise<void> {
+  if (!usesNativeVoice()) return;
+  await NativeVoice.setScreenShareLayout(layout);
+}
+
+export async function nativeVoiceHideScreenShares(): Promise<void> {
+  if (!usesNativeVoice()) return;
+  await NativeVoice.hideScreenShares();
+}
+
+export async function nativeVoiceScreenShareStats(userId: string): Promise<NativeReceiverStats | null> {
+  if (!usesNativeVoice()) return null;
+  const { stats } = await NativeVoice.getScreenShareStats({ userId });
+  return stats ?? null;
+}
+
+/**
+ * Follows the screen shares published in the native room: the current list first, then every
+ * change. Events are not retained, so the list is read once the listener is in place.
+ */
+export async function onNativeVoiceScreenShares(handler: (shares: NativeScreenShare[]) => void): Promise<() => void> {
+  if (!usesNativeVoice()) return () => {};
+  let latest = false;
+  const listener = await NativeVoice.addListener("nativeVoiceScreenShares", (data) => {
+    latest = true;
+    handler(data.shares);
+  });
+  try {
+    const { shares } = await NativeVoice.getScreenShares();
+    // An event that arrived while the read was in flight is newer than the read.
+    if (!latest) handler(shares);
+  } catch (err) {
+    void listener.remove();
+    throw err;
+  }
   return () => listener.remove();
 }
 

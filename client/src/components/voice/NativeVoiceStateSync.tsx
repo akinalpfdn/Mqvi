@@ -2,15 +2,21 @@
  * NativeVoiceStateSync — the mobile apps' counterpart of VoiceStateManager's volume sync. Voice runs in the
  * native room there, so per-user volume, local mute, master volume and a moderator's deafen reach
  * it through the plugin, as the same gains the page's LiveKit room gets everywhere else; noise
- * reduction, mic sensitivity and input volume reach its mic chain. The ping in the user bar comes
- * back the other way (useNativeVoiceRtt).
+ * reduction, mic sensitivity and input volume reach its mic chain; the shares being watched decide
+ * what it receives. The ping in the user bar and the room's published shares come back the other way.
  */
 
 import { useEffect } from "react";
 import { useVoiceStore } from "../../stores/voiceStore";
-import { nativeVoiceSetAudioProcessing, nativeVoiceSetRemoteVolumes } from "../../utils/nativePlugins";
+import {
+  nativeVoiceSetAudioProcessing,
+  nativeVoiceSetRemoteVolumes,
+  nativeVoiceSetWatchedScreenShares,
+  onNativeVoiceScreenShares,
+} from "../../utils/nativePlugins";
 import { remoteAudioGains } from "../../utils/remoteAudioGain";
 import { useNativeVoiceRtt } from "../../hooks/useNativeVoiceRtt";
+import { useShareWatchGrace } from "../../hooks/useShareWatchGrace";
 
 function NativeVoiceStateSync() {
   const userVolumes = useVoiceStore((s) => s.userVolumes);
@@ -21,6 +27,8 @@ function NativeVoiceStateSync() {
   const noiseReductionMode = useVoiceStore((s) => s.noiseReductionMode);
   const micSensitivity = useVoiceStore((s) => s.micSensitivity);
   const inputVolume = useVoiceStore((s) => s.inputVolume);
+  const watchingScreenShares = useVoiceStore((s) => s.watchingScreenShares);
+  const shareWatchGrace = useShareWatchGrace();
   useNativeVoiceRtt();
 
   useEffect(() => {
@@ -37,6 +45,36 @@ function NativeVoiceStateSync() {
       console.error("[NativeVoiceStateSync] setRemoteVolumes failed:", err);
     });
   }, [userVolumes, screenShareVolumes, masterVolume, isDeafened, isServerDeafened]);
+
+  useEffect(() => {
+    nativeVoiceSetWatchedScreenShares(Object.keys(watchingScreenShares)).catch((err: unknown) => {
+      console.error("[NativeVoiceStateSync] setWatchedScreenShares failed:", err);
+    });
+  }, [watchingScreenShares]);
+
+  // A share that goes away while watched is kept for a restart's grace, as on the web path.
+  useEffect(() => {
+    let previous = new Set<string>();
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    onNativeVoiceScreenShares((shares) => {
+      const current = new Set(shares.map((share) => share.userId));
+      for (const userId of previous) if (!current.has(userId)) shareWatchGrace.shareGone(userId);
+      for (const userId of current) if (!previous.has(userId)) shareWatchGrace.shareBack(userId);
+      previous = current;
+      useVoiceStore.getState().setNativeScreenShares(shares);
+    })
+      .then((remove) => {
+        if (cancelled) remove();
+        else stop = remove;
+      })
+      .catch((err: unknown) => console.error("[NativeVoiceStateSync] screen share listener failed:", err));
+    return () => {
+      cancelled = true;
+      stop?.();
+      useVoiceStore.getState().setNativeScreenShares([]);
+    };
+  }, [shareWatchGrace]);
 
   return null;
 }

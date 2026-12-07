@@ -22,7 +22,7 @@ import { applyMicSubscriptions, shouldReceiveMic as receiveMic, silencedMicsKey 
 import { isStartFailureWorthReporting } from "../../utils/shareStartFailure";
 import { browserSharePublishOptions, browserShareResolution } from "../../utils/publishEngine";
 import { restartShareAtQuality, createShareRestartQueue } from "../../utils/shareQualityRestart";
-import { createShareWatchGrace } from "../../utils/shareWatchGrace";
+import { useShareWatchGrace } from "../../hooks/useShareWatchGrace";
 import { restoreMicAfterReconnect } from "../../utils/micRestore";
 import { usePushToTalk } from "../../hooks/usePushToTalk";
 import { RNNoiseProcessor } from "../../audio/RNNoiseProcessor";
@@ -797,18 +797,7 @@ function VoiceStateManager() {
     noteMicRef.current = noteMic;
   }, [noteMic]);
 
-  // A watched share whose streamer is still sharing per presence is being restarted (shareWatchGrace).
-  const [shareWatchGrace] = useState(() =>
-    createShareWatchGrace({
-      isStillSharing: (userId) => {
-        const { currentVoiceChannelId, voiceStates } = useVoiceStore.getState();
-        if (!currentVoiceChannelId) return false;
-        return (voiceStates[currentVoiceChannelId] ?? []).some((s) => s.user_id === userId && s.is_streaming);
-      },
-      dropWatch: (userId) => useVoiceStore.getState().dropWatchScreenShare(userId),
-    })
-  );
-  useEffect(() => () => shareWatchGrace.dispose(), [shareWatchGrace]);
+  const shareWatchGrace = useShareWatchGrace();
 
   // Screen share subscription control.
   // autoSubscribe stays true (audio tracks auto-subscribe).

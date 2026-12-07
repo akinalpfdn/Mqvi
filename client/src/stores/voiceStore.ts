@@ -495,6 +495,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       activeSpeakers: {},
       watchingScreenShares: {},
       screenShareViewers: {},
+      nativeScreenShares: [],
       rtt: 0,
       voiceReconnectingSince: null,
       voiceJoinId: null,

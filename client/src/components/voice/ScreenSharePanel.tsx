@@ -4,27 +4,46 @@
  * Renders a LiveKit VideoTrack with hover overlay (user name + fullscreen button),
  * Browser Fullscreen API support, and right-click context menu for independent
  * screen share audio volume control.
+ *
+ * In native voice (the mobile apps) the share is drawn by the native room over the web view: the
+ * panel lays out an empty box for it instead of a <video>, and everything else stays the page's.
+ * What the page draws over the box is cut out of the native view (useNativeOverlayLayout).
  */
 
-import { useRef, useState, useEffect, useCallback } from "react";
+import { useRef, useState, useEffect, useCallback, useMemo } from "react";
 import { VideoTrack } from "@livekit/components-react";
-import type { TrackReferenceOrPlaceholder, TrackReference } from "@livekit/components-react";
+import type { TrackReference } from "@livekit/components-react";
 import { useTranslation } from "react-i18next";
 import { useAuthStore } from "../../stores/authStore";
 import { useVoiceStore } from "../../stores/voiceStore";
-import { resolveUserId } from "../../utils/constants";
+import type { ShareEngine } from "../../utils/constants";
 import { useIsTouch } from "../../hooks/useMediaQuery";
 import { useCinemaMode } from "../../hooks/useCinemaMode";
+import { nativeStatsReader, trackStatsReader } from "../../hooks/useReceiverStats";
 import ScreenShareContextMenu from "./ScreenShareContextMenu";
 import StreamStatsOverlay from "./StreamStatsOverlay";
 import CinemaButton from "../shared/CinemaButton";
 import type { RemoteVideoTrack } from "livekit-client";
 
+/** A watched share: a track in the page's room, or a share the native voice room draws. */
+export type ScreenShareItem = {
+  /** Stable per share, for React. */
+  key: string;
+  /** The sharer, with a `{id}_ss` helper resolved. */
+  userId: string;
+  displayName: string;
+  engine: ShareEngine | null;
+} & ({ kind: "web"; trackRef: TrackReference } | { kind: "native" });
+
 type ScreenSharePanelProps = {
-  trackRef: TrackReferenceOrPlaceholder;
+  share: ScreenShareItem;
+  /** Native shares: the box the native view is drawn into. Must keep its identity. */
+  onNativeBox?: (userId: string, el: HTMLElement | null) => void;
+  /** The panel while it is in cinema mode, null when it leaves. Must keep its identity. */
+  onCinemaChange?: (userId: string, el: HTMLElement | null) => void;
 };
 
-function ScreenSharePanel({ trackRef }: ScreenSharePanelProps) {
+function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePanelProps) {
   const { t } = useTranslation("voice");
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -47,8 +66,19 @@ function ScreenSharePanel({ trackRef }: ScreenSharePanelProps) {
   // ─── Context Menu State ───
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const currentUser = useAuthStore((s) => s.user);
-  const realUserId = resolveUserId(trackRef.participant.identity);
+  const realUserId = share.userId;
   const isLocalUser = realUserId === currentUser?.id;
+  const isNative = share.kind === "native";
+  const webTrack = share.kind === "web" ? share.trackRef.publication.track : undefined;
+
+  const nativeBoxRef = useCallback((el: HTMLDivElement | null) => onNativeBox?.(realUserId, el), [onNativeBox, realUserId]);
+
+  // Fixed over the whole screen, the panel leaves the view's clip; the native view must follow it there.
+  useEffect(() => {
+    if (!isCinema) return;
+    onCinemaChange?.(realUserId, containerRef.current);
+    return () => onCinemaChange?.(realUserId, null);
+  }, [isCinema, onCinemaChange, realUserId]);
 
   useEffect(() => {
     function handleFullscreenChange() {
@@ -95,18 +125,26 @@ function ScreenSharePanel({ trackRef }: ScreenSharePanelProps) {
 
   const statsMode = useVoiceStore((s) => s.streamStatsMode);
   const statsCorner = useVoiceStore((s) => s.streamStatsCorner);
+  const readStats = useMemo(
+    // A RemoteVideoTrack in the page's room; trackStatsReader turns down your own LocalVideoTrack.
+    () => (isNative ? nativeStatsReader(realUserId) : trackStatsReader(webTrack as RemoteVideoTrack | undefined)),
+    [isNative, realUserId, webTrack]
+  );
 
-  const displayName = trackRef.participant.name || realUserId;
+  const displayName = share.displayName;
 
   // Double-click toggles fullscreen. When multiple streams are visible, also
   // focus this one so the fullscreen view is on the stream the user picked.
   // While fullscreen, double-click just exits (no focus change).
+  // Native voice has no element fullscreen: Capacitor's Android WebView cancels it
+  // (BridgeWebChromeClient.onShowCustomView) and the iPhone's WebView has none. Cinema mode is the
+  // fullscreen there, so a double tap only focuses.
   const handleDoubleClick = useCallback(() => {
     if (!isFullscreen && watchingCount > 1) {
       focusScreenShare(realUserId);
     }
-    handleFullscreenToggle();
-  }, [isFullscreen, watchingCount, focusScreenShare, realUserId, handleFullscreenToggle]);
+    if (!isNative) handleFullscreenToggle();
+  }, [isFullscreen, isNative, watchingCount, focusScreenShare, realUserId, handleFullscreenToggle]);
 
   // Always suppress the browser/native context menu on the video: in fullscreen a <video> otherwise
   // shows the browser's own media menu (Save as…, Picture-in-Picture).
@@ -123,22 +161,23 @@ function ScreenSharePanel({ trackRef }: ScreenSharePanelProps) {
   return (
     <div
       ref={containerRef}
-      className={`screen-share-panel${isCinema ? " cinema" : ""}`}
+      className={`screen-share-panel${isCinema ? " cinema" : ""}${isNative ? " native" : ""}`}
       onContextMenu={handleContextMenu}
       onDoubleClick={handleDoubleClick}
       onMouseEnter={showControls}
       onMouseMove={showControls}
       onMouseLeave={hideControls}
     >
-      {/* Narrow TrackReferenceOrPlaceholder to TrackReference when publication exists */}
-      {trackRef.publication && (
-        <VideoTrack trackRef={trackRef as TrackReference} />
+      {share.kind === "web" ? (
+        <VideoTrack trackRef={share.trackRef} />
+      ) : (
+        <div ref={nativeBoxRef} className="screen-share-native-box" />
       )}
 
       {/* Keeps its own state, so its once-a-second tick never reaches the VideoTrack above. */}
       {statsMode !== "none" && (
         <StreamStatsOverlay
-          track={trackRef.publication?.track as RemoteVideoTrack | undefined}
+          read={readStats}
           mode={statsMode}
           corner={statsCorner}
         />
@@ -167,6 +206,7 @@ function ScreenSharePanel({ trackRef }: ScreenSharePanelProps) {
         <span className="screen-share-panel-label">{displayName}</span>
 
         <div className="media-controls">
+        {!isNative && (
         <button
           onClick={handleFullscreenToggle}
           className="screen-share-panel-btn"
@@ -182,6 +222,7 @@ function ScreenSharePanel({ trackRef }: ScreenSharePanelProps) {
             </svg>
           )}
         </button>
+        )}
 
         {isTouch && (
           <CinemaButton isCinema={isCinema} onEnter={enterCinema} onExit={exitCinema} />
@@ -193,7 +234,7 @@ function ScreenSharePanel({ trackRef }: ScreenSharePanelProps) {
         <ScreenShareContextMenu
           userId={realUserId}
           displayName={displayName}
-          trackRef={trackRef}
+          engine={share.engine}
           position={ctxMenu}
           isLocalUser={isLocalUser}
           onClose={() => setCtxMenu(null)}

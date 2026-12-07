@@ -7,19 +7,19 @@
  */
 
 import { useTranslation } from "react-i18next";
-import type { RemoteVideoTrack } from "livekit-client";
-import { useReceiverStats } from "../../hooks/useReceiverStats";
+import { useReceiverStats, type ReceiverStatsReader } from "../../hooks/useReceiverStats";
 import type { StreamStatsCorner } from "../../stores/slices/voiceSettingsSlice";
 
 type StreamStatsOverlayProps = {
-  track: RemoteVideoTrack | undefined;
+  /** Must keep its identity between renders: a new one restarts the readings. */
+  read: ReceiverStatsReader | null;
   mode: "fps" | "stats";
   corner: StreamStatsCorner;
 };
 
-function StreamStatsOverlay({ track, mode, corner }: StreamStatsOverlayProps) {
+function StreamStatsOverlay({ read, mode, corner }: StreamStatsOverlayProps) {
   const { t } = useTranslation("voice");
-  const sample = useReceiverStats(track);
+  const sample = useReceiverStats(read);
 
   if (!sample) return null;
 

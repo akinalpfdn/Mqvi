@@ -7,6 +7,7 @@
 
 import type { StateCreator } from "zustand";
 import { playJoinSound, playLeaveSound } from "../../utils/sounds";
+import type { NativeScreenShare } from "../../utils/nativePlugins";
 import type { VoiceStore } from "../voiceStore";
 
 export type VoiceScreenShareSlice = {
@@ -14,6 +15,8 @@ export type VoiceScreenShareSlice = {
   watchingScreenShares: Record<string, boolean>;
   /** streamerUserID -> viewer count (maintained via WS events) */
   screenShareViewers: Record<string, number>;
+  /** Screen shares published in the native voice room (mobile apps); the page's room has none there. */
+  nativeScreenShares: NativeScreenShare[];
 
   toggleWatchScreenShare: (userId: string) => void;
   focusScreenShare: (userId: string) => void;
@@ -23,6 +26,7 @@ export type VoiceScreenShareSlice = {
   dropWatchScreenShare: (userId: string) => void;
   /** After a presence resync: stop watching anyone not sharing in our channel any more. */
   pruneWatchesToLiveShares: () => void;
+  setNativeScreenShares: (shares: NativeScreenShare[]) => void;
 };
 
 export const createVoiceScreenShareSlice: StateCreator<
@@ -33,6 +37,9 @@ export const createVoiceScreenShareSlice: StateCreator<
 > = (set, get) => ({
   watchingScreenShares: {},
   screenShareViewers: {},
+  nativeScreenShares: [],
+
+  setNativeScreenShares: (shares) => set({ nativeScreenShares: shares }),
 
   toggleWatchScreenShare: (userId: string) => {
     const { watchingScreenShares, _wsSend } = get();

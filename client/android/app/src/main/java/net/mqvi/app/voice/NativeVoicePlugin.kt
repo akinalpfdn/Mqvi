@@ -9,25 +9,32 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import net.mqvi.app.voice.dsp.NoiseReduction
+import org.json.JSONObject
 
 /**
  * The page's side of VoiceEngine: the same methods and events as iOS's NativeVoice plugin
  * (client/src/utils/nativePlugins.ts), translated and nothing more.
+ *
+ * Capacitor calls these on its own plugin thread; the engine and the share views are main-thread
+ * only, so every call hops to `scope` (main dispatcher) first.
  */
 @CapacitorPlugin(name = "NativeVoice")
 class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var engine: VoiceEngine
+    private lateinit var shareSurface: ScreenShareSurface
 
     override fun load() {
         engine = VoiceEngine(context, this, scope)
+        shareSurface = ScreenShareSurface(bridge.webView) { renderer -> engine.initRenderer(renderer) }
     }
 
     @PluginMethod
@@ -58,8 +65,10 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
 
     @PluginMethod
     fun disconnect(call: PluginCall) {
-        engine.disconnect()
-        call.resolve(JSObject().put("disconnected", true))
+        scope.launch {
+            engine.disconnect()
+            call.resolve(JSObject().put("disconnected", true))
+        }
     }
 
     @PluginMethod
@@ -90,41 +99,107 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             call.reject("deafened is required")
             return
         }
-        engine.setDeafened(deafened)
-        call.resolve(JSObject().put("deafened", deafened))
+        scope.launch {
+            engine.setDeafened(deafened)
+            call.resolve(JSObject().put("deafened", deafened))
+        }
     }
 
     /** Expects { microphone: { [identity]: gain }, screenShare: { [identity]: gain }, fallback: gain }. */
     @PluginMethod
     fun setRemoteVolumes(call: PluginCall) {
-        engine.setRemoteVolumes(
-            gains(call.getObject("microphone")),
-            gains(call.getObject("screenShare")),
-            call.getDouble("fallback") ?: 1.0,
-        )
-        call.resolve()
+        val microphone = gains(call.getObject("microphone"))
+        val screenShare = gains(call.getObject("screenShare"))
+        val fallback = call.getDouble("fallback") ?: 1.0
+        scope.launch {
+            engine.setRemoteVolumes(microphone, screenShare, fallback)
+            call.resolve()
+        }
     }
 
     /** Expects { mode: "off" | "standard" | "strong", sensitivity: 0..100, inputVolume: 0..200 }. */
     @PluginMethod
     fun setAudioProcessing(call: PluginCall) {
-        engine.setAudioProcessing(
-            NoiseReduction.fromWire(call.getString("mode")),
-            call.getInt("sensitivity") ?: 100,
-            call.getInt("inputVolume") ?: 100,
-        )
-        call.resolve()
+        val mode = NoiseReduction.fromWire(call.getString("mode"))
+        val sensitivity = call.getInt("sensitivity") ?: 100
+        val inputVolume = call.getInt("inputVolume") ?: 100
+        scope.launch {
+            engine.setAudioProcessing(mode, sensitivity, inputVolume)
+            call.resolve()
+        }
     }
 
     /** The ping shown in the user bar; { rtt: null } until the connection has one. */
     @PluginMethod
     fun getRtt(call: PluginCall) {
-        engine.readRtt { rtt -> call.resolve(JSObject().put("rtt", rtt)) }
+        scope.launch { engine.readRtt { rtt -> call.resolve(JSObject().put("rtt", rtt)) } }
     }
 
     @PluginMethod
     fun isConnected(call: PluginCall) {
-        call.resolve(JSObject().put("connected", engine.isConnected))
+        scope.launch { call.resolve(JSObject().put("connected", engine.isConnected)) }
+    }
+
+    /** Expects { userIds: string[] }: the users whose screen shares are watched. */
+    @PluginMethod
+    fun setWatchedScreenShares(call: PluginCall) {
+        val userIds = call.getArray("userIds")?.toList<Any>()?.filterIsInstance<String>()?.toSet()
+        if (userIds == null) {
+            call.reject("userIds is required")
+            return
+        }
+        scope.launch {
+            engine.setWatchedScreenShares(userIds)
+            call.resolve()
+        }
+    }
+
+    /** Expects { clip, shares: { [userId]: rect | null }, holes: rect[], cornerRadius }, rects in CSS px. */
+    @PluginMethod
+    fun setScreenShareLayout(call: PluginCall) {
+        val clip = rect(call.getObject("clip"))
+        val sharesObj = call.getObject("shares") ?: JSObject()
+        val shares = HashMap<String, ScreenShareSurface.PageRect?>()
+        val keys = sharesObj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            shares[key] = rect(sharesObj.optJSONObject(key))
+        }
+        val holesArray = call.getArray("holes")
+        val holes = (0 until (holesArray?.length() ?: 0)).mapNotNull { rect(holesArray?.optJSONObject(it)) }
+        val cornerRadius = (call.getDouble("cornerRadius") ?: 0.0).toFloat()
+        scope.launch {
+            shareSurface.layout(clip, shares, holes, cornerRadius)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun hideScreenShares(call: PluginCall) {
+        scope.launch {
+            shareSurface.hide()
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun getScreenShares(call: PluginCall) {
+        scope.launch { call.resolve(JSObject().put("shares", sharesJson(engine.currentScreenShares()))) }
+    }
+
+    /** Expects { userId }; resolves { stats } with the share's receiver counters, or null. */
+    @PluginMethod
+    fun getScreenShareStats(call: PluginCall) {
+        val userId = call.getString("userId")
+        if (userId.isNullOrEmpty()) {
+            call.reject("userId is required")
+            return
+        }
+        scope.launch {
+            engine.readScreenShareStats(userId) { stats ->
+                call.resolve(JSObject().put("stats", stats?.let { JSONObject(it) } ?: JSONObject.NULL))
+            }
+        }
     }
 
     override fun onActiveSpeakers(identities: List<String>) {
@@ -135,8 +210,27 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         notifyListeners("nativeVoiceDisconnected", JSObject().put("error", error))
     }
 
+    override fun onScreenShares(shares: List<VoiceEngine.ScreenShare>) {
+        notifyListeners("nativeVoiceScreenShares", JSObject().put("shares", sharesJson(shares)))
+    }
+
+    override fun onScreenShareVideo(userId: String, track: VideoTrack?) {
+        shareSurface.setVideo(userId, track)
+    }
+
+    override fun handleOnResume() {
+        super.handleOnResume()
+        engine.setInForeground(true)
+    }
+
+    override fun handleOnPause() {
+        super.handleOnPause()
+        engine.setInForeground(false)
+    }
+
     override fun handleOnDestroy() {
         engine.close()
+        shareSurface.teardown()
         scope.cancel()
         super.handleOnDestroy()
     }
@@ -154,5 +248,21 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             if (value is Number) out[key] = value.toDouble()
         }
         return out
+    }
+
+    private fun rect(obj: JSONObject?): ScreenShareSurface.PageRect? {
+        if (obj == null) return null
+        return ScreenShareSurface.PageRect(
+            obj.optDouble("x").toFloat(),
+            obj.optDouble("y").toFloat(),
+            obj.optDouble("width").toFloat(),
+            obj.optDouble("height").toFloat(),
+        ).takeIf { !it.x.isNaN() && !it.y.isNaN() && !it.width.isNaN() && !it.height.isNaN() }
+    }
+
+    private fun sharesJson(shares: List<VoiceEngine.ScreenShare>): JSArray = JSArray().apply {
+        for (share in shares) {
+            put(JSObject().put("userId", share.userId).put("identity", share.identity).put("trackName", share.trackName))
+        }
     }
 }

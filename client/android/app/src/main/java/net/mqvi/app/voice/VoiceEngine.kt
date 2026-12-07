@@ -9,11 +9,14 @@ import io.livekit.android.audio.AudioProcessorOptions
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
+import io.livekit.android.renderer.TextureViewRenderer
+import io.livekit.android.room.participant.Participant
 import io.livekit.android.room.participant.RemoteParticipant
 import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.TrackPublication
+import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CancellationException
 import net.mqvi.app.voice.dsp.MicProcessor
 import net.mqvi.app.voice.dsp.NoiseReduction
@@ -44,7 +47,19 @@ class VoiceEngine(
 
         /** The room dropped by itself: the SDK's reconnects ran out or the server removed us. */
         fun onDisconnected(error: String)
+
+        /** Every screen share published in the room, watched or not, sent whole on every change. */
+        fun onScreenShares(shares: List<ScreenShare>)
+
+        /**
+         * A watched share's video arrived, or went away (null). Draw it in renderers prepared with
+         * [initRenderer], and let go of them on null: their GL context goes with the room.
+         */
+        fun onScreenShareVideo(userId: String, track: VideoTrack?)
     }
+
+    /** A screen share in the room; [userId] is the sharer's, with a `{id}_ss` helper resolved. */
+    data class ScreenShare(val userId: String, val identity: String, val trackName: String)
 
     private val appContext = context.applicationContext
 
@@ -52,6 +67,13 @@ class VoiceEngine(
     private var room: Room? = null
     private var roomEvents: Job? = null
     private var isDeafened = false
+
+    // The page's watch list, by user id. Kept across rooms like the gains.
+    private var watchedShares: Set<String> = emptySet()
+    private var screenShares: List<ScreenShare> = emptyList()
+    private val shareVideos = HashMap<String, VideoTrack>()
+    // With the app in the background nobody sees a share: its video is paused at the server, its audio plays on.
+    private var isInForeground = true
 
     // Playout gain per identity, computed by the page (utils/remoteAudioGain.ts). Kept across rooms:
     // they are the user's settings, and a track that arrives later picks them up.
@@ -85,7 +107,9 @@ class VoiceEngine(
             // Left or replaced while connecting: this room is no longer the call.
             if (room !== newRoom) throw CancellationException("voice room replaced while connecting")
             newRoom.localParticipant.setMicrophoneEnabled(!isMuted)
-            applySubscriptions(newRoom)
+            applyMicSubscriptions(newRoom)
+            applyShareSubscriptions(newRoom)
+            publishScreenShares(newRoom)
         } catch (e: Exception) {
             if (room === newRoom) releaseRoom()
             throw e
@@ -115,7 +139,59 @@ class VoiceEngine(
     /** Deafened, no microphone is received; screen-share audio follows the gains. */
     fun setDeafened(deafened: Boolean) {
         isDeafened = deafened
-        room?.let { applySubscriptions(it) }
+        room?.let { applyMicSubscriptions(it) }
+    }
+
+    /** Screen shares (video and audio) are received from these users only. */
+    fun setWatchedScreenShares(userIds: Set<String>) {
+        watchedShares = userIds
+        room?.let { applyShareSubscriptions(it) }
+    }
+
+    /** Screen-share video is sent only while the app is on screen; share audio is not affected. */
+    fun setInForeground(foreground: Boolean) {
+        isInForeground = foreground
+        room?.remoteParticipants?.values?.forEach { participant ->
+            participant.trackPublications.values.forEach { publication ->
+                if (publication.source == Track.Source.SCREEN_SHARE) (publication as? RemoteTrackPublication)?.setEnabled(foreground)
+            }
+        }
+    }
+
+    /** The shares published in the room now (what [Listener.onScreenShares] last sent). */
+    fun currentScreenShares(): List<ScreenShare> = screenShares
+
+    /** Prepares a renderer for this room's video; false without a room. */
+    fun initRenderer(view: TextureViewRenderer): Boolean {
+        val current = room ?: return false
+        current.initVideoRenderer(view)
+        return true
+    }
+
+    /**
+     * The receiving end's cumulative counters for a watched share's video (inbound-rtp), as the
+     * page's stats overlay reads them on the web; null without frames yet.
+     */
+    fun readScreenShareStats(userId: String, callback: (Map<String, Any>?) -> Unit) {
+        val track = shareVideos[userId] ?: return callback(null)
+        track.getRTCStats { report ->
+            val stats = report?.statsMap?.values
+            val inbound = stats?.firstOrNull { it.type == "inbound-rtp" && it.members["kind"] == "video" }
+            val result = inbound?.let {
+                val members = it.members
+                val codec = (members["codecId"] as? String)?.let { id -> report.statsMap[id] }
+                buildMap {
+                    put("timestamp", it.timestampUs / 1000.0)
+                    listOf("framesDecoded", "bytesReceived", "frameWidth", "frameHeight", "framesDropped").forEach { key ->
+                        (members[key] as? Number)?.let { value -> put(key, value.toDouble()) }
+                    }
+                    (members["decoderImplementation"] as? String)?.let { value -> put("decoderImplementation", value) }
+                    (codec?.members?.get("mimeType") as? String)?.let { value -> put("mimeType", value) }
+                }
+            }
+            // Stats arrive on a WebRTC thread.
+            scope.launch { callback(result) }
+        }
     }
 
     /** Everyone's volume as the page sets it: per-user volume times master, zero while deafened. */
@@ -147,8 +223,21 @@ class VoiceEngine(
         room = null
         roomEvents?.cancel()
         roomEvents = null
+        forgetScreenShares()
         old.disconnect()
         old.release()
+    }
+
+    /** Before the room goes: its renderers' GL context goes with it. */
+    private fun forgetScreenShares() {
+        shareVideos.keys.toList().forEach { userId ->
+            shareVideos.remove(userId)
+            listener.onScreenShareVideo(userId, null)
+        }
+        if (screenShares.isNotEmpty()) {
+            screenShares = emptyList()
+            listener.onScreenShares(screenShares)
+        }
     }
 
     private fun onRoomEvent(eventRoom: Room, event: RoomEvent) {
@@ -156,16 +245,38 @@ class VoiceEngine(
         when (event) {
             is RoomEvent.ActiveSpeakersChanged ->
                 listener.onActiveSpeakers(event.speakers.mapNotNull { it.identity?.value })
-            // A new track plays at unity gain: someone joined, or everyone came back after a deafen.
-            is RoomEvent.TrackSubscribed -> applyGain(event.publication, event.participant)
-            // Someone's mic, published after we joined: received unless deafened.
-            is RoomEvent.TrackPublished ->
-                if (event.publication.source == Track.Source.MICROPHONE) {
-                    (event.publication as? RemoteTrackPublication)?.setSubscribed(!isDeafened)
+            is RoomEvent.TrackSubscribed -> {
+                // A new track plays at unity gain: someone joined, or everyone came back after a deafen.
+                applyGain(event.publication, event.participant)
+                val video = event.track as? VideoTrack
+                if (video != null && event.publication.source == Track.Source.SCREEN_SHARE) {
+                    if (!isInForeground) (event.publication as? RemoteTrackPublication)?.setEnabled(false)
+                    val userId = userIdOf(event.participant) ?: return
+                    shareVideos[userId] = video
+                    listener.onScreenShareVideo(userId, video)
                 }
+            }
+            is RoomEvent.TrackUnsubscribed -> {
+                if (event.publications.source != Track.Source.SCREEN_SHARE) return
+                val userId = userIdOf(event.participant) ?: return
+                if (shareVideos[userId] === event.track) {
+                    shareVideos.remove(userId)
+                    listener.onScreenShareVideo(userId, null)
+                }
+            }
+            // A track published after we joined: a mic is received unless deafened, a share while watched.
+            is RoomEvent.TrackPublished -> {
+                val publication = event.publication as? RemoteTrackPublication ?: return
+                applySubscription(publication, event.participant)
+                if (publication.source == Track.Source.SCREEN_SHARE) publishScreenShares(eventRoom)
+            }
+            is RoomEvent.TrackUnpublished ->
+                if (event.publication.source == Track.Source.SCREEN_SHARE) publishScreenShares(eventRoom)
+            is RoomEvent.ParticipantDisconnected -> publishScreenShares(eventRoom)
             is RoomEvent.Disconnected -> {
                 room = null
                 roomEvents = null
+                forgetScreenShares()
                 listener.onDisconnected(event.error?.message ?: event.reason.name)
                 // Not from inside this room's own event collection.
                 scope.launch { eventRoom.release() }
@@ -174,19 +285,50 @@ class VoiceEngine(
         }
     }
 
-    private fun applySubscriptions(current: Room) {
+    // Each setSubscribed is a signal message, so a change touches only the sources it is about.
+    private fun applyMicSubscriptions(current: Room) = applySubscriptions(current, setOf(Track.Source.MICROPHONE))
+
+    private fun applyShareSubscriptions(current: Room) =
+        applySubscriptions(current, setOf(Track.Source.SCREEN_SHARE, Track.Source.SCREEN_SHARE_AUDIO))
+
+    private fun applySubscriptions(current: Room, sources: Set<Track.Source>) {
         current.remoteParticipants.values.forEach { participant ->
             participant.trackPublications.values.forEach { publication ->
-                if (publication.source == Track.Source.MICROPHONE) {
-                    (publication as? RemoteTrackPublication)?.setSubscribed(!isDeafened)
+                if (publication.source in sources) {
+                    (publication as? RemoteTrackPublication)?.let { applySubscription(it, participant) }
                 }
             }
         }
     }
 
+    private fun applySubscription(publication: RemoteTrackPublication, participant: Participant) {
+        when (publication.source) {
+            Track.Source.MICROPHONE -> publication.setSubscribed(!isDeafened)
+            Track.Source.SCREEN_SHARE, Track.Source.SCREEN_SHARE_AUDIO ->
+                publication.setSubscribed(userIdOf(participant)?.let { it in watchedShares } == true)
+            else -> Unit
+        }
+    }
+
+    private fun publishScreenShares(current: Room) {
+        val shares = current.remoteParticipants.values.flatMap { participant ->
+            val userId = userIdOf(participant) ?: return@flatMap emptyList()
+            participant.trackPublications.values
+                .filter { it.source == Track.Source.SCREEN_SHARE }
+                .map { ScreenShare(userId, participant.identity?.value ?: userId, it.name) }
+        }
+        if (shares == screenShares) return
+        screenShares = shares
+        listener.onScreenShares(shares)
+    }
+
     private fun applyGains(participant: RemoteParticipant) {
         participant.trackPublications.values.forEach { applyGain(it, participant) }
     }
+
+    /** The user behind a participant: a phone's share joins as `{userId}_ss`. */
+    private fun userIdOf(participant: Participant): String? =
+        participant.identity?.value?.removeSuffix(SCREEN_SHARE_SUFFIX)
 
     /** Only a subscribed audio track has a volume; the rest wait for TrackSubscribed. */
     private fun applyGain(publication: TrackPublication, participant: RemoteParticipant) {
@@ -197,5 +339,10 @@ class VoiceEngine(
             Track.Source.SCREEN_SHARE_AUDIO -> track.setVolume(screenShareGains[identity] ?: fallbackGain)
             else -> Unit
         }
+    }
+
+    private companion object {
+        /** utils/constants.ts SCREEN_SHARE_IDENTITY_SUFFIX. */
+        const val SCREEN_SHARE_SUFFIX = "_ss"
     }
 }
