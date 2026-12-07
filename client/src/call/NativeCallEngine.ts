@@ -1,6 +1,6 @@
 /**
- * The iOS engine: peer connection, microphone, camera and audio output live in the native
- * plugin, because WKWebView never gets the microphone while CallKit owns the audio session.
+ * The mobile apps' engine: peer connection, microphone, camera and audio output live in the native
+ * plugin (usesNativeCallMedia says why).
  */
 
 import { fetchIceServers } from "../api/calls";
@@ -10,6 +10,7 @@ import { INSTANCE_ID } from "../utils/deviceId";
 import { SERVER_URL } from "../utils/constants";
 import type { PluginListenerHandle } from "@capacitor/core";
 import type {
+  CallAudioLevels,
   CallEngineEvents,
   CallEngineStart,
   CallMediaEngine,
@@ -41,6 +42,8 @@ export class NativeCallEngine implements CallMediaEngine {
   /** Candidates that arrived before a remote description; the native side rejects those. */
   private pendingCandidates: RTCIceCandidateInit[] = [];
   private hasRemoteDescription = false;
+  /** The plugin has no level readings (iOS): asked once, not every poll. */
+  private levelsUnavailable = false;
 
   constructor(events: CallEngineEvents) {
     this.events = events;
@@ -112,6 +115,7 @@ export class NativeCallEngine implements CallMediaEngine {
     this.hasRemoteDescription = true;
     if (call.state !== "connected") this.recovery.armFirstConnect();
     this.onConnectionState(call.state);
+    this.events.onMediaStarted?.();
   }
 
   private async begin(opts: CallEngineStart): Promise<void> {
@@ -194,6 +198,7 @@ export class NativeCallEngine implements CallMediaEngine {
     }
     if (this.closed) return;
     this.started = true;
+    this.events.onMediaStarted?.();
     // Covers an accept arriving after start crossed the bridge, including a permission wait.
     if (this.endKey) this.setEndKey(this.endKey);
     // A video call publishes the camera from the start; the button has to know that, and it
@@ -278,6 +283,17 @@ export class NativeCallEngine implements CallMediaEngine {
     } catch (err) {
       console.error("[p2p] native switchCamera failed:", err);
       return null;
+    }
+  }
+
+  /** What is sent and received, as the native connection measures it, for the speaking rings. */
+  async audioLevels(): Promise<CallAudioLevels> {
+    if (this.closed || !this.started || this.levelsUnavailable) return { local: null, remote: null };
+    try {
+      return await NativeP2PCall.getAudioLevels();
+    } catch (err) {
+      if ((err as { code?: string })?.code === "UNIMPLEMENTED") this.levelsUnavailable = true;
+      return { local: null, remote: null };
     }
   }
 

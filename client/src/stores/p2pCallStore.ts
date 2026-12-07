@@ -19,9 +19,8 @@ import i18n from "../i18n";
 import type { CallEngineEvents, CallMediaEngine, CameraFacing } from "../call/CallMediaEngine";
 import { NativeCallEngine } from "../call/NativeCallEngine";
 import { WebCallEngine } from "../call/WebCallEngine";
-import { getCapacitorPlatform } from "../utils/constants";
 import { dismissIncomingCallUI } from "../native/p2pCall";
-import type { AdoptableCall } from "../native/nativeP2PCall";
+import { usesNativeCallMedia, type AdoptableCall } from "../native/nativeP2PCall";
 import { INSTANCE_ID } from "../utils/deviceId";
 import { startVoiceCallService, stopVoiceCallService } from "../utils/nativePlugins";
 import type { P2PCall, P2PCallType, P2PSignalPayload } from "../types";
@@ -176,9 +175,9 @@ export type P2PCallStore = {
   handleSignal: (data: P2PSignalPayload) => void;
 };
 
-/** iOS runs native WebRTC: WKWebView gets no microphone while CallKit owns the session. */
+/** The mobile apps run native WebRTC (usesNativeCallMedia says why); the rest run it in the page. */
 function createEngine(events: CallEngineEvents): CallMediaEngine {
-  if (getCapacitorPlatform() === "ios") {
+  if (usesNativeCallMedia()) {
     return new NativeCallEngine(events);
   }
   return new WebCallEngine(events, { inputDevice: () => useVoiceStore.getState().inputDevice });
@@ -464,6 +463,10 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
         // Android 14+ refuses a microphone foreground service unless the mic is already in
         // use, so this waits for the stream instead of firing on accept.
         if (stream) startVoiceCallService("p2p");
+      },
+      // A native engine's microphone is open now; the page never sees its stream.
+      onMediaStarted: () => {
+        if (isCurrentCall()) startVoiceCallService("p2p");
       },
       onRemoteStream: (stream) => {
         if (isCurrentCall()) set({ remoteStream: stream });

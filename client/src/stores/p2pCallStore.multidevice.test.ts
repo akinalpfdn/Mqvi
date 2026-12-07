@@ -7,7 +7,11 @@
  */
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 
-vi.mock("../native/nativeP2PCall", () => ({ NativeP2PCall: { discardOrphanedCall: vi.fn(async () => ({ discarded: true })) } }));
+vi.mock("../native/nativeP2PCall", () => ({
+  NativeP2PCall: { discardOrphanedCall: vi.fn(async () => ({ discarded: true })) },
+  // The browser: calls run in the page.
+  usesNativeCallMedia: () => false,
+}));
 vi.mock("../api/calls", () => ({ fetchIceServers: vi.fn(), fetchIceServersForRecovery: vi.fn() }));
 vi.mock("../i18n", () => ({ default: { t: (k: string) => k } }));
 

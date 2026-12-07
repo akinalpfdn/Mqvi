@@ -1,6 +1,7 @@
 /**
  * The media half of a p2p call. The store keeps the call state and signalling; media stays
- * peer to peer. Web runs RTCPeerConnection; iOS runs native WebRTC for CallKit's sake.
+ * peer to peer. Web runs RTCPeerConnection; the mobile apps run native WebRTC (iOS for CallKit's
+ * sake, Android so the call survives the screen going off).
  */
 
 import type { P2PCallType } from "../types";
@@ -24,6 +25,8 @@ export type CallEngineEvents = {
   onLocalVideo(available: boolean): void;
   /** Local media for the self-preview. Null on an engine that renders natively. */
   onLocalStream(stream: MediaStream | null): void;
+  /** A native engine opened the microphone itself (it never gives the page a stream). */
+  onMediaStarted?(): void;
   /** This side cannot restart ICE itself (only the offerer can) and asks the peer to. */
   onIceRestartNeeded(): void;
   /** Screen sharing stopped outside the app's controls (the browser's own stop button). */

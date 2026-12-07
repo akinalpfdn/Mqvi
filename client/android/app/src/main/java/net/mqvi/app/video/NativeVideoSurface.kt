@@ -1,4 +1,4 @@
-package net.mqvi.app.voice
+package net.mqvi.app.video
 
 import android.content.Context
 import android.graphics.Canvas
@@ -10,49 +10,71 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import io.livekit.android.renderer.TextureViewRenderer
-import io.livekit.android.room.track.VideoTrack
+import livekit.org.webrtc.VideoSink
 import kotlin.math.roundToInt
 
 /**
- * Watched screen shares, drawn in views over the web view at the boxes the page lays out
- * (client/src/hooks/useNativeScreenShareLayout.ts). Over, not under, as iOS's NativeCallVideo: under
- * would need every page layer above the share to be transparent. What the page draws over a share
- * is cut out of these views, so it shows through.
+ * Video drawn in views over the web view, at the boxes the page lays out
+ * (client/src/hooks/useNativeOverlayLayout.ts): watched screen shares in native voice, and the two
+ * feeds of a DM call. Over, not under, as iOS's NativeCallVideo: under would need every page layer
+ * above the video to be transparent. What the page draws over a box is cut out of these views, so
+ * it shows through.
  *
  * TextureView, not SurfaceView: a SurfaceView is composited outside the view hierarchy, so neither
  * the holes nor the rounded corners could clip it.
  *
- * Android views and LiveKit tracks only, no Capacitor. Main thread only.
+ * Android views and WebRTC sinks only, no Capacitor. Main thread only.
  */
-class ScreenShareSurface(
-    private val webView: View,
-    /** Binds a renderer to the voice room's GL context; false when there is no room. */
-    private val initRenderer: (TextureViewRenderer) -> Boolean,
-) {
+class NativeVideoSurface(private val webView: View) {
 
     /** A rectangle in the page's CSS px. */
     data class PageRect(val x: Float, val y: Float, val width: Float, val height: Float)
 
+    /** Where a feed goes and how it is drawn there. */
+    data class Box(val rect: PageRect, val cornerRadius: Float = 0f, val mirrored: Boolean = false)
+
+    /**
+     * A video to draw. [id] tells feeds apart (the track); [prepare] binds a renderer to the GL
+     * context the frames come from and is false when that context is gone.
+     */
+    class Feed(
+        val id: Any,
+        val attach: (VideoSink) -> Unit,
+        val detach: (VideoSink) -> Unit,
+        val prepare: (TextureViewRenderer) -> Boolean,
+    )
+
+    /** A feed's frame size, so the page can shape a box it has no element to measure. */
+    var onVideoSize: ((key: String, width: Int, height: Int) -> Unit)? = null
+
     private val context: Context = webView.context
     private val clipView = HoleClipLayout(context)
-    private val shares = HashMap<String, ShareView>()
+    private val views = HashMap<String, FeedView>()
     private var attached = false
 
-    /** A watched share's video, or null when it went away. */
-    fun setVideo(userId: String, track: VideoTrack?) {
-        val share = shares[userId] ?: if (track == null) return else ShareView().also {
-            shares[userId] = it
+    /** Latest frame size per key, for a page that subscribes late. Cleared with each new feed. */
+    val sizes: Map<String, Pair<Int, Int>>
+        get() = views.mapNotNull { (key, view) -> view.frameSize?.let { key to it } }.toMap()
+
+    val keys: Set<String>
+        get() = views.filterValues { it.hasFeed }.keys
+
+    /** A feed for [key], or null when it went away. Its renderer is released at once. */
+    fun setFeed(key: String, feed: Feed?) {
+        val view = views[key] ?: if (feed == null) return else FeedView(key).also {
+            views[key] = it
             clipView.addView(it.box)
         }
-        share.bind(track)
-        dropIfUnused(userId, share)
+        view.bind(feed)
+        dropIfUnused(key, view)
     }
 
     /**
-     * Where each share goes. [clip] bounds them like the page's `overflow: hidden`; a share missing
-     * from [rects] or null there is not drawn. [holes] are cut out (the page merges overlapping ones).
+     * Where each feed goes. [clip] bounds them like the page's `overflow: hidden`; a key missing
+     * from [boxes] or null there is not drawn. [holes] are cut out (the page merges overlapping
+     * ones). Smaller boxes are drawn over larger ones, like the picture-in-picture over the call.
      */
-    fun layout(clip: PageRect?, rects: Map<String, PageRect?>, holes: List<PageRect>, cornerRadius: Float) {
+    fun layout(clip: PageRect?, boxes: Map<String, Box?>, holes: List<PageRect>) {
         if (clip == null || clip.width <= 1 || clip.height <= 1) {
             hide()
             return
@@ -62,37 +84,36 @@ class ScreenShareSurface(
         val clipLeft = clip.x * density
         val clipTop = clip.y * density
         place(clipView, webView.x + clipLeft, webView.y + clipTop, clip.width * density, clip.height * density)
-        clipView.setHoles(holes.map {
-            RectF(it.x * density - clipLeft, it.y * density - clipTop, (it.x + it.width) * density - clipLeft, (it.y + it.height) * density - clipTop)
-        })
+        val toLocal = { r: PageRect ->
+            RectF(r.x * density - clipLeft, r.y * density - clipTop, (r.x + r.width) * density - clipLeft, (r.y + r.height) * density - clipTop)
+        }
+        clipView.setHoles(holes.map(toLocal))
 
-        for (userId in rects.keys) {
-            if (userId !in shares) {
-                val share = ShareView()
-                shares[userId] = share
-                clipView.addView(share.box)
+        for (key in boxes.keys) {
+            if (key !in views) {
+                val view = FeedView(key)
+                views[key] = view
+                clipView.addView(view.box)
             }
         }
-        for ((userId, share) in shares.toList()) {
-            val rect = rects[userId]?.takeIf { it.width > 1 && it.height > 1 }
-            share.place(
-                rect?.let { RectF(it.x * density - clipLeft, it.y * density - clipTop, (it.x + it.width) * density - clipLeft, (it.y + it.height) * density - clipTop) },
-                cornerRadius * density,
-            )
-            dropIfUnused(userId, share)
+        for ((key, view) in views.toList()) {
+            val box = boxes[key]?.takeIf { it.rect.width > 1 && it.rect.height > 1 }
+            view.place(box?.let { toLocal(it.rect) }, (box?.cornerRadius ?: 0f) * density, box?.mirrored ?: false)
+            dropIfUnused(key, view)
         }
+        views.values.filter { it.isPlaced }.sortedByDescending { it.area }.forEach { it.box.bringToFront() }
         clipView.visibility = View.VISIBLE
     }
 
-    /** Hides the views but keeps the videos, so coming back needs no new subscription. */
+    /** Hides the views but keeps the feeds, so coming back needs no renegotiation. */
     fun hide() {
         clipView.visibility = View.GONE
     }
 
-    /** Lets go of every renderer and the views; the surface can be laid out again afterwards. */
+    /** Lets go of every renderer and view; the surface can be laid out again afterwards. */
     fun teardown() {
-        for (share in shares.values) share.bind(null)
-        shares.clear()
+        for (view in views.values) view.bind(null)
+        views.clear()
         clipView.removeAllViews()
         (clipView.parent as? ViewGroup)?.removeView(clipView)
         attached = false
@@ -106,26 +127,34 @@ class ScreenShareSurface(
         attached = true
     }
 
-    private fun dropIfUnused(userId: String, share: ShareView) {
-        if (share.isUnused) {
-            clipView.removeView(share.box)
-            shares.remove(userId)
+    private fun dropIfUnused(key: String, view: FeedView) {
+        if (view.isUnused) {
+            clipView.removeView(view.box)
+            views.remove(key)
         }
     }
 
-    private inner class ShareView {
+    private inner class FeedView(private val key: String) {
         val box = FrameLayout(context).apply {
             clipToOutline = true
             visibility = View.GONE
             passThrough()
         }
-        private var track: VideoTrack? = null
+        private var feed: Feed? = null
         private var renderer: FittedRenderer? = null
-        private var hasBox = false
         private var radius = 0f
+        private var mirrored = false
+        var isPlaced = false
+            private set
 
+        val hasFeed: Boolean
+            get() = feed != null
         val isUnused: Boolean
-            get() = track == null && !hasBox
+            get() = feed == null && !isPlaced
+        val area: Int
+            get() = (box.layoutParams?.width ?: 0) * (box.layoutParams?.height ?: 0)
+        val frameSize: Pair<Int, Int>?
+            get() = renderer?.takeIf { it.frameWidth > 0 && it.frameHeight > 0 }?.let { it.frameWidth to it.frameHeight }
 
         init {
             box.outlineProvider = object : ViewOutlineProvider() {
@@ -135,35 +164,43 @@ class ScreenShareSurface(
             }
         }
 
-        /** A fresh renderer per track: a TextureView keeps its last frame, which the next share would show. */
-        fun bind(next: VideoTrack?) {
-            if (next === track) return
+        /** A fresh renderer per feed: a TextureView keeps its last frame, which the next one would show. */
+        fun bind(next: Feed?) {
+            if (next?.id === feed?.id && next != null) return
             val old = renderer
             if (old != null) {
-                track?.removeRenderer(old)
+                feed?.detach?.invoke(old)
                 box.removeView(old)
                 old.release()
             }
             renderer = null
-            track = null
+            feed = null
             if (next == null) return
-            val view = FittedRenderer(context) { fit() }
-            if (!initRenderer(view)) return
+            val view = FittedRenderer(context) { width, height ->
+                fit()
+                onVideoSize?.invoke(key, width, height)
+            }
+            if (!next.prepare(view)) return
             view.passThrough()
+            view.setMirror(mirrored)
             box.addView(view, FrameLayout.LayoutParams(0, 0))
             renderer = view
-            track = next
-            next.addRenderer(view)
+            feed = next
+            next.attach(view)
             fit()
         }
 
-        fun place(rect: RectF?, cornerRadius: Float) {
-            hasBox = rect != null
+        fun place(rect: RectF?, cornerRadius: Float, mirror: Boolean) {
+            isPlaced = rect != null
             if (rect == null) {
                 box.visibility = View.GONE
                 return
             }
             radius = cornerRadius
+            if (mirror != mirrored) {
+                mirrored = mirror
+                renderer?.setMirror(mirror)
+            }
             place(box, rect.left, rect.top, rect.width(), rect.height())
             box.invalidateOutline()
             box.visibility = View.VISIBLE
@@ -242,7 +279,7 @@ class ScreenShareSurface(
     }
 
     /** Remembers the frame size, so the box can be fitted to it. */
-    private class FittedRenderer(context: Context, private val onSize: () -> Unit) : TextureViewRenderer(context) {
+    private class FittedRenderer(context: Context, private val onSize: (Int, Int) -> Unit) : TextureViewRenderer(context) {
         var frameWidth = 0
             private set
         var frameHeight = 0
@@ -255,9 +292,10 @@ class ScreenShareSurface(
             val height = if (rotated) videoWidth else videoHeight
             // Called on the render thread.
             post {
+                if (width == frameWidth && height == frameHeight) return@post
                 frameWidth = width
                 frameHeight = height
-                onSize()
+                onSize(width, height)
             }
         }
     }

@@ -21,6 +21,7 @@ const { plugin, listeners, fetchIceServersForRecovery, fetchIceServers } = vi.ho
       currentCall: vi.fn(async (): Promise<{ callId: string | null }> => ({ callId: "c1" })),
       setOwner: vi.fn(async () => {}),
       closeCall: vi.fn(async () => {}),
+      getAudioLevels: vi.fn(async (): Promise<{ local: number | null; remote: number | null }> => ({ local: 0.4, remote: 0.1 })),
       addListener: vi.fn(async (event: string, cb: (data: never) => void) => {
         listeners[event] = cb;
         return { remove: vi.fn() };
@@ -54,6 +55,7 @@ function events() {
     onScreenShareEnded: vi.fn(),
     onConnectionLost: vi.fn(),
     onPeerHungUp: vi.fn(),
+    onMediaStarted: vi.fn(),
   } satisfies CallEngineEvents;
 }
 
@@ -641,5 +643,39 @@ describe("native engine camera failure", () => {
     const { ev } = await engineFor(true);
     listeners.localVideo?.({ callId: "c1", available: false } as never);
     expect(ev.onLocalVideo).toHaveBeenLastCalledWith(false);
+  });
+});
+
+describe("native engine media", () => {
+  // The page never sees a native engine's stream, so the Android microphone service waited forever.
+  it("should say its media started once the plugin has the call", async () => {
+    const { ev } = await engineFor(true);
+
+    expect(ev.onMediaStarted).toHaveBeenCalledTimes(1);
+  });
+
+  it("should say its media started when taking over a call a previous page ran", async () => {
+    const ev = events();
+    const engine = new NativeCallEngine(ev);
+
+    await engine.takeOver({ callId: "c1", isCaller: false, state: "connected" });
+
+    expect(ev.onMediaStarted).toHaveBeenCalledTimes(1);
+  });
+
+  it("should read the speaking levels from the native connection", async () => {
+    const { engine } = await engineFor(true);
+
+    expect(await engine.audioLevels()).toEqual({ local: 0.4, remote: 0.1 });
+  });
+
+  it("should stop asking a plugin that has no level readings", async () => {
+    const { engine } = await engineFor(true);
+    plugin.getAudioLevels.mockRejectedValueOnce(Object.assign(new Error("not implemented"), { code: "UNIMPLEMENTED" }));
+
+    expect(await engine.audioLevels()).toEqual({ local: null, remote: null });
+    await engine.audioLevels();
+
+    expect(plugin.getAudioLevels).toHaveBeenCalledTimes(1);
   });
 });

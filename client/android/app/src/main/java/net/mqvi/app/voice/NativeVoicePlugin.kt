@@ -10,6 +10,7 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import io.livekit.android.room.track.VideoTrack
+import net.mqvi.app.video.NativeVideoSurface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,11 +31,11 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var engine: VoiceEngine
-    private lateinit var shareSurface: ScreenShareSurface
+    private lateinit var shareSurface: NativeVideoSurface
 
     override fun load() {
         engine = VoiceEngine(context, this, scope)
-        shareSurface = ScreenShareSurface(bridge.webView) { renderer -> engine.initRenderer(renderer) }
+        shareSurface = NativeVideoSurface(bridge.webView)
     }
 
     @PluginMethod
@@ -159,17 +160,17 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     fun setScreenShareLayout(call: PluginCall) {
         val clip = rect(call.getObject("clip"))
         val sharesObj = call.getObject("shares") ?: JSObject()
-        val shares = HashMap<String, ScreenShareSurface.PageRect?>()
+        val cornerRadius = (call.getDouble("cornerRadius") ?: 0.0).toFloat()
+        val shares = HashMap<String, NativeVideoSurface.Box?>()
         val keys = sharesObj.keys()
         while (keys.hasNext()) {
             val key = keys.next()
-            shares[key] = rect(sharesObj.optJSONObject(key))
+            shares[key] = rect(sharesObj.optJSONObject(key))?.let { NativeVideoSurface.Box(it, cornerRadius) }
         }
         val holesArray = call.getArray("holes")
         val holes = (0 until (holesArray?.length() ?: 0)).mapNotNull { rect(holesArray?.optJSONObject(it)) }
-        val cornerRadius = (call.getDouble("cornerRadius") ?: 0.0).toFloat()
         scope.launch {
-            shareSurface.layout(clip, shares, holes, cornerRadius)
+            shareSurface.layout(clip, shares, holes)
             call.resolve()
         }
     }
@@ -215,7 +216,17 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     }
 
     override fun onScreenShareVideo(userId: String, track: VideoTrack?) {
-        shareSurface.setVideo(userId, track)
+        shareSurface.setFeed(
+            userId,
+            track?.let {
+                NativeVideoSurface.Feed(
+                    id = it,
+                    attach = { sink -> it.addRenderer(sink) },
+                    detach = { sink -> it.removeRenderer(sink) },
+                    prepare = { renderer -> engine.initRenderer(renderer) },
+                )
+            },
+        )
     }
 
     override fun handleOnResume() {
@@ -250,9 +261,9 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         return out
     }
 
-    private fun rect(obj: JSONObject?): ScreenShareSurface.PageRect? {
+    private fun rect(obj: JSONObject?): NativeVideoSurface.PageRect? {
         if (obj == null) return null
-        return ScreenShareSurface.PageRect(
+        return NativeVideoSurface.PageRect(
             obj.optDouble("x").toFloat(),
             obj.optDouble("y").toFloat(),
             obj.optDouble("width").toFloat(),
