@@ -1,7 +1,11 @@
 package net.mqvi.app.voice
 
 import android.content.Context
+import io.livekit.android.ConnectOptions
+import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.AudioProcessorOptions
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
@@ -11,6 +15,8 @@ import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.TrackPublication
 import kotlinx.coroutines.CancellationException
+import net.mqvi.app.voice.dsp.MicProcessor
+import net.mqvi.app.voice.dsp.NoiseReduction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -42,6 +48,7 @@ class VoiceEngine(
 
     private val appContext = context.applicationContext
 
+    private val micProcessor = MicProcessor()
     private var room: Room? = null
     private var roomEvents: Job? = null
     private var isDeafened = false
@@ -58,12 +65,23 @@ class VoiceEngine(
     suspend fun connect(url: String, token: String, isMuted: Boolean, isDeafened: Boolean) {
         // Ownership is dropped first, so the old room's disconnect is not reported as a drop.
         releaseRoom()
-        val newRoom = LiveKit.create(appContext)
+        // The mic chain (input volume, noise reduction, sensitivity gate) runs after WebRTC's own
+        // processing, in every room this engine makes.
+        val newRoom = LiveKit.create(
+            appContext,
+            overrides = LiveKitOverrides(
+                audioOptions = AudioOptions(
+                    audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = micProcessor),
+                ),
+            ),
+        )
         room = newRoom
         this.isDeafened = isDeafened
         roomEvents = scope.launch { newRoom.events.collect { event -> onRoomEvent(newRoom, event) } }
         try {
-            newRoom.connect(url, token)
+            // Subscriptions are explicit, as on the web: microphones always (unless deafened), screen
+            // shares only while watched — and watching does not exist in native voice yet (NAT-05).
+            newRoom.connect(url, token, ConnectOptions(autoSubscribe = false))
             // Left or replaced while connecting: this room is no longer the call.
             if (room !== newRoom) throw CancellationException("voice room replaced while connecting")
             newRoom.localParticipant.setMicrophoneEnabled(!isMuted)
@@ -76,6 +94,17 @@ class VoiceEngine(
 
     fun disconnect() {
         releaseRoom()
+    }
+
+    /** The page's voice settings: noise reduction mode, sensitivity 0..100, input volume in percent. */
+    fun setAudioProcessing(mode: NoiseReduction, sensitivity: Int, inputVolume: Int) {
+        micProcessor.update(mode, sensitivity, inputVolume)
+    }
+
+    /** The engine is done for good (the app is going away). */
+    fun close() {
+        releaseRoom()
+        micProcessor.release()
     }
 
     suspend fun setMicEnabled(enabled: Boolean): Boolean {
@@ -97,6 +126,22 @@ class VoiceEngine(
         room?.remoteParticipants?.values?.forEach { applyGains(it) }
     }
 
+    /**
+     * The round trip to the media server in ms, from the receiving connection's nominated ICE
+     * candidate pair (as the web path reads it); null when there is none yet.
+     */
+    fun readRtt(callback: (Int?) -> Unit) {
+        val current = room ?: return callback(null)
+        current.getSubscriberRTCStats { report ->
+            val seconds = report.statsMap.values.firstNotNullOfOrNull { stats ->
+                val rtt = stats.members["currentRoundTripTime"] as? Double
+                if (stats.type == "candidate-pair" && stats.members["nominated"] == true && rtt != null && rtt > 0) rtt else null
+            }
+            // Stats arrive on a WebRTC thread.
+            scope.launch { callback(seconds?.let { Math.round(it * 1000).toInt() }) }
+        }
+    }
+
     private fun releaseRoom() {
         val old = room ?: return
         room = null
@@ -113,10 +158,10 @@ class VoiceEngine(
                 listener.onActiveSpeakers(event.speakers.mapNotNull { it.identity?.value })
             // A new track plays at unity gain: someone joined, or everyone came back after a deafen.
             is RoomEvent.TrackSubscribed -> applyGain(event.publication, event.participant)
-            // Published while deafened: not received until the deafen ends.
+            // Someone's mic, published after we joined: received unless deafened.
             is RoomEvent.TrackPublished ->
-                if (isDeafened && event.publication.source == Track.Source.MICROPHONE) {
-                    (event.publication as? RemoteTrackPublication)?.setSubscribed(false)
+                if (event.publication.source == Track.Source.MICROPHONE) {
+                    (event.publication as? RemoteTrackPublication)?.setSubscribed(!isDeafened)
                 }
             is RoomEvent.Disconnected -> {
                 room = null

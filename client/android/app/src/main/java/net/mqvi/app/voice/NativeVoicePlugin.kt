@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import net.mqvi.app.voice.dsp.NoiseReduction
 
 /**
  * The page's side of VoiceEngine: the same methods and events as iOS's NativeVoice plugin
@@ -104,6 +105,23 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         call.resolve()
     }
 
+    /** Expects { mode: "off" | "standard" | "strong", sensitivity: 0..100, inputVolume: 0..200 }. */
+    @PluginMethod
+    fun setAudioProcessing(call: PluginCall) {
+        engine.setAudioProcessing(
+            NoiseReduction.fromWire(call.getString("mode")),
+            call.getInt("sensitivity") ?: 100,
+            call.getInt("inputVolume") ?: 100,
+        )
+        call.resolve()
+    }
+
+    /** The ping shown in the user bar; { rtt: null } until the connection has one. */
+    @PluginMethod
+    fun getRtt(call: PluginCall) {
+        engine.readRtt { rtt -> call.resolve(JSObject().put("rtt", rtt)) }
+    }
+
     @PluginMethod
     fun isConnected(call: PluginCall) {
         call.resolve(JSObject().put("connected", engine.isConnected))
@@ -118,7 +136,7 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     }
 
     override fun handleOnDestroy() {
-        engine.disconnect()
+        engine.close()
         scope.cancel()
         super.handleOnDestroy()
     }

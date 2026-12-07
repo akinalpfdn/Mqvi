@@ -12,6 +12,7 @@ import { initKeyboardScroll } from "./keyboardScroll";
 import { initIosKeyboardInset } from "./iosKeyboardInset";
 import type { RemoteAudioGains } from "./remoteAudioGain";
 import { ensureFreshToken } from "../api/client";
+import type { NoiseReductionMode } from "../stores/slices/voiceSettingsSlice";
 
 // ─── VoiceCallService Plugin ───
 
@@ -171,6 +172,10 @@ interface NativeVoicePluginInterface {
   setDeafened(opts: { deafened: boolean }): Promise<{ deafened: boolean }>;
   setRemoteVolumes(opts: RemoteAudioGains): Promise<void>;
   isConnected(): Promise<{ connected: boolean }>;
+  /** Android only so far; the mic chain (voice/dsp/MicProcessor.kt) takes the page's voice settings. */
+  setAudioProcessing(opts: NativeAudioProcessing): Promise<void>;
+  /** Android only so far; the round trip to the media server in ms, absent until there is one. */
+  getRtt(): Promise<{ rtt?: number | null }>;
   addListener(event: "nativeVoiceDisconnected", handler: (data: { error: string }) => void): Promise<{ remove: () => void }>;
   /** Everyone speaking now, this device included; sent whole on every change. */
   addListener(event: "nativeVoiceActiveSpeakers", handler: (data: { userIds: string[] }) => void): Promise<{ remove: () => void }>;
@@ -225,6 +230,28 @@ export async function nativeVoiceSetMic(enabled: boolean): Promise<void> {
 export async function nativeVoiceSetRemoteVolumes(gains: RemoteAudioGains): Promise<void> {
   if (!usesNativeVoice()) return;
   await NativeVoice.setRemoteVolumes(gains);
+}
+
+/** The voice settings the native mic chain applies: the desktop app's processor settings. */
+export type NativeAudioProcessing = { mode: NoiseReductionMode; sensitivity: number; inputVolume: number };
+
+/**
+ * Hands the voice settings to the native mic chain. Rejects where the plugin has no such method
+ * (the iOS app, for now) with Capacitor's code "UNIMPLEMENTED".
+ */
+export async function nativeVoiceSetAudioProcessing(settings: NativeAudioProcessing): Promise<void> {
+  if (!usesNativeVoice()) return;
+  await NativeVoice.setAudioProcessing(settings);
+}
+
+/**
+ * The ping of the native room in ms, or null when it has none yet. Rejects where the plugin has no
+ * such method (the iOS app, for now).
+ */
+export async function nativeVoiceRtt(): Promise<number | null> {
+  if (!usesNativeVoice()) return null;
+  const { rtt } = await NativeVoice.getRtt();
+  return typeof rtt === "number" && rtt > 0 ? rtt : null;
 }
 
 /** Set deafened state on native voice. */
