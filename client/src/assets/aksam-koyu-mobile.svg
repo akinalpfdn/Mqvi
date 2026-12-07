@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" role="img" aria-labelledby="title desc">
+  <title id="title">Akşam Koyu</title>
+  <desc id="desc">Koyu mürdüm gökyüzünde ince bir hilal. Aşağıda durgun su ve sol kıyıda tek bir fıstık çamı.</desc>
+  <defs>
+    <linearGradient id="dusk" x2="0" y2="1">
+      <stop stop-color="#111522"/>
+      <stop offset=".38" stop-color="#1c1d2e"/>
+      <stop offset=".72" stop-color="#292232"/>
+      <stop offset="1" stop-color="#362632"/>
+    </linearGradient>
+    <radialGradient id="last-light" cx=".81" cy="1" r=".65">
+      <stop stop-color="#4a2c30" stop-opacity=".58"/>
+      <stop offset="1" stop-color="#4a2c30" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#372a35"/>
+      <stop offset=".32" stop-color="#292536"/>
+      <stop offset=".71" stop-color="#1d2030"/>
+      <stop offset="1" stop-color="#161a28"/>
+    </linearGradient>
+    <linearGradient id="stone" x1="1" y1="0" x2=".2" y2="1">
+      <stop stop-color="#382a34"/>
+      <stop offset="1" stop-color="#20202e"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="100%" height="75%" fill="url(#dusk)"/>
+  <rect width="100%" height="75%" fill="url(#last-light)"/>
+
+  <svg x="74%" y="20%" width="10%" height="7%" viewBox="0 0 60 60">
+    <path fill="#432c34" d="M9 27c4 13 16 21 29 17 10-3 17-12 18-22 3 14-5 29-19 33C22 59 7 46 9 27Z"/>
+  </svg>
+
+  <!-- The enclosing viewports anchor both shores to the same horizon at any aspect ratio. -->
+  <svg y="66%" width="57%" height="8%" viewBox="0 0 240 100" preserveAspectRatio="none">
+    <path fill="#302734" d="M0 14c21 4 34 11 51 22 24 15 37 12 57 24 17 10 27 10 44 17 20 9 35 10 57 16l31 7H0Z"/>
+    <path fill="#282532" d="M0 51c20 3 41 8 63 20s30 9 46 17l46 12H0Z"/>
+  </svg>
+  <svg x="68%" y="70%" width="32%" height="4%" viewBox="0 0 170 50" preserveAspectRatio="none">
+    <path fill="#342935" d="M0 50c26-4 42-5 59-12 19-8 29-6 45-14 17-8 28-7 40-13l26-9v48Z"/>
+  </svg>
+  <rect y="74%" width="100%" height="26%" fill="url(#water)"/>
+
+  <svg x="72%" y="74.5%" width="14%" height="9%" viewBox="0 0 80 100" preserveAspectRatio="none" fill="#4b3034">
+    <path opacity=".37" d="M28 4q13-2 27 0-14 2-27 0Zm-7 10q14-2 26 0-13 2-26 0Z"/>
+    <path opacity=".28" d="M33 31q13-2 27 0-14 2-27 0Zm-19 22q18-2 35-1-16 2-35 1Z"/>
+    <path opacity=".18" d="M32 79q18-3 35-1-18 2-35 1Z"/>
+  </svg>
+
+  <svg y="66%" width="42%" height="22%" viewBox="0 0 240 220" preserveAspectRatio="xMinYMid meet">
+    <path fill="#171824" d="M62 118c5-9 4-18 2-27l-3-9-8-7 2-1 8 5 4 7 1-16h3l-1 17 7-6 5-9 2 1-5 12-9 9c0 10 0 17 3 24Z"/>
+    <path fill="#191a27" d="M36 75q-2-5 5-8 2-5 9-6 5-6 13-4 6-5 13-2 8-1 12 4 8-1 12 5 8 1 7 6-3 4-13 4l-11 1q-6 3-15 1-7 3-14 0-12 3-18-1Z"/>
+    <path fill="#1a1b28" d="m0 101 18 2 17 5 13 1 11 6 17 1 15 6 17 2 18 10 22 4 14 9 19 5 17 8 22 3 18 7-17 5-25 2-26 8-24 2-27 7-30 4-29 10-26 3L0 217Z"/>
+    <path fill="url(#stone)" d="m0 188 31-9 18-9 23-6 22-12 29-5 12-8 13-1 14 9 19 5 17 8 22 3 18 7-17 5-25 2-26 8-24 2-27 7-30 4-29 10-26 3L0 217Z"/>
+    <path fill="#523943" opacity=".51" d="m0 216 34-5 26-3 29-10 30-4 27-7 24-2 26-8 25-2 17-5-16 7-26 2-25 8-25 2-27 7-30 4-28 10-26 3-35 5Z"/>
+  </svg>
+  <rect width="100%" height="100%" fill="#101321" opacity=".09"/>
+</svg>

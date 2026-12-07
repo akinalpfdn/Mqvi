@@ -2,7 +2,10 @@
 
 import { fetchIceServers } from "../api/calls";
 import type { P2PCallType } from "../types";
+import { capturesDevice, listsMic, micDeviceConstraint } from "../utils/savedAudioDevice";
+import type { WatchedMic } from "../audio/silentCaptureMonitor";
 import type {
+  CallAudioLevels,
   CallEngineEvents,
   CallEngineStart,
   CallMediaEngine,
@@ -37,24 +40,41 @@ async function openCamera(facing: CameraFacing): Promise<MediaStreamTrack | null
   }
 }
 
-/** The call's microphone: the one chosen in voice settings when it is there, otherwise any. */
-function microphoneConstraints(inputDevice: string): MediaTrackConstraints {
+/**
+ * The call's microphone: the one chosen in voice settings, exactly, when the browser lists it;
+ * otherwise the system default (see micDeviceConstraint — asked for as a preference, Chrome opens the
+ * system default whichever mic was named).
+ */
+async function microphoneConstraints(inputDevice: string): Promise<MediaTrackConstraints> {
+  const devices = inputDevice ? await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]) : [];
+  const deviceId = micDeviceConstraint(devices, inputDevice);
   return {
     channelCount: 1,
     echoCancellation: true,
     noiseSuppression: true,
     autoGainControl: true,
-    ...(inputDevice ? { deviceId: { ideal: inputDevice } } : {}),
+    ...(deviceId ? { deviceId } : {}),
   };
 }
 
+/** Opens the call's media; a chosen mic that is listed but will not open gives way to the default. */
+async function openWithMicrophone(audio: MediaTrackConstraints, video: MediaTrackConstraints | false): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio, video });
+  } catch (err) {
+    if (!audio.deviceId) throw err;
+    console.warn("[p2p] The chosen microphone did not open, using the default:", err);
+    const anyMicrophone = { ...audio };
+    delete anyMicrophone.deviceId;
+    return navigator.mediaDevices.getUserMedia({ audio: anyMicrophone, video });
+  }
+}
+
 async function getMediaStream(callType: P2PCallType, inputDevice: string): Promise<MediaStream> {
-  return navigator.mediaDevices.getUserMedia({
-    audio: microphoneConstraints(inputDevice),
-    video: callType === "video"
-      ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }
-      : false,
-  });
+  return openWithMicrophone(
+    await microphoneConstraints(inputDevice),
+    callType === "video" ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } : false
+  );
 }
 
 /** How long a screen share waits for the renegotiation that adds its video. */
@@ -105,6 +125,10 @@ export class WebCallEngine implements CallMediaEngine {
 
   private makingOffer = false;
   private facing: CameraFacing = "front";
+  /** One microphone change at a time: a headset connecting fires devicechange several times. */
+  private micChain: Promise<void> = Promise.resolve();
+  private listensForDevices = false;
+  private readonly onDeviceChange = () => this.followInputDevice();
   private readonly recovery: IceRecovery;
 
   constructor(events: CallEngineEvents, options: WebCallEngineOptions = {}) {
@@ -252,6 +276,60 @@ export class WebCallEngine implements CallMediaEngine {
       return;
     }
     await pc.addIceCandidate(new RTCIceCandidate(candidate));
+  }
+
+  /**
+   * Puts the call on the microphone chosen in voice settings — or, on "Default", on the system's
+   * current default — when the capture is somewhere else: chosen mid-call, plugged in after the call
+   * began, a new default (a headset connecting). By group, as useSavedAudioDevices: a capture opened
+   * on the default is reported as "default" with its device's group.
+   */
+  followInputDevice(): void {
+    this.micChain = this.micChain.then(async () => {
+      const capture = this.localStream?.getAudioTracks()[0];
+      if (this.closed || !capture) return;
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
+      const chosen = this.inputDevice() || "default";
+      // Not plugged in: the call stays on the default until it is.
+      const target = listsMic(devices, chosen) ? chosen : "default";
+      if (await capturesDevice(capture.getSettings(), target, () => Promise.resolve(devices))) return;
+      await this.reopenMicrophone(true);
+    }).catch((err: unknown) => {
+      console.error("[p2p] Could not follow the chosen microphone:", err);
+    });
+  }
+
+  /** The call's microphone, for the silent-capture monitor. */
+  watchedMicrophone(): WatchedMic {
+    return {
+      isActive: () => !this.closed && this.pc?.connectionState === "connected",
+      capture: () => this.localStream?.getAudioTracks()[0],
+      isMuted: () => !this.micEnabled,
+      // The monitor tells the user itself, after its last try; no toast per try.
+      reopen: () => {
+        const reopened = this.micChain.then(() => this.reopenMicrophone(false));
+        this.micChain = reopened.then(() => undefined, () => undefined);
+        return reopened;
+      },
+    };
+  }
+
+  /**
+   * What is sent and what is received, as WebRTC measures it: the received level from the RTP audio
+   * level each packet carries, the sent one from the microphone source's stats. No audio context of
+   * our own, so nothing opens an output (a Bluetooth headset's) to measure it.
+   */
+  async audioLevels(): Promise<CallAudioLevels> {
+    const pc = this.pc;
+    if (this.closed || !pc) return { local: null, remote: null };
+    const receiver = pc.getReceivers().find((r) => r.track?.kind === "audio");
+    const remote = receiver?.getSynchronizationSources?.()[0]?.audioLevel ?? null;
+    let local: number | null = null;
+    const report = await pc.getStats().catch(() => null);
+    report?.forEach((stat: { type?: string; kind?: string; audioLevel?: number }) => {
+      if (stat.type === "media-source" && stat.kind === "audio" && typeof stat.audioLevel === "number") local = stat.audioLevel;
+    });
+    return { local, remote };
   }
 
   setMicEnabled(enabled: boolean): void {
@@ -510,6 +588,7 @@ export class WebCallEngine implements CallMediaEngine {
     }
     for (const track of this.localStream?.getTracks() ?? []) track.stop();
     for (const track of this.remoteStream?.getTracks() ?? []) track.stop();
+    if (this.listensForDevices) navigator.mediaDevices?.removeEventListener("devicechange", this.onDeviceChange);
     this.screenTrack?.stop();
     this.screenTrack = null;
     this.screenSender = null;
@@ -567,25 +646,41 @@ export class WebCallEngine implements CallMediaEngine {
 
   /** An unplugged microphone ends its track; the call carries on with another one. */
   private watchMicrophone(track: MediaStreamTrack): void {
-    track.addEventListener("ended", () => void this.replaceMicrophone(track), { once: true });
+    track.addEventListener("ended", () => {
+      this.micChain = this.micChain.then(async () => {
+        await this.replaceMicrophone(track);
+      });
+    }, { once: true });
   }
 
-  private async replaceMicrophone(ended: MediaStreamTrack): Promise<void> {
-    if (this.closed) return;
+  /**
+   * Opens the microphone again (the chosen one, else the default) in place of the one in use: the
+   * old capture is stopped first, as Safari needs, and the new one sent on the same sender.
+   */
+  private async reopenMicrophone(tellUserIfLost: boolean): Promise<void> {
+    const current = this.localStream?.getAudioTracks()[0];
+    if (this.closed || !current) return;
+    current.stop();
+    if (!(await this.replaceMicrophone(current, tellUserIfLost))) throw new Error("no microphone to reopen");
+  }
+
+  /** Puts a new microphone in place of one that went away; false when there is none. */
+  private async replaceMicrophone(ended: MediaStreamTrack, tellUserIfLost = true): Promise<boolean> {
+    if (this.closed) return false;
     let replacement: MediaStreamTrack | undefined;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: microphoneConstraints(this.inputDevice()) });
+      const stream = await openWithMicrophone(await microphoneConstraints(this.inputDevice()), false);
       replacement = stream.getAudioTracks()[0];
     } catch (err) {
       console.error("[p2p] No microphone to replace the one that went away:", err);
     }
     if (!replacement) {
-      this.events.onMicrophoneLost?.();
-      return;
+      if (tellUserIfLost) this.events.onMicrophoneLost?.();
+      return false;
     }
     if (this.closed) {
       replacement.stop();
-      return;
+      return false;
     }
 
     replacement.enabled = this.micEnabled;
@@ -595,24 +690,29 @@ export class WebCallEngine implements CallMediaEngine {
       await sender?.replaceTrack(replacement);
     } catch (err) {
       replacement.stop();
-      if (this.closed) return;
+      if (this.closed) return false;
       console.error("[p2p] Could not send the replacement microphone:", err);
-      this.events.onMicrophoneLost?.();
-      return;
+      if (tellUserIfLost) this.events.onMicrophoneLost?.();
+      return false;
     }
     // Ended while the swap was in flight: close() stopped what it found, which may not be this one.
     if (this.closed) {
       replacement.stop();
-      return;
+      return false;
     }
     this.localStream?.removeTrack(ended);
     this.localStream?.addTrack(replacement);
     // A mute or unmute made during the swap reached only the stream's old track.
     replacement.enabled = this.micEnabled;
     this.watchMicrophone(replacement);
+    return true;
   }
 
   private setLocalStream(stream: MediaStream): void {
+    if (!this.listensForDevices && navigator.mediaDevices?.addEventListener) {
+      this.listensForDevices = true;
+      navigator.mediaDevices.addEventListener("devicechange", this.onDeviceChange);
+    }
     // A mute made before the stream existed has to reach it, or the microphone goes live under
     // a button that says it is muted.
     for (const track of stream.getAudioTracks()) {

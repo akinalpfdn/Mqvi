@@ -14,13 +14,14 @@
  * Visual states: speaking = green ring, muted = mic-off overlay, deafened = headphone-off overlay.
  */
 
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback } from "react";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
 import { IconHeadphonesMuted, IconMicMuted } from "../shared/Icons";
 import VoiceUserContextMenu from "./VoiceUserContextMenu";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
+import { useSpeakingHold } from "../../hooks/useSpeakingHold";
 import { resolveAssetUrl } from "../../utils/constants";
 
 type VoiceParticipantTileProps = {
@@ -33,38 +34,9 @@ type VoiceParticipantTileProps = {
   compact?: boolean;
 };
 
-/** Hold duration to avoid flickering between syllables (~Discord's 250-350ms) */
-const SPEAKING_HOLD_MS = 150;
-
 function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = false }: VoiceParticipantTileProps) {
-  // Hold timer: when rawSpeaking goes false, wait SPEAKING_HOLD_MS before hiding indicator.
-  // If rawSpeaking goes true again within that window, timer is cancelled.
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const holdTimerRef = useRef<number>(0);
+  const isSpeaking = useSpeakingHold(rawSpeaking);
 
-  useEffect(() => {
-    if (rawSpeaking) {
-      if (holdTimerRef.current) {
-        clearTimeout(holdTimerRef.current);
-        holdTimerRef.current = 0;
-      }
-      setIsSpeaking(true);
-    } else {
-      if (!holdTimerRef.current) {
-        holdTimerRef.current = window.setTimeout(() => {
-          setIsSpeaking(false);
-          holdTimerRef.current = 0;
-        }, SPEAKING_HOLD_MS);
-      }
-    }
-
-    return () => {
-      if (holdTimerRef.current) {
-        clearTimeout(holdTimerRef.current);
-        holdTimerRef.current = 0;
-      }
-    };
-  }, [rawSpeaking]);
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
   const voiceStates = useVoiceStore((s) => s.voiceStates);
   const currentUserId = useAuthStore((s) => s.user?.id);

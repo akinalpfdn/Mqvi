@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 
-import { rememberAudioDevices, savedDeviceStatus, SEEN_MAX } from "./savedAudioDevice";
+import { micDeviceConstraint, rememberAudioDevices, savedDeviceStatus, SEEN_MAX } from "./savedAudioDevice";
 
 function device(kind: MediaDeviceKind, deviceId: string): MediaDeviceInfo {
   return { kind, deviceId, groupId: "", label: "", toJSON: () => ({}) };
@@ -99,5 +99,30 @@ describe("rememberAudioDevices", () => {
     rememberAudioDevices([{ kind: "audiooutput", deviceId: "headset" }]);
 
     expect(await savedDeviceStatus("audiooutput", "headset", enumerate(device("audiooutput", "default")))).toBe("missing");
+  });
+});
+
+describe("micDeviceConstraint", () => {
+  const chrome = [
+    { kind: "audioinput" as const, deviceId: "default" },
+    { kind: "audioinput" as const, deviceId: "usb-mic" },
+    { kind: "audiooutput" as const, deviceId: "speakers" },
+  ];
+
+  it("should ask for a listed mic exactly", () => {
+    expect(micDeviceConstraint(chrome, "usb-mic")).toEqual({ exact: "usb-mic" });
+  });
+
+  it("should not name a mic that is not plugged in", () => {
+    expect(micDeviceConstraint(chrome, "headset-mic")).toBeUndefined();
+  });
+
+  // Firefox and Safari list no "default" entry: an exact request for it fails.
+  it("should not name a default the browser does not list", () => {
+    expect(micDeviceConstraint([{ kind: "audioinput", deviceId: "usb-mic" }], "default")).toBeUndefined();
+  });
+
+  it("should not take a speaker for a mic", () => {
+    expect(micDeviceConstraint(chrome, "speakers")).toBeUndefined();
   });
 });

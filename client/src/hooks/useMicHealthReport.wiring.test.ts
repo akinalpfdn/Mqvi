@@ -35,7 +35,7 @@ function captureTrack() {
 }
 
 function fakeRoom(capture: ReturnType<typeof captureTrack>) {
-  const track = Object.assign(new Emitter(), { mediaStreamTrack: capture, isMuted: false, isUpstreamPaused: false });
+  const track = Object.assign(new Emitter(), { mediaStreamTrack: capture, isMuted: false, isUpstreamPaused: false, getProcessor: () => undefined });
   const room = Object.assign(new Emitter(), {
     state: "connected",
     localParticipant: { getTrackPublication: () => ({ track }) },

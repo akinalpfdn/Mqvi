@@ -12,7 +12,7 @@ const mediaTrack = (over: Partial<MediaStreamTrack> = {}) =>
   ({ readyState: "live", muted: false, enabled: true, ...over }) as MediaStreamTrack;
 
 const publication = (output: MediaStreamTrack, over: Record<string, unknown> = {}) =>
-  ({ track: { mediaStreamTrack: output, isMuted: false, isUpstreamPaused: false, ...over } }) as unknown as LocalTrackPublication;
+  ({ track: { mediaStreamTrack: output, isMuted: false, isUpstreamPaused: false, getProcessor: () => undefined, ...over } }) as unknown as LocalTrackPublication;
 
 describe("readMicProbe", () => {
   // With a processor attached LiveKit's mediaStreamTrack is the processor's output. The OS mutes and
@@ -21,7 +21,8 @@ describe("readMicProbe", () => {
     const output = mediaTrack();
     const capture = mediaTrack({ muted: true });
     const ctx = { state: "running" } as BaseAudioContext;
-    const probe = readMicProbe(publication(output), true, "live", { captureTrack: capture, audioContext: ctx, processedTrack: output });
+    const processor = { captureTrack: capture, audioContext: ctx, processedTrack: output };
+    const probe = readMicProbe(publication(output, { getProcessor: () => processor }), true, "live", processor);
 
     expect(probe.capture).toBe(capture);
     expect(probe.snapshot.osMuted).toBe(true);

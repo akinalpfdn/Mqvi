@@ -18,6 +18,7 @@ import type { TrackProcessor, AudioProcessorOptions } from "livekit-client";
 
 import vadGateWorkletPath from "./vadGateWorklet.js?url";
 import { sensitivityToThreshold } from "./micSensitivity";
+import { restartOnOwnContext } from "./restartOnOwnContext";
 
 /** AudioWorklet registration cache — prevents duplicate addModule() calls per AudioContext. */
 const registeredContexts = new WeakMap<AudioContext, Promise<void>>();
@@ -41,6 +42,8 @@ class VadGateProcessor
   private gainNode: GainNode | null = null;
   private vadGateNode: AudioWorkletNode | null = null;
   private destinationNode: MediaStreamAudioDestinationNode | null = null;
+  /** The context init built on: LiveKit's restart passes none (see restart). */
+  private context: AudioContext | null = null;
 
   private initialSensitivity: number;
   private initialInputVolume: number;
@@ -67,6 +70,7 @@ class VadGateProcessor
   /** Builds the audio graph (VAD gate only, no ML denoising — much lighter than RNNoiseProcessor). */
   async init(opts: AudioProcessorOptions): Promise<void> {
     const { audioContext, track } = opts;
+    this.context = audioContext;
 
     await ensureWorkletRegistered(audioContext);
 
@@ -102,9 +106,9 @@ class VadGateProcessor
     this.processedTrack = this.destinationNode.stream.getAudioTracks()[0];
   }
 
+  /** Rebuilds the graph on LiveKit's new capture track, on this processor's own context (see restartOnOwnContext). */
   async restart(opts: AudioProcessorOptions): Promise<void> {
-    await this.destroy();
-    await this.init(opts);
+    await restartOnOwnContext(this, opts, this.context);
   }
 
   /** Updates VAD gate threshold. Same API as RNNoiseProcessor for uniform usage. */

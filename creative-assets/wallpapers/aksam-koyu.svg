@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" role="img" aria-labelledby="title desc">
+  <title id="title">Akşam Koyu</title>
+  <desc id="desc">Gün batımının son kızıllığında, kıyıdaki bir fıstık çamı ve durgun denize yansıyan ince bir hilal.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#111523"/>
+      <stop offset=".34" stop-color="#1b1e30"/>
+      <stop offset=".63" stop-color="#2b2335"/>
+      <stop offset=".85" stop-color="#392834"/>
+      <stop offset="1" stop-color="#40292e"/>
+    </linearGradient>
+    <radialGradient id="afterglow" cx=".69" cy="1" r=".73">
+      <stop stop-color="#502b27" stop-opacity=".25"/>
+      <stop offset=".53" stop-color="#61352e" stop-opacity=".19"/>
+      <stop offset="1" stop-color="#61352e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sea" x2=".12" y2="1">
+      <stop stop-color="#382b38"/>
+      <stop offset=".15" stop-color="#322939"/>
+      <stop offset=".4" stop-color="#282639"/>
+      <stop offset=".72" stop-color="#1d2132"/>
+      <stop offset="1" stop-color="#141a2a"/>
+    </linearGradient>
+    <radialGradient id="waterlight" cx=".7" cy="0" r=".66" gradientTransform="matrix(1 0 0 .77 0 0)">
+      <stop stop-color="#46292c" stop-opacity=".78"/>
+      <stop offset=".48" stop-color="#46292d" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#46292d" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="far-shore" x2="0" y2="1">
+      <stop stop-color="#322938"/>
+      <stop offset="1" stop-color="#3a2b37"/>
+    </linearGradient>
+    <linearGradient id="headland" x2=".76" y2="1">
+      <stop stop-color="#262536"/>
+      <stop offset="1" stop-color="#312635"/>
+    </linearGradient>
+    <linearGradient id="cliff" x2=".7" y2=".92">
+      <stop stop-color="#161825"/>
+      <stop offset=".55" stop-color="#161724"/>
+      <stop offset="1" stop-color="#101521"/>
+    </linearGradient>
+    <linearGradient id="rock-face" x2=".21" y2="1">
+      <stop stop-color="#352933"/>
+      <stop offset=".52" stop-color="#2a2531"/>
+      <stop offset="1" stop-color="#211e2c"/>
+    </linearGradient>
+    <linearGradient id="moon-path" x2=".08" y2="1">
+      <stop stop-color="#4a2a27" stop-opacity=".30"/>
+      <stop offset=".52" stop-color="#4a2a2a" stop-opacity=".27"/>
+      <stop offset="1" stop-color="#49313a" stop-opacity=".25"/>
+    </linearGradient>
+  </defs>
+
+  <path fill="url(#sky)" d="M0 0h1920v645H0z"/>
+  <path fill="url(#afterglow)" d="M0 0h1920v645H0z"/>
+  <g fill="#514251">
+    <circle cx="1056" cy="183" r="1.6" opacity=".66"/>
+    <circle cx="1554" cy="248" r="1.3" opacity=".6"/>
+    <circle cx="570" cy="273" r="1.2" opacity=".45"/>
+  </g>
+  <path fill="#694943" opacity=".30" transform="translate(1337 354) rotate(-24)"
+        d="M-43-9C-40 14-21 31 1 32 24 33 43 19 49-2 47 24 26 45 0 45-24 45-45 23-43-9Z"/>
+
+  <!-- The far shore dissolves into the band of light at the horizon. -->
+  <path fill="url(#far-shore)" d="M0 502Q55 503 108 521T204 547Q227 548 246 554L283 567Q321 572 347 584T411 601L468 607 506 618 582 625 626 632 703 636 760 641H0Z"/>
+  <path fill="#402b35" d="M813 641Q839 635 860 635L883 630 908 629 929 622Q943 617 957 621L981 629 1000 631 1029 639 1053 641Z"/>
+  <path fill="url(#far-shore)" opacity=".75" d="M1492 641L1531 634 1572 632 1612 618 1641 614 1673 603 1692 602Q1718 595 1738 584L1761 580 1802 564 1824 560 1859 547 1900 541 1920 535V643Z"/>
+  <path fill="url(#headland)" d="M0 561Q82 563 129 580L167 584 207 600 246 608 273 620 333 629 347 635 405 640 420 645H0Z"/>
+
+  <path fill="url(#sea)" d="M0 641h1920v439H0z"/>
+  <path fill="url(#waterlight)" d="M0 641h1920v439H0z"/>
+  <path fill="#472c2c" opacity=".25" d="M555 641Q1024 639 1358 640.5L1622 641 1422 642 790 642Z"/>
+
+  <!-- Broken, tapered glints follow the still water. -->
+  <path fill="url(#moon-path)" d="
+    M1306 651q33-2 64 0-31 2-64 0Z
+    M1324 659q26-2 53 0-25 3-53 0Z
+    M1289 670q36-3 82 0-44 2-82 0Z
+    M1323 683q35-3 65 0-38 3-65 0Z
+    M1276 700q29-3 53-2l25 1q-32 3-78 1Z
+    M1344 710q29-2 56 1-27 2-56-1Z
+    M1297 728q31-5 91-2-44 4-91 2Z
+    M1249 755q31-4 75-2-36 4-75 2Z
+    M1334 765q31-3 62 0-32 2-62 0Z
+    M1290 792q36-5 91-2-43 4-91 2Z
+    M1390 814q23-2 45 0-25 3-45 0Z
+    M1234 843q31-4 75-3-35 5-75 3Z
+    M1325 865q42-3 82 0-43 3-82 0Z"/>
+  <g fill="#1f1e30" opacity=".23">
+    <path d="M273 701q104-2 192 0-102 3-192 0Zm206 9q63-2 118 0-53 2-118 0Z"/>
+    <path d="M1671 738q104-3 192 1-92 2-192-1Zm-31 10q39-2 73 0-38 2-73 0Z"/>
+    <path d="M604 813q87-3 152-1-69 4-152 1Zm164 8q43-2 82 0-41 2-82 0Z"/>
+    <path d="M1503 947q107-4 194-1-97 4-194 1Z"/>
+  </g>
+
+  <!-- A single umbrella pine gives the foreground a sense of scale. -->
+  <g transform="translate(204 644)" fill="#151723">
+    <path d="M-8 3Q4-17 3-39L1-75-6-98-2-100 8-82 10-66Q16-82 25-92L30-102 32-99Q28-87 20-77L12-56 13-42Q13-18 10 0Z"/>
+    <path d="M6-57Q-9-66-21-81L-35-92-34-95-17-86Q-8-76 6-71ZM11-76Q15-94 12-108L16-111Q21-97 16-83Z"/>
+    <path d="M-59-96Q-65-98-60-103-54-110-45-110-44-119-30-119-26-128-10-126-4-133 11-129 20-134 32-129 45-130 52-123 63-123 68-117 82-116 83-107 88-103 79-100L56-99Q46-94 34-97L18-94Q7-92-4-95-15-91-25-96-46-92-59-96Z"/>
+    <path fill="#25202d" d="M-58-104Q-51-111-44-110-44-118-30-118-23-128-9-125 0-132 11-128 23-133 32-128 45-129 51-122 38-125 29-122 18-125 9-122-4-125-14-120-25-120-30-115-43-116-46-108Z"/>
+  </g>
+  <path fill="url(#cliff)" d="M0 586L46 597 75 611 110 615 139 630 168 633 183 640 214 639 232 646 248 647 264 660 290 669 306 671 331 687 364 693 389 710 422 716 444 729 476 731 505 745 540 750 553 757 574 761 580 767 552 772 512 773 485 781 443 783 408 796 365 800 335 813 303 816 263 833 230 839 192 858 154 867 111 886 81 892 43 906 0 912Z"/>
+  <path fill="url(#rock-face)" d="M507 745L540 750 553 757 574 761 580 767 552 772 512 773 485 781 443 783 408 796 365 800 335 813 303 816 263 833 230 839 192 858 154 867 111 886 81 892 43 906 0 912V869L39 857 72 837 119 824 145 800 177 792 203 774 239 771 259 755 288 753 310 737 345 736 365 721 389 710 422 716 444 729 476 731Z"/>
+  <g fill="#1a1a28" opacity=".72">
+    <path d="M121 825l24-25 32-8-18 17-10 18-18 15Z"/>
+    <path d="M239 771l20-16 29-2-26 15-18 19-15 7Z"/>
+    <path d="M345 736l20-15 24-11-15 17-19 8-11 11Z"/>
+    <path d="M443 783l19-14 17-5-11 10 17 7Z"/>
+  </g>
+  <path fill="#4e3539" opacity=".58" d="M0 914l43-9 39-15 29-6 43-18 38-9 38-19 33-6 40-17 32-3 30-13 44-5 34-13 42-1 27-8 39-1 29-4-25 7-41 1-27 9-42 1-35 13-44 5-28 13-34 4-40 16-32 6-39 19-39 10-41 18-31 6-38 15-43 9Z"/>
+  <path fill="#080c18" opacity=".14" d="M0 0h1920v1080H0z"/>
+</svg>

@@ -32,6 +32,7 @@ import { registerP2PCallControl } from "./shared/p2pCallControl";
 import { leaveVoiceForCall } from "./shared/voiceControl";
 import { remoteVideo } from "./shared/p2pRemoteVideo";
 import { createAdoptionSlice } from "./p2pCallAdoption";
+import { watchSilentCapture } from "../audio/silentCaptureMonitor";
 
 // ─── Types ───
 
@@ -494,11 +495,20 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     if (get().isMuted) engine.setMicEnabled(false);
     if (get().isDeafened) engine.setDeafened(true);
 
+    // The call's mic follows the one chosen in voice settings, and a mic that stays silent is
+    // reopened, then reported — as in a voice channel. Both live as long as this engine.
+    const stopMicWatch = engine.watchedMicrophone ? watchSilentCapture(engine.watchedMicrophone()) : () => {};
+    const stopFollowingInput = useVoiceStore.subscribe((state, prev) => {
+      if (state.inputDevice !== prev.inputDevice) engine.followInputDevice?.();
+    });
+
     // Tell the peer whenever our picture starts or stops, from the state rather than each
     // toggle. Lives as long as this engine; clearing _videoAnnounced makes it say it again.
     const unsubscribe = api.subscribe((state) => {
       if (!isCurrentCall() || state.engine !== engine) {
         unsubscribe();
+        stopMicWatch();
+        stopFollowingInput();
         return;
       }
       const sending = state.isVideoOn || state.isScreenSharing;

@@ -5,6 +5,7 @@
 
 import type { P2PCallType } from "../types";
 import type { RecoveryConnectionState } from "./IceRecovery";
+import type { WatchedMic } from "../audio/silentCaptureMonitor";
 
 export type CallDescription = { type: "offer" | "answer"; sdp: string };
 
@@ -86,4 +87,14 @@ export interface CallMediaEngine {
   resync(): void;
   /** Releases the microphone, camera and connection. Safe to call twice. */
   close(): void;
+  /** Moves the call to the microphone chosen in voice settings when it is somewhere else. Only an
+   * engine that opens the microphone in the page has it. */
+  followInputDevice?(): void;
+  /** The call's microphone, for the silent-capture monitor; the same engines only. */
+  watchedMicrophone?(): WatchedMic;
+  /** Speech levels of what is sent and received, for the speaking rings; the same engines only. */
+  audioLevels?(): Promise<CallAudioLevels>;
 }
+
+/** Linear 0–1 audio levels as WebRTC reports them; null where the browser reports none. */
+export type CallAudioLevels = { local: number | null; remote: number | null };

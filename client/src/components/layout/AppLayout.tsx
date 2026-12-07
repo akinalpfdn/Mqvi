@@ -98,34 +98,33 @@ function AppLayout() {
   const wallpaperEnabled = useSettingsStore((s) => s.wallpaperEnabled);
   const pendingWallpaperPreviewUrl = useSettingsStore((s) => s.pendingWallpaperPreviewUrl);
   useEffect(() => {
-    if (pendingWallpaperPreviewUrl) {
-      document.documentElement.style.setProperty("--wallpaper", `url(${pendingWallpaperPreviewUrl})`);
-      return;
-    }
-
+    const body = document.body;
+    body.classList.toggle("show-wallpaper", wallpaperEnabled || !!pendingWallpaperPreviewUrl);
     const remoteUrl = wallpaperEnabled && wallpaperUrl ? resolveAssetUrl(wallpaperUrl) : null;
-
-    // Clear immediately (sync) when nothing to show — avoids stale frame during async fetch
-    if (!remoteUrl) {
-      document.documentElement.style.setProperty("--wallpaper", "none");
-      return;
-    }
-
-    let previousObjectUrl: string | null = null;
+    const showCustomWallpaper = (url: string) =>
+      body.style.setProperty("--custom-wallpaper", `var(--wallpaper-shade), url("${url}") center / cover no-repeat`);
+    let loadedUrl: string | null = null;
     let cancelled = false;
 
-    resolveWallpaperBlobUrl(remoteUrl).then((blobUrl) => {
-      if (cancelled) {
-        if (blobUrl) URL.revokeObjectURL(blobUrl);
-        return;
-      }
-      previousObjectUrl = blobUrl;
-      document.documentElement.style.setProperty("--wallpaper", blobUrl ? `url(${blobUrl})` : "none");
-    });
+    if (pendingWallpaperPreviewUrl) {
+      showCustomWallpaper(pendingWallpaperPreviewUrl);
+    } else if (remoteUrl) {
+      resolveWallpaperBlobUrl(remoteUrl).then((blobUrl) => {
+        if (!blobUrl) return;
+        if (cancelled) {
+          URL.revokeObjectURL(blobUrl);
+          return;
+        }
+        loadedUrl = blobUrl;
+        showCustomWallpaper(blobUrl);
+      });
+    }
 
     return () => {
       cancelled = true;
-      if (previousObjectUrl) URL.revokeObjectURL(previousObjectUrl);
+      body.classList.remove("show-wallpaper");
+      body.style.removeProperty("--custom-wallpaper");
+      if (loadedUrl) URL.revokeObjectURL(loadedUrl);
     };
   }, [wallpaperUrl, wallpaperEnabled, pendingWallpaperPreviewUrl]);
 

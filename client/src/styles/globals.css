@@ -52,7 +52,7 @@
   /* Picker surface: more opaque than --panel-bg so emoji/GIF grids stay readable over the
      busy message list (their content is transparent, so a faint frost shows straight through). */
   --picker-bg:var(--bg-1);
-  --wallpaper:none;
+  --wallpaper-shade:linear-gradient(rgba(5,6,11,0.55),rgba(5,6,11,0.55));
 }
 
 /* Blur on: translucent gradient + backdrop-filter */
@@ -130,7 +130,18 @@ button, a, [role="button"] { touch-action: manipulation; }
      the owner already framed. Kept in step with BANNER_ASPECT in ServerGeneralSettings.tsx. */
   --banner-aspect: 16 / 9;
 }
-html, body { height:100%; width:100%; overflow:hidden;color-scheme:dark;background:linear-gradient(rgba(5,6,11,0.55),rgba(5,6,11,0.55)),var(--wallpaper) center/cover no-repeat,var(--bg-0); }
+html, body { height:100%; width:100%; overflow:hidden;color-scheme:dark;background:var(--wallpaper-shade),var(--bg-0); }
+:root[data-theme="crispLight"] {
+  --wallpaper-tint:color-mix(in srgb, var(--bg-0) 60%, transparent);
+}
+:root.native-mobile {
+  --default-wallpaper:url('../assets/aksam-koyu-mobile.svg') center / 100% 100% no-repeat;
+}
+body.show-wallpaper {
+  background:var(--custom-wallpaper,
+    linear-gradient(var(--wallpaper-tint, transparent), var(--wallpaper-tint, transparent)),
+    var(--default-wallpaper, url('../assets/aksam-koyu.svg') 68% center / cover no-repeat)) var(--bg-0);
+}
 .transparent-bg { background:transparent !important; }
 .transparent-bg #root { background:rgba(5,6,11,0.55);border:1px solid var(--panel-border);border-radius:12px; }
 .transparent-bg .settings-overlay { background:rgba(5,6,11,0.6); }
@@ -543,6 +554,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .ub-game-btn { flex-shrink:0;padding:5px 12px;border:none;border-radius:5px;background:var(--green);color:#fff;font-size:13px;font-weight:600;cursor:pointer;transition:filter .15s; }
 .ub-game-btn:hover:not(:disabled) { filter:brightness(1.1); }
 .ub-game-btn:disabled { opacity:.6;cursor:default; }
+/* MicSilentRow reuses the game row; only its icon says what is wrong */
+.ub-mic-silent-icon { color:var(--red); }
 .ub-voice-btns { display:flex;gap:3px;padding:2px 10px;justify-content:flex-end; }
 
 .ub-main { display:flex;align-items:center;gap:8px;padding:8px 10px; }

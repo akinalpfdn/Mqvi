@@ -78,3 +78,34 @@ export async function savedDeviceStatus(
   if (ofKind.some((d) => d.deviceId === deviceId)) return "present";
   return seenBefore ? "missing" : "foreign";
 }
+
+/**
+ * Whether a capture is on deviceId ("default": the device the OS has as its default now). By group:
+ * Chrome reports a capture opened on the default as "default", whichever device that was, but with
+ * that device's group (measured on macOS/Electron, 2026-12-05). A browser that names no groups
+ * cannot tell, and the capture is taken to be right.
+ */
+export async function capturesDevice(
+  settings: Pick<MediaTrackSettings, "groupId" | "deviceId">,
+  deviceId: string,
+  enumerate: () => Promise<MediaDeviceInfo[]> = () => navigator.mediaDevices.enumerateDevices()
+): Promise<boolean> {
+  if (!settings.groupId) return true;
+  const device = (await enumerate()).find((d) => d.kind === "audioinput" && d.deviceId === deviceId);
+  return !device?.groupId || device.groupId === settings.groupId;
+}
+
+/**
+ * Whether the browser lists deviceId as a mic. Only a listed id can be asked for exactly: Chrome lists
+ * "default" and, on Windows, "communications"; a browser that does not fails an exact request for them.
+ * Asked for as a preference instead, Chrome opens the OS default whichever mic was named (measured on
+ * macOS/Electron, 2026-12-05) — so a listed mic is asked for exactly, and anything else not at all.
+ */
+export function listsMic(devices: Pick<MediaDeviceInfo, "kind" | "deviceId">[], deviceId: string): boolean {
+  return devices.some((d) => d.kind === "audioinput" && d.deviceId === deviceId);
+}
+
+/** The deviceId constraint that opens deviceId (see listsMic), or none: the OS default. */
+export function micDeviceConstraint(devices: Pick<MediaDeviceInfo, "kind" | "deviceId">[], deviceId: string): ConstrainDOMString | undefined {
+  return deviceId && listsMic(devices, deviceId) ? { exact: deviceId } : undefined;
+}

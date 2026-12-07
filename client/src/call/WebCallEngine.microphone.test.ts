@@ -15,19 +15,25 @@ type FakeTrack = {
   kind: string;
   label: string;
   enabled: boolean;
+  readyState: "live" | "ended";
+  getSettings: () => { groupId: string };
   stop: () => void;
   end: () => void;
   addEventListener: (type: string, fn: () => void) => void;
   removeEventListener: (type: string, fn: () => void) => void;
 };
 
-function track(kind: string, label: string): FakeTrack {
+function track(kind: string, label: string, groupId = "none"): FakeTrack {
   const listeners = new Set<() => void>();
-  return {
+  const t: FakeTrack = {
     kind,
     label,
     enabled: true,
-    stop: vi.fn(),
+    readyState: "live",
+    getSettings: () => ({ groupId }),
+    stop: vi.fn(() => {
+      t.readyState = "ended";
+    }),
     end: () => listeners.forEach((fn) => fn()),
     addEventListener: (type, fn) => {
       if (type === "ended") listeners.add(fn);
@@ -36,6 +42,7 @@ function track(kind: string, label: string): FakeTrack {
       if (type === "ended") listeners.delete(fn);
     },
   };
+  return t;
 }
 
 function stream(tracks: FakeTrack[]) {
@@ -51,6 +58,33 @@ function stream(tracks: FakeTrack[]) {
 
 let audioSender: { track: FakeTrack | null; replaceTrack: ReturnType<typeof vi.fn> };
 const getUserMedia = vi.fn();
+type ListedMic = { deviceId: string; groupId: string };
+const listed = (deviceId: string, groupId = `${deviceId}-group`): ListedMic => ({ deviceId, groupId });
+/** As Chrome lists them: "default" shares its group with the device behind it. */
+let listedMics: ListedMic[] = [];
+let receivedLevel: number | null = null;
+let sentLevel: number | null = null;
+let deviceChangeListeners: Array<() => void> = [];
+let chosenMic = "";
+
+function plugIn(...mics: ListedMic[]) {
+  listedMics = [...listedMics, ...mics];
+  deviceChangeListeners.forEach((fn) => fn());
+}
+
+function unplug(deviceId: string) {
+  listedMics = listedMics.filter((d) => d.deviceId !== deviceId);
+}
+
+/** The OS makes deviceId its default input. */
+function makeDefault(deviceId: string) {
+  const group = listedMics.find((d) => d.deviceId === deviceId)!.groupId;
+  listedMics = listedMics.map((d) => (d.deviceId === "default" ? listed("default", group) : d));
+  deviceChangeListeners.forEach((fn) => fn());
+}
+
+/** The group of the device a capture is on. */
+const capturedGroup = () => audioSender.track?.getSettings().groupId;
 const originalPC = globalThis.RTCPeerConnection;
 
 function events() {
@@ -71,6 +105,10 @@ function events() {
 
 beforeEach(() => {
   fetchIceServers.mockReset().mockResolvedValue([]);
+  listedMics = [listed("default", "builtin-group"), listed("builtin", "builtin-group"), listed("usb-mic")];
+  deviceChangeListeners = [];
+  receivedLevel = null;
+  sentLevel = null;
   audioSender = {
     track: null,
     replaceTrack: vi.fn(async (t: FakeTrack | null) => {
@@ -86,14 +124,32 @@ beforeEach(() => {
         if (t.kind === "audio") audioSender.track = t;
       }),
       getSenders: () => [audioSender],
-      getReceivers: () => [],
+      getReceivers: () => [{ track: { kind: "audio", stop: () => {} }, getSynchronizationSources: () => (receivedLevel === null ? [] : [{ audioLevel: receivedLevel }]) }],
+      getStats: async () => new Map(sentLevel === null ? [] : [["src", { type: "media-source", kind: "audio", audioLevel: sentLevel }]]),
       createDataChannel: () => ({ readyState: "connecting", send: vi.fn(), onmessage: null }),
     };
   } as unknown as typeof RTCPeerConnection;
 
   let mics = 0;
-  getUserMedia.mockReset().mockImplementation(async () => stream([track("audio", `mic-${++mics}`)]));
-  Object.defineProperty(globalThis.navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+  // A device asked for exactly, or the system default.
+  getUserMedia.mockReset().mockImplementation(async (constraints: MediaStreamConstraints) => {
+    const exact = ((constraints.audio as MediaTrackConstraints | undefined)?.deviceId as { exact?: string } | undefined)?.exact;
+    const group = listedMics.find((d) => d.deviceId === (exact ?? "default"))?.groupId ?? "none";
+    return stream([track("audio", `mic-${++mics}`, group)]);
+  });
+  Object.defineProperty(globalThis.navigator, "mediaDevices", {
+    value: {
+      getUserMedia,
+      enumerateDevices: async () => listedMics.map((d) => ({ kind: "audioinput", ...d })),
+      addEventListener: (type: string, fn: () => void) => {
+        if (type === "devicechange") deviceChangeListeners.push(fn);
+      },
+      removeEventListener: (type: string, fn: () => void) => {
+        if (type === "devicechange") deviceChangeListeners = deviceChangeListeners.filter((l) => l !== fn);
+      },
+    },
+    configurable: true,
+  });
 });
 
 afterEach(() => {
@@ -101,8 +157,9 @@ afterEach(() => {
 });
 
 async function voiceCall(inputDevice = "") {
+  chosenMic = inputDevice;
   const ev = events();
-  const engine = new WebCallEngine(ev, { inputDevice: () => inputDevice });
+  const engine = new WebCallEngine(ev, { inputDevice: () => chosenMic });
   await engine.start({ callId: "c1", callType: "voice", isCaller: true });
   return { engine, ev };
 }
@@ -112,10 +169,32 @@ function audioConstraints(call: number): MediaTrackConstraints {
 }
 
 describe("the call's microphone", () => {
-  it("should capture from the microphone chosen in voice settings", async () => {
+  // Asked for as a preference, Chrome opens the system default whichever mic was named (measured on
+  // macOS/Electron, 2026-12-05): the call never used the chosen mic.
+  it("should capture from the microphone chosen in voice settings, exactly", async () => {
     await voiceCall("usb-mic");
 
-    expect(audioConstraints(0).deviceId).toEqual({ ideal: "usb-mic" });
+    expect(audioConstraints(0).deviceId).toEqual({ exact: "usb-mic" });
+  });
+
+  it("should use the system default when the chosen microphone is not plugged in", async () => {
+    unplug("usb-mic");
+
+    await voiceCall("usb-mic");
+
+    expect(audioConstraints(0).deviceId).toBeUndefined();
+  });
+
+  it("should fall back to the system default when the chosen microphone will not open", async () => {
+    getUserMedia.mockImplementationOnce(async () => {
+      throw new DOMException("Could not start audio source", "NotReadableError");
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await voiceCall("usb-mic");
+
+    expect(audioConstraints(1).deviceId).toBeUndefined();
+    expect(audioSender.track?.label).toBe("mic-1");
   });
 
   it("should leave the choice to the system when none is set", async () => {
@@ -201,5 +280,120 @@ describe("the call's microphone", () => {
 
     expect(replacement.stop).toHaveBeenCalled();
   });
-});
 
+  // ─── Following the chosen microphone mid-call, as a voice channel does ───
+
+  it("should move the call to a microphone chosen mid-call", async () => {
+    const { engine } = await voiceCall("usb-mic");
+
+    chosenMic = "builtin";
+    engine.followInputDevice();
+
+    await vi.waitFor(() => expect(capturedGroup()).toBe("builtin-group"));
+    expect(audioConstraints(1).deviceId).toEqual({ exact: "builtin" });
+  });
+
+  it("should move a call on Default to a headset that becomes the default", async () => {
+    await voiceCall("");
+
+    plugIn(listed("headset"));
+    makeDefault("headset");
+
+    await vi.waitFor(() => expect(capturedGroup()).toBe("headset-group"));
+  });
+
+  it("should come back to the chosen microphone when it is plugged in again", async () => {
+    await voiceCall("usb-mic");
+    unplug("usb-mic");
+    audioSender.track!.end();
+    await vi.waitFor(() => expect(capturedGroup()).toBe("builtin-group"));
+
+    plugIn(listed("usb-mic"));
+
+    await vi.waitFor(() => expect(capturedGroup()).toBe("usb-mic-group"));
+  });
+
+  it("should follow the default while the chosen microphone is unplugged", async () => {
+    await voiceCall("usb-mic");
+    unplug("usb-mic");
+    audioSender.track!.end();
+    await vi.waitFor(() => expect(capturedGroup()).toBe("builtin-group"));
+
+    plugIn(listed("headset"));
+    makeDefault("headset");
+
+    await vi.waitFor(() => expect(capturedGroup()).toBe("headset-group"));
+  });
+
+  it("should leave a microphone that is already the chosen one alone", async () => {
+    await voiceCall("usb-mic");
+
+    plugIn(listed("headset"));
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it("should keep a muted call muted when it moves to another microphone", async () => {
+    const { engine } = await voiceCall("usb-mic");
+    engine.setMicEnabled(false);
+
+    chosenMic = "builtin";
+    engine.followInputDevice();
+
+    await vi.waitFor(() => expect(capturedGroup()).toBe("builtin-group"));
+    expect(audioSender.track?.enabled).toBe(false);
+  });
+
+  it("should stop following devices once the call ends", async () => {
+    const { engine } = await voiceCall("");
+    engine.close();
+
+    plugIn(listed("headset"));
+    makeDefault("headset");
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  // ─── Reopening for the silent-capture monitor ───
+
+  it("should reopen the microphone in use on the same sender", async () => {
+    const { engine } = await voiceCall("usb-mic");
+    const dead = audioSender.track!;
+
+    await engine.watchedMicrophone().reopen();
+
+    expect(dead.stop).toHaveBeenCalled();
+    expect(audioSender.track).not.toBe(dead);
+    expect(capturedGroup()).toBe("usb-mic-group");
+  });
+
+  it("should report a reopen that found no microphone to the monitor, not with a toast", async () => {
+    const { engine, ev } = await voiceCall("usb-mic");
+    getUserMedia.mockImplementation(async () => {
+      throw new DOMException("Could not start audio source", "NotReadableError");
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(engine.watchedMicrophone().reopen()).rejects.toThrow();
+    expect(ev.onMicrophoneLost).not.toHaveBeenCalled();
+  });
+
+  // ─── Speaking rings ───
+
+  it("should report the levels WebRTC measures for what is sent and received", async () => {
+    const { engine } = await voiceCall();
+    receivedLevel = 0.2;
+    sentLevel = 0.05;
+
+    expect(await engine.audioLevels()).toEqual({ local: 0.05, remote: 0.2 });
+  });
+
+  it("should report no level where the browser measures none", async () => {
+    const { engine } = await voiceCall();
+
+    expect(await engine.audioLevels()).toEqual({ local: null, remote: null });
+  });
+});

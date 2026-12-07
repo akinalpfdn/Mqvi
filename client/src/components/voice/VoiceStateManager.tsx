@@ -36,6 +36,9 @@ import { useMicHealthReport } from "../../hooks/useMicHealthReport";
 import type { MicTrailEvent } from "../../audio/micHealth";
 import { startShareAudioRun } from "../../utils/shareAudioRun";
 import { useSavedAudioDevices } from "../../hooks/useSavedAudioDevices";
+import { setMicrophoneEnabled } from "../../audio/setMicrophoneEnabled";
+import { useMicTrace } from "../../hooks/useMicTrace";
+import { useSilentCaptureRestart } from "../../hooks/useSilentCaptureRestart";
 import { isElectron, isCapacitor, resolveUserId } from "../../utils/constants";
 import { announceShare, reportShareStoppedItself } from "../../utils/sharePresence";
 import * as voiceApi from "../../api/voice";
@@ -104,11 +107,11 @@ function VoiceStateManager() {
   const setMicEnabled = useCallback(
     (enabled: boolean) => {
       noteMicRef.current(enabled ? "ptt_down" : "ptt_up");
-      localParticipant.setMicrophoneEnabled(enabled).catch((err: unknown) => {
+      setMicrophoneEnabled(room, localParticipant, enabled).catch((err: unknown) => {
         console.error("[VoiceStateManager] PTT mic toggle failed:", err);
       });
     },
-    [localParticipant]
+    [room, localParticipant]
   );
 
   usePushToTalk({ setMicEnabled });
@@ -121,10 +124,10 @@ function VoiceStateManager() {
 
     const shouldEnable =
       inputMode === "push_to_talk" ? false : !isMuted && !isServerMuted;
-    localParticipant.setMicrophoneEnabled(shouldEnable).catch((err: unknown) => {
+    setMicrophoneEnabled(room, localParticipant, shouldEnable).catch((err: unknown) => {
       console.error("[VoiceStateManager] Failed to toggle microphone:", err);
     });
-  }, [isMuted, isServerMuted, inputMode, localParticipant]);
+  }, [isMuted, isServerMuted, inputMode, room, localParticipant]);
 
   // Screen share audio capture (Electron only) — see the effect further down.
   const systemAudioCapture = useSystemAudioCapture();
@@ -376,7 +379,7 @@ function VoiceStateManager() {
               watchingScreenShares: wsShares } = useVoiceStore.getState();
       const shouldEnable = currentMode === "push_to_talk" ? false : (!currentMuted && !srvMuted);
 
-      localParticipant.setMicrophoneEnabled(shouldEnable).catch((err: unknown) => {
+      setMicrophoneEnabled(room, localParticipant, shouldEnable).catch((err: unknown) => {
         console.error("[VoiceStateManager] Failed to set initial mic state:", err);
       });
 
@@ -423,7 +426,7 @@ function VoiceStateManager() {
           const { isMuted: currentMuted, inputMode: currentMode, isServerMuted: srvMuted } = useVoiceStore.getState();
           return currentMode === "push_to_talk" ? false : !currentMuted && !srvMuted;
         },
-        setEnabled: (on) => localParticipant.setMicrophoneEnabled(on),
+        setEnabled: (on) => setMicrophoneEnabled(room, localParticipant, on),
         isEnabled: () => localParticipant.isMicrophoneEnabled,
         onGaveUp: () => useToastStore.getState().addToast("error", i18n.t("voice:micNotRestored"), 8_000),
       });
@@ -469,7 +472,7 @@ function VoiceStateManager() {
       if (participant.identity !== localParticipant.identity) return;
       const { isMuted: currentMuted, inputMode: currentMode, isServerMuted: srvMuted } = useVoiceStore.getState();
       const shouldEnable = currentMode === "push_to_talk" ? false : (!currentMuted && !srvMuted);
-      localParticipant.setMicrophoneEnabled(shouldEnable).catch((err: unknown) => {
+      setMicrophoneEnabled(room, localParticipant, shouldEnable).catch((err: unknown) => {
         console.error("[VoiceStateManager] Failed to re-assert mic after permission change:", err);
       });
     }
@@ -496,6 +499,8 @@ function VoiceStateManager() {
 
   // Saved speaker and microphone, and back on them when they are plugged in mid-call.
   useSavedAudioDevices(room, localParticipant, inputDevice, outputDevice);
+  useMicTrace(room, localParticipant);
+  useSilentCaptureRestart(room, localParticipant);
 
   // RTT polling: try signaling RTT first, fall back to WebRTC stats ICE candidate-pair
   useEffect(() => {
