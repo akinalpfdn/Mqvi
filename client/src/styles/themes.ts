@@ -500,6 +500,7 @@ export function applyTheme(id: ThemeId): void {
 
   const root = document.documentElement;
 
+  root.dataset.theme = id;
   root.classList.add("theme-transitioning");
 
   for (const [key, value] of Object.entries(theme.colors)) {

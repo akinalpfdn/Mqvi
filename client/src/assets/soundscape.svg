@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <linearGradient id="sky" x2=".85" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#11182e"/>
+      <stop offset=".44" stop-color="#172b48"/>
+      <stop offset="1" stop-color="#305469"/>
+    </linearGradient>
+    <radialGradient id="dusk" cx=".36" cy=".78" r=".66">
+      <stop stop-color="#826a86" stop-opacity=".54"/>
+      <stop offset="1" stop-color="#826a86" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="haze" x2=".08" y2="1">
+      <stop stop-color="#536479"/>
+      <stop offset=".55" stop-color="#45546d"/>
+      <stop offset="1" stop-color="#29374e"/>
+    </linearGradient>
+    <linearGradient id="far-bank" x2=".78" y2=".68">
+      <stop stop-color="#313c5a"/>
+      <stop offset=".48" stop-color="#645a71"/>
+      <stop offset="1" stop-color="#344a66"/>
+    </linearGradient>
+    <linearGradient id="far-edge">
+      <stop stop-color="#8b84a3" stop-opacity="0"/>
+      <stop offset=".54" stop-color="#c29eaa" stop-opacity=".58"/>
+      <stop offset="1" stop-color="#9799b7" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="1460" y1="500" x2="1530" y2="900" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#578f9b"/>
+      <stop offset=".19" stop-color="#356579"/>
+      <stop offset=".55" stop-color="#203f56"/>
+      <stop offset="1" stop-color="#182e44"/>
+    </linearGradient>
+    <linearGradient id="crest">
+      <stop stop-color="#91d9d5" stop-opacity=".52"/>
+      <stop offset=".32" stop-color="#76b7b8" stop-opacity=".25"/>
+      <stop offset=".65" stop-color="#a0e2db" stop-opacity=".92"/>
+      <stop offset=".82" stop-color="#72b8c2" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#88ccca" stop-opacity=".72"/>
+    </linearGradient>
+    <linearGradient id="contours">
+      <stop stop-color="#7cbfcb" stop-opacity=".49"/>
+      <stop offset=".38" stop-color="#5a879e" stop-opacity=".18"/>
+      <stop offset=".69" stop-color="#a5d7d4" stop-opacity=".53"/>
+      <stop offset="1" stop-color="#8ac6cd" stop-opacity=".23"/>
+    </linearGradient>
+    <linearGradient id="near-bank" x2=".9" y2=".72">
+      <stop stop-color="#30586a"/>
+      <stop offset=".49" stop-color="#182d46"/>
+      <stop offset="1" stop-color="#101e33"/>
+    </linearGradient>
+    <linearGradient id="near-edge">
+      <stop stop-color="#93ded3" stop-opacity=".75"/>
+      <stop offset=".37" stop-color="#6fa1ac" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#63779a" stop-opacity=".1"/>
+    </linearGradient>
+  </defs>
+
+  <path fill="url(#sky)" d="M0 0h1920v1080H0z"/>
+  <path fill="url(#dusk)" d="M0 0h1920v1080H0z"/>
+
+  <!-- Distant banks have broad silhouettes so the upper chat area stays quiet. -->
+  <path fill="url(#haze)" d="M0 613C243 567 332 679 570 692S965 641 1167 637 1486 699 1660 626 1820 555 1920 562V1080H0Z"/>
+  <path fill="url(#far-bank)" d="M0 671C265 638 426 781 641 793S967 678 1120 679 1363 751 1514 721 1774 593 1920 610V1080H0Z"/>
+  <path fill="none" stroke="url(#far-edge)" stroke-width="2" d="M0 671C265 638 426 781 641 793S967 678 1120 679 1363 751 1514 721 1774 593 1920 610"/>
+
+  <!-- Two offset crests echo the rise and fall of a voice. -->
+  <path fill="url(#wave)" d="M0 740C229 735 412 902 686 901S1026 849 1173 733 1324 649 1401 671 1500 656 1571 592 1703 490 1799 509 1872 536 1920 540V1080H0Z"/>
+  <path fill="none" stroke="url(#crest)" stroke-width="3" d="M0 740C229 735 412 902 686 901S1026 849 1173 733 1324 649 1401 671 1500 656 1571 592 1703 490 1799 509 1872 536 1920 540"/>
+  <g fill="none" stroke="url(#contours)" stroke-width="2">
+    <path d="M0 758C237 756 424 915 697 917S1038 868 1186 749 1338 673 1417 690 1517 670 1590 609 1718 509 1812 529 1880 555 1920 562"/>
+    <path d="M0 787C238 779 434 930 712 939S1050 892 1207 776 1360 705 1438 714 1541 687 1613 628 1743 535 1833 559 1884 580 1920 587"/>
+    <path d="M0 825C247 805 448 950 728 964S1062 920 1233 810 1380 744 1461 742 1568 708 1642 652 1770 569 1851 590 1892 605 1920 615"/>
+    <path d="M0 873C250 836 463 975 751 994S1080 952 1260 851 1411 784 1490 772 1595 729 1671 681 1801 610 1874 626 1905 638 1920 645"/>
+    <path d="M0 933C254 883 487 1004 779 1029S1102 993 1294 895 1438 832 1521 805 1627 761 1705 715 1824 660 1893 669 1911 676 1920 678"/>
+  </g>
+
+  <!-- A nearer fold passes in front of the contours at the foot of the wave. -->
+  <path fill="url(#near-bank)" d="M0 822C252 789 432 944 681 961S1038 935 1250 890 1562 900 1743 845 1866 794 1920 788V1080H0Z"/>
+  <path fill="none" stroke="url(#near-edge)" stroke-width="2.5" d="M0 822C252 789 432 944 681 961S1038 935 1250 890 1562 900 1743 845 1866 794 1920 788"/>
+  <g fill="none" stroke="url(#near-edge)" stroke-width="2" opacity=".48">
+    <path d="M0 860C242 826 432 973 690 986S1049 957 1260 921 1574 925 1765 866 1878 820 1920 813"/>
+    <path d="M0 919C245 865 436 1003 701 1020S1065 989 1277 960 1590 954 1788 892 1890 853 1920 849"/>
+  </g>
+</svg>

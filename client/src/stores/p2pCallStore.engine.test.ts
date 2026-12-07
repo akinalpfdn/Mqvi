@@ -68,6 +68,12 @@ vi.mock("../call/WebCallEngine", () => ({
     close() {
       this.record.calls.push("close");
     }
+    followInputDevice() {
+      this.record.calls.push("followInputDevice");
+    }
+    watchedMicrophone() {
+      return { isActive: () => false, capture: () => undefined, isMuted: () => true, reopen: async () => {} };
+    }
   },
 }));
 vi.mock("../i18n", () => ({ default: { t: (k: string) => k } }));
@@ -79,6 +85,8 @@ vi.mock("../utils/nativePlugins", () => ({
 vi.mock("../native/p2pCall", () => ({ dismissIncomingCallUI: vi.fn() }));
 
 import { useP2PCallStore } from "./p2pCallStore";
+import { useVoiceStore } from "./voiceStore";
+import { useMicSilenceStore } from "./micSilenceStore";
 import { endP2PCallForLogout, endP2PCallForVoice } from "./shared/p2pCallControl";
 import type { P2PCall } from "../types";
 
@@ -144,6 +152,30 @@ describe("store → engine", () => {
 
     expect(engineInstances).toHaveLength(1);
     expect(engineInstances[0].calls).toEqual(["start", "acceptRemoteOffer:o"]);
+  });
+
+  // The same mic behaviour as a voice channel: it follows the chosen mic, and a silent one is watched.
+  it("should move the call's mic when another one is chosen mid-call, until the call ends", async () => {
+    await useP2PCallStore.getState().startWebRTC(true);
+
+    useVoiceStore.setState({ inputDevice: "usb-mic" });
+    useP2PCallStore.getState().cleanup();
+    useVoiceStore.setState({ inputDevice: "headset-mic" });
+
+    expect(engineInstances[0].calls.filter((c) => c === "followInputDevice")).toHaveLength(1);
+  });
+
+  it("should watch the call's mic for silence while the call lasts", async () => {
+    vi.stubGlobal("AudioContext", class {
+      setSinkId() {}
+    });
+    await useP2PCallStore.getState().startWebRTC(true);
+    expect(useMicSilenceStore.getState().reconnect).not.toBeNull();
+
+    useP2PCallStore.getState().cleanup();
+
+    expect(useMicSilenceStore.getState().reconnect).toBeNull();
+    vi.unstubAllGlobals();
   });
 
   it("should close the engine when the call is cleaned up", async () => {

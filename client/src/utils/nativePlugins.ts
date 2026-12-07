@@ -259,6 +259,7 @@ export function stopNativeVoiceSession(): void {
  */
 export async function configureMobileUI(): Promise<void> {
   if (!isCapacitor()) return;
+  document.documentElement.classList.add("native-mobile");
 
   // Safe area insets are handled by:
   // - Android: MainActivity.java injects --safe-area-inset-* CSS vars via WindowInsets

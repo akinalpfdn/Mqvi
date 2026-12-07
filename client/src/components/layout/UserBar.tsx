@@ -18,6 +18,7 @@ import { useSoundboardStore } from "../../stores/soundboardStore";
 import SoundboardPanel from "../soundboard/SoundboardPanel";
 import GameShareRow from "../voice/GameShareRow";
 import MicSilentRow from "../voice/MicSilentRow";
+import { useMicSilenceStore } from "../../stores/micSilenceStore";
 import ScreenShareQualityPopup from "./ScreenShareQualityPopup";
 import type { NoiseReductionMode } from "../../stores/slices/voiceSettingsSlice";
 import { createPortal } from "react-dom";
@@ -53,6 +54,8 @@ function UserBar({
   const stopNativeCapture = useVoiceStore((s) => s.stopNativeCapture);
   const isSharing = isStreaming || isNativeCapturing;
   const openSettings = useSettingsStore((s) => s.openSettings);
+  // Shown in the voice section; a DM call has none, so there it gets a section of its own.
+  const isMicSilent = useMicSilenceStore((s) => s.isSilent);
 
   const noiseReductionMode = useVoiceStore((s) => s.noiseReductionMode);
   const setNoiseReductionMode = useVoiceStore((s) => s.setNoiseReductionMode);
@@ -314,6 +317,11 @@ function UserBar({
       )}
 
       {/* User avatar + settings */}
+      {!isInVoice && isMicSilent && (
+        <div className="ub-voice-row">
+          <MicSilentRow />
+        </div>
+      )}
       <div className="ub-main">
         <div
           ref={userRowRef}

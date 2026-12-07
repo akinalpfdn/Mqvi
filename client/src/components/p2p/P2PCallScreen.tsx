@@ -17,6 +17,8 @@ import { useCinemaMode } from "../../hooks/useCinemaMode";
 import CinemaButton from "../shared/CinemaButton";
 import Avatar from "../shared/Avatar";
 import P2PCallControls from "./P2PCallControls";
+import P2PParticipant from "./P2PParticipant";
+import { useP2PSpeaking } from "../../hooks/useP2PSpeaking";
 import P2PStreamContextMenu from "./P2PStreamContextMenu";
 
 // ─── Draggable Local PiP ───
@@ -164,6 +166,9 @@ function P2PCallScreen() {
   const hasRemoteVideo = useP2PCallStore((s) => s.hasRemoteVideo);
   const cameraFacing = useP2PCallStore((s) => s.cameraFacing);
   const currentUserId = useAuthStore((s) => s.user?.id);
+  const myName = useAuthStore((s) => s.user?.display_name || s.user?.username || "");
+  const myAvatar = useAuthStore((s) => s.user?.avatar_url);
+  const { isLocalSpeaking, isRemoteSpeaking } = useP2PSpeaking();
 
   // Boxes the native layer draws into. Refs as state: the hook has to re-run when they arrive.
   const [bigEl, setBigEl] = useState<HTMLElement | null>(null);
@@ -328,13 +333,10 @@ function P2PCallScreen() {
                 muted
               />
             ) : (
-              <div className="p2p-avatar-large">
-                <Avatar
-                  name={otherName}
-                  avatarUrl={otherAvatar ?? undefined}
-                  size={120}
-                  isCircle
-                />
+              // Both sides, as a voice channel shows its people, each with its speaking ring.
+              <div className="voice-room-grid">
+                <P2PParticipant name={myName} avatarUrl={myAvatar} isSpeaking={isLocalSpeaking} />
+                <P2PParticipant name={otherName} avatarUrl={otherAvatar} isSpeaking={isRemoteSpeaking} />
               </div>
             )}
 
