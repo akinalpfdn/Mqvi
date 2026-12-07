@@ -11,7 +11,10 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
+import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
@@ -103,7 +106,19 @@ class ScreenSharePlugin : Plugin() {
             try {
                 // A previous share's room that was never stopped must not be overwritten while live.
                 cleanup()
-                val startedRoom = LiveKit.create(context)
+                // Video only, and voice runs in its own native room (NativeVoicePlugin): this room must
+                // not take over the audio. LiveKit's default handler sets the communication mode and
+                // audio focus when a room connects and restores what it found when it disconnects —
+                // done by a second room, that rewrites the call's audio under it.
+                val startedRoom = LiveKit.create(
+                    context,
+                    overrides = LiveKitOverrides(
+                        audioOptions = AudioOptions(
+                            audioHandler = NoAudioHandler(),
+                            disableCommunicationModeWorkaround = true,
+                        ),
+                    ),
+                )
                 newRoom = startedRoom
                 room = startedRoom
                 roomEvents = scope.launch {
