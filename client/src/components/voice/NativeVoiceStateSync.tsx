@@ -1,5 +1,5 @@
 /**
- * NativeVoiceStateSync — iOS counterpart of VoiceStateManager's volume sync. Voice runs in the
+ * NativeVoiceStateSync — the mobile apps' counterpart of VoiceStateManager's volume sync. Voice runs in the
  * native room there, so per-user volume, local mute, master volume and a moderator's deafen reach
  * it through the plugin, as the same gains the page's LiveKit room gets everywhere else.
  */

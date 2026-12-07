@@ -5,7 +5,7 @@
  * 1. Full (no screen share): flex-1, participants in centered grid
  * 2. Compact (screen share active): fixed-height strip at bottom
  *
- * Participants come from the JS LiveKit room, except on iOS: voice runs in the native room there
+ * Participants come from the JS LiveKit room, except in the mobile apps: voice runs in the native room there
  * and the JS room never connects, so it would list one nameless local participant. The server's
  * voice states for the channel are the list instead, as the sidebar already uses them.
  *
@@ -59,7 +59,7 @@ function ParticipantLayout({ count, renderTiles }: ParticipantLayoutProps) {
 function RoomParticipants() {
   const allParticipants = useParticipants();
 
-  // Filter out iOS native screen share sub-participants (identity ends with "_ss").
+  // Filter out the phones' native screen share sub-participants (identity ends with "_ss").
   // They are separate LiveKit connections that only publish screen share tracks.
   const participants = useMemo(
     () => allParticipants.filter((p) => !isScreenShareIdentity(p.identity)),

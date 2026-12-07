@@ -11,7 +11,7 @@
  * Always-mounted children:
  * - RoomAudioRenderer: keeps remote audio playing across tab switches
  * - VoiceStateManager: syncs store <-> LiveKit state (mute/deafen/PTT/volume)
- * - PhoneScreenShareSync: the phone's native screen share, on Android and on iOS's native voice
+ * - PhoneScreenShareSync: the phone's native screen share, next to the mobile apps' native voice
  *
  * E2EE: Server generates a random passphrase per voice room.
  * ExternalE2EEKeyProvider.setKey(passphrase) activates SFrame encryption
@@ -104,7 +104,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
 
   const isInVoice = !!livekitUrl && !!livekitToken;
 
-  // iOS: native SDK handles voice connection — don't connect JS SDK.
+  // Mobile apps: the native SDK handles the voice connection — don't connect the JS SDK.
   // JS LiveKitRoom stays mounted (for context) but with connect=false.
   const isNativeVoice = usesNativeVoice();
   const isConnected = isInVoice && !isNativeVoice;
@@ -193,7 +193,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     (reason?: DisconnectReason) => {
       roomConnectedRef.current = false;
       rejoinBudget.disconnected();
-      // iOS native voice: JS SDK isn't used — ignore all JS disconnect events
+      // Native voice (mobile): the JS SDK isn't used — ignore all JS disconnect events
       if (isNativeVoice) return;
 
       const { currentVoiceChannelId, currentVoiceServerId, _wsSend, wasReplaced, serverVoiceOwnership } =
@@ -271,10 +271,10 @@ function VoiceProvider({ children }: VoiceProviderProps) {
   );
 
   /**
-   * iOS native voice counterpart of handleDisconnected. The native SDK reports a
+   * Native voice (mobile) counterpart of handleDisconnected. The native SDK reports a
    * drop only after its own reconnects are exhausted or the server removed us.
    * Same rejoin policy, but the reconnect is an explicit native connect with the
-   * refreshed token because the JS LiveKitRoom is never connected on iOS.
+   * refreshed token because the JS LiveKitRoom is never connected in the mobile apps.
    */
   const handleNativeDisconnected = useCallback(
     (error: string) => {
@@ -318,7 +318,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
             const connected = await nativeVoiceConnect(tokenResp.url, tokenResp.token, isMuted, isDeafened);
             if (!connected) return false;
             sendReassert(channelToRejoin);
-            // The JS room never connects on iOS, so the native connect is this path's "connected".
+            // The JS room never connects in the mobile apps, so the native connect is this path's "connected".
             rejoinBudget.connected();
             useVoiceStore.getState().clearVoiceReconnecting();
             return true;
@@ -348,7 +348,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
       else disposers.push(dispose);
     };
     void onNativeVoiceDisconnected(handleNativeDisconnected).then(keep);
-    // Who is talking: everywhere else the JS room reports it, and on iOS that room never connects.
+    // Who is talking: everywhere else the JS room reports it, and in the mobile apps that room never connects.
     void onNativeVoiceActiveSpeakers(useVoiceStore.getState().setActiveSpeakers).then(keep);
     return () => {
       cancelled = true;

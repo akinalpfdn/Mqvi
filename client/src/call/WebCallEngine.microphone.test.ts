@@ -7,6 +7,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const { fetchIceServers } = vi.hoisted(() => ({ fetchIceServers: vi.fn() }));
 vi.mock("../api/calls", () => ({ fetchIceServers, fetchIceServersForRecovery: vi.fn() }));
+// Channel voice letting go of the mic before the call opens its own (the Android app's native voice).
+const voiceRelease = vi.hoisted(() => ({ promise: Promise.resolve() as Promise<void> }));
+vi.mock("./voiceRelease", () => ({ waitForVoiceRelease: () => voiceRelease.promise }));
 
 import { WebCallEngine } from "./WebCallEngine";
 import type { CallEngineEvents } from "./CallMediaEngine";
@@ -105,6 +108,7 @@ function events() {
 
 beforeEach(() => {
   fetchIceServers.mockReset().mockResolvedValue([]);
+  voiceRelease.promise = Promise.resolve();
   listedMics = [listed("default", "builtin-group"), listed("builtin", "builtin-group"), listed("usb-mic")];
   deviceChangeListeners = [];
   receivedLevel = null;
@@ -195,6 +199,19 @@ describe("the call's microphone", () => {
 
     expect(audioConstraints(1).deviceId).toBeUndefined();
     expect(audioSender.track?.label).toBe("mic-1");
+  });
+
+  it("should not open the microphone before channel voice has let go of it", async () => {
+    let letGo!: () => void;
+    voiceRelease.promise = new Promise((r) => (letGo = r));
+    const started = voiceCall("usb-mic");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(getUserMedia).not.toHaveBeenCalled();
+
+    letGo();
+    await started;
+
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
 
   it("should leave the choice to the system when none is set", async () => {

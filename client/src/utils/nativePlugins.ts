@@ -162,7 +162,7 @@ export async function onNativeScreenShareStopped(handler: () => void): Promise<(
   return () => listener.remove();
 }
 
-// ─── Native Voice Plugin (iOS only) ───
+// ─── Native Voice Plugin (iOS and Android) ───
 
 interface NativeVoicePluginInterface {
   connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean }): Promise<{ connected: boolean }>;
@@ -178,12 +178,18 @@ interface NativeVoicePluginInterface {
 
 const NativeVoice = registerPlugin<NativeVoicePluginInterface>("NativeVoice");
 
-/** Whether native voice should be used (iOS Capacitor only) */
+/**
+ * Whether channel voice runs in the native room (the mobile apps). In the WebView it stops with the
+ * screen off: Android froze the page about a minute after it was hidden when no audio flowed, and
+ * nothing played until the screen came back (measured, 2026-12-07); iOS had the same problem first.
+ */
 export function usesNativeVoice(): boolean {
-  return isCapacitor() && getCapacitorPlatform() === "ios";
+  if (!isCapacitor()) return false;
+  const platform = getCapacitorPlatform();
+  return platform === "ios" || platform === "android";
 }
 
-/** Connect to LiveKit room natively (iOS). Audio works in background. */
+/** Connect to LiveKit room natively (mobile). Audio works in background. */
 export async function nativeVoiceConnect(url: string, token: string, isMuted: boolean, isDeafened: boolean): Promise<boolean> {
   if (!usesNativeVoice()) return false;
   const result = await NativeVoice.connect({ url, token, isMuted, isDeafened });

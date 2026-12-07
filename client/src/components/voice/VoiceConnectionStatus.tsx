@@ -9,7 +9,7 @@ function VoiceConnectionStatus() {
   const { t } = useTranslation("voice");
   const connectionState = useConnectionState();
 
-  // iOS native voice: connection is handled natively, JS SDK isn't connected — hide status
+  // Native voice (mobile): connection is handled natively, JS SDK isn't connected — hide status
   if (usesNativeVoice()) return null;
 
   if (connectionState === ConnectionState.Connected) {
