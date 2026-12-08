@@ -41,6 +41,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 
     /// Main actor only. Kept across rooms like the gains: the page's watch list, by user id.
     private var isDeafened = false
+    /// Main actor only. The page's mic switch. A server mute takes the publish permission away; when
+    /// it comes back the mic is turned on again from this, as the web does on ParticipantPermissionsChanged.
+    private var micWanted = false
     private var watchedShares: Set<String> = []
     /// Main actor only. The shares last sent to the page, and the watched shares' video by user.
     private var screenShares: [[String: String]] = []
@@ -76,6 +79,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 
         let isMuted = call.getBool("isMuted") ?? false
         let isDeafened = call.getBool("isDeafened") ?? false
+        let e2eePassphrase = call.getString("e2eePassphrase").flatMap { $0.isEmpty ? nil : $0 }
 
         Task { @MainActor in
             // Drop ownership before disconnecting so the old room's
@@ -89,10 +93,16 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             let room = Room(delegate: self)
             self.room = room
             self.isDeafened = isDeafened
+            self.micWanted = !isMuted
             do {
                 // Subscriptions are explicit, as on the web: microphones unless deafened, screen
                 // shares only while watched.
-                try await room.connect(url: url, token: token, connectOptions: ConnectOptions(autoSubscribe: false))
+                try await room.connect(
+                    url: url,
+                    token: token,
+                    connectOptions: ConnectOptions(autoSubscribe: false),
+                    roomOptions: Self.roomOptions(e2eePassphrase: e2eePassphrase)
+                )
                 // Left or replaced while connecting: this room is no longer the call.
                 guard room === self.room else { throw CancellationError() }
 
@@ -142,6 +152,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 call.reject("Not connected")
                 return
             }
+            self.micWanted = enabled
             do {
                 try await room.localParticipant.setMicrophone(enabled: enabled)
                 call.resolve(["micEnabled": enabled])
@@ -267,6 +278,17 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     }
 
     // MARK: - Private Helpers
+
+    /// Decrypts what is published encrypted, and only that. The desktop's smooth shares are E2EE
+    /// (native/game-capture, AES-GCM with the room passphrase); every other track in the room is not.
+    /// The SDK puts a cryptor only on tracks whose publication says encrypted, and declaring our own
+    /// publications unencrypted (`.none`) keeps the microphone plain, as it is.
+    private static func roomOptions(e2eePassphrase: String?) -> RoomOptions {
+        guard let e2eePassphrase else { return RoomOptions() }
+        // A shared key with LiveKit's default salt, as the web's ExternalE2EEKeyProvider and the helper.
+        let keys = BaseKeyProvider(isSharedKey: true, sharedKey: e2eePassphrase)
+        return RoomOptions(e2eeOptions: E2EEOptions(keyProvider: keys, encryptionType: .none))
+    }
 
     private static func rect(from object: JSObject?) -> CGRect? {
         guard let object,
@@ -471,6 +493,30 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             guard room === self.room else { return }
             self.publishScreenShares(of: room)
         }
+    }
+
+    /// Server unmute: the mic permission is back, and the page still wants the mic on.
+    @objc(room:participant:didUpdatePermissions:)
+    public func room(_ room: Room, participant: Participant, didUpdatePermissions permissions: ParticipantPermissions) {
+        Task { @MainActor in
+            guard room === self.room, participant === room.localParticipant, self.micWanted,
+                  Self.mayPublishMic(permissions), !room.localParticipant.isMicrophoneEnabled() else { return }
+            do {
+                try await room.localParticipant.setMicrophone(enabled: true)
+                // Muted by the user while this was publishing: the user's switch wins.
+                if room === self.room, !self.micWanted {
+                    try await room.localParticipant.setMicrophone(enabled: false)
+                }
+            } catch {
+                print("[NativeVoice] mic not restored after the permission change: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// An empty source list allows every source (LiveKit).
+    private static func mayPublishMic(_ permissions: ParticipantPermissions) -> Bool {
+        permissions.canPublish &&
+            (permissions.canPublishSources.isEmpty || permissions.canPublishSources.contains(Track.Source.microphone.rawValue))
     }
 
     /// Fires after the SDK's own reconnects are exhausted or the server removed us.

@@ -48,6 +48,7 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         }
         val isMuted = call.getBoolean("isMuted") ?: false
         val isDeafened = call.getBoolean("isDeafened") ?: false
+        val e2eePassphrase = call.getString("e2eePassphrase")?.takeIf { it.isNotEmpty() }
         // The page asks for the mic before it joins (devicePermissions.ts); a mic it cannot open
         // must fail here rather than leave the call claiming to be live.
         if (!isMuted && !hasMicPermission()) {
@@ -56,7 +57,7 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         }
         scope.launch {
             try {
-                engine.connect(url, token, isMuted, isDeafened)
+                engine.connect(url, token, isMuted, isDeafened, e2eePassphrase)
                 call.resolve(JSObject().put("connected", true))
             } catch (e: Exception) {
                 call.reject("Failed to connect: ${e.message}")

@@ -166,7 +166,8 @@ export async function onNativeScreenShareStopped(handler: () => void): Promise<(
 // ─── Native Voice Plugin (iOS and Android) ───
 
 interface NativeVoicePluginInterface {
-  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean }): Promise<{ connected: boolean }>;
+  /** e2eePassphrase decrypts the tracks published encrypted (the desktop's smooth shares). */
+  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean; e2eePassphrase?: string }): Promise<{ connected: boolean }>;
   disconnect(): Promise<{ disconnected: boolean }>;
   setMicEnabled(opts: { enabled: boolean }): Promise<{ micEnabled: boolean }>;
   setDeafened(opts: { deafened: boolean }): Promise<{ deafened: boolean }>;
@@ -231,9 +232,15 @@ export function usesNativeVoice(): boolean {
 }
 
 /** Connect to LiveKit room natively (mobile). Audio works in background. */
-export async function nativeVoiceConnect(url: string, token: string, isMuted: boolean, isDeafened: boolean): Promise<boolean> {
+export async function nativeVoiceConnect(
+  url: string,
+  token: string,
+  isMuted: boolean,
+  isDeafened: boolean,
+  e2eePassphrase: string | null,
+): Promise<boolean> {
   if (!usesNativeVoice()) return false;
-  const result = await NativeVoice.connect({ url, token, isMuted, isDeafened });
+  const result = await NativeVoice.connect({ url, token, isMuted, isDeafened, e2eePassphrase: e2eePassphrase ?? undefined });
   return result.connected;
 }
 

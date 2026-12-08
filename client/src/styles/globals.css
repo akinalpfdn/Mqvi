@@ -621,6 +621,12 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   max-height:320px;overflow-y:auto;
   scrollbar-width:thin;scrollbar-color:var(--bg-5) transparent;
 }
+.adp-submenu.left { left:auto;right:100%; }
+/* No room on either side (phones): the list opens under the header, inside the popup. */
+.adp-submenu.inline {
+  position:static;width:auto;margin:4px 8px 0;
+  background:var(--picker-bg);box-shadow:none;max-height:240px;
+}
 .adp-submenu-item {
   display:flex;align-items:center;justify-content:space-between;
   width:100%;padding:8px 12px;border:none;background:transparent;

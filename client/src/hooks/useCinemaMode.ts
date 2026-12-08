@@ -1,5 +1,5 @@
 /**
- * Cinema mode — the stream fills the screen and the phone turns sideways.
+ * Cinema mode — the stream fills the screen, the phone turns sideways and the status bar steps aside.
  *
  * Not the Fullscreen API: in a WebView there is no browser chrome to hide, so its only benefit
  * is gone, and it cannot be entered without a user gesture. A fixed, full-viewport element does
@@ -12,6 +12,7 @@ import { App } from "@capacitor/app";
 import type { PluginListenerHandle } from "@capacitor/core";
 import { isCapacitor } from "../utils/constants";
 import { enterLandscape, restoreOrientation } from "../utils/orientation";
+import { hideStatusBar, showStatusBar } from "../utils/systemBars";
 
 export function useCinemaMode(ref: RefObject<HTMLElement | null>) {
   const [isCinema, setIsCinema] = useState(false);
@@ -22,12 +23,14 @@ export function useCinemaMode(ref: RefObject<HTMLElement | null>) {
     setIsCinema(true);
     isCinemaRef.current = true;
     void enterLandscape(ref.current);
+    void hideStatusBar();
   }, [ref]);
 
   const exit = useCallback(() => {
     setIsCinema(false);
     isCinemaRef.current = false;
     void restoreOrientation();
+    void showStatusBar();
   }, []);
 
   // Back should leave the stream, not the app. Capacitor exits on back when nothing is
@@ -53,7 +56,9 @@ export function useCinemaMode(ref: RefObject<HTMLElement | null>) {
   // sideways looking at a portrait app.
   useEffect(
     () => () => {
-      if (isCinemaRef.current) void restoreOrientation();
+      if (!isCinemaRef.current) return;
+      void restoreOrientation();
+      void showStatusBar();
     },
     []
   );

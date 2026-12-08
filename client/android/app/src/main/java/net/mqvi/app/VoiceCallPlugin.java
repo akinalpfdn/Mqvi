@@ -23,8 +23,21 @@ public class VoiceCallPlugin extends Plugin {
 
     @PluginMethod()
     public void stop(PluginCall call) {
-        Intent intent = new Intent(getContext(), VoiceCallService.class);
-        getContext().stopService(intent);
+        stopService();
         call.resolve();
+    }
+
+    /**
+     * The activity going away ends every call with it (NativeVoicePlugin and NativeP2PCallPlugin
+     * tear theirs down in handleOnDestroy), and the page that would stop this service is gone.
+     */
+    @Override
+    protected void handleOnDestroy() {
+        stopService();
+        super.handleOnDestroy();
+    }
+
+    private void stopService() {
+        getContext().stopService(new Intent(getContext(), VoiceCallService.class));
     }
 }

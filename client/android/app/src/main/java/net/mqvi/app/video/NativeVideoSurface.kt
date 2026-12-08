@@ -180,7 +180,8 @@ class NativeVideoSurface(private val webView: View) {
                 fit()
                 onVideoSize?.invoke(key, width, height)
             }
-            if (!next.prepare(view)) return
+            val prepared = next.prepare(view)
+            if (!prepared) return
             view.passThrough()
             view.setMirror(mirrored)
             box.addView(view, FrameLayout.LayoutParams(0, 0))
@@ -239,6 +240,7 @@ class NativeVideoSurface(private val webView: View) {
     }
 
     private fun View.passThrough() {
+        ignoreSystemBars()
         // Never takes a touch: the page under it handles every tap, as on iOS.
         isClickable = false
         isFocusable = false
@@ -251,6 +253,7 @@ class NativeVideoSurface(private val webView: View) {
         private var holes: List<RectF> = emptyList()
 
         init {
+            ignoreSystemBars()
             isClickable = false
             isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -299,4 +302,15 @@ class NativeVideoSurface(private val webView: View) {
             }
         }
     }
+
+}
+
+/**
+ * The app theme sets fitsSystemWindows (values/styles.xml), and views built in code inherit it: they
+ * padded themselves by the status bar and pushed the video down by its height, cutting its bottom
+ * (measured, 2026-12-08). The page already places these views over the system bars itself.
+ */
+private fun View.ignoreSystemBars() {
+    fitsSystemWindows = false
+    setPadding(0, 0, 0, 0)
 }

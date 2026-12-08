@@ -48,6 +48,8 @@ dependencies {
 
     // LiveKit Android SDK — used for native screen share via MediaProjection
     implementation 'io.livekit:livekit-android:2.14.2'
+    // LiveKit's public API exposes protobuf enums (Encryption.Type); the runtime copy comes with LiveKit.
+    compileOnly 'com.google.protobuf:protobuf-javalite:3.22.0'
 
     // Kotlin coroutines — required by LiveKit SDK
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'

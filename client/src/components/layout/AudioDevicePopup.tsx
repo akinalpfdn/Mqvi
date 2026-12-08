@@ -6,7 +6,7 @@
  * Chevron expands a submenu to the right with the full device list.
  */
 
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
@@ -17,6 +17,18 @@ type DeviceOption = {
   deviceId: string;
   label: string;
 };
+
+/** Where the device list opens: beside the popup when the screen has room, else inside it. */
+export type SubmenuSide = "right" | "left" | "inline";
+
+const SUBMENU_WIDTH = 280;
+const VIEWPORT_MARGIN = 8;
+
+export function submenuSide(popup: { left: number; right: number }, viewportWidth: number): SubmenuSide {
+  if (popup.right + SUBMENU_WIDTH <= viewportWidth - VIEWPORT_MARGIN) return "right";
+  if (popup.left - SUBMENU_WIDTH >= VIEWPORT_MARGIN) return "left";
+  return "inline";
+}
 
 type AudioDevicePopupProps = {
   kind: "input" | "output";
@@ -30,6 +42,7 @@ function AudioDevicePopup({ kind, anchorEl, onClose }: AudioDevicePopupProps) {
   const popupRef = useRef<HTMLDivElement>(null);
   const allDevices = useAudioDeviceStore((s) => s.devices);
   const [showDeviceList, setShowDeviceList] = useState(false);
+  const [listSide, setListSide] = useState<SubmenuSide>("right");
 
   const inputDevice = useVoiceStore((s) => s.inputDevice);
   const outputDevice = useVoiceStore((s) => s.outputDevice);
@@ -98,6 +111,12 @@ function AudioDevicePopup({ kind, anchorEl, onClose }: AudioDevicePopupProps) {
       setPos({ top: y, left: x });
     }
   }, [pos]);
+
+  // Measured after the viewport clamp has moved the popup, before paint.
+  useLayoutEffect(() => {
+    if (!showDeviceList || !popupRef.current) return;
+    setListSide(submenuSide(popupRef.current.getBoundingClientRect(), window.innerWidth));
+  }, [showDeviceList, pos]);
 
   // Close on outside click (but ignore clicks on the anchor button — chevron toggles itself)
   useEffect(() => {
@@ -196,7 +215,7 @@ function AudioDevicePopup({ kind, anchorEl, onClose }: AudioDevicePopupProps) {
 
       {/* Side-expanding device submenu */}
       {showDeviceList && (
-        <div className="adp-submenu">
+        <div className={`adp-submenu ${listSide}`}>
           {devices.map((d) => {
             const isDefault = d.deviceId === "default" || d.deviceId === "";
             const isSelected = selectedDevice

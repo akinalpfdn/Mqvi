@@ -314,8 +314,8 @@ function VoiceProvider({ children }: VoiceProviderProps) {
             if (!stillHere()) return true; // left or moved while the token was fetched
             if (!tokenResp || !_wsSend) return false;
             if (!useVoiceStore.getState().applyVoiceToken(channelToRejoin, tokenResp)) return true;
-            const { isMuted, isDeafened } = useVoiceStore.getState();
-            const connected = await nativeVoiceConnect(tokenResp.url, tokenResp.token, isMuted, isDeafened);
+            const { isMuted, isDeafened, e2eePassphrase } = useVoiceStore.getState();
+            const connected = await nativeVoiceConnect(tokenResp.url, tokenResp.token, isMuted, isDeafened, e2eePassphrase);
             if (!connected) return false;
             sendReassert(channelToRejoin);
             // The JS room never connects in the mobile apps, so the native connect is this path's "connected".

@@ -367,7 +367,13 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       // Mobile apps: connect natively (audio works in background)
       // Other platforms: VoiceProvider connects via LiveKitRoom props
       if (usesNativeVoice()) {
-        await nativeVoiceConnect(response.data.url, response.data.token, initialMuted, initialDeafened);
+        await nativeVoiceConnect(
+          response.data.url,
+          response.data.token,
+          initialMuted,
+          initialDeafened,
+          response.data.e2ee_passphrase ?? null,
+        );
       }
 
       // Start native foreground service for background audio (mobile only)

@@ -111,6 +111,9 @@ export function coverings(
         const y = rows === 1 ? top : top + ((bottom - top) * j) / (rows - 1);
         const hit = document.elementFromPoint(x, y);
         if (!hit || boxes.some((box) => box !== null && (box === hit || box.contains(hit)))) continue;
+        // A box's ancestor (its panel) is drawn under the box, never over it: cutting it out
+        // removed the whole video (measured on Android, 2026-12-08).
+        if (boxes.some((box) => box !== null && hit.contains(box))) continue;
         found.add(overlayRoot(hit, boxes));
       }
     }

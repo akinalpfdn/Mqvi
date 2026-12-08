@@ -1,16 +1,21 @@
 package net.mqvi.app.voice
 
 import android.content.Context
+import android.util.Log
 import io.livekit.android.ConnectOptions
 import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
+import io.livekit.android.RoomOptions
+import io.livekit.android.e2ee.BaseKeyProvider
+import io.livekit.android.e2ee.E2EEOptions
 import io.livekit.android.audio.AudioProcessorOptions
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
 import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.participant.Participant
+import io.livekit.android.room.participant.ParticipantPermission
 import io.livekit.android.room.participant.RemoteParticipant
 import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.RemoteTrackPublication
@@ -18,6 +23,7 @@ import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.TrackPublication
 import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CancellationException
+import livekit.LivekitModels
 import net.mqvi.app.voice.dsp.MicProcessor
 import net.mqvi.app.voice.dsp.NoiseReduction
 import kotlinx.coroutines.CoroutineScope
@@ -67,6 +73,9 @@ class VoiceEngine(
     private var room: Room? = null
     private var roomEvents: Job? = null
     private var isDeafened = false
+    // The page's mic switch. A server mute takes the publish permission away; when it comes back the
+    // mic is turned on again from this, as the web does on ParticipantPermissionsChanged.
+    private var micWanted = false
 
     // The page's watch list, by user id. Kept across rooms like the gains.
     private var watchedShares: Set<String> = emptySet()
@@ -84,13 +93,17 @@ class VoiceEngine(
     val isConnected: Boolean
         get() = room?.state == Room.State.CONNECTED
 
-    suspend fun connect(url: String, token: String, isMuted: Boolean, isDeafened: Boolean) {
+    /** [e2eePassphrase]: the room's key, to decrypt what is published encrypted (see [decryptOnly]). */
+    suspend fun connect(url: String, token: String, isMuted: Boolean, isDeafened: Boolean, e2eePassphrase: String?) {
         // Ownership is dropped first, so the old room's disconnect is not reported as a drop.
         releaseRoom()
         // The mic chain (input volume, noise reduction, sensitivity gate) runs after WebRTC's own
         // processing, in every room this engine makes.
+        // The key provider is native WebRTC: the library must be loaded before it is built.
+        LiveKit.init(appContext)
         val newRoom = LiveKit.create(
             appContext,
+            options = RoomOptions(e2eeOptions = e2eePassphrase?.let(::decryptOnlyOptions)),
             overrides = LiveKitOverrides(
                 audioOptions = AudioOptions(
                     audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = micProcessor),
@@ -99,6 +112,7 @@ class VoiceEngine(
         )
         room = newRoom
         this.isDeafened = isDeafened
+        micWanted = !isMuted
         roomEvents = scope.launch { newRoom.events.collect { event -> onRoomEvent(newRoom, event) } }
         try {
             // Subscriptions are explicit, as on the web: microphones always (unless deafened), screen
@@ -106,6 +120,8 @@ class VoiceEngine(
             newRoom.connect(url, token, ConnectOptions(autoSubscribe = false))
             // Left or replaced while connecting: this room is no longer the call.
             if (room !== newRoom) throw CancellationException("voice room replaced while connecting")
+            // Before anything is published or subscribed: no cryptor runs unless decryptOnly turns it on.
+            newRoom.e2eeManager?.enableE2EE(false)
             newRoom.localParticipant.setMicrophoneEnabled(!isMuted)
             applyMicSubscriptions(newRoom)
             applyShareSubscriptions(newRoom)
@@ -133,6 +149,7 @@ class VoiceEngine(
 
     suspend fun setMicEnabled(enabled: Boolean): Boolean {
         val current = room ?: throw IllegalStateException("Not connected")
+        micWanted = enabled
         return current.localParticipant.setMicrophoneEnabled(enabled)
     }
 
@@ -224,8 +241,25 @@ class VoiceEngine(
         roomEvents?.cancel()
         roomEvents = null
         forgetScreenShares()
+        unpublishLocalTracks(old)
         old.disconnect()
         old.release()
+    }
+
+    /**
+     * LiveKit 2.14.2 disposes the mic track before unpublishing it on disconnect
+     * (LocalParticipant.cleanup) and crashes reading the disposed track's id: every leave closed
+     * the app (measured 2026-12-08). Unpublished here while alive, nothing is left for that path.
+     */
+    private fun unpublishLocalTracks(old: Room) {
+        val participant = old.localParticipant
+        participant.trackPublications.values.mapNotNull { it.track }.forEach { track ->
+            try {
+                participant.unpublishTrack(track)
+            } catch (e: Exception) {
+                Log.w(TAG, "local track not unpublished before leaving: ${e.javaClass.simpleName}")
+            }
+        }
     }
 
     /** Before the room goes: its renderers' GL context goes with it. */
@@ -246,6 +280,7 @@ class VoiceEngine(
             is RoomEvent.ActiveSpeakersChanged ->
                 listener.onActiveSpeakers(event.speakers.mapNotNull { it.identity?.value })
             is RoomEvent.TrackSubscribed -> {
+                decryptOnly(eventRoom, event)
                 // A new track plays at unity gain: someone joined, or everyone came back after a deafen.
                 applyGain(event.publication, event.participant)
                 val video = event.track as? VideoTrack
@@ -273,6 +308,8 @@ class VoiceEngine(
             is RoomEvent.TrackUnpublished ->
                 if (event.publication.source == Track.Source.SCREEN_SHARE) publishScreenShares(eventRoom)
             is RoomEvent.ParticipantDisconnected -> publishScreenShares(eventRoom)
+            is RoomEvent.ParticipantPermissionsChanged ->
+                if (event.participant === eventRoom.localParticipant) restoreMic(eventRoom, event.newPermissions)
             is RoomEvent.Disconnected -> {
                 room = null
                 roomEvents = null
@@ -282,6 +319,41 @@ class VoiceEngine(
                 scope.launch { eventRoom.release() }
             }
             else -> Unit
+        }
+    }
+
+    /** Server unmute: the mic permission is back, and the page still wants the mic on. */
+    private fun restoreMic(eventRoom: Room, permissions: ParticipantPermission?) {
+        if (!micWanted || !mayPublishMic(permissions) || eventRoom.localParticipant.isMicrophoneEnabled()) return
+        scope.launch {
+            if (room !== eventRoom || !micWanted) return@launch
+            try {
+                eventRoom.localParticipant.setMicrophoneEnabled(true)
+                // Muted by the user while this was publishing: the user's switch wins.
+                if (room === eventRoom && !micWanted) eventRoom.localParticipant.setMicrophoneEnabled(false)
+            } catch (e: Exception) {
+                Log.w(TAG, "mic not restored after the permission change: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /**
+     * Decrypts a track published encrypted, and only that. The desktop's smooth shares are E2EE
+     * (native/game-capture, AES-GCM with the room passphrase); every other track in the room is
+     * not, and LiveKit's E2EE manager is all or nothing: on, it would try to decrypt the plain
+     * microphones and drop them. So the manager is kept off (connect), our publications declare no
+     * encryption, and the receiver of an encrypted track gets a cryptor of its own, switched on.
+     */
+    private fun decryptOnly(eventRoom: Room, event: RoomEvent.TrackSubscribed) {
+        val manager = eventRoom.e2eeManager ?: return
+        if (event.publication.encryptionType == LivekitModels.Encryption.Type.NONE) return
+        // The room already gave this receiver a cryptor, off; it is replaced by one that is on.
+        manager.removeSubscribedTrack(event.track, event.publication, event.participant, eventRoom)
+        manager.enabled = true
+        try {
+            manager.addSubscribedTrack(event.track, event.publication, event.participant, eventRoom)
+        } finally {
+            manager.enabled = false
         }
     }
 
@@ -342,7 +414,25 @@ class VoiceEngine(
     }
 
     private companion object {
+        const val TAG = "VoiceEngine"
+
         /** utils/constants.ts SCREEN_SHARE_IDENTITY_SUFFIX. */
         const val SCREEN_SHARE_SUFFIX = "_ss"
+
+        /** An empty source list allows every source (LiveKit). */
+        fun mayPublishMic(permissions: ParticipantPermission?): Boolean =
+            permissions != null && permissions.canPublish &&
+                (permissions.canPublishSources.isEmpty() || Track.Source.MICROPHONE in permissions.canPublishSources)
+
+        /**
+         * The web clients' ExternalE2EEKeyProvider and the smooth helper's KeyProvider: a shared key,
+         * PBKDF2 with the salt "LKFrameEncryptionKey" (LiveKit's defaults on every SDK). What we
+         * publish is declared unencrypted, as it is.
+         */
+        fun decryptOnlyOptions(passphrase: String): E2EEOptions {
+            val keys = BaseKeyProvider(enableSharedKey = true)
+            keys.setSharedKey(passphrase)
+            return E2EEOptions(keyProvider = keys, encryptionType = LivekitModels.Encryption.Type.NONE)
+        }
     }
 }
