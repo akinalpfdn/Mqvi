@@ -40,8 +40,9 @@ public class VoiceCallService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
 
-        // If the system kills this service, restart it to keep the call alive
-        return START_STICKY;
+        // The call lives in this process and dies with it: a restarted service would only show a
+        // notification for a call that no longer exists (measured after a crash, 2026-12-08).
+        return START_NOT_STICKY;
     }
 
     @Override

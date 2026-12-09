@@ -23,8 +23,8 @@ configureMobileUI();
 // Initialize app lifecycle listeners (background/foreground, back button) — no-op on web/Electron
 initAppLifecycle();
 
-// iOS: a reload leaves the native call plugin running whatever call the old page had — no-op
-// elsewhere. A call whose media is still alive (the page died, not the call) is taken over;
+// Mobile apps: a reload leaves the native call plugin running whatever call the old page had —
+// no-op elsewhere. A call whose media is still alive (the page died, not the call) is taken over;
 // anything else is hung up.
 useP2PCallStore.setState({
   _previousPageCallChecked: (async () => {

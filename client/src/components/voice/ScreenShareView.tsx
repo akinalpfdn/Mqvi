@@ -6,15 +6,20 @@
  *
  * splitRatio and layoutMode are component-local state (not Zustand) because they
  * are transient UI state that should reset when screen shares change.
+ *
+ * In native voice (the mobile apps) the page's room has no tracks: the shares come from the native
+ * room (nativeScreenShares), which also draws them, into the boxes laid out here.
  */
 
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
-import { useTracks } from "@livekit/components-react";
+import { isTrackReference, useTracks } from "@livekit/components-react";
 import { Track } from "livekit-client";
 import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
-import { resolveUserId } from "../../utils/constants";
-import ScreenSharePanel from "./ScreenSharePanel";
+import { resolveUserId, shareEngine } from "../../utils/constants";
+import { usesNativeVoice } from "../../utils/nativePlugins";
+import { useNativeScreenShareLayout } from "../../hooks/useNativeScreenShareLayout";
+import ScreenSharePanel, { type ScreenShareItem } from "./ScreenSharePanel";
 import ScreenShareResizeHandle from "./ScreenShareResizeHandle";
 
 type LayoutMode = "vertical" | "horizontal";
@@ -23,27 +28,90 @@ type LayoutMode = "vertical" | "horizontal";
 const MIN_RATIO = 20;
 const MAX_RATIO = 80;
 const DEFAULT_RATIO = 50;
+/** The panel's border radius in globals.css, so the native view's corners follow the CSS ones. */
+const SHARE_CORNER_RADIUS = 8;
 
 function ScreenShareView() {
   const { t } = useTranslation("voice");
 
   const watchingScreenShares = useVoiceStore((s) => s.watchingScreenShares);
+  const isNative = usesNativeVoice();
+  const nativeShares = useVoiceStore((s) => s.nativeScreenShares);
+  const channelVoiceStates = useVoiceStore((s) =>
+    s.currentVoiceChannelId ? s.voiceStates[s.currentVoiceChannelId] : undefined
+  );
 
-  // All screen share tracks (local + remote, no placeholders)
+  // All screen share tracks (local + remote, no placeholders); none in native voice.
   const allScreenShareTracks = useTracks(
     [{ source: Track.Source.ScreenShare, withPlaceholder: false }],
     { onlySubscribed: false }
   );
 
-  // Filter to only tracks the user is watching.
+  // Filter to only shares the user is watching.
   // resolveUserId maps "_ss" sub-participant identities to the original user ID
-  // so iOS native screen share tracks are matched correctly.
-  const screenShareTracks = useMemo(
-    () => allScreenShareTracks.filter(
-      (t) => watchingScreenShares[resolveUserId(t.participant.identity)] ?? false
-    ),
-    [allScreenShareTracks, watchingScreenShares]
-  );
+  // so phone screen share tracks are matched correctly.
+  const screenShareTracks = useMemo<ScreenShareItem[]>(() => {
+    if (isNative) {
+      const seen = new Set<string>();
+      return nativeShares.flatMap((share) => {
+        if (!(watchingScreenShares[share.userId] ?? false) || seen.has(share.userId)) return [];
+        // One box per sharer: native draws by user.
+        seen.add(share.userId);
+        const state = channelVoiceStates?.find((v) => v.user_id === share.userId);
+        return [{
+          kind: "native" as const,
+          key: share.userId,
+          userId: share.userId,
+          displayName: state?.display_name || state?.username || share.userId,
+          engine: shareEngine(share.trackName, share.identity),
+        }];
+      });
+    }
+    return allScreenShareTracks
+      .filter(isTrackReference)
+      .filter((t) => watchingScreenShares[resolveUserId(t.participant.identity)] ?? false)
+      .map((t) => {
+        const userId = resolveUserId(t.participant.identity);
+        return {
+          kind: "web" as const,
+          key: t.participant.identity,
+          userId,
+          displayName: t.participant.name || userId,
+          engine: shareEngine(t.publication.trackName, t.participant.identity),
+          trackRef: t,
+        };
+      });
+  }, [isNative, nativeShares, channelVoiceStates, allScreenShareTracks, watchingScreenShares]);
+
+  // Native voice: the boxes the native room draws into, and the panel in cinema mode if any.
+  const [viewEl, setViewEl] = useState<HTMLDivElement | null>(null);
+  const [nativeBoxes, setNativeBoxes] = useState<Record<string, HTMLElement>>({});
+  const [cinema, setCinema] = useState<{ userId: string; el: HTMLElement } | null>(null);
+  const handleNativeBox = useCallback((userId: string, el: HTMLElement | null) => {
+    setNativeBoxes((prev) => {
+      if (el) return prev[userId] === el ? prev : { ...prev, [userId]: el };
+      if (!(userId in prev)) return prev;
+      const next = { ...prev };
+      delete next[userId];
+      return next;
+    });
+  }, []);
+  const handleCinemaChange = useCallback((userId: string, el: HTMLElement | null) => {
+    setCinema((prev) => (el ? { userId, el } : prev?.userId === userId ? null : prev));
+  }, []);
+  // A cinema panel covers the screen, the other shares included; the page cannot cut those out of
+  // it (they are boxes too), so only the cinema share is drawn.
+  const drawnBoxes = useMemo(() => {
+    if (!cinema) return nativeBoxes;
+    const box = nativeBoxes[cinema.userId];
+    return box ? { [cinema.userId]: box } : {};
+  }, [cinema, nativeBoxes]);
+  useNativeScreenShareLayout({
+    active: isNative,
+    clipEl: cinema?.el ?? viewEl,
+    boxes: drawnBoxes,
+    cornerRadius: cinema ? 0 : SHARE_CORNER_RADIUS,
+  });
 
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("vertical");
   const [splitRatio, setSplitRatio] = useState(DEFAULT_RATIO);
@@ -84,11 +152,13 @@ function ScreenShareView() {
 
   if (screenShareTracks.length === 0) return null;
 
+  const panelHandlers = { onNativeBox: handleNativeBox, onCinemaChange: handleCinemaChange };
+
   // Single track — full area
   if (screenShareTracks.length === 1) {
     return (
-      <div className="screen-share-view">
-        <ScreenSharePanel trackRef={screenShareTracks[0]} />
+      <div ref={setViewEl} className="screen-share-view">
+        <ScreenSharePanel share={screenShareTracks[0]} {...panelHandlers} />
       </div>
     );
   }
@@ -99,7 +169,7 @@ function ScreenShareView() {
     const splitClass = `screen-share-split ${isVertical ? "vertical" : "horizontal"}`;
 
     return (
-      <div className="screen-share-view">
+      <div ref={setViewEl} className="screen-share-view">
         {/* Layout toggle — shows icon for the mode it will switch TO */}
         <button
           onClick={handleToggleLayout}
@@ -138,7 +208,7 @@ function ScreenShareView() {
         {/* Split container — flex ratio determines panel sizes */}
         <div ref={containerRef} className={splitClass}>
           <div style={{ flex: splitRatio }} className="screen-share-pane">
-            <ScreenSharePanel trackRef={screenShareTracks[0]} />
+            <ScreenSharePanel share={screenShareTracks[0]} {...panelHandlers} />
           </div>
 
           <ScreenShareResizeHandle
@@ -147,7 +217,7 @@ function ScreenShareView() {
           />
 
           <div style={{ flex: 100 - splitRatio }} className="screen-share-pane">
-            <ScreenSharePanel trackRef={screenShareTracks[1]} />
+            <ScreenSharePanel share={screenShareTracks[1]} {...panelHandlers} />
           </div>
         </div>
       </div>
@@ -156,11 +226,11 @@ function ScreenShareView() {
 
   // 3+ tracks — equal-size CSS grid (2 columns, auto rows)
   return (
-    <div className="screen-share-view">
+    <div ref={setViewEl} className="screen-share-view">
       <div className="screen-share-grid">
-        {screenShareTracks.map((trackRef) => (
-          <div key={trackRef.participant.identity} className="screen-share-pane">
-            <ScreenSharePanel trackRef={trackRef} />
+        {screenShareTracks.map((share) => (
+          <div key={share.key} className="screen-share-pane">
+            <ScreenSharePanel share={share} {...panelHandlers} />
           </div>
         ))}
       </div>

@@ -621,6 +621,12 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   max-height:320px;overflow-y:auto;
   scrollbar-width:thin;scrollbar-color:var(--bg-5) transparent;
 }
+.adp-submenu.left { left:auto;right:100%; }
+/* No room on either side (phones): the list opens under the header, inside the popup. */
+.adp-submenu.inline {
+  position:static;width:auto;margin:4px 8px 0;
+  background:var(--picker-bg);box-shadow:none;max-height:240px;
+}
 .adp-submenu-item {
   display:flex;align-items:center;justify-content:space-between;
   width:100%;padding:8px 12px;border:none;background:transparent;
@@ -2777,6 +2783,12 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   .screen-share-panel-overlay { opacity:1; }
 }
 .screen-share-panel video { width:100%;height:100%;object-fit:contain; }
+/* Native voice: the native room draws the share over the web view, into this box. Anything the page
+   draws over it is cut out of the native view by hit-testing, which pass-through layers escape — so
+   the name and the stats take hits here, or the native view would cover them. Taps still bubble to the panel. */
+.screen-share-native-box { position:absolute;inset:0; }
+.screen-share-panel.native .screen-share-panel-label,
+.screen-share-panel.native .ss-stats { pointer-events:auto; }
 .screen-share-panel-overlay { position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,0.4),transparent 40%);opacity:0;transition:opacity .2s;pointer-events:none; }
 .screen-share-panel:hover .screen-share-panel-overlay { opacity:1; }
 /* Stream overlay - Steam-style: high contrast, mono, never intercepts a click on the video. */

@@ -1,15 +1,16 @@
 /**
- * The iOS engine: peer connection, microphone, camera and audio output live in the native
- * plugin, because WKWebView never gets the microphone while CallKit owns the audio session.
+ * The mobile apps' engine: peer connection, microphone, camera and audio output live in the native
+ * plugin (usesNativeCallMedia says why).
  */
 
 import { fetchIceServers } from "../api/calls";
 import { NativeP2PCall, type NativeConnectionState } from "../native/nativeP2PCall";
-import { nativeVoiceReleased } from "../utils/nativePlugins";
+import { waitForVoiceRelease } from "./voiceRelease";
 import { INSTANCE_ID } from "../utils/deviceId";
 import { SERVER_URL } from "../utils/constants";
 import type { PluginListenerHandle } from "@capacitor/core";
 import type {
+  CallAudioLevels,
   CallEngineEvents,
   CallEngineStart,
   CallMediaEngine,
@@ -18,22 +19,11 @@ import type {
 } from "./CallMediaEngine";
 import { DISCONNECT_GRACE_MS, IceRecovery } from "./IceRecovery";
 
-/** Longest the call waits for channel voice to release the audio session. */
-const VOICE_RELEASE_WAIT_MS = 3_000;
-
-/** Waits for `settled`, but no longer than `ms`. */
-function atMost(settled: Promise<void>, ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    void settled.then(() => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
-}
 
 export class NativeCallEngine implements CallMediaEngine {
   readonly rendersVideoNatively = true;
+  /** Each poll is a bridge call and a full native stats report; the speaking hold covers 250 ms. */
+  readonly audioLevelPollMs = 250;
 
   private readonly events: CallEngineEvents;
   private readonly handles: PluginListenerHandle[] = [];
@@ -45,6 +35,7 @@ export class NativeCallEngine implements CallMediaEngine {
   /** The call this engine was started for; plugin events naming another call are dropped. */
   private callId: string | null = null;
   private endKey: string | undefined;
+  private keepAliveMs: number | undefined;
   /** Native owns the call from start's invocation, including while permission is pending. */
   private nativeStartRequested = false;
   private offerChain: Promise<void> = Promise.resolve();
@@ -54,6 +45,12 @@ export class NativeCallEngine implements CallMediaEngine {
   /** Candidates that arrived before a remote description; the native side rejects those. */
   private pendingCandidates: RTCIceCandidateInit[] = [];
   private hasRemoteDescription = false;
+  /** The plugin has no level readings (iOS): asked once, not every poll. */
+  private levelsUnavailable = false;
+  /** The last switches the page set, sent again with start: Android's start resets the plugin's. */
+  private micEnabled = true;
+  private deafened = false;
+  private remoteVolume = 100;
 
   constructor(events: CallEngineEvents) {
     this.events = events;
@@ -85,6 +82,7 @@ export class NativeCallEngine implements CallMediaEngine {
   /** Idempotent: an offer beating the accept handler starts it twice. */
   start(opts: CallEngineStart): Promise<void> {
     this.endKey ??= opts.endKey;
+    this.keepAliveMs ??= opts.keepAliveMs;
     this.ready ??= this.begin(opts);
     return this.ready;
   }
@@ -125,6 +123,7 @@ export class NativeCallEngine implements CallMediaEngine {
     this.hasRemoteDescription = true;
     if (call.state !== "connected") this.recovery.armFirstConnect();
     this.onConnectionState(call.state);
+    this.events.onMediaStarted?.();
   }
 
   private async begin(opts: CallEngineStart): Promise<void> {
@@ -179,9 +178,7 @@ export class NativeCallEngine implements CallMediaEngine {
     const iceServers = await fetchIceServers();
     if (this.closed) return;
 
-    // Starting the call left the voice channel; LiveKit may still be letting go of the audio
-    // session. Bounded, so a disconnect that never settles cannot keep the call from starting.
-    await atMost(nativeVoiceReleased(), VOICE_RELEASE_WAIT_MS);
+    await waitForVoiceRelease();
     if (this.closed) return;
 
     this.isCaller = opts.isCaller;
@@ -193,6 +190,10 @@ export class NativeCallEngine implements CallMediaEngine {
         instanceId: INSTANCE_ID,
         serverUrl: SERVER_URL,
         endKey: this.endKey,
+        keepAliveMs: this.keepAliveMs,
+        micEnabled: this.micEnabled,
+        deafened: this.deafened,
+        remoteVolume: this.remoteVolume,
         isCaller: opts.isCaller,
         callType: opts.callType,
         iceServers: iceServers.map((server) => ({
@@ -209,8 +210,9 @@ export class NativeCallEngine implements CallMediaEngine {
     }
     if (this.closed) return;
     this.started = true;
+    this.events.onMediaStarted?.();
     // Covers an accept arriving after start crossed the bridge, including a permission wait.
-    if (this.endKey) this.setEndKey(this.endKey);
+    if (this.endKey) this.setEndKey(this.endKey, this.keepAliveMs);
     // A video call publishes the camera from the start; the button has to know that, and it
     // has to know when a denied camera means it did not.
     this.events.onLocalVideo(video);
@@ -254,6 +256,7 @@ export class NativeCallEngine implements CallMediaEngine {
 
   setMicEnabled(enabled: boolean): void {
     if (this.closed) return;
+    this.micEnabled = enabled;
     void NativeP2PCall.setMicEnabled({ enabled }).catch((err) =>
       console.error("[p2p] native setMicEnabled failed:", err),
     );
@@ -261,6 +264,7 @@ export class NativeCallEngine implements CallMediaEngine {
 
   setRemoteVolume(percent: number): void {
     if (this.closed) return;
+    this.remoteVolume = percent;
     void NativeP2PCall.setRemoteVolume({ volume: percent }).catch((err) =>
       console.error("[p2p] native setRemoteVolume failed:", err),
     );
@@ -268,6 +272,7 @@ export class NativeCallEngine implements CallMediaEngine {
 
   setDeafened(deafened: boolean): void {
     if (this.closed) return;
+    this.deafened = deafened;
     void NativeP2PCall.setDeafened({ deafened }).catch((err) =>
       console.error("[p2p] native setDeafened failed:", err),
     );
@@ -296,6 +301,17 @@ export class NativeCallEngine implements CallMediaEngine {
     }
   }
 
+  /** What is sent and received, as the native connection measures it, for the speaking rings. */
+  async audioLevels(): Promise<CallAudioLevels> {
+    if (this.closed || !this.started || this.levelsUnavailable) return { local: null, remote: null };
+    try {
+      return await NativeP2PCall.getAudioLevels();
+    } catch (err) {
+      if ((err as { code?: string })?.code === "UNIMPLEMENTED") this.levelsUnavailable = true;
+      return { local: null, remote: null };
+    }
+  }
+
   async startScreenShare(): Promise<boolean> {
     return false;
   }
@@ -309,11 +325,12 @@ export class NativeCallEngine implements CallMediaEngine {
   }
 
   /** The key arrived after the call started (its accept confirmation came late). */
-  setEndKey(endKey: string): void {
+  setEndKey(endKey: string, keepAliveMs?: number): void {
     if (this.closed) return;
     this.endKey = endKey;
+    this.keepAliveMs = keepAliveMs ?? this.keepAliveMs;
     if ((!this.nativeStartRequested && !this.started) || !this.callId) return;
-    void NativeP2PCall.setOwner({ callId: this.callId, endKey }).catch((err) =>
+    void NativeP2PCall.setOwner({ callId: this.callId, endKey, keepAliveMs: this.keepAliveMs }).catch((err) =>
       console.error("[p2p] native setOwner failed:", err),
     );
   }

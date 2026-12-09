@@ -14,6 +14,7 @@ const { plugin, listeners, fetchIceServersForRecovery, fetchIceServers } = vi.ho
       addIceCandidate: vi.fn(async () => {}),
       setMicEnabled: vi.fn(async () => {}),
       setRemoteVolume: vi.fn(async () => {}),
+      setDeafened: vi.fn(async () => {}),
       setIceServers: vi.fn(async () => {}),
       switchCamera: vi.fn(async (): Promise<{ facing: "front" | "back" }> => ({ facing: "front" })),
       restartIce: vi.fn(async () => {}),
@@ -21,6 +22,7 @@ const { plugin, listeners, fetchIceServersForRecovery, fetchIceServers } = vi.ho
       currentCall: vi.fn(async (): Promise<{ callId: string | null }> => ({ callId: "c1" })),
       setOwner: vi.fn(async () => {}),
       closeCall: vi.fn(async () => {}),
+      getAudioLevels: vi.fn(async (): Promise<{ local: number | null; remote: number | null }> => ({ local: 0.4, remote: 0.1 })),
       addListener: vi.fn(async (event: string, cb: (data: never) => void) => {
         listeners[event] = cb;
         return { remove: vi.fn() };
@@ -54,6 +56,7 @@ function events() {
     onScreenShareEnded: vi.fn(),
     onConnectionLost: vi.fn(),
     onPeerHungUp: vi.fn(),
+    onMediaStarted: vi.fn(),
   } satisfies CallEngineEvents;
 }
 
@@ -252,6 +255,36 @@ describe("native engine start", () => {
   it("should tell the plugin which page instance runs the call", async () => {
     await engineFor(true);
     expect(plugin.start).toHaveBeenCalledWith(expect.objectContaining({ instanceId: INSTANCE_ID }));
+  });
+
+  // Mute pressed while the ICE servers load or voice lets go of the audio: Android's start begins a
+  // fresh call and drops what the plugin was told before it. The UI said muted, the mic was live.
+  it("should carry a mute, deafen and volume set before start into start", async () => {
+    const engine = new NativeCallEngine(events());
+    engine.setMicEnabled(false);
+    engine.setDeafened(true);
+    engine.setRemoteVolume(40);
+    await engine.start({ callId: "c1", callType: "voice", isCaller: true });
+    expect(plugin.start).toHaveBeenCalledWith(
+      expect.objectContaining({ micEnabled: false, deafened: true, remoteVolume: 40 }),
+    );
+  });
+
+  // The server's interval rides with the key; without it Android sends no keep-alives.
+  it("should hand the server's keep-alive interval to the plugin with the key", async () => {
+    const engine = new NativeCallEngine(events());
+    await engine.start({ callId: "c1", callType: "voice", isCaller: true, endKey: "k", keepAliveMs: 5000 });
+    expect(plugin.start).toHaveBeenCalledWith(expect.objectContaining({ endKey: "k", keepAliveMs: 5000 }));
+
+    engine.setEndKey("k2", 4000);
+    expect(plugin.setOwner).toHaveBeenLastCalledWith(expect.objectContaining({ callId: "c1", endKey: "k2", keepAliveMs: 4000 }));
+  });
+
+  it("should start with the mic on and nothing deafened when nothing was set", async () => {
+    await engineFor(false);
+    expect(plugin.start).toHaveBeenCalledWith(
+      expect.objectContaining({ micEnabled: true, deafened: false, remoteVolume: 100 }),
+    );
   });
 });
 
@@ -641,5 +674,39 @@ describe("native engine camera failure", () => {
     const { ev } = await engineFor(true);
     listeners.localVideo?.({ callId: "c1", available: false } as never);
     expect(ev.onLocalVideo).toHaveBeenLastCalledWith(false);
+  });
+});
+
+describe("native engine media", () => {
+  // The page never sees a native engine's stream, so the Android microphone service waited forever.
+  it("should say its media started once the plugin has the call", async () => {
+    const { ev } = await engineFor(true);
+
+    expect(ev.onMediaStarted).toHaveBeenCalledTimes(1);
+  });
+
+  it("should say its media started when taking over a call a previous page ran", async () => {
+    const ev = events();
+    const engine = new NativeCallEngine(ev);
+
+    await engine.takeOver({ callId: "c1", isCaller: false, state: "connected" });
+
+    expect(ev.onMediaStarted).toHaveBeenCalledTimes(1);
+  });
+
+  it("should read the speaking levels from the native connection", async () => {
+    const { engine } = await engineFor(true);
+
+    expect(await engine.audioLevels()).toEqual({ local: 0.4, remote: 0.1 });
+  });
+
+  it("should stop asking a plugin that has no level readings", async () => {
+    const { engine } = await engineFor(true);
+    plugin.getAudioLevels.mockRejectedValueOnce(Object.assign(new Error("not implemented"), { code: "UNIMPLEMENTED" }));
+
+    expect(await engine.audioLevels()).toEqual({ local: null, remote: null });
+    await engine.audioLevels();
+
+    expect(plugin.getAudioLevels).toHaveBeenCalledTimes(1);
   });
 });

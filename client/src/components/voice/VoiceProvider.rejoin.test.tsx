@@ -238,7 +238,7 @@ describe("a native voice drop while in voice (iOS)", () => {
     act(() => h.nativeDropped?.("network"));
 
     await vi.waitFor(() => expect(rejoinsSent()).toEqual(["vc"]));
-    expect(h.nativeVoiceConnect).toHaveBeenCalledWith("wss://lk", "new", expect.any(Boolean), expect.any(Boolean));
+    expect(h.nativeVoiceConnect).toHaveBeenCalledWith("wss://lk", "new", expect.any(Boolean), expect.any(Boolean), null);
     stillInTheCall();
   });
 });

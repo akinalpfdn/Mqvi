@@ -26,8 +26,8 @@ import {
   WS_HEARTBEAT_PROBE_INTERVAL,
   WS_HEARTBEAT_MAX_MISS,
   WS_MAX_RECONNECT_ATTEMPTS,
-  getCapacitorPlatform,
 } from "../utils/constants";
+import { claimsNativeMediaSocket } from "../native/nativeP2PCall";
 import type { WSMessage, UserStatus, VoiceJoinIntent } from "../types";
 import { sendVoiceJoin as sendVoiceJoinVia, sendVoiceSwitchLeave } from "../stores/shared/voiceJoin";
 import { handleChannelEvent } from "./ws/channelEventHandlers";
@@ -422,7 +422,7 @@ export function useWebSocket() {
             // This app's voice call is bound to INSTANCE_ID; a client that does not say so keeps the old rules.
             "&voice_ownership=1" +
             // iOS call media is native and outlives this page's suspension in the background.
-            (getCapacitorPlatform() === "ios" ? "&native_media=1" : "") +
+            (claimsNativeMediaSocket() ? "&native_media=1" : "") +
             // A call the previous page left running, which this page is about to take over.
             (heldCall ? `&holds_call=${encodeURIComponent(heldCall)}` : ""),
         );

@@ -1,6 +1,7 @@
 /** RTCPeerConnection in the page, for web, Electron and Android. */
 
 import { fetchIceServers } from "../api/calls";
+import { waitForVoiceRelease } from "./voiceRelease";
 import type { P2PCallType } from "../types";
 import { capturesDevice, listsMic, micDeviceConstraint } from "../utils/savedAudioDevice";
 import type { WatchedMic } from "../audio/silentCaptureMonitor";
@@ -71,6 +72,8 @@ async function openWithMicrophone(audio: MediaTrackConstraints, video: MediaTrac
 }
 
 async function getMediaStream(callType: P2PCallType, inputDevice: string): Promise<MediaStream> {
+  // Channel voice in the Android app runs natively and may still hold the mic it is releasing.
+  await waitForVoiceRelease();
   return openWithMicrophone(
     await microphoneConstraints(inputDevice),
     callType === "video" ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } : false

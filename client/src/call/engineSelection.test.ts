@@ -80,8 +80,9 @@ describe("engine selection", () => {
     expect(await engineFor("ios", "video")).toBe("native");
   });
 
-  it("should keep Android in the page", async () => {
-    expect(await engineFor("android", "voice")).toBe("web");
+  // In the page the call stopped with the screen off: the WebView froze it.
+  it("should run an Android call natively", async () => {
+    expect(await engineFor("android", "voice")).toBe("native");
   });
 
   it("should keep the browser in the page", async () => {

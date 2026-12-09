@@ -2,12 +2,14 @@ import Foundation
 import AVFoundation
 import Capacitor
 import LiveKit
+import UIKit
 
 /// Native voice plugin for iOS — handles LiveKit voice connection natively
 /// instead of through WKWebView, so audio continues when app is backgrounded.
 ///
-/// On iOS Capacitor, this replaces the JS SDK LiveKit connection for voice.
-/// All other platforms (Electron, web, Android) continue using JS SDK.
+/// In the mobile apps this replaces the JS SDK LiveKit connection for voice (Android has its own,
+/// voice/VoiceEngine.kt); Electron and the web keep the JS SDK. Watched screen shares are drawn
+/// natively too (NativeShareVideo), since the page's room never connects.
 @objc(NativeVoicePlugin)
 public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     public let identifier = "NativeVoicePlugin"
@@ -18,8 +20,16 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         CAPPluginMethod(name: "setMicEnabled", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setDeafened", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setRemoteVolumes", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "isConnected", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "isConnected", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setWatchedScreenShares", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setScreenShareLayout", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "hideScreenShares", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getScreenShares", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getScreenShareStats", returnType: CAPPluginReturnPromise)
     ]
+
+    /// utils/constants.ts SCREEN_SHARE_IDENTITY_SUFFIX: a phone's share joins as `{userId}_ss`.
+    private static let screenShareSuffix = "_ss"
 
     private var room: Room?
 
@@ -28,6 +38,36 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     private var microphoneGains: [String: Double] = [:]
     private var screenShareGains: [String: Double] = [:]
     private var fallbackGain: Double = 1
+
+    /// Main actor only. Kept across rooms like the gains: the page's watch list, by user id.
+    private var isDeafened = false
+    /// Main actor only. The page's mic switch. A server mute takes the publish permission away; when
+    /// it comes back the mic is turned on again from this, as the web does on ParticipantPermissionsChanged.
+    private var micWanted = false
+    /// Main actor only. The room whose connect is still running: a mic switch meanwhile is only
+    /// recorded, and connect publishes what is wanted once it is in.
+    private var connectingRoom: Room?
+    private var watchedShares: Set<String> = []
+    /// Main actor only. The shares last sent to the page, and the watched shares' video by user.
+    private var screenShares: [[String: String]] = []
+    private var shareVideos: [String: VideoTrack] = [:]
+    private var observers: [NSObjectProtocol] = []
+    /// With the app in the background nobody sees a share: its video is paused at the server.
+    private var isInForeground = true
+
+    override public func load() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.setInForeground(true) }
+        })
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.setInForeground(false) }
+        })
+    }
+
+    deinit {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
 
     // MARK: - Connect / Disconnect
 
@@ -42,32 +82,50 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 
         let isMuted = call.getBool("isMuted") ?? false
         let isDeafened = call.getBool("isDeafened") ?? false
+        let e2eePassphrase = call.getString("e2eePassphrase").flatMap { $0.isEmpty ? nil : $0 }
 
         Task { @MainActor in
+            // Drop ownership before disconnecting so the old room's
+            // didDisconnect callback is not reported as an unexpected drop.
+            if let existing = self.room {
+                self.room = nil
+                self.forgetScreenShares()
+                await existing.disconnect()
+            }
+
+            let room = Room(delegate: self)
+            self.room = room
+            self.isDeafened = isDeafened
+            self.micWanted = !isMuted
+            self.connectingRoom = room
             do {
-                // Drop ownership before disconnecting so the old room's
-                // didDisconnect callback is not reported as an unexpected drop.
-                if let existing = self.room {
-                    self.room = nil
-                    await existing.disconnect()
-                }
+                // Subscriptions are explicit, as on the web: microphones unless deafened, screen
+                // shares only while watched.
+                try await room.connect(
+                    url: url,
+                    token: token,
+                    connectOptions: ConnectOptions(autoSubscribe: false),
+                    roomOptions: Self.roomOptions(e2eePassphrase: e2eePassphrase)
+                )
+                // Left or replaced while connecting: this room is no longer the call.
+                guard room === self.room else { throw CancellationError() }
 
-                let room = Room(delegate: self)
-                self.room = room
+                // What is wanted now, not at the call: a mute pressed while connecting must hold.
+                self.connectingRoom = nil
+                try await room.localParticipant.setMicrophone(enabled: self.micWanted)
 
-                try await room.connect(url: url, token: token)
-
-                // Set initial mic state
-                try await room.localParticipant.setMicrophone(enabled: !isMuted)
-
-                // Set initial deafen state
-                if isDeafened {
-                    self.setAllRemoteAudio(enabled: false)
-                }
+                self.applySubscriptions(in: room, sources: [.microphone, .screenShareVideo, .screenShareAudio])
+                self.publishScreenShares(of: room)
 
                 call.resolve(["connected": true])
             } catch {
-                self.room = nil
+                if self.connectingRoom === room { self.connectingRoom = nil }
+                if room === self.room {
+                    self.room = nil
+                    self.forgetScreenShares()
+                }
+                // A room that connected and then failed must not stay connected with nobody owning it.
+                await room.disconnect()
                 call.reject("Failed to connect: \(error.localizedDescription)")
             }
         }
@@ -78,6 +136,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         Task { @MainActor in
             if let room = self.room {
                 self.room = nil
+                self.forgetScreenShares()
                 await room.disconnect()
             }
             call.resolve(["disconnected": true])
@@ -99,6 +158,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 call.reject("Not connected")
                 return
             }
+            self.micWanted = enabled
+            if self.connectingRoom === room {
+                call.resolve(["micEnabled": enabled])
+                return
+            }
             do {
                 try await room.localParticipant.setMicrophone(enabled: enabled)
                 call.resolve(["micEnabled": enabled])
@@ -116,8 +180,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             return
         }
 
-        setAllRemoteAudio(enabled: !deafened)
-        call.resolve(["deafened": deafened])
+        Task { @MainActor in
+            self.isDeafened = deafened
+            if let room = self.room { self.applySubscriptions(in: room, sources: [.microphone]) }
+            call.resolve(["deafened": deafened])
+        }
     }
 
     /// Everyone's volume as the page sets it: per-user volume times master, zero while deafened by
@@ -147,7 +214,188 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         call.resolve(["connected": connected])
     }
 
+    // MARK: - Screen shares
+
+    /// The users whose screen shares (video and audio) are received.
+    /// Expects: { userIds: string[] }
+    @objc func setWatchedScreenShares(_ call: CAPPluginCall) {
+        guard let userIds = call.getArray("userIds") as? [String] else {
+            call.reject("userIds is required")
+            return
+        }
+        Task { @MainActor in
+            self.watchedShares = Set(userIds)
+            if let room = self.room { self.applySubscriptions(in: room, sources: [.screenShareVideo, .screenShareAudio]) }
+            call.resolve()
+        }
+    }
+
+    /// Where to draw each watched share, in the page's CSS px (== points).
+    /// Expects: { clip, shares: { [userId]: rect | null }, holes: rect[], cornerRadius }
+    @objc func setScreenShareLayout(_ call: CAPPluginCall) {
+        let clip = Self.rect(from: call.getObject("clip"))
+        var rects: [String: CGRect] = [:]
+        for (userId, value) in call.getObject("shares") ?? [:] {
+            if let rect = Self.rect(from: value as? JSObject) { rects[userId] = rect }
+        }
+        let holes = (call.getArray("holes") ?? []).compactMap { Self.rect(from: $0 as? JSObject) }
+        let radius = CGFloat(call.getDouble("cornerRadius") ?? 0)
+        Task { @MainActor in
+            if let webView = self.webView { NativeShareVideo.shared.attach(to: webView) }
+            NativeShareVideo.shared.layout(clip: clip, rects: rects, holes: holes, cornerRadius: radius)
+            call.resolve()
+        }
+    }
+
+    @objc func hideScreenShares(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            NativeShareVideo.shared.hide()
+            call.resolve()
+        }
+    }
+
+    @objc func getScreenShares(_ call: CAPPluginCall) {
+        Task { @MainActor in call.resolve(["shares": self.screenShares]) }
+    }
+
+    /// A watched share's receiver counters (inbound-rtp), as the page's stats overlay reads them on
+    /// the web. Resolves { stats: null } until the SDK has a reading (it samples once a second).
+    /// Expects: { userId }
+    @objc func getScreenShareStats(_ call: CAPPluginCall) {
+        guard let userId = call.getString("userId") else {
+            call.reject("userId is required")
+            return
+        }
+        Task { @MainActor in
+            guard let statistics = self.shareVideos[userId]?.statistics,
+                  let inbound = statistics.inboundRtpStream.first else {
+                call.resolve(["stats": NSNull()])
+                return
+            }
+            var stats: [String: Any] = ["timestamp": inbound.timestamp / 1000]
+            if let value = inbound.framesDecoded { stats["framesDecoded"] = value }
+            if let value = inbound.bytesReceived { stats["bytesReceived"] = value }
+            if let value = inbound.frameWidth { stats["frameWidth"] = value }
+            if let value = inbound.frameHeight { stats["frameHeight"] = value }
+            if let value = inbound.framesDropped { stats["framesDropped"] = value }
+            if let value = inbound.decoderImplementation { stats["decoderImplementation"] = value }
+            if let codecId = inbound.codecId,
+               let mimeType = statistics.codec.first(where: { $0.id == codecId })?.mimeType {
+                stats["mimeType"] = mimeType
+            }
+            call.resolve(["stats": stats])
+        }
+    }
+
     // MARK: - Private Helpers
+
+    /// Decrypts what is published encrypted, and only that. The desktop's smooth shares are E2EE
+    /// (native/game-capture, AES-GCM with the room passphrase); every other track in the room is not.
+    /// The SDK puts a cryptor only on tracks whose publication says encrypted, and declaring our own
+    /// publications unencrypted (`.none`) keeps the microphone plain, as it is.
+    private static func roomOptions(e2eePassphrase: String?) -> RoomOptions {
+        guard let e2eePassphrase else { return RoomOptions() }
+        // A shared key with LiveKit's default salt, as the web's ExternalE2EEKeyProvider and the helper.
+        let keys = BaseKeyProvider(isSharedKey: true, sharedKey: e2eePassphrase)
+        return RoomOptions(e2eeOptions: E2EEOptions(keyProvider: keys, encryptionType: .none))
+    }
+
+    private static func rect(from object: JSObject?) -> CGRect? {
+        guard let object,
+              let x = object["x"] as? Double,
+              let y = object["y"] as? Double,
+              let width = object["width"] as? Double,
+              let height = object["height"] as? Double else { return nil }
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    private static func userId(of participant: Participant) -> String? {
+        guard let identity = participant.identity?.stringValue else { return nil }
+        return identity.hasSuffix(screenShareSuffix) ? String(identity.dropLast(screenShareSuffix.count)) : identity
+    }
+
+    /// Each subscription change is a signal message, so a change touches only the sources it is about.
+    @MainActor
+    private func applySubscriptions(in room: Room, sources: Set<Track.Source>) {
+        for participant in room.remoteParticipants.values {
+            for case let publication as RemoteTrackPublication in participant.trackPublications.values
+            where sources.contains(publication.source) {
+                applySubscription(to: publication, of: participant)
+            }
+        }
+    }
+
+    @MainActor
+    private func applySubscription(to publication: RemoteTrackPublication, of participant: RemoteParticipant) {
+        let wanted: Bool
+        switch publication.source {
+        case .microphone:
+            wanted = !isDeafened
+        case .screenShareVideo, .screenShareAudio:
+            wanted = Self.userId(of: participant).map { watchedShares.contains($0) } ?? false
+        default:
+            return
+        }
+        Task {
+            do {
+                try await publication.set(subscribed: wanted)
+            } catch {
+                print("[NativeVoice] subscription change failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Every screen share published in the room, sent whole when it changes.
+    @MainActor
+    private func publishScreenShares(of room: Room) {
+        var shares: [[String: String]] = []
+        for participant in room.remoteParticipants.values {
+            guard let userId = Self.userId(of: participant) else { continue }
+            for publication in participant.trackPublications.values where publication.source == .screenShareVideo {
+                shares.append([
+                    "userId": userId,
+                    "identity": participant.identity?.stringValue ?? userId,
+                    "trackName": publication.name,
+                ])
+            }
+        }
+        guard shares != screenShares else { return }
+        screenShares = shares
+        notifyListeners("nativeVoiceScreenShares", data: ["shares": shares])
+    }
+
+    /// The room is going: no share is published or drawn any more.
+    @MainActor
+    private func forgetScreenShares() {
+        shareVideos.removeAll()
+        NativeShareVideo.shared.teardown()
+        if !screenShares.isEmpty {
+            screenShares = []
+            notifyListeners("nativeVoiceScreenShares", data: ["shares": screenShares])
+        }
+    }
+
+    @MainActor
+    private func setInForeground(_ foreground: Bool) {
+        isInForeground = foreground
+        guard let room else { return }
+        for participant in room.remoteParticipants.values {
+            for case let publication as RemoteTrackPublication in participant.trackPublications.values
+            where publication.source == .screenShareVideo && publication.isSubscribed {
+                setVideoEnabled(foreground, publication)
+            }
+        }
+    }
+
+    private func setVideoEnabled(_ enabled: Bool, _ publication: RemoteTrackPublication) {
+        Task {
+            do {
+                try await publication.set(enabled: enabled)
+            } catch {
+                print("[NativeVoice] share video \(enabled ? "resume" : "pause") failed: \(error.localizedDescription)")
+            }
+        }
+    }
 
     private static func gains(from object: JSObject?) -> [String: Double] {
         guard let object else { return [:] }
@@ -186,19 +434,6 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
     }
 
-    private func setAllRemoteAudio(enabled: Bool) {
-        guard let room = self.room else { return }
-        Task {
-            for (_, participant) in room.remoteParticipants {
-                for (_, pub) in participant.trackPublications {
-                    if pub.source == .microphone, let remotePub = pub as? RemoteTrackPublication {
-                        try? await remotePub.set(subscribed: enabled)
-                    }
-                }
-            }
-        }
-    }
-
     // MARK: - RoomDelegate
 
     /// Everyone speaking now, this device included, sent whole on every change. The page keeps no
@@ -218,9 +453,81 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     @objc(room:participant:didSubscribeTrack:)
     public func room(_ room: Room, participant: RemoteParticipant, didSubscribeTrack publication: RemoteTrackPublication) {
         Task { @MainActor in
-            guard room === self.room, let userId = participant.identity?.stringValue else { return }
-            self.applyGain(to: publication, of: userId)
+            guard room === self.room, let identity = participant.identity?.stringValue else { return }
+            self.applyGain(to: publication, of: identity)
+            guard publication.source == .screenShareVideo,
+                  let track = publication.track as? VideoTrack,
+                  let userId = Self.userId(of: participant) else { return }
+            if !self.isInForeground { self.setVideoEnabled(false, publication) }
+            // Read by the stats overlay; sampled by the SDK once a second while on.
+            await track.set(reportStatistics: true)
+            // Unsubscribed during the await (watching stopped): the dead track must not come back.
+            guard room === self.room, publication.isSubscribed, publication.track === track else { return }
+            self.shareVideos[userId] = track
+            NativeShareVideo.shared.setTrack(track, for: userId)
         }
+    }
+
+    @objc(room:participant:didUnsubscribeTrack:)
+    public func room(_ room: Room, participant: RemoteParticipant, didUnsubscribeTrack publication: RemoteTrackPublication) {
+        Task { @MainActor in
+            guard room === self.room, publication.source == .screenShareVideo,
+                  let userId = Self.userId(of: participant) else { return }
+            // A track already replaced by a newer one stays.
+            if let current = self.shareVideos[userId], let gone = publication.track, current !== gone { return }
+            self.shareVideos[userId] = nil
+            NativeShareVideo.shared.setTrack(nil, for: userId)
+        }
+    }
+
+    /// A track published after we joined: a mic is received unless deafened, a share while watched.
+    @objc(room:remoteParticipant:didPublishTrack:)
+    public func room(_ room: Room, participant: RemoteParticipant, didPublishTrack publication: RemoteTrackPublication) {
+        Task { @MainActor in
+            guard room === self.room else { return }
+            self.applySubscription(to: publication, of: participant)
+            if publication.source == .screenShareVideo { self.publishScreenShares(of: room) }
+        }
+    }
+
+    @objc(room:remoteParticipant:didUnpublishTrack:)
+    public func room(_ room: Room, participant: RemoteParticipant, didUnpublishTrack publication: RemoteTrackPublication) {
+        Task { @MainActor in
+            guard room === self.room, publication.source == .screenShareVideo else { return }
+            self.publishScreenShares(of: room)
+        }
+    }
+
+    @objc(room:participantDidDisconnect:)
+    public func room(_ room: Room, participantDidDisconnect participant: RemoteParticipant) {
+        Task { @MainActor in
+            guard room === self.room else { return }
+            self.publishScreenShares(of: room)
+        }
+    }
+
+    /// Server unmute: the mic permission is back, and the page still wants the mic on.
+    @objc(room:participant:didUpdatePermissions:)
+    public func room(_ room: Room, participant: Participant, didUpdatePermissions permissions: ParticipantPermissions) {
+        Task { @MainActor in
+            guard room === self.room, participant === room.localParticipant, self.micWanted,
+                  Self.mayPublishMic(permissions), !room.localParticipant.isMicrophoneEnabled() else { return }
+            do {
+                try await room.localParticipant.setMicrophone(enabled: true)
+                // Muted by the user while this was publishing: the user's switch wins.
+                if room === self.room, !self.micWanted {
+                    try await room.localParticipant.setMicrophone(enabled: false)
+                }
+            } catch {
+                print("[NativeVoice] mic not restored after the permission change: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// An empty source list allows every source (LiveKit).
+    private static func mayPublishMic(_ permissions: ParticipantPermissions) -> Bool {
+        permissions.canPublish &&
+            (permissions.canPublishSources.isEmpty || permissions.canPublishSources.contains(Track.Source.microphone.rawValue))
     }
 
     /// Fires after the SDK's own reconnects are exhausted or the server removed us.
@@ -229,6 +536,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         Task { @MainActor in
             guard room === self.room else { return }
             self.room = nil
+            self.forgetScreenShares()
             self.notifyListeners("nativeVoiceDisconnected", data: [
                 "error": error?.localizedDescription ?? ""
             ])

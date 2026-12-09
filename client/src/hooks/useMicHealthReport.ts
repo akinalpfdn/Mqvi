@@ -15,7 +15,7 @@ import type { MicIntent, MicReport, MicSnapshot, MicTrailEvent } from "../audio/
 import * as voiceApi from "../api/voice";
 import type { MicPlatform, MicProcessorKind } from "../api/voice";
 import { useVoiceStore } from "../stores/voiceStore";
-import { getCapacitorPlatform, isCapacitor, isElectron } from "../utils/constants";
+import { isCapacitor, isElectron } from "../utils/constants";
 import { rawCaptureTrack } from "../audio/rawCapture";
 
 const TICK_MS = 2_000;
@@ -89,7 +89,10 @@ export function readMicProbe(
   };
 }
 
-/** The reporting platform, or null where this code is not what carries voice (the iOS app). */
+/**
+ * The reporting platform, or null where this code is not what carries voice: the mobile apps run
+ * channel voice and calls in native engines (NativeVoice, NativeP2PCall), so the page holds no mic.
+ */
 export function micPlatform(): MicPlatform | null {
   if (isElectron()) {
     const p = window.electronAPI?.platform;
@@ -97,7 +100,7 @@ export function micPlatform(): MicPlatform | null {
     if (p === "win32") return "electron_windows";
     return "electron_linux";
   }
-  if (isCapacitor()) return getCapacitorPlatform() === "android" ? "android" : null;
+  if (isCapacitor()) return null;
   return "web";
 }
 

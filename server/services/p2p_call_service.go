@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"sync"
 	"time"
 
@@ -82,6 +83,8 @@ type P2PCallService interface {
 	DeclineCall(userID, instanceID, deviceID, callID string) error
 	// EndCallWithKey hangs up for the side whose end key this is; see P2PCall.CallerEndKey.
 	EndCallWithKey(callID, key string) error
+	// KeepCallAlive restarts the grace window of the side whose end key this is.
+	KeepCallAlive(callID, key string) error
 	EndCall(userID, instanceID, deviceID, wantCallID string) error
 	// RelaySignal takes the sending connection: only the two sessions that own the call may
 	// signal it. A sibling device is not in the call and its SDP would clobber the live session.
@@ -434,6 +437,7 @@ func (s *p2pCallService) InitiateCall(callerID, sessionID, instanceID, deviceID,
 	callerCopy.InitiatedBy = sessionID
 	callerCopy.InitiatedByInstance = instanceID
 	callerCopy.EndKey = announced.CallerEndKey
+	callerCopy.KeepAliveMs = s.keepAliveInterval()
 	s.hub.BroadcastToUser(callerID, ws.Event{
 		Op:   ws.OpP2PCallInitiate,
 		Data: callerCopy,
@@ -545,12 +549,12 @@ func (s *p2pCallService) AcceptCall(userID, sessionID, instanceID, deviceID, cal
 	// caller's offer alongside the winner (signalling is user-wide too).
 	s.hub.BroadcastToUser(userID, ws.Event{
 		Op: ws.OpP2PCallAccept,
-		Data: map[string]string{
+		Data: s.withKeepAlive(map[string]string{
 			"call_id":              callID,
 			"accepted_by":          sessionID,
 			"accepted_by_instance": instanceID,
 			"end_key":              receiverKey,
-		},
+		}),
 	})
 
 	// Sibling devices with no live WS are still ringing on the incoming-call push alone.
@@ -1090,6 +1094,7 @@ func (s *p2pCallService) sendCallState(userID, callID string, call *models.P2PCa
 		}
 		if key != "" {
 			data["end_key"] = key
+			s.withKeepAlive(data)
 		}
 		s.hub.BroadcastToUser(userID, ws.Event{Op: ws.OpP2PCallAccept, Data: data})
 	}
@@ -1129,6 +1134,85 @@ func (s *p2pCallService) EndCallWithKey(callID, key string) error {
 		return fmt.Errorf("%w: no such call", pkg.ErrNotFound)
 	}
 	return s.endCall(userID, instanceID, "", callID, true)
+}
+
+// keepAliveInterval is how often a native call engine posts /alive: a quarter of the grace window,
+// so two lost requests in a row still leave a live one inside the window. "" when there is no
+// window (a dead socket ends the call at once), and then no keep-alive is sent.
+func (s *p2pCallService) keepAliveInterval() string {
+	interval := KeepAliveIntervalFor(s.graceWindow)
+	if interval <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(interval.Milliseconds(), 10)
+}
+
+// KeepAliveIntervalFor is the one place the keep-alive interval comes from: a quarter of the grace
+// window, at least 1 s; 0 when there is no window. Every number around /alive derives from it —
+// the client's timeout (half of it) and retry, the per-IP ceiling's cooldown.
+func KeepAliveIntervalFor(grace time.Duration) time.Duration {
+	if grace <= 0 {
+		return 0
+	}
+	interval := grace / 4
+	if interval < minKeepAliveInterval {
+		interval = minKeepAliveInterval
+	}
+	return interval
+}
+
+// withKeepAlive adds the keep-alive interval to an event that carries an end key.
+func (s *p2pCallService) withKeepAlive(data map[string]string) map[string]string {
+	if interval := s.keepAliveInterval(); interval != "" {
+		data["keep_alive_ms"] = interval
+	}
+	return data
+}
+
+// minKeepAliveInterval bounds the interval for a very short configured grace window.
+const minKeepAliveInterval = time.Second
+
+// KeepCallAlive is native media saying it still runs while its page's socket is gone: Android
+// freezes a page in the background, and the frozen page's socket dies while the call goes on. The
+// key restarts that side's grace window, so the call lasts as long as these keep coming and ends
+// one window after they stop. It cannot open a window, shorten a native-media ceiling, or reach a
+// side or a call whose key it is not.
+func (s *p2pCallService) KeepCallAlive(callID, key string) error {
+	if key == "" {
+		return fmt.Errorf("%w: no key", pkg.ErrUnauthorized)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	call, exists := s.activeCalls[callID]
+	if !exists {
+		return fmt.Errorf("%w: no such call", pkg.ErrNotFound)
+	}
+	var userID, sessionID string
+	switch {
+	case subtle.ConstantTimeCompare([]byte(call.CallerEndKey), []byte(key)) == 1:
+		userID, sessionID = call.CallerID, call.CallerSessionID
+	case subtle.ConstantTimeCompare([]byte(call.ReceiverEndKey), []byte(key)) == 1:
+		userID, sessionID = call.ReceiverID, call.ReceiverSessionID
+	default:
+		return fmt.Errorf("%w: no such call", pkg.ErrNotFound)
+	}
+	gk := graceKey(callID, userID)
+	timer, pending := s.graceTimers[gk]
+	// No window open: the socket is alive, nothing to extend. A native-media window is already
+	// the long ceiling.
+	if !pending || s.nativeAbsent[gk] {
+		return nil
+	}
+	// Already fired: its teardown is waiting for this lock and ends the call.
+	if !timer.Stop() {
+		return nil
+	}
+	// The window is open only while the dead session still owns the call (resume and adopt
+	// close it), so sessionID is the session that died.
+	s.graceTimers[gk] = time.AfterFunc(s.graceWindow, func() {
+		s.endCallAfterGrace(userID, sessionID, callID)
+	})
+	return nil
 }
 
 // HasActiveCall reports whether the user is in an accepted (active) call.

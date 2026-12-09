@@ -1,4 +1,7 @@
-/** Bridge to NativeP2PCallPlugin.swift, which runs the media; the store keeps the call. */
+/**
+ * Bridge to the native call plugin (iOS NativeP2PCallPlugin.swift, Android call/NativeP2PCallPlugin.kt),
+ * which runs the media; the store keeps the call.
+ */
 
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
@@ -38,9 +41,15 @@ type NativeP2PCallPlugin = {
     /** Where the native layer hangs up, with endKey, while the page is suspended. */
     serverUrl: string;
     endKey?: string;
+    /** From the server with the key; no keep-alives without it (a server that has no /alive). */
+    keepAliveMs?: number;
+    /** The page's switches for this call; one pressed before start would be lost otherwise. */
+    micEnabled?: boolean;
+    deafened?: boolean;
+    remoteVolume?: number;
   }): Promise<{ video: boolean }>;
   /** The page that now runs the call, and its hang-up key when it arrived after the start. */
-  setOwner(options: { callId: string; instanceId?: string; endKey?: string }): Promise<void>;
+  setOwner(options: { callId: string; instanceId?: string; endKey?: string; keepAliveMs?: number }): Promise<void>;
   /** applied is false when nothing was set: an offer ignored in glare, an answer that failed. */
   acceptRemoteOffer(options: { sdp: string }): Promise<{ applied: boolean }>;
   acceptRemoteAnswer(options: { sdp: string }): Promise<{ applied: boolean }>;
@@ -78,6 +87,8 @@ type NativeP2PCallPlugin = {
   currentCall(): Promise<{ callId: string | null }>;
   /** A call a previous page left running with live media, for this page to take over. */
   adoptableCall(): Promise<AdoptableCall | { callId: null }>;
+  /** Android only so far: linear 0–1 levels sent and received, for the speaking rings. */
+  getAudioLevels(): Promise<{ local: number | null; remote: number | null }>;
 
   // Call events carry their call id; the plugin's listeners outlive any one call.
   addListener(
@@ -126,19 +137,35 @@ export type AdoptableCall = {
   volume: number;
   /** Deafened when the page died; the volume above is the setting, not the silence. */
   deafened: boolean;
-  /** CallKit shows it, so hanging up in the app must take that screen down too. */
+  /** CallKit shows it, so hanging up in the app must take that screen down too. Always false on Android. */
   inCallKit: boolean;
 };
 
 export const NativeP2PCall = registerPlugin<NativeP2PCallPlugin>("NativeP2PCall");
 
 /**
- * Run at boot: a reload keeps the native plugin, so a call the old page ran (or was starting)
- * is ended here. Native only closes an audio session it opened itself.
+ * Whether DM call media runs natively (the mobile apps). iOS: WKWebView gets no microphone while
+ * CallKit owns the audio session. Android: the WebView freezes the page with the screen off, and
+ * the call with it (measured for channel voice, 2026-12-07).
  */
-/** A call the old page left running whose media is still alive, or null. iOS only. */
+export function usesNativeCallMedia(): boolean {
+  const platform = getCapacitorPlatform();
+  return platform === "ios" || platform === "android";
+}
+
+/**
+ * Whether this app's socket claims native call media (`native_media=1`): its death then says
+ * nothing and the server keeps the call for hours. iOS only, where the claim is checked against
+ * the device's VoIP token. Android proves its media alive while the page is frozen instead
+ * (native keep-alives, POST /api/calls/{id}/alive): no claim, no hours-long hold on a dead app.
+ */
+export function claimsNativeMediaSocket(): boolean {
+  return getCapacitorPlatform() === "ios";
+}
+
+/** A call the old page left running whose media is still alive, or null. Mobile apps only. */
 export async function findAdoptableNativeCall(): Promise<AdoptableCall | null> {
-  if (getCapacitorPlatform() !== "ios") return null;
+  if (!usesNativeCallMedia()) return null;
   try {
     const call = await NativeP2PCall.adoptableCall();
     return call.callId ? (call as AdoptableCall) : null;
@@ -148,8 +175,12 @@ export async function findAdoptableNativeCall(): Promise<AdoptableCall | null> {
   }
 }
 
+/**
+ * Run at boot: a reload keeps the native plugin, so a call the old page ran (or was starting)
+ * is ended here. Native only closes an audio session it opened itself.
+ */
 export async function discardOrphanedNativeCall(): Promise<{ callId: string; instanceId?: string } | null> {
-  if (getCapacitorPlatform() !== "ios") return null;
+  if (!usesNativeCallMedia()) return null;
   try {
     const { callId, instanceId } = await NativeP2PCall.discardOrphanedCall();
     return callId ? { callId, instanceId } : null;

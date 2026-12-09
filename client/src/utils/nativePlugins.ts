@@ -12,6 +12,7 @@ import { initKeyboardScroll } from "./keyboardScroll";
 import { initIosKeyboardInset } from "./iosKeyboardInset";
 import type { RemoteAudioGains } from "./remoteAudioGain";
 import { ensureFreshToken } from "../api/client";
+import type { NoiseReductionMode } from "../stores/slices/voiceSettingsSlice";
 
 // ─── VoiceCallService Plugin ───
 
@@ -162,31 +163,84 @@ export async function onNativeScreenShareStopped(handler: () => void): Promise<(
   return () => listener.remove();
 }
 
-// ─── Native Voice Plugin (iOS only) ───
+// ─── Native Voice Plugin (iOS and Android) ───
 
 interface NativeVoicePluginInterface {
-  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean }): Promise<{ connected: boolean }>;
+  /** e2eePassphrase decrypts the tracks published encrypted (the desktop's smooth shares). */
+  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean; e2eePassphrase?: string }): Promise<{ connected: boolean }>;
   disconnect(): Promise<{ disconnected: boolean }>;
   setMicEnabled(opts: { enabled: boolean }): Promise<{ micEnabled: boolean }>;
   setDeafened(opts: { deafened: boolean }): Promise<{ deafened: boolean }>;
   setRemoteVolumes(opts: RemoteAudioGains): Promise<void>;
   isConnected(): Promise<{ connected: boolean }>;
+  /** Android only so far; the mic chain (voice/dsp/MicProcessor.kt) takes the page's voice settings. */
+  setAudioProcessing(opts: NativeAudioProcessing): Promise<void>;
+  /** Android only so far; the round trip to the media server in ms, absent until there is one. */
+  getRtt(): Promise<{ rtt?: number | null }>;
+  /** Receive these users' screen shares (video and audio) and no others. */
+  setWatchedScreenShares(opts: { userIds: string[] }): Promise<void>;
+  /** Where to draw each watched share over the web view, in CSS px of the page. */
+  setScreenShareLayout(opts: NativeScreenShareLayout): Promise<void>;
+  hideScreenShares(): Promise<void>;
+  /** Every screen share published in the room now, watched or not. */
+  getScreenShares(): Promise<{ shares: NativeScreenShare[] }>;
+  /** The receiving end's counters for one watched share; null until it has frames. */
+  getScreenShareStats(opts: { userId: string }): Promise<{ stats?: NativeReceiverStats | null }>;
   addListener(event: "nativeVoiceDisconnected", handler: (data: { error: string }) => void): Promise<{ remove: () => void }>;
   /** Everyone speaking now, this device included; sent whole on every change. */
   addListener(event: "nativeVoiceActiveSpeakers", handler: (data: { userIds: string[] }) => void): Promise<{ remove: () => void }>;
+  /** Every screen share published in the room, sent whole on every change. */
+  addListener(event: "nativeVoiceScreenShares", handler: (data: { shares: NativeScreenShare[] }) => void): Promise<{ remove: () => void }>;
 }
+
+/** A screen share in the native room. `userId` is the sharer's, with a `{id}_ss` helper resolved. */
+export type NativeScreenShare = { userId: string; identity: string; trackName: string };
+
+type ScreenRect = { x: number; y: number; width: number; height: number } | null;
+
+export type NativeScreenShareLayout = {
+  clip: ScreenRect;
+  /** Keyed by user id; null when the box has no size on screen. */
+  shares: Record<string, ScreenRect>;
+  holes: NonNullable<ScreenRect>[];
+  cornerRadius: number;
+};
+
+/** Cumulative receiver counters (inbound-rtp), as getReceiverStats gives them on the web. */
+export type NativeReceiverStats = {
+  timestamp: number;
+  framesDecoded?: number;
+  bytesReceived?: number;
+  frameWidth?: number;
+  frameHeight?: number;
+  framesDropped?: number;
+  mimeType?: string;
+  decoderImplementation?: string;
+};
 
 const NativeVoice = registerPlugin<NativeVoicePluginInterface>("NativeVoice");
 
-/** Whether native voice should be used (iOS Capacitor only) */
+/**
+ * Whether channel voice runs in the native room (the mobile apps). In the WebView it stops with the
+ * screen off: Android froze the page about a minute after it was hidden when no audio flowed, and
+ * nothing played until the screen came back (measured, 2026-12-07); iOS had the same problem first.
+ */
 export function usesNativeVoice(): boolean {
-  return isCapacitor() && getCapacitorPlatform() === "ios";
+  if (!isCapacitor()) return false;
+  const platform = getCapacitorPlatform();
+  return platform === "ios" || platform === "android";
 }
 
-/** Connect to LiveKit room natively (iOS). Audio works in background. */
-export async function nativeVoiceConnect(url: string, token: string, isMuted: boolean, isDeafened: boolean): Promise<boolean> {
+/** Connect to LiveKit room natively (mobile). Audio works in background. */
+export async function nativeVoiceConnect(
+  url: string,
+  token: string,
+  isMuted: boolean,
+  isDeafened: boolean,
+  e2eePassphrase: string | null,
+): Promise<boolean> {
   if (!usesNativeVoice()) return false;
-  const result = await NativeVoice.connect({ url, token, isMuted, isDeafened });
+  const result = await NativeVoice.connect({ url, token, isMuted, isDeafened, e2eePassphrase: e2eePassphrase ?? undefined });
   return result.connected;
 }
 
@@ -221,6 +275,28 @@ export async function nativeVoiceSetRemoteVolumes(gains: RemoteAudioGains): Prom
   await NativeVoice.setRemoteVolumes(gains);
 }
 
+/** The voice settings the native mic chain applies: the desktop app's processor settings. */
+export type NativeAudioProcessing = { mode: NoiseReductionMode; sensitivity: number; inputVolume: number };
+
+/**
+ * Hands the voice settings to the native mic chain. Rejects where the plugin has no such method
+ * (the iOS app, for now) with Capacitor's code "UNIMPLEMENTED".
+ */
+export async function nativeVoiceSetAudioProcessing(settings: NativeAudioProcessing): Promise<void> {
+  if (!usesNativeVoice()) return;
+  await NativeVoice.setAudioProcessing(settings);
+}
+
+/**
+ * The ping of the native room in ms, or null when it has none yet. Rejects where the plugin has no
+ * such method (the iOS app, for now).
+ */
+export async function nativeVoiceRtt(): Promise<number | null> {
+  if (!usesNativeVoice()) return null;
+  const { rtt } = await NativeVoice.getRtt();
+  return typeof rtt === "number" && rtt > 0 ? rtt : null;
+}
+
 /** Set deafened state on native voice. */
 export async function nativeVoiceSetDeafened(deafened: boolean): Promise<void> {
   if (!usesNativeVoice()) return;
@@ -238,6 +314,50 @@ export async function onNativeVoiceActiveSpeakers(handler: (userIds: string[]) =
 export async function onNativeVoiceDisconnected(handler: (error: string) => void): Promise<() => void> {
   if (!usesNativeVoice()) return () => {};
   const listener = await NativeVoice.addListener("nativeVoiceDisconnected", (data) => handler(data.error));
+  return () => listener.remove();
+}
+
+/** Tells the native room which users' screen shares to receive. */
+export async function nativeVoiceSetWatchedScreenShares(userIds: string[]): Promise<void> {
+  if (!usesNativeVoice()) return;
+  await NativeVoice.setWatchedScreenShares({ userIds });
+}
+
+export async function nativeVoiceSetScreenShareLayout(layout: NativeScreenShareLayout): Promise<void> {
+  if (!usesNativeVoice()) return;
+  await NativeVoice.setScreenShareLayout(layout);
+}
+
+export async function nativeVoiceHideScreenShares(): Promise<void> {
+  if (!usesNativeVoice()) return;
+  await NativeVoice.hideScreenShares();
+}
+
+export async function nativeVoiceScreenShareStats(userId: string): Promise<NativeReceiverStats | null> {
+  if (!usesNativeVoice()) return null;
+  const { stats } = await NativeVoice.getScreenShareStats({ userId });
+  return stats ?? null;
+}
+
+/**
+ * Follows the screen shares published in the native room: the current list first, then every
+ * change. Events are not retained, so the list is read once the listener is in place.
+ */
+export async function onNativeVoiceScreenShares(handler: (shares: NativeScreenShare[]) => void): Promise<() => void> {
+  if (!usesNativeVoice()) return () => {};
+  let latest = false;
+  const listener = await NativeVoice.addListener("nativeVoiceScreenShares", (data) => {
+    latest = true;
+    handler(data.shares);
+  });
+  try {
+    const { shares } = await NativeVoice.getScreenShares();
+    // An event that arrived while the read was in flight is newer than the read.
+    if (!latest) handler(shares);
+  } catch (err) {
+    void listener.remove();
+    throw err;
+  }
   return () => listener.remove();
 }
 

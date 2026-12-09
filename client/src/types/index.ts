@@ -483,6 +483,8 @@ export type P2PCall = {
   initiated_by_instance?: string;
   /** In the caller's own copy only: its key to hang up without the socket (native layer). */
   end_key?: string;
+  /** Goes with end_key: milliseconds between the native layer's keep-alives (string on the wire). */
+  keep_alive_ms?: string;
   /** Sent only to a page adopting an answered call, to carry its duration on. */
   accepted_at?: string;
 };

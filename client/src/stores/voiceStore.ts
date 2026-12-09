@@ -364,10 +364,16 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       // for THIS tab only, prevents unrelated tabs/windows from auto-joining.
       markVoiceActive(channelId, get().voiceJoinId ?? "");
 
-      // iOS: connect natively (audio works in background)
+      // Mobile apps: connect natively (audio works in background)
       // Other platforms: VoiceProvider connects via LiveKitRoom props
       if (usesNativeVoice()) {
-        await nativeVoiceConnect(response.data.url, response.data.token, initialMuted, initialDeafened);
+        await nativeVoiceConnect(
+          response.data.url,
+          response.data.token,
+          initialMuted,
+          initialDeafened,
+          response.data.e2ee_passphrase ?? null,
+        );
       }
 
       // Start native foreground service for background audio (mobile only)
@@ -495,6 +501,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       activeSpeakers: {},
       watchingScreenShares: {},
       screenShareViewers: {},
+      nativeScreenShares: [],
       rtt: 0,
       voiceReconnectingSince: null,
       voiceJoinId: null,

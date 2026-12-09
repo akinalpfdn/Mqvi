@@ -19,9 +19,8 @@ import i18n from "../i18n";
 import type { CallEngineEvents, CallMediaEngine, CameraFacing } from "../call/CallMediaEngine";
 import { NativeCallEngine } from "../call/NativeCallEngine";
 import { WebCallEngine } from "../call/WebCallEngine";
-import { getCapacitorPlatform } from "../utils/constants";
 import { dismissIncomingCallUI } from "../native/p2pCall";
-import type { AdoptableCall } from "../native/nativeP2PCall";
+import { usesNativeCallMedia, type AdoptableCall } from "../native/nativeP2PCall";
 import { INSTANCE_ID } from "../utils/deviceId";
 import { startVoiceCallService, stopVoiceCallService } from "../utils/nativePlugins";
 import type { P2PCall, P2PCallType, P2PSignalPayload } from "../types";
@@ -167,6 +166,7 @@ export type P2PCallStore = {
     accepted_by?: string;
     accepted_by_instance?: string;
     end_key?: string;
+    keep_alive_ms?: string;
   }) => void;
   handleCallDecline: (data: { call_id: string; reason?: string; declined_by?: string }) => void;
   handleCallEnd: (data: { call_id: string; reason?: string; ended_by?: string }) => void;
@@ -176,9 +176,9 @@ export type P2PCallStore = {
   handleSignal: (data: P2PSignalPayload) => void;
 };
 
-/** iOS runs native WebRTC: WKWebView gets no microphone while CallKit owns the session. */
+/** The mobile apps run native WebRTC (usesNativeCallMedia says why); the rest run it in the page. */
 function createEngine(events: CallEngineEvents): CallMediaEngine {
-  if (getCapacitorPlatform() === "ios") {
+  if (usesNativeCallMedia()) {
     return new NativeCallEngine(events);
   }
   return new WebCallEngine(events, { inputDevice: () => useVoiceStore.getState().inputDevice });
@@ -198,6 +198,12 @@ function rememberEnded(
   }
   next[callId] = { op, until: now + ENDED_HERE_TTL };
   return next;
+}
+
+/** The server's keep-alive interval, a string on the wire; undefined when absent or unusable. */
+export function keepAliveMsOf(raw: string | undefined): number | undefined {
+  const ms = Number(raw);
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
 }
 
 /**
@@ -465,6 +471,10 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
         // use, so this waits for the stream instead of firing on accept.
         if (stream) startVoiceCallService("p2p");
       },
+      // A native engine's microphone is open now; the page never sees its stream.
+      onMediaStarted: () => {
+        if (isCurrentCall()) startVoiceCallService("p2p");
+      },
       onRemoteStream: (stream) => {
         if (isCurrentCall()) set({ remoteStream: stream });
       },
@@ -533,7 +543,13 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     if (!engine) return;
 
     try {
-      await engine.start({ callId, callType: activeCall.call_type, isCaller, endKey: activeCall.end_key });
+      await engine.start({
+        callId,
+        callType: activeCall.call_type,
+        isCaller,
+        endKey: activeCall.end_key,
+        keepAliveMs: keepAliveMsOf(activeCall.keep_alive_ms),
+      });
     } catch (err) {
       endCallThatFailedToStart(callId, err);
     }
@@ -622,8 +638,8 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     if (activeCall.status === "active") {
       // Only the key can be new: a state reply after a lost confirmation carries it.
       if (data.end_key && !activeCall.end_key) {
-        set({ activeCall: { ...activeCall, end_key: data.end_key } });
-        get().engine?.setEndKey(data.end_key);
+        set({ activeCall: { ...activeCall, end_key: data.end_key, keep_alive_ms: data.keep_alive_ms } });
+        get().engine?.setEndKey(data.end_key, keepAliveMsOf(data.keep_alive_ms));
       }
       return;
     }
@@ -642,11 +658,16 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     }
 
     set({
-      activeCall: { ...activeCall, status: "active", end_key: data.end_key ?? activeCall.end_key },
+      activeCall: {
+        ...activeCall,
+        status: "active",
+        end_key: data.end_key ?? activeCall.end_key,
+        keep_alive_ms: data.end_key ? data.keep_alive_ms : activeCall.keep_alive_ms,
+      },
       incomingCall: null,
     });
     // An offer that beat this accept already started the engine, without the key.
-    if (data.end_key) get().engine?.setEndKey(data.end_key);
+    if (data.end_key) get().engine?.setEndKey(data.end_key, keepAliveMsOf(data.keep_alive_ms));
 
     // Start duration timer
     const interval = setInterval(() => {

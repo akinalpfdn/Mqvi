@@ -86,6 +86,7 @@ vi.mock("../native/p2pCall", () => ({ dismissIncomingCallUI: vi.fn() }));
 
 import { useP2PCallStore } from "./p2pCallStore";
 import { useVoiceStore } from "./voiceStore";
+import { startVoiceCallService } from "../utils/nativePlugins";
 import { useMicSilenceStore } from "./micSilenceStore";
 import { endP2PCallForLogout, endP2PCallForVoice } from "./shared/p2pCallControl";
 import type { P2PCall } from "../types";
@@ -268,6 +269,24 @@ describe("engine → store", () => {
 
     expect(useP2PCallStore.getState().localStream).toBe(local);
     expect(useP2PCallStore.getState().remoteStream).toBe(remote);
+  });
+
+  // The page never sees a native engine's stream; its microphone service would never start.
+  it("should hold the microphone service once a native engine's media is up", async () => {
+    await useP2PCallStore.getState().startWebRTC(true);
+
+    engineInstances[0].events.onMediaStarted();
+
+    expect(startVoiceCallService).toHaveBeenCalledWith("p2p");
+  });
+
+  it("should not hold the microphone service for a call the user has already left", async () => {
+    await useP2PCallStore.getState().startWebRTC(true);
+    useP2PCallStore.setState({ activeCall: { ...makeCall(), id: "c2" } });
+
+    engineInstances[0].events.onMediaStarted();
+
+    expect(startVoiceCallService).not.toHaveBeenCalled();
   });
 
   it("should not signal for a call the user has already left", async () => {

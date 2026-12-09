@@ -32,6 +32,23 @@ describe("useP2PSpeaking", () => {
     useP2PCallStore.setState({ engine: null, activeCall: null, isMuted: false });
   });
 
+  // Review 2026-12-09: Android's native engine pays a bridge call and a full stats report per poll.
+  it("should poll at the engine's own pace when it names one", async () => {
+    const audioLevels = vi.fn(async () => levels);
+    useP2PCallStore.setState({
+      engine: { audioLevels, audioLevelPollMs: 250 } as unknown as CallMediaEngine,
+      activeCall: { id: "c1", status: "active" } as P2PCall,
+      isMuted: false,
+    });
+    renderHook(() => useP2PSpeaking());
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(audioLevels).toHaveBeenCalledTimes(4);
+  });
+
   it("should ring the side that speaks", async () => {
     inCall();
     levels = { local: 0, remote: SPEAKING_LEVEL * 5 };

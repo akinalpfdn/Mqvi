@@ -75,6 +75,10 @@ type P2PCallBroadcast struct {
 	AcceptedAt *time.Time `json:"accepted_at,omitempty"`
 	// EndKey goes only in the caller's own copy: its key to hang up without the socket.
 	EndKey string `json:"end_key,omitempty"`
+	// KeepAliveMs goes with EndKey: how often (milliseconds, as a string like the accept event's
+	// fields) a native call engine posts /alive while its page may be frozen. Empty when the
+	// server ends a call at once on a dead socket.
+	KeepAliveMs string `json:"keep_alive_ms,omitempty"`
 }
 
 // P2PSignalPayload — WebRTC signaling data (SDP offer/answer or ICE candidate).

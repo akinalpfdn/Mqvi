@@ -29,16 +29,25 @@ func (h *P2PHangupHandler) Hangup(w http.ResponseWriter, r *http.Request) {
 		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many requests")
 		return
 	}
+	key, ok := decodeCallKey(w, r)
+	if !ok {
+		return
+	}
+	// The same answer whether the call existed or not: the key is the only thing to learn, and
+	// a call already over is the common case (the page hung up first when it woke).
+	_ = h.calls.EndCallWithKey(r.PathValue("id"), key) // outcome deliberately not revealed
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// decodeCallKey reads the {"key": ...} body of a keyed call request; it answers 400 itself.
+func decodeCallKey(w http.ResponseWriter, r *http.Request) (string, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
 	var body struct {
 		Key string `json:"key"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Key == "" {
 		pkg.ErrorWithMessage(w, http.StatusBadRequest, "key is required")
-		return
+		return "", false
 	}
-	// The same answer whether the call existed or not: the key is the only thing to learn, and
-	// a call already over is the common case (the page hung up first when it woke).
-	_ = h.calls.EndCallWithKey(r.PathValue("id"), body.Key) // outcome deliberately not revealed
-	w.WriteHeader(http.StatusNoContent)
+	return body.Key, true
 }

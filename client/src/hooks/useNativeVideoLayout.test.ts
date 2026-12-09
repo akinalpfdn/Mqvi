@@ -262,6 +262,16 @@ describe("coverings", () => {
     expect(coverings([BOX], CLIP, [surface, pip])).toEqual([{ x: 0, y: 0, width: 350, height: 100 }]);
   });
 
+  it("should never cut out the panel the video sits in", () => {
+    const panel = placed(document.createElement("div"), 0, 0, 400, 800);
+    const surface = placed(document.createElement("div"), 0, 0, 400, 800);
+    panel.append(surface);
+    document.body.append(panel);
+    topmostAt(() => panel);
+
+    expect(coverings([BOX], CLIP, [surface])).toEqual([]);
+  });
+
   it("should ignore points that fall off the screen", () => {
     topmostAt(() => null);
     expect(coverings([BOX], CLIP, [surface, pip])).toEqual([]);

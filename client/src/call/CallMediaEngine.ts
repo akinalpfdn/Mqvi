@@ -1,6 +1,7 @@
 /**
  * The media half of a p2p call. The store keeps the call state and signalling; media stays
- * peer to peer. Web runs RTCPeerConnection; iOS runs native WebRTC for CallKit's sake.
+ * peer to peer. Web runs RTCPeerConnection; the mobile apps run native WebRTC (iOS for CallKit's
+ * sake, Android so the call survives the screen going off).
  */
 
 import type { P2PCallType } from "../types";
@@ -24,6 +25,8 @@ export type CallEngineEvents = {
   onLocalVideo(available: boolean): void;
   /** Local media for the self-preview. Null on an engine that renders natively. */
   onLocalStream(stream: MediaStream | null): void;
+  /** A native engine opened the microphone itself (it never gives the page a stream). */
+  onMediaStarted?(): void;
   /** This side cannot restart ICE itself (only the offerer can) and asks the peer to. */
   onIceRestartNeeded(): void;
   /** Screen sharing stopped outside the app's controls (the browser's own stop button). */
@@ -44,6 +47,8 @@ export type CallEngineStart = {
   isCaller: boolean;
   /** This side's key to hang up without the socket (the native layer, page suspended). */
   endKey?: string;
+  /** How often the native layer says the media still runs while the page is frozen; the server's. */
+  keepAliveMs?: number;
 };
 
 export type TakeOverCall = { callId: string; isCaller: boolean; state: RecoveryConnectionState };
@@ -74,7 +79,7 @@ export interface CallMediaEngine {
   /** Offerer-side ICE restart, triggered by the peer's request. */
   restartIce(): void;
   /** This side's socketless hang-up key, when it arrives after the start. Unused on the web. */
-  setEndKey(endKey: string): void;
+  setEndKey(endKey: string, keepAliveMs?: number): void;
   /**
    * Takes over a call a previous page ran, starting nothing: its media never stopped. Resolves
    * false where there is no such call to take (the web engine's media dies with its page).
@@ -94,6 +99,8 @@ export interface CallMediaEngine {
   watchedMicrophone?(): WatchedMic;
   /** Speech levels of what is sent and received, for the speaking rings; the same engines only. */
   audioLevels?(): Promise<CallAudioLevels>;
+  /** How often to ask for them; each ask costs a stats report (and a native bridge call). */
+  readonly audioLevelPollMs?: number;
 }
 
 /** Linear 0–1 audio levels as WebRTC reports them; null where the browser reports none. */
