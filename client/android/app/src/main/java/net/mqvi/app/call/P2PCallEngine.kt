@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import io.livekit.android.LiveKit
 import io.livekit.android.audio.AudioSwitchHandler
@@ -72,6 +74,8 @@ class P2PCallEngine(
 
     private val appContext = context.applicationContext
     private val hangups = PendingHangups(appContext, scope)
+    private val keepAlive = CallKeepAlive(scope)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     /** The GL context the call's frames are drawn with. */
     val eglBase: EglBase by lazy { EglBase.create() }
@@ -180,6 +184,7 @@ class P2PCallEngine(
             negotiationArmed = true
             createOffer(connection)
         }
+        applyKeepAlive()
         return video
     }
 
@@ -308,6 +313,7 @@ class P2PCallEngine(
             instanceId = instanceId ?: current.instanceId,
             endKey = endKey ?: current.endKey,
         )
+        applyKeepAlive()
         return true
     }
 
@@ -369,6 +375,19 @@ class P2PCallEngine(
         isInForeground = foreground
         camera?.setSuspended(!foreground)
         if (foreground) hangups.deliverPending()
+        applyKeepAlive()
+    }
+
+    /** In the background only, where the page freezes; only for a call with media and its key. */
+    private fun applyKeepAlive() {
+        val current = owner
+        val key = current?.endKey
+        val serverUrl = current?.serverUrl
+        if (isInForeground || pc == null || key == null || serverUrl == null) {
+            keepAlive.stop()
+            return
+        }
+        keepAlive.start(current.callId, key, serverUrl)
     }
 
     /** Releases the microphone, camera and connection, telling the peer. Safe to call twice. */
@@ -378,6 +397,7 @@ class P2PCallEngine(
         val channel = control
         deadCallCheck?.cancel()
         deadCallCheck = null
+        keepAlive.stop()
         // Renderers go before the tracks they draw.
         if (remoteVideo != null) listener.onRemoteVideoTrack(null)
         if (videoTrack != null) listener.onLocalVideoTrack(null)
@@ -418,11 +438,10 @@ class P2PCallEngine(
         val said = channel != null && channel.state() == DataChannel.State.OPEN &&
             channel.send(DataChannel.Buffer(ByteBuffer.wrap(BYE.toByteArray()), false))
         if (said) {
-            // The goodbye needs a moment on the wire before the connection closes under it.
-            scope.launch {
-                delay(BYE_FLUSH_DELAY_MS)
-                close()
-            }
+            // The goodbye needs a moment on the wire before the connection closes under it. Not on
+            // [scope]: an activity's destroy tears the call down and cancels the scope right after,
+            // and the connection, mic and audio module would never be released.
+            mainHandler.postDelayed({ close() }, BYE_FLUSH_DELAY_MS)
         } else {
             close()
         }

@@ -76,6 +76,9 @@ class VoiceEngine(
     // The page's mic switch. A server mute takes the publish permission away; when it comes back the
     // mic is turned on again from this, as the web does on ParticipantPermissionsChanged.
     private var micWanted = false
+    // The room whose connect() is still running: a mic switch meanwhile is only recorded, and
+    // connect publishes what is wanted once it is in.
+    private var connecting: Room? = null
 
     // The page's watch list, by user id. Kept across rooms like the gains.
     private var watchedShares: Set<String> = emptySet()
@@ -113,6 +116,7 @@ class VoiceEngine(
         room = newRoom
         this.isDeafened = isDeafened
         micWanted = !isMuted
+        connecting = newRoom
         roomEvents = scope.launch { newRoom.events.collect { event -> onRoomEvent(newRoom, event) } }
         try {
             // Subscriptions are explicit, as on the web: microphones always (unless deafened), screen
@@ -122,11 +126,14 @@ class VoiceEngine(
             if (room !== newRoom) throw CancellationException("voice room replaced while connecting")
             // Before anything is published or subscribed: no cryptor runs unless decryptOnly turns it on.
             newRoom.e2eeManager?.enableE2EE(false)
-            newRoom.localParticipant.setMicrophoneEnabled(!isMuted)
+            // What is wanted now, not at the call: a mute pressed while connecting must hold.
+            connecting = null
+            newRoom.localParticipant.setMicrophoneEnabled(micWanted)
             applyMicSubscriptions(newRoom)
             applyShareSubscriptions(newRoom)
             publishScreenShares(newRoom)
         } catch (e: Exception) {
+            if (connecting === newRoom) connecting = null
             if (room === newRoom) releaseRoom()
             throw e
         }
@@ -150,6 +157,7 @@ class VoiceEngine(
     suspend fun setMicEnabled(enabled: Boolean): Boolean {
         val current = room ?: throw IllegalStateException("Not connected")
         micWanted = enabled
+        if (connecting === current) return enabled
         return current.localParticipant.setMicrophoneEnabled(enabled)
     }
 
@@ -241,25 +249,8 @@ class VoiceEngine(
         roomEvents?.cancel()
         roomEvents = null
         forgetScreenShares()
-        unpublishLocalTracks(old)
         old.disconnect()
         old.release()
-    }
-
-    /**
-     * LiveKit 2.14.2 disposes the mic track before unpublishing it on disconnect
-     * (LocalParticipant.cleanup) and crashes reading the disposed track's id: every leave closed
-     * the app (measured 2026-12-08). Unpublished here while alive, nothing is left for that path.
-     */
-    private fun unpublishLocalTracks(old: Room) {
-        val participant = old.localParticipant
-        participant.trackPublications.values.mapNotNull { it.track }.forEach { track ->
-            try {
-                participant.unpublishTrack(track)
-            } catch (e: Exception) {
-                Log.w(TAG, "local track not unpublished before leaving: ${e.javaClass.simpleName}")
-            }
-        }
     }
 
     /** Before the room goes: its renderers' GL context goes with it. */
@@ -312,11 +303,15 @@ class VoiceEngine(
                 if (event.participant === eventRoom.localParticipant) restoreMic(eventRoom, event.newPermissions)
             is RoomEvent.Disconnected -> {
                 room = null
+                // Room.events never completes: left running, this collector would hold the old
+                // room until the plugin goes. Cancelling it from inside stops it at its next suspension.
+                val events = roomEvents
                 roomEvents = null
                 forgetScreenShares()
                 listener.onDisconnected(event.error?.message ?: event.reason.name)
                 // Not from inside this room's own event collection.
                 scope.launch { eventRoom.release() }
+                events?.cancel()
             }
             else -> Unit
         }
@@ -324,7 +319,7 @@ class VoiceEngine(
 
     /** Server unmute: the mic permission is back, and the page still wants the mic on. */
     private fun restoreMic(eventRoom: Room, permissions: ParticipantPermission?) {
-        if (!micWanted || !mayPublishMic(permissions) || eventRoom.localParticipant.isMicrophoneEnabled()) return
+        if (!micWanted || !mayPublishMic(permissions) || eventRoom.localParticipant.isMicrophoneEnabled) return
         scope.launch {
             if (room !== eventRoom || !micWanted) return@launch
             try {

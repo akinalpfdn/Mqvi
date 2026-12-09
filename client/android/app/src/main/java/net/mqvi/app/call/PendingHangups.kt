@@ -9,12 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -37,20 +33,22 @@ class PendingHangups(context: Context, private val scope: CoroutineScope) {
     data class Hangup(val callId: String, val key: String, val serverUrl: String, val since: Long)
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val lock = Mutex()
+    private val lock = Any()
 
-    /** Stores it, then tries to deliver it now and a couple of times after. */
+    /**
+     * Stores it, then tries to deliver it now and a couple of times after. Stored on the calling
+     * thread: the caller may be going away (an activity's destroy cancels [scope] next), and what
+     * is on disk is retried at the next launch.
+     */
     fun report(hangup: Hangup) {
-        scope.launch(Dispatchers.IO) {
-            lock.withLock { write(read().filterNot { it.callId == hangup.callId && it.serverUrl == hangup.serverUrl } + hangup) }
-            deliver(hangup, retries = RETRY_DELAYS_MS)
-        }
+        synchronized(lock) { write(read().filterNot { it.callId == hangup.callId && it.serverUrl == hangup.serverUrl } + hangup) }
+        scope.launch(Dispatchers.IO) { deliver(hangup, retries = RETRY_DELAYS_MS) }
     }
 
     /** Hang-ups no network would take when they happened; the app is up now, so try again. */
     fun deliverPending() {
         scope.launch(Dispatchers.IO) {
-            val pending = lock.withLock { read() }
+            val pending = synchronized(lock) { read() }
             for (hangup in pending) deliver(hangup, retries = emptyList())
         }
     }
@@ -62,7 +60,7 @@ class PendingHangups(context: Context, private val scope: CoroutineScope) {
                 forget(hangup)
                 return
             }
-            val status = post(hangup)
+            val status = CallKeyRequest.post(hangup.serverUrl, hangup.callId, "hangup", hangup.key, TIMEOUT_MS)
             // The server answers a call it no longer has the same way, so 2xx means done.
             if (status in 200..299) {
                 forget(hangup)
@@ -75,30 +73,9 @@ class PendingHangups(context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    private suspend fun forget(hangup: Hangup) {
+    private fun forget(hangup: Hangup) {
         // An old completion must not remove a replacement record for the same call.
-        lock.withLock { write(read().filterNot { it == hangup }) }
-    }
-
-    private fun post(hangup: Hangup): Int {
-        return try {
-            val connection = URL("${hangup.serverUrl}/api/calls/${hangup.callId}/hangup").openConnection() as HttpURLConnection
-            try {
-                connection.requestMethod = "POST"
-                connection.connectTimeout = TIMEOUT_MS
-                connection.readTimeout = TIMEOUT_MS
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.outputStream.use { it.write(JSONObject().put("key", hangup.key).toString().toByteArray()) }
-                connection.responseCode
-            } finally {
-                connection.disconnect()
-            }
-        } catch (e: Exception) {
-            // No URL or key in logs: the key is a credential.
-            Log.w(TAG, "hang-up request failed: ${e.javaClass.simpleName}")
-            0
-        }
+        synchronized(lock) { write(read().filterNot { it == hangup }) }
     }
 
     /** Caller holds [lock]. An unreadable queue (key lost with a restore) starts over empty. */
@@ -112,22 +89,23 @@ class PendingHangups(context: Context, private val scope: CoroutineScope) {
             }.filter { System.currentTimeMillis() - it.since < TTL_MS }
         } catch (e: Exception) {
             Log.w(TAG, "pending hang-ups unreadable, dropped: ${e.javaClass.simpleName}")
-            prefs.edit().remove(QUEUE).apply()
+            prefs.edit().remove(QUEUE).commit()
             emptyList()
         }
     }
 
     /** Caller holds [lock]. */
     private fun write(list: List<Hangup>) {
+        // commit, not apply: a process that dies right after must not lose the record.
         if (list.isEmpty()) {
-            prefs.edit().remove(QUEUE).apply()
+            prefs.edit().remove(QUEUE).commit()
             return
         }
         val array = JSONArray()
         for (h in list) {
             array.put(JSONObject().put("callId", h.callId).put("key", h.key).put("serverUrl", h.serverUrl).put("since", h.since))
         }
-        prefs.edit().putString(QUEUE, encrypt(array.toString())).apply()
+        prefs.edit().putString(QUEUE, encrypt(array.toString())).commit()
     }
 
     private fun secretKey(): SecretKey {

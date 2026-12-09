@@ -147,6 +147,16 @@ export function usesNativeCallMedia(): boolean {
   return platform === "ios" || platform === "android";
 }
 
+/**
+ * Whether this app's socket claims native call media (`native_media=1`): its death then says
+ * nothing and the server keeps the call for hours. iOS only, where the claim is checked against
+ * the device's VoIP token. Android proves its media alive while the page is frozen instead
+ * (native keep-alives, POST /api/calls/{id}/alive): no claim, no hours-long hold on a dead app.
+ */
+export function claimsNativeMediaSocket(): boolean {
+  return getCapacitorPlatform() === "ios";
+}
+
 /** A call the old page left running whose media is still alive, or null. Mobile apps only. */
 export async function findAdoptableNativeCall(): Promise<AdoptableCall | null> {
   if (!usesNativeCallMedia()) return null;

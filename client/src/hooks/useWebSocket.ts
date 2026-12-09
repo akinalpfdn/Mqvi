@@ -27,7 +27,7 @@ import {
   WS_HEARTBEAT_MAX_MISS,
   WS_MAX_RECONNECT_ATTEMPTS,
 } from "../utils/constants";
-import { usesNativeCallMedia } from "../native/nativeP2PCall";
+import { claimsNativeMediaSocket } from "../native/nativeP2PCall";
 import type { WSMessage, UserStatus, VoiceJoinIntent } from "../types";
 import { sendVoiceJoin as sendVoiceJoinVia, sendVoiceSwitchLeave } from "../stores/shared/voiceJoin";
 import { handleChannelEvent } from "./ws/channelEventHandlers";
@@ -421,8 +421,8 @@ export function useWebSocket() {
           `${WS_URL}?token=${token}&device_id=${encodeURIComponent(getDeviceId())}&instance_id=${INSTANCE_ID}` +
             // This app's voice call is bound to INSTANCE_ID; a client that does not say so keeps the old rules.
             "&voice_ownership=1" +
-            // The mobile apps' call media is native and outlives this page's suspension in the background.
-            (usesNativeCallMedia() ? "&native_media=1" : "") +
+            // iOS call media is native and outlives this page's suspension in the background.
+            (claimsNativeMediaSocket() ? "&native_media=1" : "") +
             // A call the previous page left running, which this page is about to take over.
             (heldCall ? `&holds_call=${encodeURIComponent(heldCall)}` : ""),
         );

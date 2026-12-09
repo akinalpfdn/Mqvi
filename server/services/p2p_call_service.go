@@ -82,6 +82,8 @@ type P2PCallService interface {
 	DeclineCall(userID, instanceID, deviceID, callID string) error
 	// EndCallWithKey hangs up for the side whose end key this is; see P2PCall.CallerEndKey.
 	EndCallWithKey(callID, key string) error
+	// KeepCallAlive restarts the grace window of the side whose end key this is.
+	KeepCallAlive(callID, key string) error
 	EndCall(userID, instanceID, deviceID, wantCallID string) error
 	// RelaySignal takes the sending connection: only the two sessions that own the call may
 	// signal it. A sibling device is not in the call and its SDP would clobber the live session.
@@ -1129,6 +1131,49 @@ func (s *p2pCallService) EndCallWithKey(callID, key string) error {
 		return fmt.Errorf("%w: no such call", pkg.ErrNotFound)
 	}
 	return s.endCall(userID, instanceID, "", callID, true)
+}
+
+// KeepCallAlive is native media saying it still runs while its page's socket is gone: Android
+// freezes a page in the background, and the frozen page's socket dies while the call goes on. The
+// key restarts that side's grace window, so the call lasts as long as these keep coming and ends
+// one window after they stop. It cannot open a window, shorten a native-media ceiling, or reach a
+// side or a call whose key it is not.
+func (s *p2pCallService) KeepCallAlive(callID, key string) error {
+	if key == "" {
+		return fmt.Errorf("%w: no key", pkg.ErrUnauthorized)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	call, exists := s.activeCalls[callID]
+	if !exists {
+		return fmt.Errorf("%w: no such call", pkg.ErrNotFound)
+	}
+	var userID, sessionID string
+	switch {
+	case subtle.ConstantTimeCompare([]byte(call.CallerEndKey), []byte(key)) == 1:
+		userID, sessionID = call.CallerID, call.CallerSessionID
+	case subtle.ConstantTimeCompare([]byte(call.ReceiverEndKey), []byte(key)) == 1:
+		userID, sessionID = call.ReceiverID, call.ReceiverSessionID
+	default:
+		return fmt.Errorf("%w: no such call", pkg.ErrNotFound)
+	}
+	gk := graceKey(callID, userID)
+	timer, pending := s.graceTimers[gk]
+	// No window open: the socket is alive, nothing to extend. A native-media window is already
+	// the long ceiling.
+	if !pending || s.nativeAbsent[gk] {
+		return nil
+	}
+	// Already fired: its teardown is waiting for this lock and ends the call.
+	if !timer.Stop() {
+		return nil
+	}
+	// The window is open only while the dead session still owns the call (resume and adopt
+	// close it), so sessionID is the session that died.
+	s.graceTimers[gk] = time.AfterFunc(s.graceWindow, func() {
+		s.endCallAfterGrace(userID, sessionID, callID)
+	})
+	return nil
 }
 
 // HasActiveCall reports whether the user is in an accepted (active) call.

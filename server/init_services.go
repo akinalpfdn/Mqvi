@@ -89,7 +89,9 @@ type RateLimiters struct {
 	Report *ratelimit.MessageRateLimiter
 	ICE    *ratelimit.MessageRateLimiter
 	// Keyed call hang-ups, per IP: the route has no session to limit by.
-	Hangup    *ratelimit.MessageRateLimiter
+	Hangup *ratelimit.MessageRateLimiter
+	// Keyed call keep-alives from Android's native call engine, per IP.
+	Alive     *ratelimit.MessageRateLimiter
 	Discovery *ratelimit.MessageRateLimiter
 	// Screen-share token minting. Every call costs either a 4-hour JWT or an app_logs row, and
 	// nothing else bounded it.
@@ -329,6 +331,7 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 	feedbackLimiter := ratelimit.NewMessageRateLimiter(2, 1*time.Minute, 30*time.Second)   // 2 feedback per min, 30s cooldown
 	iceLimiter := ratelimit.NewMessageRateLimiter(20, 1*time.Minute, 30*time.Second)       // 20 ICE-server fetches per min, 30s cooldown
 	hangupLimiter := ratelimit.NewMessageRateLimiter(30, 1*time.Minute, 30*time.Second)    // 30 keyed hang-ups per min per IP
+	aliveLimiter := ratelimit.NewMessageRateLimiter(60, 1*time.Minute, 30*time.Second)     // keyed keep-alives per IP: one call sends 6 per min
 	discoveryLimiter := ratelimit.NewMessageRateLimiter(60, 1*time.Minute, 10*time.Second) // 60 discovery browse/search/join per min per user
 	// Reports: 5 per 10 min per user. Cooldown equals the window on purpose — Allow restarts the
 	// window when a cooldown ends, so a shorter cooldown would make the real rate 5 per cooldown.
@@ -420,6 +423,7 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 		Report:          reportLimiter,
 		ICE:             iceLimiter,
 		Hangup:          hangupLimiter,
+		Alive:           aliveLimiter,
 		Discovery:       discoveryLimiter,
 		ScreenShare:     screenShareLimiter,
 		ScreenShareStop: screenShareStopLimiter,

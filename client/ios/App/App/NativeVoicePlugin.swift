@@ -44,6 +44,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Main actor only. The page's mic switch. A server mute takes the publish permission away; when
     /// it comes back the mic is turned on again from this, as the web does on ParticipantPermissionsChanged.
     private var micWanted = false
+    /// Main actor only. The room whose connect is still running: a mic switch meanwhile is only
+    /// recorded, and connect publishes what is wanted once it is in.
+    private var connectingRoom: Room?
     private var watchedShares: Set<String> = []
     /// Main actor only. The shares last sent to the page, and the watched shares' video by user.
     private var screenShares: [[String: String]] = []
@@ -94,6 +97,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             self.room = room
             self.isDeafened = isDeafened
             self.micWanted = !isMuted
+            self.connectingRoom = room
             do {
                 // Subscriptions are explicit, as on the web: microphones unless deafened, screen
                 // shares only while watched.
@@ -106,14 +110,16 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 // Left or replaced while connecting: this room is no longer the call.
                 guard room === self.room else { throw CancellationError() }
 
-                // Set initial mic state
-                try await room.localParticipant.setMicrophone(enabled: !isMuted)
+                // What is wanted now, not at the call: a mute pressed while connecting must hold.
+                self.connectingRoom = nil
+                try await room.localParticipant.setMicrophone(enabled: self.micWanted)
 
                 self.applySubscriptions(in: room, sources: [.microphone, .screenShareVideo, .screenShareAudio])
                 self.publishScreenShares(of: room)
 
                 call.resolve(["connected": true])
             } catch {
+                if self.connectingRoom === room { self.connectingRoom = nil }
                 if room === self.room {
                     self.room = nil
                     self.forgetScreenShares()
@@ -153,6 +159,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 return
             }
             self.micWanted = enabled
+            if self.connectingRoom === room {
+                call.resolve(["micEnabled": enabled])
+                return
+            }
             do {
                 try await room.localParticipant.setMicrophone(enabled: enabled)
                 call.resolve(["micEnabled": enabled])
@@ -451,7 +461,8 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             if !self.isInForeground { self.setVideoEnabled(false, publication) }
             // Read by the stats overlay; sampled by the SDK once a second while on.
             await track.set(reportStatistics: true)
-            guard room === self.room else { return }
+            // Unsubscribed during the await (watching stopped): the dead track must not come back.
+            guard room === self.room, publication.isSubscribed, publication.track === track else { return }
             self.shareVideos[userId] = track
             NativeShareVideo.shared.setTrack(track, for: userId)
         }

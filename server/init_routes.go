@@ -252,6 +252,8 @@ func initRoutes(
 	// No session: sent by the iOS native layer while the page is suspended; the per-call key
 	// authorizes it (see P2PCall.CallerEndKey).
 	mux.HandleFunc("POST /api/calls/{id}/hangup", h.P2PHangup.Hangup)
+	// No session: Android's native call engine while its page is frozen in the background.
+	mux.HandleFunc("POST /api/calls/{id}/alive", h.P2PAlive.Alive)
 
 	// Platform Admin — LiveKit
 	mux.Handle("GET /api/admin/livekit-regions", authAdmin(h.Admin.ListLiveKitRegions))
