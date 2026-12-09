@@ -61,7 +61,12 @@ IP, no SNI) gets 421. Check those sites in step 4 too.
 curl -sS -o /dev/null -w '%{http_code}\n' https://$DOMAIN/api/health   # 200 through Cloudflare
 direct                                                                  # 000, TLS error: hole closed
 direct --cert client.pem --key client.key                               # 200: Caddy accepts the right certificate
+curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://$ORIGIN_IP:8080/api/health   # 000: mqvi's own port is closed
 ```
+
+The last line matters as much as the others: if mqvi listens on `0.0.0.0` and the port is open, Caddy
+and this whole setup are skipped. Set `SERVER_HOST=127.0.0.1` (what `install.sh` does behind Caddy),
+or close the port in the firewall. Use your `SERVER_PORT` if it is not 8080.
 
 **5. Delete the keys** once the last server in the zone passes step 4. Anyone holding the CA key
 could get past Caddy for ten years.

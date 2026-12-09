@@ -1,6 +1,7 @@
 package clientip
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -61,6 +62,34 @@ func TestResolve(t *testing.T) {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestResolve_ShouldWarnOnceWhenAnUntrustedPeerSendsForwardingHeaders(t *testing.T) {
+	var lines []string
+	res := NewResolver(loopback)
+	res.logf = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	send := func(remote string, header string) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = remote
+		if header != "" {
+			req.Header.Set(header, "203.0.113.9")
+		}
+		res.Resolve(req)
+	}
+
+	send("127.0.0.1:5000", "X-Forwarded-For") // trusted proxy: nothing to report
+	send("172.18.0.2:5000", "")               // untrusted, but no headers: nothing ignored
+	if len(lines) != 0 {
+		t.Fatalf("warned without ignoring a header: %q", lines)
+	}
+	send("172.18.0.2:5000", "X-Real-IP")
+	send("172.18.0.2:5000", "X-Forwarded-For")
+	if len(lines) != 1 {
+		t.Fatalf("got %d warnings, want exactly 1: %q", len(lines), lines)
+	}
+	if !strings.Contains(lines[0], "172.18.0.2") || !strings.Contains(lines[0], "MQVI_TRUSTED_PROXIES") {
+		t.Fatalf("warning does not name the peer and the setting: %q", lines[0])
 	}
 }
 

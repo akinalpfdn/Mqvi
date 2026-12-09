@@ -10,6 +10,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"regexp"
@@ -264,14 +265,12 @@ func main() {
 	})
 
 	// 17. Security headers, then the client address every per-IP limit keys on
-	securedHandler := securityHeaders(finalHandler)
 	log.Printf("[main] forwarding headers trusted from: %v", cfg.Server.TrustedProxies)
-	rootHandler := clientip.NewResolver(cfg.Server.TrustedProxies).Middleware(securedHandler)
 
 	// 18. HTTP Server
 	srv := &http.Server{
 		Addr:    cfg.Server.Addr(),
-		Handler: rootHandler,
+		Handler: newRootHandler(cfg.Server.TrustedProxies, finalHandler),
 		// 5 min accommodates large file uploads on slow connections.
 		// MaxBytesReader on multipart endpoints still caps the body size.
 		ReadTimeout:  5 * time.Minute,
@@ -592,6 +591,12 @@ func initCORS(cfg *config.Config) (*cors.Cors, []string) {
 		AllowedHeaders:   []string{"Authorization", "Content-Type", "X-Client-Platform", "X-Client-Device"},
 		AllowCredentials: true,
 	}), corsOrigins
+}
+
+// newRootHandler is what the HTTP server serves: the client address is resolved before anything
+// else runs, so every per-IP limit and session IP below sees the same answer.
+func newRootHandler(trusted []netip.Prefix, app http.Handler) http.Handler {
+	return clientip.NewResolver(trusted).Middleware(securityHeaders(app))
 }
 
 // securityHeaders wraps a handler with standard HTTP security headers.

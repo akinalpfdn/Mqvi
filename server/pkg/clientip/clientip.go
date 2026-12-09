@@ -8,9 +8,11 @@ package clientip
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 )
 
 type contextKey struct{}
@@ -18,10 +20,12 @@ type contextKey struct{}
 // Resolver picks the client address using a fixed list of trusted proxy networks.
 type Resolver struct {
 	trusted []netip.Prefix
+	logf    func(format string, args ...any)
+	warned  atomic.Bool
 }
 
 func NewResolver(trusted []netip.Prefix) *Resolver {
-	return &Resolver{trusted: trusted}
+	return &Resolver{trusted: trusted, logf: log.Printf}
 }
 
 // Middleware resolves the address once per request; handlers read it with FromRequest.
@@ -53,6 +57,7 @@ func (res *Resolver) Resolve(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	if !res.isTrusted(peer) {
+		res.warnIgnoredHeaders(r, peer)
 		return peer.String()
 	}
 
@@ -77,6 +82,17 @@ func (res *Resolver) Resolve(r *http.Request) string {
 		return real.String()
 	}
 	return peer.String()
+}
+
+// warnIgnoredHeaders logs once per process. A reverse proxy left out of MQVI_TRUSTED_PROXIES makes
+// every user share its address and rate limits, and nothing else would say why.
+func (res *Resolver) warnIgnoredHeaders(r *http.Request, peer netip.Addr) {
+	if r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("X-Real-IP") == "" {
+		return
+	}
+	if res.warned.CompareAndSwap(false, true) {
+		res.logf("[clientip] %s sent forwarding headers but is not in MQVI_TRUSTED_PROXIES, so they were ignored; if your reverse proxy connects from %s, add it there (logged once)", peer, peer)
+	}
 }
 
 func (res *Resolver) isTrusted(addr netip.Addr) bool {
