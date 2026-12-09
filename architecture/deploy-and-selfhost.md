@@ -78,6 +78,14 @@ default.
   separate: behind the reverse proxy every request already arrives from 127.0.0.1, so path-based
   gating would not have restricted it. Disabled with a log line if it cannot bind.
 
+## Client address
+
+Every per-IP limit (login, register, password reset, ICE, call hangup and keep-alive, files,
+client errors) and the IP stored on a session come from `pkg/clientip`, applied as the outermost
+middleware. Forwarding headers are read only when the connection comes from `MQVI_TRUSTED_PROXIES`
+(default loopback); `X-Forwarded-For` is walked right to left to the first untrusted hop. A static
+test fails the build if any other code reads `X-Forwarded-For`, `X-Real-IP` or `RemoteAddr`.
+
 ## Zero-downtime deploy
 
 PR#31 (`feature/zero-downtime-deploy`, 07-28). The server **signals clients on shutdown** with the

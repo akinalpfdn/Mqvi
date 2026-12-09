@@ -22,6 +22,7 @@ import (
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
 	"github.com/akinalp/mqvi/pkg/authcookie"
+	"github.com/akinalp/mqvi/pkg/clientip"
 	"github.com/akinalp/mqvi/pkg/crypto"
 	"github.com/akinalp/mqvi/pkg/fileacl"
 	"github.com/akinalp/mqvi/pkg/files"
@@ -262,13 +263,15 @@ func main() {
 		w.Write(indexHTMLWeb)
 	})
 
-	// 17. Security headers
+	// 17. Security headers, then the client address every per-IP limit keys on
 	securedHandler := securityHeaders(finalHandler)
+	log.Printf("[main] forwarding headers trusted from: %v", cfg.Server.TrustedProxies)
+	rootHandler := clientip.NewResolver(cfg.Server.TrustedProxies).Middleware(securedHandler)
 
 	// 18. HTTP Server
 	srv := &http.Server{
 		Addr:    cfg.Server.Addr(),
-		Handler: securedHandler,
+		Handler: rootHandler,
 		// 5 min accommodates large file uploads on slow connections.
 		// MaxBytesReader on multipart endpoints still caps the body size.
 		ReadTimeout:  5 * time.Minute,
@@ -496,7 +499,7 @@ func registerFileEndpoint(
 			userID = user.ID
 		}
 
-		if ok, retry := fileLimiter.Allow(userID, ratelimit.ExtractIP(r)); !ok {
+		if ok, retry := fileLimiter.Allow(userID, clientip.FromRequest(r)); !ok {
 			fileLimiter.HandleLimit(w, retry)
 			return
 		}

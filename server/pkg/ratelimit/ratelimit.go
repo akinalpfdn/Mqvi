@@ -4,8 +4,6 @@ package ratelimit
 
 import (
 	"fmt"
-	"net"
-	"net/http"
 	"sync"
 	"time"
 )
@@ -119,29 +117,6 @@ func (rl *LoginRateLimiter) cleanup() {
 			delete(rl.buckets, ip)
 		}
 	}
-}
-
-// ExtractIP returns the client IP from the request.
-// Checks X-Forwarded-For, X-Real-IP, then falls back to RemoteAddr.
-func ExtractIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		for i := 0; i < len(xff); i++ {
-			if xff[i] == ',' {
-				return xff[:i]
-			}
-		}
-		return xff
-	}
-
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return xri
-	}
-
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 func FormatRetryMessage(seconds int) string {

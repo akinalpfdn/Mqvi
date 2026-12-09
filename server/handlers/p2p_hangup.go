@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/akinalp/mqvi/pkg"
+	"github.com/akinalp/mqvi/pkg/clientip"
 	"github.com/akinalp/mqvi/pkg/ratelimit"
 )
 
@@ -25,7 +26,7 @@ func NewP2PHangupHandler(calls CallKeyEnder, limiter *ratelimit.MessageRateLimit
 }
 
 func (h *P2PHangupHandler) Hangup(w http.ResponseWriter, r *http.Request) {
-	if h.limiter != nil && !h.limiter.Allow(ratelimit.ExtractIP(r)) {
+	if h.limiter != nil && !h.limiter.Allow(clientip.FromRequest(r)) {
 		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many requests")
 		return
 	}

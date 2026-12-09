@@ -151,6 +151,13 @@ Then `sudo systemctl reload caddy`.
 
 **Behind Cloudflare?** Also apply [deploy/caddy-real-client-ip.md](deploy/caddy-real-client-ip.md).
 
+**Proxy on another host or in a container?** mqvi believes `X-Forwarded-For` only from the networks
+in `MQVI_TRUSTED_PROXIES` (default: loopback, which covers Caddy on the same machine). Add your
+proxy's address or range there, e.g. `MQVI_TRUSTED_PROXIES=172.16.0.0/12` for a Docker network.
+Without it every user appears as the proxy and shares its login and rate limits. The proxy must
+append to `X-Forwarded-For` (nginx: `$proxy_add_x_forwarded_for`) or overwrite it, never pass the
+client's value through alone.
+
 ### Firewall ports
 
 Opened automatically if UFW or firewalld is active. If your provider has its own firewall (Hetzner

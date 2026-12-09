@@ -52,3 +52,26 @@ func TestGetEnvInt_RefusesZero(t *testing.T) {
 		t.Fatal("accepted 0, which would silently disable push entirely")
 	}
 }
+
+func TestParseTrustedProxies(t *testing.T) {
+	got, err := parseTrustedProxies(splitCSV(defaultTrustedProxies))
+	if err != nil || len(got) != 2 || got[0].String() != "127.0.0.0/8" || got[1].String() != "::1/128" {
+		t.Fatalf("default: got %v, %v", got, err)
+	}
+	got, err = parseTrustedProxies([]string{"10.0.0.7", "172.16.5.0/12", "::ffff:10.0.0.8"})
+	if err != nil || len(got) != 3 || got[0].String() != "10.0.0.7/32" || got[1].String() != "172.16.0.0/12" || got[2].String() != "10.0.0.8/32" {
+		t.Fatalf("addresses and ranges: got %v, %v", got, err)
+	}
+	if got, err := parseTrustedProxies(splitCSV("")); err != nil || len(got) != 0 {
+		t.Fatalf("empty must trust nothing: got %v, %v", got, err)
+	}
+}
+
+// A dropped entry would make everyone behind that proxy share one address and one login limit.
+func TestParseTrustedProxies_RefusesAnEntryItCannotParse(t *testing.T) {
+	for _, bad := range []string{"localhost", "10.0.0.0/33", "10.0.0"} {
+		if _, err := parseTrustedProxies([]string{bad}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
