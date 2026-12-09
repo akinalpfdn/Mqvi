@@ -25,7 +25,9 @@ your.domain {
 }
 ```
 
-Requests that bypass Cloudflare are not trusted, so a forged `CF-Connecting-IP` is ignored.
+Requests that bypass Cloudflare are not trusted, so a forged `CF-Connecting-IP` is ignored. Other
+Cloudflare headers (`CF-IPCountry`) are not covered by this; close the bypass itself with
+[cloudflare-origin-pulls.md](cloudflare-origin-pulls.md).
 
 ```bash
 caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy

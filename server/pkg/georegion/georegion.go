@@ -2,7 +2,9 @@
 // instance can live in, so a call can be placed near the people in it.
 //
 // The signal is Cloudflare's CF-IPCountry header. It is set at the edge and overwrites anything a
-// client sends, which is the property that matters here: with the first joiner claiming the
+// client sends — but only for requests that pass through Cloudflare. A request that reaches the
+// server directly carries whatever the client wrote, so production must accept Cloudflare's
+// connections only (deploy/cloudflare-origin-pulls.md). That property is what matters here: with the first joiner claiming the
 // instance for a whole channel, a signal the client could forge would let one person pin everyone
 // else to a bad SFU. A client-side latency probe measures the truer thing — real RTT, peering and
 // all — but it is exactly that forgeable, and it costs a round trip at the one moment users feel.

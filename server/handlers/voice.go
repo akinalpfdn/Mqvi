@@ -80,7 +80,8 @@ func (h *VoiceHandler) Token(w http.ResponseWriter, r *http.Request) {
 	}
 	// Where the caller is, read from Cloudflare's edge rather than from anything the client sends:
 	// the first person into a channel picks the instance for everyone in it, so a forgeable signal
-	// would let one person place the call badly for the rest.
+	// would let one person place the call badly for the rest. Only unforgeable while the server
+	// accepts Cloudflare's connections alone (deploy/cloudflare-origin-pulls.md).
 	ctx := context.WithValue(r.Context(), ctxkeys.ClientRegion, georegion.FromRequest(r))
 
 	resp, err := h.voiceService.GenerateToken(ctx, user.ID, user.Username, displayName, req.ChannelID)

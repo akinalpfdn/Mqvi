@@ -86,6 +86,10 @@ middleware. Forwarding headers are read only when the connection comes from `MQV
 (default loopback); `X-Forwarded-For` is walked right to left to the first untrusted hop. A static
 test fails the build if any other code reads `X-Forwarded-For`, `X-Real-IP` or `RemoteAddr`.
 
+Behind Cloudflare, `CF-IPCountry` (LiveKit region) and `CF-Connecting-IP` are only as trustworthy as
+the guarantee that every request came through Cloudflare. Production closes the direct path with
+Authenticated Origin Pulls: `deploy/cloudflare-origin-pulls.md`.
+
 ## Zero-downtime deploy
 
 PR#31 (`feature/zero-downtime-deploy`, 07-28). The server **signals clients on shutdown** with the

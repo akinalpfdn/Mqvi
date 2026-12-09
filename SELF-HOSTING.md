@@ -149,7 +149,9 @@ demo.example.com {
 
 Then `sudo systemctl reload caddy`.
 
-**Behind Cloudflare?** Also apply [deploy/caddy-real-client-ip.md](deploy/caddy-real-client-ip.md).
+**Behind Cloudflare?** Also apply [deploy/caddy-real-client-ip.md](deploy/caddy-real-client-ip.md) and
+[deploy/cloudflare-origin-pulls.md](deploy/cloudflare-origin-pulls.md), so nobody can skip Cloudflare and
+write its headers themselves.
 
 **Proxy on another host or in a container?** mqvi believes `X-Forwarded-For` only from the networks
 in `MQVI_TRUSTED_PROXIES` (default: loopback, which covers Caddy on the same machine). Add your
