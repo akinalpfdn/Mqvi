@@ -1,6 +1,7 @@
 package services
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -141,4 +142,77 @@ func TestKeepAliveInterval_HasAFloor(t *testing.T) {
 	if got := svc.keepAliveInterval(); got != "1000" {
 		t.Errorf("interval for a 2 s window = %q, want the 1000 ms floor", got)
 	}
+}
+
+// The whole keep-alive path at once (Review 2026-12-09: each part was tested alone while their
+// combination hung calls up). Both sides run the Android client's schedule — one attempt per
+// interval, a retry after a failure, a timeout of half an interval — against the real grace
+// window, on a bad network: every third attempt is lost and every fifth arrives after the
+// client gave up on it. The receiver's socket is dead, so only keep-alives hold the call, and
+// someone who knows the call id floods it with a wrong key all along. Scaled down: grace 400 ms.
+func TestKeepAlive_TwoSidesOnABadNetworkHoldTheCallAndOnlyThat(t *testing.T) {
+	const grace = 400 * time.Millisecond
+	interval := grace / 4 // KeepAliveIntervalFor without its 1 s floor, at test scale
+	timeout, retry := interval/2, interval/5
+
+	svc, hub := keyedCallService(grace)
+	svc.HandleSessionDisconnect("rcv", "rcv-sess", false)
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	side := func(key string) {
+		defer wg.Done()
+		attempt := 0
+		send := func() bool { // true when the client saw it succeed
+			attempt++
+			switch {
+			case attempt%3 == 0:
+				time.Sleep(timeout) // lost: never reaches the server
+				return false
+			case attempt%5 == 0:
+				time.Sleep(timeout) // reaches the server only after the client gave up
+				_ = svc.KeepCallAlive("x", key)
+				return false
+			default:
+				return svc.KeepCallAlive("x", key) == nil
+			}
+		}
+		tick := time.NewTicker(interval)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				if !send() {
+					time.Sleep(retry)
+					send()
+				}
+			}
+		}
+	}
+	wg.Add(3)
+	go side("caller-key")
+	go side("rcv-key")
+	go func() { // a flood with a known id and a wrong key
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = svc.KeepCallAlive("x", "guessed")
+			}
+		}
+	}()
+
+	time.Sleep(10 * grace)
+	alive := callExists(svc, "x")
+	close(stop)
+	wg.Wait()
+	if !alive {
+		t.Fatalf("the call ended while both sides kept it alive (events: %v)", hub.eventsFor("caller", ws.OpP2PCallEnd))
+	}
+
+	waitForEnd(t, hub, "caller") // keep-alives stopped: one window later it ends
 }

@@ -90,8 +90,7 @@ type RateLimiters struct {
 	ICE    *ratelimit.MessageRateLimiter
 	// Keyed call hang-ups, per IP: the route has no session to limit by.
 	Hangup *ratelimit.MessageRateLimiter
-	// Keyed call keep-alives from Android's native call engine: per call, and a broad per-IP ceiling.
-	AliveCall *ratelimit.MessageRateLimiter
+	// Keyed call keep-alives from Android's native call engine: a broad per-IP ceiling only.
 	AliveIP   *ratelimit.MessageRateLimiter
 	Discovery *ratelimit.MessageRateLimiter
 	// Screen-share token minting. Every call costs either a 4-hour JWT or an app_logs row, and
@@ -332,12 +331,14 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 	feedbackLimiter := ratelimit.NewMessageRateLimiter(2, 1*time.Minute, 30*time.Second) // 2 feedback per min, 30s cooldown
 	iceLimiter := ratelimit.NewMessageRateLimiter(20, 1*time.Minute, 30*time.Second)     // 20 ICE-server fetches per min, 30s cooldown
 	hangupLimiter := ratelimit.NewMessageRateLimiter(30, 1*time.Minute, 30*time.Second)  // 30 keyed hang-ups per min per IP
-	// Keyed keep-alives: a background Android DM call sends one every quarter of the 20 s grace
-	// window (12/min, up to ~24 with retries). The cap is per call, so callers behind one CGNAT or
-	// office IP do not starve each other; the per-IP cap is only a broad ceiling. Both cooldowns
-	// stay under the grace window, or a cooldown alone would hang up the call.
-	aliveCallLimiter := ratelimit.NewMessageRateLimiter(30, 1*time.Minute, 10*time.Second)
-	aliveIPLimiter := ratelimit.NewMessageRateLimiter(600, 1*time.Minute, 10*time.Second)
+	// Keyed keep-alives (POST /api/calls/{id}/alive). Each side of an Android DM call sends one per
+	// keep-alive interval (services.KeepAliveIntervalFor: a quarter of the grace window, 5 s by
+	// default) for the whole call, plus a retry per failed attempt. There is deliberately no
+	// per-call cap: both sides share a call id, and anyone who learns the id could fill the cap and
+	// hang the call up. A request with a wrong key costs one map lookup; floods are bounded by the
+	// handler's UUID check and this per-IP ceiling (~50 calls behind one address). The cooldown is
+	// one default interval, so a tripped ceiling costs at most a couple of keep-alives.
+	aliveIPLimiter := ratelimit.NewMessageRateLimiter(600, 1*time.Minute, 5*time.Second)
 	discoveryLimiter := ratelimit.NewMessageRateLimiter(60, 1*time.Minute, 10*time.Second) // 60 discovery browse/search/join per min per user
 	// Reports: 5 per 10 min per user. Cooldown equals the window on purpose — Allow restarts the
 	// window when a cooldown ends, so a shorter cooldown would make the real rate 5 per cooldown.
@@ -429,7 +430,6 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 		Report:          reportLimiter,
 		ICE:             iceLimiter,
 		Hangup:          hangupLimiter,
-		AliveCall:       aliveCallLimiter,
 		AliveIP:         aliveIPLimiter,
 		Discovery:       discoveryLimiter,
 		ScreenShare:     screenShareLimiter,

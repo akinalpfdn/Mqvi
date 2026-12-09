@@ -99,6 +99,8 @@ export interface CallMediaEngine {
   watchedMicrophone?(): WatchedMic;
   /** Speech levels of what is sent and received, for the speaking rings; the same engines only. */
   audioLevels?(): Promise<CallAudioLevels>;
+  /** How often to ask for them; each ask costs a stats report (and a native bridge call). */
+  readonly audioLevelPollMs?: number;
 }
 
 /** Linear 0–1 audio levels as WebRTC reports them; null where the browser reports none. */

@@ -1140,14 +1140,25 @@ func (s *p2pCallService) EndCallWithKey(callID, key string) error {
 // so two lost requests in a row still leave a live one inside the window. "" when there is no
 // window (a dead socket ends the call at once), and then no keep-alive is sent.
 func (s *p2pCallService) keepAliveInterval() string {
-	if s.graceWindow <= 0 {
+	interval := KeepAliveIntervalFor(s.graceWindow)
+	if interval <= 0 {
 		return ""
 	}
-	ms := s.graceWindow.Milliseconds() / 4
-	if ms < minKeepAliveMs {
-		ms = minKeepAliveMs
+	return strconv.FormatInt(interval.Milliseconds(), 10)
+}
+
+// KeepAliveIntervalFor is the one place the keep-alive interval comes from: a quarter of the grace
+// window, at least 1 s; 0 when there is no window. Every number around /alive derives from it —
+// the client's timeout (half of it) and retry, the per-IP ceiling's cooldown.
+func KeepAliveIntervalFor(grace time.Duration) time.Duration {
+	if grace <= 0 {
+		return 0
 	}
-	return strconv.FormatInt(ms, 10)
+	interval := grace / 4
+	if interval < minKeepAliveInterval {
+		interval = minKeepAliveInterval
+	}
+	return interval
 }
 
 // withKeepAlive adds the keep-alive interval to an event that carries an end key.
@@ -1158,8 +1169,8 @@ func (s *p2pCallService) withKeepAlive(data map[string]string) map[string]string
 	return data
 }
 
-// minKeepAliveMs bounds the interval for a very short configured grace window.
-const minKeepAliveMs = 1000
+// minKeepAliveInterval bounds the interval for a very short configured grace window.
+const minKeepAliveInterval = time.Second
 
 // KeepCallAlive is native media saying it still runs while its page's socket is gone: Android
 // freezes a page in the background, and the frozen page's socket dies while the call goes on. The

@@ -111,7 +111,7 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		VoiceMessage:      handlers.NewVoiceMessageHandler(svcs.VoiceMessage, svcs.UploadPipeline, urlSigner, limiters.Message, cfg.Upload.MaxSize),
 		ICEServer:         handlers.NewICEServerHandler(svcs.TURN, svcs.P2PCall, limiters.ICE),
 		P2PHangup:         handlers.NewP2PHangupHandler(svcs.P2PCall, limiters.Hangup),
-		P2PAlive:          handlers.NewP2PAliveHandler(svcs.P2PCall, limiters.AliveCall, limiters.AliveIP),
+		P2PAlive:          handlers.NewP2PAliveHandler(svcs.P2PCall, limiters.AliveIP),
 		PushToken:         handlers.NewPushTokenHandler(svcs.PushToken),
 		Session:           handlers.NewSessionHandler(svcs.Session, limiters.SessionRevoke),
 		WS:                ws.NewHandler(hub, svcs.Auth, nil, svcs.Voice, repos.User, repos.Server, svcs.ServerMute, svcs.ChannelMute, urlSigner),

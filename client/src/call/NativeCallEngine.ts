@@ -22,6 +22,8 @@ import { DISCONNECT_GRACE_MS, IceRecovery } from "./IceRecovery";
 
 export class NativeCallEngine implements CallMediaEngine {
   readonly rendersVideoNatively = true;
+  /** Each poll is a bridge call and a full native stats report; the speaking hold covers 250 ms. */
+  readonly audioLevelPollMs = 250;
 
   private readonly events: CallEngineEvents;
   private readonly handles: PluginListenerHandle[] = [];
