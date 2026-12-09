@@ -200,17 +200,17 @@ function rememberEnded(
   return next;
 }
 
-/**
- * Whether a broadcast's "who did this" names another running app. The instance survives a
- * reconnect; the session does not, so this app's own accept from its old socket would otherwise
- * read as a stranger's. The session is the fallback for a server that sends no instance.
- */
 /** The server's keep-alive interval, a string on the wire; undefined when absent or unusable. */
 export function keepAliveMsOf(raw: string | undefined): number | undefined {
   const ms = Number(raw);
   return Number.isFinite(ms) && ms > 0 ? ms : undefined;
 }
 
+/**
+ * Whether a broadcast's "who did this" names another running app. The instance survives a
+ * reconnect; the session does not, so this app's own accept from its old socket would otherwise
+ * read as a stranger's. The session is the fallback for a server that sends no instance.
+ */
 function namesAnotherApp(session: string | undefined, instance: string | undefined, mySession: string | null): boolean {
   if (instance) return instance !== INSTANCE_ID;
   return session !== undefined && session !== mySession;

@@ -90,8 +90,9 @@ type RateLimiters struct {
 	ICE    *ratelimit.MessageRateLimiter
 	// Keyed call hang-ups, per IP: the route has no session to limit by.
 	Hangup *ratelimit.MessageRateLimiter
-	// Keyed call keep-alives from Android's native call engine, per IP.
-	Alive     *ratelimit.MessageRateLimiter
+	// Keyed call keep-alives from Android's native call engine: per call, and a broad per-IP ceiling.
+	AliveCall *ratelimit.MessageRateLimiter
+	AliveIP   *ratelimit.MessageRateLimiter
 	Discovery *ratelimit.MessageRateLimiter
 	// Screen-share token minting. Every call costs either a 4-hour JWT or an app_logs row, and
 	// nothing else bounded it.
@@ -325,13 +326,18 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 	// 15 messages per 7 s, then a 15 s cooldown. 5 per 5 s was easy to trip in an ordinary quick
 	// back-and-forth (user decision, 2026-10-22); a flood still stops at about two a second.
 	messageLimiter := ratelimit.NewMessageRateLimiter(15, 7*time.Second, 15*time.Second)
-	registerLimiter := ratelimit.NewLoginRateLimiter(3, 10*time.Minute)                    // 3 registrations per 10 min per IP
-	forgotPwdLimiter := ratelimit.NewLoginRateLimiter(3, 5*time.Minute)                    // 3 forgot-password per 5 min per IP
-	resetPwdLimiter := ratelimit.NewLoginRateLimiter(5, 5*time.Minute)                     // 5 reset attempts per 5 min per IP
-	feedbackLimiter := ratelimit.NewMessageRateLimiter(2, 1*time.Minute, 30*time.Second)   // 2 feedback per min, 30s cooldown
-	iceLimiter := ratelimit.NewMessageRateLimiter(20, 1*time.Minute, 30*time.Second)       // 20 ICE-server fetches per min, 30s cooldown
-	hangupLimiter := ratelimit.NewMessageRateLimiter(30, 1*time.Minute, 30*time.Second)    // 30 keyed hang-ups per min per IP
-	aliveLimiter := ratelimit.NewMessageRateLimiter(60, 1*time.Minute, 30*time.Second)     // keyed keep-alives per IP: one call sends 6 per min
+	registerLimiter := ratelimit.NewLoginRateLimiter(3, 10*time.Minute)                  // 3 registrations per 10 min per IP
+	forgotPwdLimiter := ratelimit.NewLoginRateLimiter(3, 5*time.Minute)                  // 3 forgot-password per 5 min per IP
+	resetPwdLimiter := ratelimit.NewLoginRateLimiter(5, 5*time.Minute)                   // 5 reset attempts per 5 min per IP
+	feedbackLimiter := ratelimit.NewMessageRateLimiter(2, 1*time.Minute, 30*time.Second) // 2 feedback per min, 30s cooldown
+	iceLimiter := ratelimit.NewMessageRateLimiter(20, 1*time.Minute, 30*time.Second)     // 20 ICE-server fetches per min, 30s cooldown
+	hangupLimiter := ratelimit.NewMessageRateLimiter(30, 1*time.Minute, 30*time.Second)  // 30 keyed hang-ups per min per IP
+	// Keyed keep-alives: a background Android DM call sends one every quarter of the 20 s grace
+	// window (12/min, up to ~24 with retries). The cap is per call, so callers behind one CGNAT or
+	// office IP do not starve each other; the per-IP cap is only a broad ceiling. Both cooldowns
+	// stay under the grace window, or a cooldown alone would hang up the call.
+	aliveCallLimiter := ratelimit.NewMessageRateLimiter(30, 1*time.Minute, 10*time.Second)
+	aliveIPLimiter := ratelimit.NewMessageRateLimiter(600, 1*time.Minute, 10*time.Second)
 	discoveryLimiter := ratelimit.NewMessageRateLimiter(60, 1*time.Minute, 10*time.Second) // 60 discovery browse/search/join per min per user
 	// Reports: 5 per 10 min per user. Cooldown equals the window on purpose — Allow restarts the
 	// window when a cooldown ends, so a shorter cooldown would make the real rate 5 per cooldown.
@@ -423,7 +429,8 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 		Report:          reportLimiter,
 		ICE:             iceLimiter,
 		Hangup:          hangupLimiter,
-		Alive:           aliveLimiter,
+		AliveCall:       aliveCallLimiter,
+		AliveIP:         aliveIPLimiter,
 		Discovery:       discoveryLimiter,
 		ScreenShare:     screenShareLimiter,
 		ScreenShareStop: screenShareStopLimiter,

@@ -36,7 +36,6 @@ function same(a: Rect, b: Rect): boolean {
   );
 }
 
-/** Samples per side of each box; denser catches smaller overlays. */
 /**
  * Occlusion sampling: a point every SAMPLE_STEP, spread thinner on a big feed so the work per
  * pass stays bounded. A fixed 5x5 grid sampled a phone-sized feed every 75-200px, and anything

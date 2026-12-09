@@ -66,8 +66,10 @@ class P2PCallEngine(
         fun onLocalVideoTrack(track: VideoTrack?)
     }
 
-    /** The page running the call, and what this side needs to hang up without it. */
-    /** [keepAliveMs] comes from the server with the key; null means no keep-alives (no /alive there). */
+    /**
+     * The page running the call, and what this side needs to hang up without it. [keepAliveMs]
+     * comes from the server with the key; null means no keep-alives (no /alive there).
+     */
     data class Owner(
         val callId: String,
         val instanceId: String?,
