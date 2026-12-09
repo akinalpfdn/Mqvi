@@ -13,7 +13,8 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Tells the server the call's media still runs (POST /api/calls/{id}/alive). In the background
  * Android freezes the page and its socket dies; the server ends a call one grace window after its
- * socket unless these keep coming. The interval comes from the server: a quarter of that window.
+ * socket unless these keep coming, and ignores them while the socket is alive. The interval comes
+ * from the server: a quarter of that window.
  *
  * Every attempt runs on its own, so a request stuck in DNS or a slow network never delays the next
  * one, and a failed attempt is retried at once instead of waiting a whole interval: one or two lost
@@ -31,10 +32,14 @@ class CallKeepAlive(
     data class Target(val callId: String, val key: String, val serverUrl: String)
 
     @Volatile private var ticker: Job? = null
+    private var running: Pair<Target, Long>? = null
     private val inFlight = AtomicInteger(0)
 
+    /** Restarts only for a different call, key or interval: the engine calls this on every change. */
     fun start(target: Target, intervalMs: Long) {
+        if (running == target to intervalMs && ticker?.isActive == true) return
         stop()
+        running = target to intervalMs
         ticker = scope.launch {
             while (isActive) {
                 attempt(target, intervalMs, retryOnFailure = true)
@@ -46,6 +51,7 @@ class CallKeepAlive(
     fun stop() {
         ticker?.cancel()
         ticker = null
+        running = null
     }
 
     private fun attempt(target: Target, intervalMs: Long, retryOnFailure: Boolean) {

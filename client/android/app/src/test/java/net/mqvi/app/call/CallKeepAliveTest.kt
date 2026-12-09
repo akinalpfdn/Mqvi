@@ -79,4 +79,23 @@ class CallKeepAliveTest {
 
         assertEquals(listOf(0L), sent)
     }
+
+    // The engine re-applies on every foreground change; that must not restart the schedule.
+    @Test
+    fun `should keep its schedule when started again for the same call`() = runTest {
+        val sent = mutableListOf<Long>()
+        val keepAlive = CallKeepAlive(backgroundScope, StandardTestDispatcher(testScheduler)) { _, _ ->
+            sent += testScheduler.currentTime
+            204
+        }
+
+        keepAlive.start(target, 5_000)
+        runCurrent()
+        advanceTimeBy(2_000)
+        keepAlive.start(target, 5_000)
+        runCurrent()
+        advanceTimeBy(3_001)
+
+        assertEquals(listOf(0L, 5_000L), sent)
+    }
 }

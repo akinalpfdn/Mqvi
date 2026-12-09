@@ -4,6 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertFalse
 import java.nio.ByteOrder
 
 class MicProcessorTest {
@@ -106,5 +109,52 @@ class MicProcessorTest {
         processor.processAudio(1, 160, buffer(FloatArray(160) { 1000f }))
 
         assertEquals(0, made.single().frames)
+    }
+
+    // Review 2026-12-09: release() ran on the main thread while a frame could still be inside the
+    // engine (rnnoise_destroy / gtcrn_destroy under a running process call is a native crash).
+    @Test
+    fun `should not close the engine while a frame is inside it`() {
+        val entered = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        var closedWhileProcessing = false
+        lateinit var engine: Denoiser
+        engine = object : Denoiser {
+            var closed = false
+            override val frameSize = 480
+            override fun process(frame: FloatArray) {
+                entered.countDown()
+                proceed.await(2, TimeUnit.SECONDS)
+                closedWhileProcessing = closed
+            }
+            override fun close() { closed = true }
+        }
+        val processor = MicProcessor { engine }
+        processor.update(NoiseReduction.STANDARD, sensitivity = 100, inputVolume = 100)
+
+        val audio = Thread { processor.processAudio(3, 160, buffer(FloatArray(480))) }.apply { start() }
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        val main = Thread { processor.release() }.apply { start() }
+        Thread.sleep(100)
+        proceed.countDown()
+        audio.join(2_000)
+        main.join(2_000)
+
+        assertFalse("engine closed under a running frame", closedWhileProcessing)
+    }
+
+    @Test
+    fun `should pass frames through untouched after release, making no new engine`() {
+        val made = mutableListOf<FakeDenoiser>()
+        val processor = MicProcessor { mode -> FakeDenoiser(mode).also { made += it } }
+        processor.update(NoiseReduction.STANDARD, sensitivity = 100, inputVolume = 100)
+        processor.processAudio(3, 160, buffer(FloatArray(480)))
+        processor.release()
+
+        val frame = buffer(FloatArray(480) { 1000f })
+        processor.processAudio(3, 160, frame)
+
+        assertEquals(1, made.size)
+        assertEquals(1000f, read(frame)[0])
     }
 }

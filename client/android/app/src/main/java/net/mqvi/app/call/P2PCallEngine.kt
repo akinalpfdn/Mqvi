@@ -392,13 +392,18 @@ class P2PCallEngine(
         applyKeepAlive()
     }
 
-    /** In the background only, where the page freezes; only for a call with media and its key. */
+    /**
+     * For the whole call, not only in the background: a page woken in front of a socket that died
+     * while it was frozen can take ~30 s to notice and reclaim the call, longer than the server's
+     * window. The server ignores keep-alives while the socket is alive. Only for a call with media
+     * and its key.
+     */
     private fun applyKeepAlive() {
         val current = owner
         val key = current?.endKey
         val serverUrl = current?.serverUrl
         val interval = current?.keepAliveMs
-        if (isInForeground || pc == null || key == null || serverUrl == null || interval == null) {
+        if (pc == null || key == null || serverUrl == null || interval == null) {
             keepAlive.stop()
             return
         }

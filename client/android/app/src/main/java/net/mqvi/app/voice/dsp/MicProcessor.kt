@@ -12,8 +12,10 @@ import java.nio.FloatBuffer
  * capture as full-band floats in 16-bit range (webrtc-sdk ExternalAudioProcessor::Process: 480
  * samples at 48 kHz).
  *
- * Settings come from the page on the main thread through volatiles and apply from the next frame;
- * the denoiser is created and closed on the audio thread only.
+ * Settings come from the page on the main thread through volatiles and apply from the next frame.
+ * The denoiser is created and swapped on the audio thread; [release] closes it from the main thread
+ * under the same lock as a frame, so a frame still running (an audio thread that outlived the
+ * device module's join timeout) never meets a destroyed engine.
  */
 class MicProcessor(
     private val createDenoiser: (NoiseReduction) -> Denoiser? = ::defaultDenoiser,
@@ -22,6 +24,10 @@ class MicProcessor(
     @Volatile private var mode = NoiseReduction.OFF
     @Volatile private var gain = 1f
     @Volatile private var threshold = 0f
+
+    private val lock = Any()
+    // Under [lock]: once released, frames pass through and no engine is made again.
+    private var released = false
 
     // Audio thread only.
     private var sampleRate = 48_000
@@ -53,7 +59,8 @@ class MicProcessor(
         gate.reset()
     }
 
-    override fun processAudio(numBands: Int, numFrames: Int, buffer: ByteBuffer) {
+    override fun processAudio(numBands: Int, numFrames: Int, buffer: ByteBuffer): Unit = synchronized(lock) {
+        if (released) return
         val floats = floatView(buffer)
         val count = floats.remaining()
         if (count == 0) return
@@ -73,8 +80,9 @@ class MicProcessor(
         floats.position(start)
     }
 
-    /** Closes the denoiser; call when the room that owns this processor is released. */
-    fun release() {
+    /** Closes the denoiser for good; call when the engine that owns this processor goes away. */
+    fun release(): Unit = synchronized(lock) {
+        released = true
         denoiser?.close()
         denoiser = null
         denoiserMode = NoiseReduction.OFF
