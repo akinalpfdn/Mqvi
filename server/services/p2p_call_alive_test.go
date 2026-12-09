@@ -99,3 +99,46 @@ func TestKeepCallAlive_LeavesANativeCeilingAlone(t *testing.T) {
 		t.Errorf("the caller was told the call ended (%d)", n)
 	}
 }
+
+// The interval reaches the app with its key: a quarter of the grace window, so one or two lost
+// requests on a mobile network still leave a live one inside the window (review, 2026-12-09:
+// a fixed 10 s client interval against a 20 s window dropped the call on one failed request).
+func TestKeepAliveInterval_TravelsWithEveryEndKey(t *testing.T) {
+	svc, hub, _ := ringingCallService()
+	svc.graceWindow = 20 * time.Second
+	svc.activeCalls["x"].CallerEndKey = "caller-key"
+
+	if err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "x"); err != nil {
+		t.Fatalf("AcceptCall: %v", err)
+	}
+	accept := hub.eventsFor("rcv", ws.OpP2PCallAccept)
+	if got := accept[0].Data.(map[string]string)["keep_alive_ms"]; got != "5000" {
+		t.Errorf("accept carried keep_alive_ms %q, want 5000", got)
+	}
+
+	state := *svc.activeCalls["x"]
+	svc.sendCallState("caller", "x", &state)
+	replies := hub.eventsFor("caller", ws.OpP2PCallAccept)
+	if got := replies[len(replies)-1].Data.(map[string]string)["keep_alive_ms"]; got != "5000" {
+		t.Errorf("state reply carried keep_alive_ms %q, want 5000", got)
+	}
+}
+
+// No window means a dead socket ends the call at once: nothing to keep alive.
+func TestKeepAliveInterval_AbsentWithoutAGraceWindow(t *testing.T) {
+	svc, hub, _ := ringingCallService()
+	svc.graceWindow = 0
+	if err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "x"); err != nil {
+		t.Fatalf("AcceptCall: %v", err)
+	}
+	if got, ok := hub.eventsFor("rcv", ws.OpP2PCallAccept)[0].Data.(map[string]string)["keep_alive_ms"]; ok {
+		t.Errorf("keep_alive_ms %q sent with no grace window", got)
+	}
+}
+
+func TestKeepAliveInterval_HasAFloor(t *testing.T) {
+	svc, _ := activeCallService(2 * time.Second)
+	if got := svc.keepAliveInterval(); got != "1000" {
+		t.Errorf("interval for a 2 s window = %q, want the 1000 ms floor", got)
+	}
+}

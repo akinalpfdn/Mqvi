@@ -24,6 +24,9 @@ import io.livekit.android.room.track.TrackPublication
 import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CancellationException
 import livekit.LivekitModels
+import livekit.org.webrtc.FrameCryptor
+import livekit.org.webrtc.FrameCryptorAlgorithm
+import livekit.org.webrtc.FrameCryptorFactory
 import net.mqvi.app.voice.dsp.MicProcessor
 import net.mqvi.app.voice.dsp.NoiseReduction
 import kotlinx.coroutines.CoroutineScope
@@ -76,6 +79,8 @@ class VoiceEngine(
     // The page's mic switch. A server mute takes the publish permission away; when it comes back the
     // mic is turned on again from this, as the web does on ParticipantPermissionsChanged.
     private var micWanted = false
+    // Our cryptors on encrypted shares, by publication sid (decryptOnly).
+    private val decryptors = HashMap<String, FrameCryptor>()
     // The room whose connect() is still running: a mic switch meanwhile is only recorded, and
     // connect publishes what is wanted once it is in.
     private var connecting: Room? = null
@@ -249,6 +254,7 @@ class VoiceEngine(
         roomEvents?.cancel()
         roomEvents = null
         forgetScreenShares()
+        dropDecryptors()
         old.disconnect()
         old.release()
     }
@@ -283,6 +289,7 @@ class VoiceEngine(
                 }
             }
             is RoomEvent.TrackUnsubscribed -> {
+                dropDecryptor(event.publications.sid)
                 if (event.publications.source != Track.Source.SCREEN_SHARE) return
                 val userId = userIdOf(event.participant) ?: return
                 if (shareVideos[userId] === event.track) {
@@ -308,6 +315,7 @@ class VoiceEngine(
                 val events = roomEvents
                 roomEvents = null
                 forgetScreenShares()
+                dropDecryptors()
                 listener.onDisconnected(event.error?.message ?: event.reason.name)
                 // Not from inside this room's own event collection.
                 scope.launch { eventRoom.release() }
@@ -342,14 +350,33 @@ class VoiceEngine(
     private fun decryptOnly(eventRoom: Room, event: RoomEvent.TrackSubscribed) {
         val manager = eventRoom.e2eeManager ?: return
         if (event.publication.encryptionType == LivekitModels.Encryption.Type.NONE) return
-        // The room already gave this receiver a cryptor, off; it is replaced by one that is on.
+        val identity = event.participant.identity?.value ?: return
+        val receiver = LiveKitInternals.receiverOf(event.track) ?: return
+        // The room already gave this receiver one of the manager's cryptors, off. It is replaced by
+        // one of ours: since 2.31.0 every write of `manager.enabled` reaches all of the manager's
+        // cryptors at once, so switching one on through it switched it off again with the rest.
         manager.removeSubscribedTrack(event.track, event.publication, event.participant, eventRoom)
-        manager.enabled = true
-        try {
-            manager.addSubscribedTrack(event.track, event.publication, event.participant, eventRoom)
-        } finally {
-            manager.enabled = false
-        }
+        val cryptor = FrameCryptorFactory.createFrameCryptorForRtpReceiver(
+            manager.peerConnectionFactory,
+            receiver,
+            identity,
+            FrameCryptorAlgorithm.AES_GCM,
+            manager.keyProvider.rtcKeyProvider,
+        )
+        cryptor.keyIndex = manager.keyProvider.getLatestKeyIndex(identity)
+        cryptor.isEnabled = true
+        decryptors.remove(event.publication.sid)?.dispose()
+        decryptors[event.publication.sid] = cryptor
+    }
+
+    /** Before its receiver goes (unsubscribed) or its factory goes (room released). */
+    private fun dropDecryptor(publicationSid: String) {
+        decryptors.remove(publicationSid)?.dispose()
+    }
+
+    private fun dropDecryptors() {
+        decryptors.values.forEach { it.dispose() }
+        decryptors.clear()
     }
 
     // Each setSubscribed is a signal message, so a change touches only the sources it is about.

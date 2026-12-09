@@ -166,6 +166,7 @@ export type P2PCallStore = {
     accepted_by?: string;
     accepted_by_instance?: string;
     end_key?: string;
+    keep_alive_ms?: string;
   }) => void;
   handleCallDecline: (data: { call_id: string; reason?: string; declined_by?: string }) => void;
   handleCallEnd: (data: { call_id: string; reason?: string; ended_by?: string }) => void;
@@ -204,6 +205,12 @@ function rememberEnded(
  * reconnect; the session does not, so this app's own accept from its old socket would otherwise
  * read as a stranger's. The session is the fallback for a server that sends no instance.
  */
+/** The server's keep-alive interval, a string on the wire; undefined when absent or unusable. */
+export function keepAliveMsOf(raw: string | undefined): number | undefined {
+  const ms = Number(raw);
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+}
+
 function namesAnotherApp(session: string | undefined, instance: string | undefined, mySession: string | null): boolean {
   if (instance) return instance !== INSTANCE_ID;
   return session !== undefined && session !== mySession;
@@ -536,7 +543,13 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     if (!engine) return;
 
     try {
-      await engine.start({ callId, callType: activeCall.call_type, isCaller, endKey: activeCall.end_key });
+      await engine.start({
+        callId,
+        callType: activeCall.call_type,
+        isCaller,
+        endKey: activeCall.end_key,
+        keepAliveMs: keepAliveMsOf(activeCall.keep_alive_ms),
+      });
     } catch (err) {
       endCallThatFailedToStart(callId, err);
     }
@@ -625,8 +638,8 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     if (activeCall.status === "active") {
       // Only the key can be new: a state reply after a lost confirmation carries it.
       if (data.end_key && !activeCall.end_key) {
-        set({ activeCall: { ...activeCall, end_key: data.end_key } });
-        get().engine?.setEndKey(data.end_key);
+        set({ activeCall: { ...activeCall, end_key: data.end_key, keep_alive_ms: data.keep_alive_ms } });
+        get().engine?.setEndKey(data.end_key, keepAliveMsOf(data.keep_alive_ms));
       }
       return;
     }
@@ -645,11 +658,16 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     }
 
     set({
-      activeCall: { ...activeCall, status: "active", end_key: data.end_key ?? activeCall.end_key },
+      activeCall: {
+        ...activeCall,
+        status: "active",
+        end_key: data.end_key ?? activeCall.end_key,
+        keep_alive_ms: data.end_key ? data.keep_alive_ms : activeCall.keep_alive_ms,
+      },
       incomingCall: null,
     });
     // An offer that beat this accept already started the engine, without the key.
-    if (data.end_key) get().engine?.setEndKey(data.end_key);
+    if (data.end_key) get().engine?.setEndKey(data.end_key, keepAliveMsOf(data.keep_alive_ms));
 
     // Start duration timer
     const interval = setInterval(() => {

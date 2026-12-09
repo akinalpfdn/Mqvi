@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useAudioDeviceStore } from "../../stores/audioDeviceStore";
+import { usesNativeVoice } from "../../utils/nativePlugins";
 
 type DeviceOption = {
   deviceId: string;
@@ -56,13 +57,19 @@ function AudioDevicePopup({ kind, anchorEl, onClose }: AudioDevicePopupProps) {
   const setMicSensitivity = useVoiceStore((s) => s.setMicSensitivity);
   const openSettings = useSettingsStore((s) => s.openSettings);
 
+  // The mobile apps' voice and calls run in native engines that do not take the page's device
+  // choice; listing devices here would offer a switch that changes nothing.
+  const devicesHandledNatively = usesNativeVoice();
+
   const selectedDevice = kind === "input" ? inputDevice : outputDevice;
   const setDevice = kind === "input" ? setInputDevice : setOutputDevice;
 
   // Read from the app's list; during a call, opening the picker lists nothing.
+  // Not in the mobile apps: naming the mics opens one in the page, beside the native call's.
   useEffect(() => {
+    if (devicesHandledNatively) return;
     void useAudioDeviceStore.getState().ensureListed(kind === "input");
-  }, [kind]);
+  }, [kind, devicesHandledNatively]);
 
   const devices: DeviceOption[] = useMemo(
     () =>
@@ -192,6 +199,7 @@ function AudioDevicePopup({ kind, anchorEl, onClose }: AudioDevicePopupProps) {
       style={{ top: pos.top, left: pos.left, transform: "translateY(-100%)" }}
     >
       {/* Device header — click to expand submenu */}
+      {!devicesHandledNatively && (
       <button
         className="adp-device-header"
         onClick={() => setShowDeviceList(!showDeviceList)}
@@ -212,9 +220,10 @@ function AudioDevicePopup({ kind, anchorEl, onClose }: AudioDevicePopupProps) {
           <path d="M9 6l6 6-6 6" />
         </svg>
       </button>
+      )}
 
       {/* Side-expanding device submenu */}
-      {showDeviceList && (
+      {!devicesHandledNatively && showDeviceList && (
         <div className={`adp-submenu ${listSide}`}>
           {devices.map((d) => {
             const isDefault = d.deviceId === "default" || d.deviceId === "";
@@ -237,7 +246,7 @@ function AudioDevicePopup({ kind, anchorEl, onClose }: AudioDevicePopupProps) {
         </div>
       )}
 
-      <div className="adp-divider" />
+      {!devicesHandledNatively && <div className="adp-divider" />}
 
       {/* Volume slider */}
       <div className="adp-section">

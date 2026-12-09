@@ -14,6 +14,7 @@ const { plugin, listeners, fetchIceServersForRecovery, fetchIceServers } = vi.ho
       addIceCandidate: vi.fn(async () => {}),
       setMicEnabled: vi.fn(async () => {}),
       setRemoteVolume: vi.fn(async () => {}),
+      setDeafened: vi.fn(async () => {}),
       setIceServers: vi.fn(async () => {}),
       switchCamera: vi.fn(async (): Promise<{ facing: "front" | "back" }> => ({ facing: "front" })),
       restartIce: vi.fn(async () => {}),
@@ -254,6 +255,36 @@ describe("native engine start", () => {
   it("should tell the plugin which page instance runs the call", async () => {
     await engineFor(true);
     expect(plugin.start).toHaveBeenCalledWith(expect.objectContaining({ instanceId: INSTANCE_ID }));
+  });
+
+  // Mute pressed while the ICE servers load or voice lets go of the audio: Android's start begins a
+  // fresh call and drops what the plugin was told before it. The UI said muted, the mic was live.
+  it("should carry a mute, deafen and volume set before start into start", async () => {
+    const engine = new NativeCallEngine(events());
+    engine.setMicEnabled(false);
+    engine.setDeafened(true);
+    engine.setRemoteVolume(40);
+    await engine.start({ callId: "c1", callType: "voice", isCaller: true });
+    expect(plugin.start).toHaveBeenCalledWith(
+      expect.objectContaining({ micEnabled: false, deafened: true, remoteVolume: 40 }),
+    );
+  });
+
+  // The server's interval rides with the key; without it Android sends no keep-alives.
+  it("should hand the server's keep-alive interval to the plugin with the key", async () => {
+    const engine = new NativeCallEngine(events());
+    await engine.start({ callId: "c1", callType: "voice", isCaller: true, endKey: "k", keepAliveMs: 5000 });
+    expect(plugin.start).toHaveBeenCalledWith(expect.objectContaining({ endKey: "k", keepAliveMs: 5000 }));
+
+    engine.setEndKey("k2", 4000);
+    expect(plugin.setOwner).toHaveBeenLastCalledWith(expect.objectContaining({ callId: "c1", endKey: "k2", keepAliveMs: 4000 }));
+  });
+
+  it("should start with the mic on and nothing deafened when nothing was set", async () => {
+    await engineFor(false);
+    expect(plugin.start).toHaveBeenCalledWith(
+      expect.objectContaining({ micEnabled: true, deafened: false, remoteVolume: 100 }),
+    );
   });
 });
 

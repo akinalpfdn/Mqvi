@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"sync"
 	"time"
 
@@ -436,6 +437,7 @@ func (s *p2pCallService) InitiateCall(callerID, sessionID, instanceID, deviceID,
 	callerCopy.InitiatedBy = sessionID
 	callerCopy.InitiatedByInstance = instanceID
 	callerCopy.EndKey = announced.CallerEndKey
+	callerCopy.KeepAliveMs = s.keepAliveInterval()
 	s.hub.BroadcastToUser(callerID, ws.Event{
 		Op:   ws.OpP2PCallInitiate,
 		Data: callerCopy,
@@ -547,12 +549,12 @@ func (s *p2pCallService) AcceptCall(userID, sessionID, instanceID, deviceID, cal
 	// caller's offer alongside the winner (signalling is user-wide too).
 	s.hub.BroadcastToUser(userID, ws.Event{
 		Op: ws.OpP2PCallAccept,
-		Data: map[string]string{
+		Data: s.withKeepAlive(map[string]string{
 			"call_id":              callID,
 			"accepted_by":          sessionID,
 			"accepted_by_instance": instanceID,
 			"end_key":              receiverKey,
-		},
+		}),
 	})
 
 	// Sibling devices with no live WS are still ringing on the incoming-call push alone.
@@ -1092,6 +1094,7 @@ func (s *p2pCallService) sendCallState(userID, callID string, call *models.P2PCa
 		}
 		if key != "" {
 			data["end_key"] = key
+			s.withKeepAlive(data)
 		}
 		s.hub.BroadcastToUser(userID, ws.Event{Op: ws.OpP2PCallAccept, Data: data})
 	}
@@ -1132,6 +1135,31 @@ func (s *p2pCallService) EndCallWithKey(callID, key string) error {
 	}
 	return s.endCall(userID, instanceID, "", callID, true)
 }
+
+// keepAliveInterval is how often a native call engine posts /alive: a quarter of the grace window,
+// so two lost requests in a row still leave a live one inside the window. "" when there is no
+// window (a dead socket ends the call at once), and then no keep-alive is sent.
+func (s *p2pCallService) keepAliveInterval() string {
+	if s.graceWindow <= 0 {
+		return ""
+	}
+	ms := s.graceWindow.Milliseconds() / 4
+	if ms < minKeepAliveMs {
+		ms = minKeepAliveMs
+	}
+	return strconv.FormatInt(ms, 10)
+}
+
+// withKeepAlive adds the keep-alive interval to an event that carries an end key.
+func (s *p2pCallService) withKeepAlive(data map[string]string) map[string]string {
+	if interval := s.keepAliveInterval(); interval != "" {
+		data["keep_alive_ms"] = interval
+	}
+	return data
+}
+
+// minKeepAliveMs bounds the interval for a very short configured grace window.
+const minKeepAliveMs = 1000
 
 // KeepCallAlive is native media saying it still runs while its page's socket is gone: Android
 // freezes a page in the background, and the frozen page's socket dies while the call goes on. The

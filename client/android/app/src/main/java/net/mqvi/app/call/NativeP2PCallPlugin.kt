@@ -67,12 +67,27 @@ class NativeP2PCallPlugin : Plugin(), P2PCallEngine.Listener {
             call.reject("callId is required")
             return
         }
-        val owner = P2PCallEngine.Owner(callId, call.getString("instanceId"), call.getString("endKey"), call.getString("serverUrl"))
+        val owner = P2PCallEngine.Owner(
+            callId,
+            call.getString("instanceId"),
+            call.getString("endKey"),
+            call.getString("serverUrl"),
+            keepAliveMsOf(call),
+        )
         val isCaller = call.getBoolean("isCaller") ?: false
         val wantsVideo = call.getString("callType") == "video"
         val iceServers = iceServers(call.getArray("iceServers"))
+        val micEnabled = call.getBoolean("micEnabled")
+        val deafened = call.getBoolean("deafened")
+        val remoteVolume = call.getDouble("remoteVolume")
         scope.launch {
-            val start = PendingStart(engine.claim(owner), isCaller, wantsVideo, iceServers)
+            val gen = engine.claim(owner)
+            // claim starts from a clean call; the page's switches for this one, possibly pressed
+            // before start crossed the bridge, come with it.
+            micEnabled?.let(engine::setMicEnabled)
+            deafened?.let(engine::setDeafened)
+            remoteVolume?.let(engine::setRemoteVolume)
+            val start = PendingStart(gen, isCaller, wantsVideo, iceServers)
             pendingStart = start
             // Only the capturer needs the camera; audio is not held back by a camera prompt.
             val missing = listOfNotNull(
@@ -293,10 +308,15 @@ class NativeP2PCallPlugin : Plugin(), P2PCallEngine.Listener {
         val callId = call.getString("callId") ?: return call.reject("callId is required")
         val instanceId = call.getString("instanceId")
         val endKey = call.getString("endKey")
+        val keepAliveMs = keepAliveMsOf(call)
         scope.launch {
-            if (engine.setOwner(callId, instanceId, endKey)) call.resolve() else call.reject("call no longer active")
+            if (engine.setOwner(callId, instanceId, endKey, keepAliveMs)) call.resolve() else call.reject("call no longer active")
         }
     }
+
+    /** The server's interval; absent or unusable means no keep-alives. */
+    private fun keepAliveMsOf(call: PluginCall): Long? =
+        call.getDouble("keepAliveMs")?.toLong()?.takeIf { it > 0 }
 
     /** Called at page load: a reload keeps this plugin, so a call the old page ran is ended here. */
     @PluginMethod
@@ -368,7 +388,9 @@ class NativeP2PCallPlugin : Plugin(), P2PCallEngine.Listener {
     /** The app is going away with the call: nobody is left to hang it up but this side. */
     override fun handleOnDestroy() {
         engine.discardOrphan()
+        // Renderers go before the GL context the engine releases next.
         surface.teardown()
+        engine.release()
         scope.cancel()
         super.handleOnDestroy()
     }

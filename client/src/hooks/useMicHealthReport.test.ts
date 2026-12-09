@@ -2,6 +2,14 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 
 vi.mock("@capacitor/app", () => ({ App: { getInfo: vi.fn() } }));
+const capacitor = vi.hoisted(() => ({ native: false, platform: "web" }));
+vi.mock("@capacitor/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@capacitor/core")>();
+  return {
+    ...actual,
+    Capacitor: { ...actual.Capacitor, isNativePlatform: () => capacitor.native, getPlatform: () => capacitor.platform },
+  };
+});
 
 import { currentMicIntent, mayPublishMic, micPlatform, readMicProbe } from "./useMicHealthReport";
 import { MicHealthTracker } from "../audio/micHealth";
@@ -60,6 +68,18 @@ describe("micPlatform", () => {
 
   it("should be web in a browser", () => {
     expect(micPlatform()).toBe("web");
+  });
+
+  // Android voice moved to a native engine: the page's watcher never sees its mic, and claiming
+  // "android" made Phase 217's dead-mic data from Android stop without saying so.
+  it("should report nothing from the mobile apps, whose voice the page does not carry", () => {
+    for (const platform of ["android", "ios"]) {
+      capacitor.native = true;
+      capacitor.platform = platform;
+      expect(micPlatform()).toBeNull();
+    }
+    capacitor.native = false;
+    capacitor.platform = "web";
   });
 });
 

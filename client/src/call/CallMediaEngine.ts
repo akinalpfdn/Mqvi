@@ -47,6 +47,8 @@ export type CallEngineStart = {
   isCaller: boolean;
   /** This side's key to hang up without the socket (the native layer, page suspended). */
   endKey?: string;
+  /** How often the native layer says the media still runs while the page is frozen; the server's. */
+  keepAliveMs?: number;
 };
 
 export type TakeOverCall = { callId: string; isCaller: boolean; state: RecoveryConnectionState };
@@ -77,7 +79,7 @@ export interface CallMediaEngine {
   /** Offerer-side ICE restart, triggered by the peer's request. */
   restartIce(): void;
   /** This side's socketless hang-up key, when it arrives after the start. Unused on the web. */
-  setEndKey(endKey: string): void;
+  setEndKey(endKey: string, keepAliveMs?: number): void;
   /**
    * Takes over a call a previous page ran, starting nothing: its media never stopped. Resolves
    * false where there is no such call to take (the web engine's media dies with its page).

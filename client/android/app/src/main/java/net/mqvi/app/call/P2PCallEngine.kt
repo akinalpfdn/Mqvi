@@ -67,7 +67,14 @@ class P2PCallEngine(
     }
 
     /** The page running the call, and what this side needs to hang up without it. */
-    data class Owner(val callId: String, val instanceId: String?, val endKey: String?, val serverUrl: String?)
+    /** [keepAliveMs] comes from the server with the key; null means no keep-alives (no /alive there). */
+    data class Owner(
+        val callId: String,
+        val instanceId: String?,
+        val endKey: String?,
+        val serverUrl: String?,
+        val keepAliveMs: Long? = null,
+    )
 
     /** A connection's state, as the page names them (RTCPeerConnectionState). */
     private fun nameOf(state: PeerConnection.PeerConnectionState): String = state.name.lowercase()
@@ -78,8 +85,12 @@ class P2PCallEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /** The GL context the call's frames are drawn with. */
-    val eglBase: EglBase by lazy { EglBase.create() }
-    private val factory: PeerConnectionFactory by lazy { createFactory() }
+    private val eglLazy = lazy { EglBase.create() }
+    val eglBase: EglBase by eglLazy
+    private val factoryLazy = lazy { createFactory() }
+    private val factory: PeerConnectionFactory by factoryLazy
+    /** The factory's audio module; the factory does not release it. */
+    private var audioDevice: JavaAudioDeviceModule? = null
 
     private var owner: Owner? = null
     private var pc: PeerConnection? = null
@@ -306,12 +317,13 @@ class P2PCallEngine(
     }
 
     /** The page that now runs the call, and its key when it arrived after the start. */
-    fun setOwner(callId: String, instanceId: String?, endKey: String?): Boolean {
+    fun setOwner(callId: String, instanceId: String?, endKey: String?, keepAliveMs: Long?): Boolean {
         val current = owner ?: return false
         if (current.callId != callId) return false
         owner = current.copy(
             instanceId = instanceId ?: current.instanceId,
             endKey = endKey ?: current.endKey,
+            keepAliveMs = keepAliveMs ?: current.keepAliveMs,
         )
         applyKeepAlive()
         return true
@@ -383,11 +395,27 @@ class P2PCallEngine(
         val current = owner
         val key = current?.endKey
         val serverUrl = current?.serverUrl
-        if (isInForeground || pc == null || key == null || serverUrl == null) {
+        val interval = current?.keepAliveMs
+        if (isInForeground || pc == null || key == null || serverUrl == null || interval == null) {
             keepAlive.stop()
             return
         }
-        keepAlive.start(current.callId, key, serverUrl)
+        keepAlive.start(CallKeepAlive.Target(current.callId, key, serverUrl), interval)
+    }
+
+    /**
+     * The engine is done for good (its activity is going away). After the call's goodbye flush and
+     * close (teardown), the factory, its audio module and the GL context go too: a new activity in
+     * the same process builds its own, and these would stay until the process dies.
+     */
+    fun release() {
+        teardown()
+        mainHandler.postDelayed({
+            if (factoryLazy.isInitialized()) factory.dispose()
+            audioDevice?.release()
+            audioDevice = null
+            if (eglLazy.isInitialized()) eglBase.release()
+        }, BYE_FLUSH_DELAY_MS + RELEASE_AFTER_CLOSE_MS)
     }
 
     /** Releases the microphone, camera and connection, telling the peer. Safe to call twice. */
@@ -465,6 +493,7 @@ class P2PCallEngine(
                     .build(),
             )
             .createAudioDeviceModule()
+        audioDevice = adm
         return PeerConnectionFactory.builder()
             .setAudioDeviceModule(adm)
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true))
@@ -679,6 +708,8 @@ class P2PCallEngine(
         private const val CONTROL_LABEL = "mqvi-control"
         private const val BYE = "bye"
         private const val BYE_FLUSH_DELAY_MS = 250L
+        /** The release runs after teardown's delayed close: both are posted on the main handler. */
+        private const val RELEASE_AFTER_CLOSE_MS = 50L
         /** How long a dead connection is left alone in the background before this side ends it. */
         private const val BACKGROUND_DEAD_CALL_DELAY_MS = 20_000L
         /** A call that has not connected by now is given up, as the page's first-connect window does. */

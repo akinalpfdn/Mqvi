@@ -41,9 +41,15 @@ type NativeP2PCallPlugin = {
     /** Where the native layer hangs up, with endKey, while the page is suspended. */
     serverUrl: string;
     endKey?: string;
+    /** From the server with the key; no keep-alives without it (a server that has no /alive). */
+    keepAliveMs?: number;
+    /** The page's switches for this call; one pressed before start would be lost otherwise. */
+    micEnabled?: boolean;
+    deafened?: boolean;
+    remoteVolume?: number;
   }): Promise<{ video: boolean }>;
   /** The page that now runs the call, and its hang-up key when it arrived after the start. */
-  setOwner(options: { callId: string; instanceId?: string; endKey?: string }): Promise<void>;
+  setOwner(options: { callId: string; instanceId?: string; endKey?: string; keepAliveMs?: number }): Promise<void>;
   /** applied is false when nothing was set: an offer ignored in glare, an answer that failed. */
   acceptRemoteOffer(options: { sdp: string }): Promise<{ applied: boolean }>;
   acceptRemoteAnswer(options: { sdp: string }): Promise<{ applied: boolean }>;

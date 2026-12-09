@@ -33,6 +33,7 @@ export class NativeCallEngine implements CallMediaEngine {
   /** The call this engine was started for; plugin events naming another call are dropped. */
   private callId: string | null = null;
   private endKey: string | undefined;
+  private keepAliveMs: number | undefined;
   /** Native owns the call from start's invocation, including while permission is pending. */
   private nativeStartRequested = false;
   private offerChain: Promise<void> = Promise.resolve();
@@ -44,6 +45,10 @@ export class NativeCallEngine implements CallMediaEngine {
   private hasRemoteDescription = false;
   /** The plugin has no level readings (iOS): asked once, not every poll. */
   private levelsUnavailable = false;
+  /** The last switches the page set, sent again with start: Android's start resets the plugin's. */
+  private micEnabled = true;
+  private deafened = false;
+  private remoteVolume = 100;
 
   constructor(events: CallEngineEvents) {
     this.events = events;
@@ -75,6 +80,7 @@ export class NativeCallEngine implements CallMediaEngine {
   /** Idempotent: an offer beating the accept handler starts it twice. */
   start(opts: CallEngineStart): Promise<void> {
     this.endKey ??= opts.endKey;
+    this.keepAliveMs ??= opts.keepAliveMs;
     this.ready ??= this.begin(opts);
     return this.ready;
   }
@@ -182,6 +188,10 @@ export class NativeCallEngine implements CallMediaEngine {
         instanceId: INSTANCE_ID,
         serverUrl: SERVER_URL,
         endKey: this.endKey,
+        keepAliveMs: this.keepAliveMs,
+        micEnabled: this.micEnabled,
+        deafened: this.deafened,
+        remoteVolume: this.remoteVolume,
         isCaller: opts.isCaller,
         callType: opts.callType,
         iceServers: iceServers.map((server) => ({
@@ -200,7 +210,7 @@ export class NativeCallEngine implements CallMediaEngine {
     this.started = true;
     this.events.onMediaStarted?.();
     // Covers an accept arriving after start crossed the bridge, including a permission wait.
-    if (this.endKey) this.setEndKey(this.endKey);
+    if (this.endKey) this.setEndKey(this.endKey, this.keepAliveMs);
     // A video call publishes the camera from the start; the button has to know that, and it
     // has to know when a denied camera means it did not.
     this.events.onLocalVideo(video);
@@ -244,6 +254,7 @@ export class NativeCallEngine implements CallMediaEngine {
 
   setMicEnabled(enabled: boolean): void {
     if (this.closed) return;
+    this.micEnabled = enabled;
     void NativeP2PCall.setMicEnabled({ enabled }).catch((err) =>
       console.error("[p2p] native setMicEnabled failed:", err),
     );
@@ -251,6 +262,7 @@ export class NativeCallEngine implements CallMediaEngine {
 
   setRemoteVolume(percent: number): void {
     if (this.closed) return;
+    this.remoteVolume = percent;
     void NativeP2PCall.setRemoteVolume({ volume: percent }).catch((err) =>
       console.error("[p2p] native setRemoteVolume failed:", err),
     );
@@ -258,6 +270,7 @@ export class NativeCallEngine implements CallMediaEngine {
 
   setDeafened(deafened: boolean): void {
     if (this.closed) return;
+    this.deafened = deafened;
     void NativeP2PCall.setDeafened({ deafened }).catch((err) =>
       console.error("[p2p] native setDeafened failed:", err),
     );
@@ -310,11 +323,12 @@ export class NativeCallEngine implements CallMediaEngine {
   }
 
   /** The key arrived after the call started (its accept confirmation came late). */
-  setEndKey(endKey: string): void {
+  setEndKey(endKey: string, keepAliveMs?: number): void {
     if (this.closed) return;
     this.endKey = endKey;
+    this.keepAliveMs = keepAliveMs ?? this.keepAliveMs;
     if ((!this.nativeStartRequested && !this.started) || !this.callId) return;
-    void NativeP2PCall.setOwner({ callId: this.callId, endKey }).catch((err) =>
+    void NativeP2PCall.setOwner({ callId: this.callId, endKey, keepAliveMs: this.keepAliveMs }).catch((err) =>
       console.error("[p2p] native setOwner failed:", err),
     );
   }
