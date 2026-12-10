@@ -37,7 +37,7 @@ services:
 
   # ─── LiveKit SFU (Voice/Video/Screen Share) ───
   livekit:
-    image: livekit/livekit-server:latest
+    image: livekit/livekit-server:v1.14.0  # pinned; see deploy/livekit-upgrade.md
     ports:
       - "7880:7880"     # WebSocket signaling
       - "7881:7881"     # WebRTC over TCP

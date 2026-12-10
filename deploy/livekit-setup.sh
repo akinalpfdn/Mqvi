@@ -44,9 +44,19 @@ if command -v livekit-server &> /dev/null; then
     LK_VERSION=$(livekit-server --version 2>/dev/null || echo "installed")
     echo -e "${GREEN}  LiveKit already installed: ${LK_VERSION}${NC}"
 else
-    echo "  Downloading LiveKit binary..."
-    curl -sSL https://get.livekit.io | bash
-    echo -e "${GREEN}  LiveKit installed successfully.${NC}"
+    # Pinned rather than get.livekit.io's newest: a release we have not tested never reaches a
+    # self-hoster. Every pin is listed in deploy/livekit-upgrade.md and moves together.
+    LK_VERSION="v1.14.0"
+    case "$(uname -m)" in
+        x86_64|amd64)  LK_ARCH="amd64" ;;
+        aarch64|arm64) LK_ARCH="arm64" ;;
+        *) echo -e "${RED}  Unsupported architecture: $(uname -m)${NC}"; exit 1 ;;
+    esac
+    echo "  Downloading LiveKit ${LK_VERSION}..."
+    curl -fsSL "https://github.com/livekit/livekit/releases/download/${LK_VERSION}/livekit_${LK_VERSION#v}_linux_${LK_ARCH}.tar.gz" \
+        | tar xz -C /usr/local/bin livekit-server
+    chmod +x /usr/local/bin/livekit-server
+    echo -e "${GREEN}  LiveKit ${LK_VERSION} installed.${NC}"
 fi
 
 # ─── 2/5: Open Firewall Ports ───

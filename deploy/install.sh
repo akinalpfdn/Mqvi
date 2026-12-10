@@ -34,7 +34,8 @@ REPO="akinalpfdn/Mqvi"
 INSTALL_DIR="/opt/mqvi"
 DATA_DIR="${INSTALL_DIR}/data"
 SERVICE_USER="mqvi"
-LIVEKIT_VERSION="v1.9.12"
+# Tested LiveKit release; every pin is listed in deploy/livekit-upgrade.md and moves together.
+LIVEKIT_VERSION="v1.14.0"
 DEFAULT_PORT="9090"
 
 # ─── Flag defaults ───────────────────────────────────────────────────────────

@@ -158,8 +158,9 @@ external uptime monitoring. `install.sh` already satisfies most of these.
 - **The one-command install has never been run end to end on a clean Linux server.** The chain is
   statically verified and coherent — README → `install.sh` → release assets → `.env` → seeding — but
   nobody has executed it. Claimed and coherent, not proved.
-- `LIVEKIT_VERSION` is pinned at **v1.9.12**; current upstream is **v1.13.6**. A bump must be tested
-  against `server-sdk-go/v2 v2.15.0` and `protocol v1.44.1`, not applied blind.
+- LiveKit is pinned at **v1.14.0** everywhere it is installed (`install.sh`, `start.sh`,
+  `systemd/bootstrap.sh`, `livekit-setup.sh/.ps1`, `docker-compose.dev.yml`). A bump is tested on the
+  test server first and moves every pin together; see `deploy/livekit-upgrade.md`.
 - No horizontal scaling: single instance, in-memory hub and voice state, SQLite file.
 - No SSO (SAML/OIDC/SCIM), no tamper-evident audit log, no data-residency story — the usual
   enterprise gates.
