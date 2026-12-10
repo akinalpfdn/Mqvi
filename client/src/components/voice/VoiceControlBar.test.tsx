@@ -296,6 +296,21 @@ describe("the control bar over a watched stream", () => {
     expect(bar()).not.toHaveClass("vcb-hidden");
   });
 
+  it("should not fade while one of its popups is open, with the pointer resting on the popup", async () => {
+    vi.useFakeTimers();
+    watchedShare();
+    renderRoomAndSidebar();
+
+    fireEvent.mouseEnter(bar());
+    fireEvent.click(within(bar()).getByRole("button", { name: "Soundboard" }));
+    // The pointer moves off the bar onto the soundboard panel, drawn outside it.
+    fireEvent.mouseLeave(bar());
+    await act(async () => {}); // the bar notices the open popup
+    act(() => vi.advanceTimersByTime(5000));
+
+    expect(bar()).not.toHaveClass("vcb-hidden");
+  });
+
   it("should never float or fade on a touch screen", () => {
     hasMouse = false;
     vi.useFakeTimers();

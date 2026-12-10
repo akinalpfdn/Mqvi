@@ -203,5 +203,7 @@
   "updateChangeServer": "Change server",
   "collapseSidebar": "Collapse sidebar",
   "expandSidebar": "Expand sidebar",
-  "noOnlineFriends": "None of your friends are online right now"
+  "noOnlineFriends": "None of your friends are online right now",
+  "callControls": "Call controls",
+  "openChat": "Open chat"
 }

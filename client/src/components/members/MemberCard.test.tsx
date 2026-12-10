@@ -104,3 +104,14 @@ describe("the profile card's moderation buttons", () => {
     expect(screen.queryByRole("button", { name: /Ban/ })).not.toBeInTheDocument();
   });
 });
+
+describe("the profile card of a deleted account", () => {
+  it("should not open, so the old name and avatar never show", () => {
+    const { container } = render(
+      <MemberCard user={{ ...author, display_name: "Real Name", deleted_at: "2026-12-01T00:00:00Z" }} position={{ top: 0, left: 0 }} onClose={() => {}} />
+    );
+
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByText("Real Name")).not.toBeInTheDocument();
+  });
+});

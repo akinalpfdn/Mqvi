@@ -11,7 +11,6 @@ import { useAppFocusStore } from "../../stores/appFocusStore";
 import { authorDisplayName, authorAvatarURL, isAuthorDeleted } from "../../utils/deletedUser";
 import { useToastStore } from "../../stores/toastStore";
 import { useBlockStore } from "../../stores/blockStore";
-import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useChatContext } from "../../hooks/useChatContext";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useFileDrop } from "../../hooks/useFileDrop";
@@ -24,6 +23,7 @@ import MessageInput from "../chat/MessageInput";
 import TypingIndicator from "../chat/TypingIndicator";
 import DMPinnedMessages from "./DMPinnedMessages";
 import DMSearchPanel from "./DMSearchPanel";
+import DMCallButtons from "./DMCallButtons";
 import FileDropOverlay from "../shared/FileDropOverlay";
 import Avatar from "../shared/Avatar";
 import UserAvatarButton from "../shared/UserAvatarButton";
@@ -231,37 +231,11 @@ function DMChatContent({
         <PanelHeaderActions>
           {/* WhatsApp's header: both calls one tap away, everything else behind ⋮. The other
               party's avatar and name are the header's title (PanelTabBar). */}
-          {!otherUserDeleted && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  if (otherUser) useP2PCallStore.getState().initiateCall(otherUser.id, "voice");
-                }}
-                title={tCommon("voiceCall")}
-                aria-label={tCommon("voiceCall")}
-              >
-                <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.79 19.79 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72c.127.96.361 1.903.7 2.81a2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0122 16.92z" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (otherUser) useP2PCallStore.getState().initiateCall(otherUser.id, "video");
-                }}
-                title={tCommon("videoCall")}
-                aria-label={tCommon("videoCall")}
-              >
-                <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9.75a2.25 2.25 0 002.25-2.25V7.5a2.25 2.25 0 00-2.25-2.25H4.5A2.25 2.25 0 002.25 7.5v9a2.25 2.25 0 002.25 2.25z" />
-                </svg>
-              </button>
-            </>
-          )}
+          {!otherUserDeleted && <DMCallButtons otherUserId={otherUser?.id} iconSize={20} />}
           <MobileOverflowMenu
             actions={[
-              ...(otherUser
+              // Not for a deleted account: its row still holds the old name and avatar.
+              ...(otherUser && !otherUserDeleted
                 ? [{
                     key: "profile",
                     label: tCommon("viewProfile"),
@@ -319,30 +293,7 @@ function DMChatContent({
             </button>
           )}
           {/* Voice + video call — hidden if other party is deleted (cannot be reached). */}
-          {!otherUserDeleted && (
-            <>
-              <button
-                onClick={() => {
-                  if (otherUser) useP2PCallStore.getState().initiateCall(otherUser.id, "voice");
-                }}
-                title={tCommon("voiceCall")}
-              >
-                <svg style={{ width: 16, height: 16 }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.79 19.79 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72c.127.96.361 1.903.7 2.81a2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0122 16.92z" />
-                </svg>
-              </button>
-              <button
-                onClick={() => {
-                  if (otherUser) useP2PCallStore.getState().initiateCall(otherUser.id, "video");
-                }}
-                title={tCommon("videoCall")}
-              >
-                <svg style={{ width: 16, height: 16 }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9.75a2.25 2.25 0 002.25-2.25V7.5a2.25 2.25 0 00-2.25-2.25H4.5A2.25 2.25 0 002.25 7.5v9a2.25 2.25 0 002.25 2.25z" />
-                </svg>
-              </button>
-            </>
-          )}
+          {!otherUserDeleted && <DMCallButtons otherUserId={otherUser?.id} iconSize={16} />}
           {/* Pin toggle */}
           {!isNarrow && (
             <button

@@ -203,5 +203,7 @@
   "updateChangeServer": "Sunucuyu değiştir",
   "collapseSidebar": "Kenar çubuğunu daralt",
   "expandSidebar": "Kenar çubuğunu genişlet",
-  "noOnlineFriends": "Şu an çevrimiçi arkadaşın yok"
+  "noOnlineFriends": "Şu an çevrimiçi arkadaşın yok",
+  "callControls": "Arama kontrolleri",
+  "openChat": "Sohbeti aç"
 }

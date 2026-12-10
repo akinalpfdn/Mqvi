@@ -12,11 +12,12 @@ import { useServerStore } from "../../stores/serverStore";
 import { useChannelStore } from "../../stores/channelStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useUIStore, type Tab } from "../../stores/uiStore";
-import { useActiveMicMuted, useToggleActiveMute } from "../../hooks/useActiveAudio";
+import { useActiveMicMuted } from "../../hooks/useActiveAudio";
 import { formatCallDuration } from "../../utils/formatCallDuration";
 import VoiceChannelDuration from "./VoiceChannelDuration";
 
 type OngoingCallBarProps = {
+  /** Acts on the live audio, a call's included (AppLayout's toggle). */
   onToggleMute: () => void;
   onDisconnect: () => void;
 };
@@ -38,7 +39,6 @@ function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
   const myId = useAuthStore((s) => s.user?.id);
   const voiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
   const isMuted = useActiveMicMuted();
-  const toggleMute = useToggleActiveMute(onToggleMute);
 
   const matchCall = (tab: Tab): boolean =>
     call ? tab.type === "p2p" && tab.channelId === call.id : tab.type === "voice" && tab.channelId === voiceChannelId;
@@ -98,7 +98,7 @@ function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
       <button
         type="button"
         className={`ocb-btn ocb-mute${isMuted ? " muted" : ""}`}
-        onClick={toggleMute}
+        onClick={onToggleMute}
         aria-pressed={isMuted}
         aria-label={isMuted ? t("unmute") : t("mute")}
         title={isMuted ? t("unmute") : t("mute")}

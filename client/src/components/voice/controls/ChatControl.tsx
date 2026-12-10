@@ -1,5 +1,6 @@
 /**
- * ChatControl — opens and closes the voice channel's chat beside the room.
+ * ChatControl — opens and closes the voice channel's chat beside the room. The DM call's row uses
+ * it to open the DM, under its own label.
  */
 
 import { useTranslation } from "react-i18next";
@@ -9,12 +10,14 @@ type ChatControlProps = {
   variant: VoiceControlVariant;
   isOpen: boolean;
   onToggle: () => void;
+  /** Overrides the voice chat's show/hide label. */
+  label?: string;
 };
 
-function ChatControl({ variant, isOpen, onToggle }: ChatControlProps) {
+function ChatControl({ variant, isOpen, onToggle, label: labelOverride }: ChatControlProps) {
   const { t } = useTranslation("voice");
   const classes = VOICE_CONTROL_CLASSES[variant];
-  const label = isOpen ? t("chatHide") : t("chatShow");
+  const label = labelOverride ?? (isOpen ? t("chatHide") : t("chatShow"));
 
   return (
     <button

@@ -50,9 +50,6 @@ export function resetUserState(): void {
   useMessageStore.getState().invalidateFetchCache();
   useDMStore.getState().invalidateFetchCache();
 
-  // One conversation at a time is the phone's layout, not the account's: it outlives the reset.
-  const { singleConversation } = useUIStore.getState();
-
   for (const store of [
     useUIStore, useMessageStore, useDMStore, useChannelStore, useReadStateStore, useMemberStore,
     useRoleStore, useChannelPermissionStore, usePinStore, useFriendStore, useBlockStore,
@@ -63,7 +60,6 @@ export function resetUserState(): void {
   ] as Resettable[]) {
     toInitial(store);
   }
-  useUIStore.setState({ singleConversation });
   // The user's sidebar choice is a device setting and stays; only the stream's closing goes.
   useSidebarStore.getState().endFocusCollapse();
 

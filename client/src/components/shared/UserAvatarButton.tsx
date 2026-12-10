@@ -15,7 +15,10 @@ import { useProfileCardStore } from "../../stores/profileCardStore";
 import type { User } from "../../types";
 
 type UserAvatarButtonProps = {
-  /** No user (an unknown or missing author): the avatar is shown as is, with nothing to open. */
+  /**
+   * No user (an unknown or missing author) or a deleted one: the avatar is shown as is, with nothing
+   * to open. A deleted account's row still holds its old name and avatar, which the card would show.
+   */
   user: User | null | undefined;
   /** Accessible name; the user's display name. */
   label: string;
@@ -26,7 +29,8 @@ type UserAvatarButtonProps = {
 function UserAvatarButton({ user, label, className, children }: UserAvatarButtonProps) {
   const openCard = useProfileCardStore((s) => s.open);
 
-  if (!user) return <>{children}</>;
+  // deleted_at read directly: utils/deletedUser pulls in i18n, which this leaf does not need.
+  if (!user || user.deleted_at) return <>{children}</>;
   const target = user;
 
   function open(e: MouseEvent<HTMLSpanElement> | KeyboardEvent<HTMLSpanElement>) {

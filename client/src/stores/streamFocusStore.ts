@@ -39,6 +39,12 @@ function isEnabled(): boolean {
 }
 
 export const useStreamFocusStore = create<StreamFocusStore>((set, get) => {
+  // The member list reopened while watching is the user's again: closing it later is their choice,
+  // which the end of the stream must not undo. (The channel list gets this from its own flag.)
+  useUIStore.subscribe((state, prev) => {
+    if (state.membersOpen && !prev.membersOpen && get().closedMembers) set({ closedMembers: false });
+  });
+
   function collapsePanels() {
     const sidebar = useSidebarStore.getState();
     const ui = useUIStore.getState();

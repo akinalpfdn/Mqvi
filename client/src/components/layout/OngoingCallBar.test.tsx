@@ -91,11 +91,11 @@ describe("the ongoing call bar", () => {
 
   it("should show a DM call with the other party's name and time, and end that call", () => {
     const endCall = vi.fn();
-    const toggleMute = vi.fn();
+    const toggleMute = vi.fn(); // AppLayout's toggle, which reaches the call's mic
     const onDisconnect = vi.fn();
-    useP2PCallStore.setState({ activeCall: call, callDuration: 65, endCall, toggleMute });
+    useP2PCallStore.setState({ activeCall: call, callDuration: 65, endCall });
     showTabs([tab("k", "p2p", "call1", "Azracim"), tab("d", "dm", "d1")], "d");
-    render(<OngoingCallBar onToggleMute={() => {}} onDisconnect={onDisconnect} />);
+    render(<OngoingCallBar onToggleMute={toggleMute} onDisconnect={onDisconnect} />);
 
     expect(screen.getByRole("button", { name: "Back to the call with Azracim" })).toHaveTextContent("Azracim");
     expect(screen.getByText("1:05")).toBeInTheDocument();

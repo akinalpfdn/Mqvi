@@ -29,6 +29,16 @@ beforeEach(() => {
 });
 
 describe("another user's avatar", () => {
+  it("should open nothing for a deleted account, whose row still holds the old name and avatar", () => {
+    const { onRowClick } = renderInRow({ ...bob, deleted_at: "2026-12-01T00:00:00Z" });
+
+    expect(screen.queryByRole("button", { name: "Bob" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByAltText("avatar"));
+
+    expect(useProfileCardStore.getState().target).toBeNull();
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+  });
+
   it("should open their profile card without firing the row's click", () => {
     const { onRowClick } = renderInRow();
 

@@ -22,6 +22,7 @@ import { useBlockStore } from "../../stores/blockStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useConfirm } from "../../hooks/useConfirm";
 import { hasPermission, Permissions } from "../../utils/permissions";
+import { isAuthorDeleted } from "../../utils/deletedUser";
 import ReportModal from "../shared/ReportModal";
 import BlockConfirmDialog from "../shared/BlockConfirmDialog";
 
@@ -142,7 +143,8 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
     };
   }, [onClose]);
 
-  if (!target) return null;
+  // A deleted account's row still holds its old name, avatar and status: never shown on a card.
+  if (!target || isAuthorDeleted(target)) return null;
 
   const username = target.username;
   const displayName = target.display_name;

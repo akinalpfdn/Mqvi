@@ -8,7 +8,7 @@
  * On a phone the row has no room for the option arrows and the soundboard: they move behind ⋯.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVoiceActions } from "../../hooks/useVoiceActions";
 import { useIdleVisibility } from "../../hooks/useIdleVisibility";
@@ -34,7 +34,21 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
   const { toggleMute, toggleDeafen, toggleScreenShare, leaveVoice } = useVoiceActions();
   const [isHovered, setIsHovered] = useState(false);
   const isMobile = useIsMobile();
-  const isVisible = useIdleVisibility(floats, isHovered, IDLE_FADE_MS);
+  // State, not a ref: the observer below needs the element once it exists.
+  const [barEl, setBarEl] = useState<HTMLDivElement | null>(null);
+  const [hasOpenPopup, setHasOpenPopup] = useState(false);
+  const isVisible = useIdleVisibility(floats, isHovered || hasOpenPopup, IDLE_FADE_MS);
+
+  // A control's popup (devices, quality, soundboard, ⋯) is drawn in a portal, outside the bar: with
+  // the pointer resting on it the bar faded and left the popup floating alone. Every such control
+  // marks its button aria-expanded while open, so the bar stays while one is.
+  useEffect(() => {
+    if (!barEl) return;
+    const check = () => setHasOpenPopup(barEl.querySelector('[aria-expanded="true"]') !== null);
+    const observer = new MutationObserver(check);
+    observer.observe(barEl, { subtree: true, attributes: true, attributeFilter: ["aria-expanded"] });
+    return () => observer.disconnect();
+  }, [barEl]);
 
   const className = ["vcb", floats ? "vcb-floating" : "", isVisible ? "" : "vcb-hidden"]
     .filter(Boolean)
@@ -42,6 +56,7 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
 
   return (
     <div
+      ref={setBarEl}
       className={className}
       role="toolbar"
       aria-label={t("voiceControls")}

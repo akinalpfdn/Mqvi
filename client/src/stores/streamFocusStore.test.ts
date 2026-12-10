@@ -100,6 +100,26 @@ describe("stream focus, turned on", () => {
     expect(JSON.parse(localStorage.getItem("mqvi_sidebar") ?? "{}").isExpanded).not.toBe(false);
   });
 
+  it("should not reopen a member list the user opened and closed again while watching", () => {
+    useStreamFocusStore.getState().enter();
+    useUIStore.getState().toggleMembers(); // opened
+    useUIStore.getState().toggleMembers(); // and closed by the user
+
+    useStreamFocusStore.getState().exit();
+
+    expect(panels().members).toBe(false);
+  });
+
+  it("should not reopen a channel list the user opened and closed again while watching", () => {
+    useStreamFocusStore.getState().enter();
+    useSidebarStore.getState().expandSidebar();
+    useSidebarStore.getState().collapseSidebar();
+
+    useStreamFocusStore.getState().exit();
+
+    expect(panels().sidebar).toBe(false);
+  });
+
   it("should leave a panel the user opened again while watching as it is", () => {
     useStreamFocusStore.getState().enter();
     useSidebarStore.getState().expandSidebar(); // the user wants the channel list back

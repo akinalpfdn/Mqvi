@@ -75,15 +75,6 @@ describe("signing out", () => {
     expect(useSidebarStore.getState().isFocusCollapsed).toBe(false);
   });
 
-  it("should keep a phone on one conversation at a time", () => {
-    renderHook(() => useResetOnSignOut());
-    useUIStore.setState({ singleConversation: true });
-
-    useAuthStore.setState({ user: null });
-
-    expect(useUIStore.getState().singleConversation).toBe(true);
-  });
-
   it("should let the next account fetch its conversations, not think them already loaded", async () => {
     renderHook(() => useResetOnSignOut());
     useMessageStore.getState().hydrateConversation("c1", [{ id: "m1" } as Message], false);
