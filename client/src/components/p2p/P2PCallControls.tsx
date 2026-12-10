@@ -1,30 +1,50 @@
 /**
- * P2PCallControls — Mic, camera, screen share, and end call buttons.
+ * P2PCallControls — the DM call's row, built from the voice room's controls in their room look so
+ * the two rows read the same: mic, deafen (with the output picker), camera, screen share, chat,
+ * hang up.
  *
- * `minimal` prop shows only the end-call button (used during ringing state).
+ * What a DM call cannot do is left out rather than shown dead: the soundboard plays into a voice
+ * channel's room, the microphone is chosen when the call starts (so no mic picker mid-call), and a
+ * screen share has no quality options. `minimal` (ringing) shows hang up alone.
  */
 
 import { useTranslation } from "react-i18next";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { useAuthStore } from "../../stores/authStore";
+import { useDMStore } from "../../stores/dmStore";
+import { useUIStore } from "../../stores/uiStore";
+import { useIsMobile } from "../../hooks/useMediaQuery";
 import { isCapacitor } from "../../utils/constants";
+import MicControl from "../voice/controls/MicControl";
+import DeafenControl from "../voice/controls/DeafenControl";
+import ChatControl from "../voice/controls/ChatControl";
+import EndCallControl from "../voice/controls/EndCallControl";
+import { VOICE_CONTROL_CLASSES, controlClass } from "../voice/controls/voiceControlClasses";
 
 type P2PCallControlsProps = {
   minimal?: boolean;
 };
 
+const ROOM = VOICE_CONTROL_CLASSES.room;
+
 function P2PCallControls({ minimal = false }: P2PCallControlsProps) {
   const { t } = useTranslation("common");
   const activeCall = useP2PCallStore((s) => s.activeCall);
-  const isMuted = useP2PCallStore((s) => s.isMuted);
   const isVideoOn = useP2PCallStore((s) => s.isVideoOn);
   const isScreenSharing = useP2PCallStore((s) => s.isScreenSharing);
   const toggleMute = useP2PCallStore((s) => s.toggleMute);
+  const toggleDeafen = useP2PCallStore((s) => s.toggleDeafen);
   const toggleVideo = useP2PCallStore((s) => s.toggleVideo);
   const toggleScreenShare = useP2PCallStore((s) => s.toggleScreenShare);
   const switchCamera = useP2PCallStore((s) => s.switchCamera);
   const isNativeVideo = useP2PCallStore((s) => s.isNativeVideo);
   const endCall = useP2PCallStore((s) => s.endCall);
   const declineCall = useP2PCallStore((s) => s.declineCall);
+  const myId = useAuthStore((s) => s.user?.id);
+  const isMobile = useIsMobile();
+
+  const otherUserId = activeCall ? (activeCall.caller_id === myId ? activeCall.receiver_id : activeCall.caller_id) : undefined;
+  const dmChannel = useDMStore((s) => s.channels.find((ch) => ch.other_user.id === otherUserId));
 
   const isVideo = activeCall?.call_type === "video";
   const isRinging = activeCall?.status === "ringing";
@@ -36,86 +56,74 @@ function P2PCallControls({ minimal = false }: P2PCallControlsProps) {
   const canShareScreen = !isNativeVideo;
 
   function handleEnd() {
-    if (isRinging && activeCall) {
-      declineCall(activeCall.id);
-    } else {
-      endCall();
-    }
+    if (isRinging && activeCall) declineCall(activeCall.id);
+    else endCall();
+  }
+
+  // The DM itself is the call's chat; the ongoing-call bar (phone) or the tab (desktop) leads back.
+  function openChat() {
+    if (!dmChannel) return;
+    useUIStore.getState().openTab(dmChannel.id, "dm", dmChannel.other_user.display_name ?? dmChannel.other_user.username);
   }
 
   return (
-    <div className="p2p-controls">
-      {!minimal && (
-        <>
-          <button
-            className={`p2p-ctrl-btn ${isMuted ? "active" : ""}`}
-            onClick={toggleMute}
-            title={t("toggleMic")}
-          >
-            {isMuted ? (
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z" />
-              </svg>
-            ) : (
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z" />
-              </svg>
+    <div className="vcb">
+      <div className="vcb-inner p2p-controls" role="toolbar" aria-label={t("callControls")}>
+        {!minimal && (
+          <>
+            <MicControl variant="room" onToggleMute={toggleMute} showOptions={false} />
+            <DeafenControl variant="room" onToggleDeafen={toggleDeafen} showOptions={!isMobile} />
+
+            {isVideo && (
+              <button
+                type="button"
+                className={controlClass(ROOM.button, ROOM.off, !isVideoOn)}
+                onClick={toggleVideo}
+                title={t("toggleCamera")}
+                aria-label={t("toggleCamera")}
+                aria-pressed={!isVideoOn}
+              >
+                {isVideoOn ? (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z" />
+                  </svg>
+                ) : (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M21 6.5l-4 4V7c0-.55-.45-1-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z" />
+                  </svg>
+                )}
+              </button>
             )}
-          </button>
 
-          {isVideo && (
-            <button
-              className={`p2p-ctrl-btn ${!isVideoOn ? "active" : ""}`}
-              onClick={toggleVideo}
-              title={t("toggleCamera")}
-            >
-              {isVideoOn ? (
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z" />
+            {canSwitchCamera && (
+              <button type="button" className={ROOM.button} onClick={switchCamera} title={t("switchCamera")} aria-label={t("switchCamera")}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M20 5h-3.17L15 3H9L7.17 5H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm-8 12a5 5 0 0 1-4.9-4H5.5l2.5-2.5L10.5 13H8.6a3.4 3.4 0 0 0 6.3.9l1.4 1.02A5 5 0 0 1 12 17zm4.9-5.5L14.4 9h1.9a3.4 3.4 0 0 0-6.3-.9L8.6 7.08A5 5 0 0 1 16.9 11h1.6l-1.6 1.6z" />
                 </svg>
-              ) : (
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M21 6.5l-4 4V7c0-.55-.45-1-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z" />
+              </button>
+            )}
+
+            {canShareScreen && (
+              <button
+                type="button"
+                className={controlClass(ROOM.button, ROOM.on, isScreenSharing)}
+                onClick={toggleScreenShare}
+                title={t("screenShare")}
+                aria-label={t("screenShare")}
+                aria-pressed={isScreenSharing}
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M3 4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h6v2H7a1 1 0 1 0 0 2h10a1 1 0 1 0 0-2h-2v-2h6a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H3zm9 4a1 1 0 0 1 1 1v2h2a1 1 0 1 1 0 2h-2v2a1 1 0 1 1-2 0v-2H9a1 1 0 1 1 0-2h2V9a1 1 0 0 1 1-1z" />
                 </svg>
-              )}
-            </button>
-          )}
+              </button>
+            )}
 
-          {canSwitchCamera && (
-            <button
-              className="p2p-ctrl-btn"
-              onClick={switchCamera}
-              title={t("switchCamera")}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M20 5h-3.17L15 3H9L7.17 5H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm-8 12a5 5 0 0 1-4.9-4H5.5l2.5-2.5L10.5 13H8.6a3.4 3.4 0 0 0 6.3.9l1.4 1.02A5 5 0 0 1 12 17zm4.9-5.5L14.4 9h1.9a3.4 3.4 0 0 0-6.3-.9L8.6 7.08A5 5 0 0 1 16.9 11h1.6l-1.6 1.6z" />
-              </svg>
-            </button>
-          )}
+            {dmChannel && <ChatControl variant="room" isOpen={false} onToggle={openChat} label={t("openChat")} />}
+          </>
+        )}
 
-          {canShareScreen && (
-            <button
-              className={`p2p-ctrl-btn ${isScreenSharing ? "active" : ""}`}
-              onClick={toggleScreenShare}
-              title={t("screenShare")}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z" />
-              </svg>
-            </button>
-          )}
-        </>
-      )}
-
-      <button
-        className="p2p-ctrl-btn end-call"
-        onClick={handleEnd}
-        title={t("endCall")}
-      >
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08a.956.956 0 0 1-.29-.7c0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.74-1.69-1.36-2.67-1.85a1 1 0 0 1-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z" />
-        </svg>
-      </button>
+        <EndCallControl variant="room" onDisconnect={handleEnd} />
+      </div>
     </div>
   );
 }

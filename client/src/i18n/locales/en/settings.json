@@ -758,5 +758,6 @@
   "sessionGeoAttribution": "IP Geolocation by DB-IP",
   "platformUserIdCopy": "Click to copy",
   "platformUserIdCopied": "User ID copied",
-  "platformUserIdCopyFailed": "Couldn't copy the user ID"
+  "platformUserIdCopyFailed": "Couldn't copy the user ID",
+  "colorPicker": "Color picker"
 }

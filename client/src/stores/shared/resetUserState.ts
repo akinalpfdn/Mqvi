@@ -29,6 +29,9 @@ import { useSettingsBadgeStore } from "../settingsBadgeStore";
 import { useSpotlightStore } from "../spotlightStore";
 import { useFileViewerStore } from "../fileViewerStore";
 import { useMobileStore } from "../mobileStore";
+import { useProfileCardStore } from "../profileCardStore";
+import { useStreamFocusStore } from "../streamFocusStore";
+import { useSidebarStore } from "../sidebarStore";
 import { resetDMDeliveryReports } from "./dmDeliveryReports";
 import { abortSessionRequests } from "../../api/client";
 
@@ -52,9 +55,13 @@ export function resetUserState(): void {
     useRoleStore, useChannelPermissionStore, usePinStore, useFriendStore, useBlockStore,
     useBadgeStore, useInviteStore, useJoinRequestStore, useVoiceMessageStore,
     useSettingsBadgeStore, useSpotlightStore, useFileViewerStore, useMobileStore,
+    // An open profile card would greet the next account; a stream's focus belongs to its session.
+    useProfileCardStore, useStreamFocusStore,
   ] as Resettable[]) {
     toInitial(store);
   }
+  // The user's sidebar choice is a device setting and stays; only the stream's closing goes.
+  useSidebarStore.getState().endFocusCollapse();
 
   resetDMDeliveryReports();
 

@@ -3,6 +3,8 @@
  *
  * Portaled to document.body. Locks body scroll while open.
  * Backdrop click or swipe in closing direction closes the drawer.
+ *
+ * Its cards are frosted glass, as on desktop, while it slides too (see .mobile-drawer in CSS).
  */
 
 import { useEffect } from "react";

@@ -14,6 +14,7 @@ import { useUIStore } from "../../stores/uiStore";
 import { useChannelStore } from "../../stores/channelStore";
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import PanelTabBar from "./PanelTabBar";
+import { PanelActionsSlotContext } from "../../hooks/usePanelActionsSlot";
 import ChatArea from "./ChatArea";
 import VoiceRoom from "../voice/VoiceRoom";
 import DMChat from "../dm/DMChat";
@@ -48,6 +49,9 @@ function PanelView({
   const channel = activeTab
     ? categories.flatMap((cg) => cg.channels).find((ch) => ch.id === activeTab.channelId)
     : null;
+
+  // Where the active view puts its header buttons: the right end of this panel's tab row.
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
 
   // ─── Drag state ───
   const [activeZone, setActiveZone] = useState<DropZone | null>(null);
@@ -176,9 +180,10 @@ function PanelView({
       {!isMobile && <DropZoneOverlay activeZone={activeZone} />}
 
       {/* Tab bar */}
-      <PanelTabBar panelId={panelId} />
+      <PanelTabBar panelId={panelId} onActionsSlot={setActionsSlot} />
 
-      {/* Content */}
+      {/* Content — its header buttons go to the tab row through the slot */}
+      <PanelActionsSlotContext.Provider value={actionsSlot}>
       {!activeTab ? (
         <div className="no-channel">
           <div className="no-channel-inner">
@@ -208,18 +213,12 @@ function PanelView({
       ) : activeTab.type === "p2p" ? (
         <P2PCallScreen />
       ) : (
+        // No header row anywhere under the tabs: the tab names the channel (user decision).
         <div className="voice-room">
-          {channel && (
-            <div className="channel-bar">
-              <span className="ch-hash">
-                {activeTab.type === "voice" ? "\uD83D\uDD0A" : "\uD83D\uDDA5"}
-              </span>
-              <span className="ch-name">{channel.name}</span>
-            </div>
-          )}
           <VoiceRoom />
         </div>
       )}
+      </PanelActionsSlotContext.Provider>
     </div>
   );
 }

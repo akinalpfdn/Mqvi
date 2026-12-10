@@ -7,6 +7,7 @@ import ContextMenu from "../shared/ContextMenu";
 import MemberCard from "../members/MemberCard";
 import { useContextMenu, type ContextMenuItem } from "../../hooks/useContextMenu";
 import type { FriendshipWithUser, User } from "../../types";
+import { friendToUser } from "../../utils/friendUser";
 
 type FriendItemProps = {
   friendship: FriendshipWithUser;
@@ -40,7 +41,7 @@ function FriendItem({ friendship, type, onAccept, onDecline, onRemove, onSendMes
         onClick: () => {
           const rect = (e.target as HTMLElement).getBoundingClientRect();
           setProfileTarget({
-            user: friendshipToUser(friendship),
+            user: friendToUser(friendship),
             top: rect.top,
             left: rect.right + 8,
           });
@@ -88,7 +89,7 @@ function FriendItem({ friendship, type, onAccept, onDecline, onRemove, onSendMes
             onClick={(e) => {
               const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
               setProfileTarget({
-                user: friendshipToUser(friendship),
+                user: friendToUser(friendship),
                 top: rect.top,
                 left: rect.right + 8,
               });
@@ -174,25 +175,6 @@ function FriendItem({ friendship, type, onAccept, onDecline, onRemove, onSendMes
       )}
     </>
   );
-}
-
-/** Convert FriendshipWithUser to User for MemberCard */
-function friendshipToUser(f: FriendshipWithUser): User {
-  return {
-    id: f.user_id,
-    username: f.username,
-    display_name: f.display_name ?? null,
-    avatar_url: f.avatar_url ?? null,
-    status: (f.user_status ?? "offline") as User["status"],
-    custom_status: f.user_custom_status ?? null,
-    email: null,
-    language: "en",
-    is_platform_admin: false,
-    has_seen_download_prompt: false,
-    has_seen_welcome: false,
-    dm_privacy: "message_request" as const,
-    created_at: f.created_at ?? new Date().toISOString(),
-  };
 }
 
 export default FriendItem;

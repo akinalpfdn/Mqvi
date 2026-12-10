@@ -63,8 +63,13 @@ function syncToServer(sections: Record<string, boolean>, isExpanded: boolean): v
 // ──────────────────────────────────
 
 type SidebarState = {
-  /** true = 240px, false = 52px */
+  /** The user's choice, persisted. true = 240px, false = 52px */
   isExpanded: boolean;
+  /**
+   * Closed for stream focus, on top of the user's choice and never persisted: an app closed while
+   * watching must not come back, or open on another device, with the list closed.
+   */
+  isFocusCollapsed: boolean;
   /** Section expand/collapse states. Missing key = expanded (true). */
   expandedSections: Record<string, boolean>;
 
@@ -72,6 +77,8 @@ type SidebarState = {
   toggleSidebar: () => void;
   expandSidebar: () => void;
   collapseSidebar: () => void;
+  collapseForFocus: () => void;
+  endFocusCollapse: () => void;
   toggleSection: (sectionKey: string) => void;
   expandSection: (sectionKey: string) => void;
   isSectionExpanded: (sectionKey: string) => boolean;
@@ -87,10 +94,13 @@ const initial = loadPersistedSidebar();
 
 export const useSidebarStore = create<SidebarState>((set, get) => ({
   isExpanded: initial.isExpanded,
+  isFocusCollapsed: false,
   expandedSections: initial.expandedSections,
 
   toggleSidebar: () => {
     set((state) => {
+      // Shown closed for a stream: the user's toggle opens it, their own choice is already "open".
+      if (state.isFocusCollapsed) return { isFocusCollapsed: false };
       const next = !state.isExpanded;
       persistSidebar({ isExpanded: next, expandedSections: state.expandedSections });
       syncToServer(state.expandedSections, next);
@@ -100,12 +110,16 @@ export const useSidebarStore = create<SidebarState>((set, get) => ({
 
   expandSidebar: () => {
     set((state) => {
-      if (state.isExpanded) return state;
+      if (state.isExpanded) return state.isFocusCollapsed ? { isFocusCollapsed: false } : state;
       persistSidebar({ isExpanded: true, expandedSections: state.expandedSections });
       syncToServer(state.expandedSections, true);
-      return { isExpanded: true };
+      return { isExpanded: true, isFocusCollapsed: false };
     });
   },
+
+  collapseForFocus: () => set({ isFocusCollapsed: true }),
+
+  endFocusCollapse: () => set({ isFocusCollapsed: false }),
 
   collapseSidebar: () => {
     set((state) => {

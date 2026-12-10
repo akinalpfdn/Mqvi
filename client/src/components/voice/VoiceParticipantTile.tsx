@@ -1,9 +1,10 @@
 /**
  * VoiceParticipantTile — Single participant tile in the voice room.
  *
- * Two display modes:
- * - Full (compact=false): 64px avatar + name below — default grid layout
- * - Compact (compact=true): 32px avatar + name beside — screen share strip
+ * Two display modes, both with the name under the avatar:
+ * - Full (compact=false): the default grid; the watch button sits under the name
+ * - Compact (compact=true): the scrolling strip under a watched screen share; the watch button sits
+ *   beside the avatar, so the strip stays one avatar tall
  *
  * Right-click opens VoiceUserContextMenu (volume slider, local/server mute/deafen).
  * No context menu for the local user.
@@ -12,6 +13,8 @@
  * comes from the caller: the JS LiveKit room (VoiceParticipant) or the native iOS room
  * (NativeVoiceParticipant).
  * Visual states: speaking = green ring, muted = mic-off overlay, deafened = headphone-off overlay.
+ * A sharing participant carries a watch button. The avatar opens the profile card, as every other
+ * user's avatar in the app does.
  */
 
 import { useState, useCallback } from "react";
@@ -20,6 +23,9 @@ import { useAuthStore } from "../../stores/authStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
 import { IconHeadphonesMuted, IconMicMuted } from "../shared/Icons";
 import VoiceUserContextMenu from "./VoiceUserContextMenu";
+import VoiceParticipantLive from "./VoiceParticipantLive";
+import UserAvatarButton from "../shared/UserAvatarButton";
+import { identityToUser } from "../../utils/identityUser";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import { useSpeakingHold } from "../../hooks/useSpeakingHold";
 import { resolveAssetUrl } from "../../utils/constants";
@@ -58,12 +64,15 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = fal
   const avatarUrl = voiceState?.avatar_url || "";
   const isMuted = voiceState?.is_muted ?? false;
   const isDeafened = voiceState?.is_deafened ?? false;
+  const isStreaming = voiceState?.is_streaming ?? false;
 
   const isLocalUser = userId === currentUserId;
   const playingSound = useSoundboardStore((s) => s.playingSound);
   const isPlayingSound = playingSound?.userId === userId;
 
   const avatarClass = `voice-participant-avatar${isSpeaking || isPlayingSound ? " speaking" : ""}`;
+
+  const live = isStreaming ? <VoiceParticipantLive userId={userId} compact={compact} /> : null;
 
   const handleContextMenu = useCallback(
     (e: React.MouseEvent) => {
@@ -84,6 +93,31 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = fal
     </div>
   ) : null;
 
+  const avatarContent = avatarUrl ? (
+    <img
+      src={resolveAssetUrl(avatarUrl)}
+      alt={displayName}
+      style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "50%" }}
+    />
+  ) : (
+    firstLetter
+  );
+
+  const avatar = (
+    <div className={avatarClass}>
+      {avatarContent}
+      {overlay}
+    </div>
+  );
+  // Before the server reports the user there is no identity to show a card for.
+  const avatarSlot = voiceState ? (
+    <UserAvatarButton user={identityToUser(voiceState)} label={displayName}>
+      {avatar}
+    </UserAvatarButton>
+  ) : (
+    avatar
+  );
+
   const contextMenu = ctxMenu ? (
     <VoiceUserContextMenu
       userId={userId}
@@ -95,25 +129,19 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = fal
     />
   ) : null;
 
-  const avatarContent = avatarUrl ? (
-    <img
-      src={resolveAssetUrl(avatarUrl)}
-      alt={displayName}
-      style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "50%" }}
-    />
-  ) : (
-    firstLetter
-  );
-
   if (compact) {
     return (
       <>
-        <div className="voice-participant-compact" onContextMenu={handleContextMenu} {...longPressMenu}>
-          <div className={avatarClass}>
-            {avatarContent}
-            {overlay}
+        <div
+          className="voice-participant-compact"
+          onContextMenu={handleContextMenu}
+          {...longPressMenu}
+        >
+          <div className="voice-participant-compact-id">
+            {avatarSlot}
+            <span className="voice-participant-name">{displayName}</span>
           </div>
-          <span className="voice-participant-name">{displayName}</span>
+          {live}
         </div>
         {contextMenu}
       </>
@@ -122,12 +150,14 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = fal
 
   return (
     <>
-      <div className="voice-participant" onContextMenu={handleContextMenu} {...longPressMenu}>
-        <div className={avatarClass}>
-          {avatarContent}
-          {overlay}
-        </div>
+      <div
+        className="voice-participant"
+        onContextMenu={handleContextMenu}
+        {...longPressMenu}
+      >
+        {avatarSlot}
         <span className="voice-participant-name">{displayName}</span>
+        {live}
       </div>
       {contextMenu}
     </>

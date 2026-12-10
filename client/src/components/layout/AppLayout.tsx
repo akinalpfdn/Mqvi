@@ -32,6 +32,7 @@ import { useVoiceSuspensionBlocker } from "../../hooks/useVoiceSuspensionBlocker
 import { useIdleDetection } from "../../hooks/useIdleDetection";
 import { useVoiceActivityReporter } from "../../hooks/useVoiceActivityReporter";
 import { useKeyboardShortcuts } from "../../hooks/useKeyboardShortcuts";
+import { useStreamFocus } from "../../hooks/useStreamFocus";
 import { useP2PCall } from "../../hooks/useP2PCall";
 import { usePushNotifications } from "../../hooks/usePushNotifications";
 import { useCallKit } from "../../hooks/useCallKit";
@@ -46,6 +47,7 @@ import DiscoveryOverlay from "../discovery/DiscoveryOverlay";
 import ScreenPicker from "../voice/ScreenPicker";
 import AFKKickPopup from "../voice/AFKKickPopup";
 import ConnectionBanner from "../shared/ConnectionBanner";
+import ProfileCardHost from "../members/ProfileCardHost";
 import { useAuthStore } from "../../stores/authStore";
 import { isCapacitor, resolveAssetUrl } from "../../utils/constants";
 import { resolveWallpaperBlobUrl } from "../../utils/wallpaperCache";
@@ -64,6 +66,7 @@ import { useSoundboardStore } from "../../stores/soundboardStore";
 import { useNotificationBadge } from "../../hooks/useNotificationBadge";
 import { useReviewPrompt } from "../../hooks/useReviewPrompt";
 import { ChatCommandActionsProvider } from "../../hooks/useChatCommandActions";
+import VoiceActionsProvider from "../voice/VoiceActionsProvider";
 
 function AppLayout() {
   const { sendTyping, sendDMTyping, sendPresenceUpdate, sendVoiceJoin, sendVoiceLeave, sendVoiceStateUpdate, sendWS, connectionStatus, reconnectAttempt } =
@@ -286,6 +289,8 @@ function AppLayout() {
 
   // ─── Responsive layout ───
   const isMobile = useIsMobile();
+  // Side panels close while a stream is watched, if the user opted in (desktop only).
+  useStreamFocus(!isMobile);
 
   // Stable sidebar props shared by desktop and mobile layouts
   const sidebarProps = useMemo(
@@ -297,6 +302,12 @@ function AppLayout() {
       onDisconnect: leaveVoice,
     }),
     [joinVoice, toggleMute, toggleDeafen, toggleScreenShare, leaveVoice]
+  );
+
+  // The voice room's control bar acts exactly as the sidebar does.
+  const voiceActions = useMemo(
+    () => ({ toggleMute, toggleDeafen, toggleScreenShare, leaveVoice }),
+    [toggleMute, toggleDeafen, toggleScreenShare, leaveVoice]
   );
 
   const chatCommandActions = useMemo(
@@ -345,6 +356,9 @@ function AppLayout() {
       {/* AFK kick popup — manual dismiss only */}
       <AFKKickPopup />
 
+      {/* Profile card opened from any other user's avatar */}
+      <ProfileCardHost />
+
       {/* E2EE recovery password prompt (non-blocking — shown when E2EE is active) */}
       {showRecoveryPrompt && <RecoveryPasswordPrompt />}
     </>
@@ -355,11 +369,13 @@ function AppLayout() {
     const mobileContent = (
       <VoiceProvider>
         <ChatCommandActionsProvider value={chatCommandActions}>
-          <MobileAppLayout
-            sidebarProps={sidebarProps}
-            sendTyping={sendTyping}
-            sendDMTyping={sendDMTyping}
-          />
+          <VoiceActionsProvider value={voiceActions}>
+            <MobileAppLayout
+              sidebarProps={sidebarProps}
+              sendTyping={sendTyping}
+              sendDMTyping={sendDMTyping}
+            />
+          </VoiceActionsProvider>
         </ChatCommandActionsProvider>
         {overlays}
       </VoiceProvider>
@@ -377,19 +393,21 @@ function AppLayout() {
       {/* VoiceProvider wraps body — keeps LiveKit connection alive across tab switches */}
       <VoiceProvider>
         <ChatCommandActionsProvider value={chatCommandActions}>
-          <div className="app-body">
-            {/* Main content area */}
-            <div className="main-area">
-              <SplitPaneContainer
-                node={layout}
-                sendTyping={sendTyping}
-                sendDMTyping={sendDMTyping}
-              />
+          <VoiceActionsProvider value={voiceActions}>
+            <div className="app-body">
+              {/* Main content area */}
+              <div className="main-area">
+                <SplitPaneContainer
+                  node={layout}
+                  sendTyping={sendTyping}
+                  sendDMTyping={sendDMTyping}
+                />
 
-              {/* Member list panel */}
-              <MemberList />
+                {/* Member list panel */}
+                <MemberList />
+              </div>
             </div>
-          </div>
+          </VoiceActionsProvider>
         </ChatCommandActionsProvider>
       </VoiceProvider>
 

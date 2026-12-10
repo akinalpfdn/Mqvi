@@ -7,12 +7,16 @@ vi.mock("react-i18next", () => ({
   initReactI18next: { type: "3rdParty", init: () => {} },
 }));
 vi.mock("../../hooks/useMediaQuery", () => ({ useIsMobile: () => true }));
+const navStates = vi.hoisted(() => ({ seen: [] as boolean[] }));
 vi.mock("./SettingsNav", () => ({
-  default: ({ onNavigate }: { onNavigate?: () => void }) => (
-    <button data-tour="settings-profile" onClick={onNavigate} aria-label="nav-profile">
-      profile
-    </button>
-  ),
+  default: ({ onNavigate, drawerOpen }: { onNavigate?: () => void; drawerOpen?: boolean }) => {
+    navStates.seen.push(drawerOpen ?? false);
+    return (
+      <button data-tour="settings-profile" onClick={onNavigate} aria-label="nav-profile">
+        profile
+      </button>
+    );
+  },
 }));
 vi.mock("./VoiceSettings", () => ({ default: () => null }));
 vi.mock("./ProfileSettings", () => ({ default: () => <button data-tour="avatar">avatar</button> }));
@@ -23,6 +27,17 @@ import { useSettingsStore } from "../../stores/settingsStore";
 describe("SettingsModal on a phone", () => {
   beforeEach(() => {
     useSettingsStore.getState().closeSettings();
+    navStates.seen = [];
+  });
+
+  // The menu used to be opened by an effect, after the first paint: the phone showed Profile full
+  // screen for a few frames, then slid the menu in over it.
+  it("should open with the menu already out, never drawing the page without it first", () => {
+    render(<SettingsModal />);
+    act(() => useSettingsStore.getState().openSettings());
+
+    expect(navStates.seen.length).toBeGreaterThan(0);
+    expect(navStates.seen.every((open) => open)).toBe(true);
   });
 
   it("keeps the page inert under the open menu, and usable once an item is chosen", () => {

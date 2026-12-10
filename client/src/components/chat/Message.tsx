@@ -301,7 +301,8 @@ function Message({ message, isCompact, pending }: MessageProps) {
 
   /** Open the author's profile card, anchored to the clicked avatar */
   function openProfileCard(e: React.MouseEvent) {
-    if (!message.author) return;
+    // A deleted account keeps its old name and avatar on the row; the card would show them.
+    if (!message.author || isAuthorDeleted) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     setProfileTarget({ user: message.author, top: rect.top, left: rect.right + 8 });
   }

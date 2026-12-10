@@ -1,21 +1,32 @@
 /**
- * PanelTabBar — VS Code-style draggable tab bar.
- * Each panel always shows its own tab bar.
- * Tabs can be dragged between panels; the bar itself is a drop target for merge.
+ * PanelTabBar — the panel's row of floating tab cards, draggable VS Code-style.
+ * Each panel always shows its own row. Tabs can be dragged between panels; the row itself is a
+ * drop target for merge. Its right end holds the active view's header buttons (PanelHeaderActions):
+ * there is no separate header row under the tabs.
+ *
+ * Phones have no tabs: one panel shows one conversation, so the row is a header — ☰, the active
+ * conversation's name (a DM's with the other party's avatar), the members button and the view's
+ * buttons — as in WhatsApp. Switching goes through the ☰ drawer.
  */
 
 import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useUIStore } from "../../stores/uiStore";
+import { useUIStore, type Tab } from "../../stores/uiStore";
 import { useMobileStore } from "../../stores/mobileStore";
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import { resolveAssetUrl } from "../../utils/constants";
+import { useDMStore } from "../../stores/dmStore";
+import { authorAvatarURL } from "../../utils/deletedUser";
+import Avatar from "../shared/Avatar";
+import UserAvatarButton from "../shared/UserAvatarButton";
 
 type PanelTabBarProps = {
   panelId: string;
+  /** Receives the element the active view's header buttons are rendered into. */
+  onActionsSlot?: (el: HTMLDivElement | null) => void;
 };
 
-function PanelTabBar({ panelId }: PanelTabBarProps) {
+function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   const { t } = useTranslation("common");
   const isMobile = useIsMobile();
   const panel = useUIStore((s) => s.panels[panelId]);
@@ -120,6 +131,27 @@ function PanelTabBar({ panelId }: PanelTabBarProps) {
         </button>
       )}
 
+      {isMobile && <MobileTitle tab={panel.tabs.find((tab) => tab.id === panel.activeTabId)} />}
+
+      {/* Mobile-only: members drawer toggle. Not in a DM, which has no server members. */}
+      {isMobile && panel.tabs.find((tab) => tab.id === panel.activeTabId)?.type !== "dm" && (
+        <button
+          className="panel-tab-nav-btn"
+          onClick={rightDrawerOpen ? closeRightDrawer : openRightDrawer}
+          title={rightDrawerOpen ? t("closeMembers") : t("openMembers")}
+          aria-label={rightDrawerOpen ? t("closeMembers") : t("openMembers")}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+          </svg>
+        </button>
+      )}
+
+      {!isMobile && (
+      <div className="panel-tabs">
       {panel.tabs.map((tab) => {
         const isActive = tab.id === panel.activeTabId;
         const isVoice = tab.type === "voice";
@@ -225,23 +257,36 @@ function PanelTabBar({ panelId }: PanelTabBarProps) {
           </div>
         );
       })}
-
-      {/* Mobile-only: members drawer toggle */}
-      {isMobile && (
-        <button
-          className="panel-tab-nav-btn panel-tab-nav-btn-end"
-          onClick={rightDrawerOpen ? closeRightDrawer : openRightDrawer}
-          title={rightDrawerOpen ? t("closeMembers") : t("openMembers")}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-            <circle cx="9" cy="7" r="4" />
-            <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-          </svg>
-        </button>
+      </div>
       )}
+
+      {/* The active view's header buttons (pins, search, calls) */}
+      <div className="panel-tab-actions" ref={onActionsSlot} />
     </div>
+  );
+}
+
+/** The phone header's title: the active conversation, a DM's with the other party's avatar. */
+function MobileTitle({ tab }: { tab: Tab | undefined }) {
+  const otherUser = useDMStore((s) =>
+    tab?.type === "dm" ? s.channels.find((c) => c.id === tab.channelId)?.other_user : undefined
+  );
+  if (!tab) return <span className="panel-tab-title" />;
+  return (
+    <span className="panel-tab-title">
+      {otherUser ? (
+        <UserAvatarButton user={otherUser} label={tab.label}>
+          <Avatar name={tab.label} avatarUrl={authorAvatarURL(otherUser)} size={28} />
+        </UserAvatarButton>
+      ) : (
+        <span className="tab-icon">
+          {tab.type === "text" && "#"}
+          {tab.type === "voice" && "\uD83D\uDD0A"}
+          {tab.type === "screen" && "\uD83D\uDDA5"}
+        </span>
+      )}
+      <span className="panel-tab-title-label">{tab.label}</span>
+    </span>
   );
 }
 

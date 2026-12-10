@@ -16,6 +16,8 @@ import { useIsTouch } from "../../hooks/useMediaQuery";
 import { useCinemaMode } from "../../hooks/useCinemaMode";
 import CinemaButton from "../shared/CinemaButton";
 import Avatar from "../shared/Avatar";
+import UserAvatarButton from "../shared/UserAvatarButton";
+import { identityToUser } from "../../utils/identityUser";
 import P2PCallControls from "./P2PCallControls";
 import P2PParticipant from "./P2PParticipant";
 import { useP2PSpeaking } from "../../hooks/useP2PSpeaking";
@@ -222,6 +224,14 @@ function P2PCallScreen() {
   const otherAvatar = activeCall
     ? (isCaller ? activeCall.receiver_avatar : activeCall.caller_avatar)
     : null;
+  // For the profile card the other party's avatar opens.
+  const otherUser = activeCall
+    ? identityToUser(
+        isCaller
+          ? { user_id: activeCall.receiver_id, username: activeCall.receiver_username, display_name: activeCall.receiver_display_name, avatar_url: activeCall.receiver_avatar }
+          : { user_id: activeCall.caller_id, username: activeCall.caller_username, display_name: activeCall.caller_display_name, avatar_url: activeCall.caller_avatar }
+      )
+    : null;
 
   const isRinging = activeCall?.status === "ringing";
   const isActive = activeCall?.status === "active";
@@ -300,12 +310,14 @@ function P2PCallScreen() {
       ) : isRinging ? (
         <div className="p2p-call-screen p2p-ringing">
           <div className="p2p-avatar-large">
-            <Avatar
-              name={otherName}
-              avatarUrl={otherAvatar ?? undefined}
-              size={120}
-              isCircle
-            />
+            <UserAvatarButton user={otherUser} label={otherName}>
+              <Avatar
+                name={otherName}
+                avatarUrl={otherAvatar ?? undefined}
+                size={120}
+                isCircle
+              />
+            </UserAvatarButton>
             <div className="p2p-ring-anim" />
           </div>
           <span className="p2p-status-text">
@@ -336,7 +348,7 @@ function P2PCallScreen() {
               // Both sides, as a voice channel shows its people, each with its speaking ring.
               <div className="voice-room-grid">
                 <P2PParticipant name={myName} avatarUrl={myAvatar} isSpeaking={isLocalSpeaking} />
-                <P2PParticipant name={otherName} avatarUrl={otherAvatar} isSpeaking={isRemoteSpeaking} />
+                <P2PParticipant name={otherName} avatarUrl={otherAvatar} isSpeaking={isRemoteSpeaking} user={otherUser} />
               </div>
             )}
 

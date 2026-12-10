@@ -2,22 +2,27 @@
  * ServerVoicePopup — Discord-style hover preview of a server's active voice
  * channels. Lists each channel with active participants stacked vertically,
  * showing only the participants' avatars. Renders null when the server has no
- * one in voice. Positioned via portal next to the hovered server row.
+ * one in voice. Positioned via portal next to the hovered server row. The pointer can move into it:
+ * each avatar opens that user's profile card.
  */
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useVoiceStore } from "../../stores/voiceStore";
 import Avatar from "../shared/Avatar";
+import UserAvatarButton from "../shared/UserAvatarButton";
+import { identityToUser } from "../../utils/identityUser";
 import type { VoiceState } from "../../types";
 
 type ServerVoicePopupProps = {
   serverId: string;
   anchorTop: number;
   anchorLeft: number;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
 };
 
-function ServerVoicePopup({ serverId, anchorTop, anchorLeft }: ServerVoicePopupProps) {
+function ServerVoicePopup({ serverId, anchorTop, anchorLeft, onMouseEnter, onMouseLeave }: ServerVoicePopupProps) {
   const voiceStates = useVoiceStore((s) => s.voiceStates);
   const popupRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ top: anchorTop, left: anchorLeft });
@@ -53,7 +58,13 @@ function ServerVoicePopup({ serverId, anchorTop, anchorLeft }: ServerVoicePopupP
   if (channels.length === 0) return null;
 
   return createPortal(
-    <div ref={popupRef} className="server-voice-popup" style={{ top: pos.top, left: pos.left }}>
+    <div
+      ref={popupRef}
+      className="server-voice-popup"
+      style={{ top: pos.top, left: pos.left }}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+    >
       {channels.map((ch) => (
         <div key={ch.id} className="svp-channel">
           <div className="svp-channel-name">
@@ -68,9 +79,9 @@ function ServerVoicePopup({ serverId, anchorTop, anchorLeft }: ServerVoicePopupP
           </div>
           <div className="svp-avatars">
             {ch.participants.map((p) => (
-              <div key={p.user_id} className="svp-avatar" title={p.display_name}>
+              <UserAvatarButton key={p.user_id} user={identityToUser(p)} label={p.display_name || p.username}>
                 <Avatar name={p.display_name} avatarUrl={p.avatar_url} size={28} isCircle />
-              </div>
+              </UserAvatarButton>
             ))}
           </div>
         </div>

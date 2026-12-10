@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { HexColorPicker } from "react-colorful";
+import { useTranslation } from "react-i18next";
 
 const PRESET_COLORS = [
   "#1ABC9C", "#2ECC71", "#3498DB", "#9B59B6", "#E91E63",
@@ -17,6 +18,7 @@ type ColorPickerProps = {
 };
 
 function ColorPicker({ value, onChange, disabled }: ColorPickerProps) {
+  const { t } = useTranslation("settings");
   const [showPopover, setShowPopover] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
 
@@ -74,7 +76,8 @@ function ColorPicker({ value, onChange, disabled }: ColorPickerProps) {
             className="color-native-btn"
             onClick={() => !disabled && setShowPopover((p) => !p)}
             disabled={disabled}
-            title="Color picker"
+            title={t("colorPicker")}
+            aria-label={t("colorPicker")}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 2a10 10 0 0 0 0 20 2 2 0 0 0 2-2v-1a2 2 0 0 1 2-2h1a2 2 0 0 0 2-2 10 10 0 0 0-7-13Z" />

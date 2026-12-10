@@ -38,6 +38,8 @@ export function handleBack(): boolean {
   }
   if (top === -1) return false;
 
+  // Used up as it runs: a second back pressed before React has re-rendered must reach the next
+  // layer, not close this one again. A layer that stays open registers again (useBackHandler).
   const [entry] = entries.splice(top, 1);
   entry.handler();
   return true;

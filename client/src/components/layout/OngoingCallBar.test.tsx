@@ -1,0 +1,118 @@
+/** The phone's way back to a call it navigated away from, and its mute and hang-up buttons. */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+
+import "../../i18n";
+import OngoingCallBar from "./OngoingCallBar";
+import { useUIStore, type Tab } from "../../stores/uiStore";
+import { useVoiceStore } from "../../stores/voiceStore";
+import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { useAuthStore } from "../../stores/authStore";
+import { useChannelStore } from "../../stores/channelStore";
+import type { P2PCall, User } from "../../types";
+
+const tab = (id: string, type: Tab["type"], channelId: string, label = channelId): Tab => ({ id, type, channelId, label });
+
+const call: P2PCall = {
+  id: "call1",
+  caller_id: "me",
+  caller_username: "me",
+  caller_display_name: null,
+  caller_avatar: null,
+  receiver_id: "azra",
+  receiver_username: "azra",
+  receiver_display_name: "Azracim",
+  receiver_avatar: null,
+  call_type: "voice",
+  status: "active",
+  created_at: "2026-12-10T00:00:00Z",
+};
+
+function showTabs(tabs: Tab[], activeTabId: string) {
+  useUIStore.setState({
+    panels: { p: { id: "p", tabs, activeTabId } },
+    layout: { type: "leaf", panelId: "p" },
+    activePanelId: "p",
+  });
+}
+
+beforeEach(() => {
+  // Only the id is read here.
+  useAuthStore.setState({ user: { id: "me" } as User });
+  useP2PCallStore.setState({ activeCall: null, callDuration: 0, isMuted: false });
+  useVoiceStore.setState({ currentVoiceChannelId: null, isMuted: false, channelTimers: {} });
+});
+
+describe("the ongoing call bar", () => {
+  it("should not show without a call", () => {
+    showTabs([tab("a", "text", "c1")], "a");
+    render(<OngoingCallBar onToggleMute={() => {}} onDisconnect={() => {}} />);
+
+    expect(screen.queryByRole("region")).not.toBeInTheDocument();
+  });
+
+  it("should take the user back to the voice channel from another conversation", () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "v1" });
+    showTabs([tab("v", "voice", "v1", "Lobby"), tab("a", "text", "c1")], "a");
+    render(<OngoingCallBar onToggleMute={() => {}} onDisconnect={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to the call with Lobby" }));
+
+    expect(useUIStore.getState().panels.p.activeTabId).toBe("v");
+    expect(screen.queryByRole("region")).not.toBeInTheDocument();
+  });
+
+  it("should name and open the voice channel from the channel list when it has no tab", () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "v1" });
+    // Only the fields the bar reads.
+    useChannelStore.setState({ categoriesByServer: { s1: [{ channels: [{ id: "v1", name: "Lobby" }] }] } as never });
+    showTabs([tab("a", "text", "c1")], "a");
+    render(<OngoingCallBar onToggleMute={() => {}} onDisconnect={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to the call with Lobby" }));
+
+    const opened = useUIStore.getState().panels.p.tabs.find((t) => t.type === "voice");
+    expect(opened?.label).toBe("Lobby");
+  });
+
+  it("should leave the voice channel and mute it from the bar", () => {
+    const onDisconnect = vi.fn();
+    const onToggleMute = vi.fn();
+    useVoiceStore.setState({ currentVoiceChannelId: "v1" });
+    showTabs([tab("v", "voice", "v1", "Lobby"), tab("a", "text", "c1")], "a");
+    render(<OngoingCallBar onToggleMute={onToggleMute} onDisconnect={onDisconnect} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+    fireEvent.click(screen.getByRole("button", { name: "End Call" }));
+
+    expect(onToggleMute).toHaveBeenCalledTimes(1);
+    expect(onDisconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("should show a DM call with the other party's name and time, and end that call", () => {
+    const endCall = vi.fn();
+    const toggleMute = vi.fn(); // AppLayout's toggle, which reaches the call's mic
+    const onDisconnect = vi.fn();
+    useP2PCallStore.setState({ activeCall: call, callDuration: 65, endCall });
+    showTabs([tab("k", "p2p", "call1", "Azracim"), tab("d", "dm", "d1")], "d");
+    render(<OngoingCallBar onToggleMute={toggleMute} onDisconnect={onDisconnect} />);
+
+    expect(screen.getByRole("button", { name: "Back to the call with Azracim" })).toHaveTextContent("Azracim");
+    expect(screen.getByText("1:05")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+    fireEvent.click(screen.getByRole("button", { name: "End Call" }));
+
+    expect(toggleMute).toHaveBeenCalledTimes(1);
+    expect(endCall).toHaveBeenCalledTimes(1);
+    expect(onDisconnect).not.toHaveBeenCalled();
+  });
+
+  it("should stay out of the way on the call's own screen", () => {
+    useP2PCallStore.setState({ activeCall: call });
+    showTabs([tab("k", "p2p", "call1", "Azracim"), tab("d", "dm", "d1")], "k");
+    render(<OngoingCallBar onToggleMute={() => {}} onDisconnect={() => {}} />);
+
+    expect(screen.queryByRole("region")).not.toBeInTheDocument();
+  });
+});

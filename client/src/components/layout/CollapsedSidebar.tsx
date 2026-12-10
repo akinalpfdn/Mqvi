@@ -3,6 +3,7 @@
  * Clicking any icon expands the sidebar.
  */
 
+import { useTranslation } from "react-i18next";
 import { useSidebarStore } from "../../stores/sidebarStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useServerStore } from "../../stores/serverStore";
@@ -12,6 +13,7 @@ import Avatar from "../shared/Avatar";
 import { resolveAssetUrl } from "../../utils/constants";
 
 function CollapsedSidebar() {
+  const { t } = useTranslation("common");
   const expandSidebar = useSidebarStore((s) => s.expandSidebar);
   const user = useAuthStore((s) => s.user);
 
@@ -35,7 +37,8 @@ function CollapsedSidebar() {
         className="sb-collapsed-btn sb-collapsed-expand"
         onClick={expandSidebar}
         data-tour="sidebar-expand"
-        title="Expand sidebar"
+        title={t("expandSidebar")}
+        aria-label={t("expandSidebar")}
       >
         &#x276F;
       </button>

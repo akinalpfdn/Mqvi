@@ -6,6 +6,7 @@ import { useDMStore } from "../../stores/dmStore";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import Avatar from "../shared/Avatar";
+import UserAvatarButton from "../shared/UserAvatarButton";
 import { authorDisplayName, authorAvatarURL } from "../../utils/deletedUser";
 import type { DMMessage } from "../../types";
 
@@ -91,11 +92,13 @@ function DMPinnedMessages({ channelId, onClose }: DMPinnedMessagesProps) {
             return (
               <div key={msg.id} className="pinned-item">
                 <div className="pinned-item-header">
-                  <Avatar
-                    name={displayName}
-                    avatarUrl={avatarUrl}
-                    size={20}
-                  />
+                  <UserAvatarButton user={author} label={displayName}>
+                    <Avatar
+                      name={displayName}
+                      avatarUrl={avatarUrl}
+                      size={20}
+                    />
+                  </UserAvatarButton>
                   <span className="pinned-item-author">{displayName}</span>
                   <span className="pinned-item-time">
                     {formatDate(msg.created_at)}

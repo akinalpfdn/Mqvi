@@ -7,6 +7,7 @@ import { useE2EEStore } from "../../stores/e2eeStore";
 import { searchCachedDMMessages } from "../../crypto/keyStorage";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import Avatar from "../shared/Avatar";
+import UserAvatarButton from "../shared/UserAvatarButton";
 import { authorDisplayName, authorAvatarURL } from "../../utils/deletedUser";
 import type { DMMessage } from "../../types";
 
@@ -209,11 +210,13 @@ function DMSearchPanel({ channelId, onClose }: DMSearchPanelProps) {
                   onClick={() => handleSelectResult(msg)}
                 >
                   <div className="search-result-header">
-                    <Avatar
-                      name={displayName}
-                      avatarUrl={avatarUrl}
-                      size={18}
-                    />
+                    <UserAvatarButton user={msg.author} label={displayName}>
+                      <Avatar
+                        name={displayName}
+                        avatarUrl={avatarUrl}
+                        size={18}
+                      />
+                    </UserAvatarButton>
                     <span className="search-result-author">{displayName}</span>
                     <span className="search-result-time">{formatDate(msg.created_at)}</span>
                   </div>

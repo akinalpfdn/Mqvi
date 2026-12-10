@@ -22,8 +22,20 @@ import { useBlockStore } from "../../stores/blockStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useConfirm } from "../../hooks/useConfirm";
 import { hasPermission, Permissions } from "../../utils/permissions";
+import { isAuthorDeleted } from "../../utils/deletedUser";
 import ReportModal from "../shared/ReportModal";
 import BlockConfirmDialog from "../shared/BlockConfirmDialog";
+
+/**
+ * The date, or null when there is none to show: absent, unparsable, or Go's zero time
+ * (0001-01-01), which is what the server sends for a user it did not load the date of — a message
+ * author, for one. Those used to read "Joined 1/1/1".
+ */
+function knownDate(value: string | undefined): Date | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) || date.getUTCFullYear() < 2000 ? null : date;
+}
 
 const BADGE_ADMIN_USER_ID = "95a8b295072f98a5";
 
@@ -54,19 +66,16 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
   const [adjustedPos, setAdjustedPos] = useState(position);
   const currentUser = useAuthStore((s) => s.user);
 
-  // Derive common fields from member or user prop
-  const target = member ?? userProp;
-  if (!target) return null;
-
-  const userId = target.id;
-  const username = target.username;
-  const displayName = target.display_name;
-  const avatarUrl = target.avatar_url;
-  const customStatus = target.custom_status;
-  const createdAt = target.created_at;
-  const isServerContext = !!member;
-
   const activeMembers = useActiveMembers();
+  // A card opened from a bare user (a message author, a voice tile, a call peer) is still the open
+  // server's member card when they belong to it: roles, moderation and the real join date.
+  const resolvedMember = member ?? (userProp ? activeMembers.find((m) => m.id === userProp.id) : undefined);
+
+  // Derive common fields from member or user prop. The hooks below run for every render, with or
+  // without a user (the early return comes after them), so they get the id alone, empty when absent.
+  const target = resolvedMember ?? userProp;
+  const userId = target?.id ?? "";
+
   const currentMember = activeMembers.find((m) => m.id === currentUser?.id);
   const myPerms = currentMember?.effective_permissions ?? 0;
 
@@ -85,27 +94,15 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
 
   const userBadges = useUserBadges(userId);
 
-  const isMe = currentUser?.id === userId;
   const manualStatus = useAuthStore((s) => s.manualStatus);
   const setManualStatus = useAuthStore((s) => s.setManualStatus);
 
-  function handleSetStatus(status: "online" | "idle" | "dnd" | "offline") {
-    setManualStatus(status);
-    useVoiceStore.getState()._wsSend?.("presence_update", { status, is_auto: false });
-    onClose();
-  }
-  const canKick = isServerContext && !isMe && hasPermission(myPerms, Permissions.KickMembers);
-  const canBan = isServerContext && !isMe && hasPermission(myPerms, Permissions.BanMembers);
-  const canManageRoles = isServerContext && !isMe && hasPermission(myPerms, Permissions.ManageRoles);
-  const isBadgeAdmin = currentUser?.id === BADGE_ADMIN_USER_ID;
-  const hasModActions = canKick || canBan || canManageRoles;
-
-  const isFriend = friends.some((f) => f.user_id === userId);
-  const outReq = outgoing.find((r) => r.user_id === userId);
-  const inReq = incoming.find((r) => r.user_id === userId);
-
+  // Read by the outside-click listener; written after commit, never during render.
   const childModalOpenRef = useRef(false);
-  childModalOpenRef.current = showBadgeAssign || showRoleEditor || showReport || showBlockConfirm;
+  const childModalOpen = showBadgeAssign || showRoleEditor || showReport || showBlockConfirm;
+  useLayoutEffect(() => {
+    childModalOpenRef.current = childModalOpen;
+  }, [childModalOpen]);
 
   useLayoutEffect(() => {
     const card = cardRef.current;
@@ -129,8 +126,6 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
   }, [position]);
 
   useEffect(() => {
-    let frameId: number;
-
     function handleClick(e: MouseEvent) {
       if (childModalOpenRef.current) return;
       if (cardRef.current && !cardRef.current.contains(e.target as Node)) {
@@ -138,7 +133,7 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
       }
     }
 
-    frameId = requestAnimationFrame(() => {
+    const frameId = requestAnimationFrame(() => {
       document.addEventListener("mousedown", handleClick);
     });
 
@@ -148,9 +143,38 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
     };
   }, [onClose]);
 
+  // A deleted account's row still holds its old name, avatar and status: never shown on a card.
+  if (!target || isAuthorDeleted(target)) return null;
+
+  const username = target.username;
+  const displayName = target.display_name;
+  const avatarUrl = target.avatar_url;
+  const customStatus = target.custom_status;
+  const createdAt = target.created_at;
+  // Kick, ban and role edits act on the open server (activeServerId). They show only on a card
+  // opened from that server's own member — the member list, a channel message — never on one found
+  // by id from a DM, a friend row, a call or another server's voice preview.
+  const isServerContext = !!member;
+  const isMe = currentUser?.id === userId;
+
+  function handleSetStatus(status: "online" | "idle" | "dnd" | "offline") {
+    setManualStatus(status);
+    useVoiceStore.getState()._wsSend?.("presence_update", { status, is_auto: false });
+    onClose();
+  }
+  const canKick = isServerContext && !isMe && hasPermission(myPerms, Permissions.KickMembers);
+  const canBan = isServerContext && !isMe && hasPermission(myPerms, Permissions.BanMembers);
+  const canManageRoles = isServerContext && !isMe && hasPermission(myPerms, Permissions.ManageRoles);
+  const isBadgeAdmin = currentUser?.id === BADGE_ADMIN_USER_ID;
+  const hasModActions = canKick || canBan || canManageRoles;
+
+  const isFriend = friends.some((f) => f.user_id === userId);
+  const outReq = outgoing.find((r) => r.user_id === userId);
+  const inReq = incoming.find((r) => r.user_id === userId);
+
   // @everyone (default role) is implicit for all members — don't show it as a badge.
-  const sortedRoles = member ? member.roles.filter((r) => !r.is_default).sort((a, b) => b.position - a.position) : [];
-  const joinDate = new Date(createdAt).toLocaleDateString();
+  const sortedRoles = resolvedMember ? resolvedMember.roles.filter((r) => !r.is_default).sort((a, b) => b.position - a.position) : [];
+  const joinDate = knownDate(createdAt)?.toLocaleDateString() ?? null;
 
   async function handleKick() {
     const ok = await confirm({
@@ -216,7 +240,7 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
     return t("addFriend");
   }
 
-  function FriendIcon() {
+  function renderFriendIcon() {
     if (isFriend) {
       return (
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -282,12 +306,14 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
             <div className="mc-name">{displayName ?? username}</div>
             {displayName && <div className="mc-username">@{username}</div>}
             {customStatus && <div className="mc-custom-status">{customStatus}</div>}
+            {joinDate && (
             <div className="mc-join-date">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="3" y="4" width="18" height="18" rx="2" ry="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" />
               </svg>
               <span>{t("joinedAt", { date: joinDate })}</span>
             </div>
+            )}
           </div>
 
           {/* Roles (server context only) */}
@@ -356,7 +382,7 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
                   className={`mc-btn${isFriend ? " mc-btn-danger" : " mc-btn-default"}`}
                   onClick={handleFriendAction}
                 >
-                  <FriendIcon />
+                  {renderFriendIcon()}
                   <span>{getFriendLabel()}</span>
                 </button>
                 {isBadgeAdmin && (
@@ -481,9 +507,9 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
         </div>
       </div>
 
-      {showRoleEditor && member && (
+      {showRoleEditor && resolvedMember && (
         <RoleEditorPopup
-          member={member}
+          member={resolvedMember}
           position={{ top: position.top + 100, left: position.left }}
           onClose={() => setShowRoleEditor(false)}
         />
@@ -491,7 +517,7 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
 
       {showBadgeAssign && (
         <BadgeAssignModal
-          member={member ?? { id: userId, username, display_name: displayName, avatar_url: avatarUrl, custom_status: customStatus, created_at: createdAt, status: "online", roles: [], effective_permissions: 0 } as MemberWithRoles}
+          member={resolvedMember ?? { id: userId, username, display_name: displayName, avatar_url: avatarUrl, custom_status: customStatus, created_at: createdAt, status: "online", roles: [], effective_permissions: 0 } as MemberWithRoles}
           onClose={() => setShowBadgeAssign(false)}
         />
       )}

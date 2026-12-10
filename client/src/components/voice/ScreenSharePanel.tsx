@@ -185,8 +185,9 @@ function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePan
 
 
       {/* Stop-watching — centered bottom, hidden when pointer is idle so it
-          doesn't obscure the stream. Not shown on your own shared screen. */}
-      {!isLocalUser && (
+          doesn't obscure the stream. Not shown on your own shared screen. Only in fullscreen and
+          cinema: otherwise the streamer's tile under the stream already has it (user decision). */}
+      {!isLocalUser && (isFullscreen || isCinema) && (
         <button
           onClick={() => toggleWatchScreenShare(realUserId)}
           className={`screen-share-stop-btn${controlsVisible ? " visible" : ""}`}

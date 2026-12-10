@@ -1,11 +1,8 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { useTranslation } from "react-i18next";
-import { useVoiceStore } from "../../stores/voiceStore";
-import type { ScreenShareQuality } from "../../stores/voiceStore";
-import { isElectron } from "../../utils/constants";
+import ScreenShareQualityOptions from "./ScreenShareQualityOptions";
 
-/** Minimal popup for screen share quality selection. */
+/** Minimal popup for screen share quality selection (ScreenShareQualityOptions above the anchor). */
 function ScreenShareQualityPopup({
   anchorEl,
   onClose,
@@ -13,22 +10,11 @@ function ScreenShareQualityPopup({
   anchorEl: HTMLElement;
   onClose: () => void;
 }) {
-  const { t } = useTranslation("settings");
-  const quality = useVoiceStore((s) => s.screenShareQuality);
-  const setQuality = useVoiceStore((s) => s.setScreenShareQuality);
-  const isStreaming = useVoiceStore((s) => s.isStreaming);
-  // A browser re-opens its source picker on any restart, so a running web share keeps its quality.
-  const isLocked = isStreaming && !isElectron();
   const popupRef = useRef<HTMLDivElement>(null);
 
   const rect = anchorEl.getBoundingClientRect();
   const top = rect.top - 6;
   const left = rect.left;
-
-  const options: { value: ScreenShareQuality; label: string }[] = [
-    { value: "720p", label: "720p 30fps" },
-    { value: "1080p", label: "1080p 30fps" },
-  ];
 
   // Close on outside click (ignore anchor — chevron toggles itself)
   useEffect(() => {
@@ -62,21 +48,7 @@ function ScreenShareQualityPopup({
       className="adp-popup"
       style={{ top, left, transform: "translateY(-100%)" }}
     >
-      <div className="adp-section">
-        <div className="adp-label">{t("screenShareQuality")}</div>
-        {isLocked && <div className="adp-note">{t("screenShareQualityLocked")}</div>}
-        {options.map((opt) => (
-          <button
-            key={opt.value}
-            className={`adp-submenu-item${quality === opt.value ? " selected" : ""}`}
-            disabled={isLocked}
-            onClick={() => { setQuality(opt.value); onClose(); }}
-          >
-            <span className="adp-submenu-label">{opt.label}</span>
-            {quality === opt.value && <div className="adp-submenu-check" />}
-          </button>
-        ))}
-      </div>
+      <ScreenShareQualityOptions onPicked={onClose} />
     </div>,
     document.body
   );

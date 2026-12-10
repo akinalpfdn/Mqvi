@@ -7,18 +7,18 @@
 :root {
   /* Midnight Ink — default theme */
   --bg-0:#111111;
-  --bg-1:#191919;
-  --bg-2:#222222;
-  --bg-3:#2a2a2a;
-  --bg-4:#323232;
-  --bg-5:#3a3a3a;
-  --bg-h:#2a2a2a;
+  --bg-1:#35383f;
+  --bg-2:#3c3f46;
+  --bg-3:#43464e;
+  --bg-4:#4a4e56;
+  --bg-5:#52565e;
+  --bg-h:#43464e;
   --bg-ub:#0f0f0f;
   --b1:rgba(255,255,255,0.06);
   --b2:rgba(255,255,255,0.10);
   --t0:#e8e8e8;
   --t1:#c0c0c0;
-  --t2:#9a9a9a;
+  --t2:#a3a3a3;
   --t3:#adadad;
   --primary:#3b82f6;
   --primary-s:rgba(59,130,246,0.10);
@@ -47,6 +47,9 @@
   --panel-border:rgba(255,255,255,0.10);
   --panel-inset:inset 0 1px 0 rgba(255,255,255,0.10);
   --panel-shadow:0 20px 60px rgba(0,0,0,0.35);
+  /* The desktop glass. Blur on uses it for every panel; phones only where it is opted into. */
+  --glass-bg:linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.035) 100%);
+  --glass-backdrop:blur(28px) saturate(170%);
   --input-bg:rgba(255,255,255,0.05);
   --input-border:rgba(255,255,255,0.10);
   /* Picker surface: more opaque than --panel-bg so emoji/GIF grids stay readable over the
@@ -57,8 +60,8 @@
 
 /* Blur on: translucent gradient + backdrop-filter */
 body.blur-enabled {
-  --panel-bg:linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.035) 100%);
-  --panel-backdrop:blur(28px) saturate(170%);
+  --panel-bg:var(--glass-bg);
+  --panel-backdrop:var(--glass-backdrop);
   --picker-bg:rgba(17,17,18,0.86);
   /* Modal-scrim and button backdrops, kept distinct so they honor the blur toggle too. */
   --overlay-backdrop:blur(4px);
@@ -485,8 +488,6 @@ select option:disabled {
 .ch-tree-voice-users { padding:2px 0 2px 42px; }
 .ch-tree-voice-user { display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:4px;font-size:13px;color:var(--t2); }
 .ch-tree-voice-user:hover { background:var(--bg-h); }
-.ch-tree-vu-avatar-btn { all:unset;cursor:pointer;display:flex;border-radius:50%;flex-shrink:0; }
-.ch-tree-vu-avatar-btn:hover { opacity:.8; }
 .ch-tree-vu-name { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 /* Voice user status icons — right-aligned */
 .ch-tree-vu-icons { display:flex;align-items:center;gap:4px;margin-left:auto;flex-shrink:0; }
@@ -774,17 +775,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* ═══════════════════════════════════════
    CHANNEL BAR
    ═══════════════════════════════════════ */
-.channel-bar { height:32px;padding:0 14px;display:flex;align-items:center;gap:8px;flex-shrink:0;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-top:none;border-radius:0 0 var(--panel-radius) var(--panel-radius);box-shadow:var(--panel-shadow);margin-bottom:var(--panel-gap); }
-.ch-hash { color:var(--t3);font-size:14px;flex-shrink:0; }
-/* min-width:0 or the flex item refuses to shrink below its text and wraps out of the bar's
-   fixed height — a long channel name took three lines with no room left to wrap into. */
-.ch-name { font-size:13px;font-weight:600;color:var(--t0);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
-.ch-divider { width:1px;height:12px;background:var(--b1);flex-shrink:0; }
-.ch-topic { font-size:13px;color:var(--t3);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
-.ch-actions { margin-left:auto;display:flex;gap:1px;flex-shrink:0; }
-.ch-actions button { width:24px;height:24px;border:none;background:transparent;color:var(--t3);cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:13px; }
-.ch-actions button:hover { color:var(--t1);background:var(--bg-h); }
-.ch-actions button.active { color:var(--primary);background:var(--primary-s); }
 
 /* ═══════════════════════════════════════
    MESSAGES
@@ -810,6 +800,10 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .msg.grouped:hover .msg-gtime { opacity:1; }
 .msg-avatar { flex-shrink:0; }
 .msg-avatar-btn { all:unset;cursor:pointer;display:flex;border-radius:50%; }
+/* Another user's avatar: opens their profile card (shared/UserAvatarButton). */
+.user-avatar-btn { all:unset;cursor:pointer;display:inline-flex;flex-shrink:0;border-radius:50%; }
+.user-avatar-btn:hover { opacity:.8; }
+.user-avatar-btn:focus-visible { outline:2px solid var(--primary);outline-offset:2px; }
 .msg-avatar-btn:hover { opacity:.8; }
 .msg-body { min-width:0;max-width:75%;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:12px;padding:6px 10px;box-shadow:var(--panel-inset); }
 .msg-meta { display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 6px;margin-bottom:1px; }
@@ -1431,24 +1425,30 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .split-handle:hover .split-handle-dot { opacity:1; }
 
 /* Panel Tab Bar — VS Code style, always visible */
-.panel-tab-bar { display:flex;align-items:stretch;min-height:36px;overflow-x:auto;flex-shrink:0;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-bottom:none;border-radius:var(--panel-radius) var(--panel-radius) 0 0;box-shadow:var(--panel-inset); }
-.panel-tab-bar::-webkit-scrollbar { display:none; }
-.panel-tab-bar.active-panel { background:var(--panel-bg); }
-.panel-tab-bar.drop-hover { border-bottom:2px solid var(--primary); }
-.panel-tab { display:flex;align-items:center;gap:5px;padding:0 12px;cursor:pointer;font-size:13px;color:var(--t2);position:relative;flex-shrink:0;border-right:1px solid rgba(255,255,255,0.03);transition:background .1s;max-width:210px; }
-.panel-tab:hover { background:var(--bg-h); }
-.panel-tab.active { background:var(--bg-2);color:var(--t0); }
-.panel-tab.active::after { content:'';position:absolute;bottom:0;left:4px;right:4px;height:2px;background:var(--primary);border-radius:1px 1px 0 0; }
+/* A row of floating tab cards with the active view's header buttons at its right end; no
+   background of its own and no header row under it (PanelTabBar, PanelHeaderActions). */
+.panel-tab-bar { display:flex;align-items:center;gap:6px;flex-shrink:0;min-height:34px;margin-bottom:var(--panel-gap); }
+.panel-tab-bar.drop-hover .panel-tabs { outline:2px dashed var(--primary);outline-offset:2px;border-radius:var(--panel-radius); }
+.panel-tabs { display:flex;align-items:center;gap:6px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;padding:2px; }
+.panel-tabs::-webkit-scrollbar { display:none; }
+.panel-tab { display:flex;align-items:center;gap:5px;height:30px;padding:0 5px 0 10px;cursor:pointer;font-size:13px;color:var(--t2);flex-shrink:0;max-width:220px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:var(--panel-radius);box-shadow:var(--panel-inset);transition:border-color .12s,color .12s; }
+.panel-tab:hover { border-color:var(--b2);color:var(--t1); }
+.panel-tab.active { border-color:var(--primary);color:var(--t0);box-shadow:var(--panel-inset),0 0 0 1px var(--primary); }
 .panel-tab.active .tab-icon { color:var(--primary); }
 .panel-tab.active .tab-label { color:var(--t0);font-weight:500; }
 .panel-tab.tab-voice .tab-icon { color:var(--green); }
-.panel-tab.tab-voice.active::after { background:var(--green); }
+.panel-tab.tab-voice.active { border-color:var(--green);box-shadow:var(--panel-inset),0 0 0 1px var(--green); }
 .panel-tab.tab-screen .tab-icon { color:var(--red); }
-.panel-tab.tab-screen.active::after { background:var(--red); }
+.panel-tab.tab-screen.active { border-color:var(--red);box-shadow:var(--panel-inset),0 0 0 1px var(--red); }
 .panel-tab-dot { width:5px;height:5px;background:var(--primary);border-radius:999px;flex-shrink:0; }
-.panel-tab-close { width:16px;height:16px;border:none;background:transparent;color:var(--t3);cursor:pointer;border-radius:3px;display:flex;align-items:center;justify-content:center;font-size:13px;opacity:0;margin-left:auto; }
-.panel-tab:hover .panel-tab-close { opacity:1; }
+.panel-tab-close { width:18px;height:18px;border:none;background:transparent;color:var(--t3);cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:13px;margin-left:auto;flex-shrink:0; }
 .panel-tab-close:hover { color:var(--t0);background:var(--bg-h); }
+.panel-tab-actions { display:flex;align-items:center;gap:6px;flex-shrink:0; }
+.panel-tab-actions:empty { display:none; }
+.panel-tab-actions > button,
+.panel-tab-actions > .user-avatar-btn { width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0;border:1px solid var(--panel-border);background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);box-shadow:var(--panel-inset);color:var(--t2);cursor:pointer;transition:color .12s,border-color .12s; }
+.panel-tab-actions > button:hover { color:var(--t0);border-color:var(--b2); }
+.panel-tab-actions > button.active { color:var(--primary);border-color:var(--primary); }
 
 /* Drop Zone Overlay (shown over panel during tab drag) */
 .drop-zone-overlay { position:absolute;inset:0;z-index:20;pointer-events:none; }
@@ -2596,6 +2596,10 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .toast-message { font-size:13px;color:var(--t2); }
 .toast-close { width:20px;height:20px;border:none;background:transparent;color:var(--t3);cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:13px;flex-shrink:0; }
 .toast-close:hover { color:var(--t1);background:var(--bg-h); }
+/* The one-time stream focus offer, a card in the toast stack (StreamFocusHint). */
+.stream-focus-hint-actions { display:flex;align-items:center;gap:12px;margin-top:10px; }
+.stream-focus-hint-never { padding:5px 0;border:none;background:transparent;color:var(--t2);font-size:13px;cursor:pointer; }
+.stream-focus-hint-never:hover { color:var(--t0);text-decoration:underline; }
 .toast-border-success { border-left:3px solid var(--green); }
 .toast-border-error { border-left:3px solid var(--red); }
 .toast-border-warning { border-left:3px solid var(--primary); }
@@ -2629,16 +2633,55 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .voice-room.split { flex-direction:row; }
 .voice-room.split .voice-room-content { flex:1 1 50%; }
 .voice-room-chat { flex:1 1 50%;min-width:0;min-height:0;display:flex;flex-direction:column;border-left:1px solid var(--b1); }
+/* Phone: the chat as a full-height panel over the room, sliding up (MobileVoiceChat). */
+.voice-room { position:relative; }
+.vr-mobile-chat { position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;min-height:0;background:transparent;animation:vrChatIn .22s cubic-bezier(.22,1,.36,1); }
+/* No card behind the phone's voice chat, like every other chat (user, 2026-12-10): the room under it
+   is taken out instead, which also drops its native share views (their box has no size). */
+.voice-room.mobile-chat-open > .voice-room-content { display:none; }
+.vr-mobile-chat-header { flex-shrink:0;display:flex;align-items:center;gap:8px;padding:10px 8px 10px 16px;border-bottom:1px solid var(--b1); }
+.vr-mobile-chat-title { flex:1;min-width:0;font-size:15px;font-weight:600;color:var(--t0);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.vr-mobile-chat-close { width:40px;height:40px;border:none;border-radius:8px;background:transparent;color:var(--t1);display:flex;align-items:center;justify-content:center;cursor:pointer; }
+.vr-mobile-chat-close:active { background:var(--bg-h); }
 
-/* Chat toggle — prominent neutral bubble icon at top-right of the voice content */
-.vc-chat-toggle { position:absolute;top:16px;right:16px;z-index:10;width:64px;height:64px;border:1px solid var(--b1);border-radius:50%;background:var(--bg-3);color:var(--t1);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .12s,border-color .12s,color .12s; }
-.vc-chat-toggle:hover { background:var(--bg-4);color:var(--t0);border-color:var(--b2); }
-.vc-chat-toggle.open { background:var(--bg-4);color:var(--t0);border-color:var(--b2); }
-/* On a phone the split-view chat squeezes the voice grid and is easy to open by accident — hide it. */
-.mobile .vc-chat-toggle { display:none; }
+/* Phone: the call in progress while its screen is not shown (OngoingCallBar). In the flow, so the
+   page under it moves down instead of being covered. */
+.ongoing-call-bar { flex-shrink:0;display:flex;align-items:center;gap:8px;padding:6px 8px; }
+.ocb-btn { flex-shrink:0;width:var(--mobile-touch-target);height:var(--mobile-touch-target);border:none;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer; }
+.ocb-mute { background:var(--bg-3);color:var(--t0); }
+.ocb-mute.muted { color:var(--red); }
+.ocb-hangup { background:var(--red);color:var(--t0); }
+.ocb-return { flex:1;min-width:0;height:var(--mobile-touch-target);display:flex;align-items:center;justify-content:center;gap:8px;border:none;background:transparent;color:var(--green);font-family:inherit;font-size:16px;font-weight:600;cursor:pointer; }
+.ocb-name { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.ocb-time { flex-shrink:0;font-variant-numeric:tabular-nums; }
+.ocb-time::before { content:"·";margin-right:8px; }
+@keyframes vrChatIn { from { transform:translateY(100%); } to { transform:none; } }
+/* The phone ⋯ sheet's pages (MoreControl): a back button and title over the options. */
+.more-sheet-page { display:flex;flex-direction:column;padding-bottom:8px; }
+.more-sheet-head { display:flex;align-items:center;gap:4px;padding:4px 12px 8px 4px; }
+.more-sheet-back { width:40px;height:40px;border:none;border-radius:8px;background:transparent;color:var(--t1);display:flex;align-items:center;justify-content:center;cursor:pointer; }
+.more-sheet-back:active { background:var(--bg-h); }
+.more-sheet-title { font-size:15px;font-weight:600;color:var(--t0); }
+
 .voice-room-loading { flex:1;display:flex;align-items:center;justify-content:center;color:var(--t2);font-size:13px; }
+
+/* Control bar — the user bar's call controls in the DM call bar's buttons (.p2p-ctrl-btn).
+   In the layout by default; on mouse screens it floats on a watched stream's bottom edge (above
+   the participant strip) and fades when idle. */
+.vcb { flex:0 0 auto;display:flex;justify-content:center;transition:opacity .2s; }
+.vcb-anchor { position:relative;flex:0 0 0;height:0; }
+.vcb-floating { position:absolute;left:0;right:0;bottom:12px;z-index:10;pointer-events:none; }
+.vcb-floating .vcb-inner { pointer-events:auto;background:var(--picker-bg);border:1px solid var(--b1);border-radius:999px;padding:8px 14px; }
+.vcb-hidden { opacity:0; }
+.vcb-hidden .vcb-inner { pointer-events:none; }
+.vcb-group { display:flex;align-items:center;gap:2px; }
+.vcb-chevron { width:20px;height:44px;padding:0;border:none;border-radius:6px;background:transparent;color:var(--t2);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .1s,color .1s; }
+.vcb-chevron:hover { background:var(--bg-h);color:var(--t0); }
+.vcb-chevron.active { color:var(--primary); }
+.p2p-ctrl-btn.vcb-on { background:var(--primary-s);color:var(--primary); }
 .voice-room-grid { flex:1;display:flex;flex-wrap:wrap;gap:16px;padding:24px;align-content:center;justify-content:center;overflow-y:auto; }
-.voice-grid-strip { flex-shrink:0;display:flex;align-items:center;justify-content:center;gap:16px;padding:12px 16px;border-top:1px solid var(--b1); }
+/* One scrolling row under a watched stream; centred while it fits, scrolls from the start once it does not. */
+.voice-grid-strip { flex-shrink:0;display:flex;align-items:flex-start;justify-content:safe center;gap:16px;padding:12px 16px;border-top:1px solid var(--b1);overflow-x:auto;overflow-y:hidden;scrollbar-width:thin; }
 
 /* Participant — full mode */
 .voice-participant { display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px; }
@@ -2649,12 +2692,20 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .voice-participant-overlay svg { width:13px;height:13px;color:var(--red); }
 
 /* Participant — compact mode */
-.voice-participant-compact { display:flex;align-items:center;gap:8px; }
+.voice-participant-compact { display:flex;align-items:center;gap:10px;flex-shrink:0; }
+.voice-participant-compact-id { display:flex;flex-direction:column;align-items:center;gap:4px; }
 .voice-participant-compact .voice-participant-avatar { width:40px;height:40px;font-size:14px; }
 .voice-participant-compact .voice-participant-avatar.speaking { box-shadow:0 0 0 1.5px var(--bg-2),0 0 0 3px var(--green); }
-.voice-participant-compact .voice-participant-name { font-size:13px;color:var(--t1);max-width:120px;margin-top:0; }
+.voice-participant-compact .voice-participant-name { font-size:13px;color:var(--t1);max-width:96px;margin-top:0;text-align:center; }
 .voice-participant-compact .voice-participant-overlay { width:16px;height:16px;bottom:-1px;right:-1px; }
 .voice-participant-compact .voice-participant-overlay svg { width:10px;height:10px; }
+/* A sharing participant: watch button (the user bar's share-button look) and viewer count */
+.vp-live { display:flex;align-items:center;gap:8px; }
+.vp-live-viewers { display:flex;align-items:center;gap:3px;font-size:13px;color:var(--t2); }
+.vp-stop-watch { flex-shrink:0;width:40px;height:40px;padding:0;border:none;border-radius:8px;background:var(--red-s);color:var(--red);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s,color .15s; }
+.vp-stop-watch:hover { background:var(--red);color:#fff; }
+.vp-start-watch { flex-shrink:0;width:40px;height:40px;padding:0;border:none;border-radius:8px;background:var(--green-s);color:var(--green);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s,color .15s; }
+.vp-start-watch:hover { background:var(--green);color:#fff; }
 
 /* Volume popup — per-user volume slider (right-click) */
 .vp-vol-popup { background:var(--bg-4);border:1px solid var(--b1);border-radius:8px;padding:12px 16px;min-width:200px;box-shadow:0 4px 16px rgba(0,0,0,0.5); }
@@ -2683,13 +2734,12 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .fva-empty { padding:24px 16px;text-align:center;font-size:13px;line-height:1.6;color:var(--t3);white-space:pre-line; }
 
 /* Server hover — active voice channels preview popup */
-.server-voice-popup { position:fixed;z-index:9999;min-width:180px;max-width:240px;background:var(--bg-2);border:1px solid var(--b1);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.5);padding:8px;display:flex;flex-direction:column;gap:10px;animation:vpIn .12s ease-out;pointer-events:none; }
+.server-voice-popup { position:fixed;z-index:9999;min-width:180px;max-width:240px;background:var(--bg-2);border:1px solid var(--b1);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.5);padding:8px;display:flex;flex-direction:column;gap:10px;animation:vpIn .12s ease-out; }
 .svp-channel { display:flex;flex-direction:column;gap:6px; }
 .svp-channel-name { display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--t1); }
 .svp-channel-name svg { width:14px;height:14px;flex-shrink:0;color:var(--t3); }
 .svp-channel-name span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .svp-avatars { display:flex;flex-wrap:wrap;gap:5px;padding-left:20px; }
-.svp-avatar { display:flex; }
 
 /* Voice user context menu (sidebar right-click) */
 .voice-ctx-menu { position:fixed;z-index:9999;min-width:220px;max-width:280px;background:var(--bg-2);border:1px solid var(--b1);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.5);padding:0;animation:vpIn .12s ease-out;overflow:hidden; }
@@ -2860,7 +2910,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* ═══════════════════════════════════════
    PINNED MESSAGES PANEL
    ═══════════════════════════════════════ */
-.pinned-panel { position:absolute;top:33px;right:0;width:360px;max-height:420px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:12px;z-index:30;display:flex;flex-direction:column;box-shadow:var(--panel-inset),0 8px 24px rgba(0,0,0,.4); }
+.pinned-panel { position:absolute;top:0;right:0;width:360px;max-height:420px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:12px;z-index:30;display:flex;flex-direction:column;box-shadow:var(--panel-inset),0 8px 24px rgba(0,0,0,.4); }
 .pinned-header { display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--b1); }
 .pinned-header-title { font-size:13px;font-weight:600;color:var(--t0); }
 .pinned-close { width:24px;height:24px;border:none;background:transparent;color:var(--t3);cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center; }
@@ -2880,7 +2930,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* ═══════════════════════════════════════
    SEARCH PANEL
    ═══════════════════════════════════════ */
-.search-panel { position:absolute;top:33px;right:0;width:400px;max-height:480px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:12px;z-index:30;display:flex;flex-direction:column;box-shadow:var(--panel-inset),0 8px 24px rgba(0,0,0,.4); }
+.search-panel { position:absolute;top:0;right:0;width:400px;max-height:480px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:12px;z-index:30;display:flex;flex-direction:column;box-shadow:var(--panel-inset),0 8px 24px rgba(0,0,0,.4); }
 .search-header { display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--b1); }
 .search-header-title { font-size:13px;font-weight:600;color:var(--t0); }
 .search-close { width:24px;height:24px;border:none;background:transparent;color:var(--t3);cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center; }
@@ -2910,8 +2960,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
    ═══════════════════════════════════════ */
 
 /* DM Chat header */
-.dm-header { display:flex;align-items:center;gap:8px;padding:6px 14px;flex-shrink:0;height:33px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-top:none;border-radius:0 0 var(--panel-radius) var(--panel-radius);box-shadow:var(--panel-shadow);margin-bottom:var(--panel-gap); }
-.dm-header-name { font-size:13px;font-weight:600;color:var(--t0);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
 .dm-loading { flex:1;display:flex;align-items:center;justify-content:center;color:var(--t2);font-size:13px; }
 .e2ee-warning-banner { display:flex;align-items:center;gap:8px;padding:8px 14px;background:var(--yellow-s);border-bottom:1px solid var(--b1);color:var(--yellow);font-size:13px;flex-shrink:0; }
 .e2ee-warning-banner svg { color:var(--yellow); }
@@ -3247,15 +3295,17 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
    FRIENDS VIEW
    ═══════════════════════════════════ */
 .friends-view { display:flex;flex-direction:column;height:100%;overflow:hidden; }
-.fv-header { padding:12px 16px 0;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-top:none;border-radius:0 0 var(--panel-radius) var(--panel-radius);box-shadow:var(--panel-shadow);margin-bottom:var(--panel-gap); }
-.fv-title { font-size:16px;font-weight:700;color:var(--t0);margin:0 0 10px; }
-.fv-tabs { display:flex;gap:0; }
-.fv-tab { padding:8px 14px;font-size:13px;color:var(--t2);background:transparent;border:none;border-bottom:2px solid transparent;cursor:pointer;font-family:inherit;display:flex;align-items:center;gap:6px;transition:color .15s,border-color .15s; }
-.fv-tab:hover { color:var(--t1); }
-.fv-tab.active { color:var(--t0);border-bottom-color:var(--primary); }
-.fv-tab-add { color:var(--green); }
-.fv-tab-add:hover { color:var(--green); }
-.fv-tab-add.active { border-bottom-color:var(--green); }
+/* Filters as floating pills, in the tab cards' look; no title row or card (the tab names the view). */
+.fv-header { padding:0 0 4px;flex-shrink:0; }
+.fv-tabs { display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;padding:2px; }
+.fv-tabs::-webkit-scrollbar { display:none; }
+.fv-tab { height:30px;padding:0 12px;font-size:13px;color:var(--t2);background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:var(--panel-radius);box-shadow:var(--panel-inset);cursor:pointer;font-family:inherit;display:flex;align-items:center;gap:6px;flex-shrink:0;transition:color .12s,border-color .12s; }
+.fv-tab:hover { color:var(--t1);border-color:var(--b2); }
+.fv-tab.active { color:var(--t0);border-color:var(--primary);box-shadow:var(--panel-inset),0 0 0 1px var(--primary); }
+.fv-tab-add { background:var(--green);border-color:var(--green);color:#fff;font-weight:600; }
+.fv-tab-add:hover { color:#fff;border-color:var(--green);filter:brightness(1.1); }
+.fv-tab-add.active { color:#fff;border-color:var(--green);box-shadow:var(--panel-inset),0 0 0 1px var(--green); }
+.fv-tab-add-icon { width:30px;padding:0;justify-content:center;margin-left:auto;border-radius:50%; }
 .fv-tab-count { font-size:13px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--bg-4);color:var(--t1);display:flex;align-items:center;justify-content:center; }
 .fv-content { flex:1;overflow-y:auto;padding:12px 16px; }
 .fv-search { margin-bottom:10px; }
@@ -3295,7 +3345,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .frf-title { font-size:16px;font-weight:700;color:var(--t0);margin:0 0 6px; }
 .frf-desc { font-size:13px;color:var(--t2);margin:0 0 16px; }
 .frf-form { display:flex;gap:8px; }
-.frf-input { flex:1;height:40px;background:var(--input-bg);border:1px solid var(--input-border);border-radius:6px;padding:0 12px;color:var(--t0);font-size:16px;outline:none;font-family:inherit; }
+/* min-width:0, or the input keeps its intrinsic width and pushes the form off a phone. */
+.frf-input { flex:1;min-width:0;height:40px;background:var(--input-bg);border:1px solid var(--input-border);border-radius:6px;padding:0 12px;color:var(--t0);font-size:16px;outline:none;font-family:inherit; }
 .frf-input:focus { border-color:var(--primary); }
 .frf-btn { height:40px;padding:0 20px;background:var(--primary);color:#fff;border:none;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;transition:background .15s; }
 .frf-btn:hover:not(:disabled) { background:var(--primary-h); }
@@ -3324,7 +3375,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .ico-btn-decline { background:var(--red);color:#fff; }
 
 /* P2P Call Screen */
-.p2p-call-screen { display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;background:var(--bg-0);gap:16px;padding:24px;min-height:0; }
+/* No surface of its own, like the voice room: the call sits on the wallpaper. */
+.p2p-call-screen { display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;gap:16px;padding:24px;min-height:0; }
 .p2p-empty { color:var(--t2); }
 
 /* Ringing state */
@@ -3334,7 +3386,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 
 /* Active state — media area */
 .p2p-active { gap:12px; }
-.p2p-media-area { position:relative;flex:1;width:100%;min-height:0;display:flex;align-items:center;justify-content:center;border-radius:12px;overflow:hidden;background:var(--bg-1); }
+.p2p-media-area { position:relative;flex:1;width:100%;min-height:0;display:flex;align-items:center;justify-content:center;border-radius:12px;overflow:hidden; }
 .p2p-avatar-large { display:flex;align-items:center;justify-content:center; }
 .p2p-remote-video { width:100%;height:100%;object-fit:contain;background:var(--bg-0); }
 .p2p-native-surface { position:absolute;inset:0;background:var(--bg-0); }
@@ -3521,7 +3573,9 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   top: var(--safe-area-inset-top);
   bottom: var(--safe-area-inset-bottom);
   z-index: var(--mobile-drawer-z);
-  background: var(--bg-1);
+  /* No surface of its own: the sidebar / member cards are the surface, and a solid drawer showed
+     as a flat slab in the gaps between them (user, 2026-12-10). The backdrop dims what is behind. */
+  background: transparent;
   transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   overflow-x: hidden;
   overflow-y: hidden;
@@ -3532,7 +3586,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   left: 0;
   width: var(--mobile-drawer-w);
   transform: translateX(-100%);
-  border-right: 1px solid var(--b1);
 }
 .mobile-drawer.left.open {
   transform: translateX(0);
@@ -3541,11 +3594,21 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   right: 0;
   width: var(--mobile-drawer-right-w);
   transform: translateX(100%);
-  border-left: 1px solid var(--b1);
 }
 .mobile-drawer.right.open {
   transform: translateX(0);
 }
+/* The drawer's cards are the desktop glass, sliding included (user, 2026-12-10: frosting only once
+   settled looked wrong). Phones run with blur off everywhere else; this is the one blurred surface,
+   so it is the place to watch on weak devices (low-end test deferred, user 2026-12-10). */
+.mobile-drawer {
+  --panel-bg: var(--glass-bg);
+  --panel-backdrop: var(--glass-backdrop);
+  /* Its layer exists from the start rather than being made on the first opening. */
+  will-change: transform;
+}
+/* BlurWarmup: the drawer's exact backdrop filter, drawn once on screen while the app is idle. */
+.blur-warmup { position:fixed;left:0;bottom:0;width:1px;height:1px;pointer-events:none;z-index:1;backdrop-filter:var(--glass-backdrop);-webkit-backdrop-filter:var(--glass-backdrop); }
 
 
 /* ─── Mobile Bottom Sheet ─── */
@@ -3576,6 +3639,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   overflow-y: auto;
   transform: translateY(100%);
   transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  /* Own layer for the same reason as .settings-nav: no one-frame flash when the slide ends. */
+  will-change: transform;
   /* var(), not env(): Android WebView reports env(safe-area-inset-*) as 0 — MainActivity
      injects the real WindowInsets into these custom properties. */
   padding-bottom: var(--safe-bottom-unless-keyboard);
@@ -3622,59 +3687,20 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .mobile-bs-action.destructive .mobile-bs-action-icon { color: var(--red); }
 
 /* ─── Mobile Panel Tab Bar ─── */
-.panel-tab-bar.mobile {
-  min-height: var(--mobile-touch-target);
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-}
-.panel-tab-bar.mobile::-webkit-scrollbar { display: none; }
-
-/* Larger tabs on mobile (touch-friendly) */
-.panel-tab-bar.mobile .panel-tab {
-  min-height: var(--mobile-touch-target);
-  padding: 0 14px;
-  font-size: 14px;
-}
-
-/* Close button always visible on mobile (no hover) */
-.panel-tab-bar.mobile .panel-tab-close {
-  opacity: 1;
-  width: 24px;
-  height: 24px;
-}
-
-/* Mobile-only nav buttons (hamburger / members) inside the tab bar.
-   Sticky so they stay visible while the tab list scrolls horizontally. */
-.panel-tab-nav-btn {
-  display: none;
-}
-.panel-tab-bar.mobile .panel-tab-nav-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--mobile-touch-target);
-  height: var(--mobile-touch-target);
-  flex-shrink: 0;
-  border: none;
-  background: transparent;
-  color: var(--t1);
-  cursor: pointer;
-  position: sticky;
-  left: 0;
-  z-index: 2;
-  background: var(--panel-bg);
-  backdrop-filter: var(--panel-backdrop);
-  -webkit-backdrop-filter: var(--panel-backdrop);
-}
-.panel-tab-bar.mobile .panel-tab-nav-btn:active {
-  color: var(--t0);
-}
-.panel-tab-bar.mobile .panel-tab-nav-btn-end {
-  left: auto;
-  right: 0;
-  margin-left: auto; /* push to right when there's free space; sticky takes over when scrolling */
-}
+/* A phone header, not tabs (PanelTabBar): ☰, the conversation's name, plain 22px icons in 40px
+   touch areas — no cards, as WhatsApp keeps its header. */
+.panel-tab-bar.mobile { gap:2px;min-height:40px;margin-bottom:8px; }
+.panel-tab-title { display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:0 4px;font-size:16px;font-weight:600;color:var(--t0); }
+.panel-tab-title .tab-icon { color:var(--t2);flex-shrink:0; }
+.panel-tab-title-label { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.panel-tab-nav-btn { display:none; }
+.panel-tab-bar.mobile .panel-tab-nav-btn,
+.panel-tab-bar.mobile .panel-tab-actions > button { display:flex;align-items:center;justify-content:center;width:40px;height:40px;flex-shrink:0;padding:0;border:none;border-radius:50%;background:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;color:var(--t1);cursor:pointer; }
+.panel-tab-bar.mobile .panel-tab-nav-btn svg,
+.panel-tab-bar.mobile .panel-tab-actions > button svg { width:22px;height:22px; }
+.panel-tab-bar.mobile .panel-tab-nav-btn:active,
+.panel-tab-bar.mobile .panel-tab-actions > button:active { background:var(--bg-h);color:var(--t0); }
+.panel-tab-bar.mobile .panel-tab-actions { gap:0; }
 
 /* ═══════════════════════════════════════
    MOBILE TOUCH TARGETS (@media 768px)
@@ -3686,12 +3712,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
     padding: 8px 8px 8px 24px;
   }
 
-  /* Channel action buttons — 24px → 44px */
-  .ch-actions button {
-    width: var(--mobile-touch-target);
-    height: var(--mobile-touch-target);
-    font-size: 16px;
-  }
 
 
   /* Sidebar header buttons — 30px → 44px */
@@ -3754,6 +3774,13 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   .input-area {
     padding-bottom: 8px;
   }
+  /* The message box is glass on phones too (user, 2026-12-10). Set on the box itself, not through
+     --panel-bg, so the mention list it hosts stays opaque. */
+  .input-box {
+    background: var(--glass-bg);
+    backdrop-filter: var(--glass-backdrop);
+    -webkit-backdrop-filter: var(--glass-backdrop);
+  }
 
   /* Message input — larger */
   .input-area textarea {
@@ -3769,7 +3796,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   /* Disable hover states on touch devices */
   .ch-tree-item:hover,
   .member:hover,
-  .panel-tab:hover,
   .sb-header-btn:hover,
   .ub-ctrl:hover,
   .ctx-item:hover {
@@ -3778,7 +3804,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   /* Preserve active states — touch feedback */
   .ch-tree-item:active,
   .member:active,
-  .panel-tab:active,
   .sb-header-btn:active,
   .ub-ctrl:active,
   .ctx-item:active {
@@ -3787,7 +3812,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   /* Keep active element backgrounds */
   .ch-tree-item.active { background: var(--primary-s); }
   .ch-tree-item.voice.active { background: var(--green-s); }
-  .panel-tab.active { background: var(--bg-2); }
   .ub-ctrl.active { background: var(--primary-s); }
 }
 
@@ -3861,6 +3885,9 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
     padding: calc(var(--safe-area-inset-top) + 12px) 12px calc(var(--safe-area-inset-bottom) + 16px);
     transform: translateX(-100%);
     transition: transform 0.22s ease;
+    /* Kept on its own layer: when the slide ended and the layer was merged back, the phone drew one
+       frame with neither the scrim nor the menu's background (screen recording, 2026-12-10). */
+    will-change: transform;
     z-index: 60;
   }
   .settings-nav.open { transform: translateX(0); }
@@ -4050,6 +4077,25 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   .p2p-controls button {
     width: 56px;
     height: 56px;
+  }
+  /* The voice room bar must fit a phone: the call screen's 56px buttons with 16px gaps ran off
+     both sides. Sized by the viewport, capped at the desktop size. */
+  .vcb .vcb-inner {
+    gap: 6px;
+    padding: 8px 4px;
+    max-width: 100%;
+  }
+  .vcb .p2p-ctrl-btn {
+    width: clamp(36px, 11vw, 48px);
+    height: clamp(36px, 11vw, 48px);
+  }
+  .vcb .p2p-ctrl-btn.end-call {
+    width: clamp(40px, 12vw, 52px);
+    height: clamp(40px, 12vw, 52px);
+  }
+  .p2p-controls .vcb-chevron {
+    width: 16px;
+    height: clamp(36px, 11vw, 48px);
   }
 
   /* ─── Screen Picker → Full Screen ─── */

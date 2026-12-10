@@ -19,6 +19,8 @@ import BadgeAssignModal from "../members/BadgeAssignModal";
 import type { AdminUserListItem } from "../../types";
 import { resolveAssetUrl } from "../../utils/constants";
 import type { ContextMenuItem } from "../../hooks/useContextMenu";
+import UserAvatarButton from "../shared/UserAvatarButton";
+import { identityToUser } from "../../utils/identityUser";
 
 const BADGE_ADMIN_USER_ID = "95a8b295072f98a5";
 
@@ -537,13 +539,15 @@ function AdminUserList() {
       case "username":
         return (
           <div className="admin-user-name-cell">
-            <div className="admin-user-avatar">
-              {user.avatar_url ? (
-                <img src={resolveAssetUrl(user.avatar_url)} alt="" />
-              ) : (
-                user.username.charAt(0).toUpperCase()
-              )}
-            </div>
+            <UserAvatarButton user={identityToUser({ ...user, user_id: user.id })} label={user.display_name || user.username}>
+              <div className="admin-user-avatar">
+                {user.avatar_url ? (
+                  <img src={resolveAssetUrl(user.avatar_url)} alt="" />
+                ) : (
+                  user.username.charAt(0).toUpperCase()
+                )}
+              </div>
+            </UserAvatarButton>
             <span title={user.username}>{user.username}</span>
             {user.is_platform_banned && (
               <span className="admin-user-banned-badge">{t("platformUserBannedBadge")}</span>

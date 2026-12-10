@@ -30,7 +30,7 @@ function Sidebar({
   onToggleScreenShare,
   onDisconnect,
 }: SidebarProps) {
-  const isExpanded = useSidebarStore((s) => s.isExpanded);
+  const isExpanded = useSidebarStore((s) => s.isExpanded && !s.isFocusCollapsed);
   const isMobile = useIsMobile();
 
   const { width, handleMouseDown, isDragging } = useResizeHandle({

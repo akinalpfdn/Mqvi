@@ -1,7 +1,7 @@
 /**
  * FriendsVoiceList — right-panel body shown when the Friends view is open.
  * Lists friends currently in a voice channel (across all servers the user
- * shares with them), with the server + channel they're in. Display only.
+ * shares with them), with the server + channel they're in. The avatar opens the profile card.
  */
 
 import { useTranslation } from "react-i18next";
@@ -9,6 +9,8 @@ import { useFriendStore } from "../../stores/friendStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useServerStore } from "../../stores/serverStore";
 import Avatar from "../shared/Avatar";
+import UserAvatarButton from "../shared/UserAvatarButton";
+import { friendToUser } from "../../utils/friendUser";
 import type { VoiceState } from "../../types";
 
 function FriendsVoiceList() {
@@ -39,7 +41,9 @@ function FriendsVoiceList() {
         return (
           <div key={friend.user_id} className="fva-row">
             <div className="fva-avatar">
-              <Avatar name={name} avatarUrl={friend.avatar_url ?? undefined} size={36} isCircle />
+              <UserAvatarButton user={friendToUser(friend)} label={name}>
+                <Avatar name={name} avatarUrl={friend.avatar_url ?? undefined} size={36} isCircle />
+              </UserAvatarButton>
             </div>
             <div className="fva-info">
               <span className="fva-name">{name}</span>

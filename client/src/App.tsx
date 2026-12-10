@@ -19,6 +19,8 @@ import FileViewerOverlay from "./components/viewers/FileViewerOverlay";
 import MobileUpdatePrompt from "./components/shared/MobileUpdatePrompt";
 import ConfirmDialog from "./components/shared/ConfirmDialog";
 import ToastContainer from "./components/shared/ToastContainer";
+import StreamFocusHint from "./components/voice/StreamFocusHint";
+import { useStreamFocusStore } from "./stores/streamFocusStore";
 import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useDeepLinks } from "./hooks/useDeepLinks";
 import { useFileTokenFreshness } from "./hooks/useFileTokenFreshness";
@@ -53,6 +55,7 @@ function App() {
   useFileTokenFreshness(user !== null);
   // Logout, forced logout and an abandoned session all end at user → null.
   useResetOnSignOut();
+  const isStreamFocusHintVisible = useStreamFocusStore((s) => s.isHintVisible);
 
   // Apply blur + transparent classes at root level so they also affect
   // pre-auth pages (login, register, landing).
@@ -110,6 +113,9 @@ function App() {
         onDismiss={updater.dismiss}
       />
     ) : null;
+
+  // Fed to the toast stack from here, so the shared stack knows nothing of voice.
+  const streamFocusHint = isStreamFocusHintVisible ? <StreamFocusHint /> : null;
 
   const routes = (
     <Routes>
@@ -178,7 +184,7 @@ function App() {
         {routes}
         <FileViewerOverlay />
         <ConfirmDialog />
-        <ToastContainer />
+        <ToastContainer leading={streamFocusHint} />
       </div>
     );
   }
@@ -189,7 +195,7 @@ function App() {
       <FileViewerOverlay />
       {/* At the root, not in AppLayout: the pre-auth pages (login's connection switcher) need them too. */}
       <ConfirmDialog />
-      <ToastContainer />
+      <ToastContainer leading={streamFocusHint} />
       <MobileUpdatePrompt />
     </>
   );

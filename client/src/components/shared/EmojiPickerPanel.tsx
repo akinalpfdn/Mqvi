@@ -116,7 +116,7 @@ function EmojiPickerPanel({ onSelect, onClose, column = false }: EmojiPickerProp
     const style = document.createElement("style");
     // Grid stays transparent (frosted host shows through), but category headers need an opaque
     // fill so emojis scrolling underneath don't bleed through the label.
-    style.textContent = "#root { background-color: transparent !important; } .sticky { background-color: var(--bg-1, #191919) !important; }";
+    style.textContent = "#root { background-color: transparent !important; } .sticky { background-color: var(--bg-1, #35383f) !important; }";
     el.shadowRoot.appendChild(style);
     return () => { style.remove(); };
   }, []);

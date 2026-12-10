@@ -200,5 +200,10 @@
   "updateRequiredDesc": "This version of mqvi is no longer supported. Update to keep using it.",
   "updateNow": "Update",
   "updateLater": "Later",
-  "updateChangeServer": "Change server"
+  "updateChangeServer": "Change server",
+  "collapseSidebar": "Collapse sidebar",
+  "expandSidebar": "Expand sidebar",
+  "noOnlineFriends": "None of your friends are online right now",
+  "callControls": "Call controls",
+  "openChat": "Open chat"
 }

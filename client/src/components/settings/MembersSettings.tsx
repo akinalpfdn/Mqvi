@@ -14,6 +14,8 @@ import { resolveAssetUrl } from "../../utils/constants";
 import SettingsDetailBack from "./SettingsDetailBack";
 import type { Ban } from "../../types";
 import UnsavedChangesBar from "./UnsavedChangesBar";
+import UserAvatarButton from "../shared/UserAvatarButton";
+import { identityToUser } from "../../utils/identityUser";
 
 type Tab = "members" | "bans";
 
@@ -249,24 +251,26 @@ function MembersSettings() {
                 onClick={() => setSelectedMemberId(member.id)}
                 className={`role-list-item${member.id === selectedMemberId ? " active" : ""}`}
               >
-                <div
-                  className="member-settings-avatar"
-                  style={{
-                    borderColor: getMemberColor(member),
-                  }}
-                >
-                  {member.avatar_url ? (
-                    <img
-                      src={resolveAssetUrl(member.avatar_url)}
-                      alt={member.username}
-                      className="member-settings-avatar-img"
-                    />
-                  ) : (
-                    <span className="member-settings-avatar-fallback">
-                      {(member.display_name || member.username).charAt(0).toUpperCase()}
-                    </span>
-                  )}
-                </div>
+                <UserAvatarButton user={identityToUser({ ...member, user_id: member.id })} label={member.display_name || member.username}>
+                  <div
+                    className="member-settings-avatar"
+                    style={{
+                      borderColor: getMemberColor(member),
+                    }}
+                  >
+                    {member.avatar_url ? (
+                      <img
+                        src={resolveAssetUrl(member.avatar_url)}
+                        alt={member.username}
+                        className="member-settings-avatar-img"
+                      />
+                    ) : (
+                      <span className="member-settings-avatar-fallback">
+                        {(member.display_name || member.username).charAt(0).toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                </UserAvatarButton>
 
                 <div className="member-settings-info">
                   <span
@@ -349,22 +353,24 @@ function MembersSettings() {
             {selectedMember ? (
               <div className="channel-perm-section">
                 <div className="member-settings-detail-header">
-                  <div
-                    className="member-settings-avatar member-settings-avatar-lg"
-                    style={{ borderColor: getMemberColor(selectedMember) }}
-                  >
-                    {selectedMember.avatar_url ? (
-                      <img
-                        src={resolveAssetUrl(selectedMember.avatar_url)}
-                        alt={selectedMember.username}
-                        className="member-settings-avatar-img"
-                      />
-                    ) : (
-                      <span className="member-settings-avatar-fallback">
-                        {(selectedMember.display_name || selectedMember.username).charAt(0).toUpperCase()}
-                      </span>
-                    )}
-                  </div>
+                  <UserAvatarButton user={identityToUser({ ...selectedMember, user_id: selectedMember.id })} label={selectedMember.display_name || selectedMember.username}>
+                    <div
+                      className="member-settings-avatar member-settings-avatar-lg"
+                      style={{ borderColor: getMemberColor(selectedMember) }}
+                    >
+                      {selectedMember.avatar_url ? (
+                        <img
+                          src={resolveAssetUrl(selectedMember.avatar_url)}
+                          alt={selectedMember.username}
+                          className="member-settings-avatar-img"
+                        />
+                      ) : (
+                        <span className="member-settings-avatar-fallback">
+                          {(selectedMember.display_name || selectedMember.username).charAt(0).toUpperCase()}
+                        </span>
+                      )}
+                    </div>
+                  </UserAvatarButton>
                   <div>
                     <div
                       className="member-settings-detail-name"
