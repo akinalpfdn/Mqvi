@@ -131,15 +131,12 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 }
 
 // Login handles POST /api/auth/login
-// IP-based rate limiting protects against brute-force. Successful login resets the counter.
+// IP-based rate limiting protects against brute-force. Only failed attempts count: a successful
+// login takes its own attempt back and leaves earlier failures in place.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	ip := clientip.FromRequest(r)
-	if h.loginLimiter != nil && !h.loginLimiter.Allow(ip) {
-		retryAfter := h.loginLimiter.RetryAfterSeconds(ip)
-		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
-		pkg.ErrorWithMessage(w, http.StatusTooManyRequests,
-			fmt.Sprintf("too many login attempts, please try again in %s",
-				ratelimit.FormatRetryMessage(retryAfter)))
+	window, ok := h.attemptLogin(w, ip, "too many login attempts, please try again in %s")
+	if !ok {
 		return
 	}
 
@@ -174,13 +171,35 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.loginLimiter != nil {
-		h.loginLimiter.Reset(ip)
-	}
+	h.refundLogin(ip, window)
 
 	authcookie.Set(w, tokens.FileToken, h.fileCookieTTL)
 	h.signTokenURLs(tokens)
 	pkg.JSON(w, http.StatusOK, tokens)
+}
+
+// attemptLogin counts one password attempt against the IP and writes the 429 when over the limit.
+// Login and RestoreAccount share it so one cannot be used to extend the other's budget.
+func (h *AuthHandler) attemptLogin(w http.ResponseWriter, ip, tooManyFormat string) (time.Time, bool) {
+	if h.loginLimiter == nil {
+		return time.Time{}, true
+	}
+	ok, window := h.loginLimiter.Attempt(ip)
+	if !ok {
+		retryAfter := h.loginLimiter.RetryAfterSeconds(ip)
+		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
+		pkg.ErrorWithMessage(w, http.StatusTooManyRequests,
+			fmt.Sprintf(tooManyFormat, ratelimit.FormatRetryMessage(retryAfter)))
+		return time.Time{}, false
+	}
+	return window, true
+}
+
+// refundLogin gives a correct password its attempt back.
+func (h *AuthHandler) refundLogin(ip string, window time.Time) {
+	if h.loginLimiter != nil {
+		h.loginLimiter.Refund(ip, window)
+	}
 }
 
 // Refresh handles POST /api/auth/refresh
@@ -456,12 +475,8 @@ func (h *AuthHandler) SoftDeleteSelf(w http.ResponseWriter, r *http.Request) {
 // limiter cannot pivot to /auth/restore for the same brute-force budget.
 func (h *AuthHandler) RestoreAccount(w http.ResponseWriter, r *http.Request) {
 	ip := clientip.FromRequest(r)
-	if h.loginLimiter != nil && !h.loginLimiter.Allow(ip) {
-		retryAfter := h.loginLimiter.RetryAfterSeconds(ip)
-		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
-		pkg.ErrorWithMessage(w, http.StatusTooManyRequests,
-			fmt.Sprintf("too many attempts, please try again in %s",
-				ratelimit.FormatRetryMessage(retryAfter)))
+	window, ok := h.attemptLogin(w, ip, "too many attempts, please try again in %s")
+	if !ok {
 		return
 	}
 
@@ -484,9 +499,7 @@ func (h *AuthHandler) RestoreAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.loginLimiter != nil {
-		h.loginLimiter.Reset(ip)
-	}
+	h.refundLogin(ip, window)
 
 	authcookie.Set(w, tokens.FileToken, h.fileCookieTTL)
 	h.signTokenURLs(tokens)
