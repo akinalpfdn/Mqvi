@@ -113,14 +113,16 @@ const midnight: ThemePalette = {
   nameKey: "themeMidnight",
   descKey: "themeMidnightDesc",
   swatches: ["#111111", "#3b82f6", "#f59e0b"],
+  // Cards #35383f, a lighter blue-grey (user's pick, 2026-12-10): the old #191919 read as black on
+  // phones, where blur is always off. The steps above it keep their spacing.
   colors: {
     "--bg-0": "#111111",
-    "--bg-1": "#191919",
-    "--bg-2": "#222222",
-    "--bg-3": "#2a2a2a",
-    "--bg-4": "#323232",
-    "--bg-5": "#3a3a3a",
-    "--bg-h": "#2a2a2a",
+    "--bg-1": "#35383f",
+    "--bg-2": "#3c3f46",
+    "--bg-3": "#43464e",
+    "--bg-4": "#4a4e56",
+    "--bg-5": "#52565e",
+    "--bg-h": "#43464e",
     "--bg-ub": "#0f0f0f",
     "--b1": "rgba(255,255,255,0.06)",
     "--b2": "rgba(255,255,255,0.10)",

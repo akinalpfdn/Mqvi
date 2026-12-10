@@ -1,6 +1,6 @@
 /** The phone's sidebar button is the first stop of every guide tour, so it must carry its marker. */
 import { describe, it, expect, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -17,5 +17,29 @@ describe("PanelTabBar on a phone", () => {
     const menu = container.querySelector('[data-tour~="menu"]');
     expect(menu).not.toBeNull();
     expect(menu?.getAttribute("title")).toBe("openSidebar");
+  });
+});
+
+describe("the phone header", () => {
+  function openTab(type: "text" | "dm", label: string) {
+    const ui = useUIStore.getState();
+    ui.openTab(`${type}-1`, type, label);
+  }
+
+  it("should show the conversation's name instead of tabs", () => {
+    openTab("text", "welcome");
+    render(<PanelTabBar panelId={useUIStore.getState().activePanelId} />);
+
+    expect(screen.getByText("welcome")).toBeInTheDocument();
+    expect(screen.queryByTitle("closeTab")).not.toBeInTheDocument(); // no tab cards, so no ✕
+    expect(screen.getByRole("button", { name: "openMembers" })).toBeInTheDocument();
+  });
+
+  it("should have no members button in a DM", () => {
+    openTab("dm", "AkinalpTest");
+    render(<PanelTabBar panelId={useUIStore.getState().activePanelId} />);
+
+    expect(screen.getByText("AkinalpTest")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "openMembers" })).not.toBeInTheDocument();
   });
 });

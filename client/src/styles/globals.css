@@ -7,12 +7,12 @@
 :root {
   /* Midnight Ink — default theme */
   --bg-0:#111111;
-  --bg-1:#191919;
-  --bg-2:#222222;
-  --bg-3:#2a2a2a;
-  --bg-4:#323232;
-  --bg-5:#3a3a3a;
-  --bg-h:#2a2a2a;
+  --bg-1:#35383f;
+  --bg-2:#3c3f46;
+  --bg-3:#43464e;
+  --bg-4:#4a4e56;
+  --bg-5:#52565e;
+  --bg-h:#43464e;
   --bg-ub:#0f0f0f;
   --b1:rgba(255,255,255,0.06);
   --b2:rgba(255,255,255,0.10);
@@ -3653,16 +3653,20 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .mobile-bs-action.destructive .mobile-bs-action-icon { color: var(--red); }
 
 /* ─── Mobile Panel Tab Bar ─── */
-/* Same floating row; ☰ and members are round cards at its two ends, the tabs scroll between. */
-.panel-tab-bar.mobile { gap:6px;min-height:var(--mobile-touch-target); }
-.panel-tab-bar.mobile .panel-tabs { -webkit-overflow-scrolling:touch; }
-.panel-tab-bar.mobile .panel-tab { height:var(--mobile-touch-target);padding:0 4px 0 10px;font-size:14px; }
-.panel-tab-bar.mobile .panel-tab-close { width:28px;height:28px; }
-.panel-tab-bar.mobile .panel-tab-actions > button,
-.panel-tab-bar.mobile .panel-tab-actions > .user-avatar-btn { width:var(--mobile-touch-target);height:var(--mobile-touch-target); }
+/* A phone header, not tabs (PanelTabBar): ☰, the conversation's name, plain 22px icons in 40px
+   touch areas — no cards, as WhatsApp keeps its header. */
+.panel-tab-bar.mobile { gap:2px;min-height:40px;margin-bottom:8px; }
+.panel-tab-title { display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:0 4px;font-size:16px;font-weight:600;color:var(--t0); }
+.panel-tab-title .tab-icon { color:var(--t2);flex-shrink:0; }
+.panel-tab-title-label { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .panel-tab-nav-btn { display:none; }
-.panel-tab-bar.mobile .panel-tab-nav-btn { display:flex;align-items:center;justify-content:center;width:var(--mobile-touch-target);height:var(--mobile-touch-target);flex-shrink:0;border-radius:50%;border:1px solid var(--panel-border);background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);box-shadow:var(--panel-inset);color:var(--t1);cursor:pointer; }
-.panel-tab-bar.mobile .panel-tab-nav-btn:active { color:var(--t0); }
+.panel-tab-bar.mobile .panel-tab-nav-btn,
+.panel-tab-bar.mobile .panel-tab-actions > button { display:flex;align-items:center;justify-content:center;width:40px;height:40px;flex-shrink:0;padding:0;border:none;border-radius:50%;background:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;color:var(--t1);cursor:pointer; }
+.panel-tab-bar.mobile .panel-tab-nav-btn svg,
+.panel-tab-bar.mobile .panel-tab-actions > button svg { width:22px;height:22px; }
+.panel-tab-bar.mobile .panel-tab-nav-btn:active,
+.panel-tab-bar.mobile .panel-tab-actions > button:active { background:var(--bg-h);color:var(--t0); }
+.panel-tab-bar.mobile .panel-tab-actions { gap:0; }
 
 /* ═══════════════════════════════════════
    MOBILE TOUCH TARGETS (@media 768px)

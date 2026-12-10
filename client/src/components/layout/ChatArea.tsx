@@ -24,6 +24,8 @@ import SearchPanel from "../chat/SearchPanel";
 import FileDropOverlay from "../shared/FileDropOverlay";
 import type { Channel } from "../../types";
 import PanelHeaderActions from "./PanelHeaderActions";
+import MobileOverflowMenu from "../shared/MobileOverflowMenu";
+import { useIsMobile } from "../../hooks/useMediaQuery";
 
 type ChatAreaProps = {
   channelId: string;
@@ -66,6 +68,7 @@ function ChatAreaContent({
   serverId?: string;
 }) {
   const { t } = useTranslation("chat");
+  const isMobile = useIsMobile();
   const { addFilesRef } = useChatContext();
   const getPinsForChannel = usePinStore((s) => s.getPinsForChannel);
   const fetchPins = usePinStore((s) => s.fetchPins);
@@ -99,8 +102,30 @@ function ChatAreaContent({
       {/* ─── File Drop Overlay ─── */}
       {isDragging && <FileDropOverlay />}
 
-      {/* ─── Header buttons, in the tab row (no header row of its own) ─── */}
-      {channel && (
+      {/* ─── Header buttons, in the tab row (no header row of its own). A phone keeps its
+           header to one ⋮, as WhatsApp does. ─── */}
+      {channel && isMobile && (
+        <PanelHeaderActions>
+          <MobileOverflowMenu
+            actions={[
+              {
+                key: "pins",
+                label: t("pinnedMessages"),
+                onSelect: () => setShowPins(true),
+              },
+              {
+                key: "search",
+                label: t("searchMessages"),
+                onSelect: () => {
+                  setSearchQuery("");
+                  setShowSearch(true);
+                },
+              },
+            ]}
+          />
+        </PanelHeaderActions>
+      )}
+      {channel && !isMobile && (
         <PanelHeaderActions>
           <button
             type="button"
