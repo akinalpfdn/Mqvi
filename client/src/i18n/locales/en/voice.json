@@ -115,5 +115,11 @@
   "micOptions": "Microphone options",
   "outputOptions": "Output options",
   "screenShareOptions": "Screen share options",
-  "streamViewers": "{{count}} watching"
+  "streamViewers": "{{count}} watching",
+  "streamFocus": "Close side panels while watching a stream",
+  "streamFocusDesc": "The channel list and the member list close when you start watching a screen share, and open again when you stop.",
+  "streamFocusHint": "Close the side panels automatically while you watch a stream?",
+  "streamFocusHintSettings": "You can change this any time in Voice settings.",
+  "streamFocusEnable": "Turn on",
+  "streamFocusNever": "Don't show again"
 }

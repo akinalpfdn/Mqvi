@@ -2598,6 +2598,10 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .toast-message { font-size:13px;color:var(--t2); }
 .toast-close { width:20px;height:20px;border:none;background:transparent;color:var(--t3);cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:13px;flex-shrink:0; }
 .toast-close:hover { color:var(--t1);background:var(--bg-h); }
+/* The one-time stream focus offer, a card in the toast stack (StreamFocusHint). */
+.stream-focus-hint-actions { display:flex;align-items:center;gap:12px;margin-top:10px; }
+.stream-focus-hint-never { padding:5px 0;border:none;background:transparent;color:var(--t2);font-size:13px;cursor:pointer; }
+.stream-focus-hint-never:hover { color:var(--t0);text-decoration:underline; }
 .toast-border-success { border-left:3px solid var(--green); }
 .toast-border-error { border-left:3px solid var(--red); }
 .toast-border-warning { border-left:3px solid var(--primary); }

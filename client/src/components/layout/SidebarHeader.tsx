@@ -40,7 +40,8 @@ function SidebarHeader() {
         <button
           className="sb-header-btn"
           onClick={isMobile ? closeLeftDrawer : collapseSidebar}
-          title="Collapse"
+          title={isMobile ? t("closeSidebar") : t("collapseSidebar")}
+          aria-label={isMobile ? t("closeSidebar") : t("collapseSidebar")}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
             <polyline points="15 18 9 12 15 6" />

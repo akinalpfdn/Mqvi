@@ -3,6 +3,7 @@
  */
 
 import { useCallback } from "react";
+import { useTranslation } from "react-i18next";
 
 type ToastProps = {
   id: string;
@@ -13,6 +14,7 @@ type ToastProps = {
 };
 
 function Toast({ id, type, message, isExiting, onDismiss }: ToastProps) {
+  const { t } = useTranslation("common");
   const handleDismiss = useCallback(() => {
     onDismiss(id);
   }, [id, onDismiss]);
@@ -30,7 +32,7 @@ function Toast({ id, type, message, isExiting, onDismiss }: ToastProps) {
       <span className="toast-message">{message}</span>
 
       {/* Dismiss */}
-      <button onClick={handleDismiss} className="toast-close" aria-label="Close">
+      <button onClick={handleDismiss} className="toast-close" aria-label={t("close")} title={t("close")}>
         ✕
       </button>
     </div>

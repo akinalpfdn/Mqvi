@@ -200,5 +200,7 @@
   "updateRequiredDesc": "mqvi'nin bu sürümü artık desteklenmiyor. Kullanmaya devam etmek için güncelle.",
   "updateNow": "Güncelle",
   "updateLater": "Sonra",
-  "updateChangeServer": "Sunucuyu değiştir"
+  "updateChangeServer": "Sunucuyu değiştir",
+  "collapseSidebar": "Kenar çubuğunu daralt",
+  "expandSidebar": "Kenar çubuğunu genişlet"
 }

@@ -32,6 +32,7 @@ import { useVoiceSuspensionBlocker } from "../../hooks/useVoiceSuspensionBlocker
 import { useIdleDetection } from "../../hooks/useIdleDetection";
 import { useVoiceActivityReporter } from "../../hooks/useVoiceActivityReporter";
 import { useKeyboardShortcuts } from "../../hooks/useKeyboardShortcuts";
+import { useStreamFocus } from "../../hooks/useStreamFocus";
 import { useP2PCall } from "../../hooks/useP2PCall";
 import { usePushNotifications } from "../../hooks/usePushNotifications";
 import { useCallKit } from "../../hooks/useCallKit";
@@ -288,6 +289,8 @@ function AppLayout() {
 
   // ─── Responsive layout ───
   const isMobile = useIsMobile();
+  // Side panels close while a stream is watched, if the user opted in (desktop only).
+  useStreamFocus(!isMobile);
 
   // Stable sidebar props shared by desktop and mobile layouts
   const sidebarProps = useMemo(

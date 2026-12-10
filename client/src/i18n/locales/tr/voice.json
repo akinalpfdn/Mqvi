@@ -115,5 +115,11 @@
   "micOptions": "Mikrofon seçenekleri",
   "outputOptions": "Ses çıkışı seçenekleri",
   "screenShareOptions": "Ekran paylaşımı seçenekleri",
-  "streamViewers": "{{count}} kişi izliyor"
+  "streamViewers": "{{count}} kişi izliyor",
+  "streamFocus": "Yayın izlerken kenar panellerini kapat",
+  "streamFocusDesc": "Bir ekran paylaşımını izlemeye başlayınca kanal listesi ve üye listesi kapanır, izlemeyi bırakınca geri açılır.",
+  "streamFocusHint": "Yayın izlerken kenar paneller otomatik kapansın mı?",
+  "streamFocusHintSettings": "Bunu istediğin zaman Ses ayarlarından değiştirebilirsin.",
+  "streamFocusEnable": "Aç",
+  "streamFocusNever": "Bir daha gösterme"
 }

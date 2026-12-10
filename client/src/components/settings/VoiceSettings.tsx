@@ -24,6 +24,9 @@ import { sensitivityToThreshold } from "../../audio/micSensitivity";
 import { gtcrnSupportsSampleRate } from "../../audio/gtcrnSampleRate";
 import { useToastStore } from "../../stores/toastStore";
 import { useAudioDeviceStore } from "../../stores/audioDeviceStore";
+import { usePreferencesStore } from "../../stores/preferencesStore";
+import { useIsMobile } from "../../hooks/useMediaQuery";
+import { STREAM_FOCUS_PREF } from "../../stores/streamFocusStore";
 
 
 /** Segment order, quietest processing first. */
@@ -99,6 +102,10 @@ function VoiceSettings() {
   const masterVolume = useVoiceStore((s) => s.masterVolume);
   const inputVolume = useVoiceStore((s) => s.inputVolume);
   const soundsEnabled = useVoiceStore((s) => s.soundsEnabled);
+  // The side panels it closes exist on desktop only; on a phone they are drawers.
+  const isMobile = useIsMobile();
+  const streamFocusEnabled = usePreferencesStore((s) => s.data[STREAM_FOCUS_PREF] === true);
+  const setPreference = usePreferencesStore((s) => s.set);
   const noiseReductionMode = useVoiceStore((s) => s.noiseReductionMode);
   const notificationVolume = useVoiceStore((s) => s.notificationVolume);
   const appSoundVolume = useVoiceStore((s) => s.appSoundVolume);
@@ -687,6 +694,26 @@ function VoiceSettings() {
           </label>
         </div>
       </div>
+
+      {/* ─── Side panels while watching a stream (desktop) ─── */}
+      {!isMobile && (
+        <div className="vs-section">
+          <div className="vs-toggle-row">
+            <div>
+              <div className="vs-label">{t("streamFocus")}</div>
+              <div className="vs-desc">{t("streamFocusDesc")}</div>
+            </div>
+            <label className="vs-switch">
+              <input
+                type="checkbox"
+                checked={streamFocusEnabled}
+                onChange={(e) => setPreference({ [STREAM_FOCUS_PREF]: e.target.checked })}
+              />
+              <span className="vs-switch-slider" />
+            </label>
+          </div>
+        </div>
+      )}
 
       {/* ─── Keyboard Shortcuts ─── */}
       <div className="vs-section">
