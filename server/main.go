@@ -498,7 +498,7 @@ func registerFileEndpoint(
 			userID = user.ID
 		}
 
-		if ok, retry := fileLimiter.Allow(userID, clientip.FromRequest(r)); !ok {
+		if ok, retry := fileLimiter.Allow(userID, clientip.LimitKey(r)); !ok {
 			fileLimiter.HandleLimit(w, retry)
 			return
 		}

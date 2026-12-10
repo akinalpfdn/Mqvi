@@ -2,8 +2,9 @@
 //
 // Forwarding headers (X-Forwarded-For, X-Real-IP) are written by whoever sends the request, so
 // they are read only when the connection itself comes from a proxy the operator listed as trusted.
-// Everything else is identified by the address it connected from. Every per-IP rate limit and the
-// IP stored on a session depend on this; nothing else in the server reads those headers.
+// Everything else is identified by the address it connected from. Every per-IP rate limit
+// (LimitKey) and the IP stored on a session (FromRequest) depend on this; nothing else in the
+// server reads those headers.
 package clientip
 
 import (
@@ -46,6 +47,29 @@ func FromRequest(r *http.Request) string {
 		return peer.String()
 	}
 	return r.RemoteAddr
+}
+
+// LimitKey is what per-IP rate limits count against. An IPv6 client is counted by its /64, the
+// block one subscriber or rented server gets, so rotating addresses inside it buys nothing. Sessions
+// and logs keep the full address from FromRequest.
+func LimitKey(r *http.Request) string {
+	return limitKey(FromRequest(r))
+}
+
+func limitKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap()
+	if !a.Is6() {
+		return a.String()
+	}
+	p, err := a.WithZone("").Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
 }
 
 // Resolve walks X-Forwarded-For from the right: each trusted proxy appends the address it received

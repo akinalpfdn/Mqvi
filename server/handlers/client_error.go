@@ -60,7 +60,7 @@ func (h *ClientErrorHandler) Report(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	ip := clientip.FromRequest(r)
+	ip := clientip.LimitKey(r)
 	if limiter != nil && !limiter.Allow(ip) {
 		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many requests")
 		return

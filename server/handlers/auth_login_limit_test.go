@@ -91,3 +91,24 @@ func TestPasswordLimit_ShouldNotChargeCorrectPasswords(t *testing.T) {
 		}
 	}
 }
+
+// One rented IPv6 server holds a /64: billions of addresses. Each guess from a fresh one must still
+// draw on the same budget.
+func TestPasswordLimit_ShouldCountAnIPv6ClientByItsSlash64(t *testing.T) {
+	handle := newLoginLimitedHandler(t).Login
+	guess := func(n int) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"victim","password":"guess"}`))
+		req.RemoteAddr = fmt.Sprintf("[2001:db8:1:2::%x]:40000", n)
+		rec := httptest.NewRecorder()
+		handle(rec, req)
+		return rec.Code
+	}
+	for i := 1; i <= 5; i++ {
+		if code := guess(i); code == http.StatusTooManyRequests {
+			t.Fatalf("guess %d limited early", i)
+		}
+	}
+	if code := guess(6); code != http.StatusTooManyRequests {
+		t.Fatalf("sixth guess from a new address in the same /64 got %d, want 429", code)
+	}
+}

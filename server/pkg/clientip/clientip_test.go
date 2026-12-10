@@ -93,6 +93,25 @@ func TestResolve_ShouldWarnOnceWhenAnUntrustedPeerSendsForwardingHeaders(t *test
 	}
 }
 
+func TestLimitKey(t *testing.T) {
+	tests := []struct{ name, ip, want string }{
+		{"IPv4 unchanged", "203.0.113.9", "203.0.113.9"},
+		{"IPv6 counted by its /64", "2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2::/64"},
+		{"another address in the same /64", "2001:db8:1:2::1", "2001:db8:1:2::/64"},
+		{"neighbouring /64 is separate", "2001:db8:1:3::1", "2001:db8:1:3::/64"},
+		{"IPv4-mapped is IPv4", "::ffff:203.0.113.9", "203.0.113.9"},
+		{"zone dropped", "fe80::1%eth0", "fe80::/64"},
+		{"unparseable passed through", "not-an-ip", "not-an-ip"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := limitKey(tc.ip); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMiddleware_ShouldHandHandlersTheResolvedAddress(t *testing.T) {
 	var got string
 	h := NewResolver(loopback).Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -131,7 +150,7 @@ func TestOnlyClientIPReadsForwardingHeadersOrRemoteAddr(t *testing.T) {
 		t.Fatal(err)
 	}
 	forbidden := map[string]bool{"x-forwarded-for": true, "x-real-ip": true}
-	checked := 0
+	checked, sessionReads := 0, 0
 
 	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -168,10 +187,35 @@ func TestOnlyClientIPReadsForwardingHeadersOrRemoteAddr(t *testing.T) {
 			}
 			return true
 		})
+		// Rate limits must count IPv6 by /64 (LimitKey); the full address is for the session only.
+		for _, decl := range file.Decls {
+			fn := ""
+			if fd, ok := decl.(*ast.FuncDecl); ok {
+				fn = fd.Name.Name
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "FromRequest" {
+					return true
+				}
+				if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "clientip" {
+					return true
+				}
+				if fn != "clientInfo" {
+					t.Errorf("%s uses clientip.FromRequest in %s; rate limits use clientip.LimitKey", fset.Position(sel.Pos()), fn)
+				} else {
+					sessionReads++
+				}
+				return true
+			})
+		}
 		return nil
 	})
 	if walkErr != nil {
 		t.Fatalf("walk: %v", walkErr)
+	}
+	if sessionReads != 1 {
+		t.Fatalf("found %d clientip.FromRequest calls in clientInfo, want 1: update this guard", sessionReads)
 	}
 	// Guards the guard: a walk over nothing would pass without checking anything.
 	if checked < 50 {

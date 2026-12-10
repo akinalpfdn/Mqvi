@@ -82,8 +82,11 @@ default.
 
 Every per-IP limit (login, register, password reset, call hangup and keep-alive, files, client
 errors) and the IP stored on a session come from `pkg/clientip`, applied as the outermost middleware
-(`newRootHandler` in `main.go`; a test pins the server to it). The ICE limiter is per user, not per
-IP. A connection outside the trusted list that still sends forwarding headers is logged once, naming
+(`newRootHandler` in `main.go`; a test pins the server to it). Limits key on `clientip.LimitKey`,
+which counts an IPv6 client by its /64 so rotating addresses inside one block gains nothing; only
+the session IP (`clientInfo`) takes the full address, and a static test holds that split. A login
+with the right password takes its own attempt back but never clears earlier failures. The ICE
+limiter is per user, not per IP. A connection outside the trusted list that still sends forwarding headers is logged once, naming
 its address, so a proxy left off the list shows up in the log instead of as shared 429s. Forwarding headers are read only when the connection comes from `MQVI_TRUSTED_PROXIES`
 (default loopback); `X-Forwarded-For` is walked right to left to the first untrusted hop. A static
 test fails the build if any other code reads `X-Forwarded-For`, `X-Real-IP` or `RemoteAddr`.

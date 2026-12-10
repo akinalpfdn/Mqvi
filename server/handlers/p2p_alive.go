@@ -42,7 +42,7 @@ func (h *P2PAliveHandler) Alive(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent) // same answer as any other unknown call
 		return
 	}
-	if h.ipLimiter != nil && !h.ipLimiter.Allow(clientip.FromRequest(r)) {
+	if h.ipLimiter != nil && !h.ipLimiter.Allow(clientip.LimitKey(r)) {
 		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many requests")
 		return
 	}

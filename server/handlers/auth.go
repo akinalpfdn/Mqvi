@@ -102,7 +102,7 @@ func clientInfo(r *http.Request) models.ClientInfo {
 // First registered user automatically becomes Owner.
 // IP-based rate limiting prevents registration spam.
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
-	ip := clientip.FromRequest(r)
+	ip := clientip.LimitKey(r)
 	if h.registerLimiter != nil && !h.registerLimiter.Allow(ip) {
 		retryAfter := h.registerLimiter.RetryAfterSeconds(ip)
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
@@ -134,7 +134,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 // IP-based rate limiting protects against brute-force. Only failed attempts count: a successful
 // login takes its own attempt back and leaves earlier failures in place.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
-	ip := clientip.FromRequest(r)
+	ip := clientip.LimitKey(r)
 	window, ok := h.attemptLogin(w, ip, "too many login attempts, please try again in %s")
 	if !ok {
 		return
@@ -361,7 +361,7 @@ func (h *AuthHandler) ChangeEmail(w http.ResponseWriter, r *http.Request) {
 // Returns same success response whether email exists or not (enumeration protection).
 // IP-based rate limiting + per-email 90s cooldown.
 func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
-	ip := clientip.FromRequest(r)
+	ip := clientip.LimitKey(r)
 	if h.forgotPwdLimiter != nil && !h.forgotPwdLimiter.Allow(ip) {
 		retryAfter := h.forgotPwdLimiter.RetryAfterSeconds(ip)
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
@@ -406,7 +406,7 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 // Validates token, updates password, deletes token.
 // IP-based rate limiting prevents brute-force token guessing.
 func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
-	ip := clientip.FromRequest(r)
+	ip := clientip.LimitKey(r)
 	if h.resetPwdLimiter != nil && !h.resetPwdLimiter.Allow(ip) {
 		retryAfter := h.resetPwdLimiter.RetryAfterSeconds(ip)
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
@@ -474,7 +474,7 @@ func (h *AuthHandler) SoftDeleteSelf(w http.ResponseWriter, r *http.Request) {
 // Rate-limited identically to /auth/login: an attacker who hits the login
 // limiter cannot pivot to /auth/restore for the same brute-force budget.
 func (h *AuthHandler) RestoreAccount(w http.ResponseWriter, r *http.Request) {
-	ip := clientip.FromRequest(r)
+	ip := clientip.LimitKey(r)
 	window, ok := h.attemptLogin(w, ip, "too many attempts, please try again in %s")
 	if !ok {
 		return

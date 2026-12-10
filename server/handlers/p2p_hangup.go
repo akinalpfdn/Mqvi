@@ -26,7 +26,7 @@ func NewP2PHangupHandler(calls CallKeyEnder, limiter *ratelimit.MessageRateLimit
 }
 
 func (h *P2PHangupHandler) Hangup(w http.ResponseWriter, r *http.Request) {
-	if h.limiter != nil && !h.limiter.Allow(clientip.FromRequest(r)) {
+	if h.limiter != nil && !h.limiter.Allow(clientip.LimitKey(r)) {
 		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many requests")
 		return
 	}
