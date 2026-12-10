@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { useIsMobile } from "../../hooks/useMediaQuery";
 import { useFriendStore } from "../../stores/friendStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useUIStore } from "../../stores/uiStore";
@@ -15,6 +16,7 @@ type FriendsTab = "online" | "all" | "pending" | "add";
 
 function FriendsView() {
   const { t } = useTranslation("common");
+  const isMobile = useIsMobile();
   const [activeTab, setActiveTab] = useState<FriendsTab>("online");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -101,20 +103,29 @@ function FriendsView() {
     setSearchQuery("");
   }
 
-  function renderList(list: FriendshipWithUser[], type: "friend" | "incoming" | "outgoing") {
-    if (list.length === 0) {
-      return (
-        <div className="fv-empty">
-          {query
-            ? t("noResults")
-            : type === "friend"
-              ? t("noFriendsYet")
-              : type === "incoming"
-                ? t("noIncomingRequests")
-                : t("noOutgoingRequests")}
-        </div>
-      );
+  type ListType = "friend" | "online" | "incoming" | "outgoing";
+
+  /** What an empty list says. An empty Online list with friends means none is online, not none exist. */
+  function emptyText(type: ListType): string {
+    if (query) return t("noResults");
+    switch (type) {
+      case "online":
+        return friends.length > 0 ? t("noOnlineFriends") : t("noFriendsYet");
+      case "friend":
+        return t("noFriendsYet");
+      case "incoming":
+        return t("noIncomingRequests");
+      case "outgoing":
+        return t("noOutgoingRequests");
     }
+  }
+
+  function renderList(list: FriendshipWithUser[], listType: ListType) {
+    if (list.length === 0) {
+      return <div className="fv-empty">{emptyText(listType)}</div>;
+    }
+    // Online is a filter of the friends list; its rows are friend rows.
+    const type = listType === "online" ? "friend" : listType;
 
     return (
       <div className="fv-list">
@@ -144,10 +155,9 @@ function FriendsView() {
 
   return (
     <div className="friends-view">
-      {/* Header */}
+      {/* Filters as floating pills; no title row — the tab names the view */}
       <div className="fv-header">
-        <h2 className="fv-title">{t("friends")}</h2>
-        <div className="fv-tabs">
+        <div className="fv-tabs" role="tablist">
           <button
             className={`fv-tab${activeTab === "online" ? " active" : ""}`}
             onClick={() => handleTabChange("online")}
@@ -175,12 +185,24 @@ function FriendsView() {
               <span className="fv-tab-count">{incoming.length + outgoing.length}</span>
             )}
           </button>
+          {/* A phone has no room for four labelled pills: "Add Friend" becomes an icon at the
+              row's end instead of scrolling out of sight. */}
           <button
-            className={`fv-tab fv-tab-add${activeTab === "add" ? " active" : ""}`}
+            className={`fv-tab fv-tab-add${isMobile ? " fv-tab-add-icon" : ""}${activeTab === "add" ? " active" : ""}`}
             onClick={() => handleTabChange("add")}
             data-tour="add-friend-tab"
+            title={isMobile ? t("addFriend") : undefined}
+            aria-label={isMobile ? t("addFriend") : undefined}
           >
-            {t("addFriend")}
+            {isMobile ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M19 8v6M22 11h-6" />
+              </svg>
+            ) : (
+              t("addFriend")
+            )}
           </button>
         </div>
       </div>
@@ -203,7 +225,7 @@ function FriendsView() {
         {isLoading ? (
           <div className="fv-empty">{t("loading")}</div>
         ) : activeTab === "online" ? (
-          renderList(filteredOnline, "friend")
+          renderList(filteredOnline, "online")
         ) : activeTab === "all" ? (
           renderList(filteredAll, "friend")
         ) : activeTab === "pending" ? (

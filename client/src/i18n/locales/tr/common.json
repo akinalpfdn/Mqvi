@@ -202,5 +202,6 @@
   "updateLater": "Sonra",
   "updateChangeServer": "Sunucuyu değiştir",
   "collapseSidebar": "Kenar çubuğunu daralt",
-  "expandSidebar": "Kenar çubuğunu genişlet"
+  "expandSidebar": "Kenar çubuğunu genişlet",
+  "noOnlineFriends": "Şu an çevrimiçi arkadaşın yok"
 }

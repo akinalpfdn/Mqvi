@@ -202,5 +202,6 @@
   "updateLater": "Later",
   "updateChangeServer": "Change server",
   "collapseSidebar": "Collapse sidebar",
-  "expandSidebar": "Expand sidebar"
+  "expandSidebar": "Expand sidebar",
+  "noOnlineFriends": "None of your friends are online right now"
 }
