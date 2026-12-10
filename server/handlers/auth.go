@@ -12,6 +12,7 @@ import (
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
 	"github.com/akinalp/mqvi/pkg/authcookie"
+	"github.com/akinalp/mqvi/pkg/clientip"
 	"github.com/akinalp/mqvi/pkg/ctxkeys"
 	"github.com/akinalp/mqvi/pkg/ratelimit"
 	"github.com/akinalp/mqvi/services"
@@ -93,7 +94,7 @@ func clientInfo(r *http.Request) models.ClientInfo {
 	return models.ClientInfo{
 		Platform:    r.Header.Get(clientPlatformHeader),
 		DeviceLabel: r.Header.Get(clientDeviceHeader),
-		IP:          ratelimit.ExtractIP(r),
+		IP:          clientip.FromRequest(r),
 	}
 }
 
@@ -101,7 +102,7 @@ func clientInfo(r *http.Request) models.ClientInfo {
 // First registered user automatically becomes Owner.
 // IP-based rate limiting prevents registration spam.
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
-	ip := ratelimit.ExtractIP(r)
+	ip := clientip.LimitKey(r)
 	if h.registerLimiter != nil && !h.registerLimiter.Allow(ip) {
 		retryAfter := h.registerLimiter.RetryAfterSeconds(ip)
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
@@ -130,15 +131,12 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 }
 
 // Login handles POST /api/auth/login
-// IP-based rate limiting protects against brute-force. Successful login resets the counter.
+// IP-based rate limiting protects against brute-force. Only failed attempts count: a successful
+// login takes its own attempt back and leaves earlier failures in place.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
-	ip := ratelimit.ExtractIP(r)
-	if h.loginLimiter != nil && !h.loginLimiter.Allow(ip) {
-		retryAfter := h.loginLimiter.RetryAfterSeconds(ip)
-		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
-		pkg.ErrorWithMessage(w, http.StatusTooManyRequests,
-			fmt.Sprintf("too many login attempts, please try again in %s",
-				ratelimit.FormatRetryMessage(retryAfter)))
+	ip := clientip.LimitKey(r)
+	window, ok := h.attemptLogin(w, ip, "too many login attempts, please try again in %s")
+	if !ok {
 		return
 	}
 
@@ -173,13 +171,35 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.loginLimiter != nil {
-		h.loginLimiter.Reset(ip)
-	}
+	h.refundLogin(ip, window)
 
 	authcookie.Set(w, tokens.FileToken, h.fileCookieTTL)
 	h.signTokenURLs(tokens)
 	pkg.JSON(w, http.StatusOK, tokens)
+}
+
+// attemptLogin counts one password attempt against the IP and writes the 429 when over the limit.
+// Login and RestoreAccount share it so one cannot be used to extend the other's budget.
+func (h *AuthHandler) attemptLogin(w http.ResponseWriter, ip, tooManyFormat string) (time.Time, bool) {
+	if h.loginLimiter == nil {
+		return time.Time{}, true
+	}
+	ok, window := h.loginLimiter.Attempt(ip)
+	if !ok {
+		retryAfter := h.loginLimiter.RetryAfterSeconds(ip)
+		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
+		pkg.ErrorWithMessage(w, http.StatusTooManyRequests,
+			fmt.Sprintf(tooManyFormat, ratelimit.FormatRetryMessage(retryAfter)))
+		return time.Time{}, false
+	}
+	return window, true
+}
+
+// refundLogin gives a correct password its attempt back.
+func (h *AuthHandler) refundLogin(ip string, window time.Time) {
+	if h.loginLimiter != nil {
+		h.loginLimiter.Refund(ip, window)
+	}
 }
 
 // Refresh handles POST /api/auth/refresh
@@ -341,7 +361,7 @@ func (h *AuthHandler) ChangeEmail(w http.ResponseWriter, r *http.Request) {
 // Returns same success response whether email exists or not (enumeration protection).
 // IP-based rate limiting + per-email 90s cooldown.
 func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
-	ip := ratelimit.ExtractIP(r)
+	ip := clientip.LimitKey(r)
 	if h.forgotPwdLimiter != nil && !h.forgotPwdLimiter.Allow(ip) {
 		retryAfter := h.forgotPwdLimiter.RetryAfterSeconds(ip)
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
@@ -386,7 +406,7 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 // Validates token, updates password, deletes token.
 // IP-based rate limiting prevents brute-force token guessing.
 func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
-	ip := ratelimit.ExtractIP(r)
+	ip := clientip.LimitKey(r)
 	if h.resetPwdLimiter != nil && !h.resetPwdLimiter.Allow(ip) {
 		retryAfter := h.resetPwdLimiter.RetryAfterSeconds(ip)
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
@@ -454,13 +474,9 @@ func (h *AuthHandler) SoftDeleteSelf(w http.ResponseWriter, r *http.Request) {
 // Rate-limited identically to /auth/login: an attacker who hits the login
 // limiter cannot pivot to /auth/restore for the same brute-force budget.
 func (h *AuthHandler) RestoreAccount(w http.ResponseWriter, r *http.Request) {
-	ip := ratelimit.ExtractIP(r)
-	if h.loginLimiter != nil && !h.loginLimiter.Allow(ip) {
-		retryAfter := h.loginLimiter.RetryAfterSeconds(ip)
-		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
-		pkg.ErrorWithMessage(w, http.StatusTooManyRequests,
-			fmt.Sprintf("too many attempts, please try again in %s",
-				ratelimit.FormatRetryMessage(retryAfter)))
+	ip := clientip.LimitKey(r)
+	window, ok := h.attemptLogin(w, ip, "too many attempts, please try again in %s")
+	if !ok {
 		return
 	}
 
@@ -483,9 +499,7 @@ func (h *AuthHandler) RestoreAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.loginLimiter != nil {
-		h.loginLimiter.Reset(ip)
-	}
+	h.refundLogin(ip, window)
 
 	authcookie.Set(w, tokens.FileToken, h.fileCookieTTL)
 	h.signTokenURLs(tokens)

@@ -149,7 +149,20 @@ demo.example.com {
 
 Then `sudo systemctl reload caddy`.
 
-**Behind Cloudflare?** Also apply [deploy/caddy-real-client-ip.md](deploy/caddy-real-client-ip.md).
+**Behind Cloudflare?** Also apply [deploy/caddy-real-client-ip.md](deploy/caddy-real-client-ip.md) and
+[deploy/cloudflare-origin-pulls.md](deploy/cloudflare-origin-pulls.md), so nobody can skip Cloudflare and
+write its headers themselves.
+
+**Proxy on another host or in a container?** mqvi believes `X-Forwarded-For` only from the networks
+in `MQVI_TRUSTED_PROXIES` (default: loopback, which covers Caddy on the same machine). Add your
+proxy's own address there, e.g. `MQVI_TRUSTED_PROXIES=172.20.0.10` for an nginx container pinned with
+`ipv4_address`. Do not list a whole Docker range such as `172.16.0.0/12`: it also covers the bridge
+gateway, the address some setups (userland proxy, IPv6 clients) give to outside connections on a
+published port, and those clients could then write their own `X-Forwarded-For`. Do not publish mqvi's
+own port when a proxy sits in front of it. Without the proxy's address every user appears as the
+proxy and shares its login and rate limits. The proxy must
+append to `X-Forwarded-For` (nginx: `$proxy_add_x_forwarded_for`) or overwrite it, never pass the
+client's value through alone.
 
 ### Firewall ports
 

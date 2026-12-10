@@ -4,8 +4,6 @@ package ratelimit
 
 import (
 	"fmt"
-	"net"
-	"net/http"
 	"sync"
 	"time"
 )
@@ -38,9 +36,14 @@ func NewLoginRateLimiter(maxAttempts int, window time.Duration) *LoginRateLimite
 	return rl
 }
 
-// Allow checks if a login attempt is permitted. Each call increments the counter.
-// Call Reset() after successful login to clear the counter.
+// Allow counts one attempt and reports whether it is permitted.
 func (rl *LoginRateLimiter) Allow(ip string) bool {
+	ok, _ := rl.Attempt(ip)
+	return ok
+}
+
+// Attempt is Allow that also returns the window the attempt was counted in, for Refund.
+func (rl *LoginRateLimiter) Attempt(ip string) (bool, time.Time) {
 	now := time.Now()
 
 	rl.mu.Lock()
@@ -49,24 +52,29 @@ func (rl *LoginRateLimiter) Allow(ip string) bool {
 	b, exists := rl.buckets[ip]
 	if !exists {
 		rl.buckets[ip] = &bucket{count: 1, windowStart: now}
-		return true
+		return true, now
 	}
 
 	if now.Sub(b.windowStart) > rl.window {
 		b.count = 1
 		b.windowStart = now
-		return true
+		return true, now
 	}
 
 	b.count++
-	return b.count <= rl.maxAttempts
+	return b.count <= rl.maxAttempts, b.windowStart
 }
 
-// Reset clears the counter after a successful login.
-func (rl *LoginRateLimiter) Reset(ip string) {
+// Refund takes back one attempt counted in window, so a correct password costs nothing. It never
+// clears the bucket: a success must not wipe the failures around it, or an attacker with an
+// account of their own could log into it between guesses and never be limited.
+func (rl *LoginRateLimiter) Refund(ip string, window time.Time) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
-	delete(rl.buckets, ip)
+
+	if b, ok := rl.buckets[ip]; ok && b.windowStart.Equal(window) && b.count > 0 {
+		b.count--
+	}
 }
 
 // RetryAfterSeconds returns the remaining wait time for the Retry-After header.
@@ -119,29 +127,6 @@ func (rl *LoginRateLimiter) cleanup() {
 			delete(rl.buckets, ip)
 		}
 	}
-}
-
-// ExtractIP returns the client IP from the request.
-// Checks X-Forwarded-For, X-Real-IP, then falls back to RemoteAddr.
-func ExtractIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		for i := 0; i < len(xff); i++ {
-			if xff[i] == ',' {
-				return xff[:i]
-			}
-		}
-		return xff
-	}
-
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return xri
-	}
-
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 func FormatRetryMessage(seconds int) string {

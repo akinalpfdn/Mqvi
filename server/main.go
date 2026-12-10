@@ -10,6 +10,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"regexp"
@@ -22,6 +23,7 @@ import (
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
 	"github.com/akinalp/mqvi/pkg/authcookie"
+	"github.com/akinalp/mqvi/pkg/clientip"
 	"github.com/akinalp/mqvi/pkg/crypto"
 	"github.com/akinalp/mqvi/pkg/fileacl"
 	"github.com/akinalp/mqvi/pkg/files"
@@ -262,13 +264,13 @@ func main() {
 		w.Write(indexHTMLWeb)
 	})
 
-	// 17. Security headers
-	securedHandler := securityHeaders(finalHandler)
+	// 17. Security headers, then the client address every per-IP limit keys on
+	log.Printf("[main] forwarding headers trusted from: %v", cfg.Server.TrustedProxies)
 
 	// 18. HTTP Server
 	srv := &http.Server{
 		Addr:    cfg.Server.Addr(),
-		Handler: securedHandler,
+		Handler: newRootHandler(cfg.Server.TrustedProxies, finalHandler),
 		// 5 min accommodates large file uploads on slow connections.
 		// MaxBytesReader on multipart endpoints still caps the body size.
 		ReadTimeout:  5 * time.Minute,
@@ -496,7 +498,7 @@ func registerFileEndpoint(
 			userID = user.ID
 		}
 
-		if ok, retry := fileLimiter.Allow(userID, ratelimit.ExtractIP(r)); !ok {
+		if ok, retry := fileLimiter.Allow(userID, clientip.LimitKey(r)); !ok {
 			fileLimiter.HandleLimit(w, retry)
 			return
 		}
@@ -589,6 +591,12 @@ func initCORS(cfg *config.Config) (*cors.Cors, []string) {
 		AllowedHeaders:   []string{"Authorization", "Content-Type", "X-Client-Platform", "X-Client-Device"},
 		AllowCredentials: true,
 	}), corsOrigins
+}
+
+// newRootHandler is what the HTTP server serves: the client address is resolved before anything
+// else runs, so every per-IP limit and session IP below sees the same answer.
+func newRootHandler(trusted []netip.Prefix, app http.Handler) http.Handler {
+	return clientip.NewResolver(trusted).Middleware(securityHeaders(app))
 }
 
 // securityHeaders wraps a handler with standard HTTP security headers.

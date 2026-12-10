@@ -78,6 +78,23 @@ default.
   separate: behind the reverse proxy every request already arrives from 127.0.0.1, so path-based
   gating would not have restricted it. Disabled with a log line if it cannot bind.
 
+## Client address
+
+Every per-IP limit (login, register, password reset, call hangup and keep-alive, files, client
+errors) and the IP stored on a session come from `pkg/clientip`, applied as the outermost middleware
+(`newRootHandler` in `main.go`; a test pins the server to it). Limits key on `clientip.LimitKey`,
+which counts an IPv6 client by its /64 so rotating addresses inside one block gains nothing; only
+the session IP (`clientInfo`) takes the full address, and a static test holds that split. A login
+with the right password takes its own attempt back but never clears earlier failures. The ICE
+limiter is per user, not per IP. A connection outside the trusted list that still sends forwarding headers is logged once, naming
+its address, so a proxy left off the list shows up in the log instead of as shared 429s. Forwarding headers are read only when the connection comes from `MQVI_TRUSTED_PROXIES`
+(default loopback); `X-Forwarded-For` is walked right to left to the first untrusted hop. A static
+test fails the build if any other code reads `X-Forwarded-For`, `X-Real-IP` or `RemoteAddr`.
+
+Behind Cloudflare, `CF-IPCountry` (LiveKit region) and `CF-Connecting-IP` are only as trustworthy as
+the guarantee that every request came through Cloudflare. Production closes the direct path with
+Authenticated Origin Pulls: `deploy/cloudflare-origin-pulls.md`.
+
 ## Zero-downtime deploy
 
 PR#31 (`feature/zero-downtime-deploy`, 07-28). The server **signals clients on shutdown** with the

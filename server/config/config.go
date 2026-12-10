@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -153,6 +154,10 @@ type ServerConfig struct {
 	// endpoint hits the database on every request and reports pool and goroutine internals, and
 	// behind a reverse proxy a RemoteAddr check cannot tell the internet from localhost.
 	ReadinessAddr string
+	// TrustedProxies are the networks whose X-Forwarded-For / X-Real-IP headers are believed.
+	// Any other connection is identified by its own address. Default: loopback only, the Caddy
+	// that install.sh sets up on the same host.
+	TrustedProxies []netip.Prefix
 }
 
 type DatabaseConfig struct {
@@ -421,6 +426,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	trustedProxies, err := parseTrustedProxies(splitCSV(getEnv("MQVI_TRUSTED_PROXIES", defaultTrustedProxies)))
+	if err != nil {
+		return nil, err
+	}
+
 	minAndroid, err := parseClientVersion("MIN_APP_VERSION_ANDROID")
 	if err != nil {
 		return nil, err
@@ -432,9 +442,10 @@ func Load() (*Config, error) {
 
 	cfg := &Config{
 		Server: ServerConfig{
-			Host:          getEnv("SERVER_HOST", "0.0.0.0"),
-			Port:          port,
-			ReadinessAddr: getEnv("MQVI_READINESS_ADDR", "127.0.0.1:9091"),
+			Host:           getEnv("SERVER_HOST", "0.0.0.0"),
+			Port:           port,
+			ReadinessAddr:  getEnv("MQVI_READINESS_ADDR", "127.0.0.1:9091"),
+			TrustedProxies: trustedProxies,
 		},
 		Database: DatabaseConfig{
 			Path: getEnv("DATABASE_PATH", "./data/mqvi.db"),
@@ -532,6 +543,29 @@ func Load() (*Config, error) {
 // Addr returns the listen address (e.g. "0.0.0.0:8080").
 func (c *ServerConfig) Addr() string {
 	return fmt.Sprintf("%s:%d", c.Host, c.Port)
+}
+
+// defaultTrustedProxies is loopback: a reverse proxy on the same host. Set MQVI_TRUSTED_PROXIES
+// to an empty value to trust no proxy at all.
+const defaultTrustedProxies = "127.0.0.0/8,::1/128"
+
+// parseTrustedProxies accepts CIDR ranges and single addresses. A bad entry fails startup: a
+// silently dropped entry would make every user behind that proxy share one address.
+func parseTrustedProxies(values []string) ([]netip.Prefix, error) {
+	prefixes := make([]netip.Prefix, 0, len(values))
+	for _, v := range values {
+		if p, err := netip.ParsePrefix(v); err == nil {
+			prefixes = append(prefixes, p.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(v)
+		if err != nil {
+			return nil, fmt.Errorf("invalid MQVI_TRUSTED_PROXIES entry %q: expected an address or a CIDR range such as 172.16.0.0/12", v)
+		}
+		a = a.Unmap()
+		prefixes = append(prefixes, netip.PrefixFrom(a, a.BitLen()))
+	}
+	return prefixes, nil
 }
 
 func getEnv(key, fallback string) string {

@@ -124,7 +124,8 @@ func (s *voiceService) boundInstance(ctx context.Context, channelID string) (str
 //
 // Only the first joiner reaches this — everyone after follows the binding — so one person's region
 // places the call for the whole channel. That is why the region comes from the Cloudflare edge and
-// not from anything the client can set, and why every uncertain case here falls back to the
+// not from anything the client can set (provided the server takes Cloudflare's connections only —
+// deploy/cloudflare-origin-pulls.md), and why every uncertain case here falls back to the
 // server's own instance: that is what every channel used before regions existed, so with a single
 // platform instance the whole mechanism stays invisible.
 func (s *voiceService) pickInstance(ctx context.Context, serverID string) (*models.LiveKitInstance, error) {

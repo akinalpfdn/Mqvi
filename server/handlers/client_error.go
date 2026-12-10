@@ -6,6 +6,7 @@ import (
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
+	"github.com/akinalp/mqvi/pkg/clientip"
 	"github.com/akinalp/mqvi/pkg/ctxkeys"
 	"github.com/akinalp/mqvi/pkg/ratelimit"
 	"github.com/akinalp/mqvi/services"
@@ -59,7 +60,7 @@ func (h *ClientErrorHandler) Report(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	ip := ratelimit.ExtractIP(r)
+	ip := clientip.LimitKey(r)
 	if limiter != nil && !limiter.Allow(ip) {
 		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many requests")
 		return
