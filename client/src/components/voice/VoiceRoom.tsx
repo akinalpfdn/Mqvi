@@ -59,10 +59,11 @@ function VoiceRoom() {
   // split CSS leaves a 50% empty area next to the voice grid.
   const isChatOpen = chatOpen && !!currentVoiceChannelId;
   const chatVisible = isChatOpen && !isMobile;
+  const mobileChatOpen = isChatOpen && isMobile;
   const chatControl = { isOpen: isChatOpen, onToggle: () => setChatOpen((v) => !v) };
 
   return (
-    <div className={`voice-room${chatVisible ? " split" : ""}`}>
+    <div className={`voice-room${chatVisible ? " split" : ""}${mobileChatOpen ? " mobile-chat-open" : ""}`}>
       <div className="voice-room-content">
         <VoiceConnectionStatus />
         <ScreenShareView />
@@ -75,7 +76,7 @@ function VoiceRoom() {
         <VoiceParticipantGrid />
         {!controlBarFloats && <VoiceControlBar floats={false} chat={chatControl} />}
       </div>
-      {isMobile && isChatOpen && currentVoiceChannelId && (
+      {mobileChatOpen && currentVoiceChannelId && (
         <MobileVoiceChat channelId={currentVoiceChannelId} channelName={channelName} onClose={() => setChatOpen(false)} />
       )}
       {chatVisible && currentVoiceChannelId && (

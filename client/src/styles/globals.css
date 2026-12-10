@@ -47,6 +47,9 @@
   --panel-border:rgba(255,255,255,0.10);
   --panel-inset:inset 0 1px 0 rgba(255,255,255,0.10);
   --panel-shadow:0 20px 60px rgba(0,0,0,0.35);
+  /* The desktop glass. Blur on uses it for every panel; phones only where it is opted into. */
+  --glass-bg:linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.035) 100%);
+  --glass-backdrop:blur(28px) saturate(170%);
   --input-bg:rgba(255,255,255,0.05);
   --input-border:rgba(255,255,255,0.10);
   /* Picker surface: more opaque than --panel-bg so emoji/GIF grids stay readable over the
@@ -57,8 +60,8 @@
 
 /* Blur on: translucent gradient + backdrop-filter */
 body.blur-enabled {
-  --panel-bg:linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.035) 100%);
-  --panel-backdrop:blur(28px) saturate(170%);
+  --panel-bg:var(--glass-bg);
+  --panel-backdrop:var(--glass-backdrop);
   --picker-bg:rgba(17,17,18,0.86);
   /* Modal-scrim and button backdrops, kept distinct so they honor the blur toggle too. */
   --overlay-backdrop:blur(4px);
@@ -2632,7 +2635,10 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .voice-room-chat { flex:1 1 50%;min-width:0;min-height:0;display:flex;flex-direction:column;border-left:1px solid var(--b1); }
 /* Phone: the chat as a full-height panel over the room, sliding up (MobileVoiceChat). */
 .voice-room { position:relative; }
-.vr-mobile-chat { position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;min-height:0;background:var(--bg-1);animation:vrChatIn .22s cubic-bezier(.22,1,.36,1); }
+.vr-mobile-chat { position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;min-height:0;background:transparent;animation:vrChatIn .22s cubic-bezier(.22,1,.36,1); }
+/* No card behind the phone's voice chat, like every other chat (user, 2026-12-10): the room under it
+   is taken out instead, which also drops its native share views (their box has no size). */
+.voice-room.mobile-chat-open > .voice-room-content { display:none; }
 .vr-mobile-chat-header { flex-shrink:0;display:flex;align-items:center;gap:8px;padding:10px 8px 10px 16px;border-bottom:1px solid var(--b1); }
 .vr-mobile-chat-title { flex:1;min-width:0;font-size:15px;font-weight:600;color:var(--t0);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .vr-mobile-chat-close { width:40px;height:40px;border:none;border-radius:8px;background:transparent;color:var(--t1);display:flex;align-items:center;justify-content:center;cursor:pointer; }
@@ -3584,13 +3590,13 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
    settled looked wrong). Phones run with blur off everywhere else; this is the one blurred surface,
    so it is the place to watch on weak devices (low-end test deferred, user 2026-12-10). */
 .mobile-drawer {
-  --panel-bg: linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.035) 100%);
-  --panel-backdrop: blur(28px) saturate(170%);
+  --panel-bg: var(--glass-bg);
+  --panel-backdrop: var(--glass-backdrop);
   /* Its layer exists from the start rather than being made on the first opening. */
   will-change: transform;
 }
 /* BlurWarmup: the drawer's exact backdrop filter, drawn once on screen while the app is idle. */
-.blur-warmup { position:fixed;left:0;bottom:0;width:1px;height:1px;pointer-events:none;z-index:1;backdrop-filter:blur(28px) saturate(170%);-webkit-backdrop-filter:blur(28px) saturate(170%); }
+.blur-warmup { position:fixed;left:0;bottom:0;width:1px;height:1px;pointer-events:none;z-index:1;backdrop-filter:var(--glass-backdrop);-webkit-backdrop-filter:var(--glass-backdrop); }
 
 
 /* ─── Mobile Bottom Sheet ─── */
@@ -3755,6 +3761,13 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
      Safe-area-inset-bottom is already applied on #root, don't double it here. */
   .input-area {
     padding-bottom: 8px;
+  }
+  /* The message box is glass on phones too (user, 2026-12-10). Set on the box itself, not through
+     --panel-bg, so the mention list it hosts stays opaque. */
+  .input-box {
+    background: var(--glass-bg);
+    backdrop-filter: var(--glass-backdrop);
+    -webkit-backdrop-filter: var(--glass-backdrop);
   }
 
   /* Message input — larger */
