@@ -51,14 +51,16 @@ function stopCurrentAudio() {
 type SoundboardState = {
   sounds: SoundboardSound[];
   isLoading: boolean;
-  isPanelOpen: boolean;
+  /** The button the panel is open at (the sidebar's or a voice room's); null when closed. */
+  panelAnchor: string | null;
   playingSound: { soundId: string; userId: string; username: string } | null;
   volume: number;
   muted: boolean;
 
   fetchSounds: () => Promise<void>;
   playSound: (soundId: string) => Promise<void>;
-  togglePanel: () => void;
+  /** Same anchor closes the panel; another anchor moves it there. */
+  togglePanel: (anchor: string) => void;
   closePanel: () => void;
   setVolume: (v: number) => void;
   toggleMuted: () => void;
@@ -88,7 +90,7 @@ type SoundboardState = {
 export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   sounds: EMPTY,
   isLoading: false,
-  isPanelOpen: false,
+  panelAnchor: null,
   playingSound: null,
   volume: initial.volume,
   muted: initial.muted,
@@ -113,15 +115,19 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
     await soundboardApi.playSound(sound.server_id, soundId);
   },
 
-  togglePanel: () => {
-    const wasOpen = get().isPanelOpen;
-    set({ isPanelOpen: !wasOpen });
-    if (!wasOpen && get().sounds.length === 0) {
+  togglePanel: (anchor: string) => {
+    const current = get().panelAnchor;
+    if (current === anchor) {
+      set({ panelAnchor: null });
+      return;
+    }
+    set({ panelAnchor: anchor });
+    if (current === null && get().sounds.length === 0) {
       get().fetchSounds();
     }
   },
 
-  closePanel: () => set({ isPanelOpen: false }),
+  closePanel: () => set({ panelAnchor: null }),
 
   stopPlayback: () => {
     stopCurrentAudio();
@@ -244,7 +250,7 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   // SPA never reloads on logout and nothing else resets this store.
   clearForServerSwitch: () => {
     stopCurrentAudio();
-    set({ sounds: EMPTY, isPanelOpen: false, playingSound: null });
+    set({ sounds: EMPTY, panelAnchor: null, playingSound: null });
   },
 }));
 

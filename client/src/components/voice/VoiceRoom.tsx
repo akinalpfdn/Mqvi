@@ -4,6 +4,7 @@
  * Layout:
  * - Default: voice content fills the area (participant grid + screen share).
  * - Chat toggle (top-right) opens an ephemeral chat panel side-by-side on the right.
+ * - Control bar (bottom) carries the user bar's call controls for a closed sidebar or drawer.
  *
  * Chat reuses Message/MessageInput/MessageList via VoiceChatProvider — no
  * duplicated UI. Voice-specific features (reactions/reply/pin/mentions) are
@@ -18,6 +19,7 @@ import { useChannelStore } from "../../stores/channelStore";
 import { useTranslation } from "react-i18next";
 import VoiceParticipantGrid from "./VoiceParticipantGrid";
 import VoiceConnectionStatus from "./VoiceConnectionStatus";
+import VoiceControlBar from "./VoiceControlBar";
 import ScreenShareView from "./ScreenShareView";
 import VoiceChatProvider from "./VoiceChatProvider";
 import MessageList from "../chat/MessageList";
@@ -66,6 +68,7 @@ function VoiceRoom() {
         <VoiceConnectionStatus />
         <ScreenShareView />
         <VoiceParticipantGrid />
+        <VoiceControlBar />
       </div>
       {chatVisible && currentVoiceChannelId && (
         <div className="voice-room-chat">

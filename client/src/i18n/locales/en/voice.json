@@ -110,5 +110,9 @@
   "afkKickTitle": "Wakey Wakey!",
   "afkKickMessage": "You were disconnected from {{channel}} on {{server}} for being AFK. The tumbleweeds were getting lonely.",
   "afkKickSubtitle": "Pro tip: Move your mouse, say something, or at least pretend to be awake.",
-  "afkKickDismiss": "I'm awake, I swear!"
+  "afkKickDismiss": "I'm awake, I swear!",
+  "voiceControls": "Voice controls",
+  "micOptions": "Microphone options",
+  "outputOptions": "Output options",
+  "screenShareOptions": "Screen share options"
 }

@@ -64,6 +64,7 @@ import { useSoundboardStore } from "../../stores/soundboardStore";
 import { useNotificationBadge } from "../../hooks/useNotificationBadge";
 import { useReviewPrompt } from "../../hooks/useReviewPrompt";
 import { ChatCommandActionsProvider } from "../../hooks/useChatCommandActions";
+import VoiceActionsProvider from "../voice/VoiceActionsProvider";
 
 function AppLayout() {
   const { sendTyping, sendDMTyping, sendPresenceUpdate, sendVoiceJoin, sendVoiceLeave, sendVoiceStateUpdate, sendWS, connectionStatus, reconnectAttempt } =
@@ -299,6 +300,12 @@ function AppLayout() {
     [joinVoice, toggleMute, toggleDeafen, toggleScreenShare, leaveVoice]
   );
 
+  // The voice room's control bar acts exactly as the sidebar does.
+  const voiceActions = useMemo(
+    () => ({ toggleMute, toggleDeafen, toggleScreenShare, leaveVoice }),
+    [toggleMute, toggleDeafen, toggleScreenShare, leaveVoice]
+  );
+
   const chatCommandActions = useMemo(
     () => ({
       sendPresenceUpdate,
@@ -355,11 +362,13 @@ function AppLayout() {
     const mobileContent = (
       <VoiceProvider>
         <ChatCommandActionsProvider value={chatCommandActions}>
-          <MobileAppLayout
-            sidebarProps={sidebarProps}
-            sendTyping={sendTyping}
-            sendDMTyping={sendDMTyping}
-          />
+          <VoiceActionsProvider value={voiceActions}>
+            <MobileAppLayout
+              sidebarProps={sidebarProps}
+              sendTyping={sendTyping}
+              sendDMTyping={sendDMTyping}
+            />
+          </VoiceActionsProvider>
         </ChatCommandActionsProvider>
         {overlays}
       </VoiceProvider>
@@ -377,19 +386,21 @@ function AppLayout() {
       {/* VoiceProvider wraps body — keeps LiveKit connection alive across tab switches */}
       <VoiceProvider>
         <ChatCommandActionsProvider value={chatCommandActions}>
-          <div className="app-body">
-            {/* Main content area */}
-            <div className="main-area">
-              <SplitPaneContainer
-                node={layout}
-                sendTyping={sendTyping}
-                sendDMTyping={sendDMTyping}
-              />
+          <VoiceActionsProvider value={voiceActions}>
+            <div className="app-body">
+              {/* Main content area */}
+              <div className="main-area">
+                <SplitPaneContainer
+                  node={layout}
+                  sendTyping={sendTyping}
+                  sendDMTyping={sendDMTyping}
+                />
 
-              {/* Member list panel */}
-              <MemberList />
+                {/* Member list panel */}
+                <MemberList />
+              </div>
             </div>
-          </div>
+          </VoiceActionsProvider>
         </ChatCommandActionsProvider>
       </VoiceProvider>
 
