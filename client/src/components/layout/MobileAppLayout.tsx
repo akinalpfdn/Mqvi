@@ -7,20 +7,24 @@
  * Structure:
  * - Hamburger + members buttons live inside PanelTabBar (mobile-only) — saves a row
  * - MobileDrawer left (Sidebar) / right (MemberList)
- * - SplitPaneContainer (single panel, no split)
+ * - OngoingCallBar above the content while a call runs off screen
+ * - SplitPaneContainer (single panel, no split), one conversation at a time
  *
  * Swipe: left-edge → sidebar drawer, right-edge → members drawer.
  */
 
+import { useEffect } from "react";
 import { useUIStore } from "../../stores/uiStore";
 import { useMobileStore } from "../../stores/mobileStore";
 import { useSwipeGesture } from "../../hooks/useSwipeGesture";
+import { useIsTouch } from "../../hooks/useMediaQuery";
 import { getCapacitorPlatform } from "../../utils/constants";
 import MobileDrawer from "./MobileDrawer";
 import BlurWarmup from "./BlurWarmup";
 import Sidebar from "./Sidebar";
 import MemberList from "./MemberList";
 import SplitPaneContainer from "./SplitPaneContainer";
+import OngoingCallBar from "./OngoingCallBar";
 
 type MobileAppLayoutProps = {
   sidebarProps: {
@@ -40,6 +44,15 @@ function MobileAppLayout({
   sendDMTyping,
 }: MobileAppLayoutProps) {
   const layout = useUIStore((s) => s.layout);
+  const setSingleConversation = useUIStore((s) => s.setSingleConversation);
+
+  // A phone shows one conversation and has no tabs to close them with. Touch, not width: a desktop
+  // window narrowed for a moment keeps its tabs for when it is widened again.
+  const isTouch = useIsTouch();
+  useEffect(() => {
+    setSingleConversation(isTouch);
+    return () => setSingleConversation(false);
+  }, [isTouch, setSingleConversation]);
 
   const leftDrawerOpen = useMobileStore((s) => s.leftDrawerOpen);
   const rightDrawerOpen = useMobileStore((s) => s.rightDrawerOpen);
@@ -88,6 +101,7 @@ function MobileAppLayout({
       </MobileDrawer>
 
       <div className="app-body">
+        <OngoingCallBar onToggleMute={sidebarProps.onToggleMute} onDisconnect={sidebarProps.onDisconnect} />
         {/* Under an open drawer the content is covered by its backdrop: inert, so nothing (focus,
             the guide's spotlight) treats it as usable. */}
         <div className="main-area" inert={leftDrawerOpen || rightDrawerOpen}>

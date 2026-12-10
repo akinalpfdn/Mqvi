@@ -58,6 +58,32 @@ describe("signing out", () => {
     expect(useSoundboardStore.getState().volume).toBe(0.3);
   });
 
+  it("should not open the signed-out account's profile card or stream focus for the next one", async () => {
+    const { useProfileCardStore } = await import("../stores/profileCardStore");
+    const { useStreamFocusStore } = await import("../stores/streamFocusStore");
+    const { useSidebarStore } = await import("../stores/sidebarStore");
+    renderHook(() => useResetOnSignOut());
+    useProfileCardStore.getState().open({ id: "bob" } as User, new DOMRect(0, 0, 10, 10));
+    useStreamFocusStore.setState({ closedSidebar: true, isHintVisible: true });
+    useSidebarStore.setState({ isExpanded: true, isFocusCollapsed: true });
+
+    useAuthStore.setState({ user: null });
+
+    expect(useProfileCardStore.getState().target).toBeNull();
+    expect(useStreamFocusStore.getState().closedSidebar).toBe(false);
+    expect(useStreamFocusStore.getState().isHintVisible).toBe(false);
+    expect(useSidebarStore.getState().isFocusCollapsed).toBe(false);
+  });
+
+  it("should keep a phone on one conversation at a time", () => {
+    renderHook(() => useResetOnSignOut());
+    useUIStore.setState({ singleConversation: true });
+
+    useAuthStore.setState({ user: null });
+
+    expect(useUIStore.getState().singleConversation).toBe(true);
+  });
+
   it("should let the next account fetch its conversations, not think them already loaded", async () => {
     renderHook(() => useResetOnSignOut());
     useMessageStore.getState().hydrateConversation("c1", [{ id: "m1" } as Message], false);

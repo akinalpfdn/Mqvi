@@ -29,20 +29,26 @@ function watch(isWatching: boolean) {
 
 beforeEach(() => {
   usePreferencesStore.setState({ data: { [STREAM_FOCUS_PREF]: true }, isLoaded: true });
-  useSidebarStore.setState({ isExpanded: true });
+  useSidebarStore.setState({ isExpanded: true, isFocusCollapsed: false });
   useStreamFocusStore.setState({ isHintVisible: false, isHintClosedForSession: false, closedSidebar: false, closedMembers: false });
   watch(false);
 });
+
+/** The channel list as the user sees it: their choice, unless closed for the stream. */
+function listShown(): boolean {
+  const sidebar = useSidebarStore.getState();
+  return sidebar.isExpanded && !sidebar.isFocusCollapsed;
+}
 
 describe("useStreamFocus", () => {
   it("should close the channel list when watching starts and reopen it when it stops", () => {
     renderHook(() => useStreamFocus(true));
 
     watch(true);
-    expect(useSidebarStore.getState().isExpanded).toBe(false);
+    expect(listShown()).toBe(false);
 
     watch(false);
-    expect(useSidebarStore.getState().isExpanded).toBe(true);
+    expect(listShown()).toBe(true);
   });
 
   it("should do nothing on a phone", () => {
@@ -50,6 +56,6 @@ describe("useStreamFocus", () => {
 
     watch(true);
 
-    expect(useSidebarStore.getState().isExpanded).toBe(true);
+    expect(listShown()).toBe(true);
   });
 });

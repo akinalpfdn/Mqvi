@@ -3,7 +3,7 @@
  * WhatsApp, keeping the header to a couple of icons. Back closes the menu.
  */
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ContextMenu from "./ContextMenu";
 import { useContextMenu } from "../../hooks/useContextMenu";
@@ -24,11 +24,14 @@ function MobileOverflowMenu({ actions }: MobileOverflowMenuProps) {
   const { t } = useTranslation("common");
   const { menuState, openMenuAt, closeMenu } = useContextMenu();
   const anchorRef = useRef<DOMRect | null>(null);
+  // State, not a ref: the menu reads it while rendering.
+  const [button, setButton] = useState<HTMLButtonElement | null>(null);
   useBackHandler(closeMenu, menuState.isOpen);
 
   return (
     <>
       <button
+        ref={setButton}
         type="button"
         onClick={(e) => {
           if (menuState.isOpen) {
@@ -56,7 +59,7 @@ function MobileOverflowMenu({ actions }: MobileOverflowMenuProps) {
           <circle cx="12" cy="19" r="2" />
         </svg>
       </button>
-      <ContextMenu state={menuState} onClose={closeMenu} />
+      <ContextMenu state={menuState} onClose={closeMenu} trigger={button} />
     </>
   );
 }

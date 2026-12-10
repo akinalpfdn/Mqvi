@@ -2643,6 +2643,18 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .vr-mobile-chat-title { flex:1;min-width:0;font-size:15px;font-weight:600;color:var(--t0);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .vr-mobile-chat-close { width:40px;height:40px;border:none;border-radius:8px;background:transparent;color:var(--t1);display:flex;align-items:center;justify-content:center;cursor:pointer; }
 .vr-mobile-chat-close:active { background:var(--bg-h); }
+
+/* Phone: the call in progress while its screen is not shown (OngoingCallBar). In the flow, so the
+   page under it moves down instead of being covered. */
+.ongoing-call-bar { flex-shrink:0;display:flex;align-items:center;gap:8px;padding:6px 8px; }
+.ocb-btn { flex-shrink:0;width:var(--mobile-touch-target);height:var(--mobile-touch-target);border:none;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer; }
+.ocb-mute { background:var(--bg-3);color:var(--t0); }
+.ocb-mute.muted { color:var(--red); }
+.ocb-hangup { background:var(--red);color:var(--t0); }
+.ocb-return { flex:1;min-width:0;height:var(--mobile-touch-target);display:flex;align-items:center;justify-content:center;gap:8px;border:none;background:transparent;color:var(--green);font-family:inherit;font-size:16px;font-weight:600;cursor:pointer; }
+.ocb-name { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.ocb-time { flex-shrink:0;font-variant-numeric:tabular-nums; }
+.ocb-time::before { content:"·";margin-right:8px; }
 @keyframes vrChatIn { from { transform:translateY(100%); } to { transform:none; } }
 /* The phone ⋯ sheet's pages (MoreControl): a back button and title over the options. */
 .more-sheet-page { display:flex;flex-direction:column;padding-bottom:8px; }
@@ -2688,7 +2700,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .voice-participant-compact .voice-participant-overlay { width:16px;height:16px;bottom:-1px;right:-1px; }
 .voice-participant-compact .voice-participant-overlay svg { width:10px;height:10px; }
 /* A sharing participant: watch button (the user bar's share-button look) and viewer count */
-.voice-participant.watchable,.voice-participant-compact.watchable { cursor:pointer; }
 .vp-live { display:flex;align-items:center;gap:8px; }
 .vp-live-viewers { display:flex;align-items:center;gap:3px;font-size:13px;color:var(--t2); }
 .vp-stop-watch { flex-shrink:0;width:40px;height:40px;padding:0;border:none;border-radius:8px;background:var(--red-s);color:var(--red);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s,color .15s; }
@@ -2899,7 +2910,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* ═══════════════════════════════════════
    PINNED MESSAGES PANEL
    ═══════════════════════════════════════ */
-.pinned-panel { position:absolute;top:33px;right:0;width:360px;max-height:420px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:12px;z-index:30;display:flex;flex-direction:column;box-shadow:var(--panel-inset),0 8px 24px rgba(0,0,0,.4); }
+.pinned-panel { position:absolute;top:0;right:0;width:360px;max-height:420px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:12px;z-index:30;display:flex;flex-direction:column;box-shadow:var(--panel-inset),0 8px 24px rgba(0,0,0,.4); }
 .pinned-header { display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--b1); }
 .pinned-header-title { font-size:13px;font-weight:600;color:var(--t0); }
 .pinned-close { width:24px;height:24px;border:none;background:transparent;color:var(--t3);cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center; }
@@ -2919,7 +2930,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* ═══════════════════════════════════════
    SEARCH PANEL
    ═══════════════════════════════════════ */
-.search-panel { position:absolute;top:33px;right:0;width:400px;max-height:480px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:12px;z-index:30;display:flex;flex-direction:column;box-shadow:var(--panel-inset),0 8px 24px rgba(0,0,0,.4); }
+.search-panel { position:absolute;top:0;right:0;width:400px;max-height:480px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:12px;z-index:30;display:flex;flex-direction:column;box-shadow:var(--panel-inset),0 8px 24px rgba(0,0,0,.4); }
 .search-header { display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--b1); }
 .search-header-title { font-size:13px;font-weight:600;color:var(--t0); }
 .search-close { width:24px;height:24px;border:none;background:transparent;color:var(--t3);cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center; }

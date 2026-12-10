@@ -159,6 +159,8 @@ function FriendsView() {
       <div className="fv-header">
         <div className="fv-tabs" role="tablist">
           <button
+            role="tab"
+            aria-selected={activeTab === "online"}
             className={`fv-tab${activeTab === "online" ? " active" : ""}`}
             onClick={() => handleTabChange("online")}
           >
@@ -168,6 +170,8 @@ function FriendsView() {
             )}
           </button>
           <button
+            role="tab"
+            aria-selected={activeTab === "all"}
             className={`fv-tab${activeTab === "all" ? " active" : ""}`}
             onClick={() => handleTabChange("all")}
           >
@@ -177,6 +181,8 @@ function FriendsView() {
             )}
           </button>
           <button
+            role="tab"
+            aria-selected={activeTab === "pending"}
             className={`fv-tab${activeTab === "pending" ? " active" : ""}`}
             onClick={() => handleTabChange("pending")}
           >
@@ -188,6 +194,8 @@ function FriendsView() {
           {/* A phone has no room for four labelled pills: "Add Friend" becomes an icon at the
               row's end instead of scrolling out of sight. */}
           <button
+            role="tab"
+            aria-selected={activeTab === "add"}
             className={`fv-tab fv-tab-add${isMobile ? " fv-tab-add-icon" : ""}${activeTab === "add" ? " active" : ""}`}
             onClick={() => handleTabChange("add")}
             data-tour="add-friend-tab"

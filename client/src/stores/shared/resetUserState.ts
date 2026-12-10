@@ -29,6 +29,9 @@ import { useSettingsBadgeStore } from "../settingsBadgeStore";
 import { useSpotlightStore } from "../spotlightStore";
 import { useFileViewerStore } from "../fileViewerStore";
 import { useMobileStore } from "../mobileStore";
+import { useProfileCardStore } from "../profileCardStore";
+import { useStreamFocusStore } from "../streamFocusStore";
+import { useSidebarStore } from "../sidebarStore";
 import { resetDMDeliveryReports } from "./dmDeliveryReports";
 import { abortSessionRequests } from "../../api/client";
 
@@ -47,14 +50,22 @@ export function resetUserState(): void {
   useMessageStore.getState().invalidateFetchCache();
   useDMStore.getState().invalidateFetchCache();
 
+  // One conversation at a time is the phone's layout, not the account's: it outlives the reset.
+  const { singleConversation } = useUIStore.getState();
+
   for (const store of [
     useUIStore, useMessageStore, useDMStore, useChannelStore, useReadStateStore, useMemberStore,
     useRoleStore, useChannelPermissionStore, usePinStore, useFriendStore, useBlockStore,
     useBadgeStore, useInviteStore, useJoinRequestStore, useVoiceMessageStore,
     useSettingsBadgeStore, useSpotlightStore, useFileViewerStore, useMobileStore,
+    // An open profile card would greet the next account; a stream's focus belongs to its session.
+    useProfileCardStore, useStreamFocusStore,
   ] as Resettable[]) {
     toInitial(store);
   }
+  useUIStore.setState({ singleConversation });
+  // The user's sidebar choice is a device setting and stays; only the stream's closing goes.
+  useSidebarStore.getState().endFocusCollapse();
 
   resetDMDeliveryReports();
 

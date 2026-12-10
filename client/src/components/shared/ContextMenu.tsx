@@ -11,9 +11,14 @@ import type { ContextMenuState } from "../../hooks/useContextMenu";
 type ContextMenuProps = {
   state: ContextMenuState;
   onClose: () => void;
+  /**
+   * The button that toggles this menu. A press on it is not "outside": closing on its mousedown let
+   * the click that follows open the menu again, so a second tap never closed it.
+   */
+  trigger?: HTMLElement | null;
 };
 
-function ContextMenu({ state, onClose }: ContextMenuProps) {
+function ContextMenu({ state, onClose, trigger }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Close on outside click or Escape
@@ -21,7 +26,9 @@ function ContextMenu({ state, onClose }: ContextMenuProps) {
     if (!state.isOpen) return;
 
     function handleClickOutside(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (trigger?.contains(target)) return;
+      if (menuRef.current && !menuRef.current.contains(target)) {
         onClose();
       }
     }
@@ -30,17 +37,19 @@ function ContextMenu({ state, onClose }: ContextMenuProps) {
       if (e.key === "Escape") onClose();
     }
 
-    // Wait one frame so the right-click event itself isn't caught as "click outside"
-    requestAnimationFrame(() => {
+    // Wait one frame so the right-click event itself isn't caught as "click outside". Cancelled on
+    // cleanup: a menu closed within that frame would otherwise leave both listeners behind for good.
+    const frame = requestAnimationFrame(() => {
       document.addEventListener("mousedown", handleClickOutside);
       document.addEventListener("keydown", handleEscape);
     });
 
     return () => {
+      cancelAnimationFrame(frame);
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleEscape);
     };
-  }, [state.isOpen, onClose]);
+  }, [state.isOpen, onClose, trigger]);
 
   // Clamp position to viewport
   useEffect(() => {

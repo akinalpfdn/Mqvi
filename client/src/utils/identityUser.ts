@@ -2,8 +2,9 @@ import type { User } from "../types";
 
 /**
  * The profile card takes a User; many surfaces know a user only by id, names and avatar (a voice
- * participant, a DM call peer, a join request, an admin list row). The card fills in the rest
- * (status, roles) itself, so only those matter here.
+ * participant, a DM call peer, a join request, an admin list row). The card looks them up in the
+ * open server's members for roles and the join date; without that it leaves the date out, so none
+ * is made up here.
  */
 type Identity = {
   user_id: string;
@@ -26,6 +27,6 @@ export function identityToUser(state: Identity): User {
     has_seen_download_prompt: false,
     has_seen_welcome: false,
     dm_privacy: "message_request",
-    created_at: new Date().toISOString(),
+    created_at: "",
   };
 }

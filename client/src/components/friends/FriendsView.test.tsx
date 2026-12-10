@@ -76,7 +76,7 @@ describe("the friends view on a phone", () => {
     isPhone = true;
     render(<FriendsView />);
 
-    const add = screen.getByRole("button", { name: "Add Friend" });
+    const add = screen.getByRole("tab", { name: "Add Friend" });
     expect(add).toHaveClass("fv-tab-add-icon");
     expect(add).not.toHaveTextContent("Add Friend");
   });
@@ -84,6 +84,6 @@ describe("the friends view on a phone", () => {
   it("should label Add Friend on desktop", () => {
     render(<FriendsView />);
 
-    expect(screen.getByRole("button", { name: "Add Friend" })).toHaveTextContent("Add Friend");
+    expect(screen.getByRole("tab", { name: "Add Friend" })).toHaveTextContent("Add Friend");
   });
 });

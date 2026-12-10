@@ -122,5 +122,7 @@
   "streamFocusHintSettings": "Bunu istediğin zaman Ses ayarlarından değiştirebilirsin.",
   "streamFocusEnable": "Aç",
   "streamFocusNever": "Bir daha gösterme",
-  "moreOptions": "Diğer seçenekler"
+  "moreOptions": "Diğer seçenekler",
+  "ongoingCall": "Süren arama",
+  "returnToCall": "{{name}} ile aramaya dön"
 }

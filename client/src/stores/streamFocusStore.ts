@@ -42,9 +42,10 @@ export const useStreamFocusStore = create<StreamFocusStore>((set, get) => {
   function collapsePanels() {
     const sidebar = useSidebarStore.getState();
     const ui = useUIStore.getState();
-    const closedSidebar = sidebar.isExpanded;
+    const closedSidebar = sidebar.isExpanded && !sidebar.isFocusCollapsed;
     const closedMembers = ui.membersOpen;
-    if (closedSidebar) sidebar.collapseSidebar();
+    // Not collapseSidebar: that is the user's saved choice, and an app closed mid-stream would keep it.
+    if (closedSidebar) sidebar.collapseForFocus();
     if (closedMembers) ui.toggleMembers();
     set({ closedSidebar, closedMembers });
   }
@@ -66,7 +67,7 @@ export const useStreamFocusStore = create<StreamFocusStore>((set, get) => {
 
     exit: () => {
       const { closedSidebar, closedMembers } = get();
-      if (closedSidebar && !useSidebarStore.getState().isExpanded) useSidebarStore.getState().expandSidebar();
+      if (closedSidebar && useSidebarStore.getState().isFocusCollapsed) useSidebarStore.getState().endFocusCollapse();
       if (closedMembers && !useUIStore.getState().membersOpen) useUIStore.getState().toggleMembers();
       set({ closedSidebar: false, closedMembers: false, isHintVisible: false });
     },

@@ -14,13 +14,15 @@ import { usePreferencesStore } from "./preferencesStore";
 import { useSidebarStore } from "./sidebarStore";
 import { useUIStore } from "./uiStore";
 
+/** What the user sees. */
 function panels() {
-  return { sidebar: useSidebarStore.getState().isExpanded, members: useUIStore.getState().membersOpen };
+  const sidebar = useSidebarStore.getState();
+  return { sidebar: sidebar.isExpanded && !sidebar.isFocusCollapsed, members: useUIStore.getState().membersOpen };
 }
 
 beforeEach(() => {
   usePreferencesStore.setState({ data: {}, isLoaded: true });
-  useSidebarStore.setState({ isExpanded: true });
+  useSidebarStore.setState({ isExpanded: true, isFocusCollapsed: false });
   useUIStore.setState({ membersOpen: true });
   useStreamFocusStore.setState({ isHintVisible: false, isHintClosedForSession: false, closedSidebar: false, closedMembers: false });
 });
@@ -87,6 +89,15 @@ describe("stream focus, turned on", () => {
     useStreamFocusStore.getState().exit();
 
     expect(panels()).toEqual({ sidebar: true, members: false });
+  });
+
+  it("should not save the closed channel list as the user's choice", () => {
+    useStreamFocusStore.getState().enter();
+
+    // An app closed now, mid-stream, comes back with the list as the user left it.
+    expect(useSidebarStore.getState().isExpanded).toBe(true);
+    expect(usePreferencesStore.getState().data.sidebar_expanded).toBeUndefined();
+    expect(JSON.parse(localStorage.getItem("mqvi_sidebar") ?? "{}").isExpanded).not.toBe(false);
   });
 
   it("should leave a panel the user opened again while watching as it is", () => {

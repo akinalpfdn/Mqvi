@@ -122,5 +122,7 @@
   "streamFocusHintSettings": "You can change this any time in Voice settings.",
   "streamFocusEnable": "Turn on",
   "streamFocusNever": "Don't show again",
-  "moreOptions": "More options"
+  "moreOptions": "More options",
+  "ongoingCall": "Call in progress",
+  "returnToCall": "Back to the call with {{name}}"
 }

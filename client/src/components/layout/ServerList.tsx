@@ -9,6 +9,7 @@ import { useToastStore } from "../../stores/toastStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useActiveMembers } from "../../stores/memberStore";
 import { useJoinRequestStore } from "../../stores/joinRequestStore";
+import { useProfileCardStore } from "../../stores/profileCardStore";
 import { hasPermission, Permissions } from "../../utils/permissions";
 import { resolveAssetUrl } from "../../utils/constants";
 import ContextMenu from "../shared/ContextMenu";
@@ -129,6 +130,19 @@ function ServerList({
   }
 
   useEffect(() => clearVoiceHoverTimer, []);
+
+  // A profile card opened from the preview's avatars would sit under it (the preview is drawn
+  // above everything); the card is the user's focus now, so the preview goes.
+  useEffect(
+    () =>
+      useProfileCardStore.subscribe((state, prev) => {
+        if (state.target && !prev.target) {
+          clearVoiceHoverTimer();
+          setVoiceHover(null);
+        }
+      }),
+    []
+  );
 
   function handleServerDragStart(e: React.DragEvent, serverId: string) {
     e.stopPropagation();

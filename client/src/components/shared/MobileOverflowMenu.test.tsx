@@ -33,6 +33,30 @@ describe("MobileOverflowMenu", () => {
     expect(document.querySelector(".mobile-bottom-sheet")).toBeNull();
   });
 
+  it("should close on a second tap of ⋮", async () => {
+    renderMenu();
+    const more = screen.getByRole("button", { name: "More" });
+    fireEvent.click(more);
+    // The outside-press listener is added a frame after opening.
+    await act(() => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
+
+    // A tap is a mousedown and then a click on the same button.
+    fireEvent.mouseDown(more);
+    fireEvent.click(more);
+
+    expect(screen.queryByRole("button", { name: "Pinned Messages" })).not.toBeInTheDocument();
+  });
+
+  it("should still close on a press outside", async () => {
+    renderMenu();
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    await act(() => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
+
+    fireEvent.mouseDown(document.body);
+
+    expect(screen.queryByRole("button", { name: "Pinned Messages" })).not.toBeInTheDocument();
+  });
+
   it("should close with the Android back gesture", () => {
     renderMenu();
     fireEvent.click(screen.getByRole("button", { name: "More" }));
