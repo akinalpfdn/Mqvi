@@ -1,6 +1,6 @@
 /** Full-screen settings overlay. Layout: left SettingsNav + right content area. */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useIsMobile } from "../../hooks/useMediaQuery";
@@ -48,12 +48,13 @@ function SettingsModal() {
   //
   // Latched to the moment settings opens — recomputing on every render would re-open the
   // drawer over a section the user had already navigated to, on any viewport flip.
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    if (isOpen && !wasOpen.current) setNavOpen(isMobile && !openedAtTab);
-    if (!isOpen) setNavOpen(false);
-    wasOpen.current = isOpen;
-  }, [isOpen, isMobile, openedAtTab]);
+  // Decided while rendering, not in an effect: an effect runs after the first paint, so the phone
+  // showed Profile full screen for a few frames and then slid the menu in over it.
+  const [seenOpen, setSeenOpen] = useState(isOpen);
+  if (isOpen !== seenOpen) {
+    setSeenOpen(isOpen);
+    setNavOpen(isOpen && isMobile && !openedAtTab);
+  }
 
   // Android back: full-screen on mobile, so it must close the sheet — and the drawer first,
   // if that is what is on top. This component stays mounted while closed, hence the flag.

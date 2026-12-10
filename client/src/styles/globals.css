@@ -18,7 +18,7 @@
   --b2:rgba(255,255,255,0.10);
   --t0:#e8e8e8;
   --t1:#c0c0c0;
-  --t2:#9a9a9a;
+  --t2:#a3a3a3;
   --t3:#adadad;
   --primary:#3b82f6;
   --primary-s:rgba(59,130,246,0.10);
@@ -3582,7 +3582,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 }
 /* The drawer's cards are the desktop glass, sliding included (user, 2026-12-10: frosting only once
    settled looked wrong). Phones run with blur off everywhere else; this is the one blurred surface,
-   so it is the place to watch on weak devices (Samsung A14 test pending). */
+   so it is the place to watch on weak devices (low-end test deferred, user 2026-12-10). */
 .mobile-drawer {
   --panel-bg: linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.035) 100%);
   --panel-backdrop: blur(28px) saturate(170%);
@@ -3621,6 +3621,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   overflow-y: auto;
   transform: translateY(100%);
   transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  /* Own layer for the same reason as .settings-nav: no one-frame flash when the slide ends. */
+  will-change: transform;
   /* var(), not env(): Android WebView reports env(safe-area-inset-*) as 0 — MainActivity
      injects the real WindowInsets into these custom properties. */
   padding-bottom: var(--safe-bottom-unless-keyboard);
@@ -3858,6 +3860,9 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
     padding: calc(var(--safe-area-inset-top) + 12px) 12px calc(var(--safe-area-inset-bottom) + 16px);
     transform: translateX(-100%);
     transition: transform 0.22s ease;
+    /* Kept on its own layer: when the slide ended and the layer was merged back, the phone drew one
+       frame with neither the scrim nor the menu's background (screen recording, 2026-12-10). */
+    will-change: transform;
     z-index: 60;
   }
   .settings-nav.open { transform: translateX(0); }

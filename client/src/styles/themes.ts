@@ -128,7 +128,7 @@ const midnight: ThemePalette = {
     "--b2": "rgba(255,255,255,0.10)",
     "--t0": "#e8e8e8",
     "--t1": "#c0c0c0",
-    "--t2": "#9a9a9a",
+    "--t2": "#a3a3a3",
     "--t3": "#adadad",
     "--primary": "#3b82f6",
     "--primary-s": "rgba(59,130,246,0.10)",
