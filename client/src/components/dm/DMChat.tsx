@@ -26,6 +26,7 @@ import DMPinnedMessages from "./DMPinnedMessages";
 import DMSearchPanel from "./DMSearchPanel";
 import FileDropOverlay from "../shared/FileDropOverlay";
 import Avatar from "../shared/Avatar";
+import UserAvatarButton from "../shared/UserAvatarButton";
 import BlockConfirmDialog from "../shared/BlockConfirmDialog";
 import ReportModal from "../shared/ReportModal";
 import * as e2eeApi from "../../api/e2ee";
@@ -220,11 +221,13 @@ function DMChatContent({
 
       {/* ─── DM Header ─── */}
       <div className="dm-header">
-        <Avatar
-          name={channelName}
-          avatarUrl={authorAvatarURL(otherUser)}
-          size={24}
-        />
+        <UserAvatarButton user={otherUser} label={channelName}>
+          <Avatar
+            name={channelName}
+            avatarUrl={authorAvatarURL(otherUser)}
+            size={24}
+          />
+        </UserAvatarButton>
         <span className="dm-header-name">{channelName}</span>
 
         {/* Header actions — e2ee, pin, search */}

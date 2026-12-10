@@ -15,14 +15,17 @@ import DeafenControl from "./controls/DeafenControl";
 import ScreenShareControl from "./controls/ScreenShareControl";
 import SoundboardControl from "./controls/SoundboardControl";
 import EndCallControl from "./controls/EndCallControl";
+import ChatControl from "./controls/ChatControl";
 
 const IDLE_FADE_MS = 3000;
 
 type VoiceControlBarProps = {
   floats: boolean;
+  /** The channel chat toggle; omitted where the room has no chat panel (phones). */
+  chat?: { isOpen: boolean; onToggle: () => void };
 };
 
-function VoiceControlBar({ floats }: VoiceControlBarProps) {
+function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
   const { t } = useTranslation("voice");
   const { toggleMute, toggleDeafen, toggleScreenShare, leaveVoice } = useVoiceActions();
   const [isHovered, setIsHovered] = useState(false);
@@ -45,6 +48,7 @@ function VoiceControlBar({ floats }: VoiceControlBarProps) {
         <DeafenControl variant="room" onToggleDeafen={toggleDeafen} />
         <ScreenShareControl variant="room" onToggleScreenShare={toggleScreenShare} />
         <SoundboardControl variant="room" />
+        {chat && <ChatControl variant="room" isOpen={chat.isOpen} onToggle={chat.onToggle} />}
         <EndCallControl variant="room" onDisconnect={leaveVoice} />
       </div>
     </div>

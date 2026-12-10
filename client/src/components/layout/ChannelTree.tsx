@@ -868,7 +868,6 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
                             onDragStart={handleVoiceUserDragStart}
                             onDragEnd={handleVoiceUserDragEnd}
                             onContextMenu={setVoiceCtxMenu}
-                            onShowUserCard={handleShowUserCard}
                             getActiveServerInfo={getActiveServerInfo}
                           />
                         )}

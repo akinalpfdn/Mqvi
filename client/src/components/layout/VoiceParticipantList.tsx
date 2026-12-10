@@ -4,8 +4,10 @@ import { useAuthStore } from "../../stores/authStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
 import { useUIStore, type TabServerInfo } from "../../stores/uiStore";
 import Avatar from "../shared/Avatar";
+import { identityToUser } from "../../utils/identityUser";
+import UserAvatarButton from "../shared/UserAvatarButton";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
-import type { VoiceState, User } from "../../types";
+import type { VoiceState } from "../../types";
 
 type VoiceParticipantListProps = {
   participants: VoiceState[];
@@ -23,7 +25,6 @@ type VoiceParticipantListProps = {
     x: number;
     y: number;
   }) => void;
-  onShowUserCard: (user: User, top: number, left: number) => void;
   getActiveServerInfo: () => TabServerInfo | undefined;
 };
 
@@ -36,7 +37,6 @@ function VoiceParticipantList({
   onDragStart,
   onDragEnd,
   onContextMenu,
-  onShowUserCard,
   getActiveServerInfo,
 }: VoiceParticipantListProps) {
   const { t: tVoice } = useTranslation("voice");
@@ -89,39 +89,14 @@ function VoiceParticipantList({
               });
             }}
           >
-            <button
-              className="ch-tree-vu-avatar-btn"
-              onClick={(e) => {
-                e.stopPropagation();
-                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                onShowUserCard(
-                  {
-                    id: p.user_id,
-                    username: p.username,
-                    display_name: p.display_name || null,
-                    avatar_url: p.avatar_url || null,
-                    status: "online" as const,
-                    custom_status: null,
-                    email: null,
-                    language: "en",
-                    is_platform_admin: false,
-                    has_seen_download_prompt: false,
-                    has_seen_welcome: false,
-                    dm_privacy: "message_request" as const,
-                    created_at: new Date().toISOString(),
-                  },
-                  rect.top,
-                  rect.right + 8
-                );
-              }}
-            >
+            <UserAvatarButton user={identityToUser(p)} label={p.display_name || p.username}>
               <Avatar
                 name={p.display_name || p.username}
                 avatarUrl={p.avatar_url}
                 size={22}
                 isCircle
               />
-            </button>
+            </UserAvatarButton>
             <span className="ch-tree-vu-name">{p.display_name || p.username}</span>
             <span className="ch-tree-vu-icons">
               {p.is_server_deafened && (

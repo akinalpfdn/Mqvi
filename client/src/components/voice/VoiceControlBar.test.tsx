@@ -150,6 +150,35 @@ describe("the voice room control bar", () => {
   });
 });
 
+describe("the chat toggle in the control bar", () => {
+  it("should open and close the chat beside the room", () => {
+    let isOpen = false;
+    const onToggle = vi.fn(() => {
+      isOpen = !isOpen;
+    });
+    const { rerender } = render(
+      <VoiceActionsProvider value={voiceActions()}>
+        <VoiceControlBar floats={false} chat={{ isOpen, onToggle }} />
+      </VoiceActionsProvider>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Show voice chat" }));
+    rerender(
+      <VoiceActionsProvider value={voiceActions()}>
+        <VoiceControlBar floats={false} chat={{ isOpen, onToggle }} />
+      </VoiceActionsProvider>
+    );
+
+    expect(screen.getByRole("button", { name: "Hide voice chat" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("should have no chat button where the room has no chat (phones)", () => {
+    renderRoomAndSidebar();
+
+    expect(screen.queryByRole("button", { name: "Show voice chat" })).not.toBeInTheDocument();
+  });
+});
+
 describe("the control bar over a watched stream", () => {
   it("should stay in the layout and visible when nothing is being watched", () => {
     vi.useFakeTimers();

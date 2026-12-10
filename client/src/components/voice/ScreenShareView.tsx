@@ -72,11 +72,14 @@ function ScreenShareView() {
       .filter((t) => watchingScreenShares[resolveUserId(t.participant.identity)] ?? false)
       .map((t) => {
         const userId = resolveUserId(t.participant.identity);
+        const state = channelVoiceStates?.find((v) => v.user_id === userId);
         return {
           kind: "web" as const,
           key: t.participant.identity,
           userId,
-          displayName: t.participant.name || userId,
+          // The user's own name, as on native: a phone share's LiveKit participant is named by the
+          // server with an English " (Screen)" suffix, which is not text the page may show.
+          displayName: state?.display_name || state?.username || userId,
           engine: shareEngine(t.publication.trackName, t.participant.identity),
           trackRef: t,
         };

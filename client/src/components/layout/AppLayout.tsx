@@ -46,6 +46,7 @@ import DiscoveryOverlay from "../discovery/DiscoveryOverlay";
 import ScreenPicker from "../voice/ScreenPicker";
 import AFKKickPopup from "../voice/AFKKickPopup";
 import ConnectionBanner from "../shared/ConnectionBanner";
+import ProfileCardHost from "../members/ProfileCardHost";
 import { useAuthStore } from "../../stores/authStore";
 import { isCapacitor, resolveAssetUrl } from "../../utils/constants";
 import { resolveWallpaperBlobUrl } from "../../utils/wallpaperCache";
@@ -351,6 +352,9 @@ function AppLayout() {
 
       {/* AFK kick popup — manual dismiss only */}
       <AFKKickPopup />
+
+      {/* Profile card opened from any other user's avatar */}
+      <ProfileCardHost />
 
       {/* E2EE recovery password prompt (non-blocking — shown when E2EE is active) */}
       {showRecoveryPrompt && <RecoveryPasswordPrompt />}

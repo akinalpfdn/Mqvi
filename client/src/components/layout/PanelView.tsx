@@ -208,15 +208,9 @@ function PanelView({
       ) : activeTab.type === "p2p" ? (
         <P2PCallScreen />
       ) : (
+        // No channel bar here: the tab above already names the channel, and the room needs the
+        // height (user decision).
         <div className="voice-room">
-          {channel && (
-            <div className="channel-bar">
-              <span className="ch-hash">
-                {activeTab.type === "voice" ? "\uD83D\uDD0A" : "\uD83D\uDDA5"}
-              </span>
-              <span className="ch-name">{channel.name}</span>
-            </div>
-          )}
           <VoiceRoom />
         </div>
       )}

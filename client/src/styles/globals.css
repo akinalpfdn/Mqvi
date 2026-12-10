@@ -485,8 +485,6 @@ select option:disabled {
 .ch-tree-voice-users { padding:2px 0 2px 42px; }
 .ch-tree-voice-user { display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:4px;font-size:13px;color:var(--t2); }
 .ch-tree-voice-user:hover { background:var(--bg-h); }
-.ch-tree-vu-avatar-btn { all:unset;cursor:pointer;display:flex;border-radius:50%;flex-shrink:0; }
-.ch-tree-vu-avatar-btn:hover { opacity:.8; }
 .ch-tree-vu-name { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 /* Voice user status icons — right-aligned */
 .ch-tree-vu-icons { display:flex;align-items:center;gap:4px;margin-left:auto;flex-shrink:0; }
@@ -810,6 +808,10 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .msg.grouped:hover .msg-gtime { opacity:1; }
 .msg-avatar { flex-shrink:0; }
 .msg-avatar-btn { all:unset;cursor:pointer;display:flex;border-radius:50%; }
+/* Another user's avatar: opens their profile card (shared/UserAvatarButton). */
+.user-avatar-btn { all:unset;cursor:pointer;display:inline-flex;flex-shrink:0;border-radius:50%; }
+.user-avatar-btn:hover { opacity:.8; }
+.user-avatar-btn:focus-visible { outline:2px solid var(--primary);outline-offset:2px; }
 .msg-avatar-btn:hover { opacity:.8; }
 .msg-body { min-width:0;max-width:75%;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:12px;padding:6px 10px;box-shadow:var(--panel-inset); }
 .msg-meta { display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 6px;margin-bottom:1px; }
@@ -2630,12 +2632,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .voice-room.split .voice-room-content { flex:1 1 50%; }
 .voice-room-chat { flex:1 1 50%;min-width:0;min-height:0;display:flex;flex-direction:column;border-left:1px solid var(--b1); }
 
-/* Chat toggle — prominent neutral bubble icon at top-right of the voice content */
-.vc-chat-toggle { position:absolute;top:16px;right:16px;z-index:10;width:64px;height:64px;border:1px solid var(--b1);border-radius:50%;background:var(--bg-3);color:var(--t1);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .12s,border-color .12s,color .12s; }
-.vc-chat-toggle:hover { background:var(--bg-4);color:var(--t0);border-color:var(--b2); }
-.vc-chat-toggle.open { background:var(--bg-4);color:var(--t0);border-color:var(--b2); }
-/* On a phone the split-view chat squeezes the voice grid and is easy to open by accident — hide it. */
-.mobile .vc-chat-toggle { display:none; }
 .voice-room-loading { flex:1;display:flex;align-items:center;justify-content:center;color:var(--t2);font-size:13px; }
 
 /* Control bar — the user bar's call controls in the DM call bar's buttons (.p2p-ctrl-btn).
@@ -2653,7 +2649,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .vcb-chevron.active { color:var(--primary); }
 .p2p-ctrl-btn.vcb-on { background:var(--primary-s);color:var(--primary); }
 .voice-room-grid { flex:1;display:flex;flex-wrap:wrap;gap:16px;padding:24px;align-content:center;justify-content:center;overflow-y:auto; }
-.voice-grid-strip { flex-shrink:0;display:flex;align-items:center;justify-content:center;gap:16px;padding:12px 16px;border-top:1px solid var(--b1); }
+/* One scrolling row under a watched stream; centred while it fits, scrolls from the start once it does not. */
+.voice-grid-strip { flex-shrink:0;display:flex;align-items:flex-start;justify-content:safe center;gap:16px;padding:12px 16px;border-top:1px solid var(--b1);overflow-x:auto;overflow-y:hidden;scrollbar-width:thin; }
 
 /* Participant — full mode */
 .voice-participant { display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px; }
@@ -2664,10 +2661,11 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .voice-participant-overlay svg { width:13px;height:13px;color:var(--red); }
 
 /* Participant — compact mode */
-.voice-participant-compact { display:flex;align-items:center;gap:8px; }
+.voice-participant-compact { display:flex;align-items:center;gap:10px;flex-shrink:0; }
+.voice-participant-compact-id { display:flex;flex-direction:column;align-items:center;gap:4px; }
 .voice-participant-compact .voice-participant-avatar { width:40px;height:40px;font-size:14px; }
 .voice-participant-compact .voice-participant-avatar.speaking { box-shadow:0 0 0 1.5px var(--bg-2),0 0 0 3px var(--green); }
-.voice-participant-compact .voice-participant-name { font-size:13px;color:var(--t1);max-width:120px;margin-top:0; }
+.voice-participant-compact .voice-participant-name { font-size:13px;color:var(--t1);max-width:96px;margin-top:0;text-align:center; }
 .voice-participant-compact .voice-participant-overlay { width:16px;height:16px;bottom:-1px;right:-1px; }
 .voice-participant-compact .voice-participant-overlay svg { width:10px;height:10px; }
 /* A sharing participant: watch button (the user bar's share-button look) and viewer count */
@@ -2676,6 +2674,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .vp-live-viewers { display:flex;align-items:center;gap:3px;font-size:13px;color:var(--t2); }
 .vp-stop-watch { flex-shrink:0;width:40px;height:40px;padding:0;border:none;border-radius:8px;background:var(--red-s);color:var(--red);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s,color .15s; }
 .vp-stop-watch:hover { background:var(--red);color:#fff; }
+.vp-start-watch { flex-shrink:0;width:40px;height:40px;padding:0;border:none;border-radius:8px;background:var(--green-s);color:var(--green);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s,color .15s; }
+.vp-start-watch:hover { background:var(--green);color:#fff; }
 
 /* Volume popup — per-user volume slider (right-click) */
 .vp-vol-popup { background:var(--bg-4);border:1px solid var(--b1);border-radius:8px;padding:12px 16px;min-width:200px;box-shadow:0 4px 16px rgba(0,0,0,0.5); }
@@ -2704,13 +2704,12 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .fva-empty { padding:24px 16px;text-align:center;font-size:13px;line-height:1.6;color:var(--t3);white-space:pre-line; }
 
 /* Server hover — active voice channels preview popup */
-.server-voice-popup { position:fixed;z-index:9999;min-width:180px;max-width:240px;background:var(--bg-2);border:1px solid var(--b1);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.5);padding:8px;display:flex;flex-direction:column;gap:10px;animation:vpIn .12s ease-out;pointer-events:none; }
+.server-voice-popup { position:fixed;z-index:9999;min-width:180px;max-width:240px;background:var(--bg-2);border:1px solid var(--b1);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.5);padding:8px;display:flex;flex-direction:column;gap:10px;animation:vpIn .12s ease-out; }
 .svp-channel { display:flex;flex-direction:column;gap:6px; }
 .svp-channel-name { display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--t1); }
 .svp-channel-name svg { width:14px;height:14px;flex-shrink:0;color:var(--t3); }
 .svp-channel-name span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .svp-avatars { display:flex;flex-wrap:wrap;gap:5px;padding-left:20px; }
-.svp-avatar { display:flex; }
 
 /* Voice user context menu (sidebar right-click) */
 .voice-ctx-menu { position:fixed;z-index:9999;min-width:220px;max-width:280px;background:var(--bg-2);border:1px solid var(--b1);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.5);padding:0;animation:vpIn .12s ease-out;overflow:hidden; }
@@ -4072,9 +4071,24 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
     width: 56px;
     height: 56px;
   }
+  /* The voice room bar must fit a phone: the call screen's 56px buttons with 16px gaps ran off
+     both sides. Sized by the viewport, capped at the desktop size. */
+  .vcb .vcb-inner {
+    gap: 6px;
+    padding: 8px 4px;
+    max-width: 100%;
+  }
+  .vcb .p2p-ctrl-btn {
+    width: clamp(36px, 11vw, 48px);
+    height: clamp(36px, 11vw, 48px);
+  }
+  .vcb .p2p-ctrl-btn.end-call {
+    width: clamp(40px, 12vw, 52px);
+    height: clamp(40px, 12vw, 52px);
+  }
   .p2p-controls .vcb-chevron {
-    width: 24px;
-    height: 56px;
+    width: 16px;
+    height: clamp(36px, 11vw, 48px);
   }
 
   /* ─── Screen Picker → Full Screen ─── */

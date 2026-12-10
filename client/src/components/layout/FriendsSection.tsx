@@ -12,6 +12,8 @@ import { useDMStore } from "../../stores/dmStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import Avatar from "../shared/Avatar";
+import UserAvatarButton from "../shared/UserAvatarButton";
+import { friendToUser } from "../../utils/friendUser";
 import { IconFriends } from "../shared/Icons";
 import ContextMenu from "../shared/ContextMenu";
 import { useContextMenu, type ContextMenuItem } from "../../hooks/useContextMenu";
@@ -75,21 +77,7 @@ function FriendsSection({ onShowUserCard }: FriendsSectionProps) {
         onClick: () => {
           const rect = (e.target as HTMLElement).getBoundingClientRect();
           onShowUserCard(
-            {
-              id: friend.user_id,
-              username: friend.username,
-              display_name: friend.display_name ?? null,
-              avatar_url: friend.avatar_url ?? null,
-              status: (friend.user_status ?? "offline") as User["status"],
-              custom_status: friend.user_custom_status ?? null,
-              email: null,
-              language: "en",
-              is_platform_admin: false,
-              has_seen_download_prompt: false,
-              has_seen_welcome: false,
-              dm_privacy: "message_request" as const,
-              created_at: friend.created_at ?? new Date().toISOString(),
-            },
+            friendToUser(friend),
             rect.top,
             rect.right + 8,
           );
@@ -163,11 +151,13 @@ function FriendsSection({ onShowUserCard }: FriendsSectionProps) {
                   {...longPressMenu}
                 >
                   <span className="member-av-wrap">
-                    <Avatar
-                      name={friend.display_name ?? friend.username}
-                      avatarUrl={friend.avatar_url ?? undefined}
-                      size={24}
-                    />
+                    <UserAvatarButton user={friendToUser(friend)} label={friend.display_name ?? friend.username}>
+                      <Avatar
+                        name={friend.display_name ?? friend.username}
+                        avatarUrl={friend.avatar_url ?? undefined}
+                        size={24}
+                      />
+                    </UserAvatarButton>
                     <span className={`member-status ${
                       friend.user_status === "online"
                         ? "status-on"

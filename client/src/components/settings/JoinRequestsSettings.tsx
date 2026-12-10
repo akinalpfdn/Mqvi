@@ -8,6 +8,8 @@ import { useJoinRequestStore } from "../../stores/joinRequestStore";
 import { listJoinRequests } from "../../api/joinRequests";
 import type { JoinRequest } from "../../types";
 import { resolveAssetUrl } from "../../utils/constants";
+import UserAvatarButton from "../shared/UserAvatarButton";
+import { identityToUser } from "../../utils/identityUser";
 
 function JoinRequestsSettings() {
   const { t } = useTranslation("settings");
@@ -104,13 +106,15 @@ function JoinRequestsSettings() {
         {requests.map((req) => (
           <div key={req.user_id} className="join-request-row">
             <div className="join-request-user">
-              <div className="join-request-avatar">
-                {req.avatar_url ? (
-                  <img src={resolveAssetUrl(req.avatar_url)} alt="" />
-                ) : (
-                  (req.display_name ?? req.username).charAt(0).toUpperCase()
-                )}
-              </div>
+              <UserAvatarButton user={identityToUser(req)} label={req.display_name ?? req.username}>
+                <div className="join-request-avatar">
+                  {req.avatar_url ? (
+                    <img src={resolveAssetUrl(req.avatar_url)} alt="" />
+                  ) : (
+                    (req.display_name ?? req.username).charAt(0).toUpperCase()
+                  )}
+                </div>
+              </UserAvatarButton>
               <div className="join-request-meta">
                 <span className="join-request-name">{req.display_name ?? req.username}</span>
                 <span className="join-request-sub">

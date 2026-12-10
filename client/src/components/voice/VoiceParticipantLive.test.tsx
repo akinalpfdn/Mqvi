@@ -7,6 +7,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import VoiceParticipantTile from "./VoiceParticipantTile";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
+import { useProfileCardStore } from "../../stores/profileCardStore";
 import type { User, VoiceState } from "../../types";
 
 function state(userId: string, isStreaming: boolean): VoiceState {
@@ -26,6 +27,7 @@ beforeEach(() => {
     screenShareViewers: {},
     _wsSend: null,
   });
+  useProfileCardStore.setState({ target: null });
 });
 
 describe("a live participant's tile", () => {
@@ -58,14 +60,22 @@ describe("a live participant's tile", () => {
     expect(useVoiceStore.getState().watchingScreenShares.bob).toBeUndefined();
   });
 
-  it("should start the stream when the tile itself is clicked, but never stop it that way", () => {
+  it("should open the profile card from the avatar, not start the stream", () => {
     renderTile("bob");
 
-    fireEvent.click(screen.getByText("bob"));
-    expect(useVoiceStore.getState().watchingScreenShares.bob).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "bob" }));
 
-    fireEvent.click(screen.getByText("bob"));
-    expect(useVoiceStore.getState().watchingScreenShares.bob).toBe(true);
+    expect(useProfileCardStore.getState().target?.user.id).toBe("bob");
+    expect(useVoiceStore.getState().watchingScreenShares.bob).toBeUndefined();
+  });
+
+  it("should open the profile card from the avatar in the strip too", () => {
+    useVoiceStore.setState({ watchingScreenShares: { dave: true } });
+    renderTile("carol", true);
+
+    fireEvent.click(screen.getByRole("button", { name: "carol" }));
+
+    expect(useProfileCardStore.getState().target?.user.id).toBe("carol");
   });
 
   it("should let you watch your own share, as the sidebar does", () => {

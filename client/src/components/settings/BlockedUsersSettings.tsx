@@ -6,6 +6,8 @@ import { useBlockStore } from "../../stores/blockStore";
 import * as blockApi from "../../api/block";
 import Avatar from "../shared/Avatar";
 import type { FriendshipWithUser } from "../../types";
+import UserAvatarButton from "../shared/UserAvatarButton";
+import { friendToUser } from "../../utils/friendUser";
 
 function BlockedUsersSettings() {
   const { t } = useTranslation("settings");
@@ -48,12 +50,14 @@ function BlockedUsersSettings() {
             const name = user.display_name || user.username;
             return (
               <div key={user.user_id} className="blocked-user-item">
-                <Avatar
-                  name={name}
-                  avatarUrl={user.avatar_url}
-                  size={36}
-                  isCircle
-                />
+                <UserAvatarButton user={friendToUser(user)} label={name}>
+                  <Avatar
+                    name={name}
+                    avatarUrl={user.avatar_url}
+                    size={36}
+                    isCircle
+                  />
+                </UserAvatarButton>
                 <div className="blocked-user-info">
                   <span className="blocked-user-name">{name}</span>
                   <span className="blocked-user-username">@{user.username}</span>

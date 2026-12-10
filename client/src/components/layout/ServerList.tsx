@@ -19,6 +19,8 @@ import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import { useConfirm } from "../../hooks/useConfirm";
 
 const VOICE_POPUP_HOVER_MS = 300;
+/** Long enough to cross from the server icon into the popup. */
+const VOICE_POPUP_CLOSE_MS = 200;
 
 type ServerListProps = {
   onAddServer: () => void;
@@ -120,9 +122,10 @@ function ServerList({
     }, VOICE_POPUP_HOVER_MS);
   }
 
+  // Not at once: the pointer crosses a gap to reach the popup, whose avatars open profile cards.
   function handleServerMouseLeave() {
     clearVoiceHoverTimer();
-    setVoiceHover(null);
+    voiceHoverTimer.current = setTimeout(() => setVoiceHover(null), VOICE_POPUP_CLOSE_MS);
   }
 
   useEffect(() => clearVoiceHoverTimer, []);
@@ -424,6 +427,8 @@ function ServerList({
           serverId={voiceHover.serverId}
           anchorTop={voiceHover.top}
           anchorLeft={voiceHover.left}
+          onMouseEnter={clearVoiceHoverTimer}
+          onMouseLeave={handleServerMouseLeave}
         />
       )}
     </>

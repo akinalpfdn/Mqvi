@@ -12,6 +12,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import Avatar from "../shared/Avatar";
+import UserAvatarButton from "../shared/UserAvatarButton";
 import { authorDisplayName, authorAvatarURL } from "../../utils/deletedUser";
 
 type PinnedMessagesProps = {
@@ -97,11 +98,13 @@ function PinnedMessages({ channelId, onClose }: PinnedMessagesProps) {
               <div key={pin.id} className="pinned-item">
                 {/* Author avatar + meta */}
                 <div className="pinned-item-header">
-                  <Avatar
-                    name={displayName}
-                    avatarUrl={avatarUrl}
-                    size={20}
-                  />
+                  <UserAvatarButton user={author} label={displayName}>
+                    <Avatar
+                      name={displayName}
+                      avatarUrl={avatarUrl}
+                      size={20}
+                    />
+                  </UserAvatarButton>
                   <span className="pinned-item-author">{displayName}</span>
                   <span className="pinned-item-time">
                     {formatDate(pin.message?.created_at ?? pin.created_at)}

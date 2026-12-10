@@ -10,13 +10,24 @@ import { useVoiceStore } from "../../stores/voiceStore";
 
 type VoiceParticipantLiveProps = {
   userId: string;
+  /** The strip under a watched stream: icon buttons beside the avatar, to save height. */
+  compact?: boolean;
 };
 
-function VoiceParticipantLive({ userId }: VoiceParticipantLiveProps) {
+const MONITOR = (
+  <>
+    <rect x="2" y="3" width="20" height="14" rx="2" />
+    <path d="M8 21h8M12 17v4" />
+  </>
+);
+
+function VoiceParticipantLive({ userId, compact = false }: VoiceParticipantLiveProps) {
   const { t } = useTranslation("voice");
   const isWatching = useVoiceStore((s) => s.watchingScreenShares[userId] ?? false);
   const viewers = useVoiceStore((s) => s.screenShareViewers[userId] ?? 0);
   const toggleWatchScreenShare = useVoiceStore((s) => s.toggleWatchScreenShare);
+  const label = isWatching ? t("stopWatching") : t("watchScreenShare");
+  const isIcon = compact || isWatching;
 
   return (
     <div className="vp-live">
@@ -31,22 +42,22 @@ function VoiceParticipantLive({ userId }: VoiceParticipantLiveProps) {
       )}
       <button
         type="button"
-        className={isWatching ? "vp-stop-watch" : "ub-game-btn"}
+        className={isWatching ? "vp-stop-watch" : isIcon ? "vp-start-watch" : "ub-game-btn"}
         onClick={(e) => {
-          // The tile behind starts watching on a click too; one click must not count twice.
+          // A press here belongs to this button only, never to the tile around it.
           e.stopPropagation();
           toggleWatchScreenShare(userId);
         }}
-        title={isWatching ? t("stopWatching") : undefined}
-        aria-label={isWatching ? t("stopWatching") : undefined}
+        title={isIcon ? label : undefined}
+        aria-label={isIcon ? label : undefined}
       >
-        {isWatching ? (
+        {isIcon ? (
           <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="2" y="3" width="20" height="14" rx="2" />
-            <path d="M8 21h8M12 17v4M9.5 7.5l5 5M14.5 7.5l-5 5" />
+            {MONITOR}
+            {isWatching ? <path d="M9.5 7.5l5 5M14.5 7.5l-5 5" /> : <path d="M10 7.5v5l4-2.5z" />}
           </svg>
         ) : (
-          t("watchScreenShare")
+          label
         )}
       </button>
     </div>

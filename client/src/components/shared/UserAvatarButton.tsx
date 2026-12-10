@@ -1,0 +1,61 @@
+/**
+ * UserAvatarButton — makes another user's avatar open their profile card, the app-wide rule.
+ *
+ * It sits inside rows that have actions of their own (open a DM, jump to a message, start a drag),
+ * and a press on the avatar must reach none of them: the click and double click stop here, and a
+ * drag that would start on the avatar is cancelled. Being draggable itself is what makes that
+ * possible — the browser starts a drag from the nearest draggable element, which is now this one.
+ *
+ * A span with the button role, not a <button>: many of those rows are buttons themselves, and a
+ * button inside a button is invalid markup.
+ */
+
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { useProfileCardStore } from "../../stores/profileCardStore";
+import type { User } from "../../types";
+
+type UserAvatarButtonProps = {
+  /** No user (an unknown or missing author): the avatar is shown as is, with nothing to open. */
+  user: User | null | undefined;
+  /** Accessible name; the user's display name. */
+  label: string;
+  className?: string;
+  children: ReactNode;
+};
+
+function UserAvatarButton({ user, label, className, children }: UserAvatarButtonProps) {
+  const openCard = useProfileCardStore((s) => s.open);
+
+  if (!user) return <>{children}</>;
+  const target = user;
+
+  function open(e: MouseEvent<HTMLSpanElement> | KeyboardEvent<HTMLSpanElement>) {
+    e.stopPropagation();
+    e.preventDefault();
+    openCard(target, e.currentTarget.getBoundingClientRect());
+  }
+
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      className={className ? `user-avatar-btn ${className}` : "user-avatar-btn"}
+      aria-label={label}
+      title={label}
+      draggable
+      onDragStart={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onClick={open}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") open(e);
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
+export default UserAvatarButton;
