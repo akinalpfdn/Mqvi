@@ -121,5 +121,6 @@
   "streamFocusHint": "Close the side panels automatically while you watch a stream?",
   "streamFocusHintSettings": "You can change this any time in Voice settings.",
   "streamFocusEnable": "Turn on",
-  "streamFocusNever": "Don't show again"
+  "streamFocusNever": "Don't show again",
+  "moreOptions": "More options"
 }

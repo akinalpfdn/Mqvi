@@ -14,10 +14,12 @@ import { VOICE_CONTROL_CLASSES, controlClass, type VoiceControlVariant } from ".
 type ScreenShareControlProps = {
   variant: VoiceControlVariant;
   onToggleScreenShare: () => void;
+  /** The options arrow and its popup; phones reach those through the ⋯ menu instead. */
+  showOptions?: boolean;
   tourId?: string;
 };
 
-function ScreenShareControl({ variant, onToggleScreenShare, tourId }: ScreenShareControlProps) {
+function ScreenShareControl({ variant, onToggleScreenShare, tourId , showOptions = true}: ScreenShareControlProps) {
   const { t } = useTranslation("voice");
   const isStreaming = useVoiceStore((s) => s.isStreaming);
   const isNativeCapturing = useVoiceStore((s) => s.isNativeCapturing);
@@ -43,13 +45,15 @@ function ScreenShareControl({ variant, onToggleScreenShare, tourId }: ScreenShar
           <path d="M3 4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h6v2H7a1 1 0 1 0 0 2h10a1 1 0 1 0 0-2h-2v-2h6a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H3zm9 4a1 1 0 0 1 1 1v2h2a1 1 0 1 1 0 2h-2v2a1 1 0 1 1-2 0v-2H9a1 1 0 1 1 0-2h2V9a1 1 0 0 1 1-1z" />
         </svg>
       </button>
-      <ControlChevron
-        ref={setChevronEl}
-        className={classes.chevron}
-        isOpen={isPopupOpen}
-        label={t("screenShareOptions")}
-        onClick={() => setIsPopupOpen((open) => !open)}
-      />
+      {showOptions && (
+        <ControlChevron
+          ref={setChevronEl}
+          className={classes.chevron}
+          isOpen={isPopupOpen}
+          label={t("screenShareOptions")}
+          onClick={() => setIsPopupOpen((open) => !open)}
+        />
+      )}
       {isPopupOpen && chevronEl && (
         <ScreenShareQualityPopup anchorEl={chevronEl} onClose={() => setIsPopupOpen(false)} />
       )}

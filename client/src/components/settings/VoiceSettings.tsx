@@ -700,8 +700,8 @@ function VoiceSettings() {
         <div className="vs-section">
           <div className="vs-toggle-row">
             <div>
-              <div className="vs-label">{t("streamFocus")}</div>
-              <div className="vs-desc">{t("streamFocusDesc")}</div>
+              <div className="vs-label">{tVoice("streamFocus")}</div>
+              <div className="vs-desc">{tVoice("streamFocusDesc")}</div>
             </div>
             <label className="vs-switch">
               <input

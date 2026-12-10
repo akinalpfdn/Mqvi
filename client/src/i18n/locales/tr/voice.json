@@ -121,5 +121,6 @@
   "streamFocusHint": "Yayın izlerken kenar paneller otomatik kapansın mı?",
   "streamFocusHintSettings": "Bunu istediğin zaman Ses ayarlarından değiştirebilirsin.",
   "streamFocusEnable": "Aç",
-  "streamFocusNever": "Bir daha gösterme"
+  "streamFocusNever": "Bir daha gösterme",
+  "moreOptions": "Diğer seçenekler"
 }

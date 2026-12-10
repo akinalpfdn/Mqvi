@@ -4,7 +4,8 @@
  * Layout:
  * - Default: voice content fills the area (participant grid + screen share).
  * - Control bar (bottom) carries the user bar's call controls for a closed sidebar or drawer, and
- *   the chat toggle that opens an ephemeral chat panel side-by-side on the right (not on phones).
+ *   the chat toggle: an ephemeral chat panel side-by-side on the right, or on a phone a full-height
+ *   panel over the room (MobileVoiceChat).
  *
  * Chat reuses Message/MessageInput/MessageList via VoiceChatProvider — no
  * duplicated UI. Voice-specific features (reactions/reply/pin/mentions) are
@@ -26,6 +27,7 @@ import ScreenShareView from "./ScreenShareView";
 import VoiceChatProvider from "./VoiceChatProvider";
 import MessageList from "../chat/MessageList";
 import MessageInput from "../chat/MessageInput";
+import MobileVoiceChat from "./MobileVoiceChat";
 
 function VoiceRoom() {
   const { t } = useTranslation("voice");
@@ -42,7 +44,7 @@ function VoiceRoom() {
   });
   const [chatOpen, setChatOpen] = useState(false);
   const controlBarFloats = useControlBarFloats();
-  // On a phone the split-view chat squeezes the room and is easy to open by accident.
+  // A phone has no width for the split view; its chat opens over the room instead.
   const isMobile = useIsMobile();
 
   if (!livekitUrl || !livekitToken) {
@@ -55,8 +57,9 @@ function VoiceRoom() {
 
   // Apply split only when we'll actually render the chat panel — otherwise the
   // split CSS leaves a 50% empty area next to the voice grid.
-  const chatVisible = chatOpen && !!currentVoiceChannelId && !isMobile;
-  const chatControl = isMobile ? undefined : { isOpen: chatVisible, onToggle: () => setChatOpen((v) => !v) };
+  const isChatOpen = chatOpen && !!currentVoiceChannelId;
+  const chatVisible = isChatOpen && !isMobile;
+  const chatControl = { isOpen: isChatOpen, onToggle: () => setChatOpen((v) => !v) };
 
   return (
     <div className={`voice-room${chatVisible ? " split" : ""}`}>
@@ -72,6 +75,9 @@ function VoiceRoom() {
         <VoiceParticipantGrid />
         {!controlBarFloats && <VoiceControlBar floats={false} chat={chatControl} />}
       </div>
+      {isMobile && isChatOpen && currentVoiceChannelId && (
+        <MobileVoiceChat channelId={currentVoiceChannelId} channelName={channelName} onClose={() => setChatOpen(false)} />
+      )}
       {chatVisible && currentVoiceChannelId && (
         <div className="voice-room-chat">
           <VoiceChatProvider channelId={currentVoiceChannelId} channelName={channelName}>

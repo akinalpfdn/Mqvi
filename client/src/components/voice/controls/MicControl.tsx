@@ -13,10 +13,12 @@ import { VOICE_CONTROL_CLASSES, controlClass, type VoiceControlVariant } from ".
 type MicControlProps = {
   variant: VoiceControlVariant;
   onToggleMute: () => void;
+  /** The options arrow and its popup; phones reach those through the ⋯ menu instead. */
+  showOptions?: boolean;
   tourId?: string;
 };
 
-function MicControl({ variant, onToggleMute, tourId }: MicControlProps) {
+function MicControl({ variant, onToggleMute, tourId , showOptions = true}: MicControlProps) {
   const { t } = useTranslation("voice");
   const isMuted = useActiveMicMuted();
   const classes = VOICE_CONTROL_CLASSES[variant];
@@ -42,13 +44,15 @@ function MicControl({ variant, onToggleMute, tourId }: MicControlProps) {
           )}
         </svg>
       </button>
-      <ControlChevron
-        ref={setChevronEl}
-        className={classes.chevron}
-        isOpen={isPopupOpen}
-        label={t("micOptions")}
-        onClick={() => setIsPopupOpen((open) => !open)}
-      />
+      {showOptions && (
+        <ControlChevron
+          ref={setChevronEl}
+          className={classes.chevron}
+          isOpen={isPopupOpen}
+          label={t("micOptions")}
+          onClick={() => setIsPopupOpen((open) => !open)}
+        />
+      )}
       {isPopupOpen && chevronEl && (
         <AudioDevicePopup kind="input" anchorEl={chevronEl} onClose={() => setIsPopupOpen(false)} />
       )}

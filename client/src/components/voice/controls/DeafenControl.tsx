@@ -12,10 +12,12 @@ import { VOICE_CONTROL_CLASSES, controlClass, type VoiceControlVariant } from ".
 type DeafenControlProps = {
   variant: VoiceControlVariant;
   onToggleDeafen: () => void;
+  /** The options arrow and its popup; phones reach those through the ⋯ menu instead. */
+  showOptions?: boolean;
   tourId?: string;
 };
 
-function DeafenControl({ variant, onToggleDeafen, tourId }: DeafenControlProps) {
+function DeafenControl({ variant, onToggleDeafen, tourId , showOptions = true}: DeafenControlProps) {
   const { t } = useTranslation("voice");
   const isDeafened = useActiveDeafened();
   const classes = VOICE_CONTROL_CLASSES[variant];
@@ -41,13 +43,15 @@ function DeafenControl({ variant, onToggleDeafen, tourId }: DeafenControlProps) 
           )}
         </svg>
       </button>
-      <ControlChevron
-        ref={setChevronEl}
-        className={classes.chevron}
-        isOpen={isPopupOpen}
-        label={t("outputOptions")}
-        onClick={() => setIsPopupOpen((open) => !open)}
-      />
+      {showOptions && (
+        <ControlChevron
+          ref={setChevronEl}
+          className={classes.chevron}
+          isOpen={isPopupOpen}
+          label={t("outputOptions")}
+          onClick={() => setIsPopupOpen((open) => !open)}
+        />
+      )}
       {isPopupOpen && chevronEl && (
         <AudioDevicePopup kind="output" anchorEl={chevronEl} onClose={() => setIsPopupOpen(false)} />
       )}

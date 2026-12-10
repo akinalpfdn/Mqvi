@@ -3,7 +3,8 @@
  * the way of a watched stream on a mouse-driven screen.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { handleBack } from "../../utils/backStack";
 import VoiceControlBar from "./VoiceControlBar";
 import { useControlBarFloats } from "../../hooks/useControlBarFloats";
 import UserBar from "../layout/UserBar";
@@ -18,10 +19,11 @@ import type { P2PCall, User, VoiceState } from "../../types";
 vi.mock("../soundboard/SoundboardPanel", () => ({ default: () => <div data-testid="soundboard-panel" /> }));
 
 let hasMouse = true;
+let isPhone = false;
 
 function stubPointer() {
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query.includes("hover: hover") ? hasMouse : false,
+    matches: query.includes("hover: hover") ? hasMouse : query.includes("max-width: 768px") ? isPhone : false,
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -70,6 +72,7 @@ function watchedShare() {
 
 beforeEach(() => {
   hasMouse = true;
+  isPhone = false;
   stubPointer();
   useAuthStore.setState({ user: { id: "alice", username: "alice" } as User });
   useVoiceStore.setState({
@@ -176,6 +179,82 @@ describe("the chat toggle in the control bar", () => {
     renderRoomAndSidebar();
 
     expect(screen.queryByRole("button", { name: "Show voice chat" })).not.toBeInTheDocument();
+  });
+});
+
+describe("the control bar on a phone", () => {
+  beforeEach(() => {
+    isPhone = true;
+    hasMouse = false;
+  });
+
+  function renderPhoneBar() {
+    render(
+      <VoiceActionsProvider value={voiceActions()}>
+        <VoiceControlBar floats={false} chat={{ isOpen: false, onToggle: () => {} }} />
+      </VoiceActionsProvider>
+    );
+  }
+
+  it("should fit the row: no option arrows, no soundboard, a more button instead", () => {
+    renderPhoneBar();
+    const toolbar = bar();
+
+    expect(within(toolbar).queryByRole("button", { name: "Microphone options" })).not.toBeInTheDocument();
+    expect(within(toolbar).queryByRole("button", { name: "Soundboard" })).not.toBeInTheDocument();
+    expect(within(toolbar).getByRole("button", { name: "Show voice chat" })).toBeInTheDocument();
+    expect(within(toolbar).getByRole("button", { name: "More options" })).toBeInTheDocument();
+  });
+
+  it("should reach the soundboard and the options through the more menu", () => {
+    renderPhoneBar();
+
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+    expect(screen.getByRole("button", { name: "Microphone options" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Output options" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Screen share options" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Soundboard" }));
+    expect(screen.getByTestId("soundboard-panel")).toBeInTheDocument();
+  });
+
+  it("should open an option as a page of the sheet, with a back button to the list", () => {
+    renderPhoneBar();
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Screen share options" }));
+    expect(screen.getByText("720p 30fps")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Microphone options" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Microphone options" })).toBeInTheDocument();
+  });
+
+  it("should step back from a page to the list, then close, with the Android back gesture", () => {
+    renderPhoneBar();
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+    fireEvent.click(screen.getByRole("button", { name: "Soundboard" }));
+
+    act(() => {
+      handleBack();
+    });
+    expect(screen.getByRole("button", { name: "Microphone options" })).toBeInTheDocument();
+
+    act(() => {
+      handleBack();
+    });
+    expect(screen.getByRole("button", { name: "More options" })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("should close the more menu with the Android back gesture", () => {
+    renderPhoneBar();
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+
+    act(() => {
+      handleBack();
+    });
+
+    expect(screen.getByRole("button", { name: "More options" })).toHaveAttribute("aria-expanded", "false");
   });
 });
 
