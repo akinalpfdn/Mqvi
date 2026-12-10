@@ -114,5 +114,6 @@
   "voiceControls": "Voice controls",
   "micOptions": "Microphone options",
   "outputOptions": "Output options",
-  "screenShareOptions": "Screen share options"
+  "screenShareOptions": "Screen share options",
+  "streamViewers": "{{count}} watching"
 }

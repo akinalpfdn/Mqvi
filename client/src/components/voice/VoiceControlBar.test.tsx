@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import VoiceControlBar from "./VoiceControlBar";
+import { useControlBarFloats } from "../../hooks/useControlBarFloats";
 import UserBar from "../layout/UserBar";
 import VoiceActionsProvider from "./VoiceActionsProvider";
 import type { VoiceActions } from "../../hooks/useVoiceActions";
@@ -37,6 +38,11 @@ function voiceActions(overrides: Partial<VoiceActions> = {}): VoiceActions {
   };
 }
 
+/** The bar as VoiceRoom places it. */
+function RoomBar() {
+  return <VoiceControlBar floats={useControlBarFloats()} />;
+}
+
 function renderRoomAndSidebar(actions = voiceActions()) {
   render(
     <VoiceActionsProvider value={actions}>
@@ -46,7 +52,7 @@ function renderRoomAndSidebar(actions = voiceActions()) {
         onToggleScreenShare={actions.toggleScreenShare}
         onDisconnect={actions.leaveVoice}
       />
-      <VoiceControlBar />
+      <RoomBar />
     </VoiceActionsProvider>
   );
 }

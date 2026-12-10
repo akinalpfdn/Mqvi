@@ -20,6 +20,7 @@ import { useTranslation } from "react-i18next";
 import VoiceParticipantGrid from "./VoiceParticipantGrid";
 import VoiceConnectionStatus from "./VoiceConnectionStatus";
 import VoiceControlBar from "./VoiceControlBar";
+import { useControlBarFloats } from "../../hooks/useControlBarFloats";
 import ScreenShareView from "./ScreenShareView";
 import VoiceChatProvider from "./VoiceChatProvider";
 import MessageList from "../chat/MessageList";
@@ -39,6 +40,7 @@ function VoiceRoom() {
     return "";
   });
   const [chatOpen, setChatOpen] = useState(false);
+  const controlBarFloats = useControlBarFloats();
 
   if (!livekitUrl || !livekitToken) {
     return (
@@ -67,8 +69,14 @@ function VoiceRoom() {
         </button>
         <VoiceConnectionStatus />
         <ScreenShareView />
+        {/* Floating: anchored to the stream's bottom edge, so the strip below stays uncovered. */}
+        {controlBarFloats && (
+          <div className="vcb-anchor">
+            <VoiceControlBar floats />
+          </div>
+        )}
         <VoiceParticipantGrid />
-        <VoiceControlBar />
+        {!controlBarFloats && <VoiceControlBar floats={false} />}
       </div>
       {chatVisible && currentVoiceChannelId && (
         <div className="voice-room-chat">

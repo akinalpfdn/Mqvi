@@ -114,5 +114,6 @@
   "voiceControls": "Ses kontrolleri",
   "micOptions": "Mikrofon seçenekleri",
   "outputOptions": "Ses çıkışı seçenekleri",
-  "screenShareOptions": "Ekran paylaşımı seçenekleri"
+  "screenShareOptions": "Ekran paylaşımı seçenekleri",
+  "streamViewers": "{{count}} kişi izliyor"
 }

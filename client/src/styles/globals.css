@@ -2639,8 +2639,10 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .voice-room-loading { flex:1;display:flex;align-items:center;justify-content:center;color:var(--t2);font-size:13px; }
 
 /* Control bar — the user bar's call controls in the DM call bar's buttons (.p2p-ctrl-btn).
-   In the layout by default; floats over a watched stream on mouse screens and fades when idle. */
+   In the layout by default; on mouse screens it floats on a watched stream's bottom edge (above
+   the participant strip) and fades when idle. */
 .vcb { flex:0 0 auto;display:flex;justify-content:center;transition:opacity .2s; }
+.vcb-anchor { position:relative;flex:0 0 0;height:0; }
 .vcb-floating { position:absolute;left:0;right:0;bottom:12px;z-index:10;pointer-events:none; }
 .vcb-floating .vcb-inner { pointer-events:auto;background:var(--picker-bg);border:1px solid var(--b1);border-radius:999px;padding:8px 14px; }
 .vcb-hidden { opacity:0; }
@@ -2668,6 +2670,12 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .voice-participant-compact .voice-participant-name { font-size:13px;color:var(--t1);max-width:120px;margin-top:0; }
 .voice-participant-compact .voice-participant-overlay { width:16px;height:16px;bottom:-1px;right:-1px; }
 .voice-participant-compact .voice-participant-overlay svg { width:10px;height:10px; }
+/* A sharing participant: watch button (the user bar's share-button look) and viewer count */
+.voice-participant.watchable,.voice-participant-compact.watchable { cursor:pointer; }
+.vp-live { display:flex;align-items:center;gap:8px; }
+.vp-live-viewers { display:flex;align-items:center;gap:3px;font-size:13px;color:var(--t2); }
+.vp-stop-watch { flex-shrink:0;padding:5px 12px;border:none;border-radius:5px;background:var(--bg-4);color:var(--t0);font-size:13px;font-weight:600;cursor:pointer;transition:background .15s; }
+.vp-stop-watch:hover { background:var(--bg-5); }
 
 /* Volume popup — per-user volume slider (right-click) */
 .vp-vol-popup { background:var(--bg-4);border:1px solid var(--b1);border-radius:8px;padding:12px 16px;min-width:200px;box-shadow:0 4px 16px rgba(0,0,0,0.5); }

@@ -12,6 +12,7 @@
  * comes from the caller: the JS LiveKit room (VoiceParticipant) or the native iOS room
  * (NativeVoiceParticipant).
  * Visual states: speaking = green ring, muted = mic-off overlay, deafened = headphone-off overlay.
+ * A sharing participant carries a LIVE badge and a watch button; clicking the tile starts watching.
  */
 
 import { useState, useCallback } from "react";
@@ -20,6 +21,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
 import { IconHeadphonesMuted, IconMicMuted } from "../shared/Icons";
 import VoiceUserContextMenu from "./VoiceUserContextMenu";
+import VoiceParticipantLive from "./VoiceParticipantLive";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import { useSpeakingHold } from "../../hooks/useSpeakingHold";
 import { resolveAssetUrl } from "../../utils/constants";
@@ -58,12 +60,20 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = fal
   const avatarUrl = voiceState?.avatar_url || "";
   const isMuted = voiceState?.is_muted ?? false;
   const isDeafened = voiceState?.is_deafened ?? false;
+  const isStreaming = voiceState?.is_streaming ?? false;
 
   const isLocalUser = userId === currentUserId;
   const playingSound = useSoundboardStore((s) => s.playingSound);
   const isPlayingSound = playingSound?.userId === userId;
 
   const avatarClass = `voice-participant-avatar${isSpeaking || isPlayingSound ? " speaking" : ""}`;
+
+  const isWatching = useVoiceStore((s) => s.watchingScreenShares[userId] ?? false);
+  const toggleWatchScreenShare = useVoiceStore((s) => s.toggleWatchScreenShare);
+  // Clicking someone live starts their stream. Never stops it: that takes the explicit button.
+  const canStartWatching = isStreaming && !isWatching;
+  const handleClick = canStartWatching ? () => toggleWatchScreenShare(userId) : undefined;
+  const live = isStreaming ? <VoiceParticipantLive userId={userId} /> : null;
 
   const handleContextMenu = useCallback(
     (e: React.MouseEvent) => {
@@ -108,12 +118,18 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = fal
   if (compact) {
     return (
       <>
-        <div className="voice-participant-compact" onContextMenu={handleContextMenu} {...longPressMenu}>
+        <div
+          className={`voice-participant-compact${canStartWatching ? " watchable" : ""}`}
+          onClick={handleClick}
+          onContextMenu={handleContextMenu}
+          {...longPressMenu}
+        >
           <div className={avatarClass}>
             {avatarContent}
             {overlay}
           </div>
           <span className="voice-participant-name">{displayName}</span>
+          {live}
         </div>
         {contextMenu}
       </>
@@ -122,12 +138,18 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = fal
 
   return (
     <>
-      <div className="voice-participant" onContextMenu={handleContextMenu} {...longPressMenu}>
+      <div
+        className={`voice-participant${canStartWatching ? " watchable" : ""}`}
+        onClick={handleClick}
+        onContextMenu={handleContextMenu}
+        {...longPressMenu}
+      >
         <div className={avatarClass}>
           {avatarContent}
           {overlay}
         </div>
         <span className="voice-participant-name">{displayName}</span>
+        {live}
       </div>
       {contextMenu}
     </>
