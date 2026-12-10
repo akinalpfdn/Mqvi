@@ -37,8 +37,17 @@ function VoiceParticipantLive({ userId }: VoiceParticipantLiveProps) {
           e.stopPropagation();
           toggleWatchScreenShare(userId);
         }}
+        title={isWatching ? t("stopWatching") : undefined}
+        aria-label={isWatching ? t("stopWatching") : undefined}
       >
-        {isWatching ? t("stopWatching") : t("watchScreenShare")}
+        {isWatching ? (
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="14" rx="2" />
+            <path d="M8 21h8M12 17v4M9.5 7.5l5 5M14.5 7.5l-5 5" />
+          </svg>
+        ) : (
+          t("watchScreenShare")
+        )}
       </button>
     </div>
   );
