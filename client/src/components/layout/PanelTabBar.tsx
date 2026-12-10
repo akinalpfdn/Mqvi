@@ -1,7 +1,8 @@
 /**
- * PanelTabBar — VS Code-style draggable tab bar.
- * Each panel always shows its own tab bar.
- * Tabs can be dragged between panels; the bar itself is a drop target for merge.
+ * PanelTabBar — the panel's row of floating tab cards, draggable VS Code-style.
+ * Each panel always shows its own row. Tabs can be dragged between panels; the row itself is a
+ * drop target for merge. Its right end holds the active view's header buttons (PanelHeaderActions):
+ * there is no separate header row under the tabs.
  */
 
 import { useCallback, useRef, useState } from "react";
@@ -13,9 +14,11 @@ import { resolveAssetUrl } from "../../utils/constants";
 
 type PanelTabBarProps = {
   panelId: string;
+  /** Receives the element the active view's header buttons are rendered into. */
+  onActionsSlot?: (el: HTMLDivElement | null) => void;
 };
 
-function PanelTabBar({ panelId }: PanelTabBarProps) {
+function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   const { t } = useTranslation("common");
   const isMobile = useIsMobile();
   const panel = useUIStore((s) => s.panels[panelId]);
@@ -120,6 +123,7 @@ function PanelTabBar({ panelId }: PanelTabBarProps) {
         </button>
       )}
 
+      <div className="panel-tabs">
       {panel.tabs.map((tab) => {
         const isActive = tab.id === panel.activeTabId;
         const isVoice = tab.type === "voice";
@@ -225,6 +229,10 @@ function PanelTabBar({ panelId }: PanelTabBarProps) {
           </div>
         );
       })}
+      </div>
+
+      {/* The active view's header buttons (pins, search, calls) */}
+      <div className="panel-tab-actions" ref={onActionsSlot} />
 
       {/* Mobile-only: members drawer toggle */}
       {isMobile && (

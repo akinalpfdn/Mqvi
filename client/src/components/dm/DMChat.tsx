@@ -32,6 +32,7 @@ import ReportModal from "../shared/ReportModal";
 import * as e2eeApi from "../../api/e2ee";
 import { useAuthStore } from "../../stores/authStore";
 import type { User } from "../../types";
+import PanelHeaderActions from "../layout/PanelHeaderActions";
 
 type DMChatProps = {
   channelId: string;
@@ -219,19 +220,16 @@ function DMChatContent({
       {/* ─── File Drop Overlay ─── */}
       {isDragging && <FileDropOverlay />}
 
-      {/* ─── DM Header ─── */}
-      <div className="dm-header">
-        <UserAvatarButton user={otherUser} label={channelName}>
-          <Avatar
-            name={channelName}
-            avatarUrl={authorAvatarURL(otherUser)}
-            size={24}
-          />
-        </UserAvatarButton>
-        <span className="dm-header-name">{channelName}</span>
-
-        {/* Header actions — e2ee, pin, search */}
-        <div className="ch-actions">
+      {/* ─── Header buttons, in the tab row (no header row of its own) ───
+           The other party's avatar leads them: it opens their profile card. */}
+      <PanelHeaderActions>
+          <UserAvatarButton user={otherUser} label={channelName} className="panel-tab-action-avatar">
+            <Avatar
+              name={channelName}
+              avatarUrl={authorAvatarURL(otherUser)}
+              size={24}
+            />
+          </UserAvatarButton>
           {/* E2EE toggle — hidden when recipient is deleted (no negotiation possible). */}
           {!otherUserDeleted && !isNarrow && (
             <button
@@ -301,8 +299,8 @@ function DMChatContent({
               </svg>
             </button>
           )}
-          {/* Narrow columns cannot hold five 44px targets and a name: the calls stay, the
-              rest move into an overflow so the name keeps its room. */}
+          {/* Narrow columns cannot hold five 44px targets beside the tabs: the calls stay, the
+              rest move into an overflow so the tabs keep their room. */}
           {isNarrow && (
             <button
               onClick={handleOpenOverflow}
@@ -317,8 +315,7 @@ function DMChatContent({
               </svg>
             </button>
           )}
-        </div>
-      </div>
+      </PanelHeaderActions>
 
       <ContextMenu state={menuState} onClose={closeMenu} />
 

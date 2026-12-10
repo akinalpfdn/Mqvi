@@ -772,17 +772,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* ═══════════════════════════════════════
    CHANNEL BAR
    ═══════════════════════════════════════ */
-.channel-bar { height:32px;padding:0 14px;display:flex;align-items:center;gap:8px;flex-shrink:0;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-top:none;border-radius:0 0 var(--panel-radius) var(--panel-radius);box-shadow:var(--panel-shadow);margin-bottom:var(--panel-gap); }
-.ch-hash { color:var(--t3);font-size:14px;flex-shrink:0; }
-/* min-width:0 or the flex item refuses to shrink below its text and wraps out of the bar's
-   fixed height — a long channel name took three lines with no room left to wrap into. */
-.ch-name { font-size:13px;font-weight:600;color:var(--t0);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
-.ch-divider { width:1px;height:12px;background:var(--b1);flex-shrink:0; }
-.ch-topic { font-size:13px;color:var(--t3);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
-.ch-actions { margin-left:auto;display:flex;gap:1px;flex-shrink:0; }
-.ch-actions button { width:24px;height:24px;border:none;background:transparent;color:var(--t3);cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:13px; }
-.ch-actions button:hover { color:var(--t1);background:var(--bg-h); }
-.ch-actions button.active { color:var(--primary);background:var(--primary-s); }
 
 /* ═══════════════════════════════════════
    MESSAGES
@@ -1433,24 +1422,30 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .split-handle:hover .split-handle-dot { opacity:1; }
 
 /* Panel Tab Bar — VS Code style, always visible */
-.panel-tab-bar { display:flex;align-items:stretch;min-height:36px;overflow-x:auto;flex-shrink:0;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-bottom:none;border-radius:var(--panel-radius) var(--panel-radius) 0 0;box-shadow:var(--panel-inset); }
-.panel-tab-bar::-webkit-scrollbar { display:none; }
-.panel-tab-bar.active-panel { background:var(--panel-bg); }
-.panel-tab-bar.drop-hover { border-bottom:2px solid var(--primary); }
-.panel-tab { display:flex;align-items:center;gap:5px;padding:0 12px;cursor:pointer;font-size:13px;color:var(--t2);position:relative;flex-shrink:0;border-right:1px solid rgba(255,255,255,0.03);transition:background .1s;max-width:210px; }
-.panel-tab:hover { background:var(--bg-h); }
-.panel-tab.active { background:var(--bg-2);color:var(--t0); }
-.panel-tab.active::after { content:'';position:absolute;bottom:0;left:4px;right:4px;height:2px;background:var(--primary);border-radius:1px 1px 0 0; }
+/* A row of floating tab cards with the active view's header buttons at its right end; no
+   background of its own and no header row under it (PanelTabBar, PanelHeaderActions). */
+.panel-tab-bar { display:flex;align-items:center;gap:6px;flex-shrink:0;min-height:34px;margin-bottom:var(--panel-gap); }
+.panel-tab-bar.drop-hover .panel-tabs { outline:2px dashed var(--primary);outline-offset:2px;border-radius:var(--panel-radius); }
+.panel-tabs { display:flex;align-items:center;gap:6px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;padding:2px; }
+.panel-tabs::-webkit-scrollbar { display:none; }
+.panel-tab { display:flex;align-items:center;gap:5px;height:30px;padding:0 5px 0 10px;cursor:pointer;font-size:13px;color:var(--t2);flex-shrink:0;max-width:220px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:var(--panel-radius);box-shadow:var(--panel-inset);transition:border-color .12s,color .12s; }
+.panel-tab:hover { border-color:var(--b2);color:var(--t1); }
+.panel-tab.active { border-color:var(--primary);color:var(--t0);box-shadow:var(--panel-inset),0 0 0 1px var(--primary); }
 .panel-tab.active .tab-icon { color:var(--primary); }
 .panel-tab.active .tab-label { color:var(--t0);font-weight:500; }
 .panel-tab.tab-voice .tab-icon { color:var(--green); }
-.panel-tab.tab-voice.active::after { background:var(--green); }
+.panel-tab.tab-voice.active { border-color:var(--green);box-shadow:var(--panel-inset),0 0 0 1px var(--green); }
 .panel-tab.tab-screen .tab-icon { color:var(--red); }
-.panel-tab.tab-screen.active::after { background:var(--red); }
+.panel-tab.tab-screen.active { border-color:var(--red);box-shadow:var(--panel-inset),0 0 0 1px var(--red); }
 .panel-tab-dot { width:5px;height:5px;background:var(--primary);border-radius:999px;flex-shrink:0; }
-.panel-tab-close { width:16px;height:16px;border:none;background:transparent;color:var(--t3);cursor:pointer;border-radius:3px;display:flex;align-items:center;justify-content:center;font-size:13px;opacity:0;margin-left:auto; }
-.panel-tab:hover .panel-tab-close { opacity:1; }
+.panel-tab-close { width:18px;height:18px;border:none;background:transparent;color:var(--t3);cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:13px;margin-left:auto;flex-shrink:0; }
 .panel-tab-close:hover { color:var(--t0);background:var(--bg-h); }
+.panel-tab-actions { display:flex;align-items:center;gap:6px;flex-shrink:0; }
+.panel-tab-actions:empty { display:none; }
+.panel-tab-actions > button,
+.panel-tab-actions > .user-avatar-btn { width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0;border:1px solid var(--panel-border);background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);box-shadow:var(--panel-inset);color:var(--t2);cursor:pointer;transition:color .12s,border-color .12s; }
+.panel-tab-actions > button:hover { color:var(--t0);border-color:var(--b2); }
+.panel-tab-actions > button.active { color:var(--primary);border-color:var(--primary); }
 
 /* Drop Zone Overlay (shown over panel during tab drag) */
 .drop-zone-overlay { position:absolute;inset:0;z-index:20;pointer-events:none; }
@@ -2948,8 +2943,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
    ═══════════════════════════════════════ */
 
 /* DM Chat header */
-.dm-header { display:flex;align-items:center;gap:8px;padding:6px 14px;flex-shrink:0;height:33px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-top:none;border-radius:0 0 var(--panel-radius) var(--panel-radius);box-shadow:var(--panel-shadow);margin-bottom:var(--panel-gap); }
-.dm-header-name { font-size:13px;font-weight:600;color:var(--t0);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
 .dm-loading { flex:1;display:flex;align-items:center;justify-content:center;color:var(--t2);font-size:13px; }
 .e2ee-warning-banner { display:flex;align-items:center;gap:8px;padding:8px 14px;background:var(--yellow-s);border-bottom:1px solid var(--b1);color:var(--yellow);font-size:13px;flex-shrink:0; }
 .e2ee-warning-banner svg { color:var(--yellow); }
@@ -3660,59 +3653,16 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .mobile-bs-action.destructive .mobile-bs-action-icon { color: var(--red); }
 
 /* ─── Mobile Panel Tab Bar ─── */
-.panel-tab-bar.mobile {
-  min-height: var(--mobile-touch-target);
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-}
-.panel-tab-bar.mobile::-webkit-scrollbar { display: none; }
-
-/* Larger tabs on mobile (touch-friendly) */
-.panel-tab-bar.mobile .panel-tab {
-  min-height: var(--mobile-touch-target);
-  padding: 0 14px;
-  font-size: 14px;
-}
-
-/* Close button always visible on mobile (no hover) */
-.panel-tab-bar.mobile .panel-tab-close {
-  opacity: 1;
-  width: 24px;
-  height: 24px;
-}
-
-/* Mobile-only nav buttons (hamburger / members) inside the tab bar.
-   Sticky so they stay visible while the tab list scrolls horizontally. */
-.panel-tab-nav-btn {
-  display: none;
-}
-.panel-tab-bar.mobile .panel-tab-nav-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--mobile-touch-target);
-  height: var(--mobile-touch-target);
-  flex-shrink: 0;
-  border: none;
-  background: transparent;
-  color: var(--t1);
-  cursor: pointer;
-  position: sticky;
-  left: 0;
-  z-index: 2;
-  background: var(--panel-bg);
-  backdrop-filter: var(--panel-backdrop);
-  -webkit-backdrop-filter: var(--panel-backdrop);
-}
-.panel-tab-bar.mobile .panel-tab-nav-btn:active {
-  color: var(--t0);
-}
-.panel-tab-bar.mobile .panel-tab-nav-btn-end {
-  left: auto;
-  right: 0;
-  margin-left: auto; /* push to right when there's free space; sticky takes over when scrolling */
-}
+/* Same floating row; ☰ and members are round cards at its two ends, the tabs scroll between. */
+.panel-tab-bar.mobile { gap:6px;min-height:var(--mobile-touch-target); }
+.panel-tab-bar.mobile .panel-tabs { -webkit-overflow-scrolling:touch; }
+.panel-tab-bar.mobile .panel-tab { height:var(--mobile-touch-target);padding:0 4px 0 10px;font-size:14px; }
+.panel-tab-bar.mobile .panel-tab-close { width:28px;height:28px; }
+.panel-tab-bar.mobile .panel-tab-actions > button,
+.panel-tab-bar.mobile .panel-tab-actions > .user-avatar-btn { width:var(--mobile-touch-target);height:var(--mobile-touch-target); }
+.panel-tab-nav-btn { display:none; }
+.panel-tab-bar.mobile .panel-tab-nav-btn { display:flex;align-items:center;justify-content:center;width:var(--mobile-touch-target);height:var(--mobile-touch-target);flex-shrink:0;border-radius:50%;border:1px solid var(--panel-border);background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);box-shadow:var(--panel-inset);color:var(--t1);cursor:pointer; }
+.panel-tab-bar.mobile .panel-tab-nav-btn:active { color:var(--t0); }
 
 /* ═══════════════════════════════════════
    MOBILE TOUCH TARGETS (@media 768px)
@@ -3724,12 +3674,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
     padding: 8px 8px 8px 24px;
   }
 
-  /* Channel action buttons — 24px → 44px */
-  .ch-actions button {
-    width: var(--mobile-touch-target);
-    height: var(--mobile-touch-target);
-    font-size: 16px;
-  }
 
 
   /* Sidebar header buttons — 30px → 44px */
@@ -3807,7 +3751,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   /* Disable hover states on touch devices */
   .ch-tree-item:hover,
   .member:hover,
-  .panel-tab:hover,
   .sb-header-btn:hover,
   .ub-ctrl:hover,
   .ctx-item:hover {
@@ -3816,7 +3759,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   /* Preserve active states — touch feedback */
   .ch-tree-item:active,
   .member:active,
-  .panel-tab:active,
   .sb-header-btn:active,
   .ub-ctrl:active,
   .ctx-item:active {
@@ -3825,7 +3767,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   /* Keep active element backgrounds */
   .ch-tree-item.active { background: var(--primary-s); }
   .ch-tree-item.voice.active { background: var(--green-s); }
-  .panel-tab.active { background: var(--bg-2); }
   .ub-ctrl.active { background: var(--primary-s); }
 }
 

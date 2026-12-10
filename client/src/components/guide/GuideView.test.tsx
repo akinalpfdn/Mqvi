@@ -20,6 +20,8 @@ vi.mock("../../stores/authStore", async () => {
 });
 
 import GuideView from "./GuideView";
+import { useState } from "react";
+import { PanelActionsSlotContext } from "../../hooks/usePanelActionsSlot";
 import { useAuthStore } from "../../stores/authStore";
 import { useGuideStore } from "../../stores/guideStore";
 import { useUIStore } from "../../stores/uiStore";
@@ -44,9 +46,22 @@ function revealAll() {
   for (let i = 0; i < 20; i++) act(() => vi.advanceTimersByTime(GUIDE_TYPING_MAX_MS));
 }
 
+/** The guide as a panel shows it: its header button sits in the panel's tab row. */
+function GuideInPanel() {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  return (
+    <>
+      <div ref={setSlot} />
+      <PanelActionsSlotContext.Provider value={slot}>
+        <GuideView />
+      </PanelActionsSlotContext.Provider>
+    </>
+  );
+}
+
 describe("the guide conversation", () => {
   it("types its greeting, then deals the step cards one by one", () => {
-    render(<GuideView />);
+    render(<GuideInPanel />);
     expect(screen.queryByText("community.title")).toBeNull();
 
     act(() => vi.advanceTimersByTime(GUIDE_TYPING_MAX_MS)); // greeting
@@ -69,7 +84,7 @@ describe("the guide conversation", () => {
     // A desktop browser that has not seen the prompt yet (jsdom reads as a desktop OS).
     const user = useAuthStore.getState().user;
     useAuthStore.setState({ user: { ...user, has_seen_download_prompt: false } } as never);
-    render(<GuideView />);
+    render(<GuideInPanel />);
 
     act(() => vi.advanceTimersByTime(GUIDE_TYPING_MAX_MS * 3));
     expect(screen.queryByText("greeting")).toBeNull();
@@ -80,7 +95,7 @@ describe("the guide conversation", () => {
   });
 
   it("lets the user start with any step", () => {
-    render(<GuideView />);
+    render(<GuideInPanel />);
     revealAll();
 
     const voiceCard = screen.getByText("voice.title").closest(".guide-card") as HTMLElement;
@@ -91,7 +106,7 @@ describe("the guide conversation", () => {
 
   it("shows a done step with its tick, not a button", () => {
     useGuideStore.setState({ steps: { ...none, community: true } });
-    render(<GuideView />);
+    render(<GuideInPanel />);
     revealAll();
 
     expect(screen.getByText("community.done")).toBeTruthy();
@@ -101,7 +116,7 @@ describe("the guide conversation", () => {
   it("hiding closes the guide tab once the server has stored it", async () => {
     mocks.setGuideHidden.mockResolvedValue({ success: true, data: { steps: none, hidden: true } });
     useUIStore.getState().openTab(GUIDE_TAB_ID, "guide", "guide");
-    render(<GuideView />);
+    render(<GuideInPanel />);
 
     await act(async () => {
       fireEvent.click(screen.getByLabelText("hide"));
@@ -115,7 +130,7 @@ describe("the guide conversation", () => {
   it("keeps the guide open when the server refuses to hide it", async () => {
     mocks.setGuideHidden.mockResolvedValue({ success: false, error: "nope" });
     useUIStore.getState().openTab(GUIDE_TAB_ID, "guide", "guide");
-    render(<GuideView />);
+    render(<GuideInPanel />);
 
     await act(async () => {
       fireEvent.click(screen.getByLabelText("hide"));

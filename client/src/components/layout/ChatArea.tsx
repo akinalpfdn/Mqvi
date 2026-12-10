@@ -23,6 +23,7 @@ import PinnedMessages from "../chat/PinnedMessages";
 import SearchPanel from "../chat/SearchPanel";
 import FileDropOverlay from "../shared/FileDropOverlay";
 import type { Channel } from "../../types";
+import PanelHeaderActions from "./PanelHeaderActions";
 
 type ChatAreaProps = {
   channelId: string;
@@ -98,50 +99,38 @@ function ChatAreaContent({
       {/* ─── File Drop Overlay ─── */}
       {isDragging && <FileDropOverlay />}
 
-      {/* ─── Channel Bar (32px) ─── */}
-      <div className="channel-bar">
-        {channel ? (
-          <>
-            <span className="ch-hash">#</span>
-            <span className="ch-name">{channel.name}</span>
-            {channel.topic && (
-              <>
-                <div className="ch-divider" />
-                <span className="ch-topic">{channel.topic}</span>
-              </>
-            )}
-            <div className="ch-actions">
-              {/* Pin icon */}
-              <button
-                className={showPins ? "active" : ""}
-                onClick={() => setShowPins((prev) => !prev)}
-                title={t("pinnedMessages")}
-              >
-                <svg style={{ width: 16, height: 16 }} fill={pinCount > 0 ? "currentColor" : "none"} viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M16 4v4l2 2v4h-5v6l-1 1-1-1v-6H6v-4l2-2V4a1 1 0 011-1h6a1 1 0 011 1z" />
-                </svg>
-              </button>
-              {/* Search icon */}
-              <button
-                className={showSearch ? "active" : ""}
-                onClick={() => {
-                  setSearchQuery("");
-                  setShowSearch((prev) => !prev);
-                }}
-                title={t("searchMessages")}
-              >
-                <svg style={{ width: 16, height: 16 }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                </svg>
-              </button>
-            </div>
-          </>
-        ) : (
-          <span className="ch-topic">
-            {t("channelStart", { channel: "" })}
-          </span>
-        )}
-      </div>
+      {/* ─── Header buttons, in the tab row (no header row of its own) ─── */}
+      {channel && (
+        <PanelHeaderActions>
+          <button
+            type="button"
+            className={showPins ? "active" : ""}
+            onClick={() => setShowPins((prev) => !prev)}
+            title={t("pinnedMessages")}
+            aria-label={t("pinnedMessages")}
+            aria-pressed={showPins}
+          >
+            <svg width="16" height="16" fill={pinCount > 0 ? "currentColor" : "none"} viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M16 4v4l2 2v4h-5v6l-1 1-1-1v-6H6v-4l2-2V4a1 1 0 011-1h6a1 1 0 011 1z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={showSearch ? "active" : ""}
+            onClick={() => {
+              setSearchQuery("");
+              setShowSearch((prev) => !prev);
+            }}
+            title={t("searchMessages")}
+            aria-label={t("searchMessages")}
+            aria-pressed={showSearch}
+          >
+            <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+            </svg>
+          </button>
+        </PanelHeaderActions>
+      )}
 
       {/* ─── Pinned Messages Panel (overlay) ─── */}
       {showPins && (
