@@ -17,6 +17,7 @@ import { useMobileStore } from "../../stores/mobileStore";
 import { useSwipeGesture } from "../../hooks/useSwipeGesture";
 import { getCapacitorPlatform } from "../../utils/constants";
 import MobileDrawer from "./MobileDrawer";
+import BlurWarmup from "./BlurWarmup";
 import Sidebar from "./Sidebar";
 import MemberList from "./MemberList";
 import SplitPaneContainer from "./SplitPaneContainer";
@@ -67,6 +68,8 @@ function MobileAppLayout({
   return (
     <div className="mqvi-app mobile" {...swipeHandlers}>
       {/* Left drawer — Sidebar */}
+      <BlurWarmup />
+
       <MobileDrawer
         isOpen={leftDrawerOpen}
         onClose={closeLeftDrawer}

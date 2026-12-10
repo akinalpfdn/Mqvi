@@ -3555,7 +3555,9 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   top: var(--safe-area-inset-top);
   bottom: var(--safe-area-inset-bottom);
   z-index: var(--mobile-drawer-z);
-  background: var(--bg-1);
+  /* No surface of its own: the sidebar / member cards are the surface, and a solid drawer showed
+     as a flat slab in the gaps between them (user, 2026-12-10). The backdrop dims what is behind. */
+  background: transparent;
   transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   overflow-x: hidden;
   overflow-y: hidden;
@@ -3566,7 +3568,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   left: 0;
   width: var(--mobile-drawer-w);
   transform: translateX(-100%);
-  border-right: 1px solid var(--b1);
 }
 .mobile-drawer.left.open {
   transform: translateX(0);
@@ -3575,11 +3576,21 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   right: 0;
   width: var(--mobile-drawer-right-w);
   transform: translateX(100%);
-  border-left: 1px solid var(--b1);
 }
 .mobile-drawer.right.open {
   transform: translateX(0);
 }
+/* The drawer's cards are the desktop glass, sliding included (user, 2026-12-10: frosting only once
+   settled looked wrong). Phones run with blur off everywhere else; this is the one blurred surface,
+   so it is the place to watch on weak devices (Samsung A14 test pending). */
+.mobile-drawer {
+  --panel-bg: linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.035) 100%);
+  --panel-backdrop: blur(28px) saturate(170%);
+  /* Its layer exists from the start rather than being made on the first opening. */
+  will-change: transform;
+}
+/* BlurWarmup: the drawer's exact backdrop filter, drawn once on screen while the app is idle. */
+.blur-warmup { position:fixed;left:0;bottom:0;width:1px;height:1px;pointer-events:none;z-index:1;backdrop-filter:blur(28px) saturate(170%);-webkit-backdrop-filter:blur(28px) saturate(170%); }
 
 
 /* ─── Mobile Bottom Sheet ─── */
