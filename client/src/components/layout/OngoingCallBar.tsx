@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useServerStore } from "../../stores/serverStore";
+import { useChannelStore } from "../../stores/channelStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useUIStore, type Tab } from "../../stores/uiStore";
 import { useActiveMicMuted, useToggleActiveMute } from "../../hooks/useActiveAudio";
@@ -54,6 +55,17 @@ function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
     }
     return "";
   });
+  // Without a voice tab (no flow drops one today) the name comes from the channel list, every server's.
+  const voiceChannelName = useChannelStore((s) => {
+    if (!voiceChannelId) return "";
+    for (const groups of Object.values(s.categoriesByServer)) {
+      for (const group of groups) {
+        const channel = group.channels.find((c) => c.id === voiceChannelId);
+        if (channel) return channel.name;
+      }
+    }
+    return "";
+  });
 
   if ((!call && !voiceChannelId) || onCallScreen) return null;
 
@@ -61,7 +73,7 @@ function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
     ? call.caller_id === myId
       ? call.receiver_display_name ?? call.receiver_username
       : call.caller_display_name ?? call.caller_username
-    : callTabLabel;
+    : callTabLabel || voiceChannelName;
 
   function handleReturn() {
     const found = findCallTab(matchCall);

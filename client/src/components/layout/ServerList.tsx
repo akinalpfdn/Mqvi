@@ -18,6 +18,7 @@ import { VerifiedBadge } from "../discovery/DiscoveryBadges";
 import { useContextMenu, type ContextMenuItem } from "../../hooks/useContextMenu";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import { useConfirm } from "../../hooks/useConfirm";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 
 const VOICE_POPUP_HOVER_MS = 300;
 /** Long enough to cross from the server icon into the popup. */
@@ -106,6 +107,9 @@ function ServerList({
   // ─── Voice presence hover popup ───
   const [voiceHover, setVoiceHover] = useState<{ serverId: string; top: number; left: number } | null>(null);
   const voiceHoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A hover preview needs a pointer that hovers. On touch the WebView fakes mouseenter on a tap,
+  // and the preview, which takes taps for its avatars, then covered the channels until dismissed.
+  const canHover = useMediaQuery("(hover: hover)");
 
   function clearVoiceHoverTimer() {
     if (voiceHoverTimer.current) {
@@ -115,7 +119,7 @@ function ServerList({
   }
 
   function handleServerMouseEnter(e: React.MouseEvent, serverId: string) {
-    if (dragServerIdRef.current) return; // don't pop while dragging
+    if (dragServerIdRef.current || !canHover) return; // not while dragging, nor on touch
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     clearVoiceHoverTimer();
     voiceHoverTimer.current = setTimeout(() => {

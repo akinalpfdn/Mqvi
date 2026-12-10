@@ -8,6 +8,7 @@ import { useUIStore, type Tab } from "../../stores/uiStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
+import { useChannelStore } from "../../stores/channelStore";
 import type { P2PCall, User } from "../../types";
 
 const tab = (id: string, type: Tab["type"], channelId: string, label = channelId): Tab => ({ id, type, channelId, label });
@@ -59,6 +60,19 @@ describe("the ongoing call bar", () => {
 
     expect(useUIStore.getState().panels.p.activeTabId).toBe("v");
     expect(screen.queryByRole("region")).not.toBeInTheDocument();
+  });
+
+  it("should name and open the voice channel from the channel list when it has no tab", () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "v1" });
+    // Only the fields the bar reads.
+    useChannelStore.setState({ categoriesByServer: { s1: [{ channels: [{ id: "v1", name: "Lobby" }] }] } as never });
+    showTabs([tab("a", "text", "c1")], "a");
+    render(<OngoingCallBar onToggleMute={() => {}} onDisconnect={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to the call with Lobby" }));
+
+    const opened = useUIStore.getState().panels.p.tabs.find((t) => t.type === "voice");
+    expect(opened?.label).toBe("Lobby");
   });
 
   it("should leave the voice channel and mute it from the bar", () => {

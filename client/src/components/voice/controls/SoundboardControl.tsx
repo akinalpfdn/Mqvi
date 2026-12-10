@@ -27,26 +27,35 @@ function SoundboardControl({ variant, tourId }: SoundboardControlProps) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
-  // Placed when the panel mounts, before paint: above the button, then clamped into the viewport.
-  // A 320px panel pinned to a button near the right edge of a phone ran off the screen; it is
-  // centred when it cannot sit at the anchor.
+  // Placed above the button, then clamped into the viewport: when the panel mounts, before paint,
+  // and again whenever its size changes — the sounds load after it opens and it grows upwards, which
+  // from a button high on the screen (the voice room's) ran it off the top. A 320px panel pinned to a
+  // button near the right edge of a phone ran off the screen; it is centred when it cannot sit at
+  // the anchor.
   const placePanel = useCallback((el: HTMLDivElement | null) => {
     panelRef.current = el;
-    const button = buttonRef.current;
-    if (!el || !button) return;
-    const anchorRect = button.getBoundingClientRect();
-    const rect = el.getBoundingClientRect();
-    let top = anchorRect.top - 6;
-    let left = anchorRect.left;
-    if (left + rect.width > window.innerWidth - VIEWPORT_MARGIN) {
-      left = Math.max(VIEWPORT_MARGIN, (window.innerWidth - rect.width) / 2);
-    }
-    // translateY(-100%) puts what is on screen at top - height
-    if (top - rect.height < VIEWPORT_MARGIN) {
-      top = rect.height + VIEWPORT_MARGIN;
-    }
-    el.style.top = `${top}px`;
-    el.style.left = `${left}px`;
+    if (!el) return;
+    const place = () => {
+      const button = buttonRef.current;
+      if (!button) return;
+      const anchorRect = button.getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      let top = anchorRect.top - 6;
+      let left = anchorRect.left;
+      if (left + rect.width > window.innerWidth - VIEWPORT_MARGIN) {
+        left = Math.max(VIEWPORT_MARGIN, (window.innerWidth - rect.width) / 2);
+      }
+      // translateY(-100%) puts what is on screen at top - height
+      if (top - rect.height < VIEWPORT_MARGIN) {
+        top = rect.height + VIEWPORT_MARGIN;
+      }
+      el.style.top = `${top}px`;
+      el.style.left = `${left}px`;
+    };
+    place();
+    const resize = new ResizeObserver(place);
+    resize.observe(el);
+    return () => resize.disconnect();
   }, []);
 
   useEffect(() => {

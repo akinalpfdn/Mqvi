@@ -149,7 +149,10 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
   const avatarUrl = target.avatar_url;
   const customStatus = target.custom_status;
   const createdAt = target.created_at;
-  const isServerContext = !!resolvedMember;
+  // Kick, ban and role edits act on the open server (activeServerId). They show only on a card
+  // opened from that server's own member — the member list, a channel message — never on one found
+  // by id from a DM, a friend row, a call or another server's voice preview.
+  const isServerContext = !!member;
   const isMe = currentUser?.id === userId;
 
   function handleSetStatus(status: "online" | "idle" | "dnd" | "offline") {

@@ -15,6 +15,7 @@ import { useMemberStore } from "../../stores/memberStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useAuthStore } from "../../stores/authStore";
 import type { MemberWithRoles, User } from "../../types";
+import { Permissions } from "../../utils/permissions";
 
 const author: User = {
   id: "u2",
@@ -79,5 +80,27 @@ describe("the profile card without a user", () => {
     rerender(<MemberCard user={author} position={{ top: 0, left: 0 }} onClose={() => {}} />);
 
     expect(screen.getByText("azra")).toBeInTheDocument();
+  });
+});
+
+describe("the profile card's moderation buttons", () => {
+  beforeEach(() => {
+    const me = { ...member, id: "me", username: "me", roles: [], effective_permissions: Permissions.KickMembers | Permissions.BanMembers };
+    useMemberStore.setState({ membersByServer: { s1: [me, member] } });
+  });
+
+  it("should show them on a card opened from the open server's member", () => {
+    render(<MemberCard member={member} position={{ top: 0, left: 0 }} onClose={() => {}} />);
+
+    expect(screen.getByRole("button", { name: /Kick/ })).toBeInTheDocument();
+  });
+
+  it("should leave them off a card opened from a bare user, though it shows their roles", () => {
+    // A DM, a friend row or another server's voice preview: a kick here would hit the open server.
+    render(<MemberCard user={author} position={{ top: 0, left: 0 }} onClose={() => {}} />);
+
+    expect(screen.getByText("Moderator")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Kick/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Ban/ })).not.toBeInTheDocument();
   });
 });

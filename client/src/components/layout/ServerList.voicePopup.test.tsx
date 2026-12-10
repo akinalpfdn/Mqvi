@@ -1,11 +1,20 @@
 /**
  * The server row's voice preview is drawn above everything; a profile card opened from one of its
- * avatars would sit under it, so the preview closes when the card opens.
+ * avatars would sit under it, so the preview closes when the card opens. It is a hover preview: a
+ * touch screen, where a tap fakes the hover, never gets it.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
+const pointer = vi.hoisted(() => ({ canHover: true }));
+
 vi.mock("../../hooks/useConfirm", () => ({ useConfirm: () => async () => false }));
+vi.mock("../../hooks/useMediaQuery", () => ({
+  useMediaQuery: (query: string) => (query === "(hover: hover)" ? pointer.canHover : false),
+  useIsMobile: () => false,
+  useIsTablet: () => false,
+  useIsTouch: () => !pointer.canHover,
+}));
 
 import "../../i18n";
 import ServerList from "./ServerList";
@@ -30,6 +39,7 @@ const participant = {
 } as VoiceState;
 
 beforeEach(() => {
+  pointer.canHover = true;
   vi.useFakeTimers();
   // Only the fields the row draws are read.
   useServerStore.setState({ servers: [{ id: "s1", name: "Home", icon_url: null } as Server], activeServerId: null });
@@ -56,6 +66,20 @@ describe("the server voice preview", () => {
     fireEvent.click(screen.getByRole("button", { name: "Azra" }));
 
     expect(useProfileCardStore.getState().target?.user.id).toBe("u2");
+    expect(document.querySelector(".server-voice-popup")).toBeNull();
+  });
+
+  it("should not open on a touch screen, where a tap would leave it covering the channels", () => {
+    pointer.canHover = false;
+    render(
+      <ServerList onAddServer={() => {}} onCreateChannel={() => {}} onInviteServer={() => {}} onMuteServer={() => {}} renderServerBody={() => null} />
+    );
+
+    fireEvent.mouseEnter(screen.getByRole("button", { name: /Home/ }));
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+
     expect(document.querySelector(".server-voice-popup")).toBeNull();
   });
 });

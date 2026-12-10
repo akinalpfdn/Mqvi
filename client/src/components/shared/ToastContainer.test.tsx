@@ -1,38 +1,26 @@
 /**
- * The stream focus offer is shown in the toast stack at the bottom right, with or without toasts.
+ * The toast stack at the bottom right, and what App puts at its head (the stream focus offer).
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
-
-vi.mock("../../api/preferences", () => ({
-  getPreferences: vi.fn(async () => ({ data: { data: {} } })),
-  updatePreferences: vi.fn(async () => ({})),
-}));
+import { describe, it, expect, beforeEach } from "vitest";
+import { render, screen } from "@testing-library/react";
 
 import ToastContainer from "./ToastContainer";
 import { useToastStore } from "../../stores/toastStore";
-import { useStreamFocusStore } from "../../stores/streamFocusStore";
 
 beforeEach(() => {
   useToastStore.setState({ toasts: [] });
-  useStreamFocusStore.setState({ isHintVisible: false, isHintClosedForSession: false });
 });
 
 describe("the toast stack", () => {
-  it("should render nothing with no toasts and no offer", () => {
+  it("should render nothing with no toasts and nothing at its head", () => {
     const { container } = render(<ToastContainer />);
 
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("should show the stream focus offer on its own, and close it for the session", () => {
-    useStreamFocusStore.setState({ isHintVisible: true });
-    render(<ToastContainer />);
+  it("should show what it is given at its head, with no toasts", () => {
+    render(<ToastContainer leading={<div role="status">offer</div>} />);
 
-    expect(screen.getByText("Close the side panels automatically while you watch a stream?")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-
-    expect(useStreamFocusStore.getState().isHintVisible).toBe(false);
-    expect(useStreamFocusStore.getState().isHintClosedForSession).toBe(true);
+    expect(screen.getByRole("status")).toHaveTextContent("offer");
   });
 });
