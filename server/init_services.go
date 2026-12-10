@@ -325,8 +325,9 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 	// 15 messages per 7 s, then a 15 s cooldown. 5 per 5 s was easy to trip in an ordinary quick
 	// back-and-forth (user decision, 2026-10-22); a flood still stops at about two a second.
 	messageLimiter := ratelimit.NewMessageRateLimiter(15, 7*time.Second, 15*time.Second)
-	registerLimiter := ratelimit.NewLoginRateLimiter(3, 10*time.Minute)                  // 3 registrations per 10 min per IP
-	forgotPwdLimiter := ratelimit.NewLoginRateLimiter(3, 5*time.Minute)                  // 3 forgot-password per 5 min per IP
+	// 5 per 2 min per IP, like login: a whole office shares one address (user decision, 2026-12-10).
+	registerLimiter := ratelimit.NewLoginRateLimiter(5, 2*time.Minute)
+	forgotPwdLimiter := ratelimit.NewLoginRateLimiter(5, 2*time.Minute)
 	resetPwdLimiter := ratelimit.NewLoginRateLimiter(5, 5*time.Minute)                   // 5 reset attempts per 5 min per IP
 	feedbackLimiter := ratelimit.NewMessageRateLimiter(2, 1*time.Minute, 30*time.Second) // 2 feedback per min, 30s cooldown
 	iceLimiter := ratelimit.NewMessageRateLimiter(20, 1*time.Minute, 30*time.Second)     // 20 ICE-server fetches per min, 30s cooldown
