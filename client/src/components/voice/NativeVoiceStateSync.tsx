@@ -8,8 +8,10 @@
 
 import { useEffect } from "react";
 import { useVoiceStore } from "../../stores/voiceStore";
+import { useChannelStore } from "../../stores/channelStore";
 import {
   nativeVoiceSetAudioProcessing,
+  nativeVoiceSetCallName,
   nativeVoiceSetRemoteVolumes,
   nativeVoiceSetWatchedScreenShares,
   onNativeVoiceScreenShares,
@@ -30,6 +32,19 @@ function NativeVoiceStateSync() {
   const watchingScreenShares = useVoiceStore((s) => s.watchingScreenShares);
   const shareWatchGrace = useShareWatchGrace();
   useNativeVoiceRtt();
+  // iOS shows the call to CallKit under the channel's name (a channel of another server is not listed:
+  // the call keeps the name it has).
+  const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
+  const callName = useChannelStore(
+    (s) => s.categories.flatMap((cg) => cg.channels).find((ch) => ch.id === currentVoiceChannelId)?.name
+  );
+
+  useEffect(() => {
+    if (!callName) return;
+    nativeVoiceSetCallName(callName).catch((err: unknown) => {
+      console.error("[NativeVoiceStateSync] setCallName failed:", err);
+    });
+  }, [callName]);
 
   useEffect(() => {
     nativeVoiceSetAudioProcessing({ mode: noiseReductionMode, sensitivity: micSensitivity, inputVolume }).catch((err: unknown) => {

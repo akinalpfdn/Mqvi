@@ -159,6 +159,17 @@ describe("a server move in the mobile apps", () => {
     expect(useVoiceStore.getState().isStreaming).toBe(false);
   });
 
+  // The engine reports the target room's shares just before nativeVoiceMoved (measured on Android); clearing
+  // them on the move left a watched share undrawn.
+  it("should keep the shares the engine reported for the new room", () => {
+    const share = { userId: "sharer", identity: "sharer_ss", trackName: "screen" };
+    useVoiceStore.getState().setNativeScreenShares([share]);
+
+    adoptNativeVoiceMove(moved(), vi.fn());
+
+    expect(useVoiceStore.getState().nativeScreenShares).toEqual([share]);
+  });
+
   it("should move the call itself when the engine does not report back in time", async () => {
     const sendJoin = vi.fn();
     handleServerVoiceMove({ channelId: "vc-new", serverId: "srv-voice" }, sendJoin);

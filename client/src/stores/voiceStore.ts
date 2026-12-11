@@ -499,7 +499,9 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       pickedShareSourceId: null,
       watchingScreenShares: {},
       screenShareViewers: {},
-      nativeScreenShares: [],
+      // nativeScreenShares stays: the native engine owns it and reports the new room's itself, an empty
+      // list when it leaves the old room and the new one once in. A move reports that list just before
+      // nativeVoiceMoved, and clearing it here dropped the target's shares (measured 2026-12-11).
       activeSpeakers: {},
       rtt: 0,
       voiceReconnectingSince: null,

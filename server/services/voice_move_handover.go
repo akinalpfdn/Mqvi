@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,22 +28,27 @@ type moveHandover struct {
 	displayName     string
 	sourceServerID  string
 	sourceChannelID string
-	sourceInstance  string // the source room's instance at the move; "" only if the channel was never bound
+	sourceInstance  string            // the source room's instance at the move; "" only if the channel was never bound
+	sourceKeys      map[string]string // the source channel's room passphrases at the move, by room name
 	target          *models.Channel
 }
 
 // moveHandoverMessage is the data message the moved user receives in the old room: everything a
 // native engine needs to join the target without the page, which a phone may have put to sleep.
+// It passes through the SFU, so the target's E2EE passphrase is sealed (sealMovePassphrase).
 type moveHandoverMessage struct {
-	V              int    `json:"v"`
-	Seq            uint64 `json:"seq"`
-	ChannelID      string `json:"channel_id"`
-	ServerID       string `json:"server_id"`
-	ChannelName    string `json:"channel_name"`
-	URL            string `json:"url"`
-	Token          string `json:"token"`
-	E2EEPassphrase string `json:"e2ee_passphrase,omitempty"`
+	V           int    `json:"v"`
+	Seq         uint64 `json:"seq"`
+	ChannelID   string `json:"channel_id"`
+	ServerID    string `json:"server_id"`
+	ChannelName string `json:"channel_name"`
+	URL         string `json:"url"`
+	Token       string `json:"token"`
+	E2EESealed  string `json:"e2ee_sealed,omitempty"`
 }
+
+// moveHandoverVersion is the message's format; engines ignore any other.
+const moveHandoverVersion = 2
 
 // handOverMove sends the moved user the target room's connection over the old room, then removes them
 // from it after moveHandoverGrace unless they already left. The page's own path — OpVoiceForceMove and
@@ -76,23 +82,36 @@ func (s *voiceService) sendMoveHandover(h moveHandover) error {
 	if err != nil {
 		return fmt.Errorf("issue target token: %w", err)
 	}
-	payload, err := json.Marshal(moveHandoverMessage{
-		V:              1,
-		Seq:            h.seq,
-		ChannelID:      h.target.ID,
-		ServerID:       h.target.ServerID,
-		ChannelName:    h.target.Name,
-		URL:            token.URL,
-		Token:          token.Token,
-		E2EEPassphrase: token.E2EEPassphrase,
-	})
-	if err != nil {
-		return fmt.Errorf("encode hand-over: %w", err)
-	}
 
 	roomClient, room, err := s.newLiveKitRoomClient(ctx, h.sourceServerID, h.sourceChannelID, h.sourceInstance)
 	if err != nil {
 		return fmt.Errorf("old room client: %w", err)
+	}
+
+	msg := moveHandoverMessage{
+		V:           moveHandoverVersion,
+		Seq:         h.seq,
+		ChannelID:   h.target.ID,
+		ServerID:    h.target.ServerID,
+		ChannelName: h.target.Name,
+		URL:         token.URL,
+		Token:       token.Token,
+	}
+	if token.E2EEPassphrase != "" {
+		oldPassphrase := h.sourceKeys[room.name]
+		if oldPassphrase == "" {
+			// Never in plain text through the SFU. The engine joins without it: the target's encrypted
+			// shares stay dark for this user until the call is joined again.
+			s.logWarn(models.LogCategoryVoice, &h.userID, "move hand-over: no source passphrase to seal the target's with", map[string]string{
+				"source_channel": h.sourceChannelID, "room": room.name,
+			})
+		} else if msg.E2EESealed, err = sealMovePassphrase(oldPassphrase, token.E2EEPassphrase, h.target.ID, cryptorand.Reader); err != nil {
+			return fmt.Errorf("seal target passphrase: %w", err)
+		}
+	}
+	payload, err := json.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("encode hand-over: %w", err)
 	}
 	// The old room stops hearing the moved user now, as when a move removed them at once: only
 	// publishing is taken away, so the hand-over still arrives and the user still hears the room until

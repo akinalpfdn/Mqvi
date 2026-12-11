@@ -329,6 +329,10 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 	state.MovedIn = !isSelfMove
 	delete(s.livekitAbsentSince, targetUserID) // new room — reset LiveKit absence grace
 
+	// The source rooms' passphrases, before an emptied room loses its own: the hand-over seals the
+	// target's passphrase with the one the moved user's engine holds.
+	sourceKeys := s.channelPassphrasesLocked(sourceChannelID)
+
 	// Kept for the teardown below: once the binding is released nothing else knows which
 	// instance the source room was on, and removing from the wrong one leaves a phantom.
 	releasedInstance := s.cleanupRoomPassphraseIfEmpty(sourceChannelID)
@@ -418,6 +422,7 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 		sourceServerID:  sourceServerID,
 		sourceChannelID: sourceChannelID,
 		sourceInstance:  sourceInstance,
+		sourceKeys:      sourceKeys,
 		target:          channel,
 	}
 	s.mu.Unlock()

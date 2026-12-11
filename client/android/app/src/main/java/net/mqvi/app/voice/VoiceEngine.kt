@@ -101,6 +101,8 @@ class VoiceEngine(
     private var joining: Room? = null
     // The last move followed. The server numbers moves from its start time, so this only grows.
     private var lastMoveSeq = 0L
+    // The current room's E2EE passphrase: the key a move's sealed target passphrase opens with.
+    private var roomPassphrase: String? = null
 
     // The page's watch list, by user id. Kept across rooms like the gains.
     private var watchedShares: Set<String> = emptySet()
@@ -136,6 +138,7 @@ class VoiceEngine(
             ),
         )
         room = newRoom
+        roomPassphrase = e2eePassphrase
         this.isDeafened = isDeafened
         micWanted = !isMuted
         connecting = newRoom
@@ -379,11 +382,17 @@ class VoiceEngine(
             Log.w(TAG, "move ignored: sent by ${event.participantIdentity}, not the server")
             return
         }
-        val move = VoiceMove.parse(event.data)
-        if (move == null) {
+        val parsed = VoiceMove.parse(event.data)
+        if (parsed == null) {
             Log.w(TAG, "move ignored: not understood")
             return
         }
+        val move = parsed.withPassphraseFrom(roomPassphrase)
+        if (move == null) {
+            Log.w(TAG, "move ignored: its passphrase does not open with this room's")
+            return
+        }
+        trace { "move passphrase: sealed=${parsed.e2eeSealed != null} opened=${move.e2eePassphrase != null} roomKey=${roomPassphrase != null}" }
         if (move.seq <= lastMoveSeq) return
         if (joining === eventRoom) {
             Log.w(TAG, "move ignored: the room is still being joined; seq=${move.seq}")
@@ -430,10 +439,19 @@ class VoiceEngine(
      * encryption, and the receiver of an encrypted track gets a cryptor of its own, switched on.
      */
     private fun decryptOnly(eventRoom: Room, event: RoomEvent.TrackSubscribed) {
-        val manager = eventRoom.e2eeManager ?: return
-        if (event.publication.encryptionType == LivekitModels.Encryption.Type.NONE) return
+        val encryption = event.publication.encryptionType
+        val manager = eventRoom.e2eeManager
+        if (manager == null) {
+            if (encryption != LivekitModels.Encryption.Type.NONE) trace { "no key for ${event.participant.identity?.value} ${event.publication.source} ($encryption)" }
+            return
+        }
+        if (encryption == LivekitModels.Encryption.Type.NONE) return
         val identity = event.participant.identity?.value ?: return
-        val receiver = LiveKitInternals.receiverOf(event.track) ?: return
+        val receiver = LiveKitInternals.receiverOf(event.track)
+        if (receiver == null) {
+            trace { "no receiver for $identity ${event.publication.source}" }
+            return
+        }
         // The room already gave this receiver one of the manager's cryptors, off. It is replaced by
         // one of ours: since 2.31.0 every write of `manager.enabled` reaches all of the manager's
         // cryptors at once, so switching one on through it switched it off again with the rest.
@@ -446,7 +464,11 @@ class VoiceEngine(
             manager.keyProvider.rtcKeyProvider,
         )
         cryptor.keyIndex = manager.keyProvider.getLatestKeyIndex(identity)
+        if (traces) {
+            cryptor.setObserver { participant, state -> Log.i(TAG, "decryption $participant ${event.publication.source}: $state") }
+        }
         cryptor.isEnabled = true
+        trace { "decrypting $identity ${event.publication.source} keyIndex=${cryptor.keyIndex}" }
         decryptors.remove(event.publication.sid)?.dispose()
         decryptors[event.publication.sid] = cryptor
     }

@@ -31,6 +31,24 @@ final class CallManager: NSObject {
     /// Muted or unmuted on the system call screen: the page may be suspended, the microphone not.
     var onMutedBySystem: ((String, Bool) -> Void)?
 
+    /// The channel voice call shown to CallKit (NativeVoicePlugin), so iOS keeps the app running in the
+    /// background as it does a call, with nothing playing or recording (measured 2026-12-11: alone and
+    /// muted, the app was suspended 20 s after leaving the screen and dropped from voice). One at a time;
+    /// a DM call ends channel voice before it starts. Main thread only.
+    private(set) var channelCall: UUID?
+    /// Ended on the system call screen (lock screen, an incoming call's End & Accept, a provider reset).
+    var onChannelCallEndedBySystem: (() -> Void)?
+    /// Muted or unmuted on the system call screen.
+    var onChannelCallMutedBySystem: ((Bool) -> Void)?
+    /// The call's audio session was activated (true) or deactivated (false) by the system.
+    var onChannelCallAudio: ((Bool) -> Void)?
+    /// The start was refused: the call runs without CallKit, as before.
+    var onChannelCallRefused: (() -> Void)?
+    private var channelCallMuted = false
+    /// The system's audio session is the channel call's: its deactivation goes back to it even after
+    /// the call has ended in the app.
+    private var channelAudioActive = false
+
     weak var listener: CallManagerListener? {
         didSet { flushBuffer() }
     }
@@ -64,7 +82,7 @@ final class CallManager: NSObject {
     }
 
     /// Category and mode only: for a CallKit call the system activates the session (didActivate).
-    private func configureAudioSessionForCall() {
+    func configureAudioSessionForCall() {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(
@@ -146,6 +164,82 @@ final class CallManager: NSObject {
             if let error {
                 DispatchQueue.main.async { self?.ownMuteActions.remove(action.uuid) }
                 print("[callkit] set muted failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    // MARK: - Channel voice
+
+    /// Starts the channel call, or renames the one running (a move or a channel switch).
+    func startOrRenameChannelCall(name: String, muted: Bool) {
+        if let uuid = channelCall {
+            let update = CXCallUpdate()
+            update.localizedCallerName = name
+            update.remoteHandle = CXHandle(type: .generic, value: name)
+            provider.reportCall(with: uuid, updated: update)
+            setChannelCallMuted(muted)
+            return
+        }
+        let uuid = UUID()
+        channelCall = uuid
+        channelCallMuted = false
+        configureAudioSessionForCall()
+        let start = CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: name))
+        start.isVideo = false
+        start.contactIdentifier = name
+        // The start alone: a mute in the same transaction was refused (requestTransaction error 4,
+        // measured 2026-12-11); it follows once the call exists.
+        callController.request(CXTransaction(action: start)) { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self, self.channelCall == uuid else { return }
+                if let error {
+                    print("[callkit] channel call not started: \(error.localizedDescription)")
+                    self.channelCall = nil
+                    self.onChannelCallRefused?()
+                    return
+                }
+                let update = CXCallUpdate()
+                update.localizedCallerName = name
+                update.remoteHandle = CXHandle(type: .generic, value: name)
+                update.hasVideo = false
+                // Holding is not implemented (see reportIncomingCall).
+                update.supportsHolding = false
+                update.supportsGrouping = false
+                update.supportsUngrouping = false
+                update.supportsDTMF = false
+                self.provider.reportCall(with: uuid, updated: update)
+                self.provider.reportOutgoingCall(with: uuid, startedConnectingAt: nil)
+                self.provider.reportOutgoingCall(with: uuid, connectedAt: nil)
+                self.setChannelCallMuted(muted)
+            }
+        }
+    }
+
+    /// The app left the channel: CallKit ends the call without reporting it back.
+    func endChannelCall() {
+        guard let uuid = channelCall else { return }
+        channelCall = nil
+        endingInApp.insert(uuid)
+        callController.request(CXTransaction(action: CXEndCallAction(call: uuid))) { [weak self] error in
+            guard let error else { return }
+            print("[callkit] channel call end failed: \(error.localizedDescription)")
+            DispatchQueue.main.async {
+                guard let self, self.endingInApp.remove(uuid) != nil else { return }
+                self.provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
+            }
+        }
+    }
+
+    /// Mirrors the app's mic switch onto the channel call.
+    func setChannelCallMuted(_ muted: Bool) {
+        guard let uuid = channelCall, channelCallMuted != muted else { return }
+        channelCallMuted = muted
+        let action = CXSetMutedCallAction(call: uuid, muted: muted)
+        ownMuteActions.insert(action.uuid)
+        callController.request(CXTransaction(action: action)) { [weak self] error in
+            if let error {
+                DispatchQueue.main.async { self?.ownMuteActions.remove(action.uuid) }
+                print("[callkit] channel call mute failed: \(error.localizedDescription)")
             }
         }
     }
@@ -272,6 +366,11 @@ extension CallManager: CXProviderDelegate {
         bufferedMuted.removeAll()
         bufferedReported.removeAll()
         onProviderReset?()
+        if channelCall != nil {
+            channelCall = nil
+            onChannelCallEndedBySystem?()
+        }
+        channelAudioActive = false
         for callId in ended {
             onEndedBySystem?(callId)
             CallAudioSession.callKitCallEnded(callId: callId)
@@ -281,6 +380,12 @@ extension CallManager: CXProviderDelegate {
                 bufferedEnded.append(callId)
             }
         }
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
+        // Only the channel call is started through CallKit; the category is set, the system activates.
+        if action.callUUID == channelCall { configureAudioSessionForCall() }
+        action.fulfill()
     }
 
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
@@ -296,7 +401,13 @@ extension CallManager: CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
-        if endingInApp.remove(action.callUUID) != nil {
+        if endingInApp.contains(action.callUUID), calls[action.callUUID] == nil {
+            // The app ended its channel call.
+            endingInApp.remove(action.callUUID)
+        } else if action.callUUID == channelCall {
+            channelCall = nil
+            onChannelCallEndedBySystem?()
+        } else if endingInApp.remove(action.callUUID) != nil {
             forgetCall(action.callUUID)
         } else if let callId = calls[action.callUUID] {
             onEndedBySystem?(callId)
@@ -315,6 +426,12 @@ extension CallManager: CXProviderDelegate {
             action.fulfill()
             return
         }
+        if action.callUUID == channelCall {
+            channelCallMuted = action.isMuted
+            onChannelCallMutedBySystem?(action.isMuted)
+            action.fulfill()
+            return
+        }
         mutedState[action.callUUID] = action.isMuted
         if let callId = calls[action.callUUID] {
             onMutedBySystem?(callId, action.isMuted)
@@ -327,11 +444,23 @@ extension CallManager: CXProviderDelegate {
         action.fulfill()
     }
 
+    // A DM call ends channel voice before it starts, so a session belongs to the channel call only
+    // while one is running and no DM call is.
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+        if channelCall != nil, calls.isEmpty {
+            channelAudioActive = true
+            onChannelCallAudio?(true)
+            return
+        }
         CallAudioSession.callKitDidActivate(audioSession)
     }
 
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        if channelAudioActive {
+            channelAudioActive = false
+            onChannelCallAudio?(false)
+            return
+        }
         CallAudioSession.callKitDidDeactivate(audioSession)
     }
 }

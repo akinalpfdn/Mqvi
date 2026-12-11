@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import CryptoKit
 import Capacitor
 import LiveKit
 import UIKit
@@ -25,7 +26,8 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         CAPPluginMethod(name: "setScreenShareLayout", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hideScreenShares", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getScreenShares", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "getScreenShareStats", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "getScreenShareStats", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setCallName", returnType: CAPPluginReturnPromise)
     ]
 
     /// utils/constants.ts SCREEN_SHARE_IDENTITY_SUFFIX: a phone's share joins as `{userId}_ss`.
@@ -52,6 +54,12 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     private var joiningRoom: Room?
     /// Main actor only. The last move followed. The server numbers moves from its start time, so this only grows.
     private var lastMoveSeq = 0
+    /// Main actor only. The current room's E2EE passphrase: the key a move's sealed target passphrase opens with.
+    private var roomPassphrase: String?
+    /// Main actor only. The channel's name, as CallKit shows the call (setCallName, or a move's target).
+    private var callName = "mqvi"
+    /// Main actor only. Gives the engine back to the SDK if CallKit never activates the session.
+    private var callKitFallback: Task<Void, Never>?
     private var watchedShares: Set<String> = []
     /// Main actor only. The shares last sent to the page, and the watched shares' video by user.
     private var screenShares: [[String: String]] = []
@@ -61,6 +69,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     private var isInForeground = true
 
     override public func load() {
+        wireChannelCall()
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.setInForeground(true) }
@@ -112,8 +121,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             await existing.disconnect()
         }
 
+        startChannelCall(muted: isMuted)
         let room = Room(delegate: self)
         self.room = room
+        roomPassphrase = e2eePassphrase
         self.isDeafened = isDeafened
         micWanted = !isMuted
         connectingRoom = room
@@ -143,6 +154,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             if !replaced {
                 self.room = nil
                 forgetScreenShares()
+                endChannelCall()
             }
             // A room that connected and then failed must not stay connected with nobody owning it.
             await room.disconnect()
@@ -154,12 +166,120 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Disconnect from the LiveKit room.
     @objc func disconnect(_ call: CAPPluginCall) {
         Task { @MainActor in
+            self.endChannelCall()
             if let room = self.room {
                 self.room = nil
                 self.forgetScreenShares()
                 await room.disconnect()
             }
             call.resolve(["disconnected": true])
+        }
+    }
+
+    /// The channel's name, for the call CallKit shows. Expects: { name: string }
+    @objc func setCallName(_ call: CAPPluginCall) {
+        guard let name = call.getString("name"), !name.isEmpty else {
+            call.reject("name is required")
+            return
+        }
+        Task { @MainActor in
+            self.callName = name
+            if CallManager.shared.channelCall != nil {
+                CallManager.shared.startOrRenameChannelCall(name: name, muted: !self.micWanted)
+            }
+            call.resolve()
+        }
+    }
+
+    // MARK: - CallKit
+
+    /// iOS suspends an app in the background once nothing plays or records — alone in a channel with the
+    /// mic off, 20 s after leaving the screen (measured 2026-12-11) — and the call drops. Shown to CallKit
+    /// as a call, it stays. CallKit owns the audio session then: the SDK's own session handling is off,
+    /// and its engine waits for the session CallKit activates (LiveKit Docs/audio.md).
+    private func wireChannelCall() {
+        let calls = CallManager.shared
+        calls.onChannelCallAudio = { [weak self] active in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.callKitFallback?.cancel()
+                self.callKitFallback = nil
+                do {
+                    try AudioManager.shared.setEngineAvailability(active ? .default : .none)
+                } catch {
+                    print("[NativeVoice] engine availability not changed: \(error.localizedDescription)")
+                }
+            }
+        }
+        calls.onChannelCallRefused = { [weak self] in
+            Task { @MainActor [weak self] in self?.giveEngineBackToSDK() }
+        }
+        calls.onChannelCallEndedBySystem = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                // The page may be asleep: the call ends here, and the page leaves the channel when it can.
+                self.giveEngineBackToSDK()
+                if let room = self.room {
+                    self.room = nil
+                    self.forgetScreenShares()
+                    await room.disconnect()
+                }
+                self.notifyListeners("nativeVoiceEndedBySystem", data: [:])
+            }
+        }
+        calls.onChannelCallMutedBySystem = { [weak self] muted in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.micWanted = !muted
+                if let room = self.room, self.connectingRoom !== room {
+                    do {
+                        try await room.localParticipant.setMicrophone(enabled: !muted)
+                    } catch {
+                        print("[NativeVoice] mute from the call screen failed: \(error.localizedDescription)")
+                    }
+                }
+                self.notifyListeners("nativeVoiceMutedBySystem", data: ["muted": muted])
+            }
+        }
+    }
+
+    /// Starts the CallKit call for a join, or renames it for a move or a switch.
+    @MainActor
+    private func startChannelCall(muted: Bool) {
+        if CallManager.shared.channelCall == nil {
+            AudioManager.shared.audioSession.isAutomaticConfigurationEnabled = false
+            do {
+                try AudioManager.shared.setEngineAvailability(.none)
+            } catch {
+                print("[NativeVoice] engine not held for CallKit: \(error.localizedDescription)")
+            }
+            callKitFallback?.cancel()
+            callKitFallback = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 3_000_000_000) // cancelled: the session came
+                guard let self, !Task.isCancelled else { return }
+                print("[NativeVoice] CallKit did not activate the session; the SDK runs the audio")
+                self.giveEngineBackToSDK()
+            }
+        }
+        CallManager.shared.startOrRenameChannelCall(name: callName, muted: muted)
+    }
+
+    @MainActor
+    private func endChannelCall() {
+        CallManager.shared.endChannelCall()
+        giveEngineBackToSDK()
+    }
+
+    /// The SDK's own session handling, as without CallKit.
+    @MainActor
+    private func giveEngineBackToSDK() {
+        callKitFallback?.cancel()
+        callKitFallback = nil
+        AudioManager.shared.audioSession.isAutomaticConfigurationEnabled = true
+        do {
+            try AudioManager.shared.setEngineAvailability(.default)
+        } catch {
+            print("[NativeVoice] engine availability not restored: \(error.localizedDescription)")
         }
     }
 
@@ -179,6 +299,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 return
             }
             self.micWanted = enabled
+            CallManager.shared.setChannelCallMuted(!enabled)
             if self.connectingRoom === room {
                 call.resolve(["micEnabled": enabled])
                 return
@@ -561,8 +682,12 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             print("[NativeVoice] move ignored: sent by a participant, not the server")
             return
         }
-        guard let move = VoiceMove(data) else {
+        guard let parsed = VoiceMove(data) else {
             print("[NativeVoice] move ignored: not understood")
+            return
+        }
+        guard let move = parsed.withPassphrase(from: roomPassphrase) else {
+            print("[NativeVoice] move ignored: its passphrase does not open with this room's")
             return
         }
         guard move.seq > lastMoveSeq else { return }
@@ -571,6 +696,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             return
         }
         lastMoveSeq = move.seq
+        if !move.channelName.isEmpty { callName = move.channelName }
         print("[NativeVoice] following move seq=\(move.seq) to channel \(move.channelId)")
         Task { @MainActor [weak self] in
             guard let self, room === self.room else { return } // left or replaced meanwhile
@@ -610,10 +736,13 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 }
 
 /// A move to another voice channel as the server hands it over (moveHandoverMessage): everything
-/// needed to join the target while the page sleeps. Mirrors Android's VoiceMove.kt.
+/// needed to join the target while the page sleeps. Mirrors Android's VoiceMove.kt. The target's E2EE
+/// passphrase comes sealed (e2eeSealed): the message passes through the SFU.
 private struct VoiceMove: CustomStringConvertible {
     /// server MoveHandoverTopic.
     static let topic = "mqvi.voice.move"
+    /// server moveHandoverVersion.
+    static let version = 2
 
     let seq: Int
     let channelId: String
@@ -622,12 +751,14 @@ private struct VoiceMove: CustomStringConvertible {
     let channelName: String
     let url: String
     let token: String
-    let e2eePassphrase: String?
+    let e2eeSealed: String?
+    /// The target's passphrase, once opened with withPassphrase(from:).
+    private(set) var e2eePassphrase: String?
 
-    /// Nil for anything that is not a complete version-1 move.
+    /// Nil for anything that is not a complete move of this version.
     init?(_ data: Data) {
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], // not JSON: not a move
-              (json["v"] as? Int) == 1,
+              (json["v"] as? Int) == Self.version,
               let seq = json["seq"] as? Int, seq > 0,
               let channelId = json["channel_id"] as? String, !channelId.isEmpty,
               let url = json["url"] as? String, !url.isEmpty,
@@ -638,7 +769,19 @@ private struct VoiceMove: CustomStringConvertible {
         channelName = json["channel_name"] as? String ?? ""
         self.url = url
         self.token = token
-        e2eePassphrase = (json["e2ee_passphrase"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        e2eeSealed = (json["e2ee_sealed"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// This move with the target's passphrase opened with the old room's, which this engine holds and the
+    /// SFU never sees; nil when a sealed passphrase does not open (not the room we are in, or tampered).
+    func withPassphrase(from oldPassphrase: String?) -> VoiceMove? {
+        guard let sealed = e2eeSealed else { return self }
+        guard let oldPassphrase,
+              let opened = MovePassphrase.open(sealedHex: sealed, oldPassphrase: oldPassphrase, channelId: channelId)
+        else { return nil }
+        var move = self
+        move.e2eePassphrase = opened
+        return move
     }
 
     /// What the page's move events name.
@@ -646,6 +789,40 @@ private struct VoiceMove: CustomStringConvertible {
         ["channelId": channelId, "serverId": serverId, "channelName": channelName, "seq": seq]
     }
 
-    // The token is a credential: kept out of logs.
+    // The token and the passphrase are credentials: kept out of logs.
     var description: String { "VoiceMove(seq: \(seq), channelId: \(channelId))" }
 }
+
+// MARK: - move-seal (checked against the server's vector by scripts/check-move-seal.sh)
+
+/// Opens what server sealMovePassphrase seals: HKDF-SHA256 (empty salt, info "mqvi.voice.move.v2") of
+/// the old room's passphrase → AES-256-GCM key; hex of nonce ‖ ciphertext ‖ tag; the channel id authenticated.
+enum MovePassphrase {
+    static func open(sealedHex: String, oldPassphrase: String, channelId: String) -> String? {
+        guard let sealed = bytes(fromHex: sealedHex), sealed.count >= 12 + 16 else { return nil }
+        let key = HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: Data(oldPassphrase.utf8)),
+            info: Data("mqvi.voice.move.v2".utf8),
+            outputByteCount: 32
+        )
+        guard let box = try? AES.GCM.SealedBox(combined: sealed), // malformed: not ours
+              let plain = try? AES.GCM.open(box, using: key, authenticating: Data(channelId.utf8)) // wrong key or channel
+        else { return nil }
+        return String(data: plain, encoding: .utf8)
+    }
+
+    private static func bytes(fromHex hex: String) -> Data? {
+        guard hex.count % 2 == 0 else { return nil }
+        var out = Data(capacity: hex.count / 2)
+        var index = hex.startIndex
+        while index < hex.endIndex {
+            let next = hex.index(index, offsetBy: 2)
+            guard let byte = UInt8(hex[index..<next], radix: 16) else { return nil }
+            out.append(byte)
+            index = next
+        }
+        return out
+    }
+}
+
+// MARK: - move-seal end

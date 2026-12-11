@@ -191,6 +191,12 @@ interface NativeVoicePluginInterface {
   addListener(event: "nativeVoiceActiveSpeakers", handler: (data: { userIds: string[] }) => void): Promise<{ remove: () => void }>;
   /** Every screen share published in the room, sent whole on every change. */
   addListener(event: "nativeVoiceScreenShares", handler: (data: { shares: NativeScreenShare[] }) => void): Promise<{ remove: () => void }>;
+  /** iOS only: the channel's name, for the call CallKit shows while in voice. */
+  setCallName(opts: { name: string }): Promise<void>;
+  /** iOS: the call was ended on the system call screen; the engine has left the room. */
+  addListener(event: "nativeVoiceEndedBySystem", handler: () => void): Promise<{ remove: () => void }>;
+  /** iOS: muted or unmuted on the system call screen; the engine's microphone already follows. */
+  addListener(event: "nativeVoiceMutedBySystem", handler: (data: { muted: boolean }) => void): Promise<{ remove: () => void }>;
   /** The server moved this call and the engine followed it by itself: it is in the target's room now. */
   addListener(event: "nativeVoiceMoved", handler: (data: NativeVoiceMoved) => void): Promise<{ remove: () => void }>;
   /** The server moved this call and the engine could not join the target: the call is down. */
@@ -324,6 +330,26 @@ export async function onNativeVoiceActiveSpeakers(handler: (userIds: string[]) =
 export async function onNativeVoiceDisconnected(handler: (error: string) => void): Promise<() => void> {
   if (!usesNativeVoice()) return () => {};
   const listener = await NativeVoice.addListener("nativeVoiceDisconnected", (data) => handler(data.error));
+  return () => listener.remove();
+}
+
+/** iOS: names the call CallKit shows for channel voice. */
+export async function nativeVoiceSetCallName(name: string): Promise<void> {
+  if (!usesNativeVoice() || getCapacitorPlatform() !== "ios") return;
+  await NativeVoice.setCallName({ name });
+}
+
+/** iOS: the call was ended on the system call screen (lock screen, an incoming call's End & Accept). */
+export async function onNativeVoiceEndedBySystem(handler: () => void): Promise<() => void> {
+  if (!usesNativeVoice()) return () => {};
+  const listener = await NativeVoice.addListener("nativeVoiceEndedBySystem", handler);
+  return () => listener.remove();
+}
+
+/** iOS: muted or unmuted on the system call screen. */
+export async function onNativeVoiceMutedBySystem(handler: (muted: boolean) => void): Promise<() => void> {
+  if (!usesNativeVoice()) return () => {};
+  const listener = await NativeVoice.addListener("nativeVoiceMutedBySystem", (data) => handler(data.muted));
   return () => listener.remove();
 }
 

@@ -26,6 +26,8 @@ vi.mock("../../utils/nativePlugins", () => ({
   onNativeVoiceDisconnected: vi.fn(async () => () => {}),
   onNativeVoiceMoved: vi.fn(async () => () => {}),
   onNativeVoiceMoveFailed: vi.fn(async () => () => {}),
+  onNativeVoiceEndedBySystem: vi.fn(async () => () => {}),
+  onNativeVoiceMutedBySystem: vi.fn(async () => () => {}),
 }));
 vi.mock("../../utils/voiceConnectWatch", () => ({
   VOICE_CONNECT_FAILURE: "voice_connect_failure",

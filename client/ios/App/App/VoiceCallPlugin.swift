@@ -1,9 +1,8 @@
 import Foundation
 import Capacitor
 
-/// Capacitor plugin to manage background voice call state on iOS.
-/// Background keep-alive is now handled by @anuradev/capacitor-background-mode plugin.
-/// This plugin remains for API parity with Android's foreground service.
+/// API parity with Android's foreground service. iOS keeps channel voice alive in the background by
+/// showing it to CallKit as a call (NativeVoicePlugin), not through this plugin.
 @objc(VoiceCallPlugin)
 public class VoiceCallPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "VoiceCallPlugin"

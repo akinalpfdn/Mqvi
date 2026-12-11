@@ -43,6 +43,8 @@ import {
   onNativeVoiceDisconnected,
   onNativeVoiceMoved,
   onNativeVoiceMoveFailed,
+  onNativeVoiceEndedBySystem,
+  onNativeVoiceMutedBySystem,
 } from "../../utils/nativePlugins";
 import { VOICE_CONNECT_FAILURE, watchVoiceConnect, type VoiceConnectWatch } from "../../utils/voiceConnectWatch";
 import { errorReporting } from "../../errorReporting";
@@ -55,6 +57,15 @@ import { isCapacitor } from "../../utils/constants";
 /** Re-registers this app's call after a drop: never takes a call another app of the user holds. */
 function sendReassert(channelId: string) {
   sendVoiceJoin(useVoiceStore.getState()._wsSend, channelId, reassertIntent());
+}
+
+/** The system call screen's mute: the app's switch follows it, and the server is told, as a tap on the mic would. */
+function followSystemMute(muted: boolean) {
+  const store = useVoiceStore.getState();
+  if (store.isMuted === muted) return;
+  store.toggleMute();
+  const { isMuted, isDeafened, _wsSend } = useVoiceStore.getState();
+  _wsSend?.("voice_state_update_request", { is_muted: isMuted, is_deafened: isDeafened });
 }
 
 /** Gives a call up for good after a drop, and tells the server so others stop seeing the user in it. */
@@ -361,11 +372,17 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     // The engine follows a server move by itself (it may be the only part awake); the page catches up.
     void onNativeVoiceMoved((move) => adoptNativeVoiceMove(move, sendReassert)).then(keep);
     void onNativeVoiceMoveFailed((move) => nativeVoiceMoveFailed(move, sendReassert)).then(keep);
+    // iOS shows channel voice to CallKit as a call: its screen can end it or mute it.
+    void onNativeVoiceEndedBySystem(() => {
+      const channelId = useVoiceStore.getState().currentVoiceChannelId;
+      if (channelId) dropCallForGood(channelId, leaveVoiceChannel);
+    }).then(keep);
+    void onNativeVoiceMutedBySystem(followSystemMute).then(keep);
     return () => {
       cancelled = true;
       disposers.forEach((dispose) => dispose());
     };
-  }, [isNativeVoice, isInVoice, handleNativeDisconnected]);
+  }, [isNativeVoice, isInVoice, handleNativeDisconnected, leaveVoiceChannel]);
 
   const handleError = useCallback(
     (err: Error) => {
