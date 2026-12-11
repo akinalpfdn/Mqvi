@@ -18,7 +18,7 @@ import type { TrackProcessor, AudioProcessorOptions } from "livekit-client";
 
 import vadGateWorkletPath from "./vadGateWorklet.js?url";
 import { sensitivityToThreshold } from "./micSensitivity";
-import { restartOnOwnContext } from "./restartOnOwnContext";
+import { rebuildProcessor } from "./rebuildProcessor";
 
 /** What both engine nodes offer: an AudioWorkletNode that owns wasm memory it must release. */
 export type DenoiseEngineNode = AudioWorkletNode & { destroy(): void };
@@ -58,8 +58,6 @@ export abstract class DenoiseProcessorBase
   private engineNode: DenoiseEngineNode | null = null;
   private vadGateNode: AudioWorkletNode | null = null;
   private destinationNode: MediaStreamAudioDestinationNode | null = null;
-  /** The context init built on: LiveKit's restart passes none (see restart). */
-  private context: AudioContext | null = null;
 
   private initialSensitivity: number;
   private initialInputVolume: number;
@@ -92,7 +90,6 @@ export abstract class DenoiseProcessorBase
   /** Called by LiveKit through `LocalAudioTrack.setProcessor()`. */
   async init(opts: AudioProcessorOptions): Promise<void> {
     const { audioContext, track } = opts;
-    this.context = audioContext;
 
     const [wasmBinary] = await Promise.all([
       this.prepareEngine(audioContext),
@@ -134,9 +131,9 @@ export abstract class DenoiseProcessorBase
     this.processedTrack = this.destinationNode.stream.getAudioTracks()[0];
   }
 
-  /** Rebuilds the graph on LiveKit's new capture track, on this processor's own context (see restartOnOwnContext). */
+  /** Rebuilds the graph on LiveKit's new capture track or audio context. */
   async restart(opts: AudioProcessorOptions): Promise<void> {
-    await restartOnOwnContext(this, opts, this.context);
+    await rebuildProcessor(this, opts);
   }
 
   /** Updates the gate threshold. Safe while the processor is inactive. */

@@ -11,10 +11,10 @@ type MicState = {
  * Whether to receive a participant's mic at all.
  *
  * Deafen and a volume of 0 — local mute is one — refuse the subscription instead of playing it at
- * 0: a freshly subscribed track starts on a new gain node at full volume, and livekit-client never
- * carries a stored volume of 0 over to it (it tests `if (this.elementVolume)`), so the 0 only lands
- * on a later setVolume and then fades in over ~0.3s. That was a second of a muted person's voice on
- * every join.
+ * 0: a freshly subscribed track has no stored volume and starts on a new gain node at full volume,
+ * and even a stored 0 reaches that node through `setTargetAtTime(0, 0, 0.1)`, a ~0.3s fade from full
+ * (livekit-client 2.26.3, RemoteAudioTrack.connectWebAudio). That was a second of a muted person's
+ * voice on every join. Not receiving them also saves the bandwidth.
  */
 export function shouldReceiveMic(state: MicState, identity: string): boolean {
   return (
