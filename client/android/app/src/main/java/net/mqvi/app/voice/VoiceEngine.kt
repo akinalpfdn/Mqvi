@@ -65,6 +65,15 @@ class VoiceEngine(
          * [initRenderer], and let go of them on null: their GL context goes with the room.
          */
         fun onScreenShareVideo(userId: String, track: VideoTrack?)
+
+        /** The server moved us and this engine followed by itself: the call is in [channelId]'s room now. */
+        fun onMoved(channelId: String, seq: Long)
+
+        /**
+         * The server moved us but the target room could not be joined: the call is down. The page's
+         * own move path (the force-move event) is what is left.
+         */
+        fun onMoveFailed(channelId: String, seq: Long, error: String)
     }
 
     /** A screen share in the room; [userId] is the sharer's, with a `{id}_ss` helper resolved. */
@@ -84,6 +93,11 @@ class VoiceEngine(
     // The room whose connect() is still running: a mic switch meanwhile is only recorded, and
     // connect publishes what is wanted once it is in.
     private var connecting: Room? = null
+    // The room whose connect() has not returned, publishing included: a move then would release it
+    // under its own setup, so it is left to the page's move path.
+    private var joining: Room? = null
+    // The last move followed. The server numbers moves from its start time, so this only grows.
+    private var lastMoveSeq = 0L
 
     // The page's watch list, by user id. Kept across rooms like the gains.
     private var watchedShares: Set<String> = emptySet()
@@ -122,6 +136,7 @@ class VoiceEngine(
         this.isDeafened = isDeafened
         micWanted = !isMuted
         connecting = newRoom
+        joining = newRoom
         roomEvents = scope.launch { newRoom.events.collect { event -> onRoomEvent(newRoom, event) } }
         try {
             // Subscriptions are explicit, as on the web: microphones always (unless deafened), screen
@@ -141,6 +156,8 @@ class VoiceEngine(
             if (connecting === newRoom) connecting = null
             if (room === newRoom) releaseRoom()
             throw e
+        } finally {
+            if (joining === newRoom) joining = null
         }
     }
 
@@ -308,6 +325,7 @@ class VoiceEngine(
             is RoomEvent.ParticipantDisconnected -> publishScreenShares(eventRoom)
             is RoomEvent.ParticipantPermissionsChanged ->
                 if (event.participant === eventRoom.localParticipant) restoreMic(eventRoom, event.newPermissions)
+            is RoomEvent.DataReceived -> if (event.topic == VoiceMove.TOPIC) onMoveMessage(eventRoom, event)
             is RoomEvent.Disconnected -> {
                 room = null
                 // Room.events never completes: left running, this collector would hold the old
@@ -322,6 +340,44 @@ class VoiceEngine(
                 events?.cancel()
             }
             else -> Unit
+        }
+    }
+
+    /**
+     * Follows a move the server handed over in this room. Only the server may send one: a member's
+     * packet carries its identity (stamped by the SFU), and a move from a member could send our
+     * microphone to a room of its choosing.
+     */
+    private fun onMoveMessage(eventRoom: Room, event: RoomEvent.DataReceived) {
+        if (event.participant != null || !event.participantIdentity.isNullOrEmpty()) {
+            Log.w(TAG, "move ignored: sent by ${event.participantIdentity}, not the server")
+            return
+        }
+        val move = VoiceMove.parse(event.data)
+        if (move == null) {
+            Log.w(TAG, "move ignored: not understood")
+            return
+        }
+        if (move.seq <= lastMoveSeq) return
+        if (joining === eventRoom) {
+            Log.w(TAG, "move ignored: the room is still being joined; seq=${move.seq}")
+            return
+        }
+        lastMoveSeq = move.seq
+        Log.i(TAG, "following move seq=${move.seq} to channel ${move.channelId}")
+        // Not from inside this room's own event collection: connect() releases the room first.
+        scope.launch {
+            if (room !== eventRoom) return@launch // left or replaced meanwhile
+            try {
+                // The switches as they are now, not when the message arrived.
+                connect(move.url, move.token, !micWanted, isDeafened, move.e2eePassphrase)
+                listener.onMoved(move.channelId, move.seq)
+            } catch (e: CancellationException) {
+                // The page connected or left meanwhile: that is the call now.
+            } catch (e: Exception) {
+                Log.w(TAG, "move to channel ${move.channelId} failed: ${e.javaClass.simpleName}")
+                listener.onMoveFailed(move.channelId, move.seq, e.message ?: e.javaClass.simpleName)
+            }
         }
     }
 
