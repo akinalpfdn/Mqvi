@@ -24,7 +24,8 @@ if [ -f livekit.yaml ] && [ ! -x ./livekit-server ]; then
         aarch64|arm64) LK_ARCH="arm64" ;;
         *) echo "[bootstrap] Unsupported architecture: $ARCH"; exit 1 ;;
     esac
-    LK_VERSION="v1.9.12"
+    # Tested LiveKit release; every pin is listed in deploy/livekit-upgrade.md and moves together.
+    LK_VERSION="v1.14.0"
     LK_URL="https://github.com/livekit/livekit/releases/download/${LK_VERSION}/livekit_${LK_VERSION#v}_linux_${LK_ARCH}.tar.gz"
     echo "[bootstrap] Downloading: $LK_URL"
     curl -fsSL "$LK_URL" | tar xz livekit-server

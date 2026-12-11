@@ -45,13 +45,14 @@ if (Test-Path $binaryPath) {
 } else {
     Write-Host "  Downloading LiveKit binary from GitHub..." -ForegroundColor Yellow
 
-    # Find download URL from latest release
-    $releaseInfo = Invoke-RestMethod -Uri "https://api.github.com/repos/livekit/livekit/releases/latest" -TimeoutSec 15
+    # Pinned rather than the newest release: a release we have not tested never reaches a
+    # self-hoster. Every pin is listed in deploy/livekit-upgrade.md and moves together.
+    $releaseInfo = Invoke-RestMethod -Uri "https://api.github.com/repos/livekit/livekit/releases/tags/v1.14.0" -TimeoutSec 15
     $version = $releaseInfo.tag_name
     $asset = $releaseInfo.assets | Where-Object { $_.name -match "windows_amd64\.zip$" } | Select-Object -First 1
 
     if (-not $asset) {
-        Write-Host "  Could not find Windows binary in latest release ($version)." -ForegroundColor Red
+        Write-Host "  Could not find a Windows binary in release $version." -ForegroundColor Red
         Write-Host "  Download manually from: https://github.com/livekit/livekit/releases" -ForegroundColor Yellow
         exit 1
     }

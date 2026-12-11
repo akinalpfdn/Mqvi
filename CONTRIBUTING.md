@@ -254,10 +254,17 @@ Voice and video require a running LiveKit server. Without it, the app works fine
 
 **Quick local setup:**
 
+Use the LiveKit release the project is tested against (v1.14.0; every pin is listed in
+`deploy/livekit-upgrade.md` under "Version pins"):
+
 ```bash
-# Download LiveKit binary
-# Linux/macOS:
-curl -sSL https://get.livekit.io | bash
+# Linux:
+ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+curl -fsSL "https://github.com/livekit/livekit/releases/download/v1.14.0/livekit_1.14.0_linux_${ARCH}.tar.gz" | tar xz livekit-server
+
+# macOS: LiveKit publishes no macOS binary for this release. Run the pinned image instead:
+docker compose -f docker-compose.dev.yml up livekit
+# (`brew install livekit` also works, but installs whatever Homebrew has, not the tested version.)
 
 # Or use the project's setup script:
 # Linux:

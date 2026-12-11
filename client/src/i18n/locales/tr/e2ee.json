@@ -94,5 +94,6 @@
   "recoveryPromptSetPassword": "Kurtarma Parolası Belirle",
   "recoveryPromptContinueNewKeys": "Yeni Anahtarlarla Devam Et",
   "recoveryPromptDismiss": "Daha Sonra",
-  "editAttachmentKeysMissing": "Bu mesajın ekleri bu cihazda okunamıyor; burada düzenlemek ekleri herkes için bozar."
+  "editAttachmentKeysMissing": "Bu mesajın ekleri bu cihazda okunamıyor; burada düzenlemek ekleri herkes için bozar.",
+  "voiceDecryptFailedFor": "{{name}} kişisinin sesi çözülemedi"
 }

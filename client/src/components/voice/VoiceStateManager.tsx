@@ -39,6 +39,8 @@ import { useSavedAudioDevices } from "../../hooks/useSavedAudioDevices";
 import { setMicrophoneEnabled } from "../../audio/setMicrophoneEnabled";
 import { useMicTrace } from "../../hooks/useMicTrace";
 import { useSilentCaptureRestart } from "../../hooks/useSilentCaptureRestart";
+import { useRecoverUndecryptableTracks } from "../../hooks/useRecoverUndecryptableTracks";
+import { readRoomRtt } from "../../utils/roomRtt";
 import { isElectron, isCapacitor, resolveUserId } from "../../utils/constants";
 import { announceShare, reportShareStoppedItself } from "../../utils/sharePresence";
 import * as voiceApi from "../../api/voice";
@@ -501,6 +503,7 @@ function VoiceStateManager() {
   useSavedAudioDevices(room, localParticipant, inputDevice, outputDevice);
   useMicTrace(room, localParticipant);
   useSilentCaptureRestart(room, localParticipant);
+  useRecoverUndecryptableTracks(room);
 
   // RTT polling: try signaling RTT first, fall back to WebRTC stats ICE candidate-pair
   useEffect(() => {
@@ -510,30 +513,8 @@ function VoiceStateManager() {
     async function pollRtt() {
       if (cancelled) return;
       try {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const engine = (room as any).engine;
-
-        const signalRtt = engine?.client?.rtt as number | undefined;
-        if (typeof signalRtt === "number" && signalRtt > 0) {
-          useVoiceStore.getState().setRtt(Math.round(signalRtt));
-          return;
-        }
-
-        const pc = engine?.pcManager?.subscriber?.pc as RTCPeerConnection | undefined;
-        if (!pc) return;
-        const stats = await pc.getStats();
-        if (cancelled) return;
-
-        stats.forEach((report: Record<string, unknown>) => {
-          if (
-            report.type === "candidate-pair" &&
-            report.nominated === true &&
-            typeof report.currentRoundTripTime === "number" &&
-            report.currentRoundTripTime > 0
-          ) {
-            useVoiceStore.getState().setRtt(Math.round((report.currentRoundTripTime as number) * 1000));
-          }
-        });
+        const rtt = await readRoomRtt(room);
+        if (!cancelled && rtt !== null) useVoiceStore.getState().setRtt(rtt);
       } catch {
         // engine/client not ready yet
       }

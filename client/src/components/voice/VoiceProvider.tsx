@@ -375,19 +375,6 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     [t]
   );
 
-  // SFrame E2EE error (passphrase mismatch, worker failure, etc.)
-  const handleEncryptionError = useCallback(
-    (err: Error) => {
-      console.error("[VoiceProvider] E2EE encryption error:", err);
-      useToastStore.getState().addToast(
-        "error",
-        tE2ee("voiceE2eeError"),
-        8000
-      );
-    },
-    [tE2ee]
-  );
-
   // Read once per connection. LiveKit builds a new Room whenever its options change, so a mic or
   // share-quality change mid-call used to drop the whole call: the mic now moves with
   // switchActiveDevice (useSavedAudioDevices), and share encoding is given per share.
@@ -443,7 +430,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
       onConnected={handleConnected}
       onDisconnected={handleDisconnected}
       onError={handleError}
-      onEncryptionError={handleEncryptionError}
+      // Encryption errors are logged, recovered and toasted in one place: useRecoverUndecryptableTracks.
       style={{ display: "contents" }}
     >
       {isConnected && !isNativeVoice && <RoomAudioRenderer />}
