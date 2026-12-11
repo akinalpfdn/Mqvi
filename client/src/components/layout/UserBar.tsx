@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { useAuthStore } from "../../stores/authStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useSettingsStore } from "../../stores/settingsStore";
-import { useChannelStore } from "../../stores/channelStore";
+import { channelNameIn, useChannelStore } from "../../stores/channelStore";
 import { useServerStore } from "../../stores/serverStore";
 import Avatar from "../shared/Avatar";
 import MemberCard from "../members/MemberCard";
@@ -97,9 +97,7 @@ function UserBar({
   // Connected voice channel name
   const categories = useChannelStore((s) => s.categories);
   const activeServer = useServerStore((s) => s.activeServer);
-  const voiceChannelName = isInVoice
-    ? categories.flatMap((cg) => cg.channels).find((ch) => ch.id === currentVoiceChannelId)?.name
-    : undefined;
+  const voiceChannelName = channelNameIn(categories, currentVoiceChannelId);
 
   // Own profile card state
   const userRowRef = useRef<HTMLDivElement>(null);

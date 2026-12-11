@@ -255,4 +255,17 @@ describe("a channel switch in the mobile apps", () => {
     expect(sendVoiceLeave).not.toHaveBeenCalled();
     expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-third");
   });
+
+  // The engine followed a server move while the switch was joining: the page hears of it only after the
+  // connect is refused, and ending the call then cut a healthy engine out of the target.
+  it("should leave a connect the engine replaced with a server move to that move", async () => {
+    h.connect.mockRejectedValueOnce(Object.assign(new Error("Replaced while connecting"), { code: "replaced" }));
+    const sendVoiceLeave = vi.fn();
+
+    expect(await switchVoiceChannel("vc-new", sendVoiceLeave)).toBe("abandoned");
+
+    expect(h.announceVoiceLeave).not.toHaveBeenCalled();
+    expect(sendVoiceLeave).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-new");
+  });
 });

@@ -260,6 +260,11 @@ export async function nativeVoiceConnect(
   return result.connected;
 }
 
+/** A native connect another connect or a server move replaced: that one is the call now. */
+export function isNativeVoiceReplaced(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && err.code === "replaced";
+}
+
 /** The native voice disconnect in flight, if any; settles whether it succeeds or not. */
 let voiceReleased: Promise<void> = Promise.resolve();
 

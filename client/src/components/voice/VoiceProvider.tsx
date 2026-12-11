@@ -45,6 +45,7 @@ import {
   onNativeVoiceMoveFailed,
   onNativeVoiceEndedBySystem,
   onNativeVoiceMutedBySystem,
+  isNativeVoiceReplaced,
 } from "../../utils/nativePlugins";
 import { VOICE_CONNECT_FAILURE, watchVoiceConnect, type VoiceConnectWatch } from "../../utils/voiceConnectWatch";
 import { errorReporting } from "../../errorReporting";
@@ -342,7 +343,8 @@ function VoiceProvider({ children }: VoiceProviderProps) {
             useVoiceStore.getState().clearVoiceReconnecting();
             return true;
           })
-          .catch(() => false)
+          // Replaced by a switch or a move meanwhile: that one is the call now.
+          .catch((err: unknown) => isNativeVoiceReplaced(err) || !stillHere())
           .then((rejoined) => {
             if (rejoined) return;
             useToastStore.getState().addToast("error", t("youWereDisconnected"), 6000);

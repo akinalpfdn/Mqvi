@@ -49,7 +49,7 @@ final class CallManager: NSObject {
     /// The DM call that took it off is gone: the channel call may be shown to CallKit again.
     var onChannelCallResumable: (() -> Void)?
     /// A ringing DM call took the channel call off CallKit; it comes back when no DM call is left.
-    private var channelSuspended = false
+    private(set) var channelSuspended = false
     /// The session CallKit takes back from a suspended channel call: its deactivation is not the SDK's to act on.
     private var ignoreChannelDeactivation = false
     private var channelCallMuted = false

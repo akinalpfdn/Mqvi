@@ -186,6 +186,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		if oldChannelID == channelID && !sameApp(existing.OwnerApp, req.app) && req.intent == ws.VoiceIntentJoin {
 			wasStreaming := existing.IsStreaming
 			s.takeOverLocked(existing, req, serverID)
+			s.clearPendingJoinLocked(channelID, userID)
 			s.ackJoinLocked(serverID, req)
 			s.mu.Unlock()
 			// The new app connects under the same identity, so only the old app's share goes.
@@ -214,6 +215,8 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 			// LiveKit absence grace so a stale timestamp can't cause a short-grace
 			// reap before the client re-establishes its SFU connection.
 			delete(s.livekitAbsentSince, userID)
+			// The join landed: a move's or a reconnect's token marker has done its job here too.
+			s.clearPendingJoinLocked(channelID, userID)
 			s.ackJoinLocked(serverID, req)
 			s.mu.Unlock()
 			log.Printf("[voice] same-channel rejoin user=%s channel=%s (no broadcast)", userID, channelID)

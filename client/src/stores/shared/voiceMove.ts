@@ -1,8 +1,9 @@
 /** Following the server's move of this app's call: its `voice_force_move`, or a drop it answers with a move. */
 import { useVoiceStore, type VoiceRoomControl } from "../voiceStore";
-import { useChannelStore } from "../channelStore";
+import { channelNameIn, useChannelStore } from "../channelStore";
 import { useServerStore } from "../serverStore";
 import { useUIStore } from "../uiStore";
+import { claimVoiceCall } from "./voiceCallClaim";
 import { usesNativeVoice, type NativeVoiceMove, type NativeVoiceMoved } from "../../utils/nativePlugins";
 
 export type VoiceMoveTarget = {
@@ -81,24 +82,12 @@ export function followVoiceMove(target: VoiceMoveTarget, sendJoin: (channelId: s
   leaveAndJoin(target, sendJoin);
 }
 
-/**
- * Web and desktop: the target's token first, while the call stays in the old room; then the page's room
- * is disconnected by our own hand and reconnects with that token. The room goes through the same
- * disconnect and connect a leave and a join gave it, but the call never reads as "not in voice", so
- * the voice panel and the tabs do not close and reopen. Without a token it falls back to leaving and
- * joining, as before.
- */
+/** Web and desktop: the target's token first, then the room swapped under the call; without one, leave and join. */
 async function swapVoiceRoom(target: VoiceMoveTarget, sendJoin: (channelId: string) => void, control: VoiceRoomControl): Promise<void> {
   const before = useVoiceStore.getState();
-  const from = before.currentVoiceChannelId;
   const serverId = target.serverId ?? before.currentVoiceServerId ?? undefined;
   // A join, a leave or another move made meanwhile wins.
-  const generation = before._joinGeneration + 1;
-  useVoiceStore.setState({ _joinGeneration: generation });
-  const stillOurs = () => {
-    const now = useVoiceStore.getState();
-    return now._joinGeneration === generation && now.currentVoiceChannelId === from;
-  };
+  const { stillOurs } = claimVoiceCall();
 
   const outcome = await before.fetchVoiceToken(target.channelId, serverId);
   if (!stillOurs()) return;
@@ -167,11 +156,7 @@ function moveTarget(move: NativeVoiceMove): VoiceMoveTarget {
 }
 
 function openVoiceTab(target: VoiceMoveTarget): void {
-  const channelName = target.channelName
-    ?? useChannelStore.getState().categories
-      .flatMap((cg) => cg.channels)
-      .find((ch) => ch.id === target.channelId)?.name
-    ?? "";
+  const channelName = target.channelName ?? channelNameIn(useChannelStore.getState().categories, target.channelId) ?? "";
   const srvState = useServerStore.getState();
   const voiceSrvId = useVoiceStore.getState().currentVoiceServerId;
   const voiceSrv = srvState.servers.find((s) => s.id === voiceSrvId);

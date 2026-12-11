@@ -229,11 +229,7 @@ type VoiceCoreActions = {
   /** A rejoin's token, returned and not written (see applyVoiceToken), or why there is none. */
   /** serverId defaults to the call's own server, then the one on screen. */
   fetchVoiceToken: (channelId: string, serverId?: string) => Promise<TokenOutcome<VoiceTokenResponse>>;
-  /**
-   * The same call, now in another room: the old room's shares and watches end as on a leave, while the
-   * call itself (mute, deafen, the server's mute and deafen, its join id) carries over. Never passes
-   * through "not in voice", so nothing on screen closes and reopens.
-   */
+  /** The same call in another room, never passing through "not in voice"; the old room's shares end. */
   _moveSession: (move: VoiceSessionMove) => void;
   /** Connects with a token fetched for channelId; false when the app left or moved since. */
   applyVoiceToken: (channelId: string, token: VoiceTokenResponse) => boolean;

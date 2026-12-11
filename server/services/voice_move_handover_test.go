@@ -475,3 +475,93 @@ func TestVoiceToken_KeepsAServerMuteToItsOwnChannel(t *testing.T) {
 		t.Fatal("the muted channel's token carries no mute")
 	}
 }
+
+// Taken out of voice while the engine was on its way, the user was removed from a target room they had
+// not reached yet; the engine then joined it with the hand-over's token, unseen and still publishing.
+func TestMoveHandover_RemovesAUserTakenOutOfVoiceDuringTheGraceFromTheTarget(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 100 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	if err := svc.AdminDisconnectUser(context.Background(), "mover", "moved"); err != nil {
+		t.Fatalf("disconnect: %v", err)
+	}
+
+	waitFor(t, "the removal from B after the grace", func() bool {
+		return countIdentity(sfu.removalsIn(fixedRoomName("srv1", "ch-b")), "moved") >= 2
+	})
+}
+
+func TestMoveHandover_LeavesTheTargetRoomAloneForAUserInVoice(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 50 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	time.Sleep(4 * svc.moveHandoverGrace)
+
+	if got := sfu.removalsIn(fixedRoomName("srv1", "ch-b")); len(got) != 0 {
+		t.Fatalf("removed %v from B, where the moved user is", got)
+	}
+}
+
+// Taken out and joining the target again themselves: their own connection is left alone.
+func TestMoveHandover_LeavesAUserRejoiningTheTargetAlone(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 100 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	if err := svc.AdminDisconnectUser(context.Background(), "mover", "moved"); err != nil {
+		t.Fatalf("disconnect: %v", err)
+	}
+	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	time.Sleep(10 * time.Millisecond) // their own token comes after the hand-over's
+	if _, err := svc.GenerateToken(context.Background(), "moved", "moved", "moved", "ch-b"); err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	time.Sleep(4 * svc.moveHandoverGrace)
+
+	// The admin disconnect's own removal is the only one.
+	if got := countIdentity(sfu.removalsIn(fixedRoomName("srv1", "ch-b")), "moved"); got != 1 {
+		t.Fatalf("removed the user from B %d times, want only the disconnect's", got)
+	}
+}
+
+// The page's join after a move is a same-channel re-assert; it left the move token's marker in place
+// for a minute, during which a kicked user was still taken as mid-join.
+func TestJoinVoice_SameChannelReassertClearsThePendingMarker(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+
+	if _, err := svc.GenerateToken(context.Background(), "moved", "moved", "moved", "ch-a"); err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	if err := joinWithoutApp(svc, "moved", "moved", "moved", "", "ch-a", false, false); err != nil {
+		t.Fatalf("re-assert: %v", err)
+	}
+
+	svc.mu.RLock()
+	_, pending := svc.pendingJoins["ch-a"]["moved"]
+	svc.mu.RUnlock()
+	if pending {
+		t.Fatal("the token marker outlived the join that used it")
+	}
+}
+
+func countIdentity(ids []string, identity string) int {
+	n := 0
+	for _, id := range ids {
+		if id == identity {
+			n++
+		}
+	}
+	return n
+}

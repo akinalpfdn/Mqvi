@@ -242,6 +242,23 @@ describe("a native voice drop while in voice (iOS)", () => {
     expect(h.nativeVoiceConnect).toHaveBeenCalledWith("wss://lk", "new", expect.any(Boolean), expect.any(Boolean), null);
     stillInTheCall();
   });
+
+  // A switch or a move replaced the rejoin's connect: ending the call then ended the one that replaced it.
+  it("should leave a rejoin replaced meanwhile to what replaced it", async () => {
+    h.nativeVoice = true;
+    serverHasMeIn("vc");
+    h.nativeVoiceConnect.mockRejectedValueOnce(Object.assign(new Error("Replaced while connecting"), { code: "replaced" }));
+    render(<VoiceProvider>{null}</VoiceProvider>);
+    await vi.waitFor(() => expect(h.nativeDropped).not.toBeNull());
+
+    act(() => h.nativeDropped?.("network"));
+
+    await vi.waitFor(() => expect(h.nativeVoiceConnect).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(rejoinsSent()).toEqual([]);
+    stillInTheCall();
+    expect(h.leaveVoiceSession).not.toHaveBeenCalled();
+  });
 });
 
 // Against a server that binds a call to the app that joined it (VOWN). Before, a second device of the

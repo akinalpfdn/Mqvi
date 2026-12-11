@@ -58,6 +58,8 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     private var roomPassphrase: String?
     /// Main actor only. The channel's name, as CallKit shows the call (setCallName, or a move's target).
     private var callName = "mqvi"
+    /// The rejection code of a connect another connect or a move replaced (nativePlugins.ts).
+    private static let replacedCode = "replaced"
     /// Main actor only. Gives the engine back to the SDK if CallKit never activates the session.
     private var callKitFallback: Task<Void, Never>?
     private var watchedShares: Set<String> = []
@@ -103,6 +105,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             do {
                 try await self.join(url: url, token: token, isMuted: isMuted, isDeafened: isDeafened, e2eePassphrase: e2eePassphrase)
                 call.resolve(["connected": true])
+            } catch is CancellationError {
+                // A newer connect or a server move is the call now; the page must not end it.
+                call.reject("Replaced while connecting", Self.replacedCode)
             } catch {
                 call.reject("Failed to connect: \(error.localizedDescription)")
             }
@@ -256,9 +261,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
     }
 
-    /// Starts the CallKit call for a join, or renames it for a move or a switch.
+    /// Starts the CallKit call for a join, or renames it for a move or a switch. Not while a DM call
+    /// rings: a channel call started then brought back Hold & Accept; onChannelCallResumable starts it.
     @MainActor
     private func startChannelCall(muted: Bool) {
+        guard !CallManager.shared.channelSuspended else { return }
         if CallManager.shared.channelCall == nil {
             AudioManager.shared.audioSession.isAutomaticConfigurationEnabled = false
             do {

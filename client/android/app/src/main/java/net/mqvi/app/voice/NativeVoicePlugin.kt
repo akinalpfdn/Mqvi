@@ -11,6 +11,7 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import io.livekit.android.room.track.VideoTrack
 import net.mqvi.app.video.NativeVideoSurface
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,6 +19,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import net.mqvi.app.voice.dsp.NoiseReduction
 import org.json.JSONObject
+
+/** The rejection code of a connect another connect or a move replaced (nativePlugins.ts). */
+private const val REPLACED_CODE = "replaced"
 
 /**
  * The page's side of VoiceEngine: the same methods and events as iOS's NativeVoice plugin
@@ -59,6 +63,9 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             try {
                 engine.connect(url, token, isMuted, isDeafened, e2eePassphrase)
                 call.resolve(JSObject().put("connected", true))
+            } catch (e: CancellationException) {
+                // A newer connect or a server move is the call now; the page must not end it.
+                call.reject("Replaced while connecting", REPLACED_CODE)
             } catch (e: Exception) {
                 call.reject("Failed to connect: ${e.message}")
             }

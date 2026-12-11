@@ -8,7 +8,7 @@
 
 import { useEffect } from "react";
 import { useVoiceStore } from "../../stores/voiceStore";
-import { useChannelStore } from "../../stores/channelStore";
+import { channelNameIn, useChannelStore } from "../../stores/channelStore";
 import {
   nativeVoiceSetAudioProcessing,
   nativeVoiceSetCallName,
@@ -35,9 +35,7 @@ function NativeVoiceStateSync() {
   // iOS shows the call to CallKit under the channel's name (a channel of another server is not listed:
   // the call keeps the name it has).
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
-  const callName = useChannelStore(
-    (s) => s.categories.flatMap((cg) => cg.channels).find((ch) => ch.id === currentVoiceChannelId)?.name
-  );
+  const callName = useChannelStore((s) => channelNameIn(s.categories, currentVoiceChannelId));
 
   useEffect(() => {
     if (!callName) return;
