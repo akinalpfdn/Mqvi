@@ -225,4 +225,19 @@ describe("a server move in the mobile apps", () => {
     await vi.waitFor(() => expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-c"));
     expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-c");
   });
+
+  // Two moves while asleep, both followed by the engine; on waking its report came before the server's
+  // signals. The wait the first signal started outlived the second and pulled the call back to B.
+  it("should drop the wait for an earlier move when the server's latest move is where the call is", async () => {
+    const sendJoin = vi.fn();
+    adoptNativeVoiceMove(moved("vc-c"), sendJoin);
+
+    handleServerVoiceMove({ channelId: "vc-b", serverId: "srv-voice" }, sendJoin);
+    handleServerVoiceMove({ channelId: "vc-c", serverId: "srv-voice" }, sendJoin);
+    await vi.advanceTimersByTimeAsync(NATIVE_MOVE_WAIT_MS * 2);
+
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-c");
+    expect(useVoiceStore.getState()._nativeMoveWait).toBeNull();
+    expect(getVoiceToken).not.toHaveBeenCalled();
+  });
 });

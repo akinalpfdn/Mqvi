@@ -471,3 +471,36 @@ func TestReconcile_LeavesAParticipantWhoCannotSendDataAlone(t *testing.T) {
 		t.Fatalf("got %d permission updates for a participant who cannot send data", len(got))
 	}
 }
+
+// After a deploy every call in progress can send data; revoking it under the listing's deadline used it
+// up, and the rooms after it went unlisted for the turn. Every room is listed first.
+func TestReconcile_ListsEveryRoomBeforeRevokingDataSending(t *testing.T) {
+	s, sfu := dataSenderHarness(t)
+	bindChannel(s, "ch2")
+	s.mu.Lock()
+	s.states["other"] = &models.VoiceState{UserID: "other", ChannelID: "ch2", ServerID: "srv1"}
+	s.mu.Unlock()
+	// Both rooms have a revoke to make, whichever is listed first.
+	sfu.mu.Lock()
+	sfu.roster = append(sfu.roster, "other")
+	sfu.perms["other"] = &livekit.ParticipantPermission{CanSubscribe: true, CanPublish: true, CanPublishData: true}
+	sfu.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	lists, firstUpdate := 0, -1
+	for i, call := range sfu.callLog() {
+		if strings.HasPrefix(call, "ListParticipants ") {
+			lists++
+			if firstUpdate >= 0 {
+				t.Fatalf("a room was listed after a revoke: %v", sfu.callLog())
+			}
+		}
+		if strings.HasPrefix(call, "UpdateParticipant ") && firstUpdate < 0 {
+			firstUpdate = i
+		}
+	}
+	if lists != 2 || firstUpdate < 0 {
+		t.Fatalf("listed %d rooms, first revoke at %d: %v", lists, firstUpdate, sfu.callLog())
+	}
+}

@@ -33,7 +33,8 @@ type handoverSFU struct {
 	updates   []*livekit.UpdateParticipantRequest
 	refuseAll bool
 	refuseUpd bool
-	goneUpd   bool // the moved user is not in the old room any more
+	goneUpd   bool            // the moved user is not in the old room any more
+	goneOnce  map[string]bool // rooms whose first permission update finds nobody (an engine still on its way)
 }
 
 func newHandoverSFU(t *testing.T) *handoverSFU {
@@ -65,6 +66,16 @@ func newHandoverSFU(t *testing.T) *handoverSFU {
 			body, _ := proto.Marshal(&livekit.SendDataResponse{})
 			_, _ = w.Write(body)
 		case strings.HasSuffix(req.URL.Path, "/UpdateParticipant"):
+			if f.goneOnce != nil {
+				probe := &livekit.UpdateParticipantRequest{}
+				if err := proto.Unmarshal(raw, probe); err == nil && f.goneOnce[probe.GetRoom()] {
+					delete(f.goneOnce, probe.GetRoom())
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"code":"not_found","msg":"participant not found"}`))
+					return
+				}
+			}
 			if f.goneUpd {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusNotFound)
@@ -623,4 +634,52 @@ func (l *recordingAppLogger) warnings() []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return append([]string(nil), l.entries...)
+}
+
+// A→B, then B→C while the engine was still on its way to B: the second hand-over found nobody in B and
+// was lost, and the engine stayed in B unseen with the page asleep. The first move's settling sends it again.
+func TestMoveHandover_ForwardsAMoveLostWhileTheEngineWasOnItsWay(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	sfu.goneOnce = map[string]bool{fixedRoomName("srv1", "ch-b"): true}
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 100 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move to B: %v", err)
+	}
+	waitFor(t, "the first hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-c"); err != nil {
+		t.Fatalf("move to C: %v", err)
+	}
+
+	waitFor(t, "the second move sent again over B", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 2 })
+	sent, _ := sfu.snapshot()
+	first, again := decodeHandover(t, sent[0]), decodeHandover(t, sent[1])
+	if sent[1].GetRoom() != fixedRoomName("srv1", "ch-b") || again.ChannelID != "ch-c" || again.Seq <= first.Seq {
+		t.Fatalf("sent %+v in %q, want the move to C over B, numbered after the first", again, sent[1].GetRoom())
+	}
+}
+
+// Joined another channel themselves during the grace: an engine that reached the target anyway is not
+// the call any more.
+func TestMoveHandover_RemovesFromTheTargetAUserWhoJoinedElsewhere(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 100 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	if err := joinWithoutApp(svc, "moved", "moved", "moved", "", "ch-c", false, false); err != nil {
+		t.Fatalf("join C: %v", err)
+	}
+	// The join's own leave of B removes from B at once, before the engine is there; the settling
+	// removes it again once the grace is over.
+	waitFor(t, "the removal from B after the grace", func() bool {
+		return countIdentity(sfu.removalsIn(fixedRoomName("srv1", "ch-b")), "moved") >= 2
+	})
+	if sent, _ := sfu.snapshot(); len(sent) != 1 {
+		t.Fatalf("sent %d hand-overs, want only the move's own", len(sent))
+	}
 }

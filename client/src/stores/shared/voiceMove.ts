@@ -32,8 +32,13 @@ export function handleServerVoiceMove(target: VoiceMoveTarget, sendJoin: (channe
     return;
   }
   const { currentVoiceChannelId, _nativeMoveWait } = useVoiceStore.getState();
+  // Move events come in the server's order: this one supersedes a wait for an earlier move, even when
+  // the engine has already brought the call here (that wait would pull it back).
+  if (_nativeMoveWait) {
+    clearTimeout(_nativeMoveWait.timer);
+    useVoiceStore.setState({ _nativeMoveWait: null });
+  }
   if (!currentVoiceChannelId || currentVoiceChannelId === target.channelId) return;
-  if (_nativeMoveWait) clearTimeout(_nativeMoveWait.timer);
   const timer = setTimeout(() => {
     if (useVoiceStore.getState()._nativeMoveWait?.timer !== timer) return;
     useVoiceStore.setState({ _nativeMoveWait: null });

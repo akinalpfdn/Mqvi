@@ -516,6 +516,8 @@ func (s *voiceService) listLiveKitParticipants(ctx context.Context, serverID, ch
 
 // roomListing is a channel's room as LiveKit reports it.
 type roomListing struct {
+	serverID   string
+	channelID  string
 	room       roomRef         // zero when the channel has no room
 	identities []string        // screen-share suffix included
 	movedIn    map[string]bool // base user ids whose participant carries movedInAttribute
@@ -550,7 +552,7 @@ func (s *voiceService) listRoom(ctx context.Context, serverID, channelID string)
 		return roomListing{}, fmt.Errorf("list participants room=%s: %w", room.name, err)
 	}
 
-	listing := roomListing{room: room, identities: make([]string, 0, len(resp.Participants)), movedIn: map[string]bool{}}
+	listing := roomListing{serverID: serverID, channelID: channelID, room: room, identities: make([]string, 0, len(resp.Participants)), movedIn: map[string]bool{}}
 	for _, p := range resp.Participants {
 		listing.identities = append(listing.identities, p.Identity)
 		if p.Permission.GetCanPublishData() {
@@ -572,10 +574,10 @@ func (s *voiceService) listRoom(ctx context.Context, serverID, channelID string)
 // or a permission changed meanwhile. A participant with no state here is skipped: a user moved out
 // keeps the hand-over's permission, and one not re-asserted yet is revoked by a later sweep.
 // Best-effort: the next sweep tries again. MUST NOT be called under s.mu (network I/O).
-func (s *voiceService) revokeDataSending(ctx context.Context, serverID, channelID string, listing roomListing) {
-	if len(listing.dataSenders) == 0 {
-		return
-	}
+func (s *voiceService) revokeDataSending(listing roomListing) {
+	serverID, channelID := listing.serverID, listing.channelID
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	roomClient, room, err := s.newLiveKitRoomClient(ctx, serverID, channelID, listing.room.instanceID)
 	if err != nil {
 		log.Printf("[voice] livekit reconcile: data revoke skipped channel=%s: %v", channelID, err)
@@ -688,6 +690,7 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 	var absent []absentUser
 	present := make(map[string]bool) // users confirmed in LiveKit (successfully queried channels)
 	var unknown []roomParticipant    // in the room with no voice state in this channel at snapshot time
+	var dataSenders []roomListing    // rooms whose listing has participants still able to send data
 
 	for channelID, ci := range channels {
 		listing, err := s.listRoom(ctx, ci.serverID, channelID)
@@ -695,7 +698,9 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 			log.Printf("[voice] livekit reconcile: list participants failed channel=%s: %v", channelID, err)
 			continue // skip channel entirely — no tracker changes on transient failure
 		}
-		s.revokeDataSending(ctx, ci.serverID, channelID, listing)
+		if len(listing.dataSenders) > 0 {
+			dataSenders = append(dataSenders, listing)
+		}
 		inChannel := make(map[string]bool, len(ci.userIDs))
 		for _, userID := range ci.userIDs {
 			inChannel[userID] = true
@@ -769,6 +774,12 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 
 	// Phase 4: the other direction — in the room, but not in voice here.
 	s.removeUnentitledParticipants(unknown)
+
+	// Last, on its own clock: after a deploy every call in progress is on it, and sharing the listing's
+	// deadline left the rooms after them unlisted for the turn.
+	for _, listing := range dataSenders {
+		s.revokeDataSending(listing)
+	}
 }
 
 // roomParticipant is one identity in a channel's LiveKit room.

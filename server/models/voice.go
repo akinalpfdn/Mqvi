@@ -24,6 +24,8 @@ type VoiceState struct {
 	// MovedIn: put in this channel by someone else's move, which stands in for the access they may
 	// lack here. Server-side only.
 	MovedIn bool `json:"-"`
+	// MoveSeq is the hand-over number of the move that put the call here; 0 for a join. Server-side only.
+	MoveSeq uint64 `json:"-"`
 	// OwnerApp is the app (websocket instance_id) whose call this is; empty for a client before
 	// ownership. Not the LiveKit instance of voice_instance.go. Server-side only.
 	OwnerApp string `json:"-"`

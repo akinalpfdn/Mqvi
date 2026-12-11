@@ -414,6 +414,7 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 	}
 
 	s.moveSeq++
+	state.MoveSeq = s.moveSeq
 	handover := moveHandover{
 		seq:             s.moveSeq,
 		userID:          targetUserID,
