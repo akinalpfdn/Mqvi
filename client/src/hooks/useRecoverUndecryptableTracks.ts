@@ -5,9 +5,13 @@
  * subscribes again on its own — mics follow deafen/mute changes, shares the watch list — so the person
  * stayed silent, or the share pictureless, until someone left and rejoined.
  *
- * A track our rules still want is subscribed once more. Failing again it is given up: a share leaves
- * the watch list, a mic or share audio gets a toast that names the person. One retry per publication,
- * so a track that keeps failing cannot loop.
+ * A track our rules still want is subscribed once more per RETRY_WINDOW_MS. Failing again inside the
+ * window it is given up, once: a share leaves the watch list, a mic or share audio gets a toast naming
+ * the person. A failure after the window is a new episode and is retried again.
+ *
+ * This is also the one place EncryptionError reaches the user: an error that acts on no track (a key
+ * mismatch, a frame that would not decrypt, a local problem) gets the generic toast, at most once per
+ * GENERIC_TOAST_GAP_MS — the SDK repeats frame errors.
  */
 
 import { useEffect } from "react";
@@ -19,6 +23,9 @@ import { useToastStore } from "../stores/toastStore";
 import { shouldReceiveMic } from "../utils/micSubscription";
 import { resolveUserId } from "../utils/constants";
 
+export const RETRY_WINDOW_MS = 60_000;
+export const GENERIC_TOAST_GAP_MS = 30_000;
+
 /** Whether our rules want this publication received now. */
 function isWanted(source: Track.Source, identity: string): boolean {
   const state = useVoiceStore.getState();
@@ -29,32 +36,51 @@ function isWanted(source: Track.Source, identity: string): boolean {
   return false;
 }
 
+type Episode = { retriedAt: number; givenUp: boolean };
+
 export function useRecoverUndecryptableTracks(room: Room): void {
   useEffect(() => {
-    const retried = new Set<string>();
+    const episodes = new Map<string, Episode>();
+    let genericToastAt = -Infinity;
 
-    function handleEncryptionError(_error: Error, participant?: Participant) {
-      if (!participant || participant.identity === room.localParticipant.identity) return;
-      participant.trackPublications.forEach((publication) => {
-        // A remote participant's publications are remote ones; the map is typed for any participant.
-        const pub = publication as RemoteTrackPublication;
-        // Only the failed-setup path takes a subscription back. Frame errors (a missing key) leave it
-        // wanted, and so does a track still on its way: those are not failures to act on.
-        if (pub.isDesired || !isWanted(pub.source, participant.identity)) return;
+    function giveUp(pub: RemoteTrackPublication, participant: Participant) {
+      if (pub.source === Track.Source.ScreenShare) {
+        useVoiceStore.getState().dropWatchScreenShare(resolveUserId(participant.identity));
+        return;
+      }
+      const name = participant.name || participant.identity;
+      useToastStore.getState().addToast("error", i18n.t("e2ee:voiceDecryptFailedFor", { name }), 8000);
+    }
 
-        if (!retried.has(pub.trackSid)) {
-          retried.add(pub.trackSid);
-          pub.setSubscribed(true);
-          return;
-        }
+    function handleEncryptionError(error: Error, participant?: Participant) {
+      console.error("[voice] E2EE encryption error:", error);
+      const now = Date.now();
+      let actedOnTrack = false;
 
-        if (pub.source === Track.Source.ScreenShare) {
-          useVoiceStore.getState().dropWatchScreenShare(resolveUserId(participant.identity));
-        } else {
-          const name = participant.name || participant.identity;
-          useToastStore.getState().addToast("error", i18n.t("e2ee:voiceDecryptFailedFor", { name }), 8000);
-        }
-      });
+      if (participant && participant.identity !== room.localParticipant.identity) {
+        participant.trackPublications.forEach((publication) => {
+          // A remote participant's publications are remote ones; the map is typed for any participant.
+          const pub = publication as RemoteTrackPublication;
+          // Only the failed-setup path takes a subscription back. Frame errors (a missing key) leave it
+          // wanted, and so does a track still on its way: those are not failures to act on.
+          if (pub.isDesired || !isWanted(pub.source, participant.identity)) return;
+          actedOnTrack = true;
+
+          const episode = episodes.get(pub.trackSid);
+          if (!episode || now - episode.retriedAt > RETRY_WINDOW_MS) {
+            episodes.set(pub.trackSid, { retriedAt: now, givenUp: false });
+            pub.setSubscribed(true);
+            return;
+          }
+          if (episode.givenUp) return;
+          episode.givenUp = true;
+          giveUp(pub, participant);
+        });
+      }
+
+      if (actedOnTrack || now - genericToastAt < GENERIC_TOAST_GAP_MS) return;
+      genericToastAt = now;
+      useToastStore.getState().addToast("error", i18n.t("e2ee:voiceE2eeError"), 8000);
     }
 
     room.on(RoomEvent.EncryptionError, handleEncryptionError);
