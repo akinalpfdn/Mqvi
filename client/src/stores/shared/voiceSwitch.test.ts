@@ -226,11 +226,27 @@ describe("a channel switch in the mobile apps", () => {
     expect(sendVoiceLeave).toHaveBeenCalledWith("vc-old");
   });
 
-  it("should end the call when the engine cannot join the new room", async () => {
+  it("should end the call, and say so, when the engine cannot join the new room", async () => {
     h.connect.mockRejectedValueOnce(new Error("timeout"));
+    const sendVoiceLeave = vi.fn();
 
-    expect(await switchVoiceChannel("vc-new", vi.fn())).toBe("abandoned");
+    expect(await switchVoiceChannel("vc-new", sendVoiceLeave)).toBe("failed");
 
     expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
+    expect(sendVoiceLeave).toHaveBeenCalledWith("vc-old");
+  });
+
+  it("should leave a connect cut short by a newer switch to that switch", async () => {
+    h.connect.mockImplementationOnce(async () => {
+      // A second click while the first switch is joining.
+      useVoiceStore.setState({ _joinGeneration: useVoiceStore.getState()._joinGeneration + 1, currentVoiceChannelId: "vc-third" });
+      throw new Error("voice room replaced while connecting");
+    });
+    const sendVoiceLeave = vi.fn();
+
+    expect(await switchVoiceChannel("vc-new", sendVoiceLeave)).toBe("abandoned");
+
+    expect(sendVoiceLeave).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-third");
   });
 });

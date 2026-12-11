@@ -125,10 +125,13 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 	// exclusion into the token so the mute survives reconnect and admin-move — a fresh token
 	// would otherwise re-grant mic publish, letting a client shed the mute by reconnecting.
 	// Mirrors the live SFU enforcement in AdminUpdateState (same allow-list).
+	// Only for this channel's call: a mute belongs to the session, and a join elsewhere starts one
+	// unmuted (JoinVoice). A switch fetches the target's token while still in the old channel, and
+	// carrying the old mute over left the user unable to speak while every client showed them unmuted.
 	if canPublish {
 		s.mu.RLock()
 		serverMuted := false
-		if st, ok := s.states[userID]; ok {
+		if st, ok := s.states[userID]; ok && st.ChannelID == channelID {
 			serverMuted = st.IsServerMuted
 		}
 		s.mu.RUnlock()

@@ -91,6 +91,19 @@ describe("useVoice", () => {
     addToast.mockRestore();
   });
 
+  it("should say the call ended when the new channel's room could not be joined", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "old" });
+    h.switchVoiceChannel.mockResolvedValue("failed");
+    const addToast = vi.spyOn(useToastStore.getState(), "addToast");
+    const result = voice();
+
+    await act(() => result.current.joinVoice("vc"));
+
+    expect(addToast).toHaveBeenCalledWith("error", "voice:youWereDisconnected", 6000);
+    expect(joinVoiceChannel).not.toHaveBeenCalled();
+    addToast.mockRestore();
+  });
+
   it("should announce the user's leave, naming the call", () => {
     useVoiceStore.setState({ currentVoiceChannelId: "vc" });
     const result = voice();

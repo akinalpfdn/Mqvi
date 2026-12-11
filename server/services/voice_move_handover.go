@@ -94,6 +94,18 @@ func (s *voiceService) sendMoveHandover(h moveHandover) error {
 	if err != nil {
 		return fmt.Errorf("old room client: %w", err)
 	}
+	// The old room stops hearing the moved user now, as when a move removed them at once: only
+	// publishing is taken away, so the hand-over still arrives and the user still hears the room until
+	// they leave it. A client that does not follow (an old app asleep) is silenced for the grace.
+	if _, err := roomClient.UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{
+		Room:       room.name,
+		Identity:   h.userID,
+		Permission: &livekit.ParticipantPermission{CanSubscribe: true},
+	}); err != nil {
+		return fmt.Errorf("stop publishing in the old room: %w", err)
+	}
+	// A desktop share has no part in the hand-over: it goes now.
+	s.removeIdentity(ctx, roomClient, room.name, h.sourceChannelID, h.userID, h.userID+"_ss", true)
 	topic := MoveHandoverTopic
 	if _, err := roomClient.SendData(ctx, &livekit.SendDataRequest{
 		Room:                  room.name,

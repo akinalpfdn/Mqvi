@@ -30,7 +30,9 @@ type handoverSFU struct {
 	sent      []*livekit.SendDataRequest
 	removed   []string
 	removedIn []string // the room of each removal, by index
+	updates   []*livekit.UpdateParticipantRequest
 	refuseAll bool
+	refuseUpd bool
 }
 
 func newHandoverSFU(t *testing.T) *handoverSFU {
@@ -60,6 +62,22 @@ func newHandoverSFU(t *testing.T) *handoverSFU {
 			f.sent = append(f.sent, in)
 			w.Header().Set("Content-Type", "application/protobuf")
 			body, _ := proto.Marshal(&livekit.SendDataResponse{})
+			_, _ = w.Write(body)
+		case strings.HasSuffix(req.URL.Path, "/UpdateParticipant"):
+			if f.refuseUpd {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"code":"internal","msg":"refused"}`))
+				return
+			}
+			in := &livekit.UpdateParticipantRequest{}
+			if err := proto.Unmarshal(raw, in); err != nil {
+				t.Errorf("decode UpdateParticipant: %v", err)
+				return
+			}
+			f.updates = append(f.updates, in)
+			w.Header().Set("Content-Type", "application/protobuf")
+			body, _ := proto.Marshal(&livekit.ParticipantInfo{})
 			_, _ = w.Write(body)
 		case strings.HasSuffix(req.URL.Path, "/RemoveParticipant"):
 			in := &livekit.RoomParticipantIdentity{}
@@ -171,14 +189,14 @@ func TestMoveHandover_RemovesTheUserFromTheOldRoomAfterTheGrace(t *testing.T) {
 		t.Fatalf("move: %v", err)
 	}
 	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
-	if _, removed := sfu.snapshot(); len(removed) != 0 {
-		t.Fatalf("removed %v before the grace", removed)
+	if _, removed := sfu.snapshot(); len(removed) != 1 || removed[0] != "moved_ss" {
+		t.Fatalf("removed %v before the grace, want only the desktop share", removed)
 	}
 
-	waitFor(t, "the removal", func() bool { _, removed := sfu.snapshot(); return len(removed) == 2 })
+	waitFor(t, "the removal", func() bool { _, removed := sfu.snapshot(); return len(removed) >= 2 })
 	_, removed := sfu.snapshot()
-	if removed[0] != "moved" || removed[1] != "moved_ss" {
-		t.Fatalf("removed %v, want the moved user and their share", removed)
+	if removed[1] != "moved" {
+		t.Fatalf("removed %v, want the moved user after their share", removed)
 	}
 }
 
@@ -192,11 +210,15 @@ func TestMoveHandover_FallsBackToRemovingAtOnceWhenItCannotBeSent(t *testing.T) 
 		t.Fatalf("move: %v", err)
 	}
 
-	waitFor(t, "the removal", func() bool { _, removed := sfu.snapshot(); return len(removed) >= 1 })
-	_, removed := sfu.snapshot()
-	if removed[0] != "moved" {
-		t.Fatalf("removed %v, want the moved user", removed)
-	}
+	waitFor(t, "the moved user's removal", func() bool {
+		_, removed := sfu.snapshot()
+		for _, identity := range removed {
+			if identity == "moved" {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func TestMoveHandover_NumbersMovesSoTheLastOneWins(t *testing.T) {
@@ -311,9 +333,17 @@ func TestMoveHandover_LeavesAUserMovedBackInTheOldRoom(t *testing.T) {
 		t.Fatalf("move back: %v", err)
 	}
 	// The move back's own removal, from B, comes after the first move's grace has ended.
-	waitFor(t, "the removal from B", func() bool { return len(sfu.removalsIn(fixedRoomName("srv1", "ch-b"))) == 2 })
+	waitFor(t, "the removal from B", func() bool {
+		for _, identity := range sfu.removalsIn(fixedRoomName("srv1", "ch-b")) {
+			if identity == "moved" {
+				return true
+			}
+		}
+		return false
+	})
 
-	if got := sfu.removalsIn(fixedRoomName("srv1", "ch-a")); len(got) != 0 {
+	// Their desktop share went at the first move; nothing is removed from A once they are back.
+	if got := sfu.removalsIn(fixedRoomName("srv1", "ch-a")); len(got) != 1 || got[0] != "moved_ss" {
 		t.Fatalf("removed %v from A, where the user is again", got)
 	}
 }
@@ -331,10 +361,9 @@ func TestMoveHandover_LeavesAUserWhoJoinedTheOldChannelAgain(t *testing.T) {
 	}
 	time.Sleep(3 * svc.moveHandoverGrace)
 
-	for _, identity := range sfu.removalsIn(fixedRoomName("srv1", "ch-a")) {
-		if identity == "moved" || identity == "moved_ss" {
-			t.Fatalf("removed %s from A, which the user joined again", identity)
-		}
+	// Their desktop share went at the move; nothing is removed from A once they joined it again.
+	if got := sfu.removalsIn(fixedRoomName("srv1", "ch-a")); len(got) != 1 || got[0] != "moved_ss" {
+		t.Fatalf("removed %v from A, which the user joined again", got)
 	}
 }
 
@@ -366,4 +395,83 @@ func TestMoveHandover_RemovesFromTheOldRoomEvenIfItWasReleasedMeanwhile(t *testi
 		}
 		return false
 	})
+}
+
+// A move used to remove the user from the old room at once. With the hand-over they stay for the
+// grace, so their publishing is taken away first: a client that does not follow (an old app asleep)
+// is no longer heard in the room it was moved out of.
+func TestMoveHandover_StopsTheMovedUserBeingHeardInTheOldRoomAtOnce(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = time.Hour
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+
+	sfu.mu.Lock()
+	updates := append([]*livekit.UpdateParticipantRequest(nil), sfu.updates...)
+	sfu.mu.Unlock()
+	if len(updates) != 1 {
+		t.Fatalf("updates = %v, want one", updates)
+	}
+	u := updates[0]
+	if u.GetIdentity() != "moved" || u.GetRoom() != fixedRoomName("srv1", "ch-a") {
+		t.Fatalf("updated %s in %s", u.GetIdentity(), u.GetRoom())
+	}
+	if p := u.GetPermission(); p.GetCanPublish() || p.GetCanPublishData() || !p.GetCanSubscribe() {
+		t.Fatalf("permission %+v: want publishing off, listening on", p)
+	}
+	if got := sfu.removalsIn(fixedRoomName("srv1", "ch-a")); len(got) != 1 || got[0] != "moved_ss" {
+		t.Fatalf("removed %v at the move, want the desktop share", got)
+	}
+}
+
+func TestMoveHandover_RemovesAtOnceWhenPublishingCannotBeStopped(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	sfu.refuseUpd = true
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = time.Hour // the fallback must not wait for it
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+
+	waitFor(t, "the removal", func() bool { _, removed := sfu.snapshot(); return len(removed) >= 1 })
+	if sent, removed := sfu.snapshot(); removed[0] != "moved" || len(sent) != 0 {
+		t.Fatalf("removed %v, sent %d hand-overs: want the user removed at once and nothing sent", removed, len(sent))
+	}
+}
+
+// A server mute belongs to the call in its channel: a join elsewhere starts unmuted. A switch takes
+// the target's token while still in the old channel, and the old mute baked into it left the user
+// silent in the new channel while every client showed them unmuted.
+func TestVoiceToken_KeepsAServerMuteToItsOwnChannel(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.mu.Lock()
+	svc.states["moved"].IsServerMuted = true
+	svc.mu.Unlock()
+
+	elsewhere, err := svc.GenerateToken(context.Background(), "moved", "moved", "moved", "ch-b")
+	if err != nil {
+		t.Fatalf("token for B: %v", err)
+	}
+	if sources := tokenClaims(t, elsewhere.Token).Video.CanPublishSources; len(sources) != 0 {
+		t.Errorf("token for another channel carries the mute: sources %v", sources)
+	}
+
+	same, err := svc.GenerateToken(context.Background(), "moved", "moved", "moved", "ch-a")
+	if err != nil {
+		t.Fatalf("token for A: %v", err)
+	}
+	for _, source := range tokenClaims(t, same.Token).Video.CanPublishSources {
+		if source == "microphone" {
+			t.Fatal("the muted channel's token lets the microphone publish")
+		}
+	}
+	if len(tokenClaims(t, same.Token).Video.CanPublishSources) == 0 {
+		t.Fatal("the muted channel's token carries no mute")
+	}
 }

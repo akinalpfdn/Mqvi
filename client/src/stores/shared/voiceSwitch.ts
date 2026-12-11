@@ -12,10 +12,11 @@ import { nativeVoiceConnect, usesNativeVoice } from "../../utils/nativePlugins";
 
 /**
  * switched: the call is in the target, ask the server for it. kept: the target cannot be joined now
- * (refused, no answer, no microphone), the call stays where it is. abandoned: a join, leave or move made
+ * (refused, no answer, no microphone), the call stays where it is. failed: the old room was left but
+ * the new one could not be joined (mobile), the call has ended. abandoned: a join, leave or move made
  * meanwhile won, do nothing. unavailable: nothing changed, switch the old way (leave, then join).
  */
-export type VoiceSwitchOutcome = "switched" | "kept" | "abandoned" | "unavailable";
+export type VoiceSwitchOutcome = "switched" | "kept" | "failed" | "abandoned" | "unavailable";
 
 export async function switchVoiceChannel(channelId: string, sendVoiceLeave: (channelId: string) => void): Promise<VoiceSwitchOutcome> {
   const before = useVoiceStore.getState();
@@ -72,10 +73,13 @@ export async function switchVoiceChannel(channelId: string, sendVoiceLeave: (cha
     try {
       await nativeVoiceConnect(token.url, token.token, isMuted, isDeafened, token.e2ee_passphrase ?? null);
     } catch (err) {
+      // Replaced by a newer switch, a leave or a move: that one is the call now, and sends its own messages.
+      const now = useVoiceStore.getState();
+      if (now._joinGeneration !== generation || now.currentVoiceChannelId !== channelId) return "abandoned";
       console.error("[voiceSwitch] Native connect failed:", err);
       sendVoiceLeave(from);
-      if (useVoiceStore.getState().currentVoiceChannelId === channelId) useVoiceStore.getState().leaveVoiceChannel();
-      return "abandoned";
+      now.leaveVoiceChannel();
+      return "failed";
     }
   }
   // Only once the old room is left: the server's leave removes us from it in LiveKit, and an engine
