@@ -44,6 +44,17 @@ export function mayPublishMic(permissions: PublishPermission | undefined): boole
   return permissions.canPublishSources.length === 0 || permissions.canPublishSources.includes(MICROPHONE_SOURCE);
 }
 
+/**
+ * What the mic is set to when this participant's permissions change, or null to leave it alone. The mic
+ * comes back when the permission does (a server unmute can arrive before LiveKit grants it), but not when
+ * it was taken away: a move silences the user in the old room until the room is swapped, and re-enabling
+ * then was a refused publish and a console error on every move.
+ */
+export function micAfterPermissionChange(wanted: boolean, permissions: PublishPermission | undefined): boolean | null {
+  if (wanted && !mayPublishMic(permissions)) return null;
+  return wanted;
+}
+
 export function currentMicIntent(permissions?: PublishPermission): MicIntent {
   const { isMuted, isServerMuted, inputMode } = useVoiceStore.getState();
   if (isMuted || isServerMuted || !mayPublishMic(permissions)) return "off";

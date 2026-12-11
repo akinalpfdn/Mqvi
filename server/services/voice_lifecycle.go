@@ -16,6 +16,7 @@ import (
 
 	livekit "github.com/livekit/protocol/livekit"
 	lksdk "github.com/livekit/server-sdk-go/v2"
+	"google.golang.org/protobuf/proto"
 )
 
 // orphanGracePeriod is the guaranteed minimum time a user must be offline
@@ -518,6 +519,9 @@ type roomListing struct {
 	room       roomRef         // zero when the channel has no room
 	identities []string        // screen-share suffix included
 	movedIn    map[string]bool // base user ids whose participant carries movedInAttribute
+	// Participants still allowed to send data, by identity, with their whole permission: tokens from
+	// before channel tokens stopped granting it, kept by LiveKit across its token refreshes.
+	dataSenders map[string]*livekit.ParticipantPermission
 }
 
 // listRoom lists the channel's room. MUST NOT be called under s.mu (DB lookups + network I/O).
@@ -546,15 +550,44 @@ func (s *voiceService) listRoom(ctx context.Context, serverID, channelID string)
 		return roomListing{}, fmt.Errorf("list participants room=%s: %w", room.name, err)
 	}
 
-	listing := roomListing{room: room, identities: make([]string, 0, len(resp.Participants)), movedIn: map[string]bool{}}
+	listing := roomListing{room: room, identities: make([]string, 0, len(resp.Participants)), movedIn: map[string]bool{}, dataSenders: map[string]*livekit.ParticipantPermission{}}
 	for _, p := range resp.Participants {
 		listing.identities = append(listing.identities, p.Identity)
+		if p.Permission.GetCanPublishData() {
+			listing.dataSenders[p.Identity] = p.Permission
+		}
 		if p.Attributes[movedInAttribute] == "1" {
 			userID, _ := SplitParticipantIdentity(p.Identity)
 			listing.movedIn[userID] = true
 		}
 	}
 	return listing, nil
+}
+
+// revokeDataSending takes the right to send data from participants who still hold it. Only the server
+// sends data in a channel room (the move hand-over); iOS tells the hand-over apart by its having no
+// sender participant, which is exact only while no member can send. Channel tokens stopped granting it,
+// but a session that began before that keeps it through LiveKit's token refreshes. The rest of the
+// permission is kept as it is (a server mute lives in it). Best-effort: the next sweep tries again.
+// MUST NOT be called under s.mu (network I/O).
+func (s *voiceService) revokeDataSending(ctx context.Context, serverID, channelID string, listing roomListing) {
+	if len(listing.dataSenders) == 0 {
+		return
+	}
+	roomClient, room, err := s.newLiveKitRoomClient(ctx, serverID, channelID, listing.room.instanceID)
+	if err != nil {
+		log.Printf("[voice] livekit reconcile: data revoke skipped channel=%s: %v", channelID, err)
+		return
+	}
+	for identity, current := range listing.dataSenders {
+		permission := proto.Clone(current).(*livekit.ParticipantPermission)
+		permission.CanPublishData = false
+		if _, err := roomClient.UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{
+			Room: room.name, Identity: identity, Permission: permission,
+		}); err != nil {
+			log.Printf("[voice] livekit reconcile: data revoke failed identity=%s channel=%s: %v", identity, channelID, err)
+		}
+	}
 }
 
 // StartLiveKitReconciliation periodically reconciles in-memory voice state against
@@ -628,6 +661,7 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 			log.Printf("[voice] livekit reconcile: list participants failed channel=%s: %v", channelID, err)
 			continue // skip channel entirely — no tracker changes on transient failure
 		}
+		s.revokeDataSending(ctx, ci.serverID, channelID, listing)
 		inChannel := make(map[string]bool, len(ci.userIDs))
 		for _, userID := range ci.userIDs {
 			inChannel[userID] = true

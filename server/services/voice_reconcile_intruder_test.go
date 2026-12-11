@@ -25,6 +25,8 @@ type rosterSFU struct {
 	mu         sync.Mutex
 	roster     []string
 	attrs      map[string]map[string]string // identity -> participant attributes
+	perms      map[string]*livekit.ParticipantPermission
+	updates    []*livekit.UpdateParticipantRequest
 	removed    []string
 	deleted    []string
 	calls      []string // "Method room", in order
@@ -43,7 +45,7 @@ func newRosterSFU(t *testing.T, roster ...string) *rosterSFU {
 		case strings.HasSuffix(r.URL.Path, "/ListParticipants"):
 			sfu.record(t, r, "ListParticipants", &livekit.ListParticipantsRequest{})
 			sfu.mu.Lock()
-			fail, roster, hook, attrs := sfu.failLst, append([]string(nil), sfu.roster...), sfu.onList, sfu.attrs
+			fail, roster, hook, attrs, perms := sfu.failLst, append([]string(nil), sfu.roster...), sfu.onList, sfu.attrs, sfu.perms
 			sfu.mu.Unlock()
 			if hook != nil {
 				hook()
@@ -54,7 +56,7 @@ func newRosterSFU(t *testing.T, roster ...string) *rosterSFU {
 			}
 			resp := &livekit.ListParticipantsResponse{}
 			for _, id := range roster {
-				resp.Participants = append(resp.Participants, &livekit.ParticipantInfo{Identity: id, Attributes: attrs[id]})
+				resp.Participants = append(resp.Participants, &livekit.ParticipantInfo{Identity: id, Attributes: attrs[id], Permission: perms[id]})
 			}
 			msg = resp
 		case strings.HasSuffix(r.URL.Path, "/RemoveParticipant"):
@@ -79,7 +81,11 @@ func newRosterSFU(t *testing.T, roster ...string) *rosterSFU {
 			}
 			msg = &livekit.DeleteRoomResponse{}
 		case strings.HasSuffix(r.URL.Path, "/UpdateParticipant"):
-			sfu.record(t, r, "UpdateParticipant", &livekit.UpdateParticipantRequest{})
+			req := &livekit.UpdateParticipantRequest{}
+			sfu.record(t, r, "UpdateParticipant", req)
+			sfu.mu.Lock()
+			sfu.updates = append(sfu.updates, req)
+			sfu.mu.Unlock()
 			msg = &livekit.ParticipantInfo{}
 		default:
 			t.Errorf("unexpected LiveKit call %s", r.URL.Path)
@@ -367,5 +373,49 @@ func requireRotated(t *testing.T, s *voiceService, sfu *rosterSFU) {
 	now, err := s.roomNameFor(context.Background(), "srv1", "ch1")
 	if err != nil || now == "srv1:ch1" {
 		t.Fatalf("ch1 is still in %q (%v) — the intruder's token still names the live room", now, err)
+	}
+}
+
+// iOS knows the move hand-over by its having no sender participant, which holds only while no member
+// can send data. A session from before channel tokens stopped granting it keeps the right through
+// LiveKit's token refreshes; the sweep takes it away and leaves the rest of the permission as it was.
+func TestReconcile_RevokesDataSendingAndKeepsTheRestOfThePermission(t *testing.T) {
+	s, sfu := intruderHarness(t, connectPerms("member"))
+	sfu.mu.Lock()
+	sfu.perms = map[string]*livekit.ParticipantPermission{"member": {
+		CanSubscribe: true, CanPublish: true, CanPublishData: true,
+		CanPublishSources: []livekit.TrackSource{livekit.TrackSource_SCREEN_SHARE},
+	}}
+	sfu.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	sfu.mu.Lock()
+	defer sfu.mu.Unlock()
+	if len(sfu.updates) != 1 {
+		t.Fatalf("got %d permission updates, want 1", len(sfu.updates))
+	}
+	got := sfu.updates[0]
+	want := &livekit.ParticipantPermission{
+		CanSubscribe: true, CanPublish: true,
+		CanPublishSources: []livekit.TrackSource{livekit.TrackSource_SCREEN_SHARE},
+	}
+	if got.GetRoom() != "srv1:ch1" || got.GetIdentity() != "member" || !proto.Equal(got.GetPermission(), want) {
+		t.Fatalf("update %v, want member in srv1:ch1 with %v", got, want)
+	}
+}
+
+func TestReconcile_LeavesAParticipantWhoCannotSendDataAlone(t *testing.T) {
+	s, sfu := intruderHarness(t, connectPerms("member"))
+	sfu.mu.Lock()
+	sfu.perms = map[string]*livekit.ParticipantPermission{"member": {CanSubscribe: true, CanPublish: true}}
+	sfu.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	sfu.mu.Lock()
+	defer sfu.mu.Unlock()
+	if len(sfu.updates) != 0 {
+		t.Fatalf("got %d permission updates for a participant who cannot send data", len(sfu.updates))
 	}
 }

@@ -23,8 +23,8 @@ type VoiceActions = {
 
 type UseVoiceParams = {
   sendVoiceJoin: (channelId: string, intent: VoiceJoinIntent) => void;
-  /** A channel switch's leave, websocket only: the join that follows moves the call anyway. */
-  sendVoiceLeave: (channelId: string) => void;
+  /** A channel switch's leave, websocket only: the join that follows moves the call anyway. joinId names the call left. */
+  sendVoiceLeave: (channelId: string, joinId?: string | null) => void;
   sendVoiceStateUpdate: (state: {
     is_muted?: boolean;
     is_deafened?: boolean;

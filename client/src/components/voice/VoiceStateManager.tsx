@@ -32,7 +32,7 @@ import { VadGateProcessor } from "../../audio/VadGateProcessor";
 import type { ProcessorKind } from "../../audio/micProcessorChoice";
 import { useMicProcessor } from "../../hooks/useMicProcessor";
 import { useSystemAudioCapture } from "../../hooks/useSystemAudioCapture";
-import { useMicHealthReport } from "../../hooks/useMicHealthReport";
+import { micAfterPermissionChange, useMicHealthReport } from "../../hooks/useMicHealthReport";
 import type { MicTrailEvent } from "../../audio/micHealth";
 import { startShareAudioRun } from "../../utils/shareAudioRun";
 import { useSavedAudioDevices } from "../../hooks/useSavedAudioDevices";
@@ -473,7 +473,9 @@ function VoiceStateManager() {
     function handleLocalPermissionsChanged(_prev: unknown, participant: Participant) {
       if (participant.identity !== localParticipant.identity) return;
       const { isMuted: currentMuted, inputMode: currentMode, isServerMuted: srvMuted } = useVoiceStore.getState();
-      const shouldEnable = currentMode === "push_to_talk" ? false : (!currentMuted && !srvMuted);
+      const wanted = currentMode === "push_to_talk" ? false : (!currentMuted && !srvMuted);
+      const shouldEnable = micAfterPermissionChange(wanted, participant.permissions);
+      if (shouldEnable === null) return;
       setMicrophoneEnabled(room, localParticipant, shouldEnable).catch((err: unknown) => {
         console.error("[VoiceStateManager] Failed to re-assert mic after permission change:", err);
       });

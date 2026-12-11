@@ -41,6 +41,12 @@ describe("sendVoiceSwitchLeave", () => {
 
     expect(send).toHaveBeenCalledWith("voice_leave", { channel_id: "old", join_id: "j1" });
   });
+
+  it("should name the call it is told to, once the store holds the next one", () => {
+    sendVoiceSwitchLeave(send, "old", "j0");
+
+    expect(send).toHaveBeenCalledWith("voice_leave", { channel_id: "old", join_id: "j0" });
+  });
 });
 
 // Loaded as raw text through Vite (see i18n/parity.test.ts).

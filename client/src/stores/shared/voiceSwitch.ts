@@ -8,6 +8,7 @@ import { useServerStore } from "../serverStore";
 import { useChannelStore } from "../channelStore";
 import { ensureMicPermission } from "../../utils/devicePermissions";
 import { endP2PCallForVoice } from "./p2pCallControl";
+import { announceVoiceLeave } from "./voiceLeaveOutbox";
 import { nativeVoiceConnect, usesNativeVoice } from "../../utils/nativePlugins";
 
 /**
@@ -18,7 +19,10 @@ import { nativeVoiceConnect, usesNativeVoice } from "../../utils/nativePlugins";
  */
 export type VoiceSwitchOutcome = "switched" | "kept" | "failed" | "abandoned" | "unavailable";
 
-export async function switchVoiceChannel(channelId: string, sendVoiceLeave: (channelId: string) => void): Promise<VoiceSwitchOutcome> {
+export async function switchVoiceChannel(
+  channelId: string,
+  sendVoiceLeave: (channelId: string, joinId: string | null) => void,
+): Promise<VoiceSwitchOutcome> {
   const before = useVoiceStore.getState();
   const from = before.currentVoiceChannelId;
   // A click joins on the server on screen, as joinVoiceChannel does.
@@ -57,6 +61,9 @@ export async function switchVoiceChannel(channelId: string, sendVoiceLeave: (cha
   }
 
   const token = outcome.token;
+  // The leave names the call it ends: the server ignores a leave of a join id it has not seen, and the move
+  // below gives the store the new call's (a leave sent with it kept the user in the old channel for everyone).
+  const leftCall = useVoiceStore.getState().voiceJoinId;
   useVoiceStore.getState()._moveSession({
     channelId,
     serverId,
@@ -77,13 +84,14 @@ export async function switchVoiceChannel(channelId: string, sendVoiceLeave: (cha
       const now = useVoiceStore.getState();
       if (now._joinGeneration !== generation || now.currentVoiceChannelId !== channelId) return "abandoned";
       console.error("[voiceSwitch] Native connect failed:", err);
-      sendVoiceLeave(from);
+      // The call ends here: told over HTTP as well, as any leave that ends one.
+      announceVoiceLeave(from, leftCall);
       now.leaveVoiceChannel();
       return "failed";
     }
   }
   // Only once the old room is left: the server's leave removes us from it in LiveKit, and an engine
   // still there would read that as a drop and rejoin over the switch.
-  sendVoiceLeave(from);
+  sendVoiceLeave(from, leftCall);
   return "switched";
 }

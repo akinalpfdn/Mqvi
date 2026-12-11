@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   connect: vi.fn(async () => true),
   disconnect: vi.fn(async () => {}),
   endP2PCall: vi.fn(async () => true),
+  announceVoiceLeave: vi.fn(),
 }));
 
 vi.mock("../../i18n", () => ({ default: { t: (k: string) => k } }));
@@ -26,6 +27,7 @@ vi.mock("../../api/client", async () => ({
 }));
 vi.mock("../../utils/devicePermissions", () => ({ ensureMicPermission: vi.fn(async () => true) }));
 vi.mock("./p2pCallControl", () => ({ endP2PCallForVoice: h.endP2PCall }));
+vi.mock("./voiceLeaveOutbox", () => ({ announceVoiceLeave: h.announceVoiceLeave }));
 vi.mock("../../utils/nativePlugins", async () => ({
   ...(await vi.importActual<typeof import("../../utils/nativePlugins")>("../../utils/nativePlugins")),
   usesNativeVoice: () => h.native,
@@ -55,6 +57,7 @@ beforeEach(() => {
   h.connect.mockClear();
   h.disconnect.mockClear();
   h.endP2PCall.mockReset().mockResolvedValue(true);
+  h.announceVoiceLeave.mockReset();
   vi.mocked(getVoiceToken).mockClear();
   disconnectForMove.mockClear();
   // Fixture: the id is what the store reads.
@@ -112,12 +115,13 @@ describe("a channel switch on web and desktop", () => {
     expect(state.isMuted).toBe(true);
   });
 
-  it("should tell the server it left the old channel", async () => {
+  // The server ignores a leave of a join id it has not seen: sent with the new call's, it kept the user in the old channel.
+  it("should tell the server it left the old channel, naming the old call", async () => {
     const sendVoiceLeave = vi.fn();
 
     await switchVoiceChannel("vc-new", sendVoiceLeave);
 
-    expect(sendVoiceLeave).toHaveBeenCalledWith("vc-old");
+    expect(sendVoiceLeave).toHaveBeenCalledWith("vc-old", "join-old");
   });
 
   // A list one row short until the server's join arrived made a sidebar scrolled to the bottom jump.
@@ -223,7 +227,7 @@ describe("a channel switch in the mobile apps", () => {
     await switchVoiceChannel("vc-new", sendVoiceLeave);
 
     expect(leftBeforeConnected).toBe(false);
-    expect(sendVoiceLeave).toHaveBeenCalledWith("vc-old");
+    expect(sendVoiceLeave).toHaveBeenCalledWith("vc-old", "join-old");
   });
 
   it("should end the call, and say so, when the engine cannot join the new room", async () => {
@@ -233,7 +237,9 @@ describe("a channel switch in the mobile apps", () => {
     expect(await switchVoiceChannel("vc-new", sendVoiceLeave)).toBe("failed");
 
     expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
-    expect(sendVoiceLeave).toHaveBeenCalledWith("vc-old");
+    // Ends the old call for good: over HTTP as well, and naming it.
+    expect(h.announceVoiceLeave).toHaveBeenCalledWith("vc-old", "join-old");
+    expect(sendVoiceLeave).not.toHaveBeenCalled();
   });
 
   it("should leave a connect cut short by a newer switch to that switch", async () => {

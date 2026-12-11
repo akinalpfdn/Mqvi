@@ -29,8 +29,14 @@ export function reassertIntent(): VoiceJoinIntent {
   return useVoiceStore.getState().voiceJoinAcked ? "reassert" : "join";
 }
 
-/** A channel switch's leave of the call in channelId: websocket only, as the join that follows moves the call anyway. */
-export function sendVoiceSwitchLeave(send: WsSend | null | undefined, channelId: string): void {
-  const { voiceJoinId } = useVoiceStore.getState();
-  send?.("voice_leave", { channel_id: channelId, ...(voiceJoinId ? { join_id: voiceJoinId } : {}) });
+/**
+ * A channel switch's leave of the call in channelId: websocket only, as the join that follows moves the call anyway.
+ * joinId names the call left; by default the one in the store, which a switch has already replaced by then.
+ */
+export function sendVoiceSwitchLeave(
+  send: WsSend | null | undefined,
+  channelId: string,
+  joinId: string | null = useVoiceStore.getState().voiceJoinId,
+): void {
+  send?.("voice_leave", { channel_id: channelId, ...(joinId ? { join_id: joinId } : {}) });
 }
