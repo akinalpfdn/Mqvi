@@ -3,8 +3,8 @@
  * room's participant layout (VoiceParticipantTile). The other party's avatar opens their profile card.
  */
 
-import Avatar from "../shared/Avatar";
 import UserAvatarButton from "../shared/UserAvatarButton";
+import { resolveAssetUrl } from "../../utils/constants";
 import type { User } from "../../types";
 
 type P2PParticipantProps = {
@@ -19,8 +19,13 @@ function P2PParticipant({ name, avatarUrl, isSpeaking, user }: P2PParticipantPro
   return (
     <div className="voice-participant">
       <UserAvatarButton user={user} label={name}>
+        {/* Drawn as the channel tile draws it: filling its circle, which the layout sizes (smaller on phones). */}
         <div className={`voice-participant-avatar${isSpeaking ? " speaking" : ""}`}>
-          <Avatar name={name} avatarUrl={avatarUrl ?? undefined} size={128} isCircle />
+          {avatarUrl ? (
+            <img src={resolveAssetUrl(avatarUrl)} alt={name} className="voice-participant-photo" />
+          ) : (
+            name.charAt(0).toUpperCase()
+          )}
         </div>
       </UserAvatarButton>
       <span className="voice-participant-name">{name}</span>

@@ -52,8 +52,8 @@ function ParticipantLayout({ count, renderTiles }: ParticipantLayoutProps) {
     return <div className="voice-grid-strip">{renderTiles(true)}</div>;
   }
 
-  // Full grid
-  return <div className="voice-room-grid">{renderTiles(false)}</div>;
+  // Full grid. Past eight people it starts at the top and scrolls (see .voice-room-grid.crowded).
+  return <div className={`voice-room-grid${count > 8 ? " crowded" : ""}`}>{renderTiles(false)}</div>;
 }
 
 function RoomParticipants() {

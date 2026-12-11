@@ -73,6 +73,19 @@ beforeEach(() => {
 });
 
 describe("the voice room grid", () => {
+  // Phones show two columns, centred up to eight people; past that the grid starts at the top and scrolls.
+  it("should start at the top past eight people, and stay centred up to eight", () => {
+    const people = (n: number) => Array.from({ length: n }, (_, i) => state(`u${i}`, `User ${i}`));
+    useVoiceStore.setState({ voiceStates: { ch: people(8) } });
+    const { container, unmount } = render(<VoiceParticipantGrid />);
+    expect(container.querySelector(".voice-room-grid")?.classList.contains("crowded")).toBe(false);
+    unmount();
+
+    useVoiceStore.setState({ voiceStates: { ch: people(9) } });
+    const nine = render(<VoiceParticipantGrid />);
+    expect(nine.container.querySelector(".voice-room-grid")?.classList.contains("crowded")).toBe(true);
+  });
+
   it("shows everyone in the channel by name on iOS", () => {
     const { container } = render(<VoiceParticipantGrid />);
 
