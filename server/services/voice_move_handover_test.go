@@ -233,3 +233,19 @@ func TestMoveHandover_LeavesTheForceMoveGrantForThePage(t *testing.T) {
 		t.Fatalf("grant = %+v (present %v): the page's own path lost its one-time pass", grant, ok)
 	}
 }
+
+func TestMoveHandover_NumbersAboveTheStartTimeSoARestartDoesNotReuseThem(t *testing.T) {
+	before := uint64(time.Now().UnixMilli())
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+
+	sent, _ := sfu.snapshot()
+	if seq := decodeHandover(t, sent[0]).Seq; seq <= before || seq >= 1<<53 {
+		t.Fatalf("seq %d: want above %d (the start time) and exact in JavaScript", seq, before)
+	}
+}
