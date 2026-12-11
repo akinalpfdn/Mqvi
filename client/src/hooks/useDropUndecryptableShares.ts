@@ -7,7 +7,7 @@
 
 import { useEffect } from "react";
 import { RoomEvent, Track } from "livekit-client";
-import type { Participant, Room } from "livekit-client";
+import type { Participant, RemoteTrackPublication, Room } from "livekit-client";
 import { useVoiceStore } from "../stores/voiceStore";
 import { resolveUserId } from "../utils/constants";
 
@@ -15,9 +15,12 @@ export function useDropUndecryptableShares(room: Room): void {
   useEffect(() => {
     function handleEncryptionError(_error: Error, participant?: Participant) {
       if (!participant || participant.identity === room.localParticipant.identity) return;
-      const share = participant.getTrackPublication(Track.Source.ScreenShare);
-      // Still subscribed: the error was about something else (a key, the mic), not this share.
-      if (!share || share.isSubscribed) return;
+      // A remote participant's publications are remote ones; the lookup is typed for any participant.
+      const share = participant.getTrackPublication(Track.Source.ScreenShare) as RemoteTrackPublication | undefined;
+      // Only the failed-setup path takes the share's subscription back (setSubscribed(false)). Frame
+      // errors (a missing key) and a failed share-audio setup leave it wanted, and a share still being
+      // subscribed is not subscribed yet either: isSubscribed would drop it in that window.
+      if (!share || share.isDesired) return;
       useVoiceStore.getState().dropWatchScreenShare(resolveUserId(participant.identity));
     }
 

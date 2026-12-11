@@ -31,7 +31,10 @@ function fakeRoom() {
   return room;
 }
 
-function participant(identity: string, share: { isSubscribed: boolean; setSubscribed: () => void } | undefined) {
+/** A share as the SDK reports it: wanted (isDesired) and whether its track has arrived (isSubscribed). */
+type ShareState = { isDesired: boolean; isSubscribed: boolean; setSubscribed: () => void };
+
+function participant(identity: string, share: ShareState | undefined) {
   return {
     identity,
     getTrackPublication: (source: Track.Source) => (source === Track.Source.ScreenShare ? share : undefined),
@@ -52,8 +55,8 @@ describe("a watched share that cannot be decrypted", () => {
     const setSubscribed = vi.fn();
     renderHook(() => useDropUndecryptableShares(room as unknown as Room));
 
-    // The SDK has already unsubscribed it.
-    room.emitEncryptionError(participant("bob", { isSubscribed: false, setSubscribed }));
+    // The SDK's failed-setup path has already taken the subscription back.
+    room.emitEncryptionError(participant("bob", { isDesired: false, isSubscribed: false, setSubscribed }));
 
     expect(useVoiceStore.getState().watchingScreenShares).toEqual({});
     expect(wsSend).toHaveBeenCalledWith("screen_share_watch", { streamer_user_id: "bob", watching: false });
@@ -64,10 +67,22 @@ describe("a watched share that cannot be decrypted", () => {
     const room = fakeRoom();
     renderHook(() => useDropUndecryptableShares(room as unknown as Room));
 
-    room.emitEncryptionError(participant("bob", { isSubscribed: true, setSubscribed: vi.fn() }));
+    room.emitEncryptionError(participant("bob", { isDesired: true, isSubscribed: true, setSubscribed: vi.fn() }));
     room.emitEncryptionError(undefined);
 
     expect(useVoiceStore.getState().watchingScreenShares).toEqual({ bob: true });
+  });
+
+  it("should keep watching a share whose track has not arrived yet when an error comes in", () => {
+    const room = fakeRoom();
+    renderHook(() => useDropUndecryptableShares(room as unknown as Room));
+
+    // Watching just started: wanted, not subscribed yet. A frame error or the share audio's failed
+    // setup arrives from the same identity in that window.
+    room.emitEncryptionError(participant("bob_ss", { isDesired: true, isSubscribed: false, setSubscribed: vi.fn() }));
+
+    expect(useVoiceStore.getState().watchingScreenShares).toEqual({ bob: true });
+    expect(wsSend).not.toHaveBeenCalled();
   });
 
   it("should map a phone share's own participant to its user", () => {
@@ -75,7 +90,7 @@ describe("a watched share that cannot be decrypted", () => {
     const room = fakeRoom();
     renderHook(() => useDropUndecryptableShares(room as unknown as Room));
 
-    room.emitEncryptionError(participant("bob_ss", { isSubscribed: false, setSubscribed: vi.fn() }));
+    room.emitEncryptionError(participant("bob_ss", { isDesired: false, isSubscribed: false, setSubscribed: vi.fn() }));
 
     expect(useVoiceStore.getState().watchingScreenShares).toEqual({});
   });

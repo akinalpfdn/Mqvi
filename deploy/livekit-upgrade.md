@@ -21,6 +21,7 @@ checklist below has passed:
 - `deploy/livekit-setup.sh`: `LK_VERSION`
 - `deploy/livekit-setup.ps1`: the release tag in the GitHub API URL
 - `docker-compose.dev.yml`: the `livekit/livekit-server` image tag
+- `CONTRIBUTING.md`: the Linux download in the local LiveKit setup
 - `architecture/deploy-and-selfhost.md`: the version named under "Known gaps"
 
 ## Test (`mqvi-test`)
@@ -73,11 +74,14 @@ them are checked here first:
 
 ### Rollback
 
+Step 1 named the backup after the version it replaced (`livekit-server.<old-version>.bak`); list it with
+`ls /root/mqvi/livekit-server.*.bak` and put that name in place of `<old-version>`:
+
 ```bash
 ssh root@<test-host> 'set -e
 cd /root/mqvi
 systemctl stop mqvi-livekit
-cp -p livekit-server.1.9.12.bak livekit-server
+cp -p livekit-server.<old-version>.bak livekit-server
 cp -p livekit.yaml.bak livekit.yaml
 systemctl start mqvi-livekit
 ./livekit-server --version'

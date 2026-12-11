@@ -133,27 +133,9 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
       const track = localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
       if (track) {
         const onWanted = await capturesDevice(rawCaptureTrack(track)?.getSettings() ?? {}, wanted, listed);
-        const processing = callProcessing(room);
-        const lostProcessing = processing.echoCancellation !== undefined && track.constraints.echoCancellation === undefined;
         const asked = unwrapDeviceId(track.constraints.deviceId);
-        micTrace("input_check", { wanted, onWanted, lostProcessing, asked });
-        if (onWanted && !lostProcessing && asked === wanted) return false;
-        if (cancelled) return false;
-        if (lostProcessing) {
-          // LiveKit reopens an ended mic with { deviceId: "default" } alone, dropping echo cancellation,
-          // noise suppression and gain control for the rest of the call (measured, 2026-12-05).
-          const deviceId = exact ? { exact: wanted } : wanted;
-          try {
-            await track.restartTrack({ ...processing, deviceId });
-            aimNextMic(deviceId);
-            micTrace("input_processing_restored", { wanted });
-          } catch (err) {
-            micTrace("input_restart_error", { wanted, name: (err as Error)?.name, message: (err as Error)?.message });
-            console.error("[useSavedAudioDevices] Failed to restore the mic's processing:", err);
-            await reopenStoppedMic(track);
-          }
-          return true;
-        }
+        micTrace("input_check", { wanted, onWanted, asked });
+        if (onWanted && asked === wanted) return false;
       }
       if (cancelled) return false;
       try {
@@ -191,20 +173,6 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
       if (room.options.audioCaptureDefaults) room.options.audioCaptureDefaults.deviceId = deviceId;
     }
 
-    /** LiveKit reopened the mic on the default without its processing: put the processing back, on the same device. */
-    async function restoreProcessing(): Promise<void> {
-      const track = localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
-      const processing = callProcessing(room);
-      if (cancelled || !track || processing.echoCancellation === undefined || track.constraints.echoCancellation !== undefined) return;
-      try {
-        await track.restartTrack({ ...processing, deviceId: track.constraints.deviceId ?? "default" });
-        micTrace("input_processing_restored", { keptDevice: true });
-      } catch (err) {
-        console.error("[useSavedAudioDevices] Failed to restore the mic's processing:", err);
-        await reopenStoppedMic(track);
-      }
-    }
-
     // One at a time: plugging a headset in fires devicechange several times, and each check must see
     // the mic the previous one left, or the mic restarts once per event.
     let applying = Promise.resolve();
@@ -218,6 +186,7 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
     // A mic whose capture ends is reopened by LiveKit on the default device, whatever was chosen: on
     // macOS a Bluetooth headset connecting, or leaving its mic mode, ends the built-in mic's capture.
     // Each restart is checked, and the chosen mic put back — at most a few times, should it keep ending.
+    // LiveKit (2.26+) keeps the mic's processing on that reopen (setDeviceId keeps the constraints).
     const putBack: number[] = [];
     function onMicRestarted() {
       if (room.state !== ConnectionState.Connected) return;
@@ -226,8 +195,8 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
           const now = Date.now();
           while (putBack.length > 0 && now - putBack[0] > MIC_PUT_BACK_WINDOW_MS) putBack.shift();
           micTrace("input_put_back_check", { recent: putBack.length });
-          // The chosen mic keeps ending: it is left on the default, but not without its processing.
-          if (putBack.length >= MIC_PUT_BACK_MAX) return restoreProcessing();
+          // The chosen mic keeps ending: it is left on the default.
+          if (putBack.length >= MIC_PUT_BACK_MAX) return;
           if (await applyInputDevice()) putBack.push(now);
         })
         .then(() => undefined, (err: unknown) => {

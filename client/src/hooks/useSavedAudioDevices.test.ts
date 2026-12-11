@@ -529,7 +529,8 @@ describe("useSavedAudioDevices — microphone", () => {
   it("should move a mic on Default to the new default with a processor attached", async () => {
     const room = connectedRoom();
     const track = publishMic(room, "builtin-mic", "default");
-    const processedTrack = { getSettings: () => ({}) } as unknown as MediaStreamTrack;
+    // livekit-client 2.26 listens on the processed track (observeProcessedTrack).
+    const processedTrack = { getSettings: () => ({}), addEventListener() {}, removeEventListener() {} } as unknown as MediaStreamTrack;
     // The processor's output: LiveKit returns it as mediaStreamTrack while a processor is attached.
     // Ours expose the capture they process as captureTrack; LiveKit restarts them on every new one.
     const processor = {
@@ -552,12 +553,13 @@ describe("useSavedAudioDevices — microphone", () => {
   });
 
   // ─── LiveKit's fall back to the default ───
-  // When a mic's capture ends LiveKit reopens it with restartTrack({ deviceId: "default" }): on the
-  // default whatever was chosen, and with no processing at all (both measured, 2026-12-05).
+  // When a mic's capture ends LiveKit reopens it on the default, whatever was chosen. 2.17 did it with
+  // restartTrack({ deviceId: "default" }), dropping the processing (measured 2026-12-05); 2.26 uses
+  // setDeviceId({ exact: "default" }), which keeps the constraints (LocalParticipant.restartOnDefaultAudioDevice).
 
-  /** What LiveKit's LocalParticipant.handleTrackEnded does with a mic that is not muted. */
+  /** What livekit-client 2.26's LocalParticipant.handleTrackEnded does with an unmuted mic in Chrome. */
   async function liveKitFallsBackToDefault(track: LocalAudioTrack) {
-    await track.restartTrack({ deviceId: "default" });
+    await track.setDeviceId({ exact: "default" });
   }
 
   it("should put the chosen mic back, with its processing, when LiveKit reopens it on the default", async () => {
@@ -574,17 +576,19 @@ describe("useSavedAudioDevices — microphone", () => {
     expect(micRequests().at(-1)).toMatchObject({ deviceId: { exact: "builtin-mic" }, echoCancellation: true, noiseSuppression: true });
   });
 
-  it("should bring the processing back when LiveKit reopens a mic on Default without it", async () => {
+  it("should leave a mic on Default alone when LiveKit reopens it there, its processing kept", async () => {
     const room = connectedRoom();
     const track = publishMic(room, "builtin-mic", "default");
     renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", ""));
     await settle();
 
     await liveKitFallsBackToDefault(track);
-    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+    await settle();
 
-    expect(micRequests()[1]).toMatchObject({ deviceId: { exact: "default" }, echoCancellation: true, noiseSuppression: true, autoGainControl: true });
-    expect(track.constraints.echoCancellation).toBe(true);
+    // LiveKit's own reopen only (the published mic was not opened through getUserMedia): nothing
+    // restarted the mic again on top of it.
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(micRequests()[0]).toMatchObject({ deviceId: { exact: "default" }, echoCancellation: true, noiseSuppression: true, autoGainControl: true });
   });
 
   it("should leave the mic on the default when the chosen one is gone", async () => {
@@ -620,7 +624,7 @@ describe("useSavedAudioDevices — microphone", () => {
     expect(micRequests().filter((a) => JSON.stringify(a.deviceId) === JSON.stringify({ exact: "builtin-mic" }))).toHaveLength(3);
   });
 
-  it("should put the processing back, on the default, once it stops putting the chosen mic back", async () => {
+  it("should leave the mic on the default, processing kept, once it stops putting the chosen mic back", async () => {
     devices = [...BUILTIN, ...HEADSET];
     makeDefaultMic("headset-mic");
     const room = connectedRoom();
@@ -632,11 +636,13 @@ describe("useSavedAudioDevices — microphone", () => {
       await waitFor(() => expect(capturedMic(track)).toBe("builtin-mic"));
     }
 
+    const before = getUserMedia.mock.calls.length;
     await liveKitFallsBackToDefault(track);
-    await waitFor(() => expect(track.constraints.echoCancellation).toBe(true));
+    await settle();
 
     expect(capturedMic(track)).toBe("headset-mic");
-    expect(micRequests().at(-1)).toMatchObject({ deviceId: "default", echoCancellation: true, noiseSuppression: true });
+    expect(getUserMedia.mock.calls.length).toBe(before + 1);
+    expect(micRequests().at(-1)).toMatchObject({ deviceId: { exact: "default" }, echoCancellation: true, noiseSuppression: true });
   });
 
   // ─── Browsers that list no "default" (Firefox, Safari) ───
