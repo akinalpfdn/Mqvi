@@ -1,0 +1,125 @@
+package services
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/akinalp/mqvi/models"
+	livekit "github.com/livekit/protocol/livekit"
+)
+
+// MoveHandoverTopic is the LiveKit data topic a moved user's native engine listens on.
+const MoveHandoverTopic = "mqvi.voice.move"
+
+// defaultMoveHandoverGrace is how long a moved user may stay in the old room after the hand-over was
+// sent: long enough for a native engine to switch rooms, short enough that a client that ignored it
+// does not linger as a phantom.
+const defaultMoveHandoverGrace = 8 * time.Second
+
+// moveHandover is what MoveUser captured under mu for the hand-over that runs after it.
+type moveHandover struct {
+	seq             uint64
+	userID          string
+	username        string
+	displayName     string
+	sourceServerID  string
+	sourceChannelID string
+	sourceInstance  string // the source room's instance when its binding was released; "" while still bound
+	target          *models.Channel
+}
+
+// moveHandoverMessage is the data message the moved user receives in the old room: everything a
+// native engine needs to join the target without the page, which a phone may have put to sleep.
+type moveHandoverMessage struct {
+	V              int    `json:"v"`
+	Seq            uint64 `json:"seq"`
+	ChannelID      string `json:"channel_id"`
+	ServerID       string `json:"server_id"`
+	ChannelName    string `json:"channel_name"`
+	URL            string `json:"url"`
+	Token          string `json:"token"`
+	E2EEPassphrase string `json:"e2ee_passphrase,omitempty"`
+}
+
+// handOverMove sends the moved user the target room's connection over the old room, then removes them
+// from it after moveHandoverGrace unless they already left. The page's own path — OpVoiceForceMove and
+// the force-move grant — is untouched, so a client that ignores the message moves as before. Any
+// failure falls back to removing the user at once, which is what a move did before hand-overs.
+// MUST NOT be called under mu (DB lookups, LiveKit calls).
+func (s *voiceService) handOverMove(h moveHandover) {
+	if err := s.sendMoveHandover(h); err != nil {
+		s.logWarn(models.LogCategoryVoice, &h.userID, "move hand-over not sent; removing from the old room now", map[string]string{
+			"source_channel": h.sourceChannelID, "target_channel": h.target.ID, "error": err.Error(),
+		})
+		s.removeParticipantFromLiveKit(h.sourceServerID, h.sourceChannelID, h.userID, h.sourceInstance)
+		return
+	}
+	time.Sleep(s.moveHandoverGrace)
+	s.removeMovedFromOldRoom(h)
+}
+
+func (s *voiceService) sendMoveHandover(h moveHandover) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	perms, err := s.permResolver.ResolveChannelPermissions(ctx, h.userID, h.target.ID)
+	if err != nil {
+		return fmt.Errorf("resolve target permissions: %w", err)
+	}
+	token, err := s.issueChannelToken(ctx, h.userID, h.username, h.displayName, h.target, perms)
+	if err != nil {
+		return fmt.Errorf("issue target token: %w", err)
+	}
+	payload, err := json.Marshal(moveHandoverMessage{
+		V:              1,
+		Seq:            h.seq,
+		ChannelID:      h.target.ID,
+		ServerID:       h.target.ServerID,
+		ChannelName:    h.target.Name,
+		URL:            token.URL,
+		Token:          token.Token,
+		E2EEPassphrase: token.E2EEPassphrase,
+	})
+	if err != nil {
+		return fmt.Errorf("encode hand-over: %w", err)
+	}
+
+	roomClient, room, err := s.newLiveKitRoomClient(ctx, h.sourceServerID, h.sourceChannelID, h.sourceInstance)
+	if err != nil {
+		return fmt.Errorf("old room client: %w", err)
+	}
+	topic := MoveHandoverTopic
+	if _, err := roomClient.SendData(ctx, &livekit.SendDataRequest{
+		Room:                  room.name,
+		Data:                  payload,
+		Kind:                  livekit.DataPacket_RELIABLE,
+		DestinationIdentities: []string{h.userID},
+		Topic:                 &topic,
+	}); err != nil {
+		return fmt.Errorf("send hand-over: %w", err)
+	}
+	return nil
+}
+
+// removeMovedFromOldRoom removes the moved user, and their desktop share participant, from the old
+// room if they are still in it. Gone already is the expected case: the engine switched rooms itself.
+func (s *voiceService) removeMovedFromOldRoom(h moveHandover) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	roomClient, room, err := s.newLiveKitRoomClient(ctx, h.sourceServerID, h.sourceChannelID, h.sourceInstance)
+	if errors.Is(err, errChannelNotBound) {
+		return // the source room was released meanwhile, and nobody is left in it to remove
+	}
+	if err != nil {
+		s.logError(models.LogCategoryVoice, &h.userID, "move hand-over: old room client init failed", map[string]string{
+			"source_channel": h.sourceChannelID, "error": err.Error(),
+		})
+		return
+	}
+	s.removeIdentity(ctx, roomClient, room.name, h.sourceChannelID, h.userID, h.userID, true)
+	s.removeIdentity(ctx, roomClient, room.name, h.sourceChannelID, h.userID, h.userID+"_ss", true)
+}

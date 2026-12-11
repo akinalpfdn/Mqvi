@@ -402,10 +402,22 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 		Data: ws.VoiceForceMoveData{ChannelID: targetChannelID, ServerID: targetServerID, ChannelName: channel.Name},
 	})
 
+	s.moveSeq++
+	handover := moveHandover{
+		seq:             s.moveSeq,
+		userID:          targetUserID,
+		username:        state.Username,
+		displayName:     state.DisplayName,
+		sourceServerID:  sourceServerID,
+		sourceChannelID: sourceChannelID,
+		sourceInstance:  releasedInstance,
+		target:          channel,
+	}
 	s.mu.Unlock()
 
-	// Remove phantom from old LiveKit room (best-effort)
-	go s.removeParticipantFromLiveKit(sourceServerID, sourceChannelID, targetUserID, releasedInstance)
+	// The moved user's native engine is told where to go over the old room, then removed from it
+	// (best-effort; see handOverMove).
+	go s.handOverMove(handover)
 
 	log.Printf("[voice] user %s moved user %s from channel %s to %s",
 		moverUserID, targetUserID, sourceChannelID, targetChannelID)

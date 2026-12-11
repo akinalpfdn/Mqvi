@@ -67,6 +67,15 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 		}
 	}
 
+	return s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms)
+}
+
+// issueChannelToken mints the LiveKit token for userID in channel, after the caller has decided they
+// may be there: GenerateToken through its permission, grant and limit checks, a move (handOverMove)
+// through MoveUser's authorization. Marks the pending join and claims the channel's instance.
+func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, displayName string, channel *models.Channel, effectivePerms models.Permission) (*models.VoiceTokenResponse, error) {
+	channelID := channel.ID
+
 	// Read before anything is marked or claimed: a store that cannot say which room this channel is
 	// in fails the request rather than guessing one (see roomNameFor).
 	roomName, err := s.roomNameFor(ctx, channel.ServerID, channelID)
@@ -80,7 +89,7 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 	// Marked before the claim, not after. The claim persists a row and the abandoned-binding sweep
 	// runs every five seconds; a tick landing in between saw a channel with no participants and
 	// nobody connecting, and released a binding whose token had already gone out. Reaching here
-	// without voice access means a force-move grant was consumed above.
+	// without voice access means the user was moved here (a force-move grant or a move hand-over).
 	s.markPendingJoin(channelID, userID, !mayEnterVoice(effectivePerms))
 
 	// Only now. Resolving claims the channel's LiveKit instance on first use — an actual write, to
@@ -136,7 +145,7 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 		SetName(participantName).
 		SetValidFor(24 * time.Hour)
 	if !mayEnterVoice(effectivePerms) {
-		// Reaching here without voice access means a force-move grant was consumed above.
+		// Reaching here without voice access means the user was moved here.
 		at.SetAttributes(map[string]string{movedInAttribute: "1"})
 	}
 

@@ -184,6 +184,8 @@ type voiceService struct {
 	roomPassphrases    map[string]string             // roomName -> E2EE SFrame passphrase
 	screenShareViewers map[string]map[string]bool    // streamerUserID -> set of viewerUserIDs
 	forceMoveGrants    map[string]forceMoveGrant     // userID -> one-time bypass (consumed on token gen)
+	moveSeq            uint64                        // last move hand-over number sent (see handOverMove); under mu
+	moveHandoverGrace  time.Duration                 // how long a moved user may stay in the old room (handOverMove)
 	offlineSince       map[string]time.Time          // userID -> first seen offline (grace period tracking)
 	livekitAbsentSince map[string]time.Time          // userID -> first seen absent from the LiveKit room (reconcile grace)
 	sfuPresentAt       map[string]time.Time          // userID -> when the SFU last confirmed a websocket-less user present (orphan sweep re-check throttle)
@@ -248,6 +250,7 @@ func NewVoiceService(
 		roomPassphrases:    make(map[string]string),
 		screenShareViewers: make(map[string]map[string]bool),
 		forceMoveGrants:    make(map[string]forceMoveGrant),
+		moveHandoverGrace:  defaultMoveHandoverGrace,
 		offlineSince:       make(map[string]time.Time),
 		livekitAbsentSince: make(map[string]time.Time),
 		sfuPresentAt:       make(map[string]time.Time),

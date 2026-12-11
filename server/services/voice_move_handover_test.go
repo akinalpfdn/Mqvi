@@ -1,0 +1,235 @@
+package services
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/akinalp/mqvi/models"
+	"github.com/akinalp/mqvi/pkg/crypto"
+	"github.com/akinalp/mqvi/testutil"
+
+	livekit "github.com/livekit/protocol/livekit"
+	"google.golang.org/protobuf/proto"
+)
+
+// A moved user's native engine is told where to go over the old room, because a phone may have put
+// the page — the only thing that followed a move before — to sleep (measured 2026-12-11: the engine was
+// removed from the old room and joined the new one only when the app came back to the foreground).
+
+// handoverSFU records SendData and RemoveParticipant calls; it can refuse SendData.
+type handoverSFU struct {
+	srv       *httptest.Server
+	mu        sync.Mutex
+	sent      []*livekit.SendDataRequest
+	removed   []string
+	refuseAll bool
+}
+
+func newHandoverSFU(t *testing.T) *handoverSFU {
+	t.Helper()
+	f := &handoverSFU{}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		switch {
+		case strings.HasSuffix(req.URL.Path, "/SendData"):
+			if f.refuseAll {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"code":"internal","msg":"refused"}`))
+				return
+			}
+			in := &livekit.SendDataRequest{}
+			if err := proto.Unmarshal(raw, in); err != nil {
+				t.Errorf("decode SendData: %v", err)
+				return
+			}
+			f.sent = append(f.sent, in)
+			w.Header().Set("Content-Type", "application/protobuf")
+			body, _ := proto.Marshal(&livekit.SendDataResponse{})
+			_, _ = w.Write(body)
+		case strings.HasSuffix(req.URL.Path, "/RemoveParticipant"):
+			in := &livekit.RoomParticipantIdentity{}
+			if err := proto.Unmarshal(raw, in); err != nil {
+				t.Errorf("decode RemoveParticipant: %v", err)
+				return
+			}
+			f.removed = append(f.removed, in.Identity)
+			w.Header().Set("Content-Type", "application/protobuf")
+			body, _ := proto.Marshal(&livekit.RemoveParticipantResponse{})
+			_, _ = w.Write(body)
+		default:
+			// Other calls (room listings by background sweeps) are not under test.
+			w.Header().Set("Content-Type", "application/protobuf")
+			body, _ := proto.Marshal(&livekit.ListParticipantsResponse{})
+			_, _ = w.Write(body)
+		}
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *handoverSFU) snapshot() ([]*livekit.SendDataRequest, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]*livekit.SendDataRequest(nil), f.sent...), append([]string(nil), f.removed...)
+}
+
+// moveSvc is a voice service whose LiveKit is sfu, with a user "mover" (an admin) and "moved" in
+// channel "ch-a", and "ch-b" and "ch-c" to move to, all on one server.
+func moveSvc(t *testing.T, sfu *handoverSFU) *voiceService {
+	t.Helper()
+	key := make([]byte, 32)
+	apiKey, err := crypto.Encrypt("devkey", key)
+	if err != nil {
+		t.Fatalf("encrypt api key: %v", err)
+	}
+	apiSecret, err := crypto.Encrypt("devsecret", key)
+	if err != nil {
+		t.Fatalf("encrypt api secret: %v", err)
+	}
+	channels := &testutil.MockChannelRepo{
+		GetByIDFn: func(_ context.Context, id string) (*models.Channel, error) {
+			return &models.Channel{ID: id, Name: "name-" + id, ServerID: "srv1", Type: models.ChannelTypeVoice}, nil
+		},
+	}
+	perms := &testutil.MockChannelPermResolver{
+		ResolveChannelPermissionsFn: func(context.Context, string, string) (models.Permission, error) {
+			return models.PermAll, nil
+		},
+	}
+	svc := inlineEgress(NewVoiceService(channels, &urlPinnedGetter{url: sfu.srv.URL, apiKey: apiKey, apiSecret: apiSecret},
+		nil, perms, &testutil.MockBroadcaster{}, openAudience{}, openAudience{}, nil, nil, key,
+		&testutil.MockFileURLSigner{}, nil, nil))
+	svc.moveHandoverGrace = 30 * time.Millisecond
+	for _, ch := range []string{"ch-a", "ch-b", "ch-c"} {
+		bindChannel(svc, ch)
+	}
+	for _, u := range []string{"mover", "moved"} {
+		if err := joinWithoutApp(svc, u, u, u, "", "ch-a", false, false); err != nil {
+			t.Fatalf("join %s: %v", u, err)
+		}
+	}
+	return svc
+}
+
+func decodeHandover(t *testing.T, req *livekit.SendDataRequest) moveHandoverMessage {
+	t.Helper()
+	var msg moveHandoverMessage
+	if err := json.Unmarshal(req.Data, &msg); err != nil {
+		t.Fatalf("decode hand-over: %v", err)
+	}
+	return msg
+}
+
+func TestMoveHandover_SendsTheTargetRoomToTheMovedUserOnly(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+
+	sent, _ := sfu.snapshot()
+	req := sent[0]
+	if got := req.GetDestinationIdentities(); len(got) != 1 || got[0] != "moved" {
+		t.Fatalf("destination = %v, want only the moved user", got)
+	}
+	if req.GetTopic() != MoveHandoverTopic || req.GetKind() != livekit.DataPacket_RELIABLE {
+		t.Fatalf("topic %q kind %v", req.GetTopic(), req.GetKind())
+	}
+	if req.GetRoom() != fixedRoomName("srv1", "ch-a") {
+		t.Fatalf("sent in room %q, want the old room", req.GetRoom())
+	}
+	msg := decodeHandover(t, req)
+	if msg.ChannelID != "ch-b" || msg.ServerID != "srv1" || msg.ChannelName != "name-ch-b" || msg.URL != sfu.srv.URL || msg.Token == "" || msg.Seq == 0 {
+		t.Fatalf("hand-over = %+v", msg)
+	}
+}
+
+func TestMoveHandover_RemovesTheUserFromTheOldRoomAfterTheGrace(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 200 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	if _, removed := sfu.snapshot(); len(removed) != 0 {
+		t.Fatalf("removed %v before the grace", removed)
+	}
+
+	waitFor(t, "the removal", func() bool { _, removed := sfu.snapshot(); return len(removed) == 2 })
+	_, removed := sfu.snapshot()
+	if removed[0] != "moved" || removed[1] != "moved_ss" {
+		t.Fatalf("removed %v, want the moved user and their share", removed)
+	}
+}
+
+func TestMoveHandover_FallsBackToRemovingAtOnceWhenItCannotBeSent(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	sfu.refuseAll = true
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = time.Hour // the fallback must not wait for it
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+
+	waitFor(t, "the removal", func() bool { _, removed := sfu.snapshot(); return len(removed) >= 1 })
+	_, removed := sfu.snapshot()
+	if removed[0] != "moved" {
+		t.Fatalf("removed %v, want the moved user", removed)
+	}
+}
+
+func TestMoveHandover_NumbersMovesSoTheLastOneWins(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("first move: %v", err)
+	}
+	waitFor(t, "the first hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-c"); err != nil {
+		t.Fatalf("second move: %v", err)
+	}
+	waitFor(t, "the second hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 2 })
+
+	sent, _ := sfu.snapshot()
+	first, second := decodeHandover(t, sent[0]), decodeHandover(t, sent[1])
+	if second.Seq <= first.Seq || second.ChannelID != "ch-c" {
+		t.Fatalf("first %+v, second %+v", first, second)
+	}
+}
+
+func TestMoveHandover_LeavesTheForceMoveGrantForThePage(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+
+	svc.mu.Lock()
+	grant, ok := svc.forceMoveGrants["moved"]
+	svc.mu.Unlock()
+	if !ok || grant.channelID != "ch-b" {
+		t.Fatalf("grant = %+v (present %v): the page's own path lost its one-time pass", grant, ok)
+	}
+}
