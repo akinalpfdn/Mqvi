@@ -209,10 +209,23 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 } catch {
                     print("[NativeVoice] engine availability not changed: \(error.localizedDescription)")
                 }
+                #if DEBUG
+                print("[NativeVoice] CallKit session \(active ? "on" : "off"): engineRunning=\(AudioManager.shared.isEngineRunning)")
+                #endif
             }
         }
         calls.onChannelCallRefused = { [weak self] in
             Task { @MainActor [weak self] in self?.giveEngineBackToSDK() }
+        }
+        calls.onChannelCallSuspended = { [weak self] in
+            Task { @MainActor [weak self] in self?.giveEngineBackToSDK() }
+        }
+        calls.onChannelCallResumable = { [weak self] in
+            Task { @MainActor [weak self] in
+                // Still in the channel (the DM call was declined or missed): shown to CallKit again.
+                guard let self, self.room != nil else { return }
+                self.startChannelCall(muted: !self.micWanted)
+            }
         }
         calls.onChannelCallEndedBySystem = { [weak self] in
             Task { @MainActor [weak self] in
@@ -306,6 +319,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             }
             do {
                 try await room.localParticipant.setMicrophone(enabled: enabled)
+                #if DEBUG
+                print("[NativeVoice] mic \(enabled ? "on" : "off"): engineRunning=\(AudioManager.shared.isEngineRunning) availability=\(AudioManager.shared.engineAvailability)")
+                #endif
                 call.resolve(["micEnabled": enabled])
             } catch {
                 call.reject("Failed to set mic: \(error.localizedDescription)")
@@ -595,6 +611,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     public func room(_ room: Room, participant: RemoteParticipant, didSubscribeTrack publication: RemoteTrackPublication) {
         Task { @MainActor in
             guard room === self.room, let identity = participant.identity?.stringValue else { return }
+            #if DEBUG
+            print("[NativeVoice] subscribed \(identity) \(publication.source): engineRunning=\(AudioManager.shared.isEngineRunning) availability=\(AudioManager.shared.engineAvailability)")
+            #endif
             self.applyGain(to: publication, of: identity)
             guard publication.source == .screenShareVideo,
                   let track = publication.track as? VideoTrack,

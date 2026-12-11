@@ -98,6 +98,7 @@
   "incomingCall": "Gelen Arama",
   "incomingVideoCall": "Gelen Görüntülü Arama",
   "callingUser": "{{username}} aranıyor...",
+  "userIsCalling": "{{username}} arıyor...",
   "callEnded": "Arama Bitti",
   "callDeclined": "Arama Reddedildi",
   "userBusy": "Kullanıcı meşgul",

@@ -16,8 +16,18 @@ import { useP2PCallStore } from "../stores/p2pCallStore";
 import { useAuthStore } from "../stores/authStore";
 import { useToastStore } from "../stores/toastStore";
 import { useUIStore } from "../stores/uiStore";
+import type { P2PCall } from "../types";
 
 const OUTGOING_CALL_TIMEOUT = 30_000;
+
+/**
+ * The call's tab opens for the caller at once and for the receiver once they answer. Opened while it
+ * rang, the receiver's tab showed the caller's "<name> calling…" screen; the incoming-call overlay used
+ * to cover it, and on iOS, where CallKit alone rings a call it handles, nothing did (2026-12-12).
+ */
+export function callTabOpens(call: Pick<P2PCall, "caller_id" | "status">, userId: string | undefined): boolean {
+  return call.caller_id === userId || call.status !== "ringing";
+}
 
 export function useP2PCall() {
   const outgoingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -47,10 +57,10 @@ export function useP2PCall() {
       const call = state.activeCall;
       const prevId = prevActiveCallRef.current;
 
-      if (call && call.id !== prevId) {
+      const userId = useAuthStore.getState().user?.id;
+      if (call && call.id !== prevId && callTabOpens(call, userId)) {
         prevActiveCallRef.current = call.id;
 
-        const userId = useAuthStore.getState().user?.id;
         const otherUser =
           call.caller_id === userId
             ? call.receiver_display_name ?? call.receiver_username

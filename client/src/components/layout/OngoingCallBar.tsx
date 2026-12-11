@@ -7,6 +7,7 @@
 
 import { useTranslation } from "react-i18next";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { callTabOpens } from "../../hooks/useP2PCall";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useChannelStore } from "../../stores/channelStore";
@@ -33,10 +34,11 @@ function findCallTab(match: (tab: Tab) => boolean): { panelId: string; tab: Tab 
 
 function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
   const { t } = useTranslation("voice");
-  const call = useP2PCallStore((s) => s.activeCall);
+  const myId = useAuthStore((s) => s.user?.id);
+  // A call the user has not answered is not theirs yet: it rings, and the bar waits for the answer.
+  const call = useP2PCallStore((s) => (s.activeCall && callTabOpens(s.activeCall, myId) ? s.activeCall : null));
   const callDuration = useP2PCallStore((s) => s.callDuration);
   const endCall = useP2PCallStore((s) => s.endCall);
-  const myId = useAuthStore((s) => s.user?.id);
   const voiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
   const isMuted = useActiveMicMuted();
 
