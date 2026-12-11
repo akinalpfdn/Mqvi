@@ -39,7 +39,7 @@ import { useSavedAudioDevices } from "../../hooks/useSavedAudioDevices";
 import { setMicrophoneEnabled } from "../../audio/setMicrophoneEnabled";
 import { useMicTrace } from "../../hooks/useMicTrace";
 import { useSilentCaptureRestart } from "../../hooks/useSilentCaptureRestart";
-import { useDropUndecryptableShares } from "../../hooks/useDropUndecryptableShares";
+import { useRecoverUndecryptableTracks } from "../../hooks/useRecoverUndecryptableTracks";
 import { readRoomRtt } from "../../utils/roomRtt";
 import { isElectron, isCapacitor, resolveUserId } from "../../utils/constants";
 import { announceShare, reportShareStoppedItself } from "../../utils/sharePresence";
@@ -503,7 +503,7 @@ function VoiceStateManager() {
   useSavedAudioDevices(room, localParticipant, inputDevice, outputDevice);
   useMicTrace(room, localParticipant);
   useSilentCaptureRestart(room, localParticipant);
-  useDropUndecryptableShares(room);
+  useRecoverUndecryptableTracks(room);
 
   // RTT polling: try signaling RTT first, fall back to WebRTC stats ICE candidate-pair
   useEffect(() => {

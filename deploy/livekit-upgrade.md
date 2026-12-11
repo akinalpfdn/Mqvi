@@ -6,10 +6,19 @@ test checklist passes.
 Target: **v1.14.0**. Read its release notes before upgrading: some changes can break clients or
 tokens. None of them touch mqvi today:
 
-- data blobs need `canUpdateOwnMetadata`: mqvi stores no data blobs
-- hidden participants are no longer counted: mqvi sets no hidden grant and reads no participant counts
-- join tokens are checked against metadata limits: mqvi tokens carry no room configuration
+- `publish=<suffix>` on `/rtc` is refused with a 400: no mqvi client sends it (web, Electron, the native
+  apps and the game-capture helper all connect with their own token)
+- `AddTrack` rejects a source that does not match the track kind: mqvi publishes mics and shares through
+  the SDKs' own helpers, and the game-capture helper publishes a video track as `Screenshare`
+- storing a data blob requires `canUpdateOwnMetadata`: mqvi stores no data blobs
+- hidden participants are no longer counted in room updates, `ListRooms` and webhooks: mqvi sets no hidden
+  grant and reads no participant counts
+- a join token whose room configuration is over the metadata or attribute limits is refused with a 400,
+  even for an existing room: mqvi tokens carry no room configuration
 - webhook deliveries time out after 10 s per attempt: `/api/livekit/webhook` must answer within that
+
+Store builds of the native apps already in users' hands meet the new server too: check them on test
+(step 3) before production.
 
 ## Version pins
 
