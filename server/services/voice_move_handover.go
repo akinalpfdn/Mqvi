@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/akinalp/mqvi/models"
@@ -50,12 +51,20 @@ type moveHandoverMessage struct {
 // moveHandoverVersion is the message's format; engines ignore any other.
 const moveHandoverVersion = 2
 
+// errMovedAlreadyLeft: the moved user was out of the old room before the hand-over (a desktop swaps
+// rooms on the force-move event itself), so there is nothing to hand over and nothing to remove.
+var errMovedAlreadyLeft = errors.New("moved user already out of the old room")
+
 // handOverMove sends the moved user the target room over the old one, then settles both rooms after
 // the grace; on failure it removes them at once, as moves did before hand-overs. A second move within
 // the grace is missed by an engine still on its way; the page's force-move path puts it right.
 // MUST NOT be called under mu (DB lookups, LiveKit calls).
 func (s *voiceService) handOverMove(h moveHandover) {
 	targetInstance, err := s.sendMoveHandover(h)
+	if errors.Is(err, errMovedAlreadyLeft) {
+		log.Printf("[voice] move hand-over not needed user=%s source=%s: already out of the old room", h.userID, h.sourceChannelID)
+		return
+	}
 	if err != nil {
 		s.logWarn(models.LogCategoryVoice, &h.userID, "move hand-over not sent; removing from the old room now", map[string]string{
 			"source_channel": h.sourceChannelID, "target_channel": h.target.ID, "error": err.Error(),
@@ -75,6 +84,25 @@ func (s *voiceService) sendMoveHandover(h moveHandover) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	roomClient, room, err := s.newLiveKitRoomClient(ctx, h.sourceServerID, h.sourceChannelID, h.sourceInstance)
+	if err != nil {
+		return "", fmt.Errorf("old room client: %w", err)
+	}
+	// The old room stops hearing the moved user now, as when a move removed them at once: only
+	// publishing is taken away, so the hand-over still arrives and the user still hears the room until
+	// they leave it. A client that does not follow (an old app asleep) is silenced for the grace.
+	if _, err := roomClient.UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{
+		Room:       room.name,
+		Identity:   h.userID,
+		Permission: &livekit.ParticipantPermission{CanSubscribe: true},
+	}); err != nil {
+		if isLiveKitNotFound(err) {
+			s.removeIdentity(ctx, roomClient, room.name, h.sourceChannelID, h.userID, h.userID+"_ss", true)
+			return "", errMovedAlreadyLeft
+		}
+		return "", fmt.Errorf("stop publishing in the old room: %w", err)
+	}
+
 	perms, err := s.permResolver.ResolveChannelPermissions(ctx, h.userID, h.target.ID)
 	if err != nil {
 		return "", fmt.Errorf("resolve target permissions: %w", err)
@@ -84,11 +112,6 @@ func (s *voiceService) sendMoveHandover(h moveHandover) (string, error) {
 		return "", fmt.Errorf("issue target token: %w", err)
 	}
 	targetInstance, _ := s.boundInstance(ctx, h.target.ID) // issueChannelToken has just claimed it
-
-	roomClient, room, err := s.newLiveKitRoomClient(ctx, h.sourceServerID, h.sourceChannelID, h.sourceInstance)
-	if err != nil {
-		return "", fmt.Errorf("old room client: %w", err)
-	}
 
 	msg := moveHandoverMessage{
 		V:           moveHandoverVersion,
@@ -115,16 +138,6 @@ func (s *voiceService) sendMoveHandover(h moveHandover) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("encode hand-over: %w", err)
 	}
-	// The old room stops hearing the moved user now, as when a move removed them at once: only
-	// publishing is taken away, so the hand-over still arrives and the user still hears the room until
-	// they leave it. A client that does not follow (an old app asleep) is silenced for the grace.
-	if _, err := roomClient.UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{
-		Room:       room.name,
-		Identity:   h.userID,
-		Permission: &livekit.ParticipantPermission{CanSubscribe: true},
-	}); err != nil {
-		return "", fmt.Errorf("stop publishing in the old room: %w", err)
-	}
 	// A desktop share has no part in the hand-over: it goes now.
 	s.removeIdentity(ctx, roomClient, room.name, h.sourceChannelID, h.userID, h.userID+"_ss", true)
 	topic := MoveHandoverTopic
@@ -135,6 +148,9 @@ func (s *voiceService) sendMoveHandover(h moveHandover) (string, error) {
 		DestinationIdentities: []string{h.userID},
 		Topic:                 &topic,
 	}); err != nil {
+		if isLiveKitNotFound(err) {
+			return "", errMovedAlreadyLeft // left (and the room closed) since publishing was stopped
+		}
 		return "", fmt.Errorf("send hand-over: %w", err)
 	}
 	return targetInstance, nil

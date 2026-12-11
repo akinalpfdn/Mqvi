@@ -33,6 +33,7 @@ type handoverSFU struct {
 	updates   []*livekit.UpdateParticipantRequest
 	refuseAll bool
 	refuseUpd bool
+	goneUpd   bool // the moved user is not in the old room any more
 }
 
 func newHandoverSFU(t *testing.T) *handoverSFU {
@@ -64,6 +65,12 @@ func newHandoverSFU(t *testing.T) *handoverSFU {
 			body, _ := proto.Marshal(&livekit.SendDataResponse{})
 			_, _ = w.Write(body)
 		case strings.HasSuffix(req.URL.Path, "/UpdateParticipant"):
+			if f.goneUpd {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"code":"not_found","msg":"participant not found"}`))
+				return
+			}
 			if f.refuseUpd {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusInternalServerError)
@@ -564,4 +571,56 @@ func countIdentity(ids []string, identity string) int {
 		}
 	}
 	return n
+}
+
+// A desktop swaps rooms on the force-move event, often before the hand-over is under way: it is out of
+// the old room already. That is no failure: no warning, no removal, and no token minted for nothing.
+func TestMoveHandover_DoesNothingForAUserAlreadyOutOfTheOldRoom(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	sfu.goneUpd = true
+	logs := &recordingAppLogger{}
+	svc := moveSvc(t, sfu)
+	svc.appLogger = logs
+	svc.moveHandoverGrace = 30 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	waitFor(t, "the share's removal", func() bool { _, removed := sfu.snapshot(); return len(removed) == 1 })
+	time.Sleep(4 * svc.moveHandoverGrace)
+
+	sent, removed := sfu.snapshot()
+	if len(sent) != 0 || len(removed) != 1 || removed[0] != "moved_ss" {
+		t.Fatalf("sent %d hand-overs, removed %v; want none sent and only a share left behind removed", len(sent), removed)
+	}
+	if got := logs.warnings(); len(got) != 0 {
+		t.Fatalf("logged %v for a move that went as it should", got)
+	}
+	svc.mu.RLock()
+	_, minted := svc.pendingJoins["ch-b"]["moved"]
+	svc.mu.RUnlock()
+	if minted {
+		t.Fatal("a target token was minted for a user who had already moved")
+	}
+}
+
+// recordingAppLogger keeps the admin log's warnings and errors; the hand-over writes from its goroutine.
+type recordingAppLogger struct {
+	mu      sync.Mutex
+	entries []string
+}
+
+func (l *recordingAppLogger) Log(level models.LogLevel, _ models.LogCategory, _, _ *string, message string, _ map[string]string) {
+	if level != models.LogLevelWarn && level != models.LogLevelError {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entries = append(l.entries, message)
+}
+
+func (l *recordingAppLogger) warnings() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.entries...)
 }

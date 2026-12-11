@@ -27,6 +27,7 @@ type rosterSFU struct {
 	attrs      map[string]map[string]string // identity -> participant attributes
 	perms      map[string]*livekit.ParticipantPermission
 	updates    []*livekit.UpdateParticipantRequest
+	onUpdate   func() // runs as each permission update arrives
 	removed    []string
 	deleted    []string
 	calls      []string // "Method room", in order
@@ -85,7 +86,11 @@ func newRosterSFU(t *testing.T, roster ...string) *rosterSFU {
 			sfu.record(t, r, "UpdateParticipant", req)
 			sfu.mu.Lock()
 			sfu.updates = append(sfu.updates, req)
+			hook := sfu.onUpdate
 			sfu.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
 			msg = &livekit.ParticipantInfo{}
 		default:
 			t.Errorf("unexpected LiveKit call %s", r.URL.Path)
@@ -378,30 +383,79 @@ func requireRotated(t *testing.T, s *voiceService, sfu *rosterSFU) {
 
 // iOS knows the move hand-over by its having no sender participant, which holds only while no member
 // can send data. A session from before channel tokens stopped granting it keeps the right through
-// LiveKit's token refreshes; the sweep takes it away and leaves the rest of the permission as it was.
-func TestReconcile_RevokesDataSendingAndKeepsTheRestOfThePermission(t *testing.T) {
-	s, sfu := intruderHarness(t, connectPerms("member"))
+// LiveKit's token refreshes; the sweep takes it away.
+func dataSenderHarness(t *testing.T) (*voiceService, *rosterSFU) {
+	t.Helper()
+	perms := &testutil.MockChannelPermResolver{
+		ResolveChannelPermissionsFn: func(context.Context, string, string) (models.Permission, error) {
+			return models.PermViewChannel | models.PermConnectVoice | models.PermSpeak, nil
+		},
+	}
+	s, sfu := intruderHarness(t, perms)
 	sfu.mu.Lock()
-	sfu.perms = map[string]*livekit.ParticipantPermission{"member": {
-		CanSubscribe: true, CanPublish: true, CanPublishData: true,
-		CanPublishSources: []livekit.TrackSource{livekit.TrackSource_SCREEN_SHARE},
-	}}
+	sfu.perms = map[string]*livekit.ParticipantPermission{"member": {CanSubscribe: true, CanPublish: true, CanPublishData: true}}
+	sfu.mu.Unlock()
+	return s, sfu
+}
+
+func (s *rosterSFU) permissionUpdates() []*livekit.UpdateParticipantRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]*livekit.UpdateParticipantRequest(nil), s.updates...)
+}
+
+// The permission comes from the voice state, as a channel token and a server mute give it.
+func TestReconcile_RevokesDataSendingAndKeepsTheServerMute(t *testing.T) {
+	s, sfu := dataSenderHarness(t)
+	s.mu.Lock()
+	s.states["member"].IsServerMuted = true
+	s.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	got := sfu.permissionUpdates()
+	if len(got) != 1 {
+		t.Fatalf("got %d permission updates, want 1", len(got))
+	}
+	want := buildServerMutePermission(true, true)
+	if got[0].GetRoom() != "srv1:ch1" || got[0].GetIdentity() != "member" || !proto.Equal(got[0].GetPermission(), want) {
+		t.Fatalf("update %v, want member in srv1:ch1 with %v", got[0], want)
+	}
+}
+
+// A mute set while the revoke was on its way, and enforced before it landed, was undone by it.
+func TestReconcile_RewritesTheRevokeWhenAMuteLandedBeforeIt(t *testing.T) {
+	s, sfu := dataSenderHarness(t)
+	sfu.mu.Lock()
+	sfu.onUpdate = func() {
+		s.mu.Lock()
+		s.states["member"].IsServerMuted = true
+		s.mu.Unlock()
+	}
 	sfu.mu.Unlock()
 
 	s.sweepLiveKitReconciliation()
 
-	sfu.mu.Lock()
-	defer sfu.mu.Unlock()
-	if len(sfu.updates) != 1 {
-		t.Fatalf("got %d permission updates, want 1", len(sfu.updates))
+	got := sfu.permissionUpdates()
+	if len(got) != 2 {
+		t.Fatalf("got %d permission updates, want the revoke and its correction", len(got))
 	}
-	got := sfu.updates[0]
-	want := &livekit.ParticipantPermission{
-		CanSubscribe: true, CanPublish: true,
-		CanPublishSources: []livekit.TrackSource{livekit.TrackSource_SCREEN_SHARE},
+	if want := buildServerMutePermission(true, true); !proto.Equal(got[1].GetPermission(), want) {
+		t.Fatalf("last update %v, want the mute kept: %v", got[1].GetPermission(), want)
 	}
-	if got.GetRoom() != "srv1:ch1" || got.GetIdentity() != "member" || !proto.Equal(got.GetPermission(), want) {
-		t.Fatalf("update %v, want member in srv1:ch1 with %v", got, want)
+}
+
+// Moved out (the hand-over's permission stands in the old room) or not re-asserted yet: not ours to write.
+func TestReconcile_LeavesADataSenderWithNoStateInTheRoomAlone(t *testing.T) {
+	s, sfu := dataSenderHarness(t)
+	s.mu.Lock()
+	s.states["member"].ChannelID = "ch2"
+	s.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	if got := sfu.permissionUpdates(); len(got) != 0 {
+		t.Fatalf("got %d permission updates for a participant whose call is elsewhere", len(got))
 	}
 }
 
@@ -413,9 +467,7 @@ func TestReconcile_LeavesAParticipantWhoCannotSendDataAlone(t *testing.T) {
 
 	s.sweepLiveKitReconciliation()
 
-	sfu.mu.Lock()
-	defer sfu.mu.Unlock()
-	if len(sfu.updates) != 0 {
-		t.Fatalf("got %d permission updates for a participant who cannot send data", len(sfu.updates))
+	if got := sfu.permissionUpdates(); len(got) != 0 {
+		t.Fatalf("got %d permission updates for a participant who cannot send data", len(got))
 	}
 }

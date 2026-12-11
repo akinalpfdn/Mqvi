@@ -293,6 +293,11 @@ final class CallManager: NSObject {
                 guard let self, self.calls[uuid] == callId else { return }
                 if let error {
                     print("[callkit] reportNewIncomingCall failed: \(error.localizedDescription)")
+                    // Filtered (Focus, block list) or refused: nothing rings, so a suspended channel call
+                    // comes back. A second report of a call already ringing leaves that call alone.
+                    if (error as? CXErrorCodeIncomingCallError)?.code != .callUUIDAlreadyExists {
+                        self.forgetCall(uuid)
+                    }
                 } else {
                     self.notifyReported(callId: callId)
                 }
