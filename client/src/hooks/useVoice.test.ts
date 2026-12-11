@@ -5,8 +5,9 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 
-const h = vi.hoisted(() => ({ announceVoiceLeave: vi.fn() }));
+const h = vi.hoisted(() => ({ announceVoiceLeave: vi.fn(), switchVoiceChannel: vi.fn() }));
 vi.mock("../stores/shared/voiceLeaveOutbox", () => ({ announceVoiceLeave: h.announceVoiceLeave }));
+vi.mock("../stores/shared/voiceSwitch", () => ({ switchVoiceChannel: h.switchVoiceChannel }));
 
 import { useVoice } from "./useVoice";
 import { useVoiceStore } from "../stores/voiceStore";
@@ -18,6 +19,7 @@ const joinVoiceChannel = vi.fn();
 
 beforeEach(() => {
   h.announceVoiceLeave.mockReset();
+  h.switchVoiceChannel.mockReset().mockResolvedValue("unavailable");
   sendVoiceJoin.mockReset();
   sendVoiceLeave.mockReset();
   leaveVoiceChannel.mockReset();
@@ -46,6 +48,30 @@ describe("useVoice", () => {
 
     expect(sendVoiceLeave).toHaveBeenCalledWith("old");
     expect(h.announceVoiceLeave).not.toHaveBeenCalled();
+  });
+
+  it("should ask for the call in the new channel once its room is swapped, without leaving or joining again", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "old" });
+    h.switchVoiceChannel.mockResolvedValue("switched");
+    const result = voice();
+
+    await act(() => result.current.joinVoice("vc"));
+
+    expect(sendVoiceJoin).toHaveBeenCalledWith("vc", "join");
+    expect(leaveVoiceChannel).not.toHaveBeenCalled();
+    expect(joinVoiceChannel).not.toHaveBeenCalled();
+  });
+
+  it("should do nothing more when a leave or a move overtook the switch", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "old" });
+    h.switchVoiceChannel.mockResolvedValue("abandoned");
+    const result = voice();
+
+    await act(() => result.current.joinVoice("vc"));
+
+    expect(sendVoiceJoin).not.toHaveBeenCalled();
+    expect(leaveVoiceChannel).not.toHaveBeenCalled();
+    expect(joinVoiceChannel).not.toHaveBeenCalled();
   });
 
   it("should announce the user's leave, naming the call", () => {

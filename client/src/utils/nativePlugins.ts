@@ -191,7 +191,17 @@ interface NativeVoicePluginInterface {
   addListener(event: "nativeVoiceActiveSpeakers", handler: (data: { userIds: string[] }) => void): Promise<{ remove: () => void }>;
   /** Every screen share published in the room, sent whole on every change. */
   addListener(event: "nativeVoiceScreenShares", handler: (data: { shares: NativeScreenShare[] }) => void): Promise<{ remove: () => void }>;
+  /** The server moved this call and the engine followed it by itself: it is in the target's room now. */
+  addListener(event: "nativeVoiceMoved", handler: (data: NativeVoiceMoved) => void): Promise<{ remove: () => void }>;
+  /** The server moved this call and the engine could not join the target: the call is down. */
+  addListener(event: "nativeVoiceMoveFailed", handler: (data: NativeVoiceMove & { error: string }) => void): Promise<{ remove: () => void }>;
 }
+
+/** A server move the native engine received in the old room; serverId and channelName are empty from a server that names none. */
+export type NativeVoiceMove = { channelId: string; serverId: string; channelName: string; seq: number };
+
+/** A followed move, with the target room's connection: the page keeps it as the call's. */
+export type NativeVoiceMoved = NativeVoiceMove & { url: string; token: string; e2eePassphrase: string };
 
 /** A screen share in the native room. `userId` is the sharer's, with a `{id}_ss` helper resolved. */
 export type NativeScreenShare = { userId: string; identity: string; trackName: string };
@@ -314,6 +324,23 @@ export async function onNativeVoiceActiveSpeakers(handler: (userIds: string[]) =
 export async function onNativeVoiceDisconnected(handler: (error: string) => void): Promise<() => void> {
   if (!usesNativeVoice()) return () => {};
   const listener = await NativeVoice.addListener("nativeVoiceDisconnected", (data) => handler(data.error));
+  return () => listener.remove();
+}
+
+/** Listen for the native engine following a server move by itself. */
+export async function onNativeVoiceMoved(handler: (move: NativeVoiceMoved) => void): Promise<() => void> {
+  if (!usesNativeVoice()) return () => {};
+  const listener = await NativeVoice.addListener("nativeVoiceMoved", handler);
+  return () => listener.remove();
+}
+
+/** Listen for the native engine failing to follow a server move. */
+export async function onNativeVoiceMoveFailed(handler: (move: NativeVoiceMove) => void): Promise<() => void> {
+  if (!usesNativeVoice()) return () => {};
+  const listener = await NativeVoice.addListener("nativeVoiceMoveFailed", (data) => {
+    console.warn("[NativeVoice] move not followed:", data.error);
+    handler(data);
+  });
   return () => listener.remove();
 }
 

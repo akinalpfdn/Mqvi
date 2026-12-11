@@ -66,14 +66,14 @@ class VoiceEngine(
          */
         fun onScreenShareVideo(userId: String, track: VideoTrack?)
 
-        /** The server moved us and this engine followed by itself: the call is in [channelId]'s room now. */
-        fun onMoved(channelId: String, seq: Long)
+        /** The server moved us and this engine followed by itself: the call is in [move]'s room now. */
+        fun onMoved(move: VoiceMove)
 
         /**
          * The server moved us but the target room could not be joined: the call is down. The page's
          * own move path (the force-move event) is what is left.
          */
-        fun onMoveFailed(channelId: String, seq: Long, error: String)
+        fun onMoveFailed(move: VoiceMove, error: String)
     }
 
     /** A screen share in the room; [userId] is the sharer's, with a `{id}_ss` helper resolved. */
@@ -149,6 +149,7 @@ class VoiceEngine(
             // What is wanted now, not at the call: a mute pressed while connecting must hold.
             connecting = null
             newRoom.localParticipant.setMicrophoneEnabled(micWanted)
+            Log.i(TAG, "joined: ${describeRemotes(newRoom)} deafened=$isDeafened")
             applyMicSubscriptions(newRoom)
             applyShareSubscriptions(newRoom)
             publishScreenShares(newRoom)
@@ -299,6 +300,7 @@ class VoiceEngine(
             is RoomEvent.ActiveSpeakersChanged ->
                 listener.onActiveSpeakers(event.speakers.mapNotNull { it.identity?.value })
             is RoomEvent.TrackSubscribed -> {
+                Log.i(TAG, "subscribed: ${event.participant.identity?.value} ${event.publication.source}")
                 decryptOnly(eventRoom, event)
                 // A new track plays at unity gain: someone joined, or everyone came back after a deafen.
                 applyGain(event.publication, event.participant)
@@ -322,12 +324,28 @@ class VoiceEngine(
             // A track published after we joined: a mic is received unless deafened, a share while watched.
             is RoomEvent.TrackPublished -> {
                 val publication = event.publication as? RemoteTrackPublication ?: return
+                Log.i(TAG, "published: ${event.participant.identity?.value} ${event.publication.source}")
                 applySubscription(publication, event.participant)
                 if (publication.source == Track.Source.SCREEN_SHARE) publishScreenShares(eventRoom)
             }
             is RoomEvent.TrackUnpublished ->
                 if (event.publication.source == Track.Source.SCREEN_SHARE) publishScreenShares(eventRoom)
             is RoomEvent.ParticipantDisconnected -> publishScreenShares(eventRoom)
+            // The SDK raises no TrackPublished for a publication that arrives while the room is not
+            // CONNECTED, and connect() returns before it is: the scan at the end of connect() can miss it
+            // (2.31.0 Room.getOrCreateRemoteParticipant). Scanned again once connected, and after a reconnect.
+            is RoomEvent.Connected, is RoomEvent.Reconnected -> {
+                applyMicSubscriptions(eventRoom)
+                applyShareSubscriptions(eventRoom)
+                publishScreenShares(eventRoom)
+            }
+            // A participant whose first update already lists tracks: their TrackPublished may be gone with it.
+            is RoomEvent.ParticipantConnected -> {
+                event.participant.trackPublications.values.forEach { publication ->
+                    (publication as? RemoteTrackPublication)?.let { applySubscription(it, event.participant) }
+                }
+                publishScreenShares(eventRoom)
+            }
             is RoomEvent.ParticipantPermissionsChanged ->
                 if (event.participant === eventRoom.localParticipant) restoreMic(eventRoom, event.newPermissions)
             is RoomEvent.DataReceived -> if (event.topic == VoiceMove.TOPIC) onMoveMessage(eventRoom, event)
@@ -376,12 +394,12 @@ class VoiceEngine(
             try {
                 // The switches as they are now, not when the message arrived.
                 connect(move.url, move.token, !micWanted, isDeafened, move.e2eePassphrase)
-                listener.onMoved(move.channelId, move.seq)
+                listener.onMoved(move)
             } catch (e: CancellationException) {
                 // The page connected or left meanwhile: that is the call now.
             } catch (e: Exception) {
                 Log.w(TAG, "move to channel ${move.channelId} failed: ${e.javaClass.simpleName}")
-                listener.onMoveFailed(move.channelId, move.seq, e.message ?: e.javaClass.simpleName)
+                listener.onMoveFailed(move, e.message ?: e.javaClass.simpleName)
             }
         }
     }
@@ -455,6 +473,12 @@ class VoiceEngine(
             }
         }
     }
+
+    /** Who is in the room and what they publish, for the log. */
+    private fun describeRemotes(current: Room): String =
+        current.remoteParticipants.values.joinToString(prefix = "[", postfix = "]") { participant ->
+            "${participant.identity?.value}:" + participant.trackPublications.values.joinToString(",") { "${it.source}" }
+        }
 
     private fun applySubscription(publication: RemoteTrackPublication, participant: Participant) {
         when (publication.source) {

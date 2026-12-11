@@ -29,6 +29,7 @@ vi.mock("@livekit/components-react", () => ({
   RoomAudioRenderer: () => null,
 }));
 vi.mock("./VoiceStateManager", () => ({ default: () => null }));
+vi.mock("./VoiceRoomControlBridge", () => ({ default: () => null }));
 vi.mock("./NativeVoiceStateSync", () => ({ default: () => null }));
 vi.mock("./PhoneScreenShareSync", () => ({ default: () => null }));
 vi.mock("../../utils/nativePlugins", async (importOriginal) => ({

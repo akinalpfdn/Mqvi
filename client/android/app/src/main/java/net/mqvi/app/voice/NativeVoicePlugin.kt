@@ -216,13 +216,22 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         notifyListeners("nativeVoiceScreenShares", JSObject().put("shares", sharesJson(shares)))
     }
 
-    override fun onMoved(channelId: String, seq: Long) {
-        notifyListeners("nativeVoiceMoved", JSObject().put("channelId", channelId).put("seq", seq))
+    override fun onMoved(move: VoiceMove) {
+        notifyListeners(
+            "nativeVoiceMoved",
+            moveJson(move).put("url", move.url).put("token", move.token).put("e2eePassphrase", move.e2eePassphrase ?: ""),
+        )
     }
 
-    override fun onMoveFailed(channelId: String, seq: Long, error: String) {
-        notifyListeners("nativeVoiceMoveFailed", JSObject().put("channelId", channelId).put("seq", seq).put("error", error))
+    override fun onMoveFailed(move: VoiceMove, error: String) {
+        notifyListeners("nativeVoiceMoveFailed", moveJson(move).put("error", error))
     }
+
+    private fun moveJson(move: VoiceMove): JSObject = JSObject()
+        .put("channelId", move.channelId)
+        .put("serverId", move.serverId)
+        .put("channelName", move.channelName)
+        .put("seq", move.seq)
 
     override fun onScreenShareVideo(userId: String, track: VideoTrack?) {
         shareSurface.setFeed(

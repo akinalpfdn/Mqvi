@@ -17,7 +17,7 @@ class VoiceMoveTest {
     fun `should read every field the engine joins with`() {
         val move = VoiceMove.parse(bytes(complete))
 
-        assertEquals(VoiceMove(1765440000123L, "ch-b", "wss://lk.example", "jwt", "secret"), move)
+        assertEquals(VoiceMove(1765440000123L, "ch-b", "srv1", "General", "wss://lk.example", "jwt", "secret"), move)
     }
 
     @Test

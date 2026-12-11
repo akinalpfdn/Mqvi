@@ -1,0 +1,189 @@
+/**
+ * The user clicking another voice channel while in a call used to end the call and join again: the
+ * voice panel and the voice tab closed for the time the token took (seen 2026-12-11). The switch now
+ * fetches the target's token first and swaps the call's room under it, falling back to the old way.
+ */
+import { describe, it, expect, beforeEach, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  native: false,
+  connect: vi.fn(async () => true),
+  disconnect: vi.fn(async () => {}),
+}));
+
+vi.mock("../../i18n", () => ({ default: { t: (k: string) => k } }));
+vi.mock("../../utils/sounds", () => ({ playJoinSound: vi.fn(), playLeaveSound: vi.fn(), closeAudioContext: vi.fn() }));
+vi.mock("../../api/voice", () => ({
+  getVoiceToken: vi.fn(async (_serverId: string, channelId: string) => ({
+    success: true,
+    data: { token: `tok-${channelId}`, url: "wss://lk", channel_id: channelId },
+  })),
+}));
+vi.mock("../../api/client", async () => ({
+  ...(await vi.importActual<typeof import("../../api/client")>("../../api/client")),
+  ensureFreshToken: vi.fn(async () => "access"),
+}));
+vi.mock("../../utils/devicePermissions", () => ({ ensureMicPermission: vi.fn(async () => true) }));
+vi.mock("../../utils/nativePlugins", async () => ({
+  ...(await vi.importActual<typeof import("../../utils/nativePlugins")>("../../utils/nativePlugins")),
+  usesNativeVoice: () => h.native,
+  nativeVoiceConnect: h.connect,
+  nativeVoiceDisconnect: h.disconnect,
+  stopNativeVoiceSession: () => void h.disconnect(),
+}));
+
+import { switchVoiceChannel } from "./voiceSwitch";
+import { getVoiceToken } from "../../api/voice";
+import { useVoiceStore } from "../voiceStore";
+import { useServerStore } from "../serverStore";
+import { useAuthStore } from "../authStore";
+import type { ServerListItem, User, VoiceState } from "../../types";
+
+const disconnectForMove = vi.fn(async () => {});
+
+/** Every value the call's channel took while the switch ran. */
+function recordChannels(): (string | null)[] {
+  const seen: (string | null)[] = [];
+  useVoiceStore.subscribe((state) => seen.push(state.currentVoiceChannelId));
+  return seen;
+}
+
+beforeEach(() => {
+  h.native = false;
+  h.connect.mockClear();
+  h.disconnect.mockClear();
+  vi.mocked(getVoiceToken).mockClear();
+  disconnectForMove.mockClear();
+  // Fixture: the id is what the store reads.
+  useAuthStore.setState({ user: { id: "me" } as User });
+  const servers = [{ id: "srv", name: "Server", icon_url: null }] as unknown as ServerListItem[];
+  useServerStore.setState({ servers, activeServerId: "srv", activeServer: null });
+  useVoiceStore.setState({
+    currentVoiceChannelId: "vc-old",
+    currentVoiceServerId: "srv",
+    livekitUrl: "wss://lk",
+    livekitToken: "tok-vc-old",
+    isMuted: true,
+    isDeafened: false,
+    isServerMuted: true,
+    isServerDeafened: true,
+    voiceJoinId: "join-old",
+    voiceJoinAcked: true,
+    // Fixture: only the field the scrub reads.
+    voiceStates: { "vc-old": [{ user_id: "me" } as VoiceState, { user_id: "friend" } as VoiceState] },
+    watchingScreenShares: {},
+    _wsSend: vi.fn(),
+    _voiceRoomControl: { disconnectForMove },
+  });
+});
+
+describe("a channel switch on web and desktop", () => {
+  it("should never read as out of voice", async () => {
+    const seen = recordChannels();
+
+    expect(await switchVoiceChannel("vc-new", vi.fn())).toBe("switched");
+
+    expect(seen).not.toContain(null);
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-new");
+    expect(useVoiceStore.getState().livekitToken).toBe("tok-vc-new");
+  });
+
+  it("should disconnect the old room before the new token is handed to it", async () => {
+    let tokenWhenDisconnected: string | null = null;
+    disconnectForMove.mockImplementationOnce(async () => {
+      tokenWhenDisconnected = useVoiceStore.getState().livekitToken;
+    });
+
+    await switchVoiceChannel("vc-new", vi.fn());
+
+    expect(tokenWhenDisconnected).toBe("tok-vc-old");
+  });
+
+  it("should start a new call: its own join id, no server mute or deafen from the old one", async () => {
+    await switchVoiceChannel("vc-new", vi.fn());
+
+    const state = useVoiceStore.getState();
+    expect(state.voiceJoinId).not.toBe("join-old");
+    expect(state.voiceJoinAcked).toBe(false);
+    expect([state.isServerMuted, state.isServerDeafened]).toEqual([false, false]);
+    expect(state.isMuted).toBe(true);
+  });
+
+  it("should tell the server it left the old channel", async () => {
+    const sendVoiceLeave = vi.fn();
+
+    await switchVoiceChannel("vc-new", sendVoiceLeave);
+
+    expect(sendVoiceLeave).toHaveBeenCalledWith("vc-old");
+  });
+
+  // A list one row short until the server's join arrived made a sidebar scrolled to the bottom jump.
+  it("should move our entry to the new channel's list without the lists ever getting shorter", async () => {
+    const rows: number[] = [];
+    useVoiceStore.subscribe((state) => rows.push(Object.values(state.voiceStates).flat().length));
+
+    await switchVoiceChannel("vc-new", vi.fn());
+
+    const { voiceStates } = useVoiceStore.getState();
+    expect(voiceStates["vc-old"].map((s) => s.user_id)).toEqual(["friend"]);
+    expect(voiceStates["vc-new"].map((s) => [s.user_id, s.channel_id, s.is_server_muted])).toEqual([["me", "vc-new", false]]);
+    expect(rows.every((count) => count === 2)).toBe(true);
+  });
+
+  it("should change nothing when the target's token cannot be had", async () => {
+    vi.mocked(getVoiceToken).mockResolvedValueOnce({ success: false, error: "offline", httpStatus: 503 } as Awaited<ReturnType<typeof getVoiceToken>>);
+    const sendVoiceLeave = vi.fn();
+
+    expect(await switchVoiceChannel("vc-new", sendVoiceLeave)).toBe("unavailable");
+
+    expect(disconnectForMove).not.toHaveBeenCalled();
+    expect(sendVoiceLeave).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-old");
+  });
+
+  it("should leave the old way to an app whose room cannot be reached", async () => {
+    useVoiceStore.setState({ _voiceRoomControl: null });
+
+    expect(await switchVoiceChannel("vc-new", vi.fn())).toBe("unavailable");
+    expect(getVoiceToken).not.toHaveBeenCalled();
+  });
+
+  it("should give way to a leave made while the token was on its way", async () => {
+    let answer: (value: Awaited<ReturnType<typeof getVoiceToken>>) => void = () => {};
+    vi.mocked(getVoiceToken).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+
+    const switching = switchVoiceChannel("vc-new", vi.fn());
+    await vi.waitFor(() => expect(getVoiceToken).toHaveBeenCalled());
+    useVoiceStore.getState().leaveVoiceChannel();
+    answer({ success: true, data: { token: "tok-vc-new", url: "wss://lk", channel_id: "vc-new" } } as Awaited<ReturnType<typeof getVoiceToken>>);
+
+    expect(await switching).toBe("abandoned");
+    expect(disconnectForMove).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
+  });
+});
+
+describe("a channel switch in the mobile apps", () => {
+  beforeEach(() => {
+    h.native = true;
+    useVoiceStore.setState({ _voiceRoomControl: null });
+  });
+
+  it("should hand the engine the new room without disconnecting it first", async () => {
+    const seen = recordChannels();
+
+    expect(await switchVoiceChannel("vc-new", vi.fn())).toBe("switched");
+
+    expect(h.disconnect).not.toHaveBeenCalled();
+    expect(h.connect).toHaveBeenCalledWith("wss://lk", "tok-vc-new", true, false, null);
+    expect(seen).not.toContain(null);
+  });
+
+  it("should end the call when the engine cannot join the new room", async () => {
+    h.connect.mockRejectedValueOnce(new Error("timeout"));
+
+    expect(await switchVoiceChannel("vc-new", vi.fn())).toBe("abandoned");
+
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
+  });
+});

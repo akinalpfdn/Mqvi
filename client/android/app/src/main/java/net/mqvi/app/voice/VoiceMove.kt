@@ -10,6 +10,9 @@ import org.json.JSONObject
 data class VoiceMove(
     val seq: Long,
     val channelId: String,
+    /** Empty from a server that names none; the page then keeps the call's own server. */
+    val serverId: String,
+    val channelName: String,
     val url: String,
     val token: String,
     val e2eePassphrase: String?,
@@ -37,7 +40,7 @@ data class VoiceMove(
             val token = json.optString("token")
             if (seq <= 0 || channelId.isEmpty() || url.isEmpty() || token.isEmpty()) return null
             val passphrase = json.optString("e2ee_passphrase").takeIf { it.isNotEmpty() }
-            return VoiceMove(seq, channelId, url, token, passphrase)
+            return VoiceMove(seq, channelId, json.optString("server_id"), json.optString("channel_name"), url, token, passphrase)
         }
     }
 }

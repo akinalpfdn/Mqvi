@@ -1,0 +1,74 @@
+/**
+ * The user switching their call to another voice channel. It used to end the call and join again: for
+ * the time the token took the app was out of voice, so the voice panel and the voice tab closed and came
+ * back. The target's token is now fetched first and the call's room is swapped under it.
+ */
+import { useVoiceStore } from "../voiceStore";
+import { useServerStore } from "../serverStore";
+import { useChannelStore } from "../channelStore";
+import { ensureMicPermission } from "../../utils/devicePermissions";
+import { nativeVoiceConnect, usesNativeVoice } from "../../utils/nativePlugins";
+
+/**
+ * switched: the call is in the target, ask the server for it. abandoned: a join, leave or move made
+ * meanwhile won, do nothing. unavailable: nothing changed, switch the old way (leave, then join).
+ */
+export type VoiceSwitchOutcome = "switched" | "abandoned" | "unavailable";
+
+export async function switchVoiceChannel(channelId: string, sendVoiceLeave: (channelId: string) => void): Promise<VoiceSwitchOutcome> {
+  const before = useVoiceStore.getState();
+  const from = before.currentVoiceChannelId;
+  // A click joins on the server on screen, as joinVoiceChannel does.
+  const serverId = useServerStore.getState().activeServerId;
+  const native = usesNativeVoice();
+  const control = before._voiceRoomControl;
+  if (!from || from === channelId || !serverId || (!native && !control)) return "unavailable";
+
+  // A join, a leave or a move made meanwhile wins.
+  const generation = before._joinGeneration + 1;
+  useVoiceStore.setState({ _joinGeneration: generation });
+  const stillOurs = () => {
+    const now = useVoiceStore.getState();
+    return now._joinGeneration === generation && now.currentVoiceChannelId === from;
+  };
+
+  if (!(await ensureMicPermission())) return stillOurs() ? "unavailable" : "abandoned";
+  const outcome = await before.fetchVoiceToken(channelId, serverId);
+  if (!stillOurs()) return "abandoned";
+  if (!("token" in outcome)) return "unavailable";
+
+  if (!native && control) {
+    try {
+      await control.disconnectForMove();
+    } catch (err) {
+      console.error("[voiceSwitch] Old room not disconnected; switching by leave and join:", err);
+      return "unavailable";
+    }
+    if (!stillOurs()) return "abandoned";
+  }
+
+  sendVoiceLeave(from);
+  const token = outcome.token;
+  useVoiceStore.getState()._moveSession({
+    channelId,
+    serverId,
+    url: token.url,
+    token: token.token,
+    e2eePassphrase: token.e2ee_passphrase ?? null,
+    newCall: true,
+    channelName: useChannelStore.getState().categories.flatMap((cg) => cg.channels).find((ch) => ch.id === channelId)?.name,
+  });
+
+  if (native) {
+    // The engine leaves the old room itself, without reporting it as a drop.
+    const { isMuted, isDeafened } = useVoiceStore.getState();
+    try {
+      await nativeVoiceConnect(token.url, token.token, isMuted, isDeafened, token.e2ee_passphrase ?? null);
+    } catch (err) {
+      console.error("[voiceSwitch] Native connect failed:", err);
+      if (useVoiceStore.getState().currentVoiceChannelId === channelId) useVoiceStore.getState().leaveVoiceChannel();
+      return "abandoned";
+    }
+  }
+  return "switched";
+}

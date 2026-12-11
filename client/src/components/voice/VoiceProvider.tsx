@@ -29,18 +29,26 @@ installMicTrace();
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { decideAfterVoiceDropOwned, type VoiceDropAction } from "../../stores/shared/voiceDropDecision";
-import { followVoiceMove } from "../../stores/shared/voiceMove";
+import { adoptNativeVoiceMove, followVoiceMove, nativeVoiceMoveFailed } from "../../stores/shared/voiceMove";
 import { installMicTrace } from "../../audio/micTrace";
 import { reassertIntent, sendVoiceJoin } from "../../stores/shared/voiceJoin";
 import { announceVoiceLeave } from "../../stores/shared/voiceLeaveOutbox";
 import { RejoinBudget, REJOIN_WINDOW_MS, retryWhileOffline } from "../../stores/shared/voiceRejoin";
 import { useToastStore } from "../../stores/toastStore";
 import { useTranslation } from "react-i18next";
-import { usesNativeVoice, nativeVoiceConnect, onNativeVoiceActiveSpeakers, onNativeVoiceDisconnected } from "../../utils/nativePlugins";
+import {
+  usesNativeVoice,
+  nativeVoiceConnect,
+  onNativeVoiceActiveSpeakers,
+  onNativeVoiceDisconnected,
+  onNativeVoiceMoved,
+  onNativeVoiceMoveFailed,
+} from "../../utils/nativePlugins";
 import { VOICE_CONNECT_FAILURE, watchVoiceConnect, type VoiceConnectWatch } from "../../utils/voiceConnectWatch";
 import { errorReporting } from "../../errorReporting";
 import VoiceStateManager from "./VoiceStateManager";
 import NativeVoiceStateSync from "./NativeVoiceStateSync";
+import VoiceRoomControlBridge from "./VoiceRoomControlBridge";
 import PhoneScreenShareSync from "./PhoneScreenShareSync";
 import { isCapacitor } from "../../utils/constants";
 
@@ -350,6 +358,9 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     void onNativeVoiceDisconnected(handleNativeDisconnected).then(keep);
     // Who is talking: everywhere else the JS room reports it, and in the mobile apps that room never connects.
     void onNativeVoiceActiveSpeakers(useVoiceStore.getState().setActiveSpeakers).then(keep);
+    // The engine follows a server move by itself (it may be the only part awake); the page catches up.
+    void onNativeVoiceMoved((move) => adoptNativeVoiceMove(move, sendReassert)).then(keep);
+    void onNativeVoiceMoveFailed((move) => nativeVoiceMoveFailed(move, sendReassert)).then(keep);
     return () => {
       cancelled = true;
       disposers.forEach((dispose) => dispose());
@@ -435,6 +446,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     >
       {isConnected && !isNativeVoice && <RoomAudioRenderer />}
       {isConnected && !isNativeVoice && <VoiceStateManager />}
+      {!isNativeVoice && <VoiceRoomControlBridge />}
       {isInVoice && isNativeVoice && <NativeVoiceStateSync />}
       {isInVoice && isCapacitor() && <PhoneScreenShareSync />}
       {children}

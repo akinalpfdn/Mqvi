@@ -578,14 +578,13 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 // The switches as they are now, not when the message arrived.
                 try await self.join(url: move.url, token: move.token, isMuted: !self.micWanted,
                                     isDeafened: self.isDeafened, e2eePassphrase: move.e2eePassphrase)
-                self.notifyListeners("nativeVoiceMoved", data: ["channelId": move.channelId, "seq": move.seq])
+                self.notifyListeners("nativeVoiceMoved", data: move.event.merging(
+                    ["url": move.url, "token": move.token, "e2eePassphrase": move.e2eePassphrase ?? ""]) { $1 })
             } catch is CancellationError {
                 // The page connected or left meanwhile: that is the call now.
             } catch {
                 print("[NativeVoice] move to channel \(move.channelId) failed: \(error.localizedDescription)")
-                self.notifyListeners("nativeVoiceMoveFailed", data: [
-                    "channelId": move.channelId, "seq": move.seq, "error": error.localizedDescription,
-                ])
+                self.notifyListeners("nativeVoiceMoveFailed", data: move.event.merging(["error": error.localizedDescription]) { $1 })
             }
         }
     }
@@ -618,6 +617,9 @@ private struct VoiceMove: CustomStringConvertible {
 
     let seq: Int
     let channelId: String
+    /// Empty from a server that names none; the page then keeps the call's own server.
+    let serverId: String
+    let channelName: String
     let url: String
     let token: String
     let e2eePassphrase: String?
@@ -632,9 +634,16 @@ private struct VoiceMove: CustomStringConvertible {
               let token = json["token"] as? String, !token.isEmpty else { return nil }
         self.seq = seq
         self.channelId = channelId
+        serverId = json["server_id"] as? String ?? ""
+        channelName = json["channel_name"] as? String ?? ""
         self.url = url
         self.token = token
         e2eePassphrase = (json["e2ee_passphrase"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// What the page's move events name.
+    var event: [String: Any] {
+        ["channelId": channelId, "serverId": serverId, "channelName": channelName, "seq": seq]
     }
 
     // The token is a credential: kept out of logs.

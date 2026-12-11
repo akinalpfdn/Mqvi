@@ -12,7 +12,7 @@ import type { WSMessage, VoiceState, VoiceStateUpdateData, VoiceMessage } from "
 import type { WSHandlerContext } from "./types";
 import { isVoiceRecoveryAllowed, voiceRecoveryJoinId } from "../../stores/shared/voiceRecovery";
 import { reassertIntent } from "../../stores/shared/voiceJoin";
-import { followVoiceMove } from "../../stores/shared/voiceMove";
+import { handleServerVoiceMove } from "../../stores/shared/voiceMove";
 
 export async function handleVoiceEvent(
   msg: WSMessage,
@@ -186,7 +186,7 @@ export async function handleVoiceEvent(
       const d = msg.d as { channel_id: string; channel_name?: string; server_id?: string };
       // The server sends this to the app in the call only; an older one sends it to every app of the
       // user, and an idle one must not join (followVoiceMove ignores it).
-      followVoiceMove(
+      handleServerVoiceMove(
         { channelId: d.channel_id, serverId: d.server_id, channelName: d.channel_name },
         (channelId) => ctx.sendVoiceJoin(channelId, reassertIntent())
       );

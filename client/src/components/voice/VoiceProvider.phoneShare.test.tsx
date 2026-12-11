@@ -12,6 +12,7 @@ vi.mock("@livekit/components-react", () => ({
   RoomAudioRenderer: () => null,
 }));
 vi.mock("./VoiceStateManager", () => ({ default: () => null }));
+vi.mock("./VoiceRoomControlBridge", () => ({ default: () => null }));
 vi.mock("./NativeVoiceStateSync", () => ({ default: () => null }));
 vi.mock("./PhoneScreenShareSync", () => ({ default: () => <div data-testid="phone-share" /> }));
 vi.mock("../../utils/constants", async (importOriginal) => ({
@@ -23,6 +24,8 @@ vi.mock("../../utils/nativePlugins", () => ({
   nativeVoiceConnect: vi.fn(async () => undefined),
   onNativeVoiceActiveSpeakers: vi.fn(async () => () => {}),
   onNativeVoiceDisconnected: vi.fn(async () => () => {}),
+  onNativeVoiceMoved: vi.fn(async () => () => {}),
+  onNativeVoiceMoveFailed: vi.fn(async () => () => {}),
 }));
 vi.mock("../../utils/voiceConnectWatch", () => ({
   VOICE_CONNECT_FAILURE: "voice_connect_failure",

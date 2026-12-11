@@ -8,6 +8,7 @@
 import { useCallback } from "react";
 import { useVoiceStore } from "../stores/voiceStore";
 import { announceVoiceLeave } from "../stores/shared/voiceLeaveOutbox";
+import { switchVoiceChannel } from "../stores/shared/voiceSwitch";
 import type { VoiceJoinIntent } from "../types";
 
 type VoiceActions = {
@@ -47,8 +48,12 @@ export function useVoice({
       // Already in this channel
       if (currentChannel === channelId) return;
 
-      // In a different channel — leave first
+      // In a different channel: the call's room is swapped under it, so nothing on screen closes and
+      // reopens. Without the target's token it leaves first and joins, as before.
       if (currentChannel) {
+        const outcome = await switchVoiceChannel(channelId, sendVoiceLeave);
+        if (outcome === "switched") sendVoiceJoin(channelId, "join");
+        if (outcome !== "unavailable") return;
         sendVoiceLeave(currentChannel);
         leaveVoiceChannel();
       }
