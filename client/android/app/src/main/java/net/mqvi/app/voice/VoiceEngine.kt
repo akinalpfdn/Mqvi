@@ -153,8 +153,13 @@ class VoiceEngine(
             applyShareSubscriptions(newRoom)
             publishScreenShares(newRoom)
         } catch (e: Exception) {
+            val replaced = room !== newRoom
             if (connecting === newRoom) connecting = null
-            if (room === newRoom) releaseRoom()
+            if (!replaced) releaseRoom()
+            // Left or replaced mid-connect, the SDK may still fail its own way (a timeout): not a failure of the call.
+            if (replaced && e !is CancellationException) {
+                throw CancellationException("voice room replaced while connecting").apply { initCause(e) }
+            }
             throw e
         } finally {
             if (joining === newRoom) joining = null

@@ -47,6 +47,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Main actor only. The room whose connect is still running: a mic switch meanwhile is only
     /// recorded, and connect publishes what is wanted once it is in.
     private var connectingRoom: Room?
+    /// Main actor only. The room whose join has not returned, publishing included: a move then would
+    /// replace it under its own setup, so it is left to the page's move path.
+    private var joiningRoom: Room?
+    /// Main actor only. The last move followed. The server numbers moves from its start time, so this only grows.
+    private var lastMoveSeq = 0
     private var watchedShares: Set<String> = []
     /// Main actor only. The shares last sent to the page, and the watched shares' video by user.
     private var screenShares: [[String: String]] = []
@@ -84,50 +89,65 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         let isDeafened = call.getBool("isDeafened") ?? false
         let e2eePassphrase = call.getString("e2eePassphrase").flatMap { $0.isEmpty ? nil : $0 }
 
-        Task { @MainActor in
-            // Drop ownership before disconnecting so the old room's
-            // didDisconnect callback is not reported as an unexpected drop.
-            if let existing = self.room {
-                self.room = nil
-                self.forgetScreenShares()
-                await existing.disconnect()
-            }
-
-            let room = Room(delegate: self)
-            self.room = room
-            self.isDeafened = isDeafened
-            self.micWanted = !isMuted
-            self.connectingRoom = room
+        Task { @MainActor [weak self] in
+            guard let self else { return }
             do {
-                // Subscriptions are explicit, as on the web: microphones unless deafened, screen
-                // shares only while watched.
-                try await room.connect(
-                    url: url,
-                    token: token,
-                    connectOptions: ConnectOptions(autoSubscribe: false),
-                    roomOptions: Self.roomOptions(e2eePassphrase: e2eePassphrase)
-                )
-                // Left or replaced while connecting: this room is no longer the call.
-                guard room === self.room else { throw CancellationError() }
-
-                // What is wanted now, not at the call: a mute pressed while connecting must hold.
-                self.connectingRoom = nil
-                try await room.localParticipant.setMicrophone(enabled: self.micWanted)
-
-                self.applySubscriptions(in: room, sources: [.microphone, .screenShareVideo, .screenShareAudio])
-                self.publishScreenShares(of: room)
-
+                try await self.join(url: url, token: token, isMuted: isMuted, isDeafened: isDeafened, e2eePassphrase: e2eePassphrase)
                 call.resolve(["connected": true])
             } catch {
-                if self.connectingRoom === room { self.connectingRoom = nil }
-                if room === self.room {
-                    self.room = nil
-                    self.forgetScreenShares()
-                }
-                // A room that connected and then failed must not stay connected with nobody owning it.
-                await room.disconnect()
                 call.reject("Failed to connect: \(error.localizedDescription)")
             }
+        }
+    }
+
+    /// Makes this room the call, replacing the one before: the page's connect, and a move the server
+    /// handed over. Throws CancellationError when replaced or left while joining.
+    @MainActor
+    private func join(url: String, token: String, isMuted: Bool, isDeafened: Bool, e2eePassphrase: String?) async throws {
+        // Drop ownership before disconnecting so the old room's
+        // didDisconnect callback is not reported as an unexpected drop.
+        if let existing = room {
+            room = nil
+            forgetScreenShares()
+            await existing.disconnect()
+        }
+
+        let room = Room(delegate: self)
+        self.room = room
+        self.isDeafened = isDeafened
+        micWanted = !isMuted
+        connectingRoom = room
+        joiningRoom = room
+        defer { if joiningRoom === room { joiningRoom = nil } }
+        do {
+            // Subscriptions are explicit, as on the web: microphones unless deafened, screen
+            // shares only while watched.
+            try await room.connect(
+                url: url,
+                token: token,
+                connectOptions: ConnectOptions(autoSubscribe: false),
+                roomOptions: Self.roomOptions(e2eePassphrase: e2eePassphrase)
+            )
+            // Left or replaced while connecting: this room is no longer the call.
+            guard room === self.room else { throw CancellationError() }
+
+            // What is wanted now, not at the call: a mute pressed while connecting must hold.
+            connectingRoom = nil
+            try await room.localParticipant.setMicrophone(enabled: micWanted)
+
+            applySubscriptions(in: room, sources: [.microphone, .screenShareVideo, .screenShareAudio])
+            publishScreenShares(of: room)
+        } catch {
+            let replaced = room !== self.room
+            if connectingRoom === room { connectingRoom = nil }
+            if !replaced {
+                self.room = nil
+                forgetScreenShares()
+            }
+            // A room that connected and then failed must not stay connected with nobody owning it.
+            await room.disconnect()
+            // Left or replaced mid-connect, the SDK may still fail its own way (a timeout): not a failure of the call.
+            throw replaced ? CancellationError() : error
         }
     }
 
@@ -524,6 +544,52 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
     }
 
+    /// A move the server handed over in this room (server/services/voice_move_handover.go), followed
+    /// while the page may be asleep. Optional in the protocol, so the selector is spelled out.
+    @objc(room:participant:didReceiveData:forTopic:encryptionType:)
+    public func room(_ room: Room, participant: RemoteParticipant?, didReceiveData data: Data, forTopic topic: String, encryptionType: EncryptionType) {
+        guard topic == VoiceMove.topic else { return }
+        Task { @MainActor [weak self] in self?.followMove(in: room, sentBy: participant, data: data) }
+    }
+
+    /// Only the server may send a move: a member's packet arrives with its participant, and a move from
+    /// a member could send our microphone to a room of its choosing.
+    @MainActor
+    private func followMove(in room: Room, sentBy participant: RemoteParticipant?, data: Data) {
+        guard room === self.room else { return }
+        guard participant == nil else {
+            print("[NativeVoice] move ignored: sent by a participant, not the server")
+            return
+        }
+        guard let move = VoiceMove(data) else {
+            print("[NativeVoice] move ignored: not understood")
+            return
+        }
+        guard move.seq > lastMoveSeq else { return }
+        guard joiningRoom !== room else {
+            print("[NativeVoice] move ignored: the room is still being joined; seq=\(move.seq)")
+            return
+        }
+        lastMoveSeq = move.seq
+        print("[NativeVoice] following move seq=\(move.seq) to channel \(move.channelId)")
+        Task { @MainActor [weak self] in
+            guard let self, room === self.room else { return } // left or replaced meanwhile
+            do {
+                // The switches as they are now, not when the message arrived.
+                try await self.join(url: move.url, token: move.token, isMuted: !self.micWanted,
+                                    isDeafened: self.isDeafened, e2eePassphrase: move.e2eePassphrase)
+                self.notifyListeners("nativeVoiceMoved", data: ["channelId": move.channelId, "seq": move.seq])
+            } catch is CancellationError {
+                // The page connected or left meanwhile: that is the call now.
+            } catch {
+                print("[NativeVoice] move to channel \(move.channelId) failed: \(error.localizedDescription)")
+                self.notifyListeners("nativeVoiceMoveFailed", data: [
+                    "channelId": move.channelId, "seq": move.seq, "error": error.localizedDescription,
+                ])
+            }
+        }
+    }
+
     /// An empty source list allows every source (LiveKit).
     private static func mayPublishMic(_ permissions: ParticipantPermissions) -> Bool {
         permissions.canPublish &&
@@ -542,4 +608,35 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             ])
         }
     }
+}
+
+/// A move to another voice channel as the server hands it over (moveHandoverMessage): everything
+/// needed to join the target while the page sleeps. Mirrors Android's VoiceMove.kt.
+private struct VoiceMove: CustomStringConvertible {
+    /// server MoveHandoverTopic.
+    static let topic = "mqvi.voice.move"
+
+    let seq: Int
+    let channelId: String
+    let url: String
+    let token: String
+    let e2eePassphrase: String?
+
+    /// Nil for anything that is not a complete version-1 move.
+    init?(_ data: Data) {
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], // not JSON: not a move
+              (json["v"] as? Int) == 1,
+              let seq = json["seq"] as? Int, seq > 0,
+              let channelId = json["channel_id"] as? String, !channelId.isEmpty,
+              let url = json["url"] as? String, !url.isEmpty,
+              let token = json["token"] as? String, !token.isEmpty else { return nil }
+        self.seq = seq
+        self.channelId = channelId
+        self.url = url
+        self.token = token
+        e2eePassphrase = (json["e2ee_passphrase"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    // The token is a credential: kept out of logs.
+    var description: String { "VoiceMove(seq: \(seq), channelId: \(channelId))" }
 }

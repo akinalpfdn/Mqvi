@@ -107,7 +107,9 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 
 	canPublish := effectivePerms.Has(models.PermSpeak)
 	canSubscribe := true
-	canPublishData := true
+	// Only the server sends data in a channel room (the move hand-over); a member able to send one could
+	// point a moved user's native engine at a room of its choosing.
+	canPublishData := false
 
 	at := auth.NewAccessToken(room.APIKey, room.APISecret)
 

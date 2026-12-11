@@ -249,3 +249,35 @@ func TestMoveHandover_NumbersAboveTheStartTimeSoARestartDoesNotReuseThem(t *test
 		t.Fatalf("seq %d: want above %d (the start time) and exact in JavaScript", seq, before)
 	}
 }
+
+// The hand-over is trusted because nobody but the server can send data in a channel room: no token or
+// permission update may give a member that right back.
+func TestMoveHandover_NoMemberMaySendDataInAChannelRoom(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+
+	joined, err := svc.GenerateToken(context.Background(), "moved", "moved", "moved", "ch-b")
+	if err != nil {
+		t.Fatalf("join token: %v", err)
+	}
+	if tokenClaims(t, joined.Token).Video.GetCanPublishData() {
+		t.Error("a channel token lets its holder send data: a member could fake a move hand-over")
+	}
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-c"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	sent, _ := sfu.snapshot()
+	if tokenClaims(t, decodeHandover(t, sent[0]).Token).Video.GetCanPublishData() {
+		t.Error("the hand-over's own token lets the moved user send data")
+	}
+
+	for _, muted := range []bool{true, false} {
+		for _, canSpeak := range []bool{true, false} {
+			if buildServerMutePermission(muted, canSpeak).CanPublishData {
+				t.Errorf("server mute update (muted %v, speak %v) gives data back", muted, canSpeak)
+			}
+		}
+	}
+}

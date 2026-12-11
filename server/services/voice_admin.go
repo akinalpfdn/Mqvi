@@ -145,7 +145,7 @@ func buildServerMutePermission(muted, canSpeak bool) *livekit.ParticipantPermiss
 	perm := &livekit.ParticipantPermission{
 		CanSubscribe:   true,
 		CanPublish:     canSpeak,
-		CanPublishData: true,
+		CanPublishData: false, // as the channel token: only the server sends data (move hand-over)
 	}
 	// CanPublishSources supersedes CanPublish: allow every source EXCEPT microphone.
 	if muted && canSpeak {
