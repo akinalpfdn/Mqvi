@@ -22,7 +22,10 @@ import (
 // (CallKit), Android over FCM.
 type PushNotifier interface {
 	NotifyDM(recipientID, senderName, content string, encrypted bool, dmChannelID, senderID, messageID string)
-	NotifyCall(receiverID, callerName string, callType models.P2PCallType, callID, callerID string)
+	// onRung, if set, is called once the ring is decided (sent, withheld or failed) with the devices
+	// whose CallKit rang (iOS VoIP pushes delivered). Those devices answer through CallKit alone; any
+	// other device shows the app's own incoming-call screen.
+	NotifyCall(receiverID, callerName string, callType models.P2PCallType, callID, callerID string, onRung func(callKitDeviceIDs []string))
 	NotifyDMRead(userID, dmChannelID string)
 	// excludeDeviceID is the device that answered or declined. It must NEVER be told to stop
 	// ringing: on iOS that push lands on a live call, and ignoring it means completing the PushKit
@@ -648,15 +651,24 @@ func (s *pushService) sendAPNsBackground(ctx context.Context, userID string, dat
 	return ok
 }
 
-func (s *pushService) NotifyCall(receiverID, callerName string, callType models.P2PCallType, callID, callerID string) {
+func (s *pushService) NotifyCall(receiverID, callerName string, callType models.P2PCallType, callID, callerID string, onRung func(callKitDeviceIDs []string)) {
+	rung := func(devices []string) {
+		if onRung != nil {
+			onRung(devices)
+		}
+	}
 	if !s.configured() {
+		// The caller may hold its own lock: the answer goes out from a goroutine, as a sent ring's does.
+		go rung(nil)
 		return
 	}
 	// A call is never shed and never deferred — it cannot be caught up on later.
 	decided := s.openRingGate(callID)
 	s.dispatch(receiverID, "call", false, func(ctx context.Context) {
 		// Every way out of here — withheld, sent, failed — is a decision the cancel may be
-		// waiting on.
+		// waiting on, and one the receiver's apps are waiting on to show their own screen.
+		var callKitDevices []string
+		defer func() { rung(callKitDevices) }()
 		defer decided()
 		lang, suppress := s.recipientPush(ctx, receiverID)
 		if suppress {
@@ -748,6 +760,9 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 			}
 			for _, t := range s.sendVoIP(ctx, receiverID, voip, payload) {
 				rang = append(rang, byToken[t])
+				if id := byToken[t].DeviceID; id != nil && *id != "" {
+					callKitDevices = append(callKitDevices, *id)
+				}
 			}
 		}
 	})

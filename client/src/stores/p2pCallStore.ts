@@ -21,7 +21,7 @@ import { NativeCallEngine } from "../call/NativeCallEngine";
 import { WebCallEngine } from "../call/WebCallEngine";
 import { dismissIncomingCallUI } from "../native/p2pCall";
 import { usesNativeCallMedia, type AdoptableCall } from "../native/nativeP2PCall";
-import { INSTANCE_ID } from "../utils/deviceId";
+import { INSTANCE_ID, getDeviceId } from "../utils/deviceId";
 import { startVoiceCallService, stopVoiceCallService } from "../utils/nativePlugins";
 import type { P2PCall, P2PCallType, P2PSignalPayload } from "../types";
 import { useAuthStore } from "./authStore";
@@ -59,6 +59,8 @@ export type P2PCallStore = {
   incomingCall: P2PCall | null;
   /** iOS: the call CallKit is ringing right now. The in-app ring stays quiet for it. */
   systemRingingCallId: string | null;
+  /** The server's word on a ring (`p2p_call_rung`): whether CallKit rings this device for the call. */
+  ringDecision: { callId: string; callKitHere: boolean } | null;
 
   /** Local media stream (mic + optional camera) */
   localStream: MediaStream | null;
@@ -161,6 +163,8 @@ export type P2PCallStore = {
   // ─── WS Event Handlers ───
 
   handleCallInitiate: (data: P2PCall) => void;
+  /** Which of the receiver's devices CallKit rings for a call (`p2p_call_rung`). */
+  handleCallRung: (data: { call_id: string; callkit_device_ids: string[] | null }) => void;
   handleCallAccept: (data: {
     call_id: string;
     accepted_by?: string;
@@ -228,6 +232,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
   activeCall: null,
   incomingCall: null,
   systemRingingCallId: null,
+  ringDecision: null,
   localStream: null,
   remoteStream: null,
   engine: null,
@@ -596,6 +601,10 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
   },
 
   // ─── WS Event Handlers ───
+
+  handleCallRung: (data) => {
+    set({ ringDecision: { callId: data.call_id, callKitHere: (data.callkit_device_ids ?? []).includes(getDeviceId()) } });
+  },
 
   handleCallInitiate: (data) => {
     const { activeCall, _sessionId, _endedHere } = get();

@@ -5,13 +5,14 @@
  * 30s timeout auto-declines (handled in useP2PCall hook).
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
 import { silenceAndroidCallRing } from "../../native/p2pCall";
 import { getCapacitorPlatform } from "../../utils/constants";
 import Avatar from "../shared/Avatar";
+import { OWN_SCREEN_WAIT_MS, showsOwnIncomingScreen } from "./ownIncomingScreen";
 
 /**
  * Plays a ringtone via Web Audio API oscillators (440Hz + 554Hz, 1s on / 1s off).
@@ -71,24 +72,41 @@ function IncomingCallOverlay() {
   const { t } = useTranslation("common");
   const incomingCall = useP2PCallStore((s) => s.incomingCall);
   const systemRingingCallId = useP2PCallStore((s) => s.systemRingingCallId);
+  const ringDecision = useP2PCallStore((s) => s.ringDecision);
   const acceptCall = useP2PCallStore((s) => s.acceptCall);
   const declineCall = useP2PCallStore((s) => s.declineCall);
   const currentUserId = useAuthStore((s) => s.user?.id);
   const stopRingtoneRef = useRef<(() => void) | null>(null);
+  const isIOS = getCapacitorPlatform() === "ios";
+  // The call an iOS app stopped waiting on (see showsOwnIncomingScreen).
+  const [waitedOutCallId, setWaitedOutCallId] = useState<string | null>(null);
+  const incomingCallId = incomingCall?.id ?? null;
+
+  useEffect(() => {
+    if (!isIOS || !incomingCallId) return;
+    const timer = setTimeout(() => setWaitedOutCallId(incomingCallId), OWN_SCREEN_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [isIOS, incomingCallId]);
+
+  const visible =
+    !!incomingCall &&
+    showsOwnIncomingScreen({
+      isIOS,
+      callId: incomingCall.id,
+      systemRingingCallId,
+      ringDecision,
+      waitedOut: waitedOutCallId === incomingCall.id,
+    });
 
   // Start/stop ringtone. Cancelled flag prevents stale promise from writing after unmount.
   useEffect(() => {
     let cancelled = false;
 
-    if (incomingCall) {
+    if (incomingCall && visible) {
       // This overlay is the ring now. Silence the Android notification that was posted while
       // the app was backgrounded, or the two ring over each other until its 50s timeout.
       silenceAndroidCallRing();
-      // On iOS the system rings through CallKit, so a second web-audio ring is just noise —
-      // but only when CallKit actually got the call. A receiver whose push was withheld (Do Not
-      // Disturb, invisible) or never delivered has no system ring, and silence there would mean
-      // no ring at all.
-      if (getCapacitorPlatform() === "ios" && systemRingingCallId === incomingCall.id) return;
+      // Shown on iOS only when CallKit does not ring this call here, so this is the only ring.
       playRingtone().then((stop) => {
         if (cancelled) {
           stop();
@@ -105,9 +123,9 @@ function IncomingCallOverlay() {
         stopRingtoneRef.current = null;
       }
     };
-  }, [incomingCall, systemRingingCallId]);
+  }, [incomingCall, visible]);
 
-  if (!incomingCall || !currentUserId) return null;
+  if (!incomingCall || !currentUserId || !visible) return null;
 
   // Only show to receiver
   if (incomingCall.caller_id === currentUserId) return null;

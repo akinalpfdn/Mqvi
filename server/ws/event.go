@@ -156,6 +156,9 @@ const (
 	OpP2PCallError = "p2p_call_error"
 )
 
+// OpP2PCallRung tells the receiver's apps which devices CallKit is ringing (P2PCallRungData).
+const OpP2PCallRung = "p2p_call_rung"
+
 // P2PCallErrorData.Reason values. A client that does not know one shows the generic failure.
 const (
 	P2PCallRefusedNotFriends  = "not_friends"
@@ -395,6 +398,14 @@ type VoiceAFKKickData struct {
 }
 
 // ─── P2P Call Event Data ───
+
+// P2PCallRungData names the devices whose CallKit is ringing the call: an iOS app on one of them
+// leaves answering to CallKit, any other shows its own incoming-call screen. Empty when no CallKit rang
+// (do-not-disturb, invisible, no VoIP token).
+type P2PCallRungData struct {
+	CallID           string   `json:"call_id"`
+	CallKitDeviceIDs []string `json:"callkit_device_ids"`
+}
 
 type P2PCallInitiateData struct {
 	ReceiverID string `json:"receiver_id"`

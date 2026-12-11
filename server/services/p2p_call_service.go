@@ -452,7 +452,15 @@ func (s *p2pCallService) InitiateCall(callerID, sessionID, instanceID, deviceID,
 	ringing := stillLive && current.Status == models.P2PCallStatusRinging
 	if ringing && s.pushNotifier != nil {
 		call.RingPushed = true
-		s.pushNotifier.NotifyCall(receiverID, pushDisplayName(caller), callType, call.ID, callerID)
+		callID := call.ID
+		s.pushNotifier.NotifyCall(receiverID, pushDisplayName(caller), callType, callID, callerID, func(callKitDevices []string) {
+			// Never nil on the wire: an empty list is the answer "no CallKit rang".
+			devices := append([]string{}, callKitDevices...)
+			s.hub.BroadcastToUser(receiverID, ws.Event{
+				Op:   ws.OpP2PCallRung,
+				Data: ws.P2PCallRungData{CallID: callID, CallKitDeviceIDs: devices},
+			})
+		})
 	}
 	s.mu.Unlock()
 
