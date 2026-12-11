@@ -1,6 +1,7 @@
 package net.mqvi.app.voice
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.util.Log
 import io.livekit.android.ConnectOptions
 import io.livekit.android.AudioOptions
@@ -80,6 +81,8 @@ class VoiceEngine(
     data class ScreenShare(val userId: String, val identity: String, val trackName: String)
 
     private val appContext = context.applicationContext
+    // Join, subscription and move traces name users: debug builds only.
+    private val traces = appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     private val micProcessor = MicProcessor()
     private var room: Room? = null
@@ -149,7 +152,7 @@ class VoiceEngine(
             // What is wanted now, not at the call: a mute pressed while connecting must hold.
             connecting = null
             newRoom.localParticipant.setMicrophoneEnabled(micWanted)
-            Log.i(TAG, "joined: ${describeRemotes(newRoom)} deafened=$isDeafened")
+            trace { "joined: ${describeRemotes(newRoom)} deafened=$isDeafened" }
             applyMicSubscriptions(newRoom)
             applyShareSubscriptions(newRoom)
             publishScreenShares(newRoom)
@@ -300,7 +303,7 @@ class VoiceEngine(
             is RoomEvent.ActiveSpeakersChanged ->
                 listener.onActiveSpeakers(event.speakers.mapNotNull { it.identity?.value })
             is RoomEvent.TrackSubscribed -> {
-                Log.i(TAG, "subscribed: ${event.participant.identity?.value} ${event.publication.source}")
+                trace { "subscribed: ${event.participant.identity?.value} ${event.publication.source}" }
                 decryptOnly(eventRoom, event)
                 // A new track plays at unity gain: someone joined, or everyone came back after a deafen.
                 applyGain(event.publication, event.participant)
@@ -324,7 +327,7 @@ class VoiceEngine(
             // A track published after we joined: a mic is received unless deafened, a share while watched.
             is RoomEvent.TrackPublished -> {
                 val publication = event.publication as? RemoteTrackPublication ?: return
-                Log.i(TAG, "published: ${event.participant.identity?.value} ${event.publication.source}")
+                trace { "published: ${event.participant.identity?.value} ${event.publication.source}" }
                 applySubscription(publication, event.participant)
                 if (publication.source == Track.Source.SCREEN_SHARE) publishScreenShares(eventRoom)
             }
@@ -387,7 +390,7 @@ class VoiceEngine(
             return
         }
         lastMoveSeq = move.seq
-        Log.i(TAG, "following move seq=${move.seq} to channel ${move.channelId}")
+        trace { "following move seq=${move.seq} to channel ${move.channelId}" }
         // Not from inside this room's own event collection: connect() releases the room first.
         scope.launch {
             if (room !== eventRoom) return@launch // left or replaced meanwhile
@@ -472,6 +475,10 @@ class VoiceEngine(
                 }
             }
         }
+    }
+
+    private inline fun trace(message: () -> String) {
+        if (traces) Log.i(TAG, message())
     }
 
     /** Who is in the room and what they publish, for the log. */

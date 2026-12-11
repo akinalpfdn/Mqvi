@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   native: false,
   connect: vi.fn(async () => true),
   disconnect: vi.fn(async () => {}),
+  endP2PCall: vi.fn(async () => true),
 }));
 
 vi.mock("../../i18n", () => ({ default: { t: (k: string) => k } }));
@@ -24,6 +25,7 @@ vi.mock("../../api/client", async () => ({
   ensureFreshToken: vi.fn(async () => "access"),
 }));
 vi.mock("../../utils/devicePermissions", () => ({ ensureMicPermission: vi.fn(async () => true) }));
+vi.mock("./p2pCallControl", () => ({ endP2PCallForVoice: h.endP2PCall }));
 vi.mock("../../utils/nativePlugins", async () => ({
   ...(await vi.importActual<typeof import("../../utils/nativePlugins")>("../../utils/nativePlugins")),
   usesNativeVoice: () => h.native,
@@ -52,6 +54,7 @@ beforeEach(() => {
   h.native = false;
   h.connect.mockClear();
   h.disconnect.mockClear();
+  h.endP2PCall.mockReset().mockResolvedValue(true);
   vi.mocked(getVoiceToken).mockClear();
   disconnectForMove.mockClear();
   // Fixture: the id is what the store reads.
@@ -148,6 +151,22 @@ describe("a channel switch on web and desktop", () => {
     expect(getVoiceToken).not.toHaveBeenCalled();
   });
 
+  // A call ringing while the user switched kept ringing, and its answer took them out of the new channel.
+  it("should end a direct call, as a join does", async () => {
+    expect(await switchVoiceChannel("vc-new", vi.fn())).toBe("switched");
+
+    expect(h.endP2PCall).toHaveBeenCalled();
+  });
+
+  it("should stay in the call when the direct call cannot be ended", async () => {
+    h.endP2PCall.mockResolvedValueOnce(false);
+
+    expect(await switchVoiceChannel("vc-new", vi.fn())).toBe("abandoned");
+
+    expect(disconnectForMove).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-old");
+  });
+
   it("should give way to a leave made while the token was on its way", async () => {
     let answer: (value: Awaited<ReturnType<typeof getVoiceToken>>) => void = () => {};
     vi.mocked(getVoiceToken).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
@@ -177,6 +196,21 @@ describe("a channel switch in the mobile apps", () => {
     expect(h.disconnect).not.toHaveBeenCalled();
     expect(h.connect).toHaveBeenCalledWith("wss://lk", "tok-vc-new", true, false, null);
     expect(seen).not.toContain(null);
+  });
+
+  // The server's leave removes us from the old room in LiveKit; an engine still there read it as a drop.
+  it("should tell the server it left the old channel only once the engine is in the new room", async () => {
+    const sendVoiceLeave = vi.fn();
+    let leftBeforeConnected = false;
+    h.connect.mockImplementationOnce(async () => {
+      leftBeforeConnected = sendVoiceLeave.mock.calls.length > 0;
+      return true;
+    });
+
+    await switchVoiceChannel("vc-new", sendVoiceLeave);
+
+    expect(leftBeforeConnected).toBe(false);
+    expect(sendVoiceLeave).toHaveBeenCalledWith("vc-old");
   });
 
   it("should end the call when the engine cannot join the new room", async () => {

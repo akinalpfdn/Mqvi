@@ -27,7 +27,7 @@ type moveHandover struct {
 	displayName     string
 	sourceServerID  string
 	sourceChannelID string
-	sourceInstance  string // the source room's instance when its binding was released; "" while still bound
+	sourceInstance  string // the source room's instance at the move; "" only if the channel was never bound
 	target          *models.Channel
 }
 
@@ -48,6 +48,9 @@ type moveHandoverMessage struct {
 // from it after moveHandoverGrace unless they already left. The page's own path — OpVoiceForceMove and
 // the force-move grant — is untouched, so a client that ignores the message moves as before. Any
 // failure falls back to removing the user at once, which is what a move did before hand-overs.
+// A second move within the first's grace is sent in the room the first moved to; an engine still on
+// its way there misses it, and is put right within about ten seconds by the page's own path (the
+// force-move event, which the page acts on after NATIVE_MOVE_WAIT_MS) or by this removal. Accepted.
 // MUST NOT be called under mu (DB lookups, LiveKit calls).
 func (s *voiceService) handOverMove(h moveHandover) {
 	if err := s.sendMoveHandover(h); err != nil {
@@ -106,7 +109,17 @@ func (s *voiceService) sendMoveHandover(h moveHandover) error {
 
 // removeMovedFromOldRoom removes the moved user, and their desktop share participant, from the old
 // room if they are still in it. Gone already is the expected case: the engine switched rooms itself.
+// A user back in the source channel by the end of the grace (moved back, or joined it again) is left
+// alone: the room is theirs again.
 func (s *voiceService) removeMovedFromOldRoom(h moveHandover) {
+	s.mu.RLock()
+	state, inVoice := s.states[h.userID]
+	back := inVoice && state.ChannelID == h.sourceChannelID
+	s.mu.RUnlock()
+	if back {
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 

@@ -29,6 +29,7 @@ type handoverSFU struct {
 	mu        sync.Mutex
 	sent      []*livekit.SendDataRequest
 	removed   []string
+	removedIn []string // the room of each removal, by index
 	refuseAll bool
 }
 
@@ -67,6 +68,7 @@ func newHandoverSFU(t *testing.T) *handoverSFU {
 				return
 			}
 			f.removed = append(f.removed, in.Identity)
+			f.removedIn = append(f.removedIn, in.Room)
 			w.Header().Set("Content-Type", "application/protobuf")
 			body, _ := proto.Marshal(&livekit.RemoveParticipantResponse{})
 			_, _ = w.Write(body)
@@ -280,4 +282,88 @@ func TestMoveHandover_NoMemberMaySendDataInAChannelRoom(t *testing.T) {
 			}
 		}
 	}
+}
+
+// removalsIn lists who was removed from the room.
+func (f *handoverSFU) removalsIn(room string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for i, identity := range f.removed {
+		if f.removedIn[i] == room {
+			out = append(out, identity)
+		}
+	}
+	return out
+}
+
+// A user moved A→B and back to A within the grace was removed from A when the first move's grace
+// ended: a drop, a reconnect, and a share started meanwhile lost.
+func TestMoveHandover_LeavesAUserMovedBackInTheOldRoom(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 150 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-a"); err != nil {
+		t.Fatalf("move back: %v", err)
+	}
+	// The move back's own removal, from B, comes after the first move's grace has ended.
+	waitFor(t, "the removal from B", func() bool { return len(sfu.removalsIn(fixedRoomName("srv1", "ch-b"))) == 2 })
+
+	if got := sfu.removalsIn(fixedRoomName("srv1", "ch-a")); len(got) != 0 {
+		t.Fatalf("removed %v from A, where the user is again", got)
+	}
+}
+
+func TestMoveHandover_LeavesAUserWhoJoinedTheOldChannelAgain(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 100 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	if err := joinWithoutApp(svc, "moved", "moved", "moved", "", "ch-a", false, false); err != nil {
+		t.Fatalf("join A again: %v", err)
+	}
+	time.Sleep(3 * svc.moveHandoverGrace)
+
+	for _, identity := range sfu.removalsIn(fixedRoomName("srv1", "ch-a")) {
+		if identity == "moved" || identity == "moved_ss" {
+			t.Fatalf("removed %s from A, which the user joined again", identity)
+		}
+	}
+}
+
+// The source room's binding is released when its last member leaves during the grace; the removal
+// must still reach the instance the moved user was on, or a client that ignored the move stays in it.
+func TestMoveHandover_RemovesFromTheOldRoomEvenIfItWasReleasedMeanwhile(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 150 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	if err := leaveWithoutApp(svc, "mover"); err != nil {
+		t.Fatalf("mover leaves A: %v", err)
+	}
+	svc.mu.RLock()
+	_, stillBound := svc.channelInstances["ch-a"]
+	svc.mu.RUnlock()
+	if stillBound {
+		t.Fatal("fixture: A should be released once its last member left")
+	}
+
+	waitFor(t, "the moved user's removal from A", func() bool {
+		for _, identity := range sfu.removalsIn(fixedRoomName("srv1", "ch-a")) {
+			if identity == "moved" {
+				return true
+			}
+		}
+		return false
+	})
 }

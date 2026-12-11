@@ -7,6 +7,7 @@ import { useVoiceStore } from "../voiceStore";
 import { useServerStore } from "../serverStore";
 import { useChannelStore } from "../channelStore";
 import { ensureMicPermission } from "../../utils/devicePermissions";
+import { endP2PCallForVoice } from "./p2pCallControl";
 import { nativeVoiceConnect, usesNativeVoice } from "../../utils/nativePlugins";
 
 /**
@@ -37,6 +38,10 @@ export async function switchVoiceChannel(channelId: string, sendVoiceLeave: (cha
   if (!stillOurs()) return "abandoned";
   if (!("token" in outcome)) return "unavailable";
 
+  // As a join does: a ringing or live call would take the audio session, and its answer the channel.
+  if (!(await endP2PCallForVoice())) return "abandoned";
+  if (!stillOurs()) return "abandoned";
+
   if (!native && control) {
     try {
       await control.disconnectForMove();
@@ -47,7 +52,6 @@ export async function switchVoiceChannel(channelId: string, sendVoiceLeave: (cha
     if (!stillOurs()) return "abandoned";
   }
 
-  sendVoiceLeave(from);
   const token = outcome.token;
   useVoiceStore.getState()._moveSession({
     channelId,
@@ -66,9 +70,13 @@ export async function switchVoiceChannel(channelId: string, sendVoiceLeave: (cha
       await nativeVoiceConnect(token.url, token.token, isMuted, isDeafened, token.e2ee_passphrase ?? null);
     } catch (err) {
       console.error("[voiceSwitch] Native connect failed:", err);
+      sendVoiceLeave(from);
       if (useVoiceStore.getState().currentVoiceChannelId === channelId) useVoiceStore.getState().leaveVoiceChannel();
       return "abandoned";
     }
   }
+  // Only once the old room is left: the server's leave removes us from it in LiveKit, and an engine
+  // still there would read that as a drop and rejoin over the switch.
+  sendVoiceLeave(from);
   return "switched";
 }

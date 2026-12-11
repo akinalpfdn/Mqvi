@@ -402,6 +402,13 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 		Data: ws.VoiceForceMoveData{ChannelID: targetChannelID, ServerID: targetServerID, ChannelName: channel.Name},
 	})
 
+	// The instance the moved user is on, bound or just released: the source room may be released
+	// during the grace (its last member leaves), and the removal must still reach it.
+	sourceInstance := releasedInstance
+	if sourceInstance == "" {
+		sourceInstance = s.channelInstances[sourceChannelID]
+	}
+
 	s.moveSeq++
 	handover := moveHandover{
 		seq:             s.moveSeq,
@@ -410,7 +417,7 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 		displayName:     state.DisplayName,
 		sourceServerID:  sourceServerID,
 		sourceChannelID: sourceChannelID,
-		sourceInstance:  releasedInstance,
+		sourceInstance:  sourceInstance,
 		target:          channel,
 	}
 	s.mu.Unlock()
