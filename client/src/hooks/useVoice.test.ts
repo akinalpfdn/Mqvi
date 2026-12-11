@@ -8,9 +8,11 @@ import { renderHook, act } from "@testing-library/react";
 const h = vi.hoisted(() => ({ announceVoiceLeave: vi.fn(), switchVoiceChannel: vi.fn() }));
 vi.mock("../stores/shared/voiceLeaveOutbox", () => ({ announceVoiceLeave: h.announceVoiceLeave }));
 vi.mock("../stores/shared/voiceSwitch", () => ({ switchVoiceChannel: h.switchVoiceChannel }));
+vi.mock("../i18n", () => ({ default: { t: (k: string) => k } }));
 
 import { useVoice } from "./useVoice";
 import { useVoiceStore } from "../stores/voiceStore";
+import { useToastStore } from "../stores/toastStore";
 
 const sendVoiceJoin = vi.fn();
 const sendVoiceLeave = vi.fn();
@@ -72,6 +74,21 @@ describe("useVoice", () => {
     expect(sendVoiceJoin).not.toHaveBeenCalled();
     expect(leaveVoiceChannel).not.toHaveBeenCalled();
     expect(joinVoiceChannel).not.toHaveBeenCalled();
+  });
+
+  it("should keep the user in their call and say so when the new channel cannot be joined", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "old" });
+    h.switchVoiceChannel.mockResolvedValue("kept");
+    const addToast = vi.spyOn(useToastStore.getState(), "addToast");
+    const result = voice();
+
+    await act(() => result.current.joinVoice("vc"));
+
+    expect(addToast).toHaveBeenCalledWith("error", "voice:channelSwitchFailed", 6000);
+    expect(leaveVoiceChannel).not.toHaveBeenCalled();
+    expect(sendVoiceLeave).not.toHaveBeenCalled();
+    expect(joinVoiceChannel).not.toHaveBeenCalled();
+    addToast.mockRestore();
   });
 
   it("should announce the user's leave, naming the call", () => {

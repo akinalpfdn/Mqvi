@@ -9,6 +9,8 @@ import { useCallback } from "react";
 import { useVoiceStore } from "../stores/voiceStore";
 import { announceVoiceLeave } from "../stores/shared/voiceLeaveOutbox";
 import { switchVoiceChannel } from "../stores/shared/voiceSwitch";
+import { useToastStore } from "../stores/toastStore";
+import i18n from "../i18n";
 import type { VoiceJoinIntent } from "../types";
 
 type VoiceActions = {
@@ -53,6 +55,7 @@ export function useVoice({
       if (currentChannel) {
         const outcome = await switchVoiceChannel(channelId, sendVoiceLeave);
         if (outcome === "switched") sendVoiceJoin(channelId, "join");
+        if (outcome === "kept") useToastStore.getState().addToast("error", i18n.t("voice:channelSwitchFailed"), 6000);
         if (outcome !== "unavailable") return;
         sendVoiceLeave(currentChannel);
         leaveVoiceChannel();

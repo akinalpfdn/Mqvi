@@ -133,11 +133,24 @@ describe("a channel switch on web and desktop", () => {
     expect(rows.every((count) => count === 2)).toBe(true);
   });
 
-  it("should change nothing when the target's token cannot be had", async () => {
+  // Leaving first and then failing to join dropped the user out of voice altogether.
+  it("should keep the call when the target refuses the user", async () => {
+    vi.mocked(getVoiceToken).mockResolvedValueOnce({ success: false, error: "forbidden", httpStatus: 403 } as Awaited<ReturnType<typeof getVoiceToken>>);
+    const sendVoiceLeave = vi.fn();
+
+    expect(await switchVoiceChannel("vc-new", sendVoiceLeave)).toBe("kept");
+
+    expect(disconnectForMove).not.toHaveBeenCalled();
+    expect(sendVoiceLeave).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-old");
+    expect(useVoiceStore.getState().voiceJoinId).toBe("join-old");
+  });
+
+  it("should keep the call when the target's token cannot be had", async () => {
     vi.mocked(getVoiceToken).mockResolvedValueOnce({ success: false, error: "offline", httpStatus: 503 } as Awaited<ReturnType<typeof getVoiceToken>>);
     const sendVoiceLeave = vi.fn();
 
-    expect(await switchVoiceChannel("vc-new", sendVoiceLeave)).toBe("unavailable");
+    expect(await switchVoiceChannel("vc-new", sendVoiceLeave)).toBe("kept");
 
     expect(disconnectForMove).not.toHaveBeenCalled();
     expect(sendVoiceLeave).not.toHaveBeenCalled();

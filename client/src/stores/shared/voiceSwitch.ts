@@ -11,10 +11,11 @@ import { endP2PCallForVoice } from "./p2pCallControl";
 import { nativeVoiceConnect, usesNativeVoice } from "../../utils/nativePlugins";
 
 /**
- * switched: the call is in the target, ask the server for it. abandoned: a join, leave or move made
+ * switched: the call is in the target, ask the server for it. kept: the target cannot be joined now
+ * (refused, no answer, no microphone), the call stays where it is. abandoned: a join, leave or move made
  * meanwhile won, do nothing. unavailable: nothing changed, switch the old way (leave, then join).
  */
-export type VoiceSwitchOutcome = "switched" | "abandoned" | "unavailable";
+export type VoiceSwitchOutcome = "switched" | "kept" | "abandoned" | "unavailable";
 
 export async function switchVoiceChannel(channelId: string, sendVoiceLeave: (channelId: string) => void): Promise<VoiceSwitchOutcome> {
   const before = useVoiceStore.getState();
@@ -33,10 +34,12 @@ export async function switchVoiceChannel(channelId: string, sendVoiceLeave: (cha
     return now._joinGeneration === generation && now.currentVoiceChannelId === from;
   };
 
-  if (!(await ensureMicPermission())) return stillOurs() ? "unavailable" : "abandoned";
+  // Leaving first and then failing to join dropped the user out of voice altogether; the call they are
+  // in is kept instead.
+  if (!(await ensureMicPermission())) return stillOurs() ? "kept" : "abandoned";
   const outcome = await before.fetchVoiceToken(channelId, serverId);
   if (!stillOurs()) return "abandoned";
-  if (!("token" in outcome)) return "unavailable";
+  if (!("token" in outcome)) return "kept";
 
   // As a join does: a ringing or live call would take the audio session, and its answer the channel.
   if (!(await endP2PCallForVoice())) return "abandoned";
