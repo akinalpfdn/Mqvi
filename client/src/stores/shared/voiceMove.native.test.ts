@@ -182,6 +182,17 @@ describe("a server move in the mobile apps", () => {
     expect((native.connect.mock.calls[0] as unknown[])[5]).toBe("user-move-key");
   });
 
+  // The server sends the hand-over again at 8 s to an engine that ignored it mid-join, and the engine joins
+  // about a second later: a page that moved the call itself at 10 s cut that join.
+  it("should not move the call itself before the server's second hand-over could be followed", async () => {
+    handleServerVoiceMove({ channelId: "vc-new", serverId: "srv-voice" }, vi.fn());
+
+    await vi.advanceTimersByTimeAsync(17_000);
+
+    expect(getVoiceToken).not.toHaveBeenCalled();
+    expect(native.connect).not.toHaveBeenCalled();
+  });
+
   it("should move the call itself at once when the engine reports it could not", async () => {
     const sendJoin = vi.fn();
     handleServerVoiceMove({ channelId: "vc-new", serverId: "srv-voice" }, sendJoin);

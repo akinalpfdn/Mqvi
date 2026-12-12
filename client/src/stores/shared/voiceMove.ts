@@ -15,10 +15,12 @@ export type VoiceMoveTarget = {
 };
 
 /**
- * How long the page waits for the native engine to follow a move before moving the call itself: the
- * server keeps the user in the old room for 8 s (defaultMoveHandoverGrace), and the engine joins in about one.
+ * How long the page waits for the native engine to follow a move before moving the call itself. The
+ * server sends the hand-over, sends it again 8 s later (defaultMoveHandoverGrace) to an engine still in
+ * the old room (one that ignored it mid-join), and removes it 8 s after that; the engine joins in about
+ * one. A shorter wait cut the engine's join after the second hand-over.
  */
-export const NATIVE_MOVE_WAIT_MS = 10_000;
+export const NATIVE_MOVE_WAIT_MS = 20_000;
 
 /**
  * The server's move signal. In the mobile apps the native engine is handed the move over the old room

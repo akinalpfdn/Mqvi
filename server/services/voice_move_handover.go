@@ -16,9 +16,9 @@ import (
 // MoveHandoverTopic is the LiveKit data topic a moved user's native engine listens on.
 const MoveHandoverTopic = "mqvi.voice.move"
 
-// defaultMoveHandoverGrace is how long a moved user may stay in the old room after the hand-over was
-// sent: long enough for a native engine to switch rooms, short enough that a client that ignored it
-// does not linger as a phantom.
+// defaultMoveHandoverGrace is how long a moved user may stay in the old room after each hand-over: long
+// enough for a native engine to switch rooms. One still there is sent it once more, so a client that
+// ignores both stays about twice this before it is removed (client NATIVE_MOVE_WAIT_MS waits for both).
 const defaultMoveHandoverGrace = 8 * time.Second
 
 // moveHandover is what MoveUser captured under mu for the hand-over that runs after it.
@@ -70,7 +70,17 @@ var errMovedAlreadyLeft = errors.New("moved user already out of the old room")
 func (s *voiceService) handOverMove(h moveHandover) {
 	targetInstance, err := s.sendMoveHandover(h)
 	if errors.Is(err, errMovedAlreadyLeft) {
-		log.Printf("[voice] move hand-over not needed user=%s source=%s: already out of the old room", h.userID, h.sourceChannelID)
+		if !h.resent {
+			// Out of the old room: followed already (a desktop swaps rooms itself), or in the middle of a
+			// full reconnect and coming back to it on its old token. Asked once more after the grace.
+			time.Sleep(s.moveHandoverGrace)
+			if s.stillWhereMoved(h) {
+				h.resent = true
+				s.handOverMove(h)
+			}
+			return
+		}
+		log.Printf("[voice] move hand-over not needed user=%s source=%s: out of the old room", h.userID, h.sourceChannelID)
 		return
 	}
 	if err != nil {

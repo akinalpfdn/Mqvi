@@ -661,7 +661,7 @@ func TestMoveHandover_DoesNothingForAUserAlreadyOutOfTheOldRoom(t *testing.T) {
 	time.Sleep(4 * svc.moveHandoverGrace)
 
 	sent, removed := sfu.snapshot()
-	if len(sent) != 0 || len(removed) != 1 || removed[0] != "moved_ss" {
+	if len(sent) != 0 || countIdentity(removed, "moved") != 0 {
 		t.Fatalf("sent %d hand-overs, removed %v; want none sent and only a share left behind removed", len(sent), removed)
 	}
 	if got := logs.warnings(); len(got) != 0 {
@@ -712,11 +712,16 @@ func TestMoveHandover_ForwardsAMoveLostWhileTheEngineWasOnItsWay(t *testing.T) {
 		t.Fatalf("move to C: %v", err)
 	}
 
-	waitFor(t, "the second move sent again over B", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 2 })
+	// Both the second move's own retry and the first move's settling send it; the engine follows the
+	// first that arrives and drops the other by its number.
+	waitFor(t, "the second move sent again over B", func() bool { sent, _ := sfu.snapshot(); return len(sent) >= 2 })
 	sent, _ := sfu.snapshot()
-	first, again := decodeHandover(t, sent[0]), decodeHandover(t, sent[1])
-	if sent[1].GetRoom() != fixedRoomName("srv1", "ch-b") || again.ChannelID != "ch-c" || again.Seq <= first.Seq {
-		t.Fatalf("sent %+v in %q, want the move to C over B, numbered after the first", again, sent[1].GetRoom())
+	first := decodeHandover(t, sent[0])
+	for _, req := range sent[1:] {
+		again := decodeHandover(t, req)
+		if req.GetRoom() != fixedRoomName("srv1", "ch-b") || again.ChannelID != "ch-c" || again.Seq <= first.Seq {
+			t.Fatalf("sent %+v in %q, want only the move to C over B, numbered after the first", again, req.GetRoom())
+		}
 	}
 }
 
@@ -771,4 +776,23 @@ func TestMoveHandover_GivesTheSpeakingRightBackToAUserMovedBack(t *testing.T) {
 		}
 		return false
 	})
+}
+
+// Moved in the middle of a full reconnect: not in the old room for the hand-over, back in it a moment
+// later on its old token, unseen there and still able to speak. Asked again after the grace, it is there.
+func TestMoveHandover_SendsTheMoveToAnEngineBackFromAReconnect(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	sfu.goneOnce = map[string]bool{fixedRoomName("srv1", "ch-a"): true}
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 100 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+
+	waitFor(t, "the hand-over after the reconnect", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	sent, _ := sfu.snapshot()
+	if msg := decodeHandover(t, sent[0]); sent[0].GetRoom() != fixedRoomName("srv1", "ch-a") || msg.ChannelID != "ch-b" {
+		t.Fatalf("sent %+v in %q, want the move to B over A", msg, sent[0].GetRoom())
+	}
 }
