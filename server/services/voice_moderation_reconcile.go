@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/livekit/protocol/livekit"
@@ -81,13 +82,19 @@ func (s *voiceService) staleModerationLocked(held []heldModeration) []moderation
 	return repairs
 }
 
-// repairModeration writes the session's flags to each participant, read again now: a moderator's change
-// since the listing is what is written. MUST NOT be called under s.mu (permission lookup, LiveKit calls).
+// repairModeration writes the session's flags to each participant, read again now, under moderationMu: a
+// moderator's change cannot land between that read and the write and then be overwritten by it. MUST NOT
+// be called under s.mu (permission lookup, LiveKit calls).
 func (s *voiceService) repairModeration(repairs []moderationRepair) {
+	if len(repairs) == 0 {
+		return
+	}
+	s.moderationMu.Lock()
+	defer s.moderationMu.Unlock()
 	for _, r := range repairs {
 		log.Printf("[voice] livekit reconcile: moderation repaired user=%s channel=%s mute=%t deafen=%t", r.userID, r.channelID, r.mute, r.deafen)
 		s.logWarn(models.LogCategoryVoice, &r.userID, "livekit reconcile: server mute or deafen not at the SFU, written again", map[string]string{
-			"channel_id": r.channelID, "mute": boolString(r.mute), "deafen": boolString(r.deafen),
+			"channel_id": r.channelID, "mute": strconv.FormatBool(r.mute), "deafen": strconv.FormatBool(r.deafen),
 		})
 		if r.mute {
 			s.repairMicPermission(r)
@@ -116,11 +123,4 @@ func (s *voiceService) repairMicPermission(r moderationRepair) {
 		return
 	}
 	s.writeChannelPermission(ctx, roomClient, room.name, r.channelID, r.userID)
-}
-
-func boolString(b bool) string {
-	if b {
-		return "true"
-	}
-	return "false"
 }

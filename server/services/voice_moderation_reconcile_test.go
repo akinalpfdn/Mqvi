@@ -3,6 +3,7 @@ package services
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/livekit/protocol/livekit"
 
@@ -158,5 +159,40 @@ func TestReconcile_ShouldRepairADeafenMadeBetweenASwitchsTokenAndItsJoin(t *test
 
 	if got := sfu.heldBy(roomB, "moved").GetAttributes()[serverDeafenedAttribute]; got != "1" {
 		t.Fatalf("attribute in B after the sweep %q, want \"1\"", got)
+	}
+}
+
+// A repair read before a moderator's change must not land after it: the repair waits for the moderation
+// lock, then writes the session as it is (review 2026-12-13: a lift written by the moderator was
+// overwritten by the sweep's older "1" for up to a sweep).
+func TestReconcile_ShouldNotOverwriteAModeratorsChangeWithAnOlderRead(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	roomA := fixedRoomName("srv1", "ch-a")
+	sfu.hold(roomA, "moved", nil, tokenMicAllowed)
+	setSessionFlags(svc, false, true)
+	svc.mu.RLock()
+	repairs := svc.staleModerationLocked([]heldModeration{{serverID: "srv1", channelID: "ch-a", userID: "moved", sfu: sfuModeration{micAllowed: true}}})
+	svc.mu.RUnlock()
+
+	svc.moderationMu.Lock() // a moderator's sync in progress
+	done := make(chan struct{})
+	go func() {
+		svc.repairModeration(repairs)
+		close(done)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	sfu.mu.Lock()
+	writtenMeanwhile := len(sfu.updates)
+	sfu.mu.Unlock()
+	setSessionFlags(svc, false, false) // the moderator lifts the deafen
+	svc.moderationMu.Unlock()
+	<-done
+
+	if writtenMeanwhile != 0 {
+		t.Fatalf("the repair wrote %d updates while a moderator's sync held the lock", writtenMeanwhile)
+	}
+	if got := sfu.heldBy(roomA, "moved").GetAttributes()[serverDeafenedAttribute]; got == "1" {
+		t.Fatal("the repair wrote the deafen the moderator had lifted")
 	}
 }

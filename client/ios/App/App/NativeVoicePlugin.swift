@@ -266,8 +266,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 // An unmute while this engine may not publish the mic is not the user's: CallKit follows
                 // the voice-processing input's mute, which resets when the mic permission goes (a move's
                 // hand-over, a server mute), and iOS reports that as an unmute (measured 2026-12-12). The
-                // user's switch stays, and CallKit is put back to it.
-                if !muted, let room = self.room, !Self.mayPublishMic(room.localParticipant.permissions) {
+                // user's switch stays, and CallKit is put back to it. Only once the room is in: until the
+                // join answers, the SDK reports no permission at all (canPublish false by default), and a
+                // real unmute pressed while connecting is recorded instead (SerialMic applies it when allowed).
+                if !muted, let room = self.room, room.connectionState == .connected,
+                   !Self.mayPublishMic(room.localParticipant.permissions) {
                     CallManager.shared.setChannelCallMuted(!self.mic.wanted)
                     return
                 }

@@ -90,20 +90,7 @@ func (s *voiceService) applyVoiceModeration(ctx context.Context, serverID, userI
 	channelID := state.ChannelID
 	targetUserID := userID
 	newServerMuted := state.IsServerMuted
-	broadcast := ws.VoiceStateUpdateBroadcast{
-		UserID:           state.UserID,
-		ChannelID:        state.ChannelID,
-		Username:         state.Username,
-		DisplayName:      state.DisplayName,
-		AvatarURL:        s.urlSigner.SignURL(state.AvatarURL),
-		IsMuted:          state.IsMuted,
-		IsDeafened:       state.IsDeafened,
-		IsStreaming:      state.IsStreaming,
-		ShareQuality:     state.ShareQuality,
-		IsServerMuted:    state.IsServerMuted,
-		IsServerDeafened: state.IsServerDeafened,
-		Action:           "update",
-	}
+	broadcast := s.stateUpdateBroadcast(state)
 
 	// The audience is fixed with the state; delivery waits for the SFU below.
 	participants := s.participantsLocked(channelID)
@@ -223,7 +210,8 @@ func (s *voiceService) writeModerationAtSFU(serverID, channelID, userID string, 
 }
 
 // updateParticipantAtSFU sends one participant update to the channel's room with bounded retry. A channel
-// with no room yet, or a participant not in it, is skipped: the token they connect with carries the state.
+// with no room yet, or a participant not in it, is skipped: a token minted after the change carries it, and
+// the reconciliation sweep repairs one minted before (voice_moderation_reconcile.go).
 // MUST NOT be called under mu.Lock.
 func (s *voiceService) updateParticipantAtSFU(serverID, channelID, userID, label, detail string, build func(roomName string) *livekit.UpdateParticipantRequest) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -250,8 +238,8 @@ func (s *voiceService) updateParticipantAtSFU(serverID, channelID, userID, label
 			return
 		}
 		if strings.Contains(err.Error(), "not_found") || strings.Contains(err.Error(), "not found") {
-			// Participant not connected to the SFU (e.g. WS-joined but LiveKit not up yet).
-			// Not retryable; the token they connect with carries the state.
+			// Participant not connected to the SFU (e.g. WS-joined but LiveKit not up yet). Not retryable;
+			// a newer token carries the state, and the reconciliation sweep repairs an older one.
 			log.Printf("[voice] %s: user=%s room=%s not in SFU (not found)", label, userID, roomName)
 			s.logWarn(models.LogCategoryVoice, &userID, label+": participant not in SFU", map[string]string{
 				"room": roomName, "channel_id": channelID, "detail": detail, "error": err.Error(),

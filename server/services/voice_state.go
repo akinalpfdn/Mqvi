@@ -397,21 +397,7 @@ func (s *voiceService) takeOverLocked(state *models.VoiceState, req voiceJoinReq
 	state.LastActivity = time.Now()
 	delete(s.livekitAbsentSince, state.UserID) // the new app is connecting now
 
-	s.emitChannelLocked(serverID, state.ChannelID, ws.Event{
-		Op: ws.OpVoiceStateUpdate,
-		Data: ws.VoiceStateUpdateBroadcast{
-			UserID:           state.UserID,
-			ChannelID:        state.ChannelID,
-			Username:         state.Username,
-			DisplayName:      state.DisplayName,
-			AvatarURL:        s.urlSigner.SignURL(state.AvatarURL),
-			IsMuted:          state.IsMuted,
-			IsDeafened:       state.IsDeafened,
-			IsServerMuted:    state.IsServerMuted,
-			IsServerDeafened: state.IsServerDeafened,
-			Action:           "update",
-		},
-	})
+	s.emitChannelLocked(serverID, state.ChannelID, ws.Event{Op: ws.OpVoiceStateUpdate, Data: s.stateUpdateBroadcast(state)})
 }
 
 // joined runs the join callback, outside s.mu.
@@ -687,26 +673,28 @@ func (s *voiceService) UpdateStateFrom(userID, app string, isMuted, isDeafened, 
 	return nil
 }
 
-// emitStateUpdateLocked tells the channel a call's flags as they are now (action "update": no join or
-// leave sound). Caller holds s.mu.
+// stateUpdateBroadcast is a call's flags as they are now, as the channel is told them (action "update":
+// no join or leave sound). Caller holds s.mu.
+func (s *voiceService) stateUpdateBroadcast(state *models.VoiceState) ws.VoiceStateUpdateBroadcast {
+	return ws.VoiceStateUpdateBroadcast{
+		UserID:           state.UserID,
+		ChannelID:        state.ChannelID,
+		Username:         state.Username,
+		DisplayName:      state.DisplayName,
+		AvatarURL:        s.urlSigner.SignURL(state.AvatarURL),
+		IsMuted:          state.IsMuted,
+		IsDeafened:       state.IsDeafened,
+		IsStreaming:      state.IsStreaming,
+		ShareQuality:     state.ShareQuality,
+		IsServerMuted:    state.IsServerMuted,
+		IsServerDeafened: state.IsServerDeafened,
+		Action:           "update",
+	}
+}
+
+// emitStateUpdateLocked tells the channel a call's flags as they are now. Caller holds s.mu.
 func (s *voiceService) emitStateUpdateLocked(state *models.VoiceState) {
-	s.emitChannelLocked(state.ServerID, state.ChannelID, ws.Event{
-		Op: ws.OpVoiceStateUpdate,
-		Data: ws.VoiceStateUpdateBroadcast{
-			UserID:           state.UserID,
-			ChannelID:        state.ChannelID,
-			Username:         state.Username,
-			DisplayName:      state.DisplayName,
-			AvatarURL:        s.urlSigner.SignURL(state.AvatarURL),
-			IsMuted:          state.IsMuted,
-			IsDeafened:       state.IsDeafened,
-			IsStreaming:      state.IsStreaming,
-			ShareQuality:     state.ShareQuality,
-			IsServerMuted:    state.IsServerMuted,
-			IsServerDeafened: state.IsServerDeafened,
-			Action:           "update",
-		},
-	})
+	s.emitChannelLocked(state.ServerID, state.ChannelID, ws.Event{Op: ws.OpVoiceStateUpdate, Data: s.stateUpdateBroadcast(state)})
 }
 
 // UpdateUserProfile refreshes the cached profile of a user's active voice state
