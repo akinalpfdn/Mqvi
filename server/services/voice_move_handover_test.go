@@ -214,10 +214,12 @@ func TestMoveHandover_SendsTheTargetRoomToTheMovedUserOnly(t *testing.T) {
 	}
 }
 
+// A client that does not follow (an old app) stays in the old room through the grace: the hand-over is
+// sent once more, and after that grace the user is removed.
 func TestMoveHandover_RemovesTheUserFromTheOldRoomAfterTheGrace(t *testing.T) {
 	sfu := newHandoverSFU(t)
 	svc := moveSvc(t, sfu)
-	svc.moveHandoverGrace = 200 * time.Millisecond
+	svc.moveHandoverGrace = 100 * time.Millisecond
 
 	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
 		t.Fatalf("move: %v", err)
@@ -227,10 +229,52 @@ func TestMoveHandover_RemovesTheUserFromTheOldRoomAfterTheGrace(t *testing.T) {
 		t.Fatalf("removed %v before the grace, want only the desktop share", removed)
 	}
 
-	waitFor(t, "the removal", func() bool { _, removed := sfu.snapshot(); return len(removed) >= 2 })
-	_, removed := sfu.snapshot()
-	if removed[1] != "moved" {
-		t.Fatalf("removed %v, want the moved user after their share", removed)
+	waitFor(t, "the removal", func() bool { _, removed := sfu.snapshot(); return countIdentity(removed, "moved") == 1 })
+	sent, _ := sfu.snapshot()
+	if len(sent) != 2 {
+		t.Fatalf("sent %d hand-overs before removing, want the first and one more", len(sent))
+	}
+}
+
+// An engine still joining the old room ignored the hand-over (it does, mid-join) and was removed from it at
+// the end of the grace, out of voice with the page asleep. It is sent again, the same move, first.
+func TestMoveHandover_SendsTheMoveAgainBeforeRemovingAUserStillInTheOldRoom(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 100 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	waitFor(t, "the second hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 2 })
+
+	sent, removed := sfu.snapshot()
+	if countIdentity(removed, "moved") != 0 {
+		t.Fatalf("removed %v before the move was sent again", removed)
+	}
+	first, again := decodeHandover(t, sent[0]), decodeHandover(t, sent[1])
+	if sent[1].GetRoom() != fixedRoomName("srv1", "ch-a") || again.ChannelID != "ch-b" || again.Seq != first.Seq {
+		t.Fatalf("sent %+v in %q, want the same move over the old room", again, sent[1].GetRoom())
+	}
+}
+
+// Followed the first time (gone from the old room): nothing is sent again and nothing removed.
+func TestMoveHandover_SendsNothingAgainToAUserWhoFollowed(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 50 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	sfu.mu.Lock()
+	sfu.goneUpd = true // the engine left the old room
+	sfu.mu.Unlock()
+	time.Sleep(6 * svc.moveHandoverGrace)
+
+	if sent, removed := sfu.snapshot(); len(sent) != 1 || countIdentity(removed, "moved") != 0 {
+		t.Fatalf("sent %d hand-overs and removed %v from a user who followed", len(sent), removed)
 	}
 }
 

@@ -32,12 +32,14 @@ data class VoiceMove(
 
     /**
      * This move with the target's passphrase opened with the old room's, which this engine holds and the
-     * SFU never sees; null when a sealed passphrase does not open (not the room we are in, or tampered).
+     * SFU never sees. One that does not open is no forgery (the MAC covered the whole move), only keys out
+     * of step: the server keeps passphrases in memory, so after a restart the room has a new one while
+     * this engine holds the old. The move is followed without it; encrypted shares stay dark until the
+     * call is joined again, as when the server had none to seal with.
      */
-    fun withPassphraseFrom(oldPassphrase: String?): VoiceMove? {
+    fun withPassphraseFrom(oldPassphrase: String?): VoiceMove {
         val sealed = e2eeSealed ?: return this
-        val opened = oldPassphrase?.let { MovePassphrase.open(sealed, it, channelId) } ?: return null
-        return copy(e2eePassphrase = opened)
+        return copy(e2eePassphrase = oldPassphrase?.let { MovePassphrase.open(sealed, it, channelId) })
     }
 
     companion object {

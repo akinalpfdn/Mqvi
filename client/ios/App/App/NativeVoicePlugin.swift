@@ -716,9 +716,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             print("[NativeVoice] move ignored: not understood, or not signed with this user's key")
             return
         }
-        guard let move = parsed.withPassphrase(from: roomPassphrase) else {
-            print("[NativeVoice] move ignored: its passphrase does not open with this room's")
-            return
+        let move = parsed.withPassphrase(from: roomPassphrase)
+        if parsed.e2eeSealed != nil, move.e2eePassphrase == nil {
+            print("[NativeVoice] move passphrase does not open with this room's; joining without it")
         }
         guard move.seq > lastMoveSeq else { return }
         guard joiningRoom !== room else {
@@ -809,14 +809,16 @@ private struct VoiceMove: CustomStringConvertible {
     }
 
     /// This move with the target's passphrase opened with the old room's, which this engine holds and the
-    /// SFU never sees; nil when a sealed passphrase does not open (not the room we are in, or tampered).
-    func withPassphrase(from oldPassphrase: String?) -> VoiceMove? {
+    /// SFU never sees. One that does not open is no forgery (the MAC covered the whole move), only keys out
+    /// of step: the server keeps passphrases in memory, so after a restart the room has a new one while this
+    /// engine holds the old. The move is followed without it; encrypted shares stay dark until the call is
+    /// joined again, as when the server had none to seal with.
+    func withPassphrase(from oldPassphrase: String?) -> VoiceMove {
         guard let sealed = e2eeSealed else { return self }
-        guard let oldPassphrase,
-              let opened = MovePassphrase.open(sealedHex: sealed, oldPassphrase: oldPassphrase, channelId: channelId)
-        else { return nil }
         var move = self
-        move.e2eePassphrase = opened
+        move.e2eePassphrase = oldPassphrase.flatMap {
+            MovePassphrase.open(sealedHex: sealed, oldPassphrase: $0, channelId: channelId)
+        }
         return move
     }
 

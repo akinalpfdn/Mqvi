@@ -390,9 +390,8 @@ class VoiceEngine(
             return
         }
         val move = parsed.withPassphraseFrom(roomPassphrase)
-        if (move == null) {
-            Log.w(TAG, "move ignored: its passphrase does not open with this room's")
-            return
+        if (parsed.e2eeSealed != null && move.e2eePassphrase == null) {
+            Log.w(TAG, "move passphrase does not open with this room's; joining without it")
         }
         trace { "move passphrase: sealed=${parsed.e2eeSealed != null} opened=${move.e2eePassphrase != null} roomKey=${roomPassphrase != null}" }
         if (move.seq <= lastMoveSeq) return

@@ -32,6 +32,7 @@ type moveHandover struct {
 	sourceInstance  string            // the source room's instance at the move; "" only if the channel was never bound
 	sourceKeys      map[string]string // the source channel's room passphrases at the move, by room name
 	target          *models.Channel
+	resent          bool // sent a second time at the end of the grace
 }
 
 // moveHandoverEnvelope is the data message the moved user receives in the old room: the move, as the
@@ -81,6 +82,13 @@ func (s *voiceService) handOverMove(h moveHandover) {
 	}
 	sentAt := time.Now() // after the hand-over's token was minted
 	time.Sleep(s.moveHandoverGrace)
+	if !h.resent && s.stillWhereMoved(h) {
+		// An engine still joining the old room when the hand-over came ignores it, and has joined by now.
+		// Sent once more before the removal; an engine gone from the old room makes it errMovedAlreadyLeft.
+		h.resent = true
+		s.handOverMove(h)
+		return
+	}
 	s.removeMovedFromOldRoom(h)
 	s.settleTarget(h, targetInstance, sentAt)
 }
@@ -168,6 +176,14 @@ func (s *voiceService) sendMoveHandover(h moveHandover) (string, error) {
 		return "", fmt.Errorf("send hand-over: %w", err)
 	}
 	return targetInstance, nil
+}
+
+// stillWhereMoved reports whether the user's call is still where this move put it.
+func (s *voiceService) stillWhereMoved(h moveHandover) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	st, ok := s.states[h.userID]
+	return ok && st.ChannelID == h.target.ID && st.MoveSeq == h.seq
 }
 
 // removeMovedFromOldRoom removes the moved user, and their desktop share participant, from the old

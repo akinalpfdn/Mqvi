@@ -69,12 +69,17 @@ class VoiceMoveTest {
         assertEquals("target-room-passphrase", move?.e2eePassphrase)
     }
 
+    // After a server restart the room has a new passphrase and the engine still holds the old one. The
+    // MAC proved the move; dropping it left a locked phone out of voice once the old room removed it.
     @Test
-    fun `should not follow a move whose passphrase does not open with this room's`() {
-        val move = VoiceMove.parse(envelope(complete), keyVector)
+    fun `should follow a move whose passphrase does not open, without the passphrase`() {
+        val move = VoiceMove.parse(envelope(complete), keyVector)!!
 
-        assertNull(move?.withPassphraseFrom("another-room-passphrase"))
-        assertNull(move?.withPassphraseFrom(null))
+        for (held in listOf("another-room-passphrase", null)) {
+            val followed = move.withPassphraseFrom(held)
+            assertEquals("ch-b", followed.channelId)
+            assertNull(followed.e2eePassphrase)
+        }
     }
 
     @Test
@@ -82,7 +87,7 @@ class VoiceMoveTest {
         val moved = complete.replace("\"channel_id\":\"ch-b\"", "\"channel_id\":\"ch-c\"")
         val move = VoiceMove.parse(envelope(moved), keyVector)
 
-        assertNull(move?.withPassphraseFrom("old-room-passphrase"))
+        assertNull(move?.withPassphraseFrom("old-room-passphrase")?.e2eePassphrase)
     }
 
     @Test
