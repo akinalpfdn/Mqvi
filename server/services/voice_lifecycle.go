@@ -568,12 +568,9 @@ func (s *voiceService) listRoom(ctx context.Context, serverID, channelID string)
 
 // revokeDataSending takes the right to send data from participants who still hold it. Only the server
 // sends data in a channel room (the move hand-over); iOS tells the hand-over apart by its having no
-// sender participant, which is exact only while no member can send.
-// The permission is built from the voice state, never copied from the listing: a mute set between the
-// listing and the write would be undone. It is checked again after the write and rewritten if a mute
-// or a permission changed meanwhile. A participant with no state here is skipped: a user moved out
-// keeps the hand-over's permission, and one not re-asserted yet is revoked by a later sweep.
-// Best-effort: the next sweep tries again. MUST NOT be called under s.mu (network I/O).
+// sender participant, which is exact only while no member can send. A participant with no state here
+// is revoked too: one on an old token who never joins over the websocket kept the right, renewed with
+// every token LiveKit refreshes. Best-effort: the next sweep tries again. MUST NOT be called under s.mu.
 func (s *voiceService) revokeDataSending(listing roomListing) {
 	serverID, channelID := listing.serverID, listing.channelID
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -584,46 +581,63 @@ func (s *voiceService) revokeDataSending(listing roomListing) {
 		return
 	}
 	for _, identity := range listing.dataSenders {
-		var written *livekit.ParticipantPermission
-		for attempt := 0; attempt < 2; attempt++ {
-			permission, ok := s.channelPermissionFor(ctx, channelID, identity)
-			if !ok || proto.Equal(permission, written) {
-				break
-			}
-			if _, err := roomClient.UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{
-				Room: room.name, Identity: identity, Permission: permission,
-			}); err != nil {
-				log.Printf("[voice] livekit reconcile: data revoke failed identity=%s channel=%s: %v", identity, channelID, err)
-				break
-			}
-			written = permission
-		}
+		s.writeChannelPermission(ctx, roomClient, room.name, channelID, identity)
 	}
 }
 
-// channelPermissionFor is the participant permission userID's voice state in channelID gives, as a
-// channel token and a server mute set it; false when they have no state there or it cannot be read.
-// MUST NOT be called under s.mu (permission lookup).
+// writeChannelPermission writes the permission userID should have in channelID's room. It is built
+// from the voice state, never copied from LiveKit (a mute set meanwhile would be undone), and checked
+// again after the write: a mute or a permission that changed meanwhile is written again.
+// MUST NOT be called under s.mu (permission lookup, LiveKit call).
+func (s *voiceService) writeChannelPermission(ctx context.Context, roomClient *lksdk.RoomServiceClient, roomName, channelID, userID string) {
+	var written *livekit.ParticipantPermission
+	for attempt := 0; attempt < 2; attempt++ {
+		permission, ok := s.channelPermissionFor(ctx, channelID, userID)
+		if !ok || proto.Equal(permission, written) {
+			return
+		}
+		if _, err := roomClient.UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{
+			Room: roomName, Identity: userID, Permission: permission,
+		}); err != nil {
+			if !isLiveKitNotFound(err) {
+				log.Printf("[voice] permission write failed identity=%s channel=%s: %v", userID, channelID, err)
+			}
+			return
+		}
+		written = permission
+	}
+}
+
+// channelPermissionFor is the participant permission userID should have in channelID's room:
+//   - in voice here: as the channel token and a server mute give it.
+//   - in voice elsewhere: only listening, as a move leaves them in the old room until they go.
+//   - not in voice: as the channel token gives it (a call that has not joined yet carries no mute).
+//
+// False when the permission cannot be read. MUST NOT be called under s.mu (permission lookup).
 func (s *voiceService) channelPermissionFor(ctx context.Context, channelID, userID string) (*livekit.ParticipantPermission, bool) {
 	s.mu.RLock()
-	st, ok := s.states[userID]
-	here := ok && st.ChannelID == channelID
+	st, inVoice := s.states[userID]
+	elsewhere := inVoice && st.ChannelID != channelID
 	s.mu.RUnlock()
-	if !here {
-		return nil, false
+	if elsewhere {
+		return &livekit.ParticipantPermission{CanSubscribe: true}, true
 	}
 	perms, err := s.permResolver.ResolveChannelPermissionsFresh(ctx, userID, channelID)
 	if err != nil {
-		log.Printf("[voice] livekit reconcile: permission resolve user=%s channel=%s: %v", userID, channelID, err)
+		log.Printf("[voice] permission resolve user=%s channel=%s: %v", userID, channelID, err)
 		return nil, false
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	st, ok = s.states[userID]
-	if !ok || st.ChannelID != channelID {
-		return nil, false
+	st, inVoice = s.states[userID]
+	switch {
+	case !inVoice:
+		return buildServerMutePermission(false, perms.Has(models.PermSpeak)), true
+	case st.ChannelID != channelID:
+		return &livekit.ParticipantPermission{CanSubscribe: true}, true
+	default:
+		return buildServerMutePermission(st.IsServerMuted, perms.Has(models.PermSpeak)), true
 	}
-	return buildServerMutePermission(st.IsServerMuted, perms.Has(models.PermSpeak)), true
 }
 
 // StartLiveKitReconciliation periodically reconciles in-memory voice state against

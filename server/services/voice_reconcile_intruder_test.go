@@ -445,18 +445,52 @@ func TestReconcile_RewritesTheRevokeWhenAMuteLandedBeforeIt(t *testing.T) {
 	}
 }
 
-// Moved out (the hand-over's permission stands in the old room) or not re-asserted yet: not ours to write.
-func TestReconcile_LeavesADataSenderWithNoStateInTheRoomAlone(t *testing.T) {
+// A call elsewhere: in this room they only listen, as a move leaves them in the old room.
+func TestReconcile_LeavesADataSenderWhoseCallIsElsewhereOnlyListening(t *testing.T) {
 	s, sfu := dataSenderHarness(t)
 	s.mu.Lock()
 	s.states["member"].ChannelID = "ch2"
 	s.mu.Unlock()
+	bindChannel(s, "ch2")
+	s.mu.Lock()
+	s.states["anchor"] = &models.VoiceState{UserID: "anchor", ChannelID: "ch1", ServerID: "srv1"}
+	s.mu.Unlock()
 
 	s.sweepLiveKitReconciliation()
 
-	if got := sfu.permissionUpdates(); len(got) != 0 {
-		t.Fatalf("got %d permission updates for a participant whose call is elsewhere", len(got))
+	want := &livekit.ParticipantPermission{CanSubscribe: true}
+	for _, u := range sfu.permissionUpdates() {
+		if u.GetRoom() == "srv1:ch1" && u.GetIdentity() == "member" {
+			if !proto.Equal(u.GetPermission(), want) {
+				t.Fatalf("member in ch1 got %v, want only listening", u.GetPermission())
+			}
+			return
+		}
 	}
+	t.Fatalf("no update for member in ch1: %v", sfu.permissionUpdates())
+}
+
+// On an old token and never joined over the websocket: skipped, they kept the right for as long as
+// LiveKit kept refreshing their token.
+func TestReconcile_RevokesDataSendingFromAParticipantNotInVoice(t *testing.T) {
+	s, sfu := dataSenderHarness(t)
+	sfu.mu.Lock()
+	sfu.roster = append(sfu.roster, "lurker")
+	sfu.perms["lurker"] = &livekit.ParticipantPermission{CanSubscribe: true, CanPublish: true, CanPublishData: true}
+	sfu.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	want := buildServerMutePermission(false, true)
+	for _, u := range sfu.permissionUpdates() {
+		if u.GetIdentity() == "lurker" {
+			if !proto.Equal(u.GetPermission(), want) {
+				t.Fatalf("lurker got %v, want %v", u.GetPermission(), want)
+			}
+			return
+		}
+	}
+	t.Fatalf("the lurker kept the right to send data: %v", sfu.permissionUpdates())
 }
 
 func TestReconcile_LeavesAParticipantWhoCannotSendDataAlone(t *testing.T) {

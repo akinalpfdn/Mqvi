@@ -683,3 +683,32 @@ func TestMoveHandover_RemovesFromTheTargetAUserWhoJoinedElsewhere(t *testing.T) 
 		t.Fatalf("sent %d hand-overs, want only the move's own", len(sent))
 	}
 }
+
+// A→B while the engine was still joining A (it ignores a hand-over then), and back to A within the
+// grace: the hand-over had taken the right to speak in A and nothing gave it back.
+func TestMoveHandover_GivesTheSpeakingRightBackToAUserMovedBack(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	sfu.goneOnce = map[string]bool{fixedRoomName("srv1", "ch-b"): true}
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 100 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move to B: %v", err)
+	}
+	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-a"); err != nil {
+		t.Fatalf("move back: %v", err)
+	}
+
+	want := buildServerMutePermission(false, true)
+	waitFor(t, "the speaking right back in A", func() bool {
+		sfu.mu.Lock()
+		defer sfu.mu.Unlock()
+		for _, u := range sfu.updates {
+			if u.GetRoom() == fixedRoomName("srv1", "ch-a") && u.GetIdentity() == "moved" && proto.Equal(u.GetPermission(), want) {
+				return true
+			}
+		}
+		return false
+	})
+}

@@ -158,16 +158,14 @@ func (s *voiceService) sendMoveHandover(h moveHandover) (string, error) {
 
 // removeMovedFromOldRoom removes the moved user, and their desktop share participant, from the old
 // room if they are still in it. Gone already is the expected case: the engine switched rooms itself.
-// A user back in the source channel by the end of the grace (moved back, or joined it again) is left
-// alone: the room is theirs again.
+// A user back in the source channel by the end of the grace (moved back, or joined it again) keeps the
+// room, and gets back the speaking right the hand-over took: an engine that never followed the move
+// (it was still joining) was otherwise left in its own channel unheard, its mic shown as on.
 func (s *voiceService) removeMovedFromOldRoom(h moveHandover) {
 	s.mu.RLock()
 	state, inVoice := s.states[h.userID]
 	back := inVoice && state.ChannelID == h.sourceChannelID
 	s.mu.RUnlock()
-	if back {
-		return
-	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -180,6 +178,10 @@ func (s *voiceService) removeMovedFromOldRoom(h moveHandover) {
 		s.logError(models.LogCategoryVoice, &h.userID, "move hand-over: old room client init failed", map[string]string{
 			"source_channel": h.sourceChannelID, "error": err.Error(),
 		})
+		return
+	}
+	if back {
+		s.writeChannelPermission(ctx, roomClient, room.name, h.sourceChannelID, h.userID)
 		return
 	}
 	s.removeIdentity(ctx, roomClient, room.name, h.sourceChannelID, h.userID, h.userID, true)
