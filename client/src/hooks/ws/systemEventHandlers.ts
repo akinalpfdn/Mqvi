@@ -6,6 +6,7 @@
 import { useChannelStore } from "../../stores/channelStore";
 import { useMessageStore } from "../../stores/messageStore";
 import { useMemberStore } from "../../stores/memberStore";
+import { useVoiceModerationStore } from "../../stores/voiceModerationStore";
 import { useRoleStore } from "../../stores/roleStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useServerStore } from "../../stores/serverStore";
@@ -36,6 +37,7 @@ import type {
   P2PSignalPayload,
   SoundboardSound,
   SoundboardPlayEvent,
+  VoiceModerationUpdateData,
 } from "../../types";
 import type { WSHandlerContext } from "./types";
 
@@ -173,6 +175,10 @@ export async function handleSystemEvent(
     case "member_join": {
       const serverId = msg.server_id;
       if (serverId) useMemberStore.getState().handleMemberJoin(serverId, msg.d as MemberWithRoles);
+      return true;
+    }
+    case "voice_moderation_update": {
+      useVoiceModerationStore.getState().handleUpdate(msg.d as VoiceModerationUpdateData);
       return true;
     }
     case "member_leave": {

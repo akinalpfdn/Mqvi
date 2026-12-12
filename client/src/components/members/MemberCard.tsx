@@ -15,6 +15,8 @@ import { useLogout } from "../../hooks/useLogout";
 import { useAuthStore } from "../../stores/authStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useActiveMembers, useMemberStore } from "../../stores/memberStore";
+import { useServerStore } from "../../stores/serverStore";
+import { useVoiceModeration, useVoiceModerationStore } from "../../stores/voiceModerationStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useFriendStore } from "../../stores/friendStore";
@@ -78,6 +80,9 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
 
   const currentMember = activeMembers.find((m) => m.id === currentUser?.id);
   const myPerms = currentMember?.effective_permissions ?? 0;
+  const { t: tVoice } = useTranslation("voice");
+  const activeServerId = useServerStore((s) => s.activeServerId);
+  const moderation = useVoiceModeration(activeServerId, userId);
 
   const friends = useFriendStore((s) => s.friends);
   const incoming = useFriendStore((s) => s.incoming);
@@ -165,8 +170,11 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
   const canKick = isServerContext && !isMe && hasPermission(myPerms, Permissions.KickMembers);
   const canBan = isServerContext && !isMe && hasPermission(myPerms, Permissions.BanMembers);
   const canManageRoles = isServerContext && !isMe && hasPermission(myPerms, Permissions.ManageRoles);
+  // Role permission, not a channel's: the flags hold in the whole server. On oneself only lifting.
+  const canServerMute = isServerContext && !!activeServerId && hasPermission(myPerms, Permissions.MuteMembers) && (!isMe || moderation.server_muted);
+  const canServerDeafen = isServerContext && !!activeServerId && hasPermission(myPerms, Permissions.DeafenMembers) && (!isMe || moderation.server_deafened);
   const isBadgeAdmin = currentUser?.id === BADGE_ADMIN_USER_ID;
-  const hasModActions = canKick || canBan || canManageRoles;
+  const hasModActions = canKick || canBan || canManageRoles || canServerMute || canServerDeafen;
 
   const isFriend = friends.some((f) => f.user_id === userId);
   const outReq = outgoing.find((r) => r.user_id === userId);
@@ -196,6 +204,14 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
     if (!ok) return;
     await useMemberStore.getState().banMember(userId, "");
     onClose();
+  }
+
+  function handleServerMute() {
+    if (activeServerId) void useVoiceModerationStore.getState().setModeration(activeServerId, userId, { server_muted: !moderation.server_muted });
+  }
+
+  function handleServerDeafen() {
+    if (activeServerId) void useVoiceModerationStore.getState().setModeration(activeServerId, userId, { server_deafened: !moderation.server_deafened });
   }
 
   async function handleSendMessage() {
@@ -452,6 +468,24 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
                 <span className="mc-admin-tag">{t("adminAccess")}</span>
               </div>
               <div className="mc-actions">
+                {canServerMute && (
+                  <button className="mc-btn mc-btn-default" onClick={handleServerMute}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4M12 15a3 3 0 003-3V5a3 3 0 00-6 0v7a3 3 0 003 3z" />
+                      {!moderation.server_muted && <path d="M3 3l18 18" />}
+                    </svg>
+                    <span>{moderation.server_muted ? tVoice("serverUnmute") : tVoice("serverMute")}</span>
+                  </button>
+                )}
+                {canServerDeafen && (
+                  <button className="mc-btn mc-btn-default" onClick={handleServerDeafen}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 18v-6a9 9 0 0118 0v6M21 19a2 2 0 01-2 2h-1a2 2 0 01-2-2v-3a2 2 0 012-2h3zM3 19a2 2 0 002 2h1a2 2 0 002-2v-3a2 2 0 00-2-2H3z" />
+                      {!moderation.server_deafened && <path d="M3 3l18 18" />}
+                    </svg>
+                    <span>{moderation.server_deafened ? tVoice("serverUndeafen") : tVoice("serverDeafen")}</span>
+                  </button>
+                )}
                 {canKick && (
                   <button className="mc-btn mc-btn-default" onClick={handleKick}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

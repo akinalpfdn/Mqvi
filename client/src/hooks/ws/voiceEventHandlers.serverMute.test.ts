@@ -35,6 +35,7 @@ import { VOICE_RECOVERY_KEY } from "../../stores/shared/voiceRecovery";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useServerStore } from "../../stores/serverStore";
+import { useVoiceModerationStore } from "../../stores/voiceModerationStore";
 import type { User, WSMessage } from "../../types";
 import type { WSHandlerContext } from "./types";
 
@@ -68,6 +69,7 @@ beforeEach(() => {
     isServerMuted: false,
     isServerDeafened: false,
   });
+  useVoiceModerationStore.setState({ byServer: {} });
 });
 
 describe("own server mute and deafen", () => {
@@ -122,5 +124,36 @@ describe("own server mute and deafen", () => {
     await vi.waitFor(() => expect(ctx.sendVoiceJoin).toHaveBeenCalledWith("c1", "join"));
     expect(useVoiceStore.getState().voiceJoinId).toBe("j-old");
     sessionStorage.removeItem(VOICE_RECOVERY_KEY);
+  });
+
+  // The server keeps them per server until a moderator lifts them: a new call there starts with them
+  // rather than unmuted until the server's join event arrives.
+  it("should start a new call with the flags the server keeps for that server", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: null, currentVoiceServerId: null });
+    useVoiceModerationStore.setState({ byServer: { s1: { [ME]: { server_muted: true, server_deafened: true } } } });
+
+    await useVoiceStore.getState().joinVoiceChannel("c1", "s1");
+
+    expect(serverFlags()).toEqual({ isServerMuted: true, isServerDeafened: true });
+  });
+
+  it("should leave them to the server's join while that server's list has not arrived", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: null, currentVoiceServerId: null });
+
+    await useVoiceStore.getState().joinVoiceChannel("c1", "s1");
+
+    expect(serverFlags()).toEqual({ isServerMuted: false, isServerDeafened: false });
+  });
+
+  // A resumed call holds the server's own flags for it (voice_states_sync); a list fetched earlier must
+  // not overwrite them.
+  it("should keep a resumed call's flags over the list", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: null, currentVoiceServerId: null });
+    useVoiceModerationStore.setState({ byServer: { s1: {} } });
+
+    await handleVoiceEvent(event("voice_states_sync", { states: [entry("c1", true, true)] }), ctx);
+    await vi.waitFor(() => expect(useVoiceStore.getState().currentVoiceChannelId).toBe("c1"));
+
+    expect(serverFlags()).toEqual({ isServerMuted: true, isServerDeafened: true });
   });
 });

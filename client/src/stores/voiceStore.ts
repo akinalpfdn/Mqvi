@@ -29,6 +29,7 @@ import { useToastStore } from "./toastStore";
 import i18n from "../i18n";
 import { useServerStore } from "./serverStore";
 import { useAuthStore } from "./authStore";
+import { storedVoiceModeration } from "./voiceModerationStore";
 import {
   closeAudioContext,
   playMuteOnSound,
@@ -64,6 +65,17 @@ export type { InputMode, ScreenShareQuality };
 
 // Lazy getter for the current user's id. Used to scrub our own voice entry
 // on leave — circular import avoided via getState().
+/**
+ * The user's own server mute / deafen in serverId as the server keeps them, for a session starting
+ * there; null while that server's list has not arrived (the server's join event then says).
+ */
+function ownServerFlags(serverId: string | null | undefined): { isServerMuted: boolean; isServerDeafened: boolean } | null {
+  const ownId = getOwnUserId();
+  if (!ownId || !serverId) return null;
+  const stored = storedVoiceModeration(serverId, ownId);
+  return stored ? { isServerMuted: stored.server_muted, isServerDeafened: stored.server_deafened } : null;
+}
+
 function getOwnUserId(): string | null {
   return useAuthStore.getState().user?.id ?? null;
 }
@@ -402,6 +414,9 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         wasReplaced: false,
         voiceJoinId: call?.joinId ?? randomId(),
         voiceJoinAcked: call?.acked ?? false,
+        // A new call starts with the flags the server keeps for this server. A call carried on (a reload's
+        // recovery, a move followed by leave and join) already holds the server's own for it.
+        ...(call ? null : ownServerFlags(serverId)),
       });
 
       // Remember this tab owns the voice session — enables F5 recovery
@@ -515,6 +530,8 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       voiceReconnectingSince: null,
     });
     if (move.newCall) {
+      // A new call in the target: the server keeps its flags per server, so they follow the user there.
+      const flags = ownServerFlags(move.serverId) ?? { isServerMuted: false, isServerDeafened: false };
       // Moved, not removed: a list one row short until the server's join arrives made a sidebar scrolled
       // to the bottom jump (2026-12-11). The server's leave and join then find it already in place.
       const ownId = getOwnUserId();
@@ -533,8 +550,8 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
             channel_name: move.channelName ?? own.channel_name,
             server_id: move.serverId ?? own.server_id,
             is_streaming: false,
-            is_server_muted: false,
-            is_server_deafened: false,
+            is_server_muted: flags.isServerMuted,
+            is_server_deafened: flags.isServerDeafened,
           },
         ];
       }
@@ -542,8 +559,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         voiceStates: moved,
         voiceJoinId: randomId(),
         voiceJoinAcked: false,
-        isServerMuted: false,
-        isServerDeafened: false,
+        ...flags,
         wasReplaced: false,
         _pendingMove: null,
       });
@@ -615,7 +631,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       // A helper still coming up for this session must not claim the next one.
       _nativeCaptureEpoch: get()._nativeCaptureEpoch + 1,
       pickedShareSourceId: null,
-      // Server mute/deafen belong to the session; the next channel must not inherit them.
+      // Out of voice nothing enforces them; the next session takes the server's (ownServerFlags, join event).
       isServerMuted: false,
       isServerDeafened: false,
       activeSpeakers: {},

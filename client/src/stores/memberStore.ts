@@ -9,6 +9,7 @@ import * as memberApi from "../api/members";
 import { useServerStore } from "./serverStore";
 import { useAuthStore } from "./authStore";
 import { useChannelStore } from "./channelStore";
+import { useVoiceModerationStore } from "./voiceModerationStore";
 import type { MemberWithRoles, UserStatus, Role, MutationResult } from "../types";
 
 type MemberState = {
@@ -99,6 +100,8 @@ export const useMemberStore = create<MemberState>((set, get) => ({
           loadingServers: newLoading,
         };
       });
+      // Server mute / deafen are member state the lists and the voice UI show, fetched with the members.
+      void useVoiceModerationStore.getState().fetchServer(serverId);
     } else {
       set((state) => {
         const newLoading = new Set(state.loadingServers);
@@ -320,6 +323,7 @@ export const useMemberStore = create<MemberState>((set, get) => ({
       const { [serverId]: _, ...rest } = state.membersByServer;
       return { membersByServer: rest };
     });
+    useVoiceModerationStore.getState().clearServer(serverId);
   },
 }));
 
