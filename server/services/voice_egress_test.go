@@ -190,6 +190,9 @@ func TestVoiceFiles_BroadcastOnlyThroughTheEgress(t *testing.T) {
 	allowed := map[string]bool{
 		"voice_egress.go":          true, // the one place that talks to the hub
 		"voice_message_service.go": true, // a separate service; sends to the channel's participants only
+		// A separate service; tells the server a member's stored flags, which name no channel and say
+		// nothing about being in voice. The session's own update still leaves through the egress.
+		"voice_moderation_service.go": true,
 	}
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseDir(fset, ".", func(fi fs.FileInfo) bool {

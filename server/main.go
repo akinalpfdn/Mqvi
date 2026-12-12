@@ -143,7 +143,7 @@ func main() {
 	svcs.Auth.SetAppLogger(svcs.AppLog)
 
 	// 11. Hub callbacks (must be after services, before hub.Run)
-	registerHubCallbacks(hub, repos.User, svcs.DM, svcs.Voice, svcs.P2PCall, repos.Server,
+	registerHubCallbacks(hub, repos.User, svcs.DM, svcs.Voice, svcs.VoiceModeration, svcs.P2PCall, repos.Server,
 		services.NewChannelTypingRouter(repos.Channel, hub, svcs.ChannelPermission))
 
 	go hub.Run()

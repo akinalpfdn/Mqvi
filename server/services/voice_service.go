@@ -141,7 +141,7 @@ type VoiceService interface {
 	SetOnJoined(fn func(userID, serverID string))
 	DisconnectUser(userID string)
 	GetStreamCount(channelID string) int
-	AdminUpdateState(ctx context.Context, adminUserID, targetUserID string, isServerMuted, isServerDeafened *bool) error
+	voiceModerationSessions
 	MoveUser(ctx context.Context, moverUserID, targetUserID, targetChannelID string) error
 	AdminDisconnectUser(ctx context.Context, disconnecterUserID, targetUserID string) error
 	// Live permission enforcement (S3): re-apply effective voice permissions at the SFU for

@@ -480,13 +480,15 @@ func (s *memberService) checkHierarchy(ctx context.Context, serverID, actorID, t
 		return fmt.Errorf("failed to get actor roles: %w", err)
 	}
 
-	actorMaxPos := models.HighestPosition(actorRoles)
-	targetMaxPos := models.HighestPosition(targetRoles)
+	return requireOutranks(actorRoles, targetRoles)
+}
 
-	if actorMaxPos <= targetMaxPos {
+// requireOutranks is the role hierarchy shared by kick, ban and voice moderation: the actor's
+// highest role must sit above the target's. Owner handling stays with each caller (its message).
+func requireOutranks(actorRoles, targetRoles []models.Role) error {
+	if models.HighestPosition(actorRoles) <= models.HighestPosition(targetRoles) {
 		return fmt.Errorf("%w: insufficient role hierarchy", pkg.ErrForbidden)
 	}
-
 	return nil
 }
 

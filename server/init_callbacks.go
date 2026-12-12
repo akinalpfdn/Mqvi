@@ -76,6 +76,7 @@ func registerHubCallbacks(
 	userRepo repository.UserRepository,
 	dmTyping dmTypingRouter,
 	voiceService services.VoiceService,
+	voiceModeration services.VoiceModerationService,
 	p2pCallService services.P2PCallService,
 	serverRepo repository.ServerRepository,
 	channelTyping channelTypingRouter,
@@ -184,7 +185,8 @@ func registerHubCallbacks(
 		}
 	})
 	hub.OnVoiceAdminStateUpdate(func(adminUserID, targetUserID string, isServerMuted, isServerDeafened *bool) {
-		if err := voiceService.AdminUpdateState(context.Background(), adminUserID, targetUserID, isServerMuted, isServerDeafened); err != nil {
+		change := models.VoiceModerationChange{ServerMuted: isServerMuted, ServerDeafened: isServerDeafened}
+		if err := voiceModeration.SetInVoice(context.Background(), adminUserID, targetUserID, change); err != nil {
 			log.Printf("[voice] admin state update error admin=%s target=%s: %v", adminUserID, targetUserID, err)
 		}
 	})
