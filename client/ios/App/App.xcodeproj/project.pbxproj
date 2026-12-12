@@ -31,6 +31,8 @@
 		F4CAAA02012FEC13D8007B44CC /* CallAudioSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA02022FEC13D8007B44CC /* CallAudioSession.swift */; };
 		F4CAAA03012FEC13D8007B44CC /* NativeCallVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA03022FEC13D8007B44CC /* NativeCallVideo.swift */; };
 		F4CAAA06012FEC13D8007B44CC /* NativeShareVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA06022FEC13D8007B44CC /* NativeShareVideo.swift */; };
+		F4CAAA07012FEC13D8007B44CC /* VoiceMoveQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA07022FEC13D8007B44CC /* VoiceMoveQueue.swift */; };
+		F4CAAA08012FEC13D8007B44CC /* SerialMic.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA08022FEC13D8007B44CC /* SerialMic.swift */; };
 		F4CAAA04012FEC13D8007B44CC /* PendingCallHangups.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA04022FEC13D8007B44CC /* PendingCallHangups.swift */; };
 		F4CAAA05012FEC13D8007B44CC /* CallAudioOwnership.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA05022FEC13D8007B44CC /* CallAudioOwnership.swift */; };
 		F4FC1F6D2FEC13D8007B44CC /* CallManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4FC1F6B2FEC13D8007B44CC /* CallManager.swift */; };
@@ -97,6 +99,8 @@
 		F4CAAA06022FEC13D8007B44CC /* NativeShareVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeShareVideo.swift; sourceTree = "<group>"; };
 		F4CAAA04022FEC13D8007B44CC /* PendingCallHangups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PendingCallHangups.swift; path = ../CallSupport/Sources/CallSupport/PendingCallHangups.swift; sourceTree = SOURCE_ROOT; };
 		F4CAAA05022FEC13D8007B44CC /* CallAudioOwnership.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallAudioOwnership.swift; path = ../CallSupport/Sources/CallSupport/CallAudioOwnership.swift; sourceTree = SOURCE_ROOT; };
+		F4CAAA07022FEC13D8007B44CC /* VoiceMoveQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceMoveQueue.swift; path = ../CallSupport/Sources/CallSupport/VoiceMoveQueue.swift; sourceTree = SOURCE_ROOT; };
+		F4CAAA08022FEC13D8007B44CC /* SerialMic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SerialMic.swift; path = ../CallSupport/Sources/CallSupport/SerialMic.swift; sourceTree = SOURCE_ROOT; };
 		F4FC1F6B2FEC13D8007B44CC /* CallManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallManager.swift; sourceTree = "<group>"; };
 		F4FC1F6C2FEC13D8007B44CC /* P2PCallPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = P2PCallPlugin.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -183,6 +187,8 @@
 				F4CAAA01022FEC13D8007B44CC /* NativeP2PCallPlugin.swift */,
 				F4CAAA04022FEC13D8007B44CC /* PendingCallHangups.swift */,
 				F4CAAA05022FEC13D8007B44CC /* CallAudioOwnership.swift */,
+				F4CAAA07022FEC13D8007B44CC /* VoiceMoveQueue.swift */,
+				F4CAAA08022FEC13D8007B44CC /* SerialMic.swift */,
 				F4CAAA03022FEC13D8007B44CC /* NativeCallVideo.swift */,
 				F4CAAA06022FEC13D8007B44CC /* NativeShareVideo.swift */,
 				F4CAAA02022FEC13D8007B44CC /* CallAudioSession.swift */,
@@ -377,6 +383,8 @@
 				F4CAAA01012FEC13D8007B44CC /* NativeP2PCallPlugin.swift in Sources */,
 				F4CAAA04012FEC13D8007B44CC /* PendingCallHangups.swift in Sources */,
 				F4CAAA05012FEC13D8007B44CC /* CallAudioOwnership.swift in Sources */,
+				F4CAAA07012FEC13D8007B44CC /* VoiceMoveQueue.swift in Sources */,
+				F4CAAA08012FEC13D8007B44CC /* SerialMic.swift in Sources */,
 				F4CAAA03012FEC13D8007B44CC /* NativeCallVideo.swift in Sources */,
 				F4CAAA06012FEC13D8007B44CC /* NativeShareVideo.swift in Sources */,
 				F4CAAA02012FEC13D8007B44CC /* CallAudioSession.swift in Sources */,
