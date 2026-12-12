@@ -83,14 +83,7 @@ func (s *voiceService) UpdateActivity(userID string) {
 // disconnected longer than orphanGracePeriod. Runs every 5s for responsive
 // cleanup after grace expires — per-user timestamps prevent premature removal.
 func (s *voiceService) StartOrphanCleanup() {
-	go func() {
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-
-		for range ticker.C {
-			s.sweepOrphanStates()
-		}
-	}()
+	go s.every(5*time.Second, s.sweepOrphanStates)
 }
 
 // sweepOrphanStates decides, every 5 seconds, whether a user whose WebSocket has been gone for
@@ -391,14 +384,7 @@ func (s *voiceService) removeIdentity(ctx context.Context, roomClient *lksdk.Roo
 // StartAFKChecker periodically checks for inactive voice users and kicks them.
 // Runs every 30 seconds — checks each user's LastActivity against the server's afk_timeout_minutes.
 func (s *voiceService) StartAFKChecker() {
-	go func() {
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-
-		for range ticker.C {
-			s.sweepAFKUsers()
-		}
-	}()
+	go s.every(30*time.Second, s.sweepAFKUsers)
 }
 
 // sweepAFKUsers finds and kicks users who exceeded their server's AFK timeout.
@@ -645,14 +631,7 @@ func (s *voiceService) channelPermissionFor(ctx context.Context, channelID, user
 // for users no longer connected to the SFU, removes participants with no right to be in a room, and
 // takes the right to send data from those who still hold it.
 func (s *voiceService) StartLiveKitReconciliation() {
-	go func() {
-		ticker := time.NewTicker(livekitReconcileInterval)
-		defer ticker.Stop()
-
-		for range ticker.C {
-			s.sweepLiveKitReconciliation()
-		}
-	}()
+	go s.every(livekitReconcileInterval, s.sweepLiveKitReconciliation)
 }
 
 // sweepLiveKitReconciliation removes voice states whose owner is not in the LiveKit

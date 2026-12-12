@@ -556,21 +556,67 @@ func TestVoiceToken_KeepsAServerMuteToItsOwnChannel(t *testing.T) {
 
 // Taken out of voice while the engine was on its way, the user was removed from a target room they had
 // not reached yet; the engine then joined it with the hand-over's token, unseen and still publishing.
+// Kicked after the hand-over went: the engine joining the target with its token is removed from it within
+// a step of the grace, not at its end (it heard the room until then).
 func TestMoveHandover_RemovesAUserTakenOutOfVoiceDuringTheGraceFromTheTarget(t *testing.T) {
 	sfu := newHandoverSFU(t)
 	svc := moveSvc(t, sfu)
-	svc.moveHandoverGrace = 100 * time.Millisecond
+	svc.moveHandoverGrace = 2 * time.Second
 
 	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
 		t.Fatalf("move: %v", err)
 	}
+	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	kickedAt := time.Now()
 	if err := svc.AdminDisconnectUser(context.Background(), "mover", "moved"); err != nil {
 		t.Fatalf("disconnect: %v", err)
 	}
 
-	waitFor(t, "the removal from B after the grace", func() bool {
+	// The disconnect's own removal, then the settling's.
+	waitFor(t, "the removal from B", func() bool {
 		return countIdentity(sfu.removalsIn(fixedRoomName("srv1", "ch-b")), "moved") >= 2
 	})
+	if waited := time.Since(kickedAt); waited >= svc.moveHandoverGrace/2 {
+		t.Fatalf("removed from the target %s after the kick; want within a step of the grace", waited)
+	}
+}
+
+// Kicked before the hand-over went: nothing is sent (its token would let the engine into the target),
+// and the user is taken out of the old room at once.
+func TestMoveHandover_SendsNothingToAUserKickedBeforeItWent(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	target, _ := svc.channelGetter.GetByID(context.Background(), "ch-b")
+	svc.mu.Lock()
+	delete(svc.states, "moved")
+	svc.mu.Unlock()
+
+	svc.handOverMove(moveHandover{seq: 1, userID: "moved", sourceServerID: "srv1", sourceChannelID: "ch-a", target: target})
+
+	waitFor(t, "the removal from A", func() bool {
+		return countIdentity(sfu.removalsIn(fixedRoomName("srv1", "ch-a")), "moved") == 1
+	})
+	if sent, _ := sfu.snapshot(); len(sent) != 0 {
+		t.Fatalf("sent %d hand-overs to a user out of voice", len(sent))
+	}
+}
+
+// Stopping the server ends the hand-overs waiting out their grace: no removal after it.
+func TestMoveHandover_StopsWithTheService(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 300 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	svc.Stop()
+	time.Sleep(3 * svc.moveHandoverGrace)
+
+	if sent, removed := sfu.snapshot(); len(sent) != 1 || countIdentity(removed, "moved") != 0 {
+		t.Fatalf("after Stop: %d hand-overs sent, removed %v", len(sent), removed)
+	}
 }
 
 func TestMoveHandover_LeavesTheTargetRoomAloneForAUserInVoice(t *testing.T) {
@@ -597,13 +643,13 @@ func TestMoveHandover_LeavesAUserRejoiningTheTargetAlone(t *testing.T) {
 	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
 		t.Fatalf("move: %v", err)
 	}
-	if err := svc.AdminDisconnectUser(context.Background(), "mover", "moved"); err != nil {
-		t.Fatalf("disconnect: %v", err)
-	}
 	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
 	time.Sleep(10 * time.Millisecond) // their own token comes after the hand-over's
 	if _, err := svc.GenerateToken(context.Background(), "moved", "moved", "moved", "ch-b"); err != nil {
 		t.Fatalf("token: %v", err)
+	}
+	if err := svc.AdminDisconnectUser(context.Background(), "mover", "moved"); err != nil {
+		t.Fatalf("disconnect: %v", err)
 	}
 	time.Sleep(4 * svc.moveHandoverGrace)
 
@@ -708,6 +754,9 @@ func TestMoveHandover_ForwardsAMoveLostWhileTheEngineWasOnItsWay(t *testing.T) {
 		t.Fatalf("move to B: %v", err)
 	}
 	waitFor(t, "the first hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	svc.mu.RLock()
+	bPassphrase := svc.roomPassphrases[fixedRoomName("srv1", "ch-b")] // gone once the move to C empties B
+	svc.mu.RUnlock()
 	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-c"); err != nil {
 		t.Fatalf("move to C: %v", err)
 	}
@@ -721,6 +770,10 @@ func TestMoveHandover_ForwardsAMoveLostWhileTheEngineWasOnItsWay(t *testing.T) {
 		again := decodeHandover(t, req)
 		if req.GetRoom() != fixedRoomName("srv1", "ch-b") || again.ChannelID != "ch-c" || again.Seq <= first.Seq {
 			t.Fatalf("sent %+v in %q, want only the move to C over B, numbered after the first", again, req.GetRoom())
+		}
+		// Sealed with B's passphrase as the engine in B holds it, though B has lost its own by now.
+		if got, err := openMovePassphrase(t, bPassphrase, again.E2EESealed, "ch-c"); err != nil || got == "" {
+			t.Fatalf("the move to C does not open with B's passphrase: %q, %v", got, err)
 		}
 	}
 }

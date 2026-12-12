@@ -160,6 +160,8 @@ type VoiceService interface {
 	StartOrphanCleanup()
 	StartAFKChecker()
 	StartLiveKitReconciliation()
+	// Stop ends the background sweeps and the hand-overs waiting out their grace. Called at shutdown.
+	Stop()
 	SetAppLogger(logger VoiceAppLogger)
 }
 
@@ -186,6 +188,8 @@ type voiceService struct {
 	forceMoveGrants    map[string]forceMoveGrant     // userID -> one-time bypass (consumed on token gen)
 	moveSeq            uint64                        // last move hand-over number sent, seeded with the start time so it grows across restarts (handOverMove); under mu
 	moveHandoverGrace  time.Duration                 // how long a moved user may stay in the old room (handOverMove)
+	stopped            chan struct{}                 // closed by Stop: background goroutines return
+	stopOnce           sync.Once                     // closes stopped once
 	offlineSince       map[string]time.Time          // userID -> first seen offline (grace period tracking)
 	livekitAbsentSince map[string]time.Time          // userID -> first seen absent from the LiveKit room (reconcile grace)
 	sfuPresentAt       map[string]time.Time          // userID -> when the SFU last confirmed a websocket-less user present (orphan sweep re-check throttle)
@@ -253,6 +257,7 @@ func NewVoiceService(
 		// Milliseconds, not nanoseconds: the page reads the number in JavaScript, exact only below 2^53.
 		moveSeq:            uint64(time.Now().UnixMilli()),
 		moveHandoverGrace:  defaultMoveHandoverGrace,
+		stopped:            make(chan struct{}),
 		offlineSince:       make(map[string]time.Time),
 		livekitAbsentSince: make(map[string]time.Time),
 		sfuPresentAt:       make(map[string]time.Time),
@@ -309,5 +314,36 @@ func (s *voiceService) logError(category models.LogCategory, userID *string, mes
 func (s *voiceService) logWarn(category models.LogCategory, userID *string, message string, metadata map[string]string) {
 	if s.appLogger != nil {
 		s.appLogger.Log(models.LogLevelWarn, category, userID, nil, message, metadata)
+	}
+}
+
+// Stop ends the background sweeps and the hand-overs waiting out their grace. Safe to call twice.
+func (s *voiceService) Stop() {
+	s.stopOnce.Do(func() { close(s.stopped) })
+}
+
+// wait sleeps for d; false when the service stopped first.
+func (s *voiceService) wait(d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-s.stopped:
+		return false
+	}
+}
+
+// every runs sweep on each tick of interval until the service stops.
+func (s *voiceService) every(interval time.Duration, sweep func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			sweep()
+		case <-s.stopped:
+			return
+		}
 	}
 }

@@ -2680,6 +2680,11 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .vcb-chevron.active { color:var(--primary); }
 .p2p-ctrl-btn.vcb-on { background:var(--primary-s);color:var(--primary); }
 .voice-room-grid { flex:1;display:flex;flex-wrap:wrap;gap:16px;padding:24px;align-content:center;justify-content:center;overflow-y:auto; }
+/* Past eight people: five columns and four rows fill the room, the rest scroll; tiles shrink to their cell. */
+.voice-room-grid.crowded { display:grid;grid-template-columns:repeat(5,minmax(0,1fr));grid-auto-rows:calc((100% - 48px) / 4);align-content:start; }
+.voice-room-grid.crowded .voice-participant { min-width:0;min-height:0;padding:8px;justify-content:center;container-type:size; }
+.voice-room-grid.crowded .voice-participant-avatar { width:min(128px,calc(100cqh - 40px),100cqw);height:min(128px,calc(100cqh - 40px),100cqw);font-size:28px; }
+.voice-room-grid.crowded .voice-participant-name { font-size:15px;max-width:100%; }
 /* One scrolling row under a watched stream; centred while it fits, scrolls from the start once it does not. */
 .voice-grid-strip { flex-shrink:0;display:flex;align-items:flex-start;justify-content:safe center;gap:16px;padding:12px 16px;border-top:1px solid var(--b1);overflow-x:auto;overflow-y:hidden;scrollbar-width:thin; }
 
@@ -4063,7 +4068,9 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
      Two columns, avatars 30% smaller than desktop: four rows of two fit a phone, centred up to eight;
      past that the grid starts at the top and scrolls (centring would push the first row out of reach). */
   .voice-room-grid { gap: 12px 8px; padding: 16px 12px; }
-  .voice-room-grid.crowded { align-content: flex-start; }
+  .voice-room-grid.crowded { display: flex; align-content: flex-start; }
+  .voice-room-grid.crowded .voice-participant { container-type: normal; padding: 6px; }
+  .voice-room-grid.crowded .voice-participant-avatar { width: 90px; height: 90px; }
   .voice-room-grid .voice-participant { width: calc(50% - 4px); min-width: 0; padding: 6px; gap: 6px; }
   .voice-room-grid .voice-participant-avatar { width: 90px; height: 90px; font-size: 28px; }
   .voice-room-grid .voice-participant-name { font-size: 15px; max-width: 100%; }

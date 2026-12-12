@@ -64,16 +64,24 @@ const moveHandoverVersion = 3
 var errMovedAlreadyLeft = errors.New("moved user already out of the old room")
 
 // handOverMove sends the moved user the target room over the old one, then settles both rooms after
-// the grace; on failure it removes them at once, as moves did before hand-overs. A second move within
-// the grace finds an engine still on its way not in the room it is sent over; the first move's
-// settling forwards it (settleTarget). MUST NOT be called under mu (DB lookups, LiveKit calls).
+// the grace; on failure it removes them at once, as moves did before hand-overs. A move that finds
+// nobody in the old room (an engine on its way there from an earlier move, or reconnecting) is sent
+// again once after the grace, sealed as captured at the move. Returns early when the service stops.
+// MUST NOT be called under mu (DB lookups, LiveKit calls).
 func (s *voiceService) handOverMove(h moveHandover) {
+	if !s.inVoice(h.userID) {
+		// Taken out of voice before the hand-over went: nothing to follow, and no target to hear.
+		s.removeParticipantFromLiveKit(h.sourceServerID, h.sourceChannelID, h.userID, h.sourceInstance)
+		return
+	}
 	targetInstance, err := s.sendMoveHandover(h)
 	if errors.Is(err, errMovedAlreadyLeft) {
 		if !h.resent {
 			// Out of the old room: followed already (a desktop swaps rooms itself), or in the middle of a
 			// full reconnect and coming back to it on its old token. Asked once more after the grace.
-			time.Sleep(s.moveHandoverGrace)
+			if !s.wait(s.moveHandoverGrace) {
+				return
+			}
 			if s.stillWhereMoved(h) {
 				h.resent = true
 				s.handOverMove(h)
@@ -91,7 +99,9 @@ func (s *voiceService) handOverMove(h moveHandover) {
 		return
 	}
 	sentAt := time.Now() // after the hand-over's token was minted
-	time.Sleep(s.moveHandoverGrace)
+	if !s.waitGrace(h, targetInstance, sentAt) {
+		return
+	}
 	if !h.resent && s.stillWhereMoved(h) {
 		// An engine still joining the old room when the hand-over came ignores it, and has joined by now.
 		// Sent once more before the removal; an engine gone from the old room makes it errMovedAlreadyLeft.
@@ -188,6 +198,32 @@ func (s *voiceService) sendMoveHandover(h moveHandover) (string, error) {
 	return targetInstance, nil
 }
 
+// waitGrace waits out the grace after a hand-over. A user taken out of voice meanwhile (kicked, left)
+// is removed from the target at once and on every step after it: their engine may be joining it with
+// the hand-over's token, and would otherwise hear the room until the grace ended. False when the
+// service stops.
+func (s *voiceService) waitGrace(h moveHandover, targetInstance string, sentAt time.Time) bool {
+	const steps = 8
+	step := s.moveHandoverGrace / steps
+	for i := 0; i < steps; i++ {
+		if !s.wait(step) {
+			return false
+		}
+		if !s.inVoice(h.userID) {
+			s.settleTarget(h, targetInstance, sentAt)
+		}
+	}
+	return true
+}
+
+// inVoice reports whether the user is in voice anywhere.
+func (s *voiceService) inVoice(userID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.states[userID]
+	return ok
+}
+
 // stillWhereMoved reports whether the user's call is still where this move put it.
 func (s *voiceService) stillWhereMoved(h moveHandover) bool {
 	s.mu.RLock()
@@ -229,51 +265,24 @@ func (s *voiceService) removeMovedFromOldRoom(h moveHandover) {
 }
 
 // settleTarget puts right a target room the engine reached after the call left it during the grace,
-// unseen there while the page may be asleep:
-//   - moved on again: that move's hand-over went over this room before the engine got here, and was
-//     lost; it is sent again over this room.
-//   - out of voice (kicked, left) or in voice elsewhere by a join of their own: removed from it.
-//
+// unseen there while the page may be asleep: out of voice (kicked, left) or in voice elsewhere by a
+// join of their own, it is removed from it. Moved on again, it is left to that move, whose hand-over
+// is sent again over this room after its own grace (handOverMove), sealed with this room's passphrase
+// as captured at that move: by now an emptied room has lost its own.
 // A token minted for the target after the hand-over is a join of their own and is left alone.
 func (s *voiceService) settleTarget(h moveHandover, targetInstance string, sentAt time.Time) {
 	s.mu.RLock()
 	st, inVoice := s.states[h.userID]
-	here := inVoice && st.ChannelID == h.target.ID
-	var laterMove *moveHandover
-	var laterChannelID string
-	if inVoice && !here && st.MoveSeq > h.seq {
-		laterChannelID = st.ChannelID
-		laterMove = &moveHandover{
-			seq: st.MoveSeq, userID: h.userID, username: h.username, displayName: h.displayName,
-			sourceServerID: h.target.ServerID, sourceChannelID: h.target.ID, sourceInstance: targetInstance,
-			sourceKeys: s.channelPassphrasesLocked(h.target.ID),
-		}
-	}
+	keep := inVoice && (st.ChannelID == h.target.ID || st.MoveSeq > h.seq)
 	pj, pending := s.pendingJoins[h.target.ID][h.userID]
 	rejoining := pending && pj.deadline.After(sentAt.Add(pendingJoinTTL))
 	s.mu.RUnlock()
-	if here {
+	if keep || rejoining {
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-
-	if laterMove != nil {
-		target, err := s.channelGetter.GetByID(ctx, laterChannelID)
-		if err != nil {
-			s.logError(models.LogCategoryVoice, &h.userID, "move hand-over: later move's channel unavailable", map[string]string{
-				"target_channel": laterChannelID, "error": err.Error(),
-			})
-			return
-		}
-		laterMove.target = target
-		s.handOverMove(*laterMove) // an engine already gone from here: errMovedAlreadyLeft, nothing done
-		return
-	}
-	if rejoining {
-		return
-	}
 
 	roomClient, room, err := s.newLiveKitRoomClient(ctx, h.target.ServerID, h.target.ID, targetInstance)
 	if errors.Is(err, errChannelNotBound) {
