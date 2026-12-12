@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useChannelStore } from "../../stores/channelStore";
 import { useToastStore } from "../../stores/toastStore";
+import { layoutSize } from "../../utils/layoutSize";
 
 type ChannelMuteDurationPickerProps = {
   channelId: string;
@@ -54,7 +55,7 @@ function ChannelMuteDurationPicker({ channelId, x, y, onClose }: ChannelMuteDura
     if (!menuRef.current) return;
 
     const menu = menuRef.current;
-    const rect = menu.getBoundingClientRect();
+    const rect = layoutSize(menu); // not getBoundingClientRect: the open animation scales it
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
 

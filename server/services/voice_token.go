@@ -77,7 +77,16 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 		}
 	}
 
-	return s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms)
+	resp, err := s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms)
+	if err != nil {
+		return nil, err
+	}
+	// Before the token is handed out, so before the connect it is for: a running move courier must not
+	// mistake the user's own new call for its engine (voice_move_courier.go).
+	s.mu.Lock()
+	s.noteOwnJoinLocked(userID)
+	s.mu.Unlock()
+	return resp, nil
 }
 
 // issueChannelToken mints the LiveKit token for userID in channel, after the caller has decided they
@@ -91,6 +100,16 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 	roomName, err := s.roomNameFor(ctx, channel.ServerID, channelID)
 	if err != nil {
 		s.logError(models.LogCategoryVoice, &userID, "voice room name unavailable", map[string]string{
+			"channel_id": channelID, "error": err.Error(),
+		})
+		return nil, err
+	}
+
+	// The member's stored server mute, read before anything is marked: a token for a muted member
+	// carries no microphone, so reconnecting, rejoining, switching channels or a move cannot shed it.
+	moderation, err := s.storedModeration(ctx, channel.ServerID, userID)
+	if err != nil {
+		s.logError(models.LogCategoryVoice, &userID, "voice moderation unavailable", map[string]string{
 			"channel_id": channelID, "error": err.Error(),
 		})
 		return nil, err
@@ -131,23 +150,11 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 		CanPublishData: &canPublishData,
 	}
 
-	// Server-mute durability: if this user is currently server-muted, bake the mic-source
-	// exclusion into the token so the mute survives reconnect and admin-move — a fresh token
-	// would otherwise re-grant mic publish, letting a client shed the mute by reconnecting.
-	// Mirrors the live SFU enforcement in AdminUpdateState (same allow-list).
-	// Only for this channel's call: a mute belongs to the session, and a join elsewhere starts one
-	// unmuted (JoinVoice). A switch fetches the target's token while still in the old channel, and
-	// carrying the old mute over left the user unable to speak while every client showed them unmuted.
-	if canPublish {
-		s.mu.RLock()
-		serverMuted := false
-		if st, ok := s.states[userID]; ok && st.ChannelID == channelID {
-			serverMuted = st.IsServerMuted
-		}
-		s.mu.RUnlock()
-		if serverMuted {
-			grant.SetCanPublishSources(serverMuteAllowedSources())
-		}
+	// A server-muted member's token leaves out the microphone (same allow-list as the live SFU
+	// enforcement in applyVoiceModeration). The flag is the member's in this server, stored until a
+	// moderator lifts it, so the session and every client show the same mute in any of its channels.
+	if canPublish && moderation.ServerMuted {
+		grant.SetCanPublishSources(serverMuteAllowedSources())
 	}
 
 	participantName := username

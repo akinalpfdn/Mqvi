@@ -18,60 +18,77 @@ import (
 	livekit "github.com/livekit/protocol/livekit"
 )
 
-// AdminUpdateState applies server-level mute/deafen to a user.
-// Requires PermMuteMembers / PermDeafenMembers on the target's channel.
-func (s *voiceService) AdminUpdateState(ctx context.Context, adminUserID, targetUserID string, isServerMuted, isServerDeafened *bool) error {
-	// Snapshot the target's channel under a brief lock. No DB I/O here — the permission
-	// resolve below hits the DB and must NOT run under s.mu (the global voice lock), or every
-	// join/leave/state-update across all servers stalls behind it on a cold cache.
-	s.mu.Lock()
-	state, ok := s.states[targetUserID]
+// ModerationTarget is the server whose voice moderation a moderator acting from the voice UI means:
+// the one the target is in voice in. A participant of a channel the moderator cannot see is, to them,
+// not in voice, and gets the same answer as someone who is not in voice at all.
+func (s *voiceService) ModerationTarget(ctx context.Context, actorID, targetID string) (string, error) {
+	// Snapshot under a brief lock: the permission resolve below hits the DB and must not run under s.mu.
+	s.mu.RLock()
+	state, ok := s.states[targetID]
+	var serverID, channelID string
+	if ok {
+		serverID, channelID = state.ServerID, state.ChannelID
+	}
+	s.mu.RUnlock()
 	if !ok {
-		s.mu.Unlock()
-		return fmt.Errorf("%w: target user is not in a voice channel", pkg.ErrBadRequest)
+		return "", fmt.Errorf("%w: target user is not in a voice channel", pkg.ErrBadRequest)
 	}
-	channelID := state.ChannelID
-	s.mu.Unlock()
 
-	// Authorize the admin against the target's channel OUTSIDE the lock.
-	effectivePerms, err := s.permResolver.ResolveChannelPermissions(ctx, adminUserID, channelID)
+	perms, err := s.permResolver.ResolveChannelPermissions(ctx, actorID, channelID)
 	if err != nil {
-		s.logError(models.LogCategoryVoice, &adminUserID, "AdminUpdateState: permission resolve failed", map[string]string{
-			"target_user": targetUserID, "channel_id": channelID, "error": err.Error(),
-		})
-		return fmt.Errorf("failed to resolve permissions: %w", err)
+		return "", fmt.Errorf("resolve %s's permissions in %s: %w", actorID, channelID, err)
 	}
-	// A participant of a channel the admin cannot see is, to them, not in voice.
-	if !effectivePerms.Has(models.PermViewChannel) {
-		return fmt.Errorf("%w: target user is not in a voice channel", pkg.ErrBadRequest)
+	if !perms.Has(models.PermViewChannel) {
+		return "", fmt.Errorf("%w: target user is not in a voice channel", pkg.ErrBadRequest)
 	}
-	if isServerMuted != nil && !effectivePerms.Has(models.PermMuteMembers) {
-		return fmt.Errorf("%w: mute members permission required", pkg.ErrForbidden)
-	}
-	if isServerDeafened != nil && !effectivePerms.Has(models.PermDeafenMembers) {
-		return fmt.Errorf("%w: deafen members permission required", pkg.ErrForbidden)
-	}
+	return serverID, nil
+}
 
-	// Re-lock and mutate. Re-verify the target is still in the SAME channel we authorized
-	// against — if they left or moved between the snapshot and now, abort (admin can retry).
+// SyncVoiceModeration makes the user's voice session in serverID follow their stored server mute /
+// deafen. Each call reads the row and applies it under moderationMu, so the last call to run applies
+// the latest committed write: a moderator's write is followed by its own call, and a join that read an
+// older row before inserting its session calls again. An unreadable row is an error, not "neither".
+func (s *voiceService) SyncVoiceModeration(ctx context.Context, serverID, userID string) error {
+	s.moderationMu.Lock()
+	defer s.moderationMu.Unlock()
+	m, err := s.storedModeration(ctx, serverID, userID)
+	if err != nil {
+		return err
+	}
+	s.applyVoiceModeration(ctx, serverID, userID, m)
+	return nil
+}
+
+// storedModeration reads the user's flags in serverID; the zero value when no store is wired (tests).
+func (s *voiceService) storedModeration(ctx context.Context, serverID, userID string) (models.VoiceModeration, error) {
+	if s.moderation == nil {
+		return models.VoiceModeration{}, nil
+	}
+	m, err := s.moderation.Get(ctx, serverID, userID)
+	if err != nil {
+		return models.VoiceModeration{}, fmt.Errorf("read voice moderation of %s in %s: %w", userID, serverID, err)
+	}
+	return m, nil
+}
+
+// applyVoiceModeration copies the flags onto the user's voice session, if they are in voice in that
+// server and a flag differs: the SFU's mic permission first, then the state update to the channel.
+func (s *voiceService) applyVoiceModeration(ctx context.Context, serverID, userID string, m models.VoiceModeration) {
 	s.mu.Lock()
-	state, ok = s.states[targetUserID]
-	if !ok || state.ChannelID != channelID {
+	state, ok := s.states[userID]
+	if !ok || state.ServerID != serverID ||
+		(state.IsServerMuted == m.ServerMuted && state.IsServerDeafened == m.ServerDeafened) {
 		s.mu.Unlock()
-		return fmt.Errorf("%w: target user is not in a voice channel", pkg.ErrBadRequest)
+		return
 	}
-
-	if isServerMuted != nil {
-		state.IsServerMuted = *isServerMuted
-	}
-	if isServerDeafened != nil {
-		state.IsServerDeafened = *isServerDeafened
-	}
+	muteChanged := state.IsServerMuted != m.ServerMuted
+	state.IsServerMuted = m.ServerMuted
+	state.IsServerDeafened = m.ServerDeafened
 
 	// Snapshot for use after unlock (broadcast payload + SFU enforcement).
-	serverID := state.ServerID
+	channelID := state.ChannelID
+	targetUserID := userID
 	newServerMuted := state.IsServerMuted
-	muteChanged := isServerMuted != nil
 	broadcast := ws.VoiceStateUpdateBroadcast{
 		UserID:           state.UserID,
 		ChannelID:        state.ChannelID,
@@ -105,7 +122,7 @@ func (s *voiceService) AdminUpdateState(ctx context.Context, adminUserID, target
 			// Can't determine the target's publish baseline — skip SFU enforcement rather
 			// than risk locking out (unmute) or over-granting (mute). Falls back to the
 			// flag broadcast, which honest clients still honor.
-			s.logError(models.LogCategoryVoice, &targetUserID, "AdminUpdateState: target permission resolve failed; SFU mute enforcement skipped", map[string]string{
+			s.logError(models.LogCategoryVoice, &targetUserID, "ApplyVoiceModeration: target permission resolve failed; SFU mute enforcement skipped", map[string]string{
 				"channel_id": channelID, "error": permErr.Error(),
 			})
 		} else {
@@ -115,13 +132,7 @@ func (s *voiceService) AdminUpdateState(ctx context.Context, adminUserID, target
 
 	// Queued after the SFU call, outside s.mu, so a later event for this user can be delivered first;
 	// the client applies "update" only to a user it still has, so a stale one after a leave is a no-op.
-	if serverID != "" {
-		s.egress.channelEvent(serverID, channelID, participants, ws.Event{Op: ws.OpVoiceStateUpdate, Data: broadcast})
-	}
-
-	log.Printf("[voice] admin %s updated server state for user %s (muted=%v, deafened=%v)",
-		adminUserID, targetUserID, broadcast.IsServerMuted, broadcast.IsServerDeafened)
-	return nil
+	s.egress.channelEvent(serverID, channelID, participants, ws.Event{Op: ws.OpVoiceStateUpdate, Data: broadcast})
 }
 
 // buildServerMutePermission returns the LiveKit participant permission for a server-mute

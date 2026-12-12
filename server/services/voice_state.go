@@ -122,6 +122,13 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 	}
 	serverID := channel.ServerID
 
+	// The member's server mute / deafen, read before the lock (a database read). A row that cannot be
+	// read is not "neither": the join is tried again rather than letting a muted member back unmuted.
+	moderation, err := s.storedModeration(context.Background(), serverID, userID)
+	if err != nil {
+		return serverID, s.deferJoin(req, attempt, err)
+	}
+
 	// Resolved before the lock: the permission lookup may hit the database.
 	decision, authErr := joinAllowed, error(nil)
 	if !alreadyHere {
@@ -242,18 +249,20 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 	newChannelWasEmpty := s.countInChannelLocked(channelID) == 0
 
 	s.states[userID] = &models.VoiceState{
-		UserID:       userID,
-		ChannelID:    channelID,
-		ChannelName:  channel.Name,
-		ServerID:     serverID,
-		Username:     username,
-		DisplayName:  displayName,
-		AvatarURL:    avatarURL, // unsigned — see comment above
-		IsMuted:      isMuted,
-		IsDeafened:   isDeafened,
-		LastActivity: time.Now(),
-		OwnerApp:     req.app,
-		JoinID:       req.joinID,
+		UserID:           userID,
+		ChannelID:        channelID,
+		ChannelName:      channel.Name,
+		ServerID:         serverID,
+		Username:         username,
+		DisplayName:      displayName,
+		AvatarURL:        avatarURL, // unsigned — see comment above
+		IsMuted:          isMuted,
+		IsDeafened:       isDeafened,
+		IsServerMuted:    moderation.ServerMuted,
+		IsServerDeafened: moderation.ServerDeafened,
+		LastActivity:     time.Now(),
+		OwnerApp:         req.app,
+		JoinID:           req.joinID,
 	}
 	delete(s.livekitAbsentSince, userID) // fresh session — reset LiveKit absence grace
 	s.calls.forgetFate(userID, req.joinID)
@@ -261,16 +270,18 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 	s.emitChannelLocked(serverID, channelID, ws.Event{
 		Op: ws.OpVoiceStateUpdate,
 		Data: ws.VoiceStateUpdateBroadcast{
-			UserID:      userID,
-			ChannelID:   channelID,
-			ChannelName: channel.Name,
-			ServerID:    serverID,
-			Username:    username,
-			DisplayName: displayName,
-			AvatarURL:   signedAvatar,
-			IsMuted:     isMuted,
-			IsDeafened:  isDeafened,
-			Action:      "join",
+			UserID:           userID,
+			ChannelID:        channelID,
+			ChannelName:      channel.Name,
+			ServerID:         serverID,
+			Username:         username,
+			DisplayName:      displayName,
+			AvatarURL:        signedAvatar,
+			IsMuted:          isMuted,
+			IsDeafened:       isDeafened,
+			IsServerMuted:    moderation.ServerMuted,
+			IsServerDeafened: moderation.ServerDeafened,
+			Action:           "join",
 		},
 	})
 
@@ -289,6 +300,16 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 	// different server than the one just joined.
 	if oldChannelID != "" && oldChannelID != channelID {
 		go s.removeParticipantFromLiveKit(oldServerID, oldChannelID, userID, releasedInstance)
+	}
+
+	// A moderator's write between the read above and the insert found no session to follow. Read
+	// again now that the session exists; any later write is followed by the moderator's own sync.
+	if fresh, readErr := s.storedModeration(context.Background(), serverID, userID); readErr != nil || fresh != moderation {
+		if syncErr := s.SyncVoiceModeration(context.Background(), serverID, userID); syncErr != nil {
+			s.logError(models.LogCategoryVoice, &userID, "join: voice moderation not re-applied", map[string]string{
+				"channel_id": channelID, "error": syncErr.Error(),
+			})
+		}
 	}
 
 	log.Printf("[voice] user %s joined channel %s", userID, channelID)
@@ -502,6 +523,9 @@ func (s *voiceService) removeVoiceStateLocked(state *models.VoiceState, end stri
 	delete(s.states, userID)
 	if end != "" {
 		s.calls.recordFate(userID, state.JoinID, end, time.Now())
+	}
+	if c, ok := s.couriers[userID]; ok {
+		c.leftVoiceAt = time.Now() // a token fetched before this is no rejoin after it (rejoining)
 	}
 	delete(s.livekitAbsentSince, userID)
 	delete(s.offlineSince, userID)

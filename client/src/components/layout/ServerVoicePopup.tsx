@@ -13,6 +13,7 @@ import Avatar from "../shared/Avatar";
 import UserAvatarButton from "../shared/UserAvatarButton";
 import { identityToUser } from "../../utils/identityUser";
 import type { VoiceState } from "../../types";
+import { layoutSize } from "../../utils/layoutSize";
 
 type ServerVoicePopupProps = {
   serverId: string;
@@ -47,7 +48,7 @@ function ServerVoicePopup({ serverId, anchorTop, anchorLeft, onMouseEnter, onMou
   useLayoutEffect(() => {
     const el = popupRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
+    const rect = layoutSize(el); // not getBoundingClientRect: the open animation scales it
     let top = anchorTop;
     if (top + rect.height > window.innerHeight - 8) {
       top = Math.max(8, window.innerHeight - rect.height - 8);

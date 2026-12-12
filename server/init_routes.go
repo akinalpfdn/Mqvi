@@ -387,6 +387,9 @@ func initRoutes(
 	mux.Handle("PATCH /api/servers/{serverId}/members/{id}/roles", authServerPerm(models.PermManageRoles, h.Member.ModifyRoles))
 	mux.Handle("DELETE /api/servers/{serverId}/members/{id}", authServerPerm(models.PermKickMembers, h.Member.Kick))
 	mux.Handle("POST /api/servers/{serverId}/members/{id}/ban", authServerPerm(models.PermBanMembers, h.Member.Ban))
+	// Voice moderation: the service checks MuteMembers / DeafenMembers per flag changed, and the role hierarchy.
+	mux.Handle("PUT /api/servers/{serverId}/members/{id}/voice-moderation", authServer(h.VoiceModeration.Set))
+	mux.Handle("GET /api/servers/{serverId}/voice-moderation", authServer(h.VoiceModeration.List))
 
 	// Bans
 	mux.Handle("GET /api/servers/{serverId}/bans", authServerPerm(models.PermBanMembers, h.Member.GetBans))

@@ -163,6 +163,9 @@ const OpP2PCallRung = "p2p_call_rung"
 // move's target in time: the page moves the call itself (VoiceMoveFallbackData).
 const OpVoiceMoveFallback = "voice_move_fallback"
 
+// OpVoiceModerationUpdate tells a server's members that a member's server mute or deafen changed.
+const OpVoiceModerationUpdate = "voice_moderation_update"
+
 // P2PCallErrorData.Reason values. A client that does not know one shows the generic failure.
 const (
 	P2PCallRefusedNotFriends  = "not_friends"
@@ -324,6 +327,14 @@ type VoiceMoveFallbackData struct {
 	ChannelID   string `json:"channel_id"`
 	ServerID    string `json:"server_id"`
 	ChannelName string `json:"channel_name"`
+}
+
+// VoiceModerationUpdateData is a member's server mute and deafen as stored after a change.
+type VoiceModerationUpdateData struct {
+	ServerID       string `json:"server_id"`
+	UserID         string `json:"user_id"`
+	ServerMuted    bool   `json:"server_muted"`
+	ServerDeafened bool   `json:"server_deafened"`
 }
 
 // VoiceStateUpdateBroadcast — broadcast payload when a user's voice state changes.

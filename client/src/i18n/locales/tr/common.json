@@ -36,6 +36,7 @@
   "error": "Hata",
   "success": "Başarılı",
   "somethingWentWrong": "Bir şeyler ters gitti",
+  "voiceModerationFailed": "Sunucu susturması veya sağırlaştırması değiştirilemedi",
   "noResults": "Sonuç bulunamadı",
   "copySuccess": "Panoya kopyalandı",
   "language": "Dil",

@@ -10,6 +10,9 @@ import type { ContextMenuItem } from "../../hooks/useContextMenu";
 import { copyToClipboard } from "../../utils/constants";
 import { useAuthStore } from "../../stores/authStore";
 import { useActiveMembers, useMemberStore } from "../../stores/memberStore";
+import { useServerStore } from "../../stores/serverStore";
+import { useVoiceModeration, useVoiceModerationStore } from "../../stores/voiceModerationStore";
+import ServerModerationIcons from "../shared/ServerModerationIcons";
 import { useDMStore } from "../../stores/dmStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useFriendStore } from "../../stores/friendStore";
@@ -61,7 +64,10 @@ function getStatusClass(status: string): string {
 
 function MemberItem({ member, isOnline }: MemberItemProps) {
   const { t } = useTranslation("common");
+  const { t: tVoice } = useTranslation("voice");
   const { menuState, openMenu, closeMenu } = useContextMenu();
+  const activeServerId = useServerStore((s) => s.activeServerId);
+  const moderation = useVoiceModeration(activeServerId, member.id);
   const confirm = useConfirm();
   const currentUser = useAuthStore((s) => s.user);
   const members = useActiveMembers();
@@ -90,6 +96,11 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
       const canKick = hasPermission(myPerms, Permissions.KickMembers);
       const canBan = hasPermission(myPerms, Permissions.BanMembers);
       const canManageRoles = hasPermission(myPerms, Permissions.ManageRoles);
+      // Role permission, not a channel's: the flags hold in the whole server (the server also checks
+      // the role hierarchy). Nobody lifts a mute set on them, except the owner, whom nobody else may.
+      const isOwner = currentMember?.roles.some((r) => r.is_owner) ?? false;
+      const canServerMute = hasPermission(myPerms, Permissions.MuteMembers) && (!isSelf || (isOwner && moderation.server_muted));
+      const canServerDeafen = hasPermission(myPerms, Permissions.DeafenMembers) && (!isSelf || (isOwner && moderation.server_deafened));
 
       const items: ContextMenuItem[] = [];
 
@@ -192,6 +203,28 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
         });
       }
 
+      // ─── Server mute / deafen ───
+      if (activeServerId && canServerMute) {
+        items.push({
+          label: moderation.server_muted ? tVoice("serverUnmute") : tVoice("serverMute"),
+          onClick: () => {
+            void useVoiceModerationStore.getState().setModeration(activeServerId, member.id, { server_muted: !moderation.server_muted });
+          },
+          danger: !moderation.server_muted,
+          separator: !canManageRoles,
+        });
+      }
+      if (activeServerId && canServerDeafen) {
+        items.push({
+          label: moderation.server_deafened ? tVoice("serverUndeafen") : tVoice("serverDeafen"),
+          onClick: () => {
+            void useVoiceModerationStore.getState().setModeration(activeServerId, member.id, { server_deafened: !moderation.server_deafened });
+          },
+          danger: !moderation.server_deafened,
+          separator: !canManageRoles && !canServerMute,
+        });
+      }
+
       // ─── Kick ───
       if (canKick && !isSelf) {
         items.push({
@@ -207,7 +240,7 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
             }
           },
           danger: true,
-          separator: !canManageRoles,
+          separator: !canManageRoles && !canServerMute && !canServerDeafen,
         });
       }
 
@@ -231,7 +264,7 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
 
       openMenu(e, items);
     },
-    [currentUser, member, members, friends, incoming, outgoing, openMenu, confirm, t]
+    [currentUser, member, members, friends, incoming, outgoing, openMenu, confirm, t, tVoice, activeServerId, moderation]
   );
 
   const handleClick = useCallback(() => {
@@ -295,6 +328,12 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
             </span>
           )}
         </div>
+
+        {(moderation.server_muted || moderation.server_deafened) && (
+          <span className="ch-tree-vu-icons">
+            <ServerModerationIcons isServerMuted={moderation.server_muted} isServerDeafened={moderation.server_deafened} />
+          </span>
+        )}
       </div>
 
       {/* Context Menu */}

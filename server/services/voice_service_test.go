@@ -456,8 +456,7 @@ func TestVoiceState_ServerMuteDeafen(t *testing.T) {
 		t.Error("expected no server mute/deafen initially")
 	}
 
-	// Simulate server mute via admin (through direct state)
-	// AdminUpdateState needs permission resolver, so test the state value after join
+	// Stored flags reaching the session are covered in voice_moderation_read_test.go.
 	voiceStates := svc.GetAllVoiceStates()
 	found := false
 	for _, vs := range voiceStates {

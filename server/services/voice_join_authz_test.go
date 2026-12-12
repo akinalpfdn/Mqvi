@@ -451,7 +451,8 @@ func TestHiddenVoiceChannel_SelfMoveAnswersLikeAMissingChannel(t *testing.T) {
 
 // A moderator holds MoveMembers/MuteMembers server-wide but cannot see the staff room. Acting on
 // someone in it must fail exactly as if that someone were not in voice — or the error tells anyone
-// with an id whether a user is in a call, on any server.
+// with an id whether a user is in a call, on any server. Mute and deafen from the voice UI find their
+// server through ModerationTarget, which is where that answer is given.
 func TestHiddenVoiceChannel_ModeratorActionsSayNothingAboutIt(t *testing.T) {
 	modOnly := models.PermMoveMembers | models.PermMuteMembers | models.PermDeafenMembers | models.PermConnectVoice
 	g := grants{
@@ -460,14 +461,11 @@ func TestHiddenVoiceChannel_ModeratorActionsSayNothingAboutIt(t *testing.T) {
 		"staff:vc2": models.PermViewChannel | models.PermConnectVoice,
 	}
 	ctx := context.Background()
-	yes := true
 	attempts := map[string]func(svc *voiceService, target string) error{
 		"disconnect": func(svc *voiceService, target string) error { return svc.AdminDisconnectUser(ctx, "mod", target) },
-		"mute": func(svc *voiceService, target string) error {
-			return svc.AdminUpdateState(ctx, "mod", target, &yes, nil)
-		},
-		"deafen": func(svc *voiceService, target string) error {
-			return svc.AdminUpdateState(ctx, "mod", target, nil, &yes)
+		"mute or deafen": func(svc *voiceService, target string) error {
+			_, err := svc.ModerationTarget(ctx, "mod", target)
+			return err
 		},
 		"move out": func(svc *voiceService, target string) error { return svc.MoveUser(ctx, "mod", target, "vc") },
 	}

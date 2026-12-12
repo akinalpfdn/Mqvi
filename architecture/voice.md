@@ -15,7 +15,8 @@ concerns can cross-read each other without lock-ordering risk.
 | `services/voice_token.go` | `GenerateToken`, `GenerateScreenShareToken`, client-failure log helpers |
 | `services/voice_instance.go` | Which LiveKit instance a channel's room lives on. Claim, release, persist, region pick |
 | `services/voice_lifecycle.go` | The two background sweeps, the AFK sweep, all server→SFU calls |
-| `services/voice_admin.go` | Server mute/deafen, `MoveUser`, `AdminDisconnectUser`, SFU mute enforcement |
+| `services/voice_admin.go` | Following stored server mute/deafen onto a session (`SyncVoiceModeration`), `MoveUser`, `AdminDisconnectUser`, SFU mute enforcement |
+| `services/voice_moderation_service.go` | Applying and lifting server mute/deafen: permission, hierarchy, the `voice_moderation` row, `voice_moderation_update` |
 | `services/voice_e2ee.go` | Per-room SFrame passphrase; also the emptiness check that releases the binding |
 | `services/voice_permission_enforce.go` | Re-applying permissions mid-call (fire-and-forget) |
 | `services/voice_screenshare.go` | Screen-share viewer tracking |
@@ -222,19 +223,24 @@ transcription — cannot decrypt SFrame. That is an architectural fork, not a de
 
 ## Server mute
 
-Enforced in two places that must stay in lockstep:
+Server mute and server deafen are a member's in one server, stored in `voice_moderation` until a
+moderator lifts them: leaving, a kick and rejoining, moves, restarts and deploys keep them. Setting
+them needs the role permission (MuteMembers / DeafenMembers, not a channel override) and the kick/ban
+hierarchy (`voiceModerationService`). The row is the source of truth; a session follows it:
+- **Join** reads the row before inserting the session and again after; a change between the two is
+  applied by `SyncVoiceModeration`, which reads the row and applies it under one lock, so the last
+  sync to run applies the latest write. A row that cannot be read defers the join.
 - **Live at the SFU** — `enforceServerMicMuteAtSFU` sets participant permissions. Revoking the
   microphone *source* unpublishes a live mic track and blocks republishing, so a non-cooperating
   client cannot bypass it. Bounded retry (3 attempts, 250ms); `not_found` is not retried.
-- **Baked into the token** — `GenerateToken` applies the same allow-list when the user is currently
-  server-muted, so the mute survives reconnect and admin-move. A fresh token would otherwise
-  re-grant mic publish.
+- **Baked into the token** — `issueChannelToken` applies the same allow-list when the row says
+  server-muted, in every channel of that server. A row that cannot be read refuses the token.
 
 The shared allow-list is `serverMuteAllowedSources()`: camera, screen share, screen-share audio —
 everything except the microphone. Mute is audio-only, Discord-style. Server **deafen** is
 client-side only and not SFU-enforced.
 
-Before enforcing, `AdminUpdateState` re-resolves the target's permissions **fresh** (not cached),
+Before enforcing, `applyVoiceModeration` re-resolves the target's permissions **fresh** (not cached),
 because a role change that just revoked Speak may not have invalidated the cache and re-asserting
 publish off a stale value would clobber live permission enforcement.
 

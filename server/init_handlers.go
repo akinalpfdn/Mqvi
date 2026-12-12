@@ -35,6 +35,7 @@ type Handlers struct {
 	ClientError       *handlers.ClientErrorHandler
 	Admin             *handlers.AdminHandler
 	ServerMute        *handlers.ServerMuteHandler
+	VoiceModeration   *handlers.VoiceModerationHandler
 	ChannelMute       *handlers.ChannelMuteHandler
 	DMSettings        *handlers.DMSettingsHandler
 	Block             *handlers.BlockHandler
@@ -90,6 +91,7 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		ClientError:       handlers.NewClientErrorHandler(svcs.ClientError, limiters.ClientError, limiters.ClientRenderCrash, limiters.ClientErrorDaily),
 		Admin:             handlers.NewAdminHandler(svcs.LiveKitAdmin, svcs.MetricsHistory, svcs.AdminUser, svcs.AdminServer, svcs.Report, svcs.ReportModeration, svcs.AppLog, svcs.SettingsBadge, svcs.Voice),
 		ServerMute:        handlers.NewServerMuteHandler(svcs.ServerMute),
+		VoiceModeration:   handlers.NewVoiceModerationHandler(svcs.VoiceModeration),
 		ChannelMute:       handlers.NewChannelMuteHandler(svcs.ChannelMute),
 		DMSettings:        handlers.NewDMSettingsHandler(svcs.DMSettings),
 		Block:             handlers.NewBlockHandler(svcs.Block),

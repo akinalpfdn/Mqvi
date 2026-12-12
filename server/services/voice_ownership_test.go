@@ -150,10 +150,7 @@ func TestOwnership_AJoinFromAnotherAppTakesTheCallOverInPlace(t *testing.T) {
 	if err := h.svc.UpdateStateFrom("insider", appPhone, &muted, nil, &streaming, &quality); err != nil {
 		t.Fatal(err)
 	}
-	serverDeafen := true
-	if err := h.svc.AdminUpdateState(context.Background(), "admin", "insider", nil, &serverDeafen); err != nil {
-		t.Fatal(err)
-	}
+	h.svc.applyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
 	h.svc.mu.Lock()
 	h.svc.states["insider"].IsServerMuted = true // the SFU half of a server mute is not under test
 	h.svc.mu.Unlock()

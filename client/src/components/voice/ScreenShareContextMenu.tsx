@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
 import type { ShareEngine } from "../../utils/constants";
 import type { StreamStatsCorner, StreamStatsMode } from "../../stores/slices/voiceSettingsSlice";
+import { layoutSize } from "../../utils/layoutSize";
 
 const STATS_MODES: StreamStatsMode[] = ["none", "fps", "stats"];
 const CORNERS: StreamStatsCorner[] = ["tl", "tr", "bl", "br"];
@@ -89,7 +90,7 @@ function ScreenShareContextMenu({
     if (!menuRef.current) return;
 
     const menu = menuRef.current;
-    const rect = menu.getBoundingClientRect();
+    const rect = layoutSize(menu); // not getBoundingClientRect: the open animation scales it
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
 

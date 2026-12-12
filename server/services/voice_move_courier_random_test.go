@@ -148,6 +148,11 @@ func runCourierScenario(t *testing.T, seed int64) {
 				continue
 			}
 			t.Logf("own join %s -> %s", ch, to)
+			// As a page joins: the token first, then the connect, then the websocket join.
+			if _, err := svc.GenerateToken(context.Background(), "moved", "moved", "moved", to); err != nil {
+				t.Logf("own join token refused: %v", err)
+				continue
+			}
 			if err := joinWithoutApp(svc, "moved", "moved", "moved", "", to, false, false); err == nil {
 				sfu.mu.Lock()
 				sfu.engineGen++

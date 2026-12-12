@@ -11,9 +11,12 @@ import { useAuthStore } from "../../stores/authStore";
 import { useActiveMembers } from "../../stores/memberStore";
 import { useChannelStore } from "../../stores/channelStore";
 import { useChannelPermissionStore } from "../../stores/channelPermissionStore";
+import { useVoiceModerationStore } from "../../stores/voiceModerationStore";
+import { useServerStore } from "../../stores/serverStore";
 import { hasPermission, Permissions, resolveChannelPermissions } from "../../utils/permissions";
 import Avatar from "../shared/Avatar";
 import { IconSpeaker, IconSpeakerOff, IconSpeakerMuted, IconMic, IconMicMuted, IconHeadphones, IconHeadphonesMuted } from "../shared/Icons";
+import { layoutSize } from "../../utils/layoutSize";
 
 type VoiceUserContextMenuProps = {
   userId: string;
@@ -73,9 +76,19 @@ function VoiceUserContextMenu({
     [basePerms, roleIds, channelOverrides]
   );
 
-  const canMuteMembers = hasPermission(channelPerms, Permissions.MuteMembers);
-  const canDeafenMembers = hasPermission(channelPerms, Permissions.DeafenMembers);
+  // Server mute and deafen hold in the whole server until lifted, so they need the role permission; a
+  // channel override does not grant them (the server checks the same, and the role hierarchy).
+  // Nobody lifts a mute set on them, except the owner, whom nobody else may act on.
+  const isSelf = userId === currentUser?.id;
+  const isOwner = currentMember?.roles.some((r) => r.is_owner) ?? false;
+  const canMuteMembers = hasPermission(basePerms, Permissions.MuteMembers) &&
+    (!isSelf || (isOwner && (targetVoiceState?.is_server_muted ?? false)));
+  const canDeafenMembers = hasPermission(basePerms, Permissions.DeafenMembers) &&
+    (!isSelf || (isOwner && (targetVoiceState?.is_server_deafened ?? false)));
   const canMoveMembers = hasPermission(channelPerms, Permissions.MoveMembers);
+  const activeServerId = useServerStore((s) => s.activeServerId);
+  const targetServerId = targetVoiceState?.server_id ?? activeServerId;
+  const setModeration = useVoiceModerationStore((s) => s.setModeration);
 
   const hasAnyModPerm = canMuteMembers || canDeafenMembers || canMoveMembers;
 
@@ -125,7 +138,7 @@ function VoiceUserContextMenu({
     if (!menuRef.current) return;
 
     const menu = menuRef.current;
-    const rect = menu.getBoundingClientRect();
+    const rect = layoutSize(menu); // not getBoundingClientRect: the open animation scales it
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
 
@@ -166,18 +179,12 @@ function VoiceUserContextMenu({
   }, [userId, toggleLocalMute]);
 
   const handleServerMuteToggle = useCallback(() => {
-    wsSend?.("voice_admin_state_update", {
-      target_user_id: userId,
-      is_server_muted: !isServerMuted,
-    });
-  }, [userId, isServerMuted, wsSend]);
+    if (targetServerId) void setModeration(targetServerId, userId, { server_muted: !isServerMuted });
+  }, [targetServerId, userId, isServerMuted, setModeration]);
 
   const handleServerDeafenToggle = useCallback(() => {
-    wsSend?.("voice_admin_state_update", {
-      target_user_id: userId,
-      is_server_deafened: !isServerDeafened,
-    });
-  }, [userId, isServerDeafened, wsSend]);
+    if (targetServerId) void setModeration(targetServerId, userId, { server_deafened: !isServerDeafened });
+  }, [targetServerId, userId, isServerDeafened, setModeration]);
 
   const handleDisconnect = useCallback(() => {
     wsSend?.("voice_disconnect_user", { target_user_id: userId });
@@ -244,7 +251,7 @@ function VoiceUserContextMenu({
           {isLocallyMuted ? t("localUnmute") : t("localMute")}
         </button>
 
-        {/* Moderation Actions — channel-level granular permission checks */}
+        {/* Moderation: server mute/deafen by role permission, disconnect/move by channel permission */}
         {hasAnyModPerm && (
           <>
             <div className="voice-ctx-divider" />

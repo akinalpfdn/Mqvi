@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useDMStore } from "../../stores/dmStore";
+import { layoutSize } from "../../utils/layoutSize";
 
 type DMMuteDurationPickerProps = {
   channelId: string;
@@ -53,7 +54,7 @@ function DMMuteDurationPicker({ channelId, x, y, onClose }: DMMuteDurationPicker
     if (!menuRef.current) return;
 
     const menu = menuRef.current;
-    const rect = menu.getBoundingClientRect();
+    const rect = layoutSize(menu); // not getBoundingClientRect: the open animation scales it
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
 

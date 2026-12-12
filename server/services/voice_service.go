@@ -139,9 +139,12 @@ type VoiceService interface {
 	// SetOnJoined installs a callback fired after every successful voice join, whether the
 	// websocket's own or a deferred one completed in the background (see deferJoin).
 	SetOnJoined(fn func(userID, serverID string))
+	// SetVoiceModerationReader installs the store of members' server mute and deafen, read at every join,
+	// token and permission rebuild. Wired once at startup.
+	SetVoiceModerationReader(r voiceModerationReader)
 	DisconnectUser(userID string)
 	GetStreamCount(channelID string) int
-	AdminUpdateState(ctx context.Context, adminUserID, targetUserID string, isServerMuted, isServerDeafened *bool) error
+	voiceModerationSessions
 	MoveUser(ctx context.Context, moverUserID, targetUserID, targetChannelID string) error
 	AdminDisconnectUser(ctx context.Context, disconnecterUserID, targetUserID string) error
 	// Live permission enforcement (S3): re-apply effective voice permissions at the SFU for
@@ -193,6 +196,8 @@ type voiceService struct {
 	stopped            chan struct{}                 // closed by Stop: background goroutines return
 	stopOnce           sync.Once                     // closes stopped once
 	startedAt          time.Time                     // this process's start: the moved-in mark speaks only for sessions before it
+	moderation         voiceModerationReader         // members' stored server mute / deafen (voice_moderation)
+	moderationMu       sync.Mutex                    // one SyncVoiceModeration at a time: each reads the row, then applies it
 	offlineSince       map[string]time.Time          // userID -> first seen offline (grace period tracking)
 	livekitAbsentSince map[string]time.Time          // userID -> first seen absent from the LiveKit room (reconcile grace)
 	sfuPresentAt       map[string]time.Time          // userID -> when the SFU last confirmed a websocket-less user present (orphan sweep re-check throttle)
@@ -307,6 +312,10 @@ func (s *voiceService) SetOnChannelEmpty(fn func(channelID string)) {
 // SetOnJoined installs a callback fired after every successful join. Set once at wiring time.
 func (s *voiceService) SetOnJoined(fn func(userID, serverID string)) {
 	s.onJoined = fn
+}
+
+func (s *voiceService) SetVoiceModerationReader(r voiceModerationReader) {
+	s.moderation = r
 }
 
 // logError writes a structured error log if appLogger is set.

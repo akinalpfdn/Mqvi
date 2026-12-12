@@ -606,7 +606,7 @@ func (s *voiceService) writeChannelPermission(ctx context.Context, roomClient *l
 // channelPermissionFor is the participant permission userID should have in channelID's room:
 //   - in voice here: as the channel token and a server mute give it.
 //   - in voice elsewhere: only listening, as a move leaves them in the old room until they go.
-//   - not in voice: as the channel token gives it (a call that has not joined yet carries no mute).
+//   - not in voice: as the channel token gives it, which leaves the mic out for a server-muted member.
 //
 // False when the permission cannot be read. MUST NOT be called under s.mu (permission lookup).
 func (s *voiceService) channelPermissionFor(ctx context.Context, channelID, userID string) (*livekit.ParticipantPermission, bool) {
@@ -622,17 +622,31 @@ func (s *voiceService) channelPermissionFor(ctx context.Context, channelID, user
 		log.Printf("[voice] permission resolve user=%s channel=%s: %v", userID, channelID, err)
 		return nil, false
 	}
+	canSpeak := perms.Has(models.PermSpeak)
+
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	st, inVoice = s.states[userID]
+	elsewhere = inVoice && st.ChannelID != channelID
+	sessionMuted := inVoice && st.IsServerMuted
+	s.mu.RUnlock()
 	switch {
-	case !inVoice:
-		return buildServerMutePermission(false, perms.Has(models.PermSpeak)), true
-	case st.ChannelID != channelID:
+	case elsewhere:
 		return &livekit.ParticipantPermission{CanSubscribe: true}, true
-	default:
-		return buildServerMutePermission(st.IsServerMuted, perms.Has(models.PermSpeak)), true
+	case inVoice:
+		return buildServerMutePermission(sessionMuted, canSpeak), true
 	}
+
+	channel, err := s.channelGetter.GetByID(ctx, channelID)
+	if err != nil {
+		log.Printf("[voice] permission: channel read channel=%s: %v", channelID, err)
+		return nil, false
+	}
+	stored, err := s.storedModeration(ctx, channel.ServerID, userID)
+	if err != nil {
+		log.Printf("[voice] permission: %v", err)
+		return nil, false
+	}
+	return buildServerMutePermission(stored.ServerMuted, canSpeak), true
 }
 
 // StartLiveKitReconciliation periodically reconciles in-memory voice state against

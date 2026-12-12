@@ -11,6 +11,7 @@ import { useFriendStore } from "../../stores/friendStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useUIStore } from "../../stores/uiStore";
 import type { DMChannelWithUser } from "../../types";
+import { layoutSize } from "../../utils/layoutSize";
 
 type DMProfileCardProps = {
   dm: DMChannelWithUser;
@@ -74,7 +75,7 @@ function DMProfileCard({ dm, position, onClose }: DMProfileCardProps) {
     if (!cardRef.current) return;
 
     const card = cardRef.current;
-    const rect = card.getBoundingClientRect();
+    const rect = layoutSize(card); // not getBoundingClientRect: the open animation scales it
     const viewportH = window.innerHeight;
 
     let adjustedTop = position.top;

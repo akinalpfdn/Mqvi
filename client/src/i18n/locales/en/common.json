@@ -36,6 +36,7 @@
   "error": "Error",
   "success": "Success",
   "somethingWentWrong": "Something went wrong",
+  "voiceModerationFailed": "Could not change the server mute or deafen",
   "noResults": "No results found",
   "copySuccess": "Copied to clipboard",
   "language": "Language",

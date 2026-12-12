@@ -353,6 +353,24 @@ export type VoiceStateUpdateData = {
   action: "join" | "leave" | "update";
 };
 
+/** A member's server mute and deafen in one server, kept until a moderator lifts them. */
+export type VoiceModeration = {
+  server_muted: boolean;
+  server_deafened: boolean;
+};
+
+/** The flags a moderator sets; an omitted one is left as it is. */
+export type VoiceModerationChange = {
+  server_muted?: boolean;
+  server_deafened?: boolean;
+};
+
+/** voice_moderation_update WS event payload: the member's flags as stored after a change. */
+export type VoiceModerationUpdateData = VoiceModeration & {
+  server_id: string;
+  user_id: string;
+};
+
 // ──────────────────────────────────
 // DM (Direct Messages)
 // ──────────────────────────────────
