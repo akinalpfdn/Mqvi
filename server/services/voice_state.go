@@ -205,11 +205,19 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 			return serverID, nil
 		}
 
-		// Same-channel rejoin (WS reconnect) — silently refresh state, no broadcast.
-		// This prevents false leave/join sounds for everyone in the channel.
+		// Same-channel rejoin (WS reconnect) — refresh state with no join or leave, so no false sounds.
 		if oldChannelID == channelID {
 			if existing.OwnerApp == "" {
 				existing.OwnerApp = req.app
+			}
+			// The owning app's mute and deafen are what it does now: a change it made while its socket was
+			// down was dropped (measured 2026-12-13: a mic turned on right after resume stayed shown off).
+			// Another app's no-intent re-register keeps the silent refresh it had (UpdateStateFrom's rule).
+			flagsChanged := sameApp(existing.OwnerApp, req.app) &&
+				(existing.IsMuted != isMuted || existing.IsDeafened != isDeafened)
+			if flagsChanged {
+				existing.IsMuted = isMuted
+				existing.IsDeafened = isDeafened
 			}
 			if req.joinID != "" {
 				existing.JoinID = req.joinID
@@ -225,8 +233,11 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 			// The join landed: a move's or a reconnect's token marker has done its job here too.
 			s.clearPendingJoinLocked(channelID, userID)
 			s.ackJoinLocked(serverID, req)
+			if flagsChanged {
+				s.emitStateUpdateLocked(existing)
+			}
 			s.mu.Unlock()
-			log.Printf("[voice] same-channel rejoin user=%s channel=%s (no broadcast)", userID, channelID)
+			log.Printf("[voice] same-channel rejoin user=%s channel=%s (flags changed: %t)", userID, channelID, flagsChanged)
 			s.joined(userID, serverID)
 			return serverID, nil
 		}
@@ -645,23 +656,7 @@ func (s *voiceService) UpdateStateFrom(userID, app string, isMuted, isDeafened, 
 		state.ShareQuality = *shareQuality
 	}
 
-	s.emitChannelLocked(state.ServerID, state.ChannelID, ws.Event{
-		Op: ws.OpVoiceStateUpdate,
-		Data: ws.VoiceStateUpdateBroadcast{
-			UserID:           state.UserID,
-			ChannelID:        state.ChannelID,
-			Username:         state.Username,
-			DisplayName:      state.DisplayName,
-			AvatarURL:        s.urlSigner.SignURL(state.AvatarURL),
-			IsMuted:          state.IsMuted,
-			IsDeafened:       state.IsDeafened,
-			IsStreaming:      state.IsStreaming,
-			ShareQuality:     state.ShareQuality,
-			IsServerMuted:    state.IsServerMuted,
-			IsServerDeafened: state.IsServerDeafened,
-			Action:           "update",
-		},
-	})
+	s.emitStateUpdateLocked(state)
 
 	// Streamer stopped streaming — clean up viewer tracking and broadcast final update
 	if wasStreaming && !state.IsStreaming {
@@ -679,6 +674,28 @@ func (s *voiceService) UpdateStateFrom(userID, app string, isMuted, isDeafened, 
 	}
 
 	return nil
+}
+
+// emitStateUpdateLocked tells the channel a call's flags as they are now (action "update": no join or
+// leave sound). Caller holds s.mu.
+func (s *voiceService) emitStateUpdateLocked(state *models.VoiceState) {
+	s.emitChannelLocked(state.ServerID, state.ChannelID, ws.Event{
+		Op: ws.OpVoiceStateUpdate,
+		Data: ws.VoiceStateUpdateBroadcast{
+			UserID:           state.UserID,
+			ChannelID:        state.ChannelID,
+			Username:         state.Username,
+			DisplayName:      state.DisplayName,
+			AvatarURL:        s.urlSigner.SignURL(state.AvatarURL),
+			IsMuted:          state.IsMuted,
+			IsDeafened:       state.IsDeafened,
+			IsStreaming:      state.IsStreaming,
+			ShareQuality:     state.ShareQuality,
+			IsServerMuted:    state.IsServerMuted,
+			IsServerDeafened: state.IsServerDeafened,
+			Action:           "update",
+		},
+	})
 }
 
 // UpdateUserProfile refreshes the cached profile of a user's active voice state

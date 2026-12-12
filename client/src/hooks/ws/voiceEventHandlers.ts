@@ -88,7 +88,7 @@ export async function handleVoiceEvent(
 
       if (myVoiceChannel) {
         // Client thinks it's in voice — re-assert if server doesn't agree. A re-assert of the call
-        // still there refreshes it silently (no broadcast, no leave/join sounds).
+        // still there makes no leave/join sounds; only a changed mute or deafen is broadcast.
         const matches = selfEntry?.channel_id === myVoiceChannel;
         if (!matches) {
           // The server decides by the call's join id: a move or a kick made while the socket was down
