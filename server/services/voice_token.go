@@ -77,7 +77,16 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 		}
 	}
 
-	return s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms)
+	resp, err := s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms)
+	if err != nil {
+		return nil, err
+	}
+	// Before the token is handed out, so before the connect it is for: a running move courier must not
+	// mistake the user's own new call for its engine (voice_move_courier.go).
+	s.mu.Lock()
+	s.noteOwnJoinLocked(userID)
+	s.mu.Unlock()
+	return resp, nil
 }
 
 // issueChannelToken mints the LiveKit token for userID in channel, after the caller has decided they

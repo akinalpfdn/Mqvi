@@ -530,6 +530,32 @@ func TestCourier_LeavesAKickedUserRejoiningTheTargetAlone(t *testing.T) {
 	}
 }
 
+// A token fetched before a kick is no rejoin after it. The user asked for B's token (a join of their own
+// under way, its connect in B, an earlier target) while the call is in C, then was kicked. The kick takes
+// them out of C; out of voice, they must not stay in B either.
+func TestCourier_TakesAUserKickedMidOwnJoinOutOfThatRoom(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	sfu.follow = false
+	svc := moveSvc(t, sfu)
+
+	move(t, svc, "ch-b")
+	move(t, svc, "ch-c")
+	waitFor(t, "a hand-over of C", func() bool {
+		sent, _ := sfu.snapshot()
+		return len(sent) > 0 && decodeHandover(t, sent[len(sent)-1]).ChannelID == "ch-c"
+	})
+	if _, err := svc.GenerateToken(context.Background(), "moved", "moved", "moved", "ch-b"); err != nil {
+		t.Fatalf("token for B: %v", err)
+	}
+	sfu.moveEngine("moved", fixedRoomName("srv1", "ch-a"), fixedRoomName("srv1", "ch-b"))
+
+	if err := svc.AdminDisconnectUser(context.Background(), "mover", "moved"); err != nil {
+		t.Fatalf("disconnect: %v", err)
+	}
+
+	waitFor(t, "the kicked user out of B", func() bool { return !sfu.isIn("ch-b", "moved") })
+}
+
 // Joined anew (their own join elsewhere): the courier stops; only the share the move ended goes.
 func TestCourier_StopsForACallTheUserJoinedThemselves(t *testing.T) {
 	sfu := newHandoverSFU(t)
@@ -550,6 +576,57 @@ func TestCourier_StopsForACallTheUserJoinedThemselves(t *testing.T) {
 	}
 	if len(sfu.eventsFor("moved", ws.OpVoiceMoveFallback)) != 0 {
 		t.Fatal("the page was told to follow a move the user's own join replaced")
+	}
+}
+
+// The user joins, themselves, a room the courier still watches (B, an earlier target), while a move to C
+// runs: the page fetched B's token and connected, and its websocket join has not landed. The engine found
+// in B is the user's own new call there; it must not be silenced, handed C or removed — not even at the
+// deadline — and the page is not told to follow C. (Measured 2026-12-12: the randomized test, seed 38
+// under -race, ended with the call in B and the engine in D, and no fallback.)
+func TestCourier_LeavesTheUsersOwnJoinIntoAWatchedRoomAlone(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	sfu.follow = false // the engine stays where it is, so the courier keeps finding it
+	svc := moveSvc(t, sfu)
+	roomB := fixedRoomName("srv1", "ch-b")
+
+	move(t, svc, "ch-b")
+	move(t, svc, "ch-c")
+	waitFor(t, "a hand-over of C", func() bool {
+		sent, _ := sfu.snapshot()
+		return len(sent) > 0 && decodeHandover(t, sent[len(sent)-1]).ChannelID == "ch-c"
+	})
+
+	// The user's own join of B: the token first, then the connect; the websocket join comes later.
+	if _, err := svc.GenerateToken(context.Background(), "moved", "moved", "moved", "ch-b"); err != nil {
+		t.Fatalf("token for B: %v", err)
+	}
+	sfu.moveEngine("moved", fixedRoomName("srv1", "ch-a"), roomB)
+	sentBefore, _ := sfu.snapshot()
+	updatesBefore := len(sfu.updatesIn(roomB, "moved"))
+
+	time.Sleep(svc.courierTiming.deadline + 3*svc.courierTiming.tick) // past the deadline, join not landed
+
+	sentAfter, _ := sfu.snapshot()
+	for _, req := range sentAfter[len(sentBefore):] {
+		if req.GetRoom() == roomB {
+			t.Fatalf("handed %s over the user's own call in B", decodeHandover(t, req).ChannelID)
+		}
+	}
+	if n := len(sfu.updatesIn(roomB, "moved")); n != updatesBefore {
+		t.Fatalf("the speaking right in the user's own call in B was changed (%d updates)", n-updatesBefore)
+	}
+	if got := sfu.removalsIn(roomB); countIdentity(got, "moved") != 0 {
+		t.Fatalf("removed the user from their own call in B: %v", got)
+	}
+	if !sfu.isIn("ch-b", "moved") {
+		t.Fatal("the engine left the user's own call in B")
+	}
+	if len(sfu.eventsFor("moved", ws.OpVoiceMoveFallback)) != 0 {
+		t.Fatal("the page was told to follow a move the user's own join superseded")
+	}
+	if courierRunning(svc, "moved") {
+		t.Fatal("the courier kept running past the deadline")
 	}
 }
 

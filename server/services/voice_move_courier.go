@@ -20,14 +20,19 @@ import (
 // Every tick it looks for the engine in the latest target and in the rooms it may still be in (the first
 // move's source, and every room a hand-over sent it to), and acts on where it is and where the call is:
 //
-//	engine \ call   in the latest target T                    out of voice        joined anew
-//	in T            done: out of every other room, and        out of every room   done: the desktop
-//	                T's speaking right back if it was taken                       shares the moves
-//	in a room R≠T   take R's speaking right, hand T over      out of every room   ended go
-//	                over R; again every resend while there
-//	nowhere         wait: on its way, or reconnecting         wait                as above
-//	deadline        out of every room but T; the page is      stop                -
-//	                told to move the call itself
+//	engine \ call   in the latest target T                    own join under way    out of voice        joined anew
+//	in T            done: out of every other room, and        done                  out of every room   done: the desktop
+//	                T's speaking right back if it was taken                                             shares the moves
+//	in a room R≠T   take R's speaking right, hand T over      leave it: the join    out of every room   ended go
+//	                over R; again every resend while there    decides where it goes
+//	nowhere         wait: on its way, or reconnecting         wait                  wait                as above
+//	deadline        out of every room but T; the page is      stop, touching        stop                -
+//	                told to move the call itself              nothing
+//
+// "Own join under way": the user asked for a voice token while the courier ran (GenerateToken), and the
+// websocket join has not landed yet. A token always comes before the connect it is for, so an engine
+// found in a room after such a request may be the user's own new call there. The plan is read under mu
+// and acted on outside it, so before touching a room the engine was found in, it is checked again.
 //
 // A move back to the source is a move like any other (T is the source). Desktop and web pages swap rooms
 // themselves on voice_force_move; the courier finds them in T and stops.
@@ -64,6 +69,8 @@ type moveCourier struct {
 	targetRoom  *courierRoom    // the target as a room: instance and keys once a hand-over minted its token
 	deadline    time.Time
 	lastMint    time.Time // a target token minted after this is a join of the user's own
+	ownJoinAt   time.Time // the user's latest voice token request while this courier ran (GenerateToken)
+	leftVoiceAt time.Time // the user's voice state was last removed (kick, leave) while this courier ran
 }
 
 // courierMove is what MoveUser captured under mu for the courier.
@@ -150,6 +157,8 @@ type courierPlan struct {
 	callChannel string // where the call is now ("" out of voice)
 	expired     bool
 	lastMint    time.Time
+	leftVoiceAt time.Time
+	ownJoin     bool // a join of the user's own is under way (see the table)
 }
 
 func (s *voiceService) courierPlanFor(c *moveCourier) courierPlan {
@@ -158,7 +167,9 @@ func (s *voiceService) courierPlanFor(c *moveCourier) courierPlan {
 	p := courierPlan{
 		userID: c.userID, username: c.username, displayName: c.displayName,
 		seq: c.seq, target: c.target, expired: time.Now().After(c.deadline), lastMint: c.lastMint,
-		targetRoom: courierRoom{serverID: c.target.ServerID, channelID: c.target.ID},
+		targetRoom:  courierRoom{serverID: c.target.ServerID, channelID: c.target.ID},
+		ownJoin:     c.ownJoinUnderWay(),
+		leftVoiceAt: c.leftVoiceAt,
 	}
 	if c.targetRoom != nil {
 		p.targetRoom = *c.targetRoom
@@ -179,6 +190,29 @@ func (s *voiceService) courierPlanFor(c *moveCourier) courierPlan {
 		p.place = callByMove
 	}
 	return p
+}
+
+// ownJoinUnderWay reports a voice token request of the user's own within the pending-join window. Read
+// under s.mu.
+func (c *moveCourier) ownJoinUnderWay() bool {
+	return !c.ownJoinAt.IsZero() && time.Since(c.ownJoinAt) < pendingJoinTTL
+}
+
+// noteOwnJoinLocked records a voice token request of the user's own on their running courier, before
+// the token is handed out. MUST be called under s.mu.Lock.
+func (s *voiceService) noteOwnJoinLocked(userID string) {
+	if c, ok := s.couriers[userID]; ok {
+		c.ownJoinAt = time.Now()
+	}
+}
+
+// courierMayAct re-checks, just before the courier touches a room, that the tick's plan still stands:
+// the same courier and move, the call still where that move put it, and no join of the user's own begun.
+func (s *voiceService) courierMayAct(c *moveCourier, p courierPlan) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	st, ok := s.states[p.userID]
+	return s.couriers[p.userID] == c && c.seq == p.seq && ok && st.MoveSeq >= p.seq && !c.ownJoinUnderWay()
 }
 
 // runCourier runs a courier until it is done. MUST NOT be called under mu.
@@ -234,10 +268,19 @@ func (s *voiceService) courierStep(c *moveCourier) bool {
 		return !s.endCourier(c, p.seq)
 	}
 
+	if p.ownJoin {
+		// The user's own join decides where the engine goes; until it lands (joined anew) or the
+		// deadline passes, nothing is silenced, handed over or removed.
+		return !(p.expired && s.endCourier(c, p.seq))
+	}
+
 	for _, r := range p.rooms {
 		roomClient, roomName, here := s.courierFind(ctx, r, p.userID)
 		if !here {
 			continue
+		}
+		if !s.courierMayAct(c, p) {
+			return true // found where an own join may have put it: the next tick decides on the new state
 		}
 		s.courierHandOver(ctx, c, p, r, roomClient, roomName)
 		break // one room at a time: the engine is in one
@@ -245,6 +288,9 @@ func (s *voiceService) courierStep(c *moveCourier) bool {
 
 	if !p.expired {
 		return true
+	}
+	if !s.courierMayAct(c, p) {
+		return true // the next tick decides on the new state
 	}
 	// The engine did not reach the target in time: not heard anywhere else, and the page moves the call.
 	for _, r := range p.rooms {
@@ -361,12 +407,17 @@ func (s *voiceService) courierRemove(ctx context.Context, r courierRoom, identit
 }
 
 // rejoining reports whether the user has asked for a token for this channel since the courier last
-// minted one: a join of their own, left alone. Takes s.mu.
+// minted one and since they were last taken out of voice: a join of their own, left alone. A token
+// fetched before a kick is not a rejoin after it. Takes s.mu.
 func (s *voiceService) rejoining(channelID string, p courierPlan) bool {
+	since := p.lastMint
+	if p.leftVoiceAt.After(since) {
+		since = p.leftVoiceAt
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	pj, ok := s.pendingJoins[channelID][p.userID]
-	return ok && pj.deadline.After(p.lastMint.Add(pendingJoinTTL))
+	return ok && pj.deadline.After(since.Add(pendingJoinTTL)) // a marker's deadline is its mark time + TTL
 }
 
 // endCourier ends c if no move came since the tick that decided it; false otherwise (the next tick goes on).
