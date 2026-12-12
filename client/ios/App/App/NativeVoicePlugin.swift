@@ -451,12 +451,14 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Decrypts what is published encrypted, and only that. The desktop's smooth shares are E2EE
     /// (native/game-capture, AES-GCM with the room passphrase); every other track in the room is not.
     /// The SDK puts a cryptor only on tracks whose publication says encrypted, and declaring our own
-    /// publications unencrypted (`.none`) keeps the microphone plain, as it is.
+    /// publications unencrypted (`.none`) keeps the microphone plain, as it is. EncryptionOptions also
+    /// encrypts the data this client sends; it sends none, and data that arrives unencrypted (the
+    /// server's move hand-over) is delivered as before.
     private static func roomOptions(e2eePassphrase: String?) -> RoomOptions {
         guard let e2eePassphrase else { return RoomOptions() }
         // A shared key with LiveKit's default salt, as the web's ExternalE2EEKeyProvider and the helper.
         let keys = BaseKeyProvider(isSharedKey: true, sharedKey: e2eePassphrase)
-        return RoomOptions(e2eeOptions: E2EEOptions(keyProvider: keys, encryptionType: .none))
+        return RoomOptions(encryptionOptions: EncryptionOptions(keyProvider: keys, encryptionType: .none))
     }
 
     private static func rect(from object: JSObject?) -> CGRect? {
