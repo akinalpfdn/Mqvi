@@ -4,6 +4,7 @@ package services
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -168,11 +169,17 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 		return nil, fmt.Errorf("failed to create E2EE passphrase: %w", err)
 	}
 
+	moveKey, err := moveKeyFor(s.encryptionKey, userID)
+	if err != nil {
+		return nil, err
+	}
+
 	return &models.VoiceTokenResponse{
 		Token:          token,
 		URL:            room.URL,
 		ChannelID:      channelID,
 		E2EEPassphrase: passphrase,
+		MoveKey:        hex.EncodeToString(moveKey),
 	}, nil
 }
 

@@ -167,7 +167,7 @@ export async function onNativeScreenShareStopped(handler: () => void): Promise<(
 
 interface NativeVoicePluginInterface {
   /** e2eePassphrase decrypts the tracks published encrypted (the desktop's smooth shares). */
-  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean; e2eePassphrase?: string }): Promise<{ connected: boolean }>;
+  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean; e2eePassphrase?: string; moveKey?: string }): Promise<{ connected: boolean }>;
   disconnect(): Promise<{ disconnected: boolean }>;
   setMicEnabled(opts: { enabled: boolean }): Promise<{ micEnabled: boolean }>;
   setDeafened(opts: { deafened: boolean }): Promise<{ deafened: boolean }>;
@@ -254,9 +254,18 @@ export async function nativeVoiceConnect(
   isMuted: boolean,
   isDeafened: boolean,
   e2eePassphrase: string | null,
+  /** The token response's move_key: the engine follows only the moves it authenticates. */
+  moveKey: string | null,
 ): Promise<boolean> {
   if (!usesNativeVoice()) return false;
-  const result = await NativeVoice.connect({ url, token, isMuted, isDeafened, e2eePassphrase: e2eePassphrase ?? undefined });
+  const result = await NativeVoice.connect({
+    url,
+    token,
+    isMuted,
+    isDeafened,
+    e2eePassphrase: e2eePassphrase ?? undefined,
+    moveKey: moveKey ?? undefined,
+  });
   return result.connected;
 }
 

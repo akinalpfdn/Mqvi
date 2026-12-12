@@ -103,6 +103,8 @@ class VoiceEngine(
     private var lastMoveSeq = 0L
     // The current room's E2EE passphrase: the key a move's sealed target passphrase opens with.
     private var roomPassphrase: String? = null
+    // This user's key for authenticating moves (hex), from the page's connect; it is the same in every room.
+    var moveKey: String? = null
 
     // The page's watch list, by user id. Kept across rooms like the gains.
     private var watchedShares: Set<String> = emptySet()
@@ -382,9 +384,9 @@ class VoiceEngine(
             Log.w(TAG, "move ignored: sent by ${event.participantIdentity}, not the server")
             return
         }
-        val parsed = VoiceMove.parse(event.data)
+        val parsed = VoiceMove.parse(event.data, moveKey)
         if (parsed == null) {
-            Log.w(TAG, "move ignored: not understood")
+            Log.w(TAG, "move ignored: not understood, or not signed with this user's key")
             return
         }
         val move = parsed.withPassphraseFrom(roomPassphrase)

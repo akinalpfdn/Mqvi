@@ -18,7 +18,7 @@ vi.mock("../../utils/sounds", () => ({ playJoinSound: vi.fn(), playLeaveSound: v
 vi.mock("../../api/voice", () => ({
   getVoiceToken: vi.fn(async (_serverId: string, channelId: string) => ({
     success: true,
-    data: { token: `tok-${channelId}`, url: "wss://lk", channel_id: channelId },
+    data: { token: `tok-${channelId}`, url: "wss://lk", channel_id: channelId, move_key: "user-move-key" },
   })),
 }));
 vi.mock("../../api/client", async () => ({
@@ -211,7 +211,8 @@ describe("a channel switch in the mobile apps", () => {
     expect(await switchVoiceChannel("vc-new", vi.fn())).toBe("switched");
 
     expect(h.disconnect).not.toHaveBeenCalled();
-    expect(h.connect).toHaveBeenCalledWith("wss://lk", "tok-vc-new", true, false, null);
+    // The engine follows only the moves its user's key authenticates.
+    expect(h.connect).toHaveBeenCalledWith("wss://lk", "tok-vc-new", true, false, null, "user-move-key");
     expect(seen).not.toContain(null);
   });
 

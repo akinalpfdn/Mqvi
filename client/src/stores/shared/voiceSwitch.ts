@@ -68,7 +68,7 @@ export async function switchVoiceChannel(
     // The engine leaves the old room itself, without reporting it as a drop.
     const { isMuted, isDeafened } = useVoiceStore.getState();
     try {
-      await nativeVoiceConnect(token.url, token.token, isMuted, isDeafened, token.e2ee_passphrase ?? null);
+      await nativeVoiceConnect(token.url, token.token, isMuted, isDeafened, token.e2ee_passphrase ?? null, token.move_key ?? null);
     } catch (err) {
       // Replaced by a newer switch, a leave or a move (the engine's own, before the page hears of it):
       // that one is the call now, and sends its own messages.

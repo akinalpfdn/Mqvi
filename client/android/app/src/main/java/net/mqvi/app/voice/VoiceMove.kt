@@ -1,6 +1,7 @@
 package net.mqvi.app.voice
 
 import java.security.GeneralSecurityException
+import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
@@ -11,7 +12,8 @@ import org.json.JSONObject
 /**
  * A move to another voice channel, handed to this user by the server over the old room
  * (server/services/voice_move_handover.go): everything needed to join the target while the page sleeps.
- * The target's E2EE passphrase comes sealed ([e2eeSealed]): the message passes through the SFU.
+ * It comes in an envelope MACed with this user's move key ([MoveAuth]); the target's E2EE passphrase
+ * comes sealed ([e2eeSealed]): the message passes through the SFU.
  */
 data class VoiceMove(
     val seq: Long,
@@ -43,16 +45,18 @@ data class VoiceMove(
         const val TOPIC = "mqvi.voice.move"
 
         /** server moveHandoverVersion. */
-        private const val VERSION = 2
+        private const val VERSION = 3
 
-        /** Null for anything that is not a complete move of this version. */
-        fun parse(data: ByteArray): VoiceMove? {
-            val json = try {
-                JSONObject(String(data, Charsets.UTF_8))
-            } catch (e: JSONException) {
-                return null
-            }
-            if (json.optInt("v") != VERSION) return null
+        /**
+         * Null for anything that is not a complete move of this version whose MAC verifies under
+         * [moveKey] (hex; null when the page gave none: then nothing is followed).
+         */
+        fun parse(data: ByteArray, moveKey: String?): VoiceMove? {
+            val envelope = jsonOf(String(data, Charsets.UTF_8)) ?: return null
+            if (envelope.optInt("v") != VERSION) return null
+            val body = envelope.optString("move")
+            if (moveKey == null || !MoveAuth.verifies(body, envelope.optString("mac"), moveKey)) return null
+            val json = jsonOf(body) ?: return null
             val seq = json.optLong("seq")
             val channelId = json.optString("channel_id")
             val url = json.optString("url")
@@ -61,6 +65,28 @@ data class VoiceMove(
             val sealed = json.optString("e2ee_sealed").takeIf { it.isNotEmpty() }
             return VoiceMove(seq, channelId, json.optString("server_id"), json.optString("channel_name"), url, token, sealed)
         }
+
+        private fun jsonOf(text: String): JSONObject? = try {
+            JSONObject(text)
+        } catch (e: JSONException) {
+            null
+        }
+    }
+}
+
+/**
+ * Verifies what server signMove signs: HMAC-SHA256 of the move's bytes under this user's move key,
+ * which only this user is given. A member could send a move too, and the SDK does not always say who
+ * sent a packet; it cannot compute another user's key.
+ */
+internal object MoveAuth {
+    fun verifies(move: String, macHex: String, keyHex: String): Boolean {
+        val key = hexToBytes(keyHex) ?: return false
+        val mac = hexToBytes(macHex) ?: return false
+        if (key.isEmpty() || move.isEmpty()) return false
+        val hmac = Mac.getInstance("HmacSHA256")
+        hmac.init(SecretKeySpec(key, "HmacSHA256"))
+        return MessageDigest.isEqual(hmac.doFinal(move.toByteArray(Charsets.UTF_8)), mac)
     }
 }
 
@@ -102,15 +128,16 @@ internal object MovePassphrase {
         return expand.doFinal()
     }
 
-    private fun hexToBytes(hex: String): ByteArray? {
-        if (hex.length % 2 != 0) return null
-        val out = ByteArray(hex.length / 2)
-        for (i in out.indices) {
-            val high = Character.digit(hex[i * 2], 16)
-            val low = Character.digit(hex[i * 2 + 1], 16)
-            if (high < 0 || low < 0) return null
-            out[i] = ((high shl 4) or low).toByte()
-        }
-        return out
+}
+
+internal fun hexToBytes(hex: String): ByteArray? {
+    if (hex.length % 2 != 0) return null
+    val out = ByteArray(hex.length / 2)
+    for (i in out.indices) {
+        val high = Character.digit(hex[i * 2], 16)
+        val low = Character.digit(hex[i * 2 + 1], 16)
+        if (high < 0 || low < 0) return null
+        out[i] = ((high shl 4) or low).toByte()
     }
+    return out
 }

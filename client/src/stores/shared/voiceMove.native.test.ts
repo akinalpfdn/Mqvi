@@ -17,7 +17,7 @@ vi.mock("../../utils/sounds", () => ({ playJoinSound: vi.fn(), playLeaveSound: v
 vi.mock("../../api/voice", () => ({
   getVoiceToken: vi.fn(async (_serverId: string, channelId: string) => ({
     success: true,
-    data: { token: "page-tok", url: "wss://lk", channel_id: channelId },
+    data: { token: "page-tok", url: "wss://lk", channel_id: channelId, move_key: "user-move-key" },
   })),
 }));
 vi.mock("../../api/client", async () => ({
@@ -178,7 +178,8 @@ describe("a server move in the mobile apps", () => {
 
     await vi.waitFor(() => expect(sendJoin).toHaveBeenCalledWith("vc-new"));
     expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-new");
-    expect(native.connect).toHaveBeenCalled();
+    // The engine is given its user's move key with every join.
+    expect((native.connect.mock.calls[0] as unknown[])[5]).toBe("user-move-key");
   });
 
   it("should move the call itself at once when the engine reports it could not", async () => {

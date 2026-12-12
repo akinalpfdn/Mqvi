@@ -81,7 +81,7 @@ beforeEach(() => {
   wsSend.mockReset();
   leaveVoiceChannel.mockReset();
   handleForceDisconnect.mockReset();
-  fetchVoiceToken.mockReset().mockResolvedValue({ token: { token: "new", url: "wss://lk" } });
+  fetchVoiceToken.mockReset().mockResolvedValue({ token: { token: "new", url: "wss://lk", move_key: "user-move-key" } });
   // Fixture: the drop decision reads only the id.
   useAuthStore.setState({ user: { id: ME } as unknown as User });
   useVoiceStore.setState({
@@ -239,7 +239,7 @@ describe("a native voice drop while in voice (iOS)", () => {
     act(() => h.nativeDropped?.("network"));
 
     await vi.waitFor(() => expect(rejoinsSent()).toEqual(["vc"]));
-    expect(h.nativeVoiceConnect).toHaveBeenCalledWith("wss://lk", "new", expect.any(Boolean), expect.any(Boolean), null);
+    expect(h.nativeVoiceConnect).toHaveBeenCalledWith("wss://lk", "new", expect.any(Boolean), expect.any(Boolean), null, "user-move-key");
     stillInTheCall();
   });
 

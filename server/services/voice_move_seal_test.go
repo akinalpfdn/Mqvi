@@ -98,9 +98,6 @@ func TestMoveHandover_NeverSendsThePassphraseInPlainText(t *testing.T) {
 		t.Fatalf("the target's passphrase (%q) is readable in the message", targetPassphrase)
 	}
 	msg := decodeHandover(t, sent[0])
-	if msg.V != moveHandoverVersion {
-		t.Fatalf("version %d", msg.V)
-	}
 	if got, err := openMovePassphrase(t, oldPassphrase, msg.E2EESealed, "ch-b"); err != nil || got != targetPassphrase {
 		t.Fatalf("opened %q, %v: want the target's passphrase", got, err)
 	}

@@ -34,11 +34,18 @@ type moveHandover struct {
 	target          *models.Channel
 }
 
-// moveHandoverMessage is the data message the moved user receives in the old room: everything a
-// native engine needs to join the target without the page, which a phone may have put to sleep.
-// It passes through the SFU, so the target's E2EE passphrase is sealed (sealMovePassphrase).
+// moveHandoverEnvelope is the data message the moved user receives in the old room: the move, as the
+// exact bytes the MAC covers, and the MAC under the user's move key (signMove).
+type moveHandoverEnvelope struct {
+	V    int    `json:"v"`
+	Move string `json:"move"`
+	MAC  string `json:"mac"`
+}
+
+// moveHandoverMessage is everything a native engine needs to join the target without the page, which a
+// phone may have put to sleep. It passes through the SFU, so the target's E2EE passphrase is sealed
+// (sealMovePassphrase).
 type moveHandoverMessage struct {
-	V           int    `json:"v"`
 	Seq         uint64 `json:"seq"`
 	ChannelID   string `json:"channel_id"`
 	ServerID    string `json:"server_id"`
@@ -48,8 +55,8 @@ type moveHandoverMessage struct {
 	E2EESealed  string `json:"e2ee_sealed,omitempty"`
 }
 
-// moveHandoverVersion is the message's format; engines ignore any other.
-const moveHandoverVersion = 2
+// moveHandoverVersion is the envelope's format; engines ignore any other.
+const moveHandoverVersion = 3
 
 // errMovedAlreadyLeft: the moved user was out of the old room before the hand-over (a desktop swaps
 // rooms on the force-move event itself), so there is nothing to hand over and nothing to remove.
@@ -114,7 +121,6 @@ func (s *voiceService) sendMoveHandover(h moveHandover) (string, error) {
 	targetInstance, _ := s.boundInstance(ctx, h.target.ID) // issueChannelToken has just claimed it
 
 	msg := moveHandoverMessage{
-		V:           moveHandoverVersion,
 		Seq:         h.seq,
 		ChannelID:   h.target.ID,
 		ServerID:    h.target.ServerID,
@@ -134,9 +140,17 @@ func (s *voiceService) sendMoveHandover(h moveHandover) (string, error) {
 			return "", fmt.Errorf("seal target passphrase: %w", err)
 		}
 	}
-	payload, err := json.Marshal(msg)
+	move, err := json.Marshal(msg)
 	if err != nil {
 		return "", fmt.Errorf("encode hand-over: %w", err)
+	}
+	moveKey, err := moveKeyFor(s.encryptionKey, h.userID)
+	if err != nil {
+		return "", err
+	}
+	payload, err := json.Marshal(moveHandoverEnvelope{V: moveHandoverVersion, Move: string(move), MAC: signMove(moveKey, move)})
+	if err != nil {
+		return "", fmt.Errorf("encode hand-over envelope: %w", err)
 	}
 	// A desktop share has no part in the hand-over: it goes now.
 	s.removeIdentity(ctx, roomClient, room.name, h.sourceChannelID, h.userID, h.userID+"_ss", true)

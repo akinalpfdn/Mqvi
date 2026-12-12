@@ -79,6 +79,8 @@ type VoiceTokenResponse struct {
 	URL            string `json:"url"`
 	ChannelID      string `json:"channel_id"`
 	E2EEPassphrase string `json:"e2ee_passphrase,omitempty"`
+	// MoveKey (hex) authenticates the move hand-overs sent to this user; the native engines keep it.
+	MoveKey string `json:"move_key,omitempty"`
 }
 
 // ScreenShareFallbackRequest is the client saying "the native helper could not start, I used the

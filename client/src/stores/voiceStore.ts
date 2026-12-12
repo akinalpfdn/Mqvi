@@ -406,6 +406,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
           initialMuted,
           initialDeafened,
           response.data.e2ee_passphrase ?? null,
+          response.data.move_key ?? null,
         );
       }
 

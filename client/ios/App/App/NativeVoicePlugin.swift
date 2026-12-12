@@ -60,6 +60,8 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     private var callName = "mqvi"
     /// The rejection code of a connect another connect or a move replaced (nativePlugins.ts).
     private static let replacedCode = "replaced"
+    /// Main actor only. This user's key for authenticating moves (hex), from the page's connect.
+    private var moveKey: String?
     /// Main actor only. Gives the engine back to the SDK if CallKit never activates the session.
     private var callKitFallback: Task<Void, Never>?
     private var watchedShares: Set<String> = []
@@ -99,9 +101,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         let isMuted = call.getBool("isMuted") ?? false
         let isDeafened = call.getBool("isDeafened") ?? false
         let e2eePassphrase = call.getString("e2eePassphrase").flatMap { $0.isEmpty ? nil : $0 }
+        let moveKey = call.getString("moveKey").flatMap { $0.isEmpty ? nil : $0 }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
+            self.moveKey = moveKey
             do {
                 try await self.join(url: url, token: token, isMuted: isMuted, isDeafened: isDeafened, e2eePassphrase: e2eePassphrase)
                 call.resolve(["connected": true])
@@ -708,8 +712,8 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             print("[NativeVoice] move ignored: sent by a participant, not the server")
             return
         }
-        guard let parsed = VoiceMove(data) else {
-            print("[NativeVoice] move ignored: not understood")
+        guard let parsed = VoiceMove(data, moveKey: moveKey) else {
+            print("[NativeVoice] move ignored: not understood, or not signed with this user's key")
             return
         }
         guard let move = parsed.withPassphrase(from: roomPassphrase) else {
@@ -762,13 +766,14 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 }
 
 /// A move to another voice channel as the server hands it over (moveHandoverMessage): everything
-/// needed to join the target while the page sleeps. Mirrors Android's VoiceMove.kt. The target's E2EE
-/// passphrase comes sealed (e2eeSealed): the message passes through the SFU.
+/// needed to join the target while the page sleeps. Mirrors Android's VoiceMove.kt. It comes in an
+/// envelope MACed with this user's move key (MoveAuth); the target's E2EE passphrase comes sealed
+/// (e2eeSealed): the message passes through the SFU.
 private struct VoiceMove: CustomStringConvertible {
     /// server MoveHandoverTopic.
     static let topic = "mqvi.voice.move"
     /// server moveHandoverVersion.
-    static let version = 2
+    static let version = 3
 
     let seq: Int
     let channelId: String
@@ -781,10 +786,15 @@ private struct VoiceMove: CustomStringConvertible {
     /// The target's passphrase, once opened with withPassphrase(from:).
     private(set) var e2eePassphrase: String?
 
-    /// Nil for anything that is not a complete move of this version.
-    init?(_ data: Data) {
-        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], // not JSON: not a move
-              (json["v"] as? Int) == Self.version,
+    /// Nil for anything that is not a complete move of this version whose MAC verifies under moveKey
+    /// (hex; nil when the page gave none: then nothing is followed).
+    init?(_ data: Data, moveKey: String?) {
+        guard let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], // not JSON: not a move
+              (envelope["v"] as? Int) == Self.version,
+              let body = envelope["move"] as? String,
+              let mac = envelope["mac"] as? String,
+              let moveKey, MoveAuth.verifies(move: body, macHex: mac, keyHex: moveKey),
+              let json = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any], // signed, so ours: never malformed
               let seq = json["seq"] as? Int, seq > 0,
               let channelId = json["channel_id"] as? String, !channelId.isEmpty,
               let url = json["url"] as? String, !url.isEmpty,
@@ -819,13 +829,24 @@ private struct VoiceMove: CustomStringConvertible {
     var description: String { "VoiceMove(seq: \(seq), channelId: \(channelId))" }
 }
 
-// MARK: - move-seal (checked against the server's vector by scripts/check-move-seal.sh)
+// MARK: - move-seal (checked against the server's vectors by scripts/check-move-seal.sh)
+
+/// Verifies what server signMove signs: HMAC-SHA256 of the move's bytes under this user's move key,
+/// which only this user is given. A member could send a move too, and the SDK reports no participant
+/// for a sender it does not know yet; it cannot compute another user's key.
+enum MoveAuth {
+    static func verifies(move: String, macHex: String, keyHex: String) -> Bool {
+        guard !move.isEmpty, let key = moveBytes(fromHex: keyHex), !key.isEmpty,
+              let mac = moveBytes(fromHex: macHex) else { return false }
+        return HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: Data(move.utf8), using: SymmetricKey(data: key))
+    }
+}
 
 /// Opens what server sealMovePassphrase seals: HKDF-SHA256 (empty salt, info "mqvi.voice.move.v2") of
 /// the old room's passphrase → AES-256-GCM key; hex of nonce ‖ ciphertext ‖ tag; the channel id authenticated.
 enum MovePassphrase {
     static func open(sealedHex: String, oldPassphrase: String, channelId: String) -> String? {
-        guard let sealed = bytes(fromHex: sealedHex), sealed.count >= 12 + 16 else { return nil }
+        guard let sealed = moveBytes(fromHex: sealedHex), sealed.count >= 12 + 16 else { return nil }
         let key = HKDF<SHA256>.deriveKey(
             inputKeyMaterial: SymmetricKey(data: Data(oldPassphrase.utf8)),
             info: Data("mqvi.voice.move.v2".utf8),
@@ -836,19 +857,19 @@ enum MovePassphrase {
         else { return nil }
         return String(data: plain, encoding: .utf8)
     }
+}
 
-    private static func bytes(fromHex hex: String) -> Data? {
-        guard hex.count % 2 == 0 else { return nil }
-        var out = Data(capacity: hex.count / 2)
-        var index = hex.startIndex
-        while index < hex.endIndex {
-            let next = hex.index(index, offsetBy: 2)
-            guard let byte = UInt8(hex[index..<next], radix: 16) else { return nil }
-            out.append(byte)
-            index = next
-        }
-        return out
+func moveBytes(fromHex hex: String) -> Data? {
+    guard hex.count % 2 == 0 else { return nil }
+    var out = Data(capacity: hex.count / 2)
+    var index = hex.startIndex
+    while index < hex.endIndex {
+        let next = hex.index(index, offsetBy: 2)
+        guard let byte = UInt8(hex[index..<next], radix: 16) else { return nil }
+        out.append(byte)
+        index = next
     }
+    return out
 }
 
 // MARK: - move-seal end

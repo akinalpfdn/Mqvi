@@ -163,10 +163,26 @@ func moveSvc(t *testing.T, sfu *handoverSFU) *voiceService {
 	return svc
 }
 
+// decodeHandover opens the envelope as an engine does: the MAC under the recipient's move key first
+// (moveSvc's secret is all zeros), then the move.
 func decodeHandover(t *testing.T, req *livekit.SendDataRequest) moveHandoverMessage {
 	t.Helper()
+	var envelope moveHandoverEnvelope
+	if err := json.Unmarshal(req.Data, &envelope); err != nil {
+		t.Fatalf("decode hand-over envelope: %v", err)
+	}
+	if envelope.V != moveHandoverVersion {
+		t.Fatalf("envelope version %d", envelope.V)
+	}
+	key, err := moveKeyFor(make([]byte, 32), req.GetDestinationIdentities()[0])
+	if err != nil {
+		t.Fatalf("move key: %v", err)
+	}
+	if envelope.MAC != signMove(key, []byte(envelope.Move)) {
+		t.Fatalf("the hand-over's MAC does not verify under the recipient's key")
+	}
 	var msg moveHandoverMessage
-	if err := json.Unmarshal(req.Data, &msg); err != nil {
+	if err := json.Unmarshal([]byte(envelope.Move), &msg); err != nil {
 		t.Fatalf("decode hand-over: %v", err)
 	}
 	return msg
