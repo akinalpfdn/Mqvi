@@ -26,6 +26,7 @@ type rosterSFU struct {
 	roster     []string
 	attrs      map[string]map[string]string // identity -> participant attributes
 	perms      map[string]*livekit.ParticipantPermission
+	joinedAtMs map[string]int64 // identity -> when the session began; zero is long ago
 	updates    []*livekit.UpdateParticipantRequest
 	onUpdate   func() // runs as each permission update arrives
 	removed    []string
@@ -46,7 +47,7 @@ func newRosterSFU(t *testing.T, roster ...string) *rosterSFU {
 		case strings.HasSuffix(r.URL.Path, "/ListParticipants"):
 			sfu.record(t, r, "ListParticipants", &livekit.ListParticipantsRequest{})
 			sfu.mu.Lock()
-			fail, roster, hook, attrs, perms := sfu.failLst, append([]string(nil), sfu.roster...), sfu.onList, sfu.attrs, sfu.perms
+			fail, roster, hook, attrs, perms, joined := sfu.failLst, append([]string(nil), sfu.roster...), sfu.onList, sfu.attrs, sfu.perms, sfu.joinedAtMs
 			sfu.mu.Unlock()
 			if hook != nil {
 				hook()
@@ -57,7 +58,7 @@ func newRosterSFU(t *testing.T, roster ...string) *rosterSFU {
 			}
 			resp := &livekit.ListParticipantsResponse{}
 			for _, id := range roster {
-				resp.Participants = append(resp.Participants, &livekit.ParticipantInfo{Identity: id, Attributes: attrs[id], Permission: perms[id]})
+				resp.Participants = append(resp.Participants, &livekit.ParticipantInfo{Identity: id, Attributes: attrs[id], Permission: perms[id], JoinedAtMs: joined[id]})
 			}
 			msg = resp
 		case strings.HasSuffix(r.URL.Path, "/RemoveParticipant"):

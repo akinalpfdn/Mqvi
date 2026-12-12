@@ -544,12 +544,21 @@ func (s *voiceService) listRoom(ctx context.Context, serverID, channelID string)
 		if p.Permission.GetCanPublishData() {
 			listing.dataSenders = append(listing.dataSenders, p.Identity)
 		}
-		if p.Attributes[movedInAttribute] == "1" {
+		if p.Attributes[movedInAttribute] == "1" && s.joinedBeforeStart(p) {
 			userID, _ := SplitParticipantIdentity(p.Identity)
 			listing.movedIn[userID] = true
 		}
 	}
 	return listing, nil
+}
+
+// joinedBeforeStart reports whether the participant's session began before this process started.
+func (s *voiceService) joinedBeforeStart(p *livekit.ParticipantInfo) bool {
+	joinedMs := p.GetJoinedAtMs()
+	if joinedMs == 0 {
+		joinedMs = p.GetJoinedAt() * 1000
+	}
+	return joinedMs < s.startedAt.UnixMilli()
 }
 
 // revokeDataSending takes the right to send data from participants who still hold it. Only the server
@@ -792,7 +801,10 @@ type roomParticipant struct {
 //
 // movedIn is the mark LiveKit reports on a participant who connected with a force-move token. The
 // pending marker says the same, but it lives in memory: after a restart only the mark is left, and
-// without it a moved user who lacks ConnectVoice would be taken for an intruder.
+// without it a moved user who lacks ConnectVoice would be taken for an intruder. It counts only for a
+// session from before this process started (joinedBeforeStart): later, the voice state or the pending
+// marker speaks for a moved user, and a mark on a new session is a saved token used again after the
+// user was taken out (it is valid for 24 hours).
 func (s *voiceService) mayBeInRoom(serverID, userID, channelID string, movedIn bool) bool {
 	s.mu.RLock()
 	st, inVoice := s.states[userID]

@@ -191,6 +191,7 @@ type voiceService struct {
 	moveHandoverGrace  time.Duration                 // how long a moved user may stay in the old room (handOverMove)
 	stopped            chan struct{}                 // closed by Stop: background goroutines return
 	stopOnce           sync.Once                     // closes stopped once
+	startedAt          time.Time                     // this process's start: the moved-in mark speaks only for sessions before it
 	offlineSince       map[string]time.Time          // userID -> first seen offline (grace period tracking)
 	livekitAbsentSince map[string]time.Time          // userID -> first seen absent from the LiveKit room (reconcile grace)
 	sfuPresentAt       map[string]time.Time          // userID -> when the SFU last confirmed a websocket-less user present (orphan sweep re-check throttle)
@@ -260,6 +261,7 @@ func NewVoiceService(
 		moveSeq:            uint64(time.Now().UnixMilli()),
 		moveHandoverGrace:  defaultMoveHandoverGrace,
 		stopped:            make(chan struct{}),
+		startedAt:          time.Now(),
 		offlineSince:       make(map[string]time.Time),
 		livekitAbsentSince: make(map[string]time.Time),
 		sfuPresentAt:       make(map[string]time.Time),
