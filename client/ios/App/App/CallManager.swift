@@ -44,14 +44,6 @@ final class CallManager: NSObject {
     var onChannelCallAudio: ((Bool) -> Void)?
     /// The start was refused: the call runs without CallKit, as before.
     var onChannelCallRefused: (() -> Void)?
-    /// Taken off CallKit while a DM call rings: the call itself goes on, its audio back with the SDK.
-    var onChannelCallSuspended: (() -> Void)?
-    /// The DM call that took it off is gone: the channel call may be shown to CallKit again.
-    var onChannelCallResumable: (() -> Void)?
-    /// A ringing DM call took the channel call off CallKit; it comes back when no DM call is left.
-    private(set) var channelSuspended = false
-    /// The session CallKit takes back from a suspended channel call: its deactivation is not the SDK's to act on.
-    private var ignoreChannelDeactivation = false
     private var channelCallMuted = false
     /// The system's audio session is the channel call's: its deactivation goes back to it even after
     /// the call has ended in the app.
@@ -83,6 +75,10 @@ final class CallManager: NSObject {
         let config = CXProviderConfiguration()
         config.supportsVideo = true
         config.maximumCallsPerCallGroup = 1
+        // One call at a time: nothing can be held, so a DM call ringing during channel voice offers End &
+        // Accept and Decline, never Hold & Accept (which answered nothing from the banner, 2026-12-12).
+        // Declining leaves the channel call as it is; answering a DM ends channel voice anyway.
+        config.maximumCallGroups = 1
         config.supportedHandleTypes = [.generic]
         provider = CXProvider(configuration: config)
         super.init()
@@ -144,25 +140,6 @@ final class CallManager: NSObject {
         let callId = calls.removeValue(forKey: uuid)
         mutedState.removeValue(forKey: uuid)
         if let callId { CallAudioSession.callKitCallEnded(callId: callId) }
-        if channelSuspended, calls.isEmpty {
-            channelSuspended = false
-            onChannelCallResumable?()
-        }
-    }
-
-    /// With the channel call on CallKit, an incoming DM call offered Hold & Accept and End & Accept, and
-    /// from the banner neither answered it (user, 2026-12-12). Off CallKit while it rings, the DM call
-    /// gets Accept and Decline; answering it leaves channel voice anyway.
-    private func suspendChannelCallForRing() {
-        guard let uuid = channelCall else { return }
-        channelCall = nil
-        channelSuspended = true
-        if channelAudioActive {
-            channelAudioActive = false
-            ignoreChannelDeactivation = true
-        }
-        provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
-        onChannelCallSuspended?()
     }
 
     private static func endedReason(_ reason: String) -> CXCallEndedReason {
@@ -273,7 +250,6 @@ final class CallManager: NSObject {
 
     private func reportIncomingCall(callId: String, callerName: String, hasVideo: Bool, completion: @escaping () -> Void) {
         let uuid = UUID(uuidString: callId) ?? UUID()
-        suspendChannelCallForRing()
         calls[uuid] = callId
         configureAudioSessionForCall()
         let update = CXCallUpdate()
@@ -293,8 +269,8 @@ final class CallManager: NSObject {
                 guard let self, self.calls[uuid] == callId else { return }
                 if let error {
                     print("[callkit] reportNewIncomingCall failed: \(error.localizedDescription)")
-                    // Filtered (Focus, block list) or refused: nothing rings, so a suspended channel call
-                    // comes back. A second report of a call already ringing leaves that call alone.
+                    // Filtered (Focus, block list) or refused: nothing rings, so the call is forgotten. A
+                    // second report of a call already ringing leaves that call alone.
                     if (error as? CXErrorCodeIncomingCallError)?.code != .callUUIDAlreadyExists {
                         self.forgetCall(uuid)
                     }
@@ -404,8 +380,6 @@ extension CallManager: CXProviderDelegate {
             onChannelCallEndedBySystem?()
         }
         channelAudioActive = false
-        channelSuspended = false
-        ignoreChannelDeactivation = false
         for callId in ended {
             onEndedBySystem?(callId)
             CallAudioSession.callKitCallEnded(callId: callId)
@@ -482,7 +456,6 @@ extension CallManager: CXProviderDelegate {
     // A DM call ends channel voice before it starts, so a session belongs to the channel call only
     // while one is running and no DM call is.
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
-        ignoreChannelDeactivation = false
         #if DEBUG
         print("[callkit] session activated: channelCall=\(channelCall != nil) dmCalls=\(calls.count)")
         #endif
@@ -496,12 +469,8 @@ extension CallManager: CXProviderDelegate {
 
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
         #if DEBUG
-        print("[callkit] session deactivated: channelAudio=\(channelAudioActive) ignored=\(ignoreChannelDeactivation) dmCalls=\(calls.count)")
+        print("[callkit] session deactivated: channelAudio=\(channelAudioActive) dmCalls=\(calls.count)")
         #endif
-        if ignoreChannelDeactivation {
-            ignoreChannelDeactivation = false
-            return
-        }
         if channelAudioActive {
             channelAudioActive = false
             onChannelCallAudio?(false)

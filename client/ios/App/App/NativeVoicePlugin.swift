@@ -226,16 +226,6 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         calls.onChannelCallRefused = { [weak self] in
             Task { @MainActor [weak self] in self?.giveEngineBackToSDK() }
         }
-        calls.onChannelCallSuspended = { [weak self] in
-            Task { @MainActor [weak self] in self?.giveEngineBackToSDK() }
-        }
-        calls.onChannelCallResumable = { [weak self] in
-            Task { @MainActor [weak self] in
-                // Still in the channel (the DM call was declined or missed): shown to CallKit again.
-                guard let self, self.room != nil else { return }
-                self.startChannelCall(muted: !self.micWanted)
-            }
-        }
         calls.onChannelCallEndedBySystem = { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -265,11 +255,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
     }
 
-    /// Starts the CallKit call for a join, or renames it for a move or a switch. Not while a DM call
-    /// rings: a channel call started then brought back Hold & Accept; onChannelCallResumable starts it.
+    /// Starts the CallKit call for a join, or renames it for a move or a switch.
     @MainActor
     private func startChannelCall(muted: Bool) {
-        guard !CallManager.shared.channelSuspended else { return }
         if CallManager.shared.channelCall == nil {
             AudioManager.shared.audioSession.isAutomaticConfigurationEnabled = false
             do {
