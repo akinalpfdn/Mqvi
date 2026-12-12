@@ -14,46 +14,57 @@ export type VoiceMoveTarget = {
   channelName?: string;
 };
 
-/**
- * How long the page waits for the native engine to follow a move before moving the call itself. The
- * server sends the hand-over, sends it again 8 s later (defaultMoveHandoverGrace) to an engine still in
- * the old room (one that ignored it mid-join), and removes it 8 s after that; the engine joins in about
- * one. A shorter wait cut the engine's join after the second hand-over.
- */
-export const NATIVE_MOVE_WAIT_MS = 20_000;
+/** The server's move signal (voice_force_move). */
+export type ServerVoiceMove = VoiceMoveTarget & {
+  /** The move's number; the server's voice_move_fallback names the move it gives up on by it. */
+  seq?: number;
+  /** The server is handing this move to the app's native engine. */
+  handover?: boolean;
+};
 
 /**
- * The server's move signal. In the mobile apps the native engine is handed the move over the old room
- * and follows it by itself, even with the page asleep; tearing the call down here would cut that join
- * (measured on iOS 2026-12-11), so the page waits for the engine and moves the call itself only if
- * the engine does not report back in time. Elsewhere it moves the call at once.
+ * The server's move signal. A move the server hands to the native engine (the mobile apps) is followed by
+ * the engine itself, even with the page asleep; tearing the call down here would cut that join (measured
+ * on iOS 2026-12-11), so the page waits: for the engine's report, or for the server's voice_move_fallback.
+ * Anything else, the page moves at once.
  */
-export function handleServerVoiceMove(target: VoiceMoveTarget, sendJoin: (channelId: string) => void): void {
-  if (!usesNativeVoice()) {
-    followVoiceMove(target, sendJoin);
+export function handleServerVoiceMove(move: ServerVoiceMove, sendJoin: (channelId: string) => void): void {
+  if (!usesNativeVoice() || !move.handover) {
+    followVoiceMove(move, sendJoin);
     return;
   }
-  const { currentVoiceChannelId, _nativeMoveWait } = useVoiceStore.getState();
-  // Move events come in the server's order: this one supersedes a wait for an earlier move, even when
-  // the engine has already brought the call here (that wait would pull it back).
-  if (_nativeMoveWait) {
-    clearTimeout(_nativeMoveWait.timer);
-    useVoiceStore.setState({ _nativeMoveWait: null });
+  const { currentVoiceChannelId, voiceJoinId } = useVoiceStore.getState();
+  if (!currentVoiceChannelId) return;
+  if (currentVoiceChannelId === move.channelId) {
+    // Moves come in the server's order: the engine already brought the call to this one, the latest.
+    useVoiceStore.setState({ _pendingMove: null });
+    return;
   }
-  if (!currentVoiceChannelId || currentVoiceChannelId === target.channelId) return;
-  const timer = setTimeout(() => {
-    if (useVoiceStore.getState()._nativeMoveWait?.timer !== timer) return;
-    useVoiceStore.setState({ _nativeMoveWait: null });
-    followVoiceMove(target, sendJoin);
-  }, NATIVE_MOVE_WAIT_MS);
-  useVoiceStore.setState({ _nativeMoveWait: { channelId: target.channelId, timer } });
+  useVoiceStore.setState({
+    _pendingMove: {
+      seq: move.seq ?? 0,
+      channelId: move.channelId,
+      serverId: move.serverId,
+      channelName: move.channelName,
+      joinId: voiceJoinId,
+    },
+  });
+}
+
+/** The server gave up on the engine for a move: the page moves the call itself, if it still awaits that move in that call. */
+export function handleVoiceMoveFallback(fallback: VoiceMoveTarget & { seq: number }, sendJoin: (channelId: string) => void): void {
+  const { _pendingMove, voiceJoinId } = useVoiceStore.getState();
+  // Another move since, or a join of the user's own (a new call): not this fallback's call any more.
+  if (!_pendingMove || _pendingMove.seq !== fallback.seq || _pendingMove.joinId !== voiceJoinId) return;
+  followVoiceMove(fallback, sendJoin);
 }
 
 /** The native engine followed a move: the page takes the target room as the call's, without reconnecting. */
 export function adoptNativeVoiceMove(move: NativeVoiceMoved, sendJoin: (channelId: string) => void): void {
   const voiceStore = useVoiceStore.getState();
   if (!voiceStore.currentVoiceChannelId) return;
-  settleMoveWait(move.channelId);
+  // The engine reached this move: a wait for it, or an earlier one, is over; a wait for a later one stays.
+  if (voiceStore._pendingMove && voiceStore._pendingMove.seq <= move.seq) useVoiceStore.setState({ _pendingMove: null });
   if (voiceStore.currentVoiceChannelId === move.channelId) return;
 
   const target = moveTarget(move);
@@ -70,15 +81,16 @@ export function adoptNativeVoiceMove(move: NativeVoiceMoved, sendJoin: (channelI
   openVoiceTab(target);
 }
 
-/** The native engine could not follow a move: the page moves the call itself, now. */
+/** The native engine could not follow a move: the page moves the call itself, now, to the latest move it knows. */
 export function nativeVoiceMoveFailed(move: NativeVoiceMove, sendJoin: (channelId: string) => void): void {
-  settleMoveWait(move.channelId);
-  followVoiceMove(moveTarget(move), sendJoin);
+  const pending = useVoiceStore.getState()._pendingMove;
+  followVoiceMove(pending && pending.seq > move.seq ? pending : moveTarget(move), sendJoin);
 }
 
 /** Moves this app's call to target and re-registers it there; an idle app, or one already there, does nothing. */
 export function followVoiceMove(target: VoiceMoveTarget, sendJoin: (channelId: string) => void): void {
-  settleMoveWait(target.channelId);
+  // The page moves the call itself: no wait for the engine is left.
+  useVoiceStore.setState({ _pendingMove: null });
   const voiceStore = useVoiceStore.getState();
   if (!voiceStore.currentVoiceChannelId || voiceStore.currentVoiceChannelId === target.channelId) return;
   const control = voiceStore._voiceRoomControl;
@@ -148,14 +160,6 @@ function leaveAndJoin(target: VoiceMoveTarget, sendJoin: (channelId: string) => 
     sendJoin(target.channelId);
     openVoiceTab(target);
   });
-}
-
-/** A wait for this channel's move is over, whichever way it went; a wait for another move stays. */
-function settleMoveWait(channelId: string): void {
-  const wait = useVoiceStore.getState()._nativeMoveWait;
-  if (!wait || wait.channelId !== channelId) return;
-  clearTimeout(wait.timer);
-  useVoiceStore.setState({ _nativeMoveWait: null });
 }
 
 function moveTarget(move: NativeVoiceMove): VoiceMoveTarget {

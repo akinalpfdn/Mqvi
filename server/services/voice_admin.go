@@ -399,38 +399,41 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 		expiresAt: time.Now().Add(30 * time.Second),
 	}
 
+	s.moveSeq++
+	state.MoveSeq = s.moveSeq
+
 	// Tell client to switch LiveKit rooms, after the events describing the move.
 	// The app holding the call switches rooms; another app of the user is not in voice and must not join.
 	s.emitToAppLocked(targetServerID, targetUserID, state.OwnerApp, ws.Event{
-		Op:   ws.OpVoiceForceMove,
-		Data: ws.VoiceForceMoveData{ChannelID: targetChannelID, ServerID: targetServerID, ChannelName: channel.Name},
+		Op: ws.OpVoiceForceMove,
+		Data: ws.VoiceForceMoveData{
+			ChannelID: targetChannelID, ServerID: targetServerID, ChannelName: channel.Name,
+			Seq: state.MoveSeq, Handover: true,
+		},
 	})
 
 	// The instance the moved user is on, bound or just released: the source room may be released
-	// during the grace (its last member leaves), and the removal must still reach it.
+	// meanwhile (its last member leaves), and the courier must still reach it.
 	sourceInstance := releasedInstance
 	if sourceInstance == "" {
 		sourceInstance = s.channelInstances[sourceChannelID]
 	}
-
-	s.moveSeq++
-	state.MoveSeq = s.moveSeq
-	handover := moveHandover{
-		seq:             s.moveSeq,
-		userID:          targetUserID,
-		username:        state.Username,
-		displayName:     state.DisplayName,
-		sourceServerID:  sourceServerID,
-		sourceChannelID: sourceChannelID,
-		sourceInstance:  sourceInstance,
-		sourceKeys:      sourceKeys,
-		target:          channel,
-	}
+	courier, start := s.courierForMoveLocked(courierMove{
+		seq:         state.MoveSeq,
+		userID:      targetUserID,
+		username:    state.Username,
+		displayName: state.DisplayName,
+		source: courierRoom{
+			serverID: sourceServerID, channelID: sourceChannelID, instanceID: sourceInstance, keys: sourceKeys,
+		},
+		target: channel,
+	})
 	s.mu.Unlock()
 
-	// The moved user's native engine is told where to go over the old room, then removed from it
-	// (best-effort; see handOverMove).
-	go s.handOverMove(handover)
+	// The moved user's native engine is handed the move wherever it is (voice_move_courier.go).
+	if start {
+		go s.runCourier(courier)
+	}
 
 	log.Printf("[voice] user %s moved user %s from channel %s to %s",
 		moverUserID, targetUserID, sourceChannelID, targetChannelID)

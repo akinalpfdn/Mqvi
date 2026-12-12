@@ -187,8 +187,9 @@ type voiceService struct {
 	clientRegions      map[string]string             // userID -> edge region of their last voice token request (one entry per user)
 	screenShareViewers map[string]map[string]bool    // streamerUserID -> set of viewerUserIDs
 	forceMoveGrants    map[string]forceMoveGrant     // userID -> one-time bypass (consumed on token gen)
-	moveSeq            uint64                        // last move hand-over number sent, seeded with the start time so it grows across restarts (handOverMove); under mu
-	moveHandoverGrace  time.Duration                 // how long a moved user may stay in the old room (handOverMove)
+	moveSeq            uint64                        // last move number, seeded with the start time so it grows across restarts; under mu
+	couriers           map[string]*moveCourier       // userID -> the courier handing their engine a move (voice_move_courier.go); under mu
+	courierTiming      courierTiming                 // the courier's pace (defaultCourierTiming)
 	stopped            chan struct{}                 // closed by Stop: background goroutines return
 	stopOnce           sync.Once                     // closes stopped once
 	startedAt          time.Time                     // this process's start: the moved-in mark speaks only for sessions before it
@@ -259,7 +260,8 @@ func NewVoiceService(
 		forceMoveGrants:    make(map[string]forceMoveGrant),
 		// Milliseconds, not nanoseconds: the page reads the number in JavaScript, exact only below 2^53.
 		moveSeq:            uint64(time.Now().UnixMilli()),
-		moveHandoverGrace:  defaultMoveHandoverGrace,
+		couriers:           make(map[string]*moveCourier),
+		courierTiming:      defaultCourierTiming,
 		stopped:            make(chan struct{}),
 		startedAt:          time.Now(),
 		offlineSince:       make(map[string]time.Time),

@@ -12,7 +12,7 @@ import type { WSMessage, VoiceState, VoiceStateUpdateData, VoiceMessage } from "
 import type { WSHandlerContext } from "./types";
 import { isVoiceRecoveryAllowed, voiceRecoveryJoinId } from "../../stores/shared/voiceRecovery";
 import { reassertIntent } from "../../stores/shared/voiceJoin";
-import { handleServerVoiceMove } from "../../stores/shared/voiceMove";
+import { handleServerVoiceMove, handleVoiceMoveFallback } from "../../stores/shared/voiceMove";
 
 export async function handleVoiceEvent(
   msg: WSMessage,
@@ -183,11 +183,20 @@ export async function handleVoiceEvent(
     }
 
     case "voice_force_move": {
-      const d = msg.d as { channel_id: string; channel_name?: string; server_id?: string };
+      const d = msg.d as { channel_id: string; channel_name?: string; server_id?: string; seq?: number; handover?: boolean };
       // The server sends this to the app in the call only; an older one sends it to every app of the
       // user, and an idle one must not join (followVoiceMove ignores it).
       handleServerVoiceMove(
-        { channelId: d.channel_id, serverId: d.server_id, channelName: d.channel_name },
+        { channelId: d.channel_id, serverId: d.server_id, channelName: d.channel_name, seq: d.seq, handover: d.handover },
+        (channelId) => ctx.sendVoiceJoin(channelId, reassertIntent())
+      );
+      return true;
+    }
+
+    case "voice_move_fallback": {
+      const d = msg.d as { seq: number; channel_id: string; channel_name?: string; server_id?: string };
+      handleVoiceMoveFallback(
+        { seq: d.seq, channelId: d.channel_id, serverId: d.server_id, channelName: d.channel_name },
         (channelId) => ctx.sendVoiceJoin(channelId, reassertIntent())
       );
       return true;

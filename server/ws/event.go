@@ -159,6 +159,10 @@ const (
 // OpP2PCallRung tells the receiver's apps which devices CallKit is ringing (P2PCallRungData).
 const OpP2PCallRung = "p2p_call_rung"
 
+// OpVoiceMoveFallback tells the app holding a moved call that its native engine was not found in the
+// move's target in time: the page moves the call itself (VoiceMoveFallbackData).
+const OpVoiceMoveFallback = "voice_move_fallback"
+
 // P2PCallErrorData.Reason values. A client that does not know one shows the generic failure.
 const (
 	P2PCallRefusedNotFriends  = "not_friends"
@@ -306,6 +310,19 @@ type VoiceForceMoveData struct {
 	// not guess it from the server on screen.
 	ServerID string `json:"server_id"`
 	// ChannelName titles the voice tab: the client only knows the channels of the server on screen.
+	ChannelName string `json:"channel_name"`
+	// Seq numbers the move; a voice_move_fallback names the move it gives up on by it.
+	Seq uint64 `json:"seq,omitempty"`
+	// Handover: the server is handing this move to the app's native engine, which a phone's page may be
+	// too asleep to follow; the page waits for the engine or for a voice_move_fallback. Otherwise it moves now.
+	Handover bool `json:"handover,omitempty"`
+}
+
+// VoiceMoveFallbackData names the move whose hand-over the native engine did not follow in time.
+type VoiceMoveFallbackData struct {
+	Seq         uint64 `json:"seq"`
+	ChannelID   string `json:"channel_id"`
+	ServerID    string `json:"server_id"`
 	ChannelName string `json:"channel_name"`
 }
 

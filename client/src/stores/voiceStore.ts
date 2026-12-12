@@ -163,10 +163,11 @@ type VoiceCoreState = {
   /** Bumped by every helper start and stop: a start that sees it move was overtaken. */
   _nativeCaptureEpoch: number;
   /**
-   * A server move the native engine is expected to follow by itself (stores/shared/voiceMove.ts):
-   * the page waits for it instead of tearing the call down, and moves the call itself when the timer fires.
+   * A server move handed to the native engine (stores/shared/voiceMove.ts): the page waits for the engine
+   * instead of tearing the call down, and moves the call itself only on the server's voice_move_fallback
+   * for this move, in this call (joinId).
    */
-  _nativeMoveWait: { channelId: string; timer: ReturnType<typeof setTimeout> } | null;
+  _pendingMove: PendingVoiceMove | null;
 
   /** Currently speaking users — transient, not persisted */
   activeSpeakers: Record<string, boolean>;
@@ -201,6 +202,16 @@ type VoiceCoreState = {
 
 /** Disconnects the page's LiveKit room by our own hand (a client-initiated drop, which VoiceProvider leaves alone). */
 export type VoiceRoomControl = { disconnectForMove: () => Promise<void> };
+
+/** A move handed to the native engine and awaited by the page (stores/shared/voiceMove.ts). */
+export type PendingVoiceMove = {
+  seq: number;
+  channelId: string;
+  serverId?: string;
+  channelName?: string;
+  /** The call the move was made in: a join of the user's own since gives the call another id. */
+  joinId: string | null;
+};
 
 /** Where a moved call goes, and the target room's connection. */
 export type VoiceSessionMove = {
@@ -310,7 +321,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   e2eePassphrase: null,
   _joinGeneration: 0,
   _nativeCaptureEpoch: 0,
-  _nativeMoveWait: null,
+  _pendingMove: null,
   activeSpeakers: {},
   channelTimers: {},
   rtt: 0,
@@ -466,7 +477,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   _moveSession: (move) => {
-    const { watchingScreenShares, _wsSend, isNativeCapturing, isStreaming, currentVoiceChannelId, voiceStates, _nativeMoveWait } = get();
+    const { watchingScreenShares, _wsSend, isNativeCapturing, isStreaming, currentVoiceChannelId, voiceStates } = get();
     // The old room's shares are gone with it, as on a leave.
     if (_wsSend) {
       for (const streamerId of Object.keys(watchingScreenShares)) {
@@ -504,7 +515,6 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       voiceReconnectingSince: null,
     });
     if (move.newCall) {
-      if (_nativeMoveWait) clearTimeout(_nativeMoveWait.timer);
       // Moved, not removed: a list one row short until the server's join arrives made a sidebar scrolled
       // to the bottom jump (2026-12-11). The server's leave and join then find it already in place.
       const ownId = getOwnUserId();
@@ -535,7 +545,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         isServerMuted: false,
         isServerDeafened: false,
         wasReplaced: false,
-        _nativeMoveWait: null,
+        _pendingMove: null,
       });
     }
     markVoiceActive(move.channelId, get().voiceJoinId ?? "");
@@ -556,9 +566,6 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   _teardownSession: (extra) => {
     clearVoiceRecoveryMark();
     stopNativeVoiceSession();
-    // A move still awaited for this call must not join after it ended.
-    const moveWait = get()._nativeMoveWait;
-    if (moveWait) clearTimeout(moveWait.timer);
 
     const { currentVoiceChannelId, voiceStates } = get();
 
@@ -619,7 +626,8 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       voiceReconnectingSince: null,
       voiceJoinId: null,
       voiceJoinAcked: false,
-      _nativeMoveWait: null,
+      // A move still awaited for this call must not join after it ended.
+      _pendingMove: null,
       ...extra,
     });
 

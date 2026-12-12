@@ -36,7 +36,7 @@ vi.mock("../../utils/nativePlugins", async () => ({
   startVoiceCallService: vi.fn(async () => {}),
 }));
 
-import { handleServerVoiceMove, adoptNativeVoiceMove, nativeVoiceMoveFailed, NATIVE_MOVE_WAIT_MS } from "./voiceMove";
+import { handleServerVoiceMove, handleVoiceMoveFallback, adoptNativeVoiceMove, nativeVoiceMoveFailed } from "./voiceMove";
 import { getVoiceToken } from "../../api/voice";
 import { useVoiceStore } from "../voiceStore";
 import { useServerStore } from "../serverStore";
@@ -44,11 +44,13 @@ import { useUIStore } from "../uiStore";
 import type { ServerListItem } from "../../types";
 import type { NativeVoiceMoved } from "../../utils/nativePlugins";
 
-const moved = (channelId = "vc-new"): NativeVoiceMoved => ({
+const SEQ = 1796986749069;
+
+const moved = (channelId = "vc-new", seq = SEQ): NativeVoiceMoved => ({
   channelId,
   serverId: "srv-voice",
   channelName: "New",
-  seq: 1796986749069,
+  seq,
   url: "wss://lk-target",
   token: "native-tok",
   e2eePassphrase: "target-pass",
@@ -81,7 +83,7 @@ beforeEach(() => {
     voiceJoinId: "join-1",
     voiceJoinAcked: true,
     watchingScreenShares: {},
-    _nativeMoveWait: null,
+    _pendingMove: null,
     _wsSend: vi.fn(),
   });
 });
@@ -91,18 +93,32 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** A move the server hands to the native engine. */
+const handed = (channelId = "vc-new", seq = SEQ) => ({ channelId, serverId: "srv-voice", seq, handover: true });
+const fallback = (channelId = "vc-new", seq = SEQ) => ({ channelId, serverId: "srv-voice", seq });
+
 describe("a server move in the mobile apps", () => {
   it("should not touch the call while the engine is following the move", () => {
-    handleServerVoiceMove({ channelId: "vc-new", serverId: "srv-voice" }, vi.fn());
+    handleServerVoiceMove(handed(), vi.fn());
 
     expect(native.disconnect).not.toHaveBeenCalled();
     expect(getVoiceToken).not.toHaveBeenCalled();
     expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-old");
   });
 
+  // A move the server re-answers a stale join with is not handed to the engine: nobody else will move it.
+  it("should move the call itself at once for a move not handed to the engine", async () => {
+    const sendJoin = vi.fn();
+
+    handleServerVoiceMove({ channelId: "vc-new", serverId: "srv-voice", seq: SEQ }, sendJoin);
+
+    await vi.waitFor(() => expect(sendJoin).toHaveBeenCalledWith("vc-new"));
+    expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-new");
+  });
+
   it("should take the engine's room as the call's when the engine reports the move", () => {
     const sendJoin = vi.fn();
-    handleServerVoiceMove({ channelId: "vc-new", serverId: "srv-voice" }, sendJoin);
+    handleServerVoiceMove(handed(), sendJoin);
 
     adoptNativeVoiceMove(moved(), sendJoin);
 
@@ -115,11 +131,11 @@ describe("a server move in the mobile apps", () => {
     expect(openVoiceTabs()).toContain("vc-new");
   });
 
-  it("should not move the call itself later once the engine has moved it", () => {
-    handleServerVoiceMove({ channelId: "vc-new", serverId: "srv-voice" }, vi.fn());
+  it("should not move the call itself once the engine has moved it", () => {
+    handleServerVoiceMove(handed(), vi.fn());
     adoptNativeVoiceMove(moved(), vi.fn());
 
-    vi.advanceTimersByTime(NATIVE_MOVE_WAIT_MS * 2);
+    handleVoiceMoveFallback(fallback(), vi.fn());
 
     expect(getVoiceToken).not.toHaveBeenCalled();
     expect(native.connect).not.toHaveBeenCalled();
@@ -130,8 +146,8 @@ describe("a server move in the mobile apps", () => {
     const sendJoin = vi.fn();
     adoptNativeVoiceMove(moved(), sendJoin);
 
-    handleServerVoiceMove({ channelId: "vc-new", serverId: "srv-voice" }, sendJoin);
-    vi.advanceTimersByTime(NATIVE_MOVE_WAIT_MS * 2);
+    handleServerVoiceMove(handed(), sendJoin);
+    handleVoiceMoveFallback(fallback(), sendJoin);
 
     expect(getVoiceToken).not.toHaveBeenCalled();
     expect(sendJoin).toHaveBeenCalledTimes(1);
@@ -170,11 +186,11 @@ describe("a server move in the mobile apps", () => {
     expect(useVoiceStore.getState().nativeScreenShares).toEqual([share]);
   });
 
-  it("should move the call itself when the engine does not report back in time", async () => {
+  it("should move the call itself on the server's fallback for the move it awaits", async () => {
     const sendJoin = vi.fn();
-    handleServerVoiceMove({ channelId: "vc-new", serverId: "srv-voice" }, sendJoin);
+    handleServerVoiceMove(handed(), sendJoin);
 
-    await vi.advanceTimersByTimeAsync(NATIVE_MOVE_WAIT_MS);
+    handleVoiceMoveFallback(fallback(), sendJoin);
 
     await vi.waitFor(() => expect(sendJoin).toHaveBeenCalledWith("vc-new"));
     expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-new");
@@ -182,37 +198,49 @@ describe("a server move in the mobile apps", () => {
     expect((native.connect.mock.calls[0] as unknown[])[5]).toBe("user-move-key");
   });
 
-  // The server sends the hand-over again at 8 s to an engine that ignored it mid-join, and the engine joins
-  // about a second later: a page that moved the call itself at 10 s cut that join.
-  it("should not move the call itself before the server's second hand-over could be followed", async () => {
-    handleServerVoiceMove({ channelId: "vc-new", serverId: "srv-voice" }, vi.fn());
-
-    await vi.advanceTimersByTimeAsync(17_000);
-
-    expect(getVoiceToken).not.toHaveBeenCalled();
-    expect(native.connect).not.toHaveBeenCalled();
-  });
-
   it("should move the call itself at once when the engine reports it could not", async () => {
     const sendJoin = vi.fn();
-    handleServerVoiceMove({ channelId: "vc-new", serverId: "srv-voice" }, sendJoin);
+    handleServerVoiceMove(handed(), sendJoin);
 
-    nativeVoiceMoveFailed({ channelId: "vc-new", serverId: "srv-voice", channelName: "New", seq: 1 }, sendJoin);
+    nativeVoiceMoveFailed({ channelId: "vc-new", serverId: "srv-voice", channelName: "New", seq: SEQ }, sendJoin);
 
     await vi.waitFor(() => expect(sendJoin).toHaveBeenCalledWith("vc-new"));
-    expect(getVoiceToken).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(NATIVE_MOVE_WAIT_MS * 2);
+    handleVoiceMoveFallback(fallback(), sendJoin);
     expect(getVoiceToken).toHaveBeenCalledTimes(1);
   });
 
-  it("should not join after the user left while waiting", async () => {
-    handleServerVoiceMove({ channelId: "vc-new", serverId: "srv-voice" }, vi.fn());
+  // The engine failed an earlier move than the one awaited: the page moves the call to the latest it knows.
+  it("should follow the latest move when the engine reports an earlier one failed", async () => {
+    const sendJoin = vi.fn();
+    handleServerVoiceMove(handed("vc-b", SEQ), sendJoin);
+    handleServerVoiceMove(handed("vc-c", SEQ + 1), sendJoin);
+
+    nativeVoiceMoveFailed({ channelId: "vc-b", serverId: "srv-voice", channelName: "B", seq: SEQ }, sendJoin);
+
+    await vi.waitFor(() => expect(sendJoin).toHaveBeenCalledWith("vc-c"));
+  });
+
+  it("should not join after the user left while waiting", () => {
+    handleServerVoiceMove(handed(), vi.fn());
 
     useVoiceStore.getState().leaveVoiceChannel();
-    await vi.advanceTimersByTimeAsync(NATIVE_MOVE_WAIT_MS * 2);
+    handleVoiceMoveFallback(fallback(), vi.fn());
 
     expect(getVoiceToken).not.toHaveBeenCalled();
     expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
+  });
+
+  // A switch of the user's own while the move was awaited is a new call: the move's fallback is not for it.
+  it("should not follow a fallback after the user switched channel themselves", () => {
+    handleServerVoiceMove(handed("vc-moved"), vi.fn());
+
+    useVoiceStore.getState()._moveSession({
+      channelId: "vc-own", serverId: "srv-voice", url: "wss://lk", token: "own", e2eePassphrase: null, newCall: true,
+    });
+    handleVoiceMoveFallback(fallback("vc-moved"), vi.fn());
+
+    expect(getVoiceToken).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-own");
   });
 
   it("should ignore the engine's report in an app that is no longer in a call", () => {
@@ -228,28 +256,28 @@ describe("a server move in the mobile apps", () => {
   // A second move before the engine reported the first: the first report must not cancel the wait for the second.
   it("should keep waiting for a later move when the engine reports an earlier one", async () => {
     const sendJoin = vi.fn();
-    handleServerVoiceMove({ channelId: "vc-b", serverId: "srv-voice" }, sendJoin);
-    handleServerVoiceMove({ channelId: "vc-c", serverId: "srv-voice" }, sendJoin);
+    handleServerVoiceMove(handed("vc-b", SEQ), sendJoin);
+    handleServerVoiceMove(handed("vc-c", SEQ + 1), sendJoin);
 
-    adoptNativeVoiceMove(moved("vc-b"), sendJoin);
-    await vi.advanceTimersByTimeAsync(NATIVE_MOVE_WAIT_MS);
+    adoptNativeVoiceMove(moved("vc-b", SEQ), sendJoin);
+    handleVoiceMoveFallback(fallback("vc-c", SEQ + 1), sendJoin);
 
     await vi.waitFor(() => expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-c"));
     expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-c");
   });
 
   // Two moves while asleep, both followed by the engine; on waking its report came before the server's
-  // signals. The wait the first signal started outlived the second and pulled the call back to B.
-  it("should drop the wait for an earlier move when the server's latest move is where the call is", async () => {
+  // signals. A wait for the earlier move must not survive the later one and pull the call back.
+  it("should drop the wait for an earlier move when the server's latest move is where the call is", () => {
     const sendJoin = vi.fn();
-    adoptNativeVoiceMove(moved("vc-c"), sendJoin);
+    adoptNativeVoiceMove(moved("vc-c", SEQ + 1), sendJoin);
 
-    handleServerVoiceMove({ channelId: "vc-b", serverId: "srv-voice" }, sendJoin);
-    handleServerVoiceMove({ channelId: "vc-c", serverId: "srv-voice" }, sendJoin);
-    await vi.advanceTimersByTimeAsync(NATIVE_MOVE_WAIT_MS * 2);
+    handleServerVoiceMove(handed("vc-b", SEQ), sendJoin);
+    handleServerVoiceMove(handed("vc-c", SEQ + 1), sendJoin);
+    handleVoiceMoveFallback(fallback("vc-b", SEQ), sendJoin);
 
     expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-c");
-    expect(useVoiceStore.getState()._nativeMoveWait).toBeNull();
+    expect(useVoiceStore.getState()._pendingMove).toBeNull();
     expect(getVoiceToken).not.toHaveBeenCalled();
   });
 });

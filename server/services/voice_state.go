@@ -305,8 +305,10 @@ func (s *voiceService) answerKnownJoinLocked(existing *models.VoiceState, inVoic
 		}
 		s.emitToAppLocked(existing.ServerID, req.userID, req.app, ws.Event{
 			Op: ws.OpVoiceForceMove,
+			// No hand-over is under way for this answer: the app moves the call itself (Handover unset).
 			Data: ws.VoiceForceMoveData{
 				ChannelID: existing.ChannelID, ServerID: existing.ServerID, ChannelName: existing.ChannelName,
+				Seq: existing.MoveSeq,
 			},
 		})
 		return true

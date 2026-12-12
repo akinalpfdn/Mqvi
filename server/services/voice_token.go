@@ -77,14 +77,13 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 		}
 	}
 
-	return s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms, false)
+	return s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms)
 }
 
 // issueChannelToken mints the LiveKit token for userID in channel, after the caller has decided they
-// may be there: GenerateToken through its permission, grant and limit checks, a move (handOverMove)
-// through MoveUser's authorization. Marks the pending join and claims the channel's instance.
-// listenOnly mints a token that cannot publish, whatever the permissions say (an admin's included).
-func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, displayName string, channel *models.Channel, effectivePerms models.Permission, listenOnly bool) (*models.VoiceTokenResponse, error) {
+// may be there: GenerateToken through its permission, grant and limit checks, a move (the courier's
+// hand-over) through MoveUser's authorization. Marks the pending join and claims the channel's instance.
+func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, displayName string, channel *models.Channel, effectivePerms models.Permission) (*models.VoiceTokenResponse, error) {
 	channelID := channel.ID
 
 	// Read before anything is marked or claimed: a store that cannot say which room this channel is
@@ -116,7 +115,7 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 		return nil, err
 	}
 
-	canPublish := !listenOnly && effectivePerms.Has(models.PermSpeak)
+	canPublish := effectivePerms.Has(models.PermSpeak)
 	canSubscribe := true
 	// Only the server sends data in a channel room (the move hand-over); a member able to send one could
 	// point a moved user's native engine at a room of its choosing.
