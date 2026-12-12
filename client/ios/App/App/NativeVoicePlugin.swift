@@ -615,6 +615,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             guard room === self.room, let identity = participant.identity?.stringValue else { return }
             #if DEBUG
             print("[NativeVoice] subscribed \(identity) \(publication.source): engineRunning=\(AudioManager.shared.isEngineRunning) availability=\(AudioManager.shared.engineAvailability)")
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 2_000_000_000) // measurement only
+                print("[NativeVoice] 2 s after subscribing \(identity): engineRunning=\(AudioManager.shared.isEngineRunning)")
+            }
             #endif
             self.applyGain(to: publication, of: identity)
             guard publication.source == .screenShareVideo,
@@ -664,6 +668,13 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     public func room(_ room: Room, participantDidDisconnect participant: RemoteParticipant) {
         Task { @MainActor in
             guard room === self.room else { return }
+            #if DEBUG
+            print("[NativeVoice] participant left: remaining=\(room.remoteParticipants.count) engineRunning=\(AudioManager.shared.isEngineRunning)")
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 2_000_000_000) // measurement only
+                print("[NativeVoice] 2 s after a participant left: engineRunning=\(AudioManager.shared.isEngineRunning)")
+            }
+            #endif
             self.publishScreenShares(of: room)
         }
     }

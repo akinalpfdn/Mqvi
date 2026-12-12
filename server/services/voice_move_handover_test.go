@@ -905,3 +905,39 @@ func TestCourier_LeavesTheNewCallsShareAloneWhenTheUserRejoinsTheOldChannel(t *t
 		t.Fatal("the new call's share was taken out of A")
 	}
 }
+
+// The page reported the engine's arrival in an earlier move's channel while the courier carried the call
+// on: the server answers the stale join with the call's channel. That answer was not flagged as handed
+// over, so the page moved the call itself and cut the engine's own move (measured on Android 2026-12-12).
+func TestMoveHandover_AnswersAStaleJoinAsHandedOverWhileTheCourierRuns(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	sfu.follow = false
+	svc := moveSvc(t, sfu)
+	staleJoin := func() error {
+		return svc.JoinVoice(ws.VoiceJoin{UserID: "moved", Username: "moved", ChannelID: "ch-a", Intent: ws.VoiceIntentReassert, JoinID: "j1"})
+	}
+	if err := staleJoin(); err != nil { // the call in A is j1
+		t.Fatalf("re-assert in A: %v", err)
+	}
+
+	move(t, svc, "ch-b")
+	if err := staleJoin(); err != nil {
+		t.Fatalf("stale join: %v", err)
+	}
+
+	moves := sfu.eventsFor("moved", ws.OpVoiceForceMove)
+	answer := moves[len(moves)-1].Data.(ws.VoiceForceMoveData)
+	if answer.ChannelID != "ch-b" || !answer.Handover {
+		t.Fatalf("answer %+v: want the call's channel, handed over while the courier runs", answer)
+	}
+
+	// Once the courier is done, an answer is the page's to follow at once.
+	waitFor(t, "the courier done", func() bool { return !courierRunning(svc, "moved") })
+	if err := staleJoin(); err != nil {
+		t.Fatalf("stale join after: %v", err)
+	}
+	moves = sfu.eventsFor("moved", ws.OpVoiceForceMove)
+	if late := moves[len(moves)-1].Data.(ws.VoiceForceMoveData); late.Handover {
+		t.Fatalf("answer %+v after the courier ended: nobody hands it over, the page must move", late)
+	}
+}

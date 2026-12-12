@@ -305,10 +305,12 @@ func (s *voiceService) answerKnownJoinLocked(existing *models.VoiceState, inVoic
 		}
 		s.emitToAppLocked(existing.ServerID, req.userID, req.app, ws.Event{
 			Op: ws.OpVoiceForceMove,
-			// No hand-over is under way for this answer: the app moves the call itself (Handover unset).
+			// While a courier is handing the move to the app's engine, the app waits for it as for the move
+			// itself: an engine that reported an earlier move joined it while the courier carried it on, and
+			// a page moving the call itself cut that hand-over (measured on Android 2026-12-12).
 			Data: ws.VoiceForceMoveData{
 				ChannelID: existing.ChannelID, ServerID: existing.ServerID, ChannelName: existing.ChannelName,
-				Seq: existing.MoveSeq,
+				Seq: existing.MoveSeq, Handover: s.couriers[req.userID] != nil,
 			},
 		})
 		return true
