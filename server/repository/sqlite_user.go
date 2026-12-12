@@ -773,8 +773,8 @@ func (r *sqliteUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID str
 //
 //	user_roles, sessions, channel_reads, message_mentions, reactions, dm_reactions,
 //	friendships, server_members, password_reset_tokens, server_mutes, channel_mutes,
-//	e2ee_devices, e2ee_sessions_backup, e2ee_backups, user_badges, user_preferences,
-//	soundboard, user_storage.
+//	voice_moderation, e2ee_devices, e2ee_sessions_backup, e2ee_backups, user_badges,
+//	user_preferences, soundboard, user_storage.
 //
 // Tables NOT deleted (tombstone-preserved via the user row):
 //
@@ -816,6 +816,7 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 			`DELETE FROM push_tokens WHERE user_id = ?`,
 			`DELETE FROM server_mutes WHERE user_id = ?`,
 			`DELETE FROM channel_mutes WHERE user_id = ?`,
+			`DELETE FROM voice_moderation WHERE user_id = ?`,
 			`DELETE FROM user_devices WHERE user_id = ?`,
 			`DELETE FROM channel_group_sessions WHERE sender_user_id = ?`,
 			`DELETE FROM e2ee_key_backups WHERE user_id = ?`,
@@ -844,12 +845,14 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 		if _, err := tx.ExecContext(ctx, `DELETE FROM pinned_messages WHERE pinned_by = ?`, userID); err != nil {
 			return fmt.Errorf("failed to delete user pinned_messages: %w", err)
 		}
-		// SET NULL on invites/created_by, badges/created_by, user_badges/assigned_by, servers/deleted_by
+		// SET NULL on invites/created_by, badges/created_by, user_badges/assigned_by, servers/deleted_by,
+		// voice_moderation/updated_by (the moderator's flags on others stay)
 		setNullUpdates := []string{
 			`UPDATE invites SET created_by = NULL WHERE created_by = ?`,
 			`UPDATE badges SET created_by = NULL WHERE created_by = ?`,
 			`UPDATE user_badges SET assigned_by = NULL WHERE assigned_by = ?`,
 			`UPDATE servers SET deleted_by = NULL WHERE deleted_by = ?`,
+			`UPDATE voice_moderation SET updated_by = NULL WHERE updated_by = ?`,
 		}
 		for _, q := range setNullUpdates {
 			if _, err := tx.ExecContext(ctx, q, userID); err != nil {
