@@ -3,28 +3,13 @@ import AVFoundation
 import UserNotifications
 import Capacitor
 import LiveKitWebRTC
-import LiveKit
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     var window: UIWindow?
 
-    #if DEBUG
-    /// Measurement only: WebRTC's own logs (its audio device module included) on the console a capture reads.
-    private static let rtcConsoleLogger: LKRTCCallbackLogger = {
-        let logger = LKRTCCallbackLogger()
-        logger.start { message in print("[rtc] \(message.trimmingCharacters(in: .newlines))") }
-        return logger
-    }()
-    #endif
-
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        #if DEBUG
-        // Before any LiveKit logging: the SDK's logs on the console too.
-        LiveKitSDK.setLogger(PrintLogger(minLevel: .debug, colors: false))
-        _ = Self.rtcConsoleLogger
-        #endif
         // Category only, never setActive: a session the app activated itself left CallKit calls
         // silent. Calls and channel voice activate it through WebRTC when they need it.
         let audioSession = AVAudioSession.sharedInstance()
