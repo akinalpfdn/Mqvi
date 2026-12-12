@@ -184,6 +184,7 @@ const maxScreenShares = 0
 type voiceService struct {
 	states             map[string]*models.VoiceState // userID -> VoiceState
 	roomPassphrases    map[string]string             // roomName -> E2EE SFrame passphrase
+	clientRegions      map[string]string             // userID -> edge region of their last voice token request (one entry per user)
 	screenShareViewers map[string]map[string]bool    // streamerUserID -> set of viewerUserIDs
 	forceMoveGrants    map[string]forceMoveGrant     // userID -> one-time bypass (consumed on token gen)
 	moveSeq            uint64                        // last move hand-over number sent, seeded with the start time so it grows across restarts (handOverMove); under mu
@@ -252,6 +253,7 @@ func NewVoiceService(
 	s := &voiceService{
 		states:             make(map[string]*models.VoiceState),
 		roomPassphrases:    make(map[string]string),
+		clientRegions:      make(map[string]string),
 		screenShareViewers: make(map[string]map[string]bool),
 		forceMoveGrants:    make(map[string]forceMoveGrant),
 		// Milliseconds, not nanoseconds: the page reads the number in JavaScript, exact only below 2^53.

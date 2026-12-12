@@ -13,12 +13,21 @@ import (
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
+	"github.com/akinalp/mqvi/pkg/ctxkeys"
 
 	"github.com/livekit/protocol/auth"
 	"github.com/livekit/protocol/livekit"
 )
 
 func (s *voiceService) GenerateToken(ctx context.Context, userID, username, displayName, channelID string) (*models.VoiceTokenResponse, error) {
+	// A move's hand-over mints the target's token with no request behind it; the region the user's own
+	// request came from places an empty target the way their join would have (pickInstance).
+	if region, _ := ctx.Value(ctxkeys.ClientRegion).(string); region != models.RegionUnknown {
+		s.mu.Lock()
+		s.clientRegions[userID] = region
+		s.mu.Unlock()
+	}
+
 	channel, err := s.channelGetter.GetByID(ctx, channelID)
 	if err != nil {
 		return nil, err

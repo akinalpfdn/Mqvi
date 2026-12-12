@@ -35,6 +35,7 @@ type handoverSFU struct {
 	refuseUpd bool
 	goneUpd   bool            // the moved user is not in the old room any more
 	goneOnce  map[string]bool // rooms whose first permission update finds nobody (an engine still on its way)
+	goneRooms map[string]bool // rooms the engine never reaches: every permission update finds nobody
 }
 
 func newHandoverSFU(t *testing.T) *handoverSFU {
@@ -66,9 +67,9 @@ func newHandoverSFU(t *testing.T) *handoverSFU {
 			body, _ := proto.Marshal(&livekit.SendDataResponse{})
 			_, _ = w.Write(body)
 		case strings.HasSuffix(req.URL.Path, "/UpdateParticipant"):
-			if f.goneOnce != nil {
+			if f.goneOnce != nil || f.goneRooms != nil {
 				probe := &livekit.UpdateParticipantRequest{}
-				if err := proto.Unmarshal(raw, probe); err == nil && f.goneOnce[probe.GetRoom()] {
+				if err := proto.Unmarshal(raw, probe); err == nil && (f.goneOnce[probe.GetRoom()] || f.goneRooms[probe.GetRoom()]) {
 					delete(f.goneOnce, probe.GetRoom())
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusNotFound)
@@ -906,4 +907,58 @@ func TestMoveHandover_ReachesAnEngineArrivingInTheOldRoomWithinAStep(t *testing.
 		}
 	}
 	t.Fatal("the user was never silenced in B")
+}
+
+// A→B→C→D before the engine reached B: B→C's hand-over waits in B and gave up when C→D came; C→D's waits in
+// C, where the engine never goes. The engine stayed in B, unlisted and heard. The move waiting in B carries
+// the latest one along and hands D over the moment the engine is there.
+func TestMoveHandover_HandsTheLatestOfThreeMovesToTheEngineWhereItWent(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	sfu.goneOnce = map[string]bool{fixedRoomName("srv1", "ch-b"): true}
+	sfu.goneRooms = map[string]bool{fixedRoomName("srv1", "ch-c"): true}
+	svc := moveSvc(t, sfu)
+	bindChannel(svc, "ch-d")
+	svc.moveHandoverGrace = 800 * time.Millisecond
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move to B: %v", err)
+	}
+	waitFor(t, "the first hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	for _, ch := range []string{"ch-c", "ch-d"} {
+		if err := svc.MoveUser(context.Background(), "mover", "moved", ch); err != nil {
+			t.Fatalf("move to %s: %v", ch, err)
+		}
+	}
+
+	waitFor(t, "the move to D over B", func() bool {
+		sent, _ := sfu.snapshot()
+		for _, req := range sent[1:] {
+			if req.GetRoom() == fixedRoomName("srv1", "ch-b") && decodeHandover(t, req).ChannelID == "ch-d" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// Moved, then joined another channel themselves before the hand-over went: that join owns the call. The
+// hand-over would have silenced their new session's old room and sent the engine to the move's target.
+func TestMoveHandover_SendsNothingToAUserWhoJoinedElsewhereBeforeItWent(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	target, _ := svc.channelGetter.GetByID(context.Background(), "ch-b")
+	svc.mu.Lock()
+	svc.states["moved"].MoveSeq = 0 // a call of their own join, after a move numbered 1
+	svc.mu.Unlock()
+
+	svc.handOverMove(moveHandover{seq: 1, userID: "moved", sourceServerID: "srv1", sourceChannelID: "ch-a", target: target})
+
+	sent, removed := sfu.snapshot()
+	sfu.mu.Lock()
+	updates := len(sfu.updates)
+	sfu.mu.Unlock()
+	// Only the desktop share the move ended leaves the old room; the user's new session there is untouched.
+	if len(sent) != 0 || updates != 0 || len(removed) != 1 || removed[0] != "moved_ss" {
+		t.Fatalf("sent %d, removed %v, updated %d for a call joined anew", len(sent), removed, updates)
+	}
 }

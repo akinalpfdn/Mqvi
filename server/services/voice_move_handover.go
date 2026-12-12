@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/akinalp/mqvi/models"
+	"github.com/akinalp/mqvi/pkg/ctxkeys"
 	livekit "github.com/livekit/protocol/livekit"
 )
 
@@ -68,14 +69,20 @@ var errMovedAlreadyLeft = errors.New("moved user already out of the old room")
 // nobody in the old room is tried again on every step of a grace (awaitOldRoom). Returns early when
 // the service stops. MUST NOT be called under mu (DB lookups, LiveKit calls).
 func (s *voiceService) handOverMove(h moveHandover) {
-	if !s.inVoice(h.userID) {
+	switch s.callPlacement(h) {
+	case callOutOfVoice:
 		// Taken out of voice before the hand-over went: nothing to follow, and no target to hear.
 		s.removeParticipantFromLiveKit(h.sourceServerID, h.sourceChannelID, h.userID, h.sourceInstance)
+		return
+	case callJoinedAnew:
+		// Joined a channel themselves since: that join owns the call. The desktop share the move ended is
+		// all that is left to take out of the old room.
+		s.removeShareFromOldRoom(h)
 		return
 	}
 	targetInstance, err := s.sendMoveHandover(h)
 	if errors.Is(err, errMovedAlreadyLeft) && !h.resent {
-		targetInstance, err = s.awaitOldRoom(h)
+		h, targetInstance, err = s.awaitOldRoom(h)
 	}
 	if errors.Is(err, errMovedAlreadyLeft) || errors.Is(err, errMoveSuperseded) {
 		log.Printf("[voice] move hand-over not sent user=%s source=%s: %v", h.userID, h.sourceChannelID, err)
@@ -112,25 +119,80 @@ var errMoveSuperseded = errors.New("move superseded while waiting for the old ro
 // (a full reconnect on its old token), or one that has left for good (a desktop swaps rooms itself on the
 // force-move event). Sent as soon as the engine is there: until then it publishes in that room with the
 // earlier move's token, heard by a channel the user is no longer listed in.
-func (s *voiceService) awaitOldRoom(h moveHandover) (string, error) {
+// A move made meanwhile is carried along (latestMove): its own hand-over waits in a room the engine never
+// goes to, as the target of a move it never received. Returns the hand-over as finally sent.
+func (s *voiceService) awaitOldRoom(h moveHandover) (moveHandover, string, error) {
 	const steps = 8
 	step := s.moveHandoverGrace / steps
 	for i := 0; i < steps; i++ {
-		if !s.wait(step) || !s.stillWhereMoved(h) {
-			return "", errMoveSuperseded
+		if !s.wait(step) {
+			return h, "", errMoveSuperseded
 		}
+		next, ok := s.latestMove(h)
+		if !ok {
+			return h, "", errMoveSuperseded
+		}
+		h = next
 		targetInstance, err := s.sendMoveHandover(h)
 		if !errors.Is(err, errMovedAlreadyLeft) {
-			return targetInstance, err
+			return h, targetInstance, err
 		}
 	}
-	return "", errMovedAlreadyLeft
+	return h, "", errMovedAlreadyLeft
+}
+
+// latestMove is h carried to the move that has the call now, still sent over h's old room with the
+// passphrase captured for it. False when the call left voice or was joined anew since.
+func (s *voiceService) latestMove(h moveHandover) (moveHandover, bool) {
+	s.mu.RLock()
+	st, ok := s.states[h.userID]
+	if !ok || st.MoveSeq < h.seq {
+		s.mu.RUnlock()
+		return h, false
+	}
+	seq, channelID := st.MoveSeq, st.ChannelID
+	s.mu.RUnlock()
+	if seq == h.seq {
+		return h, true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	target, err := s.channelGetter.GetByID(ctx, channelID)
+	if err != nil {
+		log.Printf("[voice] move hand-over: later move's channel %s unavailable: %v", channelID, err)
+		return h, false
+	}
+	h.seq, h.target = seq, target
+	return h, true
+}
+
+// callPlace is where a move finds the user's call when its hand-over is about to go.
+type callPlace int
+
+const (
+	callByMove     callPlace = iota // placed by this move or a later one
+	callOutOfVoice                  // left voice, or taken out of it
+	callJoinedAnew                  // joined elsewhere by the user's own join (a new call, MoveSeq 0)
+)
+
+func (s *voiceService) callPlacement(h moveHandover) callPlace {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	st, ok := s.states[h.userID]
+	switch {
+	case !ok:
+		return callOutOfVoice
+	case st.MoveSeq < h.seq:
+		return callJoinedAnew
+	default:
+		return callByMove
+	}
 }
 
 // sendMoveHandover returns the target room's instance: the target's binding is released when a user
 // taken out of voice leaves it empty, and the engine still joins that instance by its token.
 func (s *voiceService) sendMoveHandover(h moveHandover) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(s.moveContext(h.userID), 10*time.Second)
 	defer cancel()
 
 	roomClient, room, err := s.newLiveKitRoomClient(ctx, h.sourceServerID, h.sourceChannelID, h.sourceInstance)
@@ -232,6 +294,15 @@ func (s *voiceService) waitGrace(h moveHandover, targetInstance string, sentAt t
 	return true
 }
 
+// moveContext carries the moved user's edge region, from their last voice token request, into the
+// hand-over: an empty target is placed by it as the user's own join would place it (pickInstance).
+func (s *voiceService) moveContext(userID string) context.Context {
+	s.mu.RLock()
+	region := s.clientRegions[userID]
+	s.mu.RUnlock()
+	return context.WithValue(context.Background(), ctxkeys.ClientRegion, region)
+}
+
 // movedOn reports whether a later move has taken the user's call on from this move's target.
 func (s *voiceService) movedOn(h moveHandover) bool {
 	s.mu.RLock()
@@ -246,6 +317,21 @@ func (s *voiceService) inVoice(userID string) bool {
 	defer s.mu.RUnlock()
 	_, ok := s.states[userID]
 	return ok
+}
+
+// removeShareFromOldRoom takes the desktop share the move ended out of the old room, on the instance it
+// was on at the move: the room may have been released since.
+func (s *voiceService) removeShareFromOldRoom(h moveHandover) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	roomClient, room, err := s.newLiveKitRoomClient(ctx, h.sourceServerID, h.sourceChannelID, h.sourceInstance)
+	if err != nil {
+		if !errors.Is(err, errChannelNotBound) {
+			log.Printf("[voice] move: old room client for the share failed channel=%s: %v", h.sourceChannelID, err)
+		}
+		return
+	}
+	s.removeIdentity(ctx, roomClient, room.name, h.sourceChannelID, h.userID, h.userID+"_ss", true)
 }
 
 // stillWhereMoved reports whether the user's call is still where this move put it.

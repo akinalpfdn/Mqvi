@@ -1303,3 +1303,37 @@ func TestScreenShare_FollowsTheBindingInsteadOfClaiming(t *testing.T) {
 		t.Errorf("screen share ran instance selection %d times", n)
 	}
 }
+
+// A move's hand-over mints the target's token with no request behind it. An empty target used to land
+// on the server default whatever the moved user's region; it is placed by the region their own voice
+// token request came from.
+func TestMoveContext_PlacesAnEmptyTargetInTheMovedUsersRegion(t *testing.T) {
+	s, _ := bindingHarness(t)
+	s.mu.Lock()
+	s.clientRegions["moved"] = models.RegionUSEast
+	s.mu.Unlock()
+
+	room, err := s.resolveRoomInstance(s.moveContext("moved"), "srv1", "chan1")
+
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if room.InstanceID != "lk-"+models.RegionUSEast {
+		t.Errorf("placed on %s, want the moved user's us-east instance", room.InstanceID)
+	}
+}
+
+func TestGenerateToken_RemembersTheRequestsRegion(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+
+	if _, err := svc.GenerateToken(withRegion(models.RegionUSEast), "moved", "moved", "moved", "ch-a"); err != nil {
+		t.Fatalf("token: %v", err)
+	}
+
+	svc.mu.RLock()
+	defer svc.mu.RUnlock()
+	if got := svc.clientRegions["moved"]; got != models.RegionUSEast {
+		t.Fatalf("remembered region %q, want us-east", got)
+	}
+}
