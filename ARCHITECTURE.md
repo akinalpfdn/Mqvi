@@ -134,8 +134,9 @@ Two background sweeps decide when someone stops being in a call: one watches Web
 asks the SFU directly. They exist because neither signal alone is sufficient, and the reasoning is
 worth reading before changing either — see `architecture/voice.md`.
 
-Server-mute is enforced twice on purpose: live at the SFU by revoking the microphone publish source,
-and baked into the next token so it survives a reconnect.
+Server-mute is stored per member (`voice_moderation`) until a moderator lifts it, and enforced twice
+on purpose: live at the SFU by revoking the microphone publish source, and baked into every token in
+that server so leaving, rejoining or reconnecting does not shed it.
 
 ## End-to-end encryption
 

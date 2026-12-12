@@ -66,9 +66,11 @@ func (r *sqliteVoiceModerationRepo) Set(ctx context.Context, serverID, userID, a
 }
 
 func (r *sqliteVoiceModerationRepo) ListByServer(ctx context.Context, serverID string) (map[string]models.VoiceModeration, error) {
+	// Current members only: the row of someone who left is kept for their return, not shown to others.
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT user_id, server_muted, server_deafened FROM voice_moderation
-		 WHERE server_id = ? AND (server_muted = 1 OR server_deafened = 1)`,
+		`SELECT vm.user_id, vm.server_muted, vm.server_deafened FROM voice_moderation vm
+		 JOIN server_members sm ON sm.server_id = vm.server_id AND sm.user_id = vm.user_id
+		 WHERE vm.server_id = ? AND (vm.server_muted = 1 OR vm.server_deafened = 1)`,
 		serverID,
 	)
 	if err != nil {

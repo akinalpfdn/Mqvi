@@ -12,6 +12,6 @@ type VoiceModerationRepository interface {
 	Get(ctx context.Context, serverID, userID string) (models.VoiceModeration, error)
 	// Set applies the change in one statement and returns the flags as that write left them.
 	Set(ctx context.Context, serverID, userID, actorID string, change models.VoiceModerationChange) (models.VoiceModeration, error)
-	// ListByServer returns every member of the server with a flag set, by user id.
+	// ListByServer returns the server's current members with a flag set, by user id.
 	ListByServer(ctx context.Context, serverID string) (map[string]models.VoiceModeration, error)
 }

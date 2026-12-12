@@ -184,11 +184,13 @@ func TestVoiceModeration_ShouldBeRemovedWithTheServer(t *testing.T) {
 	}
 }
 
-func TestVoiceModeration_ListByServer_ShouldReturnOnlyThatServersFlaggedMembers(t *testing.T) {
+func TestVoiceModeration_ListByServer_ShouldReturnOnlyThatServersFlaggedCurrentMembers(t *testing.T) {
 	ctx := context.Background()
 	f, repo, serverID, member, moderator := voiceModerationFixture(t)
 	other := f.Server(dbtest.ServerSeed{OwnerID: moderator})
 	lifted := f.User("")
+	departed := f.User("") // muted, then left: the row stays for their return, but is not listed
+	f.ExecWithoutForeignKeys(`INSERT INTO server_members (server_id, user_id) VALUES (?, ?)`, serverID, lifted)
 	set := func(server, user string, change models.VoiceModerationChange) {
 		t.Helper()
 		if _, err := repo.Set(ctx, server, user, moderator, change); err != nil {
@@ -199,6 +201,7 @@ func TestVoiceModeration_ListByServer_ShouldReturnOnlyThatServersFlaggedMembers(
 	set(serverID, lifted, models.VoiceModerationChange{ServerMuted: dbtest.Ptr(true)})
 	set(serverID, lifted, models.VoiceModerationChange{ServerMuted: dbtest.Ptr(false)})
 	set(other, member, models.VoiceModerationChange{ServerDeafened: dbtest.Ptr(true)})
+	set(serverID, departed, models.VoiceModerationChange{ServerMuted: dbtest.Ptr(true)})
 
 	got, err := repo.ListByServer(ctx, serverID)
 	if err != nil {

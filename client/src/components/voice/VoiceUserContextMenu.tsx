@@ -16,6 +16,7 @@ import { useServerStore } from "../../stores/serverStore";
 import { hasPermission, Permissions, resolveChannelPermissions } from "../../utils/permissions";
 import Avatar from "../shared/Avatar";
 import { IconSpeaker, IconSpeakerOff, IconSpeakerMuted, IconMic, IconMicMuted, IconHeadphones, IconHeadphonesMuted } from "../shared/Icons";
+import { layoutSize } from "../../utils/layoutSize";
 
 type VoiceUserContextMenuProps = {
   userId: string;
@@ -132,7 +133,7 @@ function VoiceUserContextMenu({
     if (!menuRef.current) return;
 
     const menu = menuRef.current;
-    const rect = menu.getBoundingClientRect();
+    const rect = layoutSize(menu); // not getBoundingClientRect: the open animation scales it
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
 

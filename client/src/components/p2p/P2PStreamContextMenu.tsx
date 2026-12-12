@@ -10,6 +10,7 @@ import { useEffect, useRef, useCallback, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { layoutSize } from "../../utils/layoutSize";
 
 type P2PStreamContextMenuProps = {
   displayName: string;
@@ -54,7 +55,7 @@ function P2PStreamContextMenu({ displayName, position, onClose }: P2PStreamConte
     if (!menuRef.current) return;
 
     const menu = menuRef.current;
-    const rect = menu.getBoundingClientRect();
+    const rect = layoutSize(menu); // not getBoundingClientRect: the open animation scales it
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
 

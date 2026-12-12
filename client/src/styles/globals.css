@@ -2697,6 +2697,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .voice-participant-name { font-size:22px;font-weight:500;color:var(--t0);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .voice-participant-overlay { position:absolute;bottom:-2px;right:-2px;width:22px;height:22px;border-radius:999px;background:var(--bg-3);display:flex;align-items:center;justify-content:center; }
 .voice-participant-overlay svg { width:13px;height:13px;color:var(--red); }
+.voice-participant-overlay.by-server svg { color:var(--yellow); }
 
 /* Participant — compact mode */
 .voice-participant-compact { display:flex;align-items:center;gap:10px;flex-shrink:0; }

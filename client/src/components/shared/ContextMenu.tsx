@@ -7,6 +7,7 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { ContextMenuState } from "../../hooks/useContextMenu";
+import { layoutSize } from "../../utils/layoutSize";
 
 type ContextMenuProps = {
   state: ContextMenuState;
@@ -56,7 +57,7 @@ function ContextMenu({ state, onClose, trigger }: ContextMenuProps) {
     if (!state.isOpen || !menuRef.current) return;
 
     const menu = menuRef.current;
-    const rect = menu.getBoundingClientRect();
+    const rect = layoutSize(menu); // not getBoundingClientRect: the open animation scales it
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
 

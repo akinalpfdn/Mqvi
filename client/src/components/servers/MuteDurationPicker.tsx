@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useServerStore } from "../../stores/serverStore";
 import { useToastStore } from "../../stores/toastStore";
+import { layoutSize } from "../../utils/layoutSize";
 
 type MuteDurationPickerProps = {
   serverId: string;
@@ -54,7 +55,7 @@ function MuteDurationPicker({ serverId, x, y, onClose }: MuteDurationPickerProps
     if (!menuRef.current) return;
 
     const menu = menuRef.current;
-    const rect = menu.getBoundingClientRect();
+    const rect = layoutSize(menu); // not getBoundingClientRect: the open animation scales it
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
 

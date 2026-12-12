@@ -64,6 +64,8 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = fal
   const avatarUrl = voiceState?.avatar_url || "";
   const isMuted = voiceState?.is_muted ?? false;
   const isDeafened = voiceState?.is_deafened ?? false;
+  const isServerMuted = voiceState?.is_server_muted ?? false;
+  const isServerDeafened = voiceState?.is_server_deafened ?? false;
   const isStreaming = voiceState?.is_streaming ?? false;
 
   const isLocalUser = userId === currentUserId;
@@ -84,9 +86,13 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = fal
     [isLocalUser]
   );
 
-  const overlay = (isMuted || isDeafened) ? (
-    <div className="voice-participant-overlay">
-      {isDeafened
+  // Deafened before muted; a moderator's flag in the server's colour, as in the sidebar.
+  const showDeafened = isDeafened || isServerDeafened;
+  const showMuted = isMuted || isServerMuted;
+  const byServer = showDeafened ? isServerDeafened : isServerMuted;
+  const overlay = (showDeafened || showMuted) ? (
+    <div className={`voice-participant-overlay${byServer ? " by-server" : ""}`}>
+      {showDeafened
         ? <IconHeadphonesMuted strokeWidth={2.5} />
         : <IconMicMuted strokeWidth={2.5} />
       }

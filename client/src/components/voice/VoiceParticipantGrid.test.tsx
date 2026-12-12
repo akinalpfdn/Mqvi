@@ -113,3 +113,22 @@ describe("the voice room grid", () => {
     expect(container.querySelectorAll(".voice-participant")).toHaveLength(1);
   });
 });
+
+// A moderator's server mute or deafen shows on the tile, in the server's colour, as it does in the
+// sidebar; the user's own mute keeps its own.
+describe("the tile's mute mark", () => {
+  it.each([
+    { name: "a server mute", flags: { is_server_muted: true }, byServer: true },
+    { name: "a server deafen", flags: { is_server_deafened: true }, byServer: true },
+    { name: "the user's own mute", flags: { is_muted: true }, byServer: false },
+    { name: "a server mute over the user's own", flags: { is_muted: true, is_server_muted: true }, byServer: true },
+  ])("should mark $name", ({ flags, byServer }) => {
+    useVoiceStore.setState({ voiceStates: { ch: [{ ...state("alice", "Alice"), ...flags }] } });
+
+    render(<VoiceParticipantGrid />);
+
+    const mark = tileOf("Alice").querySelector(".voice-participant-overlay");
+    expect(mark).not.toBeNull();
+    expect(mark?.classList.contains("by-server")).toBe(byServer);
+  });
+});
