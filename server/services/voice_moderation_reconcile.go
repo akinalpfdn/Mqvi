@@ -1,11 +1,9 @@
 package services
 
 import (
-	"context"
 	"log"
 	"slices"
 	"strconv"
-	"time"
 
 	"github.com/livekit/protocol/livekit"
 
@@ -46,9 +44,6 @@ type heldModeration struct {
 	room      roomRef
 	userID    string
 	sfu       sfuModeration
-	// Still allowed to send data: revokeDataSending writes this participant's whole permission from the
-	// session, the mute included, so the mute is not written twice.
-	dataSender bool
 }
 
 // moderationRepair is a participant whose server mute (mute) or deafen (deafen) at the SFU is not the
@@ -71,7 +66,7 @@ func (s *voiceService) staleModerationLocked(held []heldModeration) []moderation
 		if !ok || st.ChannelID != h.channelID {
 			continue
 		}
-		mute := !h.dataSender && ((st.IsServerMuted && h.sfu.micAllowed) || (!st.IsServerMuted && h.sfu.micWithheld))
+		mute := (st.IsServerMuted && h.sfu.micAllowed) || (!st.IsServerMuted && h.sfu.micWithheld)
 		deafen := st.IsServerDeafened != h.sfu.deafened
 		if mute || deafen {
 			repairs = append(repairs, moderationRepair{
@@ -82,45 +77,16 @@ func (s *voiceService) staleModerationLocked(held []heldModeration) []moderation
 	return repairs
 }
 
-// repairModeration writes the session's flags to each participant, read again now, under moderationMu: a
-// moderator's change cannot land between that read and the write and then be overwritten by it. MUST NOT
-// be called under s.mu (permission lookup, LiveKit calls).
-func (s *voiceService) repairModeration(repairs []moderationRepair) {
-	if len(repairs) == 0 {
-		return
-	}
-	s.moderationMu.Lock()
-	defer s.moderationMu.Unlock()
+// moderationRepairRefs logs each repair and names its participant for the writer, which writes the
+// session's flags as they are when it writes.
+func (s *voiceService) moderationRepairRefs(repairs []moderationRepair) []participantRef {
+	refs := make([]participantRef, 0, len(repairs))
 	for _, r := range repairs {
 		log.Printf("[voice] livekit reconcile: moderation repaired user=%s channel=%s mute=%t deafen=%t", r.userID, r.channelID, r.mute, r.deafen)
 		s.logWarn(models.LogCategoryVoice, &r.userID, "livekit reconcile: server mute or deafen not at the SFU, written again", map[string]string{
 			"channel_id": r.channelID, "mute": strconv.FormatBool(r.mute), "deafen": strconv.FormatBool(r.deafen),
 		})
-		if r.mute {
-			s.repairMicPermission(r)
-		}
-		if r.deafen {
-			s.mu.RLock()
-			st, ok := s.states[r.userID]
-			still := ok && st.ChannelID == r.channelID
-			deafened := still && st.IsServerDeafened
-			s.mu.RUnlock()
-			if still {
-				s.writeModerationAtSFU(r.serverID, r.channelID, r.userID, nil, serverDeafenAttributes(deafened))
-			}
-		}
+		refs = append(refs, participantRef{serverID: r.serverID, channelID: r.channelID, identity: r.userID})
 	}
-}
-
-// repairMicPermission writes the permission the session gives (writeChannelPermission builds it from
-// the session's mute and a fresh Speak).
-func (s *voiceService) repairMicPermission(r moderationRepair) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	roomClient, room, err := s.newLiveKitRoomClient(ctx, r.serverID, r.channelID, r.room.instanceID)
-	if err != nil {
-		log.Printf("[voice] livekit reconcile: mute repair skipped channel=%s: %v", r.channelID, err)
-		return
-	}
-	s.writeChannelPermission(ctx, roomClient, room.name, r.channelID, r.userID)
+	return refs
 }

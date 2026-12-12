@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +16,6 @@ import (
 
 	livekit "github.com/livekit/protocol/livekit"
 	lksdk "github.com/livekit/server-sdk-go/v2"
-	"google.golang.org/protobuf/proto"
 )
 
 // orphanGracePeriod is the guaranteed minimum time a user must be offline
@@ -569,46 +567,19 @@ func (s *voiceService) joinedBeforeStart(p *livekit.ParticipantInfo) bool {
 	return joinedMs < s.startedAt.UnixMilli()
 }
 
-// revokeDataSending takes the right to send data from participants who still hold it. Only the server
-// sends data in a channel room (the move hand-over); iOS tells the hand-over apart by its having no
-// sender participant, which is exact only while no member can send. A participant with no state here
-// is revoked too: one on an old token who never joins over the websocket kept the right, renewed with
-// every token LiveKit refreshes. Best-effort: the next sweep tries again. MUST NOT be called under s.mu.
-func (s *voiceService) revokeDataSending(listing roomListing) {
-	serverID, channelID := listing.serverID, listing.channelID
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	roomClient, room, err := s.newLiveKitRoomClient(ctx, serverID, channelID, listing.room.instanceID)
-	if err != nil {
-		log.Printf("[voice] livekit reconcile: data revoke skipped channel=%s: %v", channelID, err)
-		return
-	}
-	for _, identity := range listing.dataSenders {
-		s.writeChannelPermission(ctx, roomClient, room.name, channelID, identity)
-	}
-}
-
-// writeChannelPermission writes the permission userID should have in channelID's room. It is built
-// from the voice state, never copied from LiveKit (a mute set meanwhile would be undone), and checked
-// again after the write: a mute or a permission that changed meanwhile is written again.
-// MUST NOT be called under s.mu (permission lookup, LiveKit call).
-func (s *voiceService) writeChannelPermission(ctx context.Context, roomClient *lksdk.RoomServiceClient, roomName, channelID, userID string) {
-	var written *livekit.ParticipantPermission
-	for attempt := 0; attempt < 2; attempt++ {
-		permission, ok := s.channelPermissionFor(ctx, channelID, userID)
-		if !ok || proto.Equal(permission, written) {
-			return
+// dataSenderRefs names the participants still allowed to send data. Only the server sends data in a
+// channel room (the move hand-over); iOS tells the hand-over apart by its having no sender participant,
+// which is exact only while no member can send. A participant with no state here is written too: one on
+// an old token who never joins over the websocket kept the right, renewed with every token LiveKit
+// refreshes. The writer's permission never grants it; the next sweep tries again on a failure.
+func dataSenderRefs(listings []roomListing) []participantRef {
+	var refs []participantRef
+	for _, listing := range listings {
+		for _, identity := range listing.dataSenders {
+			refs = append(refs, participantRef{serverID: listing.serverID, channelID: listing.channelID, identity: identity})
 		}
-		if _, err := roomClient.UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{
-			Room: roomName, Identity: userID, Permission: permission,
-		}); err != nil {
-			if !isLiveKitNotFound(err) {
-				log.Printf("[voice] permission write failed identity=%s channel=%s: %v", userID, channelID, err)
-			}
-			return
-		}
-		written = permission
 	}
+	return refs
 }
 
 // channelPermissionFor is the participant permission userID should have in channelID's room:
@@ -745,10 +716,7 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 			if inRoom[userID] {
 				present[userID] = true
 				if m, ok := listing.moderation[userID]; ok {
-					held = append(held, heldModeration{
-						serverID: ci.serverID, channelID: channelID, room: listing.room, userID: userID, sfu: m,
-						dataSender: slices.Contains(listing.dataSenders, userID),
-					})
+					held = append(held, heldModeration{serverID: ci.serverID, channelID: channelID, room: listing.room, userID: userID, sfu: m})
 				}
 			} else {
 				absent = append(absent, absentUser{channelID: channelID, serverID: ci.serverID, userID: userID})
@@ -805,17 +773,33 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 
 	s.mu.Unlock()
 
-	// A server mute or deafen the SFU missed (voice_moderation_reconcile.go).
-	s.repairModeration(repairs)
+	// A server mute or deafen the SFU missed (voice_moderation_reconcile.go), and participants still able
+	// to send data, written once each by the participant writer from the session.
+	s.syncParticipants(append(s.moderationRepairRefs(repairs), dataSenderRefs(dataSenders)...))
 
 	// Phase 4: the other direction — in the room, but not in voice here.
 	s.removeUnentitledParticipants(unknown)
 
-	// Last, on its own clock: after a deploy every call in progress is on it, and sharing the listing's
-	// deadline left the rooms after them unlisted for the turn.
-	for _, listing := range dataSenders {
-		s.revokeDataSending(listing)
+}
+
+// syncParticipants has the writer write each participant once and waits for it, on its own clock: after
+// a deploy every call in progress is a data sender, and sharing the listing's deadline left the rooms
+// after them unwritten for the turn. MUST NOT be called under s.mu.
+func (s *voiceService) syncParticipants(refs []participantRef) {
+	if len(refs) == 0 {
+		return
 	}
+	seen := make(map[participantRef]bool, len(refs))
+	unique := refs[:0:0]
+	for _, r := range refs {
+		if !seen[r] {
+			seen[r] = true
+			unique = append(unique, r)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	s.participants.SyncAllWait(ctx, unique)
 }
 
 // roomParticipant is one identity in a channel's LiveKit room.

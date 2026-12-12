@@ -43,22 +43,19 @@ func (s *voiceService) EnforceUserVoicePermissions(userID string) {
 	s.enforceVoicePermissionForParticipant(*state)
 }
 
-// currentServerMuteState reads a user's live server-mute flag under RLock (released before
-// any I/O). Returns stillInVoice=false if they left voice since the enumeration snapshot.
-func (s *voiceService) currentServerMuteState(userID string) (muted bool, stillInVoice bool) {
+// stillInChannel reports whether userID's call is still in channelID (it may have moved or ended since
+// the enumeration snapshot).
+func (s *voiceService) stillInChannel(userID, channelID string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	st, ok := s.states[userID]
-	if !ok {
-		return false, false
-	}
-	return st.IsServerMuted, true
+	return ok && st.ChannelID == channelID
 }
 
 // enforceVoicePermissionForParticipant re-resolves a participant's effective channel
 // permissions (bypassing the cache, since role/member changes don't invalidate it) and
-// applies them at the SFU: no ConnectVoice → disconnect entirely; otherwise re-assert the
-// publish permission (Speak-gated), preserving any active server-mute. Best-effort.
+// applies them at the SFU: no ConnectVoice → disconnect entirely; otherwise the participant writer
+// writes the publish permission (Speak-gated, with the session's current server mute). Best-effort.
 // Each participant gets its own timeout ctx so a large server can't let a shared ctx expire
 // mid-loop and silently skip the tail. Does LiveKit I/O — MUST NOT be called holding s.mu.
 func (s *voiceService) enforceVoicePermissionForParticipant(p models.VoiceState) {
@@ -85,14 +82,10 @@ func (s *voiceService) enforceVoicePermissionForParticipant(p models.VoiceState)
 		return
 	}
 
-	// Retains ConnectVoice — re-assert publish. Read the CURRENT server-mute flag (not the
-	// snapshot p.IsServerMuted): a server-mute an admin applied after the snapshot must not
-	// be clobbered by re-asserting publish with a stale value. Skip if they left voice.
-	muted, stillIn := s.currentServerMuteState(p.UserID)
-	if !stillIn {
+	// Retains ConnectVoice — the writer builds the permission from the session at the moment it writes
+	// (Speak resolved fresh, the current server mute on top), so a mute applied after the snapshot holds.
+	if !s.stillInChannel(p.UserID, p.ChannelID) {
 		return
 	}
-	// Speak gates the mic; an active server-mute still removes the mic on top
-	// (buildServerMutePermission handles both).
-	s.enforceServerMicMuteAtSFU(p.ServerID, p.ChannelID, p.UserID, muted, perms.Has(models.PermSpeak))
+	s.participants.SyncWait(ctx, p.ServerID, p.ChannelID, p.UserID)
 }

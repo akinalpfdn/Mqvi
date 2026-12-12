@@ -5,10 +5,8 @@ package services
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
-	"strings"
 	"time"
 
 	"github.com/akinalp/mqvi/models"
@@ -45,17 +43,22 @@ func (s *voiceService) ModerationTarget(ctx context.Context, actorID, targetID s
 }
 
 // SyncVoiceModeration makes the user's voice session in serverID follow their stored server mute /
-// deafen. Each call reads the row and applies it under moderationMu, so the last call to run applies
-// the latest committed write: a moderator's write is followed by its own call, and a join that read an
-// older row before inserting its session calls again. An unreadable row is an error, not "neither".
+// deafen. Each call reads the row and sets it on the session under moderationMu, so the last call to run
+// sets the latest committed write: a moderator's write is followed by its own call, and a join that read
+// an older row before inserting its session calls again. The SFU write and the broadcast follow outside
+// the lock. An unreadable row is an error, not "neither".
 func (s *voiceService) SyncVoiceModeration(ctx context.Context, serverID, userID string) error {
 	s.moderationMu.Lock()
-	defer s.moderationMu.Unlock()
 	m, err := s.storedModeration(ctx, serverID, userID)
 	if err != nil {
+		s.moderationMu.Unlock()
 		return err
 	}
-	s.applyVoiceModeration(ctx, serverID, userID, m)
+	channelID, changed := s.setVoiceModeration(serverID, userID, m)
+	s.moderationMu.Unlock()
+	if changed {
+		s.publishVoiceModeration(ctx, serverID, channelID, userID)
+	}
 	return nil
 }
 
@@ -71,61 +74,50 @@ func (s *voiceService) storedModeration(ctx context.Context, serverID, userID st
 	return m, nil
 }
 
-// applyVoiceModeration copies the flags onto the user's voice session, if they are in voice in that
-// server and a flag differs: the SFU's mic permission first, then the state update to the channel.
+// applyVoiceModeration sets the flags on the user's voice session and publishes them (SyncVoiceModeration
+// without the store read).
 func (s *voiceService) applyVoiceModeration(ctx context.Context, serverID, userID string, m models.VoiceModeration) {
+	if channelID, changed := s.setVoiceModeration(serverID, userID, m); changed {
+		s.publishVoiceModeration(ctx, serverID, channelID, userID)
+	}
+}
+
+// setVoiceModeration copies the flags onto the user's voice session, if they are in voice in that server
+// and a flag differs; returns the session's channel.
+func (s *voiceService) setVoiceModeration(serverID, userID string, m models.VoiceModeration) (string, bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	state, ok := s.states[userID]
 	if !ok || state.ServerID != serverID ||
 		(state.IsServerMuted == m.ServerMuted && state.IsServerDeafened == m.ServerDeafened) {
-		s.mu.Unlock()
-		return
+		return "", false
 	}
-	muteChanged := state.IsServerMuted != m.ServerMuted
-	deafenChanged := state.IsServerDeafened != m.ServerDeafened
 	state.IsServerMuted = m.ServerMuted
 	state.IsServerDeafened = m.ServerDeafened
+	return state.ChannelID, true
+}
 
-	// Snapshot for use after unlock (broadcast payload + SFU enforcement).
-	channelID := state.ChannelID
-	targetUserID := userID
-	newServerMuted := state.IsServerMuted
+// publishVoiceModeration writes the session's flags to the user's participant, then tells the channel.
+// The participant first: on unmute the mic permission is back before the honest client, told by the
+// broadcast, republishes. The native engines apply a server deafen themselves from their attribute (the
+// page may sleep); browsers from the broadcast. The broadcast is the session as it is once the write is
+// done, so two moderators' changes published in either order end on the latest. MUST NOT be called under s.mu.
+func (s *voiceService) publishVoiceModeration(ctx context.Context, serverID, channelID, userID string) {
+	s.participants.SyncWait(ctx, serverID, channelID, userID)
+
+	s.mu.RLock()
+	state, ok := s.states[userID]
+	if !ok || state.ServerID != serverID || state.ChannelID != channelID {
+		// Left or moved since: their leave or join told the channels, flags included.
+		s.mu.RUnlock()
+		return
+	}
 	broadcast := s.stateUpdateBroadcast(state)
-
-	// The audience is fixed with the state; delivery waits for the SFU below.
 	participants := s.participantsLocked(channelID)
+	s.mu.RUnlock()
 
-	s.mu.Unlock()
-
-	// One participant update for both, BEFORE the broadcast: on unmute the mic permission is back before
-	// the honest client (reacting to the broadcast) republishes. The native engines apply a server deafen
-	// themselves from their attribute (the page may sleep); browsers from the broadcast. LiveKit I/O is
-	// outside s.mu.
-	var permission *livekit.ParticipantPermission
-	if muteChanged {
-		// Fresh resolve (not cached): a role/override change that just revoked the target's
-		// Speak may not have invalidated the cache, and re-asserting publish off a stale
-		// Speak would clobber the live permission enforcement (Phase 46).
-		targetPerms, permErr := s.permResolver.ResolveChannelPermissionsFresh(ctx, targetUserID, channelID)
-		if permErr != nil {
-			// Can't determine the target's publish baseline — skip SFU enforcement rather
-			// than risk locking out (unmute) or over-granting (mute). Falls back to the
-			// flag broadcast, which honest clients still honor; the reconciliation sweep retries.
-			s.logError(models.LogCategoryVoice, &targetUserID, "ApplyVoiceModeration: target permission resolve failed; SFU mute enforcement skipped", map[string]string{
-				"channel_id": channelID, "error": permErr.Error(),
-			})
-		} else {
-			permission = buildServerMutePermission(newServerMuted, targetPerms.Has(models.PermSpeak))
-		}
-	}
-	var attributes map[string]string
-	if deafenChanged {
-		attributes = serverDeafenAttributes(m.ServerDeafened)
-	}
-	s.writeModerationAtSFU(serverID, channelID, targetUserID, permission, attributes)
-
-	// Queued after the SFU call, outside s.mu, so a later event for this user can be delivered first;
-	// the client applies "update" only to a user it still has, so a stale one after a leave is a no-op.
+	// Queued outside s.mu, so a later event for this user can be delivered first; the client applies
+	// "update" only to a user it still has, so a stale one after a leave is a no-op.
 	s.egress.channelEvent(serverID, channelID, participants, ws.Event{Op: ws.OpVoiceStateUpdate, Data: broadcast})
 }
 
@@ -159,31 +151,11 @@ func buildServerMutePermission(muted, canSpeak bool) *livekit.ParticipantPermiss
 	return perm
 }
 
-// Server-mute is a security control ("can't be bypassed"), so a transient SFU error must
-// not silently leave a muted user publishing. We retry the UpdateParticipant a bounded
-// number of times; a "not found" (participant not in the SFU) is NOT retried — reconnect
-// re-enforces it via the token bake (GenerateToken).
-const (
-	sfuMuteMaxAttempts = 3
-	sfuMuteRetryDelay  = 250 * time.Millisecond
-)
-
 // serverDeafenedAttribute marks a participant the server keeps deafened (voice_moderation). Only the server
 // writes participant attributes (tokens grant no CanUpdateOwnMetadata); the native engines read their own
 // and silence remote audio while it is "1", so a lift reaches them while the page sleeps. The same key is
 // SERVER_DEAFENED_ATTRIBUTE in VoiceEngine.kt and serverDeafenedAttribute in NativeVoicePlugin.swift.
 const serverDeafenedAttribute = "mqvi.server_deafened"
-
-// enforceServerMicMuteAtSFU applies (or lifts) a server-mute at the SFU by updating the
-// participant's publish permission. A non-cooperating client cannot bypass it: revoking
-// the microphone source unpublishes any live mic track and blocks republishing.
-// Best-effort with bounded retry: errors are logged, not propagated. MUST NOT be called under mu.Lock.
-func (s *voiceService) enforceServerMicMuteAtSFU(serverID, channelID, userID string, muted, canSpeak bool) {
-	s.updateParticipantAtSFU(serverID, channelID, userID, "serverMute", fmt.Sprintf("micMuted=%v", muted),
-		func(roomName string) *livekit.UpdateParticipantRequest {
-			return &livekit.UpdateParticipantRequest{Room: roomName, Identity: userID, Permission: buildServerMutePermission(muted, canSpeak)}
-		})
-}
 
 // serverDeafenAttributes sets (or, empty, deletes in LiveKit) serverDeafenedAttribute.
 func serverDeafenAttributes(deafened bool) map[string]string {
@@ -192,71 +164,6 @@ func serverDeafenAttributes(deafened bool) map[string]string {
 		value = "1"
 	}
 	return map[string]string{serverDeafenedAttribute: value}
-}
-
-// writeModerationAtSFU sends a moderation change as one participant update, so the mic permission (nil:
-// unchanged) and the deafen attribute (nil: unchanged) land together. Best-effort like the mute; the next
-// token carries the flags and the reconciliation sweep repairs a write that did not land.
-// MUST NOT be called under mu.Lock.
-func (s *voiceService) writeModerationAtSFU(serverID, channelID, userID string, permission *livekit.ParticipantPermission, attributes map[string]string) {
-	if permission == nil && attributes == nil {
-		return
-	}
-	detail := fmt.Sprintf("permission=%t attributes=%v", permission != nil, attributes)
-	s.updateParticipantAtSFU(serverID, channelID, userID, "serverModeration", detail,
-		func(roomName string) *livekit.UpdateParticipantRequest {
-			return &livekit.UpdateParticipantRequest{Room: roomName, Identity: userID, Permission: permission, Attributes: attributes}
-		})
-}
-
-// updateParticipantAtSFU sends one participant update to the channel's room with bounded retry. A channel
-// with no room yet, or a participant not in it, is skipped: a token minted after the change carries it, and
-// the reconciliation sweep repairs one minted before (voice_moderation_reconcile.go).
-// MUST NOT be called under mu.Lock.
-func (s *voiceService) updateParticipantAtSFU(serverID, channelID, userID, label, detail string, build func(roomName string) *livekit.UpdateParticipantRequest) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	roomClient, room, err := s.newLiveKitRoomClient(ctx, serverID, channelID, "")
-	if errors.Is(err, errChannelNotBound) {
-		return
-	}
-	if err != nil {
-		log.Printf("[voice] %s: room client init failed for server %s: %v", label, serverID, err)
-		s.logError(models.LogCategoryVoice, &userID, label+": room client init failed", map[string]string{
-			"server_id": serverID, "channel_id": channelID, "error": err.Error(),
-		})
-		return
-	}
-
-	roomName := room.name
-	req := build(roomName)
-	for attempt := 1; attempt <= sfuMuteMaxAttempts; attempt++ {
-		_, err = roomClient.UpdateParticipant(ctx, req)
-		if err == nil {
-			log.Printf("[voice] %s: user=%s room=%s %s enforced at SFU", label, userID, roomName, detail)
-			return
-		}
-		if strings.Contains(err.Error(), "not_found") || strings.Contains(err.Error(), "not found") {
-			// Participant not connected to the SFU (e.g. WS-joined but LiveKit not up yet). Not retryable;
-			// a newer token carries the state, and the reconciliation sweep repairs an older one.
-			log.Printf("[voice] %s: user=%s room=%s not in SFU (not found)", label, userID, roomName)
-			s.logWarn(models.LogCategoryVoice, &userID, label+": participant not in SFU", map[string]string{
-				"room": roomName, "channel_id": channelID, "detail": detail, "error": err.Error(),
-			})
-			return
-		}
-		if attempt < sfuMuteMaxAttempts {
-			time.Sleep(sfuMuteRetryDelay)
-		}
-	}
-
-	// All attempts failed on a transient error: the flag and broadcast say one thing, the SFU may hold
-	// the old state until the user reconnects (the token carries it). Log loudly.
-	log.Printf("[voice] %s: user=%s room=%s FAILED after %d attempts — %s NOT enforced at SFU: %v", label, userID, roomName, sfuMuteMaxAttempts, detail, err)
-	s.logError(models.LogCategoryVoice, &userID, label+": LiveKit UpdateParticipant failed after retries", map[string]string{
-		"room": roomName, "channel_id": channelID, "detail": detail, "attempts": fmt.Sprintf("%d", sfuMuteMaxAttempts), "error": err.Error(),
-	})
 }
 
 // MoveUser moves a user between voice channels.

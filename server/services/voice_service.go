@@ -240,6 +240,9 @@ type voiceService struct {
 	deferredJoins   map[string]deferredJoin
 	deferredJoinGen uint64
 	joinRetryDelays []time.Duration
+
+	// The one writer of participants' permission and server-deafen attribute (voice_participant_writer.go).
+	participants *participantWriter
 }
 
 func NewVoiceService(
@@ -296,6 +299,7 @@ func NewVoiceService(
 		s.logWarn(models.LogCategoryVoice, nil, message, metadata)
 	})
 	s.egress.retry = s.retryResync
+	s.participants = newParticipantWriter(s, s, s.stopped)
 	return s
 }
 

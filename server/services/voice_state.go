@@ -313,6 +313,10 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		go s.removeParticipantFromLiveKit(oldServerID, oldChannelID, userID, releasedInstance)
 	}
 
+	// The participant as the session says, written now: a token minted before a moderator's change (a
+	// channel switch's) carries the old flags, and that change went to the room being left.
+	s.participants.Sync(serverID, channelID, userID)
+
 	// A moderator's write between the read above and the insert found no session to follow. Read
 	// again now that the session exists; any later write is followed by the moderator's own sync.
 	if fresh, readErr := s.storedModeration(context.Background(), serverID, userID); readErr != nil || fresh != moderation {

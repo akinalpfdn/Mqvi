@@ -3,7 +3,6 @@ package services
 import (
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/livekit/protocol/livekit"
 
@@ -129,9 +128,9 @@ func TestReconcile_ShouldLeaveAMemberWithoutSpeakAlone(t *testing.T) {
 }
 
 // The reported path end to end: the target's token is minted, the moderator deafens while the member is
-// still in A, and the join into B reads the flag that has not changed since — nothing reaches B's room
-// until the sweep.
-func TestReconcile_ShouldRepairADeafenMadeBetweenASwitchsTokenAndItsJoin(t *testing.T) {
+// still in A, and the join into B reads the flag that has not changed since. The join has the writer
+// write B's participant from the session, so the deafen lands without waiting for a sweep.
+func TestJoin_ShouldWriteADeafenMadeBetweenASwitchsTokenAndItsJoin(t *testing.T) {
 	sfu := newHandoverSFU(t)
 	svc := moveSvc(t, sfu)
 	store := newFakeModerationReader()
@@ -151,21 +150,15 @@ func TestReconcile_ShouldRepairADeafenMadeBetweenASwitchsTokenAndItsJoin(t *test
 	if err := joinWithoutApp(svc, "moved", "moved", "moved", "", "ch-b", false, false); err != nil {
 		t.Fatalf("join: %v", err)
 	}
-	if got := sfu.heldBy(roomB, "moved").GetAttributes()[serverDeafenedAttribute]; got == "1" {
-		t.Fatal("the join wrote the attribute: the race this test is about no longer exists as described")
-	}
 
-	svc.sweepLiveKitReconciliation()
-
-	if got := sfu.heldBy(roomB, "moved").GetAttributes()[serverDeafenedAttribute]; got != "1" {
-		t.Fatalf("attribute in B after the sweep %q, want \"1\"", got)
-	}
+	waitFor(t, "the deafen in B", func() bool {
+		return sfu.heldBy(roomB, "moved").GetAttributes()[serverDeafenedAttribute] == "1"
+	})
 }
 
-// A repair read before a moderator's change must not land after it: the repair waits for the moderation
-// lock, then writes the session as it is (review 2026-12-13: a lift written by the moderator was
-// overwritten by the sweep's older "1" for up to a sweep).
-func TestReconcile_ShouldNotOverwriteAModeratorsChangeWithAnOlderRead(t *testing.T) {
+// A repair found by the sweep is written as the session is when it is written: a moderator's lift after
+// the sweep read the room is what lands (review 2026-12-13: the old repair wrote its own earlier read).
+func TestReconcile_ShouldWriteTheSessionAsItIsWhenTheRepairIsWritten(t *testing.T) {
 	sfu := newHandoverSFU(t)
 	svc := moveSvc(t, sfu)
 	roomA := fixedRoomName("srv1", "ch-a")
@@ -174,25 +167,14 @@ func TestReconcile_ShouldNotOverwriteAModeratorsChangeWithAnOlderRead(t *testing
 	svc.mu.RLock()
 	repairs := svc.staleModerationLocked([]heldModeration{{serverID: "srv1", channelID: "ch-a", userID: "moved", sfu: sfuModeration{micAllowed: true}}})
 	svc.mu.RUnlock()
-
-	svc.moderationMu.Lock() // a moderator's sync in progress
-	done := make(chan struct{})
-	go func() {
-		svc.repairModeration(repairs)
-		close(done)
-	}()
-	time.Sleep(50 * time.Millisecond)
-	sfu.mu.Lock()
-	writtenMeanwhile := len(sfu.updates)
-	sfu.mu.Unlock()
-	setSessionFlags(svc, false, false) // the moderator lifts the deafen
-	svc.moderationMu.Unlock()
-	<-done
-
-	if writtenMeanwhile != 0 {
-		t.Fatalf("the repair wrote %d updates while a moderator's sync held the lock", writtenMeanwhile)
+	if len(repairs) != 1 || !repairs[0].deafen {
+		t.Fatalf("repairs %+v, want the deafen", repairs)
 	}
-	if got := sfu.heldBy(roomA, "moved").GetAttributes()[serverDeafenedAttribute]; got == "1" {
-		t.Fatal("the repair wrote the deafen the moderator had lifted")
+
+	setSessionFlags(svc, false, false) // the moderator lifts the deafen before the repair is written
+	svc.syncParticipants(svc.moderationRepairRefs(repairs))
+
+	if got, ok := sfu.heldBy(roomA, "moved").GetAttributes()[serverDeafenedAttribute]; ok {
+		t.Fatalf("the repair wrote %q over the moderator's lift", got)
 	}
 }

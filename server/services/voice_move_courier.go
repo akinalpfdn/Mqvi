@@ -261,9 +261,8 @@ func (s *voiceService) courierStep(c *moveCourier) bool {
 			s.courierRemove(ctx, r, p.userID)
 		}
 		if p.targetRoom.silenced {
-			if roomClient, room, err := s.newLiveKitRoomClient(ctx, p.target.ServerID, p.target.ID, p.targetRoom.instanceID); err == nil {
-				s.writeChannelPermission(ctx, roomClient, room.name, p.target.ID, p.userID)
-			}
+			// The speaking right back, as the session gives it (the participant writer).
+			s.participants.SyncWait(ctx, p.target.ServerID, p.target.ID, p.userID)
 		}
 		return !s.endCourier(c, p.seq)
 	}

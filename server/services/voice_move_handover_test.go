@@ -368,6 +368,11 @@ func moveSvc(t *testing.T, sfu *handoverSFU) *voiceService {
 			t.Fatalf("join %s: %v", u, err)
 		}
 	}
+	// The joins' participant writes are setup: done, and out of what a test counts.
+	svc.participants.waitIdle(t)
+	sfu.mu.Lock()
+	sfu.updates = nil
+	sfu.mu.Unlock()
 	return svc
 }
 

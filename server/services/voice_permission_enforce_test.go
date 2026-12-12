@@ -72,28 +72,22 @@ func TestEnforceUserVoicePermissions_DisconnectsAffectedUser(t *testing.T) {
 	}
 }
 
-// Finding #1 fix: the enforce path must read the CURRENT server-mute flag right before the
-// SFU write, not a value snapshotted at enumeration — otherwise a server-mute an admin
-// applies mid-enforcement gets clobbered (re-asserting publish would re-open the mic).
-func TestCurrentServerMuteState_ReadsLiveNotSnapshot(t *testing.T) {
+// The enforce path writes only for a user still in the channel it enumerated; the permission itself is
+// built by the participant writer from the session at the moment of writing (a server mute applied
+// mid-enforcement holds: TestParticipantWriter_ShouldWriteTheDesireReadAtWriteTime).
+func TestStillInChannel_ReadsTheLiveSession(t *testing.T) {
 	svc, _ := newTimerTestVoiceService(nil, 0)
-	svc.states["u1"] = &models.VoiceState{UserID: "u1", ChannelID: "ch1", ServerID: "srv1", IsServerMuted: true}
+	svc.states["u1"] = &models.VoiceState{UserID: "u1", ChannelID: "ch1", ServerID: "srv1"}
 
-	muted, in := svc.currentServerMuteState("u1")
-	if !in || !muted {
-		t.Fatalf("expected in=true muted=true, got in=%v muted=%v", in, muted)
+	if !svc.stillInChannel("u1", "ch1") {
+		t.Fatal("a user in ch1 must be reported in ch1")
 	}
-
-	// Simulate a concurrent admin unmute landing after a stale snapshot was taken.
-	svc.states["u1"].IsServerMuted = false
-	muted, in = svc.currentServerMuteState("u1")
-	if !in || muted {
-		t.Fatalf("expected the live (updated) value muted=false, got in=%v muted=%v", in, muted)
+	svc.states["u1"].ChannelID = "ch2" // moved since the snapshot
+	if svc.stillInChannel("u1", "ch1") {
+		t.Fatal("a user who moved must not be written in the old channel")
 	}
-
-	// A user who left voice between snapshot and now must report not-in-voice (skip SFU).
-	if _, in := svc.currentServerMuteState("ghost"); in {
-		t.Fatal("a user not in voice must report stillInVoice=false")
+	if svc.stillInChannel("ghost", "ch1") {
+		t.Fatal("a user not in voice must not be written")
 	}
 }
 
