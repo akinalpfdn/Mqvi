@@ -93,10 +93,22 @@ describe("native voice volumes", () => {
     expect(lastGains()?.microphone.alice).toBe(0);
   });
 
-  it("silences everyone when a moderator deafens you", () => {
+  // The native engines silence a moderator's deafen themselves from their participant attribute, so a lift
+  // applies while the page sleeps. Folded in here, the gains they fall back to after a lift would be zero.
+  it("leaves a moderator's deafen to the native engine", () => {
     render(<NativeVoiceStateSync />);
+    const before = lastGains();
 
     act(() => useVoiceStore.setState({ isServerDeafened: true }));
+
+    expect(lastGains()).toEqual(before);
+    expect(before?.fallback).toBeGreaterThan(0);
+  });
+
+  it("still silences everyone when you deafen yourself", () => {
+    render(<NativeVoiceStateSync />);
+
+    act(() => useVoiceStore.setState({ isDeafened: true }));
 
     expect(lastGains()).toEqual({ microphone: { alice: 0 }, screenShare: {}, fallback: 0 });
   });

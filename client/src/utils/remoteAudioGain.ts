@@ -1,8 +1,9 @@
 /**
  * The playout gain of each remote user's audio in channel voice, as VoiceStateManager applies it
  * to the page's LiveKit room: per-user volume times the master volume, and silence while deafened,
- * by yourself or by a moderator (server deafen is enforced only here, never by the SFU).
- * On iOS the native room applies these same numbers.
+ * by yourself or by a moderator (server deafen is enforced by the clients, never by the SFU).
+ * The native rooms (iOS, Android) apply these same numbers, with the moderator's deafen left out: they
+ * read it from their own participant attribute.
  */
 
 export type RemoteAudioGainInputs = {

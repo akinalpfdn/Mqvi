@@ -82,6 +82,7 @@ func (s *voiceService) applyVoiceModeration(ctx context.Context, serverID, userI
 		return
 	}
 	muteChanged := state.IsServerMuted != m.ServerMuted
+	deafenChanged := state.IsServerDeafened != m.ServerDeafened
 	state.IsServerMuted = m.ServerMuted
 	state.IsServerDeafened = m.ServerDeafened
 
@@ -109,8 +110,13 @@ func (s *voiceService) applyVoiceModeration(ctx context.Context, serverID, userI
 
 	s.mu.Unlock()
 
-	// Enforce server-mute at the SFU (only mute is SFU-enforceable; deafen stays
-	// client-side). Runs BEFORE the broadcast so on unmute the mic-publish permission is
+	// The native engines apply a server deafen themselves from their participant attribute (the page
+	// may sleep); browsers from the broadcast.
+	if deafenChanged {
+		s.writeServerDeafenAttribute(serverID, channelID, targetUserID, m.ServerDeafened)
+	}
+
+	// Enforce server-mute at the SFU (deafen is enforced by the clients). Runs BEFORE the broadcast so on unmute the mic-publish permission is
 	// restored before the honest client (reacting to the broadcast) tries to republish.
 	// LiveKit network I/O is outside s.mu.
 	if muteChanged {
@@ -174,48 +180,69 @@ const (
 	sfuMuteRetryDelay  = 250 * time.Millisecond
 )
 
+// serverDeafenedAttribute marks a participant the server keeps deafened (voice_moderation). Only the server
+// writes participant attributes (tokens grant no CanUpdateOwnMetadata); the native engines read their own
+// and silence remote audio while it is "1", so a lift reaches them while the page sleeps.
+const serverDeafenedAttribute = "mqvi.server_deafened"
+
 // enforceServerMicMuteAtSFU applies (or lifts) a server-mute at the SFU by updating the
 // participant's publish permission. A non-cooperating client cannot bypass it: revoking
 // the microphone source unpublishes any live mic track and blocks republishing.
 // Best-effort with bounded retry: errors are logged, not propagated. MUST NOT be called under mu.Lock.
 func (s *voiceService) enforceServerMicMuteAtSFU(serverID, channelID, userID string, muted, canSpeak bool) {
+	s.updateParticipantAtSFU(serverID, channelID, userID, "serverMute", fmt.Sprintf("micMuted=%v", muted),
+		func(roomName string) *livekit.UpdateParticipantRequest {
+			return &livekit.UpdateParticipantRequest{Room: roomName, Identity: userID, Permission: buildServerMutePermission(muted, canSpeak)}
+		})
+}
+
+// writeServerDeafenAttribute sets (or clears) serverDeafenedAttribute on the user's participant. An empty
+// value deletes an attribute in LiveKit. Best-effort like the mute; the next token carries the flag.
+// MUST NOT be called under mu.Lock.
+func (s *voiceService) writeServerDeafenAttribute(serverID, channelID, userID string, deafened bool) {
+	value := ""
+	if deafened {
+		value = "1"
+	}
+	s.updateParticipantAtSFU(serverID, channelID, userID, "serverDeafen", fmt.Sprintf("deafened=%v", deafened),
+		func(roomName string) *livekit.UpdateParticipantRequest {
+			return &livekit.UpdateParticipantRequest{Room: roomName, Identity: userID, Attributes: map[string]string{serverDeafenedAttribute: value}}
+		})
+}
+
+// updateParticipantAtSFU sends one participant update to the channel's room with bounded retry. A channel
+// with no room yet, or a participant not in it, is skipped: the token they connect with carries the state.
+// MUST NOT be called under mu.Lock.
+func (s *voiceService) updateParticipantAtSFU(serverID, channelID, userID, label, detail string, build func(roomName string) *livekit.UpdateParticipantRequest) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	roomClient, room, err := s.newLiveKitRoomClient(ctx, serverID, channelID, "")
 	if errors.Is(err, errChannelNotBound) {
-		// No room to enforce against yet. Safe to skip rather than log an error: GenerateToken bakes
-		// a server mute into the publish grant, so the token this user needs before they can be in
-		// any room will carry it (see the server-mute durability block there).
 		return
 	}
 	if err != nil {
-		log.Printf("[voice] serverMute: room client init failed for server %s: %v", serverID, err)
-		s.logError(models.LogCategoryVoice, &userID, "serverMute: room client init failed", map[string]string{
+		log.Printf("[voice] %s: room client init failed for server %s: %v", label, serverID, err)
+		s.logError(models.LogCategoryVoice, &userID, label+": room client init failed", map[string]string{
 			"server_id": serverID, "channel_id": channelID, "error": err.Error(),
 		})
 		return
 	}
 
 	roomName := room.name
-	req := &livekit.UpdateParticipantRequest{
-		Room:       roomName,
-		Identity:   userID,
-		Permission: buildServerMutePermission(muted, canSpeak),
-	}
-
+	req := build(roomName)
 	for attempt := 1; attempt <= sfuMuteMaxAttempts; attempt++ {
 		_, err = roomClient.UpdateParticipant(ctx, req)
 		if err == nil {
-			log.Printf("[voice] serverMute: user=%s room=%s micMuted=%v enforced at SFU", userID, roomName, muted)
+			log.Printf("[voice] %s: user=%s room=%s %s enforced at SFU", label, userID, roomName, detail)
 			return
 		}
 		if strings.Contains(err.Error(), "not_found") || strings.Contains(err.Error(), "not found") {
 			// Participant not connected to the SFU (e.g. WS-joined but LiveKit not up yet).
-			// Not retryable; a reconnect re-enforces via the token bake.
-			log.Printf("[voice] serverMute: user=%s room=%s not in SFU (not found)", userID, roomName)
-			s.logWarn(models.LogCategoryVoice, &userID, "serverMute: participant not in SFU", map[string]string{
-				"room": roomName, "channel_id": channelID, "muted": fmt.Sprintf("%v", muted), "error": err.Error(),
+			// Not retryable; the token they connect with carries the state.
+			log.Printf("[voice] %s: user=%s room=%s not in SFU (not found)", label, userID, roomName)
+			s.logWarn(models.LogCategoryVoice, &userID, label+": participant not in SFU", map[string]string{
+				"room": roomName, "channel_id": channelID, "detail": detail, "error": err.Error(),
 			})
 			return
 		}
@@ -224,11 +251,11 @@ func (s *voiceService) enforceServerMicMuteAtSFU(serverID, channelID, userID str
 		}
 	}
 
-	// All attempts failed on a transient error: the mute flag/broadcast say muted but the
-	// SFU may still let the mic through until the user reconnects (token bake). Log loudly.
-	log.Printf("[voice] serverMute: user=%s room=%s FAILED after %d attempts — mic-mute NOT enforced at SFU: %v", userID, roomName, sfuMuteMaxAttempts, err)
-	s.logError(models.LogCategoryVoice, &userID, "serverMute: LiveKit UpdateParticipant failed after retries", map[string]string{
-		"room": roomName, "channel_id": channelID, "muted": fmt.Sprintf("%v", muted), "attempts": fmt.Sprintf("%d", sfuMuteMaxAttempts), "error": err.Error(),
+	// All attempts failed on a transient error: the flag and broadcast say one thing, the SFU may hold
+	// the old state until the user reconnects (the token carries it). Log loudly.
+	log.Printf("[voice] %s: user=%s room=%s FAILED after %d attempts — %s NOT enforced at SFU: %v", label, userID, roomName, sfuMuteMaxAttempts, detail, err)
+	s.logError(models.LogCategoryVoice, &userID, label+": LiveKit UpdateParticipant failed after retries", map[string]string{
+		"room": roomName, "channel_id": channelID, "detail": detail, "attempts": fmt.Sprintf("%d", sfuMuteMaxAttempts), "error": err.Error(),
 	})
 }
 

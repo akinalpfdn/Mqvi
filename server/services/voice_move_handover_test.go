@@ -121,7 +121,9 @@ func (f *handoverSFU) serve(t *testing.T) func(http.ResponseWriter, *http.Reques
 			if f.silenced == nil {
 				f.silenced = map[string]bool{}
 			}
-			f.silenced[in.Room] = !in.GetPermission().GetCanPublish()
+			if in.Permission != nil { // as LiveKit: an update without a permission (attributes only) leaves it
+				f.silenced[in.Room] = !in.GetPermission().GetCanPublish()
+			}
 			reply(w, &livekit.ParticipantInfo{Identity: in.Identity})
 		case strings.HasSuffix(req.URL.Path, "/RemoveParticipant"):
 			in := &livekit.RoomParticipantIdentity{}

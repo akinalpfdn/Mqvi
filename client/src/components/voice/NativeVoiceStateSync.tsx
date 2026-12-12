@@ -1,7 +1,9 @@
 /**
  * NativeVoiceStateSync — the mobile apps' counterpart of VoiceStateManager's volume sync. Voice runs in the
- * native room there, so per-user volume, local mute, master volume and a moderator's deafen reach
- * it through the plugin, as the same gains the page's LiveKit room gets everywhere else; noise
+ * native room there, so per-user volume, local mute, master volume and the user's own deafen reach
+ * it through the plugin, as the same gains the page's LiveKit room gets everywhere else. A moderator's
+ * deafen is not folded in: the native engines read it from their participant attribute, so a lift
+ * applies while this page sleeps, and folded here the gains they fall back to would still be zero. Noise
  * reduction, mic sensitivity and input volume reach its mic chain; the shares being watched decide
  * what it receives. The ping in the user bar and the room's published shares come back the other way.
  */
@@ -25,7 +27,6 @@ function NativeVoiceStateSync() {
   const screenShareVolumes = useVoiceStore((s) => s.screenShareVolumes);
   const masterVolume = useVoiceStore((s) => s.masterVolume);
   const isDeafened = useVoiceStore((s) => s.isDeafened);
-  const isServerDeafened = useVoiceStore((s) => s.isServerDeafened);
   const noiseReductionMode = useVoiceStore((s) => s.noiseReductionMode);
   const micSensitivity = useVoiceStore((s) => s.micSensitivity);
   const inputVolume = useVoiceStore((s) => s.inputVolume);
@@ -53,11 +54,11 @@ function NativeVoiceStateSync() {
   }, [noiseReductionMode, micSensitivity, inputVolume]);
 
   useEffect(() => {
-    const gains = remoteAudioGains({ userVolumes, screenShareVolumes, masterVolume, isDeafened, isServerDeafened });
+    const gains = remoteAudioGains({ userVolumes, screenShareVolumes, masterVolume, isDeafened, isServerDeafened: false });
     nativeVoiceSetRemoteVolumes(gains).catch((err: unknown) => {
       console.error("[NativeVoiceStateSync] setRemoteVolumes failed:", err);
     });
-  }, [userVolumes, screenShareVolumes, masterVolume, isDeafened, isServerDeafened]);
+  }, [userVolumes, screenShareVolumes, masterVolume, isDeafened]);
 
   useEffect(() => {
     nativeVoiceSetWatchedScreenShares(Object.keys(watchingScreenShares)).catch((err: unknown) => {

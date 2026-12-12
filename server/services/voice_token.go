@@ -166,9 +166,17 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 		SetIdentity(userID).
 		SetName(participantName).
 		SetValidFor(24 * time.Hour)
+	attributes := map[string]string{}
 	if !mayEnterVoice(effectivePerms) {
 		// Reaching here without voice access means the user was moved here.
-		at.SetAttributes(map[string]string{movedInAttribute: "1"})
+		attributes[movedInAttribute] = "1"
+	}
+	if moderation.ServerDeafened {
+		// The native engines silence remote audio from this themselves, even while the page sleeps.
+		attributes[serverDeafenedAttribute] = "1"
+	}
+	if len(attributes) > 0 {
+		at.SetAttributes(attributes)
 	}
 
 	token, err := at.ToJWT()
