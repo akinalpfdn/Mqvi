@@ -17,7 +17,7 @@ func TestApplyVoiceModeration_ShouldUpdateASessionInThatServer(t *testing.T) {
 	h.join("member", openCh)
 	h.log.reset()
 
-	h.svc.ApplyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
+	h.svc.applyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
 
 	if st := h.svc.GetUserVoiceState("insider"); st == nil || !st.IsServerDeafened || st.IsServerMuted {
 		t.Fatalf("session %+v, want server deafened only", st)
@@ -30,7 +30,7 @@ func TestApplyVoiceModeration_ShouldLeaveASessionInAnotherServerAlone(t *testing
 	h.join("insider", otherCh)
 	h.log.reset()
 
-	h.svc.ApplyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
+	h.svc.applyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
 
 	if st := h.svc.GetUserVoiceState("insider"); st == nil || st.IsServerDeafened {
 		t.Fatalf("a flag of %s reached a session in %s: %+v", audServer, otherSrv, st)
@@ -44,10 +44,10 @@ func TestApplyVoiceModeration_ShouldSayNothingWhenNothingChanges(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.join("insider", openCh)
 	h.join("member", openCh)
-	h.svc.ApplyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
+	h.svc.applyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
 	h.log.reset()
 
-	h.svc.ApplyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
+	h.svc.applyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
 
 	if got := h.log.to("member"); len(got) != 0 {
 		t.Fatalf("member got %s for a flag that did not change", opsOf(got))
@@ -59,7 +59,7 @@ func TestApplyVoiceModeration_ShouldDoNothingForSomeoneNotInVoice(t *testing.T) 
 	h.join("member", openCh)
 	h.log.reset()
 
-	h.svc.ApplyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
+	h.svc.applyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
 
 	if st := h.svc.GetUserVoiceState("insider"); st != nil {
 		t.Fatalf("a session appeared: %+v", st)

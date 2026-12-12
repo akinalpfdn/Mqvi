@@ -269,6 +269,8 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 	dmUploadService := services.NewDMUploadService(repos.DM, uploadPipeline, cfg.Upload.MaxSize)
 	reactionService := services.NewReactionService(repos.Reaction, repos.Message, repos.Channel, hub, channelPermService)
 	serverMuteService := services.NewServerMuteService(repos.ServerMute)
+	// Every join, token and permission rebuild reads the stored flags; without this the voice service sees none.
+	voiceService.SetVoiceModerationReader(repos.VoiceModeration)
 	voiceModerationService := services.NewVoiceModerationService(repos.VoiceModeration, repos.Role, repos.Server, voiceService, hub)
 	channelMuteService := services.NewChannelMuteService(repos.ChannelMute)
 	reportService := services.NewReportService(repos.Report, repos.ServerReport, repos.User, repos.Server, repos.Message, repos.DM, repos.VoiceMessage, channelPermService, voiceService, urlSigner, emailSender)

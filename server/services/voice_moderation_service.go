@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"sync"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
@@ -27,7 +26,12 @@ type VoiceModerationService interface {
 // voiceModerationSessions is the voice service as moderation needs it.
 type voiceModerationSessions interface {
 	ModerationTarget(ctx context.Context, actorID, targetID string) (string, error)
-	ApplyVoiceModeration(ctx context.Context, serverID, userID string, m models.VoiceModeration)
+	SyncVoiceModeration(ctx context.Context, serverID, userID string) error
+}
+
+// voiceModerationReader is the store as the voice service reads it.
+type voiceModerationReader interface {
+	Get(ctx context.Context, serverID, userID string) (models.VoiceModeration, error)
 }
 
 type voiceModerationStore interface {
@@ -53,10 +57,6 @@ type voiceModerationService struct {
 	members  memberChecker
 	sessions voiceModerationSessions
 	hub      serverBroadcaster
-
-	// Serializes write + apply: two moderators acting at once must leave the session as the last
-	// stored write, not as whichever apply ran last. Moderation is rare; one lock is enough.
-	mu sync.Mutex
 }
 
 func NewVoiceModerationService(store voiceModerationStore, roles memberRolesGetter, members memberChecker,
@@ -72,14 +72,13 @@ func (s *voiceModerationService) Set(ctx context.Context, serverID, actorID, tar
 		return models.VoiceModeration{}, err
 	}
 
-	s.mu.Lock()
 	stored, err := s.store.Set(ctx, serverID, targetID, actorID, change)
 	if err != nil {
-		s.mu.Unlock()
 		return models.VoiceModeration{}, fmt.Errorf("store voice moderation: %w", err)
 	}
-	s.sessions.ApplyVoiceModeration(ctx, serverID, targetID, stored)
-	s.mu.Unlock()
+	// The session re-reads the row rather than taking stored: with two moderators acting at once the
+	// later read wins, whatever order these calls finish in (SyncVoiceModeration).
+	syncErr := s.sessions.SyncVoiceModeration(ctx, serverID, targetID)
 
 	s.hub.BroadcastToServer(serverID, ws.Event{
 		Op: ws.OpVoiceModerationUpdate,
@@ -90,6 +89,10 @@ func (s *voiceModerationService) Set(ctx context.Context, serverID, actorID, tar
 	})
 	log.Printf("[voice] %s set voice moderation of %s in %s: muted=%v deafened=%v",
 		actorID, targetID, serverID, stored.ServerMuted, stored.ServerDeafened)
+	if syncErr != nil {
+		// Stored and announced; the live session did not follow. Setting it again is safe.
+		return stored, fmt.Errorf("voice moderation stored but not applied to the voice session: %w", syncErr)
+	}
 	return stored, nil
 }
 

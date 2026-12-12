@@ -21,7 +21,7 @@ func TestReassert_KeepsTheSessionAndTellsNoOne(t *testing.T) {
 	if err := updateWithoutApp(h.svc, "insider", &muted, &deafened, &streaming, &quality); err != nil {
 		t.Fatal(err)
 	}
-	h.svc.ApplyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
+	h.svc.applyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
 	// Set directly: a server mute also asks the SFU to mute, which is not under test here.
 	h.svc.mu.Lock()
 	h.svc.states["insider"].IsServerMuted = true

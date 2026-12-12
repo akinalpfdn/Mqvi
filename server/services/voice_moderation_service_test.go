@@ -65,22 +65,19 @@ type fakeModerationSessions struct {
 	mu        sync.Mutex
 	targetSrv string
 	targetErr error
-	applied   map[string]models.VoiceModeration // serverID:userID, last applied
-	applies   int
+	syncErr   error
+	synced    []string // serverID:userID per SyncVoiceModeration call
 }
 
 func (f *fakeModerationSessions) ModerationTarget(context.Context, string, string) (string, error) {
 	return f.targetSrv, f.targetErr
 }
 
-func (f *fakeModerationSessions) ApplyVoiceModeration(_ context.Context, serverID, userID string, m models.VoiceModeration) {
+func (f *fakeModerationSessions) SyncVoiceModeration(_ context.Context, serverID, userID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.applied == nil {
-		f.applied = map[string]models.VoiceModeration{}
-	}
-	f.applied[serverID+":"+userID] = m
-	f.applies++
+	f.synced = append(f.synced, serverID+":"+userID)
+	return f.syncErr
 }
 
 type fakeServerHub struct {
@@ -172,8 +169,8 @@ func TestVoiceModeration_ShouldRefuse(t *testing.T) {
 			if !errors.Is(err, tt.wantKind) {
 				t.Fatalf("err = %v, want %v", err, tt.wantKind)
 			}
-			if store.writes != 0 || sessions.applies != 0 || len(hub.events) != 0 {
-				t.Fatalf("refused, yet %d writes, %d applies, %d events", store.writes, sessions.applies, len(hub.events))
+			if store.writes != 0 || len(sessions.synced) != 0 || len(hub.events) != 0 {
+				t.Fatalf("refused, yet %d writes, %d syncs, %d events", store.writes, len(sessions.synced), len(hub.events))
 			}
 		})
 	}
@@ -210,12 +207,12 @@ func TestVoiceModeration_ShouldApply(t *testing.T) {
 				}
 			}
 
-			// Assert: stored, applied to the session as stored, announced to the server as stored.
+			// Assert: stored, the session told to follow the row after each write, announced as stored.
 			if got != tt.want || store.row(modServer, tt.target) != tt.want {
 				t.Fatalf("returned %+v, stored %+v, want %+v", got, store.row(modServer, tt.target), tt.want)
 			}
-			if applied := sessions.applied[modServer+":"+tt.target]; applied != tt.want {
-				t.Fatalf("session got %+v, want %+v", applied, tt.want)
+			if n := len(sessions.synced); n != len(tt.steps) || sessions.synced[n-1] != modServer+":"+tt.target {
+				t.Fatalf("session syncs %v, want one per write for %s", sessions.synced, tt.target)
 			}
 			last := hub.events[len(hub.events)-1]
 			data, ok := last.Data.(ws.VoiceModerationUpdateData)
@@ -257,24 +254,18 @@ func TestVoiceModeration_SetInVoice(t *testing.T) {
 	})
 }
 
-// Two moderators toggling at once: whatever order the writes land in, the session must end as the
-// last stored row, never as an older one applied late.
-func TestVoiceModeration_ShouldLeaveTheSessionAsTheLastStoredWrite(t *testing.T) {
-	svc, store, sessions, _ := moderationFixture()
+// A session that could not follow is reported, but the write stands and the server is told: setting it
+// again is safe, and members' lists must not show a flag the store no longer holds.
+func TestVoiceModeration_ShouldReportASessionThatDidNotFollow(t *testing.T) {
+	svc, store, sessions, hub := moderationFixture()
+	sessions.syncErr = errors.New("database is locked")
 
-	var wg sync.WaitGroup
-	for i := 0; i < 200; i++ {
-		wg.Add(1)
-		go func(on bool) {
-			defer wg.Done()
-			if _, err := svc.Set(context.Background(), modServer, "mod", "member", mute(on)); err != nil {
-				t.Errorf("Set: %v", err)
-			}
-		}(i%2 == 0)
+	_, err := svc.Set(context.Background(), modServer, "mod", "member", mute(true))
+
+	if err == nil {
+		t.Fatal("a session that did not follow was reported as applied")
 	}
-	wg.Wait()
-
-	if stored, applied := store.row(modServer, "member"), sessions.applied[modServer+":member"]; stored != applied {
-		t.Fatalf("session %+v diverged from the stored row %+v", applied, stored)
+	if !store.row(modServer, "member").ServerMuted || len(hub.events) != 1 {
+		t.Fatalf("stored %+v, %d events; want stored and announced", store.row(modServer, "member"), len(hub.events))
 	}
 }

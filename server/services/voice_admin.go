@@ -44,10 +44,36 @@ func (s *voiceService) ModerationTarget(ctx context.Context, actorID, targetID s
 	return serverID, nil
 }
 
-// ApplyVoiceModeration copies a member's stored server mute / deafen onto their voice session, if
-// they are in voice in that server and a flag differs: the SFU's mic permission first, then the state
-// update to the channel. The stored row is the source of truth; this only follows it.
-func (s *voiceService) ApplyVoiceModeration(ctx context.Context, serverID, userID string, m models.VoiceModeration) {
+// SyncVoiceModeration makes the user's voice session in serverID follow their stored server mute /
+// deafen. Each call reads the row and applies it under moderationMu, so the last call to run applies
+// the latest committed write: a moderator's write is followed by its own call, and a join that read an
+// older row before inserting its session calls again. An unreadable row is an error, not "neither".
+func (s *voiceService) SyncVoiceModeration(ctx context.Context, serverID, userID string) error {
+	s.moderationMu.Lock()
+	defer s.moderationMu.Unlock()
+	m, err := s.storedModeration(ctx, serverID, userID)
+	if err != nil {
+		return err
+	}
+	s.applyVoiceModeration(ctx, serverID, userID, m)
+	return nil
+}
+
+// storedModeration reads the user's flags in serverID; the zero value when no store is wired (tests).
+func (s *voiceService) storedModeration(ctx context.Context, serverID, userID string) (models.VoiceModeration, error) {
+	if s.moderation == nil {
+		return models.VoiceModeration{}, nil
+	}
+	m, err := s.moderation.Get(ctx, serverID, userID)
+	if err != nil {
+		return models.VoiceModeration{}, fmt.Errorf("read voice moderation of %s in %s: %w", userID, serverID, err)
+	}
+	return m, nil
+}
+
+// applyVoiceModeration copies the flags onto the user's voice session, if they are in voice in that
+// server and a flag differs: the SFU's mic permission first, then the state update to the channel.
+func (s *voiceService) applyVoiceModeration(ctx context.Context, serverID, userID string, m models.VoiceModeration) {
 	s.mu.Lock()
 	state, ok := s.states[userID]
 	if !ok || state.ServerID != serverID ||

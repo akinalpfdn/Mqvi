@@ -803,46 +803,41 @@ func TestMoveHandover_NoMemberMaySendDataInAChannelRoom(t *testing.T) {
 	}
 }
 
-// A server mute belongs to the call in its channel: a join elsewhere starts unmuted. A switch takes
-// the target's token while still in the old channel, and the old mute baked into it left the user
-// silent in the new channel while every client showed them unmuted.
-func TestVoiceToken_KeepsAServerMuteToItsOwnChannel(t *testing.T) {
+// A server mute is the member's in the whole server, stored until lifted (voice_moderation): a token for
+// any of its channels leaves the microphone out. The bug this once guarded against — a switch's token
+// carrying a mute while every client showed the user unmuted — cannot recur: the session in the new
+// channel reads the same row (TestJoin_ShouldCarryTheStoredFlags, "a switch within the server").
+func TestVoiceToken_CarriesTheStoredServerMuteInEveryChannelOfTheServer(t *testing.T) {
 	sfu := newHandoverSFU(t)
 	svc := moveSvc(t, sfu)
-	svc.mu.Lock()
-	svc.states["moved"].IsServerMuted = true
-	svc.mu.Unlock()
+	store := newFakeModerationReader()
+	store.set("srv1", "moved", models.VoiceModeration{ServerMuted: true})
+	svc.SetVoiceModerationReader(store)
 
-	elsewhere, err := svc.GenerateToken(context.Background(), "moved", "moved", "moved", "ch-b")
-	if err != nil {
-		t.Fatalf("token for B: %v", err)
-	}
-	if sources := tokenClaims(t, elsewhere.Token).Video.CanPublishSources; len(sources) != 0 {
-		t.Errorf("token for another channel carries the mute: sources %v", sources)
-	}
-
-	same, err := svc.GenerateToken(context.Background(), "moved", "moved", "moved", "ch-a")
-	if err != nil {
-		t.Fatalf("token for A: %v", err)
-	}
-	for _, source := range tokenClaims(t, same.Token).Video.CanPublishSources {
-		if source == "microphone" {
-			t.Fatal("the muted channel's token lets the microphone publish")
+	for _, channelID := range []string{"ch-a", "ch-b"} {
+		resp, err := svc.GenerateToken(context.Background(), "moved", "moved", "moved", channelID)
+		if err != nil {
+			t.Fatalf("token for %s: %v", channelID, err)
 		}
-	}
-	if len(tokenClaims(t, same.Token).Video.CanPublishSources) == 0 {
-		t.Fatal("the muted channel's token carries no mute")
+		sources := tokenClaims(t, resp.Token).Video.CanPublishSources
+		if len(sources) == 0 {
+			t.Fatalf("the token for %s carries no mute", channelID)
+		}
+		for _, source := range sources {
+			if source == "microphone" {
+				t.Fatalf("the token for %s lets the microphone publish", channelID)
+			}
+		}
 	}
 }
 
-// A server-muted user who is moved keeps the mute in the hand-over's token: it is minted for the move the
-// call is now in.
+// A server-muted user who is moved keeps the mute in the hand-over's token: it reads the stored row.
 func TestMoveHandover_CarriesTheServerMuteIntoTheTarget(t *testing.T) {
 	sfu := newHandoverSFU(t)
 	svc := moveSvc(t, sfu)
-	svc.mu.Lock()
-	svc.states["moved"].IsServerMuted = true
-	svc.mu.Unlock()
+	store := newFakeModerationReader()
+	store.set("srv1", "moved", models.VoiceModeration{ServerMuted: true})
+	svc.SetVoiceModerationReader(store)
 
 	move(t, svc, "ch-b")
 	waitFor(t, "the hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })

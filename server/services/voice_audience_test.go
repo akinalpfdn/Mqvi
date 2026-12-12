@@ -263,7 +263,7 @@ func TestHiddenVoice_AdminMuteStaysInside(t *testing.T) {
 	h.log.reset()
 
 	// Deafen only: a mute would also call the SFU, which is not under test here.
-	h.svc.ApplyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
+	h.svc.applyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
 
 	h.requireReceived("insider", ws.OpVoiceStateUpdate, "update", hiddenCh)
 	h.requireReceived("admin", ws.OpVoiceStateUpdate, "update", hiddenCh)
