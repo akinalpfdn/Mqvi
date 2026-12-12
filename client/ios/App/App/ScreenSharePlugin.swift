@@ -37,11 +37,13 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             let room = Room(delegate: self)
             self.room = room
             do {
-                // Configure for screen share — broadcast capture mode (ReplayKit extension)
+                // Broadcast capture through the ReplayKit extension on every iOS. On iOS 27 the SDK would
+                // otherwise capture in-process with ScreenCaptureKit instead (DECISIONS.md, 2026-12-12).
                 let roomOptions = RoomOptions(
                     defaultScreenShareCaptureOptions: ScreenShareCaptureOptions(
                         appAudio: true,
-                        useBroadcastExtension: true
+                        useBroadcastExtension: true,
+                        useScreenCaptureKit: false
                     )
                 )
 
