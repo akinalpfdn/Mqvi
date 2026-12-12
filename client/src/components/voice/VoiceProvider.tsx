@@ -29,24 +29,44 @@ installMicTrace();
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { decideAfterVoiceDropOwned, type VoiceDropAction } from "../../stores/shared/voiceDropDecision";
-import { followVoiceMove } from "../../stores/shared/voiceMove";
+import { adoptNativeVoiceMove, followVoiceMove, nativeVoiceMoveFailed } from "../../stores/shared/voiceMove";
 import { installMicTrace } from "../../audio/micTrace";
 import { reassertIntent, sendVoiceJoin } from "../../stores/shared/voiceJoin";
 import { announceVoiceLeave } from "../../stores/shared/voiceLeaveOutbox";
 import { RejoinBudget, REJOIN_WINDOW_MS, retryWhileOffline } from "../../stores/shared/voiceRejoin";
 import { useToastStore } from "../../stores/toastStore";
 import { useTranslation } from "react-i18next";
-import { usesNativeVoice, nativeVoiceConnect, onNativeVoiceActiveSpeakers, onNativeVoiceDisconnected } from "../../utils/nativePlugins";
+import {
+  usesNativeVoice,
+  nativeVoiceConnect,
+  onNativeVoiceActiveSpeakers,
+  onNativeVoiceDisconnected,
+  onNativeVoiceMoved,
+  onNativeVoiceMoveFailed,
+  onNativeVoiceEndedBySystem,
+  onNativeVoiceMutedBySystem,
+  isNativeVoiceReplaced,
+} from "../../utils/nativePlugins";
 import { VOICE_CONNECT_FAILURE, watchVoiceConnect, type VoiceConnectWatch } from "../../utils/voiceConnectWatch";
 import { errorReporting } from "../../errorReporting";
 import VoiceStateManager from "./VoiceStateManager";
 import NativeVoiceStateSync from "./NativeVoiceStateSync";
+import VoiceRoomControlBridge from "./VoiceRoomControlBridge";
 import PhoneScreenShareSync from "./PhoneScreenShareSync";
 import { isCapacitor } from "../../utils/constants";
 
 /** Re-registers this app's call after a drop: never takes a call another app of the user holds. */
 function sendReassert(channelId: string) {
   sendVoiceJoin(useVoiceStore.getState()._wsSend, channelId, reassertIntent());
+}
+
+/** The system call screen's mute: the app's switch follows it, and the server is told, as a tap on the mic would. */
+function followSystemMute(muted: boolean) {
+  const store = useVoiceStore.getState();
+  if (store.isMuted === muted) return;
+  store.toggleMute();
+  const { isMuted, isDeafened, _wsSend } = useVoiceStore.getState();
+  _wsSend?.("voice_state_update_request", { is_muted: isMuted, is_deafened: isDeafened });
 }
 
 /** Gives a call up for good after a drop, and tells the server so others stop seeing the user in it. */
@@ -315,7 +335,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
             if (!tokenResp || !_wsSend) return false;
             if (!useVoiceStore.getState().applyVoiceToken(channelToRejoin, tokenResp)) return true;
             const { isMuted, isDeafened, e2eePassphrase } = useVoiceStore.getState();
-            const connected = await nativeVoiceConnect(tokenResp.url, tokenResp.token, isMuted, isDeafened, e2eePassphrase);
+            const connected = await nativeVoiceConnect(tokenResp.url, tokenResp.token, isMuted, isDeafened, e2eePassphrase, tokenResp.move_key ?? null);
             if (!connected) return false;
             sendReassert(channelToRejoin);
             // The JS room never connects in the mobile apps, so the native connect is this path's "connected".
@@ -323,7 +343,8 @@ function VoiceProvider({ children }: VoiceProviderProps) {
             useVoiceStore.getState().clearVoiceReconnecting();
             return true;
           })
-          .catch(() => false)
+          // Replaced by a switch or a move meanwhile: that one is the call now.
+          .catch((err: unknown) => isNativeVoiceReplaced(err) || !stillHere())
           .then((rejoined) => {
             if (rejoined) return;
             useToastStore.getState().addToast("error", t("youWereDisconnected"), 6000);
@@ -350,11 +371,20 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     void onNativeVoiceDisconnected(handleNativeDisconnected).then(keep);
     // Who is talking: everywhere else the JS room reports it, and in the mobile apps that room never connects.
     void onNativeVoiceActiveSpeakers(useVoiceStore.getState().setActiveSpeakers).then(keep);
+    // The engine follows a server move by itself (it may be the only part awake); the page catches up.
+    void onNativeVoiceMoved((move) => adoptNativeVoiceMove(move, sendReassert)).then(keep);
+    void onNativeVoiceMoveFailed((move) => nativeVoiceMoveFailed(move, sendReassert)).then(keep);
+    // iOS shows channel voice to CallKit as a call: its screen can end it or mute it.
+    void onNativeVoiceEndedBySystem(() => {
+      const channelId = useVoiceStore.getState().currentVoiceChannelId;
+      if (channelId) dropCallForGood(channelId, leaveVoiceChannel);
+    }).then(keep);
+    void onNativeVoiceMutedBySystem(followSystemMute).then(keep);
     return () => {
       cancelled = true;
       disposers.forEach((dispose) => dispose());
     };
-  }, [isNativeVoice, isInVoice, handleNativeDisconnected]);
+  }, [isNativeVoice, isInVoice, handleNativeDisconnected, leaveVoiceChannel]);
 
   const handleError = useCallback(
     (err: Error) => {
@@ -435,6 +465,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     >
       {isConnected && !isNativeVoice && <RoomAudioRenderer />}
       {isConnected && !isNativeVoice && <VoiceStateManager />}
+      {!isNativeVoice && <VoiceRoomControlBridge />}
       {isInVoice && isNativeVoice && <NativeVoiceStateSync />}
       {isInVoice && isCapacitor() && <PhoneScreenShareSync />}
       {children}

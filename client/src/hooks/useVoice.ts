@@ -8,6 +8,9 @@
 import { useCallback } from "react";
 import { useVoiceStore } from "../stores/voiceStore";
 import { announceVoiceLeave } from "../stores/shared/voiceLeaveOutbox";
+import { switchVoiceChannel } from "../stores/shared/voiceSwitch";
+import { useToastStore } from "../stores/toastStore";
+import i18n from "../i18n";
 import type { VoiceJoinIntent } from "../types";
 
 type VoiceActions = {
@@ -20,8 +23,8 @@ type VoiceActions = {
 
 type UseVoiceParams = {
   sendVoiceJoin: (channelId: string, intent: VoiceJoinIntent) => void;
-  /** A channel switch's leave, websocket only: the join that follows moves the call anyway. */
-  sendVoiceLeave: (channelId: string) => void;
+  /** A channel switch's leave, websocket only: the join that follows moves the call anyway. joinId names the call left. */
+  sendVoiceLeave: (channelId: string, joinId?: string | null) => void;
   sendVoiceStateUpdate: (state: {
     is_muted?: boolean;
     is_deafened?: boolean;
@@ -47,8 +50,14 @@ export function useVoice({
       // Already in this channel
       if (currentChannel === channelId) return;
 
-      // In a different channel — leave first
+      // In a different channel: the call's room is swapped under it, so nothing on screen closes and
+      // reopens. Without the target's token it leaves first and joins, as before.
       if (currentChannel) {
+        const outcome = await switchVoiceChannel(channelId, sendVoiceLeave);
+        if (outcome === "switched") sendVoiceJoin(channelId, "join");
+        if (outcome === "kept") useToastStore.getState().addToast("error", i18n.t("voice:channelSwitchFailed"), 6000);
+        if (outcome === "failed") useToastStore.getState().addToast("error", i18n.t("voice:youWereDisconnected"), 6000);
+        if (outcome !== "unavailable") return;
         sendVoiceLeave(currentChannel);
         leaveVoiceChannel();
       }

@@ -145,7 +145,7 @@ func buildServerMutePermission(muted, canSpeak bool) *livekit.ParticipantPermiss
 	perm := &livekit.ParticipantPermission{
 		CanSubscribe:   true,
 		CanPublish:     canSpeak,
-		CanPublishData: true,
+		CanPublishData: false, // as the channel token: only the server sends data (move hand-over)
 	}
 	// CanPublishSources supersedes CanPublish: allow every source EXCEPT microphone.
 	if muted && canSpeak {
@@ -329,6 +329,10 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 	state.MovedIn = !isSelfMove
 	delete(s.livekitAbsentSince, targetUserID) // new room — reset LiveKit absence grace
 
+	// The source rooms' passphrases, before an emptied room loses its own: the hand-over seals the
+	// target's passphrase with the one the moved user's engine holds.
+	sourceKeys := s.channelPassphrasesLocked(sourceChannelID)
+
 	// Kept for the teardown below: once the binding is released nothing else knows which
 	// instance the source room was on, and removing from the wrong one leaves a phantom.
 	releasedInstance := s.cleanupRoomPassphraseIfEmpty(sourceChannelID)
@@ -395,17 +399,41 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 		expiresAt: time.Now().Add(30 * time.Second),
 	}
 
+	s.moveSeq++
+	state.MoveSeq = s.moveSeq
+
 	// Tell client to switch LiveKit rooms, after the events describing the move.
 	// The app holding the call switches rooms; another app of the user is not in voice and must not join.
 	s.emitToAppLocked(targetServerID, targetUserID, state.OwnerApp, ws.Event{
-		Op:   ws.OpVoiceForceMove,
-		Data: ws.VoiceForceMoveData{ChannelID: targetChannelID, ServerID: targetServerID, ChannelName: channel.Name},
+		Op: ws.OpVoiceForceMove,
+		Data: ws.VoiceForceMoveData{
+			ChannelID: targetChannelID, ServerID: targetServerID, ChannelName: channel.Name,
+			Seq: state.MoveSeq, Handover: true,
+		},
 	})
 
+	// The instance the moved user is on, bound or just released: the source room may be released
+	// meanwhile (its last member leaves), and the courier must still reach it.
+	sourceInstance := releasedInstance
+	if sourceInstance == "" {
+		sourceInstance = s.channelInstances[sourceChannelID]
+	}
+	courier, start := s.courierForMoveLocked(courierMove{
+		seq:         state.MoveSeq,
+		userID:      targetUserID,
+		username:    state.Username,
+		displayName: state.DisplayName,
+		source: courierRoom{
+			serverID: sourceServerID, channelID: sourceChannelID, instanceID: sourceInstance, keys: sourceKeys,
+		},
+		target: channel,
+	})
 	s.mu.Unlock()
 
-	// Remove phantom from old LiveKit room (best-effort)
-	go s.removeParticipantFromLiveKit(sourceServerID, sourceChannelID, targetUserID, releasedInstance)
+	// The moved user's native engine is handed the move wherever it is (voice_move_courier.go).
+	if start {
+		go s.runCourier(courier)
+	}
 
 	log.Printf("[voice] user %s moved user %s from channel %s to %s",
 		moverUserID, targetUserID, sourceChannelID, targetChannelID)

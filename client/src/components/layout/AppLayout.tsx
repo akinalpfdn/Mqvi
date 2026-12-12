@@ -65,6 +65,7 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
 import { useNotificationBadge } from "../../hooks/useNotificationBadge";
 import { useReviewPrompt } from "../../hooks/useReviewPrompt";
+import { useVoiceTabCleanup } from "../../hooks/useVoiceTabCleanup";
 import { ChatCommandActionsProvider } from "../../hooks/useChatCommandActions";
 import VoiceActionsProvider from "../voice/VoiceActionsProvider";
 
@@ -264,7 +265,9 @@ function AppLayout() {
     };
   }, [sendWS]);
 
-  // Voice channel change -> close stale voice tabs + refetch channel list
+  useVoiceTabCleanup();
+
+  // Voice channel change -> refetch channel list
   // (hidden channels may become visible via voice-connected override, or vice versa)
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
   const prevVoiceChannelRef = useRef<string | null | undefined>(undefined);
@@ -275,11 +278,6 @@ function AppLayout() {
 
     // Skip initial mount — cascadeRefetch handles it
     if (prev === undefined) return;
-
-    // Left voice channel — close related tabs
-    if (prev && !currentVoiceChannelId) {
-      useUIStore.getState().closeVoiceTabs(prev);
-    }
 
     // Refetch channels on voice channel change
     if (prev !== currentVoiceChannelId) {

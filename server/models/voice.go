@@ -24,6 +24,8 @@ type VoiceState struct {
 	// MovedIn: put in this channel by someone else's move, which stands in for the access they may
 	// lack here. Server-side only.
 	MovedIn bool `json:"-"`
+	// MoveSeq is the hand-over number of the move that put the call here; 0 for a join. Server-side only.
+	MoveSeq uint64 `json:"-"`
 	// OwnerApp is the app (websocket instance_id) whose call this is; empty for a client before
 	// ownership. Not the LiveKit instance of voice_instance.go. Server-side only.
 	OwnerApp string `json:"-"`
@@ -77,6 +79,8 @@ type VoiceTokenResponse struct {
 	URL            string `json:"url"`
 	ChannelID      string `json:"channel_id"`
 	E2EEPassphrase string `json:"e2ee_passphrase,omitempty"`
+	// MoveKey (hex) authenticates the move hand-overs sent to this user; the native engines keep it.
+	MoveKey string `json:"move_key,omitempty"`
 }
 
 // ScreenShareFallbackRequest is the client saying "the native helper could not start, I used the

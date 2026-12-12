@@ -293,6 +293,7 @@ func main() {
 	log.Println("[main] shutting down...")
 
 	svcs.Cleanup.Stop()
+	svcs.Voice.Stop()
 	geoUpdater.Stop()
 	if err := geoReader.Close(); err != nil {
 		log.Printf("[main] geoip close: %v", err)

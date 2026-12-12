@@ -14,10 +14,13 @@ type Leave = { channelId: string; leaveId: string; joinId: string | null };
 let pending: Leave | null = null;
 let listening = false;
 
-/** Tells the server this app leaves its call in channelId. Called before the call is torn down: it names the call's join. */
-export function announceVoiceLeave(channelId: string): void {
-  const { _wsSend, serverVoiceOwnership, voiceJoinId } = useVoiceStore.getState();
-  const leave = { channelId, leaveId: randomId(), joinId: voiceJoinId };
+/**
+ * Tells the server this app leaves its call in channelId. Called before the call is torn down: it names the call's
+ * join — the store's, unless joinId names the call (a switch has replaced the store's by then).
+ */
+export function announceVoiceLeave(channelId: string, joinId: string | null = useVoiceStore.getState().voiceJoinId): void {
+  const { _wsSend, serverVoiceOwnership } = useVoiceStore.getState();
+  const leave = { channelId, leaveId: randomId(), joinId };
   _wsSend?.("voice_leave", leaveMessage(leave));
   if (!serverVoiceOwnership) return;
   pending = leave;

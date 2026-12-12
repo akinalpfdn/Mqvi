@@ -162,6 +162,12 @@ type VoiceCoreState = {
   _joinGeneration: number;
   /** Bumped by every helper start and stop: a start that sees it move was overtaken. */
   _nativeCaptureEpoch: number;
+  /**
+   * A server move handed to the native engine (stores/shared/voiceMove.ts): the page waits for the engine
+   * instead of tearing the call down, and moves the call itself only on the server's voice_move_fallback
+   * for this move, in this call (joinId).
+   */
+  _pendingMove: PendingVoiceMove | null;
 
   /** Currently speaking users — transient, not persisted */
   activeSpeakers: Record<string, boolean>;
@@ -190,6 +196,37 @@ type VoiceCoreState = {
   _onLeaveCallback: (() => void) | null;
   /** Generic WS send callback — avoids prop drilling for deep components */
   _wsSend: ((op: string, data?: unknown) => void) | null;
+  /** The page's LiveKit room, for a move that swaps rooms without leaving the call (web and desktop). */
+  _voiceRoomControl: VoiceRoomControl | null;
+};
+
+/** Disconnects the page's LiveKit room by our own hand (a client-initiated drop, which VoiceProvider leaves alone). */
+export type VoiceRoomControl = { disconnectForMove: () => Promise<void> };
+
+/** A move handed to the native engine and awaited by the page (stores/shared/voiceMove.ts). */
+export type PendingVoiceMove = {
+  seq: number;
+  channelId: string;
+  serverId?: string;
+  channelName?: string;
+  /** The call the move was made in: a join of the user's own since gives the call another id. */
+  joinId: string | null;
+};
+
+/** Where a moved call goes, and the target room's connection. */
+export type VoiceSessionMove = {
+  channelId: string;
+  serverId: string | null;
+  url: string;
+  token: string;
+  e2eePassphrase: string | null;
+  /**
+   * The user's own channel switch: a new call, so it gets its own join id and the old channel's server
+   * mute and deafen end with the old call. Our entry moves to the target's list at once.
+   */
+  newCall?: boolean;
+  /** The target's name, for our entry in its list until the server's join replaces it. */
+  channelName?: string;
 };
 
 /** A call the server already has, continued under its join id: followed after a move, recovered after a reload. */
@@ -201,7 +238,10 @@ type VoiceCoreActions = {
   /** The server applied the join joinId. */
   acknowledgeVoiceJoin: (joinId: string) => void;
   /** A rejoin's token, returned and not written (see applyVoiceToken), or why there is none. */
-  fetchVoiceToken: (channelId: string) => Promise<TokenOutcome<VoiceTokenResponse>>;
+  /** serverId defaults to the call's own server, then the one on screen. */
+  fetchVoiceToken: (channelId: string, serverId?: string) => Promise<TokenOutcome<VoiceTokenResponse>>;
+  /** The same call in another room, never passing through "not in voice"; the old room's shares end. */
+  _moveSession: (move: VoiceSessionMove) => void;
   /** Connects with a token fetched for channelId; false when the app left or moved since. */
   applyVoiceToken: (channelId: string, token: VoiceTokenResponse) => boolean;
   /** Marks the voice connection as coming back, from now unless it already was; returns since when. */
@@ -242,6 +282,7 @@ type VoiceCoreActions = {
   setActiveSpeakers: (speakerIds: string[]) => void;
   registerOnLeave: (fn: (() => void) | null) => void;
   registerWsSend: (fn: ((op: string, data?: unknown) => void) | null) => void;
+  registerVoiceRoomControl: (control: VoiceRoomControl | null) => void;
   setServerVoiceOwnership: (supported: boolean) => void;
 };
 
@@ -280,6 +321,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   e2eePassphrase: null,
   _joinGeneration: 0,
   _nativeCaptureEpoch: 0,
+  _pendingMove: null,
   activeSpeakers: {},
   channelTimers: {},
   rtt: 0,
@@ -290,11 +332,13 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   voiceReconnectingSince: null,
   _onLeaveCallback: null,
   _wsSend: null,
+  _voiceRoomControl: null,
 
   // ─── Core Actions ───
 
   registerOnLeave: (fn) => set({ _onLeaveCallback: fn }),
   registerWsSend: (fn) => set({ _wsSend: fn }),
+  registerVoiceRoomControl: (control) => set({ _voiceRoomControl: control }),
   setServerVoiceOwnership: (supported) => set({ serverVoiceOwnership: supported }),
 
   acknowledgeVoiceJoin: (joinId) => {
@@ -373,6 +417,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
           initialMuted,
           initialDeafened,
           response.data.e2ee_passphrase ?? null,
+          response.data.move_key ?? null,
         );
       }
 
@@ -402,9 +447,9 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     return true;
   },
 
-  fetchVoiceToken: async (channelId: string) => {
+  fetchVoiceToken: async (channelId: string, explicitServerId?: string) => {
     try {
-      const serverId = get().currentVoiceServerId ?? useServerStore.getState().activeServerId;
+      const serverId = explicitServerId ?? get().currentVoiceServerId ?? useServerStore.getState().activeServerId;
       if (!serverId) return { failure: "refused" };
 
       await ensureFreshToken();
@@ -429,6 +474,81 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
   clearVoiceReconnecting: () => {
     if (get().voiceReconnectingSince !== null) set({ voiceReconnectingSince: null });
+  },
+
+  _moveSession: (move) => {
+    const { watchingScreenShares, _wsSend, isNativeCapturing, isStreaming, currentVoiceChannelId, voiceStates } = get();
+    // The old room's shares are gone with it, as on a leave.
+    if (_wsSend) {
+      for (const streamerId of Object.keys(watchingScreenShares)) {
+        _wsSend("screen_share_watch", { streamer_user_id: streamerId, watching: false });
+      }
+    }
+    // A share publishes into the old room (the desktop helper, the phone's own room): a move ends it, as a leave does.
+    if (isNativeCapturing) {
+      void window.electronAPI?.stopGameCapture();
+    }
+    if (isStreaming) {
+      stopNativeScreenShare().catch((err: unknown) => {
+        console.error("[voiceStore] Failed to stop the native screen share:", err);
+      });
+    }
+
+    set({
+      currentVoiceChannelId: move.channelId,
+      currentVoiceServerId: move.serverId,
+      livekitUrl: move.url,
+      livekitToken: move.token,
+      e2eePassphrase: move.e2eePassphrase,
+      isStreaming: false,
+      isNativeCapturing: false,
+      nativeCapture: null,
+      _nativeCaptureEpoch: get()._nativeCaptureEpoch + 1,
+      pickedShareSourceId: null,
+      watchingScreenShares: {},
+      screenShareViewers: {},
+      // nativeScreenShares stays: the native engine owns it and reports the new room's itself, an empty
+      // list when it leaves the old room and the new one once in. A move reports that list just before
+      // nativeVoiceMoved, and clearing it here dropped the target's shares (measured 2026-12-11).
+      activeSpeakers: {},
+      rtt: 0,
+      voiceReconnectingSince: null,
+    });
+    if (move.newCall) {
+      // Moved, not removed: a list one row short until the server's join arrives made a sidebar scrolled
+      // to the bottom jump (2026-12-11). The server's leave and join then find it already in place.
+      const ownId = getOwnUserId();
+      const oldList = currentVoiceChannelId ? voiceStates[currentVoiceChannelId] : undefined;
+      const own = ownId ? oldList?.find((s) => s.user_id === ownId) : undefined;
+      const moved = { ...voiceStates };
+      if (own && currentVoiceChannelId && oldList) {
+        const kept = oldList.filter((s) => s.user_id !== ownId);
+        if (kept.length === 0) delete moved[currentVoiceChannelId];
+        else moved[currentVoiceChannelId] = kept;
+        moved[move.channelId] = [
+          ...(moved[move.channelId] ?? []).filter((s) => s.user_id !== ownId),
+          {
+            ...own,
+            channel_id: move.channelId,
+            channel_name: move.channelName ?? own.channel_name,
+            server_id: move.serverId ?? own.server_id,
+            is_streaming: false,
+            is_server_muted: false,
+            is_server_deafened: false,
+          },
+        ];
+      }
+      set({
+        voiceStates: moved,
+        voiceJoinId: randomId(),
+        voiceJoinAcked: false,
+        isServerMuted: false,
+        isServerDeafened: false,
+        wasReplaced: false,
+        _pendingMove: null,
+      });
+    }
+    markVoiceActive(move.channelId, get().voiceJoinId ?? "");
   },
 
   leaveVoiceChannel: () => {
@@ -506,6 +626,8 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       voiceReconnectingSince: null,
       voiceJoinId: null,
       voiceJoinAcked: false,
+      // A move still awaited for this call must not join after it ended.
+      _pendingMove: null,
       ...extra,
     });
 

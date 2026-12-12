@@ -310,6 +310,9 @@ export async function handleSystemEvent(
       useP2PCallStore.getState().handleCallInitiate(msg.d as P2PCall);
       window.electronAPI?.flashFrame();
       return true;
+    case "p2p_call_rung":
+      useP2PCallStore.getState().handleCallRung(msg.d as { call_id: string; callkit_device_ids: string[] | null });
+      return true;
     case "p2p_call_accept":
       useP2PCallStore.getState().handleCallAccept(msg.d as { call_id: string });
       return true;

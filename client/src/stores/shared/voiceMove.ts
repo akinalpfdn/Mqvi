@@ -1,8 +1,10 @@
 /** Following the server's move of this app's call: its `voice_force_move`, or a drop it answers with a move. */
-import { useVoiceStore } from "../voiceStore";
-import { useChannelStore } from "../channelStore";
+import { useVoiceStore, type VoiceRoomControl } from "../voiceStore";
+import { channelNameIn, useChannelStore } from "../channelStore";
 import { useServerStore } from "../serverStore";
 import { useUIStore } from "../uiStore";
+import { claimVoiceCall } from "./voiceCallClaim";
+import { usesNativeVoice, type NativeVoiceMove, type NativeVoiceMoved } from "../../utils/nativePlugins";
 
 export type VoiceMoveTarget = {
   channelId: string;
@@ -12,11 +14,129 @@ export type VoiceMoveTarget = {
   channelName?: string;
 };
 
+/** The server's move signal (voice_force_move). */
+export type ServerVoiceMove = VoiceMoveTarget & {
+  /** The move's number; the server's voice_move_fallback names the move it gives up on by it. */
+  seq?: number;
+  /** The server is handing this move to the app's native engine. */
+  handover?: boolean;
+};
+
+/**
+ * The server's move signal. A move the server hands to the native engine (the mobile apps) is followed by
+ * the engine itself, even with the page asleep; tearing the call down here would cut that join (measured
+ * on iOS 2026-12-11), so the page waits: for the engine's report, or for the server's voice_move_fallback.
+ * Anything else, the page moves at once.
+ */
+export function handleServerVoiceMove(move: ServerVoiceMove, sendJoin: (channelId: string) => void): void {
+  if (!usesNativeVoice() || !move.handover) {
+    followVoiceMove(move, sendJoin);
+    return;
+  }
+  const { currentVoiceChannelId, voiceJoinId } = useVoiceStore.getState();
+  if (!currentVoiceChannelId) return;
+  if (currentVoiceChannelId === move.channelId) {
+    // Moves come in the server's order: the engine already brought the call to this one, the latest.
+    useVoiceStore.setState({ _pendingMove: null });
+    return;
+  }
+  useVoiceStore.setState({
+    _pendingMove: {
+      seq: move.seq ?? 0,
+      channelId: move.channelId,
+      serverId: move.serverId,
+      channelName: move.channelName,
+      joinId: voiceJoinId,
+    },
+  });
+}
+
+/** The server gave up on the engine for a move: the page moves the call itself, if it still awaits that move in that call. */
+export function handleVoiceMoveFallback(fallback: VoiceMoveTarget & { seq: number }, sendJoin: (channelId: string) => void): void {
+  const { _pendingMove, voiceJoinId } = useVoiceStore.getState();
+  // Another move since, or a join of the user's own (a new call): not this fallback's call any more.
+  if (!_pendingMove || _pendingMove.seq !== fallback.seq || _pendingMove.joinId !== voiceJoinId) return;
+  followVoiceMove(fallback, sendJoin);
+}
+
+/** The native engine followed a move: the page takes the target room as the call's, without reconnecting. */
+export function adoptNativeVoiceMove(move: NativeVoiceMoved, sendJoin: (channelId: string) => void): void {
+  const voiceStore = useVoiceStore.getState();
+  if (!voiceStore.currentVoiceChannelId) return;
+  // The engine reached this move: a wait for it, or an earlier one, is over; a wait for a later one stays.
+  if (voiceStore._pendingMove && voiceStore._pendingMove.seq <= move.seq) useVoiceStore.setState({ _pendingMove: null });
+  if (voiceStore.currentVoiceChannelId === move.channelId) return;
+
+  const target = moveTarget(move);
+  // A join or rejoin still in flight for the old channel must not land.
+  useVoiceStore.setState({ _joinGeneration: voiceStore._joinGeneration + 1 });
+  voiceStore._moveSession({
+    channelId: move.channelId,
+    serverId: target.serverId ?? voiceStore.currentVoiceServerId,
+    url: move.url,
+    token: move.token,
+    e2eePassphrase: move.e2eePassphrase || null,
+  });
+  sendJoin(move.channelId);
+  openVoiceTab(target);
+}
+
+/** The native engine could not follow a move: the page moves the call itself, now, to the latest move it knows. */
+export function nativeVoiceMoveFailed(move: NativeVoiceMove, sendJoin: (channelId: string) => void): void {
+  const pending = useVoiceStore.getState()._pendingMove;
+  followVoiceMove(pending && pending.seq > move.seq ? pending : moveTarget(move), sendJoin);
+}
+
 /** Moves this app's call to target and re-registers it there; an idle app, or one already there, does nothing. */
 export function followVoiceMove(target: VoiceMoveTarget, sendJoin: (channelId: string) => void): void {
+  // The page moves the call itself: no wait for the engine is left.
+  useVoiceStore.setState({ _pendingMove: null });
   const voiceStore = useVoiceStore.getState();
   if (!voiceStore.currentVoiceChannelId || voiceStore.currentVoiceChannelId === target.channelId) return;
+  const control = voiceStore._voiceRoomControl;
+  if (!usesNativeVoice() && control) {
+    void swapVoiceRoom(target, sendJoin, control);
+    return;
+  }
+  leaveAndJoin(target, sendJoin);
+}
 
+/** Web and desktop: the target's token first, then the room swapped under the call; without one, leave and join. */
+async function swapVoiceRoom(target: VoiceMoveTarget, sendJoin: (channelId: string) => void, control: VoiceRoomControl): Promise<void> {
+  const before = useVoiceStore.getState();
+  const serverId = target.serverId ?? before.currentVoiceServerId ?? undefined;
+  // A join, a leave or another move made meanwhile wins.
+  const { stillOurs } = claimVoiceCall();
+
+  const outcome = await before.fetchVoiceToken(target.channelId, serverId);
+  if (!stillOurs()) return;
+  if (!("token" in outcome)) {
+    leaveAndJoin(target, sendJoin);
+    return;
+  }
+  try {
+    await control.disconnectForMove();
+  } catch (err) {
+    console.error("[voiceMove] Old room not disconnected; moving by leave and join:", err);
+    leaveAndJoin(target, sendJoin);
+    return;
+  }
+  if (!stillOurs()) return;
+
+  useVoiceStore.getState()._moveSession({
+    channelId: target.channelId,
+    serverId: serverId ?? null,
+    url: outcome.token.url,
+    token: outcome.token.token,
+    e2eePassphrase: outcome.token.e2ee_passphrase ?? null,
+  });
+  sendJoin(target.channelId);
+  openVoiceTab(target);
+}
+
+/** The call ends here and starts again in the target: the mobile apps' fallback, and any move without a token in hand. */
+function leaveAndJoin(target: VoiceMoveTarget, sendJoin: (channelId: string) => void): void {
+  const voiceStore = useVoiceStore.getState();
   // Preserve user's mute/deafen state across the move
   const prevMuted = voiceStore.isMuted;
   const prevDeafened = voiceStore.isDeafened;
@@ -38,18 +158,21 @@ export function followVoiceMove(target: VoiceMoveTarget, sendJoin: (channelId: s
     // Restore mute/deafen state that was cleared by leave+join cycle
     useVoiceStore.setState({ isMuted: prevMuted, isDeafened: prevDeafened });
     sendJoin(target.channelId);
-
-    const channelName = target.channelName
-      ?? useChannelStore.getState().categories
-        .flatMap((cg) => cg.channels)
-        .find((ch) => ch.id === target.channelId)?.name
-      ?? "";
-    const srvState = useServerStore.getState();
-    const voiceSrvId = useVoiceStore.getState().currentVoiceServerId;
-    const voiceSrv = srvState.servers.find((s) => s.id === voiceSrvId);
-    const serverInfo = voiceSrv
-      ? { serverId: voiceSrv.id, serverName: voiceSrv.name, serverIconUrl: voiceSrv.icon_url }
-      : undefined;
-    useUIStore.getState().openTab(target.channelId, "voice", channelName, serverInfo);
+    openVoiceTab(target);
   });
+}
+
+function moveTarget(move: NativeVoiceMove): VoiceMoveTarget {
+  return { channelId: move.channelId, serverId: move.serverId || undefined, channelName: move.channelName || undefined };
+}
+
+function openVoiceTab(target: VoiceMoveTarget): void {
+  const channelName = target.channelName ?? channelNameIn(useChannelStore.getState().categories, target.channelId) ?? "";
+  const srvState = useServerStore.getState();
+  const voiceSrvId = useVoiceStore.getState().currentVoiceServerId;
+  const voiceSrv = srvState.servers.find((s) => s.id === voiceSrvId);
+  const serverInfo = voiceSrv
+    ? { serverId: voiceSrv.id, serverName: voiceSrv.name, serverIconUrl: voiceSrv.icon_url }
+    : undefined;
+  useUIStore.getState().openTab(target.channelId, "voice", channelName, serverInfo);
 }

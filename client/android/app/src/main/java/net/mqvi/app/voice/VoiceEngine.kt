@@ -1,6 +1,7 @@
 package net.mqvi.app.voice
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.util.Log
 import io.livekit.android.ConnectOptions
 import io.livekit.android.AudioOptions
@@ -65,12 +66,23 @@ class VoiceEngine(
          * [initRenderer], and let go of them on null: their GL context goes with the room.
          */
         fun onScreenShareVideo(userId: String, track: VideoTrack?)
+
+        /** The server moved us and this engine followed by itself: the call is in [move]'s room now. */
+        fun onMoved(move: VoiceMove)
+
+        /**
+         * The server moved us but the target room could not be joined: the call is down. The page's
+         * own move path (the force-move event) is what is left.
+         */
+        fun onMoveFailed(move: VoiceMove, error: String)
     }
 
     /** A screen share in the room; [userId] is the sharer's, with a `{id}_ss` helper resolved. */
     data class ScreenShare(val userId: String, val identity: String, val trackName: String)
 
     private val appContext = context.applicationContext
+    // Join, subscription and move traces name users: debug builds only.
+    private val traces = appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     private val micProcessor = MicProcessor()
     private var room: Room? = null
@@ -84,6 +96,15 @@ class VoiceEngine(
     // The room whose connect() is still running: a mic switch meanwhile is only recorded, and
     // connect publishes what is wanted once it is in.
     private var connecting: Room? = null
+    // The room whose connect() has not returned, publishing included: a move then would release it
+    // under its own setup, so it is left to the page's move path.
+    private var joining: Room? = null
+    // The last move followed. The server numbers moves from its start time, so this only grows.
+    private var lastMoveSeq = 0L
+    // The current room's E2EE passphrase: the key a move's sealed target passphrase opens with.
+    private var roomPassphrase: String? = null
+    // This user's key for authenticating moves (hex), from the page's connect; it is the same in every room.
+    var moveKey: String? = null
 
     // The page's watch list, by user id. Kept across rooms like the gains.
     private var watchedShares: Set<String> = emptySet()
@@ -119,9 +140,11 @@ class VoiceEngine(
             ),
         )
         room = newRoom
+        roomPassphrase = e2eePassphrase
         this.isDeafened = isDeafened
         micWanted = !isMuted
         connecting = newRoom
+        joining = newRoom
         roomEvents = scope.launch { newRoom.events.collect { event -> onRoomEvent(newRoom, event) } }
         try {
             // Subscriptions are explicit, as on the web: microphones always (unless deafened), screen
@@ -134,13 +157,21 @@ class VoiceEngine(
             // What is wanted now, not at the call: a mute pressed while connecting must hold.
             connecting = null
             newRoom.localParticipant.setMicrophoneEnabled(micWanted)
+            trace { "joined: ${describeRemotes(newRoom)} deafened=$isDeafened" }
             applyMicSubscriptions(newRoom)
             applyShareSubscriptions(newRoom)
             publishScreenShares(newRoom)
         } catch (e: Exception) {
+            val replaced = room !== newRoom
             if (connecting === newRoom) connecting = null
-            if (room === newRoom) releaseRoom()
+            if (!replaced) releaseRoom()
+            // Left or replaced mid-connect, the SDK may still fail its own way (a timeout): not a failure of the call.
+            if (replaced && e !is CancellationException) {
+                throw CancellationException("voice room replaced while connecting").apply { initCause(e) }
+            }
             throw e
+        } finally {
+            if (joining === newRoom) joining = null
         }
     }
 
@@ -277,6 +308,7 @@ class VoiceEngine(
             is RoomEvent.ActiveSpeakersChanged ->
                 listener.onActiveSpeakers(event.speakers.mapNotNull { it.identity?.value })
             is RoomEvent.TrackSubscribed -> {
+                trace { "subscribed: ${event.participant.identity?.value} ${event.publication.source}" }
                 decryptOnly(eventRoom, event)
                 // A new track plays at unity gain: someone joined, or everyone came back after a deafen.
                 applyGain(event.publication, event.participant)
@@ -300,14 +332,31 @@ class VoiceEngine(
             // A track published after we joined: a mic is received unless deafened, a share while watched.
             is RoomEvent.TrackPublished -> {
                 val publication = event.publication as? RemoteTrackPublication ?: return
+                trace { "published: ${event.participant.identity?.value} ${event.publication.source}" }
                 applySubscription(publication, event.participant)
                 if (publication.source == Track.Source.SCREEN_SHARE) publishScreenShares(eventRoom)
             }
             is RoomEvent.TrackUnpublished ->
                 if (event.publication.source == Track.Source.SCREEN_SHARE) publishScreenShares(eventRoom)
             is RoomEvent.ParticipantDisconnected -> publishScreenShares(eventRoom)
+            // The SDK raises no TrackPublished for a publication that arrives while the room is not
+            // CONNECTED, and connect() returns before it is: the scan at the end of connect() can miss it
+            // (2.31.0 Room.getOrCreateRemoteParticipant). Scanned again once connected, and after a reconnect.
+            is RoomEvent.Connected, is RoomEvent.Reconnected -> {
+                applyMicSubscriptions(eventRoom)
+                applyShareSubscriptions(eventRoom)
+                publishScreenShares(eventRoom)
+            }
+            // A participant whose first update already lists tracks: their TrackPublished may be gone with it.
+            is RoomEvent.ParticipantConnected -> {
+                event.participant.trackPublications.values.forEach { publication ->
+                    (publication as? RemoteTrackPublication)?.let { applySubscription(it, event.participant) }
+                }
+                publishScreenShares(eventRoom)
+            }
             is RoomEvent.ParticipantPermissionsChanged ->
                 if (event.participant === eventRoom.localParticipant) restoreMic(eventRoom, event.newPermissions)
+            is RoomEvent.DataReceived -> if (event.topic == VoiceMove.TOPIC) onMoveMessage(eventRoom, event)
             is RoomEvent.Disconnected -> {
                 room = null
                 // Room.events never completes: left running, this collector would hold the old
@@ -322,6 +371,49 @@ class VoiceEngine(
                 events?.cancel()
             }
             else -> Unit
+        }
+    }
+
+    /**
+     * Follows a move the server handed over in this room. Only the server may send one: a member's
+     * packet carries its identity (stamped by the SFU), and a move from a member could send our
+     * microphone to a room of its choosing.
+     */
+    private fun onMoveMessage(eventRoom: Room, event: RoomEvent.DataReceived) {
+        if (event.participant != null || !event.participantIdentity.isNullOrEmpty()) {
+            Log.w(TAG, "move ignored: sent by ${event.participantIdentity}, not the server")
+            return
+        }
+        val parsed = VoiceMove.parse(event.data, moveKey)
+        if (parsed == null) {
+            Log.w(TAG, "move ignored: not understood, or not signed with this user's key")
+            return
+        }
+        val move = parsed.withPassphraseFrom(roomPassphrase)
+        if (parsed.e2eeSealed != null && move.e2eePassphrase == null) {
+            Log.w(TAG, "move passphrase does not open with this room's; joining without it")
+        }
+        trace { "move passphrase: sealed=${parsed.e2eeSealed != null} opened=${move.e2eePassphrase != null} roomKey=${roomPassphrase != null}" }
+        if (move.seq <= lastMoveSeq) return
+        if (joining === eventRoom) {
+            Log.w(TAG, "move ignored: the room is still being joined; seq=${move.seq}")
+            return
+        }
+        lastMoveSeq = move.seq
+        trace { "following move seq=${move.seq} to channel ${move.channelId}" }
+        // Not from inside this room's own event collection: connect() releases the room first.
+        scope.launch {
+            if (room !== eventRoom) return@launch // left or replaced meanwhile
+            try {
+                // The switches as they are now, not when the message arrived.
+                connect(move.url, move.token, !micWanted, isDeafened, move.e2eePassphrase)
+                listener.onMoved(move)
+            } catch (e: CancellationException) {
+                // The page connected or left meanwhile: that is the call now.
+            } catch (e: Exception) {
+                Log.w(TAG, "move to channel ${move.channelId} failed: ${e.javaClass.simpleName}")
+                listener.onMoveFailed(move, e.message ?: e.javaClass.simpleName)
+            }
         }
     }
 
@@ -348,10 +440,19 @@ class VoiceEngine(
      * encryption, and the receiver of an encrypted track gets a cryptor of its own, switched on.
      */
     private fun decryptOnly(eventRoom: Room, event: RoomEvent.TrackSubscribed) {
-        val manager = eventRoom.e2eeManager ?: return
-        if (event.publication.encryptionType == LivekitModels.Encryption.Type.NONE) return
+        val encryption = event.publication.encryptionType
+        val manager = eventRoom.e2eeManager
+        if (manager == null) {
+            if (encryption != LivekitModels.Encryption.Type.NONE) trace { "no key for ${event.participant.identity?.value} ${event.publication.source} ($encryption)" }
+            return
+        }
+        if (encryption == LivekitModels.Encryption.Type.NONE) return
         val identity = event.participant.identity?.value ?: return
-        val receiver = LiveKitInternals.receiverOf(event.track) ?: return
+        val receiver = LiveKitInternals.receiverOf(event.track)
+        if (receiver == null) {
+            trace { "no receiver for $identity ${event.publication.source}" }
+            return
+        }
         // The room already gave this receiver one of the manager's cryptors, off. It is replaced by
         // one of ours: since 2.31.0 every write of `manager.enabled` reaches all of the manager's
         // cryptors at once, so switching one on through it switched it off again with the rest.
@@ -364,7 +465,11 @@ class VoiceEngine(
             manager.keyProvider.rtcKeyProvider,
         )
         cryptor.keyIndex = manager.keyProvider.getLatestKeyIndex(identity)
+        if (traces) {
+            cryptor.setObserver { participant, state -> Log.i(TAG, "decryption $participant ${event.publication.source}: $state") }
+        }
         cryptor.isEnabled = true
+        trace { "decrypting $identity ${event.publication.source} keyIndex=${cryptor.keyIndex}" }
         decryptors.remove(event.publication.sid)?.dispose()
         decryptors[event.publication.sid] = cryptor
     }
@@ -394,6 +499,16 @@ class VoiceEngine(
             }
         }
     }
+
+    private inline fun trace(message: () -> String) {
+        if (traces) Log.i(TAG, message())
+    }
+
+    /** Who is in the room and what they publish, for the log. */
+    private fun describeRemotes(current: Room): String =
+        current.remoteParticipants.values.joinToString(prefix = "[", postfix = "]") { participant ->
+            "${participant.identity?.value}:" + participant.trackPublications.values.joinToString(",") { "${it.source}" }
+        }
 
     private fun applySubscription(publication: RemoteTrackPublication, participant: Participant) {
         when (publication.source) {

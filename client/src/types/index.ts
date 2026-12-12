@@ -313,6 +313,8 @@ export type VoiceTokenResponse = {
   channel_id: string;
   /** Room-level E2EE passphrase (SFrame). Generated server-side. */
   e2ee_passphrase?: string;
+  /** This user's key for authenticating move hand-overs (hex); only the native engines use it. */
+  move_key?: string;
 };
 
 /**

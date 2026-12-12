@@ -108,6 +108,15 @@ describe("the ongoing call bar", () => {
     expect(onDisconnect).not.toHaveBeenCalled();
   });
 
+  // The bar showed while the call still rang on the receiver's phone, behind the incoming-call screen.
+  it("should wait for the receiver to answer before showing a DM call", () => {
+    useP2PCallStore.setState({ activeCall: { ...call, caller_id: "azra", receiver_id: "me", status: "ringing" } });
+    showTabs([tab("d", "dm", "d1")], "d");
+    render(<OngoingCallBar onToggleMute={vi.fn()} onDisconnect={vi.fn()} />);
+
+    expect(screen.queryByRole("button", { name: /Back to the call/ })).toBeNull();
+  });
+
   it("should stay out of the way on the call's own screen", () => {
     useP2PCallStore.setState({ activeCall: call });
     showTabs([tab("k", "p2p", "call1", "Azracim"), tab("d", "dm", "d1")], "k");

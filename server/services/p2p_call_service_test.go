@@ -415,7 +415,7 @@ type sentEvent struct {
 	event  ws.Event
 }
 
-func (h *recordingHub) AddPresencePeer(_, _ string) {}
+func (h *recordingHub) AddPresencePeer(_, _ string)    {}
 func (h *recordingHub) RemovePresencePeer(_, _ string) {}
 
 func (h *recordingHub) BroadcastToUser(userID string, e ws.Event) {
@@ -446,14 +446,19 @@ type recordingPush struct {
 	cancelled []string // receiverIDs told to stop ringing
 	excluded  []string // the device exempted from each cancel
 	rang      []string // call ids whose ring push was sent
+	callKit   []string // devices reported back as rung by CallKit
 }
 
-func (p *recordingPush) NotifyDM(_, _, _ string, _ bool, _, _, _ string)           {}
-func (p *recordingPush) NotifyDMRead(_, _ string)                                  {}
-func (p *recordingPush) NotifyCall(_, _ string, _ models.P2PCallType, callID, _ string) {
+func (p *recordingPush) NotifyDM(_, _, _ string, _ bool, _, _, _ string) {}
+func (p *recordingPush) NotifyDMRead(_, _ string)                        {}
+func (p *recordingPush) NotifyCall(_, _ string, _ models.P2PCallType, callID, _ string, onRung func([]string)) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.rang = append(p.rang, callID)
+	devices := p.callKit
+	p.mu.Unlock()
+	if onRung != nil {
+		onRung(devices)
+	}
 }
 func (p *recordingPush) NotifyCallCancel(receiverID, _, excludeDeviceID string) {
 	p.mu.Lock()
@@ -901,4 +906,47 @@ func TestCallEndsWhenTheSessionCarryingItDies(t *testing.T) {
 			t.Error("an idle sibling device disconnecting ended a call it was not in")
 		}
 	})
+}
+
+// The receiver's apps learn which devices CallKit is ringing, so an iOS app there leaves answering to
+// it instead of racing it with its own screen; an empty list means no CallKit rang.
+func TestInitiateCall_TellsTheReceiverWhichDevicesCallKitRang(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		callKit []string
+	}{
+		{"CallKit rang the phone", []string{"phone-dev"}},
+		{"no CallKit rang", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := &recordingHub{}
+			push := &recordingPush{callKit: tc.callKit}
+			svc := &p2pCallService{
+				friendChecker: fakeFriendChecker{},
+				userGetter:    fakeUserGetter{},
+				hub:           hub,
+				pushNotifier:  push,
+				urlSigner:     fakeURLSigner{},
+				activeCalls:   map[string]*models.P2PCall{},
+				userCalls:     map[string]string{},
+				ringTimers:    map[string]*time.Timer{},
+			}
+
+			if err := svc.InitiateCall("caller", "caller-sess", "", "", "receiver", models.P2PCallTypeVoice); err != nil {
+				t.Fatalf("initiate: %v", err)
+			}
+
+			got := hub.eventsFor("receiver", ws.OpP2PCallRung)
+			if len(got) != 1 {
+				t.Fatalf("receiver got %d rung events, want 1", len(got))
+			}
+			data, ok := got[0].Data.(ws.P2PCallRungData)
+			if !ok || data.CallID == "" || data.CallKitDeviceIDs == nil || len(data.CallKitDeviceIDs) != len(tc.callKit) {
+				t.Fatalf("rung event %+v", got[0].Data)
+			}
+			if len(hub.eventsFor("caller", ws.OpP2PCallRung)) != 0 {
+				t.Error("the caller was told which of the receiver's devices rang")
+			}
+		})
+	}
 }

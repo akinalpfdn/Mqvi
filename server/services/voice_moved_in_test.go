@@ -143,3 +143,19 @@ func TestMovedIn_WithoutTheMarkTheOldRuleApplies(t *testing.T) {
 
 	requireRotated(t, s, sfu)
 }
+
+// The mark is in the token for 24 hours. A moved user taken out of the channel since (moved on, kicked
+// from voice) who connects again with a saved token was kept as a listener for as long as they stayed a
+// member. Only a session from before this process started is the restart the mark is for.
+func TestMovedIn_ASessionStartedAfterTheServerIsNotKeptByTheMark(t *testing.T) {
+	s, sfu := intruderHarness(t, viewOnly(), "moved")
+	s.membership = memberOf{"srv1:moved": true}
+	sfu.mu.Lock()
+	sfu.attrs = map[string]map[string]string{"moved": {movedInAttribute: "1"}}
+	sfu.joinedAtMs = map[string]int64{"moved": time.Now().UnixMilli()}
+	sfu.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	requireRotated(t, s, sfu)
+}

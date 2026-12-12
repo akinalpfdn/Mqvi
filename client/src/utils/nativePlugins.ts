@@ -167,7 +167,7 @@ export async function onNativeScreenShareStopped(handler: () => void): Promise<(
 
 interface NativeVoicePluginInterface {
   /** e2eePassphrase decrypts the tracks published encrypted (the desktop's smooth shares). */
-  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean; e2eePassphrase?: string }): Promise<{ connected: boolean }>;
+  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean; e2eePassphrase?: string; moveKey?: string }): Promise<{ connected: boolean }>;
   disconnect(): Promise<{ disconnected: boolean }>;
   setMicEnabled(opts: { enabled: boolean }): Promise<{ micEnabled: boolean }>;
   setDeafened(opts: { deafened: boolean }): Promise<{ deafened: boolean }>;
@@ -191,7 +191,23 @@ interface NativeVoicePluginInterface {
   addListener(event: "nativeVoiceActiveSpeakers", handler: (data: { userIds: string[] }) => void): Promise<{ remove: () => void }>;
   /** Every screen share published in the room, sent whole on every change. */
   addListener(event: "nativeVoiceScreenShares", handler: (data: { shares: NativeScreenShare[] }) => void): Promise<{ remove: () => void }>;
+  /** iOS only: the channel's name, for the call CallKit shows while in voice. */
+  setCallName(opts: { name: string }): Promise<void>;
+  /** iOS: the call was ended on the system call screen; the engine has left the room. */
+  addListener(event: "nativeVoiceEndedBySystem", handler: () => void): Promise<{ remove: () => void }>;
+  /** iOS: muted or unmuted on the system call screen; the engine's microphone already follows. */
+  addListener(event: "nativeVoiceMutedBySystem", handler: (data: { muted: boolean }) => void): Promise<{ remove: () => void }>;
+  /** The server moved this call and the engine followed it by itself: it is in the target's room now. */
+  addListener(event: "nativeVoiceMoved", handler: (data: NativeVoiceMoved) => void): Promise<{ remove: () => void }>;
+  /** The server moved this call and the engine could not join the target: the call is down. */
+  addListener(event: "nativeVoiceMoveFailed", handler: (data: NativeVoiceMove & { error: string }) => void): Promise<{ remove: () => void }>;
 }
+
+/** A server move the native engine received in the old room; serverId and channelName are empty from a server that names none. */
+export type NativeVoiceMove = { channelId: string; serverId: string; channelName: string; seq: number };
+
+/** A followed move, with the target room's connection: the page keeps it as the call's. */
+export type NativeVoiceMoved = NativeVoiceMove & { url: string; token: string; e2eePassphrase: string };
 
 /** A screen share in the native room. `userId` is the sharer's, with a `{id}_ss` helper resolved. */
 export type NativeScreenShare = { userId: string; identity: string; trackName: string };
@@ -238,10 +254,24 @@ export async function nativeVoiceConnect(
   isMuted: boolean,
   isDeafened: boolean,
   e2eePassphrase: string | null,
+  /** The token response's move_key: the engine follows only the moves it authenticates. */
+  moveKey: string | null,
 ): Promise<boolean> {
   if (!usesNativeVoice()) return false;
-  const result = await NativeVoice.connect({ url, token, isMuted, isDeafened, e2eePassphrase: e2eePassphrase ?? undefined });
+  const result = await NativeVoice.connect({
+    url,
+    token,
+    isMuted,
+    isDeafened,
+    e2eePassphrase: e2eePassphrase ?? undefined,
+    moveKey: moveKey ?? undefined,
+  });
   return result.connected;
+}
+
+/** A native connect another connect or a server move replaced: that one is the call now. */
+export function isNativeVoiceReplaced(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && err.code === "replaced";
 }
 
 /** The native voice disconnect in flight, if any; settles whether it succeeds or not. */
@@ -314,6 +344,43 @@ export async function onNativeVoiceActiveSpeakers(handler: (userIds: string[]) =
 export async function onNativeVoiceDisconnected(handler: (error: string) => void): Promise<() => void> {
   if (!usesNativeVoice()) return () => {};
   const listener = await NativeVoice.addListener("nativeVoiceDisconnected", (data) => handler(data.error));
+  return () => listener.remove();
+}
+
+/** iOS: names the call CallKit shows for channel voice. */
+export async function nativeVoiceSetCallName(name: string): Promise<void> {
+  if (!usesNativeVoice() || getCapacitorPlatform() !== "ios") return;
+  await NativeVoice.setCallName({ name });
+}
+
+/** iOS: the call was ended on the system call screen (lock screen, an incoming call's End & Accept). */
+export async function onNativeVoiceEndedBySystem(handler: () => void): Promise<() => void> {
+  if (!usesNativeVoice()) return () => {};
+  const listener = await NativeVoice.addListener("nativeVoiceEndedBySystem", handler);
+  return () => listener.remove();
+}
+
+/** iOS: muted or unmuted on the system call screen. */
+export async function onNativeVoiceMutedBySystem(handler: (muted: boolean) => void): Promise<() => void> {
+  if (!usesNativeVoice()) return () => {};
+  const listener = await NativeVoice.addListener("nativeVoiceMutedBySystem", (data) => handler(data.muted));
+  return () => listener.remove();
+}
+
+/** Listen for the native engine following a server move by itself. */
+export async function onNativeVoiceMoved(handler: (move: NativeVoiceMoved) => void): Promise<() => void> {
+  if (!usesNativeVoice()) return () => {};
+  const listener = await NativeVoice.addListener("nativeVoiceMoved", handler);
+  return () => listener.remove();
+}
+
+/** Listen for the native engine failing to follow a server move. */
+export async function onNativeVoiceMoveFailed(handler: (move: NativeVoiceMove) => void): Promise<() => void> {
+  if (!usesNativeVoice()) return () => {};
+  const listener = await NativeVoice.addListener("nativeVoiceMoveFailed", (data) => {
+    console.warn("[NativeVoice] move not followed:", data.error);
+    handler(data);
+  });
   return () => listener.remove();
 }
 

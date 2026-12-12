@@ -186,6 +186,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		if oldChannelID == channelID && !sameApp(existing.OwnerApp, req.app) && req.intent == ws.VoiceIntentJoin {
 			wasStreaming := existing.IsStreaming
 			s.takeOverLocked(existing, req, serverID)
+			s.clearPendingJoinLocked(channelID, userID)
 			s.ackJoinLocked(serverID, req)
 			s.mu.Unlock()
 			// The new app connects under the same identity, so only the old app's share goes.
@@ -214,6 +215,8 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 			// LiveKit absence grace so a stale timestamp can't cause a short-grace
 			// reap before the client re-establishes its SFU connection.
 			delete(s.livekitAbsentSince, userID)
+			// The join landed: a move's or a reconnect's token marker has done its job here too.
+			s.clearPendingJoinLocked(channelID, userID)
 			s.ackJoinLocked(serverID, req)
 			s.mu.Unlock()
 			log.Printf("[voice] same-channel rejoin user=%s channel=%s (no broadcast)", userID, channelID)
@@ -302,8 +305,12 @@ func (s *voiceService) answerKnownJoinLocked(existing *models.VoiceState, inVoic
 		}
 		s.emitToAppLocked(existing.ServerID, req.userID, req.app, ws.Event{
 			Op: ws.OpVoiceForceMove,
+			// While a courier is handing the move to the app's engine, the app waits for it as for the move
+			// itself: an engine that reported an earlier move joined it while the courier carried it on, and
+			// a page moving the call itself cut that hand-over (measured on Android 2026-12-12).
 			Data: ws.VoiceForceMoveData{
 				ChannelID: existing.ChannelID, ServerID: existing.ServerID, ChannelName: existing.ChannelName,
+				Seq: existing.MoveSeq, Handover: s.couriers[req.userID] != nil,
 			},
 		})
 		return true

@@ -49,9 +49,9 @@ type readPush struct {
 	retracted []string // "userID|channelID"
 }
 
-func (p *readPush) NotifyDM(_, _, _ string, _ bool, _, _, _ string)           {}
-func (p *readPush) NotifyCall(_, _ string, _ models.P2PCallType, _, _ string) {}
-func (p *readPush) NotifyCallCancel(_, _, _ string)                           {}
+func (p *readPush) NotifyDM(_, _, _ string, _ bool, _, _, _ string)                             {}
+func (p *readPush) NotifyCall(_, _ string, _ models.P2PCallType, _, _ string, _ func([]string)) {}
+func (p *readPush) NotifyCallCancel(_, _, _ string)                                             {}
 func (p *readPush) NotifyDMRead(userID, dmChannelID string) {
 	p.retracted = append(p.retracted, userID+"|"+dmChannelID)
 }

@@ -25,6 +25,10 @@ type rosterSFU struct {
 	mu         sync.Mutex
 	roster     []string
 	attrs      map[string]map[string]string // identity -> participant attributes
+	perms      map[string]*livekit.ParticipantPermission
+	joinedAtMs map[string]int64 // identity -> when the session began; zero is long ago
+	updates    []*livekit.UpdateParticipantRequest
+	onUpdate   func() // runs as each permission update arrives
 	removed    []string
 	deleted    []string
 	calls      []string // "Method room", in order
@@ -43,7 +47,7 @@ func newRosterSFU(t *testing.T, roster ...string) *rosterSFU {
 		case strings.HasSuffix(r.URL.Path, "/ListParticipants"):
 			sfu.record(t, r, "ListParticipants", &livekit.ListParticipantsRequest{})
 			sfu.mu.Lock()
-			fail, roster, hook, attrs := sfu.failLst, append([]string(nil), sfu.roster...), sfu.onList, sfu.attrs
+			fail, roster, hook, attrs, perms, joined := sfu.failLst, append([]string(nil), sfu.roster...), sfu.onList, sfu.attrs, sfu.perms, sfu.joinedAtMs
 			sfu.mu.Unlock()
 			if hook != nil {
 				hook()
@@ -54,7 +58,7 @@ func newRosterSFU(t *testing.T, roster ...string) *rosterSFU {
 			}
 			resp := &livekit.ListParticipantsResponse{}
 			for _, id := range roster {
-				resp.Participants = append(resp.Participants, &livekit.ParticipantInfo{Identity: id, Attributes: attrs[id]})
+				resp.Participants = append(resp.Participants, &livekit.ParticipantInfo{Identity: id, Attributes: attrs[id], Permission: perms[id], JoinedAtMs: joined[id]})
 			}
 			msg = resp
 		case strings.HasSuffix(r.URL.Path, "/RemoveParticipant"):
@@ -79,7 +83,15 @@ func newRosterSFU(t *testing.T, roster ...string) *rosterSFU {
 			}
 			msg = &livekit.DeleteRoomResponse{}
 		case strings.HasSuffix(r.URL.Path, "/UpdateParticipant"):
-			sfu.record(t, r, "UpdateParticipant", &livekit.UpdateParticipantRequest{})
+			req := &livekit.UpdateParticipantRequest{}
+			sfu.record(t, r, "UpdateParticipant", req)
+			sfu.mu.Lock()
+			sfu.updates = append(sfu.updates, req)
+			hook := sfu.onUpdate
+			sfu.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
 			msg = &livekit.ParticipantInfo{}
 		default:
 			t.Errorf("unexpected LiveKit call %s", r.URL.Path)
@@ -367,5 +379,163 @@ func requireRotated(t *testing.T, s *voiceService, sfu *rosterSFU) {
 	now, err := s.roomNameFor(context.Background(), "srv1", "ch1")
 	if err != nil || now == "srv1:ch1" {
 		t.Fatalf("ch1 is still in %q (%v) — the intruder's token still names the live room", now, err)
+	}
+}
+
+// iOS knows the move hand-over by its having no sender participant, which holds only while no member
+// can send data. A session from before channel tokens stopped granting it keeps the right through
+// LiveKit's token refreshes; the sweep takes it away.
+func dataSenderHarness(t *testing.T) (*voiceService, *rosterSFU) {
+	t.Helper()
+	perms := &testutil.MockChannelPermResolver{
+		ResolveChannelPermissionsFn: func(context.Context, string, string) (models.Permission, error) {
+			return models.PermViewChannel | models.PermConnectVoice | models.PermSpeak, nil
+		},
+	}
+	s, sfu := intruderHarness(t, perms)
+	sfu.mu.Lock()
+	sfu.perms = map[string]*livekit.ParticipantPermission{"member": {CanSubscribe: true, CanPublish: true, CanPublishData: true}}
+	sfu.mu.Unlock()
+	return s, sfu
+}
+
+func (s *rosterSFU) permissionUpdates() []*livekit.UpdateParticipantRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]*livekit.UpdateParticipantRequest(nil), s.updates...)
+}
+
+// The permission comes from the voice state, as a channel token and a server mute give it.
+func TestReconcile_RevokesDataSendingAndKeepsTheServerMute(t *testing.T) {
+	s, sfu := dataSenderHarness(t)
+	s.mu.Lock()
+	s.states["member"].IsServerMuted = true
+	s.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	got := sfu.permissionUpdates()
+	if len(got) != 1 {
+		t.Fatalf("got %d permission updates, want 1", len(got))
+	}
+	want := buildServerMutePermission(true, true)
+	if got[0].GetRoom() != "srv1:ch1" || got[0].GetIdentity() != "member" || !proto.Equal(got[0].GetPermission(), want) {
+		t.Fatalf("update %v, want member in srv1:ch1 with %v", got[0], want)
+	}
+}
+
+// A mute set while the revoke was on its way, and enforced before it landed, was undone by it.
+func TestReconcile_RewritesTheRevokeWhenAMuteLandedBeforeIt(t *testing.T) {
+	s, sfu := dataSenderHarness(t)
+	sfu.mu.Lock()
+	sfu.onUpdate = func() {
+		s.mu.Lock()
+		s.states["member"].IsServerMuted = true
+		s.mu.Unlock()
+	}
+	sfu.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	got := sfu.permissionUpdates()
+	if len(got) != 2 {
+		t.Fatalf("got %d permission updates, want the revoke and its correction", len(got))
+	}
+	if want := buildServerMutePermission(true, true); !proto.Equal(got[1].GetPermission(), want) {
+		t.Fatalf("last update %v, want the mute kept: %v", got[1].GetPermission(), want)
+	}
+}
+
+// A call elsewhere: in this room they only listen, as a move leaves them in the old room.
+func TestReconcile_LeavesADataSenderWhoseCallIsElsewhereOnlyListening(t *testing.T) {
+	s, sfu := dataSenderHarness(t)
+	s.mu.Lock()
+	s.states["member"].ChannelID = "ch2"
+	s.mu.Unlock()
+	bindChannel(s, "ch2")
+	s.mu.Lock()
+	s.states["anchor"] = &models.VoiceState{UserID: "anchor", ChannelID: "ch1", ServerID: "srv1"}
+	s.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	want := &livekit.ParticipantPermission{CanSubscribe: true}
+	for _, u := range sfu.permissionUpdates() {
+		if u.GetRoom() == "srv1:ch1" && u.GetIdentity() == "member" {
+			if !proto.Equal(u.GetPermission(), want) {
+				t.Fatalf("member in ch1 got %v, want only listening", u.GetPermission())
+			}
+			return
+		}
+	}
+	t.Fatalf("no update for member in ch1: %v", sfu.permissionUpdates())
+}
+
+// On an old token and never joined over the websocket: skipped, they kept the right for as long as
+// LiveKit kept refreshing their token.
+func TestReconcile_RevokesDataSendingFromAParticipantNotInVoice(t *testing.T) {
+	s, sfu := dataSenderHarness(t)
+	sfu.mu.Lock()
+	sfu.roster = append(sfu.roster, "lurker")
+	sfu.perms["lurker"] = &livekit.ParticipantPermission{CanSubscribe: true, CanPublish: true, CanPublishData: true}
+	sfu.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	want := buildServerMutePermission(false, true)
+	for _, u := range sfu.permissionUpdates() {
+		if u.GetIdentity() == "lurker" {
+			if !proto.Equal(u.GetPermission(), want) {
+				t.Fatalf("lurker got %v, want %v", u.GetPermission(), want)
+			}
+			return
+		}
+	}
+	t.Fatalf("the lurker kept the right to send data: %v", sfu.permissionUpdates())
+}
+
+func TestReconcile_LeavesAParticipantWhoCannotSendDataAlone(t *testing.T) {
+	s, sfu := intruderHarness(t, connectPerms("member"))
+	sfu.mu.Lock()
+	sfu.perms = map[string]*livekit.ParticipantPermission{"member": {CanSubscribe: true, CanPublish: true}}
+	sfu.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	if got := sfu.permissionUpdates(); len(got) != 0 {
+		t.Fatalf("got %d permission updates for a participant who cannot send data", len(got))
+	}
+}
+
+// After a deploy every call in progress can send data; revoking it under the listing's deadline used it
+// up, and the rooms after it went unlisted for the turn. Every room is listed first.
+func TestReconcile_ListsEveryRoomBeforeRevokingDataSending(t *testing.T) {
+	s, sfu := dataSenderHarness(t)
+	bindChannel(s, "ch2")
+	s.mu.Lock()
+	s.states["other"] = &models.VoiceState{UserID: "other", ChannelID: "ch2", ServerID: "srv1"}
+	s.mu.Unlock()
+	// Both rooms have a revoke to make, whichever is listed first.
+	sfu.mu.Lock()
+	sfu.roster = append(sfu.roster, "other")
+	sfu.perms["other"] = &livekit.ParticipantPermission{CanSubscribe: true, CanPublish: true, CanPublishData: true}
+	sfu.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	lists, firstUpdate := 0, -1
+	for i, call := range sfu.callLog() {
+		if strings.HasPrefix(call, "ListParticipants ") {
+			lists++
+			if firstUpdate >= 0 {
+				t.Fatalf("a room was listed after a revoke: %v", sfu.callLog())
+			}
+		}
+		if strings.HasPrefix(call, "UpdateParticipant ") && firstUpdate < 0 {
+			firstUpdate = i
+		}
+	}
+	if lists != 2 || firstUpdate < 0 {
+		t.Fatalf("listed %d rooms, first revoke at %d: %v", lists, firstUpdate, sfu.callLog())
 	}
 }

@@ -26,6 +26,7 @@
   "voiceConnected": "Voice Connected",
   "voiceReconnecting": "Reconnecting…",
   "micNotRestored": "Your microphone didn't come back after the connection dropped. Rejoin the channel or check your microphone.",
+  "channelSwitchFailed": "Couldn't join that channel. You're still in your current one.",
   "micSilentLabel": "Microphone",
   "micSilent": "No sound",
   "micReconnect": "Retry",

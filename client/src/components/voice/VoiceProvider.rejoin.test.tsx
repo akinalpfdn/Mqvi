@@ -29,6 +29,7 @@ vi.mock("@livekit/components-react", () => ({
   RoomAudioRenderer: () => null,
 }));
 vi.mock("./VoiceStateManager", () => ({ default: () => null }));
+vi.mock("./VoiceRoomControlBridge", () => ({ default: () => null }));
 vi.mock("./NativeVoiceStateSync", () => ({ default: () => null }));
 vi.mock("./PhoneScreenShareSync", () => ({ default: () => null }));
 vi.mock("../../utils/nativePlugins", async (importOriginal) => ({
@@ -80,7 +81,7 @@ beforeEach(() => {
   wsSend.mockReset();
   leaveVoiceChannel.mockReset();
   handleForceDisconnect.mockReset();
-  fetchVoiceToken.mockReset().mockResolvedValue({ token: { token: "new", url: "wss://lk" } });
+  fetchVoiceToken.mockReset().mockResolvedValue({ token: { token: "new", url: "wss://lk", move_key: "user-move-key" } });
   // Fixture: the drop decision reads only the id.
   useAuthStore.setState({ user: { id: ME } as unknown as User });
   useVoiceStore.setState({
@@ -238,8 +239,25 @@ describe("a native voice drop while in voice (iOS)", () => {
     act(() => h.nativeDropped?.("network"));
 
     await vi.waitFor(() => expect(rejoinsSent()).toEqual(["vc"]));
-    expect(h.nativeVoiceConnect).toHaveBeenCalledWith("wss://lk", "new", expect.any(Boolean), expect.any(Boolean), null);
+    expect(h.nativeVoiceConnect).toHaveBeenCalledWith("wss://lk", "new", expect.any(Boolean), expect.any(Boolean), null, "user-move-key");
     stillInTheCall();
+  });
+
+  // A switch or a move replaced the rejoin's connect: ending the call then ended the one that replaced it.
+  it("should leave a rejoin replaced meanwhile to what replaced it", async () => {
+    h.nativeVoice = true;
+    serverHasMeIn("vc");
+    h.nativeVoiceConnect.mockRejectedValueOnce(Object.assign(new Error("Replaced while connecting"), { code: "replaced" }));
+    render(<VoiceProvider>{null}</VoiceProvider>);
+    await vi.waitFor(() => expect(h.nativeDropped).not.toBeNull());
+
+    act(() => h.nativeDropped?.("network"));
+
+    await vi.waitFor(() => expect(h.nativeVoiceConnect).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(rejoinsSent()).toEqual([]);
+    stillInTheCall();
+    expect(h.leaveVoiceSession).not.toHaveBeenCalled();
   });
 });
 

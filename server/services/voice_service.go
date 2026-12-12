@@ -160,6 +160,8 @@ type VoiceService interface {
 	StartOrphanCleanup()
 	StartAFKChecker()
 	StartLiveKitReconciliation()
+	// Stop ends the background sweeps and the hand-overs waiting out their grace. Called at shutdown.
+	Stop()
 	SetAppLogger(logger VoiceAppLogger)
 }
 
@@ -182,8 +184,15 @@ const maxScreenShares = 0
 type voiceService struct {
 	states             map[string]*models.VoiceState // userID -> VoiceState
 	roomPassphrases    map[string]string             // roomName -> E2EE SFrame passphrase
+	clientRegions      map[string]string             // userID -> edge region of their last voice token request (one entry per user)
 	screenShareViewers map[string]map[string]bool    // streamerUserID -> set of viewerUserIDs
 	forceMoveGrants    map[string]forceMoveGrant     // userID -> one-time bypass (consumed on token gen)
+	moveSeq            uint64                        // last move number, seeded with the start time so it grows across restarts; under mu
+	couriers           map[string]*moveCourier       // userID -> the courier handing their engine a move (voice_move_courier.go); under mu
+	courierTiming      courierTiming                 // the courier's pace (defaultCourierTiming)
+	stopped            chan struct{}                 // closed by Stop: background goroutines return
+	stopOnce           sync.Once                     // closes stopped once
+	startedAt          time.Time                     // this process's start: the moved-in mark speaks only for sessions before it
 	offlineSince       map[string]time.Time          // userID -> first seen offline (grace period tracking)
 	livekitAbsentSince map[string]time.Time          // userID -> first seen absent from the LiveKit room (reconcile grace)
 	sfuPresentAt       map[string]time.Time          // userID -> when the SFU last confirmed a websocket-less user present (orphan sweep re-check throttle)
@@ -246,8 +255,15 @@ func NewVoiceService(
 	s := &voiceService{
 		states:             make(map[string]*models.VoiceState),
 		roomPassphrases:    make(map[string]string),
+		clientRegions:      make(map[string]string),
 		screenShareViewers: make(map[string]map[string]bool),
 		forceMoveGrants:    make(map[string]forceMoveGrant),
+		// Milliseconds, not nanoseconds: the page reads the number in JavaScript, exact only below 2^53.
+		moveSeq:            uint64(time.Now().UnixMilli()),
+		couriers:           make(map[string]*moveCourier),
+		courierTiming:      defaultCourierTiming,
+		stopped:            make(chan struct{}),
+		startedAt:          time.Now(),
 		offlineSince:       make(map[string]time.Time),
 		livekitAbsentSince: make(map[string]time.Time),
 		sfuPresentAt:       make(map[string]time.Time),
@@ -304,5 +320,36 @@ func (s *voiceService) logError(category models.LogCategory, userID *string, mes
 func (s *voiceService) logWarn(category models.LogCategory, userID *string, message string, metadata map[string]string) {
 	if s.appLogger != nil {
 		s.appLogger.Log(models.LogLevelWarn, category, userID, nil, message, metadata)
+	}
+}
+
+// Stop ends the background sweeps and the hand-overs waiting out their grace. Safe to call twice.
+func (s *voiceService) Stop() {
+	s.stopOnce.Do(func() { close(s.stopped) })
+}
+
+// wait sleeps for d; false when the service stopped first.
+func (s *voiceService) wait(d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-s.stopped:
+		return false
+	}
+}
+
+// every runs sweep on each tick of interval until the service stops.
+func (s *voiceService) every(interval time.Duration, sweep func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			sweep()
+		case <-s.stopped:
+			return
+		}
 	}
 }

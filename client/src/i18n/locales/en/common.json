@@ -98,6 +98,7 @@
   "incomingCall": "Incoming Call",
   "incomingVideoCall": "Incoming Video Call",
   "callingUser": "Calling {{username}}...",
+  "userIsCalling": "{{username}} is calling...",
   "callEnded": "Call Ended",
   "callDeclined": "Call Declined",
   "userBusy": "User is busy",

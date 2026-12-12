@@ -11,6 +11,7 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import io.livekit.android.room.track.VideoTrack
 import net.mqvi.app.video.NativeVideoSurface
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,6 +19,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import net.mqvi.app.voice.dsp.NoiseReduction
 import org.json.JSONObject
+
+/** The rejection code of a connect another connect or a move replaced (nativePlugins.ts). */
+private const val REPLACED_CODE = "replaced"
 
 /**
  * The page's side of VoiceEngine: the same methods and events as iOS's NativeVoice plugin
@@ -49,6 +53,7 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         val isMuted = call.getBoolean("isMuted") ?: false
         val isDeafened = call.getBoolean("isDeafened") ?: false
         val e2eePassphrase = call.getString("e2eePassphrase")?.takeIf { it.isNotEmpty() }
+        val moveKey = call.getString("moveKey")?.takeIf { it.isNotEmpty() }
         // The page asks for the mic before it joins (devicePermissions.ts); a mic it cannot open
         // must fail here rather than leave the call claiming to be live.
         if (!isMuted && !hasMicPermission()) {
@@ -57,8 +62,12 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         }
         scope.launch {
             try {
+                engine.moveKey = moveKey
                 engine.connect(url, token, isMuted, isDeafened, e2eePassphrase)
                 call.resolve(JSObject().put("connected", true))
+            } catch (e: CancellationException) {
+                // A newer connect or a server move is the call now; the page must not end it.
+                call.reject("Replaced while connecting", REPLACED_CODE)
             } catch (e: Exception) {
                 call.reject("Failed to connect: ${e.message}")
             }
@@ -215,6 +224,23 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     override fun onScreenShares(shares: List<VoiceEngine.ScreenShare>) {
         notifyListeners("nativeVoiceScreenShares", JSObject().put("shares", sharesJson(shares)))
     }
+
+    override fun onMoved(move: VoiceMove) {
+        notifyListeners(
+            "nativeVoiceMoved",
+            moveJson(move).put("url", move.url).put("token", move.token).put("e2eePassphrase", move.e2eePassphrase ?: ""),
+        )
+    }
+
+    override fun onMoveFailed(move: VoiceMove, error: String) {
+        notifyListeners("nativeVoiceMoveFailed", moveJson(move).put("error", error))
+    }
+
+    private fun moveJson(move: VoiceMove): JSObject = JSObject()
+        .put("channelId", move.channelId)
+        .put("serverId", move.serverId)
+        .put("channelName", move.channelName)
+        .put("seq", move.seq)
 
     override fun onScreenShareVideo(userId: String, track: VideoTrack?) {
         shareSurface.setFeed(

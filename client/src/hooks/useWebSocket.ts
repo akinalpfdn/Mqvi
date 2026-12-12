@@ -307,7 +307,10 @@ export function useWebSocket() {
     [sendWS]
   );
 
-  const sendVoiceLeave = useCallback((channelId: string) => sendVoiceSwitchLeave(sendWS, channelId), [sendWS]);
+  const sendVoiceLeave = useCallback(
+    (channelId: string, joinId?: string | null) => sendVoiceSwitchLeave(sendWS, channelId, joinId),
+    [sendWS]
+  );
 
   // Register WS sender in P2P call store
   useP2PCallStore.getState().registerSendWS(sendWS);

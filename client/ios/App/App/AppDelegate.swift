@@ -47,6 +47,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         guard let info = notification.userInfo,
               let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
+        #if DEBUG
+        print("[audio] interruption \(type == .began ? "began" : "ended") rtcActive=\(LKRTCAudioSession.sharedInstance().isActive)")
+        #endif
 
         if type == .ended, LKRTCAudioSession.sharedInstance().isActive {
             do {

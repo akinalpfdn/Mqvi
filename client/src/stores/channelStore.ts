@@ -69,6 +69,16 @@ type ChannelState = {
   clearForServerSwitch: () => void;
 };
 
+/** The name of a channel of the loaded server, if it is one. */
+export function channelNameIn(categories: CategoryWithChannels[], channelId: string | null): string | undefined {
+  if (!channelId) return undefined;
+  for (const category of categories) {
+    const channel = category.channels.find((ch) => ch.id === channelId);
+    if (channel) return channel.name;
+  }
+  return undefined;
+}
+
 export const useChannelStore = create<ChannelState>((set, get) => ({
   categories: [],
   categoriesByServer: {},

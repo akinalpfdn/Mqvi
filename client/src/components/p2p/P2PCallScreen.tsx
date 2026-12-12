@@ -321,7 +321,7 @@ function P2PCallScreen() {
             <div className="p2p-ring-anim" />
           </div>
           <span className="p2p-status-text">
-            {t("callingUser", { username: otherName })}
+            {t(isCaller ? "callingUser" : "userIsCalling", { username: otherName })}
           </span>
           <P2PCallControls minimal />
         </div>

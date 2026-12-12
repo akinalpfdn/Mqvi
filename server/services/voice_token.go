@@ -4,6 +4,7 @@ package services
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -12,12 +13,21 @@ import (
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
+	"github.com/akinalp/mqvi/pkg/ctxkeys"
 
 	"github.com/livekit/protocol/auth"
 	"github.com/livekit/protocol/livekit"
 )
 
 func (s *voiceService) GenerateToken(ctx context.Context, userID, username, displayName, channelID string) (*models.VoiceTokenResponse, error) {
+	// A move's hand-over mints the target's token with no request behind it; the region the user's own
+	// request came from places an empty target the way their join would have (pickInstance).
+	if region, _ := ctx.Value(ctxkeys.ClientRegion).(string); region != models.RegionUnknown {
+		s.mu.Lock()
+		s.clientRegions[userID] = region
+		s.mu.Unlock()
+	}
+
 	channel, err := s.channelGetter.GetByID(ctx, channelID)
 	if err != nil {
 		return nil, err
@@ -67,6 +77,15 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 		}
 	}
 
+	return s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms)
+}
+
+// issueChannelToken mints the LiveKit token for userID in channel, after the caller has decided they
+// may be there: GenerateToken through its permission, grant and limit checks, a move (the courier's
+// hand-over) through MoveUser's authorization. Marks the pending join and claims the channel's instance.
+func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, displayName string, channel *models.Channel, effectivePerms models.Permission) (*models.VoiceTokenResponse, error) {
+	channelID := channel.ID
+
 	// Read before anything is marked or claimed: a store that cannot say which room this channel is
 	// in fails the request rather than guessing one (see roomNameFor).
 	roomName, err := s.roomNameFor(ctx, channel.ServerID, channelID)
@@ -80,7 +99,7 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 	// Marked before the claim, not after. The claim persists a row and the abandoned-binding sweep
 	// runs every five seconds; a tick landing in between saw a channel with no participants and
 	// nobody connecting, and released a binding whose token had already gone out. Reaching here
-	// without voice access means a force-move grant was consumed above.
+	// without voice access means the user was moved here (a force-move grant or a move hand-over).
 	s.markPendingJoin(channelID, userID, !mayEnterVoice(effectivePerms))
 
 	// Only now. Resolving claims the channel's LiveKit instance on first use — an actual write, to
@@ -98,7 +117,9 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 
 	canPublish := effectivePerms.Has(models.PermSpeak)
 	canSubscribe := true
-	canPublishData := true
+	// Only the server sends data in a channel room (the move hand-over); a member able to send one could
+	// point a moved user's native engine at a room of its choosing.
+	canPublishData := false
 
 	at := auth.NewAccessToken(room.APIKey, room.APISecret)
 
@@ -114,10 +135,13 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 	// exclusion into the token so the mute survives reconnect and admin-move — a fresh token
 	// would otherwise re-grant mic publish, letting a client shed the mute by reconnecting.
 	// Mirrors the live SFU enforcement in AdminUpdateState (same allow-list).
+	// Only for this channel's call: a mute belongs to the session, and a join elsewhere starts one
+	// unmuted (JoinVoice). A switch fetches the target's token while still in the old channel, and
+	// carrying the old mute over left the user unable to speak while every client showed them unmuted.
 	if canPublish {
 		s.mu.RLock()
 		serverMuted := false
-		if st, ok := s.states[userID]; ok {
+		if st, ok := s.states[userID]; ok && st.ChannelID == channelID {
 			serverMuted = st.IsServerMuted
 		}
 		s.mu.RUnlock()
@@ -136,7 +160,7 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 		SetName(participantName).
 		SetValidFor(24 * time.Hour)
 	if !mayEnterVoice(effectivePerms) {
-		// Reaching here without voice access means a force-move grant was consumed above.
+		// Reaching here without voice access means the user was moved here.
 		at.SetAttributes(map[string]string{movedInAttribute: "1"})
 	}
 
@@ -154,11 +178,17 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 		return nil, fmt.Errorf("failed to create E2EE passphrase: %w", err)
 	}
 
+	moveKey, err := moveKeyFor(s.encryptionKey, userID)
+	if err != nil {
+		return nil, err
+	}
+
 	return &models.VoiceTokenResponse{
 		Token:          token,
 		URL:            room.URL,
 		ChannelID:      channelID,
 		E2EEPassphrase: passphrase,
+		MoveKey:        hex.EncodeToString(moveKey),
 	}, nil
 }
 

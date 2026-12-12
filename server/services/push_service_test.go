@@ -104,7 +104,7 @@ var _ apns.Sender = (*capturingAPNs)(nil)
 // ring sends a call's ring push and waits until it reached want tokens.
 func ring(t *testing.T, s PushNotifier, sink *capturingAPNs, callID string, want int) {
 	t.Helper()
-	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, callID, "alice")
+	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, callID, "alice", nil)
 	for i := 0; i < want; i++ {
 		select {
 		case <-sink.sent:
@@ -651,7 +651,7 @@ func TestNotifyDM_SilentWhenPushWasNeverConfigured(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		s.NotifyDM("rcv", "Alice", "hi", false, "c1", "alice", "")
-		s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call-1", "alice")
+		s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call-1", "alice", nil)
 	}
 
 	time.Sleep(100 * time.Millisecond)
@@ -678,7 +678,7 @@ func TestNotifyCallCancel_SilentWhenTheRingPushWasSuppressed(t *testing.T) {
 	sink := &capturingAPNs{sent: make(chan string, 4)}
 	s := NewPushService(disabledFCM{}, sink, repo, invisibleUsers{}, nil, nil, testPushConfig(0))
 
-	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call1", "alice")
+	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call1", "alice", nil)
 	select {
 	case tok := <-sink.sent:
 		t.Fatalf("ring push went to %q although the receiver is invisible", tok)
@@ -709,7 +709,7 @@ func TestNotifyCall_RingsAndCancelsForAnOnlineReceiver(t *testing.T) {
 	sink := &capturingAPNs{sent: make(chan string, 4)}
 	s := NewPushService(disabledFCM{}, sink, repo, fakeUsers{}, nil, nil, testPushConfig(0))
 
-	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call2", "alice")
+	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call2", "alice", nil)
 	if got := <-sink.sent; got != "voip-tablet" {
 		t.Fatalf("ring pushed %q, want voip-tablet", got)
 	}
@@ -762,7 +762,7 @@ func TestNotifyCallCancel_WaitsForAWithheldRingStillBeingDecided(t *testing.T) {
 	sink := &orderedAPNs{sent: make(chan string, 4)}
 	s := NewPushService(disabledFCM{}, sink, repo, users, nil, nil, testPushConfig(0))
 
-	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call3", "alice")
+	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call3", "alice", nil)
 	s.NotifyCallCancel("rcv", "call3", "")
 
 	select {
@@ -788,7 +788,7 @@ func TestNotifyCallCancel_StopsARingStillBeingDecided(t *testing.T) {
 	sink := &orderedAPNs{sent: make(chan string, 4)}
 	s := NewPushService(disabledFCM{}, sink, repo, users, nil, nil, testPushConfig(0))
 
-	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call4", "alice")
+	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call4", "alice", nil)
 	s.NotifyCallCancel("rcv", "call4", "")
 
 	close(users.release)
@@ -826,12 +826,12 @@ func TestNotifyCall_ARingCancelledWhileQueuedSendsNothing(t *testing.T) {
 
 	// Fill every slot with rings stuck on their lookups.
 	for i := 0; i < cfg.MaxConcurrent; i++ {
-		s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, fmt.Sprintf("busy%d", i), "alice")
+		s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, fmt.Sprintf("busy%d", i), "alice", nil)
 	}
 	time.Sleep(50 * time.Millisecond) // let them take the slots
 
 	// This ring queues behind them; the caller hangs up before it gets a slot.
-	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "late", "alice")
+	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "late", "alice", nil)
 	s.NotifyCallCancel("rcv", "late", "")
 
 	close(users.release)

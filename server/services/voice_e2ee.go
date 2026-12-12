@@ -31,6 +31,18 @@ func (s *voiceService) getOrCreateRoomPassphrase(roomName string) (string, error
 	return passphrase, nil
 }
 
+// channelPassphrasesLocked copies the passphrases of the channel's rooms (fixed or rotated), by room name.
+// MUST be called under mu.
+func (s *voiceService) channelPassphrasesLocked(channelID string) map[string]string {
+	keys := make(map[string]string)
+	for roomName, passphrase := range s.roomPassphrases {
+		if _, roomChannel, ok := ParseRoomName(roomName); ok && roomChannel == channelID {
+			keys[roomName] = passphrase
+		}
+	}
+	return keys
+}
+
 // cleanupRoomPassphraseIfEmpty deletes the passphrase when a room becomes empty (forward secrecy),
 // and releases the channel's LiveKit instance binding at the same moment.
 //
