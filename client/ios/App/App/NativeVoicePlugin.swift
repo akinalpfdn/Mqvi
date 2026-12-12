@@ -211,8 +211,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         calls.onChannelCallAudio = { [weak self] active in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.callKitFallback?.cancel()
-                self.callKitFallback = nil
+                if active {
+                    // Only the session coming cancels the fallback; one going belongs to no join waiting.
+                    self.callKitFallback?.cancel()
+                    self.callKitFallback = nil
+                }
                 do {
                     try AudioManager.shared.setEngineAvailability(active ? .default : .none)
                 } catch {

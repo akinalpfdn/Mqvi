@@ -849,3 +849,61 @@ func TestMoveHandover_SendsTheMoveToAnEngineBackFromAReconnect(t *testing.T) {
 		t.Fatalf("sent %+v in %q, want the move to B over A", msg, sent[0].GetRoom())
 	}
 }
+
+// X→Y, then Y→Z before the first hand-over went: its token lets the engine into Y on the way to Z. Minted
+// as before it let the engine speak there, unlisted, and without the server mute (baked only for the
+// call's own channel).
+func TestMoveHandover_MintsAListenOnlyTokenForATargetTheCallHasMovedOnFrom(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	target, _ := svc.channelGetter.GetByID(context.Background(), "ch-b")
+	svc.mu.Lock()
+	svc.states["moved"].ChannelID = "ch-c"
+	svc.states["moved"].MoveSeq = 2
+	svc.mu.Unlock()
+
+	if _, err := svc.sendMoveHandover(moveHandover{seq: 1, userID: "moved", sourceServerID: "srv1", sourceChannelID: "ch-a", target: target}); err != nil {
+		t.Fatalf("hand-over: %v", err)
+	}
+
+	sent, _ := sfu.snapshot()
+	claims := tokenClaims(t, decodeHandover(t, sent[0]).Token)
+	if claims.Video == nil || claims.Video.GetCanPublish() {
+		t.Fatalf("token for the passed-through target may publish: %+v", claims.Video)
+	}
+}
+
+// A→B, then B→C while the engine was still on its way to B: it publishes in B with the first move's token
+// until the second hand-over reaches it. That is sent, and B silenced, within a step of the engine
+// arriving, not after a whole grace.
+func TestMoveHandover_ReachesAnEngineArrivingInTheOldRoomWithinAStep(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	sfu.goneOnce = map[string]bool{fixedRoomName("srv1", "ch-b"): true}
+	svc := moveSvc(t, sfu)
+	svc.moveHandoverGrace = 2 * time.Second
+
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-b"); err != nil {
+		t.Fatalf("move to B: %v", err)
+	}
+	waitFor(t, "the first hand-over", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 1 })
+	movedAgain := time.Now()
+	if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-c"); err != nil {
+		t.Fatalf("move to C: %v", err)
+	}
+
+	waitFor(t, "the move to C over B", func() bool { sent, _ := sfu.snapshot(); return len(sent) == 2 })
+	if waited := time.Since(movedAgain); waited >= svc.moveHandoverGrace/2 {
+		t.Fatalf("the move to C reached B %s after it was made; want within a step of the grace", waited)
+	}
+	sfu.mu.Lock()
+	defer sfu.mu.Unlock()
+	for _, u := range sfu.updates {
+		if u.GetRoom() == fixedRoomName("srv1", "ch-b") && u.GetIdentity() == "moved" {
+			if !proto.Equal(u.GetPermission(), &livekit.ParticipantPermission{CanSubscribe: true}) {
+				t.Fatalf("B got %v for the user, want only listening", u.GetPermission())
+			}
+			return
+		}
+	}
+	t.Fatal("the user was never silenced in B")
+}

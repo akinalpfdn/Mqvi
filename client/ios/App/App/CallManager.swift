@@ -33,8 +33,9 @@ final class CallManager: NSObject {
 
     /// The channel voice call shown to CallKit (NativeVoicePlugin), so iOS keeps the app running in the
     /// background as it does a call, with nothing playing or recording (measured 2026-12-11: alone and
-    /// muted, the app was suspended 20 s after leaving the screen and dropped from voice). One at a time;
-    /// a DM call ends channel voice before it starts. Main thread only.
+    /// muted, the app was suspended 20 s after leaving the screen and dropped from voice). One call group
+    /// at a time: a DM ringing meanwhile offers End & Accept, and answering it ends this call first.
+    /// Main thread only.
     private(set) var channelCall: UUID?
     /// Ended on the system call screen (lock screen, an incoming call's End & Accept, a provider reset).
     var onChannelCallEndedBySystem: (() -> Void)?
@@ -45,9 +46,8 @@ final class CallManager: NSObject {
     /// The start was refused: the call runs without CallKit, as before.
     var onChannelCallRefused: (() -> Void)?
     private var channelCallMuted = false
-    /// The system's audio session is the channel call's: its deactivation goes back to it even after
-    /// the call has ended in the app.
-    private var channelAudioActive = false
+    /// The channel call whose audio session the system activated; its deactivation may come after it ended.
+    private var channelAudioCall: UUID?
 
     weak var listener: CallManagerListener? {
         didSet { flushBuffer() }
@@ -379,7 +379,7 @@ extension CallManager: CXProviderDelegate {
             channelCall = nil
             onChannelCallEndedBySystem?()
         }
-        channelAudioActive = false
+        channelAudioCall = nil
         for callId in ended {
             onEndedBySystem?(callId)
             CallAudioSession.callKitCallEnded(callId: callId)
@@ -453,27 +453,30 @@ extension CallManager: CXProviderDelegate {
         action.fulfill()
     }
 
-    // A DM call ends channel voice before it starts, so a session belongs to the channel call only
-    // while one is running and no DM call is.
+    // Answering a DM ends the channel call first (End & Accept), so a session activated while a channel
+    // call runs and no DM call is answered is the channel call's.
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
         #if DEBUG
         print("[callkit] session activated: channelCall=\(channelCall != nil) dmCalls=\(calls.count)")
         #endif
-        if channelCall != nil, calls.isEmpty {
-            channelAudioActive = true
+        if let channelCall, calls.isEmpty {
+            channelAudioCall = channelCall
             onChannelCallAudio?(true)
             return
         }
         CallAudioSession.callKitDidActivate(audioSession)
     }
 
+    // The deactivation of an ended channel call's session reaches no engine: the app gave it back when the
+    // call ended, and a channel call started since owns it now (deactivating it then left a quick rejoin
+    // silent).
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
         #if DEBUG
-        print("[callkit] session deactivated: channelAudio=\(channelAudioActive) dmCalls=\(calls.count)")
+        print("[callkit] session deactivated: channelAudioCall=\(channelAudioCall != nil) current=\(channelAudioCall == channelCall) dmCalls=\(calls.count)")
         #endif
-        if channelAudioActive {
-            channelAudioActive = false
-            onChannelCallAudio?(false)
+        if let ended = channelAudioCall {
+            channelAudioCall = nil
+            if ended == channelCall { onChannelCallAudio?(false) }
             return
         }
         CallAudioSession.callKitDidDeactivate(audioSession)

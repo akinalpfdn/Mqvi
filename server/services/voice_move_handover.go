@@ -65,9 +65,8 @@ var errMovedAlreadyLeft = errors.New("moved user already out of the old room")
 
 // handOverMove sends the moved user the target room over the old one, then settles both rooms after
 // the grace; on failure it removes them at once, as moves did before hand-overs. A move that finds
-// nobody in the old room (an engine on its way there from an earlier move, or reconnecting) is sent
-// again once after the grace, sealed as captured at the move. Returns early when the service stops.
-// MUST NOT be called under mu (DB lookups, LiveKit calls).
+// nobody in the old room is tried again on every step of a grace (awaitOldRoom). Returns early when
+// the service stops. MUST NOT be called under mu (DB lookups, LiveKit calls).
 func (s *voiceService) handOverMove(h moveHandover) {
 	if !s.inVoice(h.userID) {
 		// Taken out of voice before the hand-over went: nothing to follow, and no target to hear.
@@ -75,20 +74,11 @@ func (s *voiceService) handOverMove(h moveHandover) {
 		return
 	}
 	targetInstance, err := s.sendMoveHandover(h)
-	if errors.Is(err, errMovedAlreadyLeft) {
-		if !h.resent {
-			// Out of the old room: followed already (a desktop swaps rooms itself), or in the middle of a
-			// full reconnect and coming back to it on its old token. Asked once more after the grace.
-			if !s.wait(s.moveHandoverGrace) {
-				return
-			}
-			if s.stillWhereMoved(h) {
-				h.resent = true
-				s.handOverMove(h)
-			}
-			return
-		}
-		log.Printf("[voice] move hand-over not needed user=%s source=%s: out of the old room", h.userID, h.sourceChannelID)
+	if errors.Is(err, errMovedAlreadyLeft) && !h.resent {
+		targetInstance, err = s.awaitOldRoom(h)
+	}
+	if errors.Is(err, errMovedAlreadyLeft) || errors.Is(err, errMoveSuperseded) {
+		log.Printf("[voice] move hand-over not sent user=%s source=%s: %v", h.userID, h.sourceChannelID, err)
 		return
 	}
 	if err != nil {
@@ -111,6 +101,30 @@ func (s *voiceService) handOverMove(h moveHandover) {
 	}
 	s.removeMovedFromOldRoom(h)
 	s.settleTarget(h, targetInstance, sentAt)
+}
+
+// errMoveSuperseded: the call moved again, or left voice, while this hand-over waited; the later move
+// (or the leave) takes over.
+var errMoveSuperseded = errors.New("move superseded while waiting for the old room")
+
+// awaitOldRoom sends a hand-over that found nobody in the old room again on every step of a grace. That
+// is an engine on its way into it (an earlier move whose hand-over it is still following) or back into it
+// (a full reconnect on its old token), or one that has left for good (a desktop swaps rooms itself on the
+// force-move event). Sent as soon as the engine is there: until then it publishes in that room with the
+// earlier move's token, heard by a channel the user is no longer listed in.
+func (s *voiceService) awaitOldRoom(h moveHandover) (string, error) {
+	const steps = 8
+	step := s.moveHandoverGrace / steps
+	for i := 0; i < steps; i++ {
+		if !s.wait(step) || !s.stillWhereMoved(h) {
+			return "", errMoveSuperseded
+		}
+		targetInstance, err := s.sendMoveHandover(h)
+		if !errors.Is(err, errMovedAlreadyLeft) {
+			return targetInstance, err
+		}
+	}
+	return "", errMovedAlreadyLeft
 }
 
 // sendMoveHandover returns the target room's instance: the target's binding is released when a user
@@ -142,7 +156,9 @@ func (s *voiceService) sendMoveHandover(h moveHandover) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve target permissions: %w", err)
 	}
-	token, err := s.issueChannelToken(ctx, h.userID, h.username, h.displayName, h.target, perms)
+	// Moved again before this hand-over went: the engine only passes through this target on its way to
+	// the later move, and must not be heard there (its server mute would not be in the token either).
+	token, err := s.issueChannelToken(ctx, h.userID, h.username, h.displayName, h.target, perms, s.movedOn(h))
 	if err != nil {
 		return "", fmt.Errorf("issue target token: %w", err)
 	}
@@ -214,6 +230,14 @@ func (s *voiceService) waitGrace(h moveHandover, targetInstance string, sentAt t
 		}
 	}
 	return true
+}
+
+// movedOn reports whether a later move has taken the user's call on from this move's target.
+func (s *voiceService) movedOn(h moveHandover) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	st, ok := s.states[h.userID]
+	return ok && st.MoveSeq > h.seq
 }
 
 // inVoice reports whether the user is in voice anywhere.
