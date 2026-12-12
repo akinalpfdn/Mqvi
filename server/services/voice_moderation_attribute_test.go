@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/livekit/protocol/livekit"
+
 	"github.com/akinalp/mqvi/models"
 )
 
@@ -66,5 +68,31 @@ func TestApplyVoiceModeration_ShouldWriteTheDeafenAttributeToTheParticipant(t *t
 	}
 	if silenced {
 		t.Fatal("an attribute update took the speaking right away")
+	}
+}
+
+// A mute and a deafen made together reach the SFU as one update: one round trip under the moderation
+// lock, and the two land at once.
+func TestApplyVoiceModeration_ShouldSendMuteAndDeafenAsOneUpdate(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	roomA := fixedRoomName("srv1", "ch-a")
+
+	svc.applyVoiceModeration(context.Background(), "srv1", "moved", models.VoiceModeration{ServerMuted: true, ServerDeafened: true})
+
+	sfu.mu.Lock()
+	var mine []*livekit.UpdateParticipantRequest
+	for _, u := range sfu.updates {
+		if u.GetRoom() == roomA && u.GetIdentity() == "moved" {
+			mine = append(mine, u)
+		}
+	}
+	sfu.mu.Unlock()
+
+	if len(mine) != 1 {
+		t.Fatalf("%d updates, want one", len(mine))
+	}
+	if mine[0].GetPermission() == nil || mine[0].GetAttributes()[serverDeafenedAttribute] != "1" {
+		t.Fatalf("the update carries permission=%v attributes=%v, want both", mine[0].GetPermission(), mine[0].GetAttributes())
 	}
 }

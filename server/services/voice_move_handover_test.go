@@ -52,6 +52,10 @@ type handoverSFU struct {
 	engineGen int                         // bumped by every join the engine starts: a later one replaces an earlier
 	silenced  map[string]bool             // room -> the engine's speaking right there was taken
 	onRemove  func(room, identity string) // runs as a removal arrives
+
+	// What a participant holds as LiveKit lists it: attributes and permission, set by a test (a token)
+	// and changed by UpdateParticipant as LiveKit does. Absent: none listed.
+	held map[roomIdentity]*livekit.ParticipantInfo
 }
 
 type roomIdentity struct{ room, identity string }
@@ -124,6 +128,7 @@ func (f *handoverSFU) serve(t *testing.T) func(http.ResponseWriter, *http.Reques
 			if in.Permission != nil { // as LiveKit: an update without a permission (attributes only) leaves it
 				f.silenced[in.Room] = !in.GetPermission().GetCanPublish()
 			}
+			f.applyHeldLocked(in)
 			reply(w, &livekit.ParticipantInfo{Identity: in.Identity})
 		case strings.HasSuffix(req.URL.Path, "/RemoveParticipant"):
 			in := &livekit.RoomParticipantIdentity{}
@@ -153,7 +158,11 @@ func (f *handoverSFU) serve(t *testing.T) func(http.ResponseWriter, *http.Reques
 			in := &livekit.ListParticipantsRequest{}
 			_ = proto.Unmarshal(raw, in)
 			for identity := range f.present[in.Room] {
-				resp.Participants = append(resp.Participants, &livekit.ParticipantInfo{Identity: identity})
+				info := &livekit.ParticipantInfo{Identity: identity}
+				if h := f.held[roomIdentity{in.Room, identity}]; h != nil {
+					info.Attributes, info.Permission = h.Attributes, h.Permission
+				}
+				resp.Participants = append(resp.Participants, info)
 			}
 			reply(w, resp)
 		}
@@ -198,6 +207,45 @@ func (f *handoverSFU) deliverLocked(in *livekit.SendDataRequest) {
 		}
 		f.placeLocked(identity, to)
 	})
+}
+
+// hold sets what identity's participant in room holds, as a token would.
+func (f *handoverSFU) hold(room, identity string, attributes map[string]string, permission *livekit.ParticipantPermission) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.held == nil {
+		f.held = map[roomIdentity]*livekit.ParticipantInfo{}
+	}
+	f.held[roomIdentity{room, identity}] = &livekit.ParticipantInfo{Identity: identity, Attributes: attributes, Permission: permission}
+}
+
+// heldBy is what identity's participant in room holds now.
+func (f *handoverSFU) heldBy(room, identity string) *livekit.ParticipantInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.held[roomIdentity{room, identity}]
+}
+
+// applyHeldLocked changes a held participant as LiveKit does: attributes merge, an empty value deletes,
+// and a permission replaces the old one.
+func (f *handoverSFU) applyHeldLocked(in *livekit.UpdateParticipantRequest) {
+	h := f.held[roomIdentity{in.Room, in.Identity}]
+	if h == nil {
+		return
+	}
+	if len(in.Attributes) > 0 && h.Attributes == nil {
+		h.Attributes = map[string]string{}
+	}
+	for k, v := range in.Attributes {
+		if v == "" {
+			delete(h.Attributes, k)
+		} else {
+			h.Attributes[k] = v
+		}
+	}
+	if in.Permission != nil {
+		h.Permission = in.Permission
+	}
 }
 
 // placeLocked puts identity in room with a fresh connection: its speaking right is whole again.

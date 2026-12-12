@@ -44,6 +44,10 @@ type deferredJoin struct {
 	channelID string
 	app       string // the app that asked: another app's leave must not cancel it
 	joinID    string // the join it is: a late leave of an earlier call must not cancel it
+	// The app's mute and deafen as they are now: a change it sends while the join waits lands with it
+	// (UpdateStateFrom), instead of the request's older flags.
+	isMuted    bool
+	isDeafened bool
 }
 
 // joinDecision is joinAuthorized's answer. joinUnknown means a read failed: nothing was decided.
@@ -66,7 +70,10 @@ func (s *voiceService) deferJoin(req voiceJoinRequest, attempt int, cause error)
 		s.mu.Lock()
 		s.deferredJoinGen++
 		gen := s.deferredJoinGen
-		s.deferredJoins[req.userID] = deferredJoin{gen: gen, channelID: req.channelID, app: req.app, joinID: req.joinID}
+		s.deferredJoins[req.userID] = deferredJoin{
+			gen: gen, channelID: req.channelID, app: req.app, joinID: req.joinID,
+			isMuted: req.isMuted, isDeafened: req.isDeafened,
+		}
 		s.mu.Unlock()
 		s.markPendingJoin(req.channelID, req.userID, false)
 
@@ -93,6 +100,7 @@ func (s *voiceService) retryDeferredJoin(req voiceJoinRequest, attempt int, gen 
 	mine := ok && current.gen == gen
 	if mine {
 		delete(s.deferredJoins, req.userID)
+		req.isMuted, req.isDeafened = current.isMuted, current.isDeafened
 	}
 	s.mu.Unlock()
 	if !mine {

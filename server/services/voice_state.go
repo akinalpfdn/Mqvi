@@ -619,6 +619,17 @@ func (s *voiceService) UpdateStateFrom(userID, app string, isMuted, isDeafened, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	// A join of this app still waiting on a read lands with these flags, not the request's older ones.
+	if d, waiting := s.deferredJoins[userID]; waiting && sameApp(d.app, app) {
+		if isMuted != nil {
+			d.isMuted = *isMuted
+		}
+		if isDeafened != nil {
+			d.isDeafened = *isDeafened
+		}
+		s.deferredJoins[userID] = d
+	}
+
 	state, ok := s.states[userID]
 	if !ok || !sameApp(state.OwnerApp, app) {
 		return nil

@@ -32,6 +32,8 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 
     /// utils/constants.ts SCREEN_SHARE_IDENTITY_SUFFIX: a phone's share joins as `{userId}_ss`.
     private static let screenShareSuffix = "_ss"
+    /// The participant attribute the server writes while it keeps the user deafened: Go's serverDeafenedAttribute.
+    private static let serverDeafenedAttribute = "mqvi.server_deafened"
 
     private var room: Room?
 
@@ -603,9 +605,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
     }
 
-    /// server serverDeafenedAttribute.
+    /// Whether the server keeps this participant deafened (`serverDeafenedAttribute` is "1").
     private static func isServerDeafened(_ participant: Participant) -> Bool {
-        participant.attributes["mqvi.server_deafened"] == "1"
+        participant.attributes[Self.serverDeafenedAttribute] == "1"
     }
 
     /// The server deafened or undeafened this user: applied here, whether or not the page is awake.

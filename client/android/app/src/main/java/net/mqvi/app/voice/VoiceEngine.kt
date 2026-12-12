@@ -558,15 +558,18 @@ class VoiceEngine(
         }
     }
 
-    /** server serverDeafenedAttribute. */
+    /** Whether the server keeps this participant deafened ([SERVER_DEAFENED_ATTRIBUTE] is "1"). */
     private fun isServerDeafened(participant: Participant): Boolean =
-        participant.attributes["mqvi.server_deafened"] == "1"
+        participant.attributes[SERVER_DEAFENED_ATTRIBUTE] == "1"
 
     private companion object {
         const val TAG = "VoiceEngine"
 
         /** utils/constants.ts SCREEN_SHARE_IDENTITY_SUFFIX. */
         const val SCREEN_SHARE_SUFFIX = "_ss"
+
+        /** The participant attribute the server writes while it keeps the user deafened: Go's serverDeafenedAttribute. */
+        const val SERVER_DEAFENED_ATTRIBUTE = "mqvi.server_deafened"
 
         /** An empty source list allows every source (LiveKit). */
         fun mayPublishMic(permissions: ParticipantPermission?): Boolean =

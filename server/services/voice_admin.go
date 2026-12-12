@@ -110,15 +110,11 @@ func (s *voiceService) applyVoiceModeration(ctx context.Context, serverID, userI
 
 	s.mu.Unlock()
 
-	// The native engines apply a server deafen themselves from their participant attribute (the page
-	// may sleep); browsers from the broadcast.
-	if deafenChanged {
-		s.writeServerDeafenAttribute(serverID, channelID, targetUserID, m.ServerDeafened)
-	}
-
-	// Enforce server-mute at the SFU (deafen is enforced by the clients). Runs BEFORE the broadcast so on unmute the mic-publish permission is
-	// restored before the honest client (reacting to the broadcast) tries to republish.
-	// LiveKit network I/O is outside s.mu.
+	// One participant update for both, BEFORE the broadcast: on unmute the mic permission is back before
+	// the honest client (reacting to the broadcast) republishes. The native engines apply a server deafen
+	// themselves from their attribute (the page may sleep); browsers from the broadcast. LiveKit I/O is
+	// outside s.mu.
+	var permission *livekit.ParticipantPermission
 	if muteChanged {
 		// Fresh resolve (not cached): a role/override change that just revoked the target's
 		// Speak may not have invalidated the cache, and re-asserting publish off a stale
@@ -127,14 +123,19 @@ func (s *voiceService) applyVoiceModeration(ctx context.Context, serverID, userI
 		if permErr != nil {
 			// Can't determine the target's publish baseline — skip SFU enforcement rather
 			// than risk locking out (unmute) or over-granting (mute). Falls back to the
-			// flag broadcast, which honest clients still honor.
+			// flag broadcast, which honest clients still honor; the reconciliation sweep retries.
 			s.logError(models.LogCategoryVoice, &targetUserID, "ApplyVoiceModeration: target permission resolve failed; SFU mute enforcement skipped", map[string]string{
 				"channel_id": channelID, "error": permErr.Error(),
 			})
 		} else {
-			s.enforceServerMicMuteAtSFU(serverID, channelID, targetUserID, newServerMuted, targetPerms.Has(models.PermSpeak))
+			permission = buildServerMutePermission(newServerMuted, targetPerms.Has(models.PermSpeak))
 		}
 	}
+	var attributes map[string]string
+	if deafenChanged {
+		attributes = serverDeafenAttributes(m.ServerDeafened)
+	}
+	s.writeModerationAtSFU(serverID, channelID, targetUserID, permission, attributes)
 
 	// Queued after the SFU call, outside s.mu, so a later event for this user can be delivered first;
 	// the client applies "update" only to a user it still has, so a stale one after a leave is a no-op.
@@ -182,7 +183,8 @@ const (
 
 // serverDeafenedAttribute marks a participant the server keeps deafened (voice_moderation). Only the server
 // writes participant attributes (tokens grant no CanUpdateOwnMetadata); the native engines read their own
-// and silence remote audio while it is "1", so a lift reaches them while the page sleeps.
+// and silence remote audio while it is "1", so a lift reaches them while the page sleeps. The same key is
+// SERVER_DEAFENED_ATTRIBUTE in VoiceEngine.kt and serverDeafenedAttribute in NativeVoicePlugin.swift.
 const serverDeafenedAttribute = "mqvi.server_deafened"
 
 // enforceServerMicMuteAtSFU applies (or lifts) a server-mute at the SFU by updating the
@@ -196,17 +198,27 @@ func (s *voiceService) enforceServerMicMuteAtSFU(serverID, channelID, userID str
 		})
 }
 
-// writeServerDeafenAttribute sets (or clears) serverDeafenedAttribute on the user's participant. An empty
-// value deletes an attribute in LiveKit. Best-effort like the mute; the next token carries the flag.
-// MUST NOT be called under mu.Lock.
-func (s *voiceService) writeServerDeafenAttribute(serverID, channelID, userID string, deafened bool) {
+// serverDeafenAttributes sets (or, empty, deletes in LiveKit) serverDeafenedAttribute.
+func serverDeafenAttributes(deafened bool) map[string]string {
 	value := ""
 	if deafened {
 		value = "1"
 	}
-	s.updateParticipantAtSFU(serverID, channelID, userID, "serverDeafen", fmt.Sprintf("deafened=%v", deafened),
+	return map[string]string{serverDeafenedAttribute: value}
+}
+
+// writeModerationAtSFU sends a moderation change as one participant update, so the mic permission (nil:
+// unchanged) and the deafen attribute (nil: unchanged) land together. Best-effort like the mute; the next
+// token carries the flags and the reconciliation sweep repairs a write that did not land.
+// MUST NOT be called under mu.Lock.
+func (s *voiceService) writeModerationAtSFU(serverID, channelID, userID string, permission *livekit.ParticipantPermission, attributes map[string]string) {
+	if permission == nil && attributes == nil {
+		return
+	}
+	detail := fmt.Sprintf("permission=%t attributes=%v", permission != nil, attributes)
+	s.updateParticipantAtSFU(serverID, channelID, userID, "serverModeration", detail,
 		func(roomName string) *livekit.UpdateParticipantRequest {
-			return &livekit.UpdateParticipantRequest{Room: roomName, Identity: userID, Attributes: map[string]string{serverDeafenedAttribute: value}}
+			return &livekit.UpdateParticipantRequest{Room: roomName, Identity: userID, Permission: permission, Attributes: attributes}
 		})
 }
 
