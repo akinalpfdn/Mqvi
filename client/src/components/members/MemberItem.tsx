@@ -97,9 +97,10 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
       const canBan = hasPermission(myPerms, Permissions.BanMembers);
       const canManageRoles = hasPermission(myPerms, Permissions.ManageRoles);
       // Role permission, not a channel's: the flags hold in the whole server (the server also checks
-      // the role hierarchy). On oneself only lifting makes sense.
-      const canServerMute = hasPermission(myPerms, Permissions.MuteMembers) && (!isSelf || moderation.server_muted);
-      const canServerDeafen = hasPermission(myPerms, Permissions.DeafenMembers) && (!isSelf || moderation.server_deafened);
+      // the role hierarchy). Nobody lifts a mute set on them, except the owner, whom nobody else may.
+      const isOwner = currentMember?.roles.some((r) => r.is_owner) ?? false;
+      const canServerMute = hasPermission(myPerms, Permissions.MuteMembers) && (!isSelf || (isOwner && moderation.server_muted));
+      const canServerDeafen = hasPermission(myPerms, Permissions.DeafenMembers) && (!isSelf || (isOwner && moderation.server_deafened));
 
       const items: ContextMenuItem[] = [];
 

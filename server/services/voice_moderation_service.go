@@ -114,7 +114,8 @@ func (s *voiceModerationService) List(ctx context.Context, serverID string) (map
 }
 
 // authorize: server-level (role) permission for each flag changed, the target a member, and the kick/ban
-// hierarchy unless acting on oneself. The effect is server-wide, so a channel override cannot grant it.
+// hierarchy. The effect is server-wide, so a channel override cannot grant it. Nobody outranks themselves,
+// so a member cannot lift a mute set on them; only the owner, whom nobody else may act on, changes their own.
 func (s *voiceModerationService) authorize(ctx context.Context, serverID, actorID, targetID string, change models.VoiceModerationChange) error {
 	actorRoles, err := s.roles.GetByUserIDAndServer(ctx, actorID, serverID)
 	if err != nil {
@@ -137,7 +138,10 @@ func (s *voiceModerationService) authorize(ctx context.Context, serverID, actorI
 	}
 
 	if actorID == targetID {
-		return nil
+		if models.HasOwnerRole(actorRoles) {
+			return nil
+		}
+		return fmt.Errorf("%w: you cannot change your own server mute or deafen", pkg.ErrForbidden)
 	}
 	targetRoles, err := s.roles.GetByUserIDAndServer(ctx, targetID, serverID)
 	if err != nil {

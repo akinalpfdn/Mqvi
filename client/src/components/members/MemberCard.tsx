@@ -170,9 +170,11 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
   const canKick = isServerContext && !isMe && hasPermission(myPerms, Permissions.KickMembers);
   const canBan = isServerContext && !isMe && hasPermission(myPerms, Permissions.BanMembers);
   const canManageRoles = isServerContext && !isMe && hasPermission(myPerms, Permissions.ManageRoles);
-  // Role permission, not a channel's: the flags hold in the whole server. On oneself only lifting.
-  const canServerMute = isServerContext && !!activeServerId && hasPermission(myPerms, Permissions.MuteMembers) && (!isMe || moderation.server_muted);
-  const canServerDeafen = isServerContext && !!activeServerId && hasPermission(myPerms, Permissions.DeafenMembers) && (!isMe || moderation.server_deafened);
+  // Role permission, not a channel's: the flags hold in the whole server. Nobody lifts a mute set on
+  // them, except the owner, whom nobody else may.
+  const isOwner = currentMember?.roles.some((r) => r.is_owner) ?? false;
+  const canServerMute = isServerContext && !!activeServerId && hasPermission(myPerms, Permissions.MuteMembers) && (!isMe || (isOwner && moderation.server_muted));
+  const canServerDeafen = isServerContext && !!activeServerId && hasPermission(myPerms, Permissions.DeafenMembers) && (!isMe || (isOwner && moderation.server_deafened));
   const isBadgeAdmin = currentUser?.id === BADGE_ADMIN_USER_ID;
   const hasModActions = canKick || canBan || canManageRoles || canServerMute || canServerDeafen;
 

@@ -156,6 +156,8 @@ func TestVoiceModeration_ShouldRefuse(t *testing.T) {
 		{"the owner", modServer, "mod", "owner", mute(true), pkg.ErrForbidden},
 		{"someone who is not a member", modServer, "mod", "stranger", mute(true), pkg.ErrNotFound},
 		{"an empty change", modServer, "mod", "member", models.VoiceModerationChange{}, pkg.ErrBadRequest},
+		{"a moderator lifting a mute set on them", modServer, "mod", "mod", mute(false), pkg.ErrForbidden},
+		{"a moderator lifting a deafen set on them", modServer, "mod", "mod", deafen(false), pkg.ErrForbidden},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -190,7 +192,7 @@ func TestVoiceModeration_ShouldApply(t *testing.T) {
 		{"a deafen by a moderator", "mod", "member", []models.VoiceModerationChange{deafen(true)}, models.VoiceModeration{ServerDeafened: true}},
 		{"a lift", "mod", "member", []models.VoiceModerationChange{mute(true), mute(false)}, models.VoiceModeration{}},
 		{"a mute by someone with MuteMembers only", "muter", "member", []models.VoiceModerationChange{mute(true)}, models.VoiceModeration{ServerMuted: true}},
-		{"a moderator lifting their own mute", "mod", "mod", []models.VoiceModerationChange{mute(true), mute(false)}, models.VoiceModeration{}},
+		{"the owner lifting their own mute (set before they owned the server)", "owner", "owner", []models.VoiceModerationChange{mute(false)}, models.VoiceModeration{}},
 		{"the owner muting anyone", "owner", "mod", []models.VoiceModerationChange{mute(true)}, models.VoiceModeration{ServerMuted: true}},
 	}
 	for _, tt := range tests {

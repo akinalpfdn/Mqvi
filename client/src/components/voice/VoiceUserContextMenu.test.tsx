@@ -74,4 +74,17 @@ describe("voice user menu moderation", () => {
     expect(setModeration).toHaveBeenCalledWith("s1", "target", { server_muted: true });
     expect(setModeration).toHaveBeenCalledWith("s1", "target", { server_deafened: true });
   });
+
+  // A mute set on a moderator comes from someone who outranks them: they must not lift it themselves.
+  it("should not offer a moderator to lift a server mute set on them", () => {
+    useMemberStore.setState({ membersByServer: { s1: [moderator(Permissions.MuteMembers | Permissions.DeafenMembers)] } });
+    useVoiceStore.setState({ voiceStates: { vc: [{ ...target, user_id: "mod", is_server_muted: true, is_server_deafened: true }] } });
+
+    render(
+      <VoiceUserContextMenu userId="mod" username="mod" displayName="Mod" avatarUrl="" position={{ x: 0, y: 0 }} onClose={() => {}} />
+    );
+
+    expect(screen.queryByText("Server Unmute")).toBeNull();
+    expect(screen.queryByText("Server Undeafen")).toBeNull();
+  });
 });

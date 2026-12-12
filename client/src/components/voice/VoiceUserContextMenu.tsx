@@ -78,8 +78,13 @@ function VoiceUserContextMenu({
 
   // Server mute and deafen hold in the whole server until lifted, so they need the role permission; a
   // channel override does not grant them (the server checks the same, and the role hierarchy).
-  const canMuteMembers = hasPermission(basePerms, Permissions.MuteMembers);
-  const canDeafenMembers = hasPermission(basePerms, Permissions.DeafenMembers);
+  // Nobody lifts a mute set on them, except the owner, whom nobody else may act on.
+  const isSelf = userId === currentUser?.id;
+  const isOwner = currentMember?.roles.some((r) => r.is_owner) ?? false;
+  const canMuteMembers = hasPermission(basePerms, Permissions.MuteMembers) &&
+    (!isSelf || (isOwner && (targetVoiceState?.is_server_muted ?? false)));
+  const canDeafenMembers = hasPermission(basePerms, Permissions.DeafenMembers) &&
+    (!isSelf || (isOwner && (targetVoiceState?.is_server_deafened ?? false)));
   const canMoveMembers = hasPermission(channelPerms, Permissions.MoveMembers);
   const activeServerId = useServerStore((s) => s.activeServerId);
   const targetServerId = targetVoiceState?.server_id ?? activeServerId;
