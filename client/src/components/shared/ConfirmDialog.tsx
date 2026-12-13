@@ -1,5 +1,6 @@
 /** ConfirmDialog — Custom confirm dialog replacing window.confirm(). Reads from confirmStore, renders nothing when null. */
 
+import { useBackHandler } from "../../hooks/useBackHandler";
 import { useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -10,6 +11,7 @@ function ConfirmDialog() {
   const options = useConfirmStore((s) => s.options);
   const confirmAction = useConfirmStore((s) => s.confirm);
   const cancelAction = useConfirmStore((s) => s.cancel);
+  useBackHandler(cancelAction, !!options);
 
   // Close on Escape
   const handleKeyDown = useCallback(

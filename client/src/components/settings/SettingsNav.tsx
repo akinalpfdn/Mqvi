@@ -53,13 +53,15 @@ const PLATFORM_ITEMS: NavItem[] = [
 ];
 
 type SettingsNavProps = {
+  standalone?: boolean;
+  preview?: boolean;
   /** Mobile: whether the slide-in drawer is open. */
   drawerOpen?: boolean;
   /** Mobile: called after a nav action so the parent can close the drawer. */
   onNavigate?: () => void;
 };
 
-function SettingsNav({ drawerOpen = false, onNavigate }: SettingsNavProps) {
+function SettingsNav({ drawerOpen = false, onNavigate, standalone = false, preview = false }: SettingsNavProps) {
   const { t } = useTranslation("settings");
   const activeTab = useSettingsStore((s) => s.activeTab);
   const setActiveTab = useSettingsStore((s) => s.setActiveTab);
@@ -69,6 +71,10 @@ function SettingsNav({ drawerOpen = false, onNavigate }: SettingsNavProps) {
   const [showConnections, setShowConnections] = useState(false);
 
   function handleSelect(tab: SettingsTab) {
+    if (standalone) {
+      useSettingsStore.getState().openSettings(tab);
+      return;
+    }
     setActiveTab(tab);
     onNavigate?.();
   }
@@ -85,9 +91,10 @@ function SettingsNav({ drawerOpen = false, onNavigate }: SettingsNavProps) {
   const refreshAdmin = useSettingsBadgeStore((s) => s.refreshAdmin);
   const refreshMyFeedback = useSettingsBadgeStore((s) => s.refreshMyFeedback);
   useEffect(() => {
+    if (preview) return;
     if (isPlatformAdmin) refreshAdmin();
     refreshMyFeedback();
-  }, [isPlatformAdmin, refreshAdmin, refreshMyFeedback]);
+  }, [preview, isPlatformAdmin, refreshAdmin, refreshMyFeedback]);
 
   const canSeeServerSettings =
     hasPermission(perms, Permissions.Admin) ||

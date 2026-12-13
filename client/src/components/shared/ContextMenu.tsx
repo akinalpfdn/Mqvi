@@ -4,6 +4,7 @@
  * Closes on outside click or Escape.
  */
 
+import { useBackHandler } from "../../hooks/useBackHandler";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { ContextMenuState } from "../../hooks/useContextMenu";
@@ -20,6 +21,7 @@ type ContextMenuProps = {
 };
 
 function ContextMenu({ state, onClose, trigger }: ContextMenuProps) {
+  useBackHandler(onClose, state.isOpen);
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Close on outside click or Escape

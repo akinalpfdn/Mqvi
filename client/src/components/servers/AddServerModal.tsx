@@ -3,6 +3,7 @@
  * Views: choice | create (multi-step wizard) | join (invite code).
  */
 
+import { useBackHandler } from "../../hooks/useBackHandler";
 import { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -90,6 +91,12 @@ function AddServerModal({ onClose }: AddServerModalProps) {
       setView("choice");
     }
   }
+
+  useBackHandler(() => {
+    if (view === "create") handleCreateBack();
+    else if (view === "join") setView("choice");
+    else onClose();
+  });
 
   async function handleCreateSubmit() {
     if (isCreating) return;

@@ -3,18 +3,32 @@
  * onto the same layout keeps its tabs, for when it is widened again.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 const touch = vi.hoisted(() => ({ value: true }));
 
-vi.mock("../../hooks/useMediaQuery", () => ({ useIsTouch: () => touch.value, useIsMobile: () => true }));
+vi.mock("../../hooks/useMediaQuery", () => ({ useMediaQuery: () => false, useIsTouch: () => touch.value, useIsMobile: () => true }));
 vi.mock("./Sidebar", () => ({ default: () => null }));
 vi.mock("./MemberList", () => ({ default: () => null }));
-vi.mock("./SplitPaneContainer", () => ({ default: () => null }));
+vi.mock("./SplitPaneContainer", async () => {
+  const { default: PanelTabBar } = await import("./PanelTabBar");
+  return { default: () => <PanelTabBar panelId={useUIStore.getState().activePanelId} /> };
+});
 vi.mock("./BlurWarmup", () => ({ default: () => null }));
 vi.mock("./OngoingCallBar", () => ({ default: () => null }));
 vi.mock("./MobileDrawer", () => ({ default: () => null }));
 
+import { useMobileStore } from "../../stores/mobileStore";
+import { useServerStore } from "../../stores/serverStore";
+import { useChannelStore } from "../../stores/channelStore";
+import { useSettingsBadgeStore } from "../../stores/settingsBadgeStore";
+import { useDMStore } from "../../stores/dmStore";
+import { useFriendStore } from "../../stores/friendStore";
+import { useReadStateStore } from "../../stores/readStateStore";
+import { useMessageStore } from "../../stores/messageStore";
+import { useAppFocusStore } from "../../stores/appFocusStore";
+import type { Message } from "../../types";
+import { handleBack, pushBackHandler } from "../../utils/backStack";
 import MobileAppLayout from "./MobileAppLayout";
 import { useUIStore } from "../../stores/uiStore";
 
@@ -27,7 +41,10 @@ const sidebarProps = {
 };
 
 beforeEach(() => {
-  useUIStore.setState({ singleConversation: false });
+  touch.value = true;
+  useUIStore.setState(useUIStore.getInitialState());
+  useMobileStore.setState(useMobileStore.getInitialState());
+  useDMStore.setState(useDMStore.getInitialState());
 });
 
 describe("the phone layout's tab mode", () => {
@@ -52,5 +69,205 @@ describe("the phone layout's tab mode", () => {
     unmount();
 
     expect(useUIStore.getState().singleConversation).toBe(false);
+  });
+});
+
+describe("phone navigation", () => {
+  function mount() {
+    render(<MobileAppLayout sidebarProps={sidebarProps} sendTyping={() => {}} sendDMTyping={() => {}} />);
+  }
+
+  function go(name: string) {
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name }));
+  }
+
+  function swipe(dx: number, dy = 0, target: Element = screen.getByRole("heading", { level: 1 })) {
+    const point = { clientX: 180 + dx, clientY: 140 + dy };
+    fireEvent.touchStart(target, { touches: [{ clientX: 180, clientY: 140 }] });
+    fireEvent.touchMove(target, { touches: [point] });
+    fireEvent.touchEnd(target, { changedTouches: [point] });
+  }
+
+  it("reveals the next list under the finger, reverses and cancels without selecting it", () => {
+    const fetchFriends = vi.fn(async () => {});
+    useFriendStore.setState({ fetchFriends, fetchRequests: async () => {} });
+    mount();
+    go("Servers");
+    const title = screen.getByRole("heading", { name: "Servers" });
+    const track = title.closest(".phone-track") as HTMLElement;
+    const move = (clientX: number) => fireEvent.touchMove(title, { touches: [{ clientX, clientY: 100 }] });
+    fireEvent.touchStart(title, { touches: [{ clientX: 180, clientY: 100 }] });
+    move(150);
+    expect(track.style.transform).toBe("translate3d(-30px,0,0)");
+    expect(track.querySelector('[data-side="1"] .friends-view')).toBeInTheDocument();
+    expect(track.querySelector('[data-side="1"]')).toHaveAttribute("inert");
+    expect(fetchFriends).not.toHaveBeenCalled();
+    expect(useMobileStore.getState().root).toBe("servers");
+    move(260);
+    expect(track.style.transform).toBe("translate3d(80px,0,0)");
+    expect(track.querySelector('[data-side="-1"] .ch-tree')).toBeInTheDocument();
+    expect(track.querySelector(".friends-view")).toBeNull();
+    fireEvent.touchCancel(title);
+    expect(track.style.transform).toBe("");
+    expect(track.querySelectorAll(".phone-content")).toHaveLength(1);
+    expect(useMobileStore.getState().root).toBe("servers");
+  });
+
+  it("continues from the release point with the same mounted destination", () => {
+    mount();
+    const title = screen.getByRole("heading", { name: "Chats" });
+    const track = title.closest(".phone-track") as HTMLElement;
+    Object.defineProperty(track, "clientWidth", { value: 360 });
+    const slide = { cancel: vi.fn(), onfinish: () => {} };
+    track.animate = vi.fn(() => slide as unknown as Animation);
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    try {
+      fireEvent.touchStart(title, { touches: [{ clientX: 210, clientY: 80 }] });
+      const point = { clientX: 80, clientY: 80 };
+      fireEvent.touchMove(title, { touches: [point] });
+      const list = track.querySelector('[data-side="1"] .phone-servers');
+      expect(list).toBeInTheDocument();
+      fireEvent.touchEnd(title, { changedTouches: [point] });
+      expect(track.animate).toHaveBeenCalledWith([
+        { transform: "translate3d(230px,0,0)" }, { transform: "translate3d(0,0,0)" },
+      ], expect.anything());
+      expect(track.querySelector('[data-side="0"] .phone-servers')).toBe(list);
+      act(() => slide.onfinish());
+      expect(track.querySelectorAll(".phone-content")).toHaveLength(1);
+      expect(useMobileStore.getState().root).toBe("servers");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("clears a partial preview when a conversation interrupts the drag", () => {
+    mount();
+    const title = screen.getByRole("heading", { name: "Chats" });
+    const track = title.closest(".phone-track") as HTMLElement;
+    fireEvent.touchStart(title, { touches: [{ clientX: 200, clientY: 80 }] });
+    fireEvent.touchMove(title, { touches: [{ clientX: 110, clientY: 80 }] });
+    expect(track.querySelectorAll(".phone-content")).toHaveLength(2);
+    act(() => useUIStore.getState().openTab("d1", "dm", "Alex"));
+    act(() => { handleBack(); });
+    fireEvent.touchEnd(title, { changedTouches: [{ clientX: 110, clientY: 80 }] });
+    expect(track.querySelectorAll(".phone-content")).toHaveLength(1);
+    expect(track.style.transform).toBe("");
+    expect(useMobileStore.getState().root).toBe("chats");
+  });
+
+  it("swipes one root at a time in both directions without wrapping", () => {
+    useSettingsBadgeStore.setState({ refreshMyFeedback: async () => {} });
+    useFriendStore.setState({ fetchFriends: async () => {}, fetchRequests: async () => {} });
+    mount();
+    for (const [dx, expected] of [
+      [100, "Chats"], [-100, "Servers"], [-100, "Friends"], [-100, "Settings"],
+      [-100, "Settings"], [100, "Friends"], [100, "Servers"], [100, "Chats"],
+    ] as const) {
+      swipe(dx);
+      expect(screen.getByRole("heading", { name: expected, level: 1 })).toBeInTheDocument();
+    }
+  });
+
+  it("leaves short, cancelled, multi-touch and vertical gestures and open menus alone", () => {
+    mount();
+    const title = screen.getByRole("heading", { name: "Chats" });
+    swipe(-28);
+    swipe(-80, 140);
+    const point = { clientX: 180, clientY: 100 };
+    fireEvent.touchStart(title, { touches: [point] });
+    fireEvent.touchCancel(title);
+    fireEvent.touchEnd(title, { changedTouches: [{ ...point, clientX: 30 }] });
+    fireEvent.touchStart(title, { touches: [point, point] });
+    fireEvent.touchEnd(title, { changedTouches: [{ ...point, clientX: 30 }] });
+    const remove = pushBackHandler(() => {});
+    try { swipe(-120); } finally { remove(); }
+    expect(title).toBeInTheDocument();
+  });
+
+  it("opens a DM from its row and returns to the same list with the header back button", () => {
+    useDMStore.setState({ channels: [{
+      id: "d1", status: "accepted", e2ee_enabled: false, created_at: "", last_message_at: null, initiated_by: null,
+      is_pinned: false, is_muted: false, unread_count: 2,
+      other_user: { id: "u", username: "Ada", display_name: null, avatar_url: null, status: "online",
+        custom_status: null, email: null, language: "tr", dm_privacy: "everyone", is_platform_admin: false,
+        has_seen_download_prompt: true, has_seen_welcome: true, created_at: "" },
+    }], dmUnreadCounts: { d1: 2 }, fetchMessages: async () => {} });
+    mount();
+    const row = screen.getByText("Ada");
+    const list = row.closest(".ch-tree")!;
+    list.scrollTop = 120;
+    fireEvent.click(row);
+    expect(screen.queryByRole("navigation")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByText("Ada")).toBe(row);
+    expect(list.scrollTop).toBe(120);
+  });
+
+  it("opens four roots and preserves the friends list under a DM", () => {
+    useSettingsBadgeStore.setState({ refreshMyFeedback: async () => {} });
+    useFriendStore.setState({ fetchFriends: async () => {}, fetchRequests: async () => {} });
+    mount();
+    expect(screen.getByRole("heading", { name: "Chats" })).toBeInTheDocument();
+    go("Settings");
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    go("Friends");
+    const list = screen.getByRole("heading", { name: "Friends" });
+    swipe(120, 0, screen.getByRole("tablist"));
+    expect(list).toBeInTheDocument();
+    act(() => useUIStore.getState().openTab("d1", "dm", "Alex"));
+    expect(list.closest(".phone-home")).toHaveAttribute("inert");
+    act(() => { handleBack(); });
+    expect(list).toBeInTheDocument();
+    expect(list.closest(".phone-home")).not.toHaveAttribute("inert");
+    go("Chats");
+    expect(screen.getByRole("heading", { name: "Chats" })).toBeInTheDocument();
+  });
+
+  it("opens a server without a chat and handles drawer, conversation and server back in order", () => {
+    useServerStore.setState({ activeServerId: "s", servers: [{
+      id: "s", name: "Studio", icon_url: null, owner_id: "u", e2ee_enabled: false,
+    }] });
+    useChannelStore.setState({ categories: [{
+      category: { id: "", server_id: "s", name: "", position: 0 },
+      channels: [{ id: "c", name: "general", type: "text", category_id: null, topic: null, position: 0,
+        user_limit: 0, bitrate: 0, created_at: "" }],
+    }] });
+    mount();
+    go("Servers");
+    fireEvent.click(screen.getByText("Studio"));
+    swipe(120, 0, screen.getByRole("heading", { name: "Studio" }));
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(document.querySelectorAll(".phone-page")).toHaveLength(1);
+    fireEvent.click(screen.getByText("general"));
+    expect(document.querySelectorAll(".phone-page")).toHaveLength(2);
+    act(() => useMobileStore.getState().openRightDrawer());
+    act(() => { handleBack(); });
+    expect(useMobileStore.getState().rightDrawerOpen).toBe(false);
+    expect(document.querySelectorAll(".phone-page")).toHaveLength(2);
+    act(() => {
+      expect(handleBack()).toBe(true);
+      expect(handleBack()).toBe(true);
+    });
+    expect(document.querySelector(".phone-page")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Servers" })).toBeInTheDocument();
+  });
+
+  it("only reads visible channels in the foreground, including a return to the same channel", () => {
+    const markAsRead = vi.fn();
+    useReadStateStore.setState({ markAsRead });
+    useAppFocusStore.setState({ isForeground: false });
+    useMessageStore.setState({ messagesByChannel: { c: [{ id: "1" } as Message] } });
+    mount();
+    const open = () => useUIStore.getState().openTab("c", "text", "general");
+    act(open);
+    expect(markAsRead).not.toHaveBeenCalled();
+    act(() => useAppFocusStore.setState({ isForeground: true }));
+    expect(markAsRead).toHaveBeenCalledWith("c", "1");
+    act(() => { handleBack(); });
+    act(() => useMessageStore.setState({ messagesByChannel: { c: [{ id: "2" } as Message] } }));
+    expect(markAsRead).toHaveBeenCalledTimes(1);
+    act(open);
+    expect(markAsRead).toHaveBeenLastCalledWith("c", "2");
   });
 });

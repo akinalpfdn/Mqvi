@@ -7,7 +7,13 @@
 
 import { create } from "zustand";
 
+export type MobileRoot = "chats" | "servers" | "friends" | "settings";
+
 type MobileState = {
+  root: MobileRoot;
+  serverPageId: string | null;
+  showRoot: (root: MobileRoot) => void;
+  showServer: (serverId: string) => void;
   leftDrawerOpen: boolean;
   rightDrawerOpen: boolean;
 
@@ -19,6 +25,10 @@ type MobileState = {
 };
 
 export const useMobileStore = create<MobileState>((set) => ({
+  root: "chats",
+  serverPageId: null,
+  showRoot: (root) => set({ root, serverPageId: null, leftDrawerOpen: false, rightDrawerOpen: false }),
+  showServer: (serverPageId) => set({ root: "servers", serverPageId }),
   leftDrawerOpen: false,
   rightDrawerOpen: false,
 

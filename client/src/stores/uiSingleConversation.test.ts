@@ -109,3 +109,31 @@ describe("one conversation at a time", () => {
     expect(tabsOf()).toEqual(["text:c1", "dm:d1"]);
   });
 });
+
+describe("back from a phone conversation", () => {
+  it("parks a call, returns to the previous chat, then leaves no visible conversation", () => {
+    const ui = useUIStore.getState();
+    ui.openTab("c1", "text", "c1");
+    ui.openTab("v1", "voice", "v1");
+    const [chat, call] = useUIStore.getState().panels.p.tabs;
+    ui.backFromMobileTab(call.id);
+    expect(useUIStore.getState().panels.p.activeTabId).toBe(chat.id);
+    ui.backFromMobileTab(chat.id);
+    expect(tabsOf()).toEqual(["voice:v1"]);
+    expect(useUIStore.getState().panels.p.activeTabId).toBeNull();
+    expect(getOpenConversations()).toEqual([]);
+    ui.setActiveTab("p", call.id);
+    ui.backFromMobileTab(call.id);
+    expect(tabsOf()).toEqual(["voice:v1"]);
+    expect(useUIStore.getState().panels.p.activeTabId).toBeNull();
+  });
+
+  it("ignores a delayed back from a replaced chat", () => {
+    const ui = useUIStore.getState();
+    ui.openTab("c1", "text", "c1");
+    const [old] = useUIStore.getState().panels.p.tabs;
+    ui.openTab("d1", "dm", "d1");
+    ui.backFromMobileTab(old.id);
+    expect(tabsOf()).toEqual(["dm:d1"]);
+  });
+});

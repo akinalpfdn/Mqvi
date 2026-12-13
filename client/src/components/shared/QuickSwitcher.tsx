@@ -1,5 +1,6 @@
 /** QuickSwitcher — Ctrl+K channel/DM search popup with keyboard navigation. */
 
+import { useBackHandler } from "../../hooks/useBackHandler";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useUIStore, type TabServerInfo } from "../../stores/uiStore";
@@ -23,6 +24,7 @@ function QuickSwitcher() {
   const { t } = useTranslation("common");
   const isOpen = useUIStore((s) => s.quickSwitcherOpen);
   const closeQuickSwitcher = useUIStore((s) => s.closeQuickSwitcher);
+  useBackHandler(closeQuickSwitcher, isOpen);
   const openTab = useUIStore((s) => s.openTab);
   const categories = useChannelStore((s) => s.categories);
   const selectChannel = useChannelStore((s) => s.selectChannel);

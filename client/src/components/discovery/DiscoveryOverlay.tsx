@@ -1,3 +1,4 @@
+import { useBackHandler } from "../../hooks/useBackHandler";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -14,6 +15,7 @@ function DiscoveryOverlay() {
   const { t } = useTranslation("discovery");
   const { t: tSettings } = useTranslation("settings");
   const closeDiscovery = useUIStore((s) => s.closeDiscovery);
+  useBackHandler(closeDiscovery);
   const addToast = useToastStore((s) => s.addToast);
 
   const {

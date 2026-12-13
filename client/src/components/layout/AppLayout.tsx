@@ -183,7 +183,8 @@ function AppLayout() {
 
   // Auto-open the first selected channel as a UI tab after channels load
   useEffect(() => {
-    if (!selectedChannelId || autoOpenedRef.current) return;
+    // On phones server selection opens the channel list. Only a tap opens a conversation.
+    if (useUIStore.getState().singleConversation || !selectedChannelId || autoOpenedRef.current) return;
     if (categories.length === 0) return;
 
     const channel = categories
@@ -211,7 +212,7 @@ function AppLayout() {
 
   // Auto-mark-read when switching channels
   useEffect(() => {
-    if (!selectedChannelId) return;
+    if (!selectedChannelId || useUIStore.getState().singleConversation) return;
 
     const messages = useMessageStore.getState().messagesByChannel[selectedChannelId];
     if (messages && messages.length > 0) {

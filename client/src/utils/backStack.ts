@@ -9,6 +9,8 @@ type BackHandler = () => void;
 
 /** Back reaches a higher priority first, then the most recent layer within a priority. */
 export const BackPriority = {
+  Server: -2,
+  Page: -1,
   /** Panels, sheets, dialogs. */
   Layer: 0,
   /** Something drawn above every layer (the guide spotlight), even ones opened after it. */
@@ -18,6 +20,11 @@ export const BackPriority = {
 type Entry = { handler: BackHandler; priority: number };
 
 const entries: Entry[] = [];
+
+/** An edge drag must not pull the page out from beneath a sheet or dialog. */
+export function hasBackLayer(): boolean {
+  return entries.some((entry) => entry.priority >= BackPriority.Layer);
+}
 
 /** Registers a handler for as long as the layer is open. Returns the unregister function. */
 export function pushBackHandler(handler: BackHandler, priority: number = BackPriority.Layer): () => void {

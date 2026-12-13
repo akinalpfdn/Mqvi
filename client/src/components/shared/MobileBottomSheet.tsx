@@ -1,15 +1,18 @@
 /** MobileBottomSheet — Slides up from bottom, closes on backdrop click. Portaled to body. */
 
+import { useBackHandler } from "../../hooks/useBackHandler";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 
 type MobileBottomSheetProps = {
   isOpen: boolean;
   onClose: () => void;
+  onBack?: () => void;
   children: React.ReactNode;
 };
 
-function MobileBottomSheet({ isOpen, onClose, children }: MobileBottomSheetProps) {
+function MobileBottomSheet({ isOpen, onClose, onBack = onClose, children }: MobileBottomSheetProps) {
+  useBackHandler(onBack, isOpen);
   // Body scroll lock
   useEffect(() => {
     if (isOpen) {

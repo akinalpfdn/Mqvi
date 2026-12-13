@@ -28,10 +28,11 @@ import type { DMChannelWithUser, User } from "../../types";
 import GuideSidebarRow from "../guide/GuideSidebarRow";
 
 type DMSectionProps = {
+  standalone?: boolean;
   onShowUserCard: (user: User, top: number, left: number) => void;
 };
 
-function DMSection({ onShowUserCard }: DMSectionProps) {
+function DMSection({ onShowUserCard, standalone = false }: DMSectionProps) {
   const { t } = useTranslation("common");
   const { t: tDM } = useTranslation("dm");
   const toggleSection = useSidebarStore((s) => s.toggleSection);
@@ -80,7 +81,7 @@ function DMSection({ onShowUserCard }: DMSectionProps) {
 
   const closeAllDrawers = useMobileStore((s) => s.closeAllDrawers);
   const currentUserId = useAuthStore((s) => s.user?.id);
-  const isExpanded = expandedSections["dms"] ?? true;
+  const isExpanded = standalone || (expandedSections["dms"] ?? true);
   const [requestsExpanded, setRequestsExpanded] = useState(false);
 
   const acceptedChannels = dmChannels.filter((dm) => dm.status !== "pending");
@@ -252,13 +253,13 @@ function DMSection({ onShowUserCard }: DMSectionProps) {
   return (
     <>
       <div className="ch-tree-section">
-        <button
+        {!standalone && <button
           className="ch-tree-section-header"
           onClick={() => toggleSection("dms")}
         >
           <span className={`ch-tree-chevron${isExpanded ? " expanded" : ""}`}>&#x276F;</span>
           <span>{t("directMessages")}</span>
-        </button>
+        </button>}
 
         {isExpanded && (
           <div className="ch-tree-section-body ch-tree-section-body--scroll">
@@ -284,7 +285,7 @@ function DMSection({ onShowUserCard }: DMSectionProps) {
                       onClick={() => handleDMClick(dm.id, name)}
                     >
                       <UserAvatarButton user={dm.other_user} label={name}>
-                        <Avatar name={name} avatarUrl={authorAvatarURL(dm.other_user)} size={24} isCircle />
+                        <Avatar name={name} avatarUrl={authorAvatarURL(dm.other_user)} size={standalone ? 44 : 24} isCircle />
                       </UserAvatarButton>
                       <span className="ch-tree-label">{name}</span>
                     </button>
@@ -315,7 +316,7 @@ function DMSection({ onShowUserCard }: DMSectionProps) {
                       <Avatar
                         name={name}
                         avatarUrl={authorAvatarURL(dm.other_user)}
-                        size={24}
+                        size={standalone ? 44 : 24}
                         isCircle
                       />
                     </UserAvatarButton>

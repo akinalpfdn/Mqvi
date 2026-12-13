@@ -19,12 +19,17 @@ import { useContextMenu, type ContextMenuItem } from "../../hooks/useContextMenu
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import MobilePage from "./MobilePage";
+import { BackPriority } from "../../utils/backStack";
+import { useMobileStore } from "../../stores/mobileStore";
 
 const VOICE_POPUP_HOVER_MS = 300;
 /** Long enough to cross from the server icon into the popup. */
 const VOICE_POPUP_CLOSE_MS = 200;
 
 type ServerListProps = {
+  phone?: boolean;
+  preview?: boolean;
   onAddServer: () => void;
   onCreateChannel: () => void;
   onInviteServer: (serverId: string, serverName: string) => void;
@@ -34,12 +39,17 @@ type ServerListProps = {
 };
 
 function ServerList({
+  phone = false,
+  preview = false,
   onAddServer,
   onCreateChannel,
   onInviteServer,
   onMuteServer,
   renderServerBody,
 }: ServerListProps) {
+  const { t } = useTranslation("common");
+  const openMembers = useMobileStore((s) => s.openRightDrawer);
+  const pageId = useMobileStore((s) => phone ? s.serverPageId : null);
   const { t: tServers } = useTranslation("servers");
   const { t: tCh } = useTranslation("channels");
   const { t: tE2EE } = useTranslation("e2ee");
@@ -89,10 +99,10 @@ function ServerList({
   const fetchJoinRequestCount = useJoinRequestStore((s) => s.fetchCount);
 
   useEffect(() => {
-    if (activeServerId && canApproveMembers) {
+    if (!preview && activeServerId && canApproveMembers) {
       fetchJoinRequestCount(activeServerId);
     }
-  }, [activeServerId, canApproveMembers, fetchJoinRequestCount]);
+  }, [preview, activeServerId, canApproveMembers, fetchJoinRequestCount]);
 
   function isSectionExpanded(key: string): boolean {
     return expandedSections[key] ?? true;
@@ -299,19 +309,40 @@ function ServerList({
     );
   }
 
+  const page = pageId && pageId === activeServerId ? servers.find((srv) => srv.id === pageId) : null;
+  const backToServers = () => useMobileStore.getState().showRoot("servers");
+  const joinRequests = canApproveMembers && pendingJoinCount > 0 && (
+    <button
+      className="ch-tree-join-requests"
+      onClick={() => openSettings("join-requests")}
+      title={tSettings("joinRequests")}
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <circle cx="9" cy="7" r="4" />
+        <line x1="19" y1="8" x2="19" y2="14" />
+        <line x1="22" y1="11" x2="16" y2="11" />
+      </svg>
+      <span className="ch-tree-join-requests-label">{tSettings("joinRequests")}</span>
+      <span className="ch-tree-join-requests-badge">
+        {pendingJoinCount > 99 ? "99+" : pendingJoinCount}
+      </span>
+    </button>
+  );
+
   return (
     <>
-      <div className="ch-tree-section">
-        <button
+      <div className={phone ? "ch-tree ch-tree-section" : "ch-tree-section"} inert={!!page}>
+        {!phone && <button
           className="ch-tree-section-header"
           onClick={() => toggleSection("servers")}
           data-tour={isSectionExpanded("servers") ? undefined : "servers-section"}
         >
           <Chevron expanded={isSectionExpanded("servers")} />
           <span>{tServers("servers")}</span>
-        </button>
+        </button>}
 
-        {isSectionExpanded("servers") && (
+        {(phone || isSectionExpanded("servers")) && (
           <div className="ch-tree-section-body">
             <button
               className="ch-tree-item ch-tree-add-server"
@@ -342,7 +373,10 @@ function ServerList({
               const srvExpanded = isSectionExpanded(srvKey);
 
               function handleSrvHeaderClick() {
-                if (!isActive) {
+                if (phone) {
+                  handleServerClick(srv.id);
+                  useMobileStore.getState().showServer(srv.id);
+                } else if (!isActive) {
                   handleServerClick(srv.id);
                   expandSection(srvKey);
                 } else {
@@ -357,7 +391,7 @@ function ServerList({
                 <div
                   key={srv.id}
                   className={`ch-tree-server-group${isSrvDragging ? " srv-dragging" : ""}${srvDropPos === "above" ? " srv-drop-above" : ""}${srvDropPos === "below" ? " srv-drop-below" : ""}`}
-                  draggable
+                  draggable={!phone}
                   onDragStart={(e) => handleServerDragStart(e, srv.id)}
                   onDragOver={(e) => handleServerDragOver(e, srv.id)}
                   onDragLeave={handleServerDragLeave}
@@ -366,7 +400,7 @@ function ServerList({
                 >
                   <div className="ch-tree-server-header-row">
                     <button
-                      className={`ch-tree-server-header${isActive ? " active" : ""}${mutedServerIds.has(srv.id) ? " muted" : ""}`}
+                      className={`ch-tree-server-header${!phone && isActive ? " active" : ""}${mutedServerIds.has(srv.id) ? " muted" : ""}`}
                       onClick={handleSrvHeaderClick}
                       data-tour={srv.owner_id && srv.owner_id === currentUser?.id ? "server owned-server" : "server"}
                       onContextMenu={(e) => handleServerContextMenu(e, srv.id, srv.name)}
@@ -374,7 +408,7 @@ function ServerList({
                       onMouseEnter={(e) => handleServerMouseEnter(e, srv.id)}
                       onMouseLeave={handleServerMouseLeave}
                     >
-                      <Chevron expanded={srvExpanded && isActive} />
+                      {!phone && <Chevron expanded={srvExpanded && isActive} />}
                       {srv.icon_url ? (
                         <img
                           src={resolveAssetUrl(srv.icon_url)}
@@ -397,7 +431,7 @@ function ServerList({
                         ) : null;
                       })()}
                     </button>
-                    {isActive && canManageChannels && (
+                    {!phone && isActive && canManageChannels && (
                       <button
                         className="ch-tree-server-add"
                         title={tCh("createChannelOrCategory")}
@@ -411,32 +445,45 @@ function ServerList({
                     )}
                   </div>
 
-                  {isActive && canApproveMembers && pendingJoinCount > 0 && (
-                    <button
-                      className="ch-tree-join-requests"
-                      onClick={() => openSettings("join-requests")}
-                      title={tSettings("joinRequests")}
-                    >
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                        <circle cx="9" cy="7" r="4" />
-                        <line x1="19" y1="8" x2="19" y2="14" />
-                        <line x1="22" y1="11" x2="16" y2="11" />
-                      </svg>
-                      <span className="ch-tree-join-requests-label">{tSettings("joinRequests")}</span>
-                      <span className="ch-tree-join-requests-badge">
-                        {pendingJoinCount > 99 ? "99+" : pendingJoinCount}
-                      </span>
-                    </button>
-                  )}
+                  {!phone && isActive && joinRequests}
 
-                  {isActive && srvExpanded && renderServerBody(srv.id)}
+                  {!phone && isActive && srvExpanded && renderServerBody(srv.id)}
                 </div>
               );
             })}
           </div>
         )}
       </div>
+
+      {page && (
+        <MobilePage priority={BackPriority.Server} onBack={backToServers}>
+          <header className="phone-header panel-tab-bar mobile">
+            <button className="panel-tab-nav-btn" aria-label={t("back")} onClick={backToServers}>
+              <svg width="24" height="24" viewBox="0 0 24 24" strokeWidth="2" aria-hidden="true">
+                <path d="m15 5-7 7 7 7" />
+              </svg>
+            </button>
+            <h2 className="panel-tab-title"><span className="panel-tab-title-label">{page.name}</span></h2>
+            {canManageChannels && <button className="panel-tab-nav-btn" aria-label={tCh("createChannelOrCategory")} onClick={onCreateChannel}>
+              <svg viewBox="0 0 24 24" strokeWidth="2" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
+            </button>}
+            <button className="panel-tab-nav-btn" aria-label={t("members")} onClick={openMembers}>
+              <svg width="22" height="22" viewBox="0 0 24 24" strokeWidth="2" aria-hidden="true">
+                <circle cx="9" cy="8" r="4" /><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M17 5a3.5 3.5 0 0 1 0 7M18 15q4 1 4 5" />
+              </svg>
+            </button>
+            <button className="panel-tab-nav-btn" aria-label={t("more")} data-tour={page.owner_id === currentUser?.id ? "owned-server" : undefined} onClick={(e) => handleServerContextMenu(e, page.id, page.name)}>
+              <svg viewBox="0 0 24 24" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
+                <path d="M12 5h.01M12 12h.01M12 19h.01" />
+              </svg>
+            </button>
+          </header>
+          <div className="ch-tree">
+            {joinRequests}
+            {renderServerBody(page.id)}
+          </div>
+        </MobilePage>
+      )}
 
       <ContextMenu state={menuState} onClose={closeMenu} />
 

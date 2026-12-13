@@ -14,6 +14,7 @@ import { isCapacitor, getCapacitorPlatform } from "../utils/constants";
 import { syncPushToken } from "../utils/pushToken";
 import { useDMStore } from "../stores/dmStore";
 import { useUIStore } from "../stores/uiStore";
+import { useMobileStore } from "../stores/mobileStore";
 import i18n from "../i18n";
 
 // Android notification channel for DM/message pushes (id matches pkg/push androidConfig).
@@ -33,6 +34,7 @@ async function ensureChannels(): Promise<void> {
 // Tapping a notification opens the relevant conversation.
 function handleNotificationTap(data: Record<string, unknown>, title?: string): void {
   if (data.type === "dm" && typeof data.dm_channel_id === "string") {
+    useMobileStore.getState().showRoot("chats");
     useDMStore.getState().selectDM(data.dm_channel_id);
     useUIStore.getState().openTab(data.dm_channel_id, "dm", title ?? "");
   }

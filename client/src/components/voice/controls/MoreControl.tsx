@@ -10,7 +10,6 @@ import MobileBottomSheet from "../../shared/MobileBottomSheet";
 import AudioDeviceOptions from "../../layout/AudioDeviceOptions";
 import ScreenShareQualityOptions from "../../layout/ScreenShareQualityOptions";
 import SoundboardPanel from "../../soundboard/SoundboardPanel";
-import { useBackHandler } from "../../../hooks/useBackHandler";
 import { VOICE_CONTROL_CLASSES, controlClass, type VoiceControlVariant } from "./voiceControlClasses";
 
 type MoreControlProps = {
@@ -34,7 +33,6 @@ function MoreControl({ variant }: MoreControlProps) {
   }
   // Back steps out of a page to the list, then closes the sheet.
   const goBack = () => (sheet === "menu" ? closeSheet() : openPage("menu"));
-  useBackHandler(goBack, sheet !== null);
 
   const pageTitle: Record<Exclude<SheetView, "menu">, string> = {
     input: t("micOptions"),
@@ -60,7 +58,7 @@ function MoreControl({ variant }: MoreControlProps) {
         </svg>
       </button>
 
-      <MobileBottomSheet isOpen={sheet !== null} onClose={closeSheet}>
+      <MobileBottomSheet isOpen={sheet !== null} onClose={closeSheet} onBack={goBack}>
         {sheet && sheet !== "menu" ? (
           <div className="more-sheet-page">
             <div className="more-sheet-head">

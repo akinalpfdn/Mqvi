@@ -43,9 +43,11 @@ import type { Channel, User } from "../../types";
 
 type ChannelTreeProps = {
   onJoinVoice: (channelId: string) => void;
+  serversOnly?: boolean;
+  preview?: boolean;
 };
 
-function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
+function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: ChannelTreeProps) {
   const toggleSection = useSidebarStore((s) => s.toggleSection);
   const expandedSections = useSidebarStore((s) => s.expandedSections);
 
@@ -163,6 +165,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
 
   // Fetch overrides for all voice channels when categories change
   useEffect(() => {
+    if (preview) return;
     const voiceChannelIds: string[] = [];
     for (const cg of categories) {
       for (const ch of cg.channels) {
@@ -172,7 +175,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
     if (voiceChannelIds.length > 0) {
       fetchOverridesForChannels(voiceChannelIds);
     }
-  }, [categories, fetchOverridesForChannels]);
+  }, [preview, categories, fetchOverridesForChannels]);
 
   /** Check if current user can connect to a voice channel (considering overrides) */
   const canConnectVoice = useCallback(
@@ -193,10 +196,10 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
   const messageTourRunning = useSpotlightStore((s) => s.tour?.step === "message");
   const fetchedChannels = useChannelPermissionStore((s) => s.fetchedChannels);
   useEffect(() => {
-    if (!messageTourRunning) return;
+    if (preview || !messageTourRunning) return;
     const textIds = categories.flatMap((cg) => cg.channels.filter((ch) => ch.type === "text").map((ch) => ch.id));
     if (textIds.length > 0) fetchOverridesForChannels(textIds);
-  }, [messageTourRunning, categories, fetchOverridesForChannels]);
+  }, [preview, messageTourRunning, categories, fetchOverridesForChannels]);
 
   const canSendText = useCallback(
     (channelId: string): boolean => {
@@ -740,11 +743,13 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
   }
 
   return (
-    <div className="ch-tree">
-      <FriendsSection onShowUserCard={handleShowUserCard} />
-      <DMSection onShowUserCard={handleShowUserCard} />
+    <div className={serversOnly ? "phone-servers" : "ch-tree"}>
+      {!serversOnly && <FriendsSection onShowUserCard={handleShowUserCard} />}
+      {!serversOnly && <DMSection onShowUserCard={handleShowUserCard} />}
 
       <ServerList
+        phone={serversOnly}
+        preview={preview}
         onAddServer={() => setShowAddServer(true)}
         onCreateChannel={() => {
           setCreateModalMode(undefined);
@@ -808,7 +813,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
                         {cg.channels.map((ch) => {
                     const isText = ch.type === "text";
                     const chActive = isText
-                      ? ch.id === selectedChannelId
+                      ? !serversOnly && ch.id === selectedChannelId
                       : ch.id === currentVoiceChannelId;
                     const unread = unreadCounts[ch.id] ?? 0;
                     const participants = voiceStates[ch.id] ?? [];

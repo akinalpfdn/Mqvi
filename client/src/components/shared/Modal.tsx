@@ -2,6 +2,7 @@
  * Modal — Reusable modal. Closes on backdrop click or Escape. Locks body scroll.
  */
 
+import { useBackHandler } from "../../hooks/useBackHandler";
 import { useEffect, useCallback, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -13,6 +14,7 @@ type ModalProps = {
 };
 
 function Modal({ isOpen, onClose, title, children }: ModalProps) {
+  useBackHandler(onClose, isOpen);
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();

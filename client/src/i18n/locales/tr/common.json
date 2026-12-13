@@ -1,5 +1,7 @@
 {
   "appName": "mqvi",
+  "mobileChats": "Sohbetler",
+  "mobileNavigation": "Ana menü",
   "notifChannels": {
     "messages": "Mesajlar",
     "messagesDesc": "Direkt mesajlar",

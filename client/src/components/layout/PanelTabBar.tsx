@@ -4,9 +4,7 @@
  * drop target for merge. Its right end holds the active view's header buttons (PanelHeaderActions):
  * there is no separate header row under the tabs.
  *
- * Phones have no tabs: one panel shows one conversation, so the row is a header — ☰, the active
- * conversation's name (a DM's with the other party's avatar), the members button and the view's
- * buttons — as in WhatsApp. Switching goes through the ☰ drawer.
+ * Phones use this row as a detail header. Narrow desktop windows retain the drawer.
  */
 
 import { useCallback, useRef, useState } from "react";
@@ -29,6 +27,8 @@ type PanelTabBarProps = {
 function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   const { t } = useTranslation("common");
   const isMobile = useIsMobile();
+  const phone = useUIStore((s) => s.singleConversation);
+  const backFromMobileTab = useUIStore((s) => s.backFromMobileTab);
   const panel = useUIStore((s) => s.panels[panelId]);
   const activePanelId = useUIStore((s) => s.activePanelId);
   const setActiveTab = useUIStore((s) => s.setActiveTab);
@@ -115,8 +115,15 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
 
   return (
     <div className={barClass} {...dragHandlers}>
-      {/* Mobile-only: hamburger to open sidebar drawer */}
-      {isMobile && (
+      {isMobile && phone && panel.activeTabId && (
+        <button className="panel-tab-nav-btn" data-tour="menu" aria-label={t("back")}
+          onClick={() => panel.activeTabId && backFromMobileTab(panel.activeTabId)}>
+          <svg className="phone-back-icon" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m15 5-7 7 7 7" />
+          </svg>
+        </button>
+      )}
+      {isMobile && !phone && (
         <button
           className="panel-tab-nav-btn"
           onClick={leftDrawerOpen ? closeLeftDrawer : openLeftDrawer}

@@ -68,6 +68,7 @@ type UIState = {
    */
   singleConversation: boolean;
   setSingleConversation: (on: boolean) => void;
+  backFromMobileTab: (expectedId: string) => void;
 
   /**
    * Puts back the tabs and split layout saved before a restart. Only channel and DM tabs that
@@ -356,6 +357,16 @@ export const useUIStore = create<UIState>((set, get) => ({
     if (on) set(keepOneConversation(get(), conversationToKeep(get())));
   },
 
+  backFromMobileTab(expectedId) {
+    const state = get();
+    const panel = state.panels[state.activePanelId];
+    if (!state.singleConversation || panel?.activeTabId !== expectedId) return;
+    // A call remains reachable from OngoingCallBar. Closing its tab would hang up.
+    const tabs = panel.tabs.filter((t) => t.id !== expectedId || CALL_TAB_TYPES.includes(t.type));
+    const activeTabId = tabs.find((t) => !CALL_TAB_TYPES.includes(t.type))?.id ?? null;
+    set({ panels: { ...state.panels, [panel.id]: { ...panel, tabs, activeTabId } } });
+  },
+
   restoreLayout(saved, canOpen) {
     // Fresh ids: the saved ones come from a previous run's counters and would collide with the
     // next panel or tab this run creates.
@@ -502,7 +513,9 @@ export const useUIStore = create<UIState>((set, get) => ({
     // Other tabs remain — update active tab
     const newActiveTabId =
       panel.activeTabId === tabId
-        ? newTabs[Math.max(0, newTabs.findIndex((t) => t.id === tabId) - 1)]?.id ?? newTabs[0]?.id ?? null
+        ? state.singleConversation
+          ? newTabs.find((t) => !CALL_TAB_TYPES.includes(t.type))?.id ?? null
+          : newTabs[0]?.id ?? null
         : panel.activeTabId;
 
     set({
@@ -559,7 +572,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     // Mark-as-read when switching to a text tab — sidebar-selection isn't the
     // only path into a channel; tab-switching needs to clear the unread badge too.
     const tab = panel.tabs.find((t) => t.id === tabId);
-    if (tab && tab.type === "text") {
+    if (!state.singleConversation && tab && tab.type === "text") {
       const messages = useMessageStore.getState().messagesByChannel[tab.channelId];
       if (messages && messages.length > 0) {
         useReadStateStore.getState().markAsRead(tab.channelId, messages[messages.length - 1].id);

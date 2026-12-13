@@ -1,0 +1,110 @@
+.phone-stack {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+}
+.phone-home, .phone-page {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  inset: 0;
+}
+.phone-home { gap: var(--panel-gap); }
+/* The single wallpaper lives on body. Reveal just the uncovered part of the previous
+   screen as the user drags back, keeping scroll position without painting two lists. */
+.phone-stack, .phone-content { --phone-reveal: 0px; }
+.phone-home[inert],
+.phone-content > .phone-header[inert],
+.phone-servers > .ch-tree-section[inert] {
+  clip-path: inset(0 calc(100% - var(--phone-reveal)) 0 0);
+}
+.phone-pager {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.phone-track, .phone-content {
+  position: absolute;
+  inset: 0;
+}
+.phone-content {
+  display: flex;
+  flex-direction: column;
+}
+.phone-content[data-side="-1"] { left: -100%; right: 100%; }
+.phone-content[data-side="1"] { left: 100%; right: -100%; }
+.phone-page {
+  z-index: 1;
+  overscroll-behavior-x: none;
+}
+.phone-stack > .phone-page { z-index: 2; }
+@media (prefers-reduced-motion: no-preference) {
+  .phone-page { animation: phone-enter 240ms cubic-bezier(.2,.75,.2,1); }
+}
+@keyframes phone-enter {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+.phone-layout .panel-tab-bar.mobile,
+.phone-layout .panel-tab-bar.mobile .panel-tab-nav-btn,
+.phone-layout .panel-tab-bar.mobile .panel-tab-actions > button {
+  min-height: var(--mobile-touch-target);
+}
+.phone-layout .panel-tab-bar.mobile .panel-tab-nav-btn,
+.phone-layout .panel-tab-bar.mobile .panel-tab-actions > button {
+  min-width: var(--mobile-touch-target);
+}
+.phone-header svg, .phone-back-icon, .phone-nav-icon svg {
+  fill: none;
+  stroke: currentColor;
+}
+/* Match the existing mobile drawer and composer, limiting the glass to the dock. */
+.phone-nav {
+  --panel-bg: var(--glass-bg);
+  --panel-backdrop: var(--glass-backdrop);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: none;
+  padding: 4px;
+}
+.phone-nav button {
+  display: grid;
+  place-items: center;
+  min-height: var(--mobile-touch-target);
+  gap: 3px;
+  padding: 5px 0;
+  border: none;
+  border-radius: calc(var(--panel-radius) - 4px);
+  background: none;
+  color: var(--t2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.phone-nav button[aria-current] { color: var(--primary); background: var(--primary-s); font-weight: 700; }
+.phone-nav button:active { background: var(--bg-h); color: var(--t0); }
+.phone-nav-icon { display: flex; position: relative; }
+.phone-nav .ch-tree-badge { position: absolute; left: 65%; top: -5px; }
+.phone-servers { display: contents; }
+.phone-home .ch-tree-section-body--scroll { max-height: none; overflow: visible; }
+.phone-home .ch-tree-server-header { min-height: var(--mobile-touch-target); }
+.phone-home .ch-tree-dm, .phone-home .ch-tree-server-header { padding: 10px 12px; gap: 12px; }
+.phone-home .ch-tree-server-icon, .phone-home .ch-tree-server-icon-fallback { width: 40px; height: 40px; }
+.phone-content > .settings-nav {
+  position: static;
+  transform: none;
+  will-change: auto;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  padding: 8px 12px;
+  border: none;
+  box-shadow: none;
+  background: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.phone-home .ub-settings { display: none; }

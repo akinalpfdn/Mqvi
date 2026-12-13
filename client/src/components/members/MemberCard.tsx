@@ -1,6 +1,7 @@
 /** MemberCard — Unified user profile popover. Works in server context (with roles/mod)
  *  and global context (DM sidebar, friend list — no server-specific sections). */
 
+import { useBackHandler } from "../../hooks/useBackHandler";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -60,6 +61,7 @@ type MemberCardProps = {
 };
 
 function MemberCard({ member, user: userProp, position, onClose }: MemberCardProps) {
+  useBackHandler(onClose);
   const { t } = useTranslation("common");
   const { t: tSettings } = useTranslation("settings");
   const logout = useLogout();
