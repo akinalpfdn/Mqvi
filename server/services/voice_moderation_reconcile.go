@@ -37,13 +37,17 @@ func sfuModerationOf(p *livekit.ParticipantInfo) sfuModeration {
 	}
 }
 
-// heldModeration is a member's participant in the room of the channel their session is in.
+// sessionModeration is a session's server mute and deafen.
+type sessionModeration struct{ muted, deafened bool }
+
+// heldModeration is a member's participant in the room of the channel their session is in, with the
+// session's flags as they were when the room was listed.
 type heldModeration struct {
 	serverID  string
 	channelID string
-	room      roomRef
 	userID    string
 	sfu       sfuModeration
+	listed    sessionModeration
 }
 
 // moderationRepair is a participant whose server mute (mute) or deafen (deafen) at the SFU is not the
@@ -51,26 +55,28 @@ type heldModeration struct {
 type moderationRepair struct {
 	serverID  string
 	channelID string
-	room      roomRef
 	userID    string
 	mute      bool
 	deafen    bool
 }
 
 // staleModerationLocked returns the members whose SFU state differs from their session's flags. A
-// member without Speak can publish nothing, which is no mismatch either way. Caller holds s.mu.
+// member without Speak can publish nothing, which is no mismatch either way. A session whose flags
+// changed while the rooms were listed is left out: that change has its own write on the way, and the
+// listing predates it. Caller holds s.mu.
 func (s *voiceService) staleModerationLocked(held []heldModeration) []moderationRepair {
 	var repairs []moderationRepair
 	for _, h := range held {
 		st, ok := s.states[h.userID]
-		if !ok || st.ChannelID != h.channelID {
+		if !ok || st.ChannelID != h.channelID ||
+			(sessionModeration{muted: st.IsServerMuted, deafened: st.IsServerDeafened}) != h.listed {
 			continue
 		}
 		mute := (st.IsServerMuted && h.sfu.micAllowed) || (!st.IsServerMuted && h.sfu.micWithheld)
 		deafen := st.IsServerDeafened != h.sfu.deafened
 		if mute || deafen {
 			repairs = append(repairs, moderationRepair{
-				serverID: h.serverID, channelID: h.channelID, room: h.room, userID: h.userID, mute: mute, deafen: deafen,
+				serverID: h.serverID, channelID: h.channelID, userID: h.userID, mute: mute, deafen: deafen,
 			})
 		}
 	}

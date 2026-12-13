@@ -74,14 +74,6 @@ func (s *voiceService) storedModeration(ctx context.Context, serverID, userID st
 	return m, nil
 }
 
-// applyVoiceModeration sets the flags on the user's voice session and publishes them (SyncVoiceModeration
-// without the store read).
-func (s *voiceService) applyVoiceModeration(ctx context.Context, serverID, userID string, m models.VoiceModeration) {
-	if channelID, changed := s.setVoiceModeration(serverID, userID, m); changed {
-		s.publishVoiceModeration(ctx, serverID, channelID, userID)
-	}
-}
-
 // setVoiceModeration copies the flags onto the user's voice session, if they are in voice in that server
 // and a flag differs; returns the session's channel.
 func (s *voiceService) setVoiceModeration(serverID, userID string, m models.VoiceModeration) (string, bool) {

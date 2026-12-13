@@ -20,17 +20,13 @@ const voicePermEnforceTimeout = 15 * time.Second
 // EnforceChannelVoicePermissions re-checks every participant of one channel — used after a
 // channel-override change (affects only users of that channel).
 func (s *voiceService) EnforceChannelVoicePermissions(channelID string) {
-	for _, p := range s.GetChannelParticipants(channelID) {
-		s.enforceVoicePermissionForParticipant(p)
-	}
+	s.enforceVoicePermissions(s.GetChannelParticipants(channelID))
 }
 
 // EnforceServerVoicePermissions re-checks every voice participant across a server — used
 // after a role's permissions change or a role is deleted (affects all channels).
 func (s *voiceService) EnforceServerVoicePermissions(serverID string) {
-	for _, p := range s.GetServerParticipants(serverID) {
-		s.enforceVoicePermissionForParticipant(p)
-	}
+	s.enforceVoicePermissions(s.GetServerParticipants(serverID))
 }
 
 // EnforceUserVoicePermissions re-checks one user — used after their role assignments change.
@@ -40,7 +36,24 @@ func (s *voiceService) EnforceUserVoicePermissions(userID string) {
 	if state == nil {
 		return
 	}
-	s.enforceVoicePermissionForParticipant(*state)
+	s.enforceVoicePermissions([]models.VoiceState{*state})
+}
+
+// enforceVoicePermissions decides each participant, then has the writer write the ones who stay all at
+// once: one participant not in the room must not hold back the speaking right of the rest.
+func (s *voiceService) enforceVoicePermissions(participants []models.VoiceState) {
+	var refs []participantRef
+	for _, p := range participants {
+		if s.keepsVoiceAccess(p) {
+			refs = append(refs, participantRef{serverID: p.ServerID, channelID: p.ChannelID, identity: p.UserID})
+		}
+	}
+	if len(refs) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), voicePermEnforceTimeout)
+	defer cancel()
+	s.participants.SyncAllWait(ctx, refs)
 }
 
 // stillInChannel reports whether userID's call is still in channelID (it may have moved or ended since
@@ -52,13 +65,13 @@ func (s *voiceService) stillInChannel(userID, channelID string) bool {
 	return ok && st.ChannelID == channelID
 }
 
-// enforceVoicePermissionForParticipant re-resolves a participant's effective channel
-// permissions (bypassing the cache, since role/member changes don't invalidate it) and
-// applies them at the SFU: no ConnectVoice → disconnect entirely; otherwise the participant writer
-// writes the publish permission (Speak-gated, with the session's current server mute). Best-effort.
-// Each participant gets its own timeout ctx so a large server can't let a shared ctx expire
-// mid-loop and silently skip the tail. Does LiveKit I/O — MUST NOT be called holding s.mu.
-func (s *voiceService) enforceVoicePermissionForParticipant(p models.VoiceState) {
+// keepsVoiceAccess re-resolves a participant's effective channel permissions (bypassing the cache,
+// since role/member changes don't invalidate it): no ConnectVoice → disconnected entirely, false;
+// otherwise true when they are still in that channel, for the writer to write the publish permission
+// (Speak-gated, with the session's server mute at the moment it writes). Each participant gets its own
+// timeout ctx so a large server can't let a shared ctx expire mid-loop and silently skip the tail.
+// MUST NOT be called holding s.mu.
+func (s *voiceService) keepsVoiceAccess(p models.VoiceState) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), voicePermEnforceTimeout)
 	defer cancel()
 
@@ -67,7 +80,7 @@ func (s *voiceService) enforceVoicePermissionForParticipant(p models.VoiceState)
 		s.logError(models.LogCategoryVoice, &p.UserID, "voicePermEnforce: permission resolve failed", map[string]string{
 			"channel_id": p.ChannelID, "error": err.Error(),
 		})
-		return
+		return false
 	}
 
 	// Someone else's move stands in for access the participant lacks in that channel, so it is not
@@ -79,13 +92,10 @@ func (s *voiceService) enforceVoicePermissionForParticipant(p models.VoiceState)
 		// LiveKit session down cleanly (same signal as an admin force-disconnect).
 		// Only from the channel the permission was lost in: a user who moved since may hold it there.
 		s.leaveWhere(p.UserID, models.VoiceEndRemoved, inVoiceChannel(p.ChannelID), nil, &ws.Event{Op: ws.OpVoiceForceDisconnect})
-		return
+		return false
 	}
 
 	// Retains ConnectVoice — the writer builds the permission from the session at the moment it writes
 	// (Speak resolved fresh, the current server mute on top), so a mute applied after the snapshot holds.
-	if !s.stillInChannel(p.UserID, p.ChannelID) {
-		return
-	}
-	s.participants.SyncWait(ctx, p.ServerID, p.ChannelID, p.UserID)
+	return s.stillInChannel(p.UserID, p.ChannelID)
 }

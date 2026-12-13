@@ -165,7 +165,9 @@ func TestReconcile_ShouldWriteTheSessionAsItIsWhenTheRepairIsWritten(t *testing.
 	sfu.hold(roomA, "moved", nil, tokenMicAllowed)
 	setSessionFlags(svc, false, true)
 	svc.mu.RLock()
-	repairs := svc.staleModerationLocked([]heldModeration{{serverID: "srv1", channelID: "ch-a", userID: "moved", sfu: sfuModeration{micAllowed: true}}})
+	repairs := svc.staleModerationLocked([]heldModeration{{
+		serverID: "srv1", channelID: "ch-a", userID: "moved", sfu: sfuModeration{micAllowed: true}, listed: sessionModeration{deafened: true},
+	}})
 	svc.mu.RUnlock()
 	if len(repairs) != 1 || !repairs[0].deafen {
 		t.Fatalf("repairs %+v, want the deafen", repairs)
@@ -176,5 +178,23 @@ func TestReconcile_ShouldWriteTheSessionAsItIsWhenTheRepairIsWritten(t *testing.
 
 	if got, ok := sfu.heldBy(roomA, "moved").GetAttributes()[serverDeafenedAttribute]; ok {
 		t.Fatalf("the repair wrote %q over the moderator's lift", got)
+	}
+}
+
+// A moderator's change that lands while the sweep lists the rooms is not a mismatch to repair or report:
+// its own write is on the way, and the listing predates it (review 2026-12-13: a false admin-log warning).
+func TestReconcile_ShouldLeaveASessionThatChangedWhileTheRoomsWereListed(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	setSessionFlags(svc, false, true) // deafened after the listing, which saw it not deafened
+
+	svc.mu.RLock()
+	repairs := svc.staleModerationLocked([]heldModeration{{
+		serverID: "srv1", channelID: "ch-a", userID: "moved", sfu: sfuModeration{micAllowed: true}, listed: sessionModeration{},
+	}})
+	svc.mu.RUnlock()
+
+	if len(repairs) != 0 {
+		t.Fatalf("repairs %+v for a change made during the listing", repairs)
 	}
 }

@@ -657,6 +657,8 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 		userIDs  []string
 	}
 	channels := make(map[string]*chanInfo) // channelID -> info
+	// The sessions' server mute and deafen as the rooms are listed: a change meanwhile has its own write.
+	listedFlags := make(map[string]sessionModeration)
 
 	s.mu.RLock()
 	for userID, st := range s.states {
@@ -666,6 +668,7 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 			channels[st.ChannelID] = ci
 		}
 		ci.userIDs = append(ci.userIDs, userID)
+		listedFlags[userID] = sessionModeration{muted: st.IsServerMuted, deafened: st.IsServerDeafened}
 	}
 	s.mu.RUnlock()
 
@@ -716,7 +719,7 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 			if inRoom[userID] {
 				present[userID] = true
 				if m, ok := listing.moderation[userID]; ok {
-					held = append(held, heldModeration{serverID: ci.serverID, channelID: channelID, room: listing.room, userID: userID, sfu: m})
+					held = append(held, heldModeration{serverID: ci.serverID, channelID: channelID, userID: userID, sfu: m, listed: listedFlags[userID]})
 				}
 			} else {
 				absent = append(absent, absentUser{channelID: channelID, serverID: ci.serverID, userID: userID})

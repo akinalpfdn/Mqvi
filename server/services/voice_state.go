@@ -320,16 +320,24 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 	// A moderator's write between the read above and the insert found no session to follow. Read
 	// again now that the session exists; any later write is followed by the moderator's own sync.
 	if fresh, readErr := s.storedModeration(context.Background(), serverID, userID); readErr != nil || fresh != moderation {
-		if syncErr := s.SyncVoiceModeration(context.Background(), serverID, userID); syncErr != nil {
-			s.logError(models.LogCategoryVoice, &userID, "join: voice moderation not re-applied", map[string]string{
-				"channel_id": channelID, "error": syncErr.Error(),
-			})
-		}
+		// Not on the websocket's read loop: the sync waits for the SFU write.
+		go s.resyncModerationAfterJoin(serverID, channelID, userID)
 	}
 
 	log.Printf("[voice] user %s joined channel %s", userID, channelID)
 	s.joined(userID, serverID)
 	return serverID, nil
+}
+
+// resyncModerationAfterJoin is the join's SyncVoiceModeration, bounded in time; it ends with the sync.
+func (s *voiceService) resyncModerationAfterJoin(serverID, channelID, userID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := s.SyncVoiceModeration(ctx, serverID, userID); err != nil {
+		s.logError(models.LogCategoryVoice, &userID, "join: voice moderation not re-applied", map[string]string{
+			"channel_id": channelID, "error": err.Error(),
+		})
+	}
 }
 
 // answerKnownJoinLocked answers a join naming the user's call while it is elsewhere: moved (the app

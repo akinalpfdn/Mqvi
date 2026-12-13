@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -135,12 +136,13 @@ func TestParticipantWriter_ShouldRunOneIdentitysWritesOneAtATime(t *testing.T) {
 	}
 }
 
-func TestParticipantWriter_ShouldWaitForAParticipantNotInTheRoomYet(t *testing.T) {
+func TestParticipantWriter_ShouldKeepTryingForAParticipantNotInTheRoomYet(t *testing.T) {
 	d := &fakeDesires{decided: true, muted: true}
 	u := &fakeUpdater{absent: 2} // the websocket join landed before the LiveKit connect
 	w := newTestWriter(t, d, u)
 
-	w.SyncWait(context.Background(), "srv", "ch", "user")
+	w.Sync("srv", "ch", "user")
+	w.waitIdle(t)
 
 	if got := u.writes(); len(got) != 1 || !got[0] {
 		t.Fatalf("writes %v, want the mute once the participant arrived", got)
@@ -152,7 +154,8 @@ func TestParticipantWriter_ShouldGiveUpOnAParticipantThatNeverArrives(t *testing
 	u := &fakeUpdater{absent: 100}
 	w := newTestWriter(t, d, u)
 
-	w.SyncWait(context.Background(), "srv", "ch", "user")
+	w.Sync("srv", "ch", "user")
+	w.waitIdle(t)
 
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -209,5 +212,68 @@ func TestParticipantWriter_ShouldStopRetryingWhenTheServiceStops(t *testing.T) {
 			t.Fatal("the writer kept retrying after the service stopped")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// A moderator's request, a role change's loop or a join must not wait seconds for a participant that is
+// not in the room (review 2026-12-13): the token it connects with and the sweep carry the state.
+func TestParticipantWriter_ShouldReleaseSyncWaitAtOnceWhenTheParticipantIsNotInTheRoom(t *testing.T) {
+	d := &fakeDesires{decided: true}
+	u := &fakeUpdater{absent: 100}
+	w := newTestWriter(t, d, u)
+	w.absentRetry = []time.Duration{time.Hour}
+
+	start := time.Now()
+	w.SyncWait(context.Background(), "srv", "ch", "user")
+
+	if waited := time.Since(start); waited > 500*time.Millisecond {
+		t.Fatalf("SyncWait held its caller %v for an absent participant", waited)
+	}
+}
+
+// A request arriving while the writer waits for the participant is taken over by that wait, which it
+// wakes: the newest state is written as soon as the participant is there, not after the wait runs out.
+func TestParticipantWriter_ShouldWriteTheNewestStateWhenARequestWakesAnArrivalWait(t *testing.T) {
+	d := &fakeDesires{decided: true}
+	u := &fakeUpdater{absent: 1}
+	w := newTestWriter(t, d, u)
+	w.absentRetry = []time.Duration{time.Hour}
+
+	w.Sync("srv", "ch", "user")
+	waitFor(t, "the arrival wait", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		job := w.jobs["user"]
+		return job != nil && job.absent
+	})
+	d.set(true) // the moderator mutes while the participant is still connecting
+	w.SyncWait(context.Background(), "srv", "ch", "user")
+	w.waitIdle(t)
+
+	if got := u.writes(); len(got) != 1 || !got[0] {
+		t.Fatalf("writes %v, want the mute written once the wait was woken", got)
+	}
+}
+
+// Passes talking to the SFU at once are bounded: after a restart every reconnect is a new join.
+func TestParticipantWriter_ShouldBoundThePassesTalkingToTheSFUAtOnce(t *testing.T) {
+	d := &fakeDesires{decided: true}
+	u := &fakeUpdater{delay: 20 * time.Millisecond}
+	w := newTestWriter(t, d, u)
+	w.slots = make(chan struct{}, 4)
+
+	refs := make([]participantRef, 0, 40)
+	for i := 0; i < 40; i++ {
+		refs = append(refs, participantRef{serverID: "srv", channelID: "ch", identity: fmt.Sprintf("user-%d", i)})
+	}
+	w.SyncAllWait(context.Background(), refs)
+
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.maxRun > 4 {
+		t.Fatalf("%d SFU writes ran at once, want at most 4", u.maxRun)
+	}
+	if len(u.written) != 40 {
+		t.Fatalf("%d writes, want 40", len(u.written))
 	}
 }

@@ -350,6 +350,8 @@ func TestVoiceJoin_ReassertReadsNoPermission(t *testing.T) {
 	if err := join(h.svc, "u1", "vc"); err != nil {
 		t.Fatal(err)
 	}
+	// The join's participant write reads the permission in the background; it is the join's, not the re-assert's.
+	h.svc.participants.waitIdle(t)
 	before := h.perms.readCount()
 
 	if err := join(h.svc, "u1", "vc"); err != nil {

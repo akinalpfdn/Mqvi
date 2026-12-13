@@ -219,11 +219,16 @@ func (f *handoverSFU) hold(room, identity string, attributes map[string]string, 
 	f.held[roomIdentity{room, identity}] = &livekit.ParticipantInfo{Identity: identity, Attributes: attributes, Permission: permission}
 }
 
-// heldBy is what identity's participant in room holds now.
+// heldBy is a copy of what identity's participant in room holds now: the fake's handler changes the held
+// one under its lock while a test reads the copy.
 func (f *handoverSFU) heldBy(room, identity string) *livekit.ParticipantInfo {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.held[roomIdentity{room, identity}]
+	h := f.held[roomIdentity{room, identity}]
+	if h == nil {
+		return nil
+	}
+	return proto.Clone(h).(*livekit.ParticipantInfo)
 }
 
 // applyHeldLocked changes a held participant as LiveKit does: attributes merge, an empty value deletes,
