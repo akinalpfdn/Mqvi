@@ -214,7 +214,7 @@ func TestReconcile_KeepsAParticipantWhoMayConnect(t *testing.T) {
 func TestReconcile_KeepsAForceMovedUserMidJoin(t *testing.T) {
 	s, sfu := intruderHarness(t, connectPerms("member"), "joining")
 	s.membership = memberOf{"srv1:joining": true}
-	s.markPendingJoin("ch1", "joining", true)
+	s.markPendingJoin("ch1", "joining", true, nil)
 
 	s.sweepLiveKitReconciliation()
 
@@ -226,7 +226,7 @@ func TestReconcile_KeepsAForceMovedUserMidJoin(t *testing.T) {
 // An ordinary user mid-join is kept by their ConnectVoice, not by the token.
 func TestReconcile_KeepsAUserMidJoinWhoMayConnect(t *testing.T) {
 	s, sfu := intruderHarness(t, connectPerms("member", "joining"), "joining")
-	s.markPendingJoin("ch1", "joining", false)
+	s.markPendingJoin("ch1", "joining", false, nil)
 
 	s.sweepLiveKitReconciliation()
 
@@ -239,7 +239,7 @@ func TestReconcile_KeepsAUserMidJoinWhoMayConnect(t *testing.T) {
 func TestReconcile_RemovesAUserWhoseOnlyClaimIsAFreshToken(t *testing.T) {
 	s, sfu := intruderHarness(t, connectPerms("member"), "kicked")
 	s.membership = memberOf{}
-	s.markPendingJoin("ch1", "kicked", false)
+	s.markPendingJoin("ch1", "kicked", false, nil)
 
 	s.sweepLiveKitReconciliation()
 
@@ -258,7 +258,7 @@ func TestReconcile_ForceMoveTokenNeedsMembership(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, sfu := intruderHarness(t, connectPerms("member"), tc.user)
 			s.membership = memberOf{}
-			s.markPendingJoin("ch1", tc.user, true)
+			s.markPendingJoin("ch1", tc.user, true, nil)
 
 			s.sweepLiveKitReconciliation()
 
@@ -537,5 +537,24 @@ func TestReconcile_ListsEveryRoomBeforeRevokingDataSending(t *testing.T) {
 	}
 	if lists != 2 || firstUpdate < 0 {
 		t.Fatalf("listed %d rooms, first revoke at %d: %v", lists, firstUpdate, sfu.callLog())
+	}
+}
+
+// An intruder is removed before the participant writer runs, and a rotated room's data senders are not
+// written: the room is gone and so are they (review 2026-12-13: the writer's wait of up to 30 s ran first,
+// and wrote the permission of participants about to be removed).
+func TestReconcile_ShouldRemoveIntrudersBeforeWritingAndSkipTheRotatedRoom(t *testing.T) {
+	s, sfu := intruderHarness(t, connectPerms("member"), "kicked")
+	sfu.mu.Lock()
+	sfu.perms = map[string]*livekit.ParticipantPermission{"member": {CanSubscribe: true, CanPublish: true, CanPublishData: true}}
+	sfu.mu.Unlock()
+
+	s.sweepLiveKitReconciliation()
+
+	requireRotated(t, s, sfu)
+	for _, call := range sfu.callLog() {
+		if strings.HasPrefix(call, "UpdateParticipant") {
+			t.Fatalf("calls %v: a participant of the rotated room was written", sfu.callLog())
+		}
 	}
 }

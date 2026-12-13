@@ -253,7 +253,9 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		releasedInstance = s.removeVoiceStateLocked(existing, "")
 	}
 
-	// The websocket join landed, so the token-time marker (or a deferred join's) has done its job.
+	// The websocket join landed, so the token-time marker (or a deferred join's) has done its job. The
+	// flags its token carries tell whether the participant needs writing (below).
+	token := s.pendingJoins[channelID][userID].token
 	s.clearPendingJoinLocked(channelID, userID)
 
 	// Capture before insertion so we can detect the 0 → 1 transition.
@@ -313,9 +315,13 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		go s.removeParticipantFromLiveKit(oldServerID, oldChannelID, userID, releasedInstance)
 	}
 
-	// The participant as the session says, written now: a token minted before a moderator's change (a
-	// channel switch's) carries the old flags, and that change went to the room being left.
-	s.participants.Sync(serverID, channelID, userID)
+	// The participant as the session says, written now when its token may not carry it: a token minted
+	// before a moderator's change (a channel switch's) carries the old flags, and that change went to the
+	// room being left; one minted before an enforced permission change may carry the old Speak, and
+	// enforcement did not see this call. With no marker to tell (expired, deferred) it is written anyway.
+	if token == nil || token.moderation != moderation || token.permissionEpoch != s.permissionEpoch.Load() {
+		s.participants.Sync(serverID, channelID, userID)
+	}
 
 	// A moderator's write between the read above and the insert found no session to follow. Read
 	// again now that the session exists; any later write is followed by the moderator's own sync.

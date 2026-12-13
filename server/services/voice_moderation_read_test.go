@@ -247,11 +247,15 @@ func TestChannelPermission_ShouldFollowTheStoredMuteForSomeoneNotInVoice(t *test
 	store.set("srv1", "outsider", models.VoiceModeration{ServerMuted: true})
 	s.SetVoiceModerationReader(store)
 
-	perm, ok := s.channelPermissionFor(context.Background(), "ch1", "outsider")
-
+	basis, ok := s.participantBasis(context.Background(), "ch1", "outsider")
+	if !ok {
+		t.Fatal("basis not read")
+	}
+	desire, ok := s.desiredParticipant("ch1", "outsider", basis)
 	if !ok {
 		t.Fatal("permission not built")
 	}
+	perm := desire.permission
 	if !perm.CanPublish || containsSource(perm.CanPublishSources, livekit.TrackSource_MICROPHONE) || len(perm.CanPublishSources) == 0 {
 		t.Fatalf("permission %+v grants the microphone to a server-muted member", perm)
 	}

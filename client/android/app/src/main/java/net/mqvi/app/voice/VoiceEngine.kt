@@ -360,7 +360,10 @@ class VoiceEngine(
             // The SDK raises no TrackPublished for a publication that arrives while the room is not
             // CONNECTED, and connect() returns before it is: the scan at the end of connect() can miss it
             // (2.31.0 Room.getOrCreateRemoteParticipant). Scanned again once connected, and after a reconnect.
+            // A deafen written while the link was down arrives in the rejoin's participant info while the room
+            // is still RECONNECTING, and its attribute change is dropped (2.31.0 Room.emitWhenConnected): read again.
             is RoomEvent.Connected, is RoomEvent.Reconnected -> {
+                syncServerDeafen(eventRoom)
                 applyMicSubscriptions(eventRoom)
                 applyShareSubscriptions(eventRoom)
                 publishScreenShares(eventRoom)
@@ -377,14 +380,7 @@ class VoiceEngine(
                 if (event.participant === eventRoom.localParticipant) mic.refresh()
             // The server deafened or undeafened this user: applied here, whether or not the page is awake.
             is RoomEvent.ParticipantAttributesChanged ->
-                if (event.participant === eventRoom.localParticipant) {
-                    val deafened = isServerDeafened(event.participant)
-                    if (deafened != serverDeafened) {
-                        serverDeafened = deafened
-                        trace { "server deafened=$deafened" }
-                        eventRoom.remoteParticipants.values.forEach { applyGains(it) }
-                    }
-                }
+                if (event.participant === eventRoom.localParticipant) syncServerDeafen(eventRoom)
             is RoomEvent.DataReceived -> if (event.topic == VoiceMove.TOPIC) onMoveMessage(event)
             is RoomEvent.Disconnected -> {
                 room = null
@@ -559,6 +555,15 @@ class VoiceEngine(
     }
 
     /** Whether the server keeps this participant deafened ([SERVER_DEAFENED_ATTRIBUTE] is "1"). */
+    /** Applies the server deafen the local participant holds now, if it changed. */
+    private fun syncServerDeafen(eventRoom: Room) {
+        val deafened = isServerDeafened(eventRoom.localParticipant)
+        if (deafened == serverDeafened) return
+        serverDeafened = deafened
+        trace { "server deafened=$deafened" }
+        eventRoom.remoteParticipants.values.forEach { applyGains(it) }
+    }
+
     private fun isServerDeafened(participant: Participant): Boolean =
         participant.attributes[SERVER_DEAFENED_ATTRIBUTE] == "1"
 

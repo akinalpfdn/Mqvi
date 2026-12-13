@@ -46,7 +46,9 @@ type retiredRoom struct {
 // hands them a fresh one at every join. Their channel moves to a new room instead (rotateRoom), and
 // every token they hold then names a room nobody is in. One rotation per channel, however many of
 // them were found.
-func (s *voiceService) removeUnentitledParticipants(participants []roomParticipant) {
+//
+// Returns the channels whose room it acted on: their participants are gone from the room listed.
+func (s *voiceService) removeUnentitledParticipants(participants []roomParticipant) map[string]bool {
 	type intrusion struct {
 		serverID   string
 		room       roomRef
@@ -67,10 +69,13 @@ func (s *voiceService) removeUnentitledParticipants(participants []roomParticipa
 		}
 		in.identities = append(in.identities, p.identity)
 	}
+	acted := make(map[string]bool, len(order))
 	for _, channelID := range order {
 		in := byChannel[channelID]
 		s.rotateRoom(in.serverID, channelID, in.room, in.identities)
+		acted[channelID] = true
 	}
+	return acted
 }
 
 // rotateRoom moves channelID out of room from, where intruders were found.

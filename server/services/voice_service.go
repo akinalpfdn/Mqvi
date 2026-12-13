@@ -19,6 +19,7 @@ package services
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/akinalp/mqvi/models"
@@ -243,6 +244,9 @@ type voiceService struct {
 
 	// The one writer of participants' permission and server-deafen attribute (voice_participant_writer.go).
 	participants *participantWriter
+	// Bumped by every Enforce*: enforcement sees only calls already in s.states, so a join whose token was
+	// minted before a bump has the writer write its Speak (voice_token.go, Join).
+	permissionEpoch atomic.Uint64
 }
 
 func NewVoiceService(

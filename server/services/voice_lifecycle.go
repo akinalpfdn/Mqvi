@@ -572,60 +572,17 @@ func (s *voiceService) joinedBeforeStart(p *livekit.ParticipantInfo) bool {
 // which is exact only while no member can send. A participant with no state here is written too: one on
 // an old token who never joins over the websocket kept the right, renewed with every token LiveKit
 // refreshes. The writer's permission never grants it; the next sweep tries again on a failure.
-func dataSenderRefs(listings []roomListing) []participantRef {
+func dataSenderRefs(listings []roomListing, rotated map[string]bool) []participantRef {
 	var refs []participantRef
 	for _, listing := range listings {
+		if rotated[listing.channelID] {
+			continue
+		}
 		for _, identity := range listing.dataSenders {
 			refs = append(refs, participantRef{serverID: listing.serverID, channelID: listing.channelID, identity: identity})
 		}
 	}
 	return refs
-}
-
-// channelPermissionFor is the participant permission userID should have in channelID's room:
-//   - in voice here: as the channel token and a server mute give it.
-//   - in voice elsewhere: only listening, as a move leaves them in the old room until they go.
-//   - not in voice: as the channel token gives it, which leaves the mic out for a server-muted member.
-//
-// False when the permission cannot be read. MUST NOT be called under s.mu (permission lookup).
-func (s *voiceService) channelPermissionFor(ctx context.Context, channelID, userID string) (*livekit.ParticipantPermission, bool) {
-	s.mu.RLock()
-	st, inVoice := s.states[userID]
-	elsewhere := inVoice && st.ChannelID != channelID
-	s.mu.RUnlock()
-	if elsewhere {
-		return &livekit.ParticipantPermission{CanSubscribe: true}, true
-	}
-	perms, err := s.permResolver.ResolveChannelPermissionsFresh(ctx, userID, channelID)
-	if err != nil {
-		log.Printf("[voice] permission resolve user=%s channel=%s: %v", userID, channelID, err)
-		return nil, false
-	}
-	canSpeak := perms.Has(models.PermSpeak)
-
-	s.mu.RLock()
-	st, inVoice = s.states[userID]
-	elsewhere = inVoice && st.ChannelID != channelID
-	sessionMuted := inVoice && st.IsServerMuted
-	s.mu.RUnlock()
-	switch {
-	case elsewhere:
-		return &livekit.ParticipantPermission{CanSubscribe: true}, true
-	case inVoice:
-		return buildServerMutePermission(sessionMuted, canSpeak), true
-	}
-
-	channel, err := s.channelGetter.GetByID(ctx, channelID)
-	if err != nil {
-		log.Printf("[voice] permission: channel read channel=%s: %v", channelID, err)
-		return nil, false
-	}
-	stored, err := s.storedModeration(ctx, channel.ServerID, userID)
-	if err != nil {
-		log.Printf("[voice] permission: %v", err)
-		return nil, false
-	}
-	return buildServerMutePermission(stored.ServerMuted, canSpeak), true
 }
 
 // StartLiveKitReconciliation periodically reconciles in-memory voice state against
@@ -776,13 +733,14 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 
 	s.mu.Unlock()
 
-	// A server mute or deafen the SFU missed (voice_moderation_reconcile.go), and participants still able
-	// to send data, written once each by the participant writer from the session.
-	s.syncParticipants(append(s.moderationRepairRefs(repairs), dataSenderRefs(dataSenders)...))
+	// Phase 4: the other direction — in the room, but not in voice here. First, so nobody without a right
+	// listens on while the writer below works.
+	rotated := s.removeUnentitledParticipants(unknown)
 
-	// Phase 4: the other direction — in the room, but not in voice here.
-	s.removeUnentitledParticipants(unknown)
-
+	// Last, on its own clock: a server mute or deafen the SFU missed (voice_moderation_reconcile.go), and
+	// participants still able to send data, written once each by the participant writer. A room rotated
+	// above is gone, and so are its participants.
+	s.syncParticipants(append(s.moderationRepairRefs(repairs), dataSenderRefs(dataSenders, rotated)...))
 }
 
 // syncParticipants has the writer write each participant once and waits for it, on its own clock: after

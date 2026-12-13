@@ -964,7 +964,7 @@ func TestPendingJoin_LastLeaverDoesNotReleaseUnderAConnectingJoiner(t *testing.T
 	s.mu.Unlock()
 
 	// V asks for a token and starts connecting. No voice state yet.
-	s.markPendingJoin("chan1", "v", false)
+	s.markPendingJoin("chan1", "v", false, nil)
 
 	// U leaves. The channel has no states, but V is mid-handshake.
 	s.mu.Lock()
@@ -1002,7 +1002,7 @@ func TestPendingJoin_AnUnusedTokenStopsPinningTheChannel(t *testing.T) {
 	if _, err := s.resolveRoomInstance(withRegion(models.RegionUSEast), "srv1", "chan1"); err != nil {
 		t.Fatalf("token: %v", err)
 	}
-	s.markPendingJoin("chan1", "u1", false)
+	s.markPendingJoin("chan1", "u1", false, nil)
 
 	// While the marker is live the channel is held.
 	s.mu.Lock()
@@ -1049,7 +1049,7 @@ func TestPendingJoin_SweepLeavesOccupiedChannelsAlone(t *testing.T) {
 func TestPendingJoin_ClearedOnceTheJoinLands(t *testing.T) {
 	s, _ := bindingHarness(t)
 
-	s.markPendingJoin("chan1", "u1", false)
+	s.markPendingJoin("chan1", "u1", false, nil)
 	s.mu.Lock()
 	s.clearPendingJoinLocked("chan1", "u1")
 	pending := s.hasPendingJoinLocked("chan1")

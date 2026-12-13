@@ -129,7 +129,7 @@ func TestVoiceJoin_RefusedForATextChannelEvenWithConnectPermission(t *testing.T)
 func TestVoiceJoin_TokenForOneChannelDoesNotAuthorizeAnother(t *testing.T) {
 	svc, _ := newAuthzVoiceService(t, grants{})
 	svc.membership = memberOf{"srv1:u1": true}
-	svc.markPendingJoin("vc", "u1", true)
+	svc.markPendingJoin("vc", "u1", true, nil)
 
 	if err := join(svc, "u1", "vc2"); !errors.Is(err, ErrVoiceJoinRefused) {
 		t.Fatalf("err = %v, want ErrVoiceJoinRefused — the marker is per channel", err)
@@ -154,7 +154,7 @@ func TestVoiceJoin_ReassertAfterDisconnectNeedsAuthorizationAgain(t *testing.T) 
 	g := grants{"admin:vc": models.PermViewChannel | models.PermMoveMembers}
 	svc, _ := newAuthzVoiceService(t, g)
 	svc.membership = memberOf{"srv1:u1": true}
-	svc.markPendingJoin("vc", "u1", true) // force-moved here: the only way in without ConnectVoice
+	svc.markPendingJoin("vc", "u1", true, nil) // force-moved here: the only way in without ConnectVoice
 	if err := join(svc, "u1", "vc"); err != nil {
 		t.Fatalf("authorized join: %v", err)
 	}
@@ -215,7 +215,7 @@ func TestVoiceJoin_ForceMoveTokenRefusedOnceNoLongerAMember(t *testing.T) {
 			svc, _ := newAuthzVoiceService(t, grants{})
 			svc.joinRetryDelays = []time.Duration{time.Hour} // the background try is not this test's
 			svc.membership = tc.membership
-			svc.markPendingJoin("vc", tc.user, true)
+			svc.markPendingJoin("vc", tc.user, true, nil)
 
 			if err := join(svc, tc.user, "vc"); !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
@@ -387,7 +387,7 @@ func TestVoiceJoin_ForceMovedUserWhoseStateWasLostRejoins(t *testing.T) {
 func TestVoiceJoin_SameChannelReassertNeedsNoPermission(t *testing.T) {
 	svc, _ := newAuthzVoiceService(t, grants{})
 	svc.membership = memberOf{"srv1:u1": true}
-	svc.markPendingJoin("vc", "u1", true)
+	svc.markPendingJoin("vc", "u1", true, nil)
 	if err := join(svc, "u1", "vc"); err != nil {
 		t.Fatalf("first join: %v", err)
 	}

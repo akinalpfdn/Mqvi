@@ -15,9 +15,10 @@ import (
 // time, and waits a few seconds for a participant not in the room yet.
 
 type fakeDesires struct {
-	mu      sync.Mutex
-	muted   bool
-	decided bool
+	mu         sync.Mutex
+	muted      bool
+	decided    bool
+	basisReads int // database reads, the cost the writer keeps to one per pass
 }
 
 func (f *fakeDesires) set(muted bool) {
@@ -26,10 +27,23 @@ func (f *fakeDesires) set(muted bool) {
 	f.muted = muted
 }
 
-func (f *fakeDesires) desiredParticipant(context.Context, string, string) (participantDesire, bool) {
+func (f *fakeDesires) participantBasis(context.Context, string, string) (participantBasis, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return participantDesire{permission: buildServerMutePermission(f.muted, true)}, f.decided
+	f.basisReads++
+	return participantBasis{speakRead: true, canSpeak: true}, f.decided
+}
+
+func (f *fakeDesires) desiredParticipant(_, _ string, basis participantBasis) (participantDesire, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return participantDesire{permission: buildServerMutePermission(f.muted, basis.canSpeak)}, true
+}
+
+func (f *fakeDesires) reads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.basisReads
 }
 
 type fakeUpdater struct {
@@ -275,5 +289,63 @@ func TestParticipantWriter_ShouldBoundThePassesTalkingToTheSFUAtOnce(t *testing.
 	}
 	if len(u.written) != 40 {
 		t.Fatalf("%d writes, want 40", len(u.written))
+	}
+}
+
+// A role change resolves 3 permissions per participant otherwise (review 2026-12-13): the writer reads
+// the database once per pass, and checks the write against the session only.
+func TestParticipantWriter_ShouldReadTheDatabaseOncePerPass(t *testing.T) {
+	d := &fakeDesires{decided: true, muted: true}
+	u := &fakeUpdater{delay: 5 * time.Millisecond}
+	u.duringFn = func() { d.set(false) } // the session changes while the write is on its way
+	w := newTestWriter(t, d, u)
+
+	w.SyncWait(context.Background(), "srv", "ch", "user")
+
+	if got := u.writes(); len(got) != 2 {
+		t.Fatalf("writes %v, want two (the change was written again)", got)
+	}
+	if n := d.reads(); n != 1 {
+		t.Fatalf("%d database reads in one pass, want 1", n)
+	}
+}
+
+func TestParticipantWriter_ShouldNotReadTheDatabaseWhenTheRequestBringsTheBasis(t *testing.T) {
+	d := &fakeDesires{decided: true, muted: true}
+	u := &fakeUpdater{}
+	w := newTestWriter(t, d, u)
+
+	w.SyncAllWait(context.Background(), []participantRef{{
+		serverID: "srv", channelID: "ch", identity: "user", basis: &participantBasis{speakRead: true, canSpeak: true},
+	}})
+
+	if n := d.reads(); n != 0 {
+		t.Fatalf("%d database reads for a request that brought its basis", n)
+	}
+	if got := u.writes(); len(got) != 1 || !got[0] {
+		t.Fatalf("writes %v, want the mute", got)
+	}
+}
+
+// A request taken over by a pass waiting for the participant may be a role change: the pass reads the
+// basis again rather than writing the Speak it read before.
+func TestParticipantWriter_ShouldReadTheBasisAgainForARequestTakenOverWhileWaiting(t *testing.T) {
+	d := &fakeDesires{decided: true}
+	u := &fakeUpdater{absent: 1}
+	w := newTestWriter(t, d, u)
+	w.absentRetry = []time.Duration{time.Hour}
+
+	w.Sync("srv", "ch", "user")
+	waitFor(t, "the arrival wait", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		job := w.jobs["user"]
+		return job != nil && job.absent
+	})
+	w.Sync("srv", "ch", "user") // taken over, and wakes the wait
+	w.waitIdle(t)
+
+	if n := d.reads(); n != 2 {
+		t.Fatalf("%d database reads, want 2 (the first, and one for the request taken over)", n)
 	}
 }

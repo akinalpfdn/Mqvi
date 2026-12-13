@@ -346,13 +346,22 @@ type pendingJoin struct {
 	deadline time.Time
 	// viaMove: minted on a force-move grant, which stands in for ConnectVoice in the target.
 	viaMove bool
+	// What the token was minted with; nil when no token was (a deferred join).
+	token *joinToken
+}
+
+// joinToken is what a minted token carries that its join must check against the session.
+type joinToken struct {
+	moderation models.VoiceModeration
+	// Read before the token's permissions were resolved.
+	permissionEpoch uint64
 }
 
 // markPendingJoin records that a token was issued for this channel and the join has not landed yet.
 //
 // The binding is claimed here, at token time, but everything that ends its life keys off s.states,
 // which only exists once the websocket join arrives. That gap is what this closes.
-func (s *voiceService) markPendingJoin(channelID, userID string, viaMove bool) {
+func (s *voiceService) markPendingJoin(channelID, userID string, viaMove bool, token *joinToken) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pendingJoins == nil {
@@ -361,7 +370,7 @@ func (s *voiceService) markPendingJoin(channelID, userID string, viaMove bool) {
 	if s.pendingJoins[channelID] == nil {
 		s.pendingJoins[channelID] = make(map[string]pendingJoin)
 	}
-	s.pendingJoins[channelID][userID] = pendingJoin{deadline: time.Now().Add(pendingJoinTTL), viaMove: viaMove}
+	s.pendingJoins[channelID][userID] = pendingJoin{deadline: time.Now().Add(pendingJoinTTL), viaMove: viaMove, token: token}
 }
 
 // clearPendingJoinLocked drops the marker once the real voice state exists.

@@ -44,11 +44,11 @@ const moveHandoverVersion = 3
 // user's move key. Returns the target's instance and passphrases: the engine holds those once it follows.
 // MUST NOT be called under mu.
 func (s *voiceService) handOver(ctx context.Context, roomClient *lksdk.RoomServiceClient, roomName string, roomKeys map[string]string, p courierPlan) (string, map[string]string, error) {
-	perms, err := s.permResolver.ResolveChannelPermissions(ctx, p.userID, p.target.ID)
+	perms, permissionEpoch, err := s.resolveTokenPermissions(ctx, p.userID, p.target.ID)
 	if err != nil {
 		return "", nil, fmt.Errorf("resolve target permissions: %w", err)
 	}
-	token, err := s.issueChannelToken(ctx, p.userID, p.username, p.displayName, p.target, perms)
+	token, err := s.issueChannelToken(ctx, p.userID, p.username, p.displayName, p.target, perms, permissionEpoch)
 	if err != nil {
 		return "", nil, fmt.Errorf("issue target token: %w", err)
 	}

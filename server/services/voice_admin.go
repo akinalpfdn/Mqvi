@@ -97,20 +97,17 @@ func (s *voiceService) setVoiceModeration(serverID, userID string, m models.Voic
 func (s *voiceService) publishVoiceModeration(ctx context.Context, serverID, channelID, userID string) {
 	s.participants.SyncWait(ctx, serverID, channelID, userID)
 
+	// Read and queued under the same lock: a change can only land between two publishes, never between
+	// one's read and its queueing, so the last event queued carries the latest session (review
+	// 2026-12-13: two moderators' publishes queued in the opposite order of their reads). Readers sharing
+	// the read lock see the same session and queue the same content.
 	s.mu.RLock()
+	defer s.mu.RUnlock()
 	state, ok := s.states[userID]
 	if !ok || state.ServerID != serverID || state.ChannelID != channelID {
-		// Left or moved since: their leave or join told the channels, flags included.
-		s.mu.RUnlock()
-		return
+		return // left or moved since: their leave or join told the channels, flags included
 	}
-	broadcast := s.stateUpdateBroadcast(state)
-	participants := s.participantsLocked(channelID)
-	s.mu.RUnlock()
-
-	// Queued outside s.mu, so a later event for this user can be delivered first; the client applies
-	// "update" only to a user it still has, so a stale one after a leave is a no-op.
-	s.egress.channelEvent(serverID, channelID, participants, ws.Event{Op: ws.OpVoiceStateUpdate, Data: broadcast})
+	s.emitStateUpdateLocked(state)
 }
 
 // buildServerMutePermission returns the LiveKit participant permission for a server-mute

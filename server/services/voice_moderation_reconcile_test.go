@@ -1,12 +1,14 @@
 package services
 
 import (
+	"context"
 	"slices"
 	"testing"
 
 	"github.com/livekit/protocol/livekit"
 
 	"github.com/akinalp/mqvi/models"
+	"github.com/akinalp/mqvi/testutil"
 )
 
 // The reconciliation sweep writes a server mute or deafen the SFU missed: a change made between a
@@ -197,4 +199,33 @@ func TestReconcile_ShouldLeaveASessionThatChangedWhileTheRoomsWereListed(t *test
 	if len(repairs) != 0 {
 		t.Fatalf("repairs %+v for a change made during the listing", repairs)
 	}
+}
+
+// Speak taken away between a token and its join: enforcement sees only calls already in voice, so the join
+// writes the participant (review 2026-12-13: the join skipped the write when the token's flags matched).
+func TestJoin_ShouldWriteASpeakChangeEnforcedBetweenTheTokenAndItsJoin(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	roomB := fixedRoomName("srv1", "ch-b")
+
+	resp, err := svc.GenerateToken(t.Context(), "joiner", "joiner", "joiner", "ch-b")
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	svc.permResolver.(*testutil.MockChannelPermResolver).ResolveChannelPermissionsFn = func(context.Context, string, string) (models.Permission, error) {
+		return models.PermViewChannel | models.PermConnectVoice, nil // no Speak (and no Admin, which implies it)
+	}
+	svc.EnforceUserVoicePermissions("joiner")
+
+	sfu.mu.Lock()
+	sfu.placeLocked("joiner", roomB)
+	sfu.mu.Unlock()
+	sfu.hold(roomB, "joiner", tokenClaims(t, resp.Token).Attributes, tokenMicAllowed)
+	if err := joinWithoutApp(svc, "joiner", "joiner", "joiner", "", "ch-b", false, false); err != nil {
+		t.Fatalf("join: %v", err)
+	}
+
+	waitFor(t, "the mic taken in B", func() bool {
+		return !sfu.heldBy(roomB, "joiner").GetPermission().GetCanPublish()
+	})
 }
