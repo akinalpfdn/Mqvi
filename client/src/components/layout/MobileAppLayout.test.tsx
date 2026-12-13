@@ -5,9 +5,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
-const touch = vi.hoisted(() => ({ value: true }));
+const touch = vi.hoisted(() => ({ value: true, tablet: false }));
 
-vi.mock("../../hooks/useMediaQuery", () => ({ useMediaQuery: () => false, useIsTouch: () => touch.value, useIsMobile: () => true }));
+vi.mock("../../hooks/useMediaQuery", () => ({ useMediaQuery: () => touch.tablet, useIsTouch: () => touch.value, useIsMobile: () => true }));
 vi.mock("./Sidebar", () => ({ default: () => null }));
 vi.mock("./MemberList", () => ({ default: () => null }));
 vi.mock("./SplitPaneContainer", async () => {
@@ -43,6 +43,7 @@ const sidebarProps = {
 
 beforeEach(() => {
   touch.value = true;
+  touch.tablet = false;
   useUIStore.setState(useUIStore.getInitialState());
   useMobileStore.setState(useMobileStore.getInitialState());
   useDMStore.setState(useDMStore.getInitialState());
@@ -55,6 +56,25 @@ describe("the phone layout's tab mode", () => {
     render(<MobileAppLayout sidebarProps={sidebarProps} sendTyping={() => {}} sendDMTyping={() => {}} />);
 
     expect(useUIStore.getState().singleConversation).toBe(true);
+  });
+
+  it("keeps landscape tabs and the active call while navigating a portrait tablet", () => {
+    touch.tablet = true;
+    const ui = useUIStore.getState();
+    ui.openTab("a", "dm", "A");
+    ui.openTab("v", "voice", "V");
+    ui.openTab("b", "dm", "B");
+    const view = render(<MobileAppLayout sidebarProps={sidebarProps} sendTyping={() => {}} sendDMTyping={() => {}} />);
+    const panel = () => useUIStore.getState().panels[ui.activePanelId];
+    expect(panel().tabs.map((tab) => tab.channelId)).toEqual(["a", "v", "b"]);
+    act(() => ui.openTab("new", "dm", "New"));
+    act(() => ui.backFromMobileTab(panel().activeTabId!));
+    expect(panel().activeTabId).toBeNull();
+    act(() => ui.openTab("a", "dm", "A"));
+    view.unmount();
+    expect(useUIStore.getState().singleConversation).toBe(false);
+    expect(panel().tabs.map((tab) => tab.channelId)).toEqual(["a", "v", "b"]);
+    expect(panel().activeTabId).toBe(panel().tabs[0].id);
   });
 
   it("should keep a narrowed desktop window's tabs", () => {

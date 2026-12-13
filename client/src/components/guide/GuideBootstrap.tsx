@@ -10,6 +10,8 @@ import { useEffect, useRef } from "react";
 import { dismissWelcome } from "../../api/auth";
 import { useAuthStore } from "../../stores/authStore";
 import { useGuideStore } from "../../stores/guideStore";
+import { useUIStore } from "../../stores/uiStore";
+import { useMobileStore } from "../../stores/mobileStore";
 import { openGuide } from "../../utils/openGuide";
 import { useGuideProgress } from "../../hooks/useGuideProgress";
 import { isNativeApp } from "../../utils/constants";
@@ -45,7 +47,12 @@ function GuideBootstrap() {
     if (!userId || !firstVisit || !steps || openedFor.current === userId) return;
     openedFor.current = userId;
     // Hidden — an account from before the guide existed, or one that put it away — stays hidden.
-    if (!steps.community && !hidden) openGuide();
+    // An invite, tapped DM or resumed call can arrive before the guide request.
+    const ui = useUIStore.getState();
+    const mobile = useMobileStore.getState();
+    const occupied = ui.panels[ui.activePanelId]?.activeTabId || ui.discoveryOpen ||
+      mobile.serverPageId || (ui.singleConversation && mobile.root !== "chats");
+    if (!steps.community && !hidden && !occupied) openGuide();
     // Once per account: has_seen_welcome is the server's record that the guide was introduced.
     updateUser({ has_seen_welcome: true });
     void dismissWelcome();

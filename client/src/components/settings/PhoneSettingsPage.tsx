@@ -75,7 +75,7 @@ export default function PhoneSettingsPage({ tab, children }: { tab: SettingsTab;
         <div className="settings-panel" ref={page} key={list ? "menu" : tab}>
           <header className="settings-topbar">
             <button className="settings-topbar-btn phone-settings-back" onClick={back}
-              data-tour="settings-menu" aria-label={t("common:back")}>
+              data-tour="phone-back" aria-label={t("common:back")}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
             </button>
             <h1 className="settings-topbar-title">{title}

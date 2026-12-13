@@ -86,11 +86,13 @@ export function channelNameIn(categories: CategoryWithChannels[], channelId: str
 function reconcilePhoneTab(serverId: string, tree: CategoryWithChannels[]) {
   const ui = useUIStore.getState();
   if (!ui.singleConversation) return;
-  const panel = ui.panels[ui.activePanelId];
-  const tab = panel?.tabs.find((t) => t.id === panel.activeTabId);
-  if (!tab || tab.type !== "text" || tab.serverInfo?.serverId !== serverId) return;
-  if (!tree.some((group) => group.channels.some((ch) => ch.id === tab.channelId))) {
-    ui.closeTextTabByChannel(tab.channelId);
+  const visible = new Set(tree.flatMap((group) => group.channels.map((channel) => channel.id)));
+  for (const panel of Object.values(ui.panels)) {
+    for (const tab of panel.tabs) {
+      if (tab.type === "text" && tab.serverInfo?.serverId === serverId && !visible.has(tab.channelId)) {
+        ui.closeTextTabByChannel(tab.channelId);
+      }
+    }
   }
 }
 

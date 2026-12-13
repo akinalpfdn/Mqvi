@@ -56,7 +56,9 @@ const RESYNC_CONCURRENCY = 4;
  * from the phone that was going to show it.
  */
 export async function resyncOpenTabs(): Promise<void> {
+  const owner = useAuthStore.getState().user?.id;
   await mapWithConcurrency(getOpenConversations(), RESYNC_CONCURRENCY, async (open) => {
+    if (useAuthStore.getState().user?.id !== owner) return;
     try {
       if (open.type === "text") {
         await useMessageStore
@@ -73,6 +75,17 @@ export async function resyncOpenTabs(): Promise<void> {
       console.warn("[ws ready] resync failed", { channelId: open.channelId, err });
     }
   });
+}
+
+// Reconnecting a cached session may precede /me. The queue belongs to the
+// cached account and must never be replayed with another account's credentials.
+async function resumePendingSends(): Promise<void> {
+  const auth = useAuthStore.getState();
+  if (!auth.isSessionConfirmed) await auth.initialize();
+  const current = useAuthStore.getState();
+  if (!current.isSessionConfirmed || !auth.user || current.user?.id !== auth.user.id) return;
+  useMessageStore.getState().retryFailedSends();
+  useDMStore.getState().retryFailedSends();
 }
 
 export async function handleSystemEvent(
@@ -117,8 +130,7 @@ export async function handleSystemEvent(
       void resyncOpenTabs();
       // Text that failed while the connection was down goes out again under the nonce it had, so
       // one that did land the first time is not stored twice. Files wait for the user to retry.
-      useMessageStore.getState().retryFailedSends();
-      useDMStore.getState().retryFailedSends();
+      void resumePendingSends();
       useReadStateStore.getState().fetchAllUnreadCounts();
       useDMStore.getState().fetchChannels();
       useDMStore.getState().fetchDMSettings();
@@ -127,10 +139,6 @@ export async function handleSystemEvent(
       useBlockStore.getState().fetchBlocked();
 
       setConnectionStatus("connected");
-
-      // Opened from the device cache while /users/me could not be reached: the server is back, so
-      // confirm the session now — a rejection signs out, a success refreshes the cached user.
-      if (!useAuthStore.getState().isSessionConfirmed) void useAuthStore.getState().initialize();
 
       // Before anything voice sends: what this server understands of a leave and a join.
       useVoiceStore.getState().setServerVoiceOwnership(data.voice_ownership === true);

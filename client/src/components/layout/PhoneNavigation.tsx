@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { hasBackLayer } from "../../utils/backStack";
+import { useAuthStore } from "../../stores/authStore";
 import { usePhoneChannelAccess } from "../../hooks/usePhoneChannelAccess";
 import { useSwipePager } from "../../hooks/useSwipePager";
 import { useBackHandler } from "../../hooks/useBackHandler";
@@ -42,6 +43,9 @@ const roots = [
 function RootBar({ labels, select }: { labels: Record<MobileRoot, string>; select: (index: number) => void }) {
   const { t } = useTranslation("common");
   const root = useMobileStore((s) => s.root);
+  const me = useAuthStore((s) => s.user?.id);
+  const ownsActive = useServerStore((s) => !!me && s.servers.some((server) =>
+    server.id === s.activeServerId && server.owner_id === me));
   const chats = useDMStore((s) => s.channels.reduce((sum, dm) =>
     sum + (dm.is_muted ? 0 : s.dmUnreadCounts[dm.id] ?? 0), 0));
   const friends = useFriendStore((s) => s.incoming.length);
@@ -50,7 +54,7 @@ function RootBar({ labels, select }: { labels: Record<MobileRoot, string>; selec
   return (
     <nav className="phone-nav" aria-label={t("mobileNavigation")}>
       {roots.map(({ id, path, tour }, index) => (
-        <button key={id} data-tour={tour} aria-current={id === root ? "page" : undefined} onClick={() => select(index)}>
+        <button key={id} data-tour={id === "settings" && ownsActive ? "user-settings phone-owner-settings" : tour} aria-current={id === root ? "page" : undefined} onClick={() => select(index)}>
           <span className="phone-nav-icon">
             <svg width="22" height="22" viewBox="0 0 24 24"
               strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

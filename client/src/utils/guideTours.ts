@@ -113,6 +113,26 @@ export function buildTour(step: GuideStepId, ctx: TourContext): Tour | null {
   }
 }
 
+// The phone has a back stack and four roots. Never switch a root or expand a
+// settings group on the user's behalf.
+export function phoneTourStages(tour: Tour, voiceStop?: string): readonly TourStage[] {
+  const back = [{ target: "phone-back" }, { target: "phone-server-back" }];
+  if (voiceStop) return [...back, { target: "user-settings" }, { target: voiceStop }];
+  if (tour.scope === "roles") {
+    return [...back, { target: "servers-section" }, { target: "phone-owned-server" },
+      { target: "phone-owner-settings" }, { target: "phone-management" },
+      { target: "settings-roles" }, FINAL("create-role")];
+  }
+  const desktopOnly = ["sidebar-expand", "menu", "friends-section", "settings-menu"];
+  return [...back, ...tour.stages.filter((stage) => !desktopOnly.includes(stage.target))];
+}
+
+function available(el: Element): boolean {
+  if (el.closest('[inert], [aria-hidden="true"], [hidden]')) return false;
+  const closed = el.closest("details:not([open])");
+  return !closed || closed.querySelector(":scope > summary")?.contains(el) === true;
+}
+
 function isOnScreen(el: Element): boolean {
   const r = el.getBoundingClientRect();
   return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight;
@@ -124,7 +144,7 @@ export function currentStage(stages: readonly TourStage[]): { stage: TourStage; 
     // `~=`: a control can carry several markers ("server owned-server").
     // An inert control sits under an open drawer: on screen, but not something to point at.
     const shown = Array.from(document.querySelectorAll<HTMLElement>(`[data-tour~="${stages[i].target}"]`)).filter(
-      (el) => isOnScreen(el) && !el.closest("[inert]"),
+      (el) => available(el) && isOnScreen(el),
     );
     const element = shown.find((el) => el.classList.contains("active")) ?? shown[0];
     if (element) return { stage: stages[i], element };
@@ -139,7 +159,7 @@ export function currentStage(stages: readonly TourStage[]): { stage: TourStage; 
 export function isTargetRendered(target: string): boolean {
   return Array.from(document.querySelectorAll(`[data-tour~="${target}"]`)).some((el) => {
     const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
+    return available(el) && r.width > 0 && r.height > 0;
   });
 }
 

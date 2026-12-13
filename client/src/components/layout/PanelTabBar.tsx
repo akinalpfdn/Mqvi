@@ -10,6 +10,7 @@
 import SharedContentButton from "../chat/SharedContent";
 import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSpotlightStore } from "../../stores/spotlightStore";
 import { handleBack, hasBackLayer } from "../../utils/backStack";
 import { RoomStatus } from "./CallStatus";
 import { useUIStore, type Tab } from "../../stores/uiStore";
@@ -121,9 +122,11 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   return (
     <div className={barClass} {...dragHandlers}>
       {isMobile && phone && panel.activeTabId && (
-        <button className="panel-tab-nav-btn" data-tour="menu" aria-label={inCall ? t("voice:minimize") : t("back")}
+        <button className="panel-tab-nav-btn" data-tour="phone-back" aria-label={inCall ? t("voice:minimize") : t("back")}
           onClick={() => {
-            if (inCall && hasBackLayer()) handleBack();
+            // During the voice tour this is the highlighted minimize control.
+            // The hardware back gesture still dismisses the spotlight first.
+            if (inCall && !useSpotlightStore.getState().tour && hasBackLayer()) handleBack();
             else if (panel.activeTabId) backFromMobileTab(panel.activeTabId);
           }}>
           <svg className="phone-back-icon" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

@@ -46,6 +46,22 @@
   "restoreDesc": "Yeni kullanıcılara gösterilen adım adım rehber. Doğrudan mesajlarının en üstüne geri getir.",
   "restoreButton": "Rehberi göster",
   "spotlight": {
+    "phone": {
+      "phone-back": "Ana sekmelere dönmek için geri git.",
+      "phone-server-back": "Sunucu listesine geri dön.",
+      "phone-owned-server": "Sahibi olduğun bir sunucuyu aç.",
+      "phone-owner-settings": "Alttaki Ayarlar sekmesine dokun.",
+      "phone-management": "Sunucu Ayarları bölümünü genişlet.",
+      "servers-section": "Alttaki Sunucular sekmesine dokun.",
+      "friends": "Alttaki Arkadaşlar sekmesine dokun.",
+      "user-settings": "Alttaki Ayarlar sekmesine dokun.",
+      "settings-profile": "Profilini düzenlemek için adına dokun.",
+      "add-friend-tab": "Üstteki arkadaş ekleme düğmesine dokun.",
+      "channel-voice": "Katılmak için bir ses kanalına dokun.",
+      "voice-mic": "Mikrofonunu buradan kapatıp açabilirsin.",
+      "voice-deafen": "Gelen sesi ve mikrofonunu birlikte kapatabilirsin.",
+      "voice-share": "Ekranını kanaldakilerle paylaşabilirsin."
+    },
     "stage": {
       "sidebar-expand": "Kenar çubuğunu aç.",
       "menu": "Menüyü aç.",

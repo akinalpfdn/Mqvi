@@ -34,7 +34,7 @@ export default function PhoneSettingsList({ account, select, connections, logout
   account?: ReactNode; select: (tab: SettingsTab) => void; connections: () => void; logout: () => void;
 }) {
   const { t } = useTranslation("settings");
-  const { server, allowed } = usePhoneSettingsAccess();
+  const { user, server, allowed } = usePhoneSettingsAccess();
   const reports = useSettingsBadgeStore((s) => s.hasNewReports);
   const feedback = useSettingsBadgeStore((s) => s.hasNewFeedback);
   const reply = useSettingsBadgeStore((s) => s.hasNewMyFeedbackReply);
@@ -59,7 +59,7 @@ export default function PhoneSettingsList({ account, select, connections, logout
       {isNativeApp() && <button className="phone-pref" onClick={connections}>{icon("connections")}<span>{t("connections")}</span></button>}
       {(management.length > 0 || allowed("platform")) && <h2>{t("management")}</h2>}
       {management.length > 0 && <details key={server?.id}>
-        <summary className="phone-pref">{icon("server")}<span>{t("serverSettings")}<small>{server?.name}</small></span></summary>
+        <summary className="phone-pref" data-tour={user && server?.owner_id === user.id ? "phone-management" : undefined}>{icon("server")}<span>{t("serverSettings")}<small>{server?.name}</small></span></summary>
         {management.map(row)}
       </details>}
       {allowed("platform") && <details>

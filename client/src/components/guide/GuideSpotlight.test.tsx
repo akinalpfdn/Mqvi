@@ -7,7 +7,8 @@ vi.mock("react-i18next", () => ({
   initReactI18next: { type: "3rdParty", init: () => {} },
 }));
 
-import GuideSpotlight, { SPOTLIGHT_WAIT_MS, EXPLAIN_WAIT_MS, captionPosition } from "./GuideSpotlight";
+import GuideSpotlight, { SPOTLIGHT_WAIT_MS, EXPLAIN_WAIT_MS } from "./GuideSpotlight";
+import { captionPosition } from "./captionPosition";
 import { useSpotlightStore } from "../../stores/spotlightStore";
 import { useGuideStore } from "../../stores/guideStore";
 import { useVoiceStore } from "../../stores/voiceStore";

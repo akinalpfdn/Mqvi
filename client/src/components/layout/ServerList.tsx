@@ -490,7 +490,7 @@ function ServerList({
       {page && (
         <MobilePage key={page.id} priority={BackPriority.Server} onBack={backToServers} onSwipeLeft={openMembers}>
           <header className="phone-header panel-tab-bar mobile">
-            <button className="panel-tab-nav-btn" aria-label={t("back")} onClick={backToServers}>
+            <button className="panel-tab-nav-btn" data-tour="phone-server-back" aria-label={t("back")} onClick={backToServers}>
               <svg width="24" height="24" viewBox="0 0 24 24" strokeWidth="2" aria-hidden="true">
                 <path d="m15 5-7 7 7 7" />
               </svg>

@@ -22,7 +22,7 @@ import { useDMStore } from "../../stores/dmStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useFriendStore } from "../../stores/friendStore";
 import { useBlockStore } from "../../stores/blockStore";
-import type { WSMessage } from "../../types";
+import type { User, WSMessage } from "../../types";
 import type { WSHandlerContext } from "./types";
 
 const ready = { op: "ready", d: { session_id: "s", online_user_ids: [] }, seq: 1 } as unknown as WSMessage;
@@ -109,5 +109,26 @@ describe("a websocket reconnect while in voice", () => {
     await reconnect();
 
     expect(sendVoiceJoin).not.toHaveBeenCalled();
+  });
+});
+
+describe("reconnecting an offline account", () => {
+  it.each(["alice", "bob"])("checks the queue owner after confirming %s", async (id) => {
+    const previous = useAuthStore.getState();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    try {
+      useAuthStore.setState({ user: { id: "alice" } as User, isSessionConfirmed: false, initialize: () => pending });
+      await reconnect();
+      expect(useMessageStore.getState().retryFailedSends).not.toHaveBeenCalled();
+      expect(useDMStore.getState().retryFailedSends).not.toHaveBeenCalled();
+      useAuthStore.setState({ user: { id } as User, isSessionConfirmed: true });
+      finish();
+      await pending;
+      expect(useMessageStore.getState().retryFailedSends).toHaveBeenCalledTimes(id === "alice" ? 1 : 0);
+      expect(useDMStore.getState().retryFailedSends).toHaveBeenCalledTimes(id === "alice" ? 1 : 0);
+    } finally {
+      useAuthStore.setState(previous);
+    }
   });
 });

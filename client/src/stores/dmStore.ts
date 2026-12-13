@@ -344,7 +344,17 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       return [snapshot];
     });
     for (const ch of current.values()) if (!before.has(ch.id)) channels.push(ch);
-    set({ channels: sortChannelsByActivity(channels), isLoading: false, listFailed: false });
+    // A failed list says nothing about access. Only a successful refresh can
+    // retire conversations that were present in the previous (possibly cached) list.
+    const visible = new Set(channels.map((ch) => ch.id));
+    const selected = get().selectedDMId;
+    if (useUIStore.getState().singleConversation) {
+      for (const id of before.keys()) if (!visible.has(id)) useUIStore.getState().closeDMTab(id);
+    }
+    set({
+      channels: sortChannelsByActivity(channels), isLoading: false, listFailed: false,
+      selectedDMId: selected && before.has(selected) && !visible.has(selected) ? null : selected,
+    });
     get().applyServerUnread(serverKnows ? counts : null, gen);
     // The list is how a freshly connected app learns of messages it has not downloaded: they
     // reached it, so their senders get the double tick now rather than when each is opened.
@@ -418,7 +428,17 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
     const generation = cacheGeneration;
     const held = get().messagesByChannel[channelId]?.length ?? 0;
     const res = await dmApi.getDMMessages(channelId, undefined, resyncLimit(held));
-    if (!res.success || !res.data) return;
+    if (generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
+    if (!res.success || !res.data) {
+      const ui = useUIStore.getState();
+      if (ui.singleConversation && (res.httpStatus === 403 || res.httpStatus === 404)) {
+        ui.closeDMTab(channelId);
+        if (get().selectedDMId === channelId) get().selectDM(null);
+        staleChannels.delete(channelId);
+        get().invalidateMessages(channelId);
+      }
+      return;
+    }
     const data = res.data;
 
     // Folding placeholders into the held cache would hide real content behind them, and unlike

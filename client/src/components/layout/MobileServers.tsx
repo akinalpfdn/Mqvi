@@ -91,7 +91,7 @@ export default function MobileServers({ covered, add, open, more }: Props) {
           const count = totals.get(id) ?? 0;
           return (
             <button key={id} className="inbox-row phone-server-row" data-unread={count > 0}
-              data-tour={me && server.owner_id === me ? "server owned-server" : "server"}
+              data-tour={me && server.owner_id === me ? "server phone-owned-server" : "server"}
               onClick={() => open(id)} onContextMenu={(e) => more(e, id, name)} {...hold}>
               <ServerIcon server={server} />
               <span className="inbox-cell">

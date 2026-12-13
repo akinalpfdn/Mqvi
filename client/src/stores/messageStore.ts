@@ -292,7 +292,21 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
     const held = get().messagesByChannel[channelId]?.length ?? 0;
     const res = await messageApi.getMessages(serverId, channelId, undefined, resyncLimit(held));
-    if (!res.success || !res.data) return;
+    if (generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
+    if (!res.success || !res.data) {
+      const ui = useUIStore.getState();
+      if (ui.singleConversation && (res.httpStatus === 403 || res.httpStatus === 404)) {
+        ui.closeTextTabByChannel(channelId);
+        staleChannels.delete(channelId);
+        fetchedChannels.delete(channelId);
+        const messagesByChannel = { ...get().messagesByChannel };
+        const hasMoreByChannel = { ...get().hasMoreByChannel };
+        delete messagesByChannel[channelId];
+        delete hasMoreByChannel[channelId];
+        set({ messagesByChannel, hasMoreByChannel });
+      }
+      return;
+    }
     const data = res.data;
 
     // Decrypting before the keys are loaded yields null content, and the normal init path

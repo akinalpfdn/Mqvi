@@ -67,7 +67,9 @@ type UIState = {
    * refetched all of them. Everywhere else MAX_CONVERSATION_TABS bounds the row instead.
    */
   singleConversation: boolean;
-  setSingleConversation: (on: boolean) => void;
+  /** A portrait tablet renders only the focused panel, but keeps its landscape tabs. */
+  preserveTabletTabs: boolean;
+  setSingleConversation: (on: boolean, preserveTabletTabs?: boolean) => void;
   backFromMobileTab: (expectedId: string) => void;
 
   /**
@@ -176,7 +178,7 @@ export type OpenConversation = {
  * tabs are a superset of the selection.
  */
 export function getOpenConversations(): OpenConversation[] {
-  const { panels } = useUIStore.getState();
+  const { panels, activePanelId, singleConversation } = useUIStore.getState();
   const open: OpenConversation[] = [];
 
   for (const panel of Object.values(panels)) {
@@ -186,7 +188,7 @@ export function getOpenConversations(): OpenConversation[] {
         channelId: tab.channelId,
         type: tab.type,
         serverId: tab.serverInfo?.serverId,
-        isOnScreen: tab.id === panel.activeTabId,
+        isOnScreen: tab.id === panel.activeTabId && (!singleConversation || panel.id === activePanelId),
       });
     }
   }
@@ -234,6 +236,12 @@ function withoutTabs(state: TabLayout, drop: (tab: Tab) => boolean): TabLayout {
   }
   const activePanelId = panels[state.activePanelId] ? state.activePanelId : Object.keys(panels)[0];
   return { panels, layout, activePanelId };
+}
+
+function phoneReturnTab(tabs: Tab[], tablet: boolean, fromCall: boolean): string | null {
+  if (tablet && !fromCall) return null;
+  const conversations = tabs.filter((tab) => !CALL_TAB_TYPES.includes(tab.type));
+  return conversations.sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0))[0]?.id ?? null;
 }
 
 /** Every conversation tab but `keepTabId` removed; call tabs stay. */
@@ -350,11 +358,12 @@ export const useUIStore = create<UIState>((set, get) => ({
   quickSwitcherOpen: false,
   discoveryOpen: false,
   singleConversation: false,
+  preserveTabletTabs: false,
 
-  setSingleConversation(on) {
-    if (get().singleConversation === on) return;
-    set({ singleConversation: on });
-    if (on) set(keepOneConversation(get(), conversationToKeep(get())));
+  setSingleConversation(on, preserveTabletTabs = false) {
+    if (get().singleConversation === on && get().preserveTabletTabs === preserveTabletTabs) return;
+    set({ singleConversation: on, preserveTabletTabs });
+    if (on && !preserveTabletTabs) set(keepOneConversation(get(), conversationToKeep(get())));
   },
 
   backFromMobileTab(expectedId) {
@@ -363,7 +372,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     if (!state.singleConversation || panel?.activeTabId !== expectedId) return;
     // A call remains reachable from OngoingCallBar. Closing its tab would hang up.
     const tabs = panel.tabs.filter((t) => t.id !== expectedId || CALL_TAB_TYPES.includes(t.type));
-    const activeTabId = tabs.find((t) => !CALL_TAB_TYPES.includes(t.type))?.id ?? null;
+    const activeTabId = phoneReturnTab(tabs, state.preserveTabletTabs, tabs.length === panel.tabs.length);
     set({ panels: { ...state.panels, [panel.id]: { ...panel, tabs, activeTabId } } });
   },
 
@@ -414,7 +423,7 @@ export const useUIStore = create<UIState>((set, get) => ({
       layout,
       activePanelId: activePanel && inLayout.has(activePanel) ? activePanel : [...inLayout][0],
     };
-    set(get().singleConversation ? keepOneConversation(restored, conversationToKeep(restored)) : capConversations(restored));
+    set(get().singleConversation && !get().preserveTabletTabs ? keepOneConversation(restored, conversationToKeep(restored)) : capConversations(restored));
   },
 
   openTab(channelId, type, label, serverInfo, mode) {
@@ -433,7 +442,7 @@ export const useUIStore = create<UIState>((set, get) => ({
           [existing.panelId]: markUsed(state.panels[existing.panelId], existing.tabId),
         },
       };
-      set(state.singleConversation && !CALL_TAB_TYPES.includes(type) ? keepOneConversation(focused, existing.tabId) : focused);
+      set(state.singleConversation && !state.preserveTabletTabs && !CALL_TAB_TYPES.includes(type) ? keepOneConversation(focused, existing.tabId) : focused);
       return;
     }
 
@@ -463,7 +472,7 @@ export const useUIStore = create<UIState>((set, get) => ({
       },
     };
     if (CALL_TAB_TYPES.includes(type)) set(opened);
-    else set(state.singleConversation ? keepOneConversation(opened, newTab.id) : capConversations(opened));
+    else set(state.singleConversation && !state.preserveTabletTabs ? keepOneConversation(opened, newTab.id) : capConversations(opened));
   },
 
   closeTab(panelId, tabId) {
@@ -516,7 +525,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     const newActiveTabId =
       panel.activeTabId === tabId
         ? state.singleConversation
-          ? newTabs.find((t) => !CALL_TAB_TYPES.includes(t.type))?.id ?? null
+          ? phoneReturnTab(newTabs, state.preserveTabletTabs, !!closingTab && CALL_TAB_TYPES.includes(closingTab.type))
           : newTabs[0]?.id ?? null
         : panel.activeTabId;
 

@@ -15,6 +15,7 @@ vi.mock("../crypto/channelEncryption", () => ({ decryptChannelMessages: vi.fn(as
 vi.mock("../crypto/dmEncryption", () => ({ decryptDMMessages: vi.fn(async (m: unknown[]) => m) }));
 vi.mock("../i18n", () => ({ default: { t: (k: string) => k } }));
 
+const { useUIStore, getOpenConversations } = await import("./uiStore");
 const { useMessageStore } = await import("./messageStore");
 const { useDMStore } = await import("./dmStore");
 const { useServerStore } = await import("./serverStore");
@@ -186,3 +187,34 @@ describe("row keys survive replacement", () => {
   });
 });
 
+
+describe("phone reconnect", () => {
+  beforeEach(() => {
+    useUIStore.setState(useUIStore.getInitialState());
+    useUIStore.getState().setSingleConversation(true);
+  });
+
+  it.each([403, 404])("keeps cached messages on network loss and retires the channel on %i", async (httpStatus) => {
+    useUIStore.getState().openTab("c1", "text", "Channel");
+    useMessageStore.getState().hydrateConversation("c1", [chMsg("m1", 1)], false);
+    messageApi.getMessages.mockResolvedValueOnce({ success: false, httpStatus: 0 });
+    await useMessageStore.getState().resyncChannel("c1", "s1");
+    expect(getOpenConversations()).toHaveLength(1);
+    expect(useMessageStore.getState().messagesByChannel.c1).toHaveLength(1);
+    messageApi.getMessages.mockResolvedValueOnce({ success: false, httpStatus });
+    await useMessageStore.getState().resyncChannel("c1", "s1");
+    expect(getOpenConversations()).toEqual([]);
+    expect(useMessageStore.getState().messagesByChannel.c1).toBeUndefined();
+  });
+
+  it("closes a denied cached DM and clears its selection", async () => {
+    useUIStore.getState().openTab("d1", "dm", "DM");
+    useDMStore.getState().selectDM("d1");
+    useDMStore.getState().hydrateConversation("d1", [dmMsg("m1", 1)], false);
+    dmApi.getDMMessages.mockResolvedValueOnce({ success: false, httpStatus: 403 });
+    await useDMStore.getState().resyncChannel("d1");
+    expect(getOpenConversations()).toEqual([]);
+    expect(useDMStore.getState().messagesByChannel.d1).toBeUndefined();
+    expect(useDMStore.getState().selectedDMId).toBeNull();
+  });
+});

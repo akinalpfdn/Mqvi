@@ -7,7 +7,7 @@
  * │ (240px) │ (flex-1, recursive)  │ (240px) │
  * └─────────┴──────────────────────┴─────────┘
  *
- * Mobile (<768px): MobileAppLayout with drawer sidebar/members.
+ * Mobile: touch navigation or the compact desktop layout.
  *
  * Single WS hook here — routes all events to stores.
  * Voice orchestration props passed down to Sidebar/UserBar.
@@ -363,58 +363,29 @@ function AppLayout() {
     </>
   );
 
-  // Mobile layout
-  if (isMobile) {
-    const mobileContent = (
-      <VoiceProvider>
-        <ChatCommandActionsProvider value={chatCommandActions}>
-          <VoiceActionsProvider value={voiceActions}>
-            <MobileAppLayout
-              sidebarProps={sidebarProps}
-              sendTyping={sendTyping}
-              sendDMTyping={sendDMTyping}
-            />
-          </VoiceActionsProvider>
-        </ChatCommandActionsProvider>
-        {overlays}
-      </VoiceProvider>
-    );
-
-    return mobileContent;
-  }
-
-  // Desktop layout
-  const desktopContent = (
-    <div className="mqvi-app">
-      {/* Sidebar */}
-      <Sidebar {...sidebarProps} />
-
-      {/* VoiceProvider wraps body — keeps LiveKit connection alive across tab switches */}
-      <VoiceProvider>
-        <ChatCommandActionsProvider value={chatCommandActions}>
-          <VoiceActionsProvider value={voiceActions}>
-            <div className="app-body">
-              {/* Main content area */}
-              <div className="main-area">
-                <SplitPaneContainer
-                  node={layout}
-                  sendTyping={sendTyping}
-                  sendDMTyping={sendDMTyping}
-                />
-
-                {/* Member list panel */}
-                <MemberList />
+  // Keep the room, remote audio and dialogs mounted across tablet rotation.
+  return (
+    <VoiceProvider>
+      <ChatCommandActionsProvider value={chatCommandActions}>
+        <VoiceActionsProvider value={voiceActions}>
+          {isMobile ? (
+            <MobileAppLayout sidebarProps={sidebarProps} sendTyping={sendTyping} sendDMTyping={sendDMTyping} />
+          ) : (
+            <div className="mqvi-app">
+              <Sidebar {...sidebarProps} />
+              <div className="app-body">
+                <div className="main-area">
+                  <SplitPaneContainer node={layout} sendTyping={sendTyping} sendDMTyping={sendDMTyping} />
+                  <MemberList />
+                </div>
               </div>
             </div>
-          </VoiceActionsProvider>
-        </ChatCommandActionsProvider>
-      </VoiceProvider>
-
+          )}
+        </VoiceActionsProvider>
+      </ChatCommandActionsProvider>
       {overlays}
-    </div>
+    </VoiceProvider>
   );
-
-  return desktopContent;
 }
 
 export default AppLayout;

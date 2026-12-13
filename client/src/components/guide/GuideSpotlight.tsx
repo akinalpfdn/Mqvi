@@ -18,38 +18,15 @@ import { useGuideStore } from "../../stores/guideStore";
 import { useSpotlightStore } from "../../stores/spotlightStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { BackPriority } from "../../utils/backStack";
-import { SIDEBAR, currentStage, isTargetRendered, type TourStage } from "../../utils/guideTours";
+import { captionPosition } from "./captionPosition";
+import { useUIStore } from "../../stores/uiStore";
+import { SIDEBAR, phoneTourStages, currentStage, isTargetRendered, type TourStage } from "../../utils/guideTours";
 
 /** How long the tour may have nothing on screen (a drawer sliding, a dialog opening). */
 export const SPOTLIGHT_WAIT_MS = 1500;
 /** Joining voice takes a moment before its panel exists. */
 export const EXPLAIN_WAIT_MS = 10000;
 const PAD = 4;
-const CAPTION_GAP = 12;
-const CAPTION_WIDTH = 260;
-const EDGE = 8;
-
-type Hole = { top: number; left: number; width: number; height: number };
-
-/**
- * Where the caption goes, without knowing its height: beside the target when there is room,
- * otherwise above or below it. A target in the lower half anchors the caption by its bottom edge
- * so it grows upwards; one in the upper half anchors it by its top. Either way it stays on screen.
- */
-export function captionPosition(hole: Hole, vw: number, vh: number): React.CSSProperties {
-  const lowerHalf = hole.top + hole.height / 2 > vh / 2;
-  const fitsRight = hole.left + hole.width + CAPTION_GAP + CAPTION_WIDTH <= vw - EDGE;
-  if (fitsRight) {
-    const left = hole.left + hole.width + CAPTION_GAP;
-    return lowerHalf
-      ? { left, bottom: Math.max(EDGE, vh - (hole.top + hole.height)) }
-      : { left, top: Math.max(EDGE, hole.top) };
-  }
-  const left = Math.max(EDGE, Math.min(hole.left, vw - CAPTION_WIDTH - EDGE));
-  return lowerHalf
-    ? { left, bottom: Math.max(EDGE, vh - hole.top + CAPTION_GAP) }
-    : { left, top: Math.min(vh - EDGE, hole.top + hole.height + CAPTION_GAP) };
-}
 
 type Shown = { stage: TourStage; element: HTMLElement; rect: DOMRect };
 
@@ -59,6 +36,7 @@ function sameRect(a: DOMRect, b: DOMRect): boolean {
 
 function GuideSpotlight() {
   const { t } = useTranslation("guide");
+  const phone = useUIStore((s) => s.singleConversation);
   const tour = useSpotlightStore((s) => s.tour);
   const close = useSpotlightStore((s) => s.close);
   const stepDone = useGuideStore((s) => (tour ? !!s.steps?.[tour.step] : false));
@@ -77,9 +55,10 @@ function GuideSpotlight() {
   // While introducing, the drawer or sidebar holding the panel comes first if it is closed.
   const stages = useMemo<readonly TourStage[]>(() => {
     if (!tour) return [];
+    if (phone) return phoneTourStages(tour, explainAt === null ? undefined : explain?.[explainAt]);
     if (explainAt === null || !explain) return tour.stages;
     return [...SIDEBAR, { target: explain[explainAt] }];
-  }, [tour, explain, explainAt]);
+  }, [tour, explain, explainAt, phone]);
 
   const advance = useCallback(() => {
     if (!explain || explainAt === null) return;
@@ -177,7 +156,7 @@ function GuideSpotlight() {
       <div className="guide-spot-dim" style={{ top: hole.top, left: hole.left + hole.width, right: 0, height: hole.height }} onPointerDown={close} />
       <div className="guide-spot-ring" style={hole} />
       <div className={`guide-spot-caption${introducing ? " interactive" : ""}`} style={caption}>
-        <div>{t([`spotlight.${tour.scope}.${target}`, `spotlight.stage.${target}`])}</div>
+        <div>{t([...(phone ? [`spotlight.phone.${target}`] : []), `spotlight.${tour.scope}.${target}`, `spotlight.stage.${target}`])}</div>
         {introducing && explain && explainAt !== null && (
           <div className="guide-spot-actions">
             <span className="guide-spot-count">

@@ -5,48 +5,30 @@
  * SSR-safe: returns false if window is undefined.
  */
 
-import { useEffect, useState } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 
 function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return window.matchMedia(query).matches;
-  });
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    const mql = window.matchMedia(query);
-
-    // Sync on mount in case of SSR hydration mismatch
-    setMatches(mql.matches);
-
-    function handleChange(e: MediaQueryListEvent) {
-      setMatches(e.matches);
-    }
-
-    mql.addEventListener("change", handleChange);
-    return () => mql.removeEventListener("change", handleChange);
+  // All consumers read the same viewport during a rotation, including a change
+  // between render and listener registration.
+  const media = useMemo(() => {
+    const list = typeof window === "undefined" ? null : window.matchMedia(query);
+    return {
+      read: () => list?.matches ?? false,
+      subscribe(notify: () => void) {
+        list?.addEventListener("change", notify);
+        return () => list?.removeEventListener("change", notify);
+      },
+    };
   }, [query]);
-
-  return matches;
+  return useSyncExternalStore(media.subscribe, media.read, () => false);
 }
 
-/**
- * Phone + small tablet portrait — and a phone on its side.
- *
- * Width alone said a landscape phone was a desktop: 915px wide clears the 768px bar, so the app
- * laid three columns out on a 400px-tall screen. The second clause catches it: a coarse pointer
- * with almost no height is a phone lying down. A landscape tablet has ~768px of height and stays
- * on the desktop layout, which is the right one there; a mouse never reports a coarse pointer,
- * so a narrow desktop window is untouched.
- *
- * MUST stay in step with the `@media (max-width: 768px), (pointer: coarse) and (max-height: 500px)`
- * blocks in globals.css. If one moves without the other, the app renders the mobile layout with
- * desktop styles.
- */
+// Keep in sync with globals.css. Include landscape phones and portrait touch tablets
+// without switching a mouse-driven desktop at tablet widths.
+export const MOBILE_LAYOUT_QUERY = "(max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px)";
+
 function useIsMobile(): boolean {
-  return useMediaQuery("(max-width: 768px), (pointer: coarse) and (max-height: 500px)");
+  return useMediaQuery(MOBILE_LAYOUT_QUERY);
 }
 
 /** Tablet landscape (includes 768px) */

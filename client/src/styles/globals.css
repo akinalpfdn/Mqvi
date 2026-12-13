@@ -3578,13 +3578,13 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 
 /* dvh fix — account for mobile browser address bar */
 @supports (height: 100dvh) {
-  @media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+  @media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
     html, body { height: 100dvh; }
   }
 }
 
 /* Disable pull-to-refresh on mobile */
-@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
   html, body { overscroll-behavior: none; }
 }
 
@@ -3852,7 +3852,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* ═══════════════════════════════════════
    MOBILE TOUCH TARGETS (@media 768px)
    ═══════════════════════════════════════ */
-@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
   /* Channel tree items — larger touch target */
   .ch-tree-item {
     min-height: var(--mobile-touch-target);
@@ -3993,7 +3993,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
    MOBILE LAYOUT OVERRIDES (@media 768px)
    Faz M-6/M-7/M-8/M-9 — Popups, Settings, Voice, Polish
    ═══════════════════════════════════════ */
-@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
 
   /* ─── Emoji Picker → Bottom Sheet ─── */
   .emoji-picker {
@@ -4654,7 +4654,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .join-request-sub { font-size:13px;color:var(--t3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .join-request-actions { display:flex;gap:8px;flex-shrink:0; }
 
-@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
   .admin-feedback-list { padding:16px; }
   .feedback-ticket-row { flex-wrap:wrap;gap:6px 10px; }
   .feedback-ticket-subject { min-width:0;width:100%;order:-1; }
@@ -5345,7 +5345,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* A lifted sheet must also get shorter, or its top (the search field) runs off the screen. */
 .gif-picker.gif-picker-sheet { max-height:min(70vh, calc(100vh - var(--safe-area-inset-top) - var(--keyboard-bottom) - 28px)); }
 .emoji-picker.emoji-picker-sheet em-emoji-picker { max-height:min(50vh, calc(100vh - var(--safe-area-inset-top) - var(--keyboard-bottom) - 28px)); }
-@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
   .settings-overlay { bottom:var(--keyboard-bottom); }
   /* Form modals sit at the top: centred, they would jump up as the keyboard shrinks the overlay. */
   .add-server-overlay { align-items:flex-start;padding-top:calc(var(--safe-area-inset-top) + 12px); }
