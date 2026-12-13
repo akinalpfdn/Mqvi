@@ -1,0 +1,295 @@
+/* Only the phone's DM and text-channel providers opt into this layout. */
+/* Short conversations also grow up from the composer during a send. */
+.phone-bubbles .bubble-stack { min-height: 100%; }
+.phone-bubbles .bubble-date {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0 8px;
+}
+.bubble-date time {
+  background: var(--bg-2);
+  color: var(--t1);
+  border-radius: 14px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.phone-bubbles .msg {
+  padding: 0 4px;
+  margin-top: 3px;
+}
+.phone-bubbles .msg.first-of-group { margin-top: 10px; }
+.phone-bubbles .msg-row { gap: 2px; }
+.phone-bubbles [data-side="out"] .msg-row { justify-content: flex-end; }
+.phone-bubbles .msg .msg-hover-actions { display: none; }
+.phone-bubbles .msg-body {
+  --bubble-surface: var(--bg-2);
+  position: relative;
+  max-width: min(84%, 34rem);
+  padding: 8px 12px;
+  background: var(--bubble-surface);
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: var(--t0);
+  border-radius: 20px 20px 20px 6px;
+  transform-origin: left bottom;
+  overflow-wrap: anywhere;
+}
+.phone-bubbles [data-side="out"] .msg-body, .bubble-flight {
+  --bubble-surface: var(--bg-3);
+  background: var(--bubble-surface);
+  border-radius: 20px 20px 6px 20px;
+  transform-origin: right bottom;
+}
+@supports (background: color-mix(in srgb, currentColor, transparent)) {
+  .phone-bubbles [data-side="out"] .msg-body, .bubble-flight {
+    --bubble-surface: color-mix(in srgb, var(--primary) 24%, var(--bg-2));
+  }
+}
+.phone-bubbles .msg-body[data-sending] { visibility: hidden; }
+.bubble-flight {
+  position: absolute;
+  inset: 0 auto auto 0;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  z-index: 3;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--t0);
+  font-size: 16px;
+  line-height: 1.35;
+}
+/* Only the last bubble in a group has a tail. Cut the curve out of the
+   bubble's own surface so the wallpaper stays visible through the cutout. */
+.phone-bubbles [data-side]:not([data-joined]) .msg-body::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: -4px;
+  width: 13px;
+  height: 13px;
+  background: inherit;
+  clip-path: path("M4 0 Q5 10 0 13 Q9 13 13 8 L13 0Z");
+  pointer-events: none;
+}
+.phone-bubbles [data-side="out"]:not([data-joined]) .msg-body::after {
+  left: auto;
+  right: -4px;
+  transform: scaleX(-1);
+}
+.phone-bubbles [data-side="in"][data-joined] .msg-body { border-bottom-left-radius: 12px; }
+.phone-bubbles [data-side="out"][data-joined] .msg-body { border-bottom-right-radius: 12px; }
+.phone-bubbles [data-side="in"] .grouped .msg-body { border-top-left-radius: 12px; }
+.phone-bubbles [data-side="out"] .grouped .msg-body { border-top-right-radius: 12px; }
+.phone-bubbles .msg-mentioned { border-left: 0; background: none; }
+.phone-bubbles .msg-mentioned .msg-body { box-shadow: inset 3px 0 var(--primary); }
+.phone-bubbles .msg-avatar { display: block; }
+.phone-bubbles .msg-avatar-btn {
+  width: var(--mobile-touch-target);
+  height: var(--mobile-touch-target);
+  align-items: center;
+  justify-content: center;
+}
+.phone-bubbles .msg-meta { align-items: center; margin: 0 0 3px; }
+.phone-bubbles .msg-name { color: var(--primary); font-weight: 700; }
+.phone-bubbles .msg-text { display: flow-root; font-size: 16px; line-height: 1.35; }
+.phone-bubbles .msg-text:empty { display: none; }
+.phone-bubbles .bubble-emoji { font-size: 36px; line-height: 1.2; }
+.bubble-locked { color: var(--t1); font-style: italic; }
+.bubble-stamp {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  color: var(--t1);
+  font-size: 13px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-top: 4px;
+}
+.msg-text > .bubble-stamp {
+  float: right;
+  margin: 6px 0 0 9px;
+}
+.bubble-emoji > .bubble-stamp { margin-top: 26px; }
+.bubble-stamp .msg-delivery { color: inherit; margin: 0; font-size: 15px; }
+.phone-bubbles .msg-reply-preview {
+  max-width: 100%;
+  background: color-mix(in srgb, var(--bg-0) 16%, transparent);
+  background: oklch(from var(--bubble-surface) calc(l * .91) c h);
+  border-radius: 10px;
+  padding: 7px 8px;
+  margin: 0 0 5px;
+  min-height: var(--mobile-touch-target);
+}
+.phone-bubbles .msg-reply-author {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phone-bubbles .msg-attachments { margin: 0; }
+.phone-bubbles .msg-text:not(:empty) + .msg-attachments { margin-top: 5px; }
+.phone-bubbles :is(.msg-gif-embed, .msg-attachments > *, .link-preview, .invite-card) {
+  max-width: 100%;
+  min-width: 0;
+}
+.phone-bubbles .msg-attachment-img { display: block; border-radius: 12px; }
+.phone-bubbles .msg-attachment-imgbtn { margin: 0; }
+.phone-bubbles :is(.msg-pending-action, .msg-edit-actions button, .msg-edit-emoji-btn) {
+  min-height: var(--mobile-touch-target);
+  min-width: var(--mobile-touch-target);
+}
+.phone-bubbles .msg-edit-footer { flex-wrap: wrap; }
+
+/* Keep the existing glass and safe-area handling on the composer. */
+.phone-composer .input-box {
+  border-radius: 26px;
+  padding: 3px;
+}
+.phone-composer .reply-bar + .input-box { border-radius: 0 0 24px 24px; }
+.phone-composer .input-box textarea {
+  min-width: 0;
+  padding: 11px 4px;
+  min-height: var(--mobile-touch-target);
+  max-height: min(132px, 25dvh);
+}
+.phone-composer .input-box .input-action-btn {
+  width: var(--mobile-touch-target);
+  height: var(--mobile-touch-target);
+  color: var(--t1);
+  border-radius: 50%;
+}
+.phone-composer .input-box .voice-rec-btn { color: var(--primary); }
+.phone-composer .input-box .input-send-btn {
+  background: var(--primary);
+  color: var(--bg-0);
+}
+.composer-icon {
+  width: 22px;
+  height: 22px;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.messages-scroll .history-spinner { display: flex; justify-content: center; padding: 16px 0; }
+.phone-bubbles { overflow-anchor: none; }
+.phone-bubbles .history-spinner { position: absolute; inset: 0 0 auto; pointer-events: none; }
+.phone-bubbles[data-mode="channel"] [data-side="in"] .grouped .msg-row {
+  padding-left: calc(var(--mobile-touch-target) + 2px);
+}
+.phone-bubbles[data-mode="channel"] [data-side="in"] .grouped .msg-body { max-width: min(100%, 34rem); }
+
+/* Horizontal movement on bubbles belongs to reply. Native media controls keep their gestures. */
+.phone-bubbles .msg-body:not(:has(input, audio, video, textarea)) { touch-action: pan-y pinch-zoom; }
+.bubble-reply-hint {
+  display: none;
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 10px);
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  background: var(--bg-2);
+  color: var(--t2);
+  border-radius: 50%;
+  pointer-events: none;
+}
+[data-reply-pull] .bubble-reply-hint { display: grid; }
+[data-reply-pull="ready"] .bubble-reply-hint { color: var(--primary); }
+.bubble-reply-hint svg { width: 20px; height: 20px; fill: currentColor; }
+
+.phone-bubbles .msg-body.bubble-media {
+  padding: 0;
+  width: min(76%, 320px);
+}
+.phone-bubbles [data-side] .msg-body.bubble-media::after { content: none; }
+.bubble-media > :is(.msg-meta, .msg-pin-indicator, .msg-pending-failed, .msg-reactions),
+.bubble-media > .msg-text:not(:empty):not(:has(.msg-gif-embed)) {
+  padding: 6px 12px;
+  margin: 0;
+}
+.bubble-media > .msg-reply-preview { margin: 6px; }
+.phone-bubbles .bubble-media :is(.msg-text:has(.msg-gif-embed), .msg-attachments) {
+  position: relative;
+  display: block;
+  margin: 0;
+  padding: 0;
+  border-radius: inherit;
+  overflow: hidden;
+}
+.phone-bubbles .bubble-media :is(.msg-gif-embed, .msg-attachment-imgbtn, .msg-attachment-img, .msg-attachment-video) {
+  display: block;
+  border: none;
+  border-radius: 0;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: auto;
+  max-height: 48dvh;
+}
+.phone-bubbles .bubble-media :is(.msg-gif-embed, .msg-attachment-img) { object-fit: cover; }
+.phone-bubbles .bubble-media .msg-text:has(.msg-gif-embed) a { display: block; }
+.phone-bubbles .bubble-media .bubble-stamp {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  margin: 0;
+  padding: 3px 7px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-0) 78%, transparent);
+  color: var(--t0);
+  pointer-events: none;
+}
+.phone-bubbles .bubble-media video + .bubble-stamp { top: 8px; bottom: auto; }
+.msg-attachment-file-size.attachment-error { color: var(--danger); }
+.phone-bubbles .msg-attachment-file,
+.phone-bubbles .msg-attachment-file:hover {
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: var(--mobile-touch-target);
+  text-align: left;
+}
+.phone-bubbles .bubble-media :is(.msg-attachment-file, .bubble-audio) { padding: 6px 12px; }
+.phone-bubbles .bubble-media :is(.msg-attachment-file, .bubble-audio) + .bubble-stamp {
+  position: static;
+  padding: 0 12px 6px;
+  background: none;
+}
+.bubble-audio {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 260px;
+}
+.bubble-audio button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--t1);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  min-width: var(--mobile-touch-target);
+  min-height: var(--mobile-touch-target);
+}
+.bubble-audio svg { width: 24px; height: 24px; fill: var(--primary); }
+.bubble-audio input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  height: var(--mobile-touch-target);
+  accent-color: var(--primary);
+}
+.bubble-audio [role="alert"] { flex-basis: 100%; color: var(--danger); font-size: 13px; }

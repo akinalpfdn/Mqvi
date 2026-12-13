@@ -13,6 +13,7 @@ import { useContextMenu } from "../../hooks/useContextMenu";
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import { useIsTouch } from "../../hooks/useMediaQuery";
 import { useLongPress } from "../../hooks/useLongPress";
+import { useSwipeReply } from "./useSwipeReply";
 import type { ContextMenuItem } from "../../hooks/useContextMenu";
 import Avatar from "../shared/Avatar";
 import BadgePill from "../shared/BadgePill";
@@ -36,10 +37,18 @@ import { useActiveRoles } from "../../stores/roleStore";
 import type { PendingMessage } from "../../stores/outboxStore";
 import type { MemberWithRoles, User } from "../../types";
 
+/** Invite pattern */
+const INVITE_REGEX = /^https?:\/\/[^\s/]+\/invite\/([a-f0-9]{16})$/i;
+
+/** Klipy GIF pattern */
+const KLIPY_REGEX = /^https?:\/\/static\.klipy\.com\/[^\s]+$/;
+
 type MessageProps = {
   message: ChatMessage;
   /** Consecutive message from same author? (compact mode) */
   isCompact: boolean;
+  /** Only phone DM and text channels put a short time beside the content. */
+  bubbleTime?: string;
   /**
    * Set while the server has not confirmed this message. It has no server id yet, so every action
    * that needs one (react, reply, edit, delete, pin, report) is off and a delivery line shows.
@@ -78,7 +87,7 @@ function autoGrowEdit(el: HTMLTextAreaElement) {
   el.style.height = `${el.scrollHeight}px`;
 }
 
-function Message({ message, isCompact, pending }: MessageProps) {
+function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
   const { t, i18n } = useTranslation("chat");
   const currentUser = useAuthStore((s) => s.user);
 
@@ -93,6 +102,7 @@ function Message({ message, isCompact, pending }: MessageProps) {
     pinMessage,
     unpinMessage,
     isMessagePinned,
+    canSend,
     canManageMessages,
     showRoleColors,
     members,
@@ -132,7 +142,8 @@ function Message({ message, isCompact, pending }: MessageProps) {
   const roleType = getRoleType(member);
   const roleColor = getHighestRoleColor(member);
 
-  const userBadges = useUserBadges(message.user_id);
+  const showIdentity = !bubbleTime || (!isCompact && !isOwner && (mode === "channel" || !!message.author?.deleted_at));
+  const userBadges = useUserBadges(message.user_id, showIdentity);
 
   const isPinned = isMessagePinned(message.id);
   const delivery = deliveryState(isOwner, mode, pending, message.delivered);
@@ -386,6 +397,8 @@ function Message({ message, isCompact, pending }: MessageProps) {
     useCallback(() => setMobileActionsOpen(true), []),
     { delay: 500 }
   );
+  const swipeEnabled = !!bubbleTime && canSend && !pending && !isEditing;
+  const swipeHandlers = useSwipeReply(swipeEnabled, longPressHandlers, handleReply);
 
   // Tombstone/soft-deleted authors render as "[deleted user]" — protects privacy
   // and makes content provenance clear without breaking message history.
@@ -393,12 +406,6 @@ function Message({ message, isCompact, pending }: MessageProps) {
   const displayName = isAuthorDeleted
     ? t("deletedUser", { ns: "common" })
     : message.author?.display_name ?? message.author?.username ?? "Unknown";
-
-  /** Invite pattern */
-  const INVITE_REGEX = /^https?:\/\/[^\s/]+\/invite\/([a-f0-9]{16})$/i;
-
-  /** Klipy GIF pattern */
-  const KLIPY_REGEX = /^https?:\/\/static\.klipy\.com\/[^\s]+$/;
 
   /** Captures token mentions <@id>/<@&id>, legacy @word mentions, and URLs */
   const TOKEN_REGEX = /(<@&?[a-z0-9]+>|@\w+|https?:\/\/[^\s<]+)/gi;
@@ -520,40 +527,60 @@ function Message({ message, isCompact, pending }: MessageProps) {
       .slice(0, 5);
   }, [message.content]);
 
+  const locked = bubbleTime && message.encryption_version === 1 && message.content == null && !message.e2ee_file_keys?.length;
+  const gif = KLIPY_REGEX.test(message.content?.trim() ?? "");
+  const media = bubbleTime && !isEditing && !locked && (gif || message.attachments?.some((att, index) => {
+    const file = message.e2ee_file_keys?.[index];
+    const mime = file?.mimeType ?? att.mime_type;
+    return mime?.startsWith("image/") || (mime?.startsWith("video/") && (!file || !!att.thumb_url));
+  }));
+  const emojiOnly = bubbleTime && !message.attachments?.length &&
+    /^\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*$/u.test(message.content?.trim() ?? "");
+  const stamp = bubbleTime && (
+    <span className="bubble-stamp">
+      {message.edited_at && <span>{t("edited")}</span>}
+      <time dateTime={message.created_at} title={formatFullDate(message.created_at)}>{bubbleTime}</time>
+      {delivery && <DeliveryMark state={delivery} />}
+    </span>
+  );
   const msgClass = `msg${!isCompact ? " first-of-group" : " grouped"}${pickerSource ? " picker-open" : ""}${isMentioned ? " msg-mentioned" : ""}${isEditing ? " editing" : ""}`;
   const interactions = pending
     ? {}
     : {
-        ...(isMobile ? longPressHandlers : {}),
+        ...(swipeEnabled ? swipeHandlers : isMobile ? longPressHandlers : {}),
         onContextMenu: isMobile ? longPressHandlers.onContextMenu : handleContextMenu,
       };
 
   return (
     <div className={msgClass} {...interactions}>
       <div className="msg-row">
-        {/* Both avatars are always rendered; the container query shows the one that fits the
-            message column width — left gutter when wide, inline header avatar when narrow. */}
-        <div className="msg-avatar">
-          <button className="msg-avatar-btn" onClick={openProfileCard}>
+        {/* Channel bubbles keep an avatar on the first row. Desktop follows the column width. */}
+        {showIdentity && <div className="msg-avatar">
+          <button className="msg-avatar-btn" onClick={openProfileCard} aria-label={displayName} disabled={isAuthorDeleted}>
             <Avatar
               name={displayName}
               role={roleType}
               avatarUrl={isAuthorDeleted ? undefined : message.author?.avatar_url ?? undefined}
-              size={30}
+              size={bubbleTime ? 34 : 30}
             />
           </button>
-        </div>
+        </div>}
 
-        <div className="msg-body">
-          <div className="msg-meta">
-            <button className="msg-avatar-btn msg-avatar-inline" onClick={openProfileCard}>
+        <div className={media ? "msg-body bubble-media" : "msg-body"}>
+          {swipeEnabled && (
+            <span className="bubble-reply-hint" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M10 5 3 12l7 7v-4c5 0 8 1 11 5-1-7-4-10-11-10z" /></svg>
+            </span>
+          )}
+          {showIdentity && <div className="msg-meta">
+            {!bubbleTime && <button className="msg-avatar-btn msg-avatar-inline" onClick={openProfileCard}>
               <Avatar
                 name={displayName}
                 role={roleType}
                 avatarUrl={isAuthorDeleted ? undefined : message.author?.avatar_url ?? undefined}
                 size={20}
               />
-            </button>
+            </button>}
             <span
               className="msg-name"
               style={roleColor ? { color: roleColor } : undefined}
@@ -567,13 +594,13 @@ function Message({ message, isCompact, pending }: MessageProps) {
                 )}
               </span>
             )}
-            <span
+            {!bubbleTime && <span
               className="msg-time"
               title={formatFullDate(message.created_at)}
             >
               {formatTime(message.created_at)}
-            </span>
-          </div>
+            </span>}
+          </div>}
 
           {/* Reply preview */}
           {message.reply_to_id && (
@@ -682,8 +709,9 @@ function Message({ message, isCompact, pending }: MessageProps) {
               </div>
             </div>
           ) : (
-            <div className="msg-text">
-              {renderContent(message.content)}
+            <div className={emojiOnly ? "msg-text bubble-emoji" : "msg-text"}>
+              {locked ? <span className="bubble-locked">{t("encryptedMessage", { ns: "e2ee" })}</span>
+                : renderContent(message.content)}
               {previewUrls.length > 0 && (
                 <span className="msg-link-previews">
                   {previewUrls.map((url) => (
@@ -691,13 +719,14 @@ function Message({ message, isCompact, pending }: MessageProps) {
                   ))}
                 </span>
               )}
-              {message.edited_at && (
+              {!bubbleTime && message.edited_at && (
                 <span className="msg-edited">
                   {t("edited")}
                 </span>
               )}
-              {delivery && <DeliveryMark state={delivery} />}
-              {isCompact && (
+              {!bubbleTime && delivery && <DeliveryMark state={delivery} />}
+              {bubbleTime && !message.attachments?.length && stamp}
+              {!bubbleTime && isCompact && (
                 <span className="msg-gtime" title={formatFullDate(message.created_at)}>
                   {formatTime(message.created_at)}
                 </span>
@@ -706,7 +735,8 @@ function Message({ message, isCompact, pending }: MessageProps) {
           )}
 
           {/* Attachments */}
-          <MessageAttachments message={message} />
+          {!locked && <MessageAttachments message={message} phone={!!bubbleTime} stamp={media ? stamp : null} />}
+          {!media && !!message.attachments?.length && stamp}
 
           {pending && <PendingMessageStatus pending={pending} />}
 
@@ -722,7 +752,7 @@ function Message({ message, isCompact, pending }: MessageProps) {
           )}
         </div>
 
-        {!isEditing && !pending && (
+        {!bubbleTime && !isEditing && !pending && (
           <MessageHoverActions
             isOwner={isOwner}
             isPinned={isPinned}

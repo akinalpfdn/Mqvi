@@ -35,7 +35,9 @@ function DMChatProvider({
   const hasMore = useDMStore((s) =>
     channelId ? s.hasMoreByChannel[channelId] ?? false : false
   );
-  const replyingTo = useDMStore((s) => s.replyingTo) as ChatMessage | null;
+  const replyingTo = useDMStore((s) => s.replyingTo?.dm_channel_id === channelId ? s.replyingTo : null);
+  const pending = useDMStore((s) => s.channels.some((ch) => ch.id === channelId && ch.status === "pending"));
+  const canSend = !pending && !otherUser?.deleted_at;
   const scrollToMessageId = useDMStore((s) => s.scrollToMessageId);
   const typingUsers = useDMStore((s) =>
     channelId ? s.typingUsers[channelId] ?? EMPTY_STRINGS : EMPTY_STRINGS
@@ -185,7 +187,7 @@ function DMChatProvider({
       pinMessage,
       unpinMessage,
       isMessagePinned,
-      canSend: true,
+      canSend,
       canManageMessages: true,
       showRoleColors: false,
       members,
@@ -196,7 +198,7 @@ function DMChatProvider({
       replyingTo, scrollToMessageId,
       sendMessage, retryPending, discardPending, editMessage, deleteMessage, fetchMessages, fetchOlderMessages,
       toggleReaction, setReplyingTo, setScrollToMessageId, sendTyping,
-      pinMessage, unpinMessage, isMessagePinned, members, addFilesRef,
+      pinMessage, unpinMessage, isMessagePinned, canSend, members, addFilesRef,
     ]
   );
 

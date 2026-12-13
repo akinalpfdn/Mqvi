@@ -3,14 +3,17 @@
 import { resolveAssetUrl } from "../../utils/constants";
 import { formatBytes } from "../../utils/formatBytes";
 import EncryptedAttachment from "./EncryptedAttachment";
+import BubbleAudio from "./BubbleAudio";
 import { useFileViewerStore } from "../../stores/fileViewerStore";
 import type { ChatAttachment, ChatMessage } from "../../hooks/useChatContext";
 
 type MessageAttachmentsProps = {
   message: ChatMessage;
+  phone: boolean;
+  stamp: React.ReactNode;
 };
 
-function MessageAttachments({ message }: MessageAttachmentsProps) {
+function MessageAttachments({ message, phone, stamp }: MessageAttachmentsProps) {
   const attachments = message.attachments;
   const openViewer = useFileViewerStore((s) => s.open);
   if (!attachments || attachments.length === 0) return null;
@@ -38,6 +41,7 @@ function MessageAttachments({ message }: MessageAttachmentsProps) {
               key={attachment.id}
               attachment={attachment}
               fileMeta={fileMeta}
+              phone={phone}
             />
           );
         }
@@ -90,6 +94,8 @@ function MessageAttachments({ message }: MessageAttachmentsProps) {
         }
 
         if (isAudio) {
+          if (phone) return <BubbleAudio key={attachment.id} src={resolveAssetUrl(attachment.file_url)}
+            name={attachment.filename} onOpen={() => open(attachment)} />;
           return (
             <audio
               key={attachment.id}
@@ -134,6 +140,7 @@ function MessageAttachments({ message }: MessageAttachmentsProps) {
           </button>
         );
       })}
+      {stamp}
     </div>
   );
 }

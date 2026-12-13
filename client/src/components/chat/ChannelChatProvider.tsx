@@ -41,7 +41,7 @@ function ChannelChatProvider({
   const hasMore = useMessageStore((s) =>
     channelId ? s.hasMoreByChannel[channelId] ?? false : false
   );
-  const replyingTo = useMessageStore((s) => s.replyingTo) as ChatMessage | null;
+  const replyingTo = useMessageStore((s) => s.replyingTo?.channel_id === channelId ? s.replyingTo : null) as ChatMessage | null;
   const scrollToMessageId = useMessageStore((s) => s.scrollToMessageId);
   const typingUsers = useMessageStore((s) =>
     channelId ? s.typingUsers[channelId] ?? EMPTY_STRINGS : EMPTY_STRINGS

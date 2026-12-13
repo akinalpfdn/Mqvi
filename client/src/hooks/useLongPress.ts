@@ -7,7 +7,7 @@
  * Prevents native context menu on mobile.
  */
 
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 type LongPressCallback = (position: { clientX: number; clientY: number; target: Element }) => void;
 
@@ -41,6 +41,8 @@ function useLongPress(
     }
     startPosRef.current = null;
   }, []);
+
+  useEffect(() => clear, [clear]);
 
   const onTouchStart = useCallback(
     (e: React.TouchEvent) => {

@@ -19,6 +19,7 @@ import { useToastStore } from "./toastStore";
 import { encryptChannelMessage, decryptChannelMessages } from "../crypto/channelEncryption";
 import { encodePayload } from "../crypto/e2eePayload";
 import { randomId } from "../utils/randomId";
+import { liveMessages } from "./shared/liveMessages";
 import {
   useOutboxStore,
   startDelivery,
@@ -589,6 +590,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         return { messagesByChannel: { ...state.messagesByChannel, [message.channel_id]: next } };
       }
 
+      liveMessages.add(message);
       // Clear typing indicator
       const typingUsers = { ...state.typingUsers };
       if (typingUsers[message.channel_id]) {

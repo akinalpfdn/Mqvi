@@ -1,10 +1,13 @@
 /** MessageList — Scrollable message container with auto-scroll, infinite scroll, and compact mode. */
 
-import { useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useChatContext, type ChatMessage } from "../../hooks/useChatContext";
 import { useBlockStore } from "../../stores/blockStore";
 import { useAuthStore } from "../../stores/authStore";
+import { useUIStore } from "../../stores/uiStore";
+import { liveMessages } from "../../stores/shared/liveMessages";
+import { animatePhoneSend } from "./phoneSendMotion";
 import { useActiveMembers } from "../../stores/memberStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useOutboxStore, type PendingMessage } from "../../stores/outboxStore";
@@ -13,6 +16,7 @@ import Message from "./Message";
 import CallLogRow from "./CallLogRow";
 import BlockedMessagesRow from "./BlockedMessagesRow";
 import { useChatLayoutStore } from "../../hooks/useNarrowChat";
+import "./PhoneChat.css";
 
 /** Below this column width the message layout switches to the compact (mobile-style) mode.
  *  Kept in sync with the `@container (max-width:600px)` rule in globals.css. */
@@ -55,7 +59,13 @@ function pendingAsMessage(pending: PendingMessage, author: ChatMessage["author"]
 }
 
 function MessageList() {
-  const { t } = useTranslation("chat");
+  const { mode, channelId } = useChatContext();
+  // Scroll anchors, reveal choices and animation history belong to one conversation visit.
+  return <ConversationRows key={mode + ":" + channelId} />;
+}
+
+function ConversationRows() {
+  const { t, i18n } = useTranslation("chat");
   const {
     mode,
     channelId,
@@ -71,6 +81,10 @@ function MessageList() {
   } = useChatContext();
 
   const currentUser = useAuthStore((s) => s.user);
+  const bubbles = useUIStore((s) => s.singleConversation) && mode !== "voice";
+  const clock = useMemo(() => new Intl.DateTimeFormat(i18n?.language, {
+    hour: "2-digit", minute: "2-digit",
+  }), [i18n?.language]);
   const members = useActiveMembers();
   const queued = useOutboxStore((s) => s.pendingByConversation[channelId]) ?? NO_PENDING;
   // A pending send whose stored copy is already here is drawn once, as the stored message: both
@@ -103,6 +117,11 @@ function MessageList() {
     [blockedUserIds, revealedIds],
   );
 
+  if (scrollToMessageId && blockedUserIds.length && !revealedIds.has(scrollToMessageId)) {
+    const target = messages.find((m) => m.id === scrollToMessageId);
+    if (target && isHidden(target)) setRevealedIds(new Set([...revealedIds, target.id]));
+  }
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
@@ -123,6 +142,40 @@ function MessageList() {
   const stickToBottomRef = useRef(true);
   const prevScrollTopRef = useRef(0);
   const prevMessageCountRef = useRef(0);
+
+  // A nonce follows the same row through retry, REST confirmation and WS echo.
+  // Seed the set on mount so revisiting a chat never animates existing rows.
+  const seen = useRef<Set<string> | null>(null);
+  useLayoutEffect(() => {
+    seen.current = null;
+  }, [channelId, bubbles]);
+
+  const stopFlight = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => () => { stopFlight.current?.(); }, [bubbles]);
+  useLayoutEffect(() => {
+    if (!bubbles) return;
+    const visited = seen.current ?? new Set<string>();
+    for (const msg of rows) {
+      const key = rowKey(msg);
+      if (visited.has(key)) continue;
+      visited.add(key);
+      // Restored outbox records start failed. Retrying one should not replay it either.
+      if (!seen.current || (pendingByMessageId.get(msg.id)?.status !== "sending" && !liveMessages.has(msg))) continue;
+      const body = document.getElementById("msg-" + msg.id)?.querySelector<HTMLElement>(".msg-body");
+      if (!body?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) continue;
+      const own = msg.user_id === currentUser?.id;
+      if (own && pendingByMessageId.has(msg.id) && contentRef.current) {
+        stopFlight.current?.();
+        stopFlight.current = animatePhoneSend(body, contentRef.current, () => { stopFlight.current = undefined; });
+        if (stopFlight.current) continue;
+      }
+      body.animate([
+        { opacity: 0.35, transform: `translate(${own ? 5 : -5}px, 10px) scale(.94)` },
+        { opacity: 1, transform: "none" },
+      ], { duration: 205, easing: "cubic-bezier(.2,.8,.25,1)" });
+    }
+    seen.current = visited;
+  }, [bubbles, channelId, rows, pendingByMessageId, currentUser?.id]);
 
   function scrollToBottom() {
     if (scrollRef.current) {
@@ -189,14 +242,13 @@ function MessageList() {
   }, [channelId]);
 
   useEffect(() => {
-    setRevealedIds(new Set());
     if (channelId) fetchMessages();
   }, [channelId, fetchMessages]);
 
   // Auto-scroll on new message when intent is sticky. Sending is the user's own act, so a new
   // pending message brings the view down even when they had scrolled up.
   const prevPendingCountRef = useRef(pending.length);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (pending.length > prevPendingCountRef.current) stickToBottomRef.current = true;
     prevPendingCountRef.current = pending.length;
     if (rows.length > prevMessageCountRef.current && stickToBottomRef.current) {
@@ -205,6 +257,7 @@ function MessageList() {
     prevMessageCountRef.current = rows.length;
   }, [rows.length, pending.length]);
 
+  const hasRows = rows.length > 0;
   // Re-pin to bottom while async content (images, embeds, GIFs) expands the
   // container. Uses the intent flag, not a position re-measurement, so the
   // programmatic-scroll → handleScroll feedback loop can't unstick.
@@ -217,7 +270,7 @@ function MessageList() {
     });
     observer.observe(contentRef.current);
     return () => observer.disconnect();
-  }, [isLoading, channelId]);
+  }, [isLoading, channelId, hasRows]);
 
   // Re-pin when the scroll viewport itself changes height — the soft keyboard opening shrinks
   // .messages-scroll (via #root's keyboard padding) without changing content size, so the
@@ -242,9 +295,9 @@ function MessageList() {
     return () => observer.disconnect();
   }, [isLoading, channelId]);
 
-  /** Restore scroll position — runs before paint via useLayoutEffect. */
-  useLayoutEffect(() => {
-    if (!isLoading && messages.length > 0 && scrollRef.current) {
+  // Read current row counts without restoring on every append.
+  const restorePosition = useEffectEvent(() => {
+    if (!isLoading && (messages.length > 0 || bubbles) && scrollRef.current) {
       const savedPos = scrollPositions.get(channelId);
       if (savedPos !== undefined) {
         scrollRef.current.scrollTop = savedPos;
@@ -257,18 +310,28 @@ function MessageList() {
       prevMessageCountRef.current = rows.length;
       prevScrollTopRef.current = scrollRef.current.scrollTop;
     }
-  }, [isLoading, channelId]);
+  });
+  useLayoutEffect(() => {
+    restorePosition();
+  }, [isLoading, channelId, bubbles]);
+
+  // Keep the first held row at its previous screen offset when prepending a page.
+  // Height deltas would also count an incoming message below the reader.
+  const historyAnchor = useRef<{ row: HTMLElement; offset: number } | null>(null);
+  useLayoutEffect(() => {
+    const anchor = historyAnchor.current;
+    const scroller = scrollRef.current;
+    if (!anchor || !scroller || isLoadingMore) return;
+    historyAnchor.current = null;
+    if (!stickToBottomRef.current && scroller.contains(anchor.row)) {
+      scroller.scrollTop += anchor.row.offsetTop - anchor.offset;
+      prevScrollTopRef.current = scroller.scrollTop;
+    }
+  }, [isLoadingMore, rows]);
 
   /** Scroll-to-message effect — triggered when reply preview is clicked. */
   useEffect(() => {
     if (!scrollToMessageId) return;
-
-    // A collapsed (blocked) target has no DOM node yet: reveal it and let the effect re-run.
-    const target = messages.find((m) => m.id === scrollToMessageId);
-    if (target && isHidden(target)) {
-      setRevealedIds((prev) => new Set([...Array.from(prev), target.id]));
-      return;
-    }
 
     const el = document.getElementById(`msg-${scrollToMessageId}`);
     if (el) {
@@ -306,6 +369,12 @@ function MessageList() {
     }
 
     if (scrollTop < 100 && hasMore && !isLoadingMore && channelId) {
+      if (bubbles) {
+        const row = contentRef.current?.firstElementChild;
+        if (row instanceof HTMLElement) historyAnchor.current = { row, offset: row.offsetTop };
+        void fetchOlderMessages();
+        return;
+      }
       const prevScrollHeight = scrollRef.current.scrollHeight;
       fetchOlderMessages().then(() => {
         if (scrollRef.current) {
@@ -314,11 +383,11 @@ function MessageList() {
         }
       });
     }
-  }, [hasMore, isLoadingMore, channelId, fetchOlderMessages]);
+  }, [bubbles, hasMore, isLoadingMore, channelId, fetchOlderMessages]);
 
   /** Compact mode for consecutive messages from same author within 5min. Replies always show full header. */
   function isCompact(index: number): boolean {
-    if (index === 0) return false;
+    if (index === 0 || index >= rows.length) return false;
 
     const current = rows[index];
     if (current.reply_to_id) return false;
@@ -328,12 +397,15 @@ function MessageList() {
     if (isHidden(previous)) return false;
 
     if (current.user_id !== previous.user_id) return false;
+    if (bubbles && (isHidden(current) || previous.reply_to_id ||
+      current.message_type === "call" || previous.message_type === "call" ||
+      new Date(current.created_at).toDateString() !== new Date(previous.created_at).toDateString())) return false;
 
     const timeDiff =
       new Date(current.created_at).getTime() -
       new Date(previous.created_at).getTime();
 
-    return timeDiff < COMPACT_THRESHOLD;
+    return (!bubbles || timeDiff >= 0) && timeDiff < COMPACT_THRESHOLD;
   }
 
   /** Consecutive hidden (blocked) messages become one BlockedMessagesRow. */
@@ -352,18 +424,38 @@ function MessageList() {
       );
       run = [];
     };
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    let previousDay = "";
     rows.forEach((msg, index) => {
       if (isHidden(msg)) {
         run.push(msg);
         return;
       }
       flushRun();
+      const date = bubbles ? new Date(msg.created_at) : undefined;
+      const day = date?.toDateString() ?? "";
+      const validDate = date && Number.isFinite(date.getTime());
+      const showDate = validDate && day !== previousDay;
+      previousDay = day;
+      const own = msg.user_id === currentUser?.id;
       nodes.push(
-        <div key={rowKey(msg)} id={`msg-${msg.id}`}>
+        <div key={rowKey(msg)} id={`msg-${msg.id}`} data-side={bubbles ? (own ? "out" : "in") : undefined}
+          data-joined={bubbles && isCompact(index + 1) ? "" : undefined}>
+          {showDate && (
+            <div className="bubble-date">
+              <time dateTime={msg.created_at}>
+                {day === today.toDateString() ? t("today") : day === yesterday.toDateString() ? t("yesterday")
+                  : date.toLocaleDateString(i18n.language, { day: "numeric", month: "long", year: "numeric" })}
+              </time>
+            </div>
+          )}
           {msg.message_type === "call" && msg.call_meta ? (
             <CallLogRow meta={msg.call_meta} createdAt={msg.created_at} />
           ) : (
-            <Message message={msg} isCompact={isCompact(index)} pending={pendingByMessageId.get(msg.id)} />
+            <Message message={msg} isCompact={isCompact(index)} pending={pendingByMessageId.get(msg.id)}
+              bubbleTime={validDate ? clock.format(date) : undefined} />
           )}
         </div>,
       );
@@ -393,11 +485,12 @@ function MessageList() {
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="messages-scroll"
+        className={bubbles ? "messages-scroll phone-bubbles" : "messages-scroll"}
+        data-mode={bubbles ? mode : undefined}
       >
         {/* Loading more indicator */}
         {isLoadingMore && (
-          <div style={{ display: "flex", justifyContent: "center", padding: "16px 0" }}>
+          <div className="history-spinner">
             <div className="spinner" />
           </div>
         )}
@@ -424,7 +517,8 @@ function MessageList() {
             </p>
           </div>
         ) : (
-          <div ref={contentRef} style={{ display: "flex", flexDirection: "column", justifyContent: "flex-end", padding: "8px 0" }}>
+          <div ref={contentRef} className={bubbles ? "bubble-stack" : undefined}
+            style={{ display: "flex", flexDirection: "column", justifyContent: "flex-end", padding: "8px 0" }}>
             {renderMessages()}
           </div>
         )}

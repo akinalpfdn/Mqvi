@@ -10,6 +10,7 @@ import {
   fullerCopy,
 } from "../shared/messageUtils";
 import { previewOf, resolvePreview } from "../shared/dmPreview";
+import { liveMessages } from "../shared/liveMessages";
 import { sortChannelsByActivity } from "../shared/dmSort";
 import { useAuthStore } from "../authStore";
 import { useOutboxStore } from "../outboxStore";
@@ -126,6 +127,7 @@ export const createDMWsSlice: StateCreator<
         };
       }
 
+      liveMessages.add(message);
       return {
         channels: sortedChannels,
         messagesByChannel: {

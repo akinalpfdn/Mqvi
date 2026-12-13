@@ -86,6 +86,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
   const isTouch = useIsTouch();
 
   const phone = useUIStore((s) => s.singleConversation);
+  const phoneComposer = phone && mode !== "voice";
   const owner = useAuthStore((s) => s.user?.id);
   const draftId = phone && mode === "dm" && channelId && owner ? owner + ":" + channelId : null;
   const draft = useMobileStore((s) => draftId ? s.dmDrafts[draftId] : undefined);
@@ -557,7 +558,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
     if (!channelId || isSending) return;
     setShowGifPicker(false);
     setIsSending(true);
-    const success = await sendMessage(url, [], undefined);
+    const success = await sendMessage(url, [], replyingTo?.id);
     if (success) {
       clearInput();
     }
@@ -616,7 +617,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
   const hasContent = content.trim().length > 0 || files.length > 0;
 
   return (
-    <div className="input-area">
+    <div className={phoneComposer ? "input-area phone-composer" : "input-area"}>
       {mentionQuery !== null && mode === "channel" && (
         <MentionAutocomplete
           query={mentionQuery}
@@ -652,7 +653,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
       )}
 
       <div className="input-box">
-        <div
+        {!phoneComposer && <div
           className="input-resize-handle"
           data-dragging={isResizing ? "true" : undefined}
           role="separator"
@@ -664,7 +665,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
           onPointerUp={handleResizeEnd}
           onPointerCancel={handleResizeEnd}
           onDoubleClick={() => setManualHeight(null)}
-        />
+        />}
         <button
           className="input-action-btn"
           // Touch only. On a mouse there is one system dialog behind all three choices, so the
@@ -709,6 +710,20 @@ function MessageInput({ openSearch }: MessageInputProps) {
 
         <MobileBottomSheet isOpen={showAttachSheet} onClose={() => setShowAttachSheet(false)}>
           <div className="mobile-bs-actions-list">
+            {phoneComposer && (
+              <button type="button" className="mobile-bs-action" onClick={() => {
+                setShowAttachSheet(false);
+                setShowEmojiPicker(false);
+                setShowGifPicker(true);
+              }}>
+                <span className="mobile-bs-action-icon">
+                  <svg className="composer-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="16" rx="4" /><path d="m10 9 5 3-5 3z" />
+                  </svg>
+                </span>
+                {t("gif")}
+              </button>
+            )}
             <button className="mobile-bs-action" onClick={() => pickFrom("camera", cameraInputRef)}>
               <span className="mobile-bs-action-icon">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -779,7 +794,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
         </div>
 
         <div style={{ position: "relative" }}>
-          <button
+          {!phoneComposer && <button
             className="input-action-btn input-gif-btn"
             title={t("gif")}
             onClick={() => {
@@ -788,7 +803,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
             }}
           >
             GIF
-          </button>
+          </button>}
           {showGifPicker && (
             <GifPicker
               onSelect={handleGifSelect}
@@ -809,10 +824,14 @@ function MessageInput({ openSearch }: MessageInputProps) {
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => void handleSend()}
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            {phoneComposer ? (
+              <svg className="composer-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 20V4m-7 7 7-7 7 7" />
+              </svg>
+            ) : <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <line x1="22" y1="2" x2="11" y2="13" />
               <polygon points="22 2 15 22 11 13 2 9 22 2" />
-            </svg>
+            </svg>}
           </button>
         ) : (
           <VoiceRecordButton
