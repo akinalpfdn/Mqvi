@@ -193,9 +193,12 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		if oldChannelID == channelID && !sameApp(existing.OwnerApp, req.app) && req.intent == ws.VoiceIntentJoin {
 			wasStreaming := existing.IsStreaming
 			s.takeOverLocked(existing, req, serverID)
-			s.clearPendingJoinLocked(channelID, userID)
+			write := s.takeJoinTokenLocked(serverID, channelID, userID, sessionFlags(existing), false)
 			s.ackJoinLocked(serverID, req)
 			s.mu.Unlock()
+			if write {
+				s.participants.Sync(serverID, channelID, userID)
+			}
 			// The new app connects under the same identity, so only the old app's share goes.
 			if wasStreaming {
 				go s.removeScreenShareFromLiveKit(serverID, channelID, userID)
@@ -231,12 +234,15 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 			// reap before the client re-establishes its SFU connection.
 			delete(s.livekitAbsentSince, userID)
 			// The join landed: a move's or a reconnect's token marker has done its job here too.
-			s.clearPendingJoinLocked(channelID, userID)
+			write := s.takeJoinTokenLocked(serverID, channelID, userID, sessionFlags(existing), false)
 			s.ackJoinLocked(serverID, req)
 			if flagsChanged {
 				s.emitStateUpdateLocked(existing)
 			}
 			s.mu.Unlock()
+			if write {
+				s.participants.Sync(serverID, channelID, userID)
+			}
 			log.Printf("[voice] same-channel rejoin user=%s channel=%s (flags changed: %t)", userID, channelID, flagsChanged)
 			s.joined(userID, serverID)
 			return serverID, nil
@@ -253,10 +259,9 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		releasedInstance = s.removeVoiceStateLocked(existing, "")
 	}
 
-	// The websocket join landed, so the token-time marker (or a deferred join's) has done its job. The
-	// flags its token carries tell whether the participant needs writing (below).
-	token := s.pendingJoins[channelID][userID].token
-	s.clearPendingJoinLocked(channelID, userID)
+	// The websocket join landed, so the token-time marker (or a deferred join's) has done its job. What
+	// its token carries tells whether the participant needs writing (below); with none to tell, it does.
+	write := s.takeJoinTokenLocked(serverID, channelID, userID, moderation, true)
 
 	// Capture before insertion so we can detect the 0 → 1 transition.
 	newChannelWasEmpty := s.countInChannelLocked(channelID) == 0
@@ -315,11 +320,7 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		go s.removeParticipantFromLiveKit(oldServerID, oldChannelID, userID, releasedInstance)
 	}
 
-	// The participant as the session says, written now when its token may not carry it: a token minted
-	// before a moderator's change (a channel switch's) carries the old flags, and that change went to the
-	// room being left; one minted before an enforced permission change may carry the old Speak, and
-	// enforcement did not see this call. With no marker to tell (expired, deferred) it is written anyway.
-	if token == nil || token.moderation != moderation || token.permissionEpoch != s.permissionEpoch.Load() {
+	if write {
 		s.participants.Sync(serverID, channelID, userID)
 	}
 

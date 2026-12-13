@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -27,7 +28,7 @@ func (f *fakeDesires) set(muted bool) {
 	f.muted = muted
 }
 
-func (f *fakeDesires) participantBasis(context.Context, string, string) (participantBasis, bool) {
+func (f *fakeDesires) participantBasis(context.Context, string, string, string) (participantBasis, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.basisReads++
@@ -56,7 +57,7 @@ type fakeUpdater struct {
 	delay    time.Duration
 }
 
-func (f *fakeUpdater) updateParticipant(_ context.Context, _, _ string, req *livekit.UpdateParticipantRequest) error {
+func (f *fakeUpdater) updateParticipant(_ context.Context, _, _, _ string, req *livekit.UpdateParticipantRequest) error {
 	f.mu.Lock()
 	if f.absent > 0 {
 		f.absent--
@@ -230,7 +231,7 @@ func TestParticipantWriter_ShouldStopRetryingWhenTheServiceStops(t *testing.T) {
 }
 
 // A moderator's request, a role change's loop or a join must not wait seconds for a participant that is
-// not in the room (review 2026-12-13): the token it connects with and the sweep carry the state.
+// not in the room (review 2026-12-13): its join webhook and the sweep check the connection when it comes.
 func TestParticipantWriter_ShouldReleaseSyncWaitAtOnceWhenTheParticipantIsNotInTheRoom(t *testing.T) {
 	d := &fakeDesires{decided: true}
 	u := &fakeUpdater{absent: 100}
@@ -347,5 +348,28 @@ func TestParticipantWriter_ShouldReadTheBasisAgainForARequestTakenOverWhileWaiti
 
 	if n := d.reads(); n != 2 {
 		t.Fatalf("%d database reads, want 2 (the first, and one for the request taken over)", n)
+	}
+}
+
+func TestParticipantWriter_SyncResultShouldTellHowTheWriteEnded(t *testing.T) {
+	ref := participantRef{serverID: "srv", channelID: "ch", identity: "user"}
+	tests := []struct {
+		name    string
+		decided bool
+		absent  int
+		want    error
+	}{
+		{"written", true, 0, nil},
+		{"not in the room", true, 10, errParticipantAbsent},
+		{"rights not readable", false, 0, errBasisUnavailable},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newTestWriter(t, &fakeDesires{decided: tc.decided}, &fakeUpdater{absent: tc.absent})
+
+			if got := w.SyncResult(context.Background(), ref); !errors.Is(got, tc.want) {
+				t.Fatalf("outcome %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

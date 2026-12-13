@@ -247,7 +247,7 @@ func TestChannelPermission_ShouldFollowTheStoredMuteForSomeoneNotInVoice(t *test
 	store.set("srv1", "outsider", models.VoiceModeration{ServerMuted: true})
 	s.SetVoiceModerationReader(store)
 
-	basis, ok := s.participantBasis(context.Background(), "ch1", "outsider")
+	basis, ok := s.participantBasis(context.Background(), "srv1", "ch1", "outsider")
 	if !ok {
 		t.Fatal("basis not read")
 	}

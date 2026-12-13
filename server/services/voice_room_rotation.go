@@ -47,8 +47,9 @@ type retiredRoom struct {
 // every token they hold then names a room nobody is in. One rotation per channel, however many of
 // them were found.
 //
-// Returns the channels whose room it acted on: their participants are gone from the room listed.
-func (s *voiceService) removeUnentitledParticipants(participants []roomParticipant) map[string]bool {
+// Returns the channels whose room it acted on (their participants are gone from the room listed), and
+// the participants it kept.
+func (s *voiceService) removeUnentitledParticipants(participants []roomParticipant) (map[string]bool, []roomParticipant) {
 	type intrusion struct {
 		serverID   string
 		room       roomRef
@@ -56,8 +57,10 @@ func (s *voiceService) removeUnentitledParticipants(participants []roomParticipa
 	}
 	byChannel := make(map[string]*intrusion)
 	var order []string
+	var kept []roomParticipant
 	for _, p := range participants {
 		if s.mayBeInRoom(p.serverID, p.userID, p.channelID, p.movedIn) {
+			kept = append(kept, p)
 			continue
 		}
 		log.Printf("[voice] livekit reconcile: %s is in channel %s's room with no voice state and no connect permission", p.identity, p.channelID)
@@ -75,7 +78,7 @@ func (s *voiceService) removeUnentitledParticipants(participants []roomParticipa
 		s.rotateRoom(in.serverID, channelID, in.room, in.identities)
 		acted[channelID] = true
 	}
-	return acted
+	return acted, kept
 }
 
 // rotateRoom moves channelID out of room from, where intruders were found.

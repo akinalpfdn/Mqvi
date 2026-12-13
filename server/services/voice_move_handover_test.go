@@ -158,7 +158,8 @@ func (f *handoverSFU) serve(t *testing.T) func(http.ResponseWriter, *http.Reques
 			in := &livekit.ListParticipantsRequest{}
 			_ = proto.Unmarshal(raw, in)
 			for identity := range f.present[in.Room] {
-				info := &livekit.ParticipantInfo{Identity: identity}
+				// With nothing held, what an unmuted member's channel token gives (LiveKit always lists one).
+				info := &livekit.ParticipantInfo{Identity: identity, Sid: "PA_" + in.Room + "_" + identity, Permission: buildServerMutePermission(false, true)}
 				if h := f.held[roomIdentity{in.Room, identity}]; h != nil {
 					info.Attributes, info.Permission = h.Attributes, h.Permission
 				}

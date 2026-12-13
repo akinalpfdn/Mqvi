@@ -19,8 +19,9 @@ package services
 import (
 	"context"
 	"sync"
-	"sync/atomic"
 	"time"
+
+	"github.com/livekit/protocol/livekit"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/ws"
@@ -153,6 +154,10 @@ type VoiceService interface {
 	EnforceChannelVoicePermissions(channelID string)
 	EnforceServerVoicePermissions(serverID string)
 	EnforceUserVoicePermissions(userID string)
+	// CheckJoinedParticipant is told of a LiveKit participant_joined webhook for roomName, channelID's room:
+	// a connection that does not hold what it should (made on an older token) is written. Memory only; the
+	// write is asynchronous.
+	CheckJoinedParticipant(serverID, channelID, roomName string, participant *livekit.ParticipantInfo, createdAt int64)
 	// GetUserVoiceChannelID returns the user's active voice channel ID (empty if not in voice).
 	// Satisfies UserVoiceChannelProvider for ChannelService sidebar visibility.
 	GetUserVoiceChannelID(userID string) string
@@ -244,9 +249,13 @@ type voiceService struct {
 
 	// The one writer of participants' permission and server-deafen attribute (voice_participant_writer.go).
 	participants *participantWriter
-	// Bumped by every Enforce*: enforcement sees only calls already in s.states, so a join whose token was
-	// minted before a bump has the writer write its Speak (voice_token.go, Join).
-	permissionEpoch atomic.Uint64
+	// Members' Speak as last read, valid until a permission change in its scope (voice_speak_ledger.go).
+	speaks *speakLedger
+	// Participant sids the sweep had written for having neither a session nor a token in their room
+	// (voice_connection_check.go). Guarded by mu.
+	writtenConnections map[string]bool
+	// Whether LiveKit's join webhooks arrive from each instance.
+	webhooks *webhookWatch
 }
 
 func NewVoiceService(
@@ -298,6 +307,9 @@ func NewVoiceService(
 		deferredJoins:      make(map[string]deferredJoin),
 		calls:              newVoiceCallMemory(),
 		joinRetryDelays:    defaultJoinRetryDelays,
+		speaks:             newSpeakLedger(),
+		writtenConnections: make(map[string]bool),
+		webhooks:           newWebhookWatch(),
 	}
 	s.egress = newVoiceEgress(hub, serverOnline, visibility, urlSigner, func(message string, metadata map[string]string) {
 		s.logWarn(models.LogCategoryVoice, nil, message, metadata)

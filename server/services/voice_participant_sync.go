@@ -16,8 +16,10 @@ import (
 //
 // What a participant should hold in channelID's room:
 //   - in voice here: as the channel token and a server mute give it, with their server-deafen attribute.
-//   - in voice elsewhere: only listening, as a move leaves them in the old room until they go.
-//   - not in voice: as the channel token gives it, which leaves the mic out for a server-muted member.
+//   - joining here (a token for it pending), or not in voice: as the channel token gives it, which leaves
+//     the mic out for a server-muted member. A connection made for a join is never taken for a leftover.
+//   - in voice elsewhere, with no token for here: only listening, as a move leaves them in the old room
+//     until they go.
 
 // participantBasis is what a write reads from the database: the member's Speak in the channel, and the
 // stored server mute of someone with no call. A zero basis has read nothing, which is all a member in
@@ -29,33 +31,32 @@ type participantBasis struct {
 	storedMuted bool
 }
 
-// participantBasis reads what desiredParticipant needs for the session as it is now. False when a read
-// failed. MUST NOT be called under s.mu (database reads).
-func (s *voiceService) participantBasis(ctx context.Context, channelID, identity string) (participantBasis, bool) {
+// participantBasis reads what desiredParticipant needs for the session as it is now; the Speak it reads
+// is recorded in the ledger. False when a read failed. MUST NOT be called under s.mu (database reads).
+func (s *voiceService) participantBasis(ctx context.Context, serverID, channelID, identity string) (participantBasis, bool) {
 	s.mu.RLock()
 	st, inVoice := s.states[identity]
-	elsewhere := inVoice && st.ChannelID != channelID
+	here := inVoice && st.ChannelID == channelID
+	leftover := inVoice && !here && !s.joinPendingLocked(channelID, identity)
 	s.mu.RUnlock()
-	if elsewhere {
+	if leftover {
 		return participantBasis{}, true
 	}
 
+	stamp := s.speaks.stamp(serverID, channelID, identity)
 	perms, err := s.permResolver.ResolveChannelPermissionsFresh(ctx, identity, channelID)
 	if err != nil {
 		log.Printf("[voice] permission resolve user=%s channel=%s: %v", identity, channelID, err)
 		return participantBasis{}, false
 	}
-	basis := participantBasis{speakRead: true, canSpeak: perms.Has(models.PermSpeak)}
-	if inVoice {
+	canSpeak := perms.Has(models.PermSpeak)
+	s.speaks.record(serverID, channelID, identity, canSpeak, stamp)
+	basis := participantBasis{speakRead: true, canSpeak: canSpeak}
+	if here {
 		return basis, true
 	}
 
-	channel, err := s.channelGetter.GetByID(ctx, channelID)
-	if err != nil {
-		log.Printf("[voice] permission: channel read channel=%s: %v", channelID, err)
-		return participantBasis{}, false
-	}
-	stored, err := s.storedModeration(ctx, channel.ServerID, identity)
+	stored, err := s.storedModeration(ctx, serverID, identity)
 	if err != nil {
 		log.Printf("[voice] permission: %v", err)
 		return participantBasis{}, false
@@ -71,9 +72,9 @@ func (s *voiceService) desiredParticipant(channelID, identity string, basis part
 	defer s.mu.RUnlock()
 	st, inVoice := s.states[identity]
 	switch {
-	case inVoice && st.ChannelID != channelID:
+	case inVoice && st.ChannelID != channelID && !s.joinPendingLocked(channelID, identity):
 		return participantDesire{permission: &livekit.ParticipantPermission{CanSubscribe: true}}, true
-	case inVoice:
+	case inVoice && st.ChannelID == channelID:
 		if !basis.speakRead {
 			return participantDesire{}, false
 		}
@@ -88,9 +89,10 @@ func (s *voiceService) desiredParticipant(channelID, identity string, basis part
 	}
 }
 
-// updateParticipant sends req to the channel's current room. MUST NOT be called under s.mu.
-func (s *voiceService) updateParticipant(ctx context.Context, serverID, channelID string, req *livekit.UpdateParticipantRequest) error {
-	roomClient, room, err := s.newLiveKitRoomClient(ctx, serverID, channelID, "")
+// updateParticipant sends req to the channel's room on instanceID ("" its current one). MUST NOT be
+// called under s.mu.
+func (s *voiceService) updateParticipant(ctx context.Context, serverID, channelID, instanceID string, req *livekit.UpdateParticipantRequest) error {
+	roomClient, room, err := s.newLiveKitRoomClient(ctx, serverID, channelID, instanceID)
 	if errors.Is(err, errChannelNotBound) {
 		return errParticipantAbsent
 	}

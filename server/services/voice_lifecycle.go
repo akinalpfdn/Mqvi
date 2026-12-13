@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -503,10 +504,12 @@ func (s *voiceService) listLiveKitParticipants(ctx context.Context, serverID, ch
 type roomListing struct {
 	serverID   string
 	channelID  string
-	room       roomRef                  // zero when the channel has no room
-	identities []string                 // screen-share suffix included
-	movedIn    map[string]bool          // base user ids whose participant carries movedInAttribute
-	moderation map[string]sfuModeration // base user id -> their own participant's server mute and deafen
+	room       roomRef         // zero when the channel has no room
+	identities []string        // screen-share suffix included
+	movedIn    map[string]bool // base user ids whose participant carries movedInAttribute
+	// base user id -> their own participant (not their screen share)
+	connections  map[string]*livekit.ParticipantInfo
+	participants []*livekit.ParticipantInfo // as listed, screen shares included
 	// Participants still allowed to send data: tokens from before channel tokens stopped granting it,
 	// kept by LiveKit across its token refreshes.
 	dataSenders []string
@@ -540,12 +543,12 @@ func (s *voiceService) listRoom(ctx context.Context, serverID, channelID string)
 
 	listing := roomListing{
 		serverID: serverID, channelID: channelID, room: room, identities: make([]string, 0, len(resp.Participants)),
-		movedIn: map[string]bool{}, moderation: map[string]sfuModeration{},
+		movedIn: map[string]bool{}, connections: map[string]*livekit.ParticipantInfo{}, participants: resp.Participants,
 	}
 	for _, p := range resp.Participants {
 		listing.identities = append(listing.identities, p.Identity)
 		if userID, isShare := SplitParticipantIdentity(p.Identity); !isShare {
-			listing.moderation[userID] = sfuModerationOf(p)
+			listing.connections[userID] = p
 		}
 		if p.Permission.GetCanPublishData() {
 			listing.dataSenders = append(listing.dataSenders, p.Identity)
@@ -615,7 +618,7 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 	}
 	channels := make(map[string]*chanInfo) // channelID -> info
 	// The sessions' server mute and deafen as the rooms are listed: a change meanwhile has its own write.
-	listedFlags := make(map[string]sessionModeration)
+	listedFlags := make(map[string]models.VoiceModeration)
 
 	s.mu.RLock()
 	for userID, st := range s.states {
@@ -625,7 +628,7 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 			channels[st.ChannelID] = ci
 		}
 		ci.userIDs = append(ci.userIDs, userID)
-		listedFlags[userID] = sessionModeration{muted: st.IsServerMuted, deafened: st.IsServerDeafened}
+		listedFlags[userID] = sessionFlags(st)
 	}
 	s.mu.RUnlock()
 
@@ -646,7 +649,10 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 	present := make(map[string]bool) // users confirmed in LiveKit (successfully queried channels)
 	var unknown []roomParticipant    // in the room with no voice state in this channel at snapshot time
 	var dataSenders []roomListing    // rooms whose listing has participants still able to send data
-	var held []heldModeration        // members in their channel's room, with what they hold there
+	var checks []connectionCheck     // members' connections in their channel's room
+	listedSIDs := make(map[string]bool)
+	joins := make(map[string]webhookJoins) // instance -> its joins, for the webhook watch
+	listedAt := time.Now()
 
 	for channelID, ci := range channels {
 		listing, err := s.listRoom(ctx, ci.serverID, channelID)
@@ -656,6 +662,10 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 		}
 		if len(listing.dataSenders) > 0 {
 			dataSenders = append(dataSenders, listing)
+		}
+		noteJoins(joins, listing.room.instanceID, listing.participants, listedAt)
+		for _, p := range listing.participants {
+			listedSIDs[p.GetSid()] = true
 		}
 		inChannel := make(map[string]bool, len(ci.userIDs))
 		for _, userID := range ci.userIDs {
@@ -669,14 +679,15 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 				unknown = append(unknown, roomParticipant{
 					channelID: channelID, serverID: ci.serverID, room: listing.room,
 					identity: identity, userID: userID, movedIn: listing.movedIn[userID],
+					info: listing.participantInfo(identity),
 				})
 			}
 		}
 		for _, userID := range ci.userIDs {
 			if inRoom[userID] {
 				present[userID] = true
-				if m, ok := listing.moderation[userID]; ok {
-					held = append(held, heldModeration{serverID: ci.serverID, channelID: channelID, userID: userID, sfu: m, listed: listedFlags[userID]})
+				if info, ok := listing.connections[userID]; ok {
+					checks = append(checks, connectionCheck{serverID: ci.serverID, channelID: channelID, userID: userID, info: info, listed: listedFlags[userID]})
 				}
 			} else {
 				absent = append(absent, absentUser{channelID: channelID, serverID: ci.serverID, userID: userID})
@@ -729,18 +740,56 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 		}
 	}
 
-	repairs := s.staleModerationLocked(held)
+	stale := s.staleConnectionsLocked(checks)
 
 	s.mu.Unlock()
 
 	// Phase 4: the other direction — in the room, but not in voice here. First, so nobody without a right
 	// listens on while the writer below works.
-	rotated := s.removeUnentitledParticipants(unknown)
+	rotated, kept := s.removeUnentitledParticipants(unknown)
 
-	// Last, on its own clock: a server mute or deafen the SFU missed (voice_moderation_reconcile.go), and
+	var live []roomParticipant // kept, in a room not rotated above
+	for _, p := range kept {
+		if !rotated[p.channelID] {
+			live = append(live, p)
+		}
+	}
+	stale = slices.DeleteFunc(stale, func(r participantRef) bool { return rotated[r.channelID] })
+	s.mu.Lock()
+	stale = append(stale, s.keptConnectionRefsLocked(live)...)
+	for sid := range s.writtenConnections {
+		if !listedSIDs[sid] {
+			delete(s.writtenConnections, sid)
+		}
+	}
+	s.mu.Unlock()
+
+	s.speaks.prune(s.speakStillAsked)
+	s.reportMissingWebhooks(joins, time.Now())
+
+	// Last, on its own clock: connections not holding what they should (voice_connection_check.go), and
 	// participants still able to send data, written once each by the participant writer. A room rotated
 	// above is gone, and so are its participants.
-	s.syncParticipants(append(s.moderationRepairRefs(repairs), dataSenderRefs(dataSenders, rotated)...))
+	s.syncParticipants(append(stale, dataSenderRefs(dataSenders, rotated)...))
+}
+
+// participantInfo is identity's participant as listed.
+func (l roomListing) participantInfo(identity string) *livekit.ParticipantInfo {
+	for _, p := range l.participants {
+		if p.GetIdentity() == identity {
+			return p
+		}
+	}
+	return nil
+}
+
+// speakStillAsked reports whether a member's Speak in a channel is still checked: in voice there, or a
+// token for it pending. Takes s.mu.
+func (s *voiceService) speakStillAsked(userID, channelID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	st, ok := s.states[userID]
+	return (ok && st.ChannelID == channelID) || s.joinPendingLocked(channelID, userID)
 }
 
 // syncParticipants has the writer write each participant once and waits for it, on its own clock: after
@@ -771,6 +820,7 @@ type roomParticipant struct {
 	identity  string  // as LiveKit has it: the user's id, or "{id}_ss" for their screen share
 	userID    string
 	movedIn   bool // the user's participant carries movedInAttribute (a force-move token)
+	info      *livekit.ParticipantInfo
 }
 
 // mayBeInRoom is the join rule (joinAuthorized) re-asked now: in voice here, on a force-move token

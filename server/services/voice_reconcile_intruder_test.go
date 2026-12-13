@@ -58,7 +58,7 @@ func newRosterSFU(t *testing.T, roster ...string) *rosterSFU {
 			}
 			resp := &livekit.ListParticipantsResponse{}
 			for _, id := range roster {
-				resp.Participants = append(resp.Participants, &livekit.ParticipantInfo{Identity: id, Attributes: attrs[id], Permission: perms[id], JoinedAtMs: joined[id]})
+				resp.Participants = append(resp.Participants, &livekit.ParticipantInfo{Identity: id, Sid: "PA_" + id, Attributes: attrs[id], Permission: perms[id], JoinedAtMs: joined[id]})
 			}
 			msg = resp
 		case strings.HasSuffix(r.URL.Path, "/RemoveParticipant"):
@@ -494,11 +494,14 @@ func TestReconcile_RevokesDataSendingFromAParticipantNotInVoice(t *testing.T) {
 	t.Fatalf("the lurker kept the right to send data: %v", sfu.permissionUpdates())
 }
 
+// The member holds what they should (no Speak in connectPerms: listening only), and their Speak is in the
+// ledger as their token left it.
 func TestReconcile_LeavesAParticipantWhoCannotSendDataAlone(t *testing.T) {
 	s, sfu := intruderHarness(t, connectPerms("member"))
 	sfu.mu.Lock()
-	sfu.perms = map[string]*livekit.ParticipantPermission{"member": {CanSubscribe: true, CanPublish: true}}
+	sfu.perms = map[string]*livekit.ParticipantPermission{"member": {CanSubscribe: true}}
 	sfu.mu.Unlock()
+	knowSpeak(s, "member", "ch1", false)
 
 	s.sweepLiveKitReconciliation()
 

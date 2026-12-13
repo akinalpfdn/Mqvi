@@ -14,8 +14,9 @@ import (
 
 // participantWriter is the one writer of what a participant holds in a room: its permission and the
 // server-deafen attribute. Every path that changes them (a moderator's mute or deafen, a role or Speak
-// change, a join, the courier giving the speaking right back, the reconciliation sweep) asks it to sync,
-// and it writes what the session says at the moment of writing.
+// change, a join, a LiveKit join webhook, the reconciliation sweep, the move courier silencing the rooms
+// a moved user left and giving the speaking right back) asks it to sync, and it writes what the session
+// says at the moment of writing.
 //
 // Several writers each reading the session at their own moment let an older read land after a newer
 // write (review 2026-12-13: a sweep's repair overwrote a moderator's lift), and a join wrote nothing at
@@ -23,8 +24,8 @@ import (
 // writing and again after, and writes again while it changed.
 //
 // A participant not in the room yet (a websocket join ahead of its LiveKit connect, an iOS app suspended)
-// is tried again for a few seconds in the background; whoever waits is released at once, since the token
-// it connects with and the sweep cover it too. A request arriving meanwhile wakes that wait.
+// is tried again for a few seconds in the background; whoever waits is released at once, since its join
+// webhook and the sweep check the connection when it comes. A request arriving meanwhile wakes that wait.
 type participantWriter struct {
 	desires participantDesires
 	sfu     participantUpdater
@@ -47,18 +48,22 @@ type participantWriter struct {
 // the session, cheap enough to read again after every write.
 type participantDesires interface {
 	// participantBasis is false when a read failed: nothing is written.
-	participantBasis(ctx context.Context, channelID, identity string) (participantBasis, bool)
+	participantBasis(ctx context.Context, serverID, channelID, identity string) (participantBasis, bool)
 	// desiredParticipant is false when the session changed in a way basis did not read for.
 	desiredParticipant(channelID, identity string, basis participantBasis) (participantDesire, bool)
 }
 
-// participantUpdater sends one participant update to the channel's room. errParticipantAbsent: not in
-// the room (or no room yet).
+// participantUpdater sends one participant update to the channel's room, on instanceID ("" the channel's
+// current one). errParticipantAbsent: not in the room (or no room yet).
 type participantUpdater interface {
-	updateParticipant(ctx context.Context, serverID, channelID string, req *livekit.UpdateParticipantRequest) error
+	updateParticipant(ctx context.Context, serverID, channelID, instanceID string, req *livekit.UpdateParticipantRequest) error
 }
 
-var errParticipantAbsent = errors.New("participant not in the room")
+var (
+	errParticipantAbsent = errors.New("participant not in the room")
+	errBasisUnavailable  = errors.New("participant's rights could not be read")
+	errWriterStopped     = errors.New("participant writer stopped")
+)
 
 // participantDesire is what a participant should hold. attributes nil leaves them as they are.
 type participantDesire struct {
@@ -70,14 +75,18 @@ func (d participantDesire) equal(o participantDesire) bool {
 	return proto.Equal(d.permission, o.permission) && maps.Equal(d.attributes, o.attributes)
 }
 
-type writerKey struct{ serverID, channelID string }
+type writerKey struct{ serverID, channelID, instanceID string }
 
-// participantRef names a participant in a channel's room. basis, when set, is one the caller has just
-// read (a role change resolves the permission anyway); otherwise the writer reads it.
+// participantRef names a participant in a channel's room: the channel's current one, or the one on
+// instanceID (a move courier's room, which the channel may have left). basis, when set, is one the caller
+// has just read (a role change resolves the permission anyway); otherwise the writer reads it.
 type participantRef struct {
 	serverID, channelID, identity string
+	instanceID                    string
 	basis                         *participantBasis
 }
+
+func (r participantRef) key() writerKey { return writerKey{r.serverID, r.channelID, r.instanceID} }
 
 // writerJob is one identity's queue. Guarded by participantWriter.mu.
 type writerJob struct {
@@ -101,6 +110,8 @@ type writerJob struct {
 type writerWaiter struct {
 	seq uint64
 	ch  chan struct{}
+	// Set before ch closes: nil once written (or nothing was left to write), else why not.
+	outcome *error
 }
 
 var (
@@ -139,20 +150,35 @@ func (w *participantWriter) Sync(serverID, channelID, identity string) {
 // SyncWait is Sync, returning once the write is done, or found the participant not in the room (the
 // background pass keeps trying), or ctx ends.
 func (w *participantWriter) SyncWait(ctx context.Context, serverID, channelID, identity string) {
-	w.wait(ctx, w.request(participantRef{serverID: serverID, channelID: channelID, identity: identity}))
+	done, _ := w.request(participantRef{serverID: serverID, channelID: channelID, identity: identity})
+	w.wait(ctx, done)
 }
 
 // SyncAllWait asks for every ref at once and returns when each is released as SyncWait is.
 func (w *participantWriter) SyncAllWait(ctx context.Context, refs []participantRef) {
 	dones := make([]<-chan struct{}, 0, len(refs))
 	for _, r := range refs {
-		dones = append(dones, w.request(r))
+		done, _ := w.request(r)
+		dones = append(dones, done)
 	}
 	for _, done := range dones {
 		if !w.wait(ctx, done) {
 			return
 		}
 	}
+}
+
+// SyncResult is SyncWait for one ref, telling how it ended: nil once written, errParticipantAbsent when
+// the participant is not in the room, or why nothing was written.
+func (w *participantWriter) SyncResult(ctx context.Context, ref participantRef) error {
+	done, outcome := w.request(ref)
+	if !w.wait(ctx, done) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errWriterStopped
+	}
+	return *outcome
 }
 
 func (w *participantWriter) wait(ctx context.Context, done <-chan struct{}) bool {
@@ -165,9 +191,10 @@ func (w *participantWriter) wait(ctx context.Context, done <-chan struct{}) bool
 	return false
 }
 
-func (w *participantWriter) request(r participantRef) <-chan struct{} {
-	key := writerKey{r.serverID, r.channelID}
+func (w *participantWriter) request(r participantRef) (<-chan struct{}, *error) {
+	key := r.key()
 	ch := make(chan struct{})
+	outcome := new(error)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	job := w.jobs[r.identity]
@@ -184,21 +211,22 @@ func (w *participantWriter) request(r participantRef) <-chan struct{} {
 		// afresh on its next try, which this wakes. The participant is not there, so nobody waits.
 		job.passSeq = job.seq
 		job.rebase, job.rebaseBasis = true, r.basis
+		*outcome = errParticipantAbsent
 		close(ch)
 		select {
 		case job.wake <- struct{}{}:
 		default:
 		}
-		return ch
+		return ch, outcome
 	}
 	job.pending[key] = job.seq
 	job.bases[key] = r.basis
-	job.waiters[key] = append(job.waiters[key], writerWaiter{seq: job.seq, ch: ch})
+	job.waiters[key] = append(job.waiters[key], writerWaiter{seq: job.seq, ch: ch, outcome: outcome})
 	if !job.running {
 		job.running = true
 		go w.run(r.identity, job)
 	}
-	return ch
+	return ch, outcome
 }
 
 // run drains one identity's queue, one room at a time; it ends when nothing is pending.
@@ -225,20 +253,21 @@ func (w *participantWriter) run(identity string, job *writerJob) {
 		job.rebase, job.rebaseBasis = false, nil
 		w.mu.Unlock()
 
-		w.pass(identity, key, job, basis)
+		outcome := w.pass(identity, key, job, basis)
 
 		w.mu.Lock()
-		w.releaseLocked(job, key)
+		w.releaseLocked(job, key, outcome)
 		job.passKey = writerKey{}
 		w.mu.Unlock()
 	}
 }
 
-// releaseLocked lets go of the waiters the pass in progress covers. Caller holds w.mu.
-func (w *participantWriter) releaseLocked(job *writerJob, key writerKey) {
+// releaseLocked lets go of the waiters the pass in progress covers, with how it ended. Caller holds w.mu.
+func (w *participantWriter) releaseLocked(job *writerJob, key writerKey, outcome error) {
 	var still []writerWaiter
 	for _, waiter := range job.waiters[key] {
 		if waiter.seq <= job.passSeq {
+			*waiter.outcome = outcome
 			close(waiter.ch)
 		} else {
 			still = append(still, waiter)
@@ -254,26 +283,33 @@ func (w *participantWriter) releaseLocked(job *writerJob, key writerKey) {
 // pass writes what identity should hold in the room, computed just before each write, until a read
 // after the write finds nothing new to write. The database is read for the basis once (or not at all
 // when the request brought one), again only when the session changed shape or a request was taken over.
-func (w *participantWriter) pass(identity string, key writerKey, job *writerJob, provided *participantBasis) {
+// Returns how it ended (SyncResult).
+func (w *participantWriter) pass(identity string, key writerKey, job *writerJob, provided *participantBasis) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	var basis participantBasis
 	reads := 0
-	readBasis := func() bool {
-		if reads >= maxBasisReads || !w.acquire() {
-			return false
+	readBasis := func() error {
+		if reads >= maxBasisReads {
+			return errBasisUnavailable
 		}
-		b, ok := w.desires.participantBasis(ctx, key.channelID, identity)
+		if !w.acquire() {
+			return errWriterStopped
+		}
+		b, ok := w.desires.participantBasis(ctx, key.serverID, key.channelID, identity)
 		w.releaseSlot()
 		reads++
 		basis = b
-		return ok
+		if !ok {
+			return errBasisUnavailable
+		}
+		return nil
 	}
 	if provided != nil {
 		basis = *provided
-	} else if !readBasis() {
-		return
+	} else if err := readBasis(); err != nil {
+		return err
 	}
 
 	var written *participantDesire
@@ -281,18 +317,18 @@ func (w *participantWriter) pass(identity string, key writerKey, job *writerJob,
 	for changes := 0; changes < maxDesireChanges; {
 		desire, ok := w.desires.desiredParticipant(key.channelID, identity, basis)
 		if !ok {
-			if !readBasis() {
-				return
+			if err := readBasis(); err != nil {
+				return err
 			}
 			continue
 		}
 		if written != nil && written.equal(desire) {
-			return
+			return nil
 		}
 		if !w.acquire() {
-			return
+			return errWriterStopped
 		}
-		err := w.sfu.updateParticipant(ctx, key.serverID, key.channelID, &livekit.UpdateParticipantRequest{
+		err := w.sfu.updateParticipant(ctx, key.serverID, key.channelID, key.instanceID, &livekit.UpdateParticipantRequest{
 			Identity: identity, Permission: desire.permission, Attributes: desire.attributes,
 		})
 		w.releaseSlot()
@@ -302,7 +338,8 @@ func (w *participantWriter) pass(identity string, key writerKey, job *writerJob,
 			changes++
 		case errors.Is(err, errParticipantAbsent):
 			if absentTries >= len(w.absentRetry) || !w.waitForArrival(job, key, w.absentRetry[absentTries]) {
-				return // not there: the token it connects with, or the next sweep, carries the state
+				// Not there: its join webhook, or the next sweep, checks the connection when it comes.
+				return errParticipantAbsent
 			}
 			absentTries++
 			w.mu.Lock()
@@ -312,25 +349,26 @@ func (w *participantWriter) pass(identity string, key writerKey, job *writerJob,
 			if rebase {
 				if given != nil {
 					basis = *given
-				} else if !readBasis() {
-					return
+				} else if err := readBasis(); err != nil {
+					return err
 				}
 			}
 		default:
 			if errorTries >= len(w.errorRetry) || !w.sleep(w.errorRetry[errorTries], nil) {
 				w.logf("[voice] participant write failed identity=%s channel=%s: %v", identity, key.channelID, err)
-				return
+				return err
 			}
 			errorTries++
 		}
 	}
+	return nil
 }
 
 // waitForArrival releases the waiters of the pass (the participant is not there), then waits d or until
 // a new request for the room wakes it. False when the service stopped.
 func (w *participantWriter) waitForArrival(job *writerJob, key writerKey, d time.Duration) bool {
 	w.mu.Lock()
-	w.releaseLocked(job, key)
+	w.releaseLocked(job, key, errParticipantAbsent)
 	job.absent = true
 	select { // a wake left from an earlier wait is not a new request
 	case <-job.wake:

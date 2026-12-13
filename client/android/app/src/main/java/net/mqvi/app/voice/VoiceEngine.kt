@@ -554,7 +554,6 @@ class VoiceEngine(
         }
     }
 
-    /** Whether the server keeps this participant deafened ([SERVER_DEAFENED_ATTRIBUTE] is "1"). */
     /** Applies the server deafen the local participant holds now, if it changed. */
     private fun syncServerDeafen(eventRoom: Room) {
         val deafened = isServerDeafened(eventRoom.localParticipant)
@@ -564,6 +563,7 @@ class VoiceEngine(
         eventRoom.remoteParticipants.values.forEach { applyGains(it) }
     }
 
+    /** Whether the server keeps this participant deafened ([SERVER_DEAFENED_ATTRIBUTE] is "1"). */
     private fun isServerDeafened(participant: Participant): Boolean =
         participant.attributes[SERVER_DEAFENED_ATTRIBUTE] == "1"
 

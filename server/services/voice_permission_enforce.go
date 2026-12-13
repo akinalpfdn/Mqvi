@@ -20,21 +20,21 @@ const voicePermEnforceTimeout = 15 * time.Second
 // EnforceChannelVoicePermissions re-checks every participant of one channel — used after a
 // channel-override change (affects only users of that channel).
 func (s *voiceService) EnforceChannelVoicePermissions(channelID string) {
-	s.permissionEpoch.Add(1)
+	s.speaks.bumpChannel(channelID)
 	s.enforceVoicePermissions(s.GetChannelParticipants(channelID))
 }
 
 // EnforceServerVoicePermissions re-checks every voice participant across a server — used
 // after a role's permissions change or a role is deleted (affects all channels).
 func (s *voiceService) EnforceServerVoicePermissions(serverID string) {
-	s.permissionEpoch.Add(1)
+	s.speaks.bumpServer(serverID)
 	s.enforceVoicePermissions(s.GetServerParticipants(serverID))
 }
 
 // EnforceUserVoicePermissions re-checks one user — used after their role assignments change.
-// Not in voice yet (a token minted, the join not landed): the epoch makes that join write it.
+// Not in voice (a token minted, the join not landed): the bump makes its connection checked anew.
 func (s *voiceService) EnforceUserVoicePermissions(userID string) {
-	s.permissionEpoch.Add(1)
+	s.speaks.bumpUser(userID)
 	state := s.GetUserVoiceState(userID)
 	if state == nil {
 		return
@@ -79,6 +79,7 @@ func (s *voiceService) keepsVoiceAccess(p models.VoiceState) (participantBasis, 
 	ctx, cancel := context.WithTimeout(context.Background(), voicePermEnforceTimeout)
 	defer cancel()
 
+	stamp := s.speaks.stamp(p.ServerID, p.ChannelID, p.UserID)
 	perms, err := s.permResolver.ResolveChannelPermissionsFresh(ctx, p.UserID, p.ChannelID)
 	if err != nil {
 		s.logError(models.LogCategoryVoice, &p.UserID, "voicePermEnforce: permission resolve failed", map[string]string{
@@ -101,5 +102,7 @@ func (s *voiceService) keepsVoiceAccess(p models.VoiceState) (participantBasis, 
 
 	// Retains ConnectVoice — the writer builds the permission from the session at the moment it writes
 	// (Speak resolved fresh, the current server mute on top), so a mute applied after the snapshot holds.
-	return participantBasis{speakRead: true, canSpeak: perms.Has(models.PermSpeak)}, s.stillInChannel(p.UserID, p.ChannelID)
+	canSpeak := perms.Has(models.PermSpeak)
+	s.speaks.record(p.ServerID, p.ChannelID, p.UserID, canSpeak, stamp)
+	return participantBasis{speakRead: true, canSpeak: canSpeak}, s.stillInChannel(p.UserID, p.ChannelID)
 }

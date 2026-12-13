@@ -341,13 +341,18 @@ func (s *channelPermService) BuildVisibilityFilter(ctx context.Context, userID, 
 	}, nil
 }
 
-// ResolveChannelPermissionsFresh drops the cached entry for this user+channel, then
-// resolves (repopulating the cache). Used by live voice enforcement so it acts on current
-// permissions even when the trigger (role / member-role change) didn't invalidate the cache
-// — and so a user disconnected for a lost permission can't rejoin via a stale cache hit.
+// ResolveChannelPermissionsFresh resolves from the database without reading the cache, then caches the
+// result. Used by live voice enforcement so it acts on current permissions even when the trigger (role /
+// member-role change) didn't invalidate the cache — and so a user disconnected for a lost permission can't
+// rejoin via a stale cache hit. Never served from the cache: a request that read an old row can put it
+// there after an invalidation, and voice records what this returns (the Speak ledger).
 func (s *channelPermService) ResolveChannelPermissionsFresh(ctx context.Context, userID, channelID string) (models.Permission, error) {
-	s.permCache.Delete(userID + ":" + channelID)
-	return s.ResolveChannelPermissions(ctx, userID, channelID)
+	effective, err := s.resolveFromStore(ctx, userID, channelID)
+	if err != nil {
+		return 0, err
+	}
+	s.permCache.Set(userID+":"+channelID, effective)
+	return effective, nil
 }
 
 func (s *channelPermService) ResolveChannelPermissions(ctx context.Context, userID, channelID string) (models.Permission, error) {
@@ -355,7 +360,16 @@ func (s *channelPermService) ResolveChannelPermissions(ctx context.Context, user
 	if cached, ok := s.permCache.Get(cacheKey); ok {
 		return cached, nil
 	}
+	effective, err := s.resolveFromStore(ctx, userID, channelID)
+	if err != nil {
+		return 0, err
+	}
+	s.permCache.Set(cacheKey, effective)
+	return effective, nil
+}
 
+// resolveFromStore folds userID's roles and their overrides in channelID, read from the database.
+func (s *channelPermService) resolveFromStore(ctx context.Context, userID, channelID string) (models.Permission, error) {
 	channel, err := s.channelGetter.GetByID(ctx, channelID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get channel for permission resolution: %w", err)
@@ -378,9 +392,7 @@ func (s *channelPermService) ResolveChannelPermissions(ctx context.Context, user
 		}
 	}
 
-	effective := foldChannelPermissions(roles, overrides)
-	s.permCache.Set(cacheKey, effective)
-	return effective, nil
+	return foldChannelPermissions(roles, overrides), nil
 }
 
 // ResolveUserChannelsPermissions is ResolveChannelPermissions for many channels of serverID at once:

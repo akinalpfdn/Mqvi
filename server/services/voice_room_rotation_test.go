@@ -121,7 +121,7 @@ func TestRoomName_UnrotatedChannelKeepsTodaysNameEverywhere(t *testing.T) {
 		t.Fatalf("list: %v", err)
 	}
 	s.removeParticipantFromLiveKit("srv1", "ch1", "someone", "")
-	if err := s.updateParticipant(ctx, "srv1", "ch1", &livekit.UpdateParticipantRequest{Identity: "member"}); err != nil {
+	if err := s.updateParticipant(ctx, "srv1", "ch1", "", &livekit.UpdateParticipantRequest{Identity: "member"}); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 
