@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   startNativeScreenShare: vi.fn(),
   stopNativeScreenShare: vi.fn(),
   nativeShareStopped: null as (() => void) | null,
+  nativeShareStartedBySystem: null as (() => void) | null,
 }));
 
 vi.mock("../../api/voice", async (importOriginal) => ({
@@ -28,6 +29,10 @@ vi.mock("../../utils/nativePlugins", async (importOriginal) => ({
     h.nativeShareStopped = handler;
     return () => {};
   },
+  onNativeScreenShareStartedBySystem: async (handler: () => void) => {
+    h.nativeShareStartedBySystem = handler;
+    return () => {};
+  },
 }));
 
 import PhoneScreenShareSync from "./PhoneScreenShareSync";
@@ -41,6 +46,7 @@ beforeEach(() => {
   h.startNativeScreenShare.mockReset();
   h.stopNativeScreenShare.mockReset().mockResolvedValue(undefined);
   h.nativeShareStopped = null;
+  h.nativeShareStartedBySystem = null;
   wsSend.mockReset();
   useVoiceStore.setState({
     currentVoiceServerId: "s1",
@@ -164,5 +170,33 @@ describe("starting a phone share", () => {
 
     await waitFor(() => expect(h.stopNativeScreenShare).toHaveBeenCalled());
     expect(announced(true)).toBe(false);
+  });
+});
+
+// iOS Control Center can start the app's broadcast with no share asked for by the page. The plugin no
+// longer lets the call's room publish it (it did, as a second share), so the page starts the share and
+// the plugin's start publishes the running broadcast.
+describe("a broadcast started from Control Center", () => {
+  it("should start the share while in a call", async () => {
+    h.startNativeScreenShare.mockResolvedValue(true);
+    render(<PhoneScreenShareSync />);
+    await waitFor(() => expect(h.nativeShareStartedBySystem).not.toBeNull());
+
+    act(() => h.nativeShareStartedBySystem?.());
+
+    await waitFor(() => expect(h.startNativeScreenShare).toHaveBeenCalledWith("wss://lk", "tok"));
+    expect(useVoiceStore.getState().isStreaming).toBe(true);
+  });
+
+  it("should end the broadcast outside a call", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: null });
+    render(<PhoneScreenShareSync />);
+    await waitFor(() => expect(h.nativeShareStartedBySystem).not.toBeNull());
+
+    act(() => h.nativeShareStartedBySystem?.());
+
+    await waitFor(() => expect(h.stopNativeScreenShare).toHaveBeenCalled());
+    expect(useVoiceStore.getState().isStreaming).toBe(false);
+    expect(h.startNativeScreenShare).not.toHaveBeenCalled();
   });
 });

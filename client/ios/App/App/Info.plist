@@ -36,7 +36,7 @@
 	<key>RTCAppGroupIdentifier</key>
 	<string>group.net.mqvi.app</string>
 	<key>RTCScreenSharingExtension</key>
-	<string>net.mqvi.app.broadcast</string>
+	<string>net.mqvi.app.MqviBroadcast</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

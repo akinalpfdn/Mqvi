@@ -678,6 +678,21 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     }
 
     /// A track published after we joined: a mic is received unless deafened, a share while watched.
+    /// Subscriptions are explicit (autoSubscribe off), and a full reconnect rebuilds the remote
+    /// publications unsubscribed: without this the call came back with the mic sending and nothing
+    /// heard (measured 2026-12-13, Wi-Fi off and on: full reconnect, 1 remote mic, 0 subscribed).
+    /// Scanned again, as Android does on Reconnected, with the server-deafen attribute the rejoin brought.
+    @objc(room:didCompleteReconnectWithMode:)
+    public func room(_ room: Room, didCompleteReconnectWithMode reconnectMode: ReconnectMode) {
+        Task { @MainActor in
+            guard room === self.room else { return }
+            self.serverDeafened = Self.isServerDeafened(room.localParticipant)
+            self.applySubscriptions(in: room, sources: [.microphone, .screenShareVideo, .screenShareAudio])
+            room.remoteParticipants.values.forEach { self.applyGains(to: $0) }
+            self.publishScreenShares(of: room)
+        }
+    }
+
     @objc(room:remoteParticipant:didPublishTrack:)
     public func room(_ room: Room, participant: RemoteParticipant, didPublishTrack publication: RemoteTrackPublication) {
         Task { @MainActor in
