@@ -64,7 +64,7 @@ function MessageInput(props: MessageInputProps) {
   const { mode, channelId } = useChatContext();
   const owner = useAuthStore((s) => s.user?.id);
   const phone = useUIStore((s) => s.singleConversation);
-  const draftId = phone && mode !== "voice" && channelId && owner ? draftKey(owner, mode, channelId) : null;
+  const draftId = phone && channelId && owner ? draftKey(owner, mode, channelId) : null;
   return <Composer key={draftId} {...props} draftId={draftId} />;
 }
 
@@ -96,8 +96,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const channelE2EE = useServerStore(selectServerE2EE(serverId ?? activeServerId));
   const isTouch = useIsTouch();
 
-  const phone = useUIStore((s) => s.singleConversation);
-  const phoneComposer = phone && mode !== "voice";
+  const phoneComposer = useUIStore((s) => s.singleConversation);
   const owner = useAuthStore((s) => s.user?.id);
   const draft = useMobileStore((s) => draftId ? s.drafts[draftId] : undefined);
   const [localText, setLocalText] = useState("");
@@ -282,8 +281,9 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
       });
       if (gif) return;
     } else {
-      setLocalText((current) => textLeftAfterSend(current, sentContent));
       setReplyingTo(null);
+      if (gif) return;
+      setLocalText((current) => textLeftAfterSend(current, sentContent));
     }
     setFiles((current) => current.filter((file) => !files.includes(file)));
     setCommandQuery(null);
@@ -681,9 +681,10 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
 
   return (
     <div className={phoneComposer ? "input-area phone-composer" : "input-area"}>
-      {mentionQuery !== null && mode === "channel" && (
+      {mentionQuery !== null && mode !== "dm" && (
         <MentionAutocomplete
           query={mentionQuery}
+          participants={mode === "voice" ? members : undefined}
           serverId={serverId}
           onSelect={handleMentionSelect}
           onClose={handleMentionClose}

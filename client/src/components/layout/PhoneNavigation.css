@@ -202,3 +202,59 @@
 .phone-discovery .disc-pagination { gap: 8px; flex-wrap: wrap; margin-top: 16px; }
 .phone-discovery .disc-page-btn { min-height: var(--mobile-touch-target); padding: 8px 12px; font-size: 14px; }
 .report-overlay-top .report-modal { max-height: min(85vh, calc(100% - var(--safe-area-inset-top) - 16px)); }
+
+/* A minimized call stays above the current list or conversation. */
+.phone-layout .ongoing-call-bar {
+  gap: 6px;
+  padding: 2px 4px 6px;
+  border-bottom: 1px solid var(--b1);
+}
+.phone-layout .ocb-return {
+  order: -1;
+  justify-content: flex-start;
+  text-align: start;
+  gap: 12px;
+  padding-inline: 8px;
+}
+.phone-layout .ocb-return svg { flex: none; }
+.phone-layout .ocb-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.phone-layout .ocb-name { color: var(--t0); }
+.phone-layout .ocb-status {
+  color: var(--green);
+  font-size: 13px;
+  line-height: 1.25;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phone-layout .ocb-time::before { content: none; }
+.phone-layout .ocb-mute { background: transparent; }
+.phone-layout .ocb-mute:disabled { opacity: .55; }
+.phone-layout .ocb-btn:active:not(:disabled) { transform: scale(.94); }
+.phone-layout .vr-mobile-chat-close {
+  width: var(--mobile-touch-target);
+  height: var(--mobile-touch-target);
+}
+.phone-layout .vr-mobile-chat-header { padding-block: 0; }
+.phone-layout .vcb .vcb-inner {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: clamp(4px, 1.6vw, 10px);
+  padding: 8px 0;
+}
+.phone-layout .vcb .p2p-ctrl-btn {
+  flex: none;
+  min-width: var(--mobile-touch-target);
+  min-height: var(--mobile-touch-target);
+}
+.phone-layout .vcb-floating .vcb-inner { padding-inline: 6px; }
+.phone-layout .p2p-duration { font-variant-numeric: tabular-nums; color: var(--t1); }
+@media (prefers-reduced-motion: reduce) {
+  .phone-layout .vr-mobile-chat { animation: none; }
+}

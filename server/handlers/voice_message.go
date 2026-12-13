@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
@@ -16,8 +17,6 @@ import (
 	"github.com/akinalp/mqvi/pkg/ratelimit"
 	"github.com/akinalp/mqvi/services"
 )
-
-const maxVoiceMessageUploadFiles = 5
 
 type VoiceMessageHandler struct {
 	voiceMessageService services.VoiceMessageService
@@ -52,9 +51,29 @@ func (h *VoiceMessageHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	msgs, err := h.voiceMessageService.List(r.Context(), user.ID, channelID, 200)
+	var before int64
+	if value := r.URL.Query().Get("before"); value != "" {
+		n, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || n <= 0 {
+			pkg.Error(w, pkg.ErrBadRequest)
+			return
+		}
+		before = n
+	}
+	const size = 200
+	msgs, err := h.voiceMessageService.List(r.Context(), user.ID, channelID, before, size+1)
 	if err != nil {
 		pkg.Error(w, err)
+		return
+	}
+	var next string
+	if len(msgs) > size {
+		msgs = msgs[1:]
+		next = strconv.FormatInt(msgs[0].Sequence, 10)
+	}
+	if r.URL.Query().Get("view") == "session" {
+		manage := before == 0 && h.voiceMessageService.CanManage(r.Context(), user.ID, channelID)
+		pkg.JSON(w, http.StatusOK, map[string]any{"messages": msgs, "before": next, "can_manage_messages": manage})
 		return
 	}
 	pkg.JSON(w, http.StatusOK, msgs)
@@ -83,16 +102,19 @@ func (h *VoiceMessageHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var req models.CreateVoiceMessageRequest
 
 	if isMultipart(contentType) {
-		limitMultipartBody(w, r, h.maxUploadSize, maxVoiceMessageUploadFiles)
+		limitMultipartBody(w, r, h.maxUploadSize, maxMessageUploadFiles)
 		if err := r.ParseMultipartForm(h.maxUploadSize); err != nil {
 			pkg.ErrorWithMessage(w, http.StatusBadRequest, "failed to parse multipart form")
 			return
 		}
-		if r.MultipartForm != nil && len(r.MultipartForm.File["files"]) > maxVoiceMessageUploadFiles {
+		if r.MultipartForm != nil && len(r.MultipartForm.File["files"]) > maxMessageUploadFiles {
 			pkg.ErrorWithMessage(w, http.StatusBadRequest, "too many files")
 			return
 		}
 		req.Content = r.FormValue("content")
+		if id := r.FormValue("reply_to_id"); id != "" {
+			req.ReplyToID = &id
+		}
 		if r.MultipartForm != nil && len(r.MultipartForm.File["files"]) > 0 {
 			req.HasFiles = true
 		}
@@ -115,12 +137,14 @@ func (h *VoiceMessageHandler) Create(w http.ResponseWriter, r *http.Request) {
 		for _, fh := range r.MultipartForm.File["files"] {
 			f, err := fh.Open()
 			if err != nil {
-				continue
+				_ = h.voiceMessageService.Delete(r.Context(), user.ID, channelID, message.ID)
+				pkg.Error(w, err)
+				return
 			}
 			stored, storeErr := h.pipeline.Store(r.Context(), files.KindVoiceMsg, channelID, f, fh, h.maxUploadSize)
 			f.Close()
 			if storeErr != nil {
-				_ = h.voiceMessageService.Delete(r.Context(), user.ID, message.ID)
+				_ = h.voiceMessageService.Delete(r.Context(), user.ID, channelID, message.ID)
 				pkg.Error(w, storeErr)
 				return
 			}
@@ -131,7 +155,9 @@ func (h *VoiceMessageHandler) Create(w http.ResponseWriter, r *http.Request) {
 			}
 			att, attErr := h.voiceMessageService.AttachFile(r.Context(), message.ID, fh.Filename, stored.RelativeURL, fh.Size, mimePtr)
 			if attErr != nil {
-				_ = h.voiceMessageService.Delete(r.Context(), user.ID, message.ID)
+				// This file never became a child of the message, so its cascade cannot remove it.
+				h.pipeline.DeleteFromURL(stored.RelativeURL)
+				_ = h.voiceMessageService.Delete(r.Context(), user.ID, channelID, message.ID)
 				pkg.Error(w, attErr)
 				return
 			}
@@ -159,7 +185,7 @@ func (h *VoiceMessageHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	msg, err := h.voiceMessageService.Update(r.Context(), user.ID, messageID, &req)
+	msg, err := h.voiceMessageService.Update(r.Context(), user.ID, r.PathValue("channelId"), messageID, &req)
 	if err != nil {
 		pkg.Error(w, err)
 		return
@@ -175,9 +201,32 @@ func (h *VoiceMessageHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		pkg.ErrorWithMessage(w, http.StatusUnauthorized, "user not found in context")
 		return
 	}
-	if err := h.voiceMessageService.Delete(r.Context(), user.ID, messageID); err != nil {
+	if err := h.voiceMessageService.Delete(r.Context(), user.ID, r.PathValue("channelId"), messageID); err != nil {
 		pkg.Error(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// SetReaction sets an explicit state so a replay cannot toggle the reaction back.
+func (h *VoiceMessageHandler) SetReaction(w http.ResponseWriter, r *http.Request) {
+	user, ok := r.Context().Value(ctxkeys.User).(*models.User)
+	if !ok {
+		pkg.ErrorWithMessage(w, http.StatusUnauthorized, "user not found in context")
+		return
+	}
+	var req struct {
+		Emoji  string `json:"emoji"`
+		Active *bool  `json:"active"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || req.Active == nil {
+		pkg.Error(w, pkg.ErrBadRequest)
+		return
+	}
+	groups, err := h.voiceMessageService.SetReaction(r.Context(), user.ID, r.PathValue("channelId"), r.PathValue("messageId"), req.Emoji, *req.Active)
+	if err != nil {
+		pkg.Error(w, err)
+		return
+	}
+	pkg.JSON(w, http.StatusOK, groups)
 }

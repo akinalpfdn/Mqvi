@@ -258,6 +258,22 @@ describe("engine → store", () => {
     expect(sendWS).toHaveBeenCalledWith("p2p_signal", { call_id: "c1", type: "ice-restart" });
   });
 
+  it("tracks media reconnects and ignores the previous engine after cleanup", async () => {
+    await useP2PCallStore.getState().startWebRTC(true);
+    const { events } = engineInstances[0];
+    expect(useP2PCallStore.getState().mediaStatus).toBe("connecting");
+    events.onConnectionState("connected");
+    expect(useP2PCallStore.getState().mediaStatus).toBe("connected");
+    events.onConnectionState("disconnected");
+    events.onConnectionState("connecting");
+    expect(useP2PCallStore.getState().mediaStatus).toBe("reconnecting");
+    events.onConnectionState("connected");
+    expect(useP2PCallStore.getState().mediaStatus).toBe("connected");
+    useP2PCallStore.getState().cleanup();
+    events.onConnectionState("failed");
+    expect(useP2PCallStore.getState().mediaStatus).toBeNull();
+  });
+
   it("should put the engine's streams into state", async () => {
     await useP2PCallStore.getState().startWebRTC(true);
     const { events } = engineInstances[0];
@@ -550,6 +566,20 @@ describe("a call whose media fails to start", () => {
 });
 
 describe("a repeated accept", () => {
+  it("catches up after background timer suspension", () => {
+    vi.useFakeTimers();
+    try {
+      useP2PCallStore.setState({ activeCall: { ...makeCall(), status: "ringing" } });
+      useP2PCallStore.getState().handleCallAccept({ call_id: "c1" });
+      vi.setSystemTime(Date.now() + 60000);
+      vi.advanceTimersByTime(1000);
+      expect(useP2PCallStore.getState().callDuration).toBe(61);
+    } finally {
+      useP2PCallStore.getState().cleanup();
+      vi.useRealTimers();
+    }
+  });
+
   it("should not start a second duration timer", () => {
     vi.useFakeTimers();
     try {

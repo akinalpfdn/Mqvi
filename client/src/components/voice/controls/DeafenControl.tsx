@@ -15,11 +15,13 @@ type DeafenControlProps = {
   /** The options arrow and its popup; phones reach those through the ⋯ menu instead. */
   showOptions?: boolean;
   tourId?: string;
+  locked?: boolean;
 };
 
-function DeafenControl({ variant, onToggleDeafen, tourId , showOptions = true}: DeafenControlProps) {
+function DeafenControl({ variant, onToggleDeafen, tourId, showOptions = true, locked = false }: DeafenControlProps) {
   const { t } = useTranslation("voice");
-  const isDeafened = useActiveDeafened();
+  const isDeafened = useActiveDeafened() || locked;
+  const label = locked ? t("serverDeafened") : isDeafened ? t("undeafen") : t("deafen");
   const classes = VOICE_CONTROL_CLASSES[variant];
   // State, not a ref: the popup anchors to this element and render may not read a ref.
   const [chevronEl, setChevronEl] = useState<HTMLButtonElement | null>(null);
@@ -31,8 +33,9 @@ function DeafenControl({ variant, onToggleDeafen, tourId , showOptions = true}: 
         type="button"
         className={controlClass(classes.button, classes.off, isDeafened)}
         onClick={onToggleDeafen}
-        title={isDeafened ? t("undeafen") : t("deafen")}
-        aria-label={isDeafened ? t("undeafen") : t("deafen")}
+        disabled={locked}
+        title={label}
+        aria-label={label}
         aria-pressed={isDeafened}
       >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">

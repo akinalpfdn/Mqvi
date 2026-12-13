@@ -1,6 +1,6 @@
 /** MentionAutocomplete — @mention popup with keyboard navigation. Shows users and mentionable roles. */
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { useMemberStore } from "../../stores/memberStore";
 import { useRoleStore } from "../../stores/roleStore";
 import { useServerStore } from "../../stores/serverStore";
@@ -18,6 +18,7 @@ type MentionAutocompleteProps = {
   query: string;
   /** Server ID this channel belongs to (uses active server if omitted) */
   serverId?: string;
+  participants?: MemberWithRoles[];
   /** Called when user or role is selected */
   onSelect: (mention: MentionSelection) => void;
   /** Close popup (Escape or empty results) */
@@ -31,9 +32,9 @@ type MentionItem =
   | { type: "user"; member: MemberWithRoles }
   | { type: "role"; role: Role };
 
-function MentionAutocomplete({ query, serverId, onSelect, onClose }: MentionAutocompleteProps) {
+function MentionAutocomplete({ query, serverId, participants, onSelect, onClose }: MentionAutocompleteProps) {
   const activeServerId = useServerStore((s) => s.activeServerId);
-  const effectiveServerId = serverId ?? activeServerId;
+  const effectiveServerId = participants ? serverId : serverId ?? activeServerId;
 
   const membersByServer = useMemberStore((s) => s.membersByServer);
   const rolesByServer = useRoleStore((s) => s.rolesByServer);
@@ -47,17 +48,23 @@ function MentionAutocomplete({ query, serverId, onSelect, onClose }: MentionAuto
     if (!rolesByServer[effectiveServerId]) fetchRoles(effectiveServerId);
   }, [effectiveServerId, membersByServer, rolesByServer, fetchMembers, fetchRoles]);
 
-  const members: MemberWithRoles[] = effectiveServerId ? (membersByServer[effectiveServerId] ?? []) : [];
-  const roles: Role[] = effectiveServerId ? (rolesByServer[effectiveServerId] ?? []) : [];
   const [activeIndex, setActiveIndex] = useState(0);
+  const [previousQuery, setPreviousQuery] = useState(query);
+  if (query !== previousQuery) {
+    setPreviousQuery(query);
+    setActiveIndex(0);
+  }
 
   const filtered = useMemo(() => {
+    const members = participants ?? (effectiveServerId ? membersByServer[effectiveServerId] ?? [] : []);
+    const roles: Role[] = effectiveServerId ? (rolesByServer[effectiveServerId] ?? []) : [];
     const q = query.toLowerCase();
     const items: MentionItem[] = [];
 
     // Mentionable roles first
     for (const role of roles) {
       if (!role.mentionable) continue;
+      if (participants && !participants.some((m) => m.roles.some((r) => r.id === role.id))) continue;
       if (role.name.toLowerCase().includes(q)) {
         items.push({ type: "role", role });
       }
@@ -75,11 +82,7 @@ function MentionAutocomplete({ query, serverId, onSelect, onClose }: MentionAuto
     }
 
     return items.slice(0, MAX_RESULTS);
-  }, [query, members, roles]);
-
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [query]);
+  }, [query, participants, effectiveServerId, membersByServer, rolesByServer]);
 
   useEffect(() => {
     if (filtered.length === 0 && query.length > 0) {
@@ -124,7 +127,7 @@ function MentionAutocomplete({ query, serverId, onSelect, onClose }: MentionAuto
   // Attach the document listener once; read the latest handler through a ref so a keystroke
   // (which rebuilds `filtered` and thus handleKeyDown) does not detach/reattach it every time.
   const handleKeyDownRef = useRef(handleKeyDown);
-  handleKeyDownRef.current = handleKeyDown;
+  useLayoutEffect(() => { handleKeyDownRef.current = handleKeyDown; }, [handleKeyDown]);
 
   useEffect(() => {
     const listener = (e: KeyboardEvent) => handleKeyDownRef.current(e);

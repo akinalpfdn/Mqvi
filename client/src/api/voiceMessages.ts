@@ -10,21 +10,34 @@
  */
 
 import { apiClient, uploadRequest, type UploadOptions } from "./client";
-import type { VoiceMessage } from "../types";
+import type { ReactionGroup, VoiceMessage } from "../types";
 
-export async function listVoiceMessages(channelId: string) {
-  return apiClient<VoiceMessage[]>(`/voice-channels/${channelId}/messages`);
+type SessionPage = { messages: VoiceMessage[]; before: string; can_manage_messages: boolean };
+
+export function listVoiceMessages(channelId: string, before = "") {
+  // Old servers ignore view=session and return an array without reply/reaction support.
+  const query = new URLSearchParams({ view: "session" });
+  if (before) query.set("before", before);
+  return apiClient<SessionPage | VoiceMessage[]>(`/voice-channels/${channelId}/messages?${query}`);
+}
+
+export function setVoiceReaction(channelId: string, messageId: string, emoji: string, active: boolean) {
+  return apiClient<ReactionGroup[]>(`/voice-channels/${channelId}/messages/${messageId}/reactions`, {
+    method: "PUT", body: { emoji, active },
+  });
 }
 
 export async function sendVoiceMessage(
   channelId: string,
   content: string,
   files?: File[],
-  upload?: UploadOptions
+  upload?: UploadOptions,
+  replyToId?: string
 ) {
   if (files && files.length > 0) {
     const formData = new FormData();
     formData.append("content", content);
+    if (replyToId) formData.append("reply_to_id", replyToId);
     for (const file of files) {
       formData.append("files", file);
     }
@@ -32,7 +45,7 @@ export async function sendVoiceMessage(
   }
   return apiClient<VoiceMessage>(`/voice-channels/${channelId}/messages`, {
     method: "POST",
-    body: { content },
+    body: { content, reply_to_id: replyToId },
   });
 }
 

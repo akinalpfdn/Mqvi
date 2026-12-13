@@ -1,9 +1,10 @@
 /** The phone's way back to a call it navigated away from, and its mute and hang-up buttons. */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 
 import "../../i18n";
 import OngoingCallBar from "./OngoingCallBar";
+import { useP2PCall } from "../../hooks/useP2PCall";
 import { useUIStore, type Tab } from "../../stores/uiStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
@@ -124,4 +125,78 @@ describe("the ongoing call bar", () => {
 
     expect(screen.queryByRole("region")).not.toBeInTheDocument();
   });
+});
+
+describe("mobile call continuity", () => {
+  it("does not toggle the channel microphone for an outgoing ring", () => {
+    const toggle = vi.fn();
+    showTabs([], "");
+    useP2PCallStore.setState({ activeCall: { ...call, status: "ringing" } });
+    render(<OngoingCallBar onToggleMute={toggle} onDisconnect={vi.fn()} />);
+    expect(screen.getByText("Calling…")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+    expect(toggle).not.toHaveBeenCalled();
+  });
+
+  it("follows reconnect and server moderation, then disappears on handover", () => {
+    showTabs([tab("v", "voice", "v1", "Studio")], "");
+    useVoiceStore.setState({ currentVoiceChannelId: "v1", voiceJoinId: "join", voiceJoinAcked: false });
+    render(<OngoingCallBar onToggleMute={vi.fn()} onDisconnect={vi.fn()} />);
+    expect(screen.getByText("Connecting...")).toBeInTheDocument();
+    act(() => useVoiceStore.setState({ voiceJoinAcked: true, voiceReconnectingSince: 100 }));
+    expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
+    act(() => useVoiceStore.setState({ voiceReconnectingSince: null, isServerMuted: true }));
+    expect(screen.getByRole("button", { name: "Server Muted" })).toBeDisabled();
+    act(() => useVoiceStore.setState({ currentVoiceChannelId: null, wasReplaced: true }));
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("ignores a stale press when a new call replaces the old one", () => {
+    const hangUp = vi.fn();
+    showTabs([], "");
+    useP2PCallStore.setState({ activeCall: call, endCall: hangUp, mediaStatus: "connecting" });
+    render(<OngoingCallBar onToggleMute={vi.fn()} onDisconnect={vi.fn()} />);
+    const button = screen.getByRole("button", { name: "End Call" });
+    act(() => {
+      useP2PCallStore.setState({ activeCall: { ...call, id: "replacement" }, mediaStatus: "reconnecting" });
+      fireEvent.click(button);
+    });
+    expect(hangUp).not.toHaveBeenCalled();
+    expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
+    act(() => useP2PCallStore.setState({ activeCall: { ...call, id: "replacement", status: "ended" } }));
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+});
+
+it("minimizes and restores only the current call, returning to the same chat after a peer hang-up", () => {
+  const start = vi.fn();
+  const endCall = vi.fn();
+  useUIStore.setState({ ...useUIStore.getInitialState(), singleConversation: true });
+  useUIStore.getState().openTab("d", "dm", "Friend");
+  useP2PCallStore.setState({ activeCall: null, mediaStatus: null, startWebRTC: start, endCall });
+  const panel = () => {
+    const ui = useUIStore.getState();
+    return ui.panels[ui.activePanelId];
+  };
+  const current = () => panel().tabs.find((tab) => tab.id === panel().activeTabId);
+  const hook = renderHook(() => useP2PCall());
+  render(<OngoingCallBar onToggleMute={vi.fn()} onDisconnect={vi.fn()} />);
+  act(() => useP2PCallStore.setState({ activeCall: { ...call, status: "ringing" } }));
+  expect(current()?.channelId).toBe("call1");
+  act(() => useUIStore.getState().backFromMobileTab(panel().activeTabId!));
+  expect(current()?.channelId).toBe("d");
+  act(() => useP2PCallStore.setState({ activeCall: call }));
+  expect(start).toHaveBeenCalledOnce();
+  expect(current()?.channelId).toBe("d");
+  hook.unmount();
+  renderHook(() => useP2PCall());
+  expect(current()?.channelId).toBe("d");
+  fireEvent.click(screen.getByRole("button", { name: "Back to the call with Azracim" }));
+  expect(current()?.channelId).toBe("call1");
+  act(() => useP2PCallStore.setState({ activeCall: { ...call, id: "call2" } }));
+  expect(panel().tabs.filter((tab) => tab.type === "p2p").map((tab) => tab.channelId)).toEqual(["call2"]);
+  act(() => useP2PCallStore.setState({ activeCall: null }));
+  expect(current()?.channelId).toBe("d");
+  expect(screen.queryByRole("region")).toBeNull();
+  expect(endCall).not.toHaveBeenCalled();
 });

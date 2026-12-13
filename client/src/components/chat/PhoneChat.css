@@ -1,9 +1,9 @@
-/* Only the phone's DM and text-channel providers opt into this layout. */
+/* Shared message bubbles for the phone and Electron. */
 /* Keep short conversations bottom aligned without making the size of a long
    history depend on the changing height of the keyboard. */
-.messages-scroll.phone-bubbles { display: flex; flex-direction: column; }
-.phone-bubbles .bubble-stack { flex: none; margin-top: auto; }
-.phone-bubbles .bubble-date {
+.messages-scroll.chat-bubbles { display: flex; flex-direction: column; }
+.chat-bubbles .bubble-stack { flex: none; margin-top: auto; }
+.chat-bubbles .bubble-date {
   display: flex;
   justify-content: center;
   margin: 12px 0 8px;
@@ -16,15 +16,15 @@
   font-size: 13px;
   font-weight: 600;
 }
-.phone-bubbles .msg {
+.chat-bubbles .msg {
   padding: 0 4px;
   margin-top: 3px;
 }
-.phone-bubbles .msg.first-of-group { margin-top: 10px; }
-.phone-bubbles .msg-row { gap: 2px; }
-.phone-bubbles [data-side="out"] .msg-row { justify-content: flex-end; }
+.chat-bubbles .msg.first-of-group { margin-top: 10px; }
+.chat-bubbles .msg-row { gap: 2px; }
+.chat-bubbles [data-side="out"] .msg-row { justify-content: flex-end; }
 .phone-bubbles .msg .msg-hover-actions { display: none; }
-.phone-bubbles .msg-body {
+.chat-bubbles .msg-body {
   --bubble-surface: var(--bg-2);
   position: relative;
   max-width: min(84%, 34rem);
@@ -39,18 +39,18 @@
   transform-origin: left bottom;
   overflow-wrap: anywhere;
 }
-.phone-bubbles [data-side="out"] .msg-body, .bubble-flight {
+.chat-bubbles [data-side="out"] .msg-body, .bubble-flight {
   --bubble-surface: var(--bg-3);
   background: var(--bubble-surface);
   border-radius: 20px 20px 6px 20px;
   transform-origin: right bottom;
 }
 @supports (background: color-mix(in srgb, currentColor, transparent)) {
-  .phone-bubbles [data-side="out"] .msg-body, .bubble-flight {
+  .chat-bubbles [data-side="out"] .msg-body, .bubble-flight {
     --bubble-surface: color-mix(in srgb, var(--primary) 24%, var(--bg-2));
   }
 }
-.phone-bubbles .msg-body[data-sending] { visibility: hidden; }
+.chat-bubbles .msg-body[data-sending] { visibility: hidden; }
 .bubble-flight {
   position: absolute;
   inset: 0 auto auto 0;
@@ -67,7 +67,7 @@
 }
 /* Only the last bubble in a group has a tail. Cut the curve out of the
    bubble's own surface so the wallpaper stays visible through the cutout. */
-.phone-bubbles [data-side]:not([data-joined]) .msg-body::after {
+.chat-bubbles [data-side]:not([data-joined]) .msg-body::after {
   content: "";
   position: absolute;
   bottom: 0;
@@ -78,29 +78,29 @@
   clip-path: path("M4 0 Q5 10 0 13 Q9 13 13 8 L13 0Z");
   pointer-events: none;
 }
-.phone-bubbles [data-side="out"]:not([data-joined]) .msg-body::after {
+.chat-bubbles [data-side="out"]:not([data-joined]) .msg-body::after {
   left: auto;
   right: -4px;
   transform: scaleX(-1);
 }
-.phone-bubbles [data-side="in"][data-joined] .msg-body { border-bottom-left-radius: 12px; }
-.phone-bubbles [data-side="out"][data-joined] .msg-body { border-bottom-right-radius: 12px; }
-.phone-bubbles [data-side="in"] .grouped .msg-body { border-top-left-radius: 12px; }
-.phone-bubbles [data-side="out"] .grouped .msg-body { border-top-right-radius: 12px; }
-.phone-bubbles .msg-mentioned { border-left: 0; background: none; }
-.phone-bubbles .msg-mentioned .msg-body { box-shadow: inset 3px 0 var(--primary); }
-.phone-bubbles .msg-avatar { display: block; }
-.phone-bubbles .msg-avatar-btn {
+.chat-bubbles [data-side="in"][data-joined] .msg-body { border-bottom-left-radius: 12px; }
+.chat-bubbles [data-side="out"][data-joined] .msg-body { border-bottom-right-radius: 12px; }
+.chat-bubbles [data-side="in"] .grouped .msg-body { border-top-left-radius: 12px; }
+.chat-bubbles [data-side="out"] .grouped .msg-body { border-top-right-radius: 12px; }
+.chat-bubbles .msg-mentioned { border-left: 0; background: none; }
+.chat-bubbles .msg-mentioned .msg-body { box-shadow: inset 3px 0 var(--primary); }
+.chat-bubbles .msg-avatar { display: block; }
+.chat-bubbles .msg-avatar-btn {
   width: var(--mobile-touch-target);
   height: var(--mobile-touch-target);
   align-items: center;
   justify-content: center;
 }
-.phone-bubbles .msg-meta { align-items: center; margin: 0 0 3px; }
-.phone-bubbles .msg-name { color: var(--primary); font-weight: 700; }
-.phone-bubbles .msg-text { display: flow-root; font-size: 16px; line-height: 1.35; }
-.phone-bubbles .msg-text:empty { display: none; }
-.phone-bubbles .bubble-emoji { font-size: 36px; line-height: 1.2; }
+.chat-bubbles .msg-meta { align-items: center; margin: 0 0 3px; }
+.chat-bubbles .msg-name { color: var(--primary); font-weight: 700; }
+.chat-bubbles .msg-text { display: flow-root; font-size: 16px; line-height: 1.35; }
+.chat-bubbles .msg-text:empty { display: none; }
+.chat-bubbles .bubble-emoji { font-size: 36px; line-height: 1.2; }
 .bubble-locked { color: var(--t1); font-style: italic; }
 .bubble-stamp {
   display: flex;
@@ -120,7 +120,7 @@
 }
 .bubble-emoji > .bubble-stamp { margin-top: 26px; }
 .bubble-stamp .msg-delivery { color: inherit; margin: 0; font-size: 15px; }
-.phone-bubbles .msg-reply-preview {
+.chat-bubbles .msg-reply-preview {
   max-width: 100%;
   background: color-mix(in srgb, var(--bg-0) 16%, transparent);
   background: oklch(from var(--bubble-surface) calc(l * .91) c h);
@@ -129,24 +129,41 @@
   margin: 0 0 5px;
   min-height: var(--mobile-touch-target);
 }
-.phone-bubbles .msg-reply-author {
+.chat-bubbles .msg-reply-author {
   max-width: 45%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.phone-bubbles .msg-attachments { margin: 0; }
-.phone-bubbles .msg-text:not(:empty) + .msg-attachments { margin-top: 5px; }
-.phone-bubbles :is(.msg-gif-embed, .msg-attachments > *, .link-preview, .invite-card) {
+.chat-bubbles .msg-attachments { margin: 0; }
+.chat-bubbles .msg-text:not(:empty) + .msg-attachments { margin-top: 5px; }
+.chat-bubbles :is(.msg-gif-embed, .msg-attachments > *, .link-preview, .invite-card) {
   max-width: 100%;
   min-width: 0;
 }
-.phone-bubbles .msg-attachment-img { display: block; border-radius: 12px; }
-.phone-bubbles .msg-attachment-imgbtn { margin: 0; }
+.chat-bubbles .msg-attachment-img { display: block; border-radius: 12px; }
+.chat-bubbles .msg-attachment-imgbtn { margin: 0; }
 .phone-bubbles :is(.msg-pending-action, .msg-edit-actions button, .msg-edit-emoji-btn) {
   min-height: var(--mobile-touch-target);
   min-width: var(--mobile-touch-target);
 }
-.phone-bubbles .msg-edit-footer { flex-wrap: wrap; }
+.chat-bubbles .msg-edit-footer { flex-wrap: wrap; }
+
+/* Keep the toolbar on the inner side of each bubble. It stays out of the way
+   of the outer tail and never pushes the sent message away from the right edge. */
+.electron-bubbles .msg { padding-inline: 14px; }
+.electron-bubbles .msg .msg-hover-actions {
+  align-self: flex-start;
+  margin: 4px 6px 0;
+  z-index: 1;
+}
+.electron-bubbles [data-side="out"] .msg-hover-actions { order: -1; }
+.electron-bubbles .msg-hover-actions:focus-within { opacity: 1; pointer-events: auto; }
+/* Allow a full bubble, avatar and five actions. Below that width, floating
+   the toolbar keeps the text from rewrapping when a pending send is confirmed. */
+@container (max-width: 768px) {
+  .electron-bubbles .msg .msg-hover-actions { position: absolute; margin: 0; top: -20px; right: 12px; }
+  .electron-bubbles [data-side="out"] .msg-hover-actions { right: auto; left: 12px; }
+}
 
 /* Keep the existing glass and safe-area handling on the composer. */
 .phone-composer .input-box {
@@ -185,10 +202,10 @@
 .messages-scroll .history-spinner { display: flex; justify-content: center; padding: 16px 0; }
 .phone-bubbles { overflow-anchor: none; }
 .phone-bubbles .history-spinner { position: absolute; inset: 0 0 auto; pointer-events: none; }
-.phone-bubbles[data-mode="channel"] [data-side="in"] .grouped .msg-row {
+.chat-bubbles:is([data-mode="channel"], [data-mode="voice"]) [data-side="in"] .grouped .msg-row {
   padding-left: calc(var(--mobile-touch-target) + 2px);
 }
-.phone-bubbles[data-mode="channel"] [data-side="in"] .grouped .msg-body { max-width: min(100%, 34rem); }
+.chat-bubbles:is([data-mode="channel"], [data-mode="voice"]) [data-side="in"] .grouped .msg-body { max-width: min(100%, 34rem); }
 
 /* Horizontal movement on message rows belongs to reply. Native media controls keep their gestures. */
 .phone-bubbles .msg:not(:has(input, audio, video, textarea, [role="slider"])) { touch-action: pan-y pinch-zoom; }
@@ -210,18 +227,18 @@
 [data-reply-pull="ready"] .bubble-reply-hint { color: var(--primary); }
 .bubble-reply-hint svg { width: 20px; height: 20px; fill: currentColor; }
 
-.phone-bubbles .msg-body.bubble-media {
+.chat-bubbles .msg-body.bubble-media {
   padding: 0;
   width: min(76%, 320px);
 }
-.phone-bubbles [data-side] .msg-body.bubble-media::after { content: none; }
+.chat-bubbles [data-side] .msg-body.bubble-media::after { content: none; }
 .bubble-media > :is(.msg-meta, .msg-pin-indicator, .msg-pending-failed, .msg-reactions),
 .bubble-media > .msg-text:not(:empty):not(:has(.msg-gif-embed)) {
   padding: 6px 12px;
   margin: 0;
 }
 .bubble-media > .msg-reply-preview { margin: 6px; }
-.phone-bubbles .bubble-media :is(.msg-text:has(.msg-gif-embed), .msg-attachments) {
+.chat-bubbles .bubble-media :is(.msg-text:has(.msg-gif-embed), .msg-attachments) {
   position: relative;
   display: block;
   margin: 0;
@@ -229,7 +246,7 @@
   border-radius: inherit;
   overflow: hidden;
 }
-.phone-bubbles .bubble-media :is(.msg-gif-embed, .msg-attachment-imgbtn, .msg-attachment-img, .msg-attachment-video) {
+.chat-bubbles .bubble-media :is(.msg-gif-embed, .msg-attachment-imgbtn, .msg-attachment-img, .msg-attachment-video) {
   display: block;
   border: none;
   border-radius: 0;
@@ -239,9 +256,23 @@
   height: auto;
   max-height: 48dvh;
 }
-.phone-bubbles .bubble-media :is(.msg-gif-embed, .msg-attachment-img) { object-fit: cover; }
-.phone-bubbles .bubble-media .msg-text:has(.msg-gif-embed) a { display: block; }
-.phone-bubbles .bubble-media .bubble-stamp {
+.chat-bubbles .bubble-media :is(.msg-gif-embed, .msg-attachment-img) { object-fit: cover; }
+/* A portrait video can reach the height cap before filling the bubble. Let
+   its intrinsic ratio size a single-video row, including the native controls. */
+.chat-bubbles .msg-body.bubble-media:has(> .msg-attachments > video:first-child + .bubble-stamp) {
+  width: fit-content;
+  max-width: min(76%, 320px);
+}
+.chat-bubbles .bubble-media .msg-attachment-video:first-child:has(+ .bubble-stamp) {
+  width: auto;
+  max-width: 100%;
+}
+/* Captions, author and reactions wrap at the video width without widening it. */
+.chat-bubbles .bubble-media:has(> .msg-attachments > video:first-child + .bubble-stamp) > :not(.msg-attachments) {
+  contain: inline-size;
+}
+.chat-bubbles .bubble-media .msg-text:has(.msg-gif-embed) a { display: block; }
+.chat-bubbles .bubble-media .bubble-stamp {
   position: absolute;
   right: 8px;
   bottom: 8px;
@@ -252,18 +283,18 @@
   color: var(--t0);
   pointer-events: none;
 }
-.phone-bubbles .bubble-media video + .bubble-stamp { top: 8px; bottom: auto; }
+.chat-bubbles .bubble-media video + .bubble-stamp { top: 8px; bottom: auto; }
 .msg-attachment-file-size.attachment-error { color: var(--danger); }
-.phone-bubbles .msg-attachment-file,
-.phone-bubbles .msg-attachment-file:hover {
+.chat-bubbles .msg-attachment-file,
+.chat-bubbles .msg-attachment-file:hover {
   background: none;
   border: 0;
   padding: 0;
   min-height: var(--mobile-touch-target);
   text-align: left;
 }
-.phone-bubbles .bubble-media :is(.msg-attachment-file, .bubble-audio) { padding: 6px 12px; }
-.phone-bubbles .bubble-media :is(.msg-attachment-file, .bubble-audio) + .bubble-stamp {
+.chat-bubbles .bubble-media :is(.msg-attachment-file, .bubble-audio) { padding: 6px 12px; }
+.chat-bubbles .bubble-media :is(.msg-attachment-file, .bubble-audio) + .bubble-stamp {
   position: static;
   padding: 0 12px 6px;
   background: none;
@@ -576,4 +607,4 @@
   color: var(--bg-0);
   font-weight: 700;
 }
-.phone-bubbles .msg-highlight .msg-body { outline: 2px solid var(--primary); }
+.chat-bubbles .msg-highlight .msg-body { outline: 2px solid var(--primary); }

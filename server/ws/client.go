@@ -165,6 +165,7 @@ var eventHandlers map[string]func(c *Client, event Event)
 func init() {
 	eventHandlers = map[string]func(c *Client, event Event){
 		OpTyping:                (*Client).handleTyping,
+		OpVoiceTyping:           (*Client).handleTyping,
 		OpPresenceUpdate:        (*Client).handlePresenceUpdate,
 		OpVoiceJoin:             (*Client).handleVoiceJoin,
 		OpVoiceLeave:            (*Client).handleVoiceLeave,
@@ -337,9 +338,13 @@ func (c *Client) handleTyping(event Event) {
 		return
 	}
 
-	if c.hub.onChannelTyping != nil {
+	callback := c.hub.onChannelTyping
+	if event.Op == OpVoiceTyping {
+		callback = c.hub.onVoiceTyping
+	}
+	if callback != nil {
 		username := c.hub.getUserUsername(c.userID)
-		c.hub.onChannelTyping(c.userID, username, typing.ChannelID)
+		callback(c.userID, username, typing.ChannelID)
 	}
 }
 

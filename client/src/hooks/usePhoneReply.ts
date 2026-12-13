@@ -5,7 +5,7 @@ import { draftKey, useMobileStore } from "../stores/mobileStore";
 import { useUIStore } from "../stores/uiStore";
 
 /** Desktop uses its existing store. Phone replies follow the draft, even after leaving the page. */
-export function usePhoneReply(mode: "channel" | "dm", id: string) {
+export function usePhoneReply(mode: "channel" | "dm" | "voice", id: string) {
   const owner = useAuthStore((s) => s.user?.id);
   const phone = useUIStore((s) => s.singleConversation);
   const key = phone && owner ? draftKey(owner, mode, id) : null;

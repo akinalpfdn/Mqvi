@@ -18,6 +18,10 @@ import MessageInput from "./MessageInput";
 import DMSearchPanel from "../dm/DMSearchPanel";
 import * as fileEncryption from "../../crypto/fileEncryption";
 import { searchGifs, trendingGifs } from "../../api/gif";
+import VoiceChatPanel from "../voice/VoiceChatPanel";
+import * as voiceApi from "../../api/voiceMessages";
+import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
+import { useVoiceStore } from "../../stores/voiceStore";
 import { handleBack } from "../../utils/backStack";
 import { initKeyboardScroll } from "../../utils/keyboardScroll";
 
@@ -613,13 +617,57 @@ describe("phone conversation", () => {
     expect(screen.getByText("parent B")).toBeInTheDocument();
   });
 
-  it("leaves the desktop and voice room layouts unchanged", () => {
+  it("uses group bubbles for voice chat on phones and keeps the browser layout", () => {
     const { rerender } = render(chat([message("voice")], { mode: "voice" }));
-    expect(document.querySelector(".phone-bubbles")).toBeNull();
+    expect(document.querySelector('.phone-bubbles[data-mode="voice"]')).toBeInTheDocument();
     act(() => useUIStore.setState({ singleConversation: false }));
     rerender(chat([message("desktop")]));
     expect(document.querySelector(".phone-bubbles")).toBeNull();
     expect(document.querySelector(".msg-meta")).toHaveTextContent("Mert");
+  });
+});
+
+describe("Electron message bubbles", () => {
+  beforeEach(() => {
+    // Even the narrow-window media query above must not switch a mouse to long press.
+    vi.stubGlobal("electronAPI", { platform: "darwin" });
+    useUIStore.setState({ singleConversation: false });
+  });
+
+  it.each(["dm", "channel", "voice"] as const)("keeps hover and right-click actions for %s", (mode) => {
+    const reply = vi.fn();
+    const incoming = message("incoming");
+    const own = message("outgoing", { user_id: me.id, author: me });
+    render(chat([incoming, own], { mode, setReplyingTo: reply, canManageMessages: true }, true));
+
+    const list = document.querySelector(".chat-bubbles.electron-bubbles")!;
+    expect(list.querySelectorAll(".bubble-stamp")).toHaveLength(2);
+    expect(list.querySelector("#msg-incoming")).toHaveAttribute("data-side", "in");
+    expect(list.querySelector("#msg-outgoing")).toHaveAttribute("data-side", "out");
+    expect(list.querySelectorAll(".msg-hover-actions")).toHaveLength(2);
+    expect(list.querySelector(".bubble-reply-hint")).toBeNull();
+    expect(document.querySelector(".phone-composer")).toBeNull();
+    expect(screen.getByTitle("GIF")).toBeInTheDocument();
+    fireEvent.click(list.querySelector('#msg-incoming [title="Reply"]')!);
+    expect(reply).toHaveBeenCalledWith(incoming);
+    fireEvent.contextMenu(list.querySelector("#msg-outgoing .msg-body")!);
+    expect(screen.getByText("Edit Message", { selector: ".ctx-item" })).toBeInTheDocument();
+    expect(!!screen.queryByText("Pin Message", { selector: ".ctx-item" })).toBe(mode !== "voice");
+    fireEvent.click(screen.getByText("Reply", { selector: ".ctx-item" }));
+    expect(reply).toHaveBeenLastCalledWith(own);
+  });
+
+  it("animates live arrivals only and respects reduced motion", () => {
+    const { rerender } = render(chat([message("history")]));
+    expect(animate).not.toHaveBeenCalled();
+    const dm = useDMStore.getState();
+    dm.handleDMMessageCreate(message("arrived"));
+    rerender(chat(useDMStore.getState().messagesByChannel.d));
+    expect(animate).toHaveBeenCalledOnce();
+    reduceMotion = true;
+    dm.handleDMMessageCreate(message("silent"));
+    rerender(chat(useDMStore.getState().messagesByChannel.d));
+    expect(animate).toHaveBeenCalledOnce();
   });
 });
 
@@ -631,3 +679,107 @@ function DraftChat({ id, mode, send }: { id: string; mode: "channel" | "dm"; sen
     {chat([], { channelId: id, mode, replyingTo: target.reply, setReplyingTo: target.select, sendMessage: send ?? vi.fn() }, true)}
   </>;
 }
+
+describe("temporary voice conversation", () => {
+  const entry = { ...message("original"), channel_id: "voice", attachments: [] };
+  const panel = (mobile: boolean) => (
+    <ChatCommandActionsProvider value={{ sendPresenceUpdate: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }}>
+      <VoiceChatPanel mobile={mobile} channelId="voice" channelName="Studio" onClose={vi.fn()} />
+    </ChatCommandActionsProvider>
+  );
+
+  beforeEach(() => {
+    useVoiceStore.setState({ currentVoiceChannelId: "voice", _wsSend: vi.fn() });
+    vi.spyOn(voiceApi, "listVoiceMessages").mockResolvedValue({
+      success: true, data: { messages: [entry], before: "", can_manage_messages: true },
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    useVoiceStore.setState({ currentVoiceChannelId: null, _wsSend: null });
+  });
+
+  it("drops a desktop file into a reply without offering pins even to a moderator", async () => {
+    useUIStore.setState({ singleConversation: false });
+    const send = vi.spyOn(voiceApi, "sendVoiceMessage").mockResolvedValue({
+      success: true, data: { ...entry, id: "sent", content: "sent", reply_to_id: entry.id },
+    });
+    render(panel(false));
+    await screen.findByText("original");
+    expect(screen.queryByTitle("Pin Message")).toBeNull();
+    expect(screen.getByTitle("Add Reaction")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Reply"));
+    const file = new File(["hello"], "notes.txt", { type: "text/plain" });
+    const dataTransfer = { types: ["Files"], files: [file] };
+    const area = document.querySelector(".voice-room-chat .chat-area")!;
+    fireEvent.dragEnter(area, { dataTransfer });
+    fireEvent.drop(area, { dataTransfer });
+    expect(screen.getByText(file.name)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Send"));
+    await screen.findByText("sent");
+    expect(send).toHaveBeenCalledWith("voice", "", [file], expect.any(Object), "original");
+    expect(voiceApi.listVoiceMessages).toHaveBeenCalledTimes(1);
+  });
+
+  it("sets a voice reaction from the shared picker and accepts removal", async () => {
+    useUIStore.setState({ singleConversation: false });
+    const react = vi.spyOn(voiceApi, "setVoiceReaction")
+      .mockResolvedValueOnce({ success: true, data: [{ emoji: "🙂", count: 1, users: ["me"] }] })
+      .mockResolvedValueOnce({ success: true, data: [] });
+    render(panel(false));
+    await screen.findByText("original");
+    fireEvent.click(screen.getByTitle("Add Reaction"));
+    await act(async () => { fireEvent.click(screen.getByText("Choose emoji")); });
+    expect(react).toHaveBeenCalledWith("voice", entry.id, "🙂", true);
+    expect(useVoiceMessageStore.getState().messagesByChannel.voice[0].reactions?.[0].count).toBe(1);
+    await act(async () => { fireEvent.click(screen.getByText("Choose emoji")); });
+    expect(react).toHaveBeenCalledWith("voice", entry.id, "🙂", false);
+    expect(useVoiceMessageStore.getState().messagesByChannel.voice[0].reactions).toEqual([]);
+  });
+
+  it("shares the phone expression picker, swipe reply, typing and room-only draft", async () => {
+    const view = render(panel(true));
+    await screen.findByText("original");
+    const row = document.querySelector("#msg-original .msg-row")!;
+    fireEvent.touchStart(row, { touches: [{ clientX: 205, clientY: 160 }] });
+    fireEvent.touchMove(row, { touches: [{ clientX: 285, clientY: 162 }] });
+    fireEvent.touchEnd(row, { touches: [] });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "unfinished" } });
+    expect(useVoiceStore.getState()._wsSend).toHaveBeenCalledWith("voice_typing", { channel_id: "voice" });
+    fireEvent.click(screen.getByTitle("Emoji"));
+    expect(screen.getByRole("tab", { name: "GIF" })).toBeInTheDocument();
+    view.unmount();
+    const draft = Object.values(useMobileStore.getState().drafts)[0];
+    expect(draft.text).toBe("unfinished");
+    expect(draft.reply?.id).toBe("original");
+    useVoiceStore.setState({ currentVoiceChannelId: "next" });
+    expect(useMobileStore.getState().drafts).toEqual({});
+    expect(useVoiceMessageStore.getState().messagesByChannel.voice).toBeUndefined();
+  });
+
+  it("searches older pages, skipping blocked authors and keeping the room open on Back", async () => {
+    vi.mocked(voiceApi.listVoiceMessages)
+      .mockResolvedValueOnce({ success: true, data: { messages: [entry], before: "2", can_manage_messages: false } })
+      .mockResolvedValueOnce({ success: true, data: { messages: [{ ...entry, id: "old", content: "earlier" },
+        { ...entry, id: "blocked", user_id: "blocked", content: "earlier hidden" }], before: "", can_manage_messages: false } });
+    useBlockStore.setState({ blockedUserIds: ["blocked"] });
+    render(panel(true));
+    await screen.findByText("original");
+    fireEvent.click(screen.getByRole("button", { name: "Search Messages" }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "earlier" } });
+    expect(await screen.findByText("earlier", { selector: "mark" })).toBeInTheDocument();
+    expect(document.querySelectorAll(".dm-search-hit")).toHaveLength(1);
+    act(() => { handleBack(); });
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.getByText("original")).toBeInTheDocument();
+  });
+
+  it("keeps attachments but hides unsupported interactions on a legacy server", async () => {
+    vi.mocked(voiceApi.listVoiceMessages).mockResolvedValue({ success: true, data: [entry] });
+    render(panel(true));
+    await screen.findByText("original");
+    expect(screen.getByTitle("Attach file")).toBeInTheDocument();
+    expect(screen.queryByTitle("Reply")).toBeNull();
+    expect(screen.queryByTitle("Add Reaction")).toBeNull();
+  });
+});

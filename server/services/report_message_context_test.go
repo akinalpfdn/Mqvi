@@ -90,12 +90,14 @@ type stubVoiceMembership struct {
 	inChannel map[string]string // userID -> channelID
 }
 
-func (s stubVoiceMembership) GetUserVoiceState(userID string) *models.VoiceState {
-	ch, ok := s.inChannel[userID]
-	if !ok {
-		return nil
+func (s stubVoiceMembership) VoiceChatSession(channelID string) (int64, []string) {
+	var users []string
+	for uid, id := range s.inChannel {
+		if id == channelID {
+			users = append(users, uid)
+		}
 	}
-	return &models.VoiceState{UserID: userID, ChannelID: ch}
+	return 1, users
 }
 
 func strPtr(s string) *string { return &s }
@@ -106,7 +108,7 @@ func TestCreateReport_MessageContext(t *testing.T) {
 	e2eeChannelMsg := &models.Message{ID: "m2", ChannelID: "c1", UserID: target, EncryptionVersion: 1}
 	plainDMMsg := &models.DMMessage{ID: "d1", DMChannelID: "dc1", UserID: target, Content: strPtr("buy now")}
 	e2eeDMMsg := &models.DMMessage{ID: "d2", DMChannelID: "dc1", UserID: target, EncryptionVersion: 1}
-	voiceMsg := &models.VoiceMessage{ID: "v1", ChannelID: "vc1", UserID: target, Content: strPtr("voice insult")}
+	voiceMsg := &models.VoiceMessage{SessionStart: 1, ID: "v1", ChannelID: "vc1", UserID: target, Content: strPtr("voice insult")}
 	dmChannel := &models.DMChannel{ID: "dc1", User1ID: target, User2ID: reporter}
 	foreignDMChannel := &models.DMChannel{ID: "dc1", User1ID: target, User2ID: other}
 	base := models.CreateReportRequest{Reason: "harassment", Description: "long enough text"}
@@ -218,7 +220,7 @@ func TestCreateReport_MessageContext(t *testing.T) {
 		{
 			name:     "should refuse a voice-chat message written by someone else",
 			req:      func() models.CreateReportRequest { r := base; r.VoiceMessageID = "v1"; return r },
-			voiceMsg: &models.VoiceMessage{ID: "v1", ChannelID: "vc1", UserID: other},
+			voiceMsg: &models.VoiceMessage{SessionStart: 1, ID: "v1", ChannelID: "vc1", UserID: other},
 			wantErr:  pkg.ErrForbidden,
 		},
 		{

@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useVoiceStore } from "../../stores/voiceStore";
 import { useVoiceActions } from "../../hooks/useVoiceActions";
 import { useIdleVisibility } from "../../hooks/useIdleVisibility";
 import MicControl from "./controls/MicControl";
@@ -34,6 +35,9 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
   const { toggleMute, toggleDeafen, toggleScreenShare, leaveVoice } = useVoiceActions();
   const [isHovered, setIsHovered] = useState(false);
   const isMobile = useIsMobile();
+  const serverMuted = useVoiceStore((s) => isMobile && (s.isServerMuted || s.isServerDeafened));
+  const serverDeafened = useVoiceStore((s) => isMobile && s.isServerDeafened);
+  const session = useVoiceStore((s) => isMobile ? s.voiceJoinId : null);
   // State, not a ref: the observer below needs the element once it exists.
   const [barEl, setBarEl] = useState<HTMLDivElement | null>(null);
   const [hasOpenPopup, setHasOpenPopup] = useState(false);
@@ -56,6 +60,7 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
 
   return (
     <div
+      key={session}
       ref={setBarEl}
       className={className}
       role="toolbar"
@@ -64,8 +69,8 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
       onMouseLeave={() => setIsHovered(false)}
     >
       <div className="vcb-inner p2p-controls">
-        <MicControl variant="room" onToggleMute={toggleMute} showOptions={!isMobile} />
-        <DeafenControl variant="room" onToggleDeafen={toggleDeafen} showOptions={!isMobile} />
+        <MicControl variant="room" locked={serverMuted} onToggleMute={toggleMute} showOptions={!isMobile} />
+        <DeafenControl variant="room" locked={serverDeafened} onToggleDeafen={toggleDeafen} showOptions={!isMobile} />
         <ScreenShareControl variant="room" onToggleScreenShare={toggleScreenShare} showOptions={!isMobile} />
         {!isMobile && <SoundboardControl variant="room" />}
         {chat && <ChatControl variant="room" isOpen={chat.isOpen} onToggle={chat.onToggle} />}

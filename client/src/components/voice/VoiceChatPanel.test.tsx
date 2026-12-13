@@ -5,17 +5,16 @@
 import { describe, it, expect, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
-vi.mock("./VoiceChatProvider", () => ({ default: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock("../chat/MessageList", () => ({ default: () => <div data-testid="messages" /> }));
 vi.mock("../chat/MessageInput", () => ({ default: () => <textarea aria-label="message" /> }));
 
 import "../../i18n";
-import MobileVoiceChat from "./MobileVoiceChat";
+import VoiceChatPanel from "./VoiceChatPanel";
 import { handleBack } from "../../utils/backStack";
 
 describe("the phone voice chat panel", () => {
   it("should show the channel's chat under its name", () => {
-    render(<MobileVoiceChat channelId="vc" channelName="General Voice" onClose={() => {}} />);
+    render(<VoiceChatPanel mobile channelId="vc" channelName="General Voice" onClose={() => {}} />);
 
     expect(screen.getByRole("dialog", { name: "General Voice" })).toBeInTheDocument();
     expect(screen.getByTestId("messages")).toBeInTheDocument();
@@ -24,7 +23,7 @@ describe("the phone voice chat panel", () => {
 
   it("should close from its button", () => {
     const onClose = vi.fn();
-    render(<MobileVoiceChat channelId="vc" channelName="General Voice" onClose={onClose} />);
+    render(<VoiceChatPanel mobile channelId="vc" channelName="General Voice" onClose={onClose} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
@@ -33,7 +32,7 @@ describe("the phone voice chat panel", () => {
 
   it("should close with the Android back gesture", () => {
     const onClose = vi.fn();
-    render(<MobileVoiceChat channelId="vc" channelName="General Voice" onClose={onClose} />);
+    render(<VoiceChatPanel mobile channelId="vc" channelName="General Voice" onClose={onClose} />);
 
     act(() => {
       handleBack();

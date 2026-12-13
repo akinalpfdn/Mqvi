@@ -158,6 +158,9 @@ export type Attachment = {
 
 /** Ephemeral voice channel chat message. Wiped server-side on N→0. */
 export type VoiceMessage = {
+  reply_to_id?: string | null;
+  referenced_message?: MessageReference | null;
+  reactions?: ReactionGroup[];
   id: string;
   channel_id: string;
   user_id: string;

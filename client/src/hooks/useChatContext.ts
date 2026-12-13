@@ -110,6 +110,8 @@ export type ChatContextValue = {
 
   // ─── Permissions / UI ───
   canSend: boolean;
+  /** Older voice servers only accept plain messages and files. */
+  supportsRepliesAndReactions?: boolean;
   canManageMessages: boolean;
   showRoleColors: boolean;
   members: MemberWithRoles[];

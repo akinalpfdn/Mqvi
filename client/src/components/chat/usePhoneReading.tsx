@@ -24,7 +24,7 @@ function position(list: HTMLElement): Position {
 // Keep one way back to the original reading position across a chain of quotes.
 export function usePhoneReading({ enabled, list, sticky, previousTop, loadOlder }: View) {
   const { t } = useTranslation("chat");
-  const { messages, hasMore, isLoading, isLoadingMore, scrollToMessageId, setScrollToMessageId } = useChatContext();
+  const { mode, messages, hasMore, isLoading, isLoadingMore, scrollToMessageId, setScrollToMessageId } = useChatContext();
   const origin = useRef<Position | null>(null);
   const [jump, setJump] = useState<Jump | null>(null);
   const [away, setAway] = useState(false);
@@ -60,7 +60,7 @@ export function usePhoneReading({ enabled, list, sticky, previousTop, loadOlder 
     else if (saved) move(saved.row && el.contains(saved.row) ? saved.row.offsetTop - saved.offset : saved.top);
   }
   // A reading shortcut must not block swipe-to-reply or long press on the target.
-  useBackHandler(() => finish(false), enabled && !!jump, BackPriority.Page);
+  useBackHandler(() => finish(false), enabled && !!jump, mode === "voice" ? BackPriority.VoiceChat : BackPriority.Page);
 
   const start = useEffectEvent((id: string) => {
     if (!list.current) return;

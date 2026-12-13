@@ -25,8 +25,8 @@ type Props = {
   initialQuery?: string;
   onClose: () => void;
   onSelect: (id: string) => void;
-  searchLocal: (channelId: string, term: string) => Promise<CachedDecryptedMessage[]>;
-  heldMessages: (id: string) => Hit[] | undefined;
+  searchLocal?: (channelId: string, term: string) => Promise<CachedDecryptedMessage[]>;
+  heldMessages?: (id: string) => Hit[] | undefined;
   searchRemote: (term: string, limit: number, offset: number) => Promise<{ messages: Hit[]; total_count: number } | null>;
   blockedIds?: string[];
   formatContent?: (text: string) => string;
@@ -58,9 +58,10 @@ export default function MessageSearch({
       try {
         if (!owner || useAuthStore.getState().user?.id !== owner) return;
         if (encrypted) {
+          if (!searchLocal) return;
           const cached = await searchLocal(channelId, term);
           if (!active) return;
-          const held = heldMessages(channelId) ?? [];
+          const held = heldMessages?.(channelId) ?? [];
           const messages = cached.sort((a, b) => b.timestamp - a.timestamp)
             .slice(offset, offset + LIMIT).map((c) => ({
               id: c.messageId, content: c.content, created_at: new Date(c.timestamp).toISOString(),

@@ -8,7 +8,7 @@ import { useServerStore } from "../../stores/serverStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
 import { playJoinSound, playLeaveSound } from "../../utils/sounds";
-import type { WSMessage, VoiceState, VoiceStateUpdateData, VoiceMessage } from "../../types";
+import type { WSMessage, VoiceState, VoiceStateUpdateData, VoiceMessage, ReactionGroup } from "../../types";
 import type { WSHandlerContext } from "./types";
 import { isVoiceRecoveryAllowed, voiceRecoveryJoinId } from "../../stores/shared/voiceRecovery";
 import { reassertIntent } from "../../stores/shared/voiceJoin";
@@ -166,18 +166,28 @@ export async function handleVoiceEvent(
 
     case "voice_message_create": {
       const d = msg.d as VoiceMessage;
+      if (useVoiceStore.getState().currentVoiceChannelId !== d.channel_id) return true;
       useVoiceMessageStore.getState().append(d);
       return true;
     }
 
     case "voice_message_update": {
       const d = msg.d as VoiceMessage;
+      if (useVoiceStore.getState().currentVoiceChannelId !== d.channel_id) return true;
       useVoiceMessageStore.getState().update(d);
+      return true;
+    }
+
+    case "voice_reaction_update": {
+      const d = msg.d as { channel_id: string; message_id: string; reactions: ReactionGroup[] };
+      if (useVoiceStore.getState().currentVoiceChannelId !== d.channel_id) return true;
+      useVoiceMessageStore.getState().react(d.channel_id, d.message_id, d.reactions);
       return true;
     }
 
     case "voice_message_delete": {
       const d = msg.d as { id: string; channel_id: string };
+      if (useVoiceStore.getState().currentVoiceChannelId !== d.channel_id) return true;
       useVoiceMessageStore.getState().remove(d.channel_id, d.id);
       return true;
     }

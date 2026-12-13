@@ -766,7 +766,8 @@ func (s *voiceService) startChannelTimerLocked(channelID, serverID string, now t
 // fires the channel-empty callback (async) so dependent state — e.g. ephemeral voice chat — can be
 // cleaned up.
 func (s *voiceService) stopChannelTimerLocked(channelID, serverID, leaver string) {
-	if _, exists := s.channelStartedAt[channelID]; !exists {
+	started, exists := s.channelStartedAt[channelID]
+	if !exists {
 		return
 	}
 	delete(s.channelStartedAt, channelID)
@@ -775,7 +776,7 @@ func (s *voiceService) stopChannelTimerLocked(channelID, serverID, leaver string
 		Data: ws.VoiceChannelTimerStopData{ChannelID: channelID},
 	}, leaver)
 	if s.onChannelEmpty != nil {
-		go s.onChannelEmpty(channelID)
+		go s.onChannelEmpty(channelID, started.UnixNano())
 	}
 }
 
@@ -933,4 +934,16 @@ func (s *voiceService) isServerMember(ctx context.Context, serverID, userID stri
 		return false, fmt.Errorf("is member: %w", err)
 	}
 	return member, nil
+}
+
+// VoiceChatSession snapshots membership and the room lifetime under the same lock.
+// A late cleanup or upload must never affect the next conversation in this channel.
+func (s *voiceService) VoiceChatSession(channelID string) (int64, []string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	started, ok := s.channelStartedAt[channelID]
+	if !ok {
+		return 0, nil
+	}
+	return started.UnixNano(), s.participantsLocked(channelID)
 }

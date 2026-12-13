@@ -149,3 +149,20 @@ describe("a move on web and desktop", () => {
     expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
   });
 });
+
+it("keeps a phone conversation in focus when a moderator moves a minimized room", async () => {
+  const previous = useUIStore.getState();
+  useUIStore.setState({ ...useUIStore.getInitialState(), singleConversation: true });
+  try {
+    const ui = useUIStore.getState();
+    ui.openTab("vc-old", "voice", "Before");
+    ui.openTab("conversation", "dm", "Friend");
+    followVoiceMove({ channelId: "vc-new", channelName: "After", serverId: "srv-voice" }, vi.fn());
+    await vi.waitFor(() => expect(openVoiceTabs()).toContain("vc-new"));
+    const panel = useUIStore.getState().panels[ui.activePanelId];
+    expect(panel.tabs.find((tab) => tab.id === panel.activeTabId)?.channelId).toBe("conversation");
+    expect(panel.tabs.find((tab) => tab.channelId === "vc-new")?.label).toBe("After");
+  } finally {
+    useUIStore.setState(previous);
+  }
+});

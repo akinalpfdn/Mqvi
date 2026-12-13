@@ -2,6 +2,7 @@
 
 import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { isElectron } from "../../utils/constants";
 import { isUnseenMention } from "../../utils/unseenMention";
 import { useChatContext, type ChatMessage } from "../../hooks/useChatContext";
 import { useBlockStore } from "../../stores/blockStore";
@@ -9,8 +10,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { useUIStore } from "../../stores/uiStore";
 import { liveMessages } from "../../stores/shared/liveMessages";
 import { usePhoneReading } from "./usePhoneReading";
-import { animatePhoneSend } from "./phoneSendMotion";
-import { useActiveMembers } from "../../stores/memberStore";
+import { animateBubbleSend } from "./bubbleSendMotion";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useOutboxStore, type PendingMessage } from "../../stores/outboxStore";
 import { MessageSkeleton } from "../shared/Skeleton";
@@ -74,6 +74,7 @@ function ConversationRows({ visit }: { visit: string }) {
     mode,
     channelId,
     channelName,
+    members,
     messages,
     isLoading,
     isLoadingMore,
@@ -85,12 +86,14 @@ function ConversationRows({ visit }: { visit: string }) {
   } = useChatContext();
 
   const currentUser = useAuthStore((s) => s.user);
-  const bubbles = useUIStore((s) => s.singleConversation) && mode !== "voice";
+  // The desktop renderer shares bubble presentation, but keeps its own reading and navigation.
+  const electron = isElectron();
+  const phone = useUIStore((s) => s.singleConversation) && !electron;
+  const bubbles = phone || electron;
   const clock = useMemo(() => new Intl.DateTimeFormat(i18n?.language, {
     hour: "2-digit", minute: "2-digit",
   }), [i18n?.language]);
-  const members = useActiveMembers();
-  const queued = useOutboxStore((s) => s.pendingByConversation[channelId]) ?? NO_PENDING;
+  const queued = useOutboxStore((s) => mode === "voice" ? undefined : s.pendingByConversation[channelId]) ?? NO_PENDING;
   // A pending send whose stored copy is already here is drawn once, as the stored message: both
   // would share one row key (rowKey), and React would mix the two rows up.
   const pending = useMemo(() => {
@@ -121,7 +124,7 @@ function ConversationRows({ visit }: { visit: string }) {
     [blockedUserIds, revealedIds],
   );
 
-  if (!bubbles && scrollToMessageId && blockedUserIds.length && !revealedIds.has(scrollToMessageId)) {
+  if (!phone && scrollToMessageId && blockedUserIds.length && !revealedIds.has(scrollToMessageId)) {
     const target = messages.find((m) => m.id === scrollToMessageId);
     if (target && isHidden(target)) setRevealedIds(new Set([...revealedIds, target.id]));
   }
@@ -154,7 +157,7 @@ function ConversationRows({ visit }: { visit: string }) {
     return fetchOlderMessages();
   }, [fetchOlderMessages]);
   const { measure, incoming, controls, navigating } = usePhoneReading({
-    enabled: bubbles, list: scrollRef, sticky: stickToBottomRef, previousTop: prevScrollTopRef, loadOlder,
+    enabled: phone, list: scrollRef, sticky: stickToBottomRef, previousTop: prevScrollTopRef, loadOlder,
   });
 
   // A nonce follows the same row through retry, REST confirmation and WS echo.
@@ -180,9 +183,9 @@ function ConversationRows({ visit }: { visit: string }) {
       const body = document.getElementById("msg-" + msg.id)?.querySelector<HTMLElement>(".msg-body");
       if (!body?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) continue;
       const own = msg.user_id === currentUser?.id;
-      if (own && pendingByMessageId.has(msg.id) && contentRef.current) {
+      if (own && (mode === "voice" || pendingByMessageId.has(msg.id)) && contentRef.current) {
         stopFlight.current?.();
-        stopFlight.current = animatePhoneSend(body, contentRef.current, () => { stopFlight.current = undefined; });
+        stopFlight.current = animateBubbleSend(body, contentRef.current, () => { stopFlight.current = undefined; });
         if (stopFlight.current) continue;
       }
       body.animate([
@@ -190,9 +193,9 @@ function ConversationRows({ visit }: { visit: string }) {
         { opacity: 1, transform: "none" },
       ], { duration: 205, easing: "cubic-bezier(.2,.8,.25,1)" });
     }
-    incoming(received);
+    if (phone) incoming(received);
     seen.current = visited;
-  }, [bubbles, channelId, rows, pendingByMessageId, currentUser?.id, isHidden, incoming]);
+  }, [bubbles, phone, mode, channelId, rows, pendingByMessageId, currentUser?.id, isHidden, incoming]);
 
   function scrollToBottom() {
     if (scrollRef.current) {
@@ -201,6 +204,7 @@ function ConversationRows({ visit }: { visit: string }) {
   }
 
   // ─── Mention Navigation State ───
+  const [seenInRoom, setSeenInRoom] = useState<Set<string>>(() => new Set());
   const lastMentionSeen = useReadStateStore((s) => s.lastMentionSeen[channelId]);
   const markMentionSeen = useReadStateStore((s) => s.markMentionSeen);
 
@@ -213,10 +217,11 @@ function ConversationRows({ visit }: { visit: string }) {
 
     const ids: string[] = [];
     for (const msg of messages) {
-      if (isUnseenMention(msg, currentUser.id, myRoleIds, blockedUserIds, lastMentionSeen)) ids.push(msg.id);
+      if (mode === "voice" && seenInRoom.has(msg.id)) continue;
+      if (isUnseenMention(msg, currentUser.id, myRoleIds, blockedUserIds, mode === "voice" ? undefined : lastMentionSeen)) ids.push(msg.id);
     }
     return ids;
-  }, [messages, currentUser, members, lastMentionSeen, blockedUserIds]);
+  }, [messages, currentUser, members, lastMentionSeen, blockedUserIds, mode, seenInRoom]);
 
   const mentionCount = mentionMessageIds.length;
 
@@ -225,10 +230,11 @@ function ConversationRows({ visit }: { visit: string }) {
     const msgId = mentionMessageIds[0];
     const msg = messages.find((m) => m.id === msgId);
 
-    // Advance the watermark — server-persisted, survives hard refresh
-    if (msg) markMentionSeen(channelId, msgId, msg.created_at);
+    // Voice chat never writes to the persistent channel read state.
+    if (mode === "voice") setSeenInRoom((seen) => new Set(seen).add(msgId));
+    else if (msg) markMentionSeen(channelId, msgId, msg.created_at);
 
-    if (bubbles) return setScrollToMessageId(msgId);
+    if (phone) return setScrollToMessageId(msgId);
     const el = document.getElementById(`msg-${msgId}`);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -313,7 +319,7 @@ function ConversationRows({ visit }: { visit: string }) {
       }
       prevMessageCountRef.current = rows.length;
       prevScrollTopRef.current = scrollRef.current.scrollTop;
-      if (bubbles) measure(scrollRef.current);
+      if (phone) measure(scrollRef.current);
     }
   });
   useLayoutEffect(() => {
@@ -335,7 +341,7 @@ function ConversationRows({ visit }: { visit: string }) {
 
   /** Scroll-to-message effect — triggered when reply preview is clicked. */
   useEffect(() => {
-    if (bubbles || !scrollToMessageId) return;
+    if (phone || !scrollToMessageId) return;
 
     const el = document.getElementById(`msg-${scrollToMessageId}`);
     if (el) {
@@ -349,7 +355,7 @@ function ConversationRows({ visit }: { visit: string }) {
     }
 
     setScrollToMessageId(null);
-  }, [bubbles, scrollToMessageId, setScrollToMessageId, messages, isHidden]);
+  }, [phone, scrollToMessageId, setScrollToMessageId, messages, isHidden]);
 
   /** Scroll handler — direction-based intent tracking + persist position + infinite scroll. */
   const handleScroll = useCallback(() => {
@@ -372,9 +378,9 @@ function ConversationRows({ visit }: { visit: string }) {
       scrollPositions.set(visit, scrollTop);
     }
 
-    if (bubbles) measure(scrollRef.current);
+    if (phone) measure(scrollRef.current);
     if (!navigating && scrollTop < 100 && hasMore && !isLoadingMore && channelId) {
-      if (bubbles) {
+      if (phone) {
         void loadOlder();
         return;
       }
@@ -386,7 +392,7 @@ function ConversationRows({ visit }: { visit: string }) {
         }
       });
     }
-  }, [bubbles, hasMore, isLoadingMore, channelId, fetchOlderMessages, visit, measure, loadOlder, navigating]);
+  }, [phone, hasMore, isLoadingMore, channelId, fetchOlderMessages, visit, measure, loadOlder, navigating]);
 
   /** Compact mode for consecutive messages from same author within 5min. Replies always show full header. */
   function isCompact(index: number): boolean {
@@ -488,7 +494,7 @@ function ConversationRows({ visit }: { visit: string }) {
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className={bubbles ? "messages-scroll phone-bubbles" : "messages-scroll"}
+        className={bubbles ? `messages-scroll chat-bubbles ${electron ? "electron-bubbles" : "phone-bubbles"}` : "messages-scroll"}
         data-mode={bubbles ? mode : undefined}
       >
         {/* Loading more indicator */}

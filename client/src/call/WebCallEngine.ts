@@ -779,6 +779,7 @@ export class WebCallEngine implements CallMediaEngine {
 
     pc.onconnectionstatechange = () => {
       if (!isCurrent()) return;
+      this.events.onConnectionState?.(pc.connectionState);
       this.recovery.handleState(pc.connectionState);
     };
 

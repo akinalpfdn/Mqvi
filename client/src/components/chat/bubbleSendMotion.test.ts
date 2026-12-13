@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { animatePhoneSend } from "./phoneSendMotion";
+import { animateBubbleSend } from "./bubbleSendMotion";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -7,11 +7,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("moves only the composed text, from the field width to the measured bubble, then releases the row", () => {
+it.each(["input-area", "input-area phone-composer"])("moves only the composed text in %s, from the field width to the measured bubble, then releases the row", (composer) => {
   vi.useFakeTimers();
   const chat = document.createElement("div");
   chat.className = "chat-area";
-  chat.innerHTML = '<div class="phone-composer"><textarea></textarea></div><div class="msg-body"><div class="msg-text">hello<span class="bubble-stamp">09:30</span></div></div>';
+  chat.innerHTML = `<div class="${composer}"><div class="input-box"><textarea></textarea></div></div><div class="msg-body"><div class="msg-text">hello<span class="bubble-stamp">09:30</span></div></div>`;
   document.body.append(chat);
   const body = chat.querySelector<HTMLElement>(".msg-body")!;
   Object.defineProperty(body, "offsetWidth", { value: 90 });
@@ -23,7 +23,7 @@ it("moves only the composed text, from the field width to the measured bubble, t
   Object.defineProperty(HTMLElement.prototype, "animate", { value: animate, configurable: true });
   try {
     const done = vi.fn();
-    animatePhoneSend(body, chat, done);
+    animateBubbleSend(body, chat, done);
     expect(body).toHaveAttribute("data-sending");
     vi.advanceTimersToNextFrame();
     expect(chat.querySelector(".bubble-flight")?.textContent).toBe("hello");
@@ -38,7 +38,7 @@ it("moves only the composed text, from the field width to the measured bubble, t
     expect(chat.querySelector(".bubble-flight")).toBeNull();
     expect(body).not.toHaveAttribute("data-sending");
 
-    const cancel = animatePhoneSend(body, chat, done);
+    const cancel = animateBubbleSend(body, chat, done);
     cancel?.();
     vi.advanceTimersToNextFrame();
     expect(animate).toHaveBeenCalledOnce();

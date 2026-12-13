@@ -10,14 +10,19 @@ import (
 // VoiceMessage — ephemeral chat tied to an active voice channel session.
 // All rows for a channel are deleted when the last participant leaves.
 type VoiceMessage struct {
-	ID          string                   `json:"id"`
-	ChannelID   string                   `json:"channel_id"`
-	UserID      string                   `json:"user_id"`
-	Content     *string                  `json:"content"`
-	EditedAt    *time.Time               `json:"edited_at"`
-	CreatedAt   time.Time                `json:"created_at"`
-	Author      *User                    `json:"author,omitempty"`
-	Attachments []VoiceMessageAttachment `json:"attachments,omitempty"`
+	SessionStart      int64                    `json:"-"`
+	Sequence          int64                    `json:"-"`
+	ReplyToID         *string                  `json:"reply_to_id,omitempty"`
+	ReferencedMessage *MessageReference        `json:"referenced_message,omitempty"`
+	Reactions         []ReactionGroup          `json:"reactions,omitempty"`
+	ID                string                   `json:"id"`
+	ChannelID         string                   `json:"channel_id"`
+	UserID            string                   `json:"user_id"`
+	Content           *string                  `json:"content"`
+	EditedAt          *time.Time               `json:"edited_at"`
+	CreatedAt         time.Time                `json:"created_at"`
+	Author            *User                    `json:"author,omitempty"`
+	Attachments       []VoiceMessageAttachment `json:"attachments,omitempty"`
 }
 
 type VoiceMessageAttachment struct {
@@ -30,8 +35,9 @@ type VoiceMessageAttachment struct {
 }
 
 type CreateVoiceMessageRequest struct {
-	Content  string `json:"content"`
-	HasFiles bool   `json:"-"`
+	ReplyToID *string `json:"reply_to_id,omitempty"`
+	Content   string  `json:"content"`
+	HasFiles  bool    `json:"-"`
 }
 
 func (r *CreateVoiceMessageRequest) Validate() error {

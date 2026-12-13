@@ -16,6 +16,7 @@ type Event struct {
 // Client -> Server
 const (
 	OpHeartbeat      = "heartbeat"
+	OpVoiceTyping    = "voice_typing"
 	OpTyping         = "typing"
 	OpPresenceUpdate = "presence_update"
 )
@@ -98,6 +99,7 @@ const (
 	OpVoiceChannelTimerStart      = "voice_channel_timer_start" // first user joined → call started
 	OpVoiceChannelTimerStop       = "voice_channel_timer_stop"  // last user left → call ended
 	OpVoiceMessageCreate          = "voice_message_create"      // ephemeral voice chat message sent
+	OpVoiceReactionUpdate         = "voice_reaction_update"
 	OpVoiceMessageUpdate          = "voice_message_update"      // ephemeral voice chat message edited
 	OpVoiceMessageDelete          = "voice_message_delete"      // ephemeral voice chat message deleted
 	OpScreenShareViewerUpdate     = "screen_share_viewer_update"

@@ -232,9 +232,9 @@ func TestVoiceChat_ClosedToAUserWhoseJoinWasRefused(t *testing.T) {
 	_ = join(svc, "outsider", "vc")
 
 	f := dbtest.New(t)
-	chat := NewVoiceMessageService(repository.NewSQLiteVoiceMessageRepo(f.DB), svc, &testutil.MockBroadcaster{}, &testutil.MockFileURLSigner{}, &testutil.MockFileDeleter{})
+	chat := NewVoiceMessageService(repository.NewSQLiteVoiceMessageRepo(f.DB), svc, &testutil.MockBroadcaster{}, &testutil.MockFileURLSigner{}, &testutil.MockFileDeleter{}, grants{}.resolver())
 
-	if _, err := chat.List(context.Background(), "outsider", "vc", 50); !errors.Is(err, pkg.ErrForbidden) {
+	if _, err := chat.List(context.Background(), "outsider", "vc", 0, 50); !errors.Is(err, pkg.ErrForbidden) {
 		t.Fatalf("err = %v, want ErrForbidden — voice chat history readable after a refused join", err)
 	}
 }

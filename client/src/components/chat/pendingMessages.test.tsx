@@ -30,7 +30,7 @@ const discardPending = vi.fn();
 function contextValue(messages: ChatMessage[], isLoading = false): ChatContextValue {
   // Only the fields MessageList and PendingMessageStatus read; the rest is never touched.
   return {
-    mode: "channel", channelId: "c1", channelName: "general", messages,
+    mode: "channel", channelId: "c1", channelName: "general", messages, members: [],
     isLoading, isLoadingMore: false, hasMore: false, scrollToMessageId: null,
     fetchMessages: vi.fn(async () => {}), fetchOlderMessages: vi.fn(async () => {}),
     setScrollToMessageId: vi.fn(), retryPending, discardPending,

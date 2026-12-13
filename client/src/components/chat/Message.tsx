@@ -7,7 +7,7 @@ import { mentionsToText } from "../../utils/mentions";
 import { useAuthStore } from "../../stores/authStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useChatContext, type ChatMessage } from "../../hooks/useChatContext";
-import { copyToClipboard } from "../../utils/constants";
+import { copyToClipboard, isElectron } from "../../utils/constants";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useContextMenu } from "../../hooks/useContextMenu";
 import { useIsMobile } from "../../hooks/useMediaQuery";
@@ -33,7 +33,7 @@ import { deliveryState } from "../../utils/deliveryState";
 import ReportModal from "../shared/ReportModal";
 import { REPORT_EXCERPT_MAX } from "../../api/report";
 import { useUserBadges } from "../../hooks/useUserBadges";
-import { useActiveRoles } from "../../stores/roleStore";
+import { useRolesForServer } from "../../stores/roleStore";
 import type { PendingMessage } from "../../stores/outboxStore";
 import type { MemberWithRoles, User } from "../../types";
 
@@ -47,7 +47,7 @@ type MessageProps = {
   message: ChatMessage;
   /** Consecutive message from same author? (compact mode) */
   isCompact: boolean;
-  /** Only phone DM and text channels put a short time beside the content. */
+  /** Bubble layouts put a short time beside the content. */
   bubbleTime?: string;
   /**
    * Set while the server has not confirmed this message. It has no server id yet, so every action
@@ -94,6 +94,8 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
   // ChatContext — abstracts channel vs DM store differences
   const {
     mode,
+    serverId,
+    supportsRepliesAndReactions = true,
     editMessage,
     deleteMessage,
     toggleReaction,
@@ -108,8 +110,9 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
     members,
   } = useChatContext();
 
-  const roles = useActiveRoles();
-  const isMobile = useIsMobile();
+  const roles = useRolesForServer(serverId);
+  const electron = isElectron();
+  const isMobile = useIsMobile() && !electron;
   const isTouch = useIsTouch();
   const confirm = useConfirm();
   const { menuState, openMenu, closeMenu } = useContextMenu();
@@ -142,7 +145,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
   const roleType = getRoleType(member);
   const roleColor = getHighestRoleColor(member);
 
-  const showIdentity = !bubbleTime || (!isCompact && !isOwner && (mode === "channel" || !!message.author?.deleted_at));
+  const showIdentity = !bubbleTime || (!isCompact && !isOwner && (mode !== "dm" || !!message.author?.deleted_at));
   const userBadges = useUserBadges(message.user_id, showIdentity);
 
   const isPinned = isMessagePinned(message.id);
@@ -322,8 +325,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
   function handleContextMenu(e: React.MouseEvent) {
     const items: ContextMenuItem[] = [];
 
-    // Reply / Reactions / Pin — not available in voice chat MVP
-    if (mode !== "voice") {
+    if (supportsRepliesAndReactions) {
       items.push({
         label: t("replyMessage"),
         onClick: handleReply,
@@ -342,7 +344,6 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
       },
     });
 
-    // Pin/Unpin — requires ManageMessages, not in voice chat MVP
     if (mode !== "voice" && canManageMessages) {
       items.push({
         label: isPinned ? t("unpinMessage") : t("pinMessage"),
@@ -397,7 +398,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
     useCallback(() => setMobileActionsOpen(true), []),
     { delay: 500 }
   );
-  const swipeEnabled = !!bubbleTime && canSend && !pending && !isEditing;
+  const swipeEnabled = !!bubbleTime && !electron && supportsRepliesAndReactions && canSend && !pending && !isEditing;
   const swipeHandlers = useSwipeReply(swipeEnabled, longPressHandlers, handleReply);
 
   // Tombstone/soft-deleted authors render as "[deleted user]" — protects privacy
@@ -554,7 +555,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
   return (
     <div className={msgClass} {...interactions}>
       <div className="msg-row">
-        {/* Channel bubbles keep an avatar on the first row. Desktop follows the column width. */}
+        {/* Group conversations show the author on the first bubble in a run. */}
         {showIdentity && <div className="msg-avatar">
           <button className="msg-avatar-btn" onClick={openProfileCard} aria-label={displayName} disabled={isAuthorDeleted}>
             <Avatar
@@ -646,9 +647,11 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
           {/* Content */}
           {isEditing ? (
             <div className="msg-edit-area">
-              {editMentionQuery !== null && mode === "channel" && (
+              {editMentionQuery !== null && mode !== "dm" && (
                 <MentionAutocomplete
                   query={editMentionQuery}
+                  serverId={serverId}
+                  participants={mode === "voice" ? members : undefined}
                   onSelect={handleEditMentionSelect}
                   onClose={() => { setEditMentionQuery(null); editMentionStartRef.current = -1; }}
                 />
@@ -743,8 +746,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
 
           {pending && <PendingMessageStatus pending={pending} />}
 
-          {/* Reactions — voice chat MVP has no reactions */}
-          {mode !== "voice" && !pending && (
+          {supportsRepliesAndReactions && !pending && (
             <MessageReactions
               message={message}
               pickerSource={pickerSource}
@@ -755,7 +757,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
           )}
         </div>
 
-        {!bubbleTime && !isEditing && !pending && (
+        {(!bubbleTime || electron) && !isEditing && !pending && (
           <MessageHoverActions
             isOwner={isOwner}
             isPinned={isPinned}
@@ -773,8 +775,8 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
             onDelete={handleDelete}
             onReport={() => setReportOpen(true)}
             showReport={canReport}
-            showReply={mode !== "voice"}
-            showReactions={mode !== "voice"}
+            showReply={supportsRepliesAndReactions}
+            showReactions={supportsRepliesAndReactions}
             showPin={mode !== "voice"}
           />
         )}
@@ -789,8 +791,8 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
           isOpen={mobileActionsOpen}
           onClose={() => setMobileActionsOpen(false)}
           message={message}
-          onReply={canSend ? handleReply : undefined}
-          onPinToggle={handlePinToggle}
+          onReply={canSend && supportsRepliesAndReactions ? handleReply : undefined}
+          onPinToggle={mode === "voice" ? undefined : handlePinToggle}
           onEdit={() => {
             setEditContent(message.content ?? "");
             setIsEditing(true);
@@ -798,7 +800,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
           onDelete={handleDelete}
           onReport={() => setReportOpen(true)}
           canReport={canReport}
-          onReaction={handleReaction}
+          onReaction={supportsRepliesAndReactions ? handleReaction : undefined}
           onCopy={() => {
             if (message.content) copyToClipboard(message.content);
           }}

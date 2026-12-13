@@ -1,6 +1,6 @@
 import { useRef, type TouchEvent } from "react";
 import type { LongPressHandlers } from "../../hooks/useLongPress";
-import { hasBackLayer } from "../../utils/backStack";
+import { BackPriority, hasBackLayer } from "../../utils/backStack";
 
 type Pull = { x: number; y: number; body: HTMLElement; distance: number; moving: boolean };
 
@@ -21,7 +21,7 @@ export function useSwipeReply(enabled: boolean, hold: LongPressHandlers, reply: 
     if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       body.animate?.([{ translate: distance + "px" }, { translate: "0px" }], { duration: 160, easing: "ease-out" });
     }
-    if (commit && enabled && distance >= THRESHOLD && !hasBackLayer()) reply();
+    if (commit && enabled && distance >= THRESHOLD && !hasBackLayer(BackPriority.Layer)) reply();
   }
 
   function cancel() {
@@ -31,7 +31,7 @@ export function useSwipeReply(enabled: boolean, hold: LongPressHandlers, reply: 
 
   function start(e: TouchEvent<HTMLElement>) {
     cancel();
-    if (!enabled || e.touches.length !== 1 || hasBackLayer()) return;
+    if (!enabled || e.touches.length !== 1 || hasBackLayer(BackPriority.Layer)) return;
     const target = e.target;
     if (!(target instanceof Element) || !e.currentTarget.contains(target) ||
         target.closest('input, textarea, audio, video, [role="slider"], .msg-reactions, .msg-edit-area')) return;
@@ -47,7 +47,7 @@ export function useSwipeReply(enabled: boolean, hold: LongPressHandlers, reply: 
     if (e.touches.length !== 1) return cancel();
     hold.onTouchMove(e);
     // A long press may have opened the sheet. Let it consume the finger lift.
-    if (hasBackLayer()) return finish(false);
+    if (hasBackLayer(BackPriority.Layer)) return finish(false);
     const drag = pull.current;
     if (!drag) return;
     const dx = e.touches[0].clientX - drag.x;

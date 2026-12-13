@@ -25,6 +25,7 @@
   "welcomeChannel": "Welcome to #{{channel}}!",
   "channelStart": "This is the start of the #{{channel}} channel.",
   "welcomeVoice": "{{channel}} voice chat",
+  "voiceChatFailed": "Could not update the voice chat. Try again.",
   "voiceStart": "Messages here disappear when the last person leaves the voice channel.",
   "today": "Today",
   "yesterday": "Yesterday",

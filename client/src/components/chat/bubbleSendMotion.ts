@@ -3,9 +3,9 @@
  * flow throughout so scroll anchoring, confirmation and delivery share one node.
  * The temporary surface sits above the clipped viewport, inside this chat only.
  */
-export function animatePhoneSend(body: HTMLElement, stack: HTMLElement, onDone: () => void): (() => void) | undefined {
+export function animateBubbleSend(body: HTMLElement, stack: HTMLElement, onDone: () => void): (() => void) | undefined {
   const chat = body.closest<HTMLElement>(".chat-area");
-  const field = chat?.querySelector<HTMLTextAreaElement>(".phone-composer textarea");
+  const field = chat?.querySelector<HTMLTextAreaElement>(".input-area .input-box > textarea");
   const text = body.querySelector<HTMLElement>(".msg-text");
   if (!chat || !field || !text || !text.textContent || body.querySelector(".msg-attachments, .msg-gif-embed")) return;
   const from = field.getBoundingClientRect();

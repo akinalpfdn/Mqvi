@@ -9,6 +9,8 @@
 
 import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { handleBack, hasBackLayer } from "../../utils/backStack";
+import { RoomStatus } from "./CallStatus";
 import { useUIStore, type Tab } from "../../stores/uiStore";
 import { useMobileStore } from "../../stores/mobileStore";
 import { useIsMobile } from "../../hooks/useMediaQuery";
@@ -97,6 +99,8 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   // On mobile, keep the bar mounted so the hamburger/members nav buttons stay accessible.
   if (panel.tabs.length === 0 && !dropHover && !isMobile) return null;
 
+  const active = panel.tabs.find((tab) => tab.id === panel.activeTabId);
+  const inCall = active?.type === "voice" || active?.type === "screen" || active?.type === "p2p";
   const isActivePanel = activePanelId === panelId;
   let barClass = "panel-tab-bar";
   if (isActivePanel) barClass += " active-panel";
@@ -116,10 +120,13 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   return (
     <div className={barClass} {...dragHandlers}>
       {isMobile && phone && panel.activeTabId && (
-        <button className="panel-tab-nav-btn" data-tour="menu" aria-label={t("back")}
-          onClick={() => panel.activeTabId && backFromMobileTab(panel.activeTabId)}>
+        <button className="panel-tab-nav-btn" data-tour="menu" aria-label={inCall ? t("voice:minimize") : t("back")}
+          onClick={() => {
+            if (inCall && hasBackLayer()) handleBack();
+            else if (panel.activeTabId) backFromMobileTab(panel.activeTabId);
+          }}>
           <svg className="phone-back-icon" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m15 5-7 7 7 7" />
+            <path d={inCall ? "m5 9 7 7 7-7" : "m15 5-7 7 7 7"} />
           </svg>
         </button>
       )}
@@ -138,10 +145,10 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
         </button>
       )}
 
-      {isMobile && <MobileTitle tab={panel.tabs.find((tab) => tab.id === panel.activeTabId)} />}
+      {isMobile && <MobileTitle tab={active} />}
 
       {/* Mobile-only: members drawer toggle. Not in a DM, which has no server members. */}
-      {isMobile && panel.tabs.find((tab) => tab.id === panel.activeTabId)?.type !== "dm" && (
+      {isMobile && active?.type !== "dm" && active?.type !== "p2p" && (
         <button
           className="panel-tab-nav-btn"
           onClick={rightDrawerOpen ? closeRightDrawer : openRightDrawer}
@@ -278,7 +285,16 @@ function MobileTitle({ tab }: { tab: Tab | undefined }) {
   const otherUser = useDMStore((s) =>
     tab?.type === "dm" ? s.channels.find((c) => c.id === tab.channelId)?.other_user : undefined
   );
+  const phone = useUIStore((s) => s.singleConversation);
   if (!tab) return <span className="panel-tab-title" />;
+  if (phone && (tab.type === "voice" || tab.type === "screen")) {
+    return <span className="panel-tab-title">
+      <span className="ocb-info">
+        <span className="panel-tab-title-label" dir="auto">{tab.label}</span>
+        <span className="ocb-status"><RoomStatus channelId={tab.channelId} /></span>
+      </span>
+    </span>;
+  }
   return (
     <span className="panel-tab-title">
       {otherUser ? (

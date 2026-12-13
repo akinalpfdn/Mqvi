@@ -62,7 +62,7 @@ const soundIds = () => useSoundboardStore.getState().sounds.map((s) => s.id);
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useVoiceMessageStore.setState({ messagesByChannel: { vc1: [vmsg("m1")] } });
+  useVoiceMessageStore.setState({ messagesByChannel: { vc1: [vmsg("m1")] }, sessions: {} });
   useSoundboardStore.setState({ sounds: [sound("s-a")] });
 });
 
@@ -196,5 +196,34 @@ describe("the soundboard without the socket", () => {
     useSoundboardStore.getState().handleSoundDelete({ id: "s-a", server_id: "s1" });
 
     expect(soundIds()).toEqual([]);
+  });
+});
+
+describe("voice session snapshots", () => {
+  it("preserves arrivals, reactions and deletion of a quoted parent during the initial fetch", async () => {
+    const store = useVoiceMessageStore.getState();
+    const quote = { ...vmsg("m2"), reply_to_id: "m1", referenced_message: { id: "m1", content: "text", author: null } };
+    voiceApi.listVoiceMessages.mockResolvedValueOnce(ok({ messages: [vmsg("m1"), quote], before: "" }));
+    const request = store.load("vc1");
+    store.append(vmsg("m3"));
+    store.remove("vc1", "m1");
+    store.react("vc1", "m2", [{ emoji: "🔥", count: 1, users: ["u1"] }]);
+    expect(await request).toBe(true);
+    const messages = useVoiceMessageStore.getState().messagesByChannel.vc1;
+    expect(messages.map((m) => m.id)).toEqual(["m2", "m3"]);
+    expect(messages[0].referenced_message).toBeNull();
+    expect(messages[0].reactions?.[0].emoji).toBe("🔥");
+  });
+
+  it("does not let an old fetch or send recreate a wiped conversation", async () => {
+    const store = useVoiceMessageStore.getState();
+    voiceApi.listVoiceMessages.mockResolvedValueOnce(ok([vmsg("m1")]));
+    voiceApi.sendVoiceMessage.mockResolvedValueOnce(ok(vmsg("m2")));
+    const request = store.load("vc1");
+    const send = store.send("vc1", "late");
+    store.wipeChannel("vc1");
+    expect(await request).toBe(false);
+    expect(await send).toBe(false);
+    expect(useVoiceMessageStore.getState().messagesByChannel.vc1).toBeUndefined();
   });
 });

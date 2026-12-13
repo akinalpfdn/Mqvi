@@ -80,7 +80,7 @@ type UIState = {
   ) => void;
 
   // Tab actions
-  openTab: (channelId: string, type: TabType, label: string, serverInfo?: TabServerInfo) => void;
+  openTab: (channelId: string, type: TabType, label: string, serverInfo?: TabServerInfo, mode?: "backgroundVoice") => void;
   closeTab: (panelId: string, tabId: string) => void;
   setActiveTab: (panelId: string, tabId: string) => void;
 
@@ -417,12 +417,14 @@ export const useUIStore = create<UIState>((set, get) => ({
     set(get().singleConversation ? keepOneConversation(restored, conversationToKeep(restored)) : capConversations(restored));
   },
 
-  openTab(channelId, type, label, serverInfo) {
+  openTab(channelId, type, label, serverInfo, mode) {
     const state = get();
+    const background = state.singleConversation && type === "voice" && mode === "backgroundVoice";
 
     // Channel already open — focus it
     const existing = findTabAcrossPanels(state.panels, channelId);
     if (existing) {
+      if (background) return;
       const focused: TabLayout = {
         layout: state.layout,
         activePanelId: existing.panelId,
@@ -456,7 +458,7 @@ export const useUIStore = create<UIState>((set, get) => ({
         [panel.id]: {
           ...panel,
           tabs: [...panel.tabs, newTab],
-          activeTabId: newTab.id,
+          activeTabId: background ? panel.activeTabId : newTab.id,
         },
       },
     };

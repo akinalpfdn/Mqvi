@@ -21,6 +21,7 @@
   "welcomeChannel": "#{{channel}} kanalına hoş geldiniz!",
   "channelStart": "Bu, #{{channel}} kanalının başlangıcıdır.",
   "welcomeVoice": "{{channel}} ses sohbeti",
+  "voiceChatFailed": "Ses odası sohbeti güncellenemedi. Tekrar dene.",
   "voiceStart": "Buradaki mesajlar son kişi ses kanalından çıkınca silinir.",
   "playAudio": "Sesi oynat",
   "pauseAudio": "Sesi duraklat",

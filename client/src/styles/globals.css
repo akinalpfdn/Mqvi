@@ -2633,8 +2633,9 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* Side-by-side split: voice on the left, ephemeral chat on the right */
 .voice-room.split { flex-direction:row; }
 .voice-room.split .voice-room-content { flex:1 1 50%; }
+.voice-room-chat .search-panel { max-width:100%; }
 .voice-room-chat { flex:1 1 50%;min-width:0;min-height:0;display:flex;flex-direction:column;border-left:1px solid var(--b1); }
-/* Phone: the chat as a full-height panel over the room, sliding up (MobileVoiceChat). */
+/* Phone: the chat as a full-height panel over the room, sliding up (VoiceChatPanel). */
 .voice-room { position:relative; }
 .vr-mobile-chat { position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;min-height:0;background:transparent;animation:vrChatIn .22s cubic-bezier(.22,1,.36,1); }
 /* No card behind the phone's voice chat, like every other chat (user, 2026-12-10): the room under it
@@ -3882,7 +3883,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   .ch-tree-cat-add { opacity: 1 !important; }
 
   /* Message hover actions — hidden on mobile (use long-press) */
-  .msg-hover-actions { display: none !important; }
+  .messages-scroll:not(.electron-bubbles) .msg-hover-actions { display: none !important; }
 
   /* Scrollbar — mobilde native */
   ::-webkit-scrollbar { display: none; }

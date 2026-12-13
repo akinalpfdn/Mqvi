@@ -7,14 +7,16 @@ import (
 )
 
 // VoiceMessageRepository — ephemeral chat for active voice channel sessions.
-// DeleteByChannel returns the IDs that were wiped so the caller can clean up files on disk.
 type VoiceMessageRepository interface {
 	Create(ctx context.Context, message *models.VoiceMessage) error
 	GetByID(ctx context.Context, id string) (*models.VoiceMessage, error)
-	GetByChannelID(ctx context.Context, channelID string, limit int) ([]models.VoiceMessage, error)
+	GetByChannelID(ctx context.Context, channelID string, session, before int64, limit int) ([]models.VoiceMessage, error)
 	UpdateContent(ctx context.Context, id, content string) error
 	Delete(ctx context.Context, id string) error
-	DeleteByChannel(ctx context.Context, channelID string) ([]string, error)
+	DeleteByChannel(ctx context.Context, channelID string, session int64) error
+	AttachmentURLs(ctx context.Context, channelID string, session int64) ([]string, error)
+	SetReaction(ctx context.Context, messageID, userID, emoji string, active bool) error
+	Reactions(ctx context.Context, messageIDs []string) (map[string][]models.ReactionGroup, error)
 
 	CreateAttachment(ctx context.Context, attachment *models.VoiceMessageAttachment) error
 	GetAttachmentsByMessageIDs(ctx context.Context, messageIDs []string) (map[string][]models.VoiceMessageAttachment, error)

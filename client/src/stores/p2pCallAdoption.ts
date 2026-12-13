@@ -4,6 +4,7 @@
  * asks the server to hand it the call, instead of hanging up a healthy call.
  */
 
+import { callClock } from "./shared/callClock";
 import type { StoreApi } from "zustand";
 
 import { NativeP2PCall } from "../native/nativeP2PCall";
@@ -59,8 +60,7 @@ export function createAdoptionSlice(
         isVideoOn: candidate.videoEnabled,
         cameraFacing: candidate.facing,
         remoteVolume: candidate.volume,
-        callDuration: Number.isFinite(acceptedAt) ? Math.max(0, Math.floor((Date.now() - acceptedAt) / 1000)) : 0,
-        _durationInterval: setInterval(() => set((state) => ({ callDuration: state.callDuration + 1 })), 1000),
+        ...callClock(set, data.id, acceptedAt),
       });
       set(remoteVideo(get(), { remoteTrackVideo: candidate.remoteVideo }));
 

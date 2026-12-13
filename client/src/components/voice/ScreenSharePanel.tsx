@@ -18,6 +18,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import type { ShareEngine } from "../../utils/constants";
 import { useIsTouch } from "../../hooks/useMediaQuery";
+import { useBackHandler } from "../../hooks/useBackHandler";
 import { useCinemaMode } from "../../hooks/useCinemaMode";
 import { nativeStatsReader, trackStatsReader } from "../../hooks/useReceiverStats";
 import ScreenShareContextMenu from "./ScreenShareContextMenu";
@@ -48,6 +49,11 @@ function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePan
 
   const containerRef = useRef<HTMLDivElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  useBackHandler(() => {
+    if (document.fullscreenElement && document.fullscreenElement === containerRef.current) {
+      void document.exitFullscreen().catch((error) => console.warn("Could not exit fullscreen", error));
+    }
+  }, isFullscreen);
   const isTouch = useIsTouch();
   const { isCinema, enter: enterCinema, exit: exitCinema } = useCinemaMode(containerRef);
 

@@ -12,7 +12,7 @@ type MobileMessageActionsProps = {
   /** Reply handler */
   onReply?: () => void;
   /** Pin/unpin handler */
-  onPinToggle: () => void;
+  onPinToggle?: () => void;
   /** Edit handler — owner only */
   onEdit: () => void;
   /** Delete handler — owner or manage perms */
@@ -21,7 +21,7 @@ type MobileMessageActionsProps = {
   onReport: () => void;
   canReport: boolean;
   /** Emoji reaction handler */
-  onReaction: (emoji: string) => void;
+  onReaction?: (emoji: string) => void;
   /** Copy message content */
   onCopy: () => void;
   /** Permission: can manage messages */
@@ -64,7 +64,7 @@ function MobileMessageActions({
   return (
     <MobileBottomSheet isOpen={isOpen} onClose={onClose}>
       {/* Emoji quick-react bar */}
-      <div className="mobile-msg-emoji-bar">
+      {onReaction && <div className="mobile-msg-emoji-bar">
         {QUICK_EMOJIS.map((emoji) => (
           <button
             key={emoji}
@@ -74,7 +74,7 @@ function MobileMessageActions({
             {emoji}
           </button>
         ))}
-      </div>
+      </div>}
 
       {/* Action list */}
       <div className="mobile-bs-actions-list">
@@ -102,7 +102,7 @@ function MobileMessageActions({
         )}
 
         {/* Pin/Unpin — canManageMessages */}
-        {canManageMessages && (
+        {canManageMessages && onPinToggle && (
           <button className="mobile-bs-action" onClick={() => handleAction(onPinToggle)}>
             <span className="mobile-bs-action-icon">
               <svg width="18" height="18" viewBox="0 0 24 24" fill={isPinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

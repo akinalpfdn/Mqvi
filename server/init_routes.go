@@ -440,6 +440,7 @@ func initRoutes(
 	// Voice channel ephemeral chat — membership check (must be in voice) lives in the service
 	mux.Handle("GET /api/voice-channels/{channelId}/messages", auth(h.VoiceMessage.List))
 	mux.Handle("POST /api/voice-channels/{channelId}/messages", auth(h.VoiceMessage.Create))
+	mux.Handle("PUT /api/voice-channels/{channelId}/messages/{messageId}/reactions", auth(h.VoiceMessage.SetReaction))
 	mux.Handle("PATCH /api/voice-channels/{channelId}/messages/{messageId}", auth(h.VoiceMessage.Update))
 	mux.Handle("DELETE /api/voice-channels/{channelId}/messages/{messageId}", auth(h.VoiceMessage.Delete))
 
