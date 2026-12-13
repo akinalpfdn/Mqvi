@@ -2,7 +2,9 @@
 
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { useServerStore, toServerListItem } from "../../stores/serverStore";
+import { useServerStore } from "../../stores/serverStore";
+import { openMobileServer } from "../../stores/shared/mobileServer";
+import { useUIStore } from "../../stores/uiStore";
 import { useToastStore } from "../../stores/toastStore";
 import { resolveAssetUrl, getInviteUrl, copyToClipboard } from "../../utils/constants";
 import { getInvitePreview, type InvitePreview } from "../../api/invites";
@@ -44,12 +46,22 @@ function InviteCard({ code }: InviteCardProps) {
     addToast("success", t("inviteLinkCopied"));
   }
 
-  async function handleJoin() {
+  async function handleJoin(event: React.MouseEvent<HTMLButtonElement>) {
+    const ui = useUIStore.getState();
+    const phone = ui.singleConversation;
+    const source = ui.panels[ui.activePanelId]?.activeTabId;
     if (isJoining || joined || pending) return;
+    const button = event.currentTarget;
     setIsJoining(true);
 
     // Call API directly to parse error messages
     const res = await serversApi.joinServer(code);
+    if (!button.isConnected) {
+      if (res.success && res.data?.server && !res.data.pending) {
+        useServerStore.getState().acceptMembership(res.data.server, false);
+      }
+      return;
+    }
     if (res.success && res.data) {
       // Approval-required server — request queued, no membership yet.
       if (res.data.pending) {
@@ -60,14 +72,12 @@ function InviteCard({ code }: InviteCardProps) {
       }
       const server = res.data.server;
       if (server) {
-        const store = useServerStore.getState();
-        const exists = store.servers.some((s) => s.id === server.id);
-        if (!exists) {
-          useServerStore.setState((state) => ({
-            servers: [...state.servers, toServerListItem(server)],
-          }));
+        useServerStore.getState().acceptMembership(server, !phone);
+        const current = useUIStore.getState();
+        if (phone && current.singleConversation && source && current.panels[current.activePanelId]?.activeTabId === source) {
+          current.backFromMobileTab(source);
+          openMobileServer(server.id);
         }
-        useServerStore.setState({ activeServerId: server.id, activeServer: server });
         addToast("success", t("serverJoined"));
         setJoined(true);
       }

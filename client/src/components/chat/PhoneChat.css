@@ -190,8 +190,8 @@
 }
 .phone-bubbles[data-mode="channel"] [data-side="in"] .grouped .msg-body { max-width: min(100%, 34rem); }
 
-/* Horizontal movement on bubbles belongs to reply. Native media controls keep their gestures. */
-.phone-bubbles .msg-body:not(:has(input, audio, video, textarea)) { touch-action: pan-y pinch-zoom; }
+/* Horizontal movement on message rows belongs to reply. Native media controls keep their gestures. */
+.phone-bubbles .msg:not(:has(input, audio, video, textarea, [role="slider"])) { touch-action: pan-y pinch-zoom; }
 .bubble-reply-hint {
   display: none;
   position: absolute;

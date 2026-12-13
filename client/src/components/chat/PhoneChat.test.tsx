@@ -255,6 +255,18 @@ describe("phone conversation", () => {
     expect(setReplyingTo).toHaveBeenCalledOnce();
   });
 
+  it.each(["dm", "channel"] as const)("replies from the blank side of a short %s message row", (mode) => {
+    const setReplyingTo = vi.fn();
+    const incoming = message("short", { content: "ok" });
+    render(chat([incoming], { mode, setReplyingTo }));
+    const row = document.querySelector("#msg-short .msg-row")!;
+    fireEvent.touchStart(row, { touches: [{ clientX: 205, clientY: 160 }] });
+    fireEvent.touchMove(row, { touches: [{ clientX: 280, clientY: 164 }] });
+    expect(row.querySelector(".msg-body")).toHaveAttribute("data-reply-pull", "ready");
+    fireEvent.touchEnd(row, { touches: [] });
+    expect(setReplyingTo).toHaveBeenCalledWith(incoming);
+  });
+
   it("keeps a long press on the action sheet even if the finger moves before release", () => {
     vi.useFakeTimers();
     const setReplyingTo = vi.fn();

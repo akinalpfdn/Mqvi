@@ -2,6 +2,7 @@
 
 import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { isUnseenMention } from "../../utils/unseenMention";
 import { useChatContext, type ChatMessage } from "../../hooks/useChatContext";
 import { useBlockStore } from "../../stores/blockStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -212,21 +213,7 @@ function ConversationRows({ visit }: { visit: string }) {
 
     const ids: string[] = [];
     for (const msg of messages) {
-      if (blockedUserIds.includes(msg.user_id)) continue;
-      if (lastMentionSeen) {
-        if (msg.created_at < lastMentionSeen.at) continue;
-        if (msg.created_at === lastMentionSeen.at && msg.id <= lastMentionSeen.messageId) continue;
-      }
-
-      if (msg.mentions?.includes(currentUser.id)) {
-        ids.push(msg.id);
-        continue;
-      }
-      if (msg.role_mentions?.length && myRoleIds) {
-        if (msg.role_mentions.some((rid) => myRoleIds.has(rid))) {
-          ids.push(msg.id);
-        }
-      }
+      if (isUnseenMention(msg, currentUser.id, myRoleIds, blockedUserIds, lastMentionSeen)) ids.push(msg.id);
     }
     return ids;
   }, [messages, currentUser, members, lastMentionSeen, blockedUserIds]);

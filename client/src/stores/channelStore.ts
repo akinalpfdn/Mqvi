@@ -28,7 +28,7 @@ type ChannelState = {
   fetchChannels: (serverId?: string) => Promise<void>;
   /** A server's tree changed: refetch it if on screen, otherwise drop its cache so the next visit loads it fresh. */
   refreshServerChannels: (serverId?: string) => void;
-  selectChannel: (channelId: string) => void;
+  selectChannel: (channelId: string | null) => void;
 
   // ─── Channel Mute ───
   setMutedChannelsFromReady: (ids: string[]) => void;
@@ -52,7 +52,7 @@ type ChannelState = {
   // ─── WS Event Handlers ───
   handleChannelCreate: (channel: Channel) => void;
   handleChannelUpdate: (channel: Channel) => void;
-  handleChannelDelete: (channelId: string) => void;
+  handleChannelDelete: (channelId: string, serverId?: string) => void;
   handleCategoryCreate: (category: Category) => void;
   handleCategoryUpdate: (category: Category) => void;
   handleCategoryDelete: (categoryId: string) => void;
@@ -79,6 +79,19 @@ export function channelNameIn(categories: CategoryWithChannels[], channelId: str
     if (channel) return channel.name;
   }
   return undefined;
+}
+
+// A role update can remove a channel without a channel_delete event. Only a
+// definitive tree for the tab's server can invalidate it, never an offline miss.
+function reconcilePhoneTab(serverId: string, tree: CategoryWithChannels[]) {
+  const ui = useUIStore.getState();
+  if (!ui.singleConversation) return;
+  const panel = ui.panels[ui.activePanelId];
+  const tab = panel?.tabs.find((t) => t.id === panel.activeTabId);
+  if (!tab || tab.type !== "text" || tab.serverInfo?.serverId !== serverId) return;
+  if (!tree.some((group) => group.channels.some((ch) => ch.id === tab.channelId))) {
+    ui.closeTextTabByChannel(tab.channelId);
+  }
 }
 
 export const useChannelStore = create<ChannelState>((set, get) => ({
@@ -127,9 +140,13 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
         categoriesByServer: { ...state.categoriesByServer, [serverId]: res.data },
         ...(stillActive ? { categories: res.data, isLoading: false, selectedChannelId } : {}),
       });
+      reconcilePhoneTab(serverId, res.data);
     } else {
       const denied = res.httpStatus === 403 || res.httpStatus === 404;
-      if (denied) get().evictServerCache(serverId);
+      if (denied) {
+        get().evictServerCache(serverId);
+        reconcilePhoneTab(serverId, []);
+      }
       if (useServerStore.getState().activeServerId === serverId) {
         set({
           isLoading: false, failedServerId: serverId,
@@ -211,29 +228,40 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
     useUIStore.getState().updateTabLabel(channel.id, channel.name);
   },
 
-  handleChannelDelete: (channelId) => {
+  handleChannelDelete: (channelId, serverId) => {
     // The channel is gone server-side, so a LiveKit session in it has nothing to talk to. Also
     // previously WS-only, meaning the person who deleted it stayed connected until the echo.
     if (useVoiceStore.getState().currentVoiceChannelId === channelId) {
       useVoiceStore.getState().handleForceDisconnect();
     }
 
+    const ui = useUIStore.getState();
+    if (ui.singleConversation) {
+      ui.closeTextTabByChannel(channelId);
+      ui.closeVoiceTabs(channelId);
+    }
+    const active = useServerStore.getState().activeServerId;
+    const target = serverId ?? active;
+    if (target && target !== active) {
+      get().evictServerCache(target);
+      return;
+    }
     set((state) => {
       const categories = state.categories.map((cg) => ({
-        ...cg,
-        channels: cg.channels.filter((ch) => ch.id !== channelId),
+        ...cg, channels: cg.channels.filter((ch) => ch.id !== channelId),
       }));
-
+      const treeRequests = { ...state.treeRequests };
+      if (target) delete treeRequests[target];
       let selectedChannelId = state.selectedChannelId;
       if (selectedChannelId === channelId) {
-        const firstTextChannel = categories
-          .flatMap((cg) => cg.channels)
-          .find((ch) => ch.type === "text");
-        selectedChannelId = firstTextChannel?.id ?? null;
+        selectedChannelId = ui.singleConversation ? null :
+          categories.flatMap((cg) => cg.channels).find((ch) => ch.type === "text")?.id ?? null;
       }
-
-      return { categories, selectedChannelId };
+      return { categories, selectedChannelId, treeRequests,
+        ...(target ? { categoriesByServer: { ...state.categoriesByServer, [target]: categories } } : {}),
+      };
     });
+    if (get().isLoading && target) void get().fetchChannels(target);
   },
 
   handleCategoryCreate: (category) => {
@@ -432,7 +460,8 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
     const res = await channelApi.createChannel(serverId, data);
     if (!res.success || !res.data) return null;
 
-    get().handleChannelCreate(res.data);
+    if (useServerStore.getState().activeServerId === serverId) get().handleChannelCreate(res.data);
+    else get().evictServerCache(serverId);
     return res.data;
   },
 
@@ -454,7 +483,7 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
     const res = await channelApi.deleteChannel(serverId, channelId);
     if (!res.success) return false;
 
-    get().handleChannelDelete(channelId);
+    get().handleChannelDelete(channelId, serverId);
     return true;
   },
 

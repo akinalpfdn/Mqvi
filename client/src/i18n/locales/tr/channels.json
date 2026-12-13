@@ -1,4 +1,10 @@
 {
+  "unseenMention": "Yeni bahsetme",
+  "voiceConnected": "Bağlı",
+  "voiceParticipants": "{{name}} odasındaki katılımcılar ({{count}})",
+  "searchMembers": "Üye ara",
+  "searchChannels": "Kanal ara",
+  "retryMembers": "Üyeler yüklenemedi. Tekrar dene",
   "textChannels": "Metin Kanalları",
   "voiceChannels": "Sesli Kanallar",
   "createChannel": "Kanal Oluştur",

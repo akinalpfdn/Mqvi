@@ -1,0 +1,48 @@
+import { useCallback, useState } from "react";
+import { searchMessages } from "../../api/search";
+import { searchCachedMessages } from "../../crypto/keyStorage";
+import { useAuthStore } from "../../stores/authStore";
+import { useBlockStore } from "../../stores/blockStore";
+import { useMemberStore } from "../../stores/memberStore";
+import { useMessageStore } from "../../stores/messageStore";
+import { useRoleStore } from "../../stores/roleStore";
+import { selectServerE2EE, useServerStore } from "../../stores/serverStore";
+import { mentionsToText } from "../../utils/mentions";
+import MessageSearch from "./MessageSearch";
+
+function heldMessages(id: string) {
+  return useMessageStore.getState().messagesByChannel[id];
+}
+
+type Props = {
+  channelId: string;
+  serverId?: string;
+  initialQuery?: string;
+  onClose: () => void;
+};
+
+export default function PhoneChannelSearch({ channelId, serverId, initialQuery, onClose }: Props) {
+  const server = useServerStore((s) => serverId ?? s.activeServerId);
+  const encrypted = useServerStore(selectServerE2EE(server));
+  const owner = useAuthStore((s) => s.user?.id);
+  const blocked = useBlockStore((s) => s.blockedUserIds);
+  const members = useMemberStore((s) => server ? s.membersByServer[server] : undefined);
+  const roles = useRoleStore((s) => server ? s.rolesByServer[server] : undefined);
+  const select = useMessageStore((s) => s.setScrollToMessageId);
+  const scope = JSON.stringify([owner, server, channelId, encrypted]);
+  const [initialScope] = useState(scope);
+
+  const searchRemote = useCallback(async (term: string, limit: number, offset: number) => {
+    // Check again after the debounce. Unknown encryption state never permits a remote query.
+    if (!server || selectServerE2EE(server)(useServerStore.getState()) !== false) return null;
+    const res = await searchMessages(server, term, channelId, limit, offset);
+    return res.success && res.data ? res.data : null;
+  }, [channelId, server]);
+
+  return (
+    <MessageSearch key={scope} channelId={channelId} onClose={onClose} onSelect={select}
+      encrypted={owner ? encrypted : undefined} initialQuery={scope === initialScope ? initialQuery : ""}
+      searchLocal={searchCachedMessages} heldMessages={heldMessages} searchRemote={searchRemote}
+      blockedIds={blocked} formatContent={(text) => mentionsToText(text, members ?? [], roles ?? [])} />
+  );
+}

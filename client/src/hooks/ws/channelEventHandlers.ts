@@ -66,7 +66,7 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
       useChannelStore.getState().handleChannelUpdate(msg.d as Channel);
       return true;
     case "channel_delete":
-      useChannelStore.getState().handleChannelDelete((msg.d as { id: string }).id);
+      useChannelStore.getState().handleChannelDelete((msg.d as { id: string }).id, msg.server_id);
       return true;
     case "channel_reorder":
       useChannelStore.getState().refreshServerChannels(msg.server_id);

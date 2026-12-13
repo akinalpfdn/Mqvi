@@ -16,7 +16,6 @@ vi.mock("./SplitPaneContainer", async () => {
 });
 vi.mock("./BlurWarmup", () => ({ default: () => null }));
 vi.mock("./OngoingCallBar", () => ({ default: () => null }));
-vi.mock("./MobileDrawer", () => ({ default: () => null }));
 
 import { useMobileStore } from "../../stores/mobileStore";
 import { useServerStore } from "../../stores/serverStore";
@@ -271,7 +270,26 @@ describe("phone navigation", () => {
     mount();
     go("Servers");
     fireEvent.click(screen.getByText("Studio"));
-    swipe(120, 0, screen.getByRole("heading", { name: "Studio" }));
+    const heading = screen.getByRole("heading", { name: "Studio" });
+    const drawer = document.querySelector(".mobile-drawer.right")!;
+    swipe(-120, 175, heading);
+    expect(useMobileStore.getState().rightDrawerOpen).toBe(false);
+    fireEvent.touchStart(heading, { touches: [{ clientX: 245, clientY: 135 }] });
+    fireEvent.touchMove(heading, { touches: [{ clientX: 180, clientY: 135 }] });
+    expect(drawer).toHaveAttribute("data-preview");
+    expect(drawer).toHaveAttribute("inert");
+    fireEvent.touchCancel(heading);
+    expect(drawer).not.toHaveAttribute("data-preview");
+    expect(useMobileStore.getState().rightDrawerOpen).toBe(false);
+    swipe(-120, 0, screen.getByText("general"));
+    expect(drawer).toHaveClass("open");
+    expect(drawer).not.toHaveAttribute("inert");
+    act(() => { handleBack(); });
+    expect(useMobileStore.getState().serverPageId).toBe("s");
+    swipe(120, 0, heading);
+    expect(useMobileStore.getState().serverPageId).toBeNull();
+    expect(screen.getByRole("heading", { name: "Servers" })).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Studio"));
     expect(screen.queryByRole("navigation")).toBeNull();
     expect(document.querySelectorAll(".phone-page")).toHaveLength(1);
     fireEvent.click(screen.getByText("general"));

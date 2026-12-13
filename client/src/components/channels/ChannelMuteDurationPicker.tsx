@@ -1,5 +1,6 @@
 /** ChannelMuteDurationPicker — Portal popover for channel mute duration selection. */
 
+import PhoneActionSheet from "../shared/PhoneActionSheet";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -8,6 +9,7 @@ import { useToastStore } from "../../stores/toastStore";
 import { layoutSize } from "../../utils/layoutSize";
 
 type ChannelMuteDurationPickerProps = {
+  phone?: boolean;
   channelId: string;
   x: number;
   y: number;
@@ -21,7 +23,7 @@ const DURATIONS = [
   { key: "muteForever", value: "forever" },
 ] as const;
 
-function ChannelMuteDurationPicker({ channelId, x, y, onClose }: ChannelMuteDurationPickerProps) {
+function ChannelMuteDurationPicker({ phone, channelId, x, y, onClose }: ChannelMuteDurationPickerProps) {
   const { t } = useTranslation("channels");
   const muteChannel = useChannelStore((s) => s.muteChannel);
   const addToast = useToastStore((s) => s.addToast);
@@ -29,6 +31,7 @@ function ChannelMuteDurationPicker({ channelId, x, y, onClose }: ChannelMuteDura
 
   // Close on outside click or Escape
   useEffect(() => {
+    if (phone) return;
     function handleClickOutside(e: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose();
@@ -48,7 +51,7 @@ function ChannelMuteDurationPicker({ channelId, x, y, onClose }: ChannelMuteDura
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleEscape);
     };
-  }, [onClose]);
+  }, [onClose, phone]);
 
   // Clamp position to viewport
   useEffect(() => {
@@ -78,8 +81,11 @@ function ChannelMuteDurationPicker({ channelId, x, y, onClose }: ChannelMuteDura
     if (ok) {
       addToast("success", t("channelMuted"));
     }
-    onClose();
+    if (!phone) onClose();
   }
+
+  if (phone) return <PhoneActionSheet title={t("muteChannel")} onClose={onClose}
+    items={DURATIONS.map((d) => ({ label: t(d.key), onClick: () => handleSelect(d.value) }))} />;
 
   return createPortal(
     <div

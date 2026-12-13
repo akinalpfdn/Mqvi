@@ -1,3 +1,4 @@
+import { ChannelUnread } from "./PhoneChannelStatus";
 import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
@@ -6,6 +7,9 @@ type CategoryItemProps = {
   category: { id: string; name: string };
   isUncategorized: boolean;
   expanded: boolean;
+  phone?: boolean;
+  searching?: boolean;
+  unread?: number;
   canManageChannels: boolean;
   onToggle: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
@@ -40,6 +44,9 @@ function Chevron({ expanded }: { expanded: boolean }) {
 function CategoryItem({
   category,
   isUncategorized,
+  phone,
+  searching,
+  unread = 0,
   expanded,
   canManageChannels,
   onToggle,
@@ -70,7 +77,7 @@ function CategoryItem({
   return (
     <div className="ch-tree-category">
       {isUncategorized ? (
-        canManageChannels && (
+        !phone && canManageChannels && (
           <div
             className="ch-tree-uncat-drop"
             onDragOver={onUncatDragOver}
@@ -80,7 +87,7 @@ function CategoryItem({
       ) : (
         <div
           className={`ch-tree-cat-row${catDropClass}`}
-          draggable={canManageChannels}
+          draggable={!phone && canManageChannels}
           onDragStart={canManageChannels ? onCatDragStart : undefined}
           onDragOver={canManageChannels ? onCatRowDragOver : undefined}
           onDragLeave={canManageChannels ? onCatDragLeave : undefined}
@@ -89,11 +96,13 @@ function CategoryItem({
         >
           <button
             className="ch-tree-cat-header"
-            onClick={onToggle}
+            aria-expanded={expanded}
+            aria-disabled={searching || undefined}
+            onClick={searching ? undefined : onToggle}
             onContextMenu={onContextMenu}
             {...longPressMenu}
           >
-            <Chevron expanded={expanded} />
+            {!searching && <Chevron expanded={expanded} />}
             {isRenaming ? (
               <div className="ch-tree-rename-wrap" onClick={(e) => e.stopPropagation()}>
                 <input
@@ -128,8 +137,9 @@ function CategoryItem({
                 </button>
               </div>
             ) : (
-              <span>{category.name}</span>
+              <span className="ch-tree-category-name">{category.name}</span>
             )}
+            {phone && !expanded && <ChannelUnread count={unread} />}
           </button>
           {canManageChannels && (
             <button

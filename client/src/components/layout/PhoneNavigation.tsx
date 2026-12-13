@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { hasBackLayer } from "../../utils/backStack";
+import { usePhoneChannelAccess } from "../../hooks/usePhoneChannelAccess";
 import { useSwipePager } from "../../hooks/useSwipePager";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useAppFocusStore } from "../../stores/appFocusStore";
@@ -23,6 +24,7 @@ import DMSection from "./DMSection";
 import MemberList from "./MemberList";
 import type { MobileAppLayoutProps } from "./MobileAppLayout";
 import MobileDrawer from "./MobileDrawer";
+import { MemberDrawerPull } from "./memberDrawerPull";
 import MobilePage from "./MobilePage";
 import OngoingCallBar from "./OngoingCallBar";
 import SplitPaneContainer from "./SplitPaneContainer";
@@ -76,9 +78,19 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
   const labels = { chats: t("mobileChats"), servers: tServers("servers"), friends: t("friends"), settings: t("settings") };
   const root = useMobileStore((s) => s.root);
   const serverId = useMobileStore((s) => s.serverPageId);
+  const activeServerId = useServerStore((s) => s.activeServerId);
   const serverOpen = useServerStore((s) => !!serverId && s.activeServerId === serverId && s.servers.some((srv) => srv.id === serverId));
   const discovery = useUIStore((s) => s.discoveryOpen);
   const rightOpen = useMobileStore((s) => s.rightDrawerOpen);
+  const drawer = useRef<HTMLDivElement>(null);
+  const [peeking, setPeeking] = useState(false);
+  const pullMembers = useCallback((distance: number) => {
+    const el = drawer.current;
+    if (!el) return;
+    if (distance > 0) el.style.setProperty("--drawer-pull", distance + "px");
+    else el.style.removeProperty("--drawer-pull");
+    setPeeking(distance > 0);
+  }, []);
   const closeRight = useMobileStore((s) => s.closeRightDrawer);
   const layout = useUIStore((s) => s.layout);
   const tab = useUIStore((s) => {
@@ -92,7 +104,8 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
     index, roots.length, !tab && !discovery && !serverOpen && !rightOpen, (next) => showRoot(roots[next].id), hasBackLayer,
   );
   useBackHandler(closeRight, rightOpen);
-  useReadVisibleChannel(tab?.type === "text" ? tab.channelId : undefined);
+  const accessible = usePhoneChannelAccess(tab);
+  useReadVisibleChannel(accessible && tab?.type === "text" ? tab.channelId : undefined);
 
   // A profile in the members drawer can open a conversation without a list click.
   useLayoutEffect(() => {
@@ -109,7 +122,9 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
   return (
     <div className="mqvi-app mobile phone-layout">
       <BlurWarmup />
-      <MobileDrawer side="right" isOpen={rightOpen} onClose={closeRight}><MemberList /></MobileDrawer>
+      <MobileDrawer drawerRef={drawer} preview={peeking} side="right" isOpen={rightOpen} onClose={closeRight}>
+        {(rightOpen || peeking) && <MemberList key={activeServerId} phone />}
+      </MobileDrawer>
       <div className="app-body" inert={rightOpen}>
         <OngoingCallBar onToggleMute={sidebarProps.onToggleMute} onDisconnect={sidebarProps.onDisconnect} />
         <div className="phone-stack">
@@ -130,7 +145,11 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
                       {id === "chats" && (
                         <DMSection standalone onShowUserCard={(user, top, left) => useProfileCardStore.setState({ target: { user, top, left } })} />
                       )}
-                      {id === "servers" && <ChannelTree serversOnly preview={preview} onJoinVoice={sidebarProps.onJoinVoice} />}
+                      {id === "servers" && (
+                        <MemberDrawerPull.Provider value={pullMembers}>
+                          <ChannelTree serversOnly preview={preview} onJoinVoice={sidebarProps.onJoinVoice} />
+                        </MemberDrawerPull.Provider>
+                      )}
                       {id === "friends" && <FriendsView preview={preview} />}
                       {id === "settings" && <>
                         <SettingsNav standalone preview={preview} />
@@ -144,7 +163,7 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
             {!serverOpen && <RootBar labels={labels} select={select} />}
           </div>
           {discovery && !tab && <DiscoveryOverlay phone />}
-          {tab && (
+          {tab && accessible && (
             <MobilePage key={tab.id} onBack={() => back(tab.id)}>
               <div className="main-area">
                 <SplitPaneContainer node={layout} sendTyping={sendTyping} sendDMTyping={sendDMTyping} />

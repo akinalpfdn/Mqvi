@@ -20,6 +20,8 @@ import MessageList from "../chat/MessageList";
 import MessageInput from "../chat/MessageInput";
 import TypingIndicator from "../chat/TypingIndicator";
 import PinnedMessages from "../chat/PinnedMessages";
+import PhoneChannelSearch from "../chat/PhoneChannelSearch";
+import { useUIStore } from "../../stores/uiStore";
 import SearchPanel from "../chat/SearchPanel";
 import FileDropOverlay from "../shared/FileDropOverlay";
 import type { Channel } from "../../types";
@@ -75,6 +77,7 @@ function ChatAreaContent({
   const fetchOverrides = useChannelPermissionStore((s) => s.fetchOverrides);
 
   const [showPins, setShowPins] = useState(false);
+  const Search = useUIStore((s) => s.singleConversation) ? PhoneChannelSearch : SearchPanel;
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -167,7 +170,7 @@ function ChatAreaContent({
 
       {/* ─── Search Panel (overlay) ─── */}
       {showSearch && (
-        <SearchPanel
+        <Search
           key={searchQuery}
           channelId={channelId}
           serverId={serverId}

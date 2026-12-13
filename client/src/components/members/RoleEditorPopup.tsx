@@ -10,6 +10,11 @@ import { useRoleStore, useActiveRoles } from "../../stores/roleStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useActiveMembers, useMemberStore } from "../../stores/memberStore";
 import { useToastStore } from "../../stores/toastStore";
+import MobileBottomSheet from "../shared/MobileBottomSheet";
+import RoleBadge from "./RoleBadge";
+import { useUIStore } from "../../stores/uiStore";
+import { useServerStore } from "../../stores/serverStore";
+import { hasPermission, Permissions } from "../../utils/permissions";
 import type { MemberWithRoles } from "../../types";
 
 type RoleEditorPopupProps = {
@@ -21,6 +26,9 @@ type RoleEditorPopupProps = {
 function RoleEditorPopup({ member, position, onClose }: RoleEditorPopupProps) {
   const { t } = useTranslation("common");
   const addToast = useToastStore((s) => s.addToast);
+  const phone = useUIStore((s) => s.singleConversation);
+  const serverId = useServerStore((s) => s.activeServerId);
+  const [openedOn] = useState(serverId);
   const roles = useActiveRoles();
   const fetchRoles = useRoleStore((s) => s.fetchRoles);
   const modifyMemberRoles = useMemberStore((s) => s.modifyMemberRoles);
@@ -64,14 +72,21 @@ function RoleEditorPopup({ member, position, onClose }: RoleEditorPopupProps) {
   const editableRoles = useMemo(
     () =>
       roles
-        .filter((r) => r.id !== "owner" && !r.is_default && r.position < actorMaxPos)
+        .filter((r) => r.id !== "owner" && !r.is_owner && !r.is_default && r.position < actorMaxPos)
         .sort((a, b) => b.position - a.position),
     [roles, actorMaxPos]
   );
 
+  const allowed = openedOn && serverId === openedOn && hasPermission(
+    members.find((m) => m.id === currentUser?.id)?.effective_permissions ?? 0, Permissions.ManageRoles
+  );
+  useEffect(() => {
+    if (phone && !allowed) onClose();
+  }, [phone, allowed, onClose]);
+
   // Close on outside click
   useEffect(() => {
-    let frameId: number;
+    if (phone) return;
 
     function handleClick(e: MouseEvent) {
       if (popupRef.current && !popupRef.current.contains(e.target as Node)) {
@@ -79,7 +94,7 @@ function RoleEditorPopup({ member, position, onClose }: RoleEditorPopupProps) {
       }
     }
 
-    frameId = requestAnimationFrame(() => {
+    const frameId = requestAnimationFrame(() => {
       document.addEventListener("mousedown", handleClick);
     });
 
@@ -87,7 +102,7 @@ function RoleEditorPopup({ member, position, onClose }: RoleEditorPopupProps) {
       cancelAnimationFrame(frameId);
       document.removeEventListener("mousedown", handleClick);
     };
-  }, [onClose]);
+  }, [onClose, phone]);
 
   // Close on Escape
   useEffect(() => {
@@ -107,10 +122,11 @@ function RoleEditorPopup({ member, position, onClose }: RoleEditorPopupProps) {
   }
 
   async function handleSave() {
-    if (!hasChanges || isSaving) return;
+    if (!hasChanges || isSaving || (phone && !allowed)) return;
     setIsSaving(true);
 
-    const res = await modifyMemberRoles(member.id, editRoleIds);
+    const res = await modifyMemberRoles(member.id, editRoleIds).catch(() => ({ ok: false }));
+    if (!popupRef.current) return;
     if (res.ok) {
       addToast("success", t("success"));
       onClose();
@@ -140,12 +156,8 @@ function RoleEditorPopup({ member, position, onClose }: RoleEditorPopupProps) {
     return { top, left };
   }, [position, editableRoles.length]);
 
-  return createPortal(
-    <div
-      ref={popupRef}
-      className="role-editor-popup"
-      style={{ top: adjustedPos.top, left: adjustedPos.left }}
-    >
+  const content = (
+    <>
       <div className="role-editor-title">{t("editRoles")}</div>
 
       <div className="role-editor-list">
@@ -156,14 +168,11 @@ function RoleEditorPopup({ member, position, onClose }: RoleEditorPopupProps) {
           <label key={role.id} className="role-editor-item">
             <input
               type="checkbox"
+              disabled={isSaving}
               checked={editRoleIds.includes(role.id)}
               onChange={() => handleToggle(role.id)}
             />
-            <span
-              className="role-editor-dot"
-              style={{ backgroundColor: role.color || "#99AAB5" }}
-            />
-            <span>{role.name}</span>
+            <RoleBadge role={role} />
           </label>
         ))}
       </div>
@@ -177,6 +186,26 @@ function RoleEditorPopup({ member, position, onClose }: RoleEditorPopupProps) {
           {isSaving ? t("loading") : t("save")}
         </button>
       </div>
+    </>
+  );
+
+  if (phone) {
+    return allowed ? (
+      <MobileBottomSheet isOpen expanded onClose={onClose}>
+        <div ref={popupRef} className="phone-role-editor" role="dialog" aria-label={t("editRoles")}>
+          {content}
+        </div>
+      </MobileBottomSheet>
+    ) : null;
+  }
+
+  return createPortal(
+    <div
+      ref={popupRef}
+      className="role-editor-popup"
+      style={{ top: adjustedPos.top, left: adjustedPos.left }}
+    >
+      {content}
     </div>,
     document.body
   );

@@ -21,7 +21,7 @@ import { useConfirm } from "../../hooks/useConfirm";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import MobilePage from "./MobilePage";
 import MobileServers, { ServerIcon } from "./MobileServers";
-import { InboxSheetHeader } from "./MobileInbox";
+import { InboxSearch, InboxSheetHeader } from "./MobileInbox";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
 import { openMobileServer } from "../../stores/shared/mobileServer";
 import { useChannelStore } from "../../stores/channelStore";
@@ -40,7 +40,7 @@ type ServerListProps = {
   onInviteServer: (serverId: string, serverName: string) => void;
   onMuteServer: (serverId: string, x: number, y: number) => void;
   /** Renders categories + channels for the active expanded server. */
-  renderServerBody: (serverId: string) => ReactNode;
+  renderServerBody: (serverId: string, filter?: string) => ReactNode;
 };
 
 function ServerList({
@@ -488,7 +488,7 @@ function ServerList({
       )}
 
       {page && (
-        <MobilePage key={page.id} priority={BackPriority.Server} onBack={backToServers}>
+        <MobilePage key={page.id} priority={BackPriority.Server} onBack={backToServers} onSwipeLeft={openMembers}>
           <header className="phone-header panel-tab-bar mobile">
             <button className="panel-tab-nav-btn" aria-label={t("back")} onClick={backToServers}>
               <svg width="24" height="24" viewBox="0 0 24 24" strokeWidth="2" aria-hidden="true">
@@ -510,7 +510,7 @@ function ServerList({
               </svg>
             </button>
           </header>
-          <div className="ch-tree">
+          <div className="ch-tree phone-channels">
             {joinRequests}
             <ServerChannels id={page.id} render={renderServerBody} />
           </div>
@@ -534,13 +534,17 @@ function ServerList({
 
 function ServerChannels({ id, render }: { id: string; render: ServerListProps["renderServerBody"] }) {
   const { t } = useTranslation("servers");
+  const [filter, setFilter] = useState("");
   const failed = useChannelStore((s) => s.failedServerId === id);
   const loading = useChannelStore((s) => s.isLoading);
   const empty = useChannelStore((s) => !s.categories.length);
   return <>
     {failed && <button className="phone-server-retry" onClick={() => openMobileServer(id)}>{t("retryChannels")}</button>}
     {empty && !failed && <div className="phone-server-empty" role="status">{t(loading ? "common:loading" : "channels:noChannels")}</div>}
-    {!empty && render(id)}
+    {!empty && <>
+      <InboxSearch query={filter} onChange={setFilter} label={t("channels:searchChannels")} />
+      {render(id, filter)}
+    </>}
   </>;
 }
 

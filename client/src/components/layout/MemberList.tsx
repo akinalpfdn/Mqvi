@@ -15,6 +15,8 @@ import { resolveAssetUrl } from "../../utils/constants";
 import MemberItem from "../members/MemberItem";
 import FriendsVoiceList from "./FriendsVoiceList";
 import { MemberSkeleton } from "../shared/Skeleton";
+import { InboxSearch } from "./MobileInbox";
+import { searchKey } from "../../utils/mobileSearch";
 import { IconMembers } from "../shared/Icons";
 import type { MemberWithRoles, Role } from "../../types";
 
@@ -88,10 +90,16 @@ function groupByHighestRole(members: MemberWithRoles[]): RoleGroup[] {
   return result;
 }
 
-function MemberList() {
+function MemberList({ phone = false }: { phone?: boolean }) {
   const { t } = useTranslation("common");
-  const members = useActiveMembers();
-  const isLoading = useMemberStore((s) => s.isLoading);
+  const roster = useActiveMembers();
+  const serverId = useServerStore((s) => s.activeServerId);
+  const isLoading = useMemberStore((s) => phone && serverId ? s.loadingServers.has(serverId) : s.isLoading);
+  const unavailable = useMemberStore((s) => phone && !!serverId && !s.membersByServer[serverId]);
+  const [search, setSearch] = useState("");
+  const filter = searchKey(search);
+  const members = filter ? roster.filter((m) =>
+    searchKey(m.display_name ?? "").includes(filter) || searchKey(m.username).includes(filter)) : roster;
   const onlineUserIds = useMemberStore((s) => s.onlineUserIds);
   const toggleMembers = useUIStore((s) => s.toggleMembers);
   const membersOpen = useUIStore((s) => s.membersOpen);
@@ -146,16 +154,18 @@ function MemberList() {
     return nameA.localeCompare(nameB);
   });
 
+  // Searching reveals matching offline and collapsed groups without persisting a toggle.
+  const isCollapsedGroup = (id: string) => !filter && collapsed.has(id);
   /** Dynamic width when open, 0 when closed */
   const panelWidth = membersOpen ? width : 0;
 
   return (
     <div
-      className={`members-panel${membersOpen ? " open" : ""}`}
+      className={`members-panel${membersOpen || phone ? " open" : ""}${phone ? " phone-members" : ""}`}
       style={membersOpen ? { width: panelWidth } : undefined}
     >
       {/* FAB to re-open member list when collapsed */}
-      {!membersOpen && !isMobile && (
+      {!phone && !membersOpen && !isMobile && (
         <button
           className="members-fab"
           onClick={toggleMembers}
@@ -165,7 +175,7 @@ function MemberList() {
         </button>
       )}
       {/* Resize handle — left edge, only when open */}
-      {membersOpen && (
+      {!phone && membersOpen && (
         <div
           className={`resize-handle resize-handle-v${isDragging ? " active" : ""}`}
           onMouseDown={handleMouseDown}
@@ -188,9 +198,10 @@ function MemberList() {
             ) : null)}
             <h3>{isFriendsView ? t("activeNow") : t("members")}</h3>
           </div>
-          <button onClick={isMobile ? closeRightDrawer : toggleMembers}>✕</button>
+          <button aria-label={t("close")} onClick={phone || isMobile ? closeRightDrawer : toggleMembers}>✕</button>
         </div>
 
+        {phone && <InboxSearch label={t("channels:searchMembers")} query={search} onChange={setSearch} />}
         {/* ─── Member List (or friends' voice activity) ─── */}
         <div className="members-list">
           {isFriendsView ? (
@@ -202,15 +213,22 @@ function MemberList() {
             <MemberSkeleton count={8} />
           )}
 
+          {phone && !isLoading && !members.length && (
+            unavailable && serverId
+              ? <button className="phone-server-retry" onClick={() => useMemberStore.getState().fetchMembers(serverId)}>{t("channels:retryMembers")}</button>
+              : <div role="status" className="phone-server-empty">{t("noResults")}</div>
+          )}
+
           {/* Online — grouped by role */}
           {onlineGroups.map((group) => {
             const sectionId = `role-${group.role.id}`;
-            const isCollapsed = collapsed.has(sectionId);
+            const isCollapsed = isCollapsedGroup(sectionId);
             return (
               <div key={group.role.id}>
                 <button
                   className="member-label member-label-toggle"
-                  onClick={() => toggleSection(sectionId)}
+                  disabled={!!filter} aria-expanded={!isCollapsed}
+                onClick={() => toggleSection(sectionId)}
                 >
                   <svg className={`member-label-chevron${isCollapsed ? " collapsed" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
@@ -218,7 +236,7 @@ function MemberList() {
                   {group.role.name} — {group.members.length}
                 </button>
                 {!isCollapsed && group.members.map((member) => (
-                  <MemberItem
+                  <MemberItem phone={phone}
                     key={member.id}
                     member={member}
                     isOnline={true}
@@ -233,15 +251,16 @@ function MemberList() {
             <div>
               <button
                 className="member-label member-label-toggle"
+                disabled={!!filter} aria-expanded={!isCollapsedGroup("online")}
                 onClick={() => toggleSection("online")}
               >
-                <svg className={`member-label-chevron${collapsed.has("online") ? " collapsed" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                <svg className={`member-label-chevron${isCollapsedGroup("online") ? " collapsed" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
                 </svg>
                 {t("online")} — {ungroupedOnline.length}
               </button>
-              {!collapsed.has("online") && ungroupedOnline.map((member) => (
-                <MemberItem
+              {!isCollapsedGroup("online") && ungroupedOnline.map((member) => (
+                <MemberItem phone={phone}
                   key={member.id}
                   member={member}
                   isOnline={true}
@@ -255,15 +274,16 @@ function MemberList() {
             <div>
               <button
                 className="member-label member-label-toggle"
+                disabled={!!filter} aria-expanded={!isCollapsedGroup("offline")}
                 onClick={() => toggleSection("offline")}
               >
-                <svg className={`member-label-chevron${collapsed.has("offline") ? " collapsed" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                <svg className={`member-label-chevron${isCollapsedGroup("offline") ? " collapsed" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
                 </svg>
                 {t("offline")} — {sortedOffline.length}
               </button>
-              {!collapsed.has("offline") && sortedOffline.map((member) => (
-                <MemberItem
+              {!isCollapsedGroup("offline") && sortedOffline.map((member) => (
+                <MemberItem phone={phone}
                   key={member.id}
                   member={member}
                   isOnline={false}

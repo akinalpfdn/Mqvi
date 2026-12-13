@@ -7,7 +7,9 @@ import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams, useNavigate, Navigate } from "react-router-dom";
 import { useAuthStore } from "../../stores/authStore";
-import { useServerStore, toServerListItem } from "../../stores/serverStore";
+import { useServerStore } from "../../stores/serverStore";
+import { openMobileServer } from "../../stores/shared/mobileServer";
+import { useIsMobile, useIsTouch } from "../../hooks/useMediaQuery";
 import { useToastStore } from "../../stores/toastStore";
 import { resolveAssetUrl, publicAsset, isElectron } from "../../utils/constants";
 import { getInvitePreview, type InvitePreview } from "../../api/invites";
@@ -18,6 +20,9 @@ function InviteJoinPage() {
   const { t } = useTranslation("servers");
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
+  const mobile = useIsMobile();
+  const touch = useIsTouch();
+  const phone = mobile && touch;
   const user = useAuthStore((s) => s.user);
   const addToast = useToastStore((s) => s.addToast);
 
@@ -48,11 +53,18 @@ function InviteJoinPage() {
     return <Navigate to={`/login?returnUrl=/invite/${code ?? ""}`} replace />;
   }
 
-  async function handleJoin() {
+  async function handleJoin(event: React.MouseEvent<HTMLButtonElement>) {
     if (!code || isJoining) return;
+    const button = event.currentTarget;
     setIsJoining(true);
 
     const res = await serversApi.joinServer(code);
+    if (!button.isConnected) {
+      if (res.success && res.data?.server && !res.data.pending) {
+        useServerStore.getState().acceptMembership(res.data.server, false);
+      }
+      return;
+    }
     if (res.success && res.data) {
       // Approval-required server — the request was queued; stay on the pending screen.
       if (res.data.pending) {
@@ -62,14 +74,8 @@ function InviteJoinPage() {
       }
       const server = res.data.server;
       if (server) {
-        const store = useServerStore.getState();
-        const exists = store.servers.some((s) => s.id === server.id);
-        if (!exists) {
-          useServerStore.setState((state) => ({
-            servers: [...state.servers, toServerListItem(server)],
-          }));
-        }
-        useServerStore.setState({ activeServerId: server.id, activeServer: server });
+        useServerStore.getState().acceptMembership(server, !phone);
+        if (phone) openMobileServer(server.id);
         addToast("success", t("serverJoined"));
         navigate("/channels", { replace: true });
       }

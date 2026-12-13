@@ -12,6 +12,7 @@ import type { VoiceState } from "../../types";
 
 type VoiceParticipantListProps = {
   participants: VoiceState[];
+  phone?: boolean;
   channelId: string;
   channelName: string;
   canMoveMembers: boolean;
@@ -31,6 +32,7 @@ type VoiceParticipantListProps = {
 
 function VoiceParticipantList({
   participants,
+  phone,
   channelId,
   channelName,
   canMoveMembers,
@@ -71,7 +73,7 @@ function VoiceParticipantList({
           <div
             key={p.user_id}
             className={`ch-tree-voice-user${isSpeaking ? " speaking" : ""}${draggingVoiceUserId === p.user_id ? " vu-dragging" : ""}`}
-            draggable={isMe || canMoveMembers}
+            draggable={!phone && (isMe || canMoveMembers)}
             onDragStart={(e) => onDragStart(e, p.user_id, channelId)}
             onDragEnd={onDragEnd}
             title={(isMe || canMoveMembers) ? tVoice("dragToMove") : undefined}
@@ -94,7 +96,7 @@ function VoiceParticipantList({
               <Avatar
                 name={p.display_name || p.username}
                 avatarUrl={p.avatar_url}
-                size={22}
+                size={phone ? 36 : 22}
                 isCircle
               />
             </UserAvatarButton>

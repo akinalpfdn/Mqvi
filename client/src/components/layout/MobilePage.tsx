@@ -1,29 +1,41 @@
-import { useLayoutEffect, useRef, type ReactNode, type TouchEvent } from "react";
+import { useContext, useLayoutEffect, useRef, type ReactNode, type TouchEvent } from "react";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { BackPriority, hasBackLayer } from "../../utils/backStack";
 import { getCapacitorPlatform } from "../../utils/constants";
 
-type Drag = { x: number; y: number; width: number; distance: number };
+import { MemberDrawerPull } from "./memberDrawerPull";
 
-export default function MobilePage({ children, onBack, priority = BackPriority.Page }: {
+type Drag = { direction?: "back" | "members"; x: number; y: number; width: number; distance: number };
+
+export default function MobilePage({ children, onBack, onSwipeLeft, priority = BackPriority.Page }: {
   children: ReactNode;
   onBack: () => void;
   priority?: number;
+  onSwipeLeft?: () => void;
 }) {
   useBackHandler(onBack, true, priority);
+  const pullMembers = useContext(MemberDrawerPull);
   const drag = useRef<Drag | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const stack = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const host = pageRef.current?.closest<HTMLElement>(".phone-content, .phone-stack");
     stack.current = host ?? null;
-    return () => { host?.style.removeProperty("--phone-reveal"); };
-  }, []);
+    return () => {
+      host?.style.removeProperty("--phone-reveal");
+      if (drag.current?.direction === "members") pullMembers(0);
+    };
+  }, [pullMembers]);
 
   function finish(page: HTMLElement, commit: boolean) {
     const gesture = drag.current;
     drag.current = null;
     stack.current?.style.removeProperty("--phone-reveal");
+    if (gesture?.direction === "members") {
+      pullMembers(0);
+      if (commit && !hasBackLayer()) onSwipeLeft?.();
+      return;
+    }
     if (!gesture?.distance) return;
     page.style.transform = "";
     if (commit && !hasBackLayer()) {
@@ -38,23 +50,34 @@ export default function MobilePage({ children, onBack, priority = BackPriority.P
   function start(e: TouchEvent<HTMLDivElement>) {
     const page = e.currentTarget;
     if (drag.current) finish(page, false);
-    if (getCapacitorPlatform() === "android" || e.touches.length !== 1 || hasBackLayer()
-      || !page.contains(e.target as Node)) return;
+    const target = e.target;
+    if (e.touches.length !== 1 || hasBackLayer() || !(target instanceof Element) || !page.contains(target)
+      || target.closest('input, textarea, select, [contenteditable], [role="slider"]')) return;
     const { clientX: x, clientY: y } = e.touches[0];
     const { left, width } = page.getBoundingClientRect();
-    if (x - left <= 24 && width > 0) drag.current = { x, y, width, distance: 0 };
+    const edge = x - left <= 24;
+    if (getCapacitorPlatform() === "android" && edge) return;
+    if (onSwipeLeft || (edge && width > 0)) {
+      drag.current = { x, y, width: width || window.innerWidth, distance: 0 };
+    }
   }
 
   function move(e: TouchEvent<HTMLDivElement>) {
     const d = drag.current;
     if (!d) return;
-    if (e.touches.length !== 1 || hasBackLayer()) return finish(e.currentTarget, false);
+    if (e.touches.length !== 1 || hasBackLayer() || e.currentTarget.closest("[inert]")) return finish(e.currentTarget, false);
     const dx = e.touches[0].clientX - d.x;
     const dy = Math.abs(e.touches[0].clientY - d.y);
-    if (!d.distance) {
+    if (!d.direction) {
       if (Math.max(Math.abs(dx), dy) < 8) return;
-      if (dx <= dy) return finish(e.currentTarget, false);
+      if (Math.abs(dx) <= dy * 1.2 || (dx < 0 && !onSwipeLeft)) return finish(e.currentTarget, false);
+      d.direction = dx < 0 ? "members" : "back";
       e.currentTarget.getAnimations?.().forEach((animation) => animation.cancel());
+    }
+    if (d.direction === "members") {
+      d.distance = Math.max(0, -dx);
+      pullMembers(d.distance);
+      return;
     }
     d.distance = Math.min(d.width, Math.max(0, dx));
     stack.current?.style.setProperty("--phone-reveal", d.distance + "px");
@@ -69,7 +92,9 @@ export default function MobilePage({ children, onBack, priority = BackPriority.P
       onTouchMove={move}
       onTouchEnd={(e) => {
         const d = drag.current;
-        if (d) finish(e.currentTarget, d.distance >= d.width * 0.3);
+        if (!d) return;
+        const threshold = onSwipeLeft ? Math.min(88, d.width * 0.24) : d.width * 0.3;
+        finish(e.currentTarget, !e.currentTarget.closest("[inert]") && d.distance >= threshold);
       }}
       onTouchCancel={(e) => finish(e.currentTarget, false)}
     >

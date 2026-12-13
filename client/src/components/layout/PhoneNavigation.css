@@ -45,6 +45,11 @@
   overscroll-behavior-x: none;
 }
 .phone-stack > .phone-page { z-index: 2; }
+.phone-servers > .phone-page { touch-action: pan-y pinch-zoom; }
+.mobile-drawer.right[data-preview] {
+  transition: none;
+  transform: translateX(max(0px, calc(100% - var(--drawer-pull, 0px))));
+}
 @media (prefers-reduced-motion: no-preference) {
   .phone-page { animation: phone-enter 240ms cubic-bezier(.2,.75,.2,1); }
 }

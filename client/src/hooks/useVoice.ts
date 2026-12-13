@@ -5,7 +5,7 @@
  * Orchestration layer — neither store handles both concerns alone.
  */
 
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { useVoiceStore } from "../stores/voiceStore";
 import { announceVoiceLeave } from "../stores/shared/voiceLeaveOutbox";
 import { switchVoiceChannel } from "../stores/shared/voiceSwitch";
@@ -43,7 +43,7 @@ export function useVoice({
   const storeToggleDeafen = useVoiceStore((s) => s.toggleDeafen);
   const storeSetStreaming = useVoiceStore((s) => s.setStreaming);
 
-  const joinVoice = useCallback(
+  const startJoin = useCallback(
     async (channelId: string) => {
       const currentChannel = useVoiceStore.getState().currentVoiceChannelId;
 
@@ -70,6 +70,18 @@ export function useVoice({
     },
     [joinVoiceChannel, leaveVoiceChannel, sendVoiceJoin, sendVoiceLeave]
   );
+
+  // The list can remount while the microphone prompt is pending. Share the
+  // original attempt so a second tap cannot request another token or WS join.
+  const pending = useRef<{ id: string; promise: Promise<void> } | null>(null);
+  const joinVoice = useCallback((id: string) => {
+    if (pending.current?.id === id) return pending.current.promise;
+    const promise = startJoin(id).finally(() => {
+      if (pending.current?.promise === promise) pending.current = null;
+    });
+    pending.current = { id, promise };
+    return promise;
+  }, [startJoin]);
 
   const leaveVoice = useCallback(() => {
     const channelId = useVoiceStore.getState().currentVoiceChannelId;

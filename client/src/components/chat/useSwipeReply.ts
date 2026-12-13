@@ -6,8 +6,8 @@ type Pull = { x: number; y: number; body: HTMLElement; distance: number; moving:
 
 const THRESHOLD = 56;
 
-// The page owns the first 24px. Only a rightward drag that starts inside the
-// bubble may claim a reply. Vertical scrolling and native controls keep priority.
+// The page owns the first 24px. Only a rightward drag across the
+// message row may claim a reply. Vertical scrolling and native controls keep priority.
 export function useSwipeReply(enabled: boolean, hold: LongPressHandlers, reply: () => void) {
   const pull = useRef<Pull | null>(null);
 
@@ -39,7 +39,7 @@ export function useSwipeReply(enabled: boolean, hold: LongPressHandlers, reply: 
     const page = e.currentTarget.closest(".phone-page");
     if (touch.clientX - (page?.getBoundingClientRect().left ?? 0) <= 24) return;
     hold.onTouchStart(e);
-    const body = target.closest<HTMLElement>(".msg-body");
+    const body = e.currentTarget.querySelector<HTMLElement>(":scope > .msg-row > .msg-body");
     if (body) pull.current = { x: touch.clientX, y: touch.clientY, body, distance: 0, moving: false };
   }
 
