@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { useRootSwipe } from "./useRootSwipe";
+import { hasBackLayer } from "../../utils/backStack";
+import { useSwipePager } from "../../hooks/useSwipePager";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useAppFocusStore } from "../../stores/appFocusStore";
 import { useChannelStore } from "../../stores/channelStore";
@@ -89,8 +90,8 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
   const search = useUIStore((s) => s.toggleQuickSwitcher);
   const index = roots.findIndex((item) => item.id === root);
   const showRoot = useMobileStore((s) => s.showRoot);
-  const { track, neighbor, select, handlers } = useRootSwipe(
-    index, roots.length, !tab && !serverOpen && !rightOpen, (next) => showRoot(roots[next].id),
+  const { track, neighbor, select, handlers } = useSwipePager(
+    index, roots.length, !tab && !serverOpen && !rightOpen, (next) => showRoot(roots[next].id), hasBackLayer,
   );
   useBackHandler(closeRight, rightOpen);
   useReadVisibleChannel(tab?.type === "text" ? tab.channelId : undefined);

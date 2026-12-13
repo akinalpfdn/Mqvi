@@ -293,3 +293,170 @@
   accent-color: var(--primary);
 }
 .bubble-audio [role="alert"] { flex-basis: 100%; color: var(--danger); font-size: 13px; }
+
+/* Only the spacer sits inside the clipped chat column. The drawer reaches
+   through the app gutter and safe area, behind the moving native keyboard. */
+.phone-picker-slot, .phone-picker-drawer {
+  --picker-height: min(39dvh, 360px);
+  --picker-space: max(0px, calc(var(--picker-height) - var(--keyboard-inset)));
+}
+.phone-picker-slot { height: var(--picker-space); }
+.phone-picker-drawer {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  height: calc(var(--picker-height) + var(--panel-gap) + var(--safe-area-inset-bottom));
+  padding: 0 var(--safe-area-inset-right) var(--safe-area-inset-bottom) var(--safe-area-inset-left);
+  background: var(--bg-1);
+  color: var(--t0);
+  border-radius: 28px 28px 0 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.phone-picker-drawer .mobile-bottom-sheet-handle {
+  flex: none;
+  margin: 12px auto 8px;
+  background: var(--t2);
+}
+.phone-picker-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* A focused search needs visible results above the keyboard. */
+.phone-picker-slot[data-mode="search"], .phone-picker-drawer[data-mode="search"] {
+  --picker-space: min(var(--picker-height), max(120px, 100dvh - var(--keyboard-inset) - 200px));
+}
+.phone-picker-drawer[data-mode="search"] {
+  bottom: var(--keyboard-bottom);
+  height: calc(var(--picker-space) + var(--panel-gap) + var(--safe-bottom-unless-keyboard));
+  padding-bottom: var(--safe-bottom-unless-keyboard);
+}
+.phone-picker-drawer[data-mode="return"] { pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .phone-picker-slot[data-enter] { animation: phone-picker-rise .23s cubic-bezier(.38, .7, .125, 1); }
+  .phone-picker-drawer[data-enter] { animation: phone-picker-slide .23s cubic-bezier(.38, .7, .125, 1); }
+  .phone-picker-drawer:not([data-dragging]) { transition: transform .18s ease-out; }
+}
+@keyframes phone-picker-rise { from { height: 0; } }
+@keyframes phone-picker-slide { from { transform: translateY(100%); } }
+.phone-picker-content .mobile-bs-actions-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: minmax(72px, auto);
+  padding: 8px;
+}
+.phone-picker-content .mobile-bs-action {
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: var(--panel-radius);
+  font-size: 14px;
+  font-weight: 600;
+}
+.phone-picker-content .mobile-bs-action-icon,
+.phone-picker-content .mobile-bs-action-icon svg {
+  width: 26px;
+  height: 26px;
+  color: var(--primary);
+}
+/* One header row for the two tabs or the active picker's search field. */
+.phone-expressions {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.expression-search, .expression-tabs button {
+  display: grid;
+  place-items: center;
+  height: var(--mobile-touch-target);
+  border: none;
+  background: none;
+  color: var(--t2);
+}
+.expression-search {
+  position: absolute;
+  top: 0;
+  left: 6px;
+  width: var(--mobile-touch-target);
+  z-index: 1;
+  color: var(--t1);
+  border-radius: 50%;
+}
+.expression-search:active { background: var(--bg-h); }
+.expression-tabs {
+  display: flex;
+  align-self: center;
+  position: relative;
+  isolation: isolate;
+  width: min(42%, 176px);
+}
+.expression-tabs::before, .expression-tabs::after {
+  content: "";
+  position: absolute;
+  inset: 6px 0;
+  border-radius: 16px;
+  background: var(--bg-0);
+  z-index: -1;
+}
+.expression-tabs::after {
+  width: 50%;
+  background: var(--bg-4);
+}
+.expression-tabs[data-tab="gif"]::after { transform: translateX(100%); }
+.expression-tabs button {
+  flex: 1;
+  font-weight: 800;
+  font-size: 14px;
+  border-radius: 16px;
+}
+.expression-tabs button[aria-selected="true"] { color: var(--t0); }
+.expression-pages {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+.phone-expressions:not([data-searching]) .expression-pages { touch-action: pan-y pinch-zoom; }
+.expression-track, .expression-page { position: absolute; inset: 0; }
+.expression-page[data-side="1"] { left: 100%; right: -100%; }
+.expression-page[data-side="-1"] { left: -100%; right: 100%; }
+.phone-expressions[data-searching] { --emoji-search-display: block; }
+@media (prefers-reduced-motion: no-preference) {
+  .expression-tabs::after { transition: transform .18s ease-out; }
+  .expression-tabs button { transition: color .18s ease-out; }
+}
+.phone-emoji-picker,
+.phone-emoji-picker > div,
+.phone-emoji-picker em-emoji-picker,
+.phone-gif-picker {
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+}
+.phone-emoji-picker em-emoji-picker {
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  background: var(--bg-1);
+}
+.phone-gif-picker { display: flex; flex-direction: column; }
+.phone-gif-picker .gif-picker-header {
+  padding: 0 12px 0 calc(var(--mobile-touch-target) + 8px);
+  border: none;
+}
+.phone-gif-picker .gif-picker-empty { height: 100%; }
+.phone-gif-picker .gif-picker-search {
+  min-height: var(--mobile-touch-target);
+  border-radius: 24px;
+  background: var(--bg-0);
+  padding-inline: 16px;
+}
+.phone-gif-picker .gif-picker-body { min-height: 0; overscroll-behavior: contain; }
+.phone-gif-picker .gif-picker-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.phone-gif-picker .gif-picker-item { height: 96px; }

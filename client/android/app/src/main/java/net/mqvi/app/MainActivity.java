@@ -31,6 +31,7 @@ public class MainActivity extends BridgeActivity {
     // Last keyboard height pushed to the page (px, 1-decimal). Skips redundant emits — including
     // the 0s that non-IME inset animations would otherwise fire. Main thread only.
     private float lastKeyboardPx = -1f;
+    private final KeyboardInsetState<WindowInsetsAnimationCompat> keyboardState = new KeyboardInsetState<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -98,6 +99,7 @@ public class MainActivity extends BridgeActivity {
                     insets.right / density
                 );
                 webView.evaluateJavascript(pendingInsetJs, null);
+                applyKeyboardInsets(webView, windowInsets);
 
                 return windowInsets;
             }
@@ -152,13 +154,18 @@ public class MainActivity extends BridgeActivity {
                 WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE
             ) {
                 @Override
+                public void onPrepare(WindowInsetsAnimationCompat animation) {
+                    if (isKeyboard(animation)) keyboardState.prepare(animation);
+                }
+
+                @Override
                 public WindowInsetsAnimationCompat.BoundsCompat onStart(
                     WindowInsetsAnimationCompat animation,
                     WindowInsetsAnimationCompat.BoundsCompat bounds
                 ) {
                     // onStart sees the insets the animation ends on.
                     WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(root);
-                    if (isKeyboard(animation) && insets != null) {
+                    if (keyboardState.owns(animation) && insets != null) {
                         boolean showing = insets.isVisible(WindowInsetsCompat.Type.ime());
                         emitKeyboardEvent(webView, showing ? "willShow" : "willHide", insets, animation.getDurationMillis());
                     }
@@ -170,22 +177,22 @@ public class MainActivity extends BridgeActivity {
                     WindowInsetsCompat insets,
                     List<WindowInsetsAnimationCompat> runningAnimations
                 ) {
-                    emitKeyboardInset(webView, insets);
+                    for (WindowInsetsAnimationCompat animation : runningAnimations) {
+                        if (!keyboardState.owns(animation)) continue;
+                        int ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+                        int nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+                        emitKeyboardInset(webView, Math.max(0, ime - nav));
+                        break;
+                    }
                     return insets;
                 }
 
                 @Override
                 public void onEnd(WindowInsetsAnimationCompat animation) {
-                    // Authoritative resting value, in case the per-frame progress was choppy.
+                    if (!keyboardState.finish(animation)) return;
                     WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(root);
-                    if (insets == null) {
-                        return;
-                    }
-                    emitKeyboardInset(webView, insets);
-                    if (isKeyboard(animation)) {
-                        boolean showing = insets.isVisible(WindowInsetsCompat.Type.ime());
-                        emitKeyboardEvent(webView, showing ? "didShow" : "didHide", insets, 0);
-                    }
+                    if (insets != null) applyKeyboardInsets(webView, insets);
+                    else ViewCompat.requestApplyInsets(webView);
                 }
             }
         );
@@ -211,13 +218,19 @@ public class MainActivity extends BridgeActivity {
         webView.evaluateJavascript(js, null);
     }
 
-    private void emitKeyboardInset(WebView webView, WindowInsetsCompat insets) {
-        float density = getResources().getDisplayMetrics().density;
+    private void applyKeyboardInsets(WebView webView, WindowInsetsCompat insets) {
+        boolean visible = insets.isVisible(WindowInsetsCompat.Type.ime());
         int ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
         int nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
-        // Keyboard height ABOVE the nav bar: #root already reserves the nav bar via
-        // --safe-area-inset-bottom, so folding the full ime inset in would double-count it.
-        float keyboard = Math.max(0, ime - nav) / density;
+        int bottom = keyboardState.apply(visible, ime, nav);
+        if (bottom == KeyboardInsetState.UNCHANGED) return;
+        emitKeyboardInset(webView, bottom);
+        emitKeyboardEvent(webView, visible ? "didShow" : "didHide", insets, 0);
+    }
+
+    // #root already reserves the navigation bar in --safe-area-inset-bottom.
+    private void emitKeyboardInset(WebView webView, int bottom) {
+        float keyboard = bottom / getResources().getDisplayMetrics().density;
         float rounded = Math.round(keyboard * 10f) / 10f;
         if (rounded == lastKeyboardPx) {
             return;

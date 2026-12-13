@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState, type TouchEvent } from "react";
 import { flushSync } from "react-dom";
-import { hasBackLayer } from "../../utils/backStack";
 
 type Drag = {
   startX: number;
@@ -12,7 +11,10 @@ type Drag = {
 
 // Both pages share a track. A drag only mounts the neighbour when the direction
 // becomes clear. Further touch moves translate the track without re-rendering lists.
-export function useRootSwipe(index: number, count: number, enabled: boolean, onSelect: (next: number) => void) {
+export function useSwipePager(
+  index: number, count: number, enabled: boolean, onSelect: (next: number) => void,
+  blocked?: () => boolean,
+) {
   const track = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const animation = useRef<Animation | null>(null);
@@ -68,7 +70,7 @@ export function useRootSwipe(index: number, count: number, enabled: boolean, onS
 
   function start(event: TouchEvent<HTMLDivElement>) {
     const target = event.target;
-    if (!enabled || event.touches.length !== 1 || hasBackLayer() ||
+    if (!enabled || event.touches.length !== 1 || blocked?.() ||
       !(target instanceof Element) || !event.currentTarget.contains(target) ||
       target.closest('input, textarea, select, [contenteditable], [role="slider"], [role="tablist"]')) {
       cancel();
@@ -84,7 +86,7 @@ export function useRootSwipe(index: number, count: number, enabled: boolean, onS
   function move(event: TouchEvent<HTMLDivElement>) {
     const d = drag.current;
     if (!d) return;
-    if (event.touches.length !== 1 || hasBackLayer() || !enabled) return cancel();
+    if (event.touches.length !== 1 || blocked?.() || !enabled) return cancel();
     const dx = event.touches[0].clientX - d.startX;
     const dy = Math.abs(event.touches[0].clientY - d.startY);
     if (!d.step) {
@@ -114,7 +116,7 @@ export function useRootSwipe(index: number, count: number, enabled: boolean, onS
       drag.current = null;
       return;
     }
-    if (!enabled || event.touches.length || hasBackLayer()) return cancel();
+    if (!enabled || event.touches.length || blocked?.()) return cancel();
     const release = event.changedTouches[0];
     const dx = release ? release.clientX - d.startX : d.distance;
     const commit = Math.abs(dx) >= 56 && Math.sign(dx) === Math.sign(d.distance);

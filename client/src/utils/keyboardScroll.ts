@@ -16,6 +16,7 @@
  */
 
 import { Keyboard } from "@capacitor/keyboard";
+import { rememberKeyboardInset } from "./keyboardSize";
 
 /** Breathing room between the field and the top of the keyboard. */
 const CLEARANCE = 12;
@@ -177,6 +178,8 @@ export async function initKeyboardScroll(platform: "android" | "ios"): Promise<(
       r.keyboardHeight = height;
       revealWhileRising(r, duration > 0 ? duration : KEYBOARD_ANIMATION_MS);
     } else if (phase === "didShow") {
+      // Android has just written the resting inset, excluding the navigation bar.
+      rememberKeyboardInset(parseFloat(document.documentElement.style.getPropertyValue("--keyboard-inset")));
       r.keyboardHeight = height;
       revealFocusedField(r);
     } else {

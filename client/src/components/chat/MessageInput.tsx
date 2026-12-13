@@ -1,6 +1,7 @@
 /** MessageInput — Message compose area. Works in both channel and DM via ChatContext. */
 
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useChatContext } from "../../hooks/useChatContext";
 import { useChatCommandActions } from "../../hooks/useChatCommandActions";
@@ -34,6 +35,8 @@ import {
 } from "../../utils/chatCommands";
 import type { MemberWithRoles } from "../../types";
 import EmojiPicker from "../shared/EmojiPicker";
+import PhoneExpressionPicker from "./PhoneExpressionPicker";
+import { usePhonePicker } from "./usePhonePicker";
 import GifPicker from "../shared/GifPicker";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
 import UploadProgress from "../shared/UploadProgress";
@@ -115,6 +118,15 @@ function MessageInput({ openSearch }: MessageInputProps) {
   const mentionSelectionsRef = useRef<MentionSelection[]>([]);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const dock = usePhonePicker(textareaRef, phoneComposer && canSend ? channelId : null);
+  const panel = dock.picker?.panel;
+  const expressionsOpen = panel === "emoji" || panel === "gif";
+  const pickerProps = dock.picker && {
+    "data-panel": panel,
+    "data-enter": dock.picker.animate || undefined,
+    "data-mode": dock.picker.mode,
+    style: dock.picker.height ? { "--picker-height": `${dock.picker.height}px` } as React.CSSProperties : undefined,
+  };
   // Three inputs rather than one whose accept is rewritten before each click: accept is what
   // decides which picker the OS opens, and mutating it imperatively races the click on Android.
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -125,6 +137,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
   // The one place that decides native-vs-web. Mobile picks through the platform so native code gets
   // a path it can open; everywhere else keeps the input elements above.
   function pickFrom(kind: PickKind, ref: React.RefObject<HTMLInputElement | null>) {
+    dock.close();
     setShowAttachSheet(false);
     if (!supportsNativePicker(kind)) {
       ref.current?.click();
@@ -376,7 +389,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
       const success = await executeCommandAction(commandResult);
       if (success) {
         clearInput();
-        requestAnimationFrame(() => textareaRef.current?.focus());
+        if (!panel) requestAnimationFrame(() => textareaRef.current?.focus());
       }
       return;
     }
@@ -404,9 +417,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
       setIsSending(false);
     }
 
-    requestAnimationFrame(() => {
-      textareaRef.current?.focus();
-    });
+    if (!panel) requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -540,7 +551,8 @@ function MessageInput({ openSearch }: MessageInputProps) {
 
   function handleEmojiSelect(emoji: string) {
     const cursorPos = textareaRef.current?.selectionStart ?? content.length;
-    const newContent = content.slice(0, cursorPos) + emoji + content.slice(cursorPos);
+    const end = textareaRef.current?.selectionEnd ?? cursorPos;
+    const newContent = content.slice(0, cursorPos) + emoji + content.slice(end);
     setContent(newContent);
     setShowEmojiPicker(false);
 
@@ -549,7 +561,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
         const pos = cursorPos + emoji.length;
         textareaRef.current.selectionStart = pos;
         textareaRef.current.selectionEnd = pos;
-        textareaRef.current.focus();
+        if (!panel) textareaRef.current.focus();
       }
     });
   }
@@ -563,9 +575,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
       clearInput();
     }
     setIsSending(false);
-    requestAnimationFrame(() => {
-      textareaRef.current?.focus();
-    });
+    if (!panel) requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
   function handlePaste(e: React.ClipboardEvent) {
@@ -615,6 +625,40 @@ function MessageInput({ openSearch }: MessageInputProps) {
 
   /** Mirrors handleSend's guard — the send button must never be live on a no-op. */
   const hasContent = content.trim().length > 0 || files.length > 0;
+
+  const attachmentActions = (
+    <div className="mobile-bs-actions-list">
+      <button className="mobile-bs-action" onClick={() => pickFrom("camera", cameraInputRef)}>
+        <span className="mobile-bs-action-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+            <circle cx="12" cy="13" r="4" />
+          </svg>
+        </span>
+        {t("attachCamera")}
+      </button>
+
+      <button className="mobile-bs-action" onClick={() => pickFrom("media", mediaInputRef)}>
+        <span className="mobile-bs-action-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <polyline points="21 15 16 10 5 21" />
+          </svg>
+        </span>
+        {t("attachGallery")}
+      </button>
+
+      <button className="mobile-bs-action" onClick={() => pickFrom("files", fileInputRef)}>
+        <span className="mobile-bs-action-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+          </svg>
+        </span>
+        {t("attachFiles")}
+      </button>
+    </div>
+  );
 
   return (
     <div className={phoneComposer ? "input-area phone-composer" : "input-area"}>
@@ -670,7 +714,15 @@ function MessageInput({ openSearch }: MessageInputProps) {
           className="input-action-btn"
           // Touch only. On a mouse there is one system dialog behind all three choices, so the
           // sheet would ask a question whose answers are identical.
-          onClick={() => (isTouch ? setShowAttachSheet(true) : fileInputRef.current?.click())}
+          onPointerDown={(e) => { if (phoneComposer) e.preventDefault(); }}
+          aria-expanded={phoneComposer ? panel === "attachments" : undefined}
+          onClick={() => {
+            if (phoneComposer) {
+              if (panel === "attachments") dock.close();
+              else dock.open("attachments");
+            } else if (isTouch) setShowAttachSheet(true);
+            else fileInputRef.current?.click();
+          }}
           title={t("attachFile")}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -708,56 +760,15 @@ function MessageInput({ openSearch }: MessageInputProps) {
           onChange={handleFileSelect}
         />
 
-        <MobileBottomSheet isOpen={showAttachSheet} onClose={() => setShowAttachSheet(false)}>
-          <div className="mobile-bs-actions-list">
-            {phoneComposer && (
-              <button type="button" className="mobile-bs-action" onClick={() => {
-                setShowAttachSheet(false);
-                setShowEmojiPicker(false);
-                setShowGifPicker(true);
-              }}>
-                <span className="mobile-bs-action-icon">
-                  <svg className="composer-icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <rect x="3" y="4" width="18" height="16" rx="4" /><path d="m10 9 5 3-5 3z" />
-                  </svg>
-                </span>
-                {t("gif")}
-              </button>
-            )}
-            <button className="mobile-bs-action" onClick={() => pickFrom("camera", cameraInputRef)}>
-              <span className="mobile-bs-action-icon">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                  <circle cx="12" cy="13" r="4" />
-                </svg>
-              </span>
-              {t("attachCamera")}
-            </button>
-
-            <button className="mobile-bs-action" onClick={() => pickFrom("media", mediaInputRef)}>
-              <span className="mobile-bs-action-icon">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                  <circle cx="8.5" cy="8.5" r="1.5" />
-                  <polyline points="21 15 16 10 5 21" />
-                </svg>
-              </span>
-              {t("attachGallery")}
-            </button>
-
-            <button className="mobile-bs-action" onClick={() => pickFrom("files", fileInputRef)}>
-              <span className="mobile-bs-action-icon">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-                </svg>
-              </span>
-              {t("attachFiles")}
-            </button>
-          </div>
-        </MobileBottomSheet>
+        {!phoneComposer && (
+          <MobileBottomSheet isOpen={showAttachSheet} onClose={() => setShowAttachSheet(false)}>
+            {attachmentActions}
+          </MobileBottomSheet>
+        )}
 
         <textarea
           ref={textareaRef}
+          onFocus={panel ? dock.returnToKeyboard : undefined}
           data-tour={mode === "channel" ? "composer" : undefined}
           value={content}
           onChange={handleChange}
@@ -771,18 +782,29 @@ function MessageInput({ openSearch }: MessageInputProps) {
         <div style={{ position: "relative" }}>
           <button
             className="input-action-btn"
-            title={t("emoji")}
+            title={t(expressionsOpen ? "showKeyboard" : "emoji")}
+            onPointerDown={(e) => { if (phoneComposer) e.preventDefault(); }}
             onClick={() => {
+              if (phoneComposer) {
+                if (expressionsOpen) textareaRef.current?.focus({ preventScroll: true });
+                else dock.open("emoji");
+                return;
+              }
               setShowGifPicker(false);
               setShowEmojiPicker((prev) => !prev);
             }}
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            {expressionsOpen ? (
+              <svg className="composer-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="2" y="5" width="20" height="14" rx="3" />
+                <path d="M6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M9 15h6" />
+              </svg>
+            ) : <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="10" />
               <path d="M8 14s1.5 2 4 2 4-2 4-2" />
               <line x1="9" y1="9" x2="9.01" y2="9" />
               <line x1="15" y1="9" x2="15.01" y2="9" />
-            </svg>
+            </svg>}
           </button>
           {showEmojiPicker && (
             <EmojiPicker
@@ -850,6 +872,33 @@ function MessageInput({ openSearch }: MessageInputProps) {
           {MAX_MESSAGE_LENGTH - content.length}
         </span>
       )}
+      {pickerProps && <>
+        <div className="phone-picker-slot" {...pickerProps} aria-hidden="true" />
+        {createPortal(
+          <div
+            ref={dock.sheet}
+            className="phone-picker-drawer"
+            {...pickerProps}
+          >
+            <div className="mobile-bottom-sheet-handle" aria-hidden="true" />
+            <div className="phone-picker-content">
+              {panel === "attachments" && attachmentActions}
+              {expressionsOpen && (
+                <PhoneExpressionPicker
+                  tab={panel}
+                  searching={pickerProps["data-mode"] === "search"}
+                  onTab={dock.open}
+                  onSearch={dock.toggleSearch}
+                  onEmoji={handleEmojiSelect}
+                  onGif={handleGifSelect}
+                  onClose={dock.close}
+                />
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
+      </>}
     </div>
   );
 }

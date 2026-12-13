@@ -14,6 +14,7 @@ vi.mock("@capacitor/keyboard", () => ({
 }));
 
 import { initIosKeyboardInset } from "./iosKeyboardInset";
+import { lastKeyboardInset } from "./keyboardSize";
 
 const fire = (event: string, keyboardHeight = 0) =>
   listeners.get(event)?.forEach((h) => h({ keyboardHeight }));
@@ -109,6 +110,23 @@ describe("the iOS keyboard inset", () => {
 });
 
 describe("the chat, which moves by translation instead of re-laying out each frame", () => {
+  it("swaps a picker and the keyboard without lifting the chat twice", async () => {
+    chat(400);
+    await start(34);
+    fire("keyboardWillShow", 334);
+    vi.advanceTimersByTime(250);
+    const slot = document.createElement("div");
+    slot.className = "phone-picker-slot";
+    document.querySelector(".chat-area")!.append(slot);
+    fire("keyboardWillHide");
+    expect(lastKeyboardInset()).toBe(300);
+    expect(lifting()).toBe(false);
+    expect(inset()).toBe("0px");
+    fire("keyboardWillShow", 334);
+    expect(lifting()).toBe(false);
+    expect(inset()).toBe("300px");
+  });
+
   it("rises by translation, then hands over to the layout once the keyboard is up", async () => {
     chat(400);
     await start(0);

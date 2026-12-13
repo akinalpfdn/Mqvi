@@ -5,7 +5,7 @@
  * disk, and the bulk of it in the bundle) stays out of the initial load.
  */
 
-import { useState, useEffect, useRef, useCallback, type CSSProperties } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import Picker from "@emoji-mart/react";
@@ -14,6 +14,8 @@ import { useNarrowChat } from "../../hooks/useNarrowChat";
 import { useAnchoredPicker } from "../../hooks/useAnchoredPicker";
 
 export type EmojiPickerProps = {
+  docked?: boolean;
+  searching?: boolean;
   onSelect: (emoji: string) => void;
   onClose: () => void;
   /**
@@ -32,7 +34,7 @@ const GAP = 6;
 const EDGE = 8;
 const MIN_HEIGHT = 220;
 
-function EmojiPickerPanel({ onSelect, onClose, column = false }: EmojiPickerProps) {
+function EmojiPickerPanel({ onSelect, onClose, column = false, docked = false, searching = false }: EmojiPickerProps) {
   const { i18n } = useTranslation();
   const narrow = useNarrowChat();
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -46,7 +48,7 @@ function EmojiPickerPanel({ onSelect, onClose, column = false }: EmojiPickerProp
   // In-flow variant (settings, channel rename, soundboard — outside the clipping column): pick the
   // roomier side and cap the panel to it, so a short window cannot push it off-screen.
   useEffect(() => {
-    if (column) return;
+    if (column || docked) return;
     const anchor = pickerRef.current?.parentElement;
     if (!anchor) return;
 
@@ -70,10 +72,11 @@ function EmojiPickerPanel({ onSelect, onClose, column = false }: EmojiPickerProp
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", place);
     };
-  }, [column]);
+  }, [column, docked]);
 
   // Close on click outside
   useEffect(() => {
+    if (docked) return;
     function handleClickOutside(e: MouseEvent) {
       if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
         onClose();
@@ -89,23 +92,24 @@ function EmojiPickerPanel({ onSelect, onClose, column = false }: EmojiPickerProp
       clearTimeout(timer);
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [onClose]);
+  }, [onClose, docked]);
 
-  // Close on Escape
+  // The phone drawer handles Escape and Back together.
   useEffect(() => {
+    if (docked) return;
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
     }
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [onClose, docked]);
 
   const handleEmojiSelect = useCallback(
     (emoji: { native: string }) => {
       onSelect(emoji.native);
-      onClose();
+      if (!docked) onClose();
     },
-    [onSelect, onClose]
+    [onSelect, onClose, docked]
   );
 
   // Pierce shadow DOM to make internal background transparent for frosted glass
@@ -116,10 +120,37 @@ function EmojiPickerPanel({ onSelect, onClose, column = false }: EmojiPickerProp
     const style = document.createElement("style");
     // Grid stays transparent (frosted host shows through), but category headers need an opaque
     // fill so emojis scrolling underneath don't bleed through the label.
-    style.textContent = "#root { background-color: transparent !important; } .sticky { background-color: var(--bg-1, #35383f) !important; }";
+    style.textContent = "#root { background-color: transparent !important; } .sticky { background-color: var(--bg-1) !important; }";
+    // Keep the native search and skin-tone controls. The drawer supplies the
+    // back button in the leading space when the search row is revealed.
+    if (docked) style.textContent += `
+      #root > .padding-lr:has(.search) {
+        display: var(--emoji-search-display, none);
+        padding-inline-start: calc(var(--mobile-touch-target) + 8px);
+        min-height: var(--mobile-touch-target);
+      }
+      .search input { font-size: 16px; }
+    `;
     el.shadowRoot.appendChild(style);
     return () => { style.remove(); };
-  }, []);
+  }, [docked]);
+
+  // Focus within the tap that opened search, including on mobile Safari.
+  // autoFocus below covers the first lazy mount if the picker is still loading.
+  useLayoutEffect(() => {
+    if (!docked) return;
+    const root = pickerRef.current?.querySelector("em-emoji-picker")?.shadowRoot;
+    const input = root?.querySelector<HTMLInputElement>('input[type="search"]');
+    if (!input) return;
+    if (searching) input.focus({ preventScroll: true });
+    else {
+      input.blur();
+      if (input.value) {
+        input.value = "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    }
+  }, [docked, searching]);
 
   let style: CSSProperties | undefined;
   if (anchored) {
@@ -133,12 +164,13 @@ function EmojiPickerPanel({ onSelect, onClose, column = false }: EmojiPickerProp
 
   const content = (
     <div
-      className={`emoji-picker${sheet ? " emoji-picker-sheet" : anchored ? " emoji-picker-anchored" : flipped ? " emoji-picker-flipped" : ""}`}
+      className={docked ? "phone-emoji-picker" : `emoji-picker${sheet ? " emoji-picker-sheet" : anchored ? " emoji-picker-anchored" : flipped ? " emoji-picker-flipped" : ""}`}
       ref={pickerRef}
       style={style}
     >
       <Picker
         data={data}
+        autoFocus={docked && searching}
         onEmojiSelect={handleEmojiSelect}
         locale={i18n.language === "tr" ? "tr" : "en"}
         theme="dark"
@@ -150,7 +182,7 @@ function EmojiPickerPanel({ onSelect, onClose, column = false }: EmojiPickerProp
         navPosition="bottom"
         emojiSize={28}
         emojiButtonSize={36}
-        dynamicWidth={sheet || undefined}
+        dynamicWidth={docked || sheet || undefined}
       />
     </div>
   );

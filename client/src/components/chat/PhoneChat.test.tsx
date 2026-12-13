@@ -13,10 +13,16 @@ import type { DMMessage, User } from "../../types";
 import MessageList from "./MessageList";
 import MessageInput from "./MessageInput";
 import * as fileEncryption from "../../crypto/fileEncryption";
+import { searchGifs, trendingGifs } from "../../api/gif";
+import { handleBack } from "../../utils/backStack";
+import { initKeyboardScroll } from "../../utils/keyboardScroll";
 
 vi.mock("../../hooks/useUserBadges", () => ({ useUserBadges: () => [] }));
-vi.mock("../shared/GifPicker", () => ({ default: () => <div>Gif picker</div> }));
-vi.mock("../shared/EmojiPicker", () => ({ default: () => <div>Emoji picker</div> }));
+vi.mock("../../api/gif", () => ({ trendingGifs: vi.fn(), searchGifs: vi.fn() }));
+vi.mock("../shared/EmojiPicker", () => ({
+  default: ({ onSelect }: { onSelect: (emoji: string) => void }) =>
+    <button onClick={() => onSelect("🙂")}>Choose emoji</button>,
+}));
 
 const me = { id: "me", username: "Ada" } as User;
 const other = { id: "other", username: "Mert" } as User;
@@ -292,14 +298,151 @@ describe("phone conversation", () => {
     expect(animate).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the phone composer compact and offers GIFs from the attachment sheet", () => {
+  it("moves GIFs out of attachments and keeps the same drawer through search and Back", async () => {
+    vi.mocked(trendingGifs).mockResolvedValue({ success: false, error: "503" });
     render(chat([], {}, true));
     expect(screen.queryByTitle("GIF")).toBeNull();
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hello\nworld" } });
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "hello\nworld" } });
     expect(screen.getByLabelText("Send")).toBeInTheDocument();
     fireEvent.click(screen.getByTitle("Attach file"));
-    fireEvent.click(screen.getByText("GIF"));
-    expect(screen.getByText("Gif picker")).toBeInTheDocument();
+    const slot = document.querySelector(".phone-composer .phone-picker-slot");
+    expect(slot).toHaveAttribute("data-enter");
+    expect(document.querySelector(".mobile-bottom-sheet.open")).toBeNull();
+    expect(screen.queryByText("GIF")).toBeNull();
+    expect(document.querySelectorAll(".phone-picker-content .mobile-bs-action")).toHaveLength(3);
+    fireEvent.click(screen.getByTitle("Emoji"));
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getByRole("tab", { name: "Emoji", selected: true })).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "GIF" }));
+    expect(await screen.findByText("GIF search is not available")).toBeInTheDocument();
+    expect(screen.getByTitle("Show keyboard")).toBeInTheDocument();
+    const drawer = document.querySelector(".phone-picker-drawer");
+    expect(drawer?.parentElement).toBe(document.body);
+    fireEvent.click(screen.getByRole("button", { name: "Search GIFs" }));
+    const search = screen.getByRole("searchbox");
+    expect(search).toHaveFocus();
+    expect(slot).toHaveAttribute("data-mode", "search");
+    act(() => search.blur());
+    expect(drawer).toContainElement(search);
+    act(() => { handleBack(); });
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.getByRole("tab", { name: "GIF", selected: true })).toBeInTheDocument();
+    expect(slot).toHaveAttribute("data-mode", "open");
+    act(() => { handleBack(); });
+    expect(slot).not.toBeInTheDocument();
+    expect(drawer).not.toBeInTheDocument();
+    expect(field).toHaveValue("hello\nworld");
+  });
+
+  it("reveals GIFs during a horizontal swipe, ignores scrolling and swipes back to emoji", async () => {
+    reduceMotion = true;
+    vi.mocked(trendingGifs).mockResolvedValue({ success: true, data: { results: [], has_next: false } });
+    render(chat([], { mode: "channel" }, true));
+    fireEvent.click(screen.getByTitle("Emoji"));
+    const track = document.querySelector<HTMLElement>(".expression-track")!;
+    const start = () => fireEvent.touchStart(track, { touches: [{ clientX: 180, clientY: 120 }] });
+    function move(x: number, y = 120) {
+      const point = { clientX: x, clientY: y };
+      fireEvent.touchMove(track, { touches: [point] });
+      return () => fireEvent.touchEnd(track, { changedTouches: [point] });
+    }
+    start();
+    move(110, 20)();
+    expect(screen.getByRole("tab", { name: "Emoji" })).toHaveAttribute("aria-selected", "true");
+    start();
+    const finish = move(80);
+    expect(track.style.transform).toBe("translate3d(-100px,0,0)");
+    expect(track.querySelector(".phone-gif-picker")).toBeInTheDocument();
+    finish();
+    expect(await screen.findByText("No GIFs found")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "GIF", selected: true })).toBeInTheDocument();
+    start();
+    move(250)();
+    expect(screen.getByText("Choose emoji")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Emoji", selected: true })).toBeInTheDocument();
+  });
+
+  it("sends the selected GIF as a reply even when trending arrives after the search", async () => {
+    vi.useFakeTimers();
+    const gif = { id: "1", title: "wave", url: "https://static.klipy.com/wave.gif",
+      preview_url: "https://static.klipy.com/wave-thumb.gif", width: 32, height: 32 };
+    let finishTrending: () => void;
+    vi.mocked(trendingGifs).mockImplementationOnce(() => new Promise((resolve) => {
+      finishTrending = () => resolve({ success: true, data: { results: [], has_next: false } });
+    }));
+    vi.mocked(searchGifs).mockResolvedValueOnce({ success: true, data: { results: [gif], has_next: false } });
+    const sendMessage = vi.fn().mockResolvedValue(true);
+    render(chat([], { replyingTo: message("parent"), sendMessage }, true));
+    fireEvent.click(screen.getByTitle("Emoji"));
+    fireEvent.click(screen.getByRole("tab", { name: "GIF" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search GIFs" }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "wave" } });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(searchGifs).toHaveBeenCalledWith("wave", 24);
+    await act(async () => finishTrending());
+    await act(async () => { fireEvent.click(screen.getByAltText("wave")); });
+    expect(sendMessage).toHaveBeenCalledWith(gif.url, [], "parent");
+    expect(document.querySelector(".phone-picker-drawer")).toBeNull();
+  });
+
+  it("dismisses the drawer and releases its reserved space on a downward pull", () => {
+    render(chat([], {}, true));
+    fireEvent.click(screen.getByTitle("Attach file"));
+    const handle = document.querySelector(".phone-picker-drawer .mobile-bottom-sheet-handle")!;
+    const slide = { onfinish: null as (() => void) | null, cancel: vi.fn() };
+    animate.mockReturnValueOnce(slide);
+    fireEvent.touchStart(handle, { touches: [{ clientX: 100, clientY: 300 }] });
+    fireEvent.touchMove(handle, { touches: [{ clientX: 100, clientY: 450 }] });
+    fireEvent.touchEnd(handle);
+    expect(handle).toBeInTheDocument();
+    act(() => slide.onfinish!());
+    expect(document.querySelector(".phone-picker-drawer, .phone-picker-slot")).toBeNull();
+  });
+
+  it("exchanges the Android keyboard for the picker, keeps the caret and reuses the measured inset", async () => {
+    vi.useFakeTimers();
+    const stop = await initKeyboardScroll("android");
+    const root = document.documentElement;
+    const signal = (phase: string, height: number) => act(() => {
+      window.dispatchEvent(new CustomEvent("mqvikeyboard", { detail: { phase, height, duration: 0 } }));
+    });
+    try {
+      render(chat([], {}, true));
+      const field = screen.getByRole<HTMLTextAreaElement>("textbox");
+      field.focus();
+      fireEvent.change(field, { target: { value: "ab" } });
+      field.setSelectionRange(1, 1);
+      root.style.setProperty("--keyboard-inset", "296px");
+      signal("didShow", 320);
+      fireEvent.click(screen.getByTitle("Emoji"));
+      const slot = document.querySelector<HTMLElement>(".phone-picker-slot")!;
+      expect(field).not.toHaveFocus();
+      expect(slot.style.getPropertyValue("--picker-height")).toBe("296px");
+      expect(slot).not.toHaveAttribute("data-enter");
+      root.style.setProperty("--keyboard-inset", "0px");
+      signal("didHide", 0);
+      for (let i = 0; i < 2; i++) {
+        fireEvent.click(screen.getByText("Choose emoji"));
+        act(() => vi.advanceTimersToNextFrame());
+      }
+      expect(field).toHaveValue("a🙂🙂b");
+      expect(field).not.toHaveFocus();
+      fireEvent.click(screen.getByTitle("Show keyboard"));
+      expect(field).toHaveFocus();
+      expect(slot).toHaveAttribute("data-mode", "return");
+      signal("didShow", 320);
+      expect(slot).not.toBeInTheDocument();
+      signal("didHide", 0);
+      fireEvent.click(screen.getByTitle("Attach file"));
+      expect(document.querySelector<HTMLElement>(".phone-picker-slot")!.style.getPropertyValue("--picker-height")).toBe("296px");
+      fireEvent.click(document.body);
+      expect(document.querySelector(".phone-picker-slot")).toBeNull();
+    } finally {
+      root.style.removeProperty("--keyboard-inset");
+      stop();
+    }
   });
 
   it("leaves the desktop and voice room layouts unchanged", () => {

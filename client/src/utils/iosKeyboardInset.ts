@@ -14,6 +14,7 @@
  */
 
 import { Keyboard } from "@capacitor/keyboard";
+import { rememberKeyboardInset } from "./keyboardSize";
 
 /** globals.css `.keyboard-animated` runs the same duration. */
 const KEYBOARD_ANIMATION_MS = 250;
@@ -97,6 +98,10 @@ function settle(d: Driver): void {
 
 function moveTo(d: Driver, target: number): void {
   settle(d);
+  rememberKeyboardInset(target);
+  // During a swap the inline picker absorbs the inset. Translating the chat
+  // as well would move the composer a second time.
+  if (document.querySelector(".phone-picker-slot")) d.liftMode = false;
 
   if (!d.liftMode) {
     root().classList.remove("keyboard-lifting");

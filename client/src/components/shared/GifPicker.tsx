@@ -3,7 +3,7 @@
  * Uses backend proxy to keep API key server-side.
  */
 
-import { useState, useEffect, useRef, useCallback, type CSSProperties } from "react";
+import { useState, useEffect, useRef, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { trendingGifs, searchGifs, type GifResult } from "../../api/gif";
@@ -11,11 +11,13 @@ import { useNarrowChat } from "../../hooks/useNarrowChat";
 import { useAnchoredPicker } from "../../hooks/useAnchoredPicker";
 
 type GifPickerProps = {
+  docked?: boolean;
+  searching?: boolean;
   onSelect: (url: string) => void;
   onClose: () => void;
 };
 
-function GifPicker({ onSelect, onClose }: GifPickerProps) {
+function GifPicker({ onSelect, onClose, docked = false, searching = false }: GifPickerProps) {
   const { t } = useTranslation("chat");
   const narrow = useNarrowChat();
   const [query, setQuery] = useState("");
@@ -25,33 +27,37 @@ function GifPicker({ onSelect, onClose }: GifPickerProps) {
 
   const pickerRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout>>(null);
+  const { markerRef, box } = useAnchoredPicker(!docked && !narrow, pickerRef);
+  const showSearch = !docked || searching;
 
-  // Only ever opened from the message composer, so it always portals out of `.chat-area` — see
-  // useAnchoredPicker for why. Narrow column → centered sheet, otherwise anchored to the button.
-  const { markerRef, box } = useAnchoredPicker(!narrow, pickerRef);
-
-  // Load trending GIFs on mount
+  if (!showSearch && query) setQuery("");
+  // A late trending response must never replace a newer search, or vice versa.
+  const term = showSearch ? query.trim() : "";
   useEffect(() => {
-    async function loadTrending() {
+    let active = true;
+    async function load() {
       setIsLoading(true);
-      const res = await trendingGifs(24);
-      if (res.success && res.data) {
-        setResults(res.data.results);
-      } else if (res.error?.includes("not configured") || res.error?.includes("503")) {
-        setIsUnavailable(true);
-      }
+      const res = await (term ? searchGifs(term, 24) : trendingGifs(24));
+      if (!active) return;
+      setResults(res.success && res.data ? res.data.results : []);
+      setIsUnavailable(!res.success);
       setIsLoading(false);
     }
-    loadTrending();
-  }, []);
+    const timer = term ? setTimeout(load, 300) : undefined;
+    if (!term) void load();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [term]);
 
   useEffect(() => {
-    searchRef.current?.focus();
-  }, []);
+    if (showSearch) searchRef.current?.focus({ preventScroll: true });
+  }, [showSearch]);
 
   // Close on click outside
   useEffect(() => {
+    if (docked) return;
     function handleClickOutside(e: MouseEvent) {
       if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
         onClose();
@@ -64,48 +70,17 @@ function GifPicker({ onSelect, onClose }: GifPickerProps) {
       clearTimeout(timer);
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [onClose]);
+  }, [onClose, docked]);
 
-  // Close on Escape
+  // The phone drawer handles Escape and Back together.
   useEffect(() => {
+    if (docked) return;
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
     }
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
-
-  // Cleanup debounce timer
-  useEffect(() => {
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-    };
-  }, []);
-
-  /** 300ms debounced search */
-  const handleSearchChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    setQuery(value);
-
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-
-    debounceRef.current = setTimeout(async () => {
-      setIsLoading(true);
-      if (value.trim()) {
-        const res = await searchGifs(value.trim(), 24);
-        if (res.success && res.data) {
-          setResults(res.data.results);
-        }
-      } else {
-        // Query cleared — fall back to trending
-        const res = await trendingGifs(24);
-        if (res.success && res.data) {
-          setResults(res.data.results);
-        }
-      }
-      setIsLoading(false);
-    }, 300);
-  }, []);
+  }, [onClose, docked]);
 
   /** Pass selected GIF URL to parent and close */
   function handleGifClick(gif: GifResult) {
@@ -115,7 +90,7 @@ function GifPicker({ onSelect, onClose }: GifPickerProps) {
 
   // Hidden until measured — one frame at the wrong coordinates reads as a flicker.
   let style: CSSProperties | undefined;
-  if (!narrow) {
+  if (!docked && !narrow) {
     style = box
       ? ({ top: box.top, left: box.left, "--gif-picker-max-h": `${box.maxHeight}px` } as CSSProperties)
       : { visibility: "hidden" };
@@ -123,21 +98,23 @@ function GifPicker({ onSelect, onClose }: GifPickerProps) {
 
   const content = (
     <div
-      className={`gif-picker ${narrow ? "gif-picker-sheet" : "gif-picker-anchored"}`}
+      className={docked ? "phone-gif-picker" : `gif-picker ${narrow ? "gif-picker-sheet" : "gif-picker-anchored"}`}
       ref={pickerRef}
       style={style}
     >
-      {/* Search input */}
-      <div className="gif-picker-header">
-        <input
-          ref={searchRef}
-          type="text"
-          className="gif-picker-search"
-          placeholder={t("gifSearch")}
-          value={query}
-          onChange={handleSearchChange}
-        />
-      </div>
+      {showSearch && (
+        <div className="gif-picker-header">
+          <input
+            ref={searchRef}
+            type="search"
+            className="gif-picker-search"
+            aria-label={t("gifSearch")}
+            placeholder={t("gifSearch")}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+      )}
 
       {/* Content */}
       <div className="gif-picker-body">
@@ -173,6 +150,8 @@ function GifPicker({ onSelect, onClose }: GifPickerProps) {
       </div>
     </div>
   );
+
+  if (docked) return content;
 
   // Portaled either way to escape `.chat-area`'s overflow/containment. The marker span stays
   // behind so the anchored variant can still find the button it belongs to.
