@@ -24,13 +24,14 @@ type DecryptState = "idle" | "loading" | "ready" | "error";
 
 type EncryptedAttachmentProps = {
   phone?: boolean;
+  openMedia?: ((id: string, name: string, mime: string) => void) | null;
   onOpen?: (item: FileViewerItem) => void;
   attachment: ChatAttachment;
   /** Matching file_keys entry (by index order) */
   fileMeta: EncryptedFileMeta;
 };
 
-function EncryptedAttachment({ attachment, fileMeta, phone, onOpen }: EncryptedAttachmentProps) {
+function EncryptedAttachment({ attachment, fileMeta, phone, onOpen, openMedia }: EncryptedAttachmentProps) {
   const { t } = useTranslation("e2ee");
   const openViewer = useFileViewerStore((s) => onOpen ?? s.open);
   const [state, setState] = useState<DecryptState>("idle");
@@ -149,6 +150,10 @@ function EncryptedAttachment({ attachment, fileMeta, phone, onOpen }: EncryptedA
   }, [isImage, attachment.thumb_url, fileMeta.thumbIv, failedPreview, state, doDecrypt]);
 
   const openInViewer = useCallback(async () => {
+    if (openMedia && canPreview) {
+      openMedia(attachment.id, fileMeta.filename, fileMeta.mimeType);
+      return;
+    }
     const url = state === "ready" && objectUrl ? objectUrl : await doDecrypt();
     if (!url) return;
     openViewer({
@@ -157,7 +162,7 @@ function EncryptedAttachment({ attachment, fileMeta, phone, onOpen }: EncryptedA
       mime: fileMeta.mimeType,
       size: fileMeta.originalSize,
     });
-  }, [state, objectUrl, doDecrypt, openViewer, fileMeta]);
+  }, [state, objectUrl, doDecrypt, openViewer, fileMeta, openMedia, canPreview, attachment.id]);
 
   // ─── Preview rendering (image, or a video with a poster) ───
   // A video with no poster has nothing to show and nothing decrypting, so it must fall through to

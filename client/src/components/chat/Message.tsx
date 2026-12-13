@@ -1,6 +1,6 @@
 /** Message — Renders a single message. Works in both channel and DM via ChatContext. */
 
-import { useState, useMemo, useCallback, useRef } from "react";
+import { useState, useMemo, useCallback, useRef, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { formatMessageTime, formatFullDateTime } from "../../utils/dateFormat";
 import { mentionsToText } from "../../utils/mentions";
@@ -23,6 +23,8 @@ import InviteCard from "./InviteCard";
 import LinkPreviewCard from "./LinkPreviewCard";
 import MemberCard from "../members/MemberCard";
 import MentionAutocomplete from "./MentionAutocomplete";
+import { OpenMedia } from "../viewers/mediaContext";
+import { KLIPY_REGEX } from "./sharedItems";
 import MessageAttachments from "./MessageAttachments";
 import MessageHoverActions from "./MessageHoverActions";
 import MessageReactions from "./MessageReactions";
@@ -40,8 +42,6 @@ import type { MemberWithRoles, User } from "../../types";
 /** Invite pattern */
 const INVITE_REGEX = /^https?:\/\/[^\s/]+\/invite\/([a-f0-9]{16})$/i;
 
-/** Klipy GIF pattern */
-const KLIPY_REGEX = /^https?:\/\/static\.klipy\.com\/[^\s]+$/;
 
 type MessageProps = {
   message: ChatMessage;
@@ -90,6 +90,8 @@ function autoGrowEdit(el: HTMLTextAreaElement) {
 function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
   const { t, i18n } = useTranslation("chat");
   const currentUser = useAuthStore((s) => s.user);
+
+  const openMedia = useContext(OpenMedia);
 
   // ChatContext — abstracts channel vs DM store differences
   const {
@@ -418,6 +420,11 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
     // Entire message is a single Klipy GIF URL — render as inline image
     const trimmed = text.trim();
     if (KLIPY_REGEX.test(trimmed)) {
+      if (openMedia && !pending) return (
+        <button className="msg-attachment-imgbtn" onClick={() => openMedia(message.id, "GIF", "image/gif")}>
+          <img src={trimmed} alt="GIF" className="msg-gif-embed" loading="lazy" />
+        </button>
+      );
       return (
         <a href={trimmed} target="_blank" rel="noopener noreferrer">
           <img src={trimmed} alt="GIF" className="msg-gif-embed" loading="lazy" />
@@ -741,7 +748,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
           )}
 
           {/* Attachments */}
-          {!locked && <MessageAttachments message={message} phone={!!bubbleTime} stamp={media ? stamp : null} />}
+          {!locked && <MessageAttachments openMedia={pending ? null : openMedia} message={message} phone={!!bubbleTime} stamp={media ? stamp : null} />}
           {!media && !!message.attachments?.length && stamp}
 
           {pending && <PendingMessageStatus pending={pending} />}

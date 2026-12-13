@@ -4,6 +4,7 @@ import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useCallback, 
 import { useTranslation } from "react-i18next";
 import { isElectron } from "../../utils/constants";
 import { isUnseenMention } from "../../utils/unseenMention";
+import MediaGallery from "../viewers/MediaGallery";
 import { useChatContext, type ChatMessage } from "../../hooks/useChatContext";
 import { useBlockStore } from "../../stores/blockStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -61,11 +62,14 @@ function pendingAsMessage(pending: PendingMessage, author: ChatMessage["author"]
 }
 
 function MessageList() {
-  const { mode, channelId } = useChatContext();
+  const { mode, channelId, serverId, messages, setScrollToMessageId } = useChatContext();
   // Scroll anchors, reveal choices and animation history belong to one conversation visit.
   const owner = useAuthStore((s) => s.user?.id);
   const visit = JSON.stringify([owner, mode, channelId]);
-  return <ConversationRows key={visit} visit={visit} />;
+  return <MediaGallery key={visit} messages={messages} mode={mode} channelId={channelId}
+    serverId={serverId} onJump={setScrollToMessageId}>
+    <ConversationRows visit={visit} />
+  </MediaGallery>;
 }
 
 function ConversationRows({ visit }: { visit: string }) {

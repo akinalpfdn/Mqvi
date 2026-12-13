@@ -1,5 +1,6 @@
 /** MessageAttachments — Renders file/image attachments for a message. */
 
+import { resolveMime } from "../../hooks/useAttachmentViewer";
 import { resolveAssetUrl } from "../../utils/constants";
 import { formatBytes } from "../../utils/formatBytes";
 import EncryptedAttachment from "./EncryptedAttachment";
@@ -9,11 +10,12 @@ import type { ChatAttachment, ChatMessage } from "../../hooks/useChatContext";
 
 type MessageAttachmentsProps = {
   message: ChatMessage;
+  openMedia: ((id: string, name: string, mime: string) => void) | null;
   phone: boolean;
   stamp: React.ReactNode;
 };
 
-function MessageAttachments({ message, phone, stamp }: MessageAttachmentsProps) {
+function MessageAttachments({ message, phone, stamp, openMedia }: MessageAttachmentsProps) {
   const attachments = message.attachments;
   const openViewer = useFileViewerStore((s) => s.open);
   if (!attachments || attachments.length === 0) return null;
@@ -41,13 +43,14 @@ function MessageAttachments({ message, phone, stamp }: MessageAttachmentsProps) 
               key={attachment.id}
               attachment={attachment}
               fileMeta={fileMeta}
+              openMedia={openMedia}
               phone={phone}
             />
           );
         }
 
         // Plaintext file — render directly
-        const mime = attachment.mime_type ?? "";
+        const mime = resolveMime(attachment);
         const isImage = mime.startsWith("image/");
         const isVideo = mime.startsWith("video/");
         const isAudio = mime.startsWith("audio/");
@@ -58,7 +61,7 @@ function MessageAttachments({ message, phone, stamp }: MessageAttachmentsProps) 
               key={attachment.id}
               type="button"
               className="msg-attachment-imgbtn"
-              onClick={() => open(attachment)}
+              onClick={() => openMedia ? openMedia(attachment.id, attachment.filename, mime) : open(attachment)}
               aria-label={attachment.filename}
             >
               {/* The preview when there is one — the original is only fetched once opened. Width
@@ -80,6 +83,15 @@ function MessageAttachments({ message, phone, stamp }: MessageAttachmentsProps) 
           // #t=0.1 makes the browser seek and paint a frame — mobile paints nothing otherwise, so
           // the message showed a black box. playsInline stops iOS hijacking the tap.
           const posterUrl = attachment.thumb_url ? resolveAssetUrl(attachment.thumb_url) : null;
+          if (openMedia) return (
+            <button key={attachment.id} type="button" className="msg-attachment-imgbtn msg-video-preview"
+              aria-label={attachment.filename} onClick={() => openMedia(attachment.id, attachment.filename, mime)}>
+              <video className="msg-attachment-video" muted playsInline poster={posterUrl ?? undefined}
+                src={resolveAssetUrl(attachment.file_url) + (posterUrl ? "" : "#t=0.1")}
+                preload={posterUrl ? "none" : "metadata"} />
+              <span className="attachment-play-badge" aria-hidden />
+            </button>
+          );
           return (
             <video
               key={attachment.id}

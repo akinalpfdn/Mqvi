@@ -11,7 +11,7 @@
  * while it is mounted; plaintext callers pass plain asset URLs).
  */
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
@@ -22,39 +22,18 @@ import { isInlineVideo, isVideoFile } from "../../utils/inlineMedia";
 import { useToastStore } from "../../stores/toastStore";
 import { useIsTouch } from "../../hooks/useMediaQuery";
 import { useBackHandler } from "../../hooks/useBackHandler";
+import { downloadAttachment } from "../../native/attachmentDownload";
+import { isCapacitor, SERVER_URL } from "../../utils/constants";
+import { copyImageToClipboard } from "./imageClipboard";
+import MediaStage from "./MediaStage";
+import MediaStrip from "./MediaStrip";
+import type { GalleryControls } from "./mediaContext";
+import "./MediaGallery.css";
 import { formatBytes } from "../../utils/formatBytes";
 
 function isTextEntry(el: Element | null): boolean {
   if (!el) return false;
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || (el as HTMLElement).isContentEditable;
-}
-
-// Copies an image URL to the clipboard as PNG (the only format browsers
-// reliably accept). Decodes via canvas so JPEG/WebP/GIF all work.
-async function copyImageToClipboard(src: string): Promise<boolean> {
-  try {
-    const blob = await fetch(src).then((r) => r.blob());
-    const bitmap = await createImageBitmap(blob);
-    const canvas = document.createElement("canvas");
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
-    const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (!png) return false;
-
-    // Electron's renderer clipboard API is sandboxed and silently fails for images
-    // (text is routed through main for the same reason) — write PNG bytes natively
-    // via IPC. Browser builds fall back to the async clipboard API.
-    if (window.electronAPI?.writeClipboardImage) {
-      await window.electronAPI.writeClipboardImage(new Uint8Array(await png.arrayBuffer()));
-    } else {
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
-    }
-    return true;
-  } catch (err) {
-    console.error("[FileViewer] copy image failed:", err);
-    return false;
-  }
 }
 
 const PREVIEW_SIZE_LIMIT = 10 * 1024 * 1024; // 10 MB
@@ -109,9 +88,10 @@ function FileViewerOverlay() {
   const close = useFileViewerStore((s) => s.close);
   const location = useLocation();
 
-  // Escape to close + body scroll lock while open.
+  // A gallery renders in the source conversation, but shares the app-level escape and scroll lock.
+  const visible = !!item;
   useEffect(() => {
-    if (!item) return;
+    if (!visible) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
     };
@@ -122,7 +102,7 @@ function FileViewerOverlay() {
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prev;
     };
-  }, [item, close]);
+  }, [visible, close]);
 
   // Auto-close on route change. E2EE attachments revoke their blob URL when
   // their parent message unmounts (channel switch), which would leave the
@@ -134,25 +114,65 @@ function FileViewerOverlay() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname]);
 
-  if (!item) return null;
+  if (!item || item.gallery) return null;
   return createPortal(<OverlayShell item={item} onClose={close} />, document.body);
 }
 
-type ShellProps = { item: FileViewerItem; onClose: () => void };
+type ShellProps = { item: FileViewerItem; onClose: () => void; gallery?: GalleryControls };
 
-function OverlayShell({ item, onClose }: ShellProps) {
+export function OverlayShell({ item, onClose, gallery }: ShellProps) {
   const { t } = useTranslation("viewer");
-  const addToast = useToastStore((s) => s.addToast);
+  const imageRef = useRef<HTMLImageElement>(null);
   const isTouch = useIsTouch();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const zoom = useRef<ReactZoomPanPinchContentRef | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string>();
   const kind = classifyMime(item.mime, item.filename);
 
-  async function handleCopyImage() {
-    const ok = await copyImageToClipboard(item.src);
-    addToast(ok ? "success" : "error", ok ? t("copied") : t("copyFailed"));
-  }
+  useEffect(() => {
+    if (!gallery) return;
+    function move(e: KeyboardEvent) {
+      if (!gallery || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || isTextEntry(document.activeElement)) return;
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      if (document.fullscreenElement || (zoom.current?.state.scale ?? 1) > 1.01) return;
+      e.preventDefault();
+      e.stopPropagation();
+      gallery.select(gallery.index + (e.key === "ArrowLeft" ? -1 : 1));
+    }
+    document.addEventListener("keydown", move, true);
+    return () => document.removeEventListener("keydown", move, true);
+  }, [gallery]);
+
   const downloadHref = item.downloadHref ?? item.src;
+  const [downloading, setDownloading] = useState(false);
+  const download = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    const { addToast } = useToastStore.getState();
+    try {
+      const result = await downloadAttachment(downloadHref, item.filename, item.mime);
+      if (result !== "cancelled") addToast("success", t(result === "downloads" ? "downloaded" : "saved"));
+    } catch {
+      addToast("error", t("downloadFailed"));
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  function downloadButton(fallback = false) {
+    const className = fallback ? "file-viewer-btn file-viewer-fallback-download" : "file-viewer-btn";
+    const label = t("download");
+    const content = gallery && !fallback ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></svg> : label;
+    if (isCapacitor()) {
+      return <button type="button" className={className} aria-label={label} title={label}
+        onClick={download} disabled={downloading} aria-busy={downloading}>
+        {downloading ? <span className="spinner" aria-hidden="true" /> : content}
+      </button>;
+    }
+    return <a className={className} href={downloadHref} download={item.filename} target="_blank"
+      rel="noopener noreferrer" aria-label={label} title={label}>{content}</a>;
+  }
   const tooLargeForPreview =
     (kind === "pdf" || kind === "docx" || kind === "xlsx") &&
     item.size != null &&
@@ -211,18 +231,25 @@ function OverlayShell({ item, onClose }: ShellProps) {
   }, [isTouch]);
 
   let body: ReactNode;
-  if (tooLargeForPreview) {
+  if (gallery && (gallery.error || failedSrc === item.src)) {
+    body = <div className="viewer-error" role="alert">
+      {t("previewFailed")}
+      <button className="file-viewer-btn" onClick={() => { setFailedSrc(undefined); gallery.retry(); }}>{t("common:errorRetry")}</button>
+    </div>;
+  } else if (gallery && !item.src) {
+    body = <div className="viewer-error" role="status">{t("loading")}</div>;
+  } else if (tooLargeForPreview) {
     body = (
       <FallbackPanel
         message={t("previewTooLarge", { size: formatSize(item.size) })}
-        downloadHref={downloadHref}
-        downloadName={item.filename}
+        download={downloadButton(true)}
       />
     );
   } else if (kind === "image") {
-    body = <ImageViewer src={item.src} filename={item.filename} onClose={onClose} isTouch={isTouch} />;
+    body = <ImageViewer key={item.src} imageRef={imageRef} src={item.src} filename={item.filename} onClose={onClose}
+      isTouch={isTouch} zoom={zoom} onError={() => setFailedSrc(item.src)} />;
   } else if (kind === "video") {
-    body = <VideoViewer src={item.src} />;
+    body = <VideoViewer key={item.src} src={item.src} onError={() => setFailedSrc(item.src)} />;
   } else if (kind === "audio") {
     body = <AudioViewer src={item.src} filename={item.filename} />;
   } else if (kind === "pdf") {
@@ -235,8 +262,7 @@ function OverlayShell({ item, onClose }: ShellProps) {
     body = (
       <FallbackPanel
         message={t("previewUnsupported")}
-        downloadHref={downloadHref}
-        downloadName={item.filename}
+        download={downloadButton(true)}
       />
     );
   }
@@ -244,7 +270,8 @@ function OverlayShell({ item, onClose }: ShellProps) {
   return (
     <div
       ref={containerRef}
-      className="file-viewer-overlay"
+      className={gallery ? "file-viewer-overlay viewer-gallery" : "file-viewer-overlay"}
+      onContextMenu={gallery ? (event) => event.stopPropagation() : undefined}
       onClick={onBackdropClick}
       role="dialog"
       aria-modal="true"
@@ -253,24 +280,20 @@ function OverlayShell({ item, onClose }: ShellProps) {
       <div className="file-viewer-header">
         <div className="file-viewer-meta">
           <span className="file-viewer-filename" title={item.filename}>{item.filename}</span>
-          <span className="file-viewer-size">{formatSize(item.size)}</span>
+          <span className="file-viewer-size" aria-live="polite">
+            {gallery && <>{gallery.index + 1} / {gallery.entries.length}{item.size != null && " · "}</>}
+            {(!gallery || item.size != null) && formatSize(item.size)}
+          </span>
         </div>
         <div className="file-viewer-actions">
-          {kind === "image" && (
-            <button className="file-viewer-btn" onClick={handleCopyImage}>
-              {t("copy")}
-            </button>
+          {gallery && <button className="file-viewer-btn" onClick={gallery.jump}
+            title={t("common:sharedJump")} aria-label={t("common:sharedJump")}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 1-8 8H8l-5 3 1-7a9 9 0 1 1 16-4Z" /><path d="M8 10h8m-8 4h5" /></svg>
+          </button>}
+          {!!item.src && kind === "image" && failedSrc !== item.src && !gallery?.error && (
+            <CopyImageButton key={item.src} item={item} imageRef={imageRef} compact={!!gallery} />
           )}
-          <a
-            href={downloadHref}
-            download={item.filename}
-            className="file-viewer-btn"
-            aria-label={t("download")}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {t("download")}
-          </a>
+          {downloadHref && downloadButton()}
           <button
             ref={closeBtnRef}
             className="file-viewer-btn file-viewer-close"
@@ -281,130 +304,73 @@ function OverlayShell({ item, onClose }: ShellProps) {
           </button>
         </div>
       </div>
-      <div className="file-viewer-body" onClick={onBackdropClick}>{body}</div>
+      <div className="file-viewer-body" onClick={onBackdropClick}>
+        {gallery || kind === "image" ? (
+          <MediaStage gallery={gallery} zoom={zoom} touch={isTouch} close={onClose}>{body}</MediaStage>
+        ) : body}
+      </div>
+      {gallery && <MediaStrip {...gallery} />}
     </div>
   );
 }
 
 // ─── Per-type viewers ───
 
-function ImageViewer({ src, filename, onClose, isTouch }: { src: string; filename: string; onClose: () => void; isTouch: boolean }) {
-  const startRef = useRef<{ x: number; y: number } | null>(null);
-  const transformRef = useRef<ReactZoomPanPinchContentRef | null>(null);
-  const outerRef = useRef<HTMLDivElement | null>(null);
-  const overlayRef = useRef<HTMLElement | null>(null);
-  const pointersRef = useRef(0);
-  const draggingRef = useRef(false);
-  const DISMISS_PX = 110;
+function CopyImageButton({ item, imageRef, compact }: {
+  item: FileViewerItem; imageRef: RefObject<HTMLImageElement | null>; compact: boolean;
+}) {
+  const { t } = useTranslation("viewer");
+  const addToast = useToastStore((s) => s.addToast);
+  const pending = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  useLayoutEffect(() => () => pending.current?.abort(), []);
 
-  // Drag-to-dismiss: at scale 1, a one-finger vertical drag moves the image with the finger while
-  // the backdrop fades; releasing past the threshold flings it off-screen and closes, shorter drags
-  // snap back. Zoomed in (scale > 1) or with a second finger down, it yields to react-zoom-pan-pinch.
-  function paint(dy: number) {
-    if (outerRef.current) {
-      outerRef.current.style.transition = "";
-      const shrink = Math.max(0.9, 1 - Math.abs(dy) / 1600);
-      outerRef.current.style.transform = `translateY(${dy}px) scale(${shrink})`;
-    }
-    if (overlayRef.current) {
-      overlayRef.current.style.transition = "";
-      overlayRef.current.style.opacity = String(Math.max(0.3, 1 - Math.abs(dy) / 500));
-    }
-  }
-  function snapBack() {
-    if (outerRef.current) {
-      outerRef.current.style.transition = "transform 0.22s ease";
-      outerRef.current.style.transform = "";
-    }
-    if (overlayRef.current) {
-      overlayRef.current.style.transition = "opacity 0.22s ease";
-      overlayRef.current.style.opacity = "";
-    }
-  }
-  function fling(dir: number) {
-    if (outerRef.current) {
-      outerRef.current.style.transition = "transform 0.2s ease";
-      outerRef.current.style.transform = `translateY(${dir * window.innerHeight}px)`;
-    }
-    if (overlayRef.current) {
-      overlayRef.current.style.transition = "opacity 0.2s ease";
-      overlayRef.current.style.opacity = "0";
-    }
-    window.setTimeout(onClose, 190);
-  }
-
-  function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    pointersRef.current += 1;
-    if (pointersRef.current === 1) {
-      startRef.current = { x: e.clientX, y: e.clientY };
-      overlayRef.current = outerRef.current?.closest(".file-viewer-overlay") as HTMLElement | null;
-      draggingRef.current = false;
-    } else {
-      // Second finger — a pinch. Abandon any dismiss drag in progress.
-      if (draggingRef.current) snapBack();
-      draggingRef.current = false;
-      startRef.current = null;
-    }
-  }
-  function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
-    if (!isTouch || pointersRef.current !== 1) return;
-    const start = startRef.current;
-    if (!start) return;
-    if ((transformRef.current?.state.scale ?? 1) > 1.05) return; // zoomed → let the library pan
-    const dy = e.clientY - start.y;
-    const dx = e.clientX - start.x;
-    if (!draggingRef.current) {
-      // Only engage once the gesture is clearly a vertical drag.
-      if (Math.abs(dy) < 12 || Math.abs(dy) <= Math.abs(dx)) return;
-      draggingRef.current = true;
-    }
-    paint(dy);
-  }
-  function onPointerEnd(e: React.PointerEvent<HTMLDivElement>) {
-    pointersRef.current = Math.max(0, pointersRef.current - 1);
-    const start = startRef.current;
-    const wasDragging = draggingRef.current;
-    if (pointersRef.current === 0) {
-      startRef.current = null;
-      draggingRef.current = false;
-    }
-    if (!start) return;
-    const dx = e.clientX - start.x;
-    const dy = e.clientY - start.y;
-
-    if (isTouch) {
-      if (wasDragging) {
-        if (Math.abs(dy) > DISMISS_PX) fling(dy > 0 ? 1 : -1);
-        else snapBack();
+  async function copy() {
+    if (pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    setBusy(true);
+    try {
+      await copyImageToClipboard(item.src, item.mime, imageRef.current, request.signal);
+      if (!request.signal.aborted) addToast("success", t("copied"));
+    } catch {
+      if (!request.signal.aborted) addToast("error", t("copyFailed"));
+    } finally {
+      if (!request.signal.aborted) {
+        request.abort();
+        pending.current = null;
+        setBusy(false);
       }
-      // A plain tap (no drag) does nothing.
-      return;
-    }
-    // Desktop: a click outside the image (not a drag, not on the IMG) closes.
-    if (e.button === 0 && Math.hypot(dx, dy) < 5 && (e.target as HTMLElement).tagName !== "IMG") {
-      onClose();
-    }
-  }
-  function onPointerCancel() {
-    pointersRef.current = Math.max(0, pointersRef.current - 1);
-    if (pointersRef.current === 0) {
-      startRef.current = null;
-      if (draggingRef.current) snapBack();
-      draggingRef.current = false;
     }
   }
 
   return (
-    <div
-      ref={outerRef}
-      className="file-viewer-image-outer"
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerEnd}
-      onPointerCancel={onPointerCancel}
-    >
+    <button className="file-viewer-btn" aria-label={t("copy")} title={t("copy")}
+      disabled={busy} aria-busy={busy} onClick={copy}>
+      {busy ? <span className="spinner" aria-hidden="true" /> : compact ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3" /><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2" /></svg> : t("copy")}
+    </button>
+  );
+}
+
+function ImageViewer({ src, filename, onClose, isTouch, zoom, onError, imageRef }: {
+  imageRef: RefObject<HTMLImageElement | null>;
+  src: string; filename: string; onClose: () => void; isTouch: boolean;
+  zoom: RefObject<ReactZoomPanPinchContentRef | null>; onError: () => void;
+}) {
+  // Request readable pixels for signed mobile assets. Keep the display fallback for hosts without CORS.
+  const [fallback, setFallback] = useState(false);
+  const cors = isTouch && SERVER_URL && src.startsWith(SERVER_URL + "/") && !fallback;
+  const start = useRef<{ x: number; y: number } | null>(null);
+  return (
+    <div className="file-viewer-image-outer"
+      onPointerDown={(e) => { start.current = { x: e.clientX, y: e.clientY }; }}
+      onPointerUp={(e) => {
+        const from = start.current;
+        if (!isTouch && from && e.button === 0 && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 5
+          && !(e.target instanceof HTMLImageElement)) onClose();
+      }}>
       <TransformWrapper
-        ref={transformRef}
+        ref={zoom}
         doubleClick={{ mode: "reset" }}
         minScale={1}
         maxScale={6}
@@ -415,15 +381,23 @@ function ImageViewer({ src, filename, onClose, isTouch }: { src: string; filenam
           wrapperClass="file-viewer-image-wrap"
           contentClass="file-viewer-image-content"
         >
-          <img src={src} alt={filename} className="file-viewer-image" draggable={false} />
+          <img ref={imageRef} crossOrigin={cors ? "anonymous" : undefined} src={src} alt={filename}
+            className="file-viewer-image" draggable={false} onError={cors ? () => setFallback(true) : onError} />
         </TransformComponent>
       </TransformWrapper>
     </div>
   );
 }
 
-function VideoViewer({ src }: { src: string }) {
-  return <video className="file-viewer-video" controls autoPlay src={src} />;
+function VideoViewer({ src, onError }: { src: string; onError: () => void }) {
+  const video = useRef<HTMLVideoElement>(null);
+  useLayoutEffect(() => {
+    const player = video.current;
+    return () => {
+      if (player && !player.paused) player.pause();
+    };
+  }, []);
+  return <video ref={video} className="file-viewer-video" controls playsInline autoPlay src={src} onError={onError} />;
 }
 
 function AudioViewer({ src, filename }: { src: string; filename: string }) {
@@ -588,28 +562,11 @@ function FallbackMessage({ message }: { message: string }) {
   return <div className="file-viewer-fallback-msg">{message}</div>;
 }
 
-function FallbackPanel({
-  message,
-  downloadHref,
-  downloadName,
-}: {
-  message: string;
-  downloadHref: string;
-  downloadName: string;
-}) {
-  const { t } = useTranslation("viewer");
+function FallbackPanel({ message, download }: { message: string; download: ReactNode }) {
   return (
     <div className="file-viewer-fallback-panel">
       <div className="file-viewer-fallback-msg">{message}</div>
-      <a
-        href={downloadHref}
-        download={downloadName}
-        className="file-viewer-btn file-viewer-fallback-download"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        {t("download")}
-      </a>
+      {download}
     </div>
   );
 }

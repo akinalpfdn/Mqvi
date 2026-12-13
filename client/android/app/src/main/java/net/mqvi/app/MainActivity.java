@@ -42,6 +42,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NativeP2PCallPlugin.class);
         registerPlugin(OrientationPlugin.class);
         registerPlugin(MediaPosterPlugin.class);
+        registerPlugin(AttachmentSaverPlugin.class);
         super.onCreate(savedInstanceState);
         handleCallLaunch(getIntent());
 

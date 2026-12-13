@@ -1,5 +1,11 @@
 {
+  "previous": "Önceki medya",
+  "next": "Sonraki medya",
+  "media": "Medya önizlemeleri",
   "download": "İndir",
+  "downloaded": "İndirilenler klasörüne kaydedildi",
+  "saved": "Dosya kaydedildi",
+  "downloadFailed": "Dosya indirilemedi. Tekrar dene.",
   "copy": "Kopyala",
   "copied": "Görsel panoya kopyalandı",
   "copyFailed": "Görsel kopyalanamadı",

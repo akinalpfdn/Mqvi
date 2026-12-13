@@ -137,3 +137,20 @@ it("groups channel media by day and removes deleted, blocked and revoked items w
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("scopes the strip to verified media and returns from the viewer to the same grid", async () => {
+  dm();
+  open();
+  const tile = await screen.findByRole("button", { name: "picture.jpg" });
+  fireEvent.click(tile);
+  const previews = screen.getByRole("group", { name: "Media previews" });
+  expect(previews.querySelectorAll("button")).toHaveLength(1);
+  expect(screen.getByRole("dialog", { name: "picture.jpg" })).toBeInTheDocument();
+  act(() => { handleBack(); });
+  expect(screen.queryByRole("dialog", { name: "picture.jpg" })).toBeNull();
+  expect(screen.getByRole("button", { name: "picture.jpg" })).toBe(tile);
+  fireEvent.click(tile);
+  fireEvent.click(screen.getByLabelText("Go to message"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(useDMStore.getState().scrollToMessageId).toBe("m");
+});

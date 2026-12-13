@@ -5076,7 +5076,10 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   cursor: pointer;
   transition: background 0.12s ease, border-color 0.12s ease;
 }
-.file-viewer-btn:hover { background: var(--bg-3); border-color: var(--primary-m); }
+@media (hover: hover) and (pointer: fine) {
+  .file-viewer-btn:hover:not(:disabled) { background: var(--bg-3); border-color: var(--primary-m); }
+}
+.file-viewer-btn:active:not(:disabled) { background: var(--bg-3); border-color: var(--primary-m); }
 
 .file-viewer-close {
   width: 34px;

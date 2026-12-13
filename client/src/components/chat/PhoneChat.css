@@ -259,16 +259,17 @@
 .chat-bubbles .bubble-media :is(.msg-gif-embed, .msg-attachment-img) { object-fit: cover; }
 /* A portrait video can reach the height cap before filling the bubble. Let
    its intrinsic ratio size a single-video row, including the native controls. */
-.chat-bubbles .msg-body.bubble-media:has(> .msg-attachments > video:first-child + .bubble-stamp) {
+.chat-bubbles .msg-body.bubble-media:has(> .msg-attachments > :is(video, .msg-video-preview):first-child + .bubble-stamp) {
   width: fit-content;
   max-width: min(76%, 320px);
 }
-.chat-bubbles .bubble-media .msg-attachment-video:first-child:has(+ .bubble-stamp) {
+.chat-bubbles .bubble-media :is(.msg-video-preview, .msg-attachment-video):first-child:has(+ .bubble-stamp),
+.chat-bubbles .bubble-media .msg-video-preview:first-child:has(+ .bubble-stamp) video {
   width: auto;
   max-width: 100%;
 }
 /* Captions, author and reactions wrap at the video width without widening it. */
-.chat-bubbles .bubble-media:has(> .msg-attachments > video:first-child + .bubble-stamp) > :not(.msg-attachments) {
+.chat-bubbles .bubble-media:has(> .msg-attachments > :is(video, .msg-video-preview):first-child + .bubble-stamp) > :not(.msg-attachments) {
   contain: inline-size;
 }
 .chat-bubbles .bubble-media .msg-text:has(.msg-gif-embed) a { display: block; }

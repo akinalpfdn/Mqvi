@@ -11,6 +11,7 @@ import { useFileViewerStore } from "../../stores/fileViewerStore";
 import { useMessageStore } from "../../stores/messageStore";
 import { useServerStore } from "../../stores/serverStore";
 import { BackPriority } from "../../utils/backStack";
+import MediaGallery from "../viewers/MediaGallery";
 import MobilePage from "../layout/MobilePage";
 import SharedAttachment from "./SharedAttachment";
 import { sharedGroups, sharedTabs, type SharedTab } from "./sharedItems";
@@ -137,7 +138,8 @@ function SharedResults({ mode, channelId, serverId, close }: Omit<DialogProps, "
     {confirmed === undefined ? <p role="status">{t("loading")}</p> : confirmed === null ? <>
       <p role="alert">{t("sharedUnavailable")}</p>
       <button className="shared-retry" onClick={() => { setConfirmed(undefined); setAttempt(attempt + 1); }}>{t("errorRetry")}</button>
-    </> : <>
+    </> : <MediaGallery messages={messages ?? []} confirmed={confirmed} onJump={jump}
+      mode={mode === "dm" ? "dm" : "channel"} channelId={channelId} serverId={serverId}>
       <div className="shared-scroll" role="tabpanel" key={tab} aria-label={t(tab)}>
         {groups?.size ? Array.from(groups, ([day, items]) => <section key={day}>
           <h3>{calendar.format(day)}</h3>
@@ -153,6 +155,6 @@ function SharedResults({ mode, channelId, serverId, close }: Omit<DialogProps, "
         </section>) : <p>{t("noResults")}</p>}
       </div>
       <footer>{t("sharedRecent", { count: confirmed.size })}</footer>
-    </>}
+    </MediaGallery>}
   </>;
 }

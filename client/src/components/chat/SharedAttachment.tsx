@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { OpenMedia } from "../viewers/mediaContext";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFileViewerStore, type FileViewerItem } from "../../stores/fileViewerStore";
 import { resolveAssetUrl } from "../../utils/constants";
 import { formatBytes } from "../../utils/formatBytes";
@@ -7,6 +8,7 @@ import type { SharedFile } from "./sharedItems";
 
 export default function SharedAttachment({ file, media }: { file: SharedFile; media: boolean }) {
   const { attachment, fileMeta, name, mime } = file;
+  const openMedia = useContext(OpenMedia);
   const tile = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(!media || typeof IntersectionObserver === "undefined");
   const [failed, setFailed] = useState(false);
@@ -38,13 +40,14 @@ export default function SharedAttachment({ file, media }: { file: SharedFile; me
   }
 
   function showOriginal() {
+    if (media && openMedia) return openMedia(attachment.id, name, mime);
     open({ src: resolveAssetUrl(attachment.file_url), filename: name, mime, size: attachment.file_size });
   }
 
   const video = mime.startsWith("video/");
   return <div ref={tile} className={media ? "shared-tile" : "shared-file"}>
     {visible && (fileMeta
-      ? <EncryptedAttachment attachment={attachment} fileMeta={fileMeta} onOpen={open} />
+      ? <EncryptedAttachment attachment={attachment} fileMeta={fileMeta} onOpen={open} openMedia={openMedia} />
       : media ? <button className="msg-attachment-imgbtn" aria-label={name} onClick={showOriginal}>
         {failed ? <span>{name}</span> : video && !attachment.thumb_url
           ? <video src={resolveAssetUrl(attachment.file_url) + "#t=0.1"} muted playsInline preload="metadata"

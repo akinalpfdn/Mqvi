@@ -1,5 +1,11 @@
 {
+  "previous": "Previous media",
+  "next": "Next media",
+  "media": "Media previews",
   "download": "Download",
+  "downloaded": "Saved to Downloads",
+  "saved": "File saved",
+  "downloadFailed": "Could not download file. Try again.",
   "copy": "Copy",
   "copied": "Image copied to clipboard",
   "copyFailed": "Could not copy image",

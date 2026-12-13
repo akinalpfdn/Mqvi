@@ -15,8 +15,27 @@ type Item = { id: string; messageId: string; author: string } & (
   { file: SharedFile } | { host: string }
 );
 
-type SourceMessage = Pick<ChatMessage, "id" | "user_id" | "author" | "message_type" | "created_at"
+export type SourceMessage = Pick<ChatMessage, "id" | "user_id" | "author" | "message_type" | "created_at"
   | "content" | "attachments" | "encryption_version" | "e2ee_file_keys">;
+
+export const KLIPY_REGEX = /^https?:\/\/static\.klipy\.com\/[^\s]+$/;
+
+export function messageFiles(m: SourceMessage, media: boolean): SharedFile[] {
+  const files: SharedFile[] = [];
+  const content = m.content?.trim() ?? "";
+  if (media && KLIPY_REGEX.test(content)) {
+    files.push({ name: "GIF", mime: "image/gif",
+      attachment: { id: m.id, filename: "GIF", file_url: content, file_size: null, mime_type: "image/gif" } });
+  }
+  m.attachments?.forEach((attachment, index) => {
+    const fileMeta = m.encryption_version === 1 ? m.e2ee_file_keys?.[index] : undefined;
+    if (m.encryption_version && !fileMeta) return;
+    const name = fileMeta?.filename ?? attachment.filename;
+    const mime = fileMeta?.mimeType ?? resolveMime(attachment);
+    if (/^(image|video)\//.test(mime) === media) files.push({ attachment, fileMeta, name, mime });
+  });
+  return files;
+}
 
 export function sharedGroups(messages: SourceMessage[], confirmed: Set<string>, blocked: string[], tab: SharedTab) {
   const groups = new Map<number, Item[]>();
@@ -31,9 +50,8 @@ export function sharedGroups(messages: SourceMessage[], confirmed: Set<string>, 
     const items = groups.get(day) ?? [];
     const source = { messageId: m.id, author: m.author?.display_name ?? m.author?.username ?? "" };
     const content = m.content?.trim() ?? "";
-    const gif = /^https?:\/\/static\.klipy\.com\/[^\s]+$/.test(content);
     if (tab === "sharedLinks") {
-      if (gif) continue;
+      if (KLIPY_REGEX.test(content)) continue;
       const urls = content.match(/https?:\/\/[^\s<]+/gi) ?? [];
       urls.forEach((url, index) => {
         try {
@@ -44,18 +62,9 @@ export function sharedGroups(messages: SourceMessage[], confirmed: Set<string>, 
         }
       });
     } else {
-      if (gif && tab === "sharedMedia") {
-        items.push({ ...source, id: m.id, file: { name: "GIF", mime: "image/gif",
-          attachment: { id: m.id, filename: "GIF", file_url: content, file_size: null, mime_type: "image/gif" } } });
+      for (const file of messageFiles(m, tab === "sharedMedia")) {
+        items.push({ ...source, id: file.attachment.id, file });
       }
-      m.attachments?.forEach((attachment, index) => {
-        const fileMeta = m.encryption_version === 1 ? m.e2ee_file_keys?.[index] : undefined;
-        if (m.encryption_version && !fileMeta) return;
-        const name = fileMeta?.filename ?? attachment.filename;
-        const mime = fileMeta?.mimeType ?? resolveMime(attachment);
-        if (/^(image|video)\//.test(mime) !== (tab === "sharedMedia")) return;
-        items.push({ ...source, id: attachment.id, file: { attachment, fileMeta, name, mime } });
-      });
     }
     if (items.length) groups.set(day, items);
   }
