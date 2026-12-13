@@ -3431,6 +3431,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 
 /* DMChat header call buttons */
 .dm-call-actions { display:flex;gap:4px;margin-left:auto; }
+.dm-call-icon { fill:none;stroke:currentColor; }
 .dm-call-btn { width:30px;height:30px;border-radius:5px;border:none;background:transparent;color:var(--t2);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .1s,color .1s; }
 .dm-call-btn:hover { background:var(--bg-h);color:var(--t0); }
 
@@ -3633,6 +3634,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   display: block;
   opacity: 1;
 }
+/* A profile opened from the picker must cover the picker with its own backdrop. */
+.mobile-bottom-sheet.open ~ .mobile-bottom-sheet-backdrop.open { z-index: 51; }
 
 .mobile-bottom-sheet {
   position: fixed;
@@ -3645,6 +3648,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   border-radius: 12px 12px 0 0;
   max-height: var(--mobile-bottom-sheet-max);
   overflow-y: auto;
+  overscroll-behavior: contain;
   transform: translateY(100%);
   transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   /* Own layer for the same reason as .settings-nav: no one-frame flash when the slide ends. */
@@ -3657,13 +3661,43 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   transform: translateY(0);
 }
 
+.mobile-bottom-sheet.expanded {
+  max-height: min(85dvh, calc(100dvh - var(--keyboard-bottom) - var(--mobile-touch-target)));
+}
+.mobile-bottom-sheet[data-dragging], .mobile-bottom-sheet-backdrop[data-dragging] { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .mobile-bottom-sheet, .mobile-bottom-sheet-backdrop { transition: none; }
+}
+/* Profile cards mount already open, so there is no closed frame to transition from. */
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-bottom-sheet.expanded.open { animation: sheet-enter .3s cubic-bezier(.4, 0, .2, 1); }
+}
+@keyframes sheet-enter { from { transform: translateY(100%); } to { transform: translateY(0); } }
+.mobile-bottom-sheet.expanded .mobile-bs-action { min-height: var(--mobile-touch-target); }
+.mobile-bottom-sheet.expanded .mobile-bs-action:disabled { opacity: .4; cursor: default; }
+.mc-sheet :is(.mc-btn, .mc-btn-roles-full, .mc-status-item, .mc-header-close) {
+  min-height: var(--mobile-touch-target);
+  height: auto;
+}
+.mc-sheet .mc-header-close { min-width: var(--mobile-touch-target); }
+.mc-sheet .mc-header { padding-block: 0; }
+.mc-sheet .mc-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mc-sheet { overflow-wrap: anywhere; }
+
 /* Bottom sheet drag handle */
 .mobile-bottom-sheet-handle {
+  position: relative;
   width: 36px;
   height: 4px;
   background: var(--bg-5);
   border-radius: 2px;
   margin: 8px auto 4px;
+}
+.mobile-bottom-sheet-handle::after {
+  content: "";
+  position: absolute;
+  inset: -8px -32px -4px;
+  touch-action: none;
 }
 
 /* Bottom sheet action item */

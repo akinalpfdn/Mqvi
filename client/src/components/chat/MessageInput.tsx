@@ -6,6 +6,7 @@ import { useChatContext } from "../../hooks/useChatContext";
 import { useChatCommandActions } from "../../hooks/useChatCommandActions";
 import { useToastStore } from "../../stores/toastStore";
 import { useDMStore } from "../../stores/dmStore";
+import { useMobileStore } from "../../stores/mobileStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -84,7 +85,16 @@ function MessageInput({ openSearch }: MessageInputProps) {
   const channelE2EE = useServerStore(selectServerE2EE(serverId ?? activeServerId));
   const isTouch = useIsTouch();
 
-  const [content, setContent] = useState("");
+  const phone = useUIStore((s) => s.singleConversation);
+  const owner = useAuthStore((s) => s.user?.id);
+  const draftId = phone && mode === "dm" && channelId && owner ? owner + ":" + channelId : null;
+  const draft = useMobileStore((s) => draftId ? s.dmDrafts[draftId] : undefined);
+  const [localText, setLocalText] = useState("");
+  const content = draftId ? draft ?? "" : localText;
+  function setContent(update: string | ((current: string) => string)) {
+    if (!draftId) setLocalText(update);
+    else if (useAuthStore.getState().user?.id === owner) useMobileStore.getState().setDMDraft(draftId, update);
+  }
   const [files, setFiles] = useState<File[]>([]);
   const [isSending, setIsSending] = useState(false);
   const { progress: uploadProgress, begin: beginUpload, end: endUpload, cancel: cancelUpload } =

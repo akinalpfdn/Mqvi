@@ -7,6 +7,8 @@ import { buildAttachmentPreview } from "../utils/attachmentPreview";
 import { mapWithConcurrency } from "../utils/concurrency";
 import { PREVIEW_CONCURRENCY } from "../utils/constants";
 import type { DMChannelWithUser, DMMessage, MessageReference } from "../types";
+import { withoutPreviewBody } from "./shared/dmPreview";
+import { sortChannelsByActivity } from "./shared/dmSort";
 import { useUIStore } from "./uiStore";
 import { useToastStore } from "./toastStore";
 import { useE2EEStore, canEncrypt } from "./e2eeStore";
@@ -57,6 +59,13 @@ let cacheGeneration = 0;
 /** DMs showing what the device cache held, not yet checked against the server — see messageStore. */
 const staleChannels = new Set<string>();
 
+/** A legacy list gives us only second-resolution timestamps. Do not match those
+ * against a restored page until its contents have been checked. */
+export function inboxLatest(state: DMStore, channel: DMChannelWithUser) {
+  if (!channel.last_message && staleChannels.has(channel.id)) return undefined;
+  return state.messagesByChannel[channel.id]?.at(-1);
+}
+
 const EMPTY_CHANNELS: DMChannelWithUser[] = [];
 const EMPTY_MESSAGES: DMMessage[] = [];
 const EMPTY_STRINGS: string[] = [];
@@ -67,6 +76,7 @@ type DMCoreState = {
   messagesByChannel: Record<string, DMMessage[]>;
   hasMoreByChannel: Record<string, boolean>;
   isLoading: boolean;
+  listFailed: boolean;
   /** Per conversation, like messageStore: first page in flight, and an older page in flight. */
   loadingByChannel: Record<string, true>;
   loadingMoreByChannel: Record<string, true>;
@@ -281,6 +291,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   messagesByChannel: {},
   hasMoreByChannel: {},
   isLoading: false,
+  listFailed: false,
   loadingByChannel: {},
   loadingMoreByChannel: {},
   replyingTo: null,
@@ -289,10 +300,13 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
 
   fetchChannels: async () => {
     set({ isLoading: true });
+    const owner = useAuthStore.getState().user?.id;
+    const before = new Map(get().channels.map((ch) => [ch.id, ch]));
     const gen = get().beginUnreadFetch();
     const res = await dmApi.listDMChannels();
+    if (owner !== useAuthStore.getState().user?.id || gen !== get()._unreadFetchGen) return;
     if (!res.success || !res.data) {
-      set({ isLoading: false });
+      set({ isLoading: false, listFailed: true });
       get().applyServerUnread(null, gen);
       return;
     }
@@ -309,7 +323,27 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       if (ch.unread_count > 0) counts[ch.id] = ch.unread_count;
     }
 
-    set({ channels: res.data, isLoading: false });
+    // Don't roll back activity that arrived over WS while the list was in flight.
+    const current = new Map(get().channels.map((ch) => [ch.id, ch]));
+    const channels = res.data.flatMap((snapshot) => {
+      const old = before.get(snapshot.id);
+      const live = current.get(snapshot.id);
+      current.delete(snapshot.id);
+      if (old && !live) return [];
+      if (live && (old?.last_message !== live.last_message || old?.last_message_at !== live.last_message_at)) {
+        return [{ ...snapshot, last_message_at: live.last_message_at, last_message: live.last_message }];
+      }
+      // A live decrypt can belong to a conversation whose history was never opened.
+      const local = live?.last_message;
+      const latest = snapshot.last_message;
+      if (local?.decrypted && latest?.kind === "encrypted" && local.id === latest.id &&
+          local.user_id === latest.user_id && local.edited_at === latest.edited_at) {
+        return [{ ...snapshot, last_message: local }];
+      }
+      return [snapshot];
+    });
+    for (const ch of current.values()) if (!before.has(ch.id)) channels.push(ch);
+    set({ channels: sortChannelsByActivity(channels), isLoading: false, listFailed: false });
     get().applyServerUnread(serverKnows ? counts : null, gen);
     // The list is how a freshly connected app learns of messages it has not downloaded: they
     // reached it, so their senders get the double tick now rather than when each is opened.
@@ -325,12 +359,14 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   },
 
   createOrGetChannel: async (userId) => {
+    const owner = useAuthStore.getState().user?.id;
     const res = await dmApi.createDMChannel(userId);
+    if (owner !== useAuthStore.getState().user?.id) return null;
     if (res.success && res.data) {
       set((state) => {
         const exists = state.channels.some((ch) => ch.id === res.data!.id);
         if (exists) return state;
-        return { channels: [res.data!, ...state.channels] };
+        return { channels: sortChannelsByActivity([res.data!, ...state.channels]) };
       });
       return res.data.id;
     }
@@ -660,7 +696,11 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   invalidateFetchCache: () => {
     cacheGeneration++;
     staleChannels.clear();
-    set({ messagesByChannel: {}, hasMoreByChannel: {} });
+    set((state) => ({
+      channels: state.channels.map((ch) => ch.last_message?.decrypted ? withoutPreviewBody(ch) : ch),
+      messagesByChannel: {},
+      hasMoreByChannel: {},
+    }));
   },
 
   hydrateConversation: (channelId, messages, hasMore) => {

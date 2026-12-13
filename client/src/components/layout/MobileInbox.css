@@ -1,0 +1,151 @@
+.inbox-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: var(--mobile-touch-target);
+  margin-bottom: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--panel-radius);
+  background: var(--input-bg);
+  color: var(--t2);
+}
+.inbox-search:focus-within { border-color: var(--primary); }
+.inbox-search svg, .inbox-status {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.inbox-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--mobile-touch-target);
+  padding: 0;
+  border: none;
+  outline: none;
+  font: inherit;
+  font-size: 16px;
+  color: var(--t0);
+  background: none;
+}
+.inbox-search input::placeholder { color: var(--t2); }
+.phone-home .inbox-list { padding: 0; min-height: 0; }
+.inbox-row, .inbox-requests {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--mobile-touch-target);
+  border: none;
+  border-radius: var(--panel-radius);
+  background: none;
+  color: var(--t1);
+  padding: 0 6px;
+  font-size: 15px;
+  text-align: start;
+  cursor: pointer;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.inbox-row:active, .inbox-requests:active { background: var(--bg-h); }
+.inbox-row:disabled { opacity: .6; }
+.inbox-requests { color: var(--primary); font-weight: 600; }
+.inbox-requests .ch-tree-badge { margin-left: auto; }
+.inbox-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  min-height: 72px;
+  border-bottom: 1px solid var(--b1);
+}
+.inbox-line { display: flex; align-items: center; gap: 6px; }
+.inbox-cell strong, .inbox-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.inbox-cell strong { color: var(--t0); font-size: 16px; font-weight: 700; }
+.inbox-line time { font-size: 13px; flex: none; color: var(--t2); }
+.inbox-preview { color: var(--t2); font-size: 14px; font-weight: 500; }
+.inbox-status { width: 15px; height: 15px; color: var(--t2); }
+.inbox-row[data-unread="true"] time { color: var(--primary); font-weight: 700; }
+.inbox-row[data-unread="true"] .inbox-preview { color: var(--t0); font-weight: 600; }
+.inbox-row[data-unread="false"] .ch-tree-badge { background: var(--bg-4); color: var(--t1); }
+.inbox-compose { padding: 0 var(--panel-gap) var(--panel-gap); }
+.inbox-actions .phone-header { margin: 0 12px; }
+.inbox-actions .panel-tab-nav-btn { width: var(--mobile-touch-target); height: var(--mobile-touch-target); }
+.inbox-actions h2 { margin: 0; }
+.inbox-compose .inbox-cell { min-height: 60px; }
+.inbox-compose .inbox-cell > :is(strong, .inbox-preview) { flex: none; }
+.inbox-compose [role="alert"] { color: var(--danger); }
+.inbox-draft { color: var(--primary); font-weight: 700; }
+.inbox-line .msg-delivery { flex: none; margin-left: 0; }
+
+.inbox-actions .panel-tab-actions > button {
+  min-width: var(--mobile-touch-target);
+  min-height: var(--mobile-touch-target);
+}
+.inbox-identity {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  padding: 6px 4px;
+}
+.inbox-identity > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-identity strong { color: var(--t0); font-size: 17px; }
+.inbox-identity span { color: var(--t2); font-size: 13px; }
+.inbox-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 8px 12px 12px;
+}
+.inbox-shortcuts button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 2px;
+  border: 0;
+  background: none;
+  color: var(--t1);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.inbox-shortcuts button[data-active="true"] { color: var(--primary); }
+.inbox-shortcuts button:active:not(:disabled) { opacity: .65; }
+.inbox-shortcuts button:disabled { opacity: .45; }
+.inbox-shortcuts svg, .inbox-actions-back svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.inbox-actions-back {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 12px;
+  min-height: var(--mobile-touch-target);
+  border: 0;
+  background: none;
+  color: var(--t0);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+}
+.inbox-actions-back:active { color: var(--primary); }

@@ -347,12 +347,25 @@ func (r *sqliteDMRepo) ListChannels(ctx context.Context, userID string) ([]model
 			CASE WHEN ds.muted_until IS NOT NULL AND ds.muted_until > datetime('now') THEN 1 ELSE 0 END,
 			(SELECT COUNT(*) FROM dm_messages m
 			  WHERE m.dm_channel_id = dc.id
-			    AND ` + dmUnreadPredicate + `)
+			    AND ` + dmUnreadPredicate + `),
+			latest.id, latest.user_id, latest.edited_at, latest.encryption_version, latest.message_type,
+			CASE WHEN latest.encryption_version = 0 THEN substr(latest.content, 1, 140) END,
+			CASE WHEN latest.encryption_version = 0 AND latest.message_type = 'call' THEN latest.call_meta END,
+			CASE WHEN latest.encryption_version = 0 AND COALESCE(trim(latest.content), '') = '' THEN
+				(SELECT COALESCE(a.mime_type, '') FROM dm_attachments a
+				WHERE a.dm_message_id = latest.id ORDER BY a.rowid LIMIT 1)
+			END
 		FROM dm_channels dc
 		JOIN users u ON u.id = CASE
 			WHEN dc.user1_id = ? THEN dc.user2_id
 			ELSE dc.user1_id
 		END
+		LEFT JOIN dm_messages latest ON latest.rowid = (
+				SELECT m.rowid FROM dm_messages m WHERE m.dm_channel_id = dc.id
+				ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1
+			) AND dc.status = 'accepted' AND u.deleted_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM friendships f
+							WHERE f.user_id = ? AND f.friend_id = u.id AND f.status = 'blocked')
 		LEFT JOIN user_dm_settings ds ON ds.user_id = ? AND ds.dm_channel_id = dc.id
 		WHERE (dc.user1_id = ? OR dc.user2_id = ?)
 		  AND COALESCE(ds.is_hidden, 0) = 0
@@ -362,8 +375,9 @@ func (r *sqliteDMRepo) ListChannels(ctx context.Context, userID string) ([]model
 	// 4 for the unread predicate (it reads the watermark itself), then the joins and the filter.
 	rows, err := r.db.QueryContext(ctx, query,
 		userID, userID, userID, userID, // dmUnreadPredicate
-		userID, // other-user CASE
-		userID, // user_dm_settings
+		userID,         // other-user CASE
+		userID,         // requester block list
+		userID,         // user_dm_settings
 		userID, userID) // membership filter
 	if err != nil {
 		return nil, fmt.Errorf("failed to list DM channels: %w", err)
@@ -377,15 +391,44 @@ func (r *sqliteDMRepo) ListChannels(ctx context.Context, userID string) ([]model
 		var displayName, avatarURL, initiatedBy sql.NullString
 		var lastMsgAt sql.NullTime
 		var isPinned, isMuted int
+		var id, sender, messageType, content, call, mime sql.NullString
+		var edited sql.NullTime
+		var encryption sql.NullInt64
 
 		if err := rows.Scan(
 			&ch.ID, &ch.E2EEEnabled, &ch.Status, &initiatedBy, &ch.CreatedAt, &lastMsgAt,
 			&user.ID, &user.Username, &displayName, &avatarURL, &user.Status, &user.DeletedAt, &user.IsHardDeleted,
 			&isPinned, &isMuted, &ch.UnreadCount,
+			&id, &sender, &edited, &encryption, &messageType, &content, &call, &mime,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan DM channel: %w", err)
 		}
 
+		if id.Valid && sender.Valid {
+			preview := &models.DMPreview{ID: id.String, UserID: sender.String}
+			if edited.Valid {
+				preview.EditedAt = &edited.Time
+			}
+			switch {
+			case !encryption.Valid || encryption.Int64 != 0:
+				preview.Kind = "encrypted"
+			case messageType.String == models.MessageTypeCall:
+				preview.Kind, preview.CallMeta = "call", parseCallMeta(call)
+			case strings.TrimSpace(content.String) != "":
+				preview.Kind, preview.Content = "text", content.String
+			case mime.Valid:
+				preview.Kind = "file"
+				for _, family := range []string{"audio", "image", "video"} {
+					if strings.HasPrefix(mime.String, family+"/") {
+						preview.Kind = family
+						break
+					}
+				}
+			default:
+				preview.Kind = "message"
+			}
+			ch.LastMessage = preview
+		}
 		if lastMsgAt.Valid {
 			ch.LastMessageAt = &lastMsgAt.Time
 		}

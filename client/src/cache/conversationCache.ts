@@ -10,6 +10,7 @@
 
 import { useAuthStore } from "../stores/authStore";
 import { useMessageStore } from "../stores/messageStore";
+import { withoutPreviewBody } from "../stores/shared/dmPreview";
 import { useDMStore } from "../stores/dmStore";
 import { useServerStore } from "../stores/serverStore";
 import { useChannelStore } from "../stores/channelStore";
@@ -120,7 +121,7 @@ function snapshotShell(w: Writer): CachedShell | null {
     user,
     servers: useServerStore.getState().servers,
     categoriesByServer: useChannelStore.getState().categoriesByServer,
-    dmChannels: useDMStore.getState().channels,
+    dmChannels: useDMStore.getState().channels.map(withoutPreviewBody),
     unreadCounts: useReadStateStore.getState().unreadCounts,
     channelServerMap: useReadStateStore.getState().channelServerMap,
     dmUnreadCounts: useDMStore.getState().dmUnreadCounts,

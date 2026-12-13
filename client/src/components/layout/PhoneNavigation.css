@@ -75,19 +75,26 @@
   place-items: center;
   min-height: var(--mobile-touch-target);
   gap: 3px;
-  padding: 5px 0;
+  padding: 2px 0;
   border: none;
-  border-radius: calc(var(--panel-radius) - 4px);
   background: none;
   color: var(--t2);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
 }
-.phone-nav button[aria-current] { color: var(--primary); background: var(--primary-s); font-weight: 700; }
-.phone-nav button:active { background: var(--bg-h); color: var(--t0); }
-.phone-nav-icon { display: flex; position: relative; }
-.phone-nav .ch-tree-badge { position: absolute; left: 65%; top: -5px; }
+.phone-nav button[aria-current] { color: var(--primary); font-weight: 700; }
+.phone-nav-icon {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: min(58px, 100%);
+  height: 28px;
+  border-radius: 14px;
+}
+.phone-nav button:active .phone-nav-icon { background: var(--bg-h); }
+.phone-nav button[aria-current] .phone-nav-icon { background: var(--primary-s); }
+.phone-nav .ch-tree-badge { position: absolute; left: calc(50% + 4px); top: -2px; }
 .phone-servers { display: contents; }
 .phone-home .ch-tree-section-body--scroll { max-height: none; overflow: visible; }
 .phone-home .ch-tree-server-header { min-height: var(--mobile-touch-target); }

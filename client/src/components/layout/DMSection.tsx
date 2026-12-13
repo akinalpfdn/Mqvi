@@ -19,12 +19,14 @@ import UserAvatarButton from "../shared/UserAvatarButton";
 import { authorDisplayName, authorAvatarURL, isAuthorDeleted } from "../../utils/deletedUser";
 import ContextMenu from "../shared/ContextMenu";
 import DMMuteDurationPicker from "../dm/DMMuteDurationPicker";
+import MobileDMActions from "./MobileDMActions";
 import ReportModal from "../shared/ReportModal";
 import BlockConfirmDialog from "../shared/BlockConfirmDialog";
 import { useContextMenu, type ContextMenuItem } from "../../hooks/useContextMenu";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import { useAuthStore } from "../../stores/authStore";
 import type { DMChannelWithUser, User } from "../../types";
+import MobileInbox from "./MobileInbox";
 import GuideSidebarRow from "../guide/GuideSidebarRow";
 
 type DMSectionProps = {
@@ -65,6 +67,8 @@ function DMSection({ onShowUserCard, standalone = false }: DMSectionProps) {
   const initiateCall = useP2PCallStore((s) => s.initiateCall);
 
   const { menuState, openMenu, closeMenu } = useContextMenu();
+  const [actionId, setActionId] = useState<string | null>(null);
+  const actionDM = actionId ? dmChannels.find((dm) => dm.id === actionId) : undefined;
   // iOS has no right click and never turns a long press into one.
   const longPressMenu = useLongPressContextMenu();
 
@@ -81,7 +85,7 @@ function DMSection({ onShowUserCard, standalone = false }: DMSectionProps) {
 
   const closeAllDrawers = useMobileStore((s) => s.closeAllDrawers);
   const currentUserId = useAuthStore((s) => s.user?.id);
-  const isExpanded = standalone || (expandedSections["dms"] ?? true);
+  const isExpanded = expandedSections["dms"] ?? true;
   const [requestsExpanded, setRequestsExpanded] = useState(false);
 
   const acceptedChannels = dmChannels.filter((dm) => dm.status !== "pending");
@@ -101,17 +105,14 @@ function DMSection({ onShowUserCard, standalone = false }: DMSectionProps) {
   }
 
   function handleDMContextMenu(e: React.MouseEvent, dm: DMChannelWithUser) {
+    if (standalone) {
+      e.preventDefault();
+      e.stopPropagation();
+      setActionId(dm.id);
+      return;
+    }
     const user = dm.other_user;
-    const name = authorDisplayName(user);
-    const unread = dmUnreadCounts[dm.id] ?? 0;
-    const blocked = isBlocked(user.id);
-    const isFriend = friends.some((f) => f.user_id === user.id);
-    const outReq = outgoing.find((r) => r.user_id === user.id);
-    const inReq = incoming.find((r) => r.user_id === user.id);
-    // Deleted users get a stripped-down menu — no call, no friend, no block/report.
-    // The DM history is still browsable; the deleted party just isn't reachable.
     const userDeleted = isAuthorDeleted(user);
-
     const items: ContextMenuItem[] = [
       {
         label: tDM("viewProfile"),
@@ -135,56 +136,58 @@ function DMSection({ onShowUserCard, standalone = false }: DMSectionProps) {
       );
     }
 
+    const quick = quickActions(dm, () => setMutePicker({ channelId: dm.id, x: e.clientX, y: e.clientY }));
     items.push({
       label: tDM("searchInMessages"),
       onClick: () => {
-        handleDMClick(dm.id, name);
+        handleDMClick(dm.id, authorDisplayName(user));
         setPendingSearchChannelId(dm.id);
       },
       separator: true,
     });
-    items.push(
-      {
+    openMenu(e, [...items, quick.read, quick.pin, quick.mute, ...moreActions(dm)]);
+  }
+
+  function quickActions(dm: DMChannelWithUser, showMute: () => void) {
+    return {
+      read: {
         label: tDM("markAsRead"),
         onClick: () => markDMReadAll(dm.id),
-        disabled: unread === 0,
+        disabled: !dmUnreadCounts[dm.id],
       },
-      {
+      pin: {
         label: dm.is_pinned ? tDM("unpinConversation") : tDM("pinConversation"),
-        onClick: () => {
-          if (dm.is_pinned) unpinDM(dm.id);
-          else pinDM(dm.id);
-        },
+        onClick: () => dm.is_pinned ? unpinDM(dm.id) : pinDM(dm.id),
       },
-      {
+      mute: {
         label: dm.is_muted ? tDM("unmuteDM") : tDM("muteDM"),
-        onClick: () => {
-          if (dm.is_muted) unmuteDM(dm.id);
-          else setMutePicker({ channelId: dm.id, x: e.clientX, y: e.clientY });
-        },
+        onClick: () => dm.is_muted ? unmuteDM(dm.id) : showMute(),
       },
-      {
-        label: tDM("closeDM"),
-        onClick: () => hideDM(dm.id),
-        separator: true,
+    };
+  }
+
+  function moreActions(dm: DMChannelWithUser): ContextMenuItem[] {
+    const user = dm.other_user;
+    const name = authorDisplayName(user);
+    const items: ContextMenuItem[] = [{
+      label: standalone ? tDM("closeChat") : tDM("closeDM"),
+      onClick: () => hideDM(dm.id),
+      separator: true,
+    }];
+    const copyId = {
+      label: tDM("copyUserId"),
+      onClick: async () => {
+        await copyToClipboard(user.id);
+        addToast("success", tDM("userIdCopied"));
       },
-    );
+      separator: true,
+    };
+    if (isAuthorDeleted(user)) return [...items, copyId];
 
-    // Friend / block / report actions are skipped for deleted users — they
-    // can't be reached or affected anyway.
-    if (userDeleted) {
-      items.push({
-        label: tDM("copyUserId"),
-        onClick: async () => {
-          await copyToClipboard(user.id);
-          addToast("success", tDM("userIdCopied"));
-        },
-        separator: true,
-      });
-      openMenu(e, items);
-      return;
-    }
-
+    const blocked = isBlocked(user.id);
+    const isFriend = friends.some((f) => f.user_id === user.id);
+    const outReq = outgoing.find((r) => r.user_id === user.id);
+    const inReq = incoming.find((r) => r.user_id === user.id);
     // Friend status actions
     if (isFriend) {
       items.push({
@@ -237,29 +240,22 @@ function DMSection({ onShowUserCard, standalone = false }: DMSectionProps) {
       danger: true,
     });
 
-    // Copy User ID
-    items.push({
-      label: tDM("copyUserId"),
-      onClick: async () => {
-        await copyToClipboard(user.id);
-        addToast("success", tDM("userIdCopied"));
-      },
-      separator: true,
-    });
-
-    openMenu(e, items);
+    return [...items, copyId];
   }
 
   return (
     <>
+      {standalone ? (
+        <MobileInbox onOpen={handleDMClick} onMenu={handleDMContextMenu} />
+      ) : (
       <div className="ch-tree-section">
-        {!standalone && <button
+        <button
           className="ch-tree-section-header"
           onClick={() => toggleSection("dms")}
         >
           <span className={`ch-tree-chevron${isExpanded ? " expanded" : ""}`}>&#x276F;</span>
           <span>{t("directMessages")}</span>
-        </button>}
+        </button>
 
         {isExpanded && (
           <div className="ch-tree-section-body ch-tree-section-body--scroll">
@@ -285,7 +281,7 @@ function DMSection({ onShowUserCard, standalone = false }: DMSectionProps) {
                       onClick={() => handleDMClick(dm.id, name)}
                     >
                       <UserAvatarButton user={dm.other_user} label={name}>
-                        <Avatar name={name} avatarUrl={authorAvatarURL(dm.other_user)} size={standalone ? 44 : 24} isCircle />
+                        <Avatar name={name} avatarUrl={authorAvatarURL(dm.other_user)} size={24} isCircle />
                       </UserAvatarButton>
                       <span className="ch-tree-label">{name}</span>
                     </button>
@@ -316,7 +312,7 @@ function DMSection({ onShowUserCard, standalone = false }: DMSectionProps) {
                       <Avatar
                         name={name}
                         avatarUrl={authorAvatarURL(dm.other_user)}
-                        size={standalone ? 44 : 24}
+                        size={24}
                         isCircle
                       />
                     </UserAvatarButton>
@@ -344,9 +340,20 @@ function DMSection({ onShowUserCard, standalone = false }: DMSectionProps) {
         )}
       </div>
 
-      <ContextMenu state={menuState} onClose={closeMenu} />
+      )}
 
-      {mutePicker && (
+      {standalone && actionDM && (
+        <MobileDMActions
+          key={actionDM.id}
+          channel={actionDM}
+          quickActions={(showMute) => quickActions(actionDM, showMute)}
+          more={moreActions(actionDM)}
+          onClose={() => setActionId(null)}
+        />
+      )}
+      {!standalone && <ContextMenu state={menuState} onClose={closeMenu} />}
+
+      {!standalone && mutePicker && (
         <DMMuteDurationPicker
           channelId={mutePicker.channelId}
           x={mutePicker.x}

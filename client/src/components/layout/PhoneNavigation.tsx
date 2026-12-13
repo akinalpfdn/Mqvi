@@ -16,6 +16,7 @@ import FriendsView from "../friends/FriendsView";
 import SettingsNav from "../settings/SettingsNav";
 import BlurWarmup from "./BlurWarmup";
 import ChannelTree from "./ChannelTree";
+import { NewChatButton } from "./MobileInbox";
 import DMSection from "./DMSection";
 import MemberList from "./MemberList";
 import type { MobileAppLayoutProps } from "./MobileAppLayout";
@@ -122,7 +123,8 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
                       inert={preview} aria-hidden={preview}>
                       <header className="phone-header panel-tab-bar mobile" inert={serverOpen}>
                         <h1 className="panel-tab-title"><span className="panel-tab-title-label">{labels[id]}</span></h1>
-                        {(id === "chats" || id === "servers") && (
+                        {id === "chats" && !tab && <NewChatButton />}
+                        {id === "servers" && (
                           <button className="panel-tab-nav-btn" aria-label={t("search")} onClick={search}>
                             <svg viewBox="0 0 24 24" strokeWidth="2" aria-hidden="true">
                               <circle cx="10.5" cy="10.5" r="7.5" /><path d="m16 16 5 5" />
@@ -131,9 +133,7 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
                         )}
                       </header>
                       {id === "chats" && (
-                        <div className="ch-tree">
-                          <DMSection standalone onShowUserCard={(user, top, left) => useProfileCardStore.setState({ target: { user, top, left } })} />
-                        </div>
+                        <DMSection standalone onShowUserCard={(user, top, left) => useProfileCardStore.setState({ target: { user, top, left } })} />
                       )}
                       {id === "servers" && <ChannelTree serversOnly preview={preview} onJoinVoice={sidebarProps.onJoinVoice} />}
                       {id === "friends" && <FriendsView preview={preview} />}

@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { MemberWithRoles, User } from "../../types";
 import Avatar from "../shared/Avatar";
+import MobileBottomSheet from "../shared/MobileBottomSheet";
 import RoleBadge from "./RoleBadge";
 import RoleEditorPopup from "./RoleEditorPopup";
 import BadgeAssignModal from "./BadgeAssignModal";
@@ -61,13 +62,13 @@ type MemberCardProps = {
 };
 
 function MemberCard({ member, user: userProp, position, onClose }: MemberCardProps) {
-  useBackHandler(onClose);
+  const phone = useUIStore((s) => s.singleConversation);
+  useBackHandler(onClose, !phone);
   const { t } = useTranslation("common");
   const { t: tSettings } = useTranslation("settings");
   const logout = useLogout();
   const confirm = useConfirm();
   const cardRef = useRef<HTMLDivElement>(null);
-  const [adjustedPos, setAdjustedPos] = useState(position);
   const currentUser = useAuthStore((s) => s.user);
 
   const activeMembers = useActiveMembers();
@@ -112,6 +113,7 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
   }, [childModalOpen]);
 
   useLayoutEffect(() => {
+    if (phone) return;
     const card = cardRef.current;
     if (!card) return;
     const rect = card.getBoundingClientRect();
@@ -127,12 +129,12 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
       left = window.innerWidth - rect.width - pad;
     }
 
-    if (top !== position.top || left !== position.left) {
-      setAdjustedPos({ top, left });
-    }
-  }, [position]);
+    card.style.top = `${top}px`;
+    card.style.left = `${left}px`;
+  }, [phone, position]);
 
   useEffect(() => {
+    if (phone) return;
     function handleClick(e: MouseEvent) {
       if (childModalOpenRef.current) return;
       if (cardRef.current && !cardRef.current.contains(e.target as Node)) {
@@ -148,7 +150,7 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
       cancelAnimationFrame(frameId);
       document.removeEventListener("mousedown", handleClick);
     };
-  }, [onClose]);
+  }, [phone, onClose]);
 
   // A deleted account's row still holds its old name, avatar and status: never shown on a card.
   if (!target || isAuthorDeleted(target)) return null;
@@ -275,14 +277,13 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
     );
   }
 
-  return createPortal(
-    <>
-      <div className="member-card-backdrop" onClick={onClose} />
-
+  const card = (
       <div
         ref={cardRef}
-        className="member-card"
-        style={{ top: adjustedPos.top, left: adjustedPos.left }}
+        className={phone ? "mc-sheet" : "member-card"}
+        role="dialog"
+        aria-label={t("userProfile")}
+        style={phone ? undefined : position}
       >
         {/* Header bar */}
         <div className="mc-header">
@@ -290,7 +291,7 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
             <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" /><circle cx="12" cy="7" r="4" />
           </svg>
           <span className="mc-header-title">{t("userProfile")}</span>
-          <button className="mc-header-close" onClick={onClose}>
+          <button className="mc-header-close" onClick={onClose} aria-label={t("close")}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
             </svg>
@@ -544,6 +545,19 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
           )}
         </div>
       </div>
+
+  );
+
+  return createPortal(
+    <>
+      {phone ? (
+        <MobileBottomSheet isOpen expanded onClose={onClose}>{card}</MobileBottomSheet>
+      ) : (
+        <>
+          <div className="member-card-backdrop" onClick={onClose} />
+          {card}
+        </>
+      )}
 
       {showRoleEditor && resolvedMember && (
         <RoleEditorPopup

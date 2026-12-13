@@ -21,9 +21,21 @@ const DURATIONS = [
   { key: "muteForever", value: "forever" },
 ] as const;
 
-function DMMuteDurationPicker({ channelId, x, y, onClose }: DMMuteDurationPickerProps) {
+export function DMMuteOptions({ channelId, onClose, mobile = false }: Pick<DMMuteDurationPickerProps, "channelId" | "onClose"> & { mobile?: boolean }) {
   const { t } = useTranslation("dm");
   const muteDM = useDMStore((s) => s.muteDM);
+  return DURATIONS.map((duration) => (
+    <button key={duration.value} className={mobile ? "mobile-bs-action" : "mute-picker-btn"}
+      onClick={async () => {
+        await muteDM(channelId, duration.value);
+        onClose();
+      }}>
+      {t(duration.key)}
+    </button>
+  ));
+}
+
+function DMMuteDurationPicker({ channelId, x, y, onClose }: DMMuteDurationPickerProps) {
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Close on click-outside or Escape
@@ -72,26 +84,13 @@ function DMMuteDurationPicker({ channelId, x, y, onClose }: DMMuteDurationPicker
     menu.style.top = `${adjustedY}px`;
   }, [x, y]);
 
-  async function handleSelect(duration: string) {
-    await muteDM(channelId, duration);
-    onClose();
-  }
-
   return createPortal(
     <div
       ref={menuRef}
       className="mute-picker"
       style={{ left: x, top: y }}
     >
-      {DURATIONS.map((d) => (
-        <button
-          key={d.value}
-          className="mute-picker-btn"
-          onClick={() => handleSelect(d.value)}
-        >
-          {t(d.key)}
-        </button>
-      ))}
+      <DMMuteOptions channelId={channelId} onClose={onClose} />
     </div>,
     document.body
   );

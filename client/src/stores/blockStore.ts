@@ -16,6 +16,7 @@ const EMPTY_BLOCKED: string[] = [];
 type BlockState = {
   blockedUserIds: string[];
   isLoading: boolean;
+  hasLoaded: boolean;
 
   fetchBlocked: () => Promise<void>;
   blockUser: (userId: string) => Promise<boolean>;
@@ -30,16 +31,20 @@ type BlockState = {
 export const useBlockStore = create<BlockState>((set, get) => ({
   blockedUserIds: EMPTY_BLOCKED,
   isLoading: false,
+  hasLoaded: false,
 
   fetchBlocked: async () => {
+    const owner = useAuthStore.getState().user?.id;
+    const before = get().blockedUserIds;
     set({ isLoading: true });
     try {
       const res = await blockApi.listBlocked();
+      if (owner !== useAuthStore.getState().user?.id || before !== get().blockedUserIds) return;
       if (res.success && res.data) {
-        set({ blockedUserIds: res.data.map((f: FriendshipWithUser) => f.user_id) });
+        set({ hasLoaded: true, blockedUserIds: res.data.map((f: FriendshipWithUser) => f.user_id) });
       }
     } finally {
-      set({ isLoading: false });
+      if (owner === useAuthStore.getState().user?.id) set({ isLoading: false });
     }
   },
 
