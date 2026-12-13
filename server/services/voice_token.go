@@ -37,7 +37,7 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 	}
 
 	// Resolve effective permissions (role base + channel overrides)
-	effectivePerms, err := s.permResolver.ResolveChannelPermissions(ctx, userID, channelID)
+	effectivePerms, stamp, err := s.resolveTokenPermissions(ctx, channel.ServerID, userID, channelID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve channel permissions: %w", err)
 	}
@@ -77,7 +77,7 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 		}
 	}
 
-	resp, err := s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms)
+	resp, err := s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms, stamp)
 	if err != nil {
 		return nil, err
 	}
@@ -89,10 +89,24 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 	return resp, nil
 }
 
+// resolveTokenPermissions resolves the permissions a token is minted with, fresh, and the permission
+// stamp read before them; the Speak it carries is recorded in the ledger. A permission change enforced
+// after that read makes the token's connection and its join written anew (CheckJoinedParticipant, Join).
+func (s *voiceService) resolveTokenPermissions(ctx context.Context, serverID, userID, channelID string) (models.Permission, permissionStamp, error) {
+	stamp := s.speaks.stamp(serverID, channelID, userID)
+	perms, err := s.permResolver.ResolveChannelPermissionsFresh(ctx, userID, channelID)
+	if err != nil {
+		return 0, permissionStamp{}, fmt.Errorf("resolve %s in %s: %w", userID, channelID, err)
+	}
+	s.speaks.record(serverID, channelID, userID, perms.Has(models.PermSpeak), stamp)
+	return perms, stamp, nil
+}
+
 // issueChannelToken mints the LiveKit token for userID in channel, after the caller has decided they
 // may be there: GenerateToken through its permission, grant and limit checks, a move (the courier's
 // hand-over) through MoveUser's authorization. Marks the pending join and claims the channel's instance.
-func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, displayName string, channel *models.Channel, effectivePerms models.Permission) (*models.VoiceTokenResponse, error) {
+// effectivePerms and stamp come from resolveTokenPermissions.
+func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, displayName string, channel *models.Channel, effectivePerms models.Permission, stamp permissionStamp) (*models.VoiceTokenResponse, error) {
 	channelID := channel.ID
 
 	// Read before anything is marked or claimed: a store that cannot say which room this channel is
@@ -119,7 +133,7 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 	// runs every five seconds; a tick landing in between saw a channel with no participants and
 	// nobody connecting, and released a binding whose token had already gone out. Reaching here
 	// without voice access means the user was moved here (a force-move grant or a move hand-over).
-	s.markPendingJoin(channelID, userID, !mayEnterVoice(effectivePerms))
+	s.markPendingJoin(channelID, userID, !mayEnterVoice(effectivePerms), &joinToken{moderation: moderation, stamp: stamp})
 
 	// Only now. Resolving claims the channel's LiveKit instance on first use — an actual write, to
 	// memory and to channel_voice_bindings — and it used to run before any of the checks above. A
@@ -166,9 +180,17 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 		SetIdentity(userID).
 		SetName(participantName).
 		SetValidFor(24 * time.Hour)
+	attributes := map[string]string{}
 	if !mayEnterVoice(effectivePerms) {
 		// Reaching here without voice access means the user was moved here.
-		at.SetAttributes(map[string]string{movedInAttribute: "1"})
+		attributes[movedInAttribute] = "1"
+	}
+	if moderation.ServerDeafened {
+		// The native engines silence remote audio from this themselves, even while the page sleeps.
+		attributes[serverDeafenedAttribute] = "1"
+	}
+	if len(attributes) > 0 {
+		at.SetAttributes(attributes)
 	}
 
 	token, err := at.ToJWT()

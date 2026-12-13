@@ -21,6 +21,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/livekit/protocol/livekit"
+
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/ws"
 )
@@ -152,6 +154,10 @@ type VoiceService interface {
 	EnforceChannelVoicePermissions(channelID string)
 	EnforceServerVoicePermissions(serverID string)
 	EnforceUserVoicePermissions(userID string)
+	// CheckJoinedParticipant is told of a LiveKit participant_joined webhook for roomName, channelID's room:
+	// a connection that does not hold what it should (made on an older token) is written. Memory only; the
+	// write is asynchronous.
+	CheckJoinedParticipant(serverID, channelID, roomName string, participant *livekit.ParticipantInfo, createdAt int64)
 	// GetUserVoiceChannelID returns the user's active voice channel ID (empty if not in voice).
 	// Satisfies UserVoiceChannelProvider for ChannelService sidebar visibility.
 	GetUserVoiceChannelID(userID string) string
@@ -240,6 +246,16 @@ type voiceService struct {
 	deferredJoins   map[string]deferredJoin
 	deferredJoinGen uint64
 	joinRetryDelays []time.Duration
+
+	// The one writer of participants' permission and server-deafen attribute (voice_participant_writer.go).
+	participants *participantWriter
+	// Members' Speak as last read, valid until a permission change in its scope (voice_speak_ledger.go).
+	speaks *speakLedger
+	// Participant sids the sweep had written for having neither a session nor a token in their room
+	// (voice_connection_check.go). Guarded by mu.
+	writtenConnections map[string]bool
+	// Whether LiveKit's join webhooks arrive from each instance.
+	webhooks *webhookWatch
 }
 
 func NewVoiceService(
@@ -291,12 +307,24 @@ func NewVoiceService(
 		deferredJoins:      make(map[string]deferredJoin),
 		calls:              newVoiceCallMemory(),
 		joinRetryDelays:    defaultJoinRetryDelays,
+		speaks:             newSpeakLedger(),
+		writtenConnections: make(map[string]bool),
+		webhooks:           newWebhookWatch(),
 	}
 	s.egress = newVoiceEgress(hub, serverOnline, visibility, urlSigner, func(message string, metadata map[string]string) {
 		s.logWarn(models.LogCategoryVoice, nil, message, metadata)
 	})
 	s.egress.retry = s.retryResync
+	s.participants = newParticipantWriter(s, s, s.reportParticipantWriteFailure, s.stopped)
 	return s
+}
+
+// reportParticipantWriteFailure puts a participant write the SFU kept refusing in the admin log: shown
+// muted or deafened while the SFU lets them speak or hear, until the next sweep writes it again.
+func (s *voiceService) reportParticipantWriteFailure(identity, channelID string, err error) {
+	s.logError(models.LogCategoryVoice, &identity, "participant rights not written to LiveKit after retries", map[string]string{
+		"channel_id": channelID, "error": err.Error(),
+	})
 }
 
 func (s *voiceService) SetAppLogger(logger VoiceAppLogger) {

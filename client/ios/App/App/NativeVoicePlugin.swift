@@ -32,6 +32,8 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 
     /// utils/constants.ts SCREEN_SHARE_IDENTITY_SUFFIX: a phone's share joins as `{userId}_ss`.
     private static let screenShareSuffix = "_ss"
+    /// The participant attribute the server writes while it keeps the user deafened: Go's serverDeafenedAttribute.
+    private static let serverDeafenedAttribute = "mqvi.server_deafened"
 
     private var room: Room?
 
@@ -40,20 +42,30 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     private var microphoneGains: [String: Double] = [:]
     private var screenShareGains: [String: Double] = [:]
     private var fallbackGain: Double = 1
+    /// Main actor only. The server keeps this user deafened (their participant's `mqvi.server_deafened`
+    /// attribute, which only the server writes). Read from the room, so it holds while the page sleeps.
+    private var serverDeafened = false
 
     /// Main actor only. Kept across rooms like the gains: the page's watch list, by user id.
     private var isDeafened = false
-    /// Main actor only. The page's mic switch. A server mute takes the publish permission away; when
-    /// it comes back the mic is turned on again from this, as the web does on ParticipantPermissionsChanged.
-    private var micWanted = false
-    /// Main actor only. The room whose connect is still running: a mic switch meanwhile is only
-    /// recorded, and connect publishes what is wanted once it is in.
-    private var connectingRoom: Room?
-    /// Main actor only. The room whose join has not returned, publishing included: a move then would
-    /// replace it under its own setup, so it is left to the page's move path.
-    private var joiningRoom: Room?
-    /// Main actor only. The last move followed. The server numbers moves from its start time, so this only grows.
-    private var lastMoveSeq = 0
+    /// The page's mic switch. A server mute takes the publish permission away; when it comes back the
+    /// mic is turned on again from it, as the web does on ParticipantPermissionsChanged.
+    @MainActor private lazy var mic = SerialMic { error in
+        print("[NativeVoice] mic switch failed: \(error.localizedDescription)")
+    }
+    /// The server's moves, one at a time, the newest winning (CallSupport/VoiceMoveQueue.swift).
+    @MainActor private lazy var moves = VoiceMoveQueue<VoiceMove>(
+        seqOf: { $0.seq },
+        follow: { [weak self] move in try await self?.followMove(move) },
+        onMoved: { [weak self] move in
+            self?.notifyListeners("nativeVoiceMoved", data: move.event.merging(
+                ["url": move.url, "token": move.token, "e2eePassphrase": move.e2eePassphrase ?? ""]) { $1 })
+        },
+        onFailed: { [weak self] move, error in
+            print("[NativeVoice] move to channel \(move.channelId) failed: \(error.localizedDescription)")
+            self?.notifyListeners("nativeVoiceMoveFailed", data: move.event.merging(["error": error.localizedDescription]) { $1 })
+        }
+    )
     /// Main actor only. The current room's E2EE passphrase: the key a move's sealed target passphrase opens with.
     private var roomPassphrase: String?
     /// Main actor only. The channel's name, as CallKit shows the call (setCallName, or a move's target).
@@ -106,6 +118,8 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.moveKey = moveKey
+            // The page's connect is the call now: a move still being followed is dropped.
+            self.moves.clear()
             do {
                 try await self.join(url: url, token: token, isMuted: isMuted, isDeafened: isDeafened, e2eePassphrase: e2eePassphrase)
                 call.resolve(["connected": true])
@@ -126,6 +140,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         // didDisconnect callback is not reported as an unexpected drop.
         if let existing = room {
             room = nil
+            mic.detach()
             forgetScreenShares()
             await existing.disconnect()
         }
@@ -135,10 +150,8 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         self.room = room
         roomPassphrase = e2eePassphrase
         self.isDeafened = isDeafened
-        micWanted = !isMuted
-        connectingRoom = room
-        joiningRoom = room
-        defer { if joiningRoom === room { joiningRoom = nil } }
+        // Recorded until the room is in: a mute pressed while connecting must hold.
+        mic.set(!isMuted)
         do {
             // Subscriptions are explicit, as on the web: microphones unless deafened, screen
             // shares only while watched.
@@ -151,19 +164,20 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             // Left or replaced while connecting: this room is no longer the call.
             guard room === self.room else { throw CancellationError() }
 
-            // What is wanted now, not at the call: a mute pressed while connecting must hold.
-            connectingRoom = nil
-            try await room.localParticipant.setMicrophone(enabled: micWanted)
+            serverDeafened = Self.isServerDeafened(room.localParticipant)
+            // Not awaited: a refused publish holds for the SDK's add-track deadline, and the join is done now.
+            mic.attach(RoomMic(room))
 
             applySubscriptions(in: room, sources: [.microphone, .screenShareVideo, .screenShareAudio])
             publishScreenShares(of: room)
         } catch {
             let replaced = room !== self.room
-            if connectingRoom === room { connectingRoom = nil }
             if !replaced {
                 self.room = nil
+                mic.detach()
                 forgetScreenShares()
-                endChannelCall()
+                // Cancelled for a newer move, the call goes on there: CallKit keeps it.
+                if !Task.isCancelled { endChannelCall() }
             }
             // A room that connected and then failed must not stay connected with nobody owning it.
             await room.disconnect()
@@ -175,9 +189,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Disconnect from the LiveKit room.
     @objc func disconnect(_ call: CAPPluginCall) {
         Task { @MainActor in
+            self.moves.clear()
             self.endChannelCall()
             if let room = self.room {
                 self.room = nil
+                self.mic.detach()
                 self.forgetScreenShares()
                 await room.disconnect()
             }
@@ -194,7 +210,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         Task { @MainActor in
             self.callName = name
             if CallManager.shared.channelCall != nil {
-                CallManager.shared.startOrRenameChannelCall(name: name, muted: !self.micWanted)
+                CallManager.shared.startOrRenameChannelCall(name: name, muted: !self.mic.wanted)
             }
             call.resolve()
         }
@@ -234,8 +250,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 guard let self else { return }
                 // The page may be asleep: the call ends here, and the page leaves the channel when it can.
                 self.giveEngineBackToSDK()
+                self.moves.clear()
                 if let room = self.room {
                     self.room = nil
+                    self.mic.detach()
                     self.forgetScreenShares()
                     await room.disconnect()
                 }
@@ -245,14 +263,18 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         calls.onChannelCallMutedBySystem = { [weak self] muted in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.micWanted = !muted
-                if let room = self.room, self.connectingRoom !== room {
-                    do {
-                        try await room.localParticipant.setMicrophone(enabled: !muted)
-                    } catch {
-                        print("[NativeVoice] mute from the call screen failed: \(error.localizedDescription)")
-                    }
+                // An unmute while this engine may not publish the mic is not the user's: CallKit follows
+                // the voice-processing input's mute, which resets when the mic permission goes (a move's
+                // hand-over, a server mute), and iOS reports that as an unmute (measured 2026-12-12). The
+                // user's switch stays, and CallKit is put back to it. Only once the room is in: until the
+                // join answers, the SDK reports no permission at all (canPublish false by default), and a
+                // real unmute pressed while connecting is recorded instead (SerialMic applies it when allowed).
+                if !muted, let room = self.room, room.connectionState == .connected,
+                   !Self.mayPublishMic(room.localParticipant.permissions) {
+                    CallManager.shared.setChannelCallMuted(!self.mic.wanted)
+                    return
                 }
+                self.mic.set(!muted)
                 self.notifyListeners("nativeVoiceMutedBySystem", data: ["muted": muted])
             }
         }
@@ -309,25 +331,15 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
 
         Task { @MainActor in
-            guard let room = self.room else {
+            guard self.room != nil else {
                 call.reject("Not connected")
                 return
             }
-            self.micWanted = enabled
             CallManager.shared.setChannelCallMuted(!enabled)
-            if self.connectingRoom === room {
-                call.resolve(["micEnabled": enabled])
-                return
-            }
-            do {
-                try await room.localParticipant.setMicrophone(enabled: enabled)
-                #if DEBUG
-                print("[NativeVoice] mic \(enabled ? "on" : "off"): engineRunning=\(AudioManager.shared.isEngineRunning) availability=\(AudioManager.shared.engineAvailability)")
-                #endif
-                call.resolve(["micEnabled": enabled])
-            } catch {
-                call.reject("Failed to set mic: \(error.localizedDescription)")
-            }
+            // While joining it is only recorded; otherwise this resolves once the switch is done.
+            self.mic.set(enabled)
+            await self.mic.settled()
+            call.resolve(["micEnabled": enabled])
         }
     }
 
@@ -451,12 +463,14 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Decrypts what is published encrypted, and only that. The desktop's smooth shares are E2EE
     /// (native/game-capture, AES-GCM with the room passphrase); every other track in the room is not.
     /// The SDK puts a cryptor only on tracks whose publication says encrypted, and declaring our own
-    /// publications unencrypted (`.none`) keeps the microphone plain, as it is.
+    /// publications unencrypted (`.none`) keeps the microphone plain, as it is. EncryptionOptions also
+    /// encrypts the data this client sends; it sends none, and data that arrives unencrypted (the
+    /// server's move hand-over) is delivered as before.
     private static func roomOptions(e2eePassphrase: String?) -> RoomOptions {
         guard let e2eePassphrase else { return RoomOptions() }
         // A shared key with LiveKit's default salt, as the web's ExternalE2EEKeyProvider and the helper.
         let keys = BaseKeyProvider(isSharedKey: true, sharedKey: e2eePassphrase)
-        return RoomOptions(e2eeOptions: E2EEOptions(keyProvider: keys, encryptionType: .none))
+        return RoomOptions(encryptionOptions: EncryptionOptions(keyProvider: keys, encryptionType: .none))
     }
 
     private static func rect(from object: JSObject?) -> CGRect? {
@@ -579,17 +593,38 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
     }
 
-    /// Only a subscribed audio track has a volume; the rest wait for didSubscribeTrack.
+    /// Only a subscribed audio track has a volume; the rest wait for didSubscribeTrack. Silent while the
+    /// server keeps this user deafened; the page's gains come back when it lifts.
     @MainActor
     private func applyGain(to publication: TrackPublication, of userId: String) {
         guard let track = publication.track as? RemoteAudioTrack else { return }
         switch publication.source {
         case .microphone:
-            track.volume = microphoneGains[userId] ?? fallbackGain
+            track.volume = serverDeafened ? 0 : microphoneGains[userId] ?? fallbackGain
         case .screenShareAudio:
-            track.volume = screenShareGains[userId] ?? fallbackGain
+            track.volume = serverDeafened ? 0 : screenShareGains[userId] ?? fallbackGain
         default:
             break
+        }
+    }
+
+    /// Whether the server keeps this participant deafened (`serverDeafenedAttribute` is "1").
+    private static func isServerDeafened(_ participant: Participant) -> Bool {
+        participant.attributes[Self.serverDeafenedAttribute] == "1"
+    }
+
+    /// The server deafened or undeafened this user: applied here, whether or not the page is awake.
+    /// Optional in the protocol, so the selector is spelled out.
+    @objc(room:participant:didUpdateAttributes:)
+    public func room(_ room: Room, participant: Participant, didUpdateAttributes attributes: [String: String]) {
+        Task { @MainActor in
+            guard room === self.room, participant === room.localParticipant else { return }
+            let deafened = Self.isServerDeafened(participant)
+            guard deafened != self.serverDeafened else { return }
+            self.serverDeafened = deafened
+            for remote in room.remoteParticipants.values {
+                self.applyGains(to: remote)
+            }
         }
     }
 
@@ -643,6 +678,21 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     }
 
     /// A track published after we joined: a mic is received unless deafened, a share while watched.
+    /// Subscriptions are explicit (autoSubscribe off), and a full reconnect rebuilds the remote
+    /// publications unsubscribed: without this the call came back with the mic sending and nothing
+    /// heard (measured 2026-12-13, Wi-Fi off and on: full reconnect, 1 remote mic, 0 subscribed).
+    /// Scanned again, as Android does on Reconnected, with the server-deafen attribute the rejoin brought.
+    @objc(room:didCompleteReconnectWithMode:)
+    public func room(_ room: Room, didCompleteReconnectWithMode reconnectMode: ReconnectMode) {
+        Task { @MainActor in
+            guard room === self.room else { return }
+            self.serverDeafened = Self.isServerDeafened(room.localParticipant)
+            self.applySubscriptions(in: room, sources: [.microphone, .screenShareVideo, .screenShareAudio])
+            room.remoteParticipants.values.forEach { self.applyGains(to: $0) }
+            self.publishScreenShares(of: room)
+        }
+    }
+
     @objc(room:remoteParticipant:didPublishTrack:)
     public func room(_ room: Room, participant: RemoteParticipant, didPublishTrack publication: RemoteTrackPublication) {
         Task { @MainActor in
@@ -668,21 +718,12 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
     }
 
-    /// Server unmute: the mic permission is back, and the page still wants the mic on.
+    /// Server unmute: the mic permission is back, and the mic returns if the page still wants it.
     @objc(room:participant:didUpdatePermissions:)
     public func room(_ room: Room, participant: Participant, didUpdatePermissions permissions: ParticipantPermissions) {
         Task { @MainActor in
-            guard room === self.room, participant === room.localParticipant, self.micWanted,
-                  Self.mayPublishMic(permissions), !room.localParticipant.isMicrophoneEnabled() else { return }
-            do {
-                try await room.localParticipant.setMicrophone(enabled: true)
-                // Muted by the user while this was publishing: the user's switch wins.
-                if room === self.room, !self.micWanted {
-                    try await room.localParticipant.setMicrophone(enabled: false)
-                }
-            } catch {
-                print("[NativeVoice] mic not restored after the permission change: \(error.localizedDescription)")
-            }
+            guard room === self.room, participant === room.localParticipant else { return }
+            self.mic.refresh()
         }
     }
 
@@ -691,13 +732,13 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     @objc(room:participant:didReceiveData:forTopic:encryptionType:)
     public func room(_ room: Room, participant: RemoteParticipant?, didReceiveData data: Data, forTopic topic: String, encryptionType: EncryptionType) {
         guard topic == VoiceMove.topic else { return }
-        Task { @MainActor [weak self] in self?.followMove(in: room, sentBy: participant, data: data) }
+        Task { @MainActor [weak self] in self?.offerMove(in: room, sentBy: participant, data: data) }
     }
 
     /// Only the server may send a move: a member's packet arrives with its participant, and a move from
     /// a member could send our microphone to a room of its choosing.
     @MainActor
-    private func followMove(in room: Room, sentBy participant: RemoteParticipant?, data: Data) {
+    private func offerMove(in room: Room, sentBy participant: RemoteParticipant?, data: Data) {
         guard room === self.room else { return }
         guard participant == nil else {
             print("[NativeVoice] move ignored: sent by a participant, not the server")
@@ -711,28 +752,27 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         if parsed.e2eeSealed != nil, move.e2eePassphrase == nil {
             print("[NativeVoice] move passphrase does not open with this room's; joining without it")
         }
-        guard move.seq > lastMoveSeq else { return }
-        guard joiningRoom !== room else {
-            print("[NativeVoice] move ignored: the room is still being joined; seq=\(move.seq)")
-            return
-        }
-        lastMoveSeq = move.seq
-        if !move.channelName.isEmpty { callName = move.channelName }
+        moves.offer(move)
+    }
+
+    /// Joins a move's target with the switches as they are now, not when the move arrived.
+    @MainActor
+    private func followMove(_ move: VoiceMove) async throws {
         print("[NativeVoice] following move seq=\(move.seq) to channel \(move.channelId)")
-        Task { @MainActor [weak self] in
-            guard let self, room === self.room else { return } // left or replaced meanwhile
-            do {
-                // The switches as they are now, not when the message arrived.
-                try await self.join(url: move.url, token: move.token, isMuted: !self.micWanted,
-                                    isDeafened: self.isDeafened, e2eePassphrase: move.e2eePassphrase)
-                self.notifyListeners("nativeVoiceMoved", data: move.event.merging(
-                    ["url": move.url, "token": move.token, "e2eePassphrase": move.e2eePassphrase ?? ""]) { $1 })
-            } catch is CancellationError {
-                // The page connected or left meanwhile: that is the call now.
-            } catch {
-                print("[NativeVoice] move to channel \(move.channelId) failed: \(error.localizedDescription)")
-                self.notifyListeners("nativeVoiceMoveFailed", data: move.event.merging(["error": error.localizedDescription]) { $1 })
-            }
+        if !move.channelName.isEmpty { callName = move.channelName }
+        try await join(url: move.url, token: move.token, isMuted: !mic.wanted,
+                       isDeafened: isDeafened, e2eePassphrase: move.e2eePassphrase)
+    }
+
+    /// A room's microphone, as SerialMic switches it.
+    @MainActor
+    private final class RoomMic: MicTarget {
+        private let room: Room
+        init(_ room: Room) { self.room = room }
+        var mayPublish: Bool { NativeVoicePlugin.mayPublishMic(room.localParticipant.permissions) }
+        var isEnabled: Bool { room.localParticipant.isMicrophoneEnabled() }
+        func setEnabled(_ enabled: Bool) async throws {
+            try await room.localParticipant.setMicrophone(enabled: enabled)
         }
     }
 
@@ -748,6 +788,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         Task { @MainActor in
             guard room === self.room else { return }
             self.room = nil
+            self.mic.detach()
             self.forgetScreenShares()
             self.notifyListeners("nativeVoiceDisconnected", data: [
                 "error": error?.localizedDescription ?? ""

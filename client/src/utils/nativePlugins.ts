@@ -119,6 +119,8 @@ interface ScreenSharePluginInterface {
   stop(): Promise<{ stopped: boolean }>;
   isActive(): Promise<{ active: boolean }>;
   addListener(event: "screenShareStopped", handler: () => void): Promise<{ remove: () => void }>;
+  /** iOS: a broadcast started from Control Center with no share asked for by the page. */
+  addListener(event: "screenShareStartedBySystem", handler: () => void): Promise<{ remove: () => void }>;
 }
 
 const ScreenShareNative = registerPlugin<ScreenSharePluginInterface>("ScreenShare");
@@ -160,6 +162,16 @@ export async function isNativeScreenShareActive(): Promise<boolean> {
 export async function onNativeScreenShareStopped(handler: () => void): Promise<() => void> {
   if (!isCapacitor()) return () => {};
   const listener = await ScreenShareNative.addListener("screenShareStopped", handler);
+  return () => listener.remove();
+}
+
+/**
+ * Listen for a broadcast started from iOS Control Center while the page asked for no share: the page
+ * starts one, and the plugin's start publishes the running broadcast. Never fires on Android.
+ */
+export async function onNativeScreenShareStartedBySystem(handler: () => void): Promise<() => void> {
+  if (!isCapacitor()) return () => {};
+  const listener = await ScreenShareNative.addListener("screenShareStartedBySystem", handler);
   return () => listener.remove();
 }
 

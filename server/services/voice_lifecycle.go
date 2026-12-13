@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +17,6 @@ import (
 
 	livekit "github.com/livekit/protocol/livekit"
 	lksdk "github.com/livekit/server-sdk-go/v2"
-	"google.golang.org/protobuf/proto"
 )
 
 // orphanGracePeriod is the guaranteed minimum time a user must be offline
@@ -507,6 +507,9 @@ type roomListing struct {
 	room       roomRef         // zero when the channel has no room
 	identities []string        // screen-share suffix included
 	movedIn    map[string]bool // base user ids whose participant carries movedInAttribute
+	// base user id -> their own participant (not their screen share)
+	connections  map[string]*livekit.ParticipantInfo
+	participants []*livekit.ParticipantInfo // as listed, screen shares included
 	// Participants still allowed to send data: tokens from before channel tokens stopped granting it,
 	// kept by LiveKit across its token refreshes.
 	dataSenders []string
@@ -538,9 +541,15 @@ func (s *voiceService) listRoom(ctx context.Context, serverID, channelID string)
 		return roomListing{}, fmt.Errorf("list participants room=%s: %w", room.name, err)
 	}
 
-	listing := roomListing{serverID: serverID, channelID: channelID, room: room, identities: make([]string, 0, len(resp.Participants)), movedIn: map[string]bool{}}
+	listing := roomListing{
+		serverID: serverID, channelID: channelID, room: room, identities: make([]string, 0, len(resp.Participants)),
+		movedIn: map[string]bool{}, connections: map[string]*livekit.ParticipantInfo{}, participants: resp.Participants,
+	}
 	for _, p := range resp.Participants {
 		listing.identities = append(listing.identities, p.Identity)
+		if userID, isShare := SplitParticipantIdentity(p.Identity); !isShare {
+			listing.connections[userID] = p
+		}
 		if p.Permission.GetCanPublishData() {
 			listing.dataSenders = append(listing.dataSenders, p.Identity)
 		}
@@ -561,92 +570,22 @@ func (s *voiceService) joinedBeforeStart(p *livekit.ParticipantInfo) bool {
 	return joinedMs < s.startedAt.UnixMilli()
 }
 
-// revokeDataSending takes the right to send data from participants who still hold it. Only the server
-// sends data in a channel room (the move hand-over); iOS tells the hand-over apart by its having no
-// sender participant, which is exact only while no member can send. A participant with no state here
-// is revoked too: one on an old token who never joins over the websocket kept the right, renewed with
-// every token LiveKit refreshes. Best-effort: the next sweep tries again. MUST NOT be called under s.mu.
-func (s *voiceService) revokeDataSending(listing roomListing) {
-	serverID, channelID := listing.serverID, listing.channelID
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	roomClient, room, err := s.newLiveKitRoomClient(ctx, serverID, channelID, listing.room.instanceID)
-	if err != nil {
-		log.Printf("[voice] livekit reconcile: data revoke skipped channel=%s: %v", channelID, err)
-		return
-	}
-	for _, identity := range listing.dataSenders {
-		s.writeChannelPermission(ctx, roomClient, room.name, channelID, identity)
-	}
-}
-
-// writeChannelPermission writes the permission userID should have in channelID's room. It is built
-// from the voice state, never copied from LiveKit (a mute set meanwhile would be undone), and checked
-// again after the write: a mute or a permission that changed meanwhile is written again.
-// MUST NOT be called under s.mu (permission lookup, LiveKit call).
-func (s *voiceService) writeChannelPermission(ctx context.Context, roomClient *lksdk.RoomServiceClient, roomName, channelID, userID string) {
-	var written *livekit.ParticipantPermission
-	for attempt := 0; attempt < 2; attempt++ {
-		permission, ok := s.channelPermissionFor(ctx, channelID, userID)
-		if !ok || proto.Equal(permission, written) {
-			return
+// dataSenderRefs names the participants still allowed to send data. Only the server sends data in a
+// channel room (the move hand-over); iOS tells the hand-over apart by its having no sender participant,
+// which is exact only while no member can send. A participant with no state here is written too: one on
+// an old token who never joins over the websocket kept the right, renewed with every token LiveKit
+// refreshes. The writer's permission never grants it; the next sweep tries again on a failure.
+func dataSenderRefs(listings []roomListing, rotated map[string]bool) []participantRef {
+	var refs []participantRef
+	for _, listing := range listings {
+		if rotated[listing.channelID] {
+			continue
 		}
-		if _, err := roomClient.UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{
-			Room: roomName, Identity: userID, Permission: permission,
-		}); err != nil {
-			if !isLiveKitNotFound(err) {
-				log.Printf("[voice] permission write failed identity=%s channel=%s: %v", userID, channelID, err)
-			}
-			return
+		for _, identity := range listing.dataSenders {
+			refs = append(refs, participantRef{serverID: listing.serverID, channelID: listing.channelID, identity: identity})
 		}
-		written = permission
 	}
-}
-
-// channelPermissionFor is the participant permission userID should have in channelID's room:
-//   - in voice here: as the channel token and a server mute give it.
-//   - in voice elsewhere: only listening, as a move leaves them in the old room until they go.
-//   - not in voice: as the channel token gives it, which leaves the mic out for a server-muted member.
-//
-// False when the permission cannot be read. MUST NOT be called under s.mu (permission lookup).
-func (s *voiceService) channelPermissionFor(ctx context.Context, channelID, userID string) (*livekit.ParticipantPermission, bool) {
-	s.mu.RLock()
-	st, inVoice := s.states[userID]
-	elsewhere := inVoice && st.ChannelID != channelID
-	s.mu.RUnlock()
-	if elsewhere {
-		return &livekit.ParticipantPermission{CanSubscribe: true}, true
-	}
-	perms, err := s.permResolver.ResolveChannelPermissionsFresh(ctx, userID, channelID)
-	if err != nil {
-		log.Printf("[voice] permission resolve user=%s channel=%s: %v", userID, channelID, err)
-		return nil, false
-	}
-	canSpeak := perms.Has(models.PermSpeak)
-
-	s.mu.RLock()
-	st, inVoice = s.states[userID]
-	elsewhere = inVoice && st.ChannelID != channelID
-	sessionMuted := inVoice && st.IsServerMuted
-	s.mu.RUnlock()
-	switch {
-	case elsewhere:
-		return &livekit.ParticipantPermission{CanSubscribe: true}, true
-	case inVoice:
-		return buildServerMutePermission(sessionMuted, canSpeak), true
-	}
-
-	channel, err := s.channelGetter.GetByID(ctx, channelID)
-	if err != nil {
-		log.Printf("[voice] permission: channel read channel=%s: %v", channelID, err)
-		return nil, false
-	}
-	stored, err := s.storedModeration(ctx, channel.ServerID, userID)
-	if err != nil {
-		log.Printf("[voice] permission: %v", err)
-		return nil, false
-	}
-	return buildServerMutePermission(stored.ServerMuted, canSpeak), true
+	return refs
 }
 
 // StartLiveKitReconciliation periodically reconciles in-memory voice state against
@@ -678,6 +617,8 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 		userIDs  []string
 	}
 	channels := make(map[string]*chanInfo) // channelID -> info
+	// The sessions' server mute and deafen as the rooms are listed: a change meanwhile has its own write.
+	listedFlags := make(map[string]models.VoiceModeration)
 
 	s.mu.RLock()
 	for userID, st := range s.states {
@@ -687,6 +628,7 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 			channels[st.ChannelID] = ci
 		}
 		ci.userIDs = append(ci.userIDs, userID)
+		listedFlags[userID] = sessionFlags(st)
 	}
 	s.mu.RUnlock()
 
@@ -707,6 +649,10 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 	present := make(map[string]bool) // users confirmed in LiveKit (successfully queried channels)
 	var unknown []roomParticipant    // in the room with no voice state in this channel at snapshot time
 	var dataSenders []roomListing    // rooms whose listing has participants still able to send data
+	var checks []connectionCheck     // members' connections in their channel's room
+	listedSIDs := make(map[string]bool)
+	joins := make(map[string]webhookJoins) // instance -> its joins, for the webhook watch
+	listedAt := time.Now()
 
 	for channelID, ci := range channels {
 		listing, err := s.listRoom(ctx, ci.serverID, channelID)
@@ -716,6 +662,10 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 		}
 		if len(listing.dataSenders) > 0 {
 			dataSenders = append(dataSenders, listing)
+		}
+		noteJoins(joins, listing.room.instanceID, listing.participants, listedAt)
+		for _, p := range listing.participants {
+			listedSIDs[p.GetSid()] = true
 		}
 		inChannel := make(map[string]bool, len(ci.userIDs))
 		for _, userID := range ci.userIDs {
@@ -729,12 +679,16 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 				unknown = append(unknown, roomParticipant{
 					channelID: channelID, serverID: ci.serverID, room: listing.room,
 					identity: identity, userID: userID, movedIn: listing.movedIn[userID],
+					info: listing.participantInfo(identity),
 				})
 			}
 		}
 		for _, userID := range ci.userIDs {
 			if inRoom[userID] {
 				present[userID] = true
+				if info, ok := listing.connections[userID]; ok {
+					checks = append(checks, connectionCheck{serverID: ci.serverID, channelID: channelID, userID: userID, info: info, listed: listedFlags[userID]})
+				}
 			} else {
 				absent = append(absent, absentUser{channelID: channelID, serverID: ci.serverID, userID: userID})
 			}
@@ -786,16 +740,76 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 		}
 	}
 
+	stale := s.staleConnectionsLocked(checks)
+
 	s.mu.Unlock()
 
-	// Phase 4: the other direction — in the room, but not in voice here.
-	s.removeUnentitledParticipants(unknown)
+	// Phase 4: the other direction — in the room, but not in voice here. First, so nobody without a right
+	// listens on while the writer below works.
+	rotated, kept := s.removeUnentitledParticipants(unknown)
 
-	// Last, on its own clock: after a deploy every call in progress is on it, and sharing the listing's
-	// deadline left the rooms after them unlisted for the turn.
-	for _, listing := range dataSenders {
-		s.revokeDataSending(listing)
+	var live []roomParticipant // kept, in a room not rotated above
+	for _, p := range kept {
+		if !rotated[p.channelID] {
+			live = append(live, p)
+		}
 	}
+	stale = slices.DeleteFunc(stale, func(r participantRef) bool { return rotated[r.channelID] })
+	s.mu.Lock()
+	stale = append(stale, s.keptConnectionRefsLocked(live)...)
+	for sid := range s.writtenConnections {
+		if !listedSIDs[sid] {
+			delete(s.writtenConnections, sid)
+		}
+	}
+	s.mu.Unlock()
+
+	s.speaks.prune(s.speakStillAsked)
+	s.reportMissingWebhooks(joins, time.Now())
+
+	// Last, on its own clock: connections not holding what they should (voice_connection_check.go), and
+	// participants still able to send data, written once each by the participant writer. A room rotated
+	// above is gone, and so are its participants.
+	s.syncParticipants(append(stale, dataSenderRefs(dataSenders, rotated)...))
+}
+
+// participantInfo is identity's participant as listed.
+func (l roomListing) participantInfo(identity string) *livekit.ParticipantInfo {
+	for _, p := range l.participants {
+		if p.GetIdentity() == identity {
+			return p
+		}
+	}
+	return nil
+}
+
+// speakStillAsked reports whether a member's Speak in a channel is still checked: in voice there, or a
+// token for it pending. Takes s.mu.
+func (s *voiceService) speakStillAsked(userID, channelID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	st, ok := s.states[userID]
+	return (ok && st.ChannelID == channelID) || s.joinPendingLocked(channelID, userID)
+}
+
+// syncParticipants has the writer write each participant once and waits for it, on its own clock: after
+// a deploy every call in progress is a data sender, and sharing the listing's deadline left the rooms
+// after them unwritten for the turn. MUST NOT be called under s.mu.
+func (s *voiceService) syncParticipants(refs []participantRef) {
+	if len(refs) == 0 {
+		return
+	}
+	seen := make(map[participantRef]bool, len(refs))
+	unique := refs[:0:0]
+	for _, r := range refs {
+		if !seen[r] {
+			seen[r] = true
+			unique = append(unique, r)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	s.participants.SyncAllWait(ctx, unique)
 }
 
 // roomParticipant is one identity in a channel's LiveKit room.
@@ -806,6 +820,7 @@ type roomParticipant struct {
 	identity  string  // as LiveKit has it: the user's id, or "{id}_ss" for their screen share
 	userID    string
 	movedIn   bool // the user's participant carries movedInAttribute (a force-move token)
+	info      *livekit.ParticipantInfo
 }
 
 // mayBeInRoom is the join rule (joinAuthorized) re-asked now: in voice here, on a force-move token

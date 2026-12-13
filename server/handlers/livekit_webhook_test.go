@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,7 +123,7 @@ func TestClassifyDisconnect_PinsTheThreeThatMustNotRemove(t *testing.T) {
 
 func TestLogEvent_LeftForUserInChannel(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"))
+	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"), nil)
 
 	h.logEvent(leftEvent("s1:c1", "u1", livekit.DisconnectReason_CLIENT_INITIATED))
 
@@ -146,7 +147,7 @@ func TestLogEvent_LeftForUserInChannel(t *testing.T) {
 
 func TestLogEvent_LeftForUserTheServerDoesNotHave(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, &stubPresence{})
+	h := NewLiveKitWebhookHandler(nil, nil, log, &stubPresence{}, nil)
 
 	h.logEvent(leftEvent("s1:c1", "u1", livekit.DisconnectReason_CONNECTION_TIMEOUT))
 
@@ -161,7 +162,7 @@ func TestLogEvent_LeftForUserTheServerDoesNotHave(t *testing.T) {
 
 func TestLogEvent_UserInAnotherChannel(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c9"))
+	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c9"), nil)
 
 	h.logEvent(leftEvent("s1:c1", "u1", livekit.DisconnectReason_CLIENT_INITIATED))
 
@@ -174,7 +175,7 @@ func TestLogEvent_UserInAnotherChannel(t *testing.T) {
 // A channel whose room was rotated is in "server:channel:x"; its events still map to the channel.
 func TestLogEvent_RotatedRoomMapsToItsChannel(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"))
+	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"), nil)
 
 	h.logEvent(leftEvent("s1:c1:k7q2", "u1", livekit.DisconnectReason_CLIENT_INITIATED))
 
@@ -186,7 +187,7 @@ func TestLogEvent_RotatedRoomMapsToItsChannel(t *testing.T) {
 
 func TestLogEvent_ScreenShareResolvesToItsOwner(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"))
+	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"), nil)
 
 	h.logEvent(leftEvent("s1:c1", "u1_ss", livekit.DisconnectReason_CLIENT_INITIATED))
 
@@ -205,7 +206,7 @@ func TestLogEvent_ScreenShareResolvesToItsOwner(t *testing.T) {
 func TestLogEvent_MalformedRoomIsRecordedNotGuessed(t *testing.T) {
 	presence := inChannel("u1", "c1")
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, presence)
+	h := NewLiveKitWebhookHandler(nil, nil, log, presence, nil)
 
 	for _, room := range []string{"garbage", "", "a:b:c:d", ":c1"} {
 		h.logEvent(leftEvent(room, "u1", livekit.DisconnectReason_CLIENT_INITIATED))
@@ -232,7 +233,7 @@ func TestLogEvent_MalformedRoomIsRecordedNotGuessed(t *testing.T) {
 
 func TestLogEvent_NilPresenceSkipsTheComparison(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, nil)
+	h := NewLiveKitWebhookHandler(nil, nil, log, nil, nil)
 
 	h.logEvent(leftEvent("s1:c1", "u1", livekit.DisconnectReason_CLIENT_INITIATED))
 
@@ -247,7 +248,7 @@ func TestLogEvent_NilPresenceSkipsTheComparison(t *testing.T) {
 
 func TestLogEvent_JoinedRecordsTheServerViewToo(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, &stubPresence{})
+	h := NewLiveKitWebhookHandler(nil, nil, log, &stubPresence{}, nil)
 
 	h.logEvent(&livekit.WebhookEvent{
 		Event:       webhook.EventParticipantJoined,
@@ -266,7 +267,7 @@ func TestLogEvent_JoinedRecordsTheServerViewToo(t *testing.T) {
 
 func TestLogEvent_IgnoresEverythingButParticipantEvents(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"))
+	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"), nil)
 
 	h.logEvent(&livekit.WebhookEvent{Event: webhook.EventRoomStarted, Room: &livekit.Room{Name: "s1:c1"}})
 	h.logEvent(&livekit.WebhookEvent{Event: webhook.EventParticipantLeft, Room: &livekit.Room{Name: "s1:c1"}}) // no participant
@@ -302,7 +303,7 @@ func TestHandleWebhook_VerifiesAgainstEveryInstanceKeyAndLogs(t *testing.T) {
 	}
 	loader := &stubKeyLoader{instances: []models.LiveKitInstance{{ID: "lk1", APIKey: encAPIKey, APISecret: encSecret}}}
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(loader, encKey, log, inChannel("u1", "c1"))
+	h := NewLiveKitWebhookHandler(loader, encKey, log, inChannel("u1", "c1"), nil)
 
 	body, err := protojson.Marshal(leftEvent("s1:c1", "u1", livekit.DisconnectReason_CLIENT_INITIATED))
 	if err != nil {
@@ -326,5 +327,45 @@ func TestHandleWebhook_VerifiesAgainstEveryInstanceKeyAndLogs(t *testing.T) {
 	}
 	if len(log.entries) != 1 {
 		t.Errorf("forged webhook produced a log entry")
+	}
+}
+
+type checkedJoin struct {
+	serverID, channelID, roomName, identity string
+	createdAt                               int64
+}
+
+type recordingChecker struct{ joins []checkedJoin }
+
+func (r *recordingChecker) CheckJoinedParticipant(serverID, channelID, roomName string, p *livekit.ParticipantInfo, createdAt int64) {
+	r.joins = append(r.joins, checkedJoin{serverID, channelID, roomName, p.GetIdentity(), createdAt})
+}
+
+func TestCheckConnection_ShouldHandAJoinInOurRoomToTheVoiceService(t *testing.T) {
+	checker := &recordingChecker{}
+	h := NewLiveKitWebhookHandler(nil, nil, &capturingLog{}, nil, checker)
+
+	h.checkConnection(&livekit.WebhookEvent{
+		Event: webhook.EventParticipantJoined, CreatedAt: 1700,
+		Room: &livekit.Room{Name: "s1:c1"}, Participant: &livekit.ParticipantInfo{Identity: "u1"},
+	})
+
+	want := []checkedJoin{{"s1", "c1", "s1:c1", "u1", 1700}}
+	if !slices.Equal(checker.joins, want) {
+		t.Fatalf("checked %+v, want %+v", checker.joins, want)
+	}
+}
+
+func TestCheckConnection_ShouldIgnoreLeavesAndRoomsNotOurs(t *testing.T) {
+	checker := &recordingChecker{}
+	h := NewLiveKitWebhookHandler(nil, nil, &capturingLog{}, nil, checker)
+
+	h.checkConnection(leftEvent("s1:c1", "u1", livekit.DisconnectReason_CLIENT_INITIATED))
+	h.checkConnection(&livekit.WebhookEvent{
+		Event: webhook.EventParticipantJoined, Room: &livekit.Room{Name: "not-ours"}, Participant: &livekit.ParticipantInfo{Identity: "u1"},
+	})
+
+	if len(checker.joins) != 0 {
+		t.Fatalf("checked %+v, want nothing", checker.joins)
 	}
 }

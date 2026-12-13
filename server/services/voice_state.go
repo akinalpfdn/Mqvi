@@ -193,9 +193,12 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		if oldChannelID == channelID && !sameApp(existing.OwnerApp, req.app) && req.intent == ws.VoiceIntentJoin {
 			wasStreaming := existing.IsStreaming
 			s.takeOverLocked(existing, req, serverID)
-			s.clearPendingJoinLocked(channelID, userID)
+			write := s.takeJoinTokenLocked(serverID, channelID, userID, sessionFlags(existing), false)
 			s.ackJoinLocked(serverID, req)
 			s.mu.Unlock()
+			if write {
+				s.participants.Sync(serverID, channelID, userID)
+			}
 			// The new app connects under the same identity, so only the old app's share goes.
 			if wasStreaming {
 				go s.removeScreenShareFromLiveKit(serverID, channelID, userID)
@@ -205,11 +208,19 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 			return serverID, nil
 		}
 
-		// Same-channel rejoin (WS reconnect) — silently refresh state, no broadcast.
-		// This prevents false leave/join sounds for everyone in the channel.
+		// Same-channel rejoin (WS reconnect) — refresh state with no join or leave, so no false sounds.
 		if oldChannelID == channelID {
 			if existing.OwnerApp == "" {
 				existing.OwnerApp = req.app
+			}
+			// The owning app's mute and deafen are what it does now: a change it made while its socket was
+			// down was dropped (measured 2026-12-13: a mic turned on right after resume stayed shown off).
+			// Another app's no-intent re-register keeps the silent refresh it had (UpdateStateFrom's rule).
+			flagsChanged := sameApp(existing.OwnerApp, req.app) &&
+				(existing.IsMuted != isMuted || existing.IsDeafened != isDeafened)
+			if flagsChanged {
+				existing.IsMuted = isMuted
+				existing.IsDeafened = isDeafened
 			}
 			if req.joinID != "" {
 				existing.JoinID = req.joinID
@@ -223,10 +234,16 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 			// reap before the client re-establishes its SFU connection.
 			delete(s.livekitAbsentSince, userID)
 			// The join landed: a move's or a reconnect's token marker has done its job here too.
-			s.clearPendingJoinLocked(channelID, userID)
+			write := s.takeJoinTokenLocked(serverID, channelID, userID, sessionFlags(existing), false)
 			s.ackJoinLocked(serverID, req)
+			if flagsChanged {
+				s.emitStateUpdateLocked(existing)
+			}
 			s.mu.Unlock()
-			log.Printf("[voice] same-channel rejoin user=%s channel=%s (no broadcast)", userID, channelID)
+			if write {
+				s.participants.Sync(serverID, channelID, userID)
+			}
+			log.Printf("[voice] same-channel rejoin user=%s channel=%s (flags changed: %t)", userID, channelID, flagsChanged)
 			s.joined(userID, serverID)
 			return serverID, nil
 		}
@@ -242,8 +259,9 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		releasedInstance = s.removeVoiceStateLocked(existing, "")
 	}
 
-	// The websocket join landed, so the token-time marker (or a deferred join's) has done its job.
-	s.clearPendingJoinLocked(channelID, userID)
+	// The websocket join landed, so the token-time marker (or a deferred join's) has done its job. What
+	// its token carries tells whether the participant needs writing (below); with none to tell, it does.
+	write := s.takeJoinTokenLocked(serverID, channelID, userID, moderation, true)
 
 	// Capture before insertion so we can detect the 0 → 1 transition.
 	newChannelWasEmpty := s.countInChannelLocked(channelID) == 0
@@ -302,19 +320,31 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		go s.removeParticipantFromLiveKit(oldServerID, oldChannelID, userID, releasedInstance)
 	}
 
+	if write {
+		s.participants.Sync(serverID, channelID, userID)
+	}
+
 	// A moderator's write between the read above and the insert found no session to follow. Read
 	// again now that the session exists; any later write is followed by the moderator's own sync.
 	if fresh, readErr := s.storedModeration(context.Background(), serverID, userID); readErr != nil || fresh != moderation {
-		if syncErr := s.SyncVoiceModeration(context.Background(), serverID, userID); syncErr != nil {
-			s.logError(models.LogCategoryVoice, &userID, "join: voice moderation not re-applied", map[string]string{
-				"channel_id": channelID, "error": syncErr.Error(),
-			})
-		}
+		// Not on the websocket's read loop: the sync waits for the SFU write.
+		go s.resyncModerationAfterJoin(serverID, channelID, userID)
 	}
 
 	log.Printf("[voice] user %s joined channel %s", userID, channelID)
 	s.joined(userID, serverID)
 	return serverID, nil
+}
+
+// resyncModerationAfterJoin is the join's SyncVoiceModeration, bounded in time; it ends with the sync.
+func (s *voiceService) resyncModerationAfterJoin(serverID, channelID, userID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := s.SyncVoiceModeration(ctx, serverID, userID); err != nil {
+		s.logError(models.LogCategoryVoice, &userID, "join: voice moderation not re-applied", map[string]string{
+			"channel_id": channelID, "error": err.Error(),
+		})
+	}
 }
 
 // answerKnownJoinLocked answers a join naming the user's call while it is elsewhere: moved (the app
@@ -386,21 +416,7 @@ func (s *voiceService) takeOverLocked(state *models.VoiceState, req voiceJoinReq
 	state.LastActivity = time.Now()
 	delete(s.livekitAbsentSince, state.UserID) // the new app is connecting now
 
-	s.emitChannelLocked(serverID, state.ChannelID, ws.Event{
-		Op: ws.OpVoiceStateUpdate,
-		Data: ws.VoiceStateUpdateBroadcast{
-			UserID:           state.UserID,
-			ChannelID:        state.ChannelID,
-			Username:         state.Username,
-			DisplayName:      state.DisplayName,
-			AvatarURL:        s.urlSigner.SignURL(state.AvatarURL),
-			IsMuted:          state.IsMuted,
-			IsDeafened:       state.IsDeafened,
-			IsServerMuted:    state.IsServerMuted,
-			IsServerDeafened: state.IsServerDeafened,
-			Action:           "update",
-		},
-	})
+	s.emitChannelLocked(serverID, state.ChannelID, ws.Event{Op: ws.OpVoiceStateUpdate, Data: s.stateUpdateBroadcast(state)})
 }
 
 // joined runs the join callback, outside s.mu.
@@ -608,6 +624,17 @@ func (s *voiceService) UpdateStateFrom(userID, app string, isMuted, isDeafened, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	// A join of this app still waiting on a read lands with these flags, not the request's older ones.
+	if d, waiting := s.deferredJoins[userID]; waiting && sameApp(d.app, app) {
+		if isMuted != nil {
+			d.isMuted = *isMuted
+		}
+		if isDeafened != nil {
+			d.isDeafened = *isDeafened
+		}
+		s.deferredJoins[userID] = d
+	}
+
 	state, ok := s.states[userID]
 	if !ok || !sameApp(state.OwnerApp, app) {
 		return nil
@@ -645,23 +672,7 @@ func (s *voiceService) UpdateStateFrom(userID, app string, isMuted, isDeafened, 
 		state.ShareQuality = *shareQuality
 	}
 
-	s.emitChannelLocked(state.ServerID, state.ChannelID, ws.Event{
-		Op: ws.OpVoiceStateUpdate,
-		Data: ws.VoiceStateUpdateBroadcast{
-			UserID:           state.UserID,
-			ChannelID:        state.ChannelID,
-			Username:         state.Username,
-			DisplayName:      state.DisplayName,
-			AvatarURL:        s.urlSigner.SignURL(state.AvatarURL),
-			IsMuted:          state.IsMuted,
-			IsDeafened:       state.IsDeafened,
-			IsStreaming:      state.IsStreaming,
-			ShareQuality:     state.ShareQuality,
-			IsServerMuted:    state.IsServerMuted,
-			IsServerDeafened: state.IsServerDeafened,
-			Action:           "update",
-		},
-	})
+	s.emitStateUpdateLocked(state)
 
 	// Streamer stopped streaming — clean up viewer tracking and broadcast final update
 	if wasStreaming && !state.IsStreaming {
@@ -679,6 +690,30 @@ func (s *voiceService) UpdateStateFrom(userID, app string, isMuted, isDeafened, 
 	}
 
 	return nil
+}
+
+// stateUpdateBroadcast is a call's flags as they are now, as the channel is told them (action "update":
+// no join or leave sound). Caller holds s.mu.
+func (s *voiceService) stateUpdateBroadcast(state *models.VoiceState) ws.VoiceStateUpdateBroadcast {
+	return ws.VoiceStateUpdateBroadcast{
+		UserID:           state.UserID,
+		ChannelID:        state.ChannelID,
+		Username:         state.Username,
+		DisplayName:      state.DisplayName,
+		AvatarURL:        s.urlSigner.SignURL(state.AvatarURL),
+		IsMuted:          state.IsMuted,
+		IsDeafened:       state.IsDeafened,
+		IsStreaming:      state.IsStreaming,
+		ShareQuality:     state.ShareQuality,
+		IsServerMuted:    state.IsServerMuted,
+		IsServerDeafened: state.IsServerDeafened,
+		Action:           "update",
+	}
+}
+
+// emitStateUpdateLocked tells the channel a call's flags as they are now. Caller holds s.mu.
+func (s *voiceService) emitStateUpdateLocked(state *models.VoiceState) {
+	s.emitChannelLocked(state.ServerID, state.ChannelID, ws.Event{Op: ws.OpVoiceStateUpdate, Data: s.stateUpdateBroadcast(state)})
 }
 
 // UpdateUserProfile refreshes the cached profile of a user's active voice state

@@ -215,6 +215,17 @@ func (s *voiceService) courierMayAct(c *moveCourier, p courierPlan) bool {
 	return s.couriers[p.userID] == c && c.seq == p.seq && ok && st.MoveSeq >= p.seq && !c.ownJoinUnderWay()
 }
 
+// courierMayActIn is courierMayAct, and no token of the user's own pending for channelID: the writer
+// treats a connection there as that join, so the room was not silenced.
+func (s *voiceService) courierMayActIn(c *moveCourier, p courierPlan, channelID string) bool {
+	if !s.courierMayAct(c, p) {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return !s.joinPendingLocked(channelID, p.userID)
+}
+
 // runCourier runs a courier until it is done. MUST NOT be called under mu.
 func (s *voiceService) runCourier(c *moveCourier) {
 	for s.courierStep(c) {
@@ -261,9 +272,8 @@ func (s *voiceService) courierStep(c *moveCourier) bool {
 			s.courierRemove(ctx, r, p.userID)
 		}
 		if p.targetRoom.silenced {
-			if roomClient, room, err := s.newLiveKitRoomClient(ctx, p.target.ServerID, p.target.ID, p.targetRoom.instanceID); err == nil {
-				s.writeChannelPermission(ctx, roomClient, room.name, p.target.ID, p.userID)
-			}
+			// The speaking right back, as the session gives it (the participant writer).
+			s.participants.SyncWait(ctx, p.target.ServerID, p.target.ID, p.userID)
 		}
 		return !s.endCourier(c, p.seq)
 	}
@@ -310,22 +320,28 @@ func (s *voiceService) courierStep(c *moveCourier) bool {
 	return !s.endCourier(c, p.seq)
 }
 
-// courierHandOver takes the user's speaking right in r (they are no longer listed there) and hands the
-// latest move over it, unless it went there within the resend interval.
+// courierHandOver has the participant writer take the user's speaking right in r (they are no longer
+// listed there) and hands the latest move over it, unless it went there within the resend interval.
 func (s *voiceService) courierHandOver(ctx context.Context, c *moveCourier, p courierPlan, r courierRoom, roomClient *lksdk.RoomServiceClient, roomName string) {
 	if !r.silenced {
-		if _, err := roomClient.UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{
-			Room: roomName, Identity: p.userID, Permission: &livekit.ParticipantPermission{CanSubscribe: true},
-		}); err != nil {
-			if isLiveKitNotFound(err) {
-				return // left since it was found
-			}
+		// The participant writer takes it: it reads the session as it writes, so a join of the user's own
+		// into this channel since the plan keeps the speaking right the join's token gave.
+		err := s.participants.SyncResult(ctx, participantRef{
+			serverID: r.serverID, channelID: r.channelID, instanceID: r.instanceID, identity: p.userID,
+		})
+		switch {
+		case errors.Is(err, errParticipantAbsent):
+			return // left since it was found
+		case err != nil:
 			// Still heard in a channel it is not listed in, and it cannot be stopped: out of it at once.
 			s.logWarn(models.LogCategoryVoice, &p.userID, "move courier: speaking right not taken; removing", map[string]string{
 				"channel": r.channelID, "error": err.Error(),
 			})
 			s.courierRemove(ctx, r, p.userID)
 			return
+		}
+		if !s.courierMayActIn(c, p, r.channelID) {
+			return // a join of the user's own began meanwhile: the next tick decides on the new state
 		}
 		s.mu.Lock()
 		if live := c.roomLocked(r.channelID); live != nil {

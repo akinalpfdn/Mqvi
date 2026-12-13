@@ -1,10 +1,13 @@
 // Package handlers -- LiveKitWebhookHandler receives webhook events from LiveKit servers.
 //
-// The handler observes; it does not act. Each participant_joined / participant_left is verified,
-// classified, compared with where the voice service believes the user is, and written to
-// app_logs. No voice state changes here. The fix for a backgrounded client being evicted is the
-// SFU check in the orphan sweep (DECISIONS.md, 2026-09-07); what this handler records is how often
-// the SFU and the server disagree, so that change can be sized from production before it lands.
+// Each participant_joined / participant_left is verified, classified, compared with where the voice
+// service believes the user is, and written to app_logs. Voice state never changes here: the fix for a
+// backgrounded client being evicted is the SFU check in the orphan sweep (DECISIONS.md, 2026-09-07), and
+// what this handler records is how often the SFU and the server disagree.
+//
+// One action: a participant_joined has the voice service check the new connection's rights
+// (CheckJoinedParticipant), since a connection made on a token minted before a change holds that token's
+// rights (DECISIONS.md, 2026-12-13). The check reads memory and its write is asynchronous.
 //
 // Multi-instance: key/secret pairs are loaded from DB (all livekit_instances), decrypted with
 // AES-256-GCM, then used to build a multi-key HMAC verifier.
@@ -39,6 +42,12 @@ type WebhookKeyLoader interface {
 // request path LiveKit is waiting on. Consumer-side per ISP; nil disables the comparison.
 type VoicePresenceReader interface {
 	GetUserVoiceState(userID string) *models.VoiceState
+}
+
+// VoiceConnectionChecker checks a connection LiveKit reported joining. Memory only, so it is safe on the
+// request path LiveKit is waiting on. Consumer-side per ISP; nil disables it.
+type VoiceConnectionChecker interface {
+	CheckJoinedParticipant(serverID, channelID, roomName string, participant *livekit.ParticipantInfo, createdAt int64)
 }
 
 // disconnectClass is what a participant_left reason would mean for voice state if anything acted
@@ -95,14 +104,16 @@ type LiveKitWebhookHandler struct {
 	encryptionKey []byte // AES-256-GCM key for credential decryption
 	appLogger     services.AppLogService
 	presence      VoicePresenceReader
+	connections   VoiceConnectionChecker
 }
 
-func NewLiveKitWebhookHandler(keyLoader WebhookKeyLoader, encryptionKey []byte, appLogger services.AppLogService, presence VoicePresenceReader) *LiveKitWebhookHandler {
+func NewLiveKitWebhookHandler(keyLoader WebhookKeyLoader, encryptionKey []byte, appLogger services.AppLogService, presence VoicePresenceReader, connections VoiceConnectionChecker) *LiveKitWebhookHandler {
 	return &LiveKitWebhookHandler{
 		keyLoader:     keyLoader,
 		encryptionKey: encryptionKey,
 		appLogger:     appLogger,
 		presence:      presence,
+		connections:   connections,
 	}
 }
 
@@ -127,8 +138,22 @@ func (h *LiveKitWebhookHandler) HandleWebhook(w http.ResponseWriter, r *http.Req
 	}
 
 	h.logEvent(event)
+	h.checkConnection(event)
 
 	w.WriteHeader(http.StatusOK)
+}
+
+// checkConnection hands a participant_joined in one of our rooms to the voice service's check.
+func (h *LiveKitWebhookHandler) checkConnection(event *livekit.WebhookEvent) {
+	if h.connections == nil || event.GetEvent() != webhook.EventParticipantJoined || event.GetParticipant() == nil {
+		return
+	}
+	roomName := event.GetRoom().GetName()
+	serverID, channelID, ok := services.ParseRoomName(roomName)
+	if !ok {
+		return
+	}
+	h.connections.CheckJoinedParticipant(serverID, channelID, roomName, event.GetParticipant(), event.GetCreatedAt())
 }
 
 // buildKeyProvider loads all LiveKit instance credentials from DB, decrypts them,

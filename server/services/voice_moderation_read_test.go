@@ -133,7 +133,7 @@ func TestJoin_ShouldNotStartASessionWhenTheFlagsCannotBeRead(t *testing.T) {
 }
 
 // A moderator's write between the join's read and its insert found no session to follow. The join
-// reads again once the session exists.
+// reads again once the session exists, off the websocket's read loop (the sync waits for the SFU).
 func TestJoin_ShouldFollowAWriteThatLandedMidJoin(t *testing.T) {
 	h, store := moderatedHarness(t)
 	store.afterGet = func(reads int) {
@@ -144,9 +144,10 @@ func TestJoin_ShouldFollowAWriteThatLandedMidJoin(t *testing.T) {
 
 	h.join("insider", openCh)
 
-	if st := h.svc.GetUserVoiceState("insider"); st == nil || !st.IsServerDeafened {
-		t.Fatalf("session %+v kept the flags read before the write", st)
-	}
+	waitFor(t, "the session to follow the write", func() bool {
+		st := h.svc.GetUserVoiceState("insider")
+		return st != nil && st.IsServerDeafened
+	})
 }
 
 // Writes and syncs racing: each sync reads, then applies, under one lock, so the session ends as the
@@ -246,11 +247,15 @@ func TestChannelPermission_ShouldFollowTheStoredMuteForSomeoneNotInVoice(t *test
 	store.set("srv1", "outsider", models.VoiceModeration{ServerMuted: true})
 	s.SetVoiceModerationReader(store)
 
-	perm, ok := s.channelPermissionFor(context.Background(), "ch1", "outsider")
-
+	basis, ok := s.participantBasis(context.Background(), "srv1", "ch1", "outsider")
+	if !ok {
+		t.Fatal("basis not read")
+	}
+	desire, ok := s.desiredParticipant("ch1", "outsider", basis)
 	if !ok {
 		t.Fatal("permission not built")
 	}
+	perm := desire.permission
 	if !perm.CanPublish || containsSource(perm.CanPublishSources, livekit.TrackSource_MICROPHONE) || len(perm.CanPublishSources) == 0 {
 		t.Fatalf("permission %+v grants the microphone to a server-muted member", perm)
 	}

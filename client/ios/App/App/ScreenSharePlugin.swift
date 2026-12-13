@@ -1,16 +1,20 @@
 import Foundation
 import Capacitor
+import Combine
 import LiveKit
 import ReplayKit
 
 /// Capacitor plugin for iOS native screen share via ReplayKit + LiveKit Swift SDK.
 ///
 /// Flow:
-/// 1. JS calls start({url, token}) — plugin connects to LiveKit room natively
-/// 2. Plugin enables screen share which triggers RPSystemBroadcastPickerView
-/// 3. Broadcast extension captures frames → forwards to main app via App Groups
-/// 4. LiveKit Swift SDK publishes screen share track to the room
-/// 5. JS calls stop() — plugin disables screen share and disconnects
+/// 1. JS calls start({url, token}) — plugin connects the share's own LiveKit room (`{id}_ss`)
+/// 2. The system broadcast picker is presented; the broadcast extension captures the screen
+/// 3. When the broadcast starts, this plugin publishes it in the share room; only then does start resolve
+/// 4. JS calls stop(), or the broadcast stops from Control Center — the share ends and the room disconnects
+///
+/// The broadcast's lifecycle is this plugin's alone. The SDK would publish a starting broadcast in every
+/// room of the process — the voice room too (measured 2026-12-13: two screen shares, one in the call) —
+/// and does nothing when it stops, so the page kept showing the share live. Both are handled here.
 @objc(ScreenSharePlugin)
 public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     public let identifier = "ScreenSharePlugin"
@@ -21,10 +25,47 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         CAPPluginMethod(name: "isActive", returnType: CAPPluginReturnPromise)
     ]
 
+    /// How long after the picker closes a broadcast may still start: past it, the picker was dismissed.
+    private static let pickerDismissGrace: UInt64 = 5_000_000_000
+    /// How long a start waits for the broadcast a stop ended to report it stopped.
+    private static let broadcastStopTimeout = 3
+
+    /// Main actor only.
     private var room: Room?
     private var isScreenSharing = false
+    /// Main actor only. The start waiting for the broadcast: the picker is up, or its broadcast has not
+    /// started yet. It resolves once the share's track is published (measured 2026-12-13: resolving when
+    /// the picker appeared showed the share live while nothing was shared).
+    private var pendingStart: CAPPluginCall?
+    /// Main actor only. Ends a pending start whose picker was dismissed (iOS reports no cancel).
+    private var dismissCheck: Task<Void, Never>?
+    /// Main actor only. A stop was asked of the broadcast and it has not stopped yet.
+    private var isEndingBroadcast = false
+    private var broadcastState: AnyCancellable?
+    private var observers: [NSObjectProtocol] = []
 
-    /// Start screen share: connect to LiveKit room and enable screen share track.
+    override public func load() {
+        // Published here, in the share room, and nowhere else (see the type's note).
+        BroadcastManager.shared.shouldPublishTrack = false
+        broadcastState = BroadcastManager.shared.isBroadcastingPublisher
+            .removeDuplicates()
+            .sink { [weak self] broadcasting in
+                Task { @MainActor [weak self] in self?.broadcastChanged(broadcasting) }
+            }
+        // The picker covers the app; the app is active again when it closes, started or dismissed.
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.appBecameActive() }
+        })
+    }
+
+    deinit {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    /// Start screen share: connect the share room and present the broadcast picker, or publish a broadcast
+    /// already running. Resolves once the share is published.
     /// Expects: { url: string, token: string }
     @objc func start(_ call: CAPPluginCall) {
         guard let url = call.getString("url"),
@@ -34,14 +75,36 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
 
         Task { @MainActor in
+            // A share this plugin still holds is replaced by this one, its broadcast with it: closing its
+            // room closes the extension's socket, and the extension ends the broadcast (SDK LKSampleHandler).
+            // Released before the new room is held, so a stop from here on finds the new one.
+            let previous = self.room != nil ? self.releaseShare() : nil
             let room = Room(delegate: self)
             self.room = room
+            if let previous { await self.close(previous) }
+            // A broadcast asked to stop (by the release above, or a stop just before) still reports itself
+            // running until the extension ends it: started now, the share would publish that broadcast and
+            // lose it a moment later. It starts once that broadcast has stopped.
+            if self.isEndingBroadcast {
+                let stopped = await self.broadcastStopped(withinSeconds: Self.broadcastStopTimeout)
+                guard self.room === room else {
+                    call.reject("Screen share was stopped before it started", "CANCELLED")
+                    return
+                }
+                guard stopped else {
+                    self.room = nil
+                    call.reject("The previous screen share did not stop")
+                    return
+                }
+            }
             do {
-                // Configure for screen share — broadcast capture mode (ReplayKit extension)
+                // Broadcast capture through the ReplayKit extension on every iOS. On iOS 27 the SDK would
+                // otherwise capture in-process with ScreenCaptureKit instead (DECISIONS.md, 2026-12-12).
                 let roomOptions = RoomOptions(
                     defaultScreenShareCaptureOptions: ScreenShareCaptureOptions(
                         appAudio: true,
-                        useBroadcastExtension: true
+                        useBroadcastExtension: true,
+                        useScreenCaptureKit: false
                     )
                 )
 
@@ -53,32 +116,28 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                     return
                 }
 
-                // Enable screen share — this triggers the system broadcast picker
+                self.pendingStart = call
+                // Running (started from Control Center): published now. Otherwise this presents the picker
+                // and returns; broadcastChanged publishes when the broadcast starts.
                 try await room.localParticipant.setScreenShare(enabled: true)
-                guard self.room === room else {
-                    await room.disconnect()
-                    call.reject("Screen share was stopped before it started", "CANCELLED")
-                    return
-                }
-                self.isScreenSharing = true
-
-                call.resolve(["started": true])
             } catch {
                 // Only this start's room: after a stop and a newer start, self.room is someone else's.
                 guard self.room === room else {
+                    if self.pendingStart === call { self.pendingStart = nil }
                     call.reject("Screen share was stopped before it started", "CANCELLED")
                     return
                 }
-                self.cleanup()
+                if self.pendingStart === call { self.pendingStart = nil }
+                await self.endShare()
                 call.reject("Failed to start screen share: \(error.localizedDescription)")
             }
         }
     }
 
-    /// Stop screen share and disconnect from the LiveKit room.
+    /// Stop screen share, end the broadcast, and disconnect the share room.
     @objc func stop(_ call: CAPPluginCall) {
         Task { @MainActor in
-            await stopScreenShare()
+            await self.endShare()
             call.resolve(["stopped": true])
         }
     }
@@ -88,34 +147,132 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         call.resolve(["active": isScreenSharing])
     }
 
-    // RoomDelegate — detect when screen share track is unpublished (e.g., user stops from Control Center)
-    public func room(_ room: Room, participant: LocalParticipant, didUnpublishTrack publication: LocalTrackPublication) {
+    // RoomDelegate — the broadcast's track is on the wire: the waiting start resolves.
+    public func room(_ room: Room, participant: LocalParticipant, didPublishTrack publication: LocalTrackPublication) {
         guard publication.source == .screenShareVideo else { return }
         Task { @MainActor [weak self] in
-            // Our own stop lets the room go before unpublishing, so only a share that ended elsewhere
-            // gets here; an old room's late unpublish must not end a newer share.
             guard let self, self.room === room else { return }
-            await self.stopScreenShare()
-            self.notifyListeners("screenShareStopped", data: [:])
+            self.isScreenSharing = true
+            self.dismissCheck?.cancel()
+            self.pendingStart?.resolve(["started": true])
+            self.pendingStart = nil
         }
     }
 
-    private func stopScreenShare() async {
-        guard let room = self.room else { return }
-        // Let go first: the unpublish below reaches the delegate, which acts only on the room held.
-        cleanup()
+    // RoomDelegate — the share room dropped on its own (the server closed it, reconnects ran out).
+    public func room(_ room: Room, didDisconnectWithError error: LiveKitError?) {
+        Task { @MainActor [weak self] in
+            // endShare lets the room go before disconnecting it, so only a drop gets here.
+            guard let self, self.room === room else { return }
+            let wasLive = self.isScreenSharing
+            await self.endShare()
+            if wasLive { self.notifyListeners("screenShareStopped", data: [:]) }
+        }
+    }
 
+    /// The broadcast started or stopped, from the picker or from Control Center.
+    @MainActor
+    private func broadcastChanged(_ broadcasting: Bool) {
+        if !broadcasting { isEndingBroadcast = false }
+        if broadcasting {
+            guard let room else {
+                // Started from Control Center with no share asked for: the page starts one, and its start
+                // publishes this broadcast.
+                notifyListeners("screenShareStartedBySystem", data: [:])
+                return
+            }
+            Task { @MainActor [weak self] in
+                guard let self, self.room === room else { return }
+                do {
+                    try await room.localParticipant.setScreenShare(enabled: true)
+                } catch {
+                    print("[ScreenSharePlugin] broadcast not published: \(error.localizedDescription)")
+                    await self.endShare()
+                    self.notifyListeners("screenShareStopped", data: [:])
+                }
+            }
+        } else if room != nil, isScreenSharing || pendingStart != nil {
+            // Stopped from Control Center (or the extension ended): the share is over.
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let wasLive = self.isScreenSharing
+                await self.endShare()
+                if wasLive { self.notifyListeners("screenShareStopped", data: [:]) }
+            }
+        }
+    }
+
+    /// The app is active again: the picker closed, or the user is back from Control Center.
+    @MainActor
+    private func appBecameActive() {
+        if room == nil, pendingStart == nil, !isEndingBroadcast, BroadcastManager.shared.isBroadcasting {
+            // Started from Control Center with no share asked for, and the page has not started one: told
+            // again, in case it slept through the first. It ignores a repeat.
+            notifyListeners("screenShareStartedBySystem", data: [:])
+            return
+        }
+        // A start still waiting with no broadcast within the grace: its picker was dismissed.
+        guard let call = pendingStart, !BroadcastManager.shared.isBroadcasting else { return }
+        dismissCheck?.cancel()
+        dismissCheck = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.pickerDismissGrace) // cancelled: the share was published
+            guard let self, !Task.isCancelled, self.pendingStart === call,
+                  !BroadcastManager.shared.isBroadcasting else { return }
+            await self.endShare()
+        }
+    }
+
+    /// Ends the share: a start still waiting is cancelled, the broadcast is asked to stop, and the share
+    /// room is let go before it unpublishes.
+    @MainActor
+    private func endShare() async {
+        if let room = releaseShare() { await close(room) }
+    }
+
+    /// The synchronous half of endShare: the share's state is let go at once, and its room returned to close.
+    @MainActor
+    private func releaseShare() -> Room? {
+        dismissCheck?.cancel()
+        dismissCheck = nil
+        rejectPendingStart()
+        if BroadcastManager.shared.isBroadcasting {
+            isEndingBroadcast = true
+            BroadcastManager.shared.requestStop()
+        }
+        let room = self.room
+        self.room = nil
+        isScreenSharing = false
+        return room
+    }
+
+    @MainActor
+    private func close(_ room: Room) async {
         do {
             try await room.localParticipant.setScreenShare(enabled: false)
         } catch {
             print("[ScreenSharePlugin] Error disabling screen share: \(error)")
         }
-
         await room.disconnect()
     }
 
-    private func cleanup() {
-        room = nil
-        isScreenSharing = false
+    /// Whether the running broadcast reports itself stopped within the timeout (at once when it is not running).
+    @MainActor
+    private func broadcastStopped(withinSeconds timeout: Int) async -> Bool {
+        let stopped = BroadcastManager.shared.isBroadcastingPublisher
+            .first { !$0 }
+            .map { _ in true }
+            .timeout(.seconds(timeout), scheduler: DispatchQueue.main)
+            .replaceEmpty(with: false)
+            .values
+        for await value in stopped {
+            return value
+        }
+        return false
+    }
+
+    @MainActor
+    private func rejectPendingStart() {
+        pendingStart?.reject("Screen share was stopped before it started", "CANCELLED")
+        pendingStart = nil
     }
 }

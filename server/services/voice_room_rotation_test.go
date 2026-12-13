@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/livekit/protocol/auth"
+	"github.com/livekit/protocol/livekit"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
@@ -120,7 +121,9 @@ func TestRoomName_UnrotatedChannelKeepsTodaysNameEverywhere(t *testing.T) {
 		t.Fatalf("list: %v", err)
 	}
 	s.removeParticipantFromLiveKit("srv1", "ch1", "someone", "")
-	s.enforceServerMicMuteAtSFU("srv1", "ch1", "member", true, true)
+	if err := s.updateParticipant(ctx, "srv1", "ch1", "", &livekit.UpdateParticipantRequest{Identity: "member"}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
 
 	// Two removals: the user, then their screen share participant.
 	want := []string{"ListParticipants srv1:ch1", "RemoveParticipant srv1:ch1", "RemoveParticipant srv1:ch1", "UpdateParticipant srv1:ch1"}

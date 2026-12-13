@@ -89,18 +89,23 @@ class VoiceEngine(
     private var roomEvents: Job? = null
     private var isDeafened = false
     // The page's mic switch. A server mute takes the publish permission away; when it comes back the
-    // mic is turned on again from this, as the web does on ParticipantPermissionsChanged.
-    private var micWanted = false
+    // mic is turned on again from it, as the web does on ParticipantPermissionsChanged.
+    private val mic = SerialMic(scope) { e -> Log.w(TAG, "mic switch failed: ${e.javaClass.simpleName}") }
+    private val moves = MoveQueue(
+        scope,
+        // The switches as they are now, not when the move arrived.
+        follow = { move ->
+            trace { "following move seq=${move.seq} to channel ${move.channelId}" }
+            join(move.url, move.token, !mic.wanted, isDeafened, move.e2eePassphrase)
+        },
+        onMoved = { move -> listener.onMoved(move) },
+        onFailed = { move, e ->
+            Log.w(TAG, "move to channel ${move.channelId} failed: ${e.javaClass.simpleName}")
+            listener.onMoveFailed(move, e.message ?: e.javaClass.simpleName)
+        },
+    )
     // Our cryptors on encrypted shares, by publication sid (decryptOnly).
     private val decryptors = HashMap<String, FrameCryptor>()
-    // The room whose connect() is still running: a mic switch meanwhile is only recorded, and
-    // connect publishes what is wanted once it is in.
-    private var connecting: Room? = null
-    // The room whose connect() has not returned, publishing included: a move then would release it
-    // under its own setup, so it is left to the page's move path.
-    private var joining: Room? = null
-    // The last move followed. The server numbers moves from its start time, so this only grows.
-    private var lastMoveSeq = 0L
     // The current room's E2EE passphrase: the key a move's sealed target passphrase opens with.
     private var roomPassphrase: String? = null
     // This user's key for authenticating moves (hex), from the page's connect; it is the same in every room.
@@ -118,12 +123,24 @@ class VoiceEngine(
     private var microphoneGains: Map<String, Double> = emptyMap()
     private var screenShareGains: Map<String, Double> = emptyMap()
     private var fallbackGain = 1.0
+    // The server keeps this user deafened: their participant's `mqvi.server_deafened` attribute, which only
+    // the server writes. Read from the room, so it holds while the page sleeps.
+    private var serverDeafened = false
 
     val isConnected: Boolean
         get() = room?.state == Room.State.CONNECTED
 
-    /** [e2eePassphrase]: the room's key, to decrypt what is published encrypted (see [decryptOnly]). */
+    /**
+     * The page's connect: it is the call now, so a move still being followed is dropped.
+     * [e2eePassphrase]: the room's key, to decrypt what is published encrypted (see [decryptOnly]).
+     */
     suspend fun connect(url: String, token: String, isMuted: Boolean, isDeafened: Boolean, e2eePassphrase: String?) {
+        moves.clear()
+        join(url, token, isMuted, isDeafened, e2eePassphrase)
+    }
+
+    /** Throws CancellationException when left, replaced or cancelled before it is in. */
+    private suspend fun join(url: String, token: String, isMuted: Boolean, isDeafened: Boolean, e2eePassphrase: String?) {
         // Ownership is dropped first, so the old room's disconnect is not reported as a drop.
         releaseRoom()
         // The mic chain (input volume, noise reduction, sensitivity gate) runs after WebRTC's own
@@ -142,9 +159,8 @@ class VoiceEngine(
         room = newRoom
         roomPassphrase = e2eePassphrase
         this.isDeafened = isDeafened
-        micWanted = !isMuted
-        connecting = newRoom
-        joining = newRoom
+        // Recorded until the room is in: a mute pressed while connecting must hold.
+        mic.set(!isMuted)
         roomEvents = scope.launch { newRoom.events.collect { event -> onRoomEvent(newRoom, event) } }
         try {
             // Subscriptions are explicit, as on the web: microphones always (unless deafened), screen
@@ -154,28 +170,27 @@ class VoiceEngine(
             if (room !== newRoom) throw CancellationException("voice room replaced while connecting")
             // Before anything is published or subscribed: no cryptor runs unless decryptOnly turns it on.
             newRoom.e2eeManager?.enableE2EE(false)
-            // What is wanted now, not at the call: a mute pressed while connecting must hold.
-            connecting = null
-            newRoom.localParticipant.setMicrophoneEnabled(micWanted)
+            serverDeafened = isServerDeafened(newRoom.localParticipant)
+            // Not awaited: a refused publish holds for the SDK's 20 s deadline, and the join is done now.
+            mic.attach(micTarget(newRoom))
             trace { "joined: ${describeRemotes(newRoom)} deafened=$isDeafened" }
             applyMicSubscriptions(newRoom)
             applyShareSubscriptions(newRoom)
             publishScreenShares(newRoom)
         } catch (e: Exception) {
             val replaced = room !== newRoom
-            if (connecting === newRoom) connecting = null
+            // Cancelled by a newer move or the page, the half-joined room goes too.
             if (!replaced) releaseRoom()
             // Left or replaced mid-connect, the SDK may still fail its own way (a timeout): not a failure of the call.
             if (replaced && e !is CancellationException) {
                 throw CancellationException("voice room replaced while connecting").apply { initCause(e) }
             }
             throw e
-        } finally {
-            if (joining === newRoom) joining = null
         }
     }
 
     fun disconnect() {
+        moves.clear()
         releaseRoom()
     }
 
@@ -186,15 +201,17 @@ class VoiceEngine(
 
     /** The engine is done for good (the app is going away). */
     fun close() {
+        moves.clear()
         releaseRoom()
         micProcessor.release()
     }
 
+    /** Resolves once the switch is done; while joining it is only recorded. */
     suspend fun setMicEnabled(enabled: Boolean): Boolean {
-        val current = room ?: throw IllegalStateException("Not connected")
-        micWanted = enabled
-        if (connecting === current) return enabled
-        return current.localParticipant.setMicrophoneEnabled(enabled)
+        if (room == null) throw IllegalStateException("Not connected")
+        mic.set(enabled)
+        mic.settled()
+        return enabled
     }
 
     /** Deafened, no microphone is received; screen-share audio follows the gains. */
@@ -282,6 +299,7 @@ class VoiceEngine(
     private fun releaseRoom() {
         val old = room ?: return
         room = null
+        mic.detach()
         roomEvents?.cancel()
         roomEvents = null
         forgetScreenShares()
@@ -342,7 +360,10 @@ class VoiceEngine(
             // The SDK raises no TrackPublished for a publication that arrives while the room is not
             // CONNECTED, and connect() returns before it is: the scan at the end of connect() can miss it
             // (2.31.0 Room.getOrCreateRemoteParticipant). Scanned again once connected, and after a reconnect.
+            // A deafen written while the link was down arrives in the rejoin's participant info while the room
+            // is still RECONNECTING, and its attribute change is dropped (2.31.0 Room.emitWhenConnected): read again.
             is RoomEvent.Connected, is RoomEvent.Reconnected -> {
+                syncServerDeafen(eventRoom)
                 applyMicSubscriptions(eventRoom)
                 applyShareSubscriptions(eventRoom)
                 publishScreenShares(eventRoom)
@@ -354,11 +375,16 @@ class VoiceEngine(
                 }
                 publishScreenShares(eventRoom)
             }
+            // A server unmute gives the permission back: the mic returns if the page still wants it.
             is RoomEvent.ParticipantPermissionsChanged ->
-                if (event.participant === eventRoom.localParticipant) restoreMic(eventRoom, event.newPermissions)
-            is RoomEvent.DataReceived -> if (event.topic == VoiceMove.TOPIC) onMoveMessage(eventRoom, event)
+                if (event.participant === eventRoom.localParticipant) mic.refresh()
+            // The server deafened or undeafened this user: applied here, whether or not the page is awake.
+            is RoomEvent.ParticipantAttributesChanged ->
+                if (event.participant === eventRoom.localParticipant) syncServerDeafen(eventRoom)
+            is RoomEvent.DataReceived -> if (event.topic == VoiceMove.TOPIC) onMoveMessage(event)
             is RoomEvent.Disconnected -> {
                 room = null
+                mic.detach()
                 // Room.events never completes: left running, this collector would hold the old
                 // room until the plugin goes. Cancelling it from inside stops it at its next suspension.
                 val events = roomEvents
@@ -379,7 +405,7 @@ class VoiceEngine(
      * packet carries its identity (stamped by the SFU), and a move from a member could send our
      * microphone to a room of its choosing.
      */
-    private fun onMoveMessage(eventRoom: Room, event: RoomEvent.DataReceived) {
+    private fun onMoveMessage(event: RoomEvent.DataReceived) {
         if (event.participant != null || !event.participantIdentity.isNullOrEmpty()) {
             Log.w(TAG, "move ignored: sent by ${event.participantIdentity}, not the server")
             return
@@ -394,41 +420,16 @@ class VoiceEngine(
             Log.w(TAG, "move passphrase does not open with this room's; joining without it")
         }
         trace { "move passphrase: sealed=${parsed.e2eeSealed != null} opened=${move.e2eePassphrase != null} roomKey=${roomPassphrase != null}" }
-        if (move.seq <= lastMoveSeq) return
-        if (joining === eventRoom) {
-            Log.w(TAG, "move ignored: the room is still being joined; seq=${move.seq}")
-            return
-        }
-        lastMoveSeq = move.seq
-        trace { "following move seq=${move.seq} to channel ${move.channelId}" }
-        // Not from inside this room's own event collection: connect() releases the room first.
-        scope.launch {
-            if (room !== eventRoom) return@launch // left or replaced meanwhile
-            try {
-                // The switches as they are now, not when the message arrived.
-                connect(move.url, move.token, !micWanted, isDeafened, move.e2eePassphrase)
-                listener.onMoved(move)
-            } catch (e: CancellationException) {
-                // The page connected or left meanwhile: that is the call now.
-            } catch (e: Exception) {
-                Log.w(TAG, "move to channel ${move.channelId} failed: ${e.javaClass.simpleName}")
-                listener.onMoveFailed(move, e.message ?: e.javaClass.simpleName)
-            }
-        }
+        trace { "move offered seq=${move.seq} to channel ${move.channelId}" }
+        // Followed from the queue's own coroutine, not from inside this room's event collection.
+        moves.offer(move)
     }
 
-    /** Server unmute: the mic permission is back, and the page still wants the mic on. */
-    private fun restoreMic(eventRoom: Room, permissions: ParticipantPermission?) {
-        if (!micWanted || !mayPublishMic(permissions) || eventRoom.localParticipant.isMicrophoneEnabled) return
-        scope.launch {
-            if (room !== eventRoom || !micWanted) return@launch
-            try {
-                eventRoom.localParticipant.setMicrophoneEnabled(true)
-                // Muted by the user while this was publishing: the user's switch wins.
-                if (room === eventRoom && !micWanted) eventRoom.localParticipant.setMicrophoneEnabled(false)
-            } catch (e: Exception) {
-                Log.w(TAG, "mic not restored after the permission change: ${e.javaClass.simpleName}")
-            }
+    private fun micTarget(target: Room) = object : SerialMic.Target {
+        override val mayPublish get() = mayPublishMic(target.localParticipant.permissions)
+        override val isEnabled get() = target.localParticipant.isMicrophoneEnabled
+        override suspend fun setEnabled(enabled: Boolean) {
+            target.localParticipant.setMicrophoneEnabled(enabled)
         }
     }
 
@@ -539,22 +540,41 @@ class VoiceEngine(
     private fun userIdOf(participant: Participant): String? =
         participant.identity?.value?.removeSuffix(SCREEN_SHARE_SUFFIX)
 
-    /** Only a subscribed audio track has a volume; the rest wait for TrackSubscribed. */
+    /**
+     * Only a subscribed audio track has a volume; the rest wait for TrackSubscribed. Silent while the server
+     * keeps this user deafened; the page's gains come back when it lifts.
+     */
     private fun applyGain(publication: TrackPublication, participant: RemoteParticipant) {
         val identity = participant.identity?.value ?: return
         val track = publication.track as? RemoteAudioTrack ?: return
         when (publication.source) {
-            Track.Source.MICROPHONE -> track.setVolume(microphoneGains[identity] ?: fallbackGain)
-            Track.Source.SCREEN_SHARE_AUDIO -> track.setVolume(screenShareGains[identity] ?: fallbackGain)
+            Track.Source.MICROPHONE -> track.setVolume(if (serverDeafened) 0.0 else microphoneGains[identity] ?: fallbackGain)
+            Track.Source.SCREEN_SHARE_AUDIO -> track.setVolume(if (serverDeafened) 0.0 else screenShareGains[identity] ?: fallbackGain)
             else -> Unit
         }
     }
+
+    /** Applies the server deafen the local participant holds now, if it changed. */
+    private fun syncServerDeafen(eventRoom: Room) {
+        val deafened = isServerDeafened(eventRoom.localParticipant)
+        if (deafened == serverDeafened) return
+        serverDeafened = deafened
+        trace { "server deafened=$deafened" }
+        eventRoom.remoteParticipants.values.forEach { applyGains(it) }
+    }
+
+    /** Whether the server keeps this participant deafened ([SERVER_DEAFENED_ATTRIBUTE] is "1"). */
+    private fun isServerDeafened(participant: Participant): Boolean =
+        participant.attributes[SERVER_DEAFENED_ATTRIBUTE] == "1"
 
     private companion object {
         const val TAG = "VoiceEngine"
 
         /** utils/constants.ts SCREEN_SHARE_IDENTITY_SUFFIX. */
         const val SCREEN_SHARE_SUFFIX = "_ss"
+
+        /** The participant attribute the server writes while it keeps the user deafened: Go's serverDeafenedAttribute. */
+        const val SERVER_DEAFENED_ATTRIBUTE = "mqvi.server_deafened"
 
         /** An empty source list allows every source (LiveKit). */
         fun mayPublishMic(permissions: ParticipantPermission?): Boolean =

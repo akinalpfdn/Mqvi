@@ -424,3 +424,40 @@ func TestBuildVisibilityFilter_PermRepoError(t *testing.T) {
 		t.Fatal("expected error when perm repo fails")
 	}
 }
+
+// A fresh resolve returns the database's value over a cached one, and caches it. That it never reads the
+// cache at all — so another request's late write of an old row cannot be returned — is in its code, not
+// in this test: that interleaving cannot be produced here without a hook.
+func TestResolveChannelPermissionsFresh_ShouldReturnTheStoresValueOverTheCache(t *testing.T) {
+	const userID, channelID, serverID = "u1", "chan-1", "srv-1"
+	roles := []models.Role{{ID: "r1", ServerID: serverID, Permissions: models.PermSpeak}}
+	svc := newTestChannelPermService(
+		&testutil.MockChannelPermRepo{},
+		&testutil.MockRoleRepo{
+			GetByUserIDAndServerFn: func(_ context.Context, _, _ string) ([]models.Role, error) { return roles, nil },
+		},
+		&testutil.MockChannelRepo{
+			GetByIDFn: func(_ context.Context, _ string) (*models.Channel, error) {
+				return &models.Channel{ID: channelID, ServerID: serverID}, nil
+			},
+		},
+		&testutil.MockBroadcaster{},
+	)
+	ctx := context.Background()
+	if _, err := svc.ResolveChannelPermissions(ctx, userID, channelID); err != nil { // caches Speak
+		t.Fatalf("resolve: %v", err)
+	}
+
+	roles = []models.Role{{ID: "r1", ServerID: serverID, Permissions: models.PermViewChannel}}
+
+	fresh, err := svc.ResolveChannelPermissionsFresh(ctx, userID, channelID)
+	if err != nil {
+		t.Fatalf("fresh resolve: %v", err)
+	}
+	if fresh.Has(models.PermSpeak) {
+		t.Fatal("the fresh resolve returned the cached Speak")
+	}
+	if cached, _ := svc.ResolveChannelPermissions(ctx, userID, channelID); cached.Has(models.PermSpeak) {
+		t.Fatal("the fresh resolve did not replace the cached value")
+	}
+}

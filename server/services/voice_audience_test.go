@@ -634,7 +634,7 @@ func TestPermissionEnforce_DoesNotDisconnectAUserWhoMovedSince(t *testing.T) {
 	}
 	h.log.reset()
 
-	h.svc.enforceVoicePermissionForParticipant(snapshot)
+	h.svc.enforceVoicePermissions([]models.VoiceState{snapshot})
 
 	if st := h.svc.GetUserVoiceState("insider"); st == nil || st.ChannelID != hiddenCh {
 		t.Fatalf("state %+v; enforcement for one channel ended a call in another", st)

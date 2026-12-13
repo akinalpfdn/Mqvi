@@ -346,13 +346,24 @@ type pendingJoin struct {
 	deadline time.Time
 	// viaMove: minted on a force-move grant, which stands in for ConnectVoice in the target.
 	viaMove bool
+	// What the token was minted with; nil when no token was (a deferred join).
+	token *joinToken
+}
+
+// joinToken is what a minted token carries that its join and its connection are checked against.
+type joinToken struct {
+	moderation models.VoiceModeration
+	// Read before the token's permissions were resolved.
+	stamp permissionStamp
+	// The channel the user's call was in when it was minted ("" none); set by markPendingJoin.
+	fromChannel string
 }
 
 // markPendingJoin records that a token was issued for this channel and the join has not landed yet.
 //
 // The binding is claimed here, at token time, but everything that ends its life keys off s.states,
 // which only exists once the websocket join arrives. That gap is what this closes.
-func (s *voiceService) markPendingJoin(channelID, userID string, viaMove bool) {
+func (s *voiceService) markPendingJoin(channelID, userID string, viaMove bool, token *joinToken) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pendingJoins == nil {
@@ -361,7 +372,49 @@ func (s *voiceService) markPendingJoin(channelID, userID string, viaMove bool) {
 	if s.pendingJoins[channelID] == nil {
 		s.pendingJoins[channelID] = make(map[string]pendingJoin)
 	}
-	s.pendingJoins[channelID][userID] = pendingJoin{deadline: time.Now().Add(pendingJoinTTL), viaMove: viaMove}
+	if token != nil {
+		if st, ok := s.states[userID]; ok {
+			token.fromChannel = st.ChannelID
+		}
+	}
+	s.pendingJoins[channelID][userID] = pendingJoin{deadline: time.Now().Add(pendingJoinTTL), viaMove: viaMove, token: token}
+}
+
+// joinPendingLocked reports whether userID holds a token for channelID, not joined or expired, minted to go
+// there from where the call is now: a connection there is a join, not a leftover. A token minted before
+// the call last moved does not count (a reconnect's in the room it left, a switch a move overtook, a move
+// courier's for an earlier target): the move left that connection behind. Read under s.mu.
+func (s *voiceService) joinPendingLocked(channelID, userID string) bool {
+	pj, ok := s.pendingJoins[channelID][userID]
+	if !ok || !time.Now().Before(pj.deadline) {
+		return false
+	}
+	current := ""
+	if st, inVoice := s.states[userID]; inVoice {
+		current = st.ChannelID
+	}
+	return channelID != current && (pj.token == nil || pj.token.fromChannel == current)
+}
+
+// takeJoinTokenLocked drops userID's token marker for channelID, the join having landed, and reports
+// whether the participant must be written now: its token may not carry what the session holds (a
+// moderator's change since — a channel switch's token, whose change went to the room being left — or a
+// permission change enforced since, which did not see this call). withoutToken answers when no marker is
+// left to tell (expired, a deferred join, a reconnect on the connection it has). The write may still land
+// before the connection does; the join webhook and the sweep check the connection itself.
+// MUST be called under mu.Lock.
+func (s *voiceService) takeJoinTokenLocked(serverID, channelID, userID string, flags models.VoiceModeration, withoutToken bool) bool {
+	token := s.pendingJoins[channelID][userID].token
+	s.clearPendingJoinLocked(channelID, userID)
+	if token == nil {
+		return withoutToken
+	}
+	return token.moderation != flags || !s.speaks.current(serverID, channelID, userID, token.stamp)
+}
+
+// sessionFlags is a session's server mute and deafen.
+func sessionFlags(st *models.VoiceState) models.VoiceModeration {
+	return models.VoiceModeration{ServerMuted: st.IsServerMuted, ServerDeafened: st.IsServerDeafened}
 }
 
 // clearPendingJoinLocked drops the marker once the real voice state exists.

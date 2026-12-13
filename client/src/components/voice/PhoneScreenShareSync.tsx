@@ -12,7 +12,12 @@ import { useEffect, useRef, useState } from "react";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useServerStore } from "../../stores/serverStore";
 import * as voiceApi from "../../api/voice";
-import { startNativeScreenShare, stopNativeScreenShare, onNativeScreenShareStopped } from "../../utils/nativePlugins";
+import {
+  startNativeScreenShare,
+  stopNativeScreenShare,
+  onNativeScreenShareStopped,
+  onNativeScreenShareStartedBySystem,
+} from "../../utils/nativePlugins";
 import { isStartFailureWorthReporting } from "../../utils/shareStartFailure";
 import { announceShare, reportShareStoppedItself } from "../../utils/sharePresence";
 
@@ -99,6 +104,32 @@ function PhoneScreenShareSync() {
         publishedAtRef.current = null;
         useVoiceStore.getState().setStreaming(false);
       }
+    }).then((cleanup) => {
+      if (unmounted) cleanup();
+      else removeListener = cleanup;
+    });
+
+    return () => {
+      unmounted = true;
+      removeListener?.();
+    };
+  }, []);
+
+  // Started from iOS Control Center: shared like a start from the app while in a call; with no call there
+  // is nowhere to share, so the broadcast is ended.
+  useEffect(() => {
+    let removeListener: (() => void) | null = null;
+    let unmounted = false;
+
+    void onNativeScreenShareStartedBySystem(() => {
+      const { currentVoiceChannelId, isStreaming } = useVoiceStore.getState();
+      if (!currentVoiceChannelId) {
+        stopNativeScreenShare().catch((err: unknown) => {
+          console.error("[PhoneScreenShareSync] Failed to end a broadcast outside a call:", err);
+        });
+        return;
+      }
+      if (!isStreaming) useVoiceStore.getState().setStreaming(true);
     }).then((cleanup) => {
       if (unmounted) cleanup();
       else removeListener = cleanup;
