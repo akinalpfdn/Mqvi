@@ -23,12 +23,20 @@ import (
 
 // participantBasis is what a write reads from the database: the member's Speak in the channel, and the
 // stored server mute of someone with no call. A zero basis has read nothing, which is all a member in
-// voice elsewhere needs.
+// voice elsewhere needs. A Speak read carries the permission stamp read before it: once a permission
+// change is enforced since, the basis no longer counts, whoever read it.
 type participantBasis struct {
 	speakRead   bool
 	canSpeak    bool
+	serverID    string
+	stamp       permissionStamp
 	storedRead  bool
 	storedMuted bool
+}
+
+// speakBasis is a basis holding a fresh Speak read, stamped as read before it.
+func speakBasis(serverID string, canSpeak bool, stamp permissionStamp) participantBasis {
+	return participantBasis{speakRead: true, canSpeak: canSpeak, serverID: serverID, stamp: stamp}
 }
 
 // participantBasis reads what desiredParticipant needs for the session as it is now; the Speak it reads
@@ -51,7 +59,7 @@ func (s *voiceService) participantBasis(ctx context.Context, serverID, channelID
 	}
 	canSpeak := perms.Has(models.PermSpeak)
 	s.speaks.record(serverID, channelID, identity, canSpeak, stamp)
-	basis := participantBasis{speakRead: true, canSpeak: canSpeak}
+	basis := speakBasis(serverID, canSpeak, stamp)
 	if here {
 		return basis, true
 	}
@@ -66,23 +74,25 @@ func (s *voiceService) participantBasis(ctx context.Context, serverID, channelID
 }
 
 // desiredParticipant is what identity should hold now, from the session and basis; memory only. False
-// when the session changed in a way basis did not read for (the caller reads a new basis).
+// when the session changed in a way basis did not read for, or a permission change was enforced since
+// its Speak was read (the caller reads a new basis): an older read never lands after a newer one.
 func (s *voiceService) desiredParticipant(channelID, identity string, basis participantBasis) (participantDesire, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	st, inVoice := s.states[identity]
+	speakCurrent := basis.speakRead && s.speaks.current(basis.serverID, channelID, identity, basis.stamp)
 	switch {
 	case inVoice && st.ChannelID != channelID && !s.joinPendingLocked(channelID, identity):
 		return participantDesire{permission: &livekit.ParticipantPermission{CanSubscribe: true}}, true
 	case inVoice && st.ChannelID == channelID:
-		if !basis.speakRead {
+		if !speakCurrent {
 			return participantDesire{}, false
 		}
 		return participantDesire{
 			permission: buildServerMutePermission(st.IsServerMuted, basis.canSpeak),
 			attributes: serverDeafenAttributes(st.IsServerDeafened),
 		}, true
-	case !basis.speakRead || !basis.storedRead:
+	case !speakCurrent || !basis.storedRead:
 		return participantDesire{}, false
 	default:
 		return participantDesire{permission: buildServerMutePermission(basis.storedMuted, basis.canSpeak)}, true

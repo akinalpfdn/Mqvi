@@ -104,5 +104,5 @@ func (s *voiceService) keepsVoiceAccess(p models.VoiceState) (participantBasis, 
 	// (Speak resolved fresh, the current server mute on top), so a mute applied after the snapshot holds.
 	canSpeak := perms.Has(models.PermSpeak)
 	s.speaks.record(p.ServerID, p.ChannelID, p.UserID, canSpeak, stamp)
-	return participantBasis{speakRead: true, canSpeak: canSpeak}, s.stillInChannel(p.UserID, p.ChannelID)
+	return speakBasis(p.ServerID, canSpeak, stamp), s.stillInChannel(p.UserID, p.ChannelID)
 }

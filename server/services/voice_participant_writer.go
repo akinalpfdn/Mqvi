@@ -31,6 +31,9 @@ type participantWriter struct {
 	sfu     participantUpdater
 	stopped <-chan struct{}
 	logf    func(format string, args ...any)
+	// reportFailure records a write the SFU kept refusing (the admin log): the session says one thing
+	// and the participant holds another until the next sweep.
+	reportFailure func(identity, channelID string, err error)
 
 	// absentRetry spaces the tries for a participant not in the room yet.
 	absentRetry []time.Duration
@@ -129,16 +132,17 @@ const (
 	writerSlots = 32
 )
 
-func newParticipantWriter(desires participantDesires, sfu participantUpdater, stopped <-chan struct{}) *participantWriter {
+func newParticipantWriter(desires participantDesires, sfu participantUpdater, reportFailure func(identity, channelID string, err error), stopped <-chan struct{}) *participantWriter {
 	return &participantWriter{
-		desires:     desires,
-		sfu:         sfu,
-		stopped:     stopped,
-		logf:        log.Printf,
-		absentRetry: defaultAbsentRetry,
-		errorRetry:  defaultErrorRetry,
-		slots:       make(chan struct{}, writerSlots),
-		jobs:        map[string]*writerJob{},
+		desires:       desires,
+		sfu:           sfu,
+		stopped:       stopped,
+		logf:          log.Printf,
+		reportFailure: reportFailure,
+		absentRetry:   defaultAbsentRetry,
+		errorRetry:    defaultErrorRetry,
+		slots:         make(chan struct{}, writerSlots),
+		jobs:          map[string]*writerJob{},
 	}
 }
 
@@ -356,6 +360,7 @@ func (w *participantWriter) pass(identity string, key writerKey, job *writerJob,
 		default:
 			if errorTries >= len(w.errorRetry) || !w.sleep(w.errorRetry[errorTries], nil) {
 				w.logf("[voice] participant write failed identity=%s channel=%s: %v", identity, key.channelID, err)
+				w.reportFailure(identity, key.channelID, err)
 				return err
 			}
 			errorTries++

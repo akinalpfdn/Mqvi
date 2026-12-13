@@ -55,6 +55,7 @@ type fakeUpdater struct {
 	maxRun   int
 	duringFn func() // runs inside a write, before it lands
 	delay    time.Duration
+	fail     error // every write answers this
 }
 
 func (f *fakeUpdater) updateParticipant(_ context.Context, _, _, _ string, req *livekit.UpdateParticipantRequest) error {
@@ -63,6 +64,10 @@ func (f *fakeUpdater) updateParticipant(_ context.Context, _, _, _ string, req *
 		f.absent--
 		f.mu.Unlock()
 		return errParticipantAbsent
+	}
+	if f.fail != nil {
+		f.mu.Unlock()
+		return f.fail
 	}
 	f.running++
 	f.maxRun = max(f.maxRun, f.running)
@@ -93,7 +98,7 @@ func newTestWriter(t *testing.T, d *fakeDesires, u *fakeUpdater) *participantWri
 	t.Helper()
 	stopped := make(chan struct{})
 	t.Cleanup(func() { close(stopped) })
-	w := newParticipantWriter(d, u, stopped)
+	w := newParticipantWriter(d, u, func(string, string, error) {}, stopped)
 	w.absentRetry = []time.Duration{5 * time.Millisecond, 5 * time.Millisecond}
 	w.errorRetry = []time.Duration{time.Millisecond}
 	w.logf = func(string, ...any) {}
@@ -207,7 +212,7 @@ func TestParticipantWriter_ShouldStopRetryingWhenTheServiceStops(t *testing.T) {
 	d := &fakeDesires{decided: true}
 	u := &fakeUpdater{absent: 100}
 	stopped := make(chan struct{})
-	w := newParticipantWriter(d, u, stopped)
+	w := newParticipantWriter(d, u, func(string, string, error) {}, stopped)
 	w.absentRetry = []time.Duration{time.Hour}
 	w.logf = func(string, ...any) {}
 
@@ -371,5 +376,27 @@ func TestParticipantWriter_SyncResultShouldTellHowTheWriteEnded(t *testing.T) {
 				t.Fatalf("outcome %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// A write the SFU keeps refusing is reported once, after its retries: shown muted while able to speak
+// must reach the admin log (review 2026-12-13: only stdout had it after the move to one writer).
+func TestParticipantWriter_ShouldReportAWriteTheSFUKeptRefusing(t *testing.T) {
+	refused := errors.New("twirp error unavailable")
+	w := newTestWriter(t, &fakeDesires{decided: true}, &fakeUpdater{fail: refused})
+	var reports []error
+	var mu sync.Mutex
+	w.reportFailure = func(_, _ string, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		reports = append(reports, err)
+	}
+
+	got := w.SyncResult(context.Background(), participantRef{serverID: "srv", channelID: "ch", identity: "user"})
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !errors.Is(got, refused) || len(reports) != 1 || !errors.Is(reports[0], refused) {
+		t.Fatalf("outcome %v, reports %v: want the refusal, reported once", got, reports)
 	}
 }

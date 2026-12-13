@@ -78,10 +78,14 @@ func (l *speakLedger) current(serverID, channelID, userID string, stamp permissi
 	return l.stampLocked(serverID, channelID, userID) == stamp
 }
 
-// record keeps a fresh read of userID's Speak in channelID, stamped as read before it.
+// record keeps a fresh read of userID's Speak in channelID, stamped as read before it. A read a change
+// has overtaken is not kept: it would replace a newer read with one that no longer counts.
 func (l *speakLedger) record(serverID, channelID, userID string, canSpeak bool, stamp permissionStamp) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.stampLocked(serverID, channelID, userID) != stamp {
+		return
+	}
 	l.speaks[speakKey{userID, channelID}] = speakEntry{serverID: serverID, canSpeak: canSpeak, stamp: stamp}
 }
 

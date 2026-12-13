@@ -495,3 +495,22 @@ func TestReportMissingWebhooks_ShouldLogTheInstance(t *testing.T) {
 		t.Fatalf("logged %+v, want one error naming lk1", cap.entries)
 	}
 }
+
+// Two enforcements overlapping: a long server-wide one read the member's Speak before a channel's Speak
+// was taken, and its request reaches the writer after the channel's write. The older read must not land
+// (review 2026-12-13: the handed-over basis was used unchecked and gave the speaking right back).
+func TestEnforce_ShouldNotLetAnOlderSpeakReadLandAfterANewerWrite(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	roomA := fixedRoomName("srv1", "ch-a")
+	sfu.hold(roomA, "moved", nil, tokenMicAllowed)
+	older := speakBasis("srv1", true, svc.speaks.stamp("srv1", "ch-a", "moved")) // the server-wide loop's read
+
+	noSpeak(svc)
+	svc.EnforceChannelVoicePermissions("ch-a") // the channel's change, written at once
+	svc.participants.SyncAllWait(t.Context(), []participantRef{{serverID: "srv1", channelID: "ch-a", identity: "moved", basis: &older}})
+
+	if p := sfu.heldBy(roomA, "moved").GetPermission(); p.GetCanPublish() {
+		t.Fatalf("permission %v: the older read gave the speaking right back", p)
+	}
+}

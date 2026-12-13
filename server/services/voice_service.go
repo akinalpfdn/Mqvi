@@ -315,8 +315,16 @@ func NewVoiceService(
 		s.logWarn(models.LogCategoryVoice, nil, message, metadata)
 	})
 	s.egress.retry = s.retryResync
-	s.participants = newParticipantWriter(s, s, s.stopped)
+	s.participants = newParticipantWriter(s, s, s.reportParticipantWriteFailure, s.stopped)
 	return s
+}
+
+// reportParticipantWriteFailure puts a participant write the SFU kept refusing in the admin log: shown
+// muted or deafened while the SFU lets them speak or hear, until the next sweep writes it again.
+func (s *voiceService) reportParticipantWriteFailure(identity, channelID string, err error) {
+	s.logError(models.LogCategoryVoice, &identity, "participant rights not written to LiveKit after retries", map[string]string{
+		"channel_id": channelID, "error": err.Error(),
+	})
 }
 
 func (s *voiceService) SetAppLogger(logger VoiceAppLogger) {

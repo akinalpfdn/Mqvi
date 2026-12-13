@@ -27,6 +27,8 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 
     /// How long after the picker closes a broadcast may still start: past it, the picker was dismissed.
     private static let pickerDismissGrace: UInt64 = 5_000_000_000
+    /// How long a start waits for the broadcast a stop ended to report it stopped.
+    private static let broadcastStopTimeout = 3
 
     /// Main actor only.
     private var room: Room?
@@ -80,6 +82,21 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             let room = Room(delegate: self)
             self.room = room
             if let previous { await self.close(previous) }
+            // A broadcast asked to stop (by the release above, or a stop just before) still reports itself
+            // running until the extension ends it: started now, the share would publish that broadcast and
+            // lose it a moment later. It starts once that broadcast has stopped.
+            if self.isEndingBroadcast {
+                let stopped = await self.broadcastStopped(withinSeconds: Self.broadcastStopTimeout)
+                guard self.room === room else {
+                    call.reject("Screen share was stopped before it started", "CANCELLED")
+                    return
+                }
+                guard stopped else {
+                    self.room = nil
+                    call.reject("The previous screen share did not stop")
+                    return
+                }
+            }
             do {
                 // Broadcast capture through the ReplayKit extension on every iOS. On iOS 27 the SDK would
                 // otherwise capture in-process with ScreenCaptureKit instead (DECISIONS.md, 2026-12-12).
@@ -236,6 +253,21 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             print("[ScreenSharePlugin] Error disabling screen share: \(error)")
         }
         await room.disconnect()
+    }
+
+    /// Whether the running broadcast reports itself stopped within the timeout (at once when it is not running).
+    @MainActor
+    private func broadcastStopped(withinSeconds timeout: Int) async -> Bool {
+        let stopped = BroadcastManager.shared.isBroadcastingPublisher
+            .first { !$0 }
+            .map { _ in true }
+            .timeout(.seconds(timeout), scheduler: DispatchQueue.main)
+            .replaceEmpty(with: false)
+            .values
+        for await value in stopped {
+            return value
+        }
+        return false
     }
 
     @MainActor
