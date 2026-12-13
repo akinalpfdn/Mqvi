@@ -1,6 +1,7 @@
 /** AppearanceSettings — Theme selection grid with color swatch previews. */
 
-import { useRef, useState, useMemo } from "react";
+import { useSettingsDraft } from "./phoneSettingsNavigation";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -28,12 +29,20 @@ function AppearanceSettings() {
   const addToast = useToastStore((s) => s.addToast);
 
   // Track initial value to detect change — restart needed in either direction
-  const initialTransparent = useMemo(() => transparentBackground, []);
+  const [initialTransparent] = useState(transparentBackground);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const notifyRejected = useFileRejectionNotice();
   const [isUploading, setIsUploading] = useState(false);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
+  useSettingsDraft(!!pendingFile, isUploading);
+  useEffect(() => () => {
+    if (!pendingPreviewUrl) return;
+    URL.revokeObjectURL(pendingPreviewUrl);
+    if (useSettingsStore.getState().pendingWallpaperPreviewUrl === pendingPreviewUrl) {
+      setPendingWallpaperPreviewUrl(null);
+    }
+  }, [pendingPreviewUrl, setPendingWallpaperPreviewUrl]);
 
   function handleWallpaperSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -45,7 +54,6 @@ function AppearanceSettings() {
       return;
     }
 
-    if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl);
     const blobUrl = URL.createObjectURL(file);
     setPendingFile(file);
     setPendingPreviewUrl(blobUrl);
@@ -53,7 +61,6 @@ function AppearanceSettings() {
   }
 
   function handleCancelPending() {
-    if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl);
     setPendingFile(null);
     setPendingPreviewUrl(null);
     setPendingWallpaperPreviewUrl(null);
@@ -63,19 +70,21 @@ function AppearanceSettings() {
     if (!pendingFile) return;
 
     setIsUploading(true);
-    const res = await uploadWallpaper(pendingFile);
-    setIsUploading(false);
-
-    if (res.success && res.data) {
+    try {
+      const res = await uploadWallpaper(pendingFile);
+      if (!res.success || !res.data) {
+        addToast("error", t("wallpaperUploadError"));
+        return;
+      }
       await clearWallpaperCache();
+      if (useAuthStore.getState().user?.id !== user?.id) return;
       updateUser({ wallpaper_url: res.data.wallpaper_url });
-      setPendingWallpaperPreviewUrl(null);
-      if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl);
-      setPendingFile(null);
-      setPendingPreviewUrl(null);
+      handleCancelPending();
       addToast("success", t("wallpaperUpdated"));
-    } else {
+    } catch {
       addToast("error", t("wallpaperUploadError"));
+    } finally {
+      setIsUploading(false);
     }
   }
 
@@ -220,6 +229,7 @@ function AppearanceSettings() {
             <button
               key={id}
               className={`theme-card${isActive ? " theme-card-active" : ""}`}
+              aria-pressed={isActive}
               onClick={() => handleSelectTheme(id)}
               type="button"
             >

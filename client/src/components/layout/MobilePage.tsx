@@ -16,16 +16,16 @@ export default function MobilePage({ children, onBack, onSwipeLeft, swipeBackAny
 }) {
   useBackHandler(onBack, true, priority);
   // A nested page blocks the conversation gesture, but can itself slide under the finger.
-  const blocked = () => hasBackLayer(swipeBackAnywhere ? BackPriority.Overlay : undefined);
+  const blocked = () => hasBackLayer(priority === BackPriority.Settings ? BackPriority.Layer : swipeBackAnywhere ? BackPriority.Overlay : undefined);
   const pullMembers = useContext(MemberDrawerPull);
   const drag = useRef<Drag | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const stack = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const host = pageRef.current?.closest<HTMLElement>(".phone-content, .phone-stack");
-    stack.current = host ?? null;
+    stack.current = host ?? pageRef.current?.closest<HTMLElement>(".phone-settings")?.parentElement ?? null;
     return () => {
-      host?.style.removeProperty("--phone-reveal");
+      stack.current?.style.removeProperty("--phone-reveal");
       if (drag.current?.direction === "members") pullMembers(0);
     };
   }, [pullMembers]);

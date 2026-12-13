@@ -20,6 +20,7 @@
  * - Blur guard: releases mic on window blur (alt-tab) — the native path resumes
  */
 
+import { effectiveInputMode } from "../audio/voiceInputMode";
 import { useEffect, useRef } from "react";
 import { useVoiceStore } from "../stores/voiceStore";
 import { isMouseBinding } from "../stores/slices/voiceSettingsSlice";
@@ -30,7 +31,7 @@ type UsePushToTalkParams = {
 };
 
 export function usePushToTalk({ setMicEnabled }: UsePushToTalkParams): void {
-  const inputMode = useVoiceStore((s) => s.inputMode);
+  const inputMode = useVoiceStore(effectiveInputMode);
   const pttKey = useVoiceStore((s) => s.pttKey);
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
 

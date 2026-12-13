@@ -1,5 +1,6 @@
 /** FeedbackSettings — Submit feedback tickets and view your ticket history. */
 
+import { useSettingsDraft, useSettingsDetail } from "./phoneSettingsNavigation";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
@@ -51,6 +52,18 @@ function FeedbackSettings() {
   const [formFiles, setFormFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  useSettingsDraft(view === "create" ? !!(formSubject || formContent || formFiles.length) :
+    view === "detail" && !!(replyContent || replyFiles.length), isSubmitting || isSendingReply);
+  function backToTickets() {
+    setFormSubject("");
+    setFormContent("");
+    setFormFiles([]);
+    setReplyContent("");
+    setReplyFiles([]);
+    setActiveTicket(null);
+    setView("list");
+  }
+  const phoneBack = useSettingsDetail(backToTickets, view !== "list");
   // The new-ticket form and the reply box live in different views, so one channel serves both.
   const { progress: uploadProgress, begin: beginUpload, end: endUpload, cancel: cancelUpload } =
     useUploadProgress();
@@ -225,7 +238,7 @@ function FeedbackSettings() {
             {t("feedbackNewTicket")}
           </button>
         )}
-        {view !== "list" && (
+        {view !== "list" && !phoneBack && (
           <button
             className="settings-btn settings-btn-secondary"
             onClick={() => { setView("list"); setActiveTicket(null); }}

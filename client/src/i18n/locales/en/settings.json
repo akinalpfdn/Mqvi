@@ -1,4 +1,10 @@
 {
+  "appPreferences": "App preferences",
+  "management": "Management",
+  "supportHeading": "Support",
+  "settingsSaveError": "Could not save changes. Try again.",
+  "discardChangesQuestion": "Discard unsaved changes?",
+  "discardChangesAction": "Discard",
   "title": "Settings",
   "userSettings": "User Settings",
   "serverSettings": "Server Settings",

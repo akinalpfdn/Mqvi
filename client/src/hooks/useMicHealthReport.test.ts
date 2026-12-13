@@ -115,6 +115,21 @@ describe("mic intent and the token's publish permission", () => {
     expect(mayPublishMic(undefined)).toBe(true);
   });
 
+  it("honors local and server mute on phones with a synced push-to-talk preference", () => {
+    useVoiceStore.setState({ isMuted: false, isServerMuted: false, inputMode: "push_to_talk" });
+    capacitor.native = true;
+    try {
+      expect(currentMicIntent()).toBe("live");
+      useVoiceStore.setState({ isMuted: true });
+      expect(currentMicIntent()).toBe("off");
+      useVoiceStore.setState({ isMuted: false, isServerMuted: true });
+      expect(currentMicIntent()).toBe("off");
+    } finally {
+      capacitor.native = false;
+      useVoiceStore.setState({ isServerMuted: false, inputMode: "voice_activity" });
+    }
+  });
+
   it("should count a live mic without publish permission as off", () => {
     useVoiceStore.setState({ isMuted: false, isServerMuted: false, inputMode: "voice_activity" });
 

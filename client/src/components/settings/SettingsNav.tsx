@@ -1,6 +1,7 @@
 /** Settings sidebar navigation. Server Settings visible only to authorized users. */
 
-import { useEffect, useState } from "react";
+import PhoneSettingsList from "./PhoneSettingsList";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useSettingsStore } from "../../stores/settingsStore";
 import ConnectionsModal from "./ConnectionsModal";
@@ -54,6 +55,7 @@ const PLATFORM_ITEMS: NavItem[] = [
 
 type SettingsNavProps = {
   standalone?: boolean;
+  account?: ReactNode;
   preview?: boolean;
   /** Mobile: whether the slide-in drawer is open. */
   drawerOpen?: boolean;
@@ -61,7 +63,7 @@ type SettingsNavProps = {
   onNavigate?: () => void;
 };
 
-function SettingsNav({ drawerOpen = false, onNavigate, standalone = false, preview = false }: SettingsNavProps) {
+function SettingsNav({ account, drawerOpen = false, onNavigate, standalone = false, preview = false }: SettingsNavProps) {
   const { t } = useTranslation("settings");
   const activeTab = useSettingsStore((s) => s.activeTab);
   const setActiveTab = useSettingsStore((s) => s.setActiveTab);
@@ -71,7 +73,7 @@ function SettingsNav({ drawerOpen = false, onNavigate, standalone = false, previ
   const [showConnections, setShowConnections] = useState(false);
 
   function handleSelect(tab: SettingsTab) {
-    if (standalone) {
+    if (standalone && !onNavigate) {
       useSettingsStore.getState().openSettings(tab);
       return;
     }
@@ -106,6 +108,14 @@ function SettingsNav({ drawerOpen = false, onNavigate, standalone = false, previ
   // Join Requests is strictly gated: only ApproveMembers holders see it. A user with
   // ONLY this perm sees the Join Requests tab but not the other server-management tabs.
   const canApproveMembers = hasPermission(perms, Permissions.ApproveMembers);
+
+  if (standalone) return (
+    <>
+      <PhoneSettingsList account={account} select={handleSelect}
+        connections={() => setShowConnections(true)} logout={() => void logout()} />
+      {showConnections && <ConnectionsModal isOpen onClose={() => setShowConnections(false)} />}
+    </>
+  );
 
   return (
     <>

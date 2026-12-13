@@ -26,6 +26,7 @@ import type { NoiseReductionMode } from "../../stores/slices/voiceSettingsSlice"
 const NOISE_REDUCTION_MODES: readonly NoiseReductionMode[] = ["off", "standard", "strong"];
 
 type UserBarProps = {
+  settingsHeader?: boolean;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
   onToggleScreenShare: () => void;
@@ -33,6 +34,7 @@ type UserBarProps = {
 };
 
 function UserBar({
+  settingsHeader = false,
   onToggleMute,
   onToggleDeafen,
   onToggleScreenShare,
@@ -123,6 +125,13 @@ function UserBar({
           : "ub-dot-offline";
 
   if (!user) return null;
+
+  const audioControls = (
+    <>
+      <MicControl variant="userBar" onToggleMute={onToggleMute} tourId="voice-mic" />
+      <DeafenControl variant="userBar" onToggleDeafen={onToggleDeafen} tourId="voice-deafen" />
+    </>
+  );
 
   return (
     <div className="user-bar">
@@ -215,21 +224,31 @@ function UserBar({
           ref={userRowRef}
           className="ub-user"
           onClick={openOwnCard}
+          role={settingsHeader ? "button" : undefined}
+          tabIndex={settingsHeader ? 0 : undefined}
+          onKeyDown={settingsHeader ? (event) => {
+            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openOwnCard(); }
+          } : undefined}
           title={tc("userProfile")}
         >
           <div className="ub-avatar-wrap">
             <Avatar
               name={user.display_name || user.username}
               avatarUrl={user.avatar_url}
-              size={32}
+              size={settingsHeader ? 48 : 32}
               isCircle
             />
             <span className={`ub-status-dot ${statusDotClass}`} />
           </div>
         </div>
 
-        <MicControl variant="userBar" onToggleMute={onToggleMute} tourId="voice-mic" />
-        <DeafenControl variant="userBar" onToggleDeafen={onToggleDeafen} tourId="voice-deafen" />
+        {settingsHeader && (
+          <button className="phone-pref-profile" data-tour="settings-profile" aria-label={tc("settings:profile")} onClick={() => openSettings("profile")}>
+            <strong>{user.display_name || user.username}</strong>
+            <span>@{user.username}</span>
+          </button>
+        )}
+        {!settingsHeader && audioControls}
 
         {/* Settings button — no section, so mobile lands on the nav rather than on Profile */}
         <button
@@ -243,6 +262,8 @@ function UserBar({
           </svg>
         </button>
       </div>
+
+      {settingsHeader && <div className="phone-pref-audio">{audioControls}</div>}
 
       {/* Own profile card — status picker lives here */}
       {ownCardPos && (

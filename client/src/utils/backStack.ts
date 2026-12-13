@@ -13,6 +13,7 @@ export const BackPriority = {
   Page: -2,
   /** Blocks gestures on the underlying call, but permits replies inside the conversation. */
   VoiceChat: -1,
+  Settings: -0.5,
   /** Panels, sheets, dialogs. */
   Layer: 0,
   /** Something drawn above every layer (the guide spotlight), even ones opened after it. */

@@ -126,20 +126,7 @@
 .phone-server-empty { padding: 24px 12px; text-align: center; font-size: 14px; color: var(--t2); }
 .phone-server-empty strong { display: block; margin-bottom: 6px; color: var(--t0); font-size: 16px; }
 .phone-server-retry { min-height: var(--mobile-touch-target); width: 100%; background: none; border: 0; color: var(--primary); font-size: 14px; }
-.phone-content > .settings-nav {
-  position: static;
-  transform: none;
-  will-change: auto;
-  flex: 1;
-  width: 100%;
-  min-height: 0;
-  padding: 8px 12px;
-  border: none;
-  box-shadow: none;
-  background: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
+.phone-layout[inert] { clip-path: inset(0 calc(100% - var(--phone-reveal, 0px)) 0 0); }
 .phone-home .ub-settings { display: none; }
 
 /* Center the choice. Input steps keep the existing top anchor above the keyboard. */

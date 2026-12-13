@@ -1,4 +1,10 @@
 {
+  "appPreferences": "Uygulama",
+  "management": "Yönetim",
+  "supportHeading": "Destek",
+  "settingsSaveError": "Değişiklikler kaydedilemedi. Tekrar dene.",
+  "discardChangesQuestion": "Kaydedilmemiş değişikliklerden vazgeçilsin mi?",
+  "discardChangesAction": "Vazgeç",
   "title": "Ayarlar",
   "userSettings": "Kullanıcı Ayarları",
   "serverSettings": "Sunucu Ayarları",

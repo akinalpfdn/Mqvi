@@ -1,5 +1,6 @@
 /** EncryptionSettings — E2EE status, recovery password, and device management. */
 
+import { useSettingsDraft } from "./phoneSettingsNavigation";
 import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useE2EEStore } from "../../stores/e2eeStore";
@@ -23,6 +24,7 @@ function EncryptionSettings() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [isSavingPassword, setIsSavingPassword] = useState(false);
+  useSettingsDraft(!!(password || confirmPassword), isSavingPassword);
 
   // Key fingerprint
   const [fingerprint, setFingerprint] = useState<string | null>(null);
@@ -49,7 +51,7 @@ function EncryptionSettings() {
           .match(/.{1,4}/g)
           ?.join(" ") ?? hex.slice(0, 32);
         setFingerprint(formatted);
-      } catch {}
+      } catch { /* Device fingerprint is unavailable without a readable local identity. */ }
     }
 
     if (initStatus === "ready") {

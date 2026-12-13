@@ -17,9 +17,9 @@ function LanguageSelector({ currentLanguage, onChange }: LanguageSelectorProps) 
 
   return (
     <div className="settings-field">
-      <label className="settings-label">{t("language")}</label>
-      <p style={{ fontSize: 11, color: "var(--t2)", marginBottom: 6 }}>{t("languageDescription")}</p>
-      <select
+      <label className="settings-label" htmlFor="settings-language">{t("language")}</label>
+      <p className="settings-field-hint">{t("languageDescription")}</p>
+      <select id="settings-language"
         value={currentLanguage}
         onChange={(e) => onChange(e.target.value)}
         className="settings-select"

@@ -16,6 +16,7 @@ import { useServerStore } from "../../stores/serverStore";
 import { useUIStore } from "../../stores/uiStore";
 import DiscoveryOverlay from "../discovery/DiscoveryOverlay";
 import PhoneFriends, { AddFriendButton } from "../friends/PhoneFriends";
+import { useSettingsStore } from "../../stores/settingsStore";
 import SettingsNav from "../settings/SettingsNav";
 import BlurWarmup from "./BlurWarmup";
 import ChannelTree from "./ChannelTree";
@@ -76,6 +77,7 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
   const { t } = useTranslation("common");
   const { t: tServers } = useTranslation("servers");
   const labels = { chats: t("mobileChats"), servers: tServers("servers"), friends: t("friends"), settings: t("settings") };
+  const settingsOpen = useSettingsStore((s) => s.isOpen);
   const root = useMobileStore((s) => s.root);
   const serverId = useMobileStore((s) => s.serverPageId);
   const activeServerId = useServerStore((s) => s.activeServerId);
@@ -120,7 +122,7 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
   }, [serverId, serverOpen]);
 
   return (
-    <div className="mqvi-app mobile phone-layout">
+    <div className="mqvi-app mobile phone-layout" inert={settingsOpen} aria-hidden={settingsOpen}>
       <BlurWarmup />
       <MobileDrawer drawerRef={drawer} preview={peeking} side="right" isOpen={rightOpen} onClose={closeRight}>
         {(rightOpen || peeking) && <MemberList key={activeServerId} phone />}
@@ -152,10 +154,8 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
                         </MemberDrawerPull.Provider>
                       )}
                       {id === "friends" && <PhoneFriends preview={preview} />}
-                      {id === "settings" && <>
-                        <SettingsNav standalone preview={preview} />
-                        <UserBar {...sidebarProps} />
-                      </>}
+                      {id === "settings" && <SettingsNav standalone preview={preview}
+                        account={<UserBar {...sidebarProps} settingsHeader />} />}
                     </div>
                   );
                 })}

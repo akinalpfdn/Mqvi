@@ -6,6 +6,7 @@
  * speaking detection, screen share subscriptions, and RTT polling.
  */
 
+import { effectiveInputMode } from "../../audio/voiceInputMode";
 import { useEffect, useRef, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocalParticipant, useRoomContext } from "@livekit/components-react";
@@ -83,7 +84,7 @@ function VoiceStateManager() {
   const { localParticipant, isScreenShareEnabled } = useLocalParticipant();
   const isMuted = useVoiceStore((s) => s.isMuted);
   const isStreaming = useVoiceStore((s) => s.isStreaming);
-  const inputMode = useVoiceStore((s) => s.inputMode);
+  const inputMode = useVoiceStore(effectiveInputMode);
   const isServerMuted = useVoiceStore((s) => s.isServerMuted);
   const isServerDeafened = useVoiceStore((s) => s.isServerDeafened);
   const userVolumes = useVoiceStore((s) => s.userVolumes);
@@ -377,9 +378,8 @@ function VoiceStateManager() {
   useEffect(() => {
     function handleConnected() {
       // PTT: mic starts disabled. Voice activity: respect store isMuted + server mute.
-      const { isMuted: currentMuted, inputMode: currentMode, isServerMuted: srvMuted,
-              watchingScreenShares: wsShares } = useVoiceStore.getState();
-      const shouldEnable = currentMode === "push_to_talk" ? false : (!currentMuted && !srvMuted);
+      const { watchingScreenShares: wsShares } = useVoiceStore.getState();
+      const shouldEnable = wantsOpenMic();
 
       setMicrophoneEnabled(room, localParticipant, shouldEnable).catch((err: unknown) => {
         console.error("[VoiceStateManager] Failed to set initial mic state:", err);
@@ -424,10 +424,7 @@ function VoiceStateManager() {
       // Wait for PeerConnection to stabilize before re-enabling mic
       cancelMicRestore?.();
       cancelMicRestore = restoreMicAfterReconnect({
-        wanted: () => {
-          const { isMuted: currentMuted, inputMode: currentMode, isServerMuted: srvMuted } = useVoiceStore.getState();
-          return currentMode === "push_to_talk" ? false : !currentMuted && !srvMuted;
-        },
+        wanted: wantsOpenMic,
         setEnabled: (on) => setMicrophoneEnabled(room, localParticipant, on),
         isEnabled: () => localParticipant.isMicrophoneEnabled,
         onGaveUp: () => useToastStore.getState().addToast("error", i18n.t("voice:micNotRestored"), 8_000),
@@ -472,8 +469,7 @@ function VoiceStateManager() {
     // permissions actually change so the track is restored once mic-publish is granted.
     function handleLocalPermissionsChanged(_prev: unknown, participant: Participant) {
       if (participant.identity !== localParticipant.identity) return;
-      const { isMuted: currentMuted, inputMode: currentMode, isServerMuted: srvMuted } = useVoiceStore.getState();
-      const wanted = currentMode === "push_to_talk" ? false : (!currentMuted && !srvMuted);
+      const wanted = wantsOpenMic();
       const shouldEnable = micAfterPermissionChange(wanted, participant.permissions);
       if (shouldEnable === null) return;
       setMicrophoneEnabled(room, localParticipant, shouldEnable).catch((err: unknown) => {
@@ -890,3 +886,8 @@ function VoiceStateManager() {
 }
 
 export default VoiceStateManager;
+
+function wantsOpenMic() {
+  const state = useVoiceStore.getState();
+  return effectiveInputMode(state) === "voice_activity" && !state.isMuted && !state.isServerMuted;
+}

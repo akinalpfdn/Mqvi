@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSettingsStore } from "../../stores/settingsStore";
-import { useIsMobile } from "../../hooks/useMediaQuery";
+import PhoneSettingsPage from "./PhoneSettingsPage";
+import { useIsMobile, useIsTouch } from "../../hooks/useMediaQuery";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { SETTINGS_TAB_LABEL_KEYS } from "./settingsTabs";
 import SettingsNav from "./SettingsNav";
@@ -40,6 +41,8 @@ function SettingsModal() {
   const closeSettings = useSettingsStore((s) => s.closeSettings);
   const openedAtTab = useSettingsStore((s) => s.openedAtTab);
   const isMobile = useIsMobile();
+  const touch = useIsTouch();
+  const phone = isMobile && touch;
   const [navOpen, setNavOpen] = useState(false);
 
   // On mobile the nav is a drawer, so opening settings to browse would otherwise drop the
@@ -61,11 +64,11 @@ function SettingsModal() {
   useBackHandler(() => {
     if (navOpen) setNavOpen(false);
     else closeSettings();
-  }, isOpen);
+  }, isOpen && !phone);
 
   // Close on ESC
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || phone) return;
 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
@@ -75,7 +78,7 @@ function SettingsModal() {
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, closeSettings]);
+  }, [isOpen, closeSettings, phone]);
 
   // Body scroll lock
   useEffect(() => {
@@ -90,6 +93,11 @@ function SettingsModal() {
   }, [isOpen]);
 
   if (!isOpen) return null;
+  if (phone) return (
+    <PhoneSettingsPage tab={activeTab}>
+      <SettingsContent activeTab={activeTab} />
+    </PhoneSettingsPage>
+  );
 
   function handleOverlayClick(e: React.MouseEvent<HTMLDivElement>) {
     if (e.target === e.currentTarget) {

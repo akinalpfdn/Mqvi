@@ -1,4 +1,4 @@
-/** On a phone the settings menu is a drawer over the page; while it is open the page is not usable. */
+/** In a narrow desktop window the settings menu is a drawer over the page; while it is open the page is not usable. */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, fireEvent, act } from "@testing-library/react";
 
@@ -6,7 +6,7 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
   initReactI18next: { type: "3rdParty", init: () => {} },
 }));
-vi.mock("../../hooks/useMediaQuery", () => ({ useIsMobile: () => true }));
+vi.mock("../../hooks/useMediaQuery", () => ({ useIsMobile: () => true, useIsTouch: () => false }));
 const navStates = vi.hoisted(() => ({ seen: [] as boolean[] }));
 vi.mock("./SettingsNav", () => ({
   default: ({ onNavigate, drawerOpen }: { onNavigate?: () => void; drawerOpen?: boolean }) => {
@@ -24,7 +24,7 @@ vi.mock("./ProfileSettings", () => ({ default: () => <button data-tour="avatar">
 import SettingsModal from "./SettingsModal";
 import { useSettingsStore } from "../../stores/settingsStore";
 
-describe("SettingsModal on a phone", () => {
+describe("SettingsModal in a narrow desktop window", () => {
   beforeEach(() => {
     useSettingsStore.getState().closeSettings();
     navStates.seen = [];
