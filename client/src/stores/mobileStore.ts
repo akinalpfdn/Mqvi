@@ -6,14 +6,28 @@
  */
 
 import { create } from "zustand";
+import type { ChatMessage } from "../hooks/useChatContext";
+import type { MentionSelection } from "../components/chat/MentionAutocomplete";
+
+export function draftKey(owner: string, mode: "channel" | "dm", id: string) {
+  return JSON.stringify([owner, mode, id]);
+}
+
+type Draft = {
+  /** A cleared or signed-out draft must not be edited by a previous send. */
+  identity: symbol;
+  text: string;
+  reply: ChatMessage | null;
+  mentions: MentionSelection[];
+};
 
 export type MobileRoot = "chats" | "servers" | "friends" | "settings";
 
 type MobileState = {
   root: MobileRoot;
   /** In-memory only. Reset with the rest of the account on sign-out. */
-  dmDrafts: Record<string, string>;
-  setDMDraft: (id: string, update: string | ((text: string) => string)) => void;
+  drafts: Record<string, Draft>;
+  updateDraft: (key: string, change: (current: Draft) => Draft) => void;
   serverPageId: string | null;
   showRoot: (root: MobileRoot) => void;
   showServer: (serverId: string) => void;
@@ -29,15 +43,13 @@ type MobileState = {
 
 export const useMobileStore = create<MobileState>((set) => ({
   root: "chats",
-  dmDrafts: {},
-  setDMDraft: (id, update) => set((state) => {
-    const current = state.dmDrafts[id] ?? "";
-    const next = typeof update === "function" ? update(current) : update;
-    if (next === current) return state;
-    const dmDrafts = { ...state.dmDrafts };
-    if (next) dmDrafts[id] = next;
-    else delete dmDrafts[id];
-    return { dmDrafts };
+  drafts: {},
+  updateDraft: (key, change) => set((state) => {
+    const next = change(state.drafts[key] ?? { identity: Symbol(), text: "", reply: null, mentions: [] });
+    const drafts = { ...state.drafts };
+    if (next.text || next.reply) drafts[key] = next;
+    else delete drafts[key];
+    return { drafts };
   }),
   serverPageId: null,
   showRoot: (root) => set({ root, serverPageId: null, leftDrawerOpen: false, rightDrawerOpen: false }),

@@ -1,6 +1,7 @@
 /** ChannelChatProvider — Maps channel stores (message, pin, member) to ChatContext. */
 
 import { useEffect, useMemo, useCallback, useRef, type ReactNode } from "react";
+import { usePhoneReply } from "../../hooks/usePhoneReply";
 import { ChatContext, TypingProvider, type ChatContextValue, type ChatMessage } from "../../hooks/useChatContext";
 import { useMessageStore } from "../../stores/messageStore";
 import type { UploadOptions } from "../../api/client";
@@ -41,7 +42,9 @@ function ChannelChatProvider({
   const hasMore = useMessageStore((s) =>
     channelId ? s.hasMoreByChannel[channelId] ?? false : false
   );
-  const replyingTo = useMessageStore((s) => s.replyingTo?.channel_id === channelId ? s.replyingTo : null) as ChatMessage | null;
+  const phoneReply = usePhoneReply("channel", channelId);
+  const desktopReply = useMessageStore((s) => s.replyingTo?.channel_id === channelId ? s.replyingTo : null) as ChatMessage | null;
+  const replyingTo = phoneReply ? phoneReply.reply : desktopReply;
   const scrollToMessageId = useMessageStore((s) => s.scrollToMessageId);
   const typingUsers = useMessageStore((s) =>
     channelId ? s.typingUsers[channelId] ?? EMPTY_STRINGS : EMPTY_STRINGS
@@ -117,7 +120,7 @@ function ChannelChatProvider({
     [channelId, storeToggleReaction, explicitServerId]
   );
 
-  const setReplyingTo = useCallback(
+  const setDesktopReply = useCallback(
     (msg: ChatMessage | null) => {
       // Safe cast: runtime object is already a Message, just typed as ChatMessage
       storeSetReplyingTo(msg as Message | null);
@@ -125,6 +128,7 @@ function ChannelChatProvider({
     [storeSetReplyingTo]
   );
 
+  const setReplyingTo = phoneReply?.select ?? setDesktopReply;
   const setScrollToMessageId = useCallback(
     (id: string | null) => storeSetScrollToMessageId(id),
     [storeSetScrollToMessageId]

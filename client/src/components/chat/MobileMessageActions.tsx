@@ -10,7 +10,7 @@ type MobileMessageActionsProps = {
   onClose: () => void;
   message: ChatMessage | null;
   /** Reply handler */
-  onReply: () => void;
+  onReply?: () => void;
   /** Pin/unpin handler */
   onPinToggle: () => void;
   /** Edit handler — owner only */
@@ -78,8 +78,7 @@ function MobileMessageActions({
 
       {/* Action list */}
       <div className="mobile-bs-actions-list">
-        {/* Reply — always */}
-        <button className="mobile-bs-action" onClick={() => handleAction(onReply)}>
+        {onReply && <button className="mobile-bs-action" onClick={() => handleAction(onReply)}>
           <span className="mobile-bs-action-icon">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="9 17 4 12 9 7" />
@@ -87,7 +86,7 @@ function MobileMessageActions({
             </svg>
           </span>
           {t("replyMessage")}
-        </button>
+        </button>}
 
         {/* Copy — always */}
         {message.content && (

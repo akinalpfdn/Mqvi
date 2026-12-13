@@ -136,7 +136,7 @@ public class MainActivity extends BridgeActivity {
 
     // The soft keyboard is tracked separately from the safe-area insets. adjustNothing means the
     // window never resizes when the IME opens, so the web layer lifts itself against
-    // --keyboard-inset, set every frame of the keyboard animation, and keyboardScroll.ts brings the
+    // --keyboard-inset or the phone chat's compositor lift, and keyboardScroll.ts brings the
     // focused field up from the `mqvikeyboard` events sent as the animation starts and ends.
     //
     // The callback sits on the root view and replaces the Keyboard plugin's: the plugin's root
@@ -181,7 +181,7 @@ public class MainActivity extends BridgeActivity {
                         if (!keyboardState.owns(animation)) continue;
                         int ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
                         int nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
-                        emitKeyboardInset(webView, Math.max(0, ime - nav));
+                        emitKeyboardInset(webView, Math.max(0, ime - nav), false);
                         break;
                     }
                     return insets;
@@ -224,22 +224,26 @@ public class MainActivity extends BridgeActivity {
         int nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
         int bottom = keyboardState.apply(visible, ime, nav);
         if (bottom == KeyboardInsetState.UNCHANGED) return;
-        emitKeyboardInset(webView, bottom);
+        emitKeyboardInset(webView, bottom, true);
         emitKeyboardEvent(webView, visible ? "didShow" : "didHide", insets, 0);
     }
 
     // #root already reserves the navigation bar in --safe-area-inset-bottom.
-    private void emitKeyboardInset(WebView webView, int bottom) {
+    private void emitKeyboardInset(WebView webView, int bottom, boolean settled) {
         float keyboard = bottom / getResources().getDisplayMetrics().density;
         float rounded = Math.round(keyboard * 10f) / 10f;
-        if (rounded == lastKeyboardPx) {
+        if (!settled && rounded == lastKeyboardPx) {
             return;
         }
         lastKeyboardPx = rounded;
+        // Only a moving phone chat can consume progress. A resting frame always restores
+        // normal layout in the same JS task that removes the translation, even if the last
+        // animation frame had the very same height. No listener (including startup) is safe.
         String js = String.format(
             Locale.US,
-            "document.documentElement.style.setProperty('--keyboard-inset','%.1fpx');",
-            rounded
+            "if(window.dispatchEvent(new CustomEvent('mqvikeyboardframe',{detail:%1$.1f,cancelable:%2$b})))"
+                + "document.documentElement.style.setProperty('--keyboard-inset','%1$.1fpx');",
+            rounded, !settled
         );
         webView.evaluateJavascript(js, null);
     }

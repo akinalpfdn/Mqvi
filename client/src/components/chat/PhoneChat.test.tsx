@@ -6,12 +6,16 @@ import { ChatCommandActionsProvider } from "../../hooks/useChatCommandActions";
 import { useAuthStore } from "../../stores/authStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useDMStore } from "../../stores/dmStore";
+import { useMobileStore } from "../../stores/mobileStore";
+import { resetUserState } from "../../stores/shared/resetUserState";
+import { usePhoneReply } from "../../hooks/usePhoneReply";
 import { useMessageStore } from "../../stores/messageStore";
 import { useUIStore } from "../../stores/uiStore";
 import { resetOutbox, useOutboxStore } from "../../stores/outboxStore";
 import type { DMMessage, User } from "../../types";
 import MessageList from "./MessageList";
 import MessageInput from "./MessageInput";
+import DMSearchPanel from "../dm/DMSearchPanel";
 import * as fileEncryption from "../../crypto/fileEncryption";
 import { searchGifs, trendingGifs } from "../../api/gif";
 import { handleBack } from "../../utils/backStack";
@@ -35,8 +39,8 @@ function message(id: string, over: Partial<DMMessage> = {}): DMMessage {
   };
 }
 
-function chat(messages: ChatMessage[], over: Partial<ChatContextValue> = {}, composer = false) {
-  const value: ChatContextValue = {
+function chatValue(messages: ChatMessage[], over: Partial<ChatContextValue> = {}): ChatContextValue {
+  return {
     mode: "dm", channelId: "d", channelName: "Mert", messages, isLoading: false, isLoadingMore: false,
     hasMore: false, fetchMessages: vi.fn(), fetchOlderMessages: vi.fn(), setScrollToMessageId: vi.fn(),
     replyingTo: null, scrollToMessageId: null, sendTyping: vi.fn(), sendMessage: vi.fn(), editMessage: vi.fn(),
@@ -45,7 +49,10 @@ function chat(messages: ChatMessage[], over: Partial<ChatContextValue> = {}, com
     addFilesRef: { current: null }, members: [], sendsInBackground: true, retryPending: vi.fn(),
     discardPending: vi.fn(), ...over,
   };
-  return <ChatContext.Provider value={value}>
+}
+
+function chat(messages: ChatMessage[], over: Partial<ChatContextValue> = {}, composer = false) {
+  return <ChatContext.Provider value={chatValue(messages, over)}>
     <MessageList />
     {composer && <ChatCommandActionsProvider value={{ sendPresenceUpdate: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }}>
       <MessageInput openSearch={vi.fn()} />
@@ -57,6 +64,7 @@ const animate = vi.fn();
 let reduceMotion = false;
 const resize = new Map<Element, () => void>();
 beforeEach(() => {
+  useMobileStore.setState({ drafts: {} });
   useAuthStore.setState({ user: me });
   useUIStore.setState({ singleConversation: true });
   useBlockStore.setState({ blockedUserIds: [] });
@@ -86,6 +94,34 @@ afterEach(() => {
 });
 
 describe("phone conversation", () => {
+  it("keeps focus on search across the command's next frame without rebuilding the rows", async () => {
+    vi.useFakeTimers();
+    const content = vi.fn(() => "held");
+    const held = Object.defineProperty(message("held"), "content", { get: content });
+    const open = vi.fn();
+    const value = chatValue([held]);
+    const page = (search: boolean) => (
+      <ChatContext.Provider value={value}>
+        {search && <DMSearchPanel channelId="d" onClose={vi.fn()} />}
+        <MessageList />
+        <ChatCommandActionsProvider value={{ sendPresenceUpdate: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }}>
+          <MessageInput openSearch={open} />
+        </ChatCommandActionsProvider>
+      </ChatContext.Provider>
+    );
+    const { rerender } = render(page(false));
+    const input = screen.getByRole("textbox");
+    input.focus();
+    fireEvent.change(input, { target: { value: "/search held" } });
+    await act(async () => { fireEvent.click(document.querySelector(".input-send-btn")!); });
+    expect(open).toHaveBeenCalledWith("held");
+    content.mockClear();
+    rerender(page(true));
+    act(() => vi.advanceTimersToNextFrame());
+    expect(screen.getByRole("searchbox")).toHaveFocus();
+    expect(content).not.toHaveBeenCalled();
+  });
+
   it("groups channel authors across short gaps, with boundaries for replies, time and day", () => {
     render(chat([
       message("a"), message("b"), message("quote", { reply_to_id: "a" }), message("after"),
@@ -445,6 +481,126 @@ describe("phone conversation", () => {
     }
   });
 
+  it("counts only live incoming messages while away and keeps mention navigation available", () => {
+    const held = { ...message("held"), mentions: ["me"] };
+    const { rerender } = render(chat([held], { channelId: "count" }));
+    const list = document.querySelector<HTMLElement>(".messages-scroll")!;
+    Object.defineProperties(list, { scrollHeight: { value: 1200 }, clientHeight: { value: 400 } });
+    list.scrollTop = 800;
+    fireEvent.scroll(list);
+    list.scrollTop = 230;
+    fireEvent.scroll(list);
+    const dm = useDMStore.getState();
+    dm.handleDMMessageCreate(message("incoming"));
+    dm.handleDMMessageCreate(message("own", { user_id: me.id, author: me }));
+    const rows = [message("history"), held, ...useDMStore.getState().messagesByChannel.d];
+    rerender(chat(rows, { channelId: "count" }));
+    expect(screen.getByTitle("Jump to mention")).toBeInTheDocument();
+    const down = screen.getByLabelText("1 new message below");
+    expect(down).toHaveTextContent("1");
+    fireEvent.click(down);
+    expect(list.scrollTop).toBe(1200);
+    expect(down).not.toBeInTheDocument();
+  });
+
+  it("loads an older quote, highlights it and returns relative to the held row after prepend", async () => {
+    const held = message("held");
+    let complete: () => void;
+    const fetchOlderMessages = vi.fn(() => new Promise<void>((resolve) => { complete = resolve; }));
+    const opts = { channelId: "quote", hasMore: true, fetchOlderMessages };
+    const { rerender } = render(chat([held], opts));
+    const list = document.querySelector<HTMLElement>(".messages-scroll")!;
+    const row = document.getElementById("msg-held")!;
+    let offset = 320;
+    Object.defineProperties(list, { scrollHeight: { value: 1500 }, clientHeight: { value: 300 } });
+    Object.defineProperties(row, { offsetTop: { get: () => offset }, offsetHeight: { value: 80 } });
+    list.scrollTop = 340;
+    fireEvent.scroll(list);
+    rerender(chat([held], { ...opts, scrollToMessageId: "target" }));
+    expect(fetchOlderMessages).toHaveBeenCalledOnce();
+    rerender(chat([held], { ...opts, isLoadingMore: true }));
+    offset += 500;
+    rerender(chat([message("target"), held], opts));
+    await act(async () => complete());
+    expect(document.getElementById("msg-target")).toHaveClass("msg-highlight");
+    expect(list.scrollTop).toBe(0);
+    act(() => { handleBack(); });
+    expect(list.scrollTop).toBe(840);
+    expect(screen.queryByText("Return to previous position")).toBeNull();
+  });
+
+  it("stops on stalled history, and never opens a blocked target automatically", async () => {
+    const fetchOlderMessages = vi.fn().mockResolvedValue(undefined);
+    const opts = { channelId: "missing", hasMore: true, fetchOlderMessages };
+    const { rerender } = render(chat([message("held")], { ...opts, scrollToMessageId: "gone" }));
+    expect(await screen.findByText("Message unavailable")).toBeInTheDocument();
+    expect(fetchOlderMessages).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByText("Return to previous position"));
+    act(() => useBlockStore.setState({ blockedUserIds: ["blocked"] }));
+    rerender(chat([message("secret", { user_id: "blocked" })], { ...opts, scrollToMessageId: "secret" }));
+    expect(screen.queryByText("secret")).toBeNull();
+    expect(screen.getByText("Message unavailable")).toBeInTheDocument();
+    expect(fetchOlderMessages).toHaveBeenCalledOnce();
+  });
+
+  it("does not jump when a cancelled history request completes", async () => {
+    let complete: () => void;
+    const fetchOlderMessages = vi.fn(() => new Promise<void>((resolve) => { complete = resolve; }));
+    const held = message("held");
+    const { rerender } = render(chat([held], { hasMore: true, fetchOlderMessages, scrollToMessageId: "target" }));
+    fireEvent.click(screen.getByText("Cancel"));
+    await act(async () => complete());
+    rerender(chat([message("target"), held]));
+    expect(document.getElementById("msg-target")).not.toHaveClass("msg-highlight");
+    expect(screen.queryByText("Return to previous position")).toBeNull();
+  });
+
+  it("keeps drafts and reply targets per account, type and chat, then drops them at logout", () => {
+    const view = (id: string, mode: "channel" | "dm") => <DraftChat id={id} mode={mode} />;
+    const { rerender, unmount } = render(view("d", "dm"));
+    const field = () => screen.getByRole("textbox");
+    fireEvent.change(field(), { target: { value: "DM draft" } });
+    fireEvent.click(screen.getByText("Reply A"));
+    rerender(view("b", "dm"));
+    expect(field()).toHaveValue("");
+    expect(screen.queryByText("parent A")).toBeNull();
+    fireEvent.click(screen.getByText("Reply B"));
+    rerender(view("d", "channel"));
+    expect(field()).toHaveValue("");
+    fireEvent.change(field(), { target: { value: "channel draft" } });
+    rerender(view("d", "dm"));
+    expect(field()).toHaveValue("DM draft");
+    expect(screen.getByText("parent A")).toBeInTheDocument();
+    act(() => useAuthStore.setState({ user: other }));
+    expect(field()).toHaveValue("");
+    expect(screen.queryByText("parent A")).toBeNull();
+    act(() => useAuthStore.setState({ user: me }));
+    rerender(view("d", "channel"));
+    expect(field()).toHaveValue("channel draft");
+    unmount();
+    resetUserState();
+    expect(useMobileStore.getState().drafts).toEqual({});
+  });
+
+  it("keeps failed drafts and only clears the sent prefix and original reply on late success", async () => {
+    let finish: (success: boolean) => void;
+    const send = vi.fn().mockResolvedValueOnce(false)
+      .mockImplementationOnce(() => new Promise<boolean>((resolve) => { finish = resolve; }));
+    render(<DraftChat id="d" mode="dm" send={send} />);
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "sent" } });
+    fireEvent.click(screen.getByText("Reply A"));
+    await act(async () => { fireEvent.click(screen.getByLabelText("Send")); });
+    expect(field).toHaveValue("sent");
+    expect(screen.getByText("parent A")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Send"));
+    fireEvent.change(field, { target: { value: "sent next" } });
+    fireEvent.click(screen.getByText("Reply B"));
+    await act(async () => finish(true));
+    expect(field).toHaveValue("next");
+    expect(screen.getByText("parent B")).toBeInTheDocument();
+  });
+
   it("leaves the desktop and voice room layouts unchanged", () => {
     const { rerender } = render(chat([message("voice")], { mode: "voice" }));
     expect(document.querySelector(".phone-bubbles")).toBeNull();
@@ -454,3 +610,12 @@ describe("phone conversation", () => {
     expect(document.querySelector(".msg-meta")).toHaveTextContent("Mert");
   });
 });
+
+function DraftChat({ id, mode, send }: { id: string; mode: "channel" | "dm"; send?: ChatContextValue["sendMessage"] }) {
+  const target = usePhoneReply(mode, id)!;
+  return <>
+    <button onClick={() => target.select(message("parent A"))}>Reply A</button>
+    <button onClick={() => target.select(message("parent B"))}>Reply B</button>
+    {chat([], { channelId: id, mode, replyingTo: target.reply, setReplyingTo: target.select, sendMessage: send ?? vi.fn() }, true)}
+  </>;
+}

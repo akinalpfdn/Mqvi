@@ -1,12 +1,13 @@
 /** MessageList — Scrollable message container with auto-scroll, infinite scroll, and compact mode. */
 
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useCallback, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useChatContext, type ChatMessage } from "../../hooks/useChatContext";
 import { useBlockStore } from "../../stores/blockStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useUIStore } from "../../stores/uiStore";
 import { liveMessages } from "../../stores/shared/liveMessages";
+import { usePhoneReading } from "./usePhoneReading";
 import { animatePhoneSend } from "./phoneSendMotion";
 import { useActiveMembers } from "../../stores/memberStore";
 import { useReadStateStore } from "../../stores/readStateStore";
@@ -61,10 +62,12 @@ function pendingAsMessage(pending: PendingMessage, author: ChatMessage["author"]
 function MessageList() {
   const { mode, channelId } = useChatContext();
   // Scroll anchors, reveal choices and animation history belong to one conversation visit.
-  return <ConversationRows key={mode + ":" + channelId} />;
+  const owner = useAuthStore((s) => s.user?.id);
+  const visit = JSON.stringify([owner, mode, channelId]);
+  return <ConversationRows key={visit} visit={visit} />;
 }
 
-function ConversationRows() {
+function ConversationRows({ visit }: { visit: string }) {
   const { t, i18n } = useTranslation("chat");
   const {
     mode,
@@ -117,7 +120,7 @@ function ConversationRows() {
     [blockedUserIds, revealedIds],
   );
 
-  if (scrollToMessageId && blockedUserIds.length && !revealedIds.has(scrollToMessageId)) {
+  if (!bubbles && scrollToMessageId && blockedUserIds.length && !revealedIds.has(scrollToMessageId)) {
     const target = messages.find((m) => m.id === scrollToMessageId);
     if (target && isHidden(target)) setRevealedIds(new Set([...revealedIds, target.id]));
   }
@@ -143,6 +146,16 @@ function ConversationRows() {
   const prevScrollTopRef = useRef(0);
   const prevMessageCountRef = useRef(0);
 
+  const historyAnchor = useRef<{ row: HTMLElement; offset: number } | null>(null);
+  const loadOlder = useCallback(() => {
+    const row = contentRef.current?.firstElementChild;
+    if (row instanceof HTMLElement) historyAnchor.current = { row, offset: row.offsetTop };
+    return fetchOlderMessages();
+  }, [fetchOlderMessages]);
+  const { measure, incoming, controls, navigating } = usePhoneReading({
+    enabled: bubbles, list: scrollRef, sticky: stickToBottomRef, previousTop: prevScrollTopRef, loadOlder,
+  });
+
   // A nonce follows the same row through retry, REST confirmation and WS echo.
   // Seed the set on mount so revisiting a chat never animates existing rows.
   const seen = useRef<Set<string> | null>(null);
@@ -154,6 +167,7 @@ function ConversationRows() {
   useLayoutEffect(() => () => { stopFlight.current?.(); }, [bubbles]);
   useLayoutEffect(() => {
     if (!bubbles) return;
+    let received = 0;
     const visited = seen.current ?? new Set<string>();
     for (const msg of rows) {
       const key = rowKey(msg);
@@ -161,6 +175,7 @@ function ConversationRows() {
       visited.add(key);
       // Restored outbox records start failed. Retrying one should not replay it either.
       if (!seen.current || (pendingByMessageId.get(msg.id)?.status !== "sending" && !liveMessages.has(msg))) continue;
+      if (msg.user_id !== currentUser?.id && !isHidden(msg)) received++;
       const body = document.getElementById("msg-" + msg.id)?.querySelector<HTMLElement>(".msg-body");
       if (!body?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) continue;
       const own = msg.user_id === currentUser?.id;
@@ -174,8 +189,9 @@ function ConversationRows() {
         { opacity: 1, transform: "none" },
       ], { duration: 205, easing: "cubic-bezier(.2,.8,.25,1)" });
     }
+    incoming(received);
     seen.current = visited;
-  }, [bubbles, channelId, rows, pendingByMessageId, currentUser?.id]);
+  }, [bubbles, channelId, rows, pendingByMessageId, currentUser?.id, isHidden, incoming]);
 
   function scrollToBottom() {
     if (scrollRef.current) {
@@ -225,6 +241,7 @@ function ConversationRows() {
     // Advance the watermark — server-persisted, survives hard refresh
     if (msg) markMentionSeen(channelId, msgId, msg.created_at);
 
+    if (bubbles) return setScrollToMessageId(msgId);
     const el = document.getElementById(`msg-${msgId}`);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -298,7 +315,7 @@ function ConversationRows() {
   // Read current row counts without restoring on every append.
   const restorePosition = useEffectEvent(() => {
     if (!isLoading && (messages.length > 0 || bubbles) && scrollRef.current) {
-      const savedPos = scrollPositions.get(channelId);
+      const savedPos = scrollPositions.get(visit);
       if (savedPos !== undefined) {
         scrollRef.current.scrollTop = savedPos;
         const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;
@@ -309,6 +326,7 @@ function ConversationRows() {
       }
       prevMessageCountRef.current = rows.length;
       prevScrollTopRef.current = scrollRef.current.scrollTop;
+      if (bubbles) measure(scrollRef.current);
     }
   });
   useLayoutEffect(() => {
@@ -317,7 +335,6 @@ function ConversationRows() {
 
   // Keep the first held row at its previous screen offset when prepending a page.
   // Height deltas would also count an incoming message below the reader.
-  const historyAnchor = useRef<{ row: HTMLElement; offset: number } | null>(null);
   useLayoutEffect(() => {
     const anchor = historyAnchor.current;
     const scroller = scrollRef.current;
@@ -331,7 +348,7 @@ function ConversationRows() {
 
   /** Scroll-to-message effect — triggered when reply preview is clicked. */
   useEffect(() => {
-    if (!scrollToMessageId) return;
+    if (bubbles || !scrollToMessageId) return;
 
     const el = document.getElementById(`msg-${scrollToMessageId}`);
     if (el) {
@@ -345,7 +362,7 @@ function ConversationRows() {
     }
 
     setScrollToMessageId(null);
-  }, [scrollToMessageId, setScrollToMessageId, messages, isHidden]);
+  }, [bubbles, scrollToMessageId, setScrollToMessageId, messages, isHidden]);
 
   /** Scroll handler — direction-based intent tracking + persist position + infinite scroll. */
   const handleScroll = useCallback(() => {
@@ -365,14 +382,13 @@ function ConversationRows() {
     prevScrollTopRef.current = scrollTop;
 
     if (channelId) {
-      scrollPositions.set(channelId, scrollTop);
+      scrollPositions.set(visit, scrollTop);
     }
 
-    if (scrollTop < 100 && hasMore && !isLoadingMore && channelId) {
+    if (bubbles) measure(scrollRef.current);
+    if (!navigating && scrollTop < 100 && hasMore && !isLoadingMore && channelId) {
       if (bubbles) {
-        const row = contentRef.current?.firstElementChild;
-        if (row instanceof HTMLElement) historyAnchor.current = { row, offset: row.offsetTop };
-        void fetchOlderMessages();
+        void loadOlder();
         return;
       }
       const prevScrollHeight = scrollRef.current.scrollHeight;
@@ -383,7 +399,7 @@ function ConversationRows() {
         }
       });
     }
-  }, [bubbles, hasMore, isLoadingMore, channelId, fetchOlderMessages]);
+  }, [bubbles, hasMore, isLoadingMore, channelId, fetchOlderMessages, visit, measure, loadOlder, navigating]);
 
   /** Compact mode for consecutive messages from same author within 5min. Replies always show full header. */
   function isCompact(index: number): boolean {
@@ -524,6 +540,7 @@ function ConversationRows() {
         )}
       </div>
 
+      {controls}
       {/* Mention Navigation FAB */}
       {mentionCount > 0 && (
         <button
@@ -542,4 +559,5 @@ function ConversationRows() {
   );
 }
 
-export default MessageList;
+// Opening a sibling overlay must not rebuild every row in a long conversation.
+export default memo(MessageList);

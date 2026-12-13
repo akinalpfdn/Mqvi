@@ -5,7 +5,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { inboxLatest, useDMStore } from "../../stores/dmStore";
 import { useFriendStore } from "../../stores/friendStore";
-import { useMobileStore } from "../../stores/mobileStore";
+import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useUIStore } from "../../stores/uiStore";
 import { resolvePreview } from "../../stores/shared/dmPreview";
 import { friendToUser } from "../../utils/friendUser";
@@ -99,7 +99,7 @@ function InboxRow({ channel, time, onOpen, onMenu }: InboxActions & { channel: D
   const blocked = useBlockStore((s) => s.blockedUserIds.includes(user.id));
   const known = useBlockStore((s) => s.hasLoaded);
   const longPress = useLongPressContextMenu();
-  const draft = useMobileStore((s) => me && known && !blocked && !user.deleted_at ? s.dmDrafts[me + ":" + id]?.trim() : undefined);
+  const draft = useMobileStore((s) => me && known && !blocked && !user.deleted_at ? s.drafts[draftKey(me, "dm", id)]?.text.trim() : undefined);
   const preview = known && !blocked && !user.deleted_at && channel.status === "accepted"
     ? resolvePreview(channel, latest) : undefined;
   const own = preview && preview.user_id === me && preview.kind !== "call";

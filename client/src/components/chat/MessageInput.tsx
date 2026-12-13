@@ -7,7 +7,7 @@ import { useChatContext } from "../../hooks/useChatContext";
 import { useChatCommandActions } from "../../hooks/useChatCommandActions";
 import { useToastStore } from "../../stores/toastStore";
 import { useDMStore } from "../../stores/dmStore";
-import { useMobileStore } from "../../stores/mobileStore";
+import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -60,7 +60,15 @@ const MAX_INPUT_RATIO = 0.5; // and never taller than half the viewport
 const SUPPORTS_FIELD_SIZING =
   typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content") === true;
 
-function MessageInput({ openSearch }: MessageInputProps) {
+function MessageInput(props: MessageInputProps) {
+  const { mode, channelId } = useChatContext();
+  const owner = useAuthStore((s) => s.user?.id);
+  const phone = useUIStore((s) => s.singleConversation);
+  const draftId = phone && mode !== "voice" && channelId && owner ? draftKey(owner, mode, channelId) : null;
+  return <Composer key={draftId} {...props} draftId={draftId} />;
+}
+
+function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string | null }) {
   const { t } = useTranslation("chat");
   const { sendPresenceUpdate, toggleMute, toggleDeafen } = useChatCommandActions();
   const {
@@ -91,13 +99,16 @@ function MessageInput({ openSearch }: MessageInputProps) {
   const phone = useUIStore((s) => s.singleConversation);
   const phoneComposer = phone && mode !== "voice";
   const owner = useAuthStore((s) => s.user?.id);
-  const draftId = phone && mode === "dm" && channelId && owner ? owner + ":" + channelId : null;
-  const draft = useMobileStore((s) => draftId ? s.dmDrafts[draftId] : undefined);
+  const draft = useMobileStore((s) => draftId ? s.drafts[draftId] : undefined);
   const [localText, setLocalText] = useState("");
-  const content = draftId ? draft ?? "" : localText;
-  function setContent(update: string | ((current: string) => string)) {
-    if (!draftId) setLocalText(update);
-    else if (useAuthStore.getState().user?.id === owner) useMobileStore.getState().setDMDraft(draftId, update);
+  const content = draftId ? draft?.text ?? "" : localText;
+  const mentionSelectionsRef = useRef<MentionSelection[]>(draft?.mentions ?? []);
+  function setContent(text: string) {
+    if (!draftId) return setLocalText(text);
+    if (useAuthStore.getState().user?.id !== owner) return;
+    if (!text) mentionSelectionsRef.current = [];
+    const mentions = mentionSelectionsRef.current;
+    useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, text, mentions }));
   }
   const [files, setFiles] = useState<File[]>([]);
   const [isSending, setIsSending] = useState(false);
@@ -115,7 +126,6 @@ function MessageInput({ openSearch }: MessageInputProps) {
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [commandQuery, setCommandQuery] = useState<string | null>(null);
   const mentionStartRef = useRef<number>(-1);
-  const mentionSelectionsRef = useRef<MentionSelection[]>([]);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dock = usePhonePicker(textareaRef, phoneComposer && canSend ? channelId : null);
@@ -211,10 +221,10 @@ function MessageInput({ openSearch }: MessageInputProps) {
     textareaRef.current?.focus();
   }, [channelId, isTouch]);
 
+  const lastReply = useRef(draftId ? replyingTo : null);
   useEffect(() => {
-    if (replyingTo) {
-      textareaRef.current?.focus();
-    }
+    if (replyingTo && replyingTo !== lastReply.current) textareaRef.current?.focus();
+    lastReply.current = replyingTo;
   }, [replyingTo]);
 
   // Size the textarea: manual drag-height, or auto-grow to content. Runs on content change so
@@ -260,15 +270,24 @@ function MessageInput({ openSearch }: MessageInputProps) {
     }) ?? null;
   }
 
-  function clearInput(sentContent?: string) {
-    // Typing often carries on past Enter: keep only what was typed after the send, never the sent
-    // text again (keeping the whole box re-sent it with the next message). Height follows from
-    // the content change via the sizing layout effect.
-    setContent((current) => (sentContent === undefined ? "" : textLeftAfterSend(current, sentContent)));
-    setFiles([]);
-    setReplyingTo(null);
+  function clearInput(sentContent = content, gif = false) {
+    if (draftId) {
+      if (useAuthStore.getState().user?.id !== owner) return;
+      // A GIF is sent independently of any text and files in the composer.
+      useMobileStore.getState().updateDraft(draftId, (current) => {
+        if (current.identity !== draft?.identity) return current;
+        const text = gif ? current.text : textLeftAfterSend(current.text, sentContent);
+        const reply = current.reply === replyingTo ? null : current.reply;
+        return { ...current, text, reply, mentions: text ? current.mentions : [] };
+      });
+      if (gif) return;
+    } else {
+      setLocalText((current) => textLeftAfterSend(current, sentContent));
+      setReplyingTo(null);
+    }
+    setFiles((current) => current.filter((file) => !files.includes(file)));
     setCommandQuery(null);
-    mentionSelectionsRef.current = [];
+    if (!draftId || !useMobileStore.getState().drafts[draftId]?.text) mentionSelectionsRef.current = [];
   }
 
   async function executeCommandAction(commandResult: ChatCommandResult): Promise<boolean> {
@@ -389,7 +408,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
       const success = await executeCommandAction(commandResult);
       if (success) {
         clearInput();
-        if (!panel) requestAnimationFrame(() => textareaRef.current?.focus());
+        if (!panel && commandResult.action !== "search") requestAnimationFrame(() => textareaRef.current?.focus());
       }
       return;
     }
@@ -506,7 +525,7 @@ function MessageInput({ openSearch }: MessageInputProps) {
     const start = mentionStartRef.current;
     if (start < 0) return;
 
-    mentionSelectionsRef.current.push(mention);
+    mentionSelectionsRef.current = [...mentionSelectionsRef.current, mention];
 
     const cursorPos = textareaRef.current?.selectionStart ?? content.length;
     const before = content.slice(0, start);
@@ -570,11 +589,11 @@ function MessageInput({ openSearch }: MessageInputProps) {
     if (!channelId || isSending) return;
     setShowGifPicker(false);
     setIsSending(true);
-    const success = await sendMessage(url, [], replyingTo?.id);
-    if (success) {
-      clearInput();
+    try {
+      if (await sendMessage(url, [], replyingTo?.id)) clearInput(content, true);
+    } finally {
+      setIsSending(false);
     }
-    setIsSending(false);
     if (!panel) requestAnimationFrame(() => textareaRef.current?.focus());
   }
 

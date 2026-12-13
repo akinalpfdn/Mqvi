@@ -604,7 +604,10 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
 
           {/* Reply preview */}
           {message.reply_to_id && (
-            <div className="msg-reply-preview" onClick={handleScrollToReply}>
+            <div className="msg-reply-preview" onClick={handleScrollToReply}
+              role="button" tabIndex={0} onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handleScrollToReply(); }
+              }}>
               <div className="msg-reply-bar" />
               {message.referenced_message?.author ? (
                 isReplyToBlocked ? (
@@ -786,10 +789,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
           isOpen={mobileActionsOpen}
           onClose={() => setMobileActionsOpen(false)}
           message={message}
-          onReply={() => {
-            handleReply();
-            setMobileActionsOpen(false);
-          }}
+          onReply={canSend ? handleReply : undefined}
           onPinToggle={handlePinToggle}
           onEdit={() => {
             setEditContent(message.content ?? "");

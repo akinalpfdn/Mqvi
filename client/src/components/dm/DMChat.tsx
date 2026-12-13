@@ -59,6 +59,7 @@ function DMChat({
       sendDMTyping={sendDMTyping}
     >
       <DMChatContent
+        key={channelId}
         channelId={channelId}
         channelName={channelName}
         otherUser={otherUser ?? null}
@@ -112,6 +113,7 @@ function DMChatContent({
 
   const [showPins, setShowPins] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const [blockConfirmOpen, setBlockConfirmOpen] = useState(false);
   const [reportAfterBlockOpen, setReportAfterBlockOpen] = useState(false);
   const [recipientHasKeys, setRecipientHasKeys] = useState(true); // default true — assume ok until checked
@@ -146,20 +148,17 @@ function DMChatContent({
   // the channel side had no equivalent at all. e2eeStore.refillAfterKeysReady now does it once for
   // both, on every path that reaches ready.
 
-  // Auto-open search panel when triggered from context menu
+  // Consume the one-shot desktop menu request once this channel owns the panel.
+  if (pendingSearchChannelId === channelId && !showSearch) setShowSearch(true);
   useEffect(() => {
-    if (pendingSearchChannelId === channelId) {
-      setShowSearch(true);
-      setPendingSearchChannelId(null);
-    }
+    if (pendingSearchChannelId === channelId) setPendingSearchChannelId(null);
   }, [pendingSearchChannelId, channelId, setPendingSearchChannelId]);
 
   // Check recipient's key status when E2EE is active (for warning banner)
+  const checkKeys = dmE2EEEnabled && !!otherUser && !otherUserDeleted;
+  if (!checkKeys && !recipientHasKeys) setRecipientHasKeys(true);
   useEffect(() => {
-    if (!dmE2EEEnabled || !otherUser || otherUserDeleted) {
-      setRecipientHasKeys(true);
-      return;
-    }
+    if (!checkKeys) return;
     let cancelled = false;
     e2eeApi.listUserDevices(otherUser.id).then((res) => {
       if (cancelled) return;
@@ -168,7 +167,7 @@ function DMChatContent({
       if (!cancelled) setRecipientHasKeys(true); // don't show banner on error
     });
     return () => { cancelled = true; };
-  }, [dmE2EEEnabled, otherUser, otherUserDeleted]);
+  }, [checkKeys, otherUser]);
 
   /** Toggle pin panel */
   const handleTogglePins = useCallback(() => {
@@ -412,8 +411,10 @@ function DMChatContent({
       {/* ─── DM Search Panel ─── */}
       {showSearch && (
         <DMSearchPanel
+          key={channelId}
           channelId={channelId}
-          onClose={() => setShowSearch(false)}
+          initialQuery={searchQuery}
+          onClose={() => { setShowSearch(false); setSearchQuery(""); }}
         />
       )}
 
@@ -427,7 +428,7 @@ function DMChatContent({
       {/* Hidden when DM is pending (request flow) or recipient is deleted. */}
       {isPending || otherUserDeleted ? null : (
         <MessageInput
-          openSearch={() => setShowSearch(true)}
+          openSearch={(query) => { setSearchQuery(query); setShowSearch(true); }}
         />
       )}
     </div>

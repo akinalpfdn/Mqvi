@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../i18n";
 import * as dmApi from "../../api/dm";
 import { useDMStore } from "../../stores/dmStore";
-import { useMobileStore } from "../../stores/mobileStore";
+import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useFriendStore } from "../../stores/friendStore";
@@ -259,12 +259,12 @@ describe("phone inbox", () => {
     expect(screen.getByLabelText("Muted")).toBeInTheDocument();
     expect(screen.getByLabelText("Pinned")).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();
-    act(() => useMobileStore.getState().setDMDraft("me:d", "unfinished"));
+    act(() => useMobileStore.getState().updateDraft(draftKey("me", "dm", "d"), (d) => ({ ...d, text: "unfinished" })));
     expect(screen.getByText("unfinished")).toBeInTheDocument();
     expect(screen.queryByText("hello")).toBeNull();
     act(() => useDMStore.getState().handleDMRead({ dm_channel_id: "d", unread_count: 0 }));
     expect(screen.queryByText("3")).toBeNull();
-    act(() => useMobileStore.getState().setDMDraft("me:d", ""));
+    act(() => useMobileStore.getState().updateDraft(draftKey("me", "dm", "d"), (d) => ({ ...d, text: "" })));
     expect(screen.getByText("hello")).toBeInTheDocument();
   });
 

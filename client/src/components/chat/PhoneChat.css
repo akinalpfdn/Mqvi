@@ -1,6 +1,8 @@
 /* Only the phone's DM and text-channel providers opt into this layout. */
-/* Short conversations also grow up from the composer during a send. */
-.phone-bubbles .bubble-stack { min-height: 100%; }
+/* Keep short conversations bottom aligned without making the size of a long
+   history depend on the changing height of the keyboard. */
+.messages-scroll.phone-bubbles { display: flex; flex-direction: column; }
+.phone-bubbles .bubble-stack { flex: none; margin-top: auto; }
 .phone-bubbles .bubble-date {
   display: flex;
   justify-content: center;
@@ -460,3 +462,117 @@
 .phone-gif-picker .gif-picker-body { min-height: 0; overscroll-behavior: contain; }
 .phone-gif-picker .gif-picker-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .phone-gif-picker .gif-picker-item { height: 96px; }
+
+/* Reserve only the field. Results overlap the conversation without resizing it
+   on each keystroke, and the uncovered part remains scrollable. */
+.phone-dm-search ~ :is(.chat-msg-viewport, .messages-scroll) {
+  margin-top: calc(var(--mobile-touch-target) + 10px);
+}
+.phone-dm-search {
+  position: absolute;
+  inset: 0 0 auto;
+  max-height: 100%;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  color: var(--t0);
+  overflow: hidden;
+}
+.phone-dm-search .search-input-wrap {
+  flex: none;
+  margin-bottom: 8px;
+  padding: 0 12px 0 0;
+  gap: 0;
+  border: 1px solid var(--input-border);
+  border-radius: 24px;
+  background: var(--input-bg);
+}
+.phone-dm-search .search-input-wrap:focus-within { border-color: var(--primary); }
+.phone-dm-search .search-input { min-width: 0; height: var(--mobile-touch-target); }
+.phone-dm-search .search-close, .phone-dm-search .search-page-btn {
+  min-width: var(--mobile-touch-target);
+  min-height: var(--mobile-touch-target);
+  background: none;
+  color: var(--t0);
+}
+.phone-dm-search .dm-search-matches {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-1);
+  border-radius: var(--panel-radius);
+}
+.phone-dm-search .search-e2ee-note { padding: 10px 12px 0; }
+.phone-dm-search .search-results {
+  flex: 0 1 auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.phone-dm-search .search-empty { padding: 6px 4px; }
+.phone-dm-search .dm-search-hit {
+  margin: 0;
+  padding: 12px 8px;
+  background: none;
+  border-bottom: 1px solid var(--b1);
+  border-radius: 0;
+  min-height: var(--mobile-touch-target);
+}
+.phone-dm-search .dm-search-hit:last-child { border-bottom: none; }
+.phone-dm-search .dm-search-hit:active { background: var(--bg-h); }
+.phone-dm-search .search-result-author { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.phone-dm-search .search-result-time { flex: none; }
+.phone-dm-search .search-result-content { font-size: 14px; white-space: pre-wrap; }
+.phone-dm-search mark { color: var(--primary); background: var(--primary-s); font-weight: 700; }
+.phone-dm-search .search-pagination { padding: 0 8px; border-top: 1px solid var(--b1); }
+
+.phone-reading-return, .phone-jump-latest, .phone-bubbles ~ .mention-nav-fab {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--mobile-touch-target);
+  background: var(--bg-2);
+  color: var(--t0);
+  border: 1px solid var(--b1);
+  border-radius: 24px;
+  box-shadow: var(--panel-shadow);
+  font-size: 13px;
+  z-index: 3;
+}
+.phone-bubbles { position: relative; }
+.phone-reading-return {
+  position: relative;
+  flex: none;
+  order: -1;
+  margin: 0 auto 4px;
+  width: fit-content;
+  max-width: calc(100% - 8px);
+  padding-inline: 8px;
+}
+.phone-reading-return span { padding-inline-start: 6px; }
+.phone-reading-return button {
+  padding: 4px 8px;
+  min-height: var(--mobile-touch-target);
+  font-size: 14px;
+  font-weight: 700;
+  background: none;
+  color: var(--primary);
+  border: none;
+}
+.phone-jump-latest, .phone-bubbles ~ .mention-nav-fab {
+  right: 6px;
+  bottom: 8px;
+  min-width: var(--mobile-touch-target);
+}
+.phone-jump-latest ~ .mention-nav-fab { bottom: calc(16px + var(--mobile-touch-target)); }
+.phone-jump-latest span {
+  min-width: 22px;
+  padding: 3px 5px;
+  margin-right: 6px;
+  border-radius: 14px;
+  background: var(--primary);
+  color: var(--bg-0);
+  font-weight: 700;
+}
+.phone-bubbles .msg-highlight .msg-body { outline: 2px solid var(--primary); }
