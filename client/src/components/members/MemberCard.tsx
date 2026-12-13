@@ -1,6 +1,7 @@
 /** MemberCard — Unified user profile popover. Works in server context (with roles/mod)
  *  and global context (DM sidebar, friend list — no server-specific sections). */
 
+import { useOpenDirectChat } from "../../hooks/useOpenDirectChat";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -97,7 +98,9 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
   const [showReport, setShowReport] = useState(false);
   const [showBlockConfirm, setShowBlockConfirm] = useState(false);
 
-  const isBlocked = useBlockStore((s) => s.isBlocked)(userId);
+  const isBlocked = useBlockStore((s) => s.blockedUserIds.includes(userId));
+  const chat = useOpenDirectChat(phone);
+  const dmPeer = useDMStore((s) => phone ? s.channels.find((ch) => ch.other_user.id === userId) : undefined);
   const blockUser = useBlockStore((s) => s.blockUser);
   const unblockUser = useBlockStore((s) => s.unblockUser);
 
@@ -154,7 +157,7 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
   }, [phone, onClose]);
 
   // A deleted account's row still holds its old name, avatar and status: never shown on a card.
-  if (!target || isAuthorDeleted(target)) return null;
+  if (!target || isAuthorDeleted(target) || isAuthorDeleted(userProp) || dmPeer?.other_user.deleted_at) return null;
 
   const username = target.username;
   const displayName = target.display_name;
@@ -227,6 +230,7 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
   }
 
   async function handleSendMessage() {
+    if (phone) return chat.open(userId, displayName ?? username, onClose);
     const channelId = await useDMStore.getState().createOrGetChannel(userId);
     if (channelId) {
       useUIStore.getState().openTab(channelId, "dm", displayName ?? username);
@@ -386,26 +390,28 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
             </button>
           )}
 
+          {chat.failed && <p role="alert">{t("dm:openFailed")}</p>}
+
           {/* User Actions */}
-          {!isMe && (!detail || section === "actions") && (
+          {!isMe && (!phone || !isBlocked || detail) && (!detail || section === "actions") && (
             <>
               <div className="mc-divider" />
               {!phone && <div className="mc-section-title">{t("userActions")}</div>}
               <div className={phone && !detail ? "mc-actions mc-contact" : "mc-actions"}>
                 {!detail && <>
-                  <button className="mc-btn mc-btn-primary" onClick={handleSendMessage}>
+                  <button className="mc-btn mc-btn-primary" disabled={chat.opening} onClick={handleSendMessage}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z" />
                     </svg>
                     <span>{t("sendMessage")}</span>
                   </button>
-                  <button className="mc-btn mc-btn-default" onClick={handleVoiceCall}>
+                  <button className="mc-btn mc-btn-default" disabled={chat.opening} onClick={handleVoiceCall}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.79 19.79 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72c.127.96.361 1.903.7 2.81a2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0122 16.92z" />
                     </svg>
                     <span>{t("voiceCall")}</span>
                   </button>
-                  <button className="mc-btn mc-btn-default" onClick={handleVideoCall}>
+                  <button className="mc-btn mc-btn-default" disabled={chat.opening} onClick={handleVideoCall}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9.75a2.25 2.25 0 002.25-2.25V7.5a2.25 2.25 0 00-2.25-2.25H4.5A2.25 2.25 0 002.25 7.5v9a2.25 2.25 0 002.25 2.25z" />
                     </svg>
@@ -413,13 +419,13 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
                   </button>
                 </>}
                 {(!phone || detail) && <>
-                  <button
+                  {(!phone || !isBlocked) && <button
                     className={`mc-btn${isFriend ? " mc-btn-danger" : " mc-btn-default"}`}
                     onClick={handleFriendAction}
                   >
                     {renderFriendIcon()}
                     <span>{getFriendLabel()}</span>
-                  </button>
+                  </button>}
                   {isBadgeAdmin && (
                     <button
                       className="mc-btn mc-btn-default"

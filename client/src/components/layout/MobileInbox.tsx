@@ -1,5 +1,5 @@
 import { searchKey } from "../../utils/mobileSearch";
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import { useAuthStore } from "../../stores/authStore";
@@ -7,11 +7,11 @@ import { useBlockStore } from "../../stores/blockStore";
 import { inboxLatest, useDMStore } from "../../stores/dmStore";
 import { useFriendStore } from "../../stores/friendStore";
 import { draftKey, useMobileStore } from "../../stores/mobileStore";
-import { useUIStore } from "../../stores/uiStore";
+import { useOpenDirectChat } from "../../hooks/useOpenDirectChat";
 import { resolvePreview } from "../../stores/shared/dmPreview";
 import { friendToUser } from "../../utils/friendUser";
 import { authorAvatarURL, authorDisplayName } from "../../utils/deletedUser";
-import type { DMChannelWithUser, DMPreview, FriendshipWithUser } from "../../types";
+import type { DMChannelWithUser, DMPreview } from "../../types";
 import DeliveryMark from "../chat/DeliveryMark";
 import GuideSidebarRow from "../guide/GuideSidebarRow";
 import Avatar from "../shared/Avatar";
@@ -207,38 +207,13 @@ function NewChatPicker({ close }: { close: () => void }) {
   const { t } = useTranslation("dm");
   const { t: common } = useTranslation("common");
   const [query, setQuery] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const active = useRef(true);
+  const { open, opening, failed } = useOpenDirectChat();
   const friends = useFriendStore((s) => s.friends);
   const loading = useFriendStore((s) => s.isLoading);
   const blocked = useBlockStore((s) => s.blockedUserIds);
   const filter = searchKey(query);
   const matches = friends.filter((friend) => !blocked.includes(friend.user_id) &&
     searchKey([friend.display_name, friend.username].join(" ")).includes(filter));
-  useEffect(() => {
-    active.current = true;
-    return () => { active.current = false; };
-  }, []);
-
-  async function start(friend: FriendshipWithUser) {
-    if (busy) return;
-    setBusy(true);
-    setFailed(false);
-    const dm = useDMStore.getState();
-    const existing = dm.channels.find((ch) => ch.other_user.id === friend.user_id);
-    const id = existing?.id ?? await dm.createOrGetChannel(friend.user_id).catch(() => null);
-    if (!active.current) return;
-    if (!id || useBlockStore.getState().isBlocked(friend.user_id)) {
-      setFailed(true);
-      setBusy(false);
-      return;
-    }
-    close();
-    dm.selectDM(id);
-    useUIStore.getState().openTab(id, "dm", friend.display_name ?? friend.username);
-    void dm.fetchMessages(id);
-  }
 
   return (
     <section className="inbox-compose" role="dialog" aria-label={t("newChat")}>
@@ -246,7 +221,8 @@ function NewChatPicker({ close }: { close: () => void }) {
       <InboxSearch query={query} onChange={setQuery} />
       {failed && <p role="alert">{t("openFailed")}</p>}
       {matches.map((friend) => (
-        <button className="inbox-row" key={friend.user_id} disabled={busy} onClick={() => void start(friend)}>
+        <button className="inbox-row" key={friend.user_id} disabled={opening}
+          onClick={() => void open(friend.user_id, friend.display_name ?? friend.username, close)}>
           <UserAvatarButton user={friendToUser(friend)} label={friend.display_name ?? friend.username}>
             <Avatar name={friend.display_name ?? friend.username} avatarUrl={friend.avatar_url} size={44} />
           </UserAvatarButton>

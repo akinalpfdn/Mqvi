@@ -72,7 +72,7 @@ type MessageState = {
    * `markRead` must be false for a tab the user is not looking at, or reconnecting clears the
    * badge on every open tab at once.
    */
-  resyncChannel: (channelId: string, serverId?: string, opts?: { markRead?: boolean }) => Promise<void>;
+  resyncChannel: (channelId: string, serverId?: string, opts?: { markRead?: boolean }) => Promise<string[] | undefined>;
   /** Clear fetch cache — forces re-fetch + re-decrypt (E2EE restore) */
   invalidateFetchCache: () => void;
   /**
@@ -285,6 +285,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
   },
 
   resyncChannel: async (channelId, explicitServerId?, opts?) => {
+    const owner = useAuthStore.getState().user?.id;
     const generation = cacheGeneration;
     const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
     if (!serverId) return;
@@ -310,7 +311,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     // The keys changed while this was in flight. mergeLatestPage lets the page win on id, so
     // folding this in would overwrite the freshly refilled content with what the old keys could
     // read — and marking the channel fetched would stop anything from correcting it.
-    if (generation !== cacheGeneration) return;
+    if (generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
 
     fetchedChannels.add(channelId);
     // Checked against the server now — only here, so a resync that bailed out above (keys not
@@ -337,6 +338,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         useReadStateStore.getState().markAsRead(channelId, merged[merged.length - 1].id);
       }
     }
+    // Older scrollback may still be in the store. Only this page was confirmed.
+    return page.map((message) => message.id);
   },
 
   fetchMessages: async (channelId, explicitServerId?) => {

@@ -46,6 +46,7 @@ beforeEach(() => {
   useUIStore.setState(useUIStore.getInitialState());
   useMobileStore.setState(useMobileStore.getInitialState());
   useDMStore.setState(useDMStore.getInitialState());
+  useFriendStore.setState(useFriendStore.getInitialState());
 });
 
 describe("the phone layout's tab mode", () => {
@@ -203,6 +204,28 @@ describe("phone navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByText("Ada")).toBe(row);
     expect(list.scrollTop).toBe(120);
+  });
+
+  it("keeps the friends query, filter and scroll position after a row opens a DM", async () => {
+    const friend = { id: "f", user_id: "u", username: "ipek", display_name: "İpek", status: "accepted",
+      user_status: "online", user_custom_status: null, avatar_url: null, created_at: "" } as const;
+    useFriendStore.setState({ fetchFriends: async () => {}, fetchRequests: async () => {}, friends: [friend] });
+    useDMStore.setState({ createOrGetChannel: async () => "d1" });
+    mount();
+    go("Friends");
+    const filter = screen.getByRole("tab", { name: "Online" });
+    fireEvent.click(filter);
+    const search = screen.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "İp" } });
+    const list = screen.getByText("İpek").closest(".phone-friends-list")!;
+    list.scrollTop = 42;
+    await act(async () => { fireEvent.click(screen.getByText("İpek")); });
+    expect(useDMStore.getState().selectedDMId).toBe("d1");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(filter).toHaveAttribute("aria-selected", "true");
+    expect(search).toHaveValue("İp");
+    expect(screen.getByText("İpek").closest(".phone-friends-list")).toBe(list);
+    expect(list.scrollTop).toBe(42);
   });
 
   it("opens four roots and preserves the friends list under a DM", () => {

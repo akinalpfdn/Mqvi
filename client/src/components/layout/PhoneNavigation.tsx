@@ -15,7 +15,7 @@ import { useReadStateStore } from "../../stores/readStateStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useUIStore } from "../../stores/uiStore";
 import DiscoveryOverlay from "../discovery/DiscoveryOverlay";
-import FriendsView from "../friends/FriendsView";
+import PhoneFriends, { AddFriendButton } from "../friends/PhoneFriends";
 import SettingsNav from "../settings/SettingsNav";
 import BlurWarmup from "./BlurWarmup";
 import ChannelTree from "./ChannelTree";
@@ -141,6 +141,7 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
                       {id !== "servers" && <header className="phone-header panel-tab-bar mobile">
                         <h1 className="panel-tab-title"><span className="panel-tab-title-label">{labels[id]}</span></h1>
                         {id === "chats" && !tab && <NewChatButton />}
+                        {id === "friends" && !tab && !preview && <AddFriendButton />}
                       </header>}
                       {id === "chats" && (
                         <DMSection standalone onShowUserCard={(user, top, left) => useProfileCardStore.setState({ target: { user, top, left } })} />
@@ -150,7 +151,7 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
                           <ChannelTree serversOnly preview={preview} onJoinVoice={sidebarProps.onJoinVoice} />
                         </MemberDrawerPull.Provider>
                       )}
-                      {id === "friends" && <FriendsView preview={preview} />}
+                      {id === "friends" && <PhoneFriends preview={preview} />}
                       {id === "settings" && <>
                         <SettingsNav standalone preview={preview} />
                         <UserBar {...sidebarProps} />

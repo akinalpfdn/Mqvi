@@ -17,7 +17,10 @@ import { useRoleStore } from "../../stores/roleStore";
 import { handleBack } from "../../utils/backStack";
 import { useServerStore } from "../../stores/serverStore";
 import { useAuthStore } from "../../stores/authStore";
-import type { MemberWithRoles, User } from "../../types";
+import { useDMStore } from "../../stores/dmStore";
+import { useBlockStore } from "../../stores/blockStore";
+import { useFriendStore } from "../../stores/friendStore";
+import type { FriendshipWithUser, DMChannelWithUser, MemberWithRoles, User } from "../../types";
 import { Permissions } from "../../utils/permissions";
 
 const author: User = {
@@ -164,4 +167,42 @@ it("opens one mobile role sheet, respects role hierarchy and returns to the prof
     useRoleStore.setState(originalRole);
     useMemberStore.setState(originalMember);
   }
+});
+
+describe("phone profile content", () => {
+  const channel = { id: "d1", other_user: author, status: "accepted" } as DMChannelWithUser;
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const card = () => render(<MemberCard user={author} position={{ top: 0, left: 0 }} onClose={vi.fn()} />);
+
+  beforeEach(() => {
+    useUIStore.setState({ singleConversation: true });
+    useBlockStore.setState({ hasLoaded: true, blockedUserIds: [] });
+    useDMStore.setState({ channels: [channel] });
+  });
+
+  it("keeps shared content in the conversation and contact actions in the profile", () => {
+    card();
+    expect(screen.queryByText("Shared content")).toBeNull();
+    expect(screen.getByText("Send Message")).toBeInTheDocument();
+    act(() => useBlockStore.setState({ blockedUserIds: [author.id] }));
+    expect(screen.queryByText("Send Message")).toBeNull();
+    click("More actions");
+    expect(screen.getByText("Unblock")).toBeInTheDocument();
+    click("Report");
+    expect(document.querySelector(".report-modal")).toBeInTheDocument();
+    act(() => useDMStore.setState({ channels: [{ ...channel, other_user: { ...author, deleted_at: "2026-01-01" } }] }));
+    expect(screen.queryByText("azra")).toBeNull();
+    expect(document.querySelector(".report-modal")).toBeNull();
+  });
+
+  it("keeps removal behind confirmation and offers no shared history for pending chats", async () => {
+    const remove = vi.fn();
+    useFriendStore.setState({ friends: [{ user_id: author.id } as FriendshipWithUser], removeFriend: remove });
+    useDMStore.setState({ channels: [{ ...channel, status: "pending" }] });
+    card();
+    expect(screen.queryByText("Shared content")).toBeNull();
+    click("More actions");
+    await act(async () => { click("Remove Friend"); });
+    expect(remove).not.toHaveBeenCalled();
+  });
 });

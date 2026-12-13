@@ -5,6 +5,7 @@
  */
 
 import { create } from "zustand";
+import { useAuthStore } from "./authStore";
 import * as friendsApi from "../api/friends";
 import type { FriendshipWithUser, UserStatus } from "../types";
 
@@ -17,6 +18,9 @@ type FriendState = {
   incoming: FriendshipWithUser[];
   outgoing: FriendshipWithUser[];
   isLoading: boolean;
+  loadingRequests: boolean;
+  friendsFailed: boolean;
+  requestsFailed: boolean;
 
   // ─── Actions ───
   fetchFriends: () => Promise<void>;
@@ -41,42 +45,47 @@ export const useFriendStore = create<FriendState>((set, get) => ({
   incoming: EMPTY_INCOMING,
   outgoing: EMPTY_OUTGOING,
   isLoading: false,
+  loadingRequests: false,
+  friendsFailed: false,
+  requestsFailed: false,
 
   // ─── Actions ───
 
   fetchFriends: async () => {
-    set({ isLoading: true });
-    try {
-      const res = await friendsApi.listFriends();
-      if (res.success && res.data) {
-        set({ friends: res.data });
-      }
-    } finally {
-      set({ isLoading: false });
-    }
+    const owner = useAuthStore.getState().user?.id;
+    const before = get().friends;
+    set({ isLoading: true, friendsFailed: false });
+    const res = await friendsApi.listFriends().catch(() => null);
+    if (owner !== useAuthStore.getState().user?.id) return;
+    // A socket update or a block during the fetch takes precedence over this snapshot.
+    if (get().friends === before && res?.success && res.data) set({ friends: res.data });
+    set({ isLoading: false, friendsFailed: !res?.success });
   },
 
   fetchRequests: async () => {
-    try {
-      const res = await friendsApi.listRequests();
-      if (res.success && res.data) {
-        set({
-          incoming: res.data.incoming,
-          outgoing: res.data.outgoing,
-        });
-      }
-    } catch {
-      // Silent — toast is handler's responsibility
+    const owner = useAuthStore.getState().user?.id;
+    const { incoming, outgoing } = get();
+    set({ loadingRequests: true, requestsFailed: false });
+    const res = await friendsApi.listRequests().catch(() => null);
+    if (owner !== useAuthStore.getState().user?.id) return;
+    if (incoming === get().incoming && outgoing === get().outgoing && res?.success && res.data) {
+      set({ incoming: res.data.incoming ?? [], outgoing: res.data.outgoing ?? [] });
     }
+    set({ loadingRequests: false, requestsFailed: !res?.success });
   },
 
   sendRequest: async (username: string) => {
+    const owner = useAuthStore.getState().user?.id;
     const res = await friendsApi.sendRequest(username);
+    if (owner !== useAuthStore.getState().user?.id) return { success: false };
     if (res.success && res.data) {
       if (res.data.status === "accepted") {
-        set((s) => ({ friends: [res.data!, ...s.friends] }));
+        get().handleFriendRequestAccept(res.data);
       } else {
-        set((s) => ({ outgoing: [res.data!, ...s.outgoing] }));
+        const request = res.data;
+        if (!get().friends.some((f) => f.user_id === request.user_id)) {
+          set((s) => ({ outgoing: [request, ...s.outgoing.filter((r) => r.user_id !== request.user_id)] }));
+        }
       }
       return { success: true };
     }
@@ -84,19 +93,20 @@ export const useFriendStore = create<FriendState>((set, get) => ({
   },
 
   acceptRequest: async (requestId: string) => {
+    const owner = useAuthStore.getState().user?.id;
     const res = await friendsApi.acceptRequest(requestId);
+    if (owner !== useAuthStore.getState().user?.id) return false;
     if (res.success && res.data) {
-      set((s) => ({
-        incoming: s.incoming.filter((r) => r.id !== requestId),
-        friends: [res.data!, ...s.friends],
-      }));
+      get().handleFriendRequestAccept(res.data);
       return true;
     }
     return false;
   },
 
   declineRequest: async (requestId: string) => {
+    const owner = useAuthStore.getState().user?.id;
     const res = await friendsApi.declineRequest(requestId);
+    if (owner !== useAuthStore.getState().user?.id) return false;
     if (res.success) {
       set((s) => ({
         // Remove from both lists (user could be on either side)
@@ -109,7 +119,9 @@ export const useFriendStore = create<FriendState>((set, get) => ({
   },
 
   removeFriend: async (userId: string) => {
+    const owner = useAuthStore.getState().user?.id;
     const res = await friendsApi.removeFriend(userId);
+    if (owner !== useAuthStore.getState().user?.id) return false;
     if (res.success) {
       set((s) => ({
         friends: s.friends.filter((f) => f.user_id !== userId),
@@ -123,16 +135,17 @@ export const useFriendStore = create<FriendState>((set, get) => ({
 
   handleFriendRequestCreate: (data: FriendshipWithUser) => {
     set((s) => ({
-      incoming: [data, ...s.incoming],
+      incoming: [data, ...s.incoming.filter((r) => r.user_id !== data.user_id)],
     }));
   },
 
   handleFriendRequestAccept: (data: FriendshipWithUser) => {
-    const { outgoing } = get();
-    set({
-      outgoing: outgoing.filter((r) => r.id !== data.id),
-      friends: [data, ...get().friends],
-    });
+    const other = (r: FriendshipWithUser) => r.user_id !== data.user_id;
+    set((s) => ({
+      incoming: s.incoming.filter(other),
+      outgoing: s.outgoing.filter(other),
+      friends: [data, ...s.friends.filter(other)],
+    }));
   },
 
   handleFriendRequestDecline: (data: { id: string; user_id: string }) => {
@@ -145,6 +158,8 @@ export const useFriendStore = create<FriendState>((set, get) => ({
   handleFriendRemove: (data: { user_id: string }) => {
     set((s) => ({
       friends: s.friends.filter((f) => f.user_id !== data.user_id),
+      incoming: s.incoming.filter((r) => r.user_id !== data.user_id),
+      outgoing: s.outgoing.filter((r) => r.user_id !== data.user_id),
     }));
   },
 

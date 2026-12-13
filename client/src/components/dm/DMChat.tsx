@@ -3,6 +3,7 @@
  * Split into DMChat (provider wrapper) and DMChatContent (needs ChatContext).
  */
 
+import SharedContentButton from "../chat/SharedContent";
 import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useDMStore } from "../../stores/dmStore";
@@ -305,6 +306,7 @@ function DMChatContent({
               </svg>
             </button>
           )}
+          {!otherUserDeleted && !isPending && <SharedContentButton key={channelId} mode="dm" channelId={channelId} name={channelName} />}
           {/* Search toggle */}
           {!isNarrow && (
             <button

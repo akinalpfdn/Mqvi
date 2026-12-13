@@ -130,6 +130,19 @@ describe("older page against a changed conversation", () => {
 });
 
 describe("resync window", () => {
+  it("confirms only the latest page for a gallery, even when old messages remain in the chat", async () => {
+    const channel = [chMsg("old", 1), chMsg("recent", 2)];
+    const dm = [dmMsg("old", 1), dmMsg("recent", 2)];
+    useMessageStore.setState({ messagesByChannel: { c1: channel } });
+    useDMStore.setState({ messagesByChannel: { d1: dm } });
+    messageApi.getMessages.mockResolvedValue(page(channel.slice(1), true));
+    dmApi.getDMMessages.mockResolvedValue(page(dm.slice(1), true));
+    expect(await useMessageStore.getState().resyncChannel("c1", "s1")).toEqual(["recent"]);
+    expect(await useDMStore.getState().resyncChannel("d1")).toEqual(["recent"]);
+    expect(useMessageStore.getState().messagesByChannel.c1).toHaveLength(2);
+    expect(useDMStore.getState().messagesByChannel.d1).toHaveLength(2);
+  });
+
   it.each([
     [0, 50], [10, 50], [80, 80], [100, 100], [300, 100],
   ])("should ask for %i held messages as a page of %i", async (held, want) => {

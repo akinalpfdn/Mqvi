@@ -7,6 +7,7 @@
  * Phones use this row as a detail header. Narrow desktop windows retain the drawer.
  */
 
+import SharedContentButton from "../chat/SharedContent";
 import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { handleBack, hasBackLayer } from "../../utils/backStack";
@@ -308,7 +309,10 @@ function MobileTitle({ tab }: { tab: Tab | undefined }) {
           {tab.type === "screen" && "\uD83D\uDDA5"}
         </span>
       )}
-      <span className="panel-tab-title-label">{tab.label}</span>
+      {tab.type === "dm" || tab.type === "text" ? (
+        <SharedContentButton key={tab.id} mobile mode={tab.type} channelId={tab.channelId}
+          serverId={tab.serverInfo?.serverId} name={tab.label} />
+      ) : <span className="panel-tab-title-label">{tab.label}</span>}
     </span>
   );
 }

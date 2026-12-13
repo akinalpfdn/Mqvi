@@ -14,7 +14,7 @@ import { useTranslation } from "react-i18next";
 import { decryptFile, decryptThumbnail } from "../../crypto/fileEncryption";
 import { resolveAssetUrl } from "../../utils/constants";
 import { formatBytes } from "../../utils/formatBytes";
-import { useFileViewerStore } from "../../stores/fileViewerStore";
+import { useFileViewerStore, type FileViewerItem } from "../../stores/fileViewerStore";
 import ProgressRing from "../shared/ProgressRing";
 import BubbleAudio from "./BubbleAudio";
 import type { EncryptedFileMeta } from "../../crypto/fileEncryption";
@@ -24,14 +24,15 @@ type DecryptState = "idle" | "loading" | "ready" | "error";
 
 type EncryptedAttachmentProps = {
   phone?: boolean;
+  onOpen?: (item: FileViewerItem) => void;
   attachment: ChatAttachment;
   /** Matching file_keys entry (by index order) */
   fileMeta: EncryptedFileMeta;
 };
 
-function EncryptedAttachment({ attachment, fileMeta, phone }: EncryptedAttachmentProps) {
+function EncryptedAttachment({ attachment, fileMeta, phone, onOpen }: EncryptedAttachmentProps) {
   const { t } = useTranslation("e2ee");
-  const openViewer = useFileViewerStore((s) => s.open);
+  const openViewer = useFileViewerStore((s) => onOpen ?? s.open);
   const [state, setState] = useState<DecryptState>("idle");
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const revokeRef = useRef<string | null>(null);

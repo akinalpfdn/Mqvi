@@ -7,18 +7,21 @@ import { useUIStore, type Tab } from "../stores/uiStore";
 import { useMobileStore } from "../stores/mobileStore";
 import { hasPermission, Permissions, resolveChannelPermissions } from "../utils/permissions";
 
-// Use the conversation's own server, even if a notification changes the active server.
-// Only judge a role against a complete set of overrides, never a partial WS update.
-export function usePhoneChannelAccess(tab: Tab | undefined) {
-  const id = tab?.type === "text" ? tab.channelId : undefined;
-  const server = id ? tab?.serverInfo?.serverId : undefined;
+// Check the conversation's own server. A partial WS override list cannot establish access.
+export function useChannelReadDenied(id?: string, server?: string) {
   const me = useAuthStore((s) => s.user?.id);
   const member = useMemberStore((s) => server && me ? s.membersByServer[server]?.find((m) => m.id === me) : undefined);
   const overrides = useChannelPermissionStore((s) => id && s.fetchedChannels.has(id) ? s.overridesByChannel[id] : undefined);
   const permissions = member && overrides
     ? resolveChannelPermissions(member.effective_permissions, member.roles.map((r) => r.id), overrides) : undefined;
-  const denied = permissions !== undefined &&
+  return permissions !== undefined &&
     (!hasPermission(permissions, Permissions.ReadMessages) || !hasPermission(permissions, Permissions.ViewChannel));
+}
+
+export function usePhoneChannelAccess(tab: Tab | undefined) {
+  const id = tab?.type === "text" ? tab.channelId : undefined;
+  const server = id ? tab?.serverInfo?.serverId : undefined;
+  const denied = useChannelReadDenied(id, server);
 
   useLayoutEffect(() => {
     if (!denied || !tab || !id) return;

@@ -140,7 +140,7 @@ html, body { height:100%; width:100%; overflow:hidden;color-scheme:dark;backgrou
 :root.native-mobile {
   --default-wallpaper:url('../assets/aksam-koyu-mobile.svg') center / 100% 100% no-repeat;
 }
-body.show-wallpaper {
+body.show-wallpaper, body.show-wallpaper .shared-phone {
   background:var(--custom-wallpaper,
     linear-gradient(var(--wallpaper-tint, transparent), var(--wallpaper-tint, transparent)),
     var(--default-wallpaper, url('../assets/aksam-koyu.svg') 68% center / cover no-repeat)) var(--bg-0);
@@ -3304,6 +3304,33 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* ═══════════════════════════════════
    FRIENDS VIEW
    ═══════════════════════════════════ */
+.phone-filters {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  border-bottom: 1px solid var(--b1);
+}
+.phone-filters button, .phone-friend > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--mobile-touch-target);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--t2);
+  font: inherit;
+  cursor: pointer;
+}
+.phone-filters button {
+  flex: 1;
+  gap: 4px;
+  border-bottom: 2px solid transparent;
+  font-size: 14px;
+  font-weight: 600;
+}
+.phone-filters button:is([aria-selected="true"], [aria-pressed="true"]) { color: var(--primary); border-color: currentColor; }
+
 .friends-view { display:flex;flex-direction:column;height:100%;overflow:hidden; }
 /* Filters as floating pills, in the tab cards' look; no title row or card (the tab names the view). */
 .fv-header { padding:0 0 4px;flex-shrink:0; }

@@ -7,13 +7,16 @@ import { MemberDrawerPull } from "./memberDrawerPull";
 
 type Drag = { direction?: "back" | "members"; x: number; y: number; width: number; distance: number };
 
-export default function MobilePage({ children, onBack, onSwipeLeft, priority = BackPriority.Page }: {
+export default function MobilePage({ children, onBack, onSwipeLeft, swipeBackAnywhere, priority = BackPriority.Page }: {
   children: ReactNode;
   onBack: () => void;
   priority?: number;
+  swipeBackAnywhere?: boolean;
   onSwipeLeft?: () => void;
 }) {
   useBackHandler(onBack, true, priority);
+  // A nested page blocks the conversation gesture, but can itself slide under the finger.
+  const blocked = () => hasBackLayer(swipeBackAnywhere ? BackPriority.Overlay : undefined);
   const pullMembers = useContext(MemberDrawerPull);
   const drag = useRef<Drag | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -33,12 +36,12 @@ export default function MobilePage({ children, onBack, onSwipeLeft, priority = B
     stack.current?.style.removeProperty("--phone-reveal");
     if (gesture?.direction === "members") {
       pullMembers(0);
-      if (commit && !hasBackLayer()) onSwipeLeft?.();
+      if (commit && !blocked()) onSwipeLeft?.();
       return;
     }
     if (!gesture?.distance) return;
     page.style.transform = "";
-    if (commit && !hasBackLayer()) {
+    if (commit && !blocked()) {
       onBack();
     } else if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       page.animate?.([{ transform: "translateX(" + gesture.distance + "px)" }, { transform: "none" }], {
@@ -51,13 +54,13 @@ export default function MobilePage({ children, onBack, onSwipeLeft, priority = B
     const page = e.currentTarget;
     if (drag.current) finish(page, false);
     const target = e.target;
-    if (e.touches.length !== 1 || hasBackLayer() || !(target instanceof Element) || !page.contains(target)
+    if (e.touches.length !== 1 || blocked() || !(target instanceof Element) || !page.contains(target)
       || target.closest('input, textarea, select, [contenteditable], [role="slider"]')) return;
     const { clientX: x, clientY: y } = e.touches[0];
     const { left, width } = page.getBoundingClientRect();
     const edge = x - left <= 24;
     if (getCapacitorPlatform() === "android" && edge) return;
-    if (onSwipeLeft || (edge && width > 0)) {
+    if (swipeBackAnywhere || onSwipeLeft || (edge && width > 0)) {
       drag.current = { x, y, width: width || window.innerWidth, distance: 0 };
     }
   }
@@ -65,7 +68,7 @@ export default function MobilePage({ children, onBack, onSwipeLeft, priority = B
   function move(e: TouchEvent<HTMLDivElement>) {
     const d = drag.current;
     if (!d) return;
-    if (e.touches.length !== 1 || hasBackLayer() || e.currentTarget.closest("[inert]")) return finish(e.currentTarget, false);
+    if (e.touches.length !== 1 || blocked() || e.currentTarget.closest("[inert]")) return finish(e.currentTarget, false);
     const dx = e.touches[0].clientX - d.x;
     const dy = Math.abs(e.touches[0].clientY - d.y);
     if (!d.direction) {
@@ -93,7 +96,7 @@ export default function MobilePage({ children, onBack, onSwipeLeft, priority = B
       onTouchEnd={(e) => {
         const d = drag.current;
         if (!d) return;
-        const threshold = onSwipeLeft ? Math.min(88, d.width * 0.24) : d.width * 0.3;
+        const threshold = onSwipeLeft || swipeBackAnywhere ? Math.min(88, d.width * 0.24) : d.width * 0.3;
         finish(e.currentTarget, !e.currentTarget.closest("[inert]") && d.distance >= threshold);
       }}
       onTouchCancel={(e) => finish(e.currentTarget, false)}

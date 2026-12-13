@@ -92,7 +92,8 @@ type DMCoreState = {
   fetchMessages: (channelId: string) => Promise<void>;
   fetchOlderMessages: (channelId: string) => Promise<void>;
   /** Re-fetch the newest page and fold it in — recovers messages a dead socket never delivered */
-  resyncChannel: (channelId: string) => Promise<void>;
+  /** Only ids confirmed by the newest page, excluding older local scrollback. */
+  resyncChannel: (channelId: string) => Promise<string[] | undefined>;
   /** Same contract as messageStore.sendMessage: true once queued, false only when refused up front. */
   sendMessage: (channelId: string, content: string, files?: File[], replyToId?: string, upload?: UploadOptions) => Promise<boolean>;
   /**
@@ -413,6 +414,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   },
 
   resyncChannel: async (channelId) => {
+    const owner = useAuthStore.getState().user?.id;
     const generation = cacheGeneration;
     const held = get().messagesByChannel[channelId]?.length ?? 0;
     const res = await dmApi.getDMMessages(channelId, undefined, resyncLimit(held));
@@ -434,7 +436,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
 
     // Keys changed mid-flight — the page would win on id and undo the refill. Same guard as
     // messageStore.resyncChannel.
-    if (generation !== cacheGeneration) return;
+    if (generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
     staleChannels.delete(channelId);
 
     reportNewestReceived(channelId, page);
@@ -450,6 +452,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
         },
       };
     });
+    return page.map((message) => message.id);
   },
 
   fetchOlderMessages: async (channelId) => {
