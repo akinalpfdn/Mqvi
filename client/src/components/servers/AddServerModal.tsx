@@ -13,12 +13,13 @@ import type { CreateServerRequest } from "../../types";
 
 type AddServerModalProps = {
   onClose: () => void;
+  onEntered?: (id: string) => void;
 };
 
 type View = "choice" | "create" | "join";
 type HostType = "mqvi_hosted" | "self_hosted";
 
-function AddServerModal({ onClose }: AddServerModalProps) {
+function AddServerModal({ onClose, onEntered }: AddServerModalProps) {
   const { t } = useTranslation("servers");
   const { t: tCommon } = useTranslation("common");
   const createServer = useServerStore((s) => s.createServer);
@@ -42,7 +43,7 @@ function AddServerModal({ onClose }: AddServerModalProps) {
   const [isJoining, setIsJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
 
-  const overlayRef = useRef<HTMLDivElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const inviteInputRef = useRef<HTMLInputElement>(null);
 
@@ -56,7 +57,7 @@ function AddServerModal({ onClose }: AddServerModalProps) {
   }, [view, createStep]);
 
   function handleOverlayClick(e: React.MouseEvent) {
-    if (e.target === overlayRef.current) {
+    if (e.target === e.currentTarget) {
       onClose();
     }
   }
@@ -113,12 +114,14 @@ function AddServerModal({ onClose }: AddServerModalProps) {
       req.livekit_secret = livekitSecret.trim();
     }
 
-    const result = await createServer(req);
+    const form = modalRef.current;
+    const result = await createServer(req, !onEntered);
     setIsCreating(false);
+    if (!form?.isConnected) return;
 
     if (result.server) {
       addToast("success", t("serverCreated"));
-      // createServer sets activeServerId + activeServer atomically; AppLayout handles cascade refetch.
+      onEntered?.(result.server.id);
       onClose();
     } else {
       // Backend returns the stable code "max_servers_reached" when the
@@ -143,12 +146,14 @@ function AddServerModal({ onClose }: AddServerModalProps) {
     setIsJoining(true);
     setJoinError(null);
 
-    const outcome = await joinServer(inviteCode.trim());
+    const form = modalRef.current;
+    const outcome = await joinServer(inviteCode.trim(), !onEntered);
     setIsJoining(false);
+    if (!form?.isConnected) return;
 
     if (outcome.status === "joined") {
       addToast("success", t("serverJoined"));
-      // joinServer sets activeServerId + activeServer atomically.
+      onEntered?.(outcome.server.id);
       onClose();
     } else if (outcome.status === "pending") {
       // Approval-required server — request queued, admin must approve.
@@ -183,17 +188,15 @@ function AddServerModal({ onClose }: AddServerModalProps) {
 
   // ─── Render ───
 
+  const title = t(view === "choice" ? "addServer" : view === "create" ? "createServer" : "joinServer");
   return createPortal(
-    <div className="add-server-overlay" ref={overlayRef} onClick={handleOverlayClick}>
-      <div className="add-server-modal">
+    <div className={onEntered ? "add-server-overlay phone-add-server" : "add-server-overlay"}
+      data-view={view} onClick={handleOverlayClick}>
+      <div ref={modalRef} key={onEntered ? view : undefined} className="add-server-modal" role="dialog" aria-modal="true" aria-label={title}>
         {/* Header */}
         <div className="add-server-header">
-          <h2 className="add-server-title">
-            {view === "choice" && t("addServer")}
-            {view === "create" && t("createServer")}
-            {view === "join" && t("joinServer")}
-          </h2>
-          <button className="add-server-close" onClick={onClose}>
+          <h2 className="add-server-title">{title}</h2>
+          <button className="add-server-close" aria-label={tCommon("close")} onClick={onClose}>
             &#x2715;
           </button>
         </div>
@@ -384,7 +387,7 @@ function AddServerModal({ onClose }: AddServerModalProps) {
                   className="add-server-input"
                 />
                 {joinError && (
-                  <p style={{ color: "var(--red)", fontSize: 13, marginTop: 6 }}>
+                  <p className="add-server-error" role="alert">
                     {joinError}
                   </p>
                 )}

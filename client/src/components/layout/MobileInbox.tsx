@@ -1,3 +1,4 @@
+import { searchKey } from "../../utils/mobileSearch";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
@@ -23,18 +24,14 @@ type InboxActions = {
   onMenu: (event: MouseEvent, channel: DMChannelWithUser) => void;
 };
 
-function searchKey(text: string) {
-  return text.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "").replaceAll("ı", "i").trim();
-}
-
-function InboxSearch({ query, onChange }: { query: string; onChange: (value: string) => void }) {
+export function InboxSearch({ query, onChange, label }: { query: string; label?: string; onChange: (value: string) => void }) {
   const { t } = useTranslation("dm");
   return (
     <label className="inbox-search">
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="10.5" cy="10.5" r="7.5" /><path d="m16 16 5 5" />
       </svg>
-      <input type="search" aria-label={t("searchChats")} placeholder={t("searchChats")}
+      <input type="search" aria-label={label ?? t("searchChats")} placeholder={label ?? t("searchChats")}
         autoComplete="off" value={query} onChange={(event) => onChange(event.target.value)} />
     </label>
   );

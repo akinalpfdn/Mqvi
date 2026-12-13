@@ -34,6 +34,7 @@ import EmojiPicker from "../shared/EmojiPicker";
 import FriendsSection from "./FriendsSection";
 import DMSection from "./DMSection";
 import ServerList from "./ServerList";
+import { openMobileServer } from "../../stores/shared/mobileServer";
 import CategoryItem from "./CategoryItem";
 import ChannelItem from "./ChannelItem";
 import VoiceParticipantList from "./VoiceParticipantList";
@@ -225,7 +226,8 @@ function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: Chan
   } | null>(null);
 
   // ─── Create Channel/Category Modal State ───
-  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [createServerId, setCreateServerId] = useState<string | null>(null);
+  if (createServerId && createServerId !== activeServerId) setCreateServerId(null);
   const [createModalMode, setCreateModalMode] = useState<"category" | "channel" | undefined>(undefined);
   const [createModalCategoryId, setCreateModalCategoryId] = useState<string | undefined>(undefined);
 
@@ -354,7 +356,7 @@ function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: Chan
     dragCategoryIdRef.current = categoryId;
   }
 
-  function handleDragOver(e: React.DragEvent, channelId: string, _categoryId: string) {
+  function handleDragOver(e: React.DragEvent, channelId: string) {
     // Ignore self-drag
     if (dragChannelIdRef.current === channelId) {
       e.preventDefault();
@@ -542,8 +544,7 @@ function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: Chan
   function handleChannelDragOver(
     e: React.DragEvent,
     channelId: string,
-    channelType: string,
-    categoryId: string
+    channelType: string
   ) {
     if (dragVoiceUserIdRef.current) {
       // Block drop on non-voice, same channel, or channel where mover lacks ConnectVoice
@@ -553,7 +554,7 @@ function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: Chan
       setVoiceDropTargetId(channelId);
       return;
     }
-    handleDragOver(e, channelId, categoryId);
+    handleDragOver(e, channelId);
   }
 
   // Filter out false leave events when cursor moves between child elements
@@ -754,7 +755,7 @@ function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: Chan
         onCreateChannel={() => {
           setCreateModalMode(undefined);
           setCreateModalCategoryId(undefined);
-          setShowCreateModal(true);
+          setCreateServerId(activeServerId);
         }}
         onInviteServer={(serverId, serverName) => setInviteTarget({ serverId, serverName })}
         onMuteServer={(serverId, x, y) => setMutePicker({ serverId, x, y })}
@@ -791,7 +792,7 @@ function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: Chan
                         onCreateChannel={() => {
                           setCreateModalMode("channel");
                           setCreateModalCategoryId(catId);
-                          setShowCreateModal(true);
+                          setCreateServerId(activeServerId);
                         }}
                         catDropClass={catDropClass}
                         onCatDragStart={(e) => handleCatDragStart(e, catId)}
@@ -844,13 +845,12 @@ function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: Chan
                         dropPos={dropIndicator?.channelId === ch.id ? dropIndicator.position : null}
                         onClick={() => {
                           if (isVoiceLocked) return;
-                          isText
-                            ? handleTextChannelClick(ch.id, ch.name)
-                            : handleVoiceChannelClick(ch.id, ch.name);
+                          if (isText) handleTextChannelClick(ch.id, ch.name);
+                          else handleVoiceChannelClick(ch.id, ch.name);
                         }}
                         onContextMenu={(e) => handleChannelContextMenu(e, ch)}
                         onDragStart={() => handleDragStart(ch.id, cg.category.id)}
-                        onDragOver={(e) => handleChannelDragOver(e, ch.id, ch.type, cg.category.id)}
+                        onDragOver={(e) => handleChannelDragOver(e, ch.id, ch.type)}
                         onDragLeave={handleChannelDragLeave}
                         onDrop={(e) => handleChannelDrop(e, ch.id, cg.category.id)}
                         onDragEnd={handleDragEnd}
@@ -889,6 +889,7 @@ function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: Chan
       {/* Add Server Modal */}
       {showAddServer && (
         <AddServerModal
+          onEntered={serversOnly ? openMobileServer : undefined}
           onClose={() => setShowAddServer(false)}
         />
       )}
@@ -903,8 +904,9 @@ function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: Chan
       )}
 
       {/* Mute Duration Picker */}
-      {mutePicker && (
+      {mutePicker && servers.some((s) => s.id === mutePicker.serverId) && (
         <MuteDurationPicker
+          phone={serversOnly}
           serverId={mutePicker.serverId}
           x={mutePicker.x}
           y={mutePicker.y}
@@ -913,7 +915,7 @@ function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: Chan
       )}
 
       {/* Invite Friends Modal */}
-      {inviteTarget && (
+      {inviteTarget && servers.some((s) => s.id === inviteTarget.serverId) && (
         <InviteFriendsModal
           serverId={inviteTarget.serverId}
           serverName={inviteTarget.serverName}
@@ -934,9 +936,9 @@ function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: Chan
       )}
 
       {/* Create Channel/Category Modal */}
-      {showCreateModal && (
+      {createServerId && createServerId === activeServerId && canManageChannels && (
         <CreateChannelModal
-          onClose={() => setShowCreateModal(false)}
+          onClose={() => setCreateServerId(null)}
           defaultMode={createModalMode}
           defaultCategoryId={createModalCategoryId}
         />

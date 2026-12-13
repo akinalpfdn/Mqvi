@@ -19,6 +19,8 @@ type ChannelState = {
   categoriesByServer: Record<string, CategoryWithChannels[]>;
   selectedChannelId: string | null;
   isLoading: boolean;
+  failedServerId: string | null;
+  treeRequests: Record<string, symbol>;
   mutedChannelIds: Set<string>;
 
   // ─── Actions ───
@@ -84,6 +86,8 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
   categoriesByServer: {},
   selectedChannelId: null,
   isLoading: false,
+  failedServerId: null,
+  treeRequests: {},
   mutedChannelIds: new Set<string>(),
 
   fetchChannels: async (target) => {
@@ -92,11 +96,16 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
 
     // Only show the loading state when there's nothing cached to paint — a background
     // revalidation must not blank a tree we're already showing from cache.
-    if (useServerStore.getState().activeServerId === serverId) {
-      set({ isLoading: get().categories.length === 0 });
-    }
+    const request = Symbol();
+    set((s) => ({
+      treeRequests: { ...s.treeRequests, [serverId]: request },
+      ...(useServerStore.getState().activeServerId === serverId
+        ? { isLoading: s.categories.length === 0, failedServerId: null } : {}),
+    }));
 
     const res = await channelApi.getChannels(serverId);
+    // A -> B -> A, cache eviction and logout can all retire a still pending request.
+    if (get().treeRequests[serverId] !== request) return;
     if (res.success && res.data) {
       const state = get();
       let selectedChannelId = state.selectedChannelId;
@@ -118,8 +127,15 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
         categoriesByServer: { ...state.categoriesByServer, [serverId]: res.data },
         ...(stillActive ? { categories: res.data, isLoading: false, selectedChannelId } : {}),
       });
-    } else if (useServerStore.getState().activeServerId === serverId) {
-      set({ isLoading: false });
+    } else {
+      const denied = res.httpStatus === 403 || res.httpStatus === 404;
+      if (denied) get().evictServerCache(serverId);
+      if (useServerStore.getState().activeServerId === serverId) {
+        set({
+          isLoading: false, failedServerId: serverId,
+          ...(denied ? { categories: [], selectedChannelId: null } : {}),
+        });
+      }
     }
   },
 
@@ -483,6 +499,7 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
     set({
       categoriesByServer: cache,
       categories: next,
+      failedServerId: null,
       selectedChannelId: null,
       isLoading: next.length === 0,
     });
@@ -491,19 +508,20 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
   hydrateFromCache: () => {
     const serverId = useServerStore.getState().activeServerId;
     const cached = serverId ? (get().categoriesByServer[serverId] ?? []) : [];
-    set({ categories: cached, selectedChannelId: null, isLoading: cached.length === 0 });
+    set({ categories: cached, failedServerId: null, selectedChannelId: null, isLoading: cached.length === 0 });
   },
 
   evictServerCache: (serverId) => {
     set((state) => {
-      if (!(serverId in state.categoriesByServer)) return state;
       const next = { ...state.categoriesByServer };
+      const requests = { ...state.treeRequests };
       delete next[serverId];
-      return { categoriesByServer: next };
+      delete requests[serverId];
+      return { categoriesByServer: next, treeRequests: requests };
     });
   },
 
   clearForServerSwitch: () => {
-    set({ categories: [], selectedChannelId: null, isLoading: false });
+    set({ categories: [], failedServerId: null, selectedChannelId: null, isLoading: false });
   },
 }));

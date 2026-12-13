@@ -1,26 +1,30 @@
 import { useBackHandler } from "../../hooks/useBackHandler";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useUIStore } from "../../stores/uiStore";
-import { useServerStore, toServerListItem } from "../../stores/serverStore";
+import { openMobileServer } from "../../stores/shared/mobileServer";
+import { useServerStore } from "../../stores/serverStore";
 import { useToastStore } from "../../stores/toastStore";
 import { useDiscovery } from "../../hooks/useDiscovery";
 import { joinPublicServer, type PublicServerListItem } from "../../api/discovery";
 import { SERVER_CATEGORIES, categoryLabelKey } from "../../constants/serverCategories";
+import { InboxSearch } from "../layout/MobileInbox";
+import MobilePage from "../layout/MobilePage";
 import DiscoveryServerCard, { type JoinStatus } from "./DiscoveryServerCard";
 import ReportServerModal from "./ReportServerModal";
 
-function DiscoveryOverlay() {
+function DiscoveryOverlay({ phone = false }: { phone?: boolean }) {
   const { t } = useTranslation("discovery");
   const { t: tSettings } = useTranslation("settings");
   const closeDiscovery = useUIStore((s) => s.closeDiscovery);
-  useBackHandler(closeDiscovery);
+  useBackHandler(closeDiscovery, !phone);
   const addToast = useToastStore((s) => s.addToast);
 
   const {
     category,
     setCategory,
+    queryKey,
     searchInput,
     setSearchInput,
     page,
@@ -30,19 +34,26 @@ function DiscoveryOverlay() {
     featured,
     loading,
     showFeatured,
+    failed,
+    retry,
   } = useDiscovery();
 
+  const overlay = useRef<HTMLDivElement>(null);
   const [joinStatus, setJoinStatus] = useState<Record<string, JoinStatus>>({});
   const [reportTarget, setReportTarget] = useState<PublicServerListItem | null>(null);
 
-  // Close on Escape.
+  useBackHandler(() => setReportTarget(null), !!reportTarget);
+
+  // Close only the topmost surface.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") closeDiscovery();
+      if (e.key !== "Escape") return;
+      if (reportTarget) setReportTarget(null);
+      else closeDiscovery();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [closeDiscovery]);
+  }, [closeDiscovery, reportTarget]);
 
   async function handleJoin(item: PublicServerListItem) {
     if (joinStatus[item.id] || item.is_member) return;
@@ -57,13 +68,10 @@ function DiscoveryOverlay() {
       }
       const server = res.data.server;
       if (server) {
-        const store = useServerStore.getState();
-        if (!store.servers.some((s) => s.id === server.id)) {
-          useServerStore.setState((state) => ({
-            servers: [...state.servers, toServerListItem(server)],
-          }));
-        }
-        useServerStore.setState({ activeServerId: server.id, activeServer: server });
+        const visible = !!overlay.current?.isConnected && useUIStore.getState().discoveryOpen;
+        useServerStore.getState().acceptMembership(server, !phone && visible);
+        if (!visible) return;
+        if (phone) openMobileServer(server.id);
         addToast("success", t("joined"));
         closeDiscovery();
         return;
@@ -91,37 +99,51 @@ function DiscoveryOverlay() {
     </div>
   );
 
-  return createPortal(
-    <div className="disc-overlay">
-      {/* Header */}
-      <div className="disc-header">
-        <div className="disc-header-top">
-          <h1 className="disc-title">{t("title")}</h1>
-          <button className="disc-close" onClick={closeDiscovery} title={t("close")}>
-            &#x2715;
-          </button>
+  const content = (
+    <div ref={overlay} className={phone ? "phone-discovery" : "disc-overlay"}>
+      {phone ? (
+        <>
+          <header className="phone-header panel-tab-bar mobile">
+            <button className="panel-tab-nav-btn" aria-label={t("common:back")} onClick={closeDiscovery}>
+              <svg width="24" height="24" viewBox="0 0 24 24" strokeWidth="2" aria-hidden="true">
+                <path d="m15 5-7 7 7 7" />
+              </svg>
+            </button>
+            <h1 className="panel-tab-title"><span className="panel-tab-title-label">{t("servers:discover")}</span></h1>
+          </header>
+          <InboxSearch query={searchInput} onChange={setSearchInput} label={t("searchPlaceholder")} />
+        </>
+      ) : (
+        <div className="disc-header">
+          <div className="disc-header-top">
+            <h1 className="disc-title">{t("title")}</h1>
+            <button className="disc-close" onClick={closeDiscovery} title={t("close")}>
+              &#x2715;
+            </button>
+          </div>
+          <p className="disc-subtitle">{t("subtitle")}</p>
+          <div className="disc-search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="11" cy="11" r="7" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder={t("searchPlaceholder")}
+              className="disc-search-input"
+              autoFocus
+            />
+          </div>
         </div>
-        <p className="disc-subtitle">{t("subtitle")}</p>
-        <div className="disc-search">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="11" cy="11" r="7" />
-            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
-          <input
-            type="text"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder={t("searchPlaceholder")}
-            className="disc-search-input"
-            autoFocus
-          />
-        </div>
-      </div>
+      )}
 
       {/* Category tabs */}
       <div className="disc-tabs">
         <button
           className={`disc-tab${category === "" ? " active" : ""}`}
+          aria-pressed={category === ""}
           onClick={() => setCategory("")}
         >
           {t("allCategories")}
@@ -130,6 +152,7 @@ function DiscoveryOverlay() {
           <button
             key={c}
             className={`disc-tab${category === c ? " active" : ""}`}
+            aria-pressed={category === c}
             onClick={() => setCategory(c)}
           >
             {tSettings(categoryLabelKey(c))}
@@ -138,7 +161,7 @@ function DiscoveryOverlay() {
       </div>
 
       {/* Content */}
-      <div className="disc-content">
+      <div className="disc-content" key={phone ? queryKey : undefined}>
         {showFeatured && featured.length > 0 && (
           <section className="disc-section">
             <h2 className="disc-section-title">{t("featured")}</h2>
@@ -151,7 +174,11 @@ function DiscoveryOverlay() {
             <h2 className="disc-section-title">{t("allServers")}</h2>
           )}
 
-          {loading && items.length === 0 ? (
+          {failed ? (
+            <div className="disc-empty" role="alert">
+              <button className="disc-page-btn" onClick={retry}>{t("retryDirectory")}</button>
+            </div>
+          ) : loading && items.length === 0 ? (
             <p className="disc-empty">{t("loading", { ns: "common" })}</p>
           ) : items.length === 0 ? (
             <p className="disc-empty">{t("empty")}</p>
@@ -189,9 +216,12 @@ function DiscoveryOverlay() {
           onClose={() => setReportTarget(null)}
         />
       )}
-    </div>,
-    document.body
+    </div>
   );
+
+  return phone
+    ? <MobilePage onBack={closeDiscovery}>{content}</MobilePage>
+    : createPortal(content, document.body);
 }
 
 export default DiscoveryOverlay;

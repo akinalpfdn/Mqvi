@@ -151,6 +151,7 @@
 /* Keep the existing glass and safe-area handling on the composer. */
 .phone-composer .input-box {
   border-radius: 26px;
+  box-shadow: var(--panel-inset);
   padding: 3px;
 }
 .phone-composer .reply-bar + .input-box { border-radius: 0 0 24px 24px; }

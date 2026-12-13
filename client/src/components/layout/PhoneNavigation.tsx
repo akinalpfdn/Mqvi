@@ -4,7 +4,7 @@ import { hasBackLayer } from "../../utils/backStack";
 import { useSwipePager } from "../../hooks/useSwipePager";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useAppFocusStore } from "../../stores/appFocusStore";
-import { useChannelStore } from "../../stores/channelStore";
+import { useServerUnreadTotals } from "../../hooks/useServerUnreadTotals";
 import { useDMStore } from "../../stores/dmStore";
 import { useFriendStore } from "../../stores/friendStore";
 import { useMessageStore } from "../../stores/messageStore";
@@ -13,6 +13,7 @@ import { useProfileCardStore } from "../../stores/profileCardStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useUIStore } from "../../stores/uiStore";
+import DiscoveryOverlay from "../discovery/DiscoveryOverlay";
 import FriendsView from "../friends/FriendsView";
 import SettingsNav from "../settings/SettingsNav";
 import BlurWarmup from "./BlurWarmup";
@@ -41,13 +42,10 @@ function RootBar({ labels, select }: { labels: Record<MobileRoot, string>; selec
   const chats = useDMStore((s) => s.channels.reduce((sum, dm) =>
     sum + (dm.is_muted ? 0 : s.dmUnreadCounts[dm.id] ?? 0), 0));
   const friends = useFriendStore((s) => s.incoming.length);
-  const mutedChannels = useChannelStore((s) => s.mutedChannelIds);
-  const mutedServers = useServerStore((s) => s.mutedServerIds);
-  const servers = useReadStateStore((s) => Object.entries(s.unreadCounts).reduce((sum, [id, count]) =>
-    sum + (mutedChannels.has(id) || mutedServers.has(s.channelServerMap[id]) ? 0 : count), 0));
+  const { total: servers } = useServerUnreadTotals();
   const badges = { chats, servers, friends, settings: 0 };
   return (
-    <nav className="phone-nav app-panel" aria-label={t("mobileNavigation")}>
+    <nav className="phone-nav" aria-label={t("mobileNavigation")}>
       {roots.map(({ id, path, tour }, index) => (
         <button key={id} data-tour={tour} aria-current={id === root ? "page" : undefined} onClick={() => select(index)}>
           <span className="phone-nav-icon">
@@ -79,6 +77,7 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
   const root = useMobileStore((s) => s.root);
   const serverId = useMobileStore((s) => s.serverPageId);
   const serverOpen = useServerStore((s) => !!serverId && s.activeServerId === serverId && s.servers.some((srv) => srv.id === serverId));
+  const discovery = useUIStore((s) => s.discoveryOpen);
   const rightOpen = useMobileStore((s) => s.rightDrawerOpen);
   const closeRight = useMobileStore((s) => s.closeRightDrawer);
   const layout = useUIStore((s) => s.layout);
@@ -87,18 +86,20 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
     return panel?.tabs.find((item) => item.id === panel.activeTabId);
   });
   const back = useUIStore((s) => s.backFromMobileTab);
-  const search = useUIStore((s) => s.toggleQuickSwitcher);
   const index = roots.findIndex((item) => item.id === root);
   const showRoot = useMobileStore((s) => s.showRoot);
   const { track, neighbor, select, handlers } = useSwipePager(
-    index, roots.length, !tab && !serverOpen && !rightOpen, (next) => showRoot(roots[next].id), hasBackLayer,
+    index, roots.length, !tab && !discovery && !serverOpen && !rightOpen, (next) => showRoot(roots[next].id), hasBackLayer,
   );
   useBackHandler(closeRight, rightOpen);
   useReadVisibleChannel(tab?.type === "text" ? tab.channelId : undefined);
 
   // A profile in the members drawer can open a conversation without a list click.
   useLayoutEffect(() => {
-    if (tab?.id) closeRight();
+    if (tab?.id) {
+      closeRight();
+      useUIStore.getState().closeDiscovery();
+    }
   }, [tab?.id, closeRight]);
 
   useEffect(() => {
@@ -113,7 +114,7 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
         <OngoingCallBar onToggleMute={sidebarProps.onToggleMute} onDisconnect={sidebarProps.onDisconnect} />
         <div className="phone-stack">
           {/* Keep the originating list mounted beneath a detail to preserve its scroll and filters. */}
-          <div className="phone-home" inert={!!tab} aria-hidden={!!tab}>
+          <div className="phone-home" inert={!!tab || discovery} aria-hidden={!!tab || discovery}>
             <div className="phone-pager">
               <div className="phone-track" ref={track} {...handlers}>
                 {roots.map(({ id }, position) => {
@@ -122,17 +123,10 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
                   return (
                     <div className="phone-content" key={id} data-side={Math.sign(position - index)}
                       inert={preview} aria-hidden={preview}>
-                      <header className="phone-header panel-tab-bar mobile" inert={serverOpen}>
+                      {id !== "servers" && <header className="phone-header panel-tab-bar mobile">
                         <h1 className="panel-tab-title"><span className="panel-tab-title-label">{labels[id]}</span></h1>
                         {id === "chats" && !tab && <NewChatButton />}
-                        {id === "servers" && (
-                          <button className="panel-tab-nav-btn" aria-label={t("search")} onClick={search}>
-                            <svg viewBox="0 0 24 24" strokeWidth="2" aria-hidden="true">
-                              <circle cx="10.5" cy="10.5" r="7.5" /><path d="m16 16 5 5" />
-                            </svg>
-                          </button>
-                        )}
-                      </header>
+                      </header>}
                       {id === "chats" && (
                         <DMSection standalone onShowUserCard={(user, top, left) => useProfileCardStore.setState({ target: { user, top, left } })} />
                       )}
@@ -149,6 +143,7 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
             </div>
             {!serverOpen && <RootBar labels={labels} select={select} />}
           </div>
+          {discovery && !tab && <DiscoveryOverlay phone />}
           {tab && (
             <MobilePage key={tab.id} onBack={() => back(tab.id)}>
               <div className="main-area">

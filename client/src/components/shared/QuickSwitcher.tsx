@@ -21,10 +21,15 @@ type SwitcherItem = {
 };
 
 function QuickSwitcher() {
-  const { t } = useTranslation("common");
   const isOpen = useUIStore((s) => s.quickSwitcherOpen);
+  return isOpen ? <SwitcherDialog /> : null;
+}
+
+function SwitcherDialog() {
+  const { t } = useTranslation("common");
+  const phone = useUIStore((s) => s.singleConversation);
   const closeQuickSwitcher = useUIStore((s) => s.closeQuickSwitcher);
-  useBackHandler(closeQuickSwitcher, isOpen);
+  useBackHandler(closeQuickSwitcher);
   const openTab = useUIStore((s) => s.openTab);
   const categories = useChannelStore((s) => s.categories);
   const selectChannel = useChannelStore((s) => s.selectChannel);
@@ -34,17 +39,13 @@ function QuickSwitcher() {
   const selectDM = useDMStore((s) => s.selectDM);
 
   const [query, setQuery] = useState("");
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [cursor, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Reset state and focus input when opened
   useEffect(() => {
-    if (isOpen) {
-      setQuery("");
-      setSelectedIndex(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
-  }, [isOpen]);
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   // Merge all searchable items into a flat list
   const allItems = useMemo((): SwitcherItem[] => {
@@ -76,12 +77,8 @@ function QuickSwitcher() {
     );
   }, [allItems, query]);
 
-  // Clamp selectedIndex to filtered range
-  useEffect(() => {
-    if (selectedIndex >= filtered.length) {
-      setSelectedIndex(Math.max(0, filtered.length - 1));
-    }
-  }, [filtered.length, selectedIndex]);
+  const lastIndex = Math.max(0, filtered.length - 1);
+  const selectedIndex = Math.min(cursor, lastIndex);
 
   /** Navigate to selected item */
   function handleSelect(item: SwitcherItem) {
@@ -109,11 +106,11 @@ function QuickSwitcher() {
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
-        setSelectedIndex((prev) => Math.min(prev + 1, filtered.length - 1));
+        setSelectedIndex(Math.min(selectedIndex + 1, lastIndex));
         break;
       case "ArrowUp":
         e.preventDefault();
-        setSelectedIndex((prev) => Math.max(prev - 1, 0));
+        setSelectedIndex(Math.max(selectedIndex - 1, 0));
         break;
       case "Enter":
         e.preventDefault();
@@ -128,11 +125,9 @@ function QuickSwitcher() {
     }
   }
 
-  if (!isOpen) return null;
-
   return (
-    <div className="quick-switcher-overlay" onClick={closeQuickSwitcher}>
-      <div className="quick-switcher" onClick={(e) => e.stopPropagation()}>
+    <div className={phone ? "quick-switcher-overlay phone-switcher" : "quick-switcher-overlay"} onClick={closeQuickSwitcher}>
+      <div className="quick-switcher" role="dialog" aria-modal="true" aria-label={t("quickSwitcher")} onClick={(e) => e.stopPropagation()}>
         {/* Search input */}
         <input
           ref={inputRef}
@@ -144,8 +139,15 @@ function QuickSwitcher() {
             setSelectedIndex(0);
           }}
           onKeyDown={handleKeyDown}
+          aria-label={t("quickSwitcherPlaceholder")}
           placeholder={t("quickSwitcherPlaceholder")}
         />
+
+        {phone && <button className="qs-close" aria-label={t("close")} onClick={closeQuickSwitcher}>
+          <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="m6 6 12 12M6 18 18 6" />
+          </svg>
+        </button>}
 
         {/* Results */}
         <div className="qs-results">
@@ -176,11 +178,11 @@ function QuickSwitcher() {
         </div>
 
         {/* Keyboard hints */}
-        <div className="qs-footer">
+        {!phone && <div className="qs-footer">
           <span>↑↓ {t("search")}</span>
           <span>↵ {t("confirm")}</span>
           <span>esc {t("close")}</span>
-        </div>
+        </div>}
       </div>
     </div>
   );

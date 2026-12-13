@@ -13,6 +13,7 @@ type RoleState = {
   /** Currently selected role ID (being edited in settings) */
   selectedRoleId: string | null;
   loadingServers: Set<string>;
+  requests: Record<string, symbol>;
 
   // ─── Selectors ───
   getRolesForServer: (serverId: string) => Role[];
@@ -47,13 +48,11 @@ type RoleState = {
 /** Stable empty ref */
 const EMPTY_ROLES: Role[] = [];
 
-/** Tracks in-flight fetches */
-const fetchingServers = new Set<string>();
-
 export const useRoleStore = create<RoleState>((set, get) => ({
   rolesByServer: {},
   selectedRoleId: null,
   loadingServers: new Set(),
+  requests: {},
 
   // ─── Selectors ───
 
@@ -66,16 +65,17 @@ export const useRoleStore = create<RoleState>((set, get) => ({
   fetchRoles: async (explicitServerId?) => {
     const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
     if (!serverId) return;
-    if (fetchingServers.has(serverId)) return;
+    if (get().loadingServers.has(serverId)) return;
 
-    fetchingServers.add(serverId);
+    const request = Symbol();
     set((state) => ({
       loadingServers: new Set([...state.loadingServers, serverId]),
+      requests: { ...state.requests, [serverId]: request },
     }));
 
     const res = await roleApi.getRoles(serverId);
 
-    fetchingServers.delete(serverId);
+    if (get().requests[serverId] !== request) return;
 
     if (res.data) {
       const sorted = [...res.data].sort((a, b) => b.position - a.position);
@@ -262,8 +262,13 @@ export const useRoleStore = create<RoleState>((set, get) => ({
 
   clearServer: (serverId) => {
     set((state) => {
-      const { [serverId]: _, ...rest } = state.rolesByServer;
-      return { rolesByServer: rest };
+      const requests = { ...state.requests };
+      const loadingServers = new Set(state.loadingServers);
+      delete requests[serverId];
+      loadingServers.delete(serverId);
+      const rest = { ...state.rolesByServer };
+      delete rest[serverId];
+      return { rolesByServer: rest, requests, loadingServers };
     });
   },
 }));

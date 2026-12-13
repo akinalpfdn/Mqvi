@@ -1,6 +1,7 @@
 /** MuteDurationPicker — Portal popover for server mute duration selection. */
 
 import { useEffect, useRef } from "react";
+import MobileBottomSheet from "../shared/MobileBottomSheet";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useServerStore } from "../../stores/serverStore";
@@ -8,6 +9,7 @@ import { useToastStore } from "../../stores/toastStore";
 import { layoutSize } from "../../utils/layoutSize";
 
 type MuteDurationPickerProps = {
+  phone?: boolean;
   serverId: string;
   x: number;
   y: number;
@@ -21,7 +23,7 @@ const DURATIONS = [
   { key: "muteForever", value: "forever" },
 ] as const;
 
-function MuteDurationPicker({ serverId, x, y, onClose }: MuteDurationPickerProps) {
+function MuteDurationPicker({ phone, serverId, x, y, onClose }: MuteDurationPickerProps) {
   const { t } = useTranslation("servers");
   const muteServer = useServerStore((s) => s.muteServer);
   const addToast = useToastStore((s) => s.addToast);
@@ -39,16 +41,17 @@ function MuteDurationPicker({ serverId, x, y, onClose }: MuteDurationPickerProps
       if (e.key === "Escape") onClose();
     }
 
-    requestAnimationFrame(() => {
-      document.addEventListener("mousedown", handleClickOutside);
+    const frame = requestAnimationFrame(() => {
+      if (!phone) document.addEventListener("mousedown", handleClickOutside);
       document.addEventListener("keydown", handleEscape);
     });
 
     return () => {
+      cancelAnimationFrame(frame);
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleEscape);
     };
-  }, [onClose]);
+  }, [onClose, phone]);
 
   // Clamp position to viewport
   useEffect(() => {
@@ -81,21 +84,23 @@ function MuteDurationPicker({ serverId, x, y, onClose }: MuteDurationPickerProps
     onClose();
   }
 
+  const options = DURATIONS.map((d) => (
+    <button key={d.value} className={phone ? "mobile-bs-action" : "mute-picker-btn"}
+      onClick={() => handleSelect(d.value)}>
+      {t(d.key)}
+    </button>
+  ));
+  if (phone) return <MobileBottomSheet isOpen expanded onClose={onClose}>
+    <section role="dialog" aria-label={t("muteServer")}>{options}</section>
+  </MobileBottomSheet>;
+
   return createPortal(
     <div
       ref={menuRef}
       className="mute-picker"
       style={{ left: x, top: y }}
     >
-      {DURATIONS.map((d) => (
-        <button
-          key={d.value}
-          className="mute-picker-btn"
-          onClick={() => handleSelect(d.value)}
-        >
-          {t(d.key)}
-        </button>
-      ))}
+      {options}
     </div>,
     document.body
   );

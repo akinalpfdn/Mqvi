@@ -4265,6 +4265,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .add-server-field { margin-bottom:16px; }
 .add-server-label { display:block;font-size:13px;font-weight:600;color:var(--t1);margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em; }
 .add-server-input { width:100%;padding:10px 12px;border:1px solid var(--input-border);border-radius:6px;background:var(--input-bg);color:var(--t0);font-size:16px;outline:none;transition:border-color .15s; }
+.add-server-error { color:var(--danger);font-size:13px;margin-top:6px; }
 .add-server-input:focus { border-color:var(--primary); }
 .add-server-input::placeholder { color:var(--t3); }
 

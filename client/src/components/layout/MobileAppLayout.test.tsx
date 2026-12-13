@@ -30,6 +30,8 @@ import { useAppFocusStore } from "../../stores/appFocusStore";
 import type { Message } from "../../types";
 import { handleBack, pushBackHandler } from "../../utils/backStack";
 import MobileAppLayout from "./MobileAppLayout";
+import * as directory from "../../api/discovery";
+import navigationStyles from "./PhoneNavigation.css?raw";
 import { useUIStore } from "../../stores/uiStore";
 
 const sidebarProps = {
@@ -222,6 +224,39 @@ describe("phone navigation", () => {
     expect(list.closest(".phone-home")).not.toHaveAttribute("inert");
     go("Chats");
     expect(screen.getByRole("heading", { name: "Chats" })).toBeInTheDocument();
+  });
+
+  it("restores interaction on the same track after discovery, without enabling covered pages", async () => {
+    const list = vi.spyOn(directory, "listPublicServers").mockResolvedValue({ success: true, data: { items: [], total: 0 } });
+    // jsdom can check which rule applies, but cannot simulate Android's stale hit testing.
+    const styles = document.createElement("style");
+    styles.textContent = navigationStyles;
+    document.head.append(styles);
+    try {
+      mount();
+      go("Servers");
+      const discover = screen.getByRole("button", { name: "Discover Servers" });
+      const track = discover.closest(".phone-track")!;
+      const interaction = () => getComputedStyle(track).getPropertyValue("interactivity");
+      for (const exit of ["system", "header"]) {
+        fireEvent.click(discover);
+        await screen.findByText("No servers found.");
+        expect(track.closest("[inert]")).not.toBeNull();
+        expect(interaction()).not.toBe("auto");
+        if (exit === "system") act(() => { handleBack(); });
+        else fireEvent.click(screen.getByRole("button", { name: "Back" }));
+        expect(screen.getByRole("button", { name: "Discover Servers" })).toBe(discover);
+        expect(track.closest("[inert]")).toBeNull();
+        expect(interaction()).toBe("auto");
+      }
+      act(() => useMobileStore.getState().openRightDrawer());
+      expect(interaction()).not.toBe("auto");
+      act(() => { handleBack(); });
+      expect(interaction()).toBe("auto");
+    } finally {
+      styles.remove();
+      list.mockRestore();
+    }
   });
 
   it("opens a server without a chat and handles drawer, conversation and server back in order", () => {

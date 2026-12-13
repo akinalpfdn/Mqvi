@@ -8,6 +8,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
-    css: false,
+    // Allow explicit stylesheet fixtures without injecting application styles in every test.
+    css: { include: [/\.css\?raw$/] },
   },
 });

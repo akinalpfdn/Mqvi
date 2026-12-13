@@ -143,7 +143,7 @@ function AppLayout() {
   const categories = useChannelStore((s) => s.categories);
   const layout = useUIStore((s) => s.layout);
   const openTab = useUIStore((s) => s.openTab);
-  const discoveryOpen = useUIStore((s) => s.discoveryOpen);
+  const discoveryOpen = useUIStore((s) => s.discoveryOpen && !s.singleConversation);
 
   // Prevents duplicate auto-tab-open; reset on server switch
   const autoOpenedRef = useRef(false);

@@ -1,5 +1,9 @@
 {
   "servers": "Sunucular",
+  "viewChannels": "Kanalları gör",
+  "inVoice": "Sesli sohbette {{count}} kişi",
+  "retryChannels": "Kanallar yenilenemedi. Tekrar dene",
+  "unreadMessages": "{{count}} okunmamış mesaj",
   "myServers": "Sunucularım",
   "createServer": "Sunucu Oluştur",
   "joinServer": "Sunucuya Katıl",
