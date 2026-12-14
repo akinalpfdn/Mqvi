@@ -90,3 +90,32 @@ describe("bottom sheet pull to dismiss", () => {
     expect(close).not.toHaveBeenCalled();
   });
 });
+
+it("restores the conversation depth on pull cancellation and releases it on dismissal", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const close = vi.fn();
+  const { unmount } = render(
+    <div className="phone-stack">
+      <div className="phone-page" data-testid="chat" />
+      <MobileBottomSheet liftChat isOpen onClose={close}><button>Reply</button></MobileBottomSheet>
+    </div>
+  );
+  const page = screen.getByTestId("chat");
+  const button = screen.getByText("Reply");
+  const sheet = button.closest<HTMLElement>(".mobile-bottom-sheet")!;
+  const slide = { cancel: vi.fn(), onfinish: null as (() => void) | null };
+  Object.defineProperty(sheet, "offsetHeight", { value: 300 });
+  Object.defineProperty(sheet, "animate", { value: () => slide });
+  const atRest = page.style.scale;
+  pull(button, 40);
+  expect(Number(page.style.scale)).toBeGreaterThan(Number(atRest));
+  fireEvent.touchCancel(button);
+  expect(page.style.scale).toBe(atRest);
+  fireEvent.click(document.querySelector(".mobile-bottom-sheet-backdrop")!);
+  expect(close).not.toHaveBeenCalled();
+  expect(page.style.scale).toBe("1");
+  slide.onfinish?.();
+  expect(close).toHaveBeenCalledOnce();
+  unmount();
+  expect(page.style.scale).toBe("");
+});

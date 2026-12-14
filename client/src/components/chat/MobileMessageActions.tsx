@@ -1,5 +1,6 @@
 /** MobileMessageActions — Bottom sheet with emoji bar + actions. Opens on long-press. */
 
+import MessageDeleteAction from "./MessageDeleteAction";
 import { useTranslation } from "react-i18next";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
 import type { MessageMenu } from "./messageMenu";
@@ -27,12 +28,16 @@ function MobileMessageActions({
   }
 
   return (
-    <MobileBottomSheet isOpen={isOpen} onClose={onClose}>
+    <MobileBottomSheet liftChat isOpen={isOpen} onClose={onClose}>
       {/* Emoji quick-react bar */}
       {onReaction && <div className="mobile-msg-emoji-bar">
-        {QUICK_EMOJIS.map((emoji) => (
+        {QUICK_EMOJIS.map((emoji, i) => (
           <button
             key={emoji}
+            style={{
+              "--spread": `${(2.5 - i) * 28}px`,
+              "--stagger": `${Math.abs(i - 2.5) * 45}ms`,
+            } as React.CSSProperties}
             className="mobile-msg-emoji-btn"
             onClick={() => handleAction(() => onReaction(emoji))}
           >
@@ -94,7 +99,7 @@ function MobileMessageActions({
 
         {/* Delete — owner or canManageMessages */}
         {onDelete && (
-          <button className="mobile-bs-action destructive" onClick={() => handleAction(onDelete)}>
+          <MessageDeleteAction mobile onConfirm={() => handleAction(onDelete)}>
             <span className="mobile-bs-action-icon">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="3 6 5 6 21 6" />
@@ -102,7 +107,7 @@ function MobileMessageActions({
               </svg>
             </span>
             {tCommon("delete")}
-          </button>
+          </MessageDeleteAction>
         )}
 
         {/* Report — other users' messages */}

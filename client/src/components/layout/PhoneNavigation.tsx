@@ -28,6 +28,7 @@ import type { MobileAppLayoutProps } from "./MobileAppLayout";
 import MobileDrawer from "./MobileDrawer";
 import { MemberDrawerPull } from "./memberDrawerPull";
 import MobilePage from "./MobilePage";
+import { MinimizeCall, useCallMotion } from "./useCallMotion";
 import OngoingCallBar from "./OngoingCallBar";
 import SplitPaneContainer from "./SplitPaneContainer";
 import UserBar from "./UserBar";
@@ -155,6 +156,7 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
     const panel = s.panels[s.activePanelId];
     return panel?.tabs.find((item) => item.id === panel.activeTabId);
   });
+  const { stack, minimize, restoring, enteringRoom, enterRoom } = useCallMotion(tab);
   const back = useUIStore((s) => s.backFromMobileTab);
   const index = roots.findIndex((item) => item.id === root);
   const showRoot = useMobileStore((s) => s.showRoot);
@@ -202,8 +204,8 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
         {(rightOpen || peeking) && <MemberList key={activeServerId} phone />}
       </MobileDrawer>
       <div className="app-body" inert={rightOpen}>
-        <OngoingCallBar onToggleMute={sidebarProps.onToggleMute} onDisconnect={sidebarProps.onDisconnect} />
-        <div className="phone-stack">
+        <OngoingCallBar enteringRoom={enteringRoom} onReturn={restoring} onToggleMute={sidebarProps.onToggleMute} onDisconnect={sidebarProps.onDisconnect} />
+        <div className="phone-stack" ref={stack}>
           {/* Keep the originating list mounted beneath a detail to preserve its scroll and filters. */}
           <div className="phone-home" inert={!!tab || discovery} aria-hidden={!!tab || discovery}>
             <div className="phone-pager">
@@ -224,7 +226,7 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
                       )}
                       {id === "servers" && (
                         <MemberDrawerPull.Provider value={pullMembers}>
-                          <ChannelTree serversOnly preview={preview} onJoinVoice={sidebarProps.onJoinVoice} />
+                          <ChannelTree serversOnly preview={preview} onVoiceEntry={enterRoom} onJoinVoice={sidebarProps.onJoinVoice} />
                         </MemberDrawerPull.Provider>
                       )}
                       {id === "friends" && <PhoneFriends preview={preview} />}
@@ -239,11 +241,13 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
           </div>
           {discovery && !tab && <DiscoveryOverlay phone />}
           {tab && accessible && (
-            <MobilePage key={tab.id} onBack={() => back(tab.id)}>
-              <div className="main-area">
-                <SplitPaneContainer node={layout} sendTyping={sendTyping} sendDMTyping={sendDMTyping} />
-              </div>
-            </MobilePage>
+            <MinimizeCall.Provider value={minimize}>
+              <MobilePage key={tab.id} onBack={minimize ?? (() => back(tab.id))}>
+                <div className="main-area">
+                  <SplitPaneContainer node={layout} sendTyping={sendTyping} sendDMTyping={sendDMTyping} />
+                </div>
+              </MobilePage>
+            </MinimizeCall.Provider>
           )}
         </div>
       </div>

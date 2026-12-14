@@ -8,6 +8,7 @@ import type { User } from "../types";
 
 type ProfileCardTarget = {
   user: User;
+  source?: HTMLElement;
   top: number;
   left: number;
 };
@@ -15,12 +16,12 @@ type ProfileCardTarget = {
 type ProfileCardStore = {
   target: ProfileCardTarget | null;
   /** Opens the card beside the clicked avatar. */
-  open: (user: User, anchor: DOMRect) => void;
+  open: (user: User, anchor: DOMRect, source?: HTMLElement) => void;
   close: () => void;
 };
 
 export const useProfileCardStore = create<ProfileCardStore>((set) => ({
   target: null,
-  open: (user, anchor) => set({ target: { user, top: anchor.top, left: anchor.right + 8 } }),
+  open: (user, anchor, source) => set({ target: { user, source, top: anchor.top, left: anchor.right + 8 } }),
   close: () => set({ target: null }),
 }));

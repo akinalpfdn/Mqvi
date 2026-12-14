@@ -63,6 +63,7 @@ type ServerState = {
   joinServer: (inviteCode: string, activate?: boolean) => Promise<JoinOutcome>;
   leaveServer: (serverId: string) => Promise<boolean>;
   deleteServer: (serverId: string) => Promise<boolean>;
+  orderRequest: symbol | null;
   reorderServers: (items: { id: string; position: number }[]) => Promise<boolean>;
 
   // ─── WS Event Handlers ───
@@ -257,26 +258,28 @@ export const useServerStore = create<ServerState>((set, get) => ({
     return false;
   },
 
+  orderRequest: null,
   reorderServers: async (items) => {
-    // Save for rollback
-    const prevServers = get().servers;
+    const { servers, orderRequest } = get();
+    if (orderRequest || items.length !== servers.length) return false;
+    const positions = new Map(items.map((item) => [item.id, item.position]));
+    if (servers.some((s) => !positions.has(s.id))) return false;
+    const sorted = [...servers].sort((a, b) => (positions.get(a.id) ?? 0) - (positions.get(b.id) ?? 0));
+    const request = Symbol();
+    set({ servers: sorted, orderRequest: request });
 
-    // Optimistic update: sort by new positions
-    const positionMap = new Map(items.map((item) => [item.id, item.position]));
-    const sorted = [...prevServers].sort((a, b) => {
-      const posA = positionMap.get(a.id) ?? 9999;
-      const posB = positionMap.get(b.id) ?? 9999;
-      return posA - posB;
-    });
-    set({ servers: sorted });
-
-    const res = await serversApi.reorderServers(items);
-    if (!res.success) {
-      // Rollback
-      set({ servers: prevServers });
+    const result = await serversApi.reorderServers(items).catch(() => null);
+    // Account reset or a newer session owns this list now.
+    if (get().orderRequest !== request) return false;
+    if (!result?.success) {
+      // Restore order only. Keep server updates, new memberships and removals received in flight.
+      const previous = new Map(servers.map((s, i) => [s.id, i]));
+      const current = [...get().servers];
+      current.sort((a, b) => (previous.get(a.id) ?? Infinity) - (previous.get(b.id) ?? Infinity));
+      set({ servers: current, orderRequest: null });
       return false;
     }
-
+    set({ orderRequest: null });
     return true;
   },
 

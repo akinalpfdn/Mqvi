@@ -321,9 +321,9 @@
 .phone-composer .voice-rec-actions .voice-rec-done { color: var(--primary); }
 @media (prefers-reduced-motion: no-preference) {
   .voice-rec-mic {
-    transform: translate(var(--rec-x, 0px), calc(-72px * var(--rec-lift)));
-    transform-origin: 60% 75%;
-    animation: recordingGrow 280ms cubic-bezier(.2, .9, .3, 1.35);
+    /* Follow the thumb independently of the press animation. */
+    translate: var(--rec-x, 0px) calc(-72px * var(--rec-lift));
+    animation: recordingMicGrow 380ms cubic-bezier(.3, .65, .35, 1) both;
   }
   .phone-composer .voice-rec-lock {
     transform-origin: bottom;
@@ -344,6 +344,12 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .phone-composer .voice-rec-dot { animation: none; }
+}
+@keyframes recordingMicGrow {
+  0% { transform: translateY(16px) scale(.38); opacity: .4; }
+  64% { transform: translateY(-2px) scale(1.1); opacity: 1; }
+  84% { transform: scale(.97); }
+  100% { transform: none; }
 }
 @keyframes recordingGrow {
   from { opacity: 0; scale: .45; }

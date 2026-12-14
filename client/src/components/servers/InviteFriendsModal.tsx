@@ -3,6 +3,8 @@
  * Select friends from checkbox list, sends invite URL as DM to each.
  */
 
+import { useCopyFeedback } from "../../hooks/useCopyFeedback";
+import { CopyFeedback } from "../shared/CopyFeedback";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
@@ -75,8 +77,10 @@ function InviteFriendsModal({ serverId, serverName, onClose }: InviteFriendsModa
   }
 
   /** Copy invite link to clipboard for external sharing */
+  const { copied, beginCopy } = useCopyFeedback();
   async function handleCopyLink() {
     if (isCopying) return;
+    const done = beginCopy();
     setIsCopying(true);
 
     const invite = await getOrCreatePermanentInvite(serverId);
@@ -88,6 +92,7 @@ function InviteFriendsModal({ serverId, serverName, onClose }: InviteFriendsModa
 
     try {
       await copyToClipboard(getInviteUrl(invite.code));
+      done();
       addToast("success", t("inviteLinkCopied"));
     } catch {
       addToast("error", t("inviteCopyFailed"));
@@ -185,7 +190,7 @@ function InviteFriendsModal({ serverId, serverName, onClose }: InviteFriendsModa
             onClick={handleCopyLink}
             disabled={isCopying || isSending}
           >
-            {isCopying ? "..." : t("copyInviteLink")}
+            <CopyFeedback copied={copied}>{isCopying ? "..." : t("copyInviteLink")}</CopyFeedback>
           </button>
           <span className="invite-friends-copy-hint">{t("copyInviteLinkHint")}</span>
         </div>

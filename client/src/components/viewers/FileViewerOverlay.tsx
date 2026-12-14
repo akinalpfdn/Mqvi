@@ -11,6 +11,8 @@
  * while it is mounted; plaintext callers pass plain asset URLs).
  */
 
+import { useCopyFeedback } from "../../hooks/useCopyFeedback";
+import { CopyFeedback } from "../shared/CopyFeedback";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -346,14 +348,19 @@ function CopyImageButton({ item, imageRef, compact }: {
   const [busy, setBusy] = useState(false);
   useLayoutEffect(() => () => pending.current?.abort(), []);
 
+  const { copied, beginCopy } = useCopyFeedback();
   async function copy() {
     if (pending.current) return;
+    const done = beginCopy();
     const request = new AbortController();
     pending.current = request;
     setBusy(true);
     try {
       await copyImageToClipboard(item.src, item.mime, imageRef.current, request.signal);
-      if (!request.signal.aborted) addToast("success", t("copied"));
+      if (!request.signal.aborted) {
+        done();
+        addToast("success", t("copied"));
+      }
     } catch {
       if (!request.signal.aborted) addToast("error", t("copyFailed"));
     } finally {
@@ -368,7 +375,7 @@ function CopyImageButton({ item, imageRef, compact }: {
   return (
     <button className="file-viewer-btn" aria-label={t("copy")} title={t("copy")}
       disabled={busy} aria-busy={busy} onClick={copy}>
-      {busy ? <LoadingIndicator decorative /> : compact ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3" /><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2" /></svg> : t("copy")}
+      {busy ? <LoadingIndicator decorative /> : <CopyFeedback copied={copied}>{compact ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3" /><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2" /></svg> : t("copy")}</CopyFeedback>}
     </button>
   );
 }

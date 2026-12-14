@@ -47,11 +47,12 @@ import type { Channel, User } from "../../types";
 
 type ChannelTreeProps = {
   onJoinVoice: (channelId: string) => void | Promise<void>;
+  onVoiceEntry?: (channelId: string, button: HTMLElement) => (open: boolean) => void;
   serversOnly?: boolean;
   preview?: boolean;
 };
 
-function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: ChannelTreeProps) {
+function ChannelTree({ onJoinVoice, onVoiceEntry, serversOnly = false, preview = false }: ChannelTreeProps) {
   const toggleSection = useSidebarStore((s) => s.toggleSection);
   const expandedSections = useSidebarStore((s) => s.expandedSections);
 
@@ -612,18 +613,24 @@ function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: Chan
   async function handleVoiceChannelClick(channelId: string, channelName: string, button: HTMLElement) {
     if (serversOnly) {
       if (joining || preview || !activeServerId) return;
-      if (currentVoiceChannelId !== channelId) {
+      const finishEntry = onVoiceEntry?.(channelId, button);
+      let open = currentVoiceChannelId === channelId;
+      if (!open) {
         setJoining(channelId);
         try {
           await onJoinVoice(channelId);
+          // A delayed permission prompt must not reopen a page the user has left.
+          open = button.isConnected && !button.closest("[inert]") &&
+            useVoiceStore.getState().currentVoiceChannelId === channelId &&
+            useMobileStore.getState().serverPageId === activeServerId &&
+            useServerStore.getState().activeServerId === activeServerId;
         } finally {
           setJoining(null);
+          finishEntry?.(open);
         }
-        // A delayed permission prompt must not reopen a page the user has left.
-        if (!button.isConnected || button.closest("[inert]") ||
-          useVoiceStore.getState().currentVoiceChannelId !== channelId ||
-          useMobileStore.getState().serverPageId !== activeServerId ||
-          useServerStore.getState().activeServerId !== activeServerId) return;
+        if (!open) return;
+      } else {
+        finishEntry?.(true);
       }
     } else {
       onJoinVoice(channelId);

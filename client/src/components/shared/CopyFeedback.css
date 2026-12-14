@@ -1,0 +1,12 @@
+.copy-feedback { position: relative; display: inline-grid; place-items: center; vertical-align: middle; }
+.copy-feedback > span { display: inline-flex; }
+.copy-feedback > svg { position: absolute; width: 1.15em; height: 1.15em; opacity: 0; }
+.copy-feedback > svg path { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.copy-feedback[data-copied="true"] > span { opacity: 0; scale: .55; }
+.copy-feedback[data-copied="true"] > svg { opacity: 1; }
+.copy-feedback[data-copied="true"] > svg path { stroke-dashoffset: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .copy-feedback > span { transition: opacity .15s, scale .23s; }
+  .copy-feedback > svg { transition: opacity .14s; }
+  .copy-feedback > svg path { transition: stroke-dashoffset .3s ease-out; }
+}

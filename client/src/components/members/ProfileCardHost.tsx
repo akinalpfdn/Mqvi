@@ -14,6 +14,7 @@ function ProfileCardHost() {
     <MemberCard
       key={target.user.id}
       user={target.user}
+      source={target.source}
       position={{ top: target.top, left: target.left }}
       onClose={close}
     />

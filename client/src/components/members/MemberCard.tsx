@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { MemberWithRoles, User } from "../../types";
+import { useProfileMotion, type ProfileSource } from "./useProfileMotion";
 import Avatar from "../shared/Avatar";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
 import RoleBadge from "./RoleBadge";
@@ -56,15 +57,15 @@ const SELF_STATUS_OPTIONS: {
 ];
 
 type MemberCardProps = {
+  source?: ProfileSource;
   member?: MemberWithRoles;
   user?: User;
   position: { top: number; left: number };
   onClose: () => void;
 };
 
-function MemberCard({ member, user: userProp, position, onClose }: MemberCardProps) {
+function MemberCard({ member, user: userProp, position, source, onClose }: MemberCardProps) {
   const phone = useUIStore((s) => s.singleConversation);
-  useBackHandler(onClose, !phone);
   const { t } = useTranslation("common");
   const { t: tSettings } = useTranslation("settings");
   const logout = useLogout();
@@ -137,12 +138,15 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
     card.style.left = `${left}px`;
   }, [phone, position]);
 
+  const dismiss = useProfileMotion(source, cardRef, onClose);
+  useBackHandler(dismiss, !phone);
+
   useEffect(() => {
     if (phone) return;
     function handleClick(e: MouseEvent) {
       if (childModalOpenRef.current) return;
       if (cardRef.current && !cardRef.current.contains(e.target as Node)) {
-        onClose();
+        dismiss();
       }
     }
 
@@ -154,7 +158,7 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
       cancelAnimationFrame(frameId);
       document.removeEventListener("mousedown", handleClick);
     };
-  }, [phone, onClose]);
+  }, [phone, dismiss]);
 
   // A deleted account's row still holds its old name, avatar and status: never shown on a card.
   if (!target || isAuthorDeleted(target) || isAuthorDeleted(userProp) || dmPeer?.other_user.deleted_at) return null;
@@ -309,7 +313,7 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
             <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" /><circle cx="12" cy="7" r="4" />
           </svg>
           <span className="mc-header-title">{t("userProfile")}</span>
-          <button className="mc-header-close" onClick={onClose} aria-label={t("close")}>
+          <button className="mc-header-close" onClick={dismiss} aria-label={t("close")}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
             </svg>
@@ -590,10 +594,10 @@ function MemberCard({ member, user: userProp, position, onClose }: MemberCardPro
   return createPortal(
     <>
       {phone ? (
-        !editingRoles && <MobileBottomSheet isOpen expanded onClose={onClose} onBack={detail ? showProfile : onClose}>{card}</MobileBottomSheet>
+        !editingRoles && <MobileBottomSheet isOpen expanded onClose={dismiss} onBack={detail ? showProfile : dismiss}>{card}</MobileBottomSheet>
       ) : (
         <>
-          <div className="member-card-backdrop" onClick={onClose} />
+          <div className="member-card-backdrop" onClick={dismiss} />
           {card}
         </>
       )}

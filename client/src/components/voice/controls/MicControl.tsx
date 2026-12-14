@@ -3,6 +3,7 @@
  * Shows the answered call's mic while one is up, so the icon never claims a state the call is not in.
  */
 
+import MediaToggleIcon from "./MediaToggleIcon";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useActiveMicMuted } from "../../../hooks/useActiveAudio";
@@ -39,13 +40,7 @@ function MicControl({ variant, onToggleMute, tourId, showOptions = true, locked 
         aria-label={label}
         aria-pressed={isMuted}
       >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-          {isMuted ? (
-            <path d="M12 1a4 4 0 0 0-4 4v6a4 4 0 0 0 8 0V5a4 4 0 0 0-4-4zM2.7 2.7a1 1 0 0 1 1.4 0l17 17a1 1 0 0 1-1.4 1.4L2.7 4.1a1 1 0 0 1 0-1.4zM6 10a1 1 0 0 0-2 0 8 8 0 0 0 7 7.9V21H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-3.1A8 8 0 0 0 20 10a1 1 0 1 0-2 0 6 6 0 0 1-9.7 4.7" />
-          ) : (
-            <path d="M12 1a4 4 0 0 0-4 4v6a4 4 0 0 0 8 0V5a4 4 0 0 0-4-4zM6 10a1 1 0 0 0-2 0 8 8 0 0 0 7 7.9V21H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-3.1A8 8 0 0 0 20 10a1 1 0 1 0-2 0 6 6 0 0 1-12 0z" />
-          )}
-        </svg>
+        <MediaToggleIcon kind="mic" off={isMuted} />
       </button>
       {showOptions && (
         <ControlChevron

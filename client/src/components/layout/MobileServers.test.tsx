@@ -189,3 +189,42 @@ it("browses discovery without autofocus, retries a failed category and closes re
   act(() => { handleBack(); });
   expect(useUIStore.getState().discoveryOpen).toBe(false);
 });
+
+it("saves a drag once, ignores cancellation and does not reorder a filtered list", async () => {
+  const save = vi.spyOn(api, "reorderServers").mockResolvedValue({ success: true, data: [b, a] });
+  const { container } = mount();
+  const grip = screen.getByRole("slider", { name: "Reorder İzmir" });
+  Object.defineProperty(grip, "setPointerCapture", { value: vi.fn() });
+  const rows = container.querySelectorAll("[data-server-row]");
+  rows.forEach((row, index) => vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 72 * index, 360, 72)));
+  vi.spyOn(container.querySelector(".inbox-list")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 360, 500));
+  const input = { pointerId: 1, isPrimary: true, button: 0, clientY: 36 };
+  fireEvent.pointerDown(grip, input);
+  expect(rows[0]).toHaveAttribute("data-held");
+  fireEvent.pointerMove(grip, { ...input, clientY: 111 });
+  fireEvent.pointerCancel(grip, input);
+  expect(save).not.toHaveBeenCalled();
+  expect(rows[0]).not.toHaveAttribute("data-held");
+  fireEvent.pointerDown(grip, input);
+  await act(async () => { fireEvent.pointerUp(grip, { ...input, clientY: 111 }); });
+  expect(save).toHaveBeenCalledExactlyOnceWith([{ id: "b", position: 0 }, { id: "a", position: 1 }]);
+  expect(grip).toHaveAttribute("aria-valuenow", "2");
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "izmir" } });
+  expect(screen.queryByRole("slider")).toBeNull();
+});
+
+it("rolls back a failed reorder without undoing live updates or restoring the previous account", async () => {
+  const save = vi.spyOn(api, "reorderServers").mockResolvedValue({ success: false });
+  const order = [{ id: "b", position: 0 }, { id: "a", position: 1 }];
+  const first = useServerStore.getState().reorderServers(order);
+  const second = useServerStore.getState().reorderServers(order);
+  useServerStore.setState({ servers: [{ ...b, name: "renamed" }, a] });
+  expect(await second).toBe(false);
+  expect(await first).toBe(false);
+  expect(save).toHaveBeenCalledOnce();
+  expect(useServerStore.getState().servers).toEqual([a, { ...b, name: "renamed" }]);
+  const old = useServerStore.getState().reorderServers(order);
+  useServerStore.setState(useServerStore.getInitialState());
+  await old;
+  expect(useServerStore.getState().servers).toEqual([]);
+});

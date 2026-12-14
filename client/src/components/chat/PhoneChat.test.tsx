@@ -961,3 +961,55 @@ it("expires desktop highlights after the jump request is consumed", () => {
   act(() => vi.advanceTimersByTime(2000));
   expect(row).not.toHaveClass("msg-highlight");
 });
+
+it("confirms deletion inside the message sheet and cancels the first back without deleting", async () => {
+  vi.useFakeTimers();
+  const deleteMessage = vi.fn().mockResolvedValue(true);
+  render(chat([message("mine", { user_id: me.id, author: me })], { deleteMessage }));
+  const target = document.querySelector("#msg-mine .msg-text")!;
+  fireEvent.touchStart(target, { touches: [{ clientX: 90, clientY: 100 }] });
+  act(() => vi.advanceTimersByTime(520));
+  const ask = screen.getByTitle("Delete Message");
+  fireEvent.click(ask);
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  act(() => { handleBack(); });
+  expect(ask).toHaveFocus();
+  expect(deleteMessage).not.toHaveBeenCalled();
+  fireEvent.click(ask);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Delete" })); });
+  expect(deleteMessage).toHaveBeenCalledExactlyOnceWith("mine");
+  expect(ask).not.toBeInTheDocument();
+});
+
+it("does not burst stored reactions or changes made by other users", () => {
+  const row = (users: string[]) => chat([message("hello", {
+    reactions: [{ emoji: "👍", count: users.length, users }],
+  })]);
+  const { rerender } = render(row(["other"]));
+  const button = document.querySelector(".msg-reaction-btn")!;
+  expect(button).not.toHaveAttribute("data-burst");
+  rerender(row(["other", "someone"]));
+  expect(button).not.toHaveAttribute("data-burst");
+  rerender(row(["other", "someone", "me"]));
+  expect(button).toHaveAttribute("data-burst", "add");
+  expect(button).toHaveAttribute("aria-pressed", "true");
+  rerender(row(["other", "someone"]));
+  expect(button).toHaveAttribute("data-burst", "remove");
+});
+
+it("releases only removed previews and keeps the remaining thumbnail mounted", () => {
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = (file: File) => "blob:" + file.name;
+    static revokeObjectURL = revoke;
+  });
+  const addFilesRef: ChatContextValue["addFilesRef"] = { current: null };
+  const { unmount } = render(chat([], { addFilesRef }, true));
+  act(() => addFilesRef.current?.(["a", "b"].map((id) => new File(["image"], id, { type: "image/png" }))));
+  const second = screen.getByAltText("b");
+  fireEvent.click(document.querySelector(".file-preview-remove")!);
+  expect(screen.getByAltText("b")).toBe(second);
+  expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:a");
+  unmount();
+  expect(revoke).toHaveBeenLastCalledWith("blob:b");
+});

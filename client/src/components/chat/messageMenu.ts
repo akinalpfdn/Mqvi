@@ -6,6 +6,7 @@ export type MessageMenu = {
   onCopy?: () => void;
   onPinToggle?: () => void;
   onEdit?: () => void;
+  /** Only invoke from the confirmation step. Context menus use a separate dialog. */
   onDelete?: () => void;
   onReport?: () => void;
 };

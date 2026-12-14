@@ -1,5 +1,6 @@
 /** MessageAttachments — Renders file/image attachments for a message. */
 
+import { useLayoutEffect, useRef } from "react";
 import { resolveMime } from "../../hooks/useAttachmentViewer";
 import { resolveAssetUrl } from "../../utils/constants";
 import { formatBytes } from "../../utils/formatBytes";
@@ -11,13 +12,28 @@ import type { ChatAttachment, ChatMessage } from "../../hooks/useChatContext";
 
 type MessageAttachmentsProps = {
   message: ChatMessage;
+  pending?: boolean;
   openMedia: ((id: string, name: string, mime: string) => void) | null;
   phone: boolean;
   stamp: React.ReactNode;
 };
 
-function MessageAttachments({ message, phone, stamp, openMedia }: MessageAttachmentsProps) {
+function MessageAttachments({ message, phone, stamp, openMedia, pending }: MessageAttachmentsProps) {
   const attachments = message.attachments;
+  const group = useRef<HTMLDivElement>(null);
+  const wasPending = useRef(pending);
+  useLayoutEffect(() => {
+    // The same nonce keeps this mounted when the stored message replaces its preview.
+    const confirmed = wasPending.current && !pending;
+    wasPending.current = pending;
+    const el = group.current;
+    if (!confirmed || !el?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const settle = el.animate([
+      { translate: "0 14px", scale: .9, opacity: .55 },
+      { translate: "0 0", scale: 1, opacity: 1 },
+    ], { duration: 240, easing: "ease-out" });
+    return () => settle?.cancel();
+  }, [pending]);
   const openViewer = useFileViewerStore((s) => s.open);
   if (!attachments || attachments.length === 0) return null;
 
@@ -31,7 +47,7 @@ function MessageAttachments({ message, phone, stamp, openMedia }: MessageAttachm
   }
 
   return (
-    <div className="msg-attachments">
+    <div className="msg-attachments" ref={group}>
       {attachments.map((attachment, idx) => {
         // E2EE encrypted file — decrypt via EncryptedAttachment
         const fileMeta = message.encryption_version === 1

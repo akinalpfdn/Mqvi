@@ -57,6 +57,7 @@
   "discover": "Discover Servers",
   "addServerDesc": "Create a new server",
   "orSeparator": "or",
+  "reorderServer": "Reorder {{name}}",
   "reorderError": "Failed to reorder servers",
   "serverSettings": "Server Settings",
   "markAllAsRead": "Mark All as Read",

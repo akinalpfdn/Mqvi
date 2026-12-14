@@ -23,7 +23,7 @@ type FriendItemProps = {
 function FriendItem({ friendship, type, onAccept, onDecline, onRemove, onSendMessage, onVoiceCall, onVideoCall }: FriendItemProps) {
   const { t } = useTranslation("common");
   const { menuState, openMenu, closeMenu } = useContextMenu();
-  const [profileTarget, setProfileTarget] = useState<{ user: User; top: number; left: number } | null>(null);
+  const [profileTarget, setProfileTarget] = useState<{ user: User; top: number; left: number; source?: HTMLElement } | null>(null);
 
   const displayName = friendship.display_name ?? friendship.username;
   const statusKey = friendship.user_status as string;
@@ -89,6 +89,7 @@ function FriendItem({ friendship, type, onAccept, onDecline, onRemove, onSendMes
             onClick={(e) => {
               const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
               setProfileTarget({
+                source: e.currentTarget,
                 user: friendToUser(friendship),
                 top: rect.top,
                 left: rect.right + 8,
@@ -168,6 +169,7 @@ function FriendItem({ friendship, type, onAccept, onDecline, onRemove, onSendMes
 
       {profileTarget && (
         <MemberCard
+          source={profileTarget.source}
           user={profileTarget.user}
           position={{ top: profileTarget.top, left: profileTarget.left }}
           onClose={() => setProfileTarget(null)}

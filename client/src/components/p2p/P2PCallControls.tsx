@@ -8,6 +8,7 @@
  * screen share has no quality options. `minimal` (ringing) shows hang up alone.
  */
 
+import MediaToggleIcon from "../voice/controls/MediaToggleIcon";
 import { useTranslation } from "react-i18next";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -85,15 +86,7 @@ function P2PCallControls({ minimal = false }: P2PCallControlsProps) {
                 aria-label={t("toggleCamera")}
                 aria-pressed={!isVideoOn}
               >
-                {isVideoOn ? (
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z" />
-                  </svg>
-                ) : (
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <path d="M21 6.5l-4 4V7c0-.55-.45-1-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z" />
-                  </svg>
-                )}
+                <MediaToggleIcon kind="camera" off={!isVideoOn} />
               </button>
             )}
 

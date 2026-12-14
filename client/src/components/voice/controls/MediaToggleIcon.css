@@ -1,0 +1,14 @@
+/* Luminance mask. These values describe coverage, independent of the theme. */
+.media-toggle mask rect { fill: white; }
+.media-toggle mask .media-slash { stroke: black; }
+.media-toggle .media-slash { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
+.media-toggle[data-off="true"] .media-slash { stroke-dashoffset: 0; opacity: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .media-toggle .media-slash {
+    transition: stroke-dashoffset .26s ease-in-out, opacity .06s .19s;
+  }
+  .media-toggle[data-off="true"] .media-slash { transition-delay: 0s; }
+  .media-toggle { transition: scale .18s ease-out; }
+  button:active .media-toggle { scale: 1.12; }
+}

@@ -223,6 +223,7 @@
 .phone-discovery .disc-page-btn { min-height: var(--mobile-touch-target); padding: 8px 12px; font-size: 14px; }
 .report-overlay-top .report-modal { max-height: min(85vh, calc(100% - var(--safe-area-inset-top) - 16px)); }
 
+.phone-page.call-minimizing { pointer-events: none; }
 /* A minimized call stays above the current list or conversation. */
 .phone-layout .ongoing-call-bar {
   gap: 6px;
@@ -277,4 +278,38 @@
 .phone-layout .p2p-duration { font-variant-numeric: tabular-nums; color: var(--t1); }
 @media (prefers-reduced-motion: reduce) {
   .phone-layout .vr-mobile-chat { animation: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .phone-layout .ongoing-call-bar { animation: call-bar-in .23s ease-out; }
+  .phone-stack[data-call-motion="restore"] > .phone-page {
+    transform-origin: var(--call-origin, top center);
+    animation: call-expand .29s cubic-bezier(.2,.75,.2,1);
+  }
+  .phone-stack[data-call-motion="minimize"] > :is(.phone-page, .phone-home:not([inert])) {
+    animation: call-reveal .22s ease-out;
+  }
+}
+@keyframes call-bar-in { from { translate: 0 -22px; opacity: 0; } }
+@keyframes call-reveal { from { translate: 0 24px; opacity: .45; } }
+@keyframes call-expand { from { transform: scale(.22); opacity: 0; } }
+
+.server-sort-row { display: flex; align-items: center; position: relative; }
+.server-sort-row > .phone-server-row { flex: 1; min-width: 0; }
+.server-grip {
+  flex: none; display: grid; place-items: center;
+  width: var(--mobile-touch-target); height: var(--mobile-touch-target);
+  cursor: grab; color: var(--t2); background: transparent; border: none;
+  touch-action: none; user-select: none; -webkit-touch-callout: none;
+}
+.server-grip:active { cursor: grabbing; }
+.server-sort-row[data-held] {
+  z-index: 1; background: var(--bg-3); border-radius: var(--panel-radius);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .server-sort-row { transition: scale .17s, rotate .17s, opacity .17s; }
+  [data-sorting] .server-sort-row:not([data-held]) {
+    opacity: .82; transition: translate .18s ease-out, opacity .17s;
+  }
+  .server-sort-row[data-held] { scale: .955; rotate: -2deg; }
 }

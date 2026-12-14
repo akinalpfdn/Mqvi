@@ -236,8 +236,10 @@ describe("holding the mic", () => {
       pointer("pointerup", 200);
       expect(recorder.cancel).not.toHaveBeenCalled();
       await press(screen.getByTitle("voiceMessageHold"));
+      const mic = view.container.querySelector(".voice-rec-mic");
       await act(async () => pending[1](true));
       view.rerender(<VoiceRecordButton phone onRecorded={onRecorded} />);
+      expect(view.container.querySelector(".voice-rec-mic")).toBe(mic);
       expect(screen.getByRole("status")).toHaveTextContent("voiceMessageCancel");
       now += 800;
       await act(async () => pointer("pointerup", 0));

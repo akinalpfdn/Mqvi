@@ -1,5 +1,7 @@
 /** InviteCard — Rich preview card for invite links in messages. Fetches server info and handles join. */
 
+import { useCopyFeedback } from "../../hooks/useCopyFeedback";
+import { CopyFeedback } from "../shared/CopyFeedback";
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useServerStore } from "../../stores/serverStore";
@@ -40,9 +42,16 @@ function InviteCard({ code }: InviteCardProps) {
     return () => { cancelled = true; };
   }, [code]);
 
+  const { copied, beginCopy } = useCopyFeedback();
   async function handleCopy() {
-    await copyToClipboard(getInviteUrl(code));
-    addToast("success", t("inviteLinkCopied"));
+    const done = beginCopy();
+    try {
+      await copyToClipboard(getInviteUrl(code));
+      done();
+      addToast("success", t("inviteLinkCopied"));
+    } catch {
+      addToast("error", t("inviteCopyFailed"));
+    }
   }
 
   async function handleJoin(event: React.MouseEvent<HTMLButtonElement>) {
@@ -122,13 +131,15 @@ function InviteCard({ code }: InviteCardProps) {
         <button
           className="invite-card-copy"
           onClick={handleCopy}
+          aria-label={t("copyInviteLink")}
           title={t("copyInviteLink")}
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-            <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
-          </svg>
-          {t("copyLink")}
+          <CopyFeedback copied={copied}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+              <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+            </svg>
+          </CopyFeedback>
         </button>
         <button
           className="invite-card-btn"
@@ -141,7 +152,7 @@ function InviteCard({ code }: InviteCardProps) {
               ? t("joinRequestPendingTitle")
               : isJoining
                 ? "..."
-                : t("joinInvite")}
+                : t("discovery:join")}
         </button>
       </span>
     </span>

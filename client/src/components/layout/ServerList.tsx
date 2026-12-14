@@ -20,6 +20,7 @@ import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import MobilePage from "./MobilePage";
+import { useServerOrder } from "./useServerOrder";
 import MobileServers, { ServerIcon } from "./MobileServers";
 import { InboxSearch, InboxSheetHeader } from "./MobileInbox";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
@@ -65,10 +66,9 @@ function ServerList({
   const expandSection = useSidebarStore((s) => s.expandSection);
   const expandedSections = useSidebarStore((s) => s.expandedSections);
 
-  const servers = useServerStore((s) => s.servers);
+  const { servers, saving, move } = useServerOrder();
   const activeServerId = useServerStore((s) => s.activeServerId);
   const setActiveServer = useServerStore((s) => s.setActiveServer);
-  const reorderServers = useServerStore((s) => s.reorderServers);
   const mutedServerIds = useServerStore((s) => s.mutedServerIds);
   const unmuteServer = useServerStore((s) => s.unmuteServer);
   const activeServer = useServerStore((s) => s.activeServer);
@@ -201,26 +201,13 @@ function ServerList({
 
     if (!dragId || dragId === targetServerId) return;
 
-    const ordered = [...servers];
-    const dragIdx = ordered.findIndex((s) => s.id === dragId);
-    const targetIdx = ordered.findIndex((s) => s.id === targetServerId);
-    if (dragIdx === -1 || targetIdx === -1) return;
-
-    const [dragged] = ordered.splice(dragIdx, 1);
-
-    let insertIdx = ordered.findIndex((s) => s.id === targetServerId);
-    if (insertIdx === -1) insertIdx = ordered.length;
-
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const midY = rect.top + rect.height / 2;
-    if (e.clientY >= midY) insertIdx += 1;
-
-    ordered.splice(insertIdx, 0, dragged);
-
-    const items = ordered.map((s, idx) => ({ id: s.id, position: idx }));
-    reorderServers(items).then((ok) => {
-      if (!ok) addToast("error", tServers("reorderError"));
-    });
+    const list = e.currentTarget.parentElement;
+    const from = servers.findIndex((s) => s.id === dragId);
+    const target = servers.findIndex((s) => s.id === targetServerId);
+    if (!list || from < 0 || target < 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const after = e.clientY >= rect.top + rect.height / 2;
+    move(list, from, target + Number(after) - Number(from < target));
   }
 
   function handleServerDragEnd() {
@@ -406,7 +393,8 @@ function ServerList({
                 <div
                   key={srv.id}
                   className={`ch-tree-server-group${isSrvDragging ? " srv-dragging" : ""}${srvDropPos === "above" ? " srv-drop-above" : ""}${srvDropPos === "below" ? " srv-drop-below" : ""}`}
-                  draggable
+                  data-server-row
+                  draggable={!saving}
                   onDragStart={(e) => handleServerDragStart(e, srv.id)}
                   onDragOver={(e) => handleServerDragOver(e, srv.id)}
                   onDragLeave={handleServerDragLeave}
