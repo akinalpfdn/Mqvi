@@ -5,6 +5,7 @@
    CSS VARIABLES
    ═══════════════════════════════════════ */
 :root {
+  color-scheme:dark;
   /* Midnight Ink — default theme */
   --bg-0:#111111;
   --bg-1:#35383f;
@@ -57,14 +58,44 @@
      busy message list (their content is transparent, so a faint frost shows straight through). */
   --picker-bg:var(--bg-1);
   --app-canvas:var(--wallpaper-shade),var(--bg-0);
-  --wallpaper-shade:linear-gradient(rgba(5,6,11,0.55),rgba(5,6,11,0.55));
+  --canvas-shade:rgba(5,6,11,0.55);
+  --wallpaper-shade:linear-gradient(var(--canvas-shade),var(--canvas-shade));
+  --default-wallpaper:url('../assets/aksam-koyu.svg') 68% center / cover no-repeat;
+  --glass-picker:rgba(17,17,18,0.86);
+  --on-media:#fff;
+  --viewer-bg:rgba(0,0,0,0.85);
+  --viewer-header:rgba(0,0,0,0.55);
+}
+
+:root.native-mobile {
+  --app-canvas:#121419;
+  --default-wallpaper:url('../assets/aksam-koyu-mobile.svg') center / 100% 100% no-repeat;
+}
+
+/* The base image already contains the light wash. Only custom images need a scrim. */
+:root[data-scheme="light"] {
+  color-scheme:light;
+  --app-canvas:#F7F8FA;
+  --default-wallpaper:url('../assets/aksam-koyu-acik.svg') center / 100% 100% no-repeat;
+  --canvas-shade:rgba(247,248,250,0.78);
+  --viewer-bg:color-mix(in srgb,var(--app-canvas) 95%,transparent);
+  --viewer-header:var(--bg-1);
+  --panel-border:var(--b1);
+  --panel-inset:inset 0 1px 0 rgba(255,255,255,0.72);
+  --panel-shadow:0 12px 36px rgba(24,33,49,0.10);
+  --glass-bg:linear-gradient(180deg,rgba(255,255,255,0.68),rgba(255,255,255,0.46));
+  --glass-picker:color-mix(in srgb,var(--bg-1) 94%,transparent);
+  --input-bg:color-mix(in srgb,var(--t0) 5%,transparent);
+  --input-border:var(--b2);
+  --purple:#7241A4;
+  --yellow-s:color-mix(in srgb,var(--yellow) 12%,transparent);
 }
 
 /* Blur on: translucent gradient + backdrop-filter */
 body.blur-enabled {
   --panel-bg:var(--glass-bg);
   --panel-backdrop:var(--glass-backdrop);
-  --picker-bg:rgba(17,17,18,0.86);
+  --picker-bg:var(--glass-picker);
   /* Modal-scrim and button backdrops, kept distinct so they honor the blur toggle too. */
   --overlay-backdrop:blur(4px);
   --overlay-backdrop-sm:blur(2px);
@@ -135,24 +166,13 @@ button, a, [role="button"] { touch-action: manipulation; }
      the owner already framed. Kept in step with BANNER_ASPECT in ServerGeneralSettings.tsx. */
   --banner-aspect: 16 / 9;
 }
-html, body { height:100%; width:100%; overflow:hidden;color-scheme:dark;background:var(--app-canvas); }
-:root[data-theme="crispLight"] {
-  --wallpaper-tint:color-mix(in srgb, var(--bg-0) 60%, transparent);
-}
-:root.native-mobile:not([data-theme="crispLight"]) {
-  --app-canvas:#121419;
-}
-:root.native-mobile {
-  --default-wallpaper:url('../assets/aksam-koyu-mobile.svg') center / 100% 100% no-repeat;
-}
+html, body { height:100%; width:100%; overflow:hidden;background:var(--app-canvas); }
 body.show-wallpaper, body.show-wallpaper .shared-phone {
-  background:var(--custom-wallpaper,
-    linear-gradient(var(--wallpaper-tint, transparent), var(--wallpaper-tint, transparent)),
-    var(--default-wallpaper, url('../assets/aksam-koyu.svg') 68% center / cover no-repeat)) var(--bg-0);
+  background:var(--custom-wallpaper,var(--default-wallpaper)) var(--bg-0);
 }
 .transparent-bg { background:transparent !important; }
-.transparent-bg #root { background:rgba(5,6,11,0.55);border:1px solid var(--panel-border);border-radius:12px; }
-.transparent-bg .settings-overlay { background:rgba(5,6,11,0.6); }
+.transparent-bg #root { background:var(--canvas-shade);border:1px solid var(--panel-border);border-radius:12px; }
+.transparent-bg .settings-overlay { background:var(--canvas-shade); }
 .transparent-bg .auth-page,
 .transparent-bg .landing-page { background:transparent !important; }
 #root {
@@ -165,7 +185,7 @@ body.show-wallpaper, body.show-wallpaper .shared-phone {
      content box loses exactly this, and every height:100% descendant lifts with it. */
   padding-bottom: calc(var(--safe-area-inset-bottom) + var(--keyboard-inset, 0px));
 }
-body { font-family:var(--f-ui); font-weight:500; -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale; }
+body { color:var(--t0); font-family:var(--f-ui); font-weight:500; -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale; }
 button { font-family:inherit; }
 .mono { font-family:var(--f-m); }
 
@@ -173,7 +193,7 @@ button { font-family:inherit; }
    NATIVE SELECT DROPDOWN — option items use theme palette
    Chromium renders <option> popup with OS colors unless we force theme.
    ═══════════════════════════════════════ */
-select { color-scheme:dark; font-family:var(--f-ui); }
+select { color-scheme:inherit; font-family:var(--f-ui); }
 select option {
   background-color:var(--bg-1);
   color:var(--t0);
@@ -913,12 +933,14 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* emoji-mart picker wrapper */
 .emoji-picker { position:absolute;bottom:100%;left:0;z-index:100;margin-bottom:6px; }
 .emoji-picker-flipped { bottom:auto;top:100%;margin-bottom:0;margin-top:6px; }
-.emoji-picker em-emoji-picker {
+:root[data-scheme="dark"] .emoji-picker em-emoji-picker {
   --em-rgb-background:0, 0, 0, 0;
   --em-rgb-input:255, 255, 255, 0.06;
   --em-rgb-color:240, 240, 240;
-  --em-color-border:rgba(255,255,255,0.08);
-  --em-color-border-over:rgba(255,255,255,0.12);
+}
+.emoji-picker em-emoji-picker {
+  --em-color-border:var(--b1);
+  --em-color-border-over:var(--b2);
   background:var(--picker-bg);
   backdrop-filter:var(--panel-backdrop);
   -webkit-backdrop-filter:var(--panel-backdrop);
@@ -1181,7 +1203,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .file-preview { display:flex;flex-wrap:wrap;gap:8px;padding:0 10px 6px; }
 .file-preview-item { position:relative;width:80px;height:80px;border-radius:8px;overflow:hidden;background:var(--bg-3);border:1px solid var(--b1); }
 .file-preview-item img { width:100%;height:100%;object-fit:cover; }
-.file-preview-name { position:absolute;bottom:0;left:0;right:0;padding:2px 4px;background:rgba(0,0,0,0.7);font-size:13px;color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.file-preview-name { position:absolute;bottom:0;left:0;right:0;padding:2px 4px;background:rgba(0,0,0,0.7);font-size:13px;color:var(--on-media);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .file-preview-remove { position:absolute;top:-4px;right:-4px;width:18px;height:18px;border-radius:999px;background:var(--bg-5);border:1.5px solid var(--bg-1);color:var(--t1);font-size:13px;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:1; }
 .file-preview-remove:hover { background:var(--red);color:#fff; }
 
@@ -1914,16 +1936,21 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .wallpaper-row { display:flex;flex-direction:column;gap:12px;margin-bottom:8px; }
 .wallpaper-preview { width:100%;max-width:400px;height:120px;object-fit:cover;border-radius:10px;border:1px solid var(--panel-border); }
 .wallpaper-actions { display:flex;gap:8px; }
-.theme-grid { display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;max-width:660px; }
+.theme-group-title { font-size:14px;font-weight:700;color:var(--t1);margin:20px 0 10px; }
+.theme-section-warning { color:var(--yellow);margin-top:4px; }
+.theme-grid { display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:12px;max-width:660px; }
 .theme-card { position:relative;display:flex;flex-direction:column;gap:8px;padding:16px;background:var(--input-bg);border:2px solid var(--input-border);border-radius:10px;cursor:pointer;transition:border-color .15s,background .15s;text-align:left;font-family:inherit; }
 .theme-card:hover { background:var(--bg-4);border-color:var(--b2); }
 .theme-card-active { border-color:var(--primary);background:var(--primary-s); }
 .theme-card-active:hover { border-color:var(--primary); }
 .theme-swatches { display:flex;gap:6px; }
-.theme-swatch { width:24px;height:24px;border-radius:999px;border:2px solid rgba(255,255,255,0.12);flex-shrink:0; }
+.theme-swatch { width:24px;height:24px;border-radius:999px;border:2px solid var(--b2);flex-shrink:0; }
+.theme-swatch:nth-child(1) { background:var(--swatch-base); }
+.theme-swatch:nth-child(2) { background:var(--swatch-primary); }
+.theme-swatch:nth-child(3) { background:var(--swatch-accent); }
 .theme-card-name { font-size:14px;font-weight:600;color:var(--t0); }
 .theme-card-desc { font-size:13px;color:var(--t2);line-height:1.4; }
-.theme-card-check { position:absolute;top:10px;right:10px;width:22px;height:22px;border-radius:999px;background:var(--primary);color:#fff;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center; }
+.theme-card-check { position:absolute;top:10px;right:10px;width:22px;height:22px;border-radius:999px;background:var(--primary);color:var(--bg-0);font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center; }
 
 /* Avatar upload */
 .avatar-upload { position:relative;cursor:pointer;display:inline-block; }
@@ -2878,7 +2905,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .screen-share-panel.cinema video,
 .p2p-media-area.cinema video { width:100%;height:100%;object-fit:contain; }
 
-.cinema-btn { width:40px;height:40px;border:none;border-radius:8px;background:rgba(0,0,0,0.55);color:var(--t0);display:flex;align-items:center;justify-content:center;cursor:pointer;pointer-events:auto;flex-shrink:0;transition:background .15s; }
+.cinema-btn { width:40px;height:40px;border:none;border-radius:8px;background:rgba(0,0,0,0.55);color:var(--on-media);display:flex;align-items:center;justify-content:center;cursor:pointer;pointer-events:auto;flex-shrink:0;transition:background .15s; }
 .cinema-btn:active { background:rgba(0,0,0,0.8); }
 .cinema-btn svg { width:20px;height:20px; }
 /* The two buttons share one flex stack, so the gap between them is laid out rather than
@@ -2935,9 +2962,9 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .voice-ctx-corner-tr span { align-self:flex-start;margin-left:auto; }
 .voice-ctx-corner-bl span { align-self:flex-end;margin-right:auto; }
 .voice-ctx-corner-br span { align-self:flex-end;margin-left:auto; }
-.screen-share-panel-label { position:absolute;bottom:8px;left:8px;background:rgba(0,0,0,0.6);border-radius:6px;padding:2px 8px;font-size:13px;font-weight:500;color:var(--t0);pointer-events:auto; }
+.screen-share-panel-label { position:absolute;bottom:8px;left:8px;background:rgba(0,0,0,0.6);border-radius:6px;padding:2px 8px;font-size:13px;font-weight:500;color:var(--on-media);pointer-events:auto; }
 /* Positioned by .media-controls, not by itself — see the flex stack above. */
-.screen-share-panel-btn { width:32px;height:32px;border:none;border-radius:6px;background:rgba(0,0,0,0.6);color:var(--t1);cursor:pointer;display:flex;align-items:center;justify-content:center;pointer-events:auto;transition:background .15s,color .15s; }
+.screen-share-panel-btn { width:32px;height:32px;border:none;border-radius:6px;background:rgba(0,0,0,0.6);color:var(--on-media);cursor:pointer;display:flex;align-items:center;justify-content:center;pointer-events:auto;transition:background .15s,color .15s; }
 .screen-share-panel-btn:hover { background:var(--bg-h);color:var(--t0); }
 .screen-share-panel-btn svg { width:16px;height:16px; }
 
@@ -2948,7 +2975,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .screen-share-stop-btn svg { width:22px;height:22px; }
 
 /* Layout toggle button (top-right) */
-.screen-share-toggle { position:absolute;top:12px;right:12px;z-index:10;width:32px;height:32px;border:none;border-radius:6px;background:rgba(0,0,0,0.6);color:var(--t1);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s,color .15s; }
+.screen-share-toggle { position:absolute;top:12px;right:12px;z-index:10;width:32px;height:32px;border:none;border-radius:6px;background:rgba(0,0,0,0.6);color:var(--on-media);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s,color .15s; }
 .screen-share-toggle:hover { background:var(--bg-h);color:var(--t0); }
 .screen-share-toggle svg { width:16px;height:16px; }
 
@@ -3520,7 +3547,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .p2p-stream-overlay { position:absolute;inset:0;opacity:0;transition:opacity .2s;pointer-events:none;z-index:2; }
 .p2p-media-area:hover .p2p-stream-overlay { opacity:1; }
 /* Positioned by .media-controls, not by itself — see the flex stack. */
-.p2p-stream-btn { width:32px;height:32px;border:none;border-radius:6px;background:rgba(0,0,0,0.6);color:var(--t1);cursor:pointer;display:flex;align-items:center;justify-content:center;pointer-events:auto;transition:background .15s,color .15s; }
+.p2p-stream-btn { width:32px;height:32px;border:none;border-radius:6px;background:rgba(0,0,0,0.6);color:var(--on-media);cursor:pointer;display:flex;align-items:center;justify-content:center;pointer-events:auto;transition:background .15s,color .15s; }
 .p2p-stream-btn:hover { background:var(--bg-h);color:var(--t0); }
 .p2p-stream-btn svg { width:16px;height:16px; }
 .p2p-local-video-wrap { position:absolute;right:12px;bottom:12px;z-index:3;cursor:grab;touch-action:none;user-select:none;transition:box-shadow .15s; }
@@ -5111,7 +5138,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .file-viewer-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.85);
+  background: var(--viewer-bg);
   z-index: 1000;
   display: flex;
   flex-direction: column;
@@ -5129,7 +5156,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   justify-content: space-between;
   gap: 16px;
   padding: 12px 20px;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--viewer-header);
   border-bottom: 1px solid var(--b1);
   color: var(--t0);
 }

@@ -156,7 +156,16 @@ it("updates language after saving and applies the selected theme in place", asyn
   back();
   await act(async () => { await i18n.changeLanguage("en"); });
   open("appearance");
-  fireEvent.click(screen.getByText("Ocean"));
-  expect(document.documentElement.dataset.theme).toBe("ocean");
-  expect(screen.getByText("Ocean").closest("button")).toHaveAttribute("aria-pressed", "true");
+  for (const name of ["Dark themes", "Light themes"]) {
+    const group = screen.getByRole("region", { name });
+    expect(within(group).getAllByRole("button")).toHaveLength(7);
+  }
+  fireEvent.click(screen.getByText("Porcelain"));
+  expect(document.documentElement.dataset.theme).toBe("porcelain");
+  expect(document.documentElement.dataset.scheme).toBe("light");
+  expect(screen.getByText("Porcelain").closest("button")).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByText("Obsidian Rose"));
+  expect(document.documentElement.dataset.scheme).toBe("dark");
+  expect(screen.getByText("Obsidian Rose").closest("button")).toHaveAttribute("aria-pressed", "true");
+  expect(usePreferencesStore.getState().set).toHaveBeenLastCalledWith({ theme: "obsidianRose" });
 });

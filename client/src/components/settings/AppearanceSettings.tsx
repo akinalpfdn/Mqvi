@@ -9,9 +9,14 @@ import { useToastStore } from "../../stores/toastStore";
 import { uploadWallpaper, deleteWallpaper } from "../../api/profile";
 import { resolveAssetUrl } from "../../utils/constants";
 import { clearWallpaperCache } from "../../utils/wallpaperCache";
-import { THEMES, THEME_ORDER, type ThemeId } from "../../styles/themes";
+import { DARK_THEMES, LIGHT_THEMES, THEMES, applySwatches } from "../../styles/themes";
 import { isElectron, isCapacitor, MAX_AVATAR_UPLOAD_SIZE } from "../../utils/constants";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
+
+const themeGroups = [
+  { label: "themeGroupDark", ids: DARK_THEMES },
+  { label: "themeGroupLight", ids: LIGHT_THEMES },
+] as const;
 
 function AppearanceSettings() {
   const { t } = useTranslation("settings");
@@ -99,9 +104,7 @@ function AppearanceSettings() {
     }
   }
 
-  function handleSelectTheme(id: ThemeId) {
-    setTheme(id);
-  }
+  const legacy = !themeGroups.some(({ ids }) => ids.some((id) => id === themeId));
 
   return (
     <div>
@@ -142,7 +145,7 @@ function AppearanceSettings() {
             </button>
           </label>
           {transparentBackground !== initialTransparent && (
-            <p className="theme-section-desc" style={{ color: "var(--yellow)", marginTop: 4 }}>{t("transparentRestart")}</p>
+            <p className="theme-section-desc theme-section-warning">{t("transparentRestart")}</p>
           )}
         </>
       )}
@@ -220,40 +223,34 @@ function AppearanceSettings() {
       <h2 className="settings-section-title" style={{ marginTop: 24 }}>{t("themeTitle")}</h2>
       <p className="theme-section-desc">{t("themeDescription")}</p>
 
-      <div className="theme-grid">
-        {THEME_ORDER.map((id) => {
-          const theme = THEMES[id];
-          const isActive = id === themeId;
-
-          return (
-            <button
-              key={id}
-              className={`theme-card${isActive ? " theme-card-active" : ""}`}
-              aria-pressed={isActive}
-              onClick={() => handleSelectTheme(id)}
-              type="button"
-            >
-              {/* Color swatch preview */}
-              <div className="theme-swatches">
-                {theme.swatches.map((color, i) => (
-                  <span
-                    key={i}
-                    className="theme-swatch"
-                    style={{ background: color }}
-                  />
-                ))}
-              </div>
-
-              {/* Theme info */}
-              <span className="theme-card-name">{t(theme.nameKey)}</span>
-              <span className="theme-card-desc">{t(theme.descKey)}</span>
-
-              {/* Active indicator */}
-              {isActive && <span className="theme-card-check">&#10003;</span>}
-            </button>
-          );
-        })}
-      </div>
+      {legacy && <p className="theme-section-desc">{t("themeLegacy", { name: t(THEMES[themeId].nameKey) })}</p>}
+      {themeGroups.map(({ label, ids }) => (
+        <section key={label} aria-labelledby={label}>
+          <h3 id={label} className="theme-group-title">{t(label)}</h3>
+          <div className="theme-grid">
+            {ids.map((id) => {
+              const theme = THEMES[id];
+              const isActive = id === themeId;
+              return (
+                <button
+                  key={id}
+                  className={`theme-card${isActive ? " theme-card-active" : ""}`}
+                  aria-pressed={isActive}
+                  onClick={() => setTheme(id)}
+                  type="button"
+                >
+                  <span className="theme-swatches" aria-hidden="true" ref={(node) => applySwatches(node, theme)}>
+                    {theme.swatches.map((_, i) => <span key={i} className="theme-swatch" />)}
+                  </span>
+                  <span className="theme-card-name">{t(theme.nameKey)}</span>
+                  <span className="theme-card-desc">{t(theme.descKey)}</span>
+                  {isActive && <span className="theme-card-check" aria-hidden="true">&#10003;</span>}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ))}
     </div>
   );
 }

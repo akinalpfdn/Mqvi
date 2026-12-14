@@ -5,7 +5,6 @@
 
 import { registerPlugin } from "@capacitor/core";
 import { App } from "@capacitor/app";
-import { StatusBar, Style } from "@capacitor/status-bar";
 import { isCapacitor, getCapacitorPlatform } from "./constants";
 import { handleBack } from "./backStack";
 import { initKeyboardScroll } from "./keyboardScroll";
@@ -453,7 +452,7 @@ export function stopNativeVoiceSession(): void {
 // ─── Status Bar & Keyboard ───
 
 /**
- * Configure status bar and keyboard behavior for mobile.
+ * Configure insets and keyboard behavior for mobile. The palette owns system bar colors.
  * Called once on app startup.
  */
 export async function configureMobileUI(): Promise<void> {
@@ -475,10 +474,4 @@ export async function configureMobileUI(): Promise<void> {
   document
     .querySelector('meta[name="viewport"]')
     ?.setAttribute("content", "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover");
-
-  try {
-    await StatusBar.setStyle({ style: Style.Dark });
-  } catch {
-    // Some native shells do not provide a status bar.
-  }
 }

@@ -7,7 +7,8 @@
  */
 
 import { create } from "zustand";
-import { type ThemeId, DEFAULT_THEME, THEMES, applyTheme } from "../styles/themes";
+import { type ThemeId, DEFAULT_THEME, DEFAULT_LIGHT_THEME, isThemeId, applyTheme, themeScheme } from "../styles/themes";
+import { applyMobileScheme } from "../utils/systemBars";
 import { usePreferencesStore } from "./preferencesStore";
 import { isCapacitor } from "../utils/constants";
 
@@ -19,13 +20,24 @@ const TRANSPARENT_KEY = "mqvi_transparent_bg";
 function loadPersistedTheme(): ThemeId {
   try {
     const stored = localStorage.getItem(THEME_STORAGE_KEY);
-    if (stored && stored in THEMES) {
-      return stored as ThemeId;
-    }
+    if (isThemeId(stored)) return stored;
   } catch {
     /* localStorage access error */
   }
-  return DEFAULT_THEME;
+  // The OS seeds a fresh native install once. Never sync this implicit choice to other devices.
+  return isCapacitor() && window.matchMedia?.("(prefers-color-scheme: light)").matches
+    ? DEFAULT_LIGHT_THEME
+    : DEFAULT_THEME;
+}
+
+function applyDeviceTheme(id: ThemeId) {
+  applyTheme(id);
+  applyMobileScheme(themeScheme(id));
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, id);
+  } catch {
+    // The current session still works when storage is unavailable.
+  }
 }
 
 function loadPersistedBlur(): boolean {
@@ -144,12 +156,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setActiveTab: (tab) => set({ activeTab: tab }),
 
   setTheme: (id) => {
-    applyTheme(id);
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, id);
-    } catch {
-      /* localStorage full or inaccessible */
-    }
+    applyDeviceTheme(id);
     set({ themeId: id });
     // Sync to server
     usePreferencesStore.getState().set({ theme: id });
@@ -196,17 +203,12 @@ export const useSettingsStore = create<SettingsState>((set) => ({
 
   setPendingWallpaperPreviewUrl: (url) => set({ pendingWallpaperPreviewUrl: url }),
 
-  applyFromServer: (themeId: string) => {
-    if (themeId in THEMES) {
-      const id = themeId as ThemeId;
-      applyTheme(id);
-      try {
-        localStorage.setItem(THEME_STORAGE_KEY, id);
-      } catch { /* ignore */ }
-      set({ themeId: id });
-    }
+  applyFromServer: (themeId) => {
+    if (!isThemeId(themeId)) return;
+    applyDeviceTheme(themeId);
+    set({ themeId });
   },
 }));
 
 // Apply persisted theme on module load
-applyTheme(initialTheme);
+applyDeviceTheme(initialTheme);

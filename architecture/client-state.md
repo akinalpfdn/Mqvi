@@ -125,11 +125,12 @@ Token families: `--bg-0..5` (surface layers), `--t0..3` (text), `--f-ui` / `--f-
 Source Code Pro), `--input-*`, `--mobile-*`, `--overlay-backdrop*`, `--panel-bg`, `--picker-bg`,
 `--keyboard-inset`.
 
-**Themes are applied at runtime, not by CSS.** `client/src/styles/themes.ts` holds **11 palettes**
-(`ocean`, `aurora`, `midnight`, `ember`, `deepTeal`, `crispLight`, `velvetNight`, `nordicFrost`,
-`obsidianRose`, `sageTerminal`, `slateOcean`) and `applyTheme(id)` writes 27 of the tokens onto
-`:root` with `root.style.setProperty()`. So a token's value at runtime may come from JavaScript,
-not from the stylesheet — grepping `globals.css` alone will not tell you what colour something is.
+**Themes.** `client/src/styles/themes.ts` exposes seven dark and seven light choices.
+The registry also accepts five older IDs for local and account preferences.
+`applyTheme(id)` sets the root palette tokens and `data-scheme` for shared surfaces and wallpapers.
+`settingsStore` seeds a fresh Capacitor install from the system appearance once
+(`porcelain` or `midnight`). Web and Electron start with `midnight`. Only an explicit choice
+syncs to the account. A saved account theme takes precedence when preferences load.
 
 **No inline colours, fonts or arbitrary pixel values in components.** New value → add a token, then
 a class.

@@ -12,6 +12,8 @@ import Picker from "@emoji-mart/react";
 import data from "@emoji-mart/data";
 import { useNarrowChat } from "../../hooks/useNarrowChat";
 import { useAnchoredPicker } from "../../hooks/useAnchoredPicker";
+import { useSettingsStore } from "../../stores/settingsStore";
+import { themeScheme } from "../../styles/themes";
 
 export type EmojiPickerProps = {
   docked?: boolean;
@@ -36,6 +38,7 @@ const MIN_HEIGHT = 220;
 
 function EmojiPickerPanel({ onSelect, onClose, column = false, docked = false, searching = false }: EmojiPickerProps) {
   const { i18n } = useTranslation();
+  const scheme = useSettingsStore((s) => themeScheme(s.themeId));
   const narrow = useNarrowChat();
   const pickerRef = useRef<HTMLDivElement>(null);
   const [flipped, setFlipped] = useState(false);
@@ -173,7 +176,7 @@ function EmojiPickerPanel({ onSelect, onClose, column = false, docked = false, s
         autoFocus={docked && searching}
         onEmojiSelect={handleEmojiSelect}
         locale={i18n.language === "tr" ? "tr" : "en"}
-        theme="dark"
+        theme={scheme}
         set="native"
         previewPosition="none"
         skinTonePosition="search"
