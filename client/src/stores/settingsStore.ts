@@ -8,6 +8,7 @@
 
 import { create } from "zustand";
 import { type ThemeId, DEFAULT_THEME, DEFAULT_LIGHT_THEME, isThemeId, applyTheme, themeScheme } from "../styles/themes";
+import { DEFAULT_EFFECTS, type WallpaperEffects } from "../utils/wallpaperBlur";
 import { applyMobileScheme } from "../utils/systemBars";
 import { usePreferencesStore } from "./preferencesStore";
 import { isCapacitor } from "../utils/constants";
@@ -15,6 +16,7 @@ import { isCapacitor } from "../utils/constants";
 const THEME_STORAGE_KEY = "mqvi_theme";
 const BLUR_STORAGE_KEY = "mqvi_blur_enabled";
 const WALLPAPER_ENABLED_KEY = "mqvi_wallpaper_enabled";
+const WALLPAPER_EFFECTS_KEY = "mqvi_wallpaper_effects";
 const TRANSPARENT_KEY = "mqvi_transparent_bg";
 
 function loadPersistedTheme(): ThemeId {
@@ -74,6 +76,19 @@ function loadPersistedWallpaperEnabled(): boolean {
   return true;
 }
 
+function loadWallpaperEffects(): WallpaperEffects {
+  try {
+    const raw = localStorage.getItem(WALLPAPER_EFFECTS_KEY);
+    if (!raw) return DEFAULT_EFFECTS;
+    const { blur, intensity } = JSON.parse(raw);
+    const percent = (n: unknown) => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 100;
+    if (percent(blur) && (intensity === null || percent(intensity))) return { blur, intensity };
+  } catch {
+    // Invalid or inaccessible preferences use the original wallpaper.
+  }
+  return DEFAULT_EFFECTS;
+}
+
 function loadPersistedTransparent(): boolean {
   try {
     const stored = localStorage.getItem(TRANSPARENT_KEY);
@@ -116,6 +131,8 @@ type SettingsState = {
   themeId: ThemeId;
   blurEnabled: boolean;
   wallpaperEnabled: boolean;
+  wallpaperEffects: WallpaperEffects;
+  saveWallpaperEffects: (effects: WallpaperEffects) => boolean;
   /** Transparent window background — desktop shows through */
   transparentBackground: boolean;
   /** Live preview blob URL — applied to the app background without persisting. */
@@ -147,6 +164,16 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   themeId: initialTheme,
   blurEnabled: initialBlur,
   wallpaperEnabled: initialWallpaperEnabled,
+  wallpaperEffects: loadWallpaperEffects(),
+  saveWallpaperEffects: (effects) => {
+    try {
+      localStorage.setItem(WALLPAPER_EFFECTS_KEY, JSON.stringify(effects));
+    } catch {
+      return false;
+    }
+    set({ wallpaperEffects: effects });
+    return true;
+  },
   transparentBackground: initialTransparent,
   pendingWallpaperPreviewUrl: null,
 

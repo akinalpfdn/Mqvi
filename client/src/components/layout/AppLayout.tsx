@@ -48,9 +48,8 @@ import ScreenPicker from "../voice/ScreenPicker";
 import AFKKickPopup from "../voice/AFKKickPopup";
 import ConnectionBanner from "../shared/ConnectionBanner";
 import ProfileCardHost from "../members/ProfileCardHost";
-import { useAuthStore } from "../../stores/authStore";
-import { isCapacitor, resolveAssetUrl } from "../../utils/constants";
-import { resolveWallpaperBlobUrl } from "../../utils/wallpaperCache";
+import { isCapacitor } from "../../utils/constants";
+import { useWallpaper } from "../../hooks/useWallpaper";
 import { useServerStore } from "../../stores/serverStore";
 import { useChannelStore } from "../../stores/channelStore";
 import { useMemberStore } from "../../stores/memberStore";
@@ -61,7 +60,6 @@ import { registerVoiceLeave } from "../../stores/shared/voiceControl";
 import { useMessageStore } from "../../stores/messageStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useInviteStore } from "../../stores/inviteStore";
-import { useSettingsStore } from "../../stores/settingsStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
 import { useNotificationBadge } from "../../hooks/useNotificationBadge";
 import { useReviewPrompt } from "../../hooks/useReviewPrompt";
@@ -95,42 +93,7 @@ function AppLayout() {
   useConversationCache();
   const showRecoveryPrompt = useE2EEStore((s) => s.showRecoveryPrompt);
 
-  // Blur + transparent classes are applied at App root level so they also
-  // affect pre-auth pages. Wallpaper stays here because it depends on auth
-  // (user.wallpaper_url) and must not leak to login screens.
-  const wallpaperUrl = useAuthStore((s) => s.user?.wallpaper_url ?? null);
-  const wallpaperEnabled = useSettingsStore((s) => s.wallpaperEnabled);
-  const pendingWallpaperPreviewUrl = useSettingsStore((s) => s.pendingWallpaperPreviewUrl);
-  useEffect(() => {
-    const body = document.body;
-    body.classList.toggle("show-wallpaper", wallpaperEnabled || !!pendingWallpaperPreviewUrl);
-    const remoteUrl = wallpaperEnabled && wallpaperUrl ? resolveAssetUrl(wallpaperUrl) : null;
-    const showCustomWallpaper = (url: string) =>
-      body.style.setProperty("--custom-wallpaper", `var(--wallpaper-shade), url("${url}") center / cover no-repeat`);
-    let loadedUrl: string | null = null;
-    let cancelled = false;
-
-    if (pendingWallpaperPreviewUrl) {
-      showCustomWallpaper(pendingWallpaperPreviewUrl);
-    } else if (remoteUrl) {
-      resolveWallpaperBlobUrl(remoteUrl).then((blobUrl) => {
-        if (!blobUrl) return;
-        if (cancelled) {
-          URL.revokeObjectURL(blobUrl);
-          return;
-        }
-        loadedUrl = blobUrl;
-        showCustomWallpaper(blobUrl);
-      });
-    }
-
-    return () => {
-      cancelled = true;
-      body.classList.remove("show-wallpaper");
-      body.style.removeProperty("--custom-wallpaper");
-      if (loadedUrl) URL.revokeObjectURL(loadedUrl);
-    };
-  }, [wallpaperUrl, wallpaperEnabled, pendingWallpaperPreviewUrl]);
+  useWallpaper();
 
   const activeServerId = useServerStore((s) => s.activeServerId);
   const servers = useServerStore((s) => s.servers);
