@@ -1,6 +1,6 @@
 /* Keep the built-in landscape still behind the safe areas and keyboard.
    A signed-out screen never reads the previous account's wallpaper. */
-body:has(.auth-page) { background: var(--default-wallpaper) var(--bg-0); }
+body:has(main.auth-page) { background: var(--default-wallpaper) var(--bg-0); }
 
 .auth-page {
   --auth-accent: color-mix(in srgb, var(--primary) 76%, var(--t0));
@@ -238,3 +238,34 @@ body:has(.auth-page) { background: var(--default-wallpaper) var(--bg-0); }
 @keyframes auth-enter {
   from { opacity: 0; transform: translateY(9px); }
 }
+
+/* Above the route, below alerts and native window controls. */
+.auth-reveal {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  overflow: hidden;
+  touch-action: none;
+  background: var(--default-wallpaper) var(--bg-0);
+}
+body:has(.auth-reveal) .custom-titlebar { position: relative; z-index: 3001; }
+.auth-reveal .auth-page {
+  position: absolute;
+  margin: 0;
+  height: auto;
+  padding: 0;
+  overflow: visible;
+}
+.auth-reveal .auth-page[data-compact] { padding-top: 0; }
+.auth-reveal .auth-page * { animation: none; }
+.auth-reveal .auth-btn { visibility: hidden; }
+.auth-reveal .auth-checkbox-space { width: 18px; height: 18px; flex: none; }
+.auth-ball, .auth-ink {
+  position: absolute;
+  translate: -50% -50%;
+  width: var(--ball-size);
+  height: var(--ball-size);
+  border-radius: var(--action-pill-radius);
+  background: var(--primary);
+}
+.auth-ink { visibility: hidden; }

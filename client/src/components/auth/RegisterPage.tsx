@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import AuthPage from "./AuthPage";
 import AuthInput from "./AuthInput";
+import { useAuthReveal } from "./useAuthReveal";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuthStore } from "../../stores/authStore";
@@ -96,6 +97,7 @@ function RegisterPage() {
   const isLoading = useAuthStore((s) => s.isLoading);
   const error = useAuthStore((s) => s.error);
   const clearError = useAuthStore((s) => s.clearError);
+  const submitButton = useAuthReveal();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -291,7 +293,7 @@ function RegisterPage() {
             </span>
           </label>
 
-          <button type="submit" disabled={isLoading || !acceptedTerms} className="auth-btn">
+          <button ref={submitButton} type="submit" disabled={isLoading || !acceptedTerms} className="auth-btn">
             {isLoading ? t("registering") : t("register")}
           </button>
         </form>

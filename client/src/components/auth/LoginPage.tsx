@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import AuthPage from "./AuthPage";
 import AuthInput from "./AuthInput";
+import { useAuthReveal } from "./useAuthReveal";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuthStore, hasSignedInBefore } from "../../stores/authStore";
@@ -23,6 +24,7 @@ function LoginPage() {
   const clearError = useAuthStore((s) => s.clearError);
   const accountDeleted = useAuthStore((s) => s.accountDeleted);
   const user = useAuthStore((s) => s.user);
+  const submitButton = useAuthReveal();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -235,7 +237,7 @@ function LoginPage() {
             </div>
           )}
 
-          <button type="submit" disabled={isLoading || choosing} className="auth-btn">
+          <button ref={submitButton} type="submit" disabled={isLoading || choosing} className="auth-btn">
             {isLoading ? t("loggingIn") : t("login")}
           </button>
         </form>
