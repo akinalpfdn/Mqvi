@@ -5,6 +5,8 @@
  */
 
 import { useState } from "react";
+import AuthPage from "./AuthPage";
+import AuthInput from "./AuthInput";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import * as authApi from "../../api/auth";
@@ -21,6 +23,8 @@ function ResetPasswordPage() {
 
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
   const [isSuccess, setIsSuccess] = useState(false);
@@ -65,92 +69,82 @@ function ResetPasswordPage() {
   // ─── Render: No Token ───
   if (!token) {
     return (
-      <div className="auth-page">
-        <div className="auth-card">
-          <h1 className="auth-title">{t("resetPasswordTitle")}</h1>
-          <div className="auth-error">{t("invalidOrExpiredToken")}</div>
-          <p className="auth-link">
-            <Link to="/login">{t("goToLogin")}</Link>
-          </p>
-        </div>
-      </div>
+      <AuthPage title={t("resetPasswordTitle")}>
+        <div role="alert" className="auth-error">{t("invalidOrExpiredToken")}</div>
+        <p className="auth-link">
+          <Link to="/login">{t("goToLogin")}</Link>
+        </p>
+      </AuthPage>
     );
   }
 
   // ─── Render: Success ───
   if (isSuccess) {
     return (
-      <div className="auth-page">
-        <div className="auth-card">
-          <h1 className="auth-title">{t("resetSuccess")}</h1>
-          <p className="auth-subtitle">{t("resetSuccessSubtitle")}</p>
-          <Link to="/login" className="auth-btn" style={{ display: "block", textAlign: "center", textDecoration: "none", lineHeight: "44px" }}>
-            {t("goToLogin")}
-          </Link>
-        </div>
-      </div>
+      <AuthPage title={t("resetSuccess")} subtitle={t("resetSuccessSubtitle")}>
+        <Link to="/login" className="auth-btn">
+          {t("goToLogin")}
+        </Link>
+      </AuthPage>
     );
   }
 
   // ─── Render: Form ───
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <h1 className="auth-title">{t("resetPasswordTitle")}</h1>
-        <p className="auth-subtitle">{t("resetPasswordSubtitle")}</p>
+    <AuthPage title={t("resetPasswordTitle")} subtitle={t("resetPasswordSubtitle")}>
+      {error && <div role="alert" className="auth-error">{error}</div>}
 
-        {error && <div className="auth-error">{error}</div>}
+      <form method="post" autoComplete="on" onSubmit={handleSubmit}>
+        <div className="auth-field">
+          <label htmlFor="new-password" className="auth-label">
+            {t("newPassword")}
+          </label>
+          <AuthInput
+            icon="lock"
+            onTogglePassword={() => setShowPassword(!showPassword)}
+            id="new-password"
+            name="new-password"
+            autoComplete="new-password"
+            type={showPassword ? "text" : "password"}
+            value={newPassword}
+            onChange={(e) => {
+              setNewPassword(e.target.value);
+              if (error) setError("");
+            }}
+            required
+            autoFocus
+          />
+        </div>
 
-        <form method="post" autoComplete="on" onSubmit={handleSubmit}>
-          <div className="auth-field">
-            <label htmlFor="new-password" className="auth-label">
-              {t("newPassword")}
-            </label>
-            <input
-              id="new-password"
-              name="new-password"
-              autoComplete="new-password"
-              type="password"
-              value={newPassword}
-              onChange={(e) => {
-                setNewPassword(e.target.value);
-                if (error) setError("");
-              }}
-              required
-              autoFocus
-              className="auth-input"
-            />
-          </div>
+        <div className="auth-field">
+          <label htmlFor="confirm-password" className="auth-label">
+            {t("confirmNewPassword")}
+          </label>
+          <AuthInput
+            icon="lock"
+            onTogglePassword={() => setShowConfirmPassword(!showConfirmPassword)}
+            id="confirm-password"
+            name="confirm-password"
+            autoComplete="new-password"
+            type={showConfirmPassword ? "text" : "password"}
+            value={confirmPassword}
+            onChange={(e) => {
+              setConfirmPassword(e.target.value);
+              if (error) setError("");
+            }}
+            required
+          />
+        </div>
 
-          <div className="auth-field">
-            <label htmlFor="confirm-password" className="auth-label">
-              {t("confirmNewPassword")}
-            </label>
-            <input
-              id="confirm-password"
-              name="confirm-password"
-              autoComplete="new-password"
-              type="password"
-              value={confirmPassword}
-              onChange={(e) => {
-                setConfirmPassword(e.target.value);
-                if (error) setError("");
-              }}
-              required
-              className="auth-input"
-            />
-          </div>
+        <button type="submit" disabled={isLoading} className="auth-btn">
+          {isLoading ? t("resetting") : t("resetPassword")}
+        </button>
+      </form>
 
-          <button type="submit" disabled={isLoading} className="auth-btn">
-            {isLoading ? t("resetting") : t("resetPassword")}
-          </button>
-        </form>
-
-        <p className="auth-link">
-          <Link to="/login">{t("backToLogin")}</Link>
-        </p>
-      </div>
-    </div>
+      <p className="auth-link">
+        <Link to="/login">{t("backToLogin")}</Link>
+      </p>
+    </AuthPage>
   );
 }
 

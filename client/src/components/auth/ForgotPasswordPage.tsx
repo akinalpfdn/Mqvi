@@ -5,6 +5,8 @@
  */
 
 import { useState, useEffect, useRef } from "react";
+import AuthPage from "./AuthPage";
+import AuthInput from "./AuthInput";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import * as authApi from "../../api/auth";
@@ -67,72 +69,63 @@ function ForgotPasswordPage() {
   // ─── Render: Success ───
   if (isSent) {
     return (
-      <div className="auth-page">
-        <div className="auth-card">
-          <h1 className="auth-title">{t("resetLinkSent")}</h1>
-          <p className="auth-subtitle">{t("resetLinkSentSubtitle")}</p>
-          <p className="auth-link">
-            <Link to="/login">{t("backToLogin")}</Link>
-          </p>
-        </div>
-      </div>
+      <AuthPage title={t("resetLinkSent")} subtitle={t("resetLinkSentSubtitle")}>
+        <p className="auth-link">
+          <Link to="/login">{t("backToLogin")}</Link>
+        </p>
+      </AuthPage>
     );
   }
 
   // ─── Render: Form ───
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <h1 className="auth-title">{t("forgotPasswordTitle")}</h1>
-        <p className="auth-subtitle">{t("forgotPasswordSubtitle")}</p>
+    <AuthPage title={t("forgotPasswordTitle")} subtitle={t("forgotPasswordSubtitle")}>
+      {error && <div role="alert" className="auth-error">{error}</div>}
 
-        {error && <div className="auth-error">{error}</div>}
+      {cooldown > 0 && (
+        <div className="auth-error auth-cooldown" role="status">
+          {t("cooldownMessage", { seconds: cooldown })}
+        </div>
+      )}
 
-        {cooldown > 0 && (
-          <div className="auth-error" style={{ borderColor: "var(--yellow)", color: "var(--yellow)", background: "var(--yellow-s, transparent)" }}>
-            {t("cooldownMessage", { seconds: cooldown })}
-          </div>
-        )}
+      <form method="post" autoComplete="on" onSubmit={handleSubmit}>
+        <div className="auth-field">
+          <label htmlFor="email" className="auth-label">
+            {t("email")}
+          </label>
+          <AuthInput
+            icon="email"
+            id="email"
+            name="email"
+            autoComplete="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            type="email"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (error) setError("");
+            }}
+            placeholder={t("emailPlaceholder")}
+            required
+            autoFocus
+          />
+        </div>
 
-        <form method="post" autoComplete="on" onSubmit={handleSubmit}>
-          <div className="auth-field">
-            <label htmlFor="email" className="auth-label">
-              {t("email")}
-            </label>
-            <input
-              id="email"
-              name="email"
-              autoComplete="email"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              type="email"
-              value={email}
-              onChange={(e) => {
-                setEmail(e.target.value);
-                if (error) setError("");
-              }}
-              placeholder={t("emailPlaceholder")}
-              required
-              autoFocus
-              className="auth-input"
-            />
-          </div>
+        <button
+          type="submit"
+          disabled={isLoading || cooldown > 0}
+          className="auth-btn"
+        >
+          {isLoading ? t("sending") : t("sendResetLink")}
+        </button>
+      </form>
 
-          <button
-            type="submit"
-            disabled={isLoading || cooldown > 0}
-            className="auth-btn"
-          >
-            {isLoading ? t("sending") : t("sendResetLink")}
-          </button>
-        </form>
-
-        <p className="auth-link">
-          <Link to="/login">{t("backToLogin")}</Link>
-        </p>
-      </div>
-    </div>
+      <p className="auth-link">
+        <Link to="/login">{t("backToLogin")}</Link>
+      </p>
+    </AuthPage>
   );
 }
 
