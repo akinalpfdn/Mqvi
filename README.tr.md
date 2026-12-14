@@ -201,7 +201,7 @@ cd client && npm install && npm run dev     # frontend, ayrı terminal
 npm run electron:dev                        # masaüstü kabuğu, kök dizinden
 ```
 
-Go 1.22+, Node 22+ ve ses için bir LiveKit sunucusu gerekiyor — `deploy/livekit-setup.sh` yerelde
+Go 1.26.12+, Node 22+ ve ses için bir LiveKit sunucusu gerekiyor — `deploy/livekit-setup.sh` yerelde
 saniyeler içinde bir tane kuruyor.
 
 **[ARCHITECTURE.md](ARCHITECTURE.md)** parçaların nasıl birleştiğini anlatıyor: katmanlar, WebSocket

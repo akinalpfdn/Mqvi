@@ -178,7 +178,7 @@ func (s *voiceService) deleteRetiredRoom(ctx context.Context, name string) bool 
 	}
 	if err == nil {
 		_, err = lksdk.NewRoomServiceClient(creds.URL, creds.APIKey, creds.APISecret).
-			DeleteRoom(ctx, &livekit.DeleteRoomRequest{Room: name})
+			DeleteRoom(roomRPCContext(ctx), &livekit.DeleteRoomRequest{Room: name})
 	}
 	if err != nil && !isLiveKitNotFound(err) {
 		log.Printf("[voice] livekit room rotation: delete room %s failed: %v", name, err)
@@ -207,7 +207,7 @@ func (s *voiceService) removeFromRoom(ctx context.Context, room roomRef, identit
 	}
 	client := lksdk.NewRoomServiceClient(creds.URL, creds.APIKey, creds.APISecret)
 	for _, identity := range identities {
-		_, err := client.RemoveParticipant(ctx, &livekit.RoomParticipantIdentity{Room: room.name, Identity: identity})
+		_, err := client.RemoveParticipant(roomRPCContext(ctx), &livekit.RoomParticipantIdentity{Room: room.name, Identity: identity})
 		if err != nil && !isLiveKitNotFound(err) {
 			log.Printf("[voice] livekit room rotation: remove %s from %s failed: %v", identity, room.name, err)
 		}

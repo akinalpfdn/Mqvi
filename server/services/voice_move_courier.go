@@ -403,7 +403,7 @@ func (s *voiceService) courierFind(ctx context.Context, r courierRoom, identity 
 		}
 		return nil, "", false
 	}
-	if _, err := roomClient.GetParticipant(ctx, &livekit.RoomParticipantIdentity{Room: room.name, Identity: identity}); err != nil {
+	if _, err := roomClient.GetParticipant(roomRPCContext(ctx), &livekit.RoomParticipantIdentity{Room: room.name, Identity: identity}); err != nil {
 		if !isLiveKitNotFound(err) {
 			log.Printf("[voice] move courier: lookup identity=%s channel=%s: %v", identity, r.channelID, err)
 		}

@@ -1,7 +1,7 @@
 # mqvi Go Backend — Multi-stage Docker build
 
 # ─── Builder Stage ───
-FROM golang:1.23-alpine AS builder
+FROM golang:1.26.12-alpine AS builder
 
 # Pure-Go SQLite driver — no CGO/GCC needed
 WORKDIR /build

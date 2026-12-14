@@ -20,6 +20,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -94,9 +95,30 @@ func (g *urlPinnedGetter) GetPlatformInstanceForRegion(_ context.Context, _ stri
 	return g.inst("lk1"), nil
 }
 
-// livekitStub answers ListParticipants with the given identities over Twirp/protobuf, which is what
-// the real SDK client speaks: server-sdk-go v2.15.0 builds a NewRoomServiceProtobufClient and posts
-// to /twirp/livekit.RoomService/ListParticipants. Verified with a probe before this was written.
+// LiveKit's automatic failover can detach long deadlines before Twirp
+// forwards them. The SFU should see the sweep's remaining time budget.
+func TestRoomRPCForwardsDeadline(t *testing.T) {
+	const budget = 10 * time.Second
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header := r.Header.Get("X-Twirp-Timeout-Ms")
+		ms, err := strconv.ParseInt(header, 10, 64)
+		if err != nil || ms <= 0 || ms > budget.Milliseconds() {
+			t.Errorf("unexpected room request timeout %q", header)
+		}
+		w.Header().Set("Content-Type", "application/protobuf")
+	}))
+	defer stub.Close()
+	s, _ := sweepHarness(t, stub.URL)
+	s.channelInstances["ch1"] = "lk1"
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	listing, err := s.listRoom(ctx, "srv1", "ch1")
+	if err != nil || listing.room.name != "srv1:ch1" {
+		t.Fatalf("list room: name %q, error %v", listing.room.name, err)
+	}
+}
+
+// livekitStub answers ListParticipants with the given identities over Twirp/protobuf.
 func livekitStub(t *testing.T, identities ...string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
