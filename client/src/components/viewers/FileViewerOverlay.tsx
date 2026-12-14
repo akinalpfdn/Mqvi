@@ -28,6 +28,7 @@ import { copyImageToClipboard } from "./imageClipboard";
 import LoadingIndicator from "../shared/LoadingIndicator";
 import MediaStage from "./MediaStage";
 import MediaStrip from "./MediaStrip";
+import { usePhotoMotion } from "./usePhotoMotion";
 import type { GalleryControls } from "./mediaContext";
 import "./MediaGallery.css";
 import { formatBytes } from "../../utils/formatBytes";
@@ -94,7 +95,7 @@ function FileViewerOverlay() {
   useEffect(() => {
     if (!visible) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape" && !useFileViewerStore.getState().item?.gallery) close();
     };
     document.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
@@ -121,7 +122,7 @@ function FileViewerOverlay() {
 
 type ShellProps = { item: FileViewerItem; onClose: () => void; gallery?: GalleryControls };
 
-export function OverlayShell({ item, onClose, gallery }: ShellProps) {
+export function OverlayShell({ item, onClose: close, gallery }: ShellProps) {
   const { t } = useTranslation("viewer");
   const imageRef = useRef<HTMLImageElement>(null);
   const isTouch = useIsTouch();
@@ -130,10 +131,18 @@ export function OverlayShell({ item, onClose, gallery }: ShellProps) {
   const zoom = useRef<ReactZoomPanPinchContentRef | null>(null);
   const [failedSrc, setFailedSrc] = useState<string>();
   const kind = classifyMime(item.mime, item.filename);
+  const photoId = kind === "image" && !gallery?.error && failedSrc !== item.src
+    ? gallery?.entries[gallery.index]?.attachment.id : undefined;
+  const motion = usePhotoMotion(photoId, containerRef, imageRef, zoom, close);
+  const onClose = motion.dismiss;
 
   useEffect(() => {
     if (!gallery) return;
     function move(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
       if (!gallery || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || isTextEntry(document.activeElement)) return;
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       if (document.fullscreenElement || (zoom.current?.state.scale ?? 1) > 1.01) return;
@@ -143,7 +152,7 @@ export function OverlayShell({ item, onClose, gallery }: ShellProps) {
     }
     document.addEventListener("keydown", move, true);
     return () => document.removeEventListener("keydown", move, true);
-  }, [gallery]);
+  }, [gallery, onClose]);
 
   const downloadHref = item.downloadHref ?? item.src;
   const [downloading, setDownloading] = useState(false);
@@ -232,7 +241,7 @@ export function OverlayShell({ item, onClose, gallery }: ShellProps) {
     return () => {
       cancelAnimationFrame(id);
       document.removeEventListener("keydown", onKey);
-      if (restoreFocus) previouslyFocused?.focus?.();
+      if (restoreFocus) previouslyFocused?.focus?.({ preventScroll: true });
     };
   }, [isTouch]);
 
@@ -273,9 +282,11 @@ export function OverlayShell({ item, onClose, gallery }: ShellProps) {
     );
   }
 
-  return (
+  return (<>
     <div
       ref={containerRef}
+      data-photo={photoId ? "" : undefined}
+      onLoadCapture={(e) => { if (e.target === imageRef.current) motion.loaded(); }}
       className={gallery ? "file-viewer-overlay viewer-gallery" : "file-viewer-overlay"}
       onContextMenu={gallery ? (event) => event.stopPropagation() : undefined}
       onClick={onBackdropClick}
@@ -312,12 +323,16 @@ export function OverlayShell({ item, onClose, gallery }: ShellProps) {
       </div>
       <div className="file-viewer-body" onClick={onBackdropClick}>
         {gallery || kind === "image" ? (
-          <MediaStage gallery={gallery} zoom={zoom} touch={isTouch} close={onClose}>{body}</MediaStage>
+          <MediaStage gallery={gallery} zoom={zoom} touch={isTouch} close={close}
+            motion={photoId ? motion : undefined}>{body}</MediaStage>
         ) : body}
       </div>
       {gallery && <MediaStrip {...gallery} />}
     </div>
-  );
+    {gallery && <div className="viewer-photo-frame" aria-hidden="true">
+      <img ref={motion.layer} className="viewer-photo-flight" alt="" draggable={false} />
+    </div>}
+  </>);
 }
 
 // ─── Per-type viewers ───

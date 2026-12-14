@@ -57,8 +57,149 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  Reflect.deleteProperty(HTMLElement.prototype, "animate");
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+// jsdom has no Web Animations timeline. Advance its completion and interruption
+// with the same fake clock used by the gesture tests.
+function photoScene() {
+  vi.useFakeTimers();
+  const animate = vi.fn((frames: Keyframe[] | PropertyIndexedKeyframes, timing: KeyframeAnimationOptions) => {
+    const start = performance.now();
+    const duration = Number(timing.duration);
+    const timer = window.setTimeout(() => animation.onfinish?.(), duration);
+    const animation = {
+      frames,
+      effect: { getComputedTiming: () => ({ progress: Math.min(1, (performance.now() - start) / duration) }) },
+      onfinish: null as (() => void) | null,
+      cancel: () => window.clearTimeout(timer),
+    };
+    return animation;
+  });
+  Object.defineProperty(HTMLElement.prototype, "animate", { value: animate, configurable: true });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("viewer-stage") ? new DOMRect(0, 60, 360, 580) : new DOMRect();
+  });
+  render(<View />);
+  function prepare(name: string, left: number) {
+    const thumb = screen.getByAltText(name);
+    Object.defineProperties(thumb, {
+      complete: { value: true }, naturalWidth: { value: 800 }, naturalHeight: { value: 600 },
+    });
+    const bounds = vi.spyOn(thumb, "getBoundingClientRect").mockReturnValue(new DOMRect(left, 200, 100, 100));
+    return { thumb, bounds };
+  }
+  const one = prepare("one.jpg", 16);
+  const three = prepare("three.jpg", 180);
+  return { one, three, animate };
+}
+
+function finishPhoto() {
+  const image = document.querySelector(".file-viewer-image")!;
+  Object.defineProperties(image, { complete: { value: true }, naturalWidth: { value: 1600 } });
+  fireEvent.load(image);
+  act(() => vi.advanceTimersByTime(550));
+}
+
+it("holds the thumbnail until the original loads and returns to the currently selected image", () => {
+  const { one, three } = photoScene();
+  fireEvent.click(one.thumb);
+  const layer = document.querySelector(".viewer-photo-flight")!;
+  expect(layer.getAttribute("src")).toMatch(/thumb-one.jpg$/);
+  expect(one.thumb).toHaveAttribute("data-photo-origin");
+  act(() => vi.advanceTimersByTime(550));
+  expect(layer).toHaveAttribute("src");
+  finishPhoto();
+  expect(layer).not.toHaveAttribute("src");
+  fireEvent.click(within(screen.getByRole("group", { name: "Media previews" })).getByRole("button", { name: /three.jpg/ }));
+  expect(layer).not.toHaveAttribute("src");
+  finishPhoto();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(three.thumb).toHaveAttribute("data-photo-origin");
+  expect(one.thumb).not.toHaveAttribute("data-photo-origin");
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  act(() => vi.advanceTimersByTime(550));
+  expect(three.thumb).not.toHaveAttribute("data-photo-origin");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("reverses an in-flight opening from its current transform without a stale completion", () => {
+  const { one, animate } = photoScene();
+  fireEvent.click(one.thumb);
+  act(() => vi.advanceTimersByTime(250));
+  const overlay = screen.getByRole("dialog");
+  fireEvent.keyDown(document, { key: "Escape" });
+  const moves = animate.mock.calls.filter((_, i) => animate.mock.contexts[i] === document.querySelector(".viewer-photo-frame"));
+  expect(moves).toHaveLength(2);
+  expect(moves[1][0]).toEqual({ transform: [expect.stringContaining("scale("), expect.any(String)] });
+  expect(moves[1][1].duration).toBe(250);
+  act(() => vi.advanceTimersByTime(260));
+  expect(overlay).not.toBeInTheDocument();
+  expect(one.thumb).not.toHaveAttribute("data-photo-origin");
+});
+
+it("dismisses a photo when the stage takes over pointer capture from the image", () => {
+  touch.current = true;
+  const { one } = photoScene();
+  fireEvent.click(one.thumb);
+  finishPhoto();
+  const stage = document.querySelector(".viewer-stage")!;
+  const image = within(screen.getByRole("dialog")).getByAltText("one.jpg");
+  const finger = { pointerId: 1, pointerType: "touch", clientX: 150, button: 0 };
+  fireEvent.pointerDown(image, { ...finger, clientY: 100 });
+  fireEvent.pointerMove(image, { ...finger, clientY: 125 });
+  fireEvent.lostPointerCapture(image, finger);
+  fireEvent.gotPointerCapture(stage, finger);
+  fireEvent.pointerMove(stage, { ...finger, clientY: 250 });
+  fireEvent.pointerUp(stage, { ...finger, clientY: 250 });
+  fireEvent.lostPointerCapture(stage, finger);
+  act(() => vi.advanceTimersByTime(550));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(one.thumb).not.toHaveAttribute("data-photo-origin");
+});
+
+it.each(["pointerCancel", "lostPointerCapture"] as const)("restores a pull on stage %s and stops on access loss", (cancel) => {
+  touch.current = true;
+  const { one } = photoScene();
+  fireEvent.click(one.thumb);
+  finishPhoto();
+  const stage = document.querySelector(".viewer-stage")!;
+  const overlay = screen.getByRole("dialog");
+  fireEvent.pointerDown(stage, { pointerId: 1, clientX: 150, clientY: 100, button: 0 });
+  fireEvent.pointerMove(stage, { pointerId: 1, clientX: 150, clientY: 250 });
+  expect(Number(overlay.style.opacity)).toBeGreaterThan(0);
+  expect(Number(overlay.style.opacity)).toBeLessThan(1);
+  fireEvent[cancel](stage, { pointerId: 1 });
+  act(() => vi.advanceTimersByTime(550));
+  expect(overlay.style.opacity).toBe("");
+  expect(one.thumb).not.toHaveAttribute("data-photo-origin");
+  swipe(0, 150);
+  expect(one.thumb).toHaveAttribute("data-photo-origin");
+  act(() => useBlockStore.setState({ blockedUserIds: ["peer"] }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.querySelector(".viewer-photo-flight")).toBeNull();
+  expect(one.thumb).not.toHaveAttribute("data-photo-origin");
+});
+
+it("skips the return when a photo has scrolled out of view", () => {
+  const { one } = photoScene();
+  fireEvent.click(one.thumb);
+  finishPhoto();
+  one.bounds.mockReturnValue(new DOMRect(16, -200, 100, 100));
+  act(() => { handleBack(); });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("keeps reduced motion instant even with a loaded thumbnail", () => {
+  const { one } = photoScene();
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  fireEvent.click(one.thumb);
+  expect(screen.getByRole("dialog")).not.toHaveAttribute("data-photo-moving");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("opens from a chat video, pauses it on selection, skips documents and jumps to the selected message", () => {

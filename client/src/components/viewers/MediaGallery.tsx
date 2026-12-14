@@ -8,7 +8,7 @@ import { useServerStore } from "../../stores/serverStore";
 import { acquireDecryptedFile } from "../../crypto/decryptedFile";
 import { resolveAssetUrl } from "../../utils/constants";
 import { messageFiles, type SourceMessage } from "../chat/sharedItems";
-import { OpenMedia, type GalleryEntry } from "./mediaContext";
+import { OpenMedia, PhotoSources, type GalleryEntry } from "./mediaContext";
 import { OverlayShell } from "./FileViewerOverlay";
 
 type Props = {
@@ -24,6 +24,7 @@ type Props = {
 // signed URLs or encryption keys are copied to the global viewer store.
 export default function MediaGallery({ children, ...props }: Props & { children: ReactNode }) {
   const [source] = useState(() => Symbol());
+  const [photos] = useState(() => new Map<string, HTMLImageElement>());
   const id = useFileViewerStore((s) => s.item?.gallery?.source === source ? s.item.gallery.id : undefined);
   const open = useCallback((id: string, filename: string, mime: string) => {
     useFileViewerStore.getState().open({ gallery: { source, id }, filename, mime, src: "", size: null });
@@ -34,10 +35,10 @@ export default function MediaGallery({ children, ...props }: Props & { children:
   }, [source]);
   useLayoutEffect(() => close, [close]);
 
-  return <OpenMedia.Provider value={open}>
+  return <PhotoSources.Provider value={photos}><OpenMedia.Provider value={open}>
     {children}
     {id && <ActiveGallery {...props} id={id} close={close} open={open} />}
-  </OpenMedia.Provider>;
+  </OpenMedia.Provider></PhotoSources.Provider>;
 }
 
 function ActiveGallery({ messages, confirmed, mode, channelId, serverId, onJump, id, close, open }: Props & {

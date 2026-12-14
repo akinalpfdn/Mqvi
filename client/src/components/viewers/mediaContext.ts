@@ -12,3 +12,6 @@ export type GalleryControls = {
 };
 
 export const OpenMedia = createContext<((id: string, name: string, mime: string) => void) | null>(null);
+
+/** Scoped to a single mounted gallery, including its portal. */
+export const PhotoSources = createContext<Map<string, HTMLImageElement> | null>(null);

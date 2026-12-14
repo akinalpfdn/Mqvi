@@ -5,6 +5,7 @@ import { resolveAssetUrl } from "../../utils/constants";
 import { formatBytes } from "../../utils/formatBytes";
 import EncryptedAttachment from "./EncryptedAttachment";
 import BubbleAudio from "./BubbleAudio";
+import PhotoThumbnail from "../viewers/PhotoThumbnail";
 import { useFileViewerStore } from "../../stores/fileViewerStore";
 import type { ChatAttachment, ChatMessage } from "../../hooks/useChatContext";
 
@@ -66,7 +67,7 @@ function MessageAttachments({ message, phone, stamp, openMedia }: MessageAttachm
             >
               {/* The preview when there is one — the original is only fetched once opened. Width
                   and height come from the stored dimensions so the list does not reflow on load. */}
-              <img
+              <PhotoThumbnail mediaId={attachment.id}
                 src={resolveAssetUrl(attachment.thumb_url ?? attachment.file_url)}
                 alt={attachment.filename}
                 className="msg-attachment-img"
