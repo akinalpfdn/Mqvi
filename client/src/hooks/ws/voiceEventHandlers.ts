@@ -1,3 +1,5 @@
+import i18n from "../../i18n";
+import { useToastStore } from "../../stores/toastStore";
 /**
  * Voice-domain WS event handlers.
  * Handles: voice state, screen share, force move/disconnect, AFK kick, voice replaced.
@@ -8,11 +10,25 @@ import { useServerStore } from "../../stores/serverStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
 import { playJoinSound, playLeaveSound } from "../../utils/sounds";
-import type { WSMessage, VoiceState, VoiceStateUpdateData, VoiceMessage } from "../../types";
+import type { WSMessage, VoiceState, VoiceStateUpdateData, VoiceMessage, ReactionGroup } from "../../types";
 import type { WSHandlerContext } from "./types";
 import { isVoiceRecoveryAllowed, voiceRecoveryJoinId } from "../../stores/shared/voiceRecovery";
 import { reassertIntent } from "../../stores/shared/voiceJoin";
 import { handleServerVoiceMove, handleVoiceMoveFallback } from "../../stores/shared/voiceMove";
+
+// A read started before the connection returned cannot account for missed events.
+// Wait for that read (possibly scrollback) before fetching the latest page.
+export async function refreshVoiceChat(channel: string) {
+  const get = useVoiceMessageStore.getState;
+  const current = get().sessions[channel];
+  if (!current) return;
+  if (current.loading) await current.loading;
+  if (get().sessions[channel]?.identity !== current.identity ||
+    useVoiceStore.getState().currentVoiceChannelId !== channel) return;
+  if (!await get().load(channel) && get().sessions[channel]?.identity === current.identity) {
+    useToastStore.getState().addToast("error", i18n.t("chat:voiceChatFailed"));
+  }
+}
 
 export async function handleVoiceEvent(
   msg: WSMessage,
@@ -166,18 +182,28 @@ export async function handleVoiceEvent(
 
     case "voice_message_create": {
       const d = msg.d as VoiceMessage;
+      if (useVoiceStore.getState().currentVoiceChannelId !== d.channel_id) return true;
       useVoiceMessageStore.getState().append(d);
       return true;
     }
 
     case "voice_message_update": {
       const d = msg.d as VoiceMessage;
+      if (useVoiceStore.getState().currentVoiceChannelId !== d.channel_id) return true;
       useVoiceMessageStore.getState().update(d);
+      return true;
+    }
+
+    case "voice_reaction_update": {
+      const d = msg.d as { channel_id: string; message_id: string; reactions: ReactionGroup[] };
+      if (useVoiceStore.getState().currentVoiceChannelId !== d.channel_id) return true;
+      useVoiceMessageStore.getState().react(d.channel_id, d.message_id, d.reactions);
       return true;
     }
 
     case "voice_message_delete": {
       const d = msg.d as { id: string; channel_id: string };
+      if (useVoiceStore.getState().currentVoiceChannelId !== d.channel_id) return true;
       useVoiceMessageStore.getState().remove(d.channel_id, d.id);
       return true;
     }
@@ -213,8 +239,12 @@ export async function handleVoiceEvent(
     }
 
     case "voice_joined": {
-      const d = msg.d as { join_id: string };
-      useVoiceStore.getState().acknowledgeVoiceJoin(d.join_id);
+      const d = msg.d as { join_id: string; channel_id: string };
+      const voice = useVoiceStore.getState();
+      voice.acknowledgeVoiceJoin(d.join_id);
+      if (d.join_id === voice.voiceJoinId && d.channel_id === voice.currentVoiceChannelId) {
+        void refreshVoiceChat(d.channel_id);
+      }
       return true;
     }
 

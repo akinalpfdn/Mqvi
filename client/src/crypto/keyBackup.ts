@@ -93,6 +93,8 @@ type BackupContents = {
     dmChannelId: string | null;
     content: string;
     timestamp: number;
+    envelopeHash?: string;
+    senderId?: string;
     /** Attachment keys; absent in backups made before they were kept. */
     fileKeys?: import("./fileEncryption").EncryptedFileMeta[];
   }>;
@@ -278,6 +280,8 @@ async function collectBackupContents(): Promise<BackupContents> {
       content: m.content,
       timestamp: m.timestamp,
       fileKeys: m.fileKeys,
+      envelopeHash: m.envelopeHash,
+      senderId: m.senderId,
     })),
   };
 }
@@ -394,6 +398,8 @@ async function importBackupContents(contents: BackupContents): Promise<void> {
           content: m.content,
           timestamp: m.timestamp,
           fileKeys: m.fileKeys,
+          envelopeHash: m.envelopeHash,
+          senderId: m.senderId,
         });
       }
     }

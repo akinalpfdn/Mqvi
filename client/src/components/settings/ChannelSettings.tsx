@@ -1,6 +1,7 @@
 /** ChannelSettings — Channel and category management (two-tab panel). */
 
-import { useState, useEffect } from "react";
+import { useSettingsDraft } from "./phoneSettingsNavigation";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useChannelStore } from "../../stores/channelStore";
 import { useToastStore } from "../../stores/toastStore";
@@ -38,60 +39,43 @@ function ChannelSettings() {
     .map((cg) => cg.category);
 
   // ─── Channels Tab State ───
-  const [selectedChannel, setSelectedChannel] = useState<Channel | null>(null);
-
-  // Sync selectedChannel with store after rename
-  useEffect(() => {
-    if (!selectedChannel) return;
-    const updated = allChannels.find((ch) => ch.id === selectedChannel.id);
-    if (updated && (updated.name !== selectedChannel.name || updated.category_id !== selectedChannel.category_id)) {
-      setSelectedChannel(updated);
-    }
-  }, [allChannels, selectedChannel]);
+  const [channelId, setChannelId] = useState<string | null>(null);
+  const selectedChannel = allChannels.find((ch) => ch.id === channelId);
+  function setSelectedChannel(channel: Channel | null) {
+    setChannelId(channel?.id ?? null);
+    setEditName(null);
+    setEditCategoryId(null);
+    setShowChEmojiPicker(false);
+  }
 
   // ─── Create Modal State ───
   const [showCreateModal, setShowCreateModal] = useState(false);
 
   // ─── Channel Rename State ───
-  const [editName, setEditName] = useState("");
+  const [nameDraft, setEditName] = useState<string | null>(null);
+  const editName = nameDraft ?? selectedChannel?.name ?? "";
   const [isSavingName, setIsSavingName] = useState(false);
 
   // ─── Channel Category State ───
-  const [editCategoryId, setEditCategoryId] = useState("");
+  const [categoryDraft, setEditCategoryId] = useState<string | null>(null);
+  const editCategoryId = categoryDraft ?? selectedChannel?.category_id ?? "";
   const [isSavingCategory, setIsSavingCategory] = useState(false);
-
-  // Update edit state when selected channel changes
-  useEffect(() => {
-    if (selectedChannel) {
-      setEditName(selectedChannel.name);
-      setEditCategoryId(selectedChannel.category_id ?? "");
-    }
-  }, [selectedChannel]);
 
   // ─── Emoji picker state ───
   const [showChEmojiPicker, setShowChEmojiPicker] = useState(false);
   const [showCatEmojiPicker, setShowCatEmojiPicker] = useState(false);
 
   // ─── Categories Tab State ───
-  const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
-  const [editCatName, setEditCatName] = useState("");
+  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const selectedCategory = realCategories.find((cat) => cat.id === categoryId);
+  const [catDraft, setEditCatName] = useState<string | null>(null);
+  const editCatName = catDraft ?? selectedCategory?.name ?? "";
   const [isSavingCatName, setIsSavingCatName] = useState(false);
-
-  // Sync selectedCategory with store
-  useEffect(() => {
-    if (!selectedCategory) return;
-    const updated = realCategories.find((c) => c.id === selectedCategory.id);
-    if (updated && updated.name !== selectedCategory.name) {
-      setSelectedCategory(updated);
-      setEditCatName(updated.name);
-    }
-  }, [realCategories, selectedCategory]);
-
-  useEffect(() => {
-    if (selectedCategory) {
-      setEditCatName(selectedCategory.name);
-    }
-  }, [selectedCategory]);
+  function setSelectedCategory(category: Category | null) {
+    setCategoryId(category?.id ?? null);
+    setEditCatName(null);
+    setShowCatEmojiPicker(false);
+  }
 
   // ─── Channel Handlers ───
 
@@ -112,16 +96,16 @@ function ChannelSettings() {
   }
 
   async function handleRenameChannel() {
-    if (!selectedChannel) return;
+    if (!selectedChannel || isSavingName) return;
     const trimmed = editName.trim();
     if (!trimmed || trimmed === selectedChannel.name) return;
 
     setIsSavingName(true);
     if (await updateChannel(selectedChannel.id, { name: trimmed })) {
+      setEditName((draft) => draft === nameDraft ? null : draft);
       addToast("success", t("channelUpdated"));
     } else {
       addToast("error", t("channelUpdateError"));
-      setEditName(selectedChannel.name);
     }
     setIsSavingName(false);
   }
@@ -137,8 +121,8 @@ function ChannelSettings() {
       addToast("success", t("channelUpdated"));
     } else {
       addToast("error", t("channelUpdateError"));
-      setEditCategoryId(currentCatId);
     }
+    setEditCategoryId(null);
     setIsSavingCategory(false);
   }
 
@@ -165,16 +149,16 @@ function ChannelSettings() {
   }
 
   async function handleRenameCategory() {
-    if (!selectedCategory) return;
+    if (!selectedCategory || isSavingCatName) return;
     const trimmed = editCatName.trim();
     if (!trimmed || trimmed === selectedCategory.name) return;
 
     setIsSavingCatName(true);
     if (await updateCategory(selectedCategory.id, { name: trimmed })) {
+      setEditCatName((draft) => draft === catDraft ? null : draft);
       addToast("success", t("categoryUpdated"));
     } else {
       addToast("error", t("categoryUpdateError"));
-      setEditCatName(selectedCategory.name);
     }
     setIsSavingCatName(false);
   }
@@ -184,6 +168,8 @@ function ChannelSettings() {
     : false;
 
   const hasSelection = activeTab === "channels" ? !!selectedChannel : !!selectedCategory;
+  useSettingsDraft(activeTab === "channels" ? channelNameChanged : catNameChanged,
+    isSavingName || isSavingCategory || isSavingCatName);
 
   function clearSelection() {
     if (activeTab === "channels") setSelectedChannel(null);
@@ -336,7 +322,7 @@ function ChannelSettings() {
                         <EmojiPicker
                           onSelect={(emoji) => {
                             setEditName((prev) => {
-                              const next = prev + emoji;
+                              const next = (prev ?? editName) + emoji;
                               return [...next].length <= 50 ? next : prev;
                             });
                             setShowChEmojiPicker(false);
@@ -427,7 +413,7 @@ function ChannelSettings() {
                         <EmojiPicker
                           onSelect={(emoji) => {
                             setEditCatName((prev) => {
-                              const next = prev + emoji;
+                              const next = (prev ?? editCatName) + emoji;
                               return [...next].length <= 50 ? next : prev;
                             });
                             setShowCatEmojiPicker(false);

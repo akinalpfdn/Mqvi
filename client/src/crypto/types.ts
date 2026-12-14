@@ -156,6 +156,8 @@ export type TrustedIdentity = {
  * Enables client-side search since E2EE messages are stored encrypted on server.
  */
 export type CachedDecryptedMessage = {
+  envelopeHash?: string;
+  senderId?: string;
   messageId: string;
   channelId: string;
   /** DM channel ID (null for server messages) */

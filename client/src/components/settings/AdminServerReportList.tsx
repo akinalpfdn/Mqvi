@@ -1,6 +1,7 @@
 /** AdminServerReportList — platform admin view of user reports against public servers. */
 
-import { useEffect, useState, useCallback } from "react";
+import { useState } from "react";
+import { useAdminReports } from "./useAdminReports";
 import { useTranslation } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
 import { listAdminServerReports, updateServerReportStatus } from "../../api/admin";
@@ -45,27 +46,12 @@ function AdminServerReportList() {
   const addToast = useToastStore((s) => s.addToast);
   const openAttachment = useAttachmentViewer();
 
-  const [reports, setReports] = useState<AdminServerReportItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState("");
+  const { reports, isLoading, statusFilter, setStatusFilter, refresh } = useAdminReports(
+    listAdminServerReports
+  );
   const [pendingStatus, setPendingStatus] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState<Set<string>>(new Set());
   const [attachModal, setAttachModal] = useState<AdminServerReportItem | null>(null);
-
-  const fetchReports = useCallback(async () => {
-    setIsLoading(true);
-    const res = await listAdminServerReports(statusFilter || undefined);
-    if (res.success && res.data) {
-      setReports(res.data.reports);
-    } else {
-      addToast("error", res.error ?? t("platformReportLoadError"));
-    }
-    setIsLoading(false);
-  }, [statusFilter, addToast, t]);
-
-  useEffect(() => {
-    fetchReports();
-  }, [fetchReports]);
 
   function handleStatusChange(id: string, next: string, original: string) {
     setPendingStatus((prev) => {
@@ -88,7 +74,7 @@ function AdminServerReportList() {
         delete copy[id];
         return copy;
       });
-      await fetchReports();
+      refresh();
     } else {
       addToast("error", res.error ?? t("platformReportStatusUpdateError"));
     }

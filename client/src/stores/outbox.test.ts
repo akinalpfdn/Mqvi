@@ -78,7 +78,7 @@ beforeEach(() => {
   useMessageStore.setState({ messagesByChannel: { c1: [] } });
   useDMStore.setState({
     channels: [{ id: "d1", e2ee_enabled: false, other_user: { id: "bob" } } as DMChannelWithUser],
-    messagesByChannel: { d1: [] },
+    messagesByChannel: { d1: [] }, policyPending: false, listFailed: false,
   });
   useE2EEStore.setState({ initStatus: "ready", localDeviceId: "dev1" });
   URL.createObjectURL = vi.fn(() => "blob:local");
@@ -87,6 +87,91 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("pending delivery ownership", () => {
+  it("never retries a prepared plaintext DM when another device enabled encryption", async () => {
+    dmApi.sendDMMessage.mockResolvedValue({ success: false, httpStatus: 0 });
+    const dm = useDMStore.getState();
+    await dm.sendMessage("d1", "private");
+    await flush();
+    dm.handleDMChannelUpdate({ ...dm.channels[0], e2ee_enabled: true });
+    dm.retryFailedSends();
+    await flush();
+    expect(dmApi.sendDMMessage).toHaveBeenCalledTimes(1);
+    expect(pendingIn("d1")[0].status).toBe("failed");
+  });
+
+  it("blocks manual plaintext replay when the reconnect list failed", async () => {
+    dmApi.sendDMMessage.mockResolvedValue({ success: false, httpStatus: 0 });
+    const dm = useDMStore.getState();
+    await dm.sendMessage("d1", "private");
+    await flush();
+    await dm.fetchChannels("ready");
+    dm.retryPending(pendingIn("d1")[0].nonce);
+    await flush();
+    expect(dmApi.sendDMMessage).toHaveBeenCalledTimes(1);
+    expect(pendingIn("d1")[0]).toMatchObject({ status: "failed", failure: "transient" });
+  });
+
+  it("honors the ready policy even with an active server detail from before disconnect", async () => {
+    messageApi.sendMessage.mockResolvedValue({ success: false, httpStatus: 0 });
+    await useMessageStore.getState().sendMessage("c1", "private");
+    await flush();
+    useServerStore.setState({ activeServer: { id: "s1", e2ee_enabled: false } as never });
+    const servers = await import("../api/servers");
+    const detail = deferred<Awaited<ReturnType<typeof servers.getServer>>>();
+    const fetch = vi.spyOn(servers, "getServer").mockReturnValueOnce(detail.promise);
+    const loading = useServerStore.getState().fetchActiveServer();
+    useServerStore.getState().setServersFromReady([{ id: "s1", e2ee_enabled: true } as never]);
+    detail.resolve({ success: true, data: { id: "s1", e2ee_enabled: false } as never });
+    await loading;
+    fetch.mockRestore();
+    useMessageStore.getState().retryFailedSends();
+    await flush();
+    expect(messageApi.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks policy after asynchronous preparation, even on the first send", async () => {
+    const { encryptChannelMessage } = await import("../crypto/channelEncryption");
+    const wait = deferred<Awaited<ReturnType<typeof encryptChannelMessage>>>();
+    vi.mocked(encryptChannelMessage).mockReturnValueOnce(wait.promise);
+    useServerStore.setState({ servers: [{ id: "s1", e2ee_enabled: true }] as never });
+    await useMessageStore.getState().sendMessage("c1", "secret");
+    await flush();
+    useServerStore.setState({ servers: [{ id: "s1", e2ee_enabled: false }] as never });
+    wait.resolve({ distributionId: "dist" } as never);
+    await flush();
+    expect(messageApi.sendEncryptedMessage).not.toHaveBeenCalled();
+    useMessageStore.getState().retryPending(pendingIn("c1")[0].nonce);
+    await flush();
+    expect(messageApi.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("does not restore a deleted channel message from a late HTTP confirmation", async () => {
+    const response = deferred<unknown>();
+    messageApi.sendMessage.mockReturnValueOnce(response.promise);
+    const messages = useMessageStore.getState();
+    await messages.sendMessage("c1", "hi");
+    await flush();
+    const message = stored("m1", sentNonce(0));
+    messages.handleMessageCreate(message);
+    messages.handleMessageDelete(message);
+    response.resolve({ success: true, data: message });
+    await flush();
+    expect(channelIds()).toEqual([]);
+  });
+
+  it("does not apply a result belonging to an aborted session", async () => {
+    const response = deferred<unknown>();
+    messageApi.sendMessage.mockReturnValueOnce(response.promise);
+    await useMessageStore.getState().sendMessage("c1", "hi");
+    await flush();
+    resetOutbox();
+    response.resolve({ success: true, data: stored("m1", sentNonce(0)) });
+    await flush();
+    expect(channelIds()).toEqual([]);
+  });
 });
 
 describe("optimistic channel send", () => {
@@ -349,6 +434,39 @@ describe("encrypted DM own echo", () => {
     dmApi.sendEncryptedDMMessage.mockReturnValue(new Promise(() => {}));
   });
 
+  it("does not reinsert or recache a deleted DM when HTTP completes after the echo", async () => {
+    const response = deferred<unknown>();
+    dmApi.sendEncryptedDMMessage.mockReturnValueOnce(response.promise);
+    const dm = useDMStore.getState();
+    await dm.sendMessage("d1", "secret");
+    await flush();
+    const message = dmEcho("m1", pendingIn("d1")[0].nonce);
+    await handleDMEvent({ op: "dm_message_create", d: message } as never);
+    dm.handleDMMessageDelete(message);
+    response.resolve({ success: true, data: message });
+    await flush();
+    expect(dmCrypto.persistSentPlaintext).not.toHaveBeenCalled();
+    expect(useDMStore.getState().messagesByChannel.d1).toEqual([]);
+    expect(useDMStore.getState().channels[0].last_message).toBeUndefined();
+  });
+
+  it("keeps a delete that arrives while the sender cache write is pending", async () => {
+    const saving = deferred<void>();
+    dmCrypto.persistSentPlaintext.mockReturnValueOnce(saving.promise);
+    dmApi.sendEncryptedDMMessage.mockImplementationOnce(async (...args: unknown[]) => ({
+      success: true, data: dmEcho("m1", args[8] as string),
+    }));
+    const dm = useDMStore.getState();
+    await dm.sendMessage("d1", "secret");
+    await flush();
+    expect(dmCrypto.persistSentPlaintext).toHaveBeenCalledOnce();
+    dm.handleDMMessageDelete({ id: "m1", dm_channel_id: "d1" });
+    saving.resolve();
+    await flush();
+    expect(useDMStore.getState().messagesByChannel.d1).toEqual([]);
+    expect(pendingIn("d1")).toEqual([]);
+  });
+
   it("should give each own echo its own text even when they arrive out of order", async () => {
     await useDMStore.getState().sendMessage("d1", "first");
     await useDMStore.getState().sendMessage("d1", "second");
@@ -383,7 +501,7 @@ describe("encrypted DM own echo", () => {
 
     // Still pending while the write ran: an echo landing then still found its text.
     expect(pendingDuringWrite).toBe(true);
-    expect(dmCrypto.persistSentPlaintext).toHaveBeenCalledWith("m1", "d1", "secret", undefined);
+    expect(dmCrypto.persistSentPlaintext).toHaveBeenCalledWith("m1", "d1", "secret", undefined, expect.any(String));
     expect(useDMStore.getState().messagesByChannel["d1"].map((m) => m.content)).toEqual(["secret"]);
     expect(pendingIn("d1")).toEqual([]);
   });

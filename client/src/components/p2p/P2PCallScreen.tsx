@@ -13,11 +13,14 @@ import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useNativeVideoLayout } from "../../hooks/useNativeVideoLayout";
 import { useIsTouch } from "../../hooks/useMediaQuery";
+import { useBackHandler } from "../../hooks/useBackHandler";
 import { useCinemaMode } from "../../hooks/useCinemaMode";
 import CinemaButton from "../shared/CinemaButton";
 import Avatar from "../shared/Avatar";
 import UserAvatarButton from "../shared/UserAvatarButton";
 import { identityToUser } from "../../utils/identityUser";
+import { DirectCallStatus } from "../layout/CallStatus";
+import { useUIStore } from "../../stores/uiStore";
 import P2PCallControls from "./P2PCallControls";
 import P2PParticipant from "./P2PParticipant";
 import { useP2PSpeaking } from "../../hooks/useP2PSpeaking";
@@ -162,7 +165,8 @@ function P2PCallScreen() {
   const activeCall = useP2PCallStore((s) => s.activeCall);
   const localStream = useP2PCallStore((s) => s.localStream);
   const remoteStream = useP2PCallStore((s) => s.remoteStream);
-  const callDuration = useP2PCallStore((s) => s.callDuration);
+  const phone = useUIStore((s) => s.singleConversation);
+  const callDuration = useP2PCallStore((s) => phone ? 0 : s.callDuration);
   const isVideoOn = useP2PCallStore((s) => s.isVideoOn);
   const isNativeVideo = useP2PCallStore((s) => s.isNativeVideo);
   const hasRemoteVideo = useP2PCallStore((s) => s.hasRemoteVideo);
@@ -188,6 +192,11 @@ function P2PCallScreen() {
   const { isCinema, enter: enterCinema, exit: exitCinema } = useCinemaMode(mediaAreaRef);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
+  useBackHandler(() => {
+    if (document.fullscreenElement && document.fullscreenElement === mediaAreaRef.current) {
+      void document.exitFullscreen().catch((error) => console.warn("Could not exit fullscreen", error));
+    }
+  }, isFullscreen);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   // WhatsApp-style camera swap: which feed fills the big area. Only meaningful
   // when both peers have a camera on; auto-resets otherwise (effect below).
@@ -254,9 +263,7 @@ function P2PCallScreen() {
   const pipStream = effectiveSwapped ? remoteStream : localStream;
 
   // Drop a stale swap when the pair is no longer both-on-camera.
-  useEffect(() => {
-    if (!bothHaveVideo && isSwapped) setIsSwapped(false);
-  }, [bothHaveVideo, isSwapped]);
+  if (!bothHaveVideo && isSwapped) setIsSwapped(false);
 
   const handlePipClick = useCallback(() => {
     if (bothHaveVideo) setIsSwapped((s) => !s);
@@ -400,7 +407,7 @@ function P2PCallScreen() {
             )}
           </div>
 
-          <div className="p2p-duration">{formatDuration(callDuration)}</div>
+          <div className="p2p-duration">{phone ? <DirectCallStatus /> : formatDuration(callDuration)}</div>
           <P2PCallControls />
         </div>
       ) : null}

@@ -5,40 +5,43 @@
  * opens it. Messages predating thumbnails have none, and those still decrypt the whole image inline
  * so old conversations do not go blank.
  *
- * The component owns both blob URL lifecycles: they live while the surrounding message is rendered
- * and are revoked on unmount.
+ * The row owns its thumbnail and shares the full-size file with the viewer until both close.
  */
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { decryptFile, decryptThumbnail } from "../../crypto/fileEncryption";
+import { acquireDecryptedFile } from "../../crypto/decryptedFile";
+import { decryptThumbnail } from "../../crypto/fileEncryption";
 import { resolveAssetUrl } from "../../utils/constants";
 import { formatBytes } from "../../utils/formatBytes";
-import { useFileViewerStore } from "../../stores/fileViewerStore";
+import { useFileViewerStore, type FileViewerItem } from "../../stores/fileViewerStore";
 import ProgressRing from "../shared/ProgressRing";
+import BubbleAudio from "./BubbleAudio";
 import type { EncryptedFileMeta } from "../../crypto/fileEncryption";
 import type { ChatAttachment } from "../../hooks/useChatContext";
 
 type DecryptState = "idle" | "loading" | "ready" | "error";
 
 type EncryptedAttachmentProps = {
+  phone?: boolean;
+  openMedia?: ((id: string, name: string, mime: string) => void) | null;
+  onOpen?: (item: FileViewerItem) => void;
   attachment: ChatAttachment;
   /** Matching file_keys entry (by index order) */
   fileMeta: EncryptedFileMeta;
 };
 
-function EncryptedAttachment({ attachment, fileMeta }: EncryptedAttachmentProps) {
+function EncryptedAttachment({ attachment, fileMeta, phone, onOpen, openMedia }: EncryptedAttachmentProps) {
   const { t } = useTranslation("e2ee");
-  const openViewer = useFileViewerStore((s) => s.open);
+  const openViewer = useFileViewerStore((s) => onOpen ?? s.open);
   const [state, setState] = useState<DecryptState>("idle");
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
-  const revokeRef = useRef<string | null>(null);
+  const lease = useRef<ReturnType<typeof acquireDecryptedFile> | null>(null);
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
   /** Preview decrypt failed — the image falls back to the original rather than sitting on "decrypting". */
-  const [thumbFailed, setThumbFailed] = useState(false);
+  const [failedPreview, setFailedPreview] = useState<string | null>(null);
   const thumbRevokeRef = useRef<string | null>(null);
   const [progress, setProgress] = useState<{ loaded: number; total: number | null } | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
 
   const isImage = fileMeta.mimeType.startsWith("image/");
   const isVideo = fileMeta.mimeType.startsWith("video/");
@@ -48,17 +51,12 @@ function EncryptedAttachment({ attachment, fileMeta }: EncryptedAttachmentProps)
   // Object URL cleanup on unmount
   useEffect(() => {
     return () => {
-      if (revokeRef.current) {
-        URL.revokeObjectURL(revokeRef.current);
-        revokeRef.current = null;
-      }
+      lease.current?.release();
+      lease.current = null;
       if (thumbRevokeRef.current) {
         URL.revokeObjectURL(thumbRevokeRef.current);
         thumbRevokeRef.current = null;
       }
-      // Scrolling a message out of view should stop its download, not keep pulling megabytes for
-      // something no longer on screen.
-      abortRef.current?.abort();
     };
   }, []);
 
@@ -67,27 +65,22 @@ function EncryptedAttachment({ attachment, fileMeta }: EncryptedAttachmentProps)
     if (state === "loading") return null;
 
     setState("loading");
+    setProgress({ loaded: 0, total: null });
+    const current = acquireDecryptedFile(resolveAssetUrl(attachment.file_url), fileMeta,
+      (loaded, total) => setProgress({ loaded, total }));
+    lease.current?.release();
+    lease.current = current;
     try {
-      const url = resolveAssetUrl(attachment.file_url);
-      const controller = new AbortController();
-      abortRef.current = controller;
-      setProgress({ loaded: 0, total: null });
-      const decryptedFile = await decryptFile(url, fileMeta, {
-        signal: controller.signal,
-        onProgress: (loaded, total) => setProgress({ loaded, total }),
-      });
-      const blobUrl = URL.createObjectURL(decryptedFile);
-
-      if (revokeRef.current) {
-        URL.revokeObjectURL(revokeRef.current);
-      }
-      revokeRef.current = blobUrl;
-
+      const blobUrl = await current.url;
+      if (lease.current !== current) return null;
       setObjectUrl(blobUrl);
       setProgress(null);
       setState("ready");
       return blobUrl;
     } catch (err) {
+      if (lease.current !== current) return null;
+      current.release();
+      lease.current = null;
       console.error("[EncryptedAttachment] Decrypt failed:", err);
       setProgress(null);
       setState("error");
@@ -106,7 +99,6 @@ function EncryptedAttachment({ attachment, fileMeta }: EncryptedAttachmentProps)
     if (!thumbSource || !fileMeta.thumbIv) return;
 
     let cancelled = false;
-    setThumbFailed(false);
     decryptThumbnail(resolveAssetUrl(thumbSource), fileMeta.key, fileMeta.thumbIv)
       .then((url) => {
         if (cancelled) {
@@ -116,6 +108,7 @@ function EncryptedAttachment({ attachment, fileMeta }: EncryptedAttachmentProps)
         // A prior preview (e.g. after the source message was replaced) must be revoked, not leaked.
         if (thumbRevokeRef.current) URL.revokeObjectURL(thumbRevokeRef.current);
         thumbRevokeRef.current = url;
+        setFailedPreview(null);
         setThumbUrl(url);
       })
       .catch(() => {
@@ -123,7 +116,7 @@ function EncryptedAttachment({ attachment, fileMeta }: EncryptedAttachmentProps)
         // below skips any attachment that HAS a thumbnail. The common trigger is a stale signed URL:
         // the one in the store expires after an hour, so scrolling back to an old message remounts
         // this with a 401. Record the failure so the original is fetched instead.
-        if (!cancelled) setThumbFailed(true);
+        if (!cancelled) setFailedPreview(thumbSource);
       });
 
     return () => {
@@ -137,12 +130,18 @@ function EncryptedAttachment({ attachment, fileMeta }: EncryptedAttachmentProps)
   // to the file row instead.
   useEffect(() => {
     if (!isImage) return;
-    const hasUsablePreview = Boolean(attachment.thumb_url && fileMeta.thumbIv) && !thumbFailed;
-    if (hasUsablePreview) return;
-    if (state === "idle") doDecrypt();
-  }, [isImage, attachment.thumb_url, fileMeta.thumbIv, thumbFailed, state, doDecrypt]);
+    const hasUsablePreview = attachment.thumb_url && fileMeta.thumbIv && attachment.thumb_url !== failedPreview;
+    if (hasUsablePreview || state !== "idle") return;
+    // Only start full-size downloads for rows that survive the first frame.
+    const frame = requestAnimationFrame(() => void doDecrypt());
+    return () => cancelAnimationFrame(frame);
+  }, [isImage, attachment.thumb_url, fileMeta.thumbIv, failedPreview, state, doDecrypt]);
 
   const openInViewer = useCallback(async () => {
+    if (openMedia && canPreview) {
+      openMedia(attachment.id, fileMeta.filename, fileMeta.mimeType);
+      return;
+    }
     const url = state === "ready" && objectUrl ? objectUrl : await doDecrypt();
     if (!url) return;
     openViewer({
@@ -151,7 +150,7 @@ function EncryptedAttachment({ attachment, fileMeta }: EncryptedAttachmentProps)
       mime: fileMeta.mimeType,
       size: fileMeta.originalSize,
     });
-  }, [state, objectUrl, doDecrypt, openViewer, fileMeta]);
+  }, [state, objectUrl, doDecrypt, openViewer, fileMeta, openMedia, canPreview, attachment.id]);
 
   // ─── Preview rendering (image, or a video with a poster) ───
   // A video with no poster has nothing to show and nothing decrypting, so it must fall through to
@@ -216,7 +215,7 @@ function EncryptedAttachment({ attachment, fileMeta }: EncryptedAttachmentProps)
           <EncryptedFileIcon />
           <div style={{ minWidth: 0 }}>
             <p className="msg-attachment-file-name">{fileMeta.filename}</p>
-            <p className="msg-attachment-file-size" style={{ color: "var(--danger)" }}>
+            <p className="msg-attachment-file-size attachment-error">
               {t("fileDecryptFailed")}
             </p>
           </div>
@@ -227,6 +226,10 @@ function EncryptedAttachment({ attachment, fileMeta }: EncryptedAttachmentProps)
     // Unreachable in practice: `preview` above already covers ready-with-a-blob. Kept as an
     // explicit nothing rather than a stale copy of the image branch.
     return null;
+  }
+
+  if (phone && fileMeta.mimeType.startsWith("audio/")) {
+    return <BubbleAudio name={fileMeta.filename} load={doDecrypt} onOpen={openInViewer} />;
   }
 
   // ─── File rendering ───

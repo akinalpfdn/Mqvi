@@ -8,6 +8,7 @@ import { useBlockStore } from "../../stores/blockStore";
 import { useAuthStore } from "../../stores/authStore";
 import { isAppInForeground } from "../../stores/appFocusStore";
 import { useE2EEStore } from "../../stores/e2eeStore";
+import { matchesDMRevision, envelopeHash } from "../../crypto/dmRevision";
 import { decryptDMMessage, popEditPlaintext, isCacheable } from "../../crypto/dmEncryption";
 import { sentPayload } from "../../stores/outboxStore";
 import { reportDMDelivered } from "../../stores/shared/dmDeliveryReports";
@@ -35,6 +36,7 @@ export async function handleDMEvent(msg: WSMessage): Promise<boolean> {
       const dmCurrentUserId = useAuthStore.getState().user?.id;
 
       if (dmMsg.encryption_version === 1 && dmMsg.ciphertext && dmMsg.sender_device_id) {
+        const revision = envelopeHash(dmMsg.ciphertext);
         const isOwnMessage = dmMsg.user_id === dmCurrentUserId;
         let decrypted = false;
 
@@ -45,13 +47,13 @@ export async function handleDMEvent(msg: WSMessage): Promise<boolean> {
               dmMsg = { ...dmMsg, content: cached.content, e2ee_file_keys: cached.file_keys };
               decrypted = true;
               keyStorage.cacheDecryptedMessage({
-                messageId: dmMsg.id, channelId: "", dmChannelId: dmMsg.dm_channel_id,
+                envelopeHash: revision, senderId: dmMsg.user_id, messageId: dmMsg.id, channelId: "", dmChannelId: dmMsg.dm_channel_id,
                 content: cached.content, timestamp: new Date(dmMsg.created_at).getTime(),
                 fileKeys: cached.file_keys,
               }).catch(() => {});
             } else {
               const idbCached = await keyStorage.getCachedDecryptedMessage(dmMsg.id);
-              if (idbCached) {
+              if (idbCached && matchesDMRevision(idbCached, dmMsg)) {
                 dmMsg = { ...dmMsg, content: idbCached.content, e2ee_file_keys: idbCached.fileKeys };
                 decrypted = true;
               }
@@ -73,7 +75,7 @@ export async function handleDMEvent(msg: WSMessage): Promise<boolean> {
               dmMsg = { ...dmMsg, content: payload.content, e2ee_file_keys: payload.file_keys };
               if (isCacheable(payload)) {
                 keyStorage.cacheDecryptedMessage({
-                  messageId: dmMsg.id, channelId: "", dmChannelId: dmMsg.dm_channel_id,
+                  envelopeHash: revision, senderId: dmMsg.user_id, messageId: dmMsg.id, channelId: "", dmChannelId: dmMsg.dm_channel_id,
                   content: payload.content, timestamp: new Date(dmMsg.created_at).getTime(),
                   fileKeys: payload.file_keys,
                 }).catch(() => {});
@@ -132,18 +134,24 @@ export async function handleDMEvent(msg: WSMessage): Promise<boolean> {
       const dmEditCurrentUserId = useAuthStore.getState().user?.id;
 
       if (dmUpdateMsg.encryption_version === 1 && dmUpdateMsg.ciphertext && dmUpdateMsg.sender_device_id) {
+        const revision = envelopeHash(dmUpdateMsg.ciphertext);
         const isOwnEdit = dmUpdateMsg.user_id === dmEditCurrentUserId;
         let editDecrypted = false;
 
         if (isOwnEdit) {
           try {
-            const cached = popEditPlaintext(dmUpdateMsg.id);
+            const cached = popEditPlaintext(dmUpdateMsg.id, dmUpdateMsg.ciphertext);
             if (cached) {
               dmUpdateMsg = { ...dmUpdateMsg, content: cached.content, e2ee_file_keys: cached.file_keys };
               editDecrypted = true;
+              void keyStorage.cacheDecryptedMessage({
+                messageId: dmUpdateMsg.id, channelId: "", dmChannelId: dmUpdateMsg.dm_channel_id,
+                envelopeHash: revision, senderId: dmUpdateMsg.user_id, content: cached.content,
+                timestamp: Date.parse(dmUpdateMsg.created_at), fileKeys: cached.file_keys,
+              }).catch(() => {});
             } else {
               const idbCached = await keyStorage.getCachedDecryptedMessage(dmUpdateMsg.id);
-              if (idbCached) {
+              if (idbCached && matchesDMRevision(idbCached, dmUpdateMsg)) {
                 dmUpdateMsg = { ...dmUpdateMsg, content: idbCached.content, e2ee_file_keys: idbCached.fileKeys };
                 editDecrypted = true;
               }
@@ -168,7 +176,7 @@ export async function handleDMEvent(msg: WSMessage): Promise<boolean> {
               const held = useDMStore.getState().messagesByChannel[dmUpdateMsg.dm_channel_id]
                 ?.find((m) => m.id === dmUpdateMsg.id);
               keyStorage.cacheDecryptedMessage({
-                messageId: dmUpdateMsg.id, channelId: "", dmChannelId: dmUpdateMsg.dm_channel_id,
+                envelopeHash: revision, senderId: dmUpdateMsg.user_id, messageId: dmUpdateMsg.id, channelId: "", dmChannelId: dmUpdateMsg.dm_channel_id,
                 content: payload.content, timestamp: new Date(dmUpdateMsg.created_at).getTime(),
                 fileKeys: payload.file_keys ?? held?.e2ee_file_keys,
               }).catch(() => {});
@@ -201,6 +209,7 @@ export async function handleDMEvent(msg: WSMessage): Promise<boolean> {
         }
       }
       dmState.handleDMMessageDelete(dmDelData);
+      void keyStorage.removeCachedMessage(dmDelData.id).catch(() => console.warn("[dm] Failed to evict deleted message"));
       return true;
     }
 

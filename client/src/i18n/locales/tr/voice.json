@@ -124,6 +124,7 @@
   "streamFocusEnable": "Aç",
   "streamFocusNever": "Bir daha gösterme",
   "moreOptions": "Diğer seçenekler",
+  "dialing": "Aranıyor…",
   "ongoingCall": "Süren arama",
   "returnToCall": "{{name}} ile aramaya dön"
 }

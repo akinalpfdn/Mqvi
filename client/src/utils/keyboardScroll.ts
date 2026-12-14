@@ -16,6 +16,8 @@
  */
 
 import { Keyboard } from "@capacitor/keyboard";
+import { rememberKeyboardInset } from "./keyboardSize";
+import { androidChatKeyboard } from "./androidChatKeyboard";
 
 /** Breathing room between the field and the top of the keyboard. */
 const CLEARANCE = 12;
@@ -118,6 +120,9 @@ function revealFocusedField(r: Revealer, startedAt?: number, durationMs?: number
 
   const element = document.activeElement;
   if (!isTextEntry(element)) return;
+  // These fields have their own keyboard positioning. Walking their ancestors
+  // here would force a synchronous layout on every animation frame.
+  if (element.closest(".phone-composer, .phone-dm-search")) return;
   const scroller = findScroller(element);
   if (!scroller) return;
 
@@ -170,20 +175,29 @@ export async function initKeyboardScroll(platform: "android" | "ios"): Promise<(
     );
   }
 
+  const chat = androidChatKeyboard();
   const onNativeKeyboard = (event: Event) => {
     // Dispatched by native code; the window event map has no entry for it.
     const { phase, height, duration } = (event as NativeKeyboardEvent).detail;
     if (phase === "willShow") {
+      chat.begin(true);
       r.keyboardHeight = height;
       revealWhileRising(r, duration > 0 ? duration : KEYBOARD_ANIMATION_MS);
     } else if (phase === "didShow") {
+      // Android has just written the resting inset, excluding the navigation bar.
+      rememberKeyboardInset(parseFloat(document.documentElement.style.getPropertyValue("--keyboard-inset")));
       r.keyboardHeight = height;
       revealFocusedField(r);
     } else {
+      if (phase === "willHide") chat.begin(false);
+      else chat.stop();
       clear();
     }
   };
-  if (platform === "android") window.addEventListener("mqvikeyboard", onNativeKeyboard);
+  if (platform === "android") {
+    window.addEventListener("mqvikeyboard", onNativeKeyboard);
+    window.addEventListener("mqvikeyboardframe", chat.frame);
+  }
 
   // A resize is a rotation; the keyboard reports its new height, the field may need moving.
   const onResize = () => revealFocusedField(r);
@@ -197,6 +211,8 @@ export async function initKeyboardScroll(platform: "android" | "ios"): Promise<(
   return () => {
     handles.forEach((handle) => void handle.remove());
     window.removeEventListener("mqvikeyboard", onNativeKeyboard);
+    window.removeEventListener("mqvikeyboardframe", chat.frame);
+    chat.stop();
     window.removeEventListener("resize", onResize);
     document.removeEventListener("focusin", onFocusIn);
     clear();

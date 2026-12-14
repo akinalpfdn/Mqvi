@@ -77,6 +77,8 @@ beforeEach(() => {
   useAuthStore.setState({ user: { id: "alice", username: "alice" } as User });
   useVoiceStore.setState({
     currentVoiceChannelId: "vc",
+    isServerMuted: false,
+    isServerDeafened: false,
     isMuted: false,
     isDeafened: false,
     isStreaming: false,
@@ -195,6 +197,16 @@ describe("the control bar on a phone", () => {
       </VoiceActionsProvider>
     );
   }
+
+  it("shows server restrictions without overwriting the user's own mute preference", () => {
+    useVoiceStore.setState({ isServerDeafened: true });
+    renderPhoneBar();
+    expect(screen.getByRole("button", { name: "Server Deafened" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Server Muted" })).toBeDisabled();
+    act(() => useVoiceStore.setState({ isServerDeafened: false }));
+    expect(screen.getByRole("button", { name: "Mute" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Deafen" })).toBeEnabled();
+  });
 
   it("should fit the row: no option arrows, no soundboard, a more button instead", () => {
     renderPhoneBar();

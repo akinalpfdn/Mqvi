@@ -4,6 +4,8 @@ import { useState, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import Avatar from "../shared/Avatar";
+import PhoneActionSheet from "../shared/PhoneActionSheet";
+import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import ContextMenu from "../shared/ContextMenu";
 import { useContextMenu } from "../../hooks/useContextMenu";
 import type { ContextMenuItem } from "../../hooks/useContextMenu";
@@ -28,6 +30,7 @@ import BadgeAssignModal from "./BadgeAssignModal";
 const BADGE_ADMIN_USER_ID = "95a8b295072f98a5";
 
 type MemberItemProps = {
+  phone?: boolean;
   member: MemberWithRoles;
   isOnline: boolean;
 };
@@ -62,7 +65,8 @@ function getStatusClass(status: string): string {
   }
 }
 
-function MemberItem({ member, isOnline }: MemberItemProps) {
+function MemberItem({ member, isOnline, phone }: MemberItemProps) {
+  const hold = useLongPressContextMenu();
   const { t } = useTranslation("common");
   const { t: tVoice } = useTranslation("voice");
   const { menuState, openMenu, closeMenu } = useContextMenu();
@@ -71,6 +75,11 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
   const confirm = useConfirm();
   const currentUser = useAuthStore((s) => s.user);
   const members = useActiveMembers();
+  const [menuPermissions, setMenuPermissions] = useState(0);
+  if (phone && menuState.isOpen && menuPermissions !==
+      (members.find((m) => m.id === currentUser?.id)?.effective_permissions ?? 0)) {
+    closeMenu();
+  }
   const friends = useFriendStore((s) => s.friends);
   const incoming = useFriendStore((s) => s.incoming);
   const outgoing = useFriendStore((s) => s.outgoing);
@@ -84,7 +93,7 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
   const highestRole = getHighestRole(member);
   const roleType = getRoleType(member);
 
-  const nameColor = highestRole?.color || undefined;
+  const nameColor = phone ? undefined : highestRole?.color || undefined;
   const displayName = member.display_name ?? member.username;
 
   /** Right-click context menu */
@@ -235,7 +244,7 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
               confirmLabel: t("kick"),
               danger: true,
             });
-            if (ok) {
+            if (ok && useServerStore.getState().activeServerId === activeServerId) {
               await useMemberStore.getState().kickMember(member.id);
             }
           },
@@ -254,7 +263,7 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
               confirmLabel: t("ban"),
               danger: true,
             });
-            if (ok) {
+            if (ok && useServerStore.getState().activeServerId === activeServerId) {
               await useMemberStore.getState().banMember(member.id, "");
             }
           },
@@ -262,9 +271,12 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
         });
       }
 
-      openMenu(e, items);
+      if (items.length) {
+        if (phone) setMenuPermissions(myPerms);
+        openMenu(e, items);
+      }
     },
-    [currentUser, member, members, friends, incoming, outgoing, openMenu, confirm, t, tVoice, activeServerId, moderation]
+    [currentUser, member, members, friends, incoming, outgoing, openMenu, confirm, t, tVoice, activeServerId, moderation, phone]
   );
 
   const handleClick = useCallback(() => {
@@ -298,6 +310,12 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
     <>
       <div
         ref={itemRef}
+        {...(phone ? hold : {})}
+        role={phone ? "button" : undefined}
+        tabIndex={phone ? 0 : undefined}
+        onKeyDown={phone ? (e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handleClick(); }
+        } : undefined}
         onClick={handleClick}
         onContextMenu={handleContextMenu}
         className={`member${!isOnline ? " offline" : ""}`}
@@ -308,7 +326,7 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
             name={member.username}
             role={roleType}
             avatarUrl={member.avatar_url ?? undefined}
-            size={32}
+            size={phone ? 40 : 32}
           />
           <span className={`member-status ${getStatusClass(member.status)}`} />
         </div>
@@ -337,7 +355,9 @@ function MemberItem({ member, isOnline }: MemberItemProps) {
       </div>
 
       {/* Context Menu */}
-      <ContextMenu state={menuState} onClose={closeMenu} />
+      {phone
+        ? menuState.isOpen && <PhoneActionSheet title={displayName} items={menuState.items} onClose={closeMenu} />
+        : <ContextMenu state={menuState} onClose={closeMenu} />}
 
       {/* MemberCard (portal) */}
       {showCard &&

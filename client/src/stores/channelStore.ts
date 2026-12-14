@@ -19,6 +19,8 @@ type ChannelState = {
   categoriesByServer: Record<string, CategoryWithChannels[]>;
   selectedChannelId: string | null;
   isLoading: boolean;
+  failedServerId: string | null;
+  treeRequests: Record<string, symbol>;
   mutedChannelIds: Set<string>;
 
   // ─── Actions ───
@@ -26,7 +28,7 @@ type ChannelState = {
   fetchChannels: (serverId?: string) => Promise<void>;
   /** A server's tree changed: refetch it if on screen, otherwise drop its cache so the next visit loads it fresh. */
   refreshServerChannels: (serverId?: string) => void;
-  selectChannel: (channelId: string) => void;
+  selectChannel: (channelId: string | null) => void;
 
   // ─── Channel Mute ───
   setMutedChannelsFromReady: (ids: string[]) => void;
@@ -50,7 +52,7 @@ type ChannelState = {
   // ─── WS Event Handlers ───
   handleChannelCreate: (channel: Channel) => void;
   handleChannelUpdate: (channel: Channel) => void;
-  handleChannelDelete: (channelId: string) => void;
+  handleChannelDelete: (channelId: string, serverId?: string) => void;
   handleCategoryCreate: (category: Category) => void;
   handleCategoryUpdate: (category: Category) => void;
   handleCategoryDelete: (categoryId: string) => void;
@@ -79,11 +81,28 @@ export function channelNameIn(categories: CategoryWithChannels[], channelId: str
   return undefined;
 }
 
+// A role update can remove a channel without a channel_delete event. Only a
+// definitive tree for the tab's server can invalidate it, never an offline miss.
+function reconcilePhoneTab(serverId: string, tree: CategoryWithChannels[]) {
+  const ui = useUIStore.getState();
+  if (!ui.singleConversation) return;
+  const visible = new Set(tree.flatMap((group) => group.channels.map((channel) => channel.id)));
+  for (const panel of Object.values(ui.panels)) {
+    for (const tab of panel.tabs) {
+      if (tab.type === "text" && tab.serverInfo?.serverId === serverId && !visible.has(tab.channelId)) {
+        ui.closeTextTabByChannel(tab.channelId);
+      }
+    }
+  }
+}
+
 export const useChannelStore = create<ChannelState>((set, get) => ({
   categories: [],
   categoriesByServer: {},
   selectedChannelId: null,
   isLoading: false,
+  failedServerId: null,
+  treeRequests: {},
   mutedChannelIds: new Set<string>(),
 
   fetchChannels: async (target) => {
@@ -92,11 +111,16 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
 
     // Only show the loading state when there's nothing cached to paint — a background
     // revalidation must not blank a tree we're already showing from cache.
-    if (useServerStore.getState().activeServerId === serverId) {
-      set({ isLoading: get().categories.length === 0 });
-    }
+    const request = Symbol();
+    set((s) => ({
+      treeRequests: { ...s.treeRequests, [serverId]: request },
+      ...(useServerStore.getState().activeServerId === serverId
+        ? { isLoading: s.categories.length === 0, failedServerId: null } : {}),
+    }));
 
     const res = await channelApi.getChannels(serverId);
+    // A -> B -> A, cache eviction and logout can all retire a still pending request.
+    if (get().treeRequests[serverId] !== request) return;
     if (res.success && res.data) {
       const state = get();
       let selectedChannelId = state.selectedChannelId;
@@ -118,8 +142,19 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
         categoriesByServer: { ...state.categoriesByServer, [serverId]: res.data },
         ...(stillActive ? { categories: res.data, isLoading: false, selectedChannelId } : {}),
       });
-    } else if (useServerStore.getState().activeServerId === serverId) {
-      set({ isLoading: false });
+      reconcilePhoneTab(serverId, res.data);
+    } else {
+      const denied = res.httpStatus === 403 || res.httpStatus === 404;
+      if (denied) {
+        get().evictServerCache(serverId);
+        reconcilePhoneTab(serverId, []);
+      }
+      if (useServerStore.getState().activeServerId === serverId) {
+        set({
+          isLoading: false, failedServerId: serverId,
+          ...(denied ? { categories: [], selectedChannelId: null } : {}),
+        });
+      }
     }
   },
 
@@ -195,29 +230,40 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
     useUIStore.getState().updateTabLabel(channel.id, channel.name);
   },
 
-  handleChannelDelete: (channelId) => {
+  handleChannelDelete: (channelId, serverId) => {
     // The channel is gone server-side, so a LiveKit session in it has nothing to talk to. Also
     // previously WS-only, meaning the person who deleted it stayed connected until the echo.
     if (useVoiceStore.getState().currentVoiceChannelId === channelId) {
       useVoiceStore.getState().handleForceDisconnect();
     }
 
+    const ui = useUIStore.getState();
+    if (ui.singleConversation) {
+      ui.closeTextTabByChannel(channelId);
+      ui.closeVoiceTabs(channelId);
+    }
+    const active = useServerStore.getState().activeServerId;
+    const target = serverId ?? active;
+    if (target && target !== active) {
+      get().evictServerCache(target);
+      return;
+    }
     set((state) => {
       const categories = state.categories.map((cg) => ({
-        ...cg,
-        channels: cg.channels.filter((ch) => ch.id !== channelId),
+        ...cg, channels: cg.channels.filter((ch) => ch.id !== channelId),
       }));
-
+      const treeRequests = { ...state.treeRequests };
+      if (target) delete treeRequests[target];
       let selectedChannelId = state.selectedChannelId;
       if (selectedChannelId === channelId) {
-        const firstTextChannel = categories
-          .flatMap((cg) => cg.channels)
-          .find((ch) => ch.type === "text");
-        selectedChannelId = firstTextChannel?.id ?? null;
+        selectedChannelId = ui.singleConversation ? null :
+          categories.flatMap((cg) => cg.channels).find((ch) => ch.type === "text")?.id ?? null;
       }
-
-      return { categories, selectedChannelId };
+      return { categories, selectedChannelId, treeRequests,
+        ...(target ? { categoriesByServer: { ...state.categoriesByServer, [target]: categories } } : {}),
+      };
     });
+    if (get().isLoading && target) void get().fetchChannels(target);
   },
 
   handleCategoryCreate: (category) => {
@@ -416,7 +462,8 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
     const res = await channelApi.createChannel(serverId, data);
     if (!res.success || !res.data) return null;
 
-    get().handleChannelCreate(res.data);
+    if (useServerStore.getState().activeServerId === serverId) get().handleChannelCreate(res.data);
+    else get().evictServerCache(serverId);
     return res.data;
   },
 
@@ -438,7 +485,7 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
     const res = await channelApi.deleteChannel(serverId, channelId);
     if (!res.success) return false;
 
-    get().handleChannelDelete(channelId);
+    get().handleChannelDelete(channelId, serverId);
     return true;
   },
 
@@ -483,6 +530,7 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
     set({
       categoriesByServer: cache,
       categories: next,
+      failedServerId: null,
       selectedChannelId: null,
       isLoading: next.length === 0,
     });
@@ -491,19 +539,20 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
   hydrateFromCache: () => {
     const serverId = useServerStore.getState().activeServerId;
     const cached = serverId ? (get().categoriesByServer[serverId] ?? []) : [];
-    set({ categories: cached, selectedChannelId: null, isLoading: cached.length === 0 });
+    set({ categories: cached, failedServerId: null, selectedChannelId: null, isLoading: cached.length === 0 });
   },
 
   evictServerCache: (serverId) => {
     set((state) => {
-      if (!(serverId in state.categoriesByServer)) return state;
       const next = { ...state.categoriesByServer };
+      const requests = { ...state.treeRequests };
       delete next[serverId];
-      return { categoriesByServer: next };
+      delete requests[serverId];
+      return { categoriesByServer: next, treeRequests: requests };
     });
   },
 
   clearForServerSwitch: () => {
-    set({ categories: [], selectedChannelId: null, isLoading: false });
+    set({ categories: [], failedServerId: null, selectedChannelId: null, isLoading: false });
   },
 }));

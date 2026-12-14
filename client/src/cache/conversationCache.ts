@@ -10,6 +10,7 @@
 
 import { useAuthStore } from "../stores/authStore";
 import { useMessageStore } from "../stores/messageStore";
+import { withoutPreviewBody } from "../stores/shared/dmPreview";
 import { useDMStore } from "../stores/dmStore";
 import { useServerStore } from "../stores/serverStore";
 import { useChannelStore } from "../stores/channelStore";
@@ -120,7 +121,7 @@ function snapshotShell(w: Writer): CachedShell | null {
     user,
     servers: useServerStore.getState().servers,
     categoriesByServer: useChannelStore.getState().categoriesByServer,
-    dmChannels: useDMStore.getState().channels,
+    dmChannels: useDMStore.getState().channels.map(withoutPreviewBody),
     unreadCounts: useReadStateStore.getState().unreadCounts,
     channelServerMap: useReadStateStore.getState().channelServerMap,
     dmUnreadCounts: useDMStore.getState().dmUnreadCounts,
@@ -143,7 +144,7 @@ async function flush(w: Writer): Promise<void> {
     for (const key of keys) {
       const ref = w.recent.get(key);
       const snapshot = ref ? snapshotConversation(w, key, ref) : null;
-      if (snapshot) await w.backend.putConversation(snapshot, stillCurrent);
+      if (snapshot) await w.backend.putConversation(snapshot, () => stillCurrent() && w.recent.get(key) === ref);
     }
     const shell = shellDirty ? snapshotShell(w) : null;
     if (shell) await w.backend.putShell(shell, stillCurrent);
@@ -196,6 +197,7 @@ async function storePending(w: Writer, entry: PendingMessage, stillCurrent: () =
     partition: w.partition,
     schema: CACHE_SCHEMA,
     nonce: entry.nonce,
+    sendMode: entry.sendMode,
     kind: entry.kind,
     conversationId: entry.conversationId,
     serverId: entry.serverId,
@@ -326,6 +328,16 @@ async function evict(w: Writer): Promise<void> {
     w.dirty.delete(key);
   }
   await w.backend.deleteConversations(dropped);
+}
+
+/** A definitive access denial also retires pending writes for this conversation. */
+export function forgetConversation(kind: ConversationRef["kind"], id: string) {
+  const w = writer;
+  if (!w || w.stopped) return;
+  const key = conversationKey(w.partition, kind, id);
+  w.recent.delete(key);
+  w.dirty.delete(key);
+  void w.backend.deleteConversations([key]).catch((err) => console.error("[cache] removal failed:", err));
 }
 
 /** A conversation was opened: it becomes the most recent one, and its messages are cached. */

@@ -14,7 +14,7 @@ import type { FriendshipWithUser } from "../../types";
 
 type FriendsTab = "online" | "all" | "pending" | "add";
 
-function FriendsView() {
+function FriendsView({ preview = false }: { preview?: boolean }) {
   const { t } = useTranslation("common");
   const isMobile = useIsMobile();
   const [activeTab, setActiveTab] = useState<FriendsTab>("online");
@@ -39,9 +39,10 @@ function FriendsView() {
 
   // Fetch on mount
   useEffect(() => {
+    if (preview) return;
     fetchFriends();
     fetchRequests();
-  }, [fetchFriends, fetchRequests]);
+  }, [preview, fetchFriends, fetchRequests]);
 
   // Filter non-offline friends
   const onlineFriends = friends.filter(

@@ -23,7 +23,7 @@ const EXT_MIME: Record<string, string> = {
 };
 
 /** The viewer dispatches on MIME; fall back to the extension when the record has no mime_type. */
-function resolveMime(att: ViewableAttachment): string {
+export function resolveMime(att: ViewableAttachment): string {
   if (att.mime_type) return att.mime_type;
   const ext = att.filename.split(".").pop()?.toLowerCase() ?? "";
   return EXT_MIME[ext] ?? "";

@@ -49,8 +49,8 @@ export type MergedPage<T> = {
  * after the page's newest second may have arrived over the socket after the page was read, so it
  * stays; so does anything older than the page, which the page says nothing about.
  */
-export function mergeLatestPage<T extends { id: string; created_at: string; client_nonce?: string }>(held: T[], page: T[]): MergedPage<T> {
-  if (held.length === 0) return { messages: page, replaced: true };
+export function mergeLatestPage<T extends { id: string; created_at: string; client_nonce?: string }>(held: T[], page: T[], complete = false): MergedPage<T> {
+  if (held.length === 0 || (complete && page.length === 0)) return { messages: page, replaced: true };
   if (page.length === 0) return { messages: held, replaced: false };
 
   const pageIds = new Set(page.map((m) => m.id));

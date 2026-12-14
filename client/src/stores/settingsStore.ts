@@ -140,7 +140,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
 
   openSettings: (tab) =>
     set({ isOpen: true, activeTab: tab ?? "profile", openedAtTab: tab !== undefined }),
-  closeSettings: () => set({ isOpen: false }),
+  closeSettings: () => set({ isOpen: false, openedAtTab: false, activeTab: "profile", pendingWallpaperPreviewUrl: null }),
   setActiveTab: (tab) => set({ activeTab: tab }),
 
   setTheme: (id) => {

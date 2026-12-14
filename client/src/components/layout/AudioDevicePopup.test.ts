@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { submenuSide } from "./AudioDevicePopup";
+import { submenuSide } from "./audioDevicePosition";
 
 describe("submenuSide", () => {
   it("should open beside the popup on the right when the screen has room", () => {

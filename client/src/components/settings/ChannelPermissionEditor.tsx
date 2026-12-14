@@ -42,19 +42,16 @@ function ChannelPermissionEditor({ channel }: Props) {
   const { fetchOverrides, getOverrides, setOverride } = useChannelPermissionStore();
   const addToast = useToastStore((s) => s.addToast);
 
-  const [selectedRoleId, setSelectedRoleId] = useState<string>("");
+  const [chosenRoleId, setSelectedRoleId] = useState<string>("");
 
   useEffect(() => {
     fetchRoles();
     fetchOverrides(channel.id);
   }, [fetchRoles, fetchOverrides, channel.id]);
 
-  // Auto-select first role
-  useEffect(() => {
-    if (!selectedRoleId && roles.length > 0) {
-      setSelectedRoleId(roles[0].id);
-    }
-  }, [selectedRoleId, roles]);
+  const selectedRoleId = roles.some((role) => role.id === chosenRoleId)
+    ? chosenRoleId
+    : roles[0]?.id ?? "";
 
   const overrides = getOverrides(channel.id);
   const permDefs = channel.type === "voice"

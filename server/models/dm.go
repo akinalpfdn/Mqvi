@@ -27,6 +27,7 @@ const (
 
 // DMChannelWithUser includes the other participant's info for sidebar rendering.
 type DMChannelWithUser struct {
+	LastMessage   *DMPreview `json:"last_message,omitempty"`
 	ID            string     `json:"id"`
 	OtherUser     *User      `json:"other_user"`
 	E2EEEnabled   bool       `json:"e2ee_enabled"`
@@ -37,6 +38,17 @@ type DMChannelWithUser struct {
 	IsPinned      bool       `json:"is_pinned"`
 	IsMuted       bool       `json:"is_muted"`
 	UnreadCount   int        `json:"unread_count"`
+}
+
+// DMPreview is the bounded inbox projection. Encrypted messages carry identity
+// and revision only, never envelopes, attachment metadata or a plaintext excerpt.
+type DMPreview struct {
+	ID       string     `json:"id"`
+	UserID   string     `json:"user_id"`
+	EditedAt *time.Time `json:"edited_at"`
+	Kind     string     `json:"kind"`
+	Content  string     `json:"content,omitempty"`
+	CallMeta *CallMeta  `json:"call_meta,omitempty"`
 }
 
 // DM message types.
@@ -76,7 +88,7 @@ type DMMessage struct {
 	CallMeta    *CallMeta `json:"call_meta,omitempty"`
 
 	// E2EE — same pattern as Message: Content is nil, payload in Ciphertext
-	EncryptionVersion int     `json:"encryption_version"`         // 0=plaintext, 1=E2EE
+	EncryptionVersion int     `json:"encryption_version"` // 0=plaintext, 1=E2EE
 	Ciphertext        *string `json:"ciphertext,omitempty"`
 	SenderDeviceID    *string `json:"sender_device_id,omitempty"`
 	E2EEMetadata      *string `json:"e2ee_metadata,omitempty"`
@@ -104,9 +116,9 @@ type DMAttachment struct {
 	CreatedAt   time.Time `json:"created_at"`
 	// Companion preview. Nil for attachments uploaded before thumbnails existed, and for types
 	// that have no preview — every consumer must treat its absence as normal.
-	ThumbURL    *string   `json:"thumb_url,omitempty"`
-	ThumbWidth  *int      `json:"thumb_width,omitempty"`
-	ThumbHeight *int      `json:"thumb_height,omitempty"`
+	ThumbURL    *string `json:"thumb_url,omitempty"`
+	ThumbWidth  *int    `json:"thumb_width,omitempty"`
+	ThumbHeight *int    `json:"thumb_height,omitempty"`
 	// Charged to the uploader's quota like the original, so the delete path knows what to release.
 	ThumbSize *int64 `json:"thumb_size,omitempty"`
 }

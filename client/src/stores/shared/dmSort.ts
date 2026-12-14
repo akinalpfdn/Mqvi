@@ -6,6 +6,6 @@ export function sortChannelsByActivity(channels: DMChannelWithUser[]): DMChannel
     if (!a.is_pinned && b.is_pinned) return 1;
     const aTime = a.last_message_at ?? a.created_at;
     const bTime = b.last_message_at ?? b.created_at;
-    return bTime.localeCompare(aTime);
+    return Date.parse(bTime) - Date.parse(aTime);
   });
 }

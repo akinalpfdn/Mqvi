@@ -6,7 +6,7 @@
  * each avatar opens that user's profile card.
  */
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useVoiceStore } from "../../stores/voiceStore";
 import Avatar from "../shared/Avatar";
@@ -26,8 +26,6 @@ type ServerVoicePopupProps = {
 function ServerVoicePopup({ serverId, anchorTop, anchorLeft, onMouseEnter, onMouseLeave }: ServerVoicePopupProps) {
   const voiceStates = useVoiceStore((s) => s.voiceStates);
   const popupRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ top: anchorTop, left: anchorLeft });
-
   // Group this server's voice participants by channel.
   const byChannel = new Map<string, VoiceState[]>();
   for (const list of Object.values(voiceStates)) {
@@ -53,7 +51,8 @@ function ServerVoicePopup({ serverId, anchorTop, anchorLeft, onMouseEnter, onMou
     if (top + rect.height > window.innerHeight - 8) {
       top = Math.max(8, window.innerHeight - rect.height - 8);
     }
-    setPos({ top, left: anchorLeft });
+    el.style.top = top + "px";
+    el.style.left = anchorLeft + "px";
   }, [anchorTop, anchorLeft, channels.length]);
 
   if (channels.length === 0) return null;
@@ -62,7 +61,6 @@ function ServerVoicePopup({ serverId, anchorTop, anchorLeft, onMouseEnter, onMou
     <div
       ref={popupRef}
       className="server-voice-popup"
-      style={{ top: pos.top, left: pos.left }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >

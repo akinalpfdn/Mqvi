@@ -124,6 +124,7 @@
   "streamFocusEnable": "Turn on",
   "streamFocusNever": "Don't show again",
   "moreOptions": "More options",
+  "dialing": "Calling…",
   "ongoingCall": "Call in progress",
   "returnToCall": "Back to the call with {{name}}"
 }

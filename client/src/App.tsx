@@ -163,7 +163,7 @@ function App() {
       {/* Main app — authenticated only */}
       <Route
         path="/channels/*"
-        element={user ? <AppLayout /> : <Navigate to="/login" replace />}
+        element={user ? <AppLayout key={user.id} /> : <Navigate to="/login" replace />}
       />
 
       {/* Default redirect — unknown routes */}

@@ -20,6 +20,8 @@ import { useChannelPermissionStore } from "../../stores/channelPermissionStore";
 import { useMobileStore } from "../../stores/mobileStore";
 import { useSpotlightStore } from "../../stores/spotlightStore";
 import { channelTourTarget } from "../../utils/guideTours";
+import "./PhoneChannels.css";
+import PhoneActionSheet from "../shared/PhoneActionSheet";
 import ContextMenu from "../shared/ContextMenu";
 import VoiceUserContextMenu from "../voice/VoiceUserContextMenu";
 import MuteDurationPicker from "../servers/MuteDurationPicker";
@@ -34,18 +36,22 @@ import EmojiPicker from "../shared/EmojiPicker";
 import FriendsSection from "./FriendsSection";
 import DMSection from "./DMSection";
 import ServerList from "./ServerList";
+import { openMobileServer } from "../../stores/shared/mobileServer";
 import CategoryItem from "./CategoryItem";
 import ChannelItem from "./ChannelItem";
 import VoiceParticipantList from "./VoiceParticipantList";
 import { useContextMenu, type ContextMenuItem } from "../../hooks/useContextMenu";
+import { searchKey } from "../../utils/mobileSearch";
 import { useConfirm } from "../../hooks/useConfirm";
 import type { Channel, User } from "../../types";
 
 type ChannelTreeProps = {
-  onJoinVoice: (channelId: string) => void;
+  onJoinVoice: (channelId: string) => void | Promise<void>;
+  serversOnly?: boolean;
+  preview?: boolean;
 };
 
-function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
+function ChannelTree({ onJoinVoice, serversOnly = false, preview = false }: ChannelTreeProps) {
   const toggleSection = useSidebarStore((s) => s.toggleSection);
   const expandedSections = useSidebarStore((s) => s.expandedSections);
 
@@ -65,6 +71,8 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
   const confirmDialog = useConfirm();
 
   const { menuState: catMenuState, openMenu: openCatMenu, closeMenu: closeCatMenu } = useContextMenu();
+
+  const [menuTarget, setMenuTarget] = useState<{ id: string; title: string; manage: boolean } | null>(null);
 
   // Channel context menu
   const { menuState: chMenuState, openMenu: openChMenu, closeMenu: closeChMenu } = useContextMenu();
@@ -163,6 +171,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
 
   // Fetch overrides for all voice channels when categories change
   useEffect(() => {
+    if (preview) return;
     const voiceChannelIds: string[] = [];
     for (const cg of categories) {
       for (const ch of cg.channels) {
@@ -172,7 +181,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
     if (voiceChannelIds.length > 0) {
       fetchOverridesForChannels(voiceChannelIds);
     }
-  }, [categories, fetchOverridesForChannels]);
+  }, [preview, categories, fetchOverridesForChannels]);
 
   /** Check if current user can connect to a voice channel (considering overrides) */
   const canConnectVoice = useCallback(
@@ -193,10 +202,10 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
   const messageTourRunning = useSpotlightStore((s) => s.tour?.step === "message");
   const fetchedChannels = useChannelPermissionStore((s) => s.fetchedChannels);
   useEffect(() => {
-    if (!messageTourRunning) return;
+    if (preview || !messageTourRunning) return;
     const textIds = categories.flatMap((cg) => cg.channels.filter((ch) => ch.type === "text").map((ch) => ch.id));
     if (textIds.length > 0) fetchOverridesForChannels(textIds);
-  }, [messageTourRunning, categories, fetchOverridesForChannels]);
+  }, [preview, messageTourRunning, categories, fetchOverridesForChannels]);
 
   const canSendText = useCallback(
     (channelId: string): boolean => {
@@ -222,7 +231,8 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
   } | null>(null);
 
   // ─── Create Channel/Category Modal State ───
-  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [createServerId, setCreateServerId] = useState<string | null>(null);
+  if (createServerId && createServerId !== activeServerId) setCreateServerId(null);
   const [createModalMode, setCreateModalMode] = useState<"category" | "channel" | undefined>(undefined);
   const [createModalCategoryId, setCreateModalCategoryId] = useState<string | undefined>(undefined);
 
@@ -351,7 +361,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
     dragCategoryIdRef.current = categoryId;
   }
 
-  function handleDragOver(e: React.DragEvent, channelId: string, _categoryId: string) {
+  function handleDragOver(e: React.DragEvent, channelId: string) {
     // Ignore self-drag
     if (dragChannelIdRef.current === channelId) {
       e.preventDefault();
@@ -539,8 +549,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
   function handleChannelDragOver(
     e: React.DragEvent,
     channelId: string,
-    channelType: string,
-    categoryId: string
+    channelType: string
   ) {
     if (dragVoiceUserIdRef.current) {
       // Block drop on non-voice, same channel, or channel where mover lacks ConnectVoice
@@ -550,7 +559,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
       setVoiceDropTargetId(channelId);
       return;
     }
-    handleDragOver(e, channelId, categoryId);
+    handleDragOver(e, channelId);
   }
 
   // Filter out false leave events when cursor moves between child elements
@@ -598,8 +607,27 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
     closeAllDrawers();
   }
 
-  function handleVoiceChannelClick(channelId: string, channelName: string) {
-    onJoinVoice(channelId);
+  const [joining, setJoining] = useState<string | null>(null);
+
+  async function handleVoiceChannelClick(channelId: string, channelName: string, button: HTMLElement) {
+    if (serversOnly) {
+      if (joining || preview || !activeServerId) return;
+      if (currentVoiceChannelId !== channelId) {
+        setJoining(channelId);
+        try {
+          await onJoinVoice(channelId);
+        } finally {
+          setJoining(null);
+        }
+        // A delayed permission prompt must not reopen a page the user has left.
+        if (!button.isConnected || button.closest("[inert]") ||
+          useVoiceStore.getState().currentVoiceChannelId !== channelId ||
+          useMobileStore.getState().serverPageId !== activeServerId ||
+          useServerStore.getState().activeServerId !== activeServerId) return;
+      }
+    } else {
+      onJoinVoice(channelId);
+    }
     openTab(channelId, "voice", channelName, getActiveServerInfo());
     closeAllDrawers();
   }
@@ -635,7 +663,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
             confirmLabel: tCh("deleteCategory"),
             danger: true,
           });
-          if (!ok) return;
+          if (!ok || activeServerId !== useServerStore.getState().activeServerId) return;
           if (await deleteCategory(categoryId)) {
             addToast("success", tCh("categoryDeleted"));
           } else {
@@ -645,6 +673,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
       },
     ];
 
+    if (serversOnly) setMenuTarget({ id: categoryId, title: categoryName, manage: canManageChannels });
     openCatMenu(e, items);
   }
 
@@ -678,7 +707,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
             confirmLabel: tCh("deleteChannel"),
             danger: true,
           });
-          if (!ok) return;
+          if (!ok || activeServerId !== useServerStore.getState().activeServerId) return;
           if (await deleteChannel(ch.id)) {
             addToast("success", tCh("channelDeleted"));
           } else {
@@ -706,6 +735,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
     }
 
     if (items.length === 0) return;
+    if (serversOnly) setMenuTarget({ id: ch.id, title: ch.name, manage: canManageChannels });
     openChMenu(e, items);
   }
 
@@ -716,7 +746,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
     const name = renameValue.trim();
     setRenamingCategoryId(null);
 
-    if (!id || !name || !activeServerId) return;
+    if (!id || !name || !activeServerId || !canManageChannels) return;
 
     if (await updateCategory(id, { name })) {
       addToast("success", tCh("categoryUpdated"));
@@ -730,7 +760,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
     const name = renameValue.trim();
     setRenamingChannelId(null);
 
-    if (!id || !name || !activeServerId) return;
+    if (!id || !name || !activeServerId || !canManageChannels) return;
 
     if (await updateChannel(id, { name })) {
       addToast("success", tCh("channelUpdated"));
@@ -739,23 +769,60 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
     }
   }
 
+  const readLockedIds = new Set<string>();
+  const roleIds = currentMember?.roles.map((role) => role.id) ?? [];
+  const visibleCategories = serversOnly && currentMember ? categories.map((group) => ({
+    ...group,
+    channels: group.channels.filter((ch) => {
+      if (!fetchedChannels.has(ch.id)) return true;
+      const perms = resolveChannelPermissions(currentMember.effective_permissions, roleIds, overridesByChannel[ch.id] ?? []);
+      if (ch.type === "text" && !hasPermission(perms, Permissions.ReadMessages)) readLockedIds.add(ch.id);
+      return hasPermission(perms, Permissions.ViewChannel) || ch.id === currentVoiceChannelId;
+    }),
+  })) : categories;
+  const hasChannel = (id: string) => visibleCategories.some((group) => group.channels.some((ch) => ch.id === id));
+  function cancelRename() {
+    setRenamingChannelId(null);
+    setRenamingCategoryId(null);
+  }
+  if (serversOnly && ((renamingChannelId && (!canManageChannels || !hasChannel(renamingChannelId))) ||
+      (renamingCategoryId && (!canManageChannels || !categories.some((group) => group.category.id === renamingCategoryId))))) {
+    cancelRename();
+  }
+  if (serversOnly && menuTarget && (menuTarget.manage !== canManageChannels ||
+      (chMenuState.isOpen && !hasChannel(menuTarget.id)) ||
+      (catMenuState.isOpen && !categories.some((group) => group.category.id === menuTarget.id)))) {
+    setMenuTarget(null);
+    closeCatMenu();
+    closeChMenu();
+  }
+
   return (
-    <div className="ch-tree">
-      <FriendsSection onShowUserCard={handleShowUserCard} />
-      <DMSection onShowUserCard={handleShowUserCard} />
+    <div className={serversOnly ? "phone-servers" : "ch-tree"}>
+      {!serversOnly && <FriendsSection onShowUserCard={handleShowUserCard} />}
+      {!serversOnly && <DMSection onShowUserCard={handleShowUserCard} />}
 
       <ServerList
+        phone={serversOnly}
+        preview={preview}
         onAddServer={() => setShowAddServer(true)}
         onCreateChannel={() => {
           setCreateModalMode(undefined);
           setCreateModalCategoryId(undefined);
-          setShowCreateModal(true);
+          setCreateServerId(activeServerId);
         }}
         onInviteServer={(serverId, serverName) => setInviteTarget({ serverId, serverName })}
         onMuteServer={(serverId, x, y) => setMutePicker({ serverId, x, y })}
-        renderServerBody={(srvId) => (
-          <>
-            {canManageChannels &&
+        renderServerBody={(srvId, filter = "") => {
+          const query = searchKey(filter);
+          const groups = query ? visibleCategories.flatMap((group) => {
+            if (searchKey(group.category.name).includes(query)) return [group];
+            const channels = group.channels.filter((ch) => searchKey(ch.name).includes(query));
+            return channels.length ? [{ ...group, channels }] : [];
+          }) : visibleCategories;
+          if (query && !groups.length) return <div role="status" className="phone-server-empty">{tCh("common:noResults")}</div>;
+          return <>
+            {!serversOnly && canManageChannels &&
               categories.length > 0 && !categories.some((c) => c.category.id === "") && (
               <div
                 className="ch-tree-uncat-drop"
@@ -764,10 +831,16 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
               />
             )}
 
-            {categories.map((cg) => {
+            {groups.map((cg) => {
                     const isUncategorized = cg.category.id === "";
                     const catKey = isUncategorized ? "cat:__uncategorized__" : `cat:${cg.category.id}`;
-                    const catExpanded = isUncategorized ? true : isSectionExpanded(catKey);
+                    const catExpanded = isUncategorized || !!query || isSectionExpanded(catKey);
+                    const unreadInGroup = serversOnly && !catExpanded && !mutedServerIds.has(srvId)
+                      ? cg.channels.reduce((sum, ch) => sum + (mutedChannelIds.has(ch.id) || readLockedIds.has(ch.id) ? 0 : unreadCounts[ch.id] ?? 0), 0)
+                      : 0;
+                    const channels = serversOnly && isUncategorized
+                      ? [...cg.channels.filter((ch) => ch.type === "text"), ...cg.channels.filter((ch) => ch.type === "voice")]
+                      : cg.channels;
                     const catId = cg.category.id;
                     const catDropClass =
                       catDropIndicator?.categoryId === catId && catDropIndicator.position === "above" ? " cat-drop-above"
@@ -777,6 +850,9 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
                     return (
                       <CategoryItem
                         key={catId || "__uncategorized__"}
+                        phone={serversOnly}
+                        unread={unreadInGroup}
+                        searching={!!query}
                         category={cg.category}
                         isUncategorized={isUncategorized}
                         expanded={catExpanded}
@@ -786,7 +862,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
                         onCreateChannel={() => {
                           setCreateModalMode("channel");
                           setCreateModalCategoryId(catId);
-                          setShowCreateModal(true);
+                          setCreateServerId(activeServerId);
                         }}
                         catDropClass={catDropClass}
                         onCatDragStart={(e) => handleCatDragStart(e, catId)}
@@ -796,7 +872,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
                         onCatDragEnd={handleCatDragEnd}
                         onUncatDragOver={handleCategoryHeaderDragOver}
                         onUncatDrop={(e) => handleCategoryHeaderDrop(e, "")}
-                        isRenaming={renamingCategoryId === catId}
+                        isRenaming={!serversOnly && renamingCategoryId === catId}
                         renameValue={renameValue}
                         onRenameChange={setRenameValue}
                         onRenameSubmit={() => { setShowRenameEmoji(false); handleCategoryRenameSubmit(); }}
@@ -805,13 +881,14 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
                         renameEmojiBtnRef={renameEmojiBtnRef}
                         onOpenRenameEmoji={openRenameEmojiPicker}
                       >
-                        {cg.channels.map((ch) => {
+                        {channels.map((ch, index) => {
                     const isText = ch.type === "text";
                     const chActive = isText
-                      ? ch.id === selectedChannelId
+                      ? !serversOnly && ch.id === selectedChannelId
                       : ch.id === currentVoiceChannelId;
-                    const unread = unreadCounts[ch.id] ?? 0;
-                    const participants = voiceStates[ch.id] ?? [];
+                    const readLocked = readLockedIds.has(ch.id);
+                    const unread = readLocked ? 0 : unreadCounts[ch.id] ?? 0;
+                    const participants = isText ? [] : voiceStates[ch.id] ?? [];
                     const isServerMuted = mutedServerIds.has(srvId);
                     const isChannelMuted = mutedChannelIds.has(ch.id);
                     const isEffectivelyMuted = isServerMuted || isChannelMuted;
@@ -827,29 +904,34 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
                     return (
                       <ChannelItem
                         key={ch.id}
+                        phone={serversOnly}
+                        heading={serversOnly && isUncategorized && channels[index - 1]?.type !== ch.type
+                          ? tCh(isText ? "textChannels" : "voiceChannels") : undefined}
+                        participants={participants.length}
+                        joining={joining === ch.id}
                         channel={ch}
                         isActive={chActive}
                         unread={unread}
                         isEffectivelyMuted={isEffectivelyMuted}
+                        readLocked={readLocked}
                         isVoiceLocked={isVoiceLocked}
                         tourTarget={tourTarget}
                         voiceDropTarget={voiceDropTargetId === ch.id}
                         canManageChannels={canManageChannels}
                         isDragging={dragChannelIdRef.current === ch.id}
                         dropPos={dropIndicator?.channelId === ch.id ? dropIndicator.position : null}
-                        onClick={() => {
-                          if (isVoiceLocked) return;
-                          isText
-                            ? handleTextChannelClick(ch.id, ch.name)
-                            : handleVoiceChannelClick(ch.id, ch.name);
+                        onClick={(event) => {
+                          if (preview || isVoiceLocked || readLocked) return;
+                          if (isText) handleTextChannelClick(ch.id, ch.name);
+                          else void handleVoiceChannelClick(ch.id, ch.name, event.currentTarget);
                         }}
                         onContextMenu={(e) => handleChannelContextMenu(e, ch)}
                         onDragStart={() => handleDragStart(ch.id, cg.category.id)}
-                        onDragOver={(e) => handleChannelDragOver(e, ch.id, ch.type, cg.category.id)}
+                        onDragOver={(e) => handleChannelDragOver(e, ch.id, ch.type)}
                         onDragLeave={handleChannelDragLeave}
                         onDrop={(e) => handleChannelDrop(e, ch.id, cg.category.id)}
                         onDragEnd={handleDragEnd}
-                        isRenaming={renamingChannelId === ch.id}
+                        isRenaming={!serversOnly && renamingChannelId === ch.id}
                         renameValue={renameValue}
                         onRenameChange={setRenameValue}
                         onRenameSubmit={() => { setShowRenameEmoji(false); handleChannelRenameSubmit(); }}
@@ -860,6 +942,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
                       >
                         {!isText && participants.length > 0 && (
                           <VoiceParticipantList
+                            phone={serversOnly}
                             participants={participants}
                             channelId={ch.id}
                             channelName={ch.name}
@@ -877,13 +960,14 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
                 </CategoryItem>
               );
             })}
-          </>
-        )}
+          </>;
+        }}
       />
 
       {/* Add Server Modal */}
       {showAddServer && (
         <AddServerModal
+          onEntered={serversOnly ? openMobileServer : undefined}
           onClose={() => setShowAddServer(false)}
         />
       )}
@@ -898,8 +982,9 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
       )}
 
       {/* Mute Duration Picker */}
-      {mutePicker && (
+      {mutePicker && servers.some((s) => s.id === mutePicker.serverId) && (
         <MuteDurationPicker
+          phone={serversOnly}
           serverId={mutePicker.serverId}
           x={mutePicker.x}
           y={mutePicker.y}
@@ -908,7 +993,7 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
       )}
 
       {/* Invite Friends Modal */}
-      {inviteTarget && (
+      {inviteTarget && servers.some((s) => s.id === inviteTarget.serverId) && (
         <InviteFriendsModal
           serverId={inviteTarget.serverId}
           serverName={inviteTarget.serverName}
@@ -929,23 +1014,31 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
       )}
 
       {/* Create Channel/Category Modal */}
-      {showCreateModal && (
+      {createServerId && createServerId === activeServerId && canManageChannels && (
         <CreateChannelModal
-          onClose={() => setShowCreateModal(false)}
+          onClose={() => setCreateServerId(null)}
           defaultMode={createModalMode}
           defaultCategoryId={createModalCategoryId}
         />
       )}
 
-      {/* Category Context Menu */}
-      <ContextMenu state={catMenuState} onClose={closeCatMenu} />
-
-      {/* Channel Context Menu */}
-      <ContextMenu state={chMenuState} onClose={closeChMenu} />
+      {serversOnly ? (
+        menuTarget && (catMenuState.isOpen || chMenuState.isOpen) && (
+          <PhoneActionSheet title={menuTarget.title}
+            items={catMenuState.isOpen ? catMenuState.items : chMenuState.items}
+            onClose={catMenuState.isOpen ? closeCatMenu : closeChMenu} />
+        )
+      ) : (
+        <>
+          <ContextMenu state={catMenuState} onClose={closeCatMenu} />
+          <ContextMenu state={chMenuState} onClose={closeChMenu} />
+        </>
+      )}
 
       {/* Channel Mute Duration Picker */}
-      {channelMutePicker && (
+      {channelMutePicker && hasChannel(channelMutePicker.channelId) && (
         <ChannelMuteDurationPicker
+          phone={serversOnly}
           channelId={channelMutePicker.channelId}
           x={channelMutePicker.x}
           y={channelMutePicker.y}
@@ -953,8 +1046,25 @@ function ChannelTree({ onJoinVoice }: ChannelTreeProps) {
         />
       )}
 
+      {serversOnly && canManageChannels && (renamingChannelId || renamingCategoryId) && (
+        <Modal isOpen onClose={cancelRename} title={tCh(renamingChannelId ? "renameChannel" : "renameCategory")}>
+          <form className="add-server-field" onSubmit={(event) => {
+            event.preventDefault();
+            if (renamingChannelId) void handleChannelRenameSubmit();
+            else void handleCategoryRenameSubmit();
+          }}>
+            <input className="add-server-input" autoFocus maxLength={50} value={renameValue}
+              aria-label={tCh(renamingChannelId ? "renameChannel" : "renameCategory")}
+              onChange={(event) => setRenameValue(event.target.value)} />
+            <button type="submit" className="add-server-btn-primary" disabled={!renameValue.trim()}>
+              {tCh("common:save")}
+            </button>
+          </form>
+        </Modal>
+      )}
+
       {/* Channel Permission Modal */}
-      {permModalChannel && (
+      {permModalChannel && canManageChannels && hasChannel(permModalChannel.id) && (
         <Modal
           isOpen
           onClose={() => setPermModalChannel(null)}

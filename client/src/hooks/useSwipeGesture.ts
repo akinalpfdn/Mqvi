@@ -26,6 +26,7 @@ type SwipeHandlers = {
   onTouchStart: (e: React.TouchEvent) => void;
   onTouchMove: (e: React.TouchEvent) => void;
   onTouchEnd: (e: React.TouchEvent) => void;
+  onTouchCancel: () => void;
 };
 
 type SwipeState = {
@@ -49,6 +50,10 @@ function useSwipeGesture(config: SwipeConfig): SwipeHandlers {
 
   const onTouchStart = useCallback(
     (e: React.TouchEvent) => {
+      if (e.touches.length !== 1) {
+        stateRef.current = null;
+        return;
+      }
       const touch = e.touches[0];
       const x = touch.clientX;
 
@@ -78,6 +83,10 @@ function useSwipeGesture(config: SwipeConfig): SwipeHandlers {
     (e: React.TouchEvent) => {
       const state = stateRef.current;
       if (!state || state.cancelled) return;
+      if (e.touches.length !== 1) {
+        state.cancelled = true;
+        return;
+      }
 
       const touch = e.touches[0];
       const dx = Math.abs(touch.clientX - state.startX);
@@ -94,7 +103,7 @@ function useSwipeGesture(config: SwipeConfig): SwipeHandlers {
   const onTouchEnd = useCallback(
     (e: React.TouchEvent) => {
       const state = stateRef.current;
-      if (!state || state.cancelled || !state.edgeValid) {
+      if (!state || state.cancelled || !state.edgeValid || !e.changedTouches.length) {
         stateRef.current = null;
         return;
       }
@@ -102,10 +111,11 @@ function useSwipeGesture(config: SwipeConfig): SwipeHandlers {
       const touch = e.changedTouches[0];
       const dx = touch.clientX - state.startX;
       const absDx = Math.abs(dx);
+      const absDy = Math.abs(touch.clientY - state.startY);
       const elapsed = Date.now() - state.startTime;
       const velocity = elapsed > 0 ? absDx / elapsed : 0;
 
-      if (absDx >= threshold && velocity >= velocityThreshold) {
+      if (absDx >= threshold && absDx > absDy && velocity >= velocityThreshold) {
         if (dx > 0 && onSwipeRight) {
           onSwipeRight();
         } else if (dx < 0 && onSwipeLeft) {
@@ -118,7 +128,8 @@ function useSwipeGesture(config: SwipeConfig): SwipeHandlers {
     [threshold, velocityThreshold, onSwipeRight, onSwipeLeft]
   );
 
-  return { onTouchStart, onTouchMove, onTouchEnd };
+  const onTouchCancel = useCallback(() => { stateRef.current = null; }, []);
+  return { onTouchStart, onTouchMove, onTouchEnd, onTouchCancel };
 }
 
 export { useSwipeGesture };

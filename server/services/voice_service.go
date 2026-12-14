@@ -111,6 +111,7 @@ type VoiceService interface {
 	UpdateStateFrom(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) error
 	UpdateUserProfile(userID, username, displayName, avatarURL string)
 	GetChannelParticipants(channelID string) []models.VoiceState
+	VoiceChatSession(channelID string) (int64, []string)
 	GetServerParticipants(serverID string) []models.VoiceState
 	GetUserVoiceState(userID string) *models.VoiceState
 	// GetAllVoiceStates is every state on the platform, unfiltered: platform-admin views only.
@@ -137,7 +138,7 @@ type VoiceService interface {
 	// SetOnChannelEmpty installs a callback fired (in a goroutine) whenever the
 	// channel transitions to zero participants. Used by voiceMessageService to
 	// purge the ephemeral chat for that channel.
-	SetOnChannelEmpty(fn func(channelID string))
+	SetOnChannelEmpty(fn func(channelID string, session int64))
 	// SetOnJoined installs a callback fired after every successful voice join, whether the
 	// websocket's own or a deferred one completed in the background (see deferJoin).
 	SetOnJoined(fn func(userID, serverID string))
@@ -221,7 +222,7 @@ type voiceService struct {
 	roomNames map[string]string
 	// room name -> a room a channel left because an intruder was in it (see rotateRoom).
 	retiredRooms   map[string]retiredRoom
-	onChannelEmpty func(string)                  // optional callback fired (async) on N→0 — installed via SetOnChannelEmpty
+	onChannelEmpty func(string, int64)           // optional callback fired (async) on N→0 — installed via SetOnChannelEmpty
 	onJoined       func(userID, serverID string) // optional, after every successful join — SetOnJoined
 	mu             sync.RWMutex
 
@@ -333,7 +334,7 @@ func (s *voiceService) SetAppLogger(logger VoiceAppLogger) {
 
 // SetOnChannelEmpty installs a callback fired (in a goroutine) on N→0 transitions.
 // Set once at wiring time; not safe to call concurrently with voice operations.
-func (s *voiceService) SetOnChannelEmpty(fn func(channelID string)) {
+func (s *voiceService) SetOnChannelEmpty(fn func(channelID string, session int64)) {
 	s.onChannelEmpty = fn
 }
 

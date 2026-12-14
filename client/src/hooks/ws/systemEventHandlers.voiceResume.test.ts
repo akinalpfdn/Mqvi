@@ -12,7 +12,8 @@ vi.mock("../../stores/shared/voiceLeaveOutbox", () => outbox);
 const api = vi.hoisted(() => ({ getVoiceToken: vi.fn(), getVoiceSelf: vi.fn() }));
 vi.mock("../../api/voice", async (importOriginal) => ({ ...(await importOriginal<object>()), ...api }));
 
-import { handleSystemEvent } from "./systemEventHandlers";
+import * as dmApi from "../../api/dm";
+import { handleSystemEvent, stopPendingSendRecovery } from "./systemEventHandlers";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
@@ -22,10 +23,10 @@ import { useDMStore } from "../../stores/dmStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useFriendStore } from "../../stores/friendStore";
 import { useBlockStore } from "../../stores/blockStore";
-import type { WSMessage } from "../../types";
+import type { User, WSMessage } from "../../types";
 import type { WSHandlerContext } from "./types";
 
-const ready = { op: "ready", d: { session_id: "s", online_user_ids: [] }, seq: 1 } as unknown as WSMessage;
+const ready = { op: "ready", d: { session_id: "s", online_user_ids: [], servers: [] }, seq: 1 } as unknown as WSMessage;
 
 const sendVoiceJoin = vi.fn();
 const leaveVoiceChannel = vi.fn();
@@ -110,4 +111,155 @@ describe("a websocket reconnect while in voice", () => {
 
     expect(sendVoiceJoin).not.toHaveBeenCalled();
   });
+});
+
+describe("DM list recovery", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    useAuthStore.setState({ user: { id: "alice" } as User });
+    useDMStore.setState({ fetchChannels: useDMStore.getInitialState().fetchChannels });
+    return () => {
+      stopPendingSendRecovery();
+      useDMStore.setState(useDMStore.getInitialState());
+      useAuthStore.setState({ user: null });
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    };
+  });
+
+  it("aborts a stalled list request and reports a retryable timeout", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const pending = dmApi.listDMChannels();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await pending).toMatchObject({ success: false, httpStatus: 408 });
+      expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("replays only after a successful retry on the same connection", async () => {
+    const list = vi.spyOn(dmApi, "listDMChannels")
+      .mockResolvedValueOnce({ success: false, httpStatus: 503 })
+      .mockResolvedValue({ success: true, data: [] });
+    await reconnect();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(list).toHaveBeenCalledOnce();
+    expect(useDMStore.getState().policyPending).toBe(true);
+    expect(useDMStore.getState().retryFailedSends).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(useDMStore.getState().policyPending).toBe(false);
+    expect(useDMStore.getState().retryFailedSends).toHaveBeenCalledOnce();
+    expect(useMessageStore.getState().retryFailedSends).toHaveBeenCalledOnce();
+  });
+
+  it("bounds the retries and resumes once after a manual refresh", async () => {
+    const list = vi.spyOn(dmApi, "listDMChannels").mockResolvedValue({ success: false, httpStatus: 0 });
+    await reconnect();
+    for (const delay of [1000, 3000, 10000, 30000]) await vi.advanceTimersByTimeAsync(delay);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(list).toHaveBeenCalledTimes(5);
+    expect(useDMStore.getState().retryFailedSends).not.toHaveBeenCalled();
+    list.mockResolvedValue({ success: true, data: [] });
+    await useDMStore.getState().fetchChannels();
+    await useDMStore.getState().fetchChannels();
+    expect(useDMStore.getState().retryFailedSends).toHaveBeenCalledOnce();
+  });
+
+  it.each(["signout", "socket", "manual", "permanent"])("cancels automatic attempts on %s", async (reason) => {
+    const list = vi.spyOn(dmApi, "listDMChannels")
+      .mockResolvedValueOnce({ success: false, httpStatus: reason === "permanent" ? 403 : 500 })
+      .mockResolvedValue({ success: true, data: [] });
+    await reconnect();
+    await vi.advanceTimersByTimeAsync(200);
+    if (reason === "signout") useAuthStore.setState({ user: null });
+    if (reason === "socket") stopPendingSendRecovery();
+    if (reason === "manual") await useDMStore.getState().fetchChannels();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(list).toHaveBeenCalledTimes(reason === "manual" ? 2 : 1);
+    expect(useDMStore.getState().retryFailedSends).toHaveBeenCalledTimes(reason === "manual" ? 1 : 0);
+  });
+});
+
+describe("reconnecting an offline account", () => {
+  it("waits for the current DM list and skips replay on failure", async () => {
+    const previous = useAuthStore.getState();
+    useAuthStore.setState({ user: { id: "alice" } as User });
+    try {
+      useDMStore.setState({ fetchChannels: async () => {
+        useDMStore.setState({ isLoading: true });
+      } });
+      await reconnect();
+      expect(useDMStore.getState().retryFailedSends).not.toHaveBeenCalled();
+      useDMStore.setState({ isLoading: false, listFailed: true });
+      expect(useDMStore.getState().retryFailedSends).not.toHaveBeenCalled();
+      await reconnect();
+      useDMStore.setState({ isLoading: false, listFailed: false });
+      expect(useDMStore.getState().retryFailedSends).toHaveBeenCalledOnce();
+    } finally {
+      useDMStore.setState({ isLoading: false, listFailed: false });
+      useAuthStore.setState(previous);
+    }
+  });
+
+  it("recovers from a transient confirmation failure without another ready", async () => {
+    vi.useFakeTimers();
+    const previous = useAuthStore.getState();
+    const initialize = vi.fn().mockResolvedValueOnce(undefined).mockImplementationOnce(async () => {
+      useAuthStore.setState({ isSessionConfirmed: true });
+    });
+    try {
+      useAuthStore.setState({ user: { id: "alice" } as User, isSessionConfirmed: false, initialize });
+      await reconnect();
+      expect(useMessageStore.getState().retryFailedSends).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(initialize).toHaveBeenCalledTimes(2);
+      expect(useDMStore.getState().retryFailedSends).toHaveBeenCalledOnce();
+      expect(useMessageStore.getState().retryFailedSends).toHaveBeenCalledOnce();
+    } finally {
+      useAuthStore.setState(previous);
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["alice", "bob"])("checks the queue owner after confirming %s", async (id) => {
+    const previous = useAuthStore.getState();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    try {
+      useAuthStore.setState({ user: { id: "alice" } as User, isSessionConfirmed: false, initialize: () => pending });
+      await reconnect();
+      expect(useMessageStore.getState().retryFailedSends).not.toHaveBeenCalled();
+      expect(useDMStore.getState().retryFailedSends).not.toHaveBeenCalled();
+      useAuthStore.setState({ user: { id } as User, isSessionConfirmed: true });
+      finish();
+      await pending;
+      expect(useMessageStore.getState().retryFailedSends).toHaveBeenCalledTimes(id === "alice" ? 1 : 0);
+      expect(useDMStore.getState().retryFailedSends).toHaveBeenCalledTimes(id === "alice" ? 1 : 0);
+    } finally {
+      useAuthStore.setState(previous);
+    }
+  });
+});
+
+it("refreshes a mounted chat only on the matching voice acknowledgement", async () => {
+  const { handleVoiceEvent } = await import("./voiceEventHandlers");
+  const { useVoiceMessageStore } = await import("../../stores/voiceMessageStore");
+  const load = vi.fn(async () => true);
+  useVoiceMessageStore.setState({ sessions: { vc: { identity: new AbortController(), before: "", interactive: true, canManage: false } }, load });
+  const ack = (join_id: string) => handleVoiceEvent({
+    op: "voice_joined", d: { join_id, channel_id: "vc" }, seq: 2,
+  } as WSMessage, {} as WSHandlerContext);
+  try {
+    await ack("stale");
+    expect(load).not.toHaveBeenCalled();
+    await ack("j1");
+    expect(load).toHaveBeenCalledWith("vc");
+    stillInTheCall();
+  } finally {
+    useVoiceMessageStore.setState(useVoiceMessageStore.getInitialState());
+  }
 });

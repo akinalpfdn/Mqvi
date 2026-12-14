@@ -293,14 +293,14 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 	metricsHistoryService := services.NewMetricsHistoryService(repos.MetricsHistory, repos.LiveKit)
 	feedbackService := services.NewFeedbackService(repos.Feedback, repos.User, fileLocator, storageService, emailSender)
 	settingsBadgeService := services.NewSettingsBadgeService(repos.User, repos.Feedback, repos.Report)
-	voiceMessageService := services.NewVoiceMessageService(repos.VoiceMessage, voiceService, hub, urlSigner, fileLocator)
+	voiceMessageService := services.NewVoiceMessageService(repos.VoiceMessage, voiceService, hub, urlSigner, fileLocator, channelPermService)
 	reportModerationService := services.NewReportModerationService(repos.Report, messageService, dmService, voiceMessageService)
 	// Wipe ephemeral voice chat when the last participant leaves the channel.
 	// 5-minute timeout so a hung DB call can't leak the goroutine indefinitely.
-	voiceService.SetOnChannelEmpty(func(channelID string) {
+	voiceService.SetOnChannelEmpty(func(channelID string, session int64) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		voiceMessageService.CleanupChannel(ctx, channelID)
+		voiceMessageService.CleanupChannel(ctx, channelID, session)
 	})
 	feedbackUploadService := services.NewFeedbackUploadService(repos.Feedback, uploadPipeline, cfg.Upload.MaxSize)
 	soundboardService := services.NewSoundboardService(

@@ -34,6 +34,15 @@ function voice() {
 }
 
 describe("useVoice", () => {
+  it("shares a pending join across repeated taps on the same room", async () => {
+    const result = voice();
+    await act(async () => {
+      await Promise.all([result.current.joinVoice("vc"), result.current.joinVoice("vc")]);
+    });
+    expect(joinVoiceChannel).toHaveBeenCalledTimes(1);
+    expect(sendVoiceJoin).toHaveBeenCalledTimes(1);
+  });
+
   it("should join with the join intent", async () => {
     const result = voice();
 

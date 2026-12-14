@@ -1,0 +1,611 @@
+/* Shared message bubbles for the phone and Electron. */
+/* Keep short conversations bottom aligned without making the size of a long
+   history depend on the changing height of the keyboard. */
+.messages-scroll.chat-bubbles { display: flex; flex-direction: column; }
+.chat-bubbles .bubble-stack { flex: none; margin-top: auto; }
+.chat-bubbles .bubble-date {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0 8px;
+}
+.bubble-date time {
+  background: var(--bg-2);
+  color: var(--t1);
+  border-radius: 14px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.chat-bubbles .msg {
+  padding: 0 4px;
+  margin-top: 3px;
+}
+.chat-bubbles .msg.first-of-group { margin-top: 10px; }
+.chat-bubbles .msg-row { gap: 2px; }
+.chat-bubbles [data-side="out"] .msg-row { justify-content: flex-end; }
+.phone-bubbles .msg .msg-hover-actions { display: none; }
+.chat-bubbles .msg-body {
+  --bubble-surface: var(--bg-2);
+  position: relative;
+  max-width: min(84%, 34rem);
+  padding: 8px 12px;
+  background: var(--bubble-surface);
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: var(--t0);
+  border-radius: 20px 20px 20px 6px;
+  transform-origin: left bottom;
+  overflow-wrap: anywhere;
+}
+.chat-bubbles [data-side="out"] .msg-body, .bubble-flight {
+  --bubble-surface: var(--bg-3);
+  background: var(--bubble-surface);
+  border-radius: 20px 20px 6px 20px;
+  transform-origin: right bottom;
+}
+@supports (background: color-mix(in srgb, currentColor, transparent)) {
+  .chat-bubbles [data-side="out"] .msg-body, .bubble-flight {
+    --bubble-surface: color-mix(in srgb, var(--primary) 24%, var(--bg-2));
+  }
+}
+.chat-bubbles .msg-body[data-sending] { visibility: hidden; }
+.bubble-flight {
+  position: absolute;
+  inset: 0 auto auto 0;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  z-index: 3;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--t0);
+  font-size: 16px;
+  line-height: 1.35;
+}
+/* Only the last bubble in a group has a tail. Cut the curve out of the
+   bubble's own surface so the wallpaper stays visible through the cutout. */
+.chat-bubbles [data-side]:not([data-joined]) .msg-body::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: -4px;
+  width: 13px;
+  height: 13px;
+  background: inherit;
+  clip-path: path("M4 0 Q5 10 0 13 Q9 13 13 8 L13 0Z");
+  pointer-events: none;
+}
+.chat-bubbles [data-side="out"]:not([data-joined]) .msg-body::after {
+  left: auto;
+  right: -4px;
+  transform: scaleX(-1);
+}
+.chat-bubbles [data-side="in"][data-joined] .msg-body { border-bottom-left-radius: 12px; }
+.chat-bubbles [data-side="out"][data-joined] .msg-body { border-bottom-right-radius: 12px; }
+.chat-bubbles [data-side="in"] .grouped .msg-body { border-top-left-radius: 12px; }
+.chat-bubbles [data-side="out"] .grouped .msg-body { border-top-right-radius: 12px; }
+.chat-bubbles .msg-mentioned { border-left: 0; background: none; }
+.chat-bubbles .msg-mentioned .msg-body { box-shadow: inset 3px 0 var(--primary); }
+.chat-bubbles .msg-avatar { display: block; }
+.chat-bubbles .msg-avatar-btn {
+  width: var(--mobile-touch-target);
+  height: var(--mobile-touch-target);
+  align-items: center;
+  justify-content: center;
+}
+.chat-bubbles .msg-meta { align-items: center; margin: 0 0 3px; }
+.chat-bubbles .msg-name { color: var(--primary); font-weight: 700; }
+.chat-bubbles .msg-text { display: flow-root; font-size: 16px; line-height: 1.35; }
+.chat-bubbles .msg-text:empty { display: none; }
+.chat-bubbles .bubble-emoji { font-size: 36px; line-height: 1.2; }
+.bubble-locked { color: var(--t1); font-style: italic; }
+.bubble-stamp {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  color: var(--t1);
+  font-size: 13px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-top: 4px;
+}
+.msg-text > .bubble-stamp {
+  float: right;
+  margin: 6px 0 0 9px;
+}
+.bubble-emoji > .bubble-stamp { margin-top: 26px; }
+.bubble-stamp .msg-delivery { color: inherit; margin: 0; font-size: 15px; }
+.chat-bubbles .msg-reply-preview {
+  max-width: 100%;
+  background: color-mix(in srgb, var(--bg-0) 16%, transparent);
+  background: oklch(from var(--bubble-surface) calc(l * .91) c h);
+  border-radius: 10px;
+  padding: 7px 8px;
+  margin: 0 0 5px;
+  min-height: var(--mobile-touch-target);
+}
+.chat-bubbles .msg-reply-author {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-bubbles .msg-attachments { margin: 0; }
+.chat-bubbles .msg-text:not(:empty) + .msg-attachments { margin-top: 5px; }
+.chat-bubbles :is(.msg-gif-embed, .msg-attachments > *, .link-preview, .invite-card) {
+  max-width: 100%;
+  min-width: 0;
+}
+.chat-bubbles .msg-attachment-img { display: block; border-radius: 12px; }
+.chat-bubbles .msg-attachment-imgbtn { margin: 0; }
+.phone-bubbles :is(.msg-pending-action, .msg-edit-actions button, .msg-edit-emoji-btn) {
+  min-height: var(--mobile-touch-target);
+  min-width: var(--mobile-touch-target);
+}
+.chat-bubbles .msg-edit-footer { flex-wrap: wrap; }
+
+/* Keep the toolbar on the inner side of each bubble. It stays out of the way
+   of the outer tail and never pushes the sent message away from the right edge. */
+.electron-bubbles .msg { padding-inline: 14px; }
+.electron-bubbles .msg .msg-hover-actions {
+  align-self: flex-start;
+  margin: 4px 6px 0;
+  z-index: 1;
+}
+.electron-bubbles [data-side="out"] .msg-hover-actions { order: -1; }
+.electron-bubbles .msg-hover-actions:focus-within { opacity: 1; pointer-events: auto; }
+/* Allow a full bubble, avatar and five actions. Below that width, floating
+   the toolbar keeps the text from rewrapping when a pending send is confirmed. */
+@container (max-width: 768px) {
+  .electron-bubbles .msg .msg-hover-actions { position: absolute; margin: 0; top: -20px; right: 12px; }
+  .electron-bubbles [data-side="out"] .msg-hover-actions { right: auto; left: 12px; }
+}
+
+/* Keep the existing glass and safe-area handling on the composer. */
+.phone-composer .input-box {
+  border-radius: 26px;
+  box-shadow: var(--panel-inset);
+  padding: 3px;
+}
+.phone-composer .reply-bar + .input-box { border-radius: 0 0 24px 24px; }
+.phone-composer .input-box textarea {
+  min-width: 0;
+  padding: 11px 4px;
+  min-height: var(--mobile-touch-target);
+  max-height: min(132px, 25dvh);
+}
+.phone-composer .input-box .input-action-btn {
+  width: var(--mobile-touch-target);
+  height: var(--mobile-touch-target);
+  color: var(--t1);
+  border-radius: 50%;
+}
+.phone-composer .input-box .voice-rec-btn { color: var(--primary); }
+.phone-composer .input-box .input-send-btn {
+  background: var(--primary);
+  color: var(--bg-0);
+}
+.composer-icon {
+  width: 22px;
+  height: 22px;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.messages-scroll .history-spinner { display: flex; justify-content: center; padding: 16px 0; }
+.phone-bubbles { overflow-anchor: none; }
+.phone-bubbles .history-spinner { position: absolute; inset: 0 0 auto; pointer-events: none; }
+.chat-bubbles:is([data-mode="channel"], [data-mode="voice"]) [data-side="in"] .grouped .msg-row {
+  padding-left: calc(var(--mobile-touch-target) + 2px);
+}
+.chat-bubbles:is([data-mode="channel"], [data-mode="voice"]) [data-side="in"] .grouped .msg-body { max-width: min(100%, 34rem); }
+
+/* Horizontal movement on message rows belongs to reply. Native media controls keep their gestures. */
+.phone-bubbles .msg:not(:has(input, audio, video, textarea, [role="slider"])) { touch-action: pan-y pinch-zoom; }
+.bubble-reply-hint {
+  display: none;
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 10px);
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  background: var(--bg-2);
+  color: var(--t2);
+  border-radius: 50%;
+  pointer-events: none;
+}
+[data-reply-pull] .bubble-reply-hint { display: grid; }
+[data-reply-pull="ready"] .bubble-reply-hint { color: var(--primary); }
+.bubble-reply-hint svg { width: 20px; height: 20px; fill: currentColor; }
+
+.chat-bubbles .msg-body.bubble-media {
+  padding: 0;
+  width: min(76%, 320px);
+}
+.chat-bubbles [data-side] .msg-body.bubble-media::after { content: none; }
+.bubble-media > :is(.msg-meta, .msg-pin-indicator, .msg-pending-failed, .msg-reactions),
+.bubble-media > .msg-text:not(:empty):not(:has(.msg-gif-embed)) {
+  padding: 6px 12px;
+  margin: 0;
+}
+.bubble-media > .msg-reply-preview { margin: 6px; }
+.chat-bubbles .bubble-media :is(.msg-text:has(.msg-gif-embed), .msg-attachments) {
+  position: relative;
+  display: block;
+  margin: 0;
+  padding: 0;
+  border-radius: inherit;
+  overflow: hidden;
+}
+.chat-bubbles .bubble-media :is(.msg-gif-embed, .msg-attachment-imgbtn, .msg-attachment-img, .msg-attachment-video) {
+  display: block;
+  border: none;
+  border-radius: 0;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: auto;
+  max-height: 48dvh;
+}
+.chat-bubbles .bubble-media :is(.msg-gif-embed, .msg-attachment-img) { object-fit: cover; }
+/* A portrait video can reach the height cap before filling the bubble. Let
+   its intrinsic ratio size a single-video row, including the native controls. */
+.chat-bubbles .msg-body.bubble-media:has(> .msg-attachments > :is(video, .msg-video-preview):first-child + .bubble-stamp) {
+  width: fit-content;
+  max-width: min(76%, 320px);
+}
+.chat-bubbles .bubble-media :is(.msg-video-preview, .msg-attachment-video):first-child:has(+ .bubble-stamp),
+.chat-bubbles .bubble-media .msg-video-preview:first-child:has(+ .bubble-stamp) video {
+  width: auto;
+  max-width: 100%;
+}
+/* Captions, author and reactions wrap at the video width without widening it. */
+.chat-bubbles .bubble-media:has(> .msg-attachments > :is(video, .msg-video-preview):first-child + .bubble-stamp) > :not(.msg-attachments) {
+  contain: inline-size;
+}
+.chat-bubbles .bubble-media .msg-text:has(.msg-gif-embed) a { display: block; }
+.chat-bubbles .bubble-media .bubble-stamp {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  margin: 0;
+  padding: 3px 7px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-0) 78%, transparent);
+  color: var(--t0);
+  pointer-events: none;
+}
+.chat-bubbles .bubble-media video + .bubble-stamp { top: 8px; bottom: auto; }
+.msg-attachment-file-size.attachment-error { color: var(--danger); }
+.chat-bubbles .msg-attachment-file,
+.chat-bubbles .msg-attachment-file:hover {
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: var(--mobile-touch-target);
+  text-align: left;
+}
+.chat-bubbles .bubble-media :is(.msg-attachment-file, .bubble-audio) { padding: 6px 12px; }
+.chat-bubbles .bubble-media :is(.msg-attachment-file, .bubble-audio) + .bubble-stamp {
+  position: static;
+  padding: 0 12px 6px;
+  background: none;
+}
+.bubble-audio {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 260px;
+}
+.bubble-audio button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--t1);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  min-width: var(--mobile-touch-target);
+  min-height: var(--mobile-touch-target);
+}
+.bubble-audio svg { width: 24px; height: 24px; fill: var(--primary); }
+.bubble-audio input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  height: var(--mobile-touch-target);
+  accent-color: var(--primary);
+}
+.bubble-audio [role="alert"] { flex-basis: 100%; color: var(--danger); font-size: 13px; }
+
+/* Only the spacer sits inside the clipped chat column. The drawer reaches
+   through the app gutter and safe area, behind the moving native keyboard. */
+.phone-picker-slot, .phone-picker-drawer {
+  --picker-height: min(39dvh, 360px);
+  --picker-space: max(0px, calc(var(--picker-height) - var(--keyboard-inset)));
+}
+.phone-picker-slot { height: var(--picker-space); }
+.phone-picker-drawer {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  height: calc(var(--picker-height) + var(--panel-gap) + var(--safe-area-inset-bottom));
+  padding: 0 var(--safe-area-inset-right) var(--safe-area-inset-bottom) var(--safe-area-inset-left);
+  background: var(--bg-1);
+  color: var(--t0);
+  border-radius: 28px 28px 0 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.phone-picker-drawer .mobile-bottom-sheet-handle {
+  flex: none;
+  margin: 12px auto 8px;
+  background: var(--t2);
+}
+.phone-picker-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* A focused search needs visible results above the keyboard. */
+.phone-picker-slot[data-mode="search"], .phone-picker-drawer[data-mode="search"] {
+  --picker-space: min(var(--picker-height), max(120px, 100dvh - var(--keyboard-inset) - 200px));
+}
+.phone-picker-drawer[data-mode="search"] {
+  bottom: var(--keyboard-bottom);
+  height: calc(var(--picker-space) + var(--panel-gap) + var(--safe-bottom-unless-keyboard));
+  padding-bottom: var(--safe-bottom-unless-keyboard);
+}
+.phone-picker-drawer[data-mode="return"] { pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .phone-picker-slot[data-enter] { animation: phone-picker-rise .23s cubic-bezier(.38, .7, .125, 1); }
+  .phone-picker-drawer[data-enter] { animation: phone-picker-slide .23s cubic-bezier(.38, .7, .125, 1); }
+  .phone-picker-drawer:not([data-dragging]) { transition: transform .18s ease-out; }
+}
+@keyframes phone-picker-rise { from { height: 0; } }
+@keyframes phone-picker-slide { from { transform: translateY(100%); } }
+.phone-picker-content .mobile-bs-actions-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: minmax(72px, auto);
+  padding: 8px;
+}
+.phone-picker-content .mobile-bs-action {
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: var(--panel-radius);
+  font-size: 14px;
+  font-weight: 600;
+}
+.phone-picker-content .mobile-bs-action-icon,
+.phone-picker-content .mobile-bs-action-icon svg {
+  width: 26px;
+  height: 26px;
+  color: var(--primary);
+}
+/* One header row for the two tabs or the active picker's search field. */
+.phone-expressions {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.expression-search, .expression-tabs button {
+  display: grid;
+  place-items: center;
+  height: var(--mobile-touch-target);
+  border: none;
+  background: none;
+  color: var(--t2);
+}
+.expression-search {
+  position: absolute;
+  top: 0;
+  left: 6px;
+  width: var(--mobile-touch-target);
+  z-index: 1;
+  color: var(--t1);
+  border-radius: 50%;
+}
+.expression-search:active { background: var(--bg-h); }
+.expression-tabs {
+  display: flex;
+  align-self: center;
+  position: relative;
+  isolation: isolate;
+  width: min(42%, 176px);
+}
+.expression-tabs::before, .expression-tabs::after {
+  content: "";
+  position: absolute;
+  inset: 6px 0;
+  border-radius: 16px;
+  background: var(--bg-0);
+  z-index: -1;
+}
+.expression-tabs::after {
+  width: 50%;
+  background: var(--bg-4);
+}
+.expression-tabs[data-tab="gif"]::after { transform: translateX(100%); }
+.expression-tabs button {
+  flex: 1;
+  font-weight: 800;
+  font-size: 14px;
+  border-radius: 16px;
+}
+.expression-tabs button[aria-selected="true"] { color: var(--t0); }
+.expression-pages {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+.phone-expressions:not([data-searching]) .expression-pages { touch-action: pan-y pinch-zoom; }
+.expression-track, .expression-page { position: absolute; inset: 0; }
+.expression-page[data-side="1"] { left: 100%; right: -100%; }
+.expression-page[data-side="-1"] { left: -100%; right: 100%; }
+.phone-expressions[data-searching] { --emoji-search-display: block; }
+@media (prefers-reduced-motion: no-preference) {
+  .expression-tabs::after { transition: transform .18s ease-out; }
+  .expression-tabs button { transition: color .18s ease-out; }
+}
+.phone-emoji-picker,
+.phone-emoji-picker > div,
+.phone-emoji-picker em-emoji-picker,
+.phone-gif-picker {
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+}
+.phone-emoji-picker em-emoji-picker {
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  background: var(--bg-1);
+}
+.phone-gif-picker { display: flex; flex-direction: column; }
+.phone-gif-picker .gif-picker-header {
+  padding: 0 12px 0 calc(var(--mobile-touch-target) + 8px);
+  border: none;
+}
+.phone-gif-picker .gif-picker-empty { height: 100%; }
+.phone-gif-picker .gif-picker-search {
+  min-height: var(--mobile-touch-target);
+  border-radius: 24px;
+  background: var(--bg-0);
+  padding-inline: 16px;
+}
+.phone-gif-picker .gif-picker-body { min-height: 0; overscroll-behavior: contain; }
+.phone-gif-picker .gif-picker-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.phone-gif-picker .gif-picker-item { height: 96px; }
+
+/* Reserve only the field. Results overlap the conversation without resizing it
+   on each keystroke, and the uncovered part remains scrollable. */
+.phone-dm-search ~ :is(.chat-msg-viewport, .messages-scroll) {
+  margin-top: calc(var(--mobile-touch-target) + 10px);
+}
+.phone-dm-search {
+  position: absolute;
+  inset: 0 0 auto;
+  max-height: 100%;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  color: var(--t0);
+  overflow: hidden;
+}
+.phone-dm-search .search-input-wrap {
+  flex: none;
+  margin-bottom: 8px;
+  padding: 0 12px 0 0;
+  gap: 0;
+  border: 1px solid var(--input-border);
+  border-radius: 24px;
+  background: var(--input-bg);
+}
+.phone-dm-search .search-input-wrap:focus-within { border-color: var(--primary); }
+.phone-dm-search .search-input { min-width: 0; height: var(--mobile-touch-target); }
+.phone-dm-search .search-close, .phone-dm-search .search-page-btn {
+  min-width: var(--mobile-touch-target);
+  min-height: var(--mobile-touch-target);
+  background: none;
+  color: var(--t0);
+}
+.phone-dm-search .dm-search-matches {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-1);
+  border-radius: var(--panel-radius);
+}
+.phone-dm-search .search-e2ee-note { padding: 10px 12px 0; }
+.phone-dm-search .search-results {
+  flex: 0 1 auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.phone-dm-search .search-empty { padding: 6px 4px; }
+.phone-dm-search .dm-search-hit {
+  margin: 0;
+  padding: 12px 8px;
+  background: none;
+  border-bottom: 1px solid var(--b1);
+  border-radius: 0;
+  min-height: var(--mobile-touch-target);
+}
+.phone-dm-search .dm-search-hit:last-child { border-bottom: none; }
+.phone-dm-search .dm-search-hit:active { background: var(--bg-h); }
+.phone-dm-search .search-result-author { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.phone-dm-search .search-result-time { flex: none; }
+.phone-dm-search .search-result-content { font-size: 14px; white-space: pre-wrap; }
+.phone-dm-search mark { color: var(--primary); background: var(--primary-s); font-weight: 700; }
+.phone-dm-search .search-pagination { padding: 0 8px; border-top: 1px solid var(--b1); }
+
+.phone-reading-return, .phone-jump-latest, .phone-bubbles ~ .mention-nav-fab {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--mobile-touch-target);
+  background: var(--bg-2);
+  color: var(--t0);
+  border: 1px solid var(--b1);
+  border-radius: 24px;
+  box-shadow: var(--panel-shadow);
+  font-size: 13px;
+  z-index: 3;
+}
+.phone-bubbles { position: relative; }
+.phone-reading-return {
+  position: relative;
+  flex: none;
+  order: -1;
+  margin: 0 auto 4px;
+  width: fit-content;
+  max-width: calc(100% - 8px);
+  padding-inline: 8px;
+}
+.phone-reading-return span { padding-inline-start: 6px; }
+.phone-reading-return button {
+  padding: 4px 8px;
+  min-height: var(--mobile-touch-target);
+  font-size: 14px;
+  font-weight: 700;
+  background: none;
+  color: var(--primary);
+  border: none;
+}
+.phone-jump-latest, .phone-bubbles ~ .mention-nav-fab {
+  right: 6px;
+  bottom: 8px;
+  min-width: var(--mobile-touch-target);
+}
+.phone-jump-latest ~ .mention-nav-fab { bottom: calc(16px + var(--mobile-touch-target)); }
+.phone-jump-latest span {
+  min-width: 22px;
+  padding: 3px 5px;
+  margin-right: 6px;
+  border-radius: 14px;
+  background: var(--primary);
+  color: var(--bg-0);
+  font-weight: 700;
+}
+.chat-bubbles .msg-highlight .msg-body { outline: 2px solid var(--primary); }

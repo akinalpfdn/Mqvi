@@ -67,6 +67,7 @@ export async function sendMessage(
     method: "POST",
     body: { content, reply_to_id: replyToId, client_nonce: clientNonce },
     signal: upload?.signal,
+    canRetry: upload?.canRetry,
   });
 }
 
@@ -122,6 +123,7 @@ export async function sendEncryptedMessage(
       ...(clientNonce ? { client_nonce: clientNonce } : {}),
     },
     signal: upload?.signal,
+    canRetry: upload?.canRetry,
   });
 }
 

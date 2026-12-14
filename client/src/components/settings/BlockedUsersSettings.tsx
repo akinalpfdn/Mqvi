@@ -17,7 +17,6 @@ function BlockedUsersSettings() {
 
   useEffect(() => {
     let cancelled = false;
-    setIsLoading(true);
     blockApi.listBlocked().then((res) => {
       if (cancelled) return;
       if (res.success && res.data) {

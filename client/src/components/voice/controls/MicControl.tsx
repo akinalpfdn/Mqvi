@@ -16,11 +16,13 @@ type MicControlProps = {
   /** The options arrow and its popup; phones reach those through the ⋯ menu instead. */
   showOptions?: boolean;
   tourId?: string;
+  locked?: boolean;
 };
 
-function MicControl({ variant, onToggleMute, tourId , showOptions = true}: MicControlProps) {
+function MicControl({ variant, onToggleMute, tourId, showOptions = true, locked = false }: MicControlProps) {
   const { t } = useTranslation("voice");
-  const isMuted = useActiveMicMuted();
+  const isMuted = useActiveMicMuted() || locked;
+  const label = locked ? t("serverMuted") : isMuted ? t("unmute") : t("mute");
   const classes = VOICE_CONTROL_CLASSES[variant];
   // State, not a ref: the popup anchors to this element and render may not read a ref.
   const [chevronEl, setChevronEl] = useState<HTMLButtonElement | null>(null);
@@ -32,8 +34,9 @@ function MicControl({ variant, onToggleMute, tourId , showOptions = true}: MicCo
         type="button"
         className={controlClass(classes.button, classes.off, isMuted)}
         onClick={onToggleMute}
-        title={isMuted ? t("unmute") : t("mute")}
-        aria-label={isMuted ? t("unmute") : t("mute")}
+        disabled={locked}
+        title={label}
+        aria-label={label}
         aria-pressed={isMuted}
       >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">

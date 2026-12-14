@@ -271,7 +271,8 @@ async function ensureSenderKeyForDecryption(
  * @returns Decrypted message array (same order)
  */
 export async function decryptChannelMessages(
-  messages: Message[]
+  messages: Message[],
+  canCache: (id: string) => boolean = () => true
 ): Promise<Message[]> {
   // Skip decryption if E2EE init is not complete (keys not yet generated).
   const e2eeStatus = useE2EEStore.getState().initStatus;
@@ -307,6 +308,7 @@ export async function decryptChannelMessages(
         // Successful decrypt → write to IndexedDB cache (for search)
         if (payload?.content) {
           toCache.push({
+            senderId: msg.user_id,
             messageId: msg.id,
             channelId: msg.channel_id,
             dmChannelId: null,
@@ -336,7 +338,7 @@ export async function decryptChannelMessages(
 
   // Bulk cache write — performant via a single transaction
   if (toCache.length > 0) {
-    keyStorage.cacheDecryptedMessages(toCache).catch((err) => {
+    keyStorage.cacheDecryptedMessages(toCache.filter((m) => canCache(m.messageId))).catch((err) => {
       console.error("[channelEncryption] Failed to cache messages:", err);
     });
   }

@@ -33,7 +33,7 @@ import { sendVoiceJoin as sendVoiceJoinVia, sendVoiceSwitchLeave } from "../stor
 import { handleChannelEvent } from "./ws/channelEventHandlers";
 import { handleDMEvent } from "./ws/dmEventHandlers";
 import { handleVoiceEvent } from "./ws/voiceEventHandlers";
-import { handleSystemEvent } from "./ws/systemEventHandlers";
+import { handleSystemEvent, stopPendingSendRecovery } from "./ws/systemEventHandlers";
 import { dispatchInConversationOrder } from "./ws/conversationOrder";
 import { getDeviceId, INSTANCE_ID } from "../utils/deviceId";
 import type { WSHandlerContext } from "./ws/types";
@@ -184,6 +184,7 @@ export function useWebSocket() {
   routeEventRef.current = routeEvent;
 
   function cleanupTimers() {
+    stopPendingSendRecovery();
     if (heartbeatIntervalRef.current) {
       clearInterval(heartbeatIntervalRef.current);
       heartbeatIntervalRef.current = null;
@@ -290,16 +291,18 @@ export function useWebSocket() {
    * nothing else); a replayed initiate or accept would act on a call long gone.
    */
   const sendWS = useCallback((op: string, data?: unknown) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
+    const sent = wsRef.current?.readyState === WebSocket.OPEN;
+    if (sent && wsRef.current) {
       wsRef.current.send(
         JSON.stringify({ op, d: data })
       );
     }
     const callId = QUEUED_CALL_OPS.has(op) ? namedCallId(data) : null;
-    if (!callId) return;
+    if (!callId) return sent;
     const queue = pendingCallOpsRef.current.filter((item) => item.op !== op || item.data.call_id !== callId);
     queue.push({ op, data: data as QueuedCallOp["data"], at: Date.now() });
     pendingCallOpsRef.current = queue.slice(-MAX_QUEUED_CALL_OPS);
+    return sent;
   }, []);
 
   const sendVoiceJoin = useCallback(
@@ -603,7 +606,7 @@ export function useWebSocket() {
 
     return () => {
       // Increment (not reset) to invalidate all callbacks from this connection
-      activeConnectionIdRef.current++;
+      activeConnectionIdRef.current = myId + 1;
       cleanupTimers();
       startHeartbeatRef.current = null;
       heartbeatProbingRef.current = false;
@@ -615,7 +618,7 @@ export function useWebSocket() {
         wsRef.current = null;
       }
     };
-  }, []);
+  }, [updateStatus]);
 
   return { sendTyping, sendDMTyping, sendPresenceUpdate, sendVoiceJoin, sendVoiceLeave, sendVoiceStateUpdate, sendWS, connectionStatus, reconnectAttempt };
 }

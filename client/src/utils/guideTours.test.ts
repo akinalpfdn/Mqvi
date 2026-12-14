@@ -1,7 +1,7 @@
 /** Tours walk through real controls; the spotlight sits on the deepest one on screen. */
 import { describe, it, expect, beforeEach } from "vitest";
 
-import { buildTour, channelTourTarget, currentStage, voicePanelTour, VOICE_PANEL_STOPS } from "./guideTours";
+import { buildTour, phoneTourStages, channelTourTarget, currentStage, voicePanelTour, VOICE_PANEL_STOPS } from "./guideTours";
 
 function add(tour: string, { onScreen = true, active = false } = {}) {
   const el = document.createElement("button");
@@ -132,3 +132,36 @@ describe("which channels a tour may point at", () => {
   });
 });
 
+
+describe("mobile guide", () => {
+  it("walks from the back button to a root, ignoring hidden root previews", () => {
+    const stages = phoneTourStages(buildTour("friend", ctx)!);
+    const back = add("phone-back");
+    const friends = add("friends");
+    friends.setAttribute("aria-hidden", "true");
+    expect(currentStage(stages)?.element).toBe(back);
+    friends.removeAttribute("aria-hidden");
+    expect(currentStage(stages)?.element).toBe(friends);
+    expect(stages.some((s) => s.target === "menu")).toBe(false);
+  });
+
+  it("walks through the owner's settings without opening the management group", () => {
+    const stages = phoneTourStages(buildTour("roles", { ...ctx, ownsServer: true })!);
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.dataset.tour = "phone-management";
+    const roles = add("settings-roles");
+    summary.getBoundingClientRect = roles.getBoundingClientRect;
+    details.append(summary, roles);
+    document.body.append(details);
+    expect(currentStage(stages)?.element).toBe(summary);
+    expect(details.open).toBe(false);
+    details.open = true;
+    expect(currentStage(stages)?.element).toBe(roles);
+  });
+
+  it("routes voice explanations through settings after minimizing the call", () => {
+    const stages = phoneTourStages(voicePanelTour(), "voice-mic");
+    expect(stages.map((s) => s.target)).toEqual(["phone-back", "phone-server-back", "user-settings", "voice-mic"]);
+  });
+});

@@ -82,11 +82,11 @@ export type ChatContextValue = {
    */
   sendsInBackground: boolean;
   /** Pending (unconfirmed) messages: send again under the same nonce, or drop. */
-  retryPending: (nonce: string) => void;
-  discardPending: (nonce: string) => void;
+  retryPending?: (nonce: string) => void;
+  discardPending?: (nonce: string) => void;
   editMessage: (id: string, content: string) => Promise<boolean>;
   deleteMessage: (id: string) => Promise<boolean>;
-  fetchMessages: () => Promise<void>;
+  fetchMessages?: () => Promise<void>;
   fetchOlderMessages: () => Promise<void>;
 
   // ─── Reaction ───
@@ -100,9 +100,9 @@ export type ChatContextValue = {
   sendTyping: () => void;
 
   // ─── Pin ───
-  pinMessage: (messageId: string) => Promise<void>;
-  unpinMessage: (messageId: string) => Promise<void>;
-  isMessagePinned: (messageId: string) => boolean;
+  pinMessage?: (messageId: string) => Promise<void>;
+  unpinMessage?: (messageId: string) => Promise<void>;
+  isMessagePinned?: (messageId: string) => boolean;
 
   // ─── File Drop ───
   /** Ref for passing dropped files from ChatArea to MessageInput */
@@ -110,6 +110,8 @@ export type ChatContextValue = {
 
   // ─── Permissions / UI ───
   canSend: boolean;
+  /** Older voice servers only accept plain messages and files. */
+  supportsRepliesAndReactions?: boolean;
   canManageMessages: boolean;
   showRoleColors: boolean;
   members: MemberWithRoles[];

@@ -3,6 +3,7 @@
  * Step 1: Name, mode, type, category. Step 2 (channel only): permission overrides.
  */
 
+import { useBackHandler } from "../../hooks/useBackHandler";
 import { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -37,6 +38,7 @@ function CreateChannelModal({
     defaultMode ?? "channel"
   );
   const [step, setStep] = useState(1);
+  useBackHandler(step > 1 ? handleBack : onClose);
   const [name, setName] = useState("");
   const [channelType, setChannelType] = useState<"text" | "voice">("text");
   const [categoryId, setCategoryId] = useState(defaultCategoryId ?? "");

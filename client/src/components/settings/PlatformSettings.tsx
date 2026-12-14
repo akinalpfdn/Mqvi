@@ -1,5 +1,6 @@
 /** PlatformSettings — Platform admin LiveKit instance management (CRUD + metrics). */
 
+import { useSettingsDraft } from "./phoneSettingsNavigation";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
@@ -57,6 +58,12 @@ function LiveKitTab() {
     () => instances.find((i) => i.id === selectedId) ?? null,
     [instances, selectedId]
   );
+  useSettingsDraft((isCreating || !!selectedInstance) && (
+    formUrl !== (selectedInstance?.url ?? "") || !!formApiKey || !!formApiSecret ||
+    formMaxServers !== (selectedInstance?.max_servers ?? 0) ||
+    formHetznerServerID !== (selectedInstance?.hetzner_server_id ?? "") ||
+    formRegion !== (selectedInstance?.region ?? "")
+  ), isSaving);
 
   // ─── Fetch ───
   const fetchInstances = useCallback(async () => {
@@ -178,6 +185,8 @@ function LiveKitTab() {
       const res = await updateLiveKitInstance(selectedId, body);
       if (res.success && res.data) {
         const updated = res.data;
+        setFormApiKey("");
+        setFormApiSecret("");
         setInstances((prev) =>
           prev.map((i) => (i.id === updated.id ? updated : i))
         );

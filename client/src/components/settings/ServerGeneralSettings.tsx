@@ -1,5 +1,6 @@
 /** ServerGeneralSettings — Server name, icon, invite settings, and LiveKit config (self-hosted, owner-only). */
 
+import { useSettingsDraft } from "./phoneSettingsNavigation";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslation, Trans } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
@@ -71,6 +72,8 @@ function ServerGeneralSettings() {
   const isAdmin = currentMember
     ? hasPermission(currentMember.effective_permissions, Permissions.Admin)
     : false;
+  useSettingsDraft(!!(editLkKey || editLkSecret || editLkUrl !== (lkSettings?.url ?? "")),
+    isLkSaving || isDeleting || isBannerUploading);
 
   useEffect(() => {
     // Clear stale state on server switch

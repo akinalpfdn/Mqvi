@@ -1,0 +1,34 @@
+.phone-friends.friends-view { flex: 1; min-height: 0; }
+.phone-friends-list { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+.phone-friends-list .fv-pending-title { margin-top: 16px; }
+.phone-friends .phone-friend { gap: 0; padding: 0 0 0 4px; }
+.phone-friend .inbox-cell {
+  align-items: stretch;
+  min-height: 66px;
+  text-align: start;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--b1);
+}
+.phone-friend .inbox-cell > * { flex: none; }
+.phone-friend > button:not(.inbox-cell) {
+  width: var(--mobile-touch-target);
+  flex: none;
+  color: var(--t1);
+  border-radius: 50%;
+}
+.phone-friend > button.phone-accept, .phone-friend > button:active { color: var(--primary); }
+.phone-friend > button:disabled { opacity: .5; }
+.phone-friend svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.phone-friends [role="alert"] { color: var(--danger); font-size: 13px; }
+.phone-add-friend .frf-container { padding: 0; max-width: none; }
+.phone-add-friend .frf-title { display: none; }
+.phone-add-friend .frf-form { flex-direction: column; }
+.phone-add-friend .frf-form > * { min-height: var(--mobile-touch-target); border-radius: var(--panel-radius); }

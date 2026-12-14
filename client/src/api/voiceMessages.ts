@@ -10,29 +10,45 @@
  */
 
 import { apiClient, uploadRequest, type UploadOptions } from "./client";
-import type { VoiceMessage } from "../types";
+import type { ReactionGroup, VoiceMessage } from "../types";
 
-export async function listVoiceMessages(channelId: string) {
-  return apiClient<VoiceMessage[]>(`/voice-channels/${channelId}/messages`);
+type SessionPage = { session_id?: string; messages: VoiceMessage[]; before: string; can_manage_messages: boolean };
+
+export function listVoiceMessages(channelId: string, before = "", signal?: AbortSignal) {
+  // Old servers ignore view=session and return an array without reply/reaction support.
+  const query = new URLSearchParams({ view: "session" });
+  if (before) query.set("before", before);
+  return apiClient<SessionPage | VoiceMessage[]>(`/voice-channels/${channelId}/messages?${query}`, { signal });
+}
+
+export function setVoiceReaction(channelId: string, messageId: string, emoji: string, active: boolean) {
+  return apiClient<ReactionGroup[]>(`/voice-channels/${channelId}/messages/${messageId}/reactions`, {
+    method: "PUT", body: { emoji, active },
+  });
 }
 
 export async function sendVoiceMessage(
   channelId: string,
   content: string,
   files?: File[],
-  upload?: UploadOptions
+  upload?: UploadOptions,
+  replyToId?: string,
+  sessionId?: string
 ) {
+  const endpoint = `/voice-channels/${channelId}/messages` +
+    (sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "");
   if (files && files.length > 0) {
     const formData = new FormData();
     formData.append("content", content);
+    if (replyToId) formData.append("reply_to_id", replyToId);
     for (const file of files) {
       formData.append("files", file);
     }
-    return uploadRequest<VoiceMessage>(`/voice-channels/${channelId}/messages`, formData, upload);
+    return uploadRequest<VoiceMessage>(endpoint, formData, upload);
   }
-  return apiClient<VoiceMessage>(`/voice-channels/${channelId}/messages`, {
-    method: "POST",
-    body: { content },
+  return apiClient<VoiceMessage>(endpoint, {
+    method: "POST", signal: upload?.signal,
+    body: { content, reply_to_id: replyToId },
   });
 }
 

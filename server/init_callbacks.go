@@ -268,6 +268,24 @@ func registerHubCallbacks(
 		})
 	})
 
+	// Never route a voice chat keystroke to the server's text channel readers.
+	hub.OnVoiceTyping(func(senderID, username, channelID string) {
+		var recipients []string
+		present := false
+		for _, participant := range voiceService.GetChannelParticipants(channelID) {
+			if participant.UserID == senderID {
+				present = true
+				continue
+			}
+			recipients = append(recipients, participant.UserID)
+		}
+		if present && len(recipients) > 0 {
+			hub.BroadcastToUsers(recipients, ws.Event{Op: ws.OpTypingStart, Data: ws.TypingStartData{
+				UserID: senderID, Username: username, ChannelID: channelID,
+			}})
+		}
+	})
+
 	// ─── DM Typing Callback ───
 
 	hub.OnDMTyping(func(senderUserID, senderUsername, dmChannelID string) {

@@ -44,6 +44,7 @@
   /* Frosted panel tokens (shared) */
   --panel-gap:14px;
   --panel-radius:14px;
+  --waveform-shade:rgba(0,0,0,0.4);
   --panel-border:rgba(255,255,255,0.10);
   --panel-inset:inset 0 1px 0 rgba(255,255,255,0.10);
   --panel-shadow:0 20px 60px rgba(0,0,0,0.35);
@@ -140,7 +141,7 @@ html, body { height:100%; width:100%; overflow:hidden;color-scheme:dark;backgrou
 :root.native-mobile {
   --default-wallpaper:url('../assets/aksam-koyu-mobile.svg') center / 100% 100% no-repeat;
 }
-body.show-wallpaper {
+body.show-wallpaper, body.show-wallpaper .shared-phone {
   background:var(--custom-wallpaper,
     linear-gradient(var(--wallpaper-tint, transparent), var(--wallpaper-tint, transparent)),
     var(--default-wallpaper, url('../assets/aksam-koyu.svg') 68% center / cover no-repeat)) var(--bg-0);
@@ -1392,7 +1393,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .role-editor-item:hover { background:var(--bg-4); }
 .role-editor-item.disabled { opacity:0.4;cursor:not-allowed; }
 .role-editor-item input[type="checkbox"] { width:16px;height:16px;accent-color:var(--primary);cursor:pointer;flex-shrink:0; }
-.role-editor-dot { width:12px;height:12px;border-radius:999px;flex-shrink:0; }
+.role-editor-popup .role-badge { padding:0; border:0; background:transparent; gap:8px; }
+.role-editor-popup .role-badge-dot { width:12px; height:12px; }
 .role-editor-actions { padding:8px;border-top:1px solid var(--b1);display:flex;justify-content:flex-end; }
 .role-editor-save { height:30px;padding:0 16px;border:none;border-radius:6px;background:var(--primary);color:#fff;font-size:13px;font-weight:600;cursor:pointer;transition:opacity .15s; }
 .role-editor-save:hover { opacity:0.85; }
@@ -2632,8 +2634,9 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* Side-by-side split: voice on the left, ephemeral chat on the right */
 .voice-room.split { flex-direction:row; }
 .voice-room.split .voice-room-content { flex:1 1 50%; }
+.voice-room-chat .search-panel { max-width:100%; }
 .voice-room-chat { flex:1 1 50%;min-width:0;min-height:0;display:flex;flex-direction:column;border-left:1px solid var(--b1); }
-/* Phone: the chat as a full-height panel over the room, sliding up (MobileVoiceChat). */
+/* Phone: the chat as a full-height panel over the room, sliding up (VoiceChatPanel). */
 .voice-room { position:relative; }
 .vr-mobile-chat { position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;min-height:0;background:transparent;animation:vrChatIn .22s cubic-bezier(.22,1,.36,1); }
 /* No card behind the phone's voice chat, like every other chat (user, 2026-12-10): the room under it
@@ -2951,7 +2954,9 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .search-results { flex:1;overflow-y:auto;padding:8px; }
 .search-empty { text-align:center;font-size:13px;color:var(--t2);padding:24px 12px; }
 .search-count { font-size:13px;color:var(--t2);padding:0 4px 6px;border-bottom:1px solid var(--b1);margin-bottom:6px; }
-.search-result-item { padding:10px 12px;background:var(--bg-3);border-radius:6px;margin-bottom:6px;cursor:pointer; }
+.search-hit-target { position:absolute;inset:0;width:100%;height:100%;background:none;border:0;border-radius:inherit;cursor:pointer; }
+.search-result-item .user-avatar-btn { position:relative; }
+.search-result-item { position:relative;padding:10px 12px;background:var(--bg-3);border-radius:6px;margin-bottom:6px;cursor:pointer; }
 .search-result-item:hover { background:var(--bg-4); }
 .search-result-header { display:flex;align-items:center;gap:6px;margin-bottom:4px; }
 .search-result-author { font-size:13px;font-weight:500;color:var(--t0); }
@@ -3302,6 +3307,33 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* ═══════════════════════════════════
    FRIENDS VIEW
    ═══════════════════════════════════ */
+.phone-filters {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  border-bottom: 1px solid var(--b1);
+}
+.phone-filters button, .phone-friend > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--mobile-touch-target);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--t2);
+  font: inherit;
+  cursor: pointer;
+}
+.phone-filters button {
+  flex: 1;
+  gap: 4px;
+  border-bottom: 2px solid transparent;
+  font-size: 14px;
+  font-weight: 600;
+}
+.phone-filters button:is([aria-selected="true"], [aria-pressed="true"]) { color: var(--primary); border-color: currentColor; }
+
 .friends-view { display:flex;flex-direction:column;height:100%;overflow:hidden; }
 /* Filters as floating pills, in the tab cards' look; no title row or card (the tab names the view). */
 .fv-header { padding:0 0 4px;flex-shrink:0; }
@@ -3431,6 +3463,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 
 /* DMChat header call buttons */
 .dm-call-actions { display:flex;gap:4px;margin-left:auto; }
+.dm-call-icon { fill:none;stroke:currentColor; }
 .dm-call-btn { width:30px;height:30px;border-radius:5px;border:none;background:transparent;color:var(--t2);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .1s,color .1s; }
 .dm-call-btn:hover { background:var(--bg-h);color:var(--t0); }
 
@@ -3548,13 +3581,13 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 
 /* dvh fix — account for mobile browser address bar */
 @supports (height: 100dvh) {
-  @media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+  @media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
     html, body { height: 100dvh; }
   }
 }
 
 /* Disable pull-to-refresh on mobile */
-@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
   html, body { overscroll-behavior: none; }
 }
 
@@ -3633,6 +3666,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   display: block;
   opacity: 1;
 }
+/* A profile opened from the picker must cover the picker with its own backdrop. */
+.mobile-bottom-sheet.open ~ .mobile-bottom-sheet-backdrop.open { z-index: 51; }
 
 .mobile-bottom-sheet {
   position: fixed;
@@ -3645,6 +3680,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   border-radius: 12px 12px 0 0;
   max-height: var(--mobile-bottom-sheet-max);
   overflow-y: auto;
+  overscroll-behavior: contain;
   transform: translateY(100%);
   transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   /* Own layer for the same reason as .settings-nav: no one-frame flash when the slide ends. */
@@ -3657,13 +3693,119 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   transform: translateY(0);
 }
 
+.mobile-bottom-sheet.expanded {
+  max-height: min(85dvh, calc(100dvh - var(--keyboard-bottom) - var(--mobile-touch-target)));
+}
+.mobile-bottom-sheet[data-dragging], .mobile-bottom-sheet-backdrop[data-dragging] { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .mobile-bottom-sheet, .mobile-bottom-sheet-backdrop { transition: none; }
+}
+/* Profile cards mount already open, so there is no closed frame to transition from. */
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-bottom-sheet.expanded.open { animation: sheet-enter .3s cubic-bezier(.4, 0, .2, 1); }
+}
+@keyframes sheet-enter { from { transform: translateY(100%); } to { transform: translateY(0); } }
+.mobile-bottom-sheet.expanded .mobile-bs-action { min-height: var(--mobile-touch-target); }
+.mobile-bottom-sheet.expanded .mobile-bs-action:disabled { opacity: .4; cursor: default; }
+.mc-sheet :is(.mc-btn, .mc-btn-roles-full, .mc-status-item, .mc-header-close) {
+  min-height: var(--mobile-touch-target);
+  height: auto;
+}
+.mc-sheet { position: relative; overflow-wrap: anywhere; }
+.mc-sheet .mc-header { position: absolute; top: 0; inset-inline-end: 6px; padding: 0; border: 0; }
+.mc-sheet .mc-header-icon, .mc-sheet .mc-header-title { display: none; }
+.mc-sheet .mc-header-close { min-width: var(--mobile-touch-target); }
+.mc-sheet .mc-header-close svg { width: 18px; height: 18px; }
+.mc-sheet .mc-badges-top { padding-inline-end: 54px; justify-content: flex-start; }
+.mc-sheet .mc-body {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  column-gap: 12px;
+  padding: 8px 16px 12px;
+}
+.mc-sheet .mc-body > * { grid-column: 1 / -1; min-width: 0; }
+.mc-sheet .mc-body > .mc-avatar-ring { grid-column: 1; }
+.mc-sheet .mc-body > .mc-identity {
+  grid-column: 2;
+  align-self: center;
+  text-align: start;
+  margin: 0;
+  padding-inline-end: 36px;
+}
+.mc-sheet .mc-join-date, .mc-sheet .mc-roles { justify-content: flex-start; }
+.mc-sheet .mc-join-date { margin-top: 3px; }
+.mc-sheet .mc-divider { margin: 6px 0; }
+.mc-sheet .mc-body > .mc-roles { grid-column: 2; }
+.mc-sheet .inbox-actions-back { padding: 0; margin-top: 8px; }
+.mc-sheet .mc-actions { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.mc-sheet .mc-contact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mc-sheet .mc-btn, .mc-sheet .mc-links button {
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  padding: 6px 4px;
+  font-size: 15px;
+  justify-content: flex-start;
+  text-align: start;
+  gap: 14px;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.mc-sheet .mc-btn svg, .mc-links svg { width: 20px; height: 20px; }
+.mc-sheet .mc-contact .mc-btn {
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  font-size: 13px;
+  gap: 5px;
+  padding-block: 8px;
+  color: var(--primary);
+}
+.mc-sheet .mc-contact .mc-btn svg { width: 22px; height: 22px; }
+.mc-links { border-top: 1px solid var(--b1); margin-top: 6px; padding-top: 4px; }
+.mc-links button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--mobile-touch-target);
+  color: var(--t0);
+  font-weight: 500;
+}
+.mc-links svg { flex: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round; fill: none; color: var(--t2); }
+.mc-links svg:not([stroke-width]) { stroke-width: 1.8; }
+.mc-links button::after {
+  content: "";
+  margin-inline-start: auto;
+  width: 8px;
+  height: 8px;
+  border-block-start: 2px solid var(--t3);
+  border-inline-end: 2px solid var(--t3);
+  transform: rotate(45deg);
+}
+.mc-sheet .mc-btn:active, .mc-sheet .mc-links button:active { background: var(--bg-h); }
+.phone-role-editor { display: flex; flex-direction: column; max-height: 70dvh; }
+.phone-role-editor .role-editor-title { font-size: 17px; padding: 12px 16px; }
+.phone-role-editor .role-editor-list { min-height: 0; overscroll-behavior: contain; }
+.phone-role-editor .role-editor-item { min-height: var(--mobile-touch-target); padding-inline: 10px; gap: 12px; }
+.phone-role-editor .role-editor-item input[type="checkbox"] { width: 20px; height: 20px; }
+.phone-role-editor .role-badge { border: 0; background: transparent; padding: 0; font-size: 16px; gap: 8px; overflow-wrap: anywhere; }
+.phone-role-editor .role-editor-actions { padding: 10px 16px; }
+.phone-role-editor .role-editor-save { width: 100%; min-height: var(--mobile-touch-target); font-size: 15px; border-radius: 12px; }
+
 /* Bottom sheet drag handle */
 .mobile-bottom-sheet-handle {
+  position: relative;
   width: 36px;
   height: 4px;
   background: var(--bg-5);
   border-radius: 2px;
   margin: 8px auto 4px;
+}
+.mobile-bottom-sheet-handle::after {
+  content: "";
+  position: absolute;
+  inset: -8px -32px -4px;
+  touch-action: none;
 }
 
 /* Bottom sheet action item */
@@ -3713,7 +3855,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* ═══════════════════════════════════════
    MOBILE TOUCH TARGETS (@media 768px)
    ═══════════════════════════════════════ */
-@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
   /* Channel tree items — larger touch target */
   .ch-tree-item {
     min-height: var(--mobile-touch-target);
@@ -3771,7 +3913,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   .ch-tree-cat-add { opacity: 1 !important; }
 
   /* Message hover actions — hidden on mobile (use long-press) */
-  .msg-hover-actions { display: none !important; }
+  .messages-scroll:not(.electron-bubbles) .msg-hover-actions { display: none !important; }
 
   /* Scrollbar — mobilde native */
   ::-webkit-scrollbar { display: none; }
@@ -3854,7 +3996,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
    MOBILE LAYOUT OVERRIDES (@media 768px)
    Faz M-6/M-7/M-8/M-9 — Popups, Settings, Voice, Polish
    ═══════════════════════════════════════ */
-@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
 
   /* ─── Emoji Picker → Bottom Sheet ─── */
   .emoji-picker {
@@ -4231,6 +4373,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .add-server-field { margin-bottom:16px; }
 .add-server-label { display:block;font-size:13px;font-weight:600;color:var(--t1);margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em; }
 .add-server-input { width:100%;padding:10px 12px;border:1px solid var(--input-border);border-radius:6px;background:var(--input-bg);color:var(--t0);font-size:16px;outline:none;transition:border-color .15s; }
+.add-server-error { color:var(--danger);font-size:13px;margin-top:6px; }
 .add-server-input:focus { border-color:var(--primary); }
 .add-server-input::placeholder { color:var(--t3); }
 
@@ -4514,7 +4657,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .join-request-sub { font-size:13px;color:var(--t3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .join-request-actions { display:flex;gap:8px;flex-shrink:0; }
 
-@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
   .admin-feedback-list { padding:16px; }
   .feedback-ticket-row { flex-wrap:wrap;gap:6px 10px; }
   .feedback-ticket-subject { min-width:0;width:100%;order:-1; }
@@ -4936,7 +5079,10 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   cursor: pointer;
   transition: background 0.12s ease, border-color 0.12s ease;
 }
-.file-viewer-btn:hover { background: var(--bg-3); border-color: var(--primary-m); }
+@media (hover: hover) and (pointer: fine) {
+  .file-viewer-btn:hover:not(:disabled) { background: var(--bg-3); border-color: var(--primary-m); }
+}
+.file-viewer-btn:active:not(:disabled) { background: var(--bg-3); border-color: var(--primary-m); }
 
 .file-viewer-close {
   width: 34px;
@@ -5202,7 +5348,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* A lifted sheet must also get shorter, or its top (the search field) runs off the screen. */
 .gif-picker.gif-picker-sheet { max-height:min(70vh, calc(100vh - var(--safe-area-inset-top) - var(--keyboard-bottom) - 28px)); }
 .emoji-picker.emoji-picker-sheet em-emoji-picker { max-height:min(50vh, calc(100vh - var(--safe-area-inset-top) - var(--keyboard-bottom) - 28px)); }
-@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
   .settings-overlay { bottom:var(--keyboard-bottom); }
   /* Form modals sit at the top: centred, they would jump up as the keyboard shrinks the overlay. */
   .add-server-overlay { align-items:flex-start;padding-top:calc(var(--safe-area-inset-top) + 12px); }

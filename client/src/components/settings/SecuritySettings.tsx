@@ -1,6 +1,7 @@
 /** SecuritySettings — Email change/remove (with password verification), password change,
  *  active devices, deleted servers list, and self-account-delete. */
 
+import { useSettingsDraft } from "./phoneSettingsNavigation";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -74,6 +75,8 @@ function SecuritySettings() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  useSettingsDraft(!!(newEmail || emailPassword || currentPassword || newPassword || confirmPassword || deletePassword),
+    isSaving || isEmailSaving || isDeletingAccount);
 
   // ─── Email Handlers ───
   const canSubmitEmail = emailPassword.length > 0 && !isEmailSaving;

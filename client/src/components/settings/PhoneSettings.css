@@ -1,0 +1,178 @@
+.phone-settings-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 0 var(--panel-gap) 16px;
+  color: var(--t0);
+}
+.phone-settings-list .user-bar { display: flex; flex-direction: column; }
+.phone-settings-list .ub-main { order: -1; padding: 8px 0; gap: 12px; }
+.phone-pref-audio { display: flex; justify-content: space-evenly; padding-bottom: 8px; }
+.phone-pref-audio .ub-chevron {
+  width: var(--mobile-touch-target);
+  height: var(--mobile-touch-target);
+}
+.phone-settings-list .ub-ctrl { flex-shrink: 0; }
+.phone-settings-list .ub-user { flex: none; }
+.phone-settings-list .ub-user:hover { background: none; }
+.phone-pref-profile {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  min-height: var(--mobile-touch-target);
+  text-align: left;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  gap: 3px;
+  font-size: 14px;
+  background: none;
+  border: 0;
+  color: var(--t2);
+}
+.phone-pref-profile::after {
+  content: "";
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border: solid var(--t2);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+  margin: 0 6px;
+}
+.phone-pref-profile strong { color: var(--t0); font-size: 17px; }
+.phone-pref-profile > *, .phone-pref small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phone-settings-list h2 {
+  padding: 16px 4px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t2);
+  border-top: 1px solid var(--b1);
+}
+.phone-pref {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: max(48px, var(--mobile-touch-target));
+  padding: 8px 6px;
+  text-align: left;
+  gap: 14px;
+  color: var(--t0);
+  font: inherit;
+  font-size: 15px;
+  background: none;
+  border: none;
+  list-style: none;
+  cursor: pointer;
+}
+.phone-pref::-webkit-details-marker { display: none; }
+.phone-pref > span:first-of-type { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.phone-pref small { display: block; margin-top: 2px; color: var(--t2); font-size: 13px; }
+.phone-pref svg, .phone-settings-back svg {
+  flex: none;
+  width: 21px;
+  height: 21px;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+.phone-pref:not(.phone-pref-logout) svg { color: var(--t1); }
+.phone-pref:not(.phone-pref-logout)::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border: solid var(--t2);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+  margin-right: 4px;
+}
+.phone-settings-list details[open] > summary::after { transform: rotate(135deg); }
+.phone-settings-list details > button { padding-left: 41px; }
+.phone-settings-list .phone-pref:has(+ h2), .phone-settings-list details:has(+ h2) { margin-bottom: 8px; }
+.phone-pref:active, .phone-pref-profile:active { opacity: .65; }
+.phone-pref-logout { color: var(--red); border-top: 1px solid var(--b1); padding-top: 14px; margin-top: 8px; }
+
+.phone-settings .settings-topbar, .phone-settings .settings-content {
+  background: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.phone-settings .settings-topbar { border: 0; min-height: calc(52px + var(--safe-area-inset-top)); }
+.phone-settings .settings-topbar-title { text-align: left; font-size: 18px; }
+.phone-settings .settings-topbar-title small {
+  display: block;
+  font-size: 13px;
+  color: var(--t2);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-weight: 400;
+}
+.phone-settings .settings-content {
+  min-height: 0;
+  overflow-wrap: anywhere;
+  overscroll-behavior-y: contain;
+  scroll-padding-block: 72px 20px;
+  padding-top: 8px;
+}
+.phone-settings .settings-content > .settings-section > .settings-section-title:first-of-type { display: none; }
+.phone-settings .settings-btn, .phone-settings .settings-input, .phone-settings .settings-select {
+  min-height: var(--mobile-touch-target);
+  max-width: 100%;
+}
+.phone-settings .settings-content :is(input, textarea, select) { font-size: 16px; }
+.phone-settings .unsaved-bar { gap: 8px; padding: 6px 10px; box-shadow: none; }
+.phone-settings .unsaved-bar-text { flex: 1; font-size: 13px; }
+.phone-settings .unsaved-bar .settings-btn { margin: 0; }
+.phone-settings .theme-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 0; }
+.phone-settings .theme-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 26px;
+  align-items: center;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--b1);
+  border-radius: 0;
+  padding: 12px 0;
+  gap: 3px 12px;
+}
+.phone-settings .theme-swatches { grid-row: 1 / 3; gap: 0; }
+.phone-settings .theme-swatch { width: 20px; height: 20px; border-color: var(--b1); }
+.phone-settings .theme-swatch + .theme-swatch { margin-left: -4px; }
+.phone-settings :is(.settings-field-hint, .settings-label, .role-list-name) { font-size: 13px; }
+.phone-settings .role-list-item { min-height: var(--mobile-touch-target); }
+.phone-settings .settings-section-header { gap: 8px; flex-wrap: wrap; }
+.phone-settings .theme-card-desc { grid-column: 2; }
+.phone-settings .theme-card-check { position: static; grid-column: 3; grid-row: 1 / 3; }
+.phone-settings .theme-card-active .theme-card-name { color: var(--primary); }
+.phone-settings .phone-settings-list { padding-bottom: calc(16px + var(--safe-bottom-unless-keyboard)); }
+
+/* Help actions share a row with long translations only when there is room. */
+.phone-settings .settings-help { height: auto; min-height: 100%; }
+.phone-settings .settings-help .guide-restore {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 12px 0;
+  margin: 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--b1);
+  border-radius: 0;
+}
+.phone-settings .guide-restore > div { flex: 1 1 240px; min-width: 0; }
+.phone-settings .guide-restore .settings-btn {
+  flex: none;
+  height: auto;
+  padding: 8px 16px;
+  white-space: normal;
+}
+.phone-settings .settings-help .info-modal { flex: auto; margin-top: 16px; }

@@ -191,7 +191,7 @@ describe("resumeCallAfterReconnect", () => {
 
   beforeEach(() => {
     sent.length = 0;
-    useP2PCallStore.getState().registerSendWS((op, data) => sent.push({ op, data }));
+    useP2PCallStore.getState().registerSendWS((op, data) => { sent.push({ op, data }); });
   });
 
   it("reclaims a live call", () => {
@@ -247,7 +247,7 @@ describe("declineCall — after answering, it is a hang-up", () => {
 
   beforeEach(() => {
     sent.length = 0;
-    useP2PCallStore.getState().registerSendWS((op, data) => sent.push({ op, data }));
+    useP2PCallStore.getState().registerSendWS((op, data) => { sent.push({ op, data }); });
     useP2PCallStore.setState({ activeCall: call(), incomingCall: call() });
   });
 
@@ -326,7 +326,7 @@ describe("a call ended here before the server heard", () => {
 
   beforeEach(() => {
     sent.length = 0;
-    useP2PCallStore.getState().registerSendWS((op, data) => sent.push({ op, data }));
+    useP2PCallStore.getState().registerSendWS((op, data) => { sent.push({ op, data }); });
   });
 
   // The server re-sends a ringing call on connect, before the queued decline reaches it.
@@ -368,7 +368,7 @@ describe("a call the previous page left running", () => {
     useP2PCallStore.getState().endOrphanedCall("call-1");
 
     const sent: { op: string; data?: unknown }[] = [];
-    useP2PCallStore.getState().registerSendWS((op, data) => sent.push({ op, data }));
+    useP2PCallStore.getState().registerSendWS((op, data) => { sent.push({ op, data }); });
     expect(sent).toEqual([{ op: "p2p_call_end", data: { call_id: "call-1" } }]);
 
     useP2PCallStore.getState().handleCallInitiate(call());
@@ -378,7 +378,7 @@ describe("a call the previous page left running", () => {
   // The new page is a different app; only the old one may end an answered call.
   it("is hung up in the name of the page that ran it", () => {
     const sent: { op: string; data?: unknown }[] = [];
-    useP2PCallStore.getState().registerSendWS((op, data) => sent.push({ op, data }));
+    useP2PCallStore.getState().registerSendWS((op, data) => { sent.push({ op, data }); });
 
     useP2PCallStore.getState().endOrphanedCall("call-1", "old-page");
 
@@ -387,7 +387,7 @@ describe("a call the previous page left running", () => {
 
   it("is hung up at once when the sender is already there", () => {
     const sent: { op: string; data?: unknown }[] = [];
-    useP2PCallStore.getState().registerSendWS((op, data) => sent.push({ op, data }));
+    useP2PCallStore.getState().registerSendWS((op, data) => { sent.push({ op, data }); });
 
     useP2PCallStore.getState().endOrphanedCall("call-1");
 
@@ -400,7 +400,7 @@ describe("signing out with a call on screen", () => {
 
   beforeEach(() => {
     sent.length = 0;
-    useP2PCallStore.getState().registerSendWS((op, data) => sent.push({ op, data }));
+    useP2PCallStore.getState().registerSendWS((op, data) => { sent.push({ op, data }); });
   });
 
   // Signing out of the desktop is not declining: the phone in the user's hand keeps ringing.
@@ -451,7 +451,7 @@ describe("taking over a call a previous page ran", () => {
     vi.useFakeTimers();
     sent.length = 0;
     useP2PCallStore.setState({ _sessionId: null, _adoptCandidate: null, _adoptTimer: null, _adopted: null });
-    useP2PCallStore.getState().registerSendWS((op, data) => sent.push({ op, data }));
+    useP2PCallStore.getState().registerSendWS((op, data) => { sent.push({ op, data }); });
   });
 
   afterEach(() => {
@@ -517,4 +517,13 @@ describe("taking over a call a previous page ran", () => {
     expect(useP2PCallStore.getState()._adoptCandidate).toBeNull();
     expect(sent).toContainEqual({ op: "p2p_call_end", data: { call_id: "call-1", instance_id: "old-page" } });
   });
+});
+
+it("reports a call request as unsent when the socket is unavailable", () => {
+  const store = useP2PCallStore.getState();
+  store.registerSendWS(null);
+  expect(store.initiateCall("peer", "voice")).toBe(false);
+  store.registerSendWS(() => false);
+  expect(store.initiateCall("peer", "voice")).toBe(false);
+  store.registerSendWS(null);
 });

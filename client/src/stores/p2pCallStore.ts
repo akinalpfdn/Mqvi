@@ -14,6 +14,7 @@
  * 5. Media starts flowing P2P
  */
 
+import { callClock } from "./shared/callClock";
 import { create } from "zustand";
 import i18n from "../i18n";
 import type { CallEngineEvents, CallMediaEngine, CameraFacing } from "../call/CallMediaEngine";
@@ -54,6 +55,7 @@ const CALL_REFUSAL_KEYS = new Map<string, string>([
 export type P2PCallStore = {
   /** Active call (ringing or active) — null means not in a call */
   activeCall: P2PCall | null;
+  mediaStatus: "connecting" | "connected" | "reconnecting" | null;
 
   /** Incoming call notification — used by IncomingCallOverlay */
   incomingCall: P2PCall | null;
@@ -138,12 +140,12 @@ export type P2PCallStore = {
   // ─── WS Send ───
 
   /** Injected WS send callback (DI pattern from useWebSocket) */
-  _sendWS: ((op: string, data?: unknown) => void) | null;
-  registerSendWS: (fn: ((op: string, data?: unknown) => void) | null) => void;
+  _sendWS: ((op: string, data?: unknown) => boolean | void) | null;
+  registerSendWS: (fn: ((op: string, data?: unknown) => boolean | void) | null) => void;
 
   // ─── Actions ───
 
-  initiateCall: (receiverId: string, callType: P2PCallType) => void;
+  initiateCall: (receiverId: string, callType: P2PCallType) => boolean;
   /** Reclaim a live call after the socket carrying it was replaced. */
   resumeCallAfterReconnect: () => void;
   acceptCall: (callId: string) => void;
@@ -236,6 +238,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
   localStream: null,
   remoteStream: null,
   engine: null,
+  mediaStatus: null,
   isNativeVideo: false,
   hasRemoteVideo: false,
   remoteTrackVideo: false,
@@ -299,12 +302,12 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
 
   initiateCall: (receiverId, callType) => {
     const { _sendWS } = get();
-    if (!_sendWS) return;
+    if (!_sendWS) return false;
 
-    _sendWS("p2p_call_initiate", {
+    return _sendWS("p2p_call_initiate", {
       receiver_id: receiverId,
       call_type: callType,
-    });
+    }) !== false;
   },
 
   // The socket carrying the call died and this one replaced it. Media is peer-to-peer and never
@@ -465,7 +468,13 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
       get()._sendWS?.("p2p_signal", { call_id: callId, ...payload });
     };
 
+    let connectedOnce = false;
     const engine = createEngine({
+      onConnectionState: (state) => {
+        if (!isCurrentCall()) return;
+        if (state === "connected") connectedOnce = true;
+        set({ mediaStatus: state === "connected" ? "connected" : connectedOnce ? "reconnecting" : "connecting" });
+      },
       onLocalDescription: (desc) => signal({ type: desc.type, sdp: desc.sdp }),
       onIceCandidate: (candidate) => signal({ type: "ice-candidate", candidate }),
       onIceRestartNeeded: () => signal({ type: "ice-restart" }),
@@ -503,7 +512,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
       },
     });
 
-    set({ engine, isNativeVideo: engine.rendersVideoNatively });
+    set({ engine, mediaStatus: "connecting", isNativeVideo: engine.rendersVideoNatively });
 
     // The call can be muted before it has an engine — from the CallKit screen, before the
     // accept has come back. That mute lives only in isMuted until now.
@@ -582,6 +591,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
       localStream: null,
       remoteStream: null,
       engine: null,
+      mediaStatus: null,
       isNativeVideo: false,
       hasRemoteVideo: false,
       remoteTrackVideo: false,
@@ -667,6 +677,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     }
 
     set({
+      ...callClock(set, activeCall.id),
       activeCall: {
         ...activeCall,
         status: "active",
@@ -677,12 +688,6 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     });
     // An offer that beat this accept already started the engine, without the key.
     if (data.end_key) get().engine?.setEndKey(data.end_key, keepAliveMsOf(data.keep_alive_ms));
-
-    // Start duration timer
-    const interval = setInterval(() => {
-      set((state) => ({ callDuration: state.callDuration + 1 }));
-    }, 1000);
-    set({ _durationInterval: interval });
 
     // handleCallAccept fires on both sides.
     // Caller starts WebRTC via startWebRTC(true), receiver via startWebRTC(false).

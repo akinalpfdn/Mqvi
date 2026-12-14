@@ -14,8 +14,7 @@ import { useChannelStore } from "../../stores/channelStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useUIStore, type Tab } from "../../stores/uiStore";
 import { useActiveMicMuted } from "../../hooks/useActiveAudio";
-import { formatCallDuration } from "../../utils/formatCallDuration";
-import VoiceChannelDuration from "./VoiceChannelDuration";
+import { DirectCallStatus, RoomStatus } from "./CallStatus";
 
 type OngoingCallBarProps = {
   /** Acts on the live audio, a call's included (AppLayout's toggle). */
@@ -37,13 +36,17 @@ function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
   const myId = useAuthStore((s) => s.user?.id);
   // A call the user has not answered is not theirs yet: it rings, and the bar waits for the answer.
   const call = useP2PCallStore((s) => (s.activeCall && callTabOpens(s.activeCall, myId) ? s.activeCall : null));
-  const callDuration = useP2PCallStore((s) => s.callDuration);
+  const joinId = useVoiceStore((s) => s.voiceJoinId);
   const endCall = useP2PCallStore((s) => s.endCall);
   const voiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
-  const isMuted = useActiveMicMuted();
+  const localMute = useActiveMicMuted();
+  const restricted = useVoiceStore((s) => s.isServerMuted || s.isServerDeafened);
+  const locked = !call && restricted;
+  const isMuted = locked || localMute;
+  const ringing = call?.status === "ringing";
 
   const matchCall = (tab: Tab): boolean =>
-    call ? tab.type === "p2p" && tab.channelId === call.id : tab.type === "voice" && tab.channelId === voiceChannelId;
+    call ? tab.type === "p2p" && tab.channelId === call.id : (tab.type === "voice" || tab.type === "screen") && tab.channelId === voiceChannelId;
   const onCallScreen = useUIStore((s) => {
     const panel = s.panels[s.activePanelId];
     const active = panel?.tabs.find((tab) => tab.id === panel.activeTabId);
@@ -57,7 +60,7 @@ function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
     }
     return "";
   });
-  // Without a voice tab (no flow drops one today) the name comes from the channel list, every server's.
+  // A recovered session can precede its tab. Look up its channel even on another server.
   const voiceChannelName = useChannelStore((s) => {
     if (!voiceChannelId) return "";
     for (const groups of Object.values(s.categoriesByServer)) {
@@ -75,9 +78,18 @@ function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
     ? call.caller_id === myId
       ? call.receiver_display_name ?? call.receiver_username
       : call.caller_display_name ?? call.caller_username
-    : callTabLabel || voiceChannelName;
+    : callTabLabel || voiceChannelName || t("ongoingCall");
+
+  function stillCurrent() {
+    const active = useP2PCallStore.getState().activeCall;
+    if (call) return active?.id === call.id && active.status === call.status;
+    const voice = useVoiceStore.getState();
+    return !(active && callTabOpens(active, myId)) &&
+      voice.currentVoiceChannelId === voiceChannelId && voice.voiceJoinId === joinId;
+  }
 
   function handleReturn() {
+    if (!stillCurrent()) return;
     const found = findCallTab(matchCall);
     const ui = useUIStore.getState();
     if (found) ui.setActiveTab(found.panelId, found.tab.id);
@@ -91,19 +103,21 @@ function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
   }
 
   function handleHangUp() {
+    if (!stillCurrent()) return;
     if (call) endCall();
     else onDisconnect();
   }
 
   return (
-    <div className="ongoing-call-bar" role="region" aria-label={t("ongoingCall")}>
+    <div key={call ? call.id : JSON.stringify([voiceChannelId, joinId])} className="ongoing-call-bar" role="region" aria-label={t("ongoingCall")}>
       <button
         type="button"
         className={`ocb-btn ocb-mute${isMuted ? " muted" : ""}`}
-        onClick={onToggleMute}
+        disabled={locked || ringing}
+        onClick={() => { if (stillCurrent()) onToggleMute(); }}
         aria-pressed={isMuted}
-        aria-label={isMuted ? t("unmute") : t("mute")}
-        title={isMuted ? t("unmute") : t("mute")}
+        aria-label={locked ? t("serverMuted") : isMuted ? t("unmute") : t("mute")}
+        title={locked ? t("serverMuted") : isMuted ? t("unmute") : t("mute")}
       >
         <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           {isMuted ? (
@@ -118,12 +132,12 @@ function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.6a1 1 0 0 1-.25 1z" />
         </svg>
-        <span className="ocb-name">{name}</span>
-        {call ? (
-          call.status === "active" && <span className="ocb-time">{formatCallDuration(callDuration)}</span>
-        ) : (
-          voiceChannelId && <VoiceChannelDuration channelId={voiceChannelId} className="ocb-time" />
-        )}
+        <span className="ocb-info">
+          <span className="ocb-name" dir="auto">{name}</span>
+          <span className="ocb-status">
+            {call ? <DirectCallStatus /> : voiceChannelId && <RoomStatus channelId={voiceChannelId} />}
+          </span>
+        </span>
       </button>
 
       <button

@@ -12,8 +12,11 @@ import type { PluginListenerHandle } from "@capacitor/core";
 
 import { isCapacitor, getCapacitorPlatform } from "../utils/constants";
 import { syncPushToken } from "../utils/pushToken";
+import { useAuthStore } from "../stores/authStore";
+import { authorDisplayName } from "../utils/deletedUser";
 import { useDMStore } from "../stores/dmStore";
 import { useUIStore } from "../stores/uiStore";
+import { useMobileStore } from "../stores/mobileStore";
 import i18n from "../i18n";
 
 // Android notification channel for DM/message pushes (id matches pkg/push androidConfig).
@@ -30,66 +33,81 @@ async function ensureChannels(): Promise<void> {
   });
 }
 
-// Tapping a notification opens the relevant conversation.
-function handleNotificationTap(data: Record<string, unknown>, title?: string): void {
-  if (data.type === "dm" && typeof data.dm_channel_id === "string") {
-    useDMStore.getState().selectDM(data.dm_channel_id);
-    useUIStore.getState().openTab(data.dm_channel_id, "dm", title ?? "");
-  }
-  // type === "call": the tap foregrounds the app; the connect-time call replay
-  // re-delivers the ringing call, which raises the incoming-call overlay.
-}
-
 export function usePushNotifications(): void {
+  // The plugin retains the launch action until a listener attaches. Wait for /me
+  // so an offline shell cannot authorize a notification for a previous account.
+  const owner = useAuthStore((s) => s.isSessionConfirmed ? s.user?.id : undefined);
   useEffect(() => {
-    if (!isCapacitor()) return;
+    if (!isCapacitor() || !owner) return;
 
     const handles: PluginListenerHandle[] = [];
     let cancelled = false;
+    let stopWaiting: (() => void) | undefined;
+    function current() {
+      const auth = useAuthStore.getState();
+      return !cancelled && auth.isSessionConfirmed && auth.user?.id === owner;
+    }
 
-    async function setup(): Promise<void> {
-      // Attach listeners FIRST — before the permission round-trip — so the tap action
-      // of a notification that cold-launched the app isn't missed.
-      handles.push(
-        await PushNotifications.addListener("pushNotificationActionPerformed", (action) => {
-          handleNotificationTap(action.notification?.data ?? {}, action.notification?.title);
-        }),
-      );
-      // Foreground receipt: the live WS connection already delivers the message/call
-      // in-app, so we intentionally don't raise a duplicate OS notification.
-      // dm_read retractions never land here either — both platforms handle them natively
-      // (Android: MqviMessagingService, iOS: AppDelegate.didReceiveRemoteNotification),
-      // because a background push must work while the WebView is suspended.
-      handles.push(
-        await PushNotifications.addListener("pushNotificationReceived", () => {}),
-      );
-      handles.push(
-        await PushNotifications.addListener("registration", (token) => {
-          void syncPushToken(token.value);
-        }),
-      );
-      handles.push(
-        await PushNotifications.addListener("registrationError", (err) => {
-          console.error("[push] registration error:", err.error);
-        }),
-      );
-      if (cancelled) return;
+    function tapped(data: Record<string, unknown>) {
+      if (!current()) return;
+      stopWaiting?.();
+      // Calls are replayed by the socket. Receiving a DM without tapping it also
+      // leaves the current screen alone.
+      const id = data.dm_channel_id;
+      if (data.type !== "dm" || typeof id !== "string" || !id) return;
 
-      const perm = await PushNotifications.requestPermissions();
-      if (perm.receive !== "granted") {
-        console.warn("[push] permission not granted:", perm.receive);
-        return;
+      function open() {
+        const dm = useDMStore.getState().channels.find((ch) => ch.id === id);
+        if (!current() || !dm || (data.sender_id != null && data.sender_id !== dm.other_user.id)) return;
+        useMobileStore.getState().showRoot("chats");
+        useDMStore.getState().selectDM(dm.id);
+        useUIStore.getState().openTab(dm.id, "dm", authorDisplayName(dm.other_user));
       }
 
+      const list = useDMStore.getState();
+      if (list.channels.some((ch) => ch.id === id)) return open();
+      // First message or cold start. A socket ready can supersede the in-flight
+      // list request, so wait for the store's winning response.
+      stopWaiting = useDMStore.subscribe((state) => {
+        if (state.isLoading) return;
+        stopWaiting?.();
+        if (!state.listFailed) open();
+      });
+      if (!list.isLoading) void list.fetchChannels();
+    }
+
+    async function listen(listener: Promise<PluginListenerHandle>) {
+      const handle = await listener;
+      if (current()) handles.push(handle);
+      else await handle.remove();
+    }
+
+    async function setup(): Promise<void> {
+      await Promise.all([
+        listen(PushNotifications.addListener("pushNotificationActionPerformed", (action) => {
+          tapped(action.notification?.data ?? {});
+        })),
+        listen(PushNotifications.addListener("pushNotificationReceived", () => {})),
+        listen(PushNotifications.addListener("registration", (token) => {
+          if (current()) void syncPushToken(token.value);
+        })),
+        listen(PushNotifications.addListener("registrationError", (err) => {
+          if (current()) console.error("[push] registration error:", err.error);
+        })),
+      ]);
+      if (!current()) return;
+      const perm = await PushNotifications.requestPermissions();
+      if (!current() || perm.receive !== "granted") return;
       await ensureChannels();
-      await PushNotifications.register();
+      if (current()) await PushNotifications.register();
     }
 
     void setup().catch((err) => console.error("[push] setup failed:", err));
 
     return () => {
       cancelled = true;
+      stopWaiting?.();
       handles.forEach((h) => void h.remove());
     };
-  }, []);
+  }, [owner]);
 }

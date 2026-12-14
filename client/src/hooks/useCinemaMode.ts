@@ -8,9 +8,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { App } from "@capacitor/app";
-import type { PluginListenerHandle } from "@capacitor/core";
-import { isCapacitor } from "../utils/constants";
+import { useBackHandler } from "./useBackHandler";
 import { enterLandscape, restoreOrientation } from "../utils/orientation";
 import { hideStatusBar, showStatusBar } from "../utils/systemBars";
 
@@ -33,24 +31,9 @@ export function useCinemaMode(ref: RefObject<HTMLElement | null>) {
     void showStatusBar();
   }, []);
 
-  // Back should leave the stream, not the app. Capacitor exits on back when nothing is
-  // listening, so this listener exists only while there is something to back out of.
-  useEffect(() => {
-    if (!isCinema || !isCapacitor()) return;
-
-    let handle: PluginListenerHandle | undefined;
-    let cancelled = false;
-
-    void App.addListener("backButton", exit).then((h) => {
-      if (cancelled) void h.remove();
-      else handle = h;
-    });
-
-    return () => {
-      cancelled = true;
-      void handle?.remove();
-    };
-  }, [isCinema, exit]);
+  // Native back already dispatches through the shared stack. A second Capacitor
+  // listener would also minimize the call behind the stream on the same press.
+  useBackHandler(exit, isCinema);
 
   // The call ends, the stream stops, the panel goes away — and the phone must not be left
   // sideways looking at a portrait app.

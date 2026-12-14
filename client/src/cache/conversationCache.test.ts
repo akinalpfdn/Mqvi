@@ -14,7 +14,7 @@ vi.mock("../utils/constants", async (importOriginal) => ({
 }));
 vi.mock("../i18n", () => ({ default: { t: (k: string) => k } }));
 
-const { startConversationCache, noteConversationOpened, flushConversationCache, MAX_CACHED_MESSAGES } =
+const { startConversationCache, forgetConversation, noteConversationOpened, flushConversationCache, MAX_CACHED_MESSAGES } =
   await import("./conversationCache");
 const { wipeConversationCache, retryPendingWipe } = await import("./cacheSession");
 const { useMessageStore } = await import("../stores/messageStore");
@@ -46,6 +46,18 @@ afterEach(() => stop());
 const keyOf = (kind: string, id: string, user = "alice") => `https://chat.example|${user}|${kind}:${id}`;
 
 describe("what is cached", () => {
+  it("removes denied history and prevents a queued write from restoring it", async () => {
+    noteConversationOpened({ kind: "channel", id: "c1", serverId: "s1" });
+    useMessageStore.setState({ messagesByChannel: { c1: [msg("first", 1)] } });
+    await flushConversationCache();
+    expect(store.conversations.size).toBe(1);
+    useMessageStore.setState({ messagesByChannel: { c1: [msg("late", 2)] } });
+    forgetConversation("channel", "c1");
+    await flushConversationCache();
+    expect(store.conversations.size).toBe(0);
+  });
+
+
   it("should cache an opened conversation's messages, newest 100, and say there is more", async () => {
     const many = Array.from({ length: 130 }, (_, i) => msg(`m${i}`, i));
     useMessageStore.setState({ messagesByChannel: { c1: many }, hasMoreByChannel: { c1: false } });
@@ -170,7 +182,7 @@ describe("partitions and sign-out", () => {
 
 describe("unsent messages", () => {
   const pending = (nonce: string, files: File[] = []) => ({
-    nonce, kind: "dm" as const, conversationId: "d1", content: "hi", files, attachments: [],
+    nonce, kind: "dm" as const, sendMode: "e2ee" as const, conversationId: "d1", content: "hi", files, attachments: [],
     replyToId: null, referencedMessage: null, createdAt: "2026-10-21T10:00:00Z",
     status: "sending" as const, failure: null,
   });
@@ -179,7 +191,7 @@ describe("unsent messages", () => {
   it("should keep a queued message with its files until it is confirmed", async () => {
     useOutboxStore.getState().add(pending("n1", [file]));
     await vi.waitFor(() =>
-      expect(store.outbox.get("https://chat.example|alice|n1")).toMatchObject({ files: [file], filesLost: false })
+      expect(store.outbox.get("https://chat.example|alice|n1")).toMatchObject({ files: [file], filesLost: false, sendMode: "e2ee" })
     );
 
     useOutboxStore.getState().remove("n1");

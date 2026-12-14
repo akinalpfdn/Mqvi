@@ -7,7 +7,13 @@ package services
 import (
 	"context"
 	"fmt"
+	"hash/maphash"
 	"log"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
@@ -15,33 +21,32 @@ import (
 	"github.com/akinalp/mqvi/ws"
 )
 
-// VoiceChannelMembershipChecker — ISP: only what voice-chat needs from voice service.
-// GetUserVoiceState answers "is this user in voice now and where?" for the membership gate.
-// GetChannelParticipants returns the live audience for broadcast scoping (per-voice-channel,
-// not per-server, so members not in voice don't get event noise).
 type VoiceChannelMembershipChecker interface {
-	GetUserVoiceState(userID string) *models.VoiceState
-	GetChannelParticipants(channelID string) []models.VoiceState
+	VoiceChatSession(channelID string) (int64, []string)
 }
 
 type VoiceMessageService interface {
+	SetReaction(ctx context.Context, userID, channelID, messageID, emoji string, active bool) ([]models.ReactionGroup, error)
+	CanManage(ctx context.Context, userID, channelID string) bool
 	Create(ctx context.Context, userID, channelID string, req *models.CreateVoiceMessageRequest) (*models.VoiceMessage, error)
-	List(ctx context.Context, userID, channelID string, limit int) ([]models.VoiceMessage, error)
-	Update(ctx context.Context, userID, messageID string, req *models.UpdateVoiceMessageRequest) (*models.VoiceMessage, error)
-	Delete(ctx context.Context, userID, messageID string) error
+	List(ctx context.Context, userID, channelID string, before int64, limit int) ([]models.VoiceMessage, error)
+	Update(ctx context.Context, userID, channelID, messageID string, req *models.UpdateVoiceMessageRequest) (*models.VoiceMessage, error)
+	Delete(ctx context.Context, userID, channelID, messageID string) error
 	// DeleteAsModerator removes a voice-chat message for platform moderation; no membership check.
 	DeleteAsModerator(ctx context.Context, messageID string) error
-	// AttachFile records an uploaded file against an existing voice message.
-	// Used by the handler after the upload pipeline stores the file on disk.
-	AttachFile(ctx context.Context, messageID, filename, fileURL string, fileSize int64, mimeType *string) (*models.VoiceMessageAttachment, error)
-	// BroadcastCreate publishes a fully-enriched create event after attachments are attached.
-	BroadcastCreate(ctx context.Context, message *models.VoiceMessage)
+	Session(userID, channelID string) (int64, error)
+	DiscardFiles(attachments []models.VoiceMessageAttachment)
 	// CleanupChannel wipes every message + attachment file for a channel. Called on N→0.
-	CleanupChannel(ctx context.Context, channelID string)
+	CleanupChannel(ctx context.Context, channelID string, session int64)
 }
 
 type voiceMessageService struct {
+	// Serialize writes and publication per room without holding the voice state lock
+	// across I/O. Stripes bound memory even when channels are repeatedly created.
+	writes          [128]sync.Mutex
+	seed            maphash.Seed
 	repo            repository.VoiceMessageRepository
+	permissions     ChannelPermResolver
 	voiceMembership VoiceChannelMembershipChecker
 	hub             ws.Broadcaster
 	urlSigner       FileURLSigner
@@ -54,9 +59,11 @@ func NewVoiceMessageService(
 	hub ws.Broadcaster,
 	urlSigner FileURLSigner,
 	fileDeleter FileDeleter,
+	permissions ChannelPermResolver,
 ) VoiceMessageService {
 	return &voiceMessageService{
-		repo:            repo,
+		seed: maphash.MakeSeed(), repo: repo,
+		permissions:     permissions,
 		voiceMembership: voiceMembership,
 		hub:             hub,
 		urlSigner:       urlSigner,
@@ -64,49 +71,69 @@ func NewVoiceMessageService(
 	}
 }
 
-// requireMember returns the user's voice state if they're in channelID, else 403.
-func (s *voiceMessageService) requireMember(userID, channelID string) (*models.VoiceState, error) {
-	state := s.voiceMembership.GetUserVoiceState(userID)
-	if state == nil || state.ChannelID != channelID {
-		return nil, fmt.Errorf("%w: not currently in voice channel", pkg.ErrForbidden)
+func (s *voiceMessageService) Session(userID, channelID string) (int64, error) {
+	session, users := s.voiceMembership.VoiceChatSession(channelID)
+	if session == 0 || !slices.Contains(users, userID) {
+		return 0, fmt.Errorf("%w: not currently in voice channel", pkg.ErrForbidden)
 	}
-	return state, nil
+	return session, nil
+}
+
+func (s *voiceMessageService) roomLock(channel string) *sync.Mutex {
+	return &s.writes[maphash.String(s.seed, channel)%uint64(len(s.writes))]
 }
 
 func (s *voiceMessageService) Create(ctx context.Context, userID, channelID string, req *models.CreateVoiceMessageRequest) (*models.VoiceMessage, error) {
+	lock := s.roomLock(channelID)
+	lock.Lock()
+	defer lock.Unlock()
 	if err := req.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %s", pkg.ErrBadRequest, err.Error())
 	}
-	if _, err := s.requireMember(userID, channelID); err != nil {
+	session, err := s.Session(userID, channelID)
+	if err != nil {
 		return nil, err
 	}
 
+	if req.SessionStart != session {
+		return nil, pkg.ErrConflict
+	}
+	if req.ReplyToID != nil {
+		parent, err := s.repo.GetByID(ctx, *req.ReplyToID)
+		if err != nil {
+			return nil, err
+		}
+		if parent.ChannelID != channelID || parent.SessionStart != session {
+			return nil, pkg.ErrNotFound
+		}
+	}
 	var contentPtr *string
 	if req.Content != "" {
 		contentPtr = &req.Content
 	}
 	msg := &models.VoiceMessage{
-		ChannelID: channelID,
-		UserID:    userID,
-		Content:   contentPtr,
+		SessionStart: session,
+		ChannelID:    channelID,
+		UserID:       userID,
+		Content:      contentPtr,
+		ReplyToID:    req.ReplyToID,
 	}
-	if err := s.repo.Create(ctx, msg); err != nil {
-		return nil, err
-	}
-
-	// Re-fetch with author JOIN for the response payload.
-	full, err := s.repo.GetByID(ctx, msg.ID)
+	msg.Attachments = req.Attachments
+	full, err := s.repo.CreateComplete(ctx, msg)
 	if err != nil {
-		return nil, fmt.Errorf("reload voice message: %w", err)
+		return nil, fmt.Errorf("create voice message: %w", err)
 	}
+	full.Attachments = s.signAttachments(full.Attachments)
+	s.broadcastToParticipants(full, ws.Event{Op: ws.OpVoiceMessageCreate, Data: full})
 	return full, nil
 }
 
-func (s *voiceMessageService) List(ctx context.Context, userID, channelID string, limit int) ([]models.VoiceMessage, error) {
-	if _, err := s.requireMember(userID, channelID); err != nil {
+func (s *voiceMessageService) List(ctx context.Context, userID, channelID string, before int64, limit int) ([]models.VoiceMessage, error) {
+	session, err := s.Session(userID, channelID)
+	if err != nil {
 		return nil, err
 	}
-	msgs, err := s.repo.GetByChannelID(ctx, channelID, limit)
+	msgs, err := s.repo.GetByChannelID(ctx, channelID, session, before, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +146,10 @@ func (s *voiceMessageService) List(ctx context.Context, userID, channelID string
 	return msgs, nil
 }
 
-func (s *voiceMessageService) Update(ctx context.Context, userID, messageID string, req *models.UpdateVoiceMessageRequest) (*models.VoiceMessage, error) {
+func (s *voiceMessageService) Update(ctx context.Context, userID, channelID, messageID string, req *models.UpdateVoiceMessageRequest) (*models.VoiceMessage, error) {
+	lock := s.roomLock(channelID)
+	lock.Lock()
+	defer lock.Unlock()
 	if err := req.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %s", pkg.ErrBadRequest, err.Error())
 	}
@@ -127,11 +157,18 @@ func (s *voiceMessageService) Update(ctx context.Context, userID, messageID stri
 	if err != nil {
 		return nil, err
 	}
+	if existing.ChannelID != channelID {
+		return nil, pkg.ErrNotFound
+	}
 	if existing.UserID != userID {
 		return nil, fmt.Errorf("%w: cannot edit another user's message", pkg.ErrForbidden)
 	}
-	if _, err := s.requireMember(userID, existing.ChannelID); err != nil {
+	session, err := s.Session(userID, channelID)
+	if err != nil {
 		return nil, err
+	}
+	if existing.SessionStart != session {
+		return nil, pkg.ErrNotFound
 	}
 	if err := s.repo.UpdateContent(ctx, messageID, req.Content); err != nil {
 		return nil, err
@@ -140,25 +177,38 @@ func (s *voiceMessageService) Update(ctx context.Context, userID, messageID stri
 	if err != nil {
 		return nil, fmt.Errorf("reload voice message after update: %w", err)
 	}
-	atts, _ := s.repo.GetAttachmentsByMessageIDs(ctx, []string{updated.ID})
-	updated.Attachments = s.signAttachments(atts[updated.ID])
-	s.broadcastToParticipants(updated.ChannelID, ws.Event{
+	msgs := []models.VoiceMessage{*updated}
+	if err := s.enrich(ctx, msgs); err != nil {
+		return nil, err
+	}
+	updated = &msgs[0]
+	s.broadcastToParticipants(updated, ws.Event{
 		Op:   ws.OpVoiceMessageUpdate,
 		Data: updated,
 	})
 	return updated, nil
 }
 
-func (s *voiceMessageService) Delete(ctx context.Context, userID, messageID string) error {
+func (s *voiceMessageService) Delete(ctx context.Context, userID, channelID, messageID string) error {
+	lock := s.roomLock(channelID)
+	lock.Lock()
+	defer lock.Unlock()
 	existing, err := s.repo.GetByID(ctx, messageID)
 	if err != nil {
 		return err
 	}
-	if existing.UserID != userID {
-		return fmt.Errorf("%w: cannot delete another user's message", pkg.ErrForbidden)
+	if existing.ChannelID != channelID {
+		return pkg.ErrNotFound
 	}
-	if _, err := s.requireMember(userID, existing.ChannelID); err != nil {
+	session, err := s.Session(userID, channelID)
+	if err != nil {
 		return err
+	}
+	if existing.SessionStart != session {
+		return pkg.ErrNotFound
+	}
+	if existing.UserID != userID && !s.CanManage(ctx, userID, channelID) {
+		return pkg.ErrForbidden
 	}
 
 	return s.deleteVoiceMessage(ctx, existing)
@@ -170,6 +220,9 @@ func (s *voiceMessageService) DeleteAsModerator(ctx context.Context, messageID s
 	if err != nil {
 		return err
 	}
+	lock := s.roomLock(existing.ChannelID)
+	lock.Lock()
+	defer lock.Unlock()
 	return s.deleteVoiceMessage(ctx, existing)
 }
 
@@ -177,16 +230,12 @@ func (s *voiceMessageService) DeleteAsModerator(ctx context.Context, messageID s
 func (s *voiceMessageService) deleteVoiceMessage(ctx context.Context, existing *models.VoiceMessage) error {
 	messageID := existing.ID
 
-	// Grab attachment URLs before delete so we can purge files after the cascade.
-	atts, _ := s.repo.GetAttachmentsByMessageIDs(ctx, []string{messageID})
-	if err := s.repo.Delete(ctx, messageID); err != nil {
+	urls, err := s.repo.RemoveWithFiles(ctx, existing.ChannelID, existing.SessionStart, messageID)
+	if err != nil {
 		return err
 	}
-	for _, a := range atts[messageID] {
-		s.fileDeleter.DeleteFromURL(a.FileURL)
-	}
-
-	s.broadcastToParticipants(existing.ChannelID, ws.Event{
+	s.removeFiles(urls)
+	s.broadcastToParticipants(existing, ws.Event{
 		Op: ws.OpVoiceMessageDelete,
 		Data: ws.VoiceMessageDeleteData{
 			ID:        messageID,
@@ -196,56 +245,92 @@ func (s *voiceMessageService) deleteVoiceMessage(ctx context.Context, existing *
 	return nil
 }
 
-func (s *voiceMessageService) AttachFile(ctx context.Context, messageID, filename, fileURL string, fileSize int64, mimeType *string) (*models.VoiceMessageAttachment, error) {
-	att := &models.VoiceMessageAttachment{
-		VoiceMessageID: messageID,
-		Filename:       filename,
-		FileURL:        fileURL,
-		FileSize:       fileSize,
-		MimeType:       mimeType,
-	}
-	if err := s.repo.CreateAttachment(ctx, att); err != nil {
-		return nil, err
-	}
-	return att, nil
-}
-
-func (s *voiceMessageService) BroadcastCreate(ctx context.Context, message *models.VoiceMessage) {
-	// Sign attachment URLs at egress.
-	atts, _ := s.repo.GetAttachmentsByMessageIDs(ctx, []string{message.ID})
-	message.Attachments = s.signAttachments(atts[message.ID])
-
-	s.broadcastToParticipants(message.ChannelID, ws.Event{
-		Op:   ws.OpVoiceMessageCreate,
-		Data: message,
-	})
-}
-
-func (s *voiceMessageService) CleanupChannel(ctx context.Context, channelID string) {
-	msgs, err := s.repo.GetByChannelID(ctx, channelID, 100000)
-	if err != nil {
-		log.Printf("[voice-msg] cleanup list failed channel=%s: %v", channelID, err)
-		return
-	}
-	if len(msgs) == 0 {
-		return
-	}
-	ids := make([]string, len(msgs))
-	for i, m := range msgs {
-		ids[i] = m.ID
-	}
-	atts, _ := s.repo.GetAttachmentsByMessageIDs(ctx, ids)
-
-	if _, err := s.repo.DeleteByChannel(ctx, channelID); err != nil {
-		log.Printf("[voice-msg] cleanup delete failed channel=%s: %v", channelID, err)
-		return
-	}
-	for _, list := range atts {
-		for _, a := range list {
-			s.fileDeleter.DeleteFromURL(a.FileURL)
+// A failed upload owns no DB rows. Its cleanup must survive client cancellation.
+func (s *voiceMessageService) DiscardFiles(attachments []models.VoiceMessageAttachment) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, a := range attachments {
+		if err := s.fileDeleter.DeleteFromURLChecked(a.FileURL); err != nil {
+			if err := s.repo.QueueFile(ctx, a.FileURL); err != nil {
+				log.Printf("[voice-msg] queue staged file removal: %v", err)
+			}
 		}
 	}
-	log.Printf("[voice-msg] cleaned %d messages for channel %s", len(msgs), channelID)
+}
+
+func (s *voiceMessageService) removeFiles(urls []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	for _, url := range urls {
+		if err := s.fileDeleter.DeleteFromURLChecked(url); err != nil {
+			log.Print("[voice-msg] disk removal deferred to cleanup worker")
+			continue
+		}
+		if err := s.repo.FileRemoved(ctx, url); err != nil {
+			log.Printf("[voice-msg] acknowledge removal: %v", err)
+		}
+	}
+}
+
+func (s *voiceMessageService) CleanupChannel(ctx context.Context, channelID string, session int64) {
+	lock := s.roomLock(channelID)
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Duration(attempt) * time.Second):
+			}
+		}
+		lock.Lock()
+		urls, err := s.repo.RemoveWithFiles(ctx, channelID, session, "")
+		lock.Unlock()
+		if err == nil {
+			s.removeFiles(urls)
+			return
+		}
+		log.Printf("[voice-msg] cleanup channel=%s attempt=%d: %v", channelID, attempt+1, err)
+	}
+}
+
+func (s *voiceMessageService) CanManage(ctx context.Context, userID, channelID string) bool {
+	perms, err := s.permissions.ResolveChannelPermissionsFresh(ctx, userID, channelID)
+	return err == nil && perms.Has(models.PermManageMessages)
+}
+
+func (s *voiceMessageService) SetReaction(ctx context.Context, userID, channelID, messageID, emoji string, active bool) ([]models.ReactionGroup, error) {
+	lock := s.roomLock(channelID)
+	lock.Lock()
+	defer lock.Unlock()
+	session, err := s.Session(userID, channelID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(emoji) == "" || utf8.RuneCountInString(emoji) > MaxEmojiLength {
+		return nil, pkg.ErrBadRequest
+	}
+	msg, err := s.repo.GetByID(ctx, messageID)
+	if err != nil {
+		return nil, err
+	}
+	if msg.ChannelID != channelID || msg.SessionStart != session {
+		return nil, pkg.ErrNotFound
+	}
+	if err := s.repo.SetReaction(ctx, messageID, userID, emoji, active); err != nil {
+		return nil, err
+	}
+	groups, err := s.repo.Reactions(ctx, []string{messageID})
+	if err != nil {
+		return nil, err
+	}
+	reactions := groups[messageID]
+	if reactions == nil {
+		reactions = []models.ReactionGroup{}
+	}
+	s.broadcastToParticipants(msg, ws.Event{Op: ws.OpVoiceReactionUpdate, Data: map[string]any{
+		"channel_id": channelID, "message_id": messageID, "reactions": reactions,
+	}})
+	return reactions, nil
 }
 
 func (s *voiceMessageService) enrich(ctx context.Context, msgs []models.VoiceMessage) error {
@@ -260,7 +345,12 @@ func (s *voiceMessageService) enrich(ctx context.Context, msgs []models.VoiceMes
 	if err != nil {
 		return fmt.Errorf("load voice message attachments: %w", err)
 	}
+	reactions, err := s.repo.Reactions(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("load voice reactions: %w", err)
+	}
 	for i := range msgs {
+		msgs[i].Reactions = reactions[msgs[i].ID]
 		msgs[i].Attachments = s.signAttachments(atts[msgs[i].ID])
 	}
 	return nil
@@ -280,14 +370,9 @@ func (s *voiceMessageService) signAttachments(atts []models.VoiceMessageAttachme
 
 // broadcastToParticipants sends an event only to users currently in the voice channel,
 // matching the ephemeral-by-presence semantic — people not in voice don't get noise.
-func (s *voiceMessageService) broadcastToParticipants(channelID string, event ws.Event) {
-	participants := s.voiceMembership.GetChannelParticipants(channelID)
-	if len(participants) == 0 {
-		return
+func (s *voiceMessageService) broadcastToParticipants(msg *models.VoiceMessage, event ws.Event) {
+	session, users := s.voiceMembership.VoiceChatSession(msg.ChannelID)
+	if session == msg.SessionStart && len(users) > 0 {
+		s.hub.BroadcastToUsers(users, event)
 	}
-	userIDs := make([]string, len(participants))
-	for i, p := range participants {
-		userIDs[i] = p.UserID
-	}
-	s.hub.BroadcastToUsers(userIDs, event)
 }

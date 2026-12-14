@@ -15,6 +15,7 @@ vi.mock("../crypto/channelEncryption", () => ({ decryptChannelMessages: vi.fn(as
 vi.mock("../crypto/dmEncryption", () => ({ decryptDMMessages: vi.fn(async (m: unknown[]) => m) }));
 vi.mock("../i18n", () => ({ default: { t: (k: string) => k } }));
 
+const { useUIStore, getOpenConversations } = await import("./uiStore");
 const { useMessageStore } = await import("./messageStore");
 const { useDMStore } = await import("./dmStore");
 const { useServerStore } = await import("./serverStore");
@@ -41,6 +42,20 @@ beforeEach(() => {
 });
 
 describe("per-conversation loading", () => {
+  it("keeps a create during the first DM read, without duplicating an echo or reviving a delete", async () => {
+    const pending = deferred<unknown>();
+    dmApi.getDMMessages.mockReturnValueOnce(pending.promise);
+    const dm = useDMStore.getState();
+    const loading = dm.fetchMessages("d1");
+    dm.handleDMMessageCreate(dmMsg("m1", 1));
+    dm.handleDMMessageCreate(dmMsg("m2", 2));
+    dm.handleDMMessageCreate(dmMsg("m3", 3));
+    dm.handleDMMessageDelete({ id: "m2", dm_channel_id: "d1" });
+    pending.resolve(page([dmMsg("m1", 1)]));
+    await loading;
+    expect(useDMStore.getState().messagesByChannel.d1.map((m) => m.id)).toEqual(["m1", "m3"]);
+  });
+
   it("should mark only the conversation being fetched as loading", async () => {
     const pending = deferred<unknown>();
     messageApi.getMessages.mockReturnValue(pending.promise);
@@ -130,6 +145,19 @@ describe("older page against a changed conversation", () => {
 });
 
 describe("resync window", () => {
+  it("confirms only the latest page for a gallery, even when old messages remain in the chat", async () => {
+    const channel = [chMsg("old", 1), chMsg("recent", 2)];
+    const dm = [dmMsg("old", 1), dmMsg("recent", 2)];
+    useMessageStore.setState({ messagesByChannel: { c1: channel } });
+    useDMStore.setState({ messagesByChannel: { d1: dm } });
+    messageApi.getMessages.mockResolvedValue(page(channel.slice(1), true));
+    dmApi.getDMMessages.mockResolvedValue(page(dm.slice(1), true));
+    expect(await useMessageStore.getState().resyncChannel("c1", "s1")).toEqual(["recent"]);
+    expect(await useDMStore.getState().resyncChannel("d1")).toEqual(["recent"]);
+    expect(useMessageStore.getState().messagesByChannel.c1).toHaveLength(2);
+    expect(useDMStore.getState().messagesByChannel.d1).toHaveLength(2);
+  });
+
   it.each([
     [0, 50], [10, 50], [80, 80], [100, 100], [300, 100],
   ])("should ask for %i held messages as a page of %i", async (held, want) => {
@@ -173,3 +201,93 @@ describe("row keys survive replacement", () => {
   });
 });
 
+
+describe("phone reconnect", () => {
+  beforeEach(() => {
+    useUIStore.setState(useUIStore.getInitialState());
+    useUIStore.getState().setSingleConversation(true);
+  });
+
+  it.each([403, 404])("keeps cached messages on network loss and retires the channel on %i", async (httpStatus) => {
+    useUIStore.getState().openTab("c1", "text", "Channel");
+    useMessageStore.getState().hydrateConversation("c1", [chMsg("m1", 1)], false);
+    messageApi.getMessages.mockResolvedValueOnce({ success: false, httpStatus: 0 });
+    await useMessageStore.getState().resyncChannel("c1", "s1");
+    expect(getOpenConversations()).toHaveLength(1);
+    expect(useMessageStore.getState().messagesByChannel.c1).toHaveLength(1);
+    messageApi.getMessages.mockResolvedValueOnce({ success: false, httpStatus });
+    await useMessageStore.getState().resyncChannel("c1", "s1");
+    expect(getOpenConversations()).toEqual([]);
+    expect(useMessageStore.getState().messagesByChannel.c1).toBeUndefined();
+  });
+
+  it("closes a denied cached DM and clears its selection", async () => {
+    useUIStore.getState().openTab("d1", "dm", "DM");
+    useDMStore.getState().selectDM("d1");
+    useDMStore.getState().hydrateConversation("d1", [dmMsg("m1", 1)], false);
+    dmApi.getDMMessages.mockResolvedValueOnce({ success: false, httpStatus: 403 });
+    await useDMStore.getState().resyncChannel("d1");
+    expect(getOpenConversations()).toEqual([]);
+    expect(useDMStore.getState().messagesByChannel.d1).toBeUndefined();
+    expect(useDMStore.getState().selectedDMId).toBeNull();
+  });
+});
+
+it("replays live edits and removals before confirming gallery IDs in both conversations", async () => {
+  const c = [chMsg("gone", 1), chMsg("edited", 2)];
+  const d = [dmMsg("gone", 1), dmMsg("edited", 2)];
+  useMessageStore.setState({ messagesByChannel: { c1: c } });
+  useDMStore.setState({ messagesByChannel: { d1: d } });
+  messageApi.getMessages.mockResolvedValue(page(c));
+  dmApi.getDMMessages.mockResolvedValue(page(d));
+  const channel = useMessageStore.getState();
+  const dm = useDMStore.getState();
+  const reads = [channel.resyncChannel("c1", "s1"), dm.resyncChannel("d1")];
+  channel.handleMessageDelete(c[0]);
+  dm.handleDMMessageDelete(d[0]);
+  channel.handleMessageUpdate({ ...c[1], content: "live" });
+  dm.handleDMMessageUpdate({ ...d[1], content: "live" });
+  expect(await Promise.all(reads)).toEqual([["edited"], ["edited"]]);
+  expect(useMessageStore.getState().messagesByChannel.c1).toMatchObject([{ content: "live" }]);
+  expect(useDMStore.getState().messagesByChannel.d1).toMatchObject([{ content: "live" }]);
+});
+
+it("does not apply an older snapshot after a newer one has committed", async () => {
+  const old = deferred<unknown>();
+  messageApi.getMessages.mockReturnValueOnce(old.promise).mockResolvedValueOnce(page([chMsg("new", 2)]));
+  const store = useMessageStore.getState();
+  const first = store.resyncChannel("c1", "s1");
+  await store.resyncChannel("c1", "s1");
+  old.resolve(page([chMsg("old", 1)]));
+  await first;
+  expect(useMessageStore.getState().messagesByChannel.c1.map((m) => m.id)).toEqual(["new"]);
+});
+
+it.each([403, 404])("rejects both late conversation reads after %i", async (httpStatus) => {
+  const old = deferred<unknown>();
+  for (const fn of [messageApi.getMessages, dmApi.getDMMessages]) {
+    fn.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ success: false, httpStatus });
+  }
+  const read = () => Promise.all([useMessageStore.getState().resyncChannel("c1", "s1"), useDMStore.getState().resyncChannel("d1")]);
+  const first = read();
+  await read();
+  old.resolve(page([chMsg("old", 1)]));
+  await first;
+  expect(useMessageStore.getState().messagesByChannel.c1).toBeUndefined();
+  expect(useDMStore.getState().messagesByChannel.d1).toBeUndefined();
+});
+
+it.each([true, false])("replays live messages after an empty or disjoint page (empty %s)", async (empty) => {
+  useMessageStore.setState({ messagesByChannel: { c1: [chMsg("old", 1)] } });
+  useDMStore.setState({ messagesByChannel: { d1: [dmMsg("old", 1)] } });
+  messageApi.getMessages.mockResolvedValueOnce(page(empty ? [] : [chMsg("page", 2)]));
+  dmApi.getDMMessages.mockResolvedValueOnce(page(empty ? [] : [dmMsg("page", 2)]));
+  const reads = [useMessageStore.getState().resyncChannel("c1", "s1"), useDMStore.getState().resyncChannel("d1")];
+  useMessageStore.getState().handleMessageCreate(chMsg("live", 3));
+  useDMStore.getState().handleDMMessageCreate(dmMsg("live", 3));
+  const confirmed = empty ? [] : ["page"];
+  expect(await Promise.all(reads)).toEqual([confirmed, confirmed]);
+  for (const list of [useMessageStore.getState().messagesByChannel.c1, useDMStore.getState().messagesByChannel.d1]) {
+    expect(list.map((m) => m.id)).toEqual([...confirmed, "live"]);
+  }
+});

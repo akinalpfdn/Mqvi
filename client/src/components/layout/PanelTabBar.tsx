@@ -4,13 +4,15 @@
  * drop target for merge. Its right end holds the active view's header buttons (PanelHeaderActions):
  * there is no separate header row under the tabs.
  *
- * Phones have no tabs: one panel shows one conversation, so the row is a header — ☰, the active
- * conversation's name (a DM's with the other party's avatar), the members button and the view's
- * buttons — as in WhatsApp. Switching goes through the ☰ drawer.
+ * Phones use this row as a detail header. Narrow desktop windows retain the drawer.
  */
 
+import SharedContentButton from "../chat/SharedContent";
 import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSpotlightStore } from "../../stores/spotlightStore";
+import { handleBack, hasBackLayer } from "../../utils/backStack";
+import { RoomStatus } from "./CallStatus";
 import { useUIStore, type Tab } from "../../stores/uiStore";
 import { useMobileStore } from "../../stores/mobileStore";
 import { useIsMobile } from "../../hooks/useMediaQuery";
@@ -29,6 +31,8 @@ type PanelTabBarProps = {
 function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   const { t } = useTranslation("common");
   const isMobile = useIsMobile();
+  const phone = useUIStore((s) => s.singleConversation);
+  const backFromMobileTab = useUIStore((s) => s.backFromMobileTab);
   const panel = useUIStore((s) => s.panels[panelId]);
   const activePanelId = useUIStore((s) => s.activePanelId);
   const setActiveTab = useUIStore((s) => s.setActiveTab);
@@ -97,6 +101,8 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   // On mobile, keep the bar mounted so the hamburger/members nav buttons stay accessible.
   if (panel.tabs.length === 0 && !dropHover && !isMobile) return null;
 
+  const active = panel.tabs.find((tab) => tab.id === panel.activeTabId);
+  const inCall = active?.type === "voice" || active?.type === "screen" || active?.type === "p2p";
   const isActivePanel = activePanelId === panelId;
   let barClass = "panel-tab-bar";
   if (isActivePanel) barClass += " active-panel";
@@ -115,8 +121,20 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
 
   return (
     <div className={barClass} {...dragHandlers}>
-      {/* Mobile-only: hamburger to open sidebar drawer */}
-      {isMobile && (
+      {isMobile && phone && panel.activeTabId && (
+        <button className="panel-tab-nav-btn" data-tour="phone-back" aria-label={inCall ? t("voice:minimize") : t("back")}
+          onClick={() => {
+            // During the voice tour this is the highlighted minimize control.
+            // The hardware back gesture still dismisses the spotlight first.
+            if (inCall && !useSpotlightStore.getState().tour && hasBackLayer()) handleBack();
+            else if (panel.activeTabId) backFromMobileTab(panel.activeTabId);
+          }}>
+          <svg className="phone-back-icon" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d={inCall ? "m5 9 7 7 7-7" : "m15 5-7 7 7 7"} />
+          </svg>
+        </button>
+      )}
+      {isMobile && !phone && (
         <button
           className="panel-tab-nav-btn"
           onClick={leftDrawerOpen ? closeLeftDrawer : openLeftDrawer}
@@ -131,10 +149,10 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
         </button>
       )}
 
-      {isMobile && <MobileTitle tab={panel.tabs.find((tab) => tab.id === panel.activeTabId)} />}
+      {isMobile && <MobileTitle tab={active} />}
 
       {/* Mobile-only: members drawer toggle. Not in a DM, which has no server members. */}
-      {isMobile && panel.tabs.find((tab) => tab.id === panel.activeTabId)?.type !== "dm" && (
+      {isMobile && active?.type !== "dm" && active?.type !== "p2p" && (
         <button
           className="panel-tab-nav-btn"
           onClick={rightDrawerOpen ? closeRightDrawer : openRightDrawer}
@@ -271,7 +289,16 @@ function MobileTitle({ tab }: { tab: Tab | undefined }) {
   const otherUser = useDMStore((s) =>
     tab?.type === "dm" ? s.channels.find((c) => c.id === tab.channelId)?.other_user : undefined
   );
+  const phone = useUIStore((s) => s.singleConversation);
   if (!tab) return <span className="panel-tab-title" />;
+  if (phone && (tab.type === "voice" || tab.type === "screen")) {
+    return <span className="panel-tab-title">
+      <span className="ocb-info">
+        <span className="panel-tab-title-label" dir="auto">{tab.label}</span>
+        <span className="ocb-status"><RoomStatus channelId={tab.channelId} /></span>
+      </span>
+    </span>;
+  }
   return (
     <span className="panel-tab-title">
       {otherUser ? (
@@ -285,7 +312,10 @@ function MobileTitle({ tab }: { tab: Tab | undefined }) {
           {tab.type === "screen" && "\uD83D\uDDA5"}
         </span>
       )}
-      <span className="panel-tab-title-label">{tab.label}</span>
+      {tab.type === "dm" || tab.type === "text" ? (
+        <SharedContentButton key={tab.id} mobile mode={tab.type} channelId={tab.channelId}
+          serverId={tab.serverInfo?.serverId} name={tab.label} />
+      ) : <span className="panel-tab-title-label">{tab.label}</span>}
     </span>
   );
 }

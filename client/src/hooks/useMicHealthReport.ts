@@ -6,7 +6,8 @@
  * in voice; leaving voice unmounts it, which closes an open episode as "left_voice".
  */
 
-import { useCallback, useEffect, useRef } from "react";
+import { effectiveInputMode } from "../audio/voiceInputMode";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { App } from "@capacitor/app";
 import { ConnectionState, RoomEvent, Track, TrackEvent } from "livekit-client";
 import type { LocalAudioTrack, LocalTrackPublication, Participant, Room, TrackPublication } from "livekit-client";
@@ -56,9 +57,9 @@ export function micAfterPermissionChange(wanted: boolean, permissions: PublishPe
 }
 
 export function currentMicIntent(permissions?: PublishPermission): MicIntent {
-  const { isMuted, isServerMuted, inputMode } = useVoiceStore.getState();
-  if (isMuted || isServerMuted || !mayPublishMic(permissions)) return "off";
-  return inputMode === "push_to_talk" ? "ptt" : "live";
+  const state = useVoiceStore.getState();
+  if (state.isMuted || state.isServerMuted || !mayPublishMic(permissions)) return "off";
+  return effectiveInputMode(state) === "push_to_talk" ? "ptt" : "live";
 }
 
 export type MicProbe = {
@@ -144,9 +145,11 @@ export function useMicHealthReport(
 ): (e: MicTrailEvent) => void {
   const trackerRef = useRef<MicHealthTracker | null>(null);
   const getProcessorRef = useRef(getProcessor);
-  getProcessorRef.current = getProcessor;
   const getKindRef = useRef(getProcessorKind);
-  getKindRef.current = getProcessorKind;
+  useLayoutEffect(() => {
+    getProcessorRef.current = getProcessor;
+    getKindRef.current = getProcessorKind;
+  }, [getProcessor, getProcessorKind]);
 
   useEffect(() => {
     const platform = micPlatform();

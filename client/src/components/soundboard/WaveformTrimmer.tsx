@@ -3,7 +3,7 @@
  * Decodes audio via Web Audio API, renders amplitude bars, enforces max duration.
  */
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 type Props = {
   fileUrl: string;
   totalDurationMs: number;
@@ -32,40 +32,43 @@ function WaveformTrimmer({
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const peaksRef = useRef<number[]>([]);
+  const [decoded, setDecoded] = useState<{ url: string; data: Float32Array } | null>(null);
   const [containerWidth, setContainerWidth] = useState(0);
   const draggingRef = useRef<"start" | "end" | "region" | null>(null);
   const dragOffsetRef = useRef(0);
 
-  // Decode audio and compute peaks
+  // Decode once per file. Resizing only changes how the samples are grouped.
   useEffect(() => {
+    const controller = new AbortController();
     const ctx = new AudioContext();
-    fetch(fileUrl)
+    fetch(fileUrl, { signal: controller.signal })
       .then((r) => r.arrayBuffer())
       .then((buf) => ctx.decodeAudioData(buf))
-      .then((audioBuffer) => {
-        const data = audioBuffer.getChannelData(0);
-        const barCount = Math.floor(containerWidth / (BAR_WIDTH + BAR_GAP)) || 100;
-        const blockSize = Math.floor(data.length / barCount);
-        const peaks: number[] = [];
-        for (let i = 0; i < barCount; i++) {
-          let sum = 0;
-          const start = i * blockSize;
-          for (let j = start; j < start + blockSize && j < data.length; j++) {
-            sum += Math.abs(data[j]);
-          }
-          peaks.push(sum / blockSize);
-        }
-        // Normalize
-        const max = Math.max(...peaks, 0.01);
-        peaksRef.current = peaks.map((p) => p / max);
-        drawWaveform();
-        ctx.close();
+      .then((audio) => {
+        if (!controller.signal.aborted) setDecoded({ url: fileUrl, data: audio.getChannelData(0) });
       })
       .catch(() => {
-        ctx.close();
-      });
-  }, [fileUrl, containerWidth]);
+        // Playback and trimming still work without a waveform.
+      })
+      .finally(() => ctx.close());
+    return () => controller.abort();
+  }, [fileUrl]);
+
+  const peaks = useMemo(() => {
+    if (!containerWidth || decoded?.url !== fileUrl) return [];
+    const { data } = decoded;
+    const count = Math.max(1, Math.floor(containerWidth / (BAR_WIDTH + BAR_GAP)));
+    const values: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const start = Math.floor(i * data.length / count);
+      const end = Math.floor((i + 1) * data.length / count);
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += Math.abs(data[j]);
+      values.push(sum / Math.max(1, end - start));
+    }
+    const max = Math.max(...values, 0.01);
+    return values.map((value) => value / max);
+  }, [decoded, fileUrl, containerWidth]);
 
   // Observe container resize
   useEffect(() => {
@@ -81,11 +84,6 @@ function WaveformTrimmer({
     return () => ro.disconnect();
   }, []);
 
-  // Redraw on trim change
-  useEffect(() => {
-    drawWaveform();
-  }, [trimStart, trimEnd, containerWidth]);
-
   const msToX = useCallback(
     (ms: number) => (ms / totalDurationMs) * containerWidth,
     [totalDurationMs, containerWidth]
@@ -95,7 +93,7 @@ function WaveformTrimmer({
     [totalDurationMs, containerWidth]
   );
 
-  const drawWaveform = useCallback(() => {
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || containerWidth === 0) return;
 
@@ -104,13 +102,18 @@ function WaveformTrimmer({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const peaks = peaksRef.current;
     if (peaks.length === 0) return;
 
     const startX = msToX(trimStart);
     const endX = msToX(trimEnd);
 
     ctx.clearRect(0, 0, containerWidth, CANVAS_HEIGHT);
+
+    const style = getComputedStyle(canvas);
+    const accent = style.getPropertyValue("--primary").trim();
+    const inactive = style.getPropertyValue("--b2").trim();
+    const shade = style.getPropertyValue("--waveform-shade").trim();
+    const handle = style.getPropertyValue("--t0").trim();
 
     // Draw bars
     const step = BAR_WIDTH + BAR_GAP;
@@ -120,29 +123,23 @@ function WaveformTrimmer({
       const y = (CANVAS_HEIGHT - h) / 2;
 
       const inRegion = x >= startX && x <= endX;
-      const accentColor = getComputedStyle(canvas).getPropertyValue("--accent").trim() || "#7c5cfc";
-      ctx.fillStyle = inRegion ? accentColor : "rgba(255,255,255,0.15)";
+      ctx.fillStyle = inRegion ? accent : inactive;
       ctx.fillRect(x, y, BAR_WIDTH, h);
     }
 
     // Dimmed regions outside trim
-    ctx.fillStyle = "rgba(0,0,0,0.4)";
+    ctx.fillStyle = shade;
     ctx.fillRect(0, 0, startX, CANVAS_HEIGHT);
     ctx.fillRect(endX, 0, containerWidth - endX, CANVAS_HEIGHT);
 
-    // Handles
-    drawHandle(ctx, startX, "#fff");
-    drawHandle(ctx, endX, "#fff");
-  }, [containerWidth, trimStart, trimEnd, msToX]);
-
-  function drawHandle(ctx: CanvasRenderingContext2D, x: number, color: string) {
-    ctx.fillStyle = color;
-    ctx.fillRect(x - HANDLE_WIDTH / 2, 0, HANDLE_WIDTH, CANVAS_HEIGHT);
-    // Grip lines
-    ctx.fillStyle = "rgba(0,0,0,0.4)";
-    ctx.fillRect(x - 1, 8, 1, CANVAS_HEIGHT - 16);
-    ctx.fillRect(x + 1, 8, 1, CANVAS_HEIGHT - 16);
-  }
+    for (const x of [startX, endX]) {
+      ctx.fillStyle = handle;
+      ctx.fillRect(x - HANDLE_WIDTH / 2, 0, HANDLE_WIDTH, CANVAS_HEIGHT);
+      ctx.fillStyle = shade;
+      ctx.fillRect(x - 1, 8, 1, CANVAS_HEIGHT - 16);
+      ctx.fillRect(x + 1, 8, 1, CANVAS_HEIGHT - 16);
+    }
+  }, [peaks, containerWidth, trimStart, trimEnd, msToX]);
 
   const handlePointerDown = (e: React.PointerEvent) => {
     const rect = containerRef.current?.getBoundingClientRect();

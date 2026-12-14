@@ -16,6 +16,7 @@ type MemberState = {
   membersByServer: Record<string, MemberWithRoles[]>;
   onlineUserIds: Set<string>;
   loadingServers: Set<string>;
+  requests: Record<string, symbol>;
 
   // ─── Selectors ───
   /** Get members for a specific server (returns stable empty array if not loaded) */
@@ -53,13 +54,11 @@ type MemberState = {
 /** Stable empty ref for selectors */
 const EMPTY_MEMBERS: MemberWithRoles[] = [];
 
-/** Tracks in-flight fetches to prevent duplicate requests */
-const fetchingServers = new Set<string>();
-
 export const useMemberStore = create<MemberState>((set, get) => ({
   membersByServer: {},
   onlineUserIds: new Set<string>(),
   loadingServers: new Set(),
+  requests: {},
 
   // ─── Selectors ───
 
@@ -72,16 +71,17 @@ export const useMemberStore = create<MemberState>((set, get) => ({
   fetchMembers: async (explicitServerId?) => {
     const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
     if (!serverId) return;
-    if (fetchingServers.has(serverId)) return;
+    if (get().loadingServers.has(serverId)) return;
 
-    fetchingServers.add(serverId);
+    const request = Symbol();
     set((state) => ({
       loadingServers: new Set([...state.loadingServers, serverId]),
+      requests: { ...state.requests, [serverId]: request },
     }));
 
     const res = await memberApi.getMembers(serverId);
 
-    fetchingServers.delete(serverId);
+    if (get().requests[serverId] !== request) return;
 
     if (res.data) {
       set((state) => {
@@ -257,7 +257,7 @@ export const useMemberStore = create<MemberState>((set, get) => ({
     return { ok: true };
   },
 
-  handleRoleCreate: (_serverId, _role) => {
+  handleRoleCreate: () => {
     // Handled by roleStore — member role assignment comes via member_update
   },
 
@@ -320,8 +320,13 @@ export const useMemberStore = create<MemberState>((set, get) => ({
 
   clearServer: (serverId) => {
     set((state) => {
-      const { [serverId]: _, ...rest } = state.membersByServer;
-      return { membersByServer: rest };
+      const requests = { ...state.requests };
+      const loadingServers = new Set(state.loadingServers);
+      delete requests[serverId];
+      loadingServers.delete(serverId);
+      const rest = { ...state.membersByServer };
+      delete rest[serverId];
+      return { membersByServer: rest, requests, loadingServers };
     });
     useVoiceModerationStore.getState().clearServer(serverId);
   },

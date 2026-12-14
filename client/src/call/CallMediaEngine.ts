@@ -31,6 +31,8 @@ export type CallEngineEvents = {
   onIceRestartNeeded(): void;
   /** Screen sharing stopped outside the app's controls (the browser's own stop button). */
   onScreenShareEnded(): void;
+  /** Mirror transport state in the call UI without owning recovery. */
+  onConnectionState?(state: RecoveryConnectionState): void;
   /** Recovery is exhausted — the call cannot be saved and must end. */
   onConnectionLost(): void;
   /** The peer said goodbye over the media path; faster than the server, and it works while the

@@ -8,6 +8,7 @@ import { useMessageStore } from "../../stores/messageStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useAuthStore } from "../../stores/authStore";
+import { isAppInForeground } from "../../stores/appFocusStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { usePinStore } from "../../stores/pinStore";
@@ -65,7 +66,7 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
       useChannelStore.getState().handleChannelUpdate(msg.d as Channel);
       return true;
     case "channel_delete":
-      useChannelStore.getState().handleChannelDelete((msg.d as { id: string }).id);
+      useChannelStore.getState().handleChannelDelete((msg.d as { id: string }).id, msg.server_id);
       return true;
     case "channel_reorder":
       useChannelStore.getState().refreshServerChannels(msg.server_id);
@@ -98,7 +99,7 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
 
           if (payload?.content) {
             keyStorage.cacheDecryptedMessage({
-              messageId: message.id, channelId: message.channel_id, dmChannelId: null,
+              senderId: message.user_id, messageId: message.id, channelId: message.channel_id, dmChannelId: null,
               content: payload.content, timestamp: new Date(message.created_at).getTime(),
             }).catch(() => {});
           }
@@ -128,10 +129,11 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
       const panel = uiState.panels[uiState.activePanelId];
       const activeTab = panel?.tabs.find((t) => t.id === panel.activeTabId);
       const isViewingThisChannel =
-        activeTab?.type === "text" && activeTab?.channelId === message.channel_id;
+        activeTab?.type === "text" && activeTab.channelId === message.channel_id &&
+        (!uiState.singleConversation || isAppInForeground());
 
       if (isViewingThisChannel) {
-        useReadStateStore.getState().markAsRead(message.channel_id, message.id);
+        if (!uiState.singleConversation) useReadStateStore.getState().markAsRead(message.channel_id, message.id);
       } else {
         // Blocked author: stored (collapsed in the list) but never raises unread, sound, or flash.
         if (useBlockStore.getState().isBlocked(message.user_id)) return true;
@@ -159,7 +161,7 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
 
           if (payload?.content) {
             keyStorage.cacheDecryptedMessage({
-              messageId: updatedMsg.id, channelId: updatedMsg.channel_id, dmChannelId: null,
+              senderId: updatedMsg.user_id, messageId: updatedMsg.id, channelId: updatedMsg.channel_id, dmChannelId: null,
               content: payload.content, timestamp: new Date(updatedMsg.created_at).getTime(),
             }).catch(() => {});
           }
@@ -188,6 +190,7 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
       }
 
       useMessageStore.getState().handleMessageDelete(delData);
+      void keyStorage.removeCachedMessage(delData.id).catch(() => console.warn("[chat] Failed to evict deleted message"));
       return true;
     }
 
@@ -221,7 +224,8 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
           const uiState = useUIStore.getState();
           const panel = uiState.panels[uiState.activePanelId];
           const activeTab = panel?.tabs.find((tab) => tab.id === panel.activeTabId);
-          const isViewingChannel = activeTab?.type === "text" && activeTab?.channelId === reactionData.channel_id;
+          const isViewingChannel = activeTab?.type === "text" && activeTab.channelId === reactionData.channel_id &&
+            (!uiState.singleConversation || isAppInForeground());
           if (!isViewingChannel) {
             useReadStateStore.getState().incrementUnread(reactionData.channel_id);
             playNotificationSound();

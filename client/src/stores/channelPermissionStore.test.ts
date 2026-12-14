@@ -14,6 +14,18 @@ beforeEach(() => {
 });
 
 describe("fetching channel overrides", () => {
+  it("keeps live permission changes when an older snapshot arrives", async () => {
+    const old = { channel_id: "c1", role_id: "r1", allow: 1, deny: 0 };
+    const revoked = { ...old, allow: 0, deny: 1 };
+    api.getOverrides.mockResolvedValue({ data: [old, { ...old, role_id: "r2" }] });
+    const store = useChannelPermissionStore.getState();
+    const request = store.fetchOverrides("c1");
+    store.handleOverrideUpdate(revoked);
+    store.handleOverrideDelete("c1", "r2");
+    await request;
+    expect(store.getOverrides("c1")).toEqual([revoked]);
+  });
+
   it("does not repeat a fetch still in flight", async () => {
     let answer: (v: unknown) => void = () => {};
     api.getOverrides.mockReturnValue(new Promise((resolve) => (answer = resolve)));

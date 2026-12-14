@@ -11,6 +11,7 @@ vi.mock("../utils/orientation", () => ({ enterLandscape: vi.fn(async () => {}), 
 vi.mock("../utils/constants", () => ({ isCapacitor: () => false }));
 
 import { useCinemaMode } from "./useCinemaMode";
+import { handleBack, pushBackHandler, BackPriority } from "../utils/backStack";
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -41,4 +42,20 @@ describe("cinema mode and the status bar", () => {
 
     expect(h.showStatusBar).not.toHaveBeenCalled();
   });
+});
+
+it("consumes back before the underlying room can minimize", () => {
+  const minimize = vi.fn();
+  const remove = pushBackHandler(minimize, BackPriority.Page);
+  try {
+    const { result } = renderHook(() => useCinemaMode({ current: null }));
+    act(() => result.current.enter());
+    act(() => { handleBack(); });
+    expect(result.current.isCinema).toBe(false);
+    expect(minimize).not.toHaveBeenCalled();
+    act(() => { handleBack(); });
+    expect(minimize).toHaveBeenCalledOnce();
+  } finally {
+    remove();
+  }
 });

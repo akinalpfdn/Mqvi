@@ -366,6 +366,18 @@ func (a *fileSignerAdapter) SignURLPtr(fileURL *string) *string {
 
 // runStartupCleanup handles one-time DB cleanup and seeding at boot.
 func runStartupCleanup(db *database.DB, repos *Repositories, cfg *config.Config, encryptionKey []byte) {
+	// Voice session identities are local to this process. Hold the same boundary on retry.
+	cutoff := time.Now().UnixNano()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	for attempt := 1; attempt <= 3 && ctx.Err() == nil; attempt++ {
+		if err := repos.VoiceMessage.RecoverBefore(ctx, cutoff); err != nil {
+			log.Printf("[main] voice chat recovery attempt %d: %v", attempt, err)
+			continue
+		}
+		break
+	}
+	cancel()
+
 	// Fix empty-ID LiveKit instances
 	{
 		var emptyLK int

@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext } from "react";
 import type { UserStatus } from "../types";
 
 type ChatCommandActions = {
@@ -9,19 +9,7 @@ type ChatCommandActions = {
 
 const ChatCommandActionsContext = createContext<ChatCommandActions | null>(null);
 
-export function ChatCommandActionsProvider({
-  value,
-  children,
-}: {
-  value: ChatCommandActions;
-  children: ReactNode;
-}) {
-  return (
-    <ChatCommandActionsContext.Provider value={value}>
-      {children}
-    </ChatCommandActionsContext.Provider>
-  );
-}
+export const ChatCommandActionsProvider = ChatCommandActionsContext.Provider;
 
 export function useChatCommandActions(): ChatCommandActions {
   const value = useContext(ChatCommandActionsContext);

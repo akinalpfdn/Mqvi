@@ -1,7 +1,8 @@
 /** AdminFeedbackList — Platform admin feedback ticket datagrid + detail view. */
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useMemo, useReducer, useState, useCallback, useRef } from "react";
 
+import { useMinuteClock } from "../../hooks/useMinuteClock";
 import { useTranslation } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
 import { useSettingsBadgeStore } from "../../stores/settingsBadgeStore";
@@ -45,6 +46,7 @@ function parseUTC(iso: string): number {
 }
 
 function AdminFeedbackList() {
+  const now = useMinuteClock();
   const { t } = useTranslation("settings");
   const addToast = useToastStore((s) => s.addToast);
   const openAttachment = useAttachmentViewer();
@@ -53,7 +55,7 @@ function AdminFeedbackList() {
 
   const [tickets, setTickets] = useState<FeedbackTicket[]>([]);
   const [total, setTotal] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
+  const [revision, refresh] = useReducer((value: number) => value + 1, 0);
 
   // ─── Filters / sort / paging ───
   const [statusFilter, setStatusFilter] = useState<string[]>([]);
@@ -80,33 +82,29 @@ function AdminFeedbackList() {
     dragHandlers: replyDragHandlers,
   } = useImageAttach(setReplyFiles, MAX_REPLY_FILES, onReplyLimit, isFeedbackAttachment);
 
-  const fetchTickets = useCallback(async () => {
-    setIsLoading(true);
-    const res = await adminListFeedbackTickets({
-      statuses: statusFilter,
-      types: typeFilter,
-      sort: sortKey,
-      dir: sortDir,
-      limit: pageSize,
-      offset: page * pageSize,
+  const query = useMemo(() => ({
+    statuses: statusFilter, types: typeFilter, sort: sortKey, dir: sortDir,
+    limit: pageSize, offset: page * pageSize,
+  }), [statusFilter, typeFilter, sortKey, sortDir, page, pageSize]);
+  const [loaded, setLoaded] = useState<{ query: typeof query; revision: number }>();
+  const isLoading = loaded?.query !== query || loaded.revision !== revision;
+
+  useEffect(() => {
+    let current = true;
+    adminListFeedbackTickets(query).then((res) => {
+      if (!current) return;
+      if (res.success && res.data) {
+        setTickets(res.data.tickets ?? []);
+        setTotal(res.data.total);
+      } else {
+        setTickets([]);
+        setTotal(0);
+        addToast("error", res.error ?? t("feedbackLoadError"));
+      }
+      setLoaded({ query, revision });
     });
-    if (res.success && res.data) {
-      setTickets(res.data.tickets ?? []);
-      setTotal(res.data.total);
-    } else {
-      addToast("error", res.error ?? t("feedbackLoadError"));
-    }
-    setIsLoading(false);
-  }, [statusFilter, typeFilter, sortKey, sortDir, page, pageSize, addToast, t]);
-
-  useEffect(() => {
-    fetchTickets();
-  }, [fetchTickets]);
-
-  // Any filter/sort/page-size change resets to the first page.
-  useEffect(() => {
-    setPage(0);
-  }, [statusFilter, typeFilter, sortKey, sortDir, pageSize]);
+    return () => { current = false; };
+  }, [query, revision, addToast, t]);
 
   // Clear the admin "new feedback" nav dot once this panel is viewed.
   const clearFeedbackBadge = useSettingsBadgeStore((s) => s.clearFeedback);
@@ -115,6 +113,7 @@ function AdminFeedbackList() {
   }, [clearFeedbackBadge]);
 
   function handleSort(key: SortKey) {
+    setPage(0);
     if (sortKey === key) {
       setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
     } else {
@@ -162,7 +161,7 @@ function AdminFeedbackList() {
     if (res.success) {
       setActiveTicket((prev) => (prev ? { ...prev, status: newStatus as FeedbackStatus } : null));
       addToast("success", t("adminFeedbackStatusUpdated"));
-      fetchTickets();
+      refresh();
     } else {
       addToast("error", res.error ?? t("adminFeedbackStatusError"));
     }
@@ -174,7 +173,7 @@ function AdminFeedbackList() {
     setReplyContent("");
     setReplyFiles([]);
     // Resync so the just-opened ticket's unread dot clears from the grid.
-    fetchTickets();
+    refresh();
   };
 
   // ─── Date helpers ───
@@ -200,7 +199,7 @@ function AdminFeedbackList() {
 
   function formatRelative(iso: string) {
     try {
-      const diff = Date.now() - parseUTC(iso);
+      const diff = now - parseUTC(iso);
       const mins = Math.floor(diff / 60000);
       if (mins < 1) return t("feedbackJustNow");
       if (mins < 60) return `${mins}m`;
@@ -395,13 +394,19 @@ function AdminFeedbackList() {
           label={t("feedbackFilterStatus")}
           options={statusOptions}
           selected={statusFilter}
-          onChange={setStatusFilter}
+          onChange={(value) => {
+          setStatusFilter(value);
+          setPage(0);
+        }}
         />
         <FilterDropdown
           label={t("feedbackFilterType")}
           options={typeOptions}
           selected={typeFilter}
-          onChange={setTypeFilter}
+          onChange={(value) => {
+          setTypeFilter(value);
+          setPage(0);
+        }}
         />
         <span className="admin-feedback-count">{total}</span>
       </div>
@@ -460,7 +465,10 @@ function AdminFeedbackList() {
         total={total}
         pageSize={pageSize}
         onPageChange={setPage}
-        onPageSizeChange={setPageSize}
+        onPageSizeChange={(value) => {
+          setPageSize(value);
+          setPage(0);
+        }}
       />
     </div>
   );

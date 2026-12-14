@@ -1,259 +1,35 @@
-/** DMSearchPanel — DM message search panel. Same pattern as channel SearchPanel. */
-
-import { useState, useCallback, useRef, useEffect } from "react";
-import { useTranslation } from "react-i18next";
+import { useCallback, useState } from "react";
+import { useAuthStore } from "../../stores/authStore";
 import { useDMStore } from "../../stores/dmStore";
-import { useE2EEStore } from "../../stores/e2eeStore";
 import { searchCachedDMMessages } from "../../crypto/keyStorage";
-import { useBackHandler } from "../../hooks/useBackHandler";
-import Avatar from "../shared/Avatar";
-import UserAvatarButton from "../shared/UserAvatarButton";
-import { authorDisplayName, authorAvatarURL } from "../../utils/deletedUser";
-import type { DMMessage } from "../../types";
+import MessageSearch from "../chat/MessageSearch";
 
-/** Debounce delay (ms) */
-const DEBOUNCE_MS = 300;
-
-/** Results per page */
-const LIMIT = 25;
+function heldMessages(id: string) {
+  return useDMStore.getState().messagesByChannel[id];
+}
 
 type DMSearchPanelProps = {
   channelId: string;
+  initialQuery?: string;
   onClose: () => void;
 };
 
-type SearchState = {
-  messages: DMMessage[];
-  totalCount: number;
-} | null;
+function DMSearchPanel(props: DMSearchPanelProps) {
+  const owner = useAuthStore((s) => s.user?.id);
+  const encrypted = useDMStore((s) => s.channels.find((c) => c.id === props.channelId)?.e2ee_enabled);
+  // A new account, conversation or encryption policy must not inherit the query.
+  const scope = JSON.stringify([owner, props.channelId, encrypted]);
+  const [initialScope] = useState(scope);
+  const search = useDMStore((s) => s.searchMessages);
+  const select = useDMStore((s) => s.setScrollToMessageId);
+  const searchRemote = useCallback(async (term: string, limit: number, offset: number) => {
+    if (useDMStore.getState().channels.find((c) => c.id === props.channelId)?.e2ee_enabled !== false) return null;
+    return search(props.channelId, term, limit, offset);
+  }, [props.channelId, search]);
 
-function DMSearchPanel({ channelId, onClose }: DMSearchPanelProps) {
-  const { t } = useTranslation("chat");
-  const { t: tE2ee } = useTranslation("e2ee");
-  useBackHandler(onClose);
-  const isE2EEReady = useE2EEStore((s) => s.initStatus === "ready");
-  const searchMessages = useDMStore((s) => s.searchMessages);
-  const setScrollToMessageId = useDMStore((s) => s.setScrollToMessageId);
-  // E2EE is per-channel (toggleable). Only route through the IndexedDB cache
-  // when THIS channel is encrypted — plaintext channels can use server FTS5.
-  const channelE2eeEnabled = useDMStore((s) =>
-    s.channels.find((c) => c.id === channelId)?.e2ee_enabled ?? false
-  );
-  const useLocalSearch = channelE2eeEnabled && isE2EEReady;
-
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<SearchState>(null);
-  const [isSearching, setIsSearching] = useState(false);
-  const [offset, setOffset] = useState(0);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  // Auto-focus input on mount
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
-
-  const doSearch = useCallback(
-    async (searchQuery: string, searchOffset: number) => {
-      if (searchQuery.trim().length < 1) {
-        setResults(null);
-        return;
-      }
-
-      setIsSearching(true);
-
-      // E2EE active — client-side IndexedDB search
-      if (useLocalSearch) {
-        try {
-          const cached = await searchCachedDMMessages(channelId, searchQuery.trim());
-          const total = cached.length;
-          const paged = cached
-            .sort((a, b) => b.timestamp - a.timestamp)
-            .slice(searchOffset, searchOffset + LIMIT);
-
-          // CachedDecryptedMessage -> DMMessage minimal format
-          const messages: DMMessage[] = paged.map((c) => ({
-            id: c.messageId,
-            dm_channel_id: channelId,
-            user_id: "",
-            content: c.content,
-            created_at: new Date(c.timestamp).toISOString(),
-            edited_at: null,
-            is_pinned: false,
-            attachments: [],
-            reactions: [],
-            reply_to_id: null,
-            referenced_message: null,
-            author: { id: "", username: "", display_name: null, avatar_url: null, status: "offline" as const, custom_status: null, email: null, language: "en", is_platform_admin: false, has_seen_download_prompt: false, has_seen_welcome: false, dm_privacy: "message_request" as const, created_at: "" },
-            encryption_version: 1,
-          }));
-
-          setResults({ messages, totalCount: total });
-        } catch {
-          setResults({ messages: [], totalCount: 0 });
-        }
-        setIsSearching(false);
-        return;
-      }
-
-      // Plaintext — server-side FTS5 search
-      const result = await searchMessages(channelId, searchQuery.trim(), LIMIT, searchOffset);
-      setResults({
-        messages: result.messages,
-        totalCount: result.total_count,
-      });
-      setIsSearching(false);
-    },
-    [channelId, searchMessages, useLocalSearch]
-  );
-
-  /** Debounced search on input change */
-  function handleInputChange(value: string) {
-    setQuery(value);
-    setOffset(0);
-
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-
-    debounceRef.current = setTimeout(() => {
-      doSearch(value, 0);
-    }, DEBOUNCE_MS);
-  }
-
-  /** Next page */
-  function handleNextPage() {
-    const newOffset = offset + LIMIT;
-    setOffset(newOffset);
-    doSearch(query, newOffset);
-  }
-
-  /** Previous page */
-  function handlePrevPage() {
-    const newOffset = Math.max(0, offset - LIMIT);
-    setOffset(newOffset);
-    doSearch(query, newOffset);
-  }
-
-  /** Scroll to message on result click */
-  function handleSelectResult(msg: DMMessage) {
-    setScrollToMessageId(msg.id);
-    onClose();
-  }
-
-  /** Format timestamp */
-  function formatDate(dateStr: string): string {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString([], {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  }
-
-  const totalPages = results ? Math.ceil(results.totalCount / LIMIT) : 0;
-  const currentPage = Math.floor(offset / LIMIT) + 1;
-
-  return (
-    <div className="search-panel">
-      {/* Header */}
-      <div className="search-header">
-        <span className="search-header-title">{t("searchMessages")}</span>
-        <button onClick={onClose} className="search-close">
-          <svg style={{ width: 16, height: 16 }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
-      </div>
-
-      {/* Search input */}
-      <div className="search-input-wrap">
-        <svg className="search-input-icon" style={{ width: 14, height: 14 }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-        </svg>
-        <input
-          ref={inputRef}
-          type="text"
-          value={query}
-          onChange={(e) => handleInputChange(e.target.value)}
-          placeholder={t("searchPlaceholder")}
-          className="search-input"
-        />
-      </div>
-
-      {/* E2EE client-side search note — only when THIS channel is encrypted */}
-      {useLocalSearch && (
-        <p className="search-e2ee-note">{tE2ee("clientSearchNote")}</p>
-      )}
-
-      {/* Results */}
-      <div className="search-results">
-        {isSearching ? (
-          <p className="search-empty">{t("searching")}</p>
-        ) : !results ? (
-          <p className="search-empty">{t("searchHint")}</p>
-        ) : results.messages.length === 0 ? (
-          <p className="search-empty">{t("noSearchResults")}</p>
-        ) : (
-          <>
-            <p className="search-count">
-              {t("searchResultCount", { count: results.totalCount })}
-            </p>
-            {results.messages.map((msg) => {
-              const displayName = authorDisplayName(msg.author);
-              const avatarUrl = authorAvatarURL(msg.author);
-
-              return (
-                <div
-                  key={msg.id}
-                  className="search-result-item"
-                  onClick={() => handleSelectResult(msg)}
-                >
-                  <div className="search-result-header">
-                    <UserAvatarButton user={msg.author} label={displayName}>
-                      <Avatar
-                        name={displayName}
-                        avatarUrl={avatarUrl}
-                        size={18}
-                      />
-                    </UserAvatarButton>
-                    <span className="search-result-author">{displayName}</span>
-                    <span className="search-result-time">{formatDate(msg.created_at)}</span>
-                  </div>
-                  <div className="search-result-content">
-                    {msg.content ?? ""}
-                  </div>
-                </div>
-              );
-            })}
-
-            {/* Pagination */}
-            {totalPages > 1 && (
-              <div className="search-pagination">
-                <button
-                  onClick={handlePrevPage}
-                  disabled={currentPage <= 1}
-                  className="search-page-btn"
-                >
-                  {t("searchPrev")}
-                </button>
-                <span className="search-page-info">
-                  {currentPage} / {totalPages}
-                </span>
-                <button
-                  onClick={handleNextPage}
-                  disabled={currentPage >= totalPages}
-                  className="search-page-btn"
-                >
-                  {t("searchNext")}
-                </button>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  );
+  return <MessageSearch key={scope} {...props} initialQuery={scope === initialScope ? props.initialQuery : ""}
+    encrypted={owner ? encrypted : undefined} searchRemote={searchRemote} searchLocal={searchCachedDMMessages}
+    heldMessages={heldMessages} onSelect={select} />;
 }
 
 export default DMSearchPanel;

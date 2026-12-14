@@ -30,7 +30,6 @@ const RELEASE_WINDOW_MS = 5_000;
  * them, until they have passed, a new touch begins, or the window runs out.
  */
 function swallowReleaseMouseEvents(): void {
-  let timer: ReturnType<typeof setTimeout> | undefined;
   const disarm = () => {
     clearTimeout(timer);
     for (const type of RELEASE_MOUSE_EVENTS) document.removeEventListener(type, swallow, true);
@@ -44,7 +43,7 @@ function swallowReleaseMouseEvents(): void {
   for (const type of RELEASE_MOUSE_EVENTS) document.addEventListener(type, swallow, true);
   // A new touch is a new gesture: tapping an item of the menu just opened must reach it.
   document.addEventListener("touchstart", disarm, true);
-  timer = setTimeout(disarm, RELEASE_WINDOW_MS);
+  const timer = setTimeout(disarm, RELEASE_WINDOW_MS);
 }
 
 export function useLongPressContextMenu(): TouchHandlers {

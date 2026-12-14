@@ -1,148 +1,89 @@
-/**
- * VoiceChatProvider — Maps voiceMessageStore + voiceMessages API to ChatContext,
- * so the existing Message/MessageInput/MessageList components can render the
- * ephemeral voice channel chat without duplicating UI.
- *
- * Voice chat has no reactions/replies/pins/mentions/typing — those context
- * actions are stubbed as no-ops and gated off in shared components via
- * `mode === "voice"`.
- */
-
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChatContext, type ChatContextValue, type ChatMessage } from "../../hooks/useChatContext";
-import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
-import { listVoiceMessages } from "../../api/voiceMessages";
+/** Adapt the current voice session to the shared chat, without persistent drafts, pins or outbox. */
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { ChatContext, TypingProvider, type ChatContextValue, type ChatMessage } from "../../hooks/useChatContext";
+import { loadVoiceHistory, useVoiceMessageStore, voiceChatMessage } from "../../stores/voiceMessageStore";
+import { usePhoneReply } from "../../hooks/usePhoneReply";
+import { useVoiceStore } from "../../stores/voiceStore";
+import { useMemberStore } from "../../stores/memberStore";
+import { useMessageStore } from "../../stores/messageStore";
+import { useToastStore } from "../../stores/toastStore";
 import type { MemberWithRoles, VoiceMessage } from "../../types";
-import type { UploadOptions } from "../../api/client";
 
 const EMPTY_VOICE: VoiceMessage[] = [];
 const EMPTY_MEMBERS: MemberWithRoles[] = [];
+const EMPTY_TYPING: string[] = [];
 
-type Props = {
-  channelId: string;
-  channelName: string;
-  children: ReactNode;
-};
+type Props = { channelId: string; channelName: string; children: ReactNode };
 
-function VoiceChatProvider({ channelId, channelName, children }: Props) {
-  const rawMessages = useVoiceMessageStore(
-    (s) => s.messagesByChannel[channelId] ?? EMPTY_VOICE,
-  );
-  const setForChannel = useVoiceMessageStore((s) => s.setForChannel);
-  const send = useVoiceMessageStore((s) => s.send);
-  const edit = useVoiceMessageStore((s) => s.edit);
-  const del = useVoiceMessageStore((s) => s.del);
-
-  // Adapt VoiceMessage → ChatMessage shape with safe defaults for the fields
-  // shared components might read (reply/pin/reactions) — voice chat has none.
-  const messages = useMemo<ChatMessage[]>(
-    () =>
-      rawMessages.map((m) => ({
-        id: m.id,
-        user_id: m.user_id,
-        content: m.content,
-        edited_at: m.edited_at,
-        created_at: m.created_at,
-        reply_to_id: null,
-        is_pinned: false,
-        author: m.author,
-        attachments: (m.attachments ?? []).map((a) => ({
-          id: a.id,
-          filename: a.filename,
-          file_url: a.file_url,
-          file_size: a.file_size,
-          mime_type: a.mime_type,
-        })),
-        reactions: [],
-        referenced_message: null,
-      })),
-    [rawMessages],
-  );
-
-  const [isLoading, setIsLoading] = useState(true);
+export default function VoiceChatProvider({ channelId, channelName, children }: Props) {
+  const { t } = useTranslation("chat");
+  const raw = useVoiceMessageStore((s) => s.messagesByChannel[channelId] ?? EMPTY_VOICE);
+  const session = useVoiceMessageStore((s) => s.sessions[channelId]);
+  const serverId = useVoiceStore((s) => s.currentVoiceServerId ?? undefined);
+  const states = useVoiceStore((s) => s.voiceStates[channelId]);
+  const all = useMemberStore((s) => serverId ? s.membersByServer[serverId] : undefined);
+  const members = useMemo(() => {
+    if (!all || !states) return EMPTY_MEMBERS;
+    const ids = new Set(states.map((s) => s.user_id));
+    return all.filter((member) => ids.has(member.id));
+  }, [all, states]);
+  const typing = useMessageStore((s) => s.typingUsers[channelId] ?? EMPTY_TYPING);
+  const lastTyping = useRef(0);
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
+  const phoneReply = usePhoneReply("voice", channelId);
+  const [desktopReply, setDesktopReply] = useState<string | null>(null);
+  const draftReply = phoneReply?.reply;
+  const setPhoneReply = phoneReply?.select;
+  const [target, setTarget] = useState<string | null>(null);
+  const loading = !session?.ready && (!session || !!session.loading);
+  const messages = useMemo(() => raw.map(voiceChatMessage), [raw]);
 
-  // Initial load when channel changes.
-  useEffect(() => {
-    let cancelled = false;
-    setIsLoading(true);
-    listVoiceMessages(channelId).then((res) => {
-      if (cancelled) return;
-      if (res.success && res.data) {
-        setForChannel(channelId, res.data);
-      }
-      setIsLoading(false);
-    });
-    return () => { cancelled = true; };
-  }, [channelId, setForChannel]);
+  const failure = useCallback(() => useToastStore.getState().addToast("error", t("voiceChatFailed")), [t]);
+  const fetchOlderMessages = useCallback(async () => {
+    if (!await useVoiceMessageStore.getState().load(channelId, true)) failure();
+  }, [channelId, failure]);
 
-  const sendMessage = useCallback(
-    (content: string, files?: File[], _replyToId?: string, upload?: UploadOptions) =>
-      send(channelId, content, files, upload),
-    [channelId, send],
+  const jump = useCallback(async (id: string | null) => {
+    if (id && !setPhoneReply && !await loadVoiceHistory(channelId, id)) return;
+    setTarget(id);
+  }, [channelId, setPhoneReply]);
+
+  const toggleReaction = useCallback(async (id: string, emoji: string) => {
+    if (!await useVoiceMessageStore.getState().toggleReaction(channelId, id, emoji)) failure();
+  }, [channelId, failure]);
+
+  const selectReply = useCallback((msg: ChatMessage | null) => setDesktopReply(msg?.id ?? null), []);
+  const editMessage = useCallback((id: string, content: string) =>
+    useVoiceMessageStore.getState().edit(channelId, id, content), [channelId]);
+  const deleteMessage = useCallback((id: string) => useVoiceMessageStore.getState().del(channelId, id), [channelId]);
+  const value = useMemo<ChatContextValue>(() => ({
+    mode: "voice", channelId, channelName, serverId, members, messages, addFilesRef,
+    isLoading: loading, isLoadingMore: !loading && !!session?.loading, hasMore: !!session?.before,
+    replyingTo: setPhoneReply ? draftReply ?? null : messages.find((m) => m.id === desktopReply) ?? null,
+    setReplyingTo: setPhoneReply ?? selectReply,
+    scrollToMessageId: target, setScrollToMessageId: jump,
+    fetchOlderMessages, toggleReaction,
+    supportsRepliesAndReactions: !!session?.interactive,
+    sendMessage: async (content, files, reply, upload) => {
+      const ok = await useVoiceMessageStore.getState().send(channelId, content, files, upload, reply);
+      if (!ok && !upload?.signal?.aborted) useToastStore.getState().addToast("error", t("sendFailed"));
+      return ok;
+    },
+    editMessage, deleteMessage,
+    sendTyping: () => {
+      if (!session?.interactive || Date.now() - lastTyping.current < 3000) return;
+      lastTyping.current = Date.now();
+      useVoiceStore.getState()._wsSend?.("voice_typing", { channel_id: channelId });
+    },
+    sendsInBackground: false,
+    canSend: !!session?.ready, canManageMessages: !!session?.canManage, showRoleColors: true,
+  }), [channelId, channelName, serverId, members, messages, loading, session, draftReply, setPhoneReply, desktopReply, target, jump,
+    fetchOlderMessages, toggleReaction, t, editMessage, deleteMessage, selectReply]);
+
+  return (
+    <ChatContext.Provider value={value}>
+      <TypingProvider value={typing}>{children}</TypingProvider>
+    </ChatContext.Provider>
   );
-
-  const editMessage = useCallback(
-    (id: string, content: string) => edit(channelId, id, content),
-    [channelId, edit],
-  );
-
-  const deleteMessageAction = useCallback(
-    (id: string) => del(channelId, id),
-    [channelId, del],
-  );
-
-  const fetchMessages = useCallback(async () => {
-    const res = await listVoiceMessages(channelId);
-    if (res.success && res.data) {
-      setForChannel(channelId, res.data);
-    }
-  }, [channelId, setForChannel]);
-
-  const noopAsync = useCallback(async () => {}, []);
-  const noop = useCallback(() => {}, []);
-
-  const value: ChatContextValue = useMemo(
-    () => ({
-      mode: "voice" as const,
-      channelId,
-      channelName,
-      serverId: undefined,
-      messages,
-      isLoading,
-      isLoadingMore: false,
-      hasMore: false,
-      replyingTo: null,
-      scrollToMessageId: null,
-      sendMessage,
-      // Voice chat has no idempotent send to retry under, so it keeps sending in the foreground.
-      sendsInBackground: false,
-      retryPending: noop,
-      discardPending: noop,
-      editMessage,
-      deleteMessage: deleteMessageAction,
-      fetchMessages,
-      fetchOlderMessages: noopAsync,
-      toggleReaction: () => {},
-      setReplyingTo: () => {},
-      setScrollToMessageId: () => {},
-      sendTyping: () => {},
-      pinMessage: noopAsync,
-      unpinMessage: noopAsync,
-      isMessagePinned: () => false,
-      canSend: true,
-      canManageMessages: false,
-      showRoleColors: false,
-      members: EMPTY_MEMBERS,
-      addFilesRef,
-    }),
-    [
-      channelId, channelName, messages, isLoading,
-      sendMessage, editMessage, deleteMessageAction, fetchMessages, noopAsync, noop,
-    ],
-  );
-
-  return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
-
-export default VoiceChatProvider;

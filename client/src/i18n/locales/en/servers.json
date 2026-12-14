@@ -1,5 +1,9 @@
 {
   "servers": "Servers",
+  "viewChannels": "View channels",
+  "inVoice": "{{count}} in voice",
+  "retryChannels": "Couldn’t refresh channels. Try again",
+  "unreadMessages": "{{count}} unread messages",
   "myServers": "My Servers",
   "createServer": "Create Server",
   "joinServer": "Join Server",

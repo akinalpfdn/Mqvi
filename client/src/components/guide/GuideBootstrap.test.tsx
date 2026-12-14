@@ -24,6 +24,8 @@ vi.mock("../../stores/authStore", async () => {
   return { useAuthStore: store };
 });
 
+import { useUIStore } from "../../stores/uiStore";
+import { useMobileStore } from "../../stores/mobileStore";
 import GuideBootstrap from "./GuideBootstrap";
 import { useAuthStore } from "../../stores/authStore";
 import { useGuideStore } from "../../stores/guideStore";
@@ -40,6 +42,8 @@ async function signIn(user: { id: string; has_seen_welcome: boolean; guide_hidde
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useUIStore.setState(useUIStore.getInitialState());
+  useMobileStore.setState(useMobileStore.getInitialState());
   mocks.isNativeApp.mockReturnValue(false);
   useGuideStore.getState().reset();
   useAuthStore.setState({ user: null } as never);
@@ -52,6 +56,13 @@ describe("the guide on sign-in", () => {
     expect(mocks.openGuide).toHaveBeenCalledTimes(1);
     expect(mocks.dismissWelcome).toHaveBeenCalledTimes(1);
     expect(useAuthStore.getState().user?.has_seen_welcome).toBe(true);
+  });
+
+  it.each(["dm", "voice", "p2p", "invite"] as const)("does not cover a %s opened before the guide loads", async (destination) => {
+    if (destination === "invite") useMobileStore.getState().showServer("s1");
+    else useUIStore.getState().openTab("id", destination, "name");
+    await signIn({ id: "u1", has_seen_welcome: false });
+    expect(mocks.openGuide).not.toHaveBeenCalled();
   });
 
   it("stays shut for an account that had it hidden, and does not even ask the server", async () => {

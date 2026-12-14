@@ -1,131 +1,237 @@
-/**
- * voiceMessageStore — ephemeral voice channel chat messages, scoped per channel.
- *
- * Lifecycle:
- *  - load via listVoiceMessages on chat panel open
- *  - the sender applies its own send/edit/delete here; other clients get it from the WS handlers
- *  - wipeChannel called when voice_channel_timer_stop arrives (last person left)
- */
-
+/** Voice messages stay in memory. Leaving a room invalidates even outstanding HTTP responses. */
 import { create } from "zustand";
-import * as voiceMessageApi from "../api/voiceMessages";
+import type { ChatMessage } from "../hooks/useChatContext";
+import { snapshots } from "./shared/snapshots";
+import { liveMessages } from "./shared/liveMessages";
+import { updateDraftReply } from "./shared/draftReply";
+import { useAuthStore } from "./authStore";
+import { draftKey, useMobileStore } from "./mobileStore";
+import { useVoiceStore } from "./voiceStore";
+import * as api from "../api/voiceMessages";
 import type { UploadOptions } from "../api/client";
-import type { VoiceMessage } from "../types";
+import type { ReactionGroup, VoiceMessage } from "../types";
 
-type VoiceMessageState = {
-  /** channelId -> messages (chronological asc) */
-  messagesByChannel: Record<string, VoiceMessage[]>;
+// Keep the same row object across appends. Only a live create should animate.
+const adapted = new WeakMap<VoiceMessage, ChatMessage>();
+export function voiceChatMessage(m: VoiceMessage): ChatMessage {
+  const cached = adapted.get(m);
+  if (cached) return cached;
+  const message: ChatMessage = {
+    ...m, reply_to_id: m.reply_to_id ?? null, referenced_message: m.referenced_message ?? null,
+    is_pinned: false, attachments: m.attachments ?? [], reactions: m.reactions ?? [],
+    mentions: m.content?.includes("<@") ? Array.from(m.content.matchAll(/<@([a-z0-9]+)>/gi), (hit) => hit[1]) : undefined,
+    role_mentions: m.content?.includes("<@&") ? Array.from(m.content.matchAll(/<@&([a-z0-9]+)>/gi), (hit) => hit[1]) : undefined,
+  };
+  adapted.set(m, message);
+  return message;
+}
 
-  /** Replace the entire list for a channel (used after listVoiceMessages). */
-  setForChannel: (channelId: string, messages: VoiceMessage[]) => void;
-  /** Append a single message from WS create event (dedup by id). */
-  append: (message: VoiceMessage) => void;
-  /** Replace an existing message in place after edit. */
-  update: (message: VoiceMessage) => void;
-  /** Remove a deleted message. */
-  remove: (channelId: string, messageId: string) => void;
-  /** Wipe all messages for a channel (fired when channel goes empty). */
-  wipeChannel: (channelId: string) => void;
-
-  // ─── Mutations ───
-  // The sender's own message lands here instead of waiting for voice_message_create to come back.
-  // Each applies its result through the handler the echo uses, so the two paths cannot drift, and
-  // all three of those dedup by id — the echo replaying this is a no-op.
-  send: (
-    channelId: string,
-    content: string,
-    files?: File[],
-    upload?: UploadOptions
-  ) => Promise<boolean>;
-  edit: (channelId: string, messageId: string, content: string) => Promise<boolean>;
-  del: (channelId: string, messageId: string) => Promise<boolean>;
+type Change = (messages: VoiceMessage[]) => VoiceMessage[];
+type Session = {
+  before: string;
+  interactive: boolean;
+  canManage: boolean;
+  loading?: Promise<boolean>;
+  changes?: Change[];
+  identity: AbortController;
+  sessionId?: string;
+  ready?: boolean;
 };
 
-export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => ({
-  messagesByChannel: {},
+type VoiceMessageState = {
+  messagesByChannel: Record<string, VoiceMessage[]>;
+  sessions: Record<string, Session>;
+  load: (id: string, older?: boolean) => Promise<boolean>;
+  append: (message: VoiceMessage) => void;
+  update: (message: VoiceMessage) => void;
+  toggleReaction: (id: string, messageId: string, emoji: string) => Promise<boolean>;
+  react: (id: string, messageId: string, reactions: ReactionGroup[]) => void;
+  remove: (id: string, messageId: string) => void;
+  wipeChannel: (id: string) => void;
+  send: (id: string, content: string, files?: File[], upload?: UploadOptions, replyToId?: string) => Promise<boolean>;
+  edit: (id: string, messageId: string, content: string) => Promise<boolean>;
+  del: (id: string, messageId: string) => Promise<boolean>;
+};
 
-  setForChannel: (channelId, messages) => {
-    set((state) => ({
-      messagesByChannel: { ...state.messagesByChannel, [channelId]: messages },
-    }));
-  },
+function merge(older: VoiceMessage[], newer: VoiceMessage[]) {
+  const ids = new Set(newer.map((m) => m.id));
+  return [...older.filter((m) => !ids.has(m.id)), ...newer];
+}
 
-  append: (message) => {
-    set((state) => {
-      const existing = state.messagesByChannel[message.channel_id] ?? [];
-      if (existing.some((m) => m.id === message.id)) return state;
-      return {
-        messagesByChannel: {
-          ...state.messagesByChannel,
-          [message.channel_id]: [...existing, message],
-        },
-      };
-    });
-  },
+export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => {
+  const writes = snapshots<void>();
+  const touched = (id: string, messageId: string) => writes.record(id, undefined, messageId);
+  // A snapshot may arrive after an edit, deletion or new message from the socket.
+  function change(id: string, apply: Change) {
+    const { sessions, messagesByChannel } = get();
+    sessions[id]?.changes?.push(apply);
+    set({ messagesByChannel: { ...messagesByChannel, [id]: apply(messagesByChannel[id] ?? []) } });
+  }
 
-  update: (message) => {
-    set((state) => {
-      const list = state.messagesByChannel[message.channel_id];
-      if (!list) return state;
-      let changed = false;
-      const next = list.map((m) => {
-        if (m.id === message.id) {
-          changed = true;
-          return message;
+  function load(id: string, older = false): Promise<boolean> {
+    const previous = get().sessions[id];
+    if (previous?.loading) return previous.loading;
+    if (older && !previous?.before) return Promise.resolve(true);
+    const session: Session = previous ?? { identity: new AbortController(), before: "", interactive: false, canManage: false };
+    const changes: Change[] = [];
+    const loading = api.listVoiceMessages(id, older ? session.before : "", session.identity.signal).catch(() => null).then((res) => {
+      const { sessions, messagesByChannel } = get();
+      if (sessions[id]?.changes !== changes) return false;
+      if (!res?.success || !res.data) {
+        set({ sessions: { ...sessions, [id]: session } });
+        return false;
+      }
+      const page = res.data;
+      const sessionId = Array.isArray(page) ? undefined : page.session_id;
+      const replaced = session.ready && sessionId !== session.sessionId;
+      if (replaced) {
+        get().wipeChannel(id);
+        if (older) {
+          const reload = get().load(id);
+          get().sessions[id]?.changes?.push(...changes);
+          return reload;
         }
-        return m;
+      }
+      const batch = Array.isArray(page) ? page : page.messages;
+      const base = older ? merge(batch, messagesByChannel[id] ?? []) : batch;
+      const merged = changes.reduce((list, apply) => apply(list), base);
+      const messages = sessionId ? merged.filter((m) => m.session_id === sessionId) : merged;
+      set({
+        messagesByChannel: { ...messagesByChannel, [id]: messages },
+        sessions: { ...sessions, [id]: {
+          identity: replaced ? new AbortController() : session.identity, sessionId, ready: true,
+          before: Array.isArray(page) ? "" : page.before,
+          interactive: !Array.isArray(page),
+          canManage: older ? session.canManage : !Array.isArray(page) && page.can_manage_messages,
+        } },
       });
-      if (!changed) return state;
-      return {
-        messagesByChannel: { ...state.messagesByChannel, [message.channel_id]: next },
-      };
+      return true;
     });
-  },
+    set({ sessions: { ...get().sessions, [id]: { ...session, changes, loading } } });
+    return loading;
+  }
 
-  remove: (channelId, messageId) => {
-    set((state) => {
-      const list = state.messagesByChannel[channelId];
-      if (!list) return state;
-      const next = list.filter((m) => m.id !== messageId);
-      if (next.length === list.length) return state;
-      return {
-        messagesByChannel: { ...state.messagesByChannel, [channelId]: next },
-      };
-    });
-  },
+  return {
+    messagesByChannel: {},
+    sessions: {},
+    load,
+    append: (msg) => {
+      const session = get().sessions[msg.channel_id];
+      if (!session && msg.session_id) return;
+      const append: Change = (list) => list.some((m) => m.id === msg.id) ? list : [...list, msg];
+      if (msg.session_id && session?.ready && session.sessionId !== msg.session_id) {
+        // Only the in-flight snapshot can establish which lifetime this belongs to.
+        session.changes?.push(append);
+        return;
+      }
+      liveMessages.add(voiceChatMessage(msg));
+      change(msg.channel_id, append);
+    },
+    update: (msg) => {
+      touched(msg.channel_id, msg.id);
+      updateDraftReply("voice", msg.channel_id, msg.id, voiceChatMessage(msg));
+      change(msg.channel_id, (list) => list.map((m) => {
+        if (m.id === msg.id) return { ...msg, reactions: m.reactions ?? msg.reactions };
+        return m.reply_to_id === msg.id ? { ...m, referenced_message: { id: msg.id, content: msg.content, author: msg.author } } : m;
+      }));
+    },
+    react: (id, messageId, reactions) => change(id, (list) =>
+      list.map((m) => m.id === messageId ? { ...m, reactions } : m)),
+    remove: (id, messageId) => {
+      touched(id, messageId);
+      updateDraftReply("voice", id, messageId, null);
+      change(id, (list) => list.filter((m) => m.id !== messageId)
+        .map((m) => m.reply_to_id === messageId ? { ...m, referenced_message: null } : m));
+    },
+    wipeChannel: (id) => {
+      writes.cancel(id);
+      const user = useAuthStore.getState().user?.id;
+      if (user) {
+        const key = draftKey(user, "voice", id);
+        const mobile = useMobileStore.getState();
+        if (mobile.drafts[key]) mobile.updateDraft(key, (d) => ({ ...d, text: "", reply: null, mentions: [] }));
+      }
+      const sessions = { ...get().sessions };
+      const messagesByChannel = { ...get().messagesByChannel };
+      sessions[id]?.identity.abort();
+      delete sessions[id];
+      delete messagesByChannel[id];
+      set({ sessions, messagesByChannel });
+    },
+    send: async (id, content, files, upload, replyToId) => {
+      const current = get().sessions[id];
+      if (!current?.ready) return false;
+      const { identity, sessionId } = current;
+      const cancel = new AbortController();
+      const abort = () => cancel.abort();
+      const signals = [identity.signal, upload?.signal];
+      if (signals.some((signal) => signal?.aborted)) return false;
+      signals.forEach((signal) => signal?.addEventListener("abort", abort));
+      const write = writes.begin(id);
+      let res;
+      try {
+        res = await api.sendVoiceMessage(id, content, files, { ...upload, signal: cancel.signal }, replyToId, sessionId);
+        if (!res.success || !res.data || identity !== get().sessions[id]?.identity) return false;
+        if (write.unchanged(res.data.id)) get().append(res.data);
+        return true;
+      } finally {
+        write.close();
+        signals.forEach((signal) => signal?.removeEventListener("abort", abort));
+      }
+    },
+    edit: async (id, messageId, content) => {
+      const identity = get().sessions[id]?.identity;
+      if (!identity) return false;
+      // A newer local edit also supersedes a previous pending one.
+      touched(id, messageId);
+      const write = writes.begin(id);
+      try {
+        const res = await api.editVoiceMessage(id, messageId, content);
+        if (!res.success || !res.data || identity !== get().sessions[id]?.identity) return false;
+        if (write.unchanged(messageId)) get().update(res.data);
+        return true;
+      } finally {
+        write.close();
+      }
+    },
+    toggleReaction: async (id, messageId, emoji) => {
+      const userId = useAuthStore.getState().user?.id;
+      const entry = get().messagesByChannel[id]?.find((m) => m.id === messageId);
+      const current = get().sessions[id];
+      if (!entry || !userId || !current?.interactive) return false;
+      const active = !entry.reactions?.some((g) => g.emoji === emoji && g.users.includes(userId));
+      const res = await api.setVoiceReaction(id, messageId, emoji, active);
+      if (get().sessions[id]?.identity !== current.identity) return true;
+      if (!res.success || !res.data) return false;
+      const latest = get().messagesByChannel[id]?.find((m) => m.id === messageId);
+      if (latest && latest.reactions === entry.reactions) get().react(id, messageId, res.data);
+      return true;
+    },
+    del: async (id, messageId) => {
+      const identity = get().sessions[id]?.identity;
+      const res = await api.deleteVoiceMessage(id, messageId);
+      if (!res.success || identity !== get().sessions[id]?.identity) return false;
+      get().remove(id, messageId);
+      return true;
+    },
+  };
+});
 
-  wipeChannel: (channelId) => {
-    set((state) => {
-      if (!(channelId in state.messagesByChannel)) return state;
-      const next = { ...state.messagesByChannel };
-      delete next[channelId];
-      return { messagesByChannel: next };
-    });
-  },
+/** A desktop jump may need older pages. */
+export async function loadVoiceHistory(channelId: string, target: string) {
+  const get = useVoiceMessageStore.getState;
+  const identity = get().sessions[channelId]?.identity;
+  while (identity && get().sessions[channelId]?.identity === identity) {
+    if (get().messagesByChannel[channelId]?.some((m) => m.id === target)) return true;
+    const { loading, before } = get().sessions[channelId];
+    if (!loading && !before) return false;
+    if (!await (loading ?? get().load(channelId, true))) break;
+  }
+  return false;
+}
 
-  // ─── Mutations ───
-
-  send: async (channelId, content, files, upload) => {
-    const res = await voiceMessageApi.sendVoiceMessage(channelId, content, files, upload);
-    if (!res.success || !res.data) return false;
-
-    get().append(res.data);
-    return true;
-  },
-
-  edit: async (channelId, messageId, content) => {
-    const res = await voiceMessageApi.editVoiceMessage(channelId, messageId, content);
-    if (!res.success || !res.data) return false;
-
-    get().update(res.data);
-    return true;
-  },
-
-  del: async (channelId, messageId) => {
-    const res = await voiceMessageApi.deleteVoiceMessage(channelId, messageId);
-    if (!res.success) return false;
-
-    get().remove(channelId, messageId);
-    return true;
-  },
-}));
+// A local leave or a moderator move also ends access when the socket is offline.
+useVoiceStore.subscribe((state, previous) => {
+  const old = previous.currentVoiceChannelId;
+  if (old && old !== state.currentVoiceChannelId) useVoiceMessageStore.getState().wipeChannel(old);
+});

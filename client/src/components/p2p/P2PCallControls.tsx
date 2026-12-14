@@ -56,6 +56,8 @@ function P2PCallControls({ minimal = false }: P2PCallControlsProps) {
   const canShareScreen = !isNativeVideo;
 
   function handleEnd() {
+    const current = useP2PCallStore.getState().activeCall;
+    if (!current || current.id !== activeCall?.id || current.status !== activeCall.status) return;
     if (isRinging && activeCall) declineCall(activeCall.id);
     else endCall();
   }
@@ -67,7 +69,7 @@ function P2PCallControls({ minimal = false }: P2PCallControlsProps) {
   }
 
   return (
-    <div className="vcb">
+    <div key={activeCall?.id} className="vcb">
       <div className="vcb-inner p2p-controls" role="toolbar" aria-label={t("callControls")}>
         {!minimal && (
           <>

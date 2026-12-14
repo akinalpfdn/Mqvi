@@ -38,6 +38,7 @@ vi.mock("./ws/channelEventHandlers", () => ({ handleChannelEvent: async () => fa
 vi.mock("./ws/dmEventHandlers", () => ({ handleDMEvent: async () => false }));
 vi.mock("./ws/voiceEventHandlers", () => ({ handleVoiceEvent: async () => false }));
 vi.mock("./ws/systemEventHandlers", () => ({
+  stopPendingSendRecovery: vi.fn(),
   handleSystemEvent: async (
     msg: { op: string },
     _ctx: unknown,

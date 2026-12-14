@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/akinalp/mqvi/database"
 	"github.com/akinalp/mqvi/models"
@@ -13,19 +15,123 @@ import (
 )
 
 type sqliteVoiceMessageRepo struct {
-	db database.TxQuerier
+	db   database.TxQuerier
+	pool *sql.DB
 }
 
-func NewSQLiteVoiceMessageRepo(db database.TxQuerier) VoiceMessageRepository {
-	return &sqliteVoiceMessageRepo{db: db}
+func NewSQLiteVoiceMessageRepo(db *sql.DB) VoiceMessageRepository {
+	return &sqliteVoiceMessageRepo{db: db, pool: db}
 }
 
-func (r *sqliteVoiceMessageRepo) Create(ctx context.Context, m *models.VoiceMessage) error {
+// Publish only after the row, its author and all attachment records are available.
+func (r *sqliteVoiceMessageRepo) CreateComplete(ctx context.Context, msg *models.VoiceMessage) (*models.VoiceMessage, error) {
+	var full *models.VoiceMessage
+	err := database.WithTx(ctx, r.pool, func(tx *sql.Tx) error {
+		q := sqliteVoiceMessageRepo{db: tx}
+		if err := q.create(ctx, msg); err != nil {
+			return err
+		}
+		for i := range msg.Attachments {
+			a := &msg.Attachments[i]
+			a.VoiceMessageID = msg.ID
+			if err := q.createAttachment(ctx, a); err != nil {
+				return err
+			}
+		}
+		var err error
+		full, err = q.GetByID(ctx, msg.ID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	full.Attachments = msg.Attachments
+	return full, nil
+}
+
+// At startup no room from the prior single-instance process can be joined.
+// Keep each transaction scoped to one room. Files remain in the durable retry
+// queue even if the process dies between recovery and the next cleanup sweep.
+func (r *sqliteVoiceMessageRepo) RecoverBefore(ctx context.Context, cutoff int64) error {
+	rows, err := r.db.QueryContext(ctx, "SELECT DISTINCT channel_id FROM voice_messages WHERE session_start < ?", cutoff)
+	if err != nil {
+		return fmt.Errorf("find expired voice rooms: %w", err)
+	}
+	defer rows.Close()
+	var rooms []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		rooms = append(rooms, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var failures []error
+	for _, id := range rooms {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := r.RemoveWithFiles(ctx, id, cutoff-1, ""); err != nil {
+			failures = append(failures, fmt.Errorf("recover voice room %s: %w", id, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// Commit the retry record before a cascade can take the last reference to a file.
+// The normal path removes it immediately after unlink. The cleanup worker recovers
+// from process exit or a failed unlink using the same idempotent URL.
+func (r *sqliteVoiceMessageRepo) QueueFile(ctx context.Context, url string) error {
+	return NewSQLiteCleanupRepo(r.db).EnqueueFailedFile(ctx, url, "voice attachment removal", time.Now().UTC().Add(time.Minute))
+}
+
+func (r *sqliteVoiceMessageRepo) FileRemoved(ctx context.Context, url string) error {
+	_, err := r.db.ExecContext(ctx, "DELETE FROM cleanup_failed_files WHERE file_url = ?", url)
+	return err
+}
+
+func (r *sqliteVoiceMessageRepo) RemoveWithFiles(ctx context.Context, channelID string, session int64, messageID string) ([]string, error) {
+	var urls []string
+	err := database.WithTx(ctx, r.pool, func(tx *sql.Tx) error {
+		q := sqliteVoiceMessageRepo{db: tx}
+		var err error
+		if messageID == "" {
+			urls, err = q.attachmentURLs(ctx, channelID, session)
+		} else {
+			var byID map[string][]models.VoiceMessageAttachment
+			byID, err = q.GetAttachmentsByMessageIDs(ctx, []string{messageID})
+			for _, a := range byID[messageID] {
+				urls = append(urls, a.FileURL)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		for _, url := range urls {
+			if err := q.QueueFile(ctx, url); err != nil {
+				return err
+			}
+		}
+		if messageID != "" {
+			return q.deleteMessage(ctx, messageID)
+		}
+		return q.deleteByChannel(ctx, channelID, session)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return urls, nil
+}
+
+func (r *sqliteVoiceMessageRepo) create(ctx context.Context, m *models.VoiceMessage) error {
 	query := `
-		INSERT INTO voice_messages (id, channel_id, user_id, content)
-		VALUES (lower(hex(randomblob(8))), ?, ?, ?)
+		INSERT INTO voice_messages (id, channel_id, user_id, content, reply_to_id, session_start)
+		VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?)
 		RETURNING id, created_at`
-	err := r.db.QueryRowContext(ctx, query, m.ChannelID, m.UserID, m.Content).
+	err := r.db.QueryRowContext(ctx, query, m.ChannelID, m.UserID, m.Content, m.ReplyToID, m.SessionStart).
 		Scan(&m.ID, &m.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("create voice message: %w", err)
@@ -33,76 +139,79 @@ func (r *sqliteVoiceMessageRepo) Create(ctx context.Context, m *models.VoiceMess
 	return nil
 }
 
+const voiceMessageSelect = `
+    SELECT vm.session_start, vm.rowid, vm.id, vm.channel_id, vm.user_id, vm.content, vm.edited_at, vm.created_at, vm.reply_to_id,
+           u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
+           parent.id, parent.content, pu.id, COALESCE(pu.username,''), pu.display_name, pu.avatar_url, pu.deleted_at
+    FROM voice_messages vm
+    LEFT JOIN users u ON vm.user_id = u.id
+    LEFT JOIN voice_messages parent ON parent.id = vm.reply_to_id AND parent.channel_id = vm.channel_id AND parent.session_start = vm.session_start
+    LEFT JOIN users pu ON parent.user_id = pu.id `
+
+func scanVoiceMessage(row interface{ Scan(...any) error }) (*models.VoiceMessage, error) {
+	var m models.VoiceMessage
+	var author, original models.User
+	var uid, parentID, parentUID sql.NullString
+	var content *string
+	err := row.Scan(&m.SessionStart, &m.Sequence, &m.ID, &m.ChannelID, &m.UserID, &m.Content, &m.EditedAt, &m.CreatedAt, &m.ReplyToID,
+		&uid, &author.Username, &author.DisplayName, &author.AvatarURL, &author.Status, &author.DeletedAt, &author.IsHardDeleted,
+		&parentID, &content, &parentUID, &original.Username, &original.DisplayName, &original.AvatarURL, &original.DeletedAt)
+	if err != nil {
+		return nil, err
+	}
+	if uid.Valid {
+		author.ID = uid.String
+		m.Author = &author
+	}
+	if parentID.Valid {
+		m.ReferencedMessage = &models.MessageReference{ID: parentID.String, Content: content}
+		if parentUID.Valid {
+			original.ID = parentUID.String
+			m.ReferencedMessage.Author = &original
+		}
+	}
+	return &m, nil
+}
+
 func (r *sqliteVoiceMessageRepo) GetByID(ctx context.Context, id string) (*models.VoiceMessage, error) {
-	query := `
-		SELECT vm.id, vm.channel_id, vm.user_id, vm.content, vm.edited_at, vm.created_at,
-		       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted
-		FROM voice_messages vm
-		LEFT JOIN users u ON vm.user_id = u.id
-		WHERE vm.id = ?`
-
-	msg := &models.VoiceMessage{}
-	var author models.User
-	var authorID sql.NullString
-
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
-		&msg.ID, &msg.ChannelID, &msg.UserID, &msg.Content, &msg.EditedAt, &msg.CreatedAt,
-		&authorID, &author.Username, &author.DisplayName, &author.AvatarURL, &author.Status, &author.DeletedAt, &author.IsHardDeleted,
-	)
+	msg, err := scanVoiceMessage(r.db.QueryRowContext(ctx, voiceMessageSelect+"WHERE vm.id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, pkg.ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get voice message by id: %w", err)
 	}
-	if authorID.Valid {
-		author.ID = authorID.String
-		author.PasswordHash = ""
-		msg.Author = &author
-	}
 	return msg, nil
 }
 
-func (r *sqliteVoiceMessageRepo) GetByChannelID(ctx context.Context, channelID string, limit int) ([]models.VoiceMessage, error) {
+func (r *sqliteVoiceMessageRepo) GetByChannelID(ctx context.Context, channelID string, session, before int64, limit int) ([]models.VoiceMessage, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	query := `
-		SELECT vm.id, vm.channel_id, vm.user_id, vm.content, vm.edited_at, vm.created_at,
-		       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted
-		FROM voice_messages vm
-		LEFT JOIN users u ON vm.user_id = u.id
-		WHERE vm.channel_id = ?
-		ORDER BY vm.created_at ASC
-		LIMIT ?`
-
-	rows, err := r.db.QueryContext(ctx, query, channelID, limit)
+	// SQLite timestamps tie within a second. Insertion order also keeps a deleted cursor usable.
+	query := voiceMessageSelect + "WHERE vm.channel_id = ? AND vm.session_start = ?"
+	args := []any{channelID, session}
+	if before > 0 {
+		query += " AND vm.rowid < ?"
+		args = append(args, before)
+	}
+	rows, err := r.db.QueryContext(ctx, query+" ORDER BY vm.rowid DESC LIMIT ?", append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("list voice messages: %w", err)
 	}
 	defer rows.Close()
-
-	var out []models.VoiceMessage
+	out := make([]models.VoiceMessage, 0, limit)
 	for rows.Next() {
-		var msg models.VoiceMessage
-		var author models.User
-		var authorID sql.NullString
-		if err := rows.Scan(
-			&msg.ID, &msg.ChannelID, &msg.UserID, &msg.Content, &msg.EditedAt, &msg.CreatedAt,
-			&authorID, &author.Username, &author.DisplayName, &author.AvatarURL, &author.Status, &author.DeletedAt, &author.IsHardDeleted,
-		); err != nil {
-			return nil, fmt.Errorf("scan voice message row: %w", err)
+		msg, err := scanVoiceMessage(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan voice message: %w", err)
 		}
-		if authorID.Valid {
-			author.ID = authorID.String
-			author.PasswordHash = ""
-			msg.Author = &author
-		}
-		out = append(out, msg)
+		out = append(out, *msg)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate voice messages: %w", err)
 	}
+	slices.Reverse(out)
 	return out, nil
 }
 
@@ -124,7 +233,7 @@ func (r *sqliteVoiceMessageRepo) UpdateContent(ctx context.Context, id, content 
 	return nil
 }
 
-func (r *sqliteVoiceMessageRepo) Delete(ctx context.Context, id string) error {
+func (r *sqliteVoiceMessageRepo) deleteMessage(ctx context.Context, id string) error {
 	res, err := r.db.ExecContext(ctx, `DELETE FROM voice_messages WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete voice message: %w", err)
@@ -139,31 +248,71 @@ func (r *sqliteVoiceMessageRepo) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// DeleteByChannel wipes every message in a channel and returns the deleted IDs
-// so the caller can purge their on-disk attachment files (FK CASCADE handles the row side).
-func (r *sqliteVoiceMessageRepo) DeleteByChannel(ctx context.Context, channelID string) ([]string, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id FROM voice_messages WHERE channel_id = ?`, channelID)
+func (r *sqliteVoiceMessageRepo) attachmentURLs(ctx context.Context, channelID string, session int64) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT a.file_url FROM voice_message_attachments a
+        JOIN voice_messages m ON m.id = a.voice_message_id WHERE m.channel_id = ? AND m.session_start <= ?`, channelID, session)
 	if err != nil {
-		return nil, fmt.Errorf("list voice messages for delete: %w", err)
+		return nil, fmt.Errorf("list voice files: %w", err)
 	}
-	var ids []string
+	defer rows.Close()
+	var urls []string
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan id for delete: %w", err)
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return nil, err
 		}
-		ids = append(ids, id)
+		urls = append(urls, url)
 	}
-	rows.Close()
-
-	if _, err := r.db.ExecContext(ctx, `DELETE FROM voice_messages WHERE channel_id = ?`, channelID); err != nil {
-		return nil, fmt.Errorf("delete voice messages by channel: %w", err)
-	}
-	return ids, nil
+	return urls, rows.Err()
 }
 
-func (r *sqliteVoiceMessageRepo) CreateAttachment(ctx context.Context, a *models.VoiceMessageAttachment) error {
+func (r *sqliteVoiceMessageRepo) deleteByChannel(ctx context.Context, channelID string, session int64) error {
+	if _, err := r.db.ExecContext(ctx, "DELETE FROM voice_messages WHERE channel_id = ? AND session_start <= ?", channelID, session); err != nil {
+		return fmt.Errorf("delete voice messages by channel: %w", err)
+	}
+	return nil
+}
+
+func (r *sqliteVoiceMessageRepo) SetReaction(ctx context.Context, messageID, userID, emoji string, active bool) error {
+	query := `DELETE FROM voice_message_reactions WHERE voice_message_id=? AND user_id=? AND emoji=?`
+	if active {
+		query = `INSERT INTO voice_message_reactions (voice_message_id,user_id,emoji) VALUES(?,?,?) ON CONFLICT DO NOTHING`
+	}
+	if _, err := r.db.ExecContext(ctx, query, messageID, userID, emoji); err != nil {
+		return fmt.Errorf("set voice reaction: %w", err)
+	}
+	return nil
+}
+
+func (r *sqliteVoiceMessageRepo) Reactions(ctx context.Context, ids []string) (map[string][]models.ReactionGroup, error) {
+	out := make(map[string][]models.ReactionGroup)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT voice_message_id, emoji, COUNT(*), GROUP_CONCAT(user_id)
+        FROM voice_message_reactions WHERE voice_message_id IN (?`+strings.Repeat(",?", len(ids)-1)+`)
+        GROUP BY voice_message_id,emoji ORDER BY MIN(rowid)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list voice reactions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, users string
+		var g models.ReactionGroup
+		if err := rows.Scan(&id, &g.Emoji, &g.Count, &users); err != nil {
+			return nil, err
+		}
+		g.Users = strings.Split(users, ",")
+		out[id] = append(out[id], g)
+	}
+	return out, rows.Err()
+}
+
+func (r *sqliteVoiceMessageRepo) createAttachment(ctx context.Context, a *models.VoiceMessageAttachment) error {
 	err := r.db.QueryRowContext(ctx,
 		`INSERT INTO voice_message_attachments (id, voice_message_id, file_name, file_url, file_size, mime_type)
 		 VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?)

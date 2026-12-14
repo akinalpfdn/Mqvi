@@ -293,9 +293,10 @@ export async function encryptThumbnail(
 export async function decryptThumbnail(
   url: string,
   fileKey: string,
-  thumbnailIV: string
+  thumbnailIV: string,
+  signal?: AbortSignal
 ): Promise<string> {
-  const response = await fetch(url);
+  const response = await fetch(url, { signal });
   if (!response.ok) {
     throw new Error(`Failed to download thumbnail: HTTP ${response.status}`);
   }

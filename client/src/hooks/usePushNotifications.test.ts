@@ -1,0 +1,105 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { DMChannelWithUser, User } from "../types";
+
+const push = vi.hoisted(() => ({
+  addListener: vi.fn(), requestPermissions: vi.fn(), register: vi.fn(), createChannel: vi.fn(),
+}));
+vi.mock("@capacitor/push-notifications", () => ({ PushNotifications: push }));
+vi.mock("../utils/constants", async (load) => ({
+  ...await load<typeof import("../utils/constants")>(),
+  isCapacitor: () => true, getCapacitorPlatform: () => "android",
+}));
+vi.mock("../utils/pushToken", () => ({ syncPushToken: vi.fn() }));
+
+import { usePushNotifications } from "./usePushNotifications";
+import { useAuthStore } from "../stores/authStore";
+import { useDMStore } from "../stores/dmStore";
+import { useMobileStore } from "../stores/mobileStore";
+import { useUIStore } from "../stores/uiStore";
+
+const dm = { id: "new", other_user: { id: "peer", username: "Peer" } } as DMChannelWithUser;
+const notification = (id: string) => ({
+  notification: { title: "Untrusted title", data: { type: "dm", dm_channel_id: id, sender_id: "peer" } },
+});
+const listener = (name = "pushNotificationActionPerformed") =>
+  push.addListener.mock.calls.find(([event]) => event === name)![1];
+function active() {
+  const ui = useUIStore.getState();
+  const panel = ui.panels[ui.activePanelId];
+  return panel.tabs.find((tab) => tab.id === panel.activeTabId);
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  push.addListener.mockResolvedValue({ remove: vi.fn() });
+  push.requestPermissions.mockResolvedValue({ receive: "granted" });
+  useAuthStore.setState({ user: { id: "alice" } as User, isSessionConfirmed: true });
+  useMobileStore.getState().showServer("server");
+  useUIStore.setState(useUIStore.getInitialState());
+  useUIStore.getState().setSingleConversation(true);
+  useDMStore.setState({ ...useDMStore.getInitialState(), fetchChannels: vi.fn() });
+});
+
+describe("notification navigation", () => {
+  it("waits for a confirmed launch and the first DM list, then returns to Chats", async () => {
+    useAuthStore.setState({ isSessionConfirmed: false });
+    renderHook(usePushNotifications);
+    expect(push.addListener).not.toHaveBeenCalled();
+    act(() => { useAuthStore.setState({ isSessionConfirmed: true }); });
+    listener()(notification("new"));
+    expect(active()).toBeUndefined();
+    expect(useDMStore.getState().fetchChannels).toHaveBeenCalledOnce();
+    useDMStore.setState({ channels: [dm], isLoading: false });
+    expect(active()).toMatchObject({ channelId: "new", label: "Peer" });
+    useUIStore.getState().backFromMobileTab(active()!.id);
+    expect(useMobileStore.getState()).toMatchObject({ root: "chats", serverPageId: null });
+    await waitFor(() => expect(push.register).toHaveBeenCalledOnce());
+  });
+
+  it("leaves a call in place for receipt, call replay and an obsolete DM tap", () => {
+    useUIStore.getState().openTab("voice", "voice", "Call");
+    useDMStore.setState({ channels: [dm], isLoading: true });
+    renderHook(usePushNotifications);
+    listener("pushNotificationReceived")(notification("new"));
+    listener()(notification("old"));
+    useDMStore.setState({ isLoading: false });
+    listener()({ notification: { data: { type: "call" } } });
+    expect(active()?.channelId).toBe("voice");
+    expect(useMobileStore.getState().serverPageId).toBe("server");
+    listener()(notification("new"));
+    expect(active()?.channelId).toBe("new");
+    expect(Object.values(useUIStore.getState().panels).flatMap((p) => p.tabs).some((t) => t.type === "voice")).toBe(true);
+  });
+
+  it("cancels an old account's pending lookup and late listener", () => {
+    renderHook(usePushNotifications);
+    const tap = listener();
+    tap(notification("new"));
+    act(() => { useAuthStore.setState({ user: { id: "bob" } as User }); });
+    useDMStore.setState({ channels: [dm] });
+    tap(notification("new"));
+    expect(active()).toBeUndefined();
+    expect(useDMStore.getState().selectedDMId).toBeNull();
+  });
+
+  it("removes listeners resolving after unmount and never asks for permission", async () => {
+    const remove = vi.fn();
+    push.addListener.mockResolvedValue({ remove });
+    renderHook(usePushNotifications).unmount();
+    await waitFor(() => expect(remove).toHaveBeenCalledTimes(4));
+    expect(push.requestPermissions).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late list response after a newer tap and respects denied permission", async () => {
+    push.requestPermissions.mockResolvedValue({ receive: "denied" });
+    useDMStore.setState({ channels: [dm], isLoading: true });
+    renderHook(usePushNotifications);
+    listener()(notification("old"));
+    listener()(notification("new"));
+    useDMStore.setState({ isLoading: false, channels: [dm, { ...dm, id: "old" }] });
+    expect(active()?.channelId).toBe("new");
+    await waitFor(() => expect(push.requestPermissions).toHaveBeenCalledOnce());
+    expect(push.register).not.toHaveBeenCalled();
+  });
+});

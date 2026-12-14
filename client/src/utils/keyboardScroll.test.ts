@@ -82,6 +82,7 @@ beforeEach(() => {
 
 afterEach(() => {
   stop?.();
+  document.documentElement.style.removeProperty("--keyboard-inset");
   stop = undefined;
   vi.useRealTimers();
 });
@@ -172,6 +173,87 @@ function androidKeyboardStarts(height = KEYBOARD, duration = 300) {
 }
 
 describe("Android, from MainActivity's keyboard events", () => {
+  function frame(px: number, settled = false) {
+    const event = new CustomEvent("mqvikeyboardframe", { detail: px, cancelable: !settled });
+    if (window.dispatchEvent(event)) document.documentElement.style.setProperty("--keyboard-inset", px + "px");
+  }
+
+  function phone(gap = 0) {
+    document.body.innerHTML = `<div class="chat-area">
+      <div class="chat-msg-viewport"><div class="messages-scroll phone-bubbles"></div></div>
+      <div class="phone-composer"><textarea></textarea></div></div>`;
+    const list = document.querySelector<HTMLElement>(".phone-bubbles")!;
+    const composer = document.querySelector<HTMLElement>(".phone-composer")!;
+    const height = vi.fn(() => 80000);
+    Object.defineProperty(list, "scrollHeight", { get: height });
+    Object.defineProperty(list, "clientHeight", { value: 600 });
+    list.scrollTop = 79400 - gap;
+    composer.querySelector("textarea")!.focus();
+    return { list, composer, height };
+  }
+
+  it("tracks the IME without resizing the long history per frame, then settles even at an identical height", async () => {
+    await start("android");
+    const { list, composer, height } = phone();
+    androidKeyboardStarts();
+    for (let px = 10; px <= 300; px += 10) {
+      frame(px);
+      expect(composer.style.translate).toBe("0 -" + px + "px");
+      expect(list.style.translate).toBe(composer.style.translate);
+      expect(document.documentElement.style.getPropertyValue("--keyboard-inset")).toBe("");
+    }
+    expect(height).toHaveBeenCalledTimes(1);
+    frame(300, true);
+    androidKeyboard("didShow");
+    expect(list.style.translate).toBe("");
+    expect(composer.style.translate).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--keyboard-inset")).toBe("300px");
+    androidKeyboard("willHide");
+    frame(240);
+    expect(composer.style.translate).toBe("0 -240px");
+    androidKeyboardStarts();
+    expect(composer.style.translate).toBe("0 -240px");
+    frame(265);
+    expect(composer.style.translate).toBe("0 -265px");
+    frame(0, true);
+    androidKeyboard("didHide", 0);
+    expect(composer.style.translate).toBe("");
+    expect(list.style.translate).toBe("");
+  });
+
+  it("keeps a reader in place and yields to a picker even during a rise", async () => {
+    await start("android");
+    const { list, composer } = phone(500);
+    androidKeyboardStarts();
+    frame(100);
+    expect(list.style.translate).toBe("");
+    expect(list.style.clipPath).toContain("100px");
+    expect(list.scrollTop).toBe(78900);
+    composer.insertAdjacentHTML("beforeend", '<div class="phone-picker-slot"></div>');
+    frame(180);
+    expect(document.documentElement.style.getPropertyValue("--keyboard-inset")).toBe("180px");
+    expect(list.style.clipPath).toBe("");
+    expect(composer.style.translate).toBe("");
+  });
+
+  it("keeps DM search stationary and releases a detached chat to the normal layout", async () => {
+    await start("android");
+    const { composer, list } = phone();
+    const search = Object.assign(document.createElement("div"), { className: "phone-dm-search", innerHTML: "<input>" });
+    list.parentElement!.before(search);
+    search.querySelector("input")!.focus();
+    androidKeyboardStarts();
+    frame(120);
+    expect(search.style.translate).toBe("");
+    expect(composer.style.translate).toBe("0 -120px");
+    expect(list.style.translate).toBe(composer.style.translate);
+    expect(document.documentElement.style.getPropertyValue("--keyboard-inset")).toBe("");
+    document.body.replaceChildren();
+    frame(240);
+    expect(composer.style.translate).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--keyboard-inset")).toBe("240px");
+  });
+
   it("leaves a field above the keyboard where it is", async () => {
     const field = page(120);
     await start("android");

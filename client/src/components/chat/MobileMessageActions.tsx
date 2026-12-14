@@ -1,33 +1,12 @@
 /** MobileMessageActions — Bottom sheet with emoji bar + actions. Opens on long-press. */
 
 import { useTranslation } from "react-i18next";
-import { useAuthStore } from "../../stores/authStore";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
-import type { ChatMessage } from "../../hooks/useChatContext";
+import type { MessageMenu } from "./messageMenu";
 
-type MobileMessageActionsProps = {
+type MobileMessageActionsProps = MessageMenu & {
   isOpen: boolean;
   onClose: () => void;
-  message: ChatMessage | null;
-  /** Reply handler */
-  onReply: () => void;
-  /** Pin/unpin handler */
-  onPinToggle: () => void;
-  /** Edit handler — owner only */
-  onEdit: () => void;
-  /** Delete handler — owner or manage perms */
-  onDelete: () => void;
-  /** Report handler — other users' messages only */
-  onReport: () => void;
-  canReport: boolean;
-  /** Emoji reaction handler */
-  onReaction: (emoji: string) => void;
-  /** Copy message content */
-  onCopy: () => void;
-  /** Permission: can manage messages */
-  canManageMessages: boolean;
-  /** Is message pinned? */
-  isPinned: boolean;
 };
 
 /** Frequently used emojis for quick-react bar */
@@ -36,25 +15,11 @@ const QUICK_EMOJIS = ["\uD83D\uDC4D", "\u2764\uFE0F", "\uD83D\uDE02", "\uD83D\uD
 function MobileMessageActions({
   isOpen,
   onClose,
-  message,
-  onReply,
-  onPinToggle,
-  onEdit,
-  onDelete,
-  onReport,
-  canReport,
-  onReaction,
-  onCopy,
-  canManageMessages,
+  onReply, onPinToggle, onEdit, onDelete, onReport, onReaction, onCopy,
   isPinned,
 }: MobileMessageActionsProps) {
   const { t } = useTranslation("chat");
   const { t: tCommon } = useTranslation("common");
-  const currentUser = useAuthStore((s) => s.user);
-
-  if (!message) return null;
-
-  const isOwner = currentUser?.id === message.user_id;
 
   function handleAction(action: () => void) {
     action();
@@ -64,7 +29,7 @@ function MobileMessageActions({
   return (
     <MobileBottomSheet isOpen={isOpen} onClose={onClose}>
       {/* Emoji quick-react bar */}
-      <div className="mobile-msg-emoji-bar">
+      {onReaction && <div className="mobile-msg-emoji-bar">
         {QUICK_EMOJIS.map((emoji) => (
           <button
             key={emoji}
@@ -74,12 +39,11 @@ function MobileMessageActions({
             {emoji}
           </button>
         ))}
-      </div>
+      </div>}
 
       {/* Action list */}
       <div className="mobile-bs-actions-list">
-        {/* Reply — always */}
-        <button className="mobile-bs-action" onClick={() => handleAction(onReply)}>
+        {onReply && <button className="mobile-bs-action" onClick={() => handleAction(onReply)}>
           <span className="mobile-bs-action-icon">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="9 17 4 12 9 7" />
@@ -87,10 +51,10 @@ function MobileMessageActions({
             </svg>
           </span>
           {t("replyMessage")}
-        </button>
+        </button>}
 
-        {/* Copy — always */}
-        {message.content && (
+        {/* Copy text */}
+        {onCopy && (
           <button className="mobile-bs-action" onClick={() => handleAction(onCopy)}>
             <span className="mobile-bs-action-icon">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -103,7 +67,7 @@ function MobileMessageActions({
         )}
 
         {/* Pin/Unpin — canManageMessages */}
-        {canManageMessages && (
+        {onPinToggle && (
           <button className="mobile-bs-action" onClick={() => handleAction(onPinToggle)}>
             <span className="mobile-bs-action-icon">
               <svg width="18" height="18" viewBox="0 0 24 24" fill={isPinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -116,7 +80,7 @@ function MobileMessageActions({
         )}
 
         {/* Edit — owner only */}
-        {isOwner && (
+        {onEdit && (
           <button className="mobile-bs-action" onClick={() => handleAction(onEdit)}>
             <span className="mobile-bs-action-icon">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -129,7 +93,7 @@ function MobileMessageActions({
         )}
 
         {/* Delete — owner or canManageMessages */}
-        {(isOwner || canManageMessages) && (
+        {onDelete && (
           <button className="mobile-bs-action destructive" onClick={() => handleAction(onDelete)}>
             <span className="mobile-bs-action-icon">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -142,7 +106,7 @@ function MobileMessageActions({
         )}
 
         {/* Report — other users' messages */}
-        {canReport && (
+        {onReport && (
           <button className="mobile-bs-action destructive" onClick={() => handleAction(onReport)}>
             <span className="mobile-bs-action-icon">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

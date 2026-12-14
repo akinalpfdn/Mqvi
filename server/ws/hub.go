@@ -283,6 +283,7 @@ type Hub struct {
 
 	// Channel typing callback — set in main.go
 	onChannelTyping ChannelTypingCallback
+	onVoiceTyping   ChannelTypingCallback
 
 	// DM callbacks — set in main.go
 	onDMTyping DMTypingCallback
@@ -1071,6 +1072,10 @@ func (h *Hub) OnP2PCallAdopt(cb P2PCallAdoptCallback) {
 
 func (h *Hub) OnP2PSignal(cb P2PSignalCallback) {
 	h.onP2PSignal = cb
+}
+
+func (h *Hub) OnVoiceTyping(cb ChannelTypingCallback) {
+	h.onVoiceTyping = cb
 }
 
 func (h *Hub) OnChannelTyping(cb ChannelTypingCallback) {

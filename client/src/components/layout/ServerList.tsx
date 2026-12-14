@@ -19,27 +19,43 @@ import { useContextMenu, type ContextMenuItem } from "../../hooks/useContextMenu
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import MobilePage from "./MobilePage";
+import MobileServers, { ServerIcon } from "./MobileServers";
+import { InboxSearch, InboxSheetHeader } from "./MobileInbox";
+import MobileBottomSheet from "../shared/MobileBottomSheet";
+import { openMobileServer } from "../../stores/shared/mobileServer";
+import { useChannelStore } from "../../stores/channelStore";
+import { BackPriority } from "../../utils/backStack";
+import { useMobileStore } from "../../stores/mobileStore";
 
 const VOICE_POPUP_HOVER_MS = 300;
 /** Long enough to cross from the server icon into the popup. */
 const VOICE_POPUP_CLOSE_MS = 200;
 
 type ServerListProps = {
+  phone?: boolean;
+  preview?: boolean;
   onAddServer: () => void;
   onCreateChannel: () => void;
   onInviteServer: (serverId: string, serverName: string) => void;
   onMuteServer: (serverId: string, x: number, y: number) => void;
   /** Renders categories + channels for the active expanded server. */
-  renderServerBody: (serverId: string) => ReactNode;
+  renderServerBody: (serverId: string, filter?: string) => ReactNode;
 };
 
 function ServerList({
+  phone = false,
+  preview = false,
   onAddServer,
   onCreateChannel,
   onInviteServer,
   onMuteServer,
   renderServerBody,
 }: ServerListProps) {
+  const { t } = useTranslation("common");
+  const openMembers = useMobileStore((s) => s.openRightDrawer);
+  const pageId = useMobileStore((s) => phone ? s.serverPageId : null);
+  const [actionId, setActionId] = useState<string | null>(null);
   const { t: tServers } = useTranslation("servers");
   const { t: tCh } = useTranslation("channels");
   const { t: tE2EE } = useTranslation("e2ee");
@@ -89,16 +105,16 @@ function ServerList({
   const fetchJoinRequestCount = useJoinRequestStore((s) => s.fetchCount);
 
   useEffect(() => {
-    if (activeServerId && canApproveMembers) {
+    if (!preview && (!phone || pageId === activeServerId) && activeServerId && canApproveMembers) {
       fetchJoinRequestCount(activeServerId);
     }
-  }, [activeServerId, canApproveMembers, fetchJoinRequestCount]);
+  }, [preview, phone, pageId, activeServerId, canApproveMembers, fetchJoinRequestCount]);
 
   function isSectionExpanded(key: string): boolean {
     return expandedSections[key] ?? true;
   }
 
-  const dragServerIdRef = useRef<string | null>(null);
+  const [dragServerId, setDragServerId] = useState<string | null>(null);
   const [serverDropIndicator, setServerDropIndicator] = useState<{
     serverId: string;
     position: "above" | "below";
@@ -119,7 +135,7 @@ function ServerList({
   }
 
   function handleServerMouseEnter(e: React.MouseEvent, serverId: string) {
-    if (dragServerIdRef.current || !canHover) return; // not while dragging, nor on touch
+    if (dragServerId || !canHover) return; // not while dragging, nor on touch
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     clearVoiceHoverTimer();
     voiceHoverTimer.current = setTimeout(() => {
@@ -150,14 +166,14 @@ function ServerList({
 
   function handleServerDragStart(e: React.DragEvent, serverId: string) {
     e.stopPropagation();
-    dragServerIdRef.current = serverId;
+    setDragServerId(serverId);
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("text/server", serverId);
   }
 
   function handleServerDragOver(e: React.DragEvent, serverId: string) {
-    if (!dragServerIdRef.current) return;
-    if (dragServerIdRef.current === serverId) {
+    if (!dragServerId) return;
+    if (dragServerId === serverId) {
       e.preventDefault();
       setServerDropIndicator(null);
       return;
@@ -180,8 +196,8 @@ function ServerList({
     e.preventDefault();
     setServerDropIndicator(null);
 
-    const dragId = dragServerIdRef.current;
-    dragServerIdRef.current = null;
+    const dragId = dragServerId;
+    setDragServerId(null);
 
     if (!dragId || dragId === targetServerId) return;
 
@@ -208,7 +224,7 @@ function ServerList({
   }
 
   function handleServerDragEnd() {
-    dragServerIdRef.current = null;
+    setDragServerId(null);
     setServerDropIndicator(null);
   }
 
@@ -218,14 +234,25 @@ function ServerList({
   }
 
   function handleServerContextMenu(e: React.MouseEvent, serverId: string, serverName: string) {
+    if (phone) {
+      e.preventDefault();
+      setActionId(serverId);
+    } else openMenu(e, actions(serverId, serverName, e.clientX, e.clientY));
+  }
+
+  function actions(serverId: string, serverName: string, x: number, y: number): ContextMenuItem[] {
     const isMuted = mutedServerIds.has(serverId);
-    const isOwner = activeServer?.owner_id === currentUser?.id && activeServer?.id === serverId;
-    const canInvite = serverId !== activeServerId || canManageInvites;
+    const target = activeServer?.id === serverId ? activeServer : servers.find((s) => s.id === serverId);
+    const isOwner = !!currentUser && target?.owner_id === currentUser.id;
+    const canInvite = serverId === activeServerId ? canManageInvites : !phone;
     const canAccessSettings = serverId === activeServerId && currentMember
       ? hasPermission(currentMember.effective_permissions, Permissions.Admin)
       : false;
 
-    const items: ContextMenuItem[] = [
+    return [
+      ...(phone && pageId === serverId && activeServerId === serverId
+        ? [{ label: t("quickSwitcher"), onClick: () => useUIStore.getState().toggleQuickSwitcher() }]
+        : []),
       ...(canAccessSettings
         ? [{ label: tServers("serverSettings"), onClick: () => openSettings("server-general"), tour: "server-settings" }]
         : []),
@@ -239,11 +266,11 @@ function ServerList({
       ...(canInvite
         ? [{ label: tServers("inviteFriends"), onClick: () => onInviteServer(serverId, serverName) }]
         : []),
-      ...(isOwner
+      ...(isOwner && activeServerId === serverId && target.e2ee_enabled !== undefined
         ? [{
-            label: activeServer?.e2ee_enabled ? tE2EE("disableE2EE") : tE2EE("enableE2EE"),
+            label: target.e2ee_enabled ? tE2EE("disableE2EE") : tE2EE("enableE2EE"),
             onClick: async () => {
-              const newState = !activeServer?.e2ee_enabled;
+              const newState = !target.e2ee_enabled;
               const confirmed = await confirmDialog({
                 title: newState ? tE2EE("enableE2EE") : tE2EE("disableE2EE"),
                 message: newState ? tE2EE("enableE2EEConfirmServer") : tE2EE("disableE2EEConfirmServer"),
@@ -271,7 +298,7 @@ function ServerList({
           }
         : {
             label: tServers("muteServer"),
-            onClick: () => onMuteServer(serverId, e.clientX, e.clientY),
+            onClick: () => onMuteServer(serverId, x, y),
             separator: true,
           },
       {
@@ -280,27 +307,49 @@ function ServerList({
         disabled: isOwner,
         onClick: async () => {
           if (isOwner) return;
-          if (!confirm(tServers("leaveServerConfirmDesc"))) return;
+          const confirmed = await confirmDialog({
+            title: tServers("leaveServer"), message: tServers("confirmLeave", { name: serverName }),
+            confirmLabel: tServers("leaveServer"), danger: true,
+          });
+          if (!confirmed || !useServerStore.getState().servers.some((s) => s.id === serverId)) return;
           const ok = await leaveServer(serverId);
           if (ok) addToast("success", tServers("serverLeft"));
+          else addToast("error", t("somethingWentWrong"));
         },
         separator: true,
       },
     ];
-
-    openMenu(e, items);
   }
 
-  function Chevron({ expanded }: { expanded: boolean }) {
-    return (
-      <span className={`ch-tree-chevron${expanded ? " expanded" : ""}`}>
-        &#x276F;
+  const page = pageId && pageId === activeServerId ? servers.find((srv) => srv.id === pageId) : null;
+  const actionTarget = actionId ? servers.find((s) => s.id === actionId) : undefined;
+  if (actionId && !actionTarget) setActionId(null);
+  const closeActions = () => setActionId(null);
+  const backToServers = () => useMobileStore.getState().showRoot("servers");
+  const joinRequests = canApproveMembers && pendingJoinCount > 0 && (
+    <button
+      className="ch-tree-join-requests"
+      onClick={() => openSettings("join-requests")}
+      title={tSettings("joinRequests")}
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <circle cx="9" cy="7" r="4" />
+        <line x1="19" y1="8" x2="19" y2="14" />
+        <line x1="22" y1="11" x2="16" y2="11" />
+      </svg>
+      <span className="ch-tree-join-requests-label">{tSettings("joinRequests")}</span>
+      <span className="ch-tree-join-requests-badge">
+        {pendingJoinCount > 99 ? "99+" : pendingJoinCount}
       </span>
-    );
-  }
+    </button>
+  );
 
   return (
     <>
+      {phone ? (
+        <MobileServers covered={!!page} add={onAddServer} open={openMobileServer} more={handleServerContextMenu} />
+      ) : (
       <div className="ch-tree-section">
         <button
           className="ch-tree-section-header"
@@ -351,7 +400,7 @@ function ServerList({
               }
 
               const srvDropPos = serverDropIndicator?.serverId === srv.id ? serverDropIndicator.position : null;
-              const isSrvDragging = dragServerIdRef.current === srv.id;
+              const isSrvDragging = dragServerId === srv.id;
 
               return (
                 <div
@@ -411,24 +460,7 @@ function ServerList({
                     )}
                   </div>
 
-                  {isActive && canApproveMembers && pendingJoinCount > 0 && (
-                    <button
-                      className="ch-tree-join-requests"
-                      onClick={() => openSettings("join-requests")}
-                      title={tSettings("joinRequests")}
-                    >
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                        <circle cx="9" cy="7" r="4" />
-                        <line x1="19" y1="8" x2="19" y2="14" />
-                        <line x1="22" y1="11" x2="16" y2="11" />
-                      </svg>
-                      <span className="ch-tree-join-requests-label">{tSettings("joinRequests")}</span>
-                      <span className="ch-tree-join-requests-badge">
-                        {pendingJoinCount > 99 ? "99+" : pendingJoinCount}
-                      </span>
-                    </button>
-                  )}
+                  {isActive && joinRequests}
 
                   {isActive && srvExpanded && renderServerBody(srv.id)}
                 </div>
@@ -437,6 +469,53 @@ function ServerList({
           </div>
         )}
       </div>
+
+      )}
+
+      {actionTarget && (
+        <MobileBottomSheet expanded isOpen onClose={closeActions}>
+          <section className="inbox-actions" role="dialog" aria-label={actionTarget.name}
+            onKeyDown={(e) => { if (e.key === "Escape") closeActions(); }}>
+            <InboxSheetHeader title={actionTarget.name} close={closeActions} focusClose />
+            {actions(actionTarget.id, actionTarget.name, 0, 0).map((item) => (
+              <button key={item.label} className={item.danger ? "mobile-bs-action destructive" : "mobile-bs-action"}
+                disabled={item.disabled} data-tour={item.tour} onClick={() => { closeActions(); item.onClick(); }}>
+                {item.label}
+              </button>
+            ))}
+          </section>
+        </MobileBottomSheet>
+      )}
+
+      {page && (
+        <MobilePage key={page.id} priority={BackPriority.Server} onBack={backToServers} onSwipeLeft={openMembers}>
+          <header className="phone-header panel-tab-bar mobile">
+            <button className="panel-tab-nav-btn" data-tour="phone-server-back" aria-label={t("back")} onClick={backToServers}>
+              <svg width="24" height="24" viewBox="0 0 24 24" strokeWidth="2" aria-hidden="true">
+                <path d="m15 5-7 7 7 7" />
+              </svg>
+            </button>
+            <h2 className="panel-tab-title phone-server-detail"><ServerIcon server={page} /><span className="panel-tab-title-label">{page.name}</span></h2>
+            {canManageChannels && <button className="panel-tab-nav-btn" aria-label={tCh("createChannelOrCategory")} onClick={onCreateChannel}>
+              <svg viewBox="0 0 24 24" strokeWidth="2" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
+            </button>}
+            <button className="panel-tab-nav-btn" aria-label={t("members")} onClick={openMembers}>
+              <svg width="22" height="22" viewBox="0 0 24 24" strokeWidth="2" aria-hidden="true">
+                <circle cx="9" cy="8" r="4" /><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M17 5a3.5 3.5 0 0 1 0 7M18 15q4 1 4 5" />
+              </svg>
+            </button>
+            <button className="panel-tab-nav-btn" aria-label={t("more")} data-tour={page.owner_id === currentUser?.id ? "owned-server" : undefined} onClick={(e) => handleServerContextMenu(e, page.id, page.name)}>
+              <svg viewBox="0 0 24 24" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
+                <path d="M12 5h.01M12 12h.01M12 19h.01" />
+              </svg>
+            </button>
+          </header>
+          <div className="ch-tree phone-channels">
+            {joinRequests}
+            <ServerChannels id={page.id} render={renderServerBody} />
+          </div>
+        </MobilePage>
+      )}
 
       <ContextMenu state={menuState} onClose={closeMenu} />
 
@@ -453,4 +532,28 @@ function ServerList({
   );
 }
 
+function ServerChannels({ id, render }: { id: string; render: ServerListProps["renderServerBody"] }) {
+  const { t } = useTranslation("servers");
+  const [filter, setFilter] = useState("");
+  const failed = useChannelStore((s) => s.failedServerId === id);
+  const loading = useChannelStore((s) => s.isLoading);
+  const empty = useChannelStore((s) => !s.categories.length);
+  return <>
+    {failed && <button className="phone-server-retry" onClick={() => openMobileServer(id)}>{t("retryChannels")}</button>}
+    {empty && !failed && <div className="phone-server-empty" role="status">{t(loading ? "common:loading" : "channels:noChannels")}</div>}
+    {!empty && <>
+      <InboxSearch query={filter} onChange={setFilter} label={t("channels:searchChannels")} />
+      {render(id, filter)}
+    </>}
+  </>;
+}
+
 export default ServerList;
+
+function Chevron({ expanded }: { expanded: boolean }) {
+  return (
+    <span className={`ch-tree-chevron${expanded ? " expanded" : ""}`}>
+      &#x276F;
+    </span>
+  );
+}

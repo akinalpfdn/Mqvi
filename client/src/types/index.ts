@@ -158,6 +158,10 @@ export type Attachment = {
 
 /** Ephemeral voice channel chat message. Wiped server-side on N→0. */
 export type VoiceMessage = {
+  session_id?: string;
+  reply_to_id?: string | null;
+  referenced_message?: MessageReference | null;
+  reactions?: ReactionGroup[];
   id: string;
   channel_id: string;
   user_id: string;
@@ -376,7 +380,19 @@ export type VoiceModerationUpdateData = VoiceModeration & {
 // ──────────────────────────────────
 
 /** DM channel with the other participant's user info. */
+export type DMPreview = {
+  /** Decoded on this client, never part of the shell snapshot. */
+  decrypted?: boolean;
+  id: string;
+  user_id: string;
+  edited_at: string | null;
+  kind: "text" | "encrypted" | "message" | "file" | "audio" | "image" | "video" | "call";
+  content?: string;
+  call_meta?: CallMeta | null;
+};
+
 export type DMChannelWithUser = {
+  last_message?: DMPreview;
   id: string;
   other_user: User;
   e2ee_enabled: boolean;

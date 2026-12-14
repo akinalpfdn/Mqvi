@@ -167,12 +167,23 @@ function moveTarget(move: NativeVoiceMove): VoiceMoveTarget {
 }
 
 function openVoiceTab(target: VoiceMoveTarget): void {
-  const channelName = target.channelName ?? channelNameIn(useChannelStore.getState().categories, target.channelId) ?? "";
+  const channels = useChannelStore.getState();
   const srvState = useServerStore.getState();
   const voiceSrvId = useVoiceStore.getState().currentVoiceServerId;
   const voiceSrv = srvState.servers.find((s) => s.id === voiceSrvId);
   const serverInfo = voiceSrv
     ? { serverId: voiceSrv.id, serverName: voiceSrv.name, serverIconUrl: voiceSrv.icon_url }
     : undefined;
-  useUIStore.getState().openTab(target.channelId, "voice", channelName, serverInfo);
+  const tree = (voiceSrvId && channels.categoriesByServer[voiceSrvId]) || channels.categories;
+  const channelName = target.channelName ?? channelNameIn(tree, target.channelId) ?? "";
+  const ui = useUIStore.getState();
+  const panel = ui.panels[ui.activePanelId];
+  const active = panel?.tabs.find((tab) => tab.id === panel.activeTabId);
+  // A moderator moving a minimized call should update the return bar without
+  // pulling the person out of the conversation they are reading.
+  if (ui.singleConversation && active?.type !== "voice" && active?.type !== "screen") {
+    ui.openTab(target.channelId, "voice", channelName, serverInfo, "backgroundVoice");
+  } else {
+    ui.openTab(target.channelId, "voice", channelName, serverInfo);
+  }
 }

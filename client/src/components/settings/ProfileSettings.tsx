@@ -46,7 +46,7 @@ function ProfileSettings() {
       prevPreviewUrlRef.current = null;
     }
     setAvatarPreviewUrl(null);
-  }, [user?.username, user?.display_name, user?.custom_status, user?.language, user?.avatar_url]);
+  }, [user?.id, user?.username, user?.display_name, user?.custom_status, storedLanguage, user?.dm_privacy]);
 
   useEffect(() => {
     return () => {
@@ -85,7 +85,13 @@ function ProfileSettings() {
     try {
       if (pendingAvatarFile) {
         const avatarRes = await profileApi.uploadAvatar(pendingAvatarFile);
+        if (useAuthStore.getState().user?.id !== user?.id) return;
         if (avatarRes.success && avatarRes.data) {
+          // Upload and profile edits are separate writes. Keep edits available if the second fails.
+          setPendingAvatarFile(null);
+          if (prevPreviewUrlRef.current) URL.revokeObjectURL(prevPreviewUrlRef.current);
+          prevPreviewUrlRef.current = null;
+          setAvatarPreviewUrl(null);
           updateUser({ avatar_url: avatarRes.data.avatar_url });
         } else {
           addToast("error", avatarRes.error ?? t("avatarUploadError"));
@@ -110,6 +116,7 @@ function ProfileSettings() {
           dm_privacy: pendingDMPrivacy,
         });
 
+        if (useAuthStore.getState().user?.id !== user?.id) return;
         if (res.success && res.data) {
           if (pendingLanguage !== storedLanguage) {
             i18n.changeLanguage(pendingLanguage);
@@ -128,12 +135,6 @@ function ProfileSettings() {
         }
       }
 
-      setPendingAvatarFile(null);
-      if (prevPreviewUrlRef.current) {
-        URL.revokeObjectURL(prevPreviewUrlRef.current);
-        prevPreviewUrlRef.current = null;
-      }
-      setAvatarPreviewUrl(null);
       addToast("success", t("profileSaved"));
     } catch {
       addToast("error", t("profileSaveError"));

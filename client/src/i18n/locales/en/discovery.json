@@ -6,6 +6,7 @@
   "allCategories": "Home",
   "featured": "Featured Servers",
   "allServers": "All Servers",
+  "retryDirectory": "Could not load servers. Try again",
   "empty": "No servers found.",
   "prev": "Previous",
   "next": "Next",

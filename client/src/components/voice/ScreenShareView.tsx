@@ -11,7 +11,7 @@
  * room (nativeScreenShares), which also draws them, into the boxes laid out here.
  */
 
-import { useState, useRef, useCallback, useEffect, useMemo } from "react";
+import { useState, useRef, useCallback, useMemo } from "react";
 import { isTrackReference, useTracks } from "@livekit/components-react";
 import { Track } from "livekit-client";
 import { useTranslation } from "react-i18next";
@@ -123,11 +123,9 @@ function ScreenShareView() {
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Reset ratio when dropping back to single track
-  useEffect(() => {
-    if (screenShareTracks.length < 2) {
-      setSplitRatio(DEFAULT_RATIO);
-    }
-  }, [screenShareTracks.length]);
+  if (screenShareTracks.length < 2 && splitRatio !== DEFAULT_RATIO) {
+    setSplitRatio(DEFAULT_RATIO);
+  }
 
   // Convert pixel delta to percentage and clamp within bounds
   const handleResize = useCallback(

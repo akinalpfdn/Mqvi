@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/akinalp/mqvi/models"
@@ -266,8 +267,8 @@ func (s *reportService) resolveMessageContext(ctx context.Context, reporterID, t
 			return "", messageLookupError("voice message", err)
 		}
 		// Voice chat is visible to current participants only; same gate as List.
-		state := s.voiceMembership.GetUserVoiceState(reporterID)
-		if state == nil || state.ChannelID != msg.ChannelID {
+		session, users := s.voiceMembership.VoiceChatSession(msg.ChannelID)
+		if session != msg.SessionStart || !slices.Contains(users, reporterID) {
 			return "", notAccessible("voice message")
 		}
 		if msg.UserID != targetID {

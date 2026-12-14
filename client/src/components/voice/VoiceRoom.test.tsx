@@ -3,7 +3,7 @@
  * open (CSS: .voice-room.mobile-chat-open > .voice-room-content { display:none }).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 
 const isMobile = vi.hoisted(() => ({ value: true }));
 
@@ -12,7 +12,6 @@ vi.mock("../../hooks/useControlBarFloats", () => ({ useControlBarFloats: () => f
 vi.mock("./VoiceParticipantGrid", () => ({ default: () => <div data-testid="grid" /> }));
 vi.mock("./VoiceConnectionStatus", () => ({ default: () => null }));
 vi.mock("./ScreenShareView", () => ({ default: () => null }));
-vi.mock("./VoiceChatProvider", () => ({ default: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock("../chat/MessageList", () => ({ default: () => <div data-testid="messages" /> }));
 vi.mock("../chat/MessageInput", () => ({ default: () => null }));
 vi.mock("./VoiceControlBar", () => ({
@@ -50,6 +49,14 @@ describe("the voice room under the phone chat", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(room(container)).not.toHaveClass("mobile-chat-open");
+  });
+
+  it("closes the old room chat on a channel move", () => {
+    render(<VoiceRoom />);
+    fireEvent.click(screen.getByRole("button", { name: "toggle chat" }));
+    act(() => useVoiceStore.setState({ currentVoiceChannelId: "moved" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("grid")).toBeInTheDocument();
   });
 
   it("should keep the room beside the chat on a wide screen", () => {

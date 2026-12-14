@@ -1,5 +1,6 @@
 /** VoiceSettings — Voice & Audio settings tab. All settings persisted via voiceStore + localStorage. */
 
+import { effectiveInputMode, supportsVoiceHotkeys } from "../../audio/voiceInputMode";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
@@ -94,7 +95,8 @@ function VoiceSettings() {
   const { t: tVoice } = useTranslation("voice");
 
   // ─── Store state ───
-  const inputMode = useVoiceStore((s) => s.inputMode);
+  const hotkeys = supportsVoiceHotkeys();
+  const inputMode = useVoiceStore(effectiveInputMode);
   const pttKey = useVoiceStore((s) => s.pttKey);
   const micSensitivity = useVoiceStore((s) => s.micSensitivity);
   const inputDevice = useVoiceStore((s) => s.inputDevice);
@@ -273,7 +275,7 @@ function VoiceSettings() {
     } catch (err) {
       console.error("[MicTest] Failed to start:", err);
     }
-  }, [inputDevice, outputDevice]);
+  }, [inputDevice, outputDevice, tVoice]);
 
   const stopMicTest = useCallback(() => {
     if (!micTestRef.current) return;
@@ -284,8 +286,8 @@ function VoiceSettings() {
       loopbackAudio.pause();
       loopbackAudio.srcObject = null;
     }
-    try { denoiseNode?.disconnect(); denoiseNode?.destroy(); } catch {}
-    try { vadGateNode?.disconnect(); } catch {}
+    try { denoiseNode?.disconnect(); denoiseNode?.destroy(); } catch { /* Already disconnected during device teardown. */ }
+    try { vadGateNode?.disconnect(); } catch { /* Already disconnected during device teardown. */ }
     ctx.close().catch(() => {});
     micTestRef.current = null;
     setMicLevel(0);
@@ -303,7 +305,7 @@ function VoiceSettings() {
           loopbackAudio.pause();
           loopbackAudio.srcObject = null;
         }
-        try { denoiseNode?.disconnect(); denoiseNode?.destroy(); } catch {}
+        try { denoiseNode?.disconnect(); denoiseNode?.destroy(); } catch { /* Already disconnected during device teardown. */ }
         ctx.close().catch(() => {});
         micTestRef.current = null;
       }
@@ -352,7 +354,7 @@ function VoiceSettings() {
 
   // ─── Mute / Deafen shortcut rebind ───
   useEffect(() => {
-    if (!listeningShortcut) return;
+    if (!hotkeys || !listeningShortcut) return;
 
     function handleKeyDown(e: KeyboardEvent) {
       e.preventDefault();
@@ -410,11 +412,11 @@ function VoiceSettings() {
       document.removeEventListener("keydown", handleKeyDown, { capture: true });
       document.removeEventListener("mousedown", handleMouseDown, { capture: true });
     };
-  }, [listeningShortcut, setMuteShortcut, setDeafenShortcut]);
+  }, [hotkeys, listeningShortcut, setMuteShortcut, setDeafenShortcut]);
 
   // ─── PTT Key Binding ───
   useEffect(() => {
-    if (!isListeningKey) return;
+    if (!hotkeys || !isListeningKey) return;
 
     function handleKeyDown(e: KeyboardEvent) {
       e.preventDefault();
@@ -446,7 +448,7 @@ function VoiceSettings() {
       document.removeEventListener("keydown", handleKeyDown, { capture: true });
       document.removeEventListener("mousedown", handleMouseDown, { capture: true });
     };
-  }, [isListeningKey, setPTTKey]);
+  }, [hotkeys, isListeningKey, setPTTKey]);
 
   const handleInputModeChange = useCallback(
     (mode: InputMode) => {
@@ -460,31 +462,33 @@ function VoiceSettings() {
       <h2 className="settings-section-title">{t("voiceSettings")}</h2>
 
       {/* ─── Input Mode ─── */}
-      <div className="vs-section">
-        <div className="vs-label">{t("voiceInputMode")}</div>
-        <div className="vs-radio-group">
-          <button
-            className={`vs-radio${inputMode === "voice_activity" ? " active" : ""}`}
-            onClick={() => handleInputModeChange("voice_activity")}
-          >
-            <div className="vs-radio-dot" />
-            <div>
-              <div className="vs-radio-title">{t("voiceActivity")}</div>
-              <div className="vs-desc">{t("voiceActivityDesc")}</div>
-            </div>
-          </button>
-          <button
-            className={`vs-radio${inputMode === "push_to_talk" ? " active" : ""}`}
-            onClick={() => handleInputModeChange("push_to_talk")}
-          >
-            <div className="vs-radio-dot" />
-            <div>
-              <div className="vs-radio-title">{t("pushToTalk")}</div>
-              <div className="vs-desc">{t("pushToTalkDesc")}</div>
-            </div>
-          </button>
+      {hotkeys && (
+        <div className="vs-section">
+          <div className="vs-label">{t("voiceInputMode")}</div>
+          <div className="vs-radio-group">
+            <button
+              className={`vs-radio${inputMode === "voice_activity" ? " active" : ""}`}
+              onClick={() => handleInputModeChange("voice_activity")}
+            >
+              <div className="vs-radio-dot" />
+              <div>
+                <div className="vs-radio-title">{t("voiceActivity")}</div>
+                <div className="vs-desc">{t("voiceActivityDesc")}</div>
+              </div>
+            </button>
+            <button
+              className={`vs-radio${inputMode === "push_to_talk" ? " active" : ""}`}
+              onClick={() => handleInputModeChange("push_to_talk")}
+            >
+              <div className="vs-radio-dot" />
+              <div>
+                <div className="vs-radio-title">{t("pushToTalk")}</div>
+                <div className="vs-desc">{t("pushToTalkDesc")}</div>
+              </div>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* ─── PTT Key (only in PTT mode) ─── */}
       {inputMode === "push_to_talk" && (
@@ -716,54 +720,56 @@ function VoiceSettings() {
       )}
 
       {/* ─── Keyboard Shortcuts ─── */}
-      <div className="vs-section">
-        <div className="vs-label">{t("shortcuts")}</div>
-        <div className="vs-desc">{t("shortcutsDesc")}</div>
+      {hotkeys && (
+        <div className="vs-section">
+          <div className="vs-label">{t("shortcuts")}</div>
+          <div className="vs-desc">{t("shortcutsDesc")}</div>
 
-        <div className="vs-shortcut-row">
-          <div className="vs-shortcut-name">{t("shortcutMute")}</div>
-          <button
-            className={`vs-keybind${listeningShortcut === "mute" ? " listening" : ""}`}
-            onClick={() => setListeningShortcut("mute")}
-          >
-            {listeningShortcut === "mute" ? t("pttListening") : formatBinding(muteShortcut)}
-          </button>
-          <button
-            className="vs-shortcut-reset"
-            onClick={() => setMuteShortcut(DEFAULT_MUTE_SHORTCUT)}
-            disabled={
-              muteShortcut.code === DEFAULT_MUTE_SHORTCUT.code &&
-              muteShortcut.ctrl === DEFAULT_MUTE_SHORTCUT.ctrl &&
-              muteShortcut.shift === DEFAULT_MUTE_SHORTCUT.shift &&
-              muteShortcut.alt === DEFAULT_MUTE_SHORTCUT.alt
-            }
-          >
-            {t("shortcutReset")}
-          </button>
-        </div>
+          <div className="vs-shortcut-row">
+            <div className="vs-shortcut-name">{t("shortcutMute")}</div>
+            <button
+              className={`vs-keybind${listeningShortcut === "mute" ? " listening" : ""}`}
+              onClick={() => setListeningShortcut("mute")}
+            >
+              {listeningShortcut === "mute" ? t("pttListening") : formatBinding(muteShortcut)}
+            </button>
+            <button
+              className="vs-shortcut-reset"
+              onClick={() => setMuteShortcut(DEFAULT_MUTE_SHORTCUT)}
+              disabled={
+                muteShortcut.code === DEFAULT_MUTE_SHORTCUT.code &&
+                muteShortcut.ctrl === DEFAULT_MUTE_SHORTCUT.ctrl &&
+                muteShortcut.shift === DEFAULT_MUTE_SHORTCUT.shift &&
+                muteShortcut.alt === DEFAULT_MUTE_SHORTCUT.alt
+              }
+            >
+              {t("shortcutReset")}
+            </button>
+          </div>
 
-        <div className="vs-shortcut-row">
-          <div className="vs-shortcut-name">{t("shortcutDeafen")}</div>
-          <button
-            className={`vs-keybind${listeningShortcut === "deafen" ? " listening" : ""}`}
-            onClick={() => setListeningShortcut("deafen")}
-          >
-            {listeningShortcut === "deafen" ? t("pttListening") : formatBinding(deafenShortcut)}
-          </button>
-          <button
-            className="vs-shortcut-reset"
-            onClick={() => setDeafenShortcut(DEFAULT_DEAFEN_SHORTCUT)}
-            disabled={
-              deafenShortcut.code === DEFAULT_DEAFEN_SHORTCUT.code &&
-              deafenShortcut.ctrl === DEFAULT_DEAFEN_SHORTCUT.ctrl &&
-              deafenShortcut.shift === DEFAULT_DEAFEN_SHORTCUT.shift &&
-              deafenShortcut.alt === DEFAULT_DEAFEN_SHORTCUT.alt
-            }
-          >
-            {t("shortcutReset")}
-          </button>
+          <div className="vs-shortcut-row">
+            <div className="vs-shortcut-name">{t("shortcutDeafen")}</div>
+            <button
+              className={`vs-keybind${listeningShortcut === "deafen" ? " listening" : ""}`}
+              onClick={() => setListeningShortcut("deafen")}
+            >
+              {listeningShortcut === "deafen" ? t("pttListening") : formatBinding(deafenShortcut)}
+            </button>
+            <button
+              className="vs-shortcut-reset"
+              onClick={() => setDeafenShortcut(DEFAULT_DEAFEN_SHORTCUT)}
+              disabled={
+                deafenShortcut.code === DEFAULT_DEAFEN_SHORTCUT.code &&
+                deafenShortcut.ctrl === DEFAULT_DEAFEN_SHORTCUT.ctrl &&
+                deafenShortcut.shift === DEFAULT_DEAFEN_SHORTCUT.shift &&
+                deafenShortcut.alt === DEFAULT_DEAFEN_SHORTCUT.alt
+              }
+            >
+              {t("shortcutReset")}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Screen Share Audio toggle moved to ScreenPicker modal */}
     </div>

@@ -515,6 +515,16 @@ export async function cacheDecryptedMessage(
   await db.put("messageCache", message);
 }
 
+export async function removeCachedMessage(id: string, stale?: CachedDecryptedMessage): Promise<void> {
+  const db = await getDB();
+  if (!stale) return db.delete("messageCache", id);
+  const tx = db.transaction("messageCache", "readwrite");
+  const current = await tx.store.get(id) as CachedDecryptedMessage | undefined;
+  if (current && current.envelopeHash === stale.envelopeHash && current.dmChannelId === stale.dmChannelId &&
+      current.timestamp === stale.timestamp && current.content === stale.content) await tx.store.delete(id);
+  await tx.done;
+}
+
 /**
  * Reads a single decrypted message by ID.
  *

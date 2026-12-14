@@ -14,6 +14,7 @@
  * Double Ratchet session.
  */
 
+import { envelopeHash, dmCacheRevision } from "./dmRevision";
 import * as signalProtocol from "./signalProtocol";
 import * as e2eeApi from "../api/e2ee";
 import * as keyStorage from "./keyStorage";
@@ -22,7 +23,7 @@ import { decodePayload, type E2EEPayload } from "./e2eePayload";
 import type { EncryptedFileMeta } from "./fileEncryption";
 import { useE2EEStore } from "../stores/e2eeStore";
 import type { EncryptedEnvelope, PreKeyBundleResponse, DMMessage } from "../types";
-import type { SignalWireMessage } from "./types";
+import type { CachedDecryptedMessage, SignalWireMessage } from "./types";
 
 // ──────────────────────────────────
 // Own Message Plaintext Cache
@@ -32,18 +33,19 @@ import type { SignalWireMessage } from "./types";
 // reads its text from the outbox under the nonce it carries (outboxStore.sentPayload); the send
 // response persists it to IndexedDB for history.
 
-/** In-memory cache for edit operations. messageId is known, so a direct Map suffices. */
+// Only the echo of this exact edit may consume its plaintext.
 const editCache = new Map<string, E2EEPayload>();
 
-/** Cache plaintext before edit API call. */
-export function cacheEditPlaintext(messageId: string, payload: E2EEPayload): void {
-  editCache.set(messageId, payload);
+export function cacheEditPlaintext(messageId: string, ciphertext: string, payload: E2EEPayload) {
+  const key = messageId + envelopeHash(ciphertext);
+  editCache.set(key, payload);
+  return () => editCache.delete(key);
 }
 
-/** Pop plaintext from edit cache. */
-export function popEditPlaintext(messageId: string): E2EEPayload | null {
-  const payload = editCache.get(messageId) ?? null;
-  if (payload) editCache.delete(messageId);
+export function popEditPlaintext(messageId: string, ciphertext: string): E2EEPayload | null {
+  const key = messageId + envelopeHash(ciphertext);
+  const payload = editCache.get(key) ?? null;
+  editCache.delete(key);
   return payload;
 }
 
@@ -52,7 +54,8 @@ export async function persistSentPlaintext(
   messageId: string,
   dmChannelId: string,
   content: string,
-  fileKeys: EncryptedFileMeta[] | undefined
+  fileKeys: EncryptedFileMeta[] | undefined,
+  ciphertext?: string,
 ): Promise<void> {
   await keyStorage.cacheDecryptedMessage({
     messageId,
@@ -60,6 +63,7 @@ export async function persistSentPlaintext(
     dmChannelId,
     content,
     timestamp: Date.now(),
+    envelopeHash: ciphertext ? envelopeHash(ciphertext) : undefined,
     fileKeys,
   });
 }
@@ -194,7 +198,8 @@ async function encryptForDevice(
 export async function decryptDMMessage(
   senderUserId: string,
   ciphertext: string,
-  senderDeviceId: string
+  senderDeviceId: string,
+  options?: { recoverCachedEdit: boolean }
 ): Promise<E2EEPayload | null> {
   const localDeviceId = useE2EEStore.getState().localDeviceId;
   if (!localDeviceId) return null;
@@ -243,7 +248,8 @@ export async function decryptDMMessage(
     const plaintext = await signalProtocol.decryptMessage(
       senderUserId,
       senderDeviceId,
-      wireMessage
+      wireMessage,
+      options
     );
 
     if (plaintext === null) return null;
@@ -251,7 +257,7 @@ export async function decryptDMMessage(
     // Parse structured payload (content + file_keys)
     return decodePayload(plaintext);
   } catch (err) {
-    console.error("[dmEncryption] decrypt failed:", err);
+    if (!options?.recoverCachedEdit) console.error("[dmEncryption] decrypt failed:", err);
     throw err;
   }
 }
@@ -262,7 +268,8 @@ export async function decryptDMMessage(
  * Successfully decrypted messages are cached to IndexedDB for client-side search.
  */
 export async function decryptDMMessages(
-  messages: DMMessage[]
+  messages: DMMessage[],
+  canCache: (id: string) => boolean = () => true
 ): Promise<DMMessage[]> {
   // Before init completes there are no keys to decrypt with, and an attempt is not free:
   // decryptMessage runs processPreKeyMessage first, which writes session and trusted-identity
@@ -274,7 +281,7 @@ export async function decryptDMMessages(
   }
 
   const result: DMMessage[] = [];
-  const toCache: import("./types").CachedDecryptedMessage[] = [];
+  const toCache: CachedDecryptedMessage[] = [];
 
   for (const msg of messages) {
     if (
@@ -282,58 +289,68 @@ export async function decryptDMMessages(
       msg.ciphertext &&
       msg.sender_device_id
     ) {
-      // Check IndexedDB cache first — re-decrypting breaks Double Ratchet state
+      let legacy: CachedDecryptedMessage | undefined;
+      let recoverCachedEdit = false;
       try {
         const cached = await keyStorage.getCachedDecryptedMessage(msg.id);
         if (cached) {
-          result.push({ ...msg, content: cached.content, e2ee_file_keys: cached.fileKeys });
-          continue;
+          const revision = dmCacheRevision(cached, msg);
+          if (revision === "match") {
+            result.push({ ...msg, content: cached.content, e2ee_file_keys: cached.fileKeys });
+            continue;
+          }
+          // A conflicting identity must not overwrite another conversation's only copy.
+          if (revision === "unrelated") {
+            result.push({ ...msg, content: null });
+            continue;
+          }
+          recoverCachedEdit = revision === "legacy" || revision === "unscoped";
+          if (revision === "legacy") legacy = cached;
+          if (revision === "stale" && canCache(msg.id)) await keyStorage.removeCachedMessage(msg.id, cached);
         }
       } catch {
         // Cache read error — fall through to decrypt
       }
 
-      // Decrypt via Signal Protocol
+      let payload: E2EEPayload | null = null;
       try {
-        const payload = await decryptDMMessage(
-          msg.user_id,
-          msg.ciphertext,
-          msg.sender_device_id
-        );
-
-        if (payload) {
-          result.push({
-            ...msg,
-            content: payload.content,
-            e2ee_file_keys: payload.file_keys,
-          });
-
-          if (isCacheable(payload)) {
-            toCache.push({
-              messageId: msg.id,
-              channelId: "",
-              dmChannelId: msg.dm_channel_id,
-              content: payload.content,
-              timestamp: new Date(msg.created_at).getTime(),
-              fileKeys: payload.file_keys,
-            });
-          }
-        } else {
-          // No envelope found for this device
-          result.push({ ...msg, content: null });
-        }
-      } catch (err) {
-        console.error(
-          `[dmEncryption] Failed to decrypt msg ${msg.id}:`,
-          err
-        );
-        useE2EEStore.getState().addDecryptionError({
-          messageId: msg.id,
-          channelId: msg.dm_channel_id,
-          error: err instanceof Error ? err.message : "Decryption failed",
-          timestamp: Date.now(),
+        payload = await decryptDMMessage(msg.user_id, msg.ciphertext, msg.sender_device_id, {
+          recoverCachedEdit,
         });
-        result.push({ ...msg, content: null });
+      } catch (err) {
+        if (!legacy && canCache(msg.id)) {
+          useE2EEStore.getState().addDecryptionError({
+            messageId: msg.id,
+            channelId: msg.dm_channel_id,
+            error: err instanceof Error ? err.message : "Decryption failed",
+            timestamp: Date.now(),
+          });
+        }
+      }
+
+      if (!payload) {
+        // A spent ratchet key or an absent self-envelope is expected here.
+        // Never assign the new envelope's hash to unverified historical text.
+        result.push(legacy && canCache(msg.id)
+          ? { ...msg, content: legacy.content, e2ee_file_keys: legacy.fileKeys }
+          : { ...msg, content: null });
+        continue;
+      }
+
+      // Older edits only carried the caption. The attachment keys did not change.
+      const fileKeys = payload.file_keys ?? legacy?.fileKeys;
+      result.push({ ...msg, content: payload.content, e2ee_file_keys: fileKeys });
+      if (isCacheable(payload) || fileKeys?.length) {
+        toCache.push({
+          messageId: msg.id,
+          senderId: msg.user_id,
+          envelopeHash: envelopeHash(msg.ciphertext),
+          channelId: "",
+          dmChannelId: msg.dm_channel_id,
+          content: payload.content,
+          timestamp: new Date(msg.created_at).getTime(),
+          fileKeys,
+        });
       }
     } else {
       // Plaintext message — pass through
@@ -343,7 +360,7 @@ export async function decryptDMMessages(
 
   // Batch cache write for performance
   if (toCache.length > 0) {
-    keyStorage.cacheDecryptedMessages(toCache).catch((err) => {
+    keyStorage.cacheDecryptedMessages(toCache.filter((m) => canCache(m.messageId))).catch((err) => {
       console.error("[dmEncryption] Failed to cache messages:", err);
     });
   }

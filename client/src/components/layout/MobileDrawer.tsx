@@ -15,10 +15,12 @@ type MobileDrawerProps = {
   isOpen: boolean;
   onClose: () => void;
   side: "left" | "right";
+  preview?: boolean;
+  drawerRef?: React.Ref<HTMLDivElement>;
   children: React.ReactNode;
 };
 
-function MobileDrawer({ isOpen, onClose, side, children }: MobileDrawerProps) {
+function MobileDrawer({ isOpen, onClose, side, children, preview, drawerRef }: MobileDrawerProps) {
   // Lock body scroll while open
   useEffect(() => {
     if (isOpen) {
@@ -44,8 +46,16 @@ function MobileDrawer({ isOpen, onClose, side, children }: MobileDrawerProps) {
         onClick={onClose}
       />
       <div
+        ref={drawerRef}
+        inert={!isOpen}
+        data-preview={preview || undefined}
         className={`mobile-drawer ${side}${isOpen ? " open" : ""}`}
         {...swipeHandlers}
+        onTouchStart={(e) => {
+          // Profile sheets are portals. Swiping there must not close the drawer behind them.
+          if (e.currentTarget.contains(e.target as Node)) swipeHandlers.onTouchStart(e);
+          else swipeHandlers.onTouchCancel();
+        }}
       >
         {children}
       </div>

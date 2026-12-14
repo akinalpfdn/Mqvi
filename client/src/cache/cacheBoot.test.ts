@@ -4,6 +4,8 @@
  * start stays in the app; a refused session ends on login with the cache gone.
  */
 import "fake-indexeddb/auto";
+import { renderHook } from "@testing-library/react";
+import { useResetOnSignOut } from "../hooks/useResetOnSignOut";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { CachedShell, CachedConversation, CachedPending } from "./cacheBackend";
 import type { CategoryWithChannels, DMChannelWithUser, Message, User } from "../types";
@@ -76,15 +78,17 @@ const conversation: CachedConversation = {
 };
 const unsent: CachedPending = {
   key: `${partition}|n1`, partition, schema: CACHE_SCHEMA, nonce: "n1", kind: "channel", conversationId: "c1",
-  serverId: "s1", content: "queued", replyToId: null, referencedMessage: null, createdAt: at(9), files: [], filesLost: false,
+  serverId: "s1", sendMode: "e2ee", content: "queued", replyToId: null, referencedMessage: null, createdAt: at(9), files: [], filesLost: false,
 };
+
+const tokenFor = (user_id: string) => `header.${btoa(JSON.stringify({ user_id }))}.signature`;
 
 async function seed() {
   await backend.putShell(shell(), yes);
   await backend.putConversation(conversation, yes);
   await backend.putPending(unsent, yes);
   rememberCachedUser("alice");
-  localStorage.setItem("access_token", "a");
+  localStorage.setItem("access_token", tokenFor("alice"));
   localStorage.setItem("refresh_token", "r");
 }
 
@@ -93,6 +97,7 @@ beforeEach(async () => {
   await backend.clear(null);
   localStorage.clear();
   resetOutbox();
+  useUIStore.setState(useUIStore.getInitialState());
   useMessageStore.getState().invalidateFetchCache();
   useAuthStore.setState({ user: null, isInitialized: false, isServerUnreachable: false, isSessionConfirmed: true });
   useServerStore.setState({ servers: [], activeServerId: "s1" });
@@ -114,8 +119,45 @@ describe("cold start from the cache", () => {
     expect(panels.flatMap((p) => p.tabs.map((t) => t.channelId))).toEqual(["c1"]);
     expect(panels[0].id).not.toBe("panel-7"); // fresh ids, so the next panel opened cannot collide
     expect(useOutboxStore.getState().pendingByConversation["c1"]).toMatchObject([
-      { nonce: "n1", status: "failed", failure: "transient" },
+      { nonce: "n1", status: "failed", failure: "transient", sendMode: "e2ee", ownerId: "alice" },
     ]);
+  });
+
+  it("ignores orphaned server trees and messages while preserving pending sends and unread counts", async () => {
+    await seed();
+    await backend.putShell({ ...shell(), servers: [] }, yes);
+    expect(await restoreFromCache()).toBe(true);
+    expect(useServerStore.getState().activeServerId).toBeNull();
+    expect(useMessageStore.getState().messagesByChannel.c1).toBeUndefined();
+    expect(Object.values(useUIStore.getState().panels).flatMap((p) => p.tabs)).toEqual([]);
+    expect(useOutboxStore.getState().pendingByConversation.c1[0].nonce).toBe("n1");
+    const { useReadStateStore } = await import("../stores/readStateStore");
+    expect(useReadStateStore.getState().unreadCounts.c1).toBe(2);
+  });
+
+  it("rejects a stale shell hint after a different login replaces the token", async () => {
+    await seed();
+    localStorage.setItem("access_token", tokenFor("bob"));
+    expect(await restoreFromCache()).toBe(false);
+    expect(useAuthStore.getState().user).toBeNull();
+    expect(useOutboxStore.getState().pendingByConversation.c1).toBeUndefined();
+  });
+
+  it("does not commit a cache read that outlives the account", async () => {
+    await seed();
+    const result = await restoreFromCache({
+      ...backend,
+      listPending: async (id) => {
+        const pending = await backend.listPending(id);
+        rememberCachedUser("bob");
+        useAuthStore.setState({ user: { id: "bob" } as User });
+        return pending;
+      },
+    });
+    expect(result).toBe(false);
+    expect(useAuthStore.getState().user?.id).toBe("bob");
+    expect(useMessageStore.getState().messagesByChannel.c1).toBeUndefined();
+    expect(useOutboxStore.getState().pendingByConversation.c1).toBeUndefined();
   });
 
   it("should not bring back an unsent message whose stored copy the cache already holds", async () => {
@@ -169,6 +211,17 @@ describe("confirming the cached session", () => {
     await useAuthStore.getState().initialize();
 
     expect(useAuthStore.getState()).toMatchObject({ isSessionConfirmed: true, user: { display_name: "Alice" } });
+  });
+
+  it("clears the offline shell before exposing a different confirmed identity", async () => {
+    const { unmount } = renderHook(useResetOnSignOut);
+    authApi.getMe.mockResolvedValue({ success: true, data: { id: "bob" }, httpStatus: 200 });
+    await useAuthStore.getState().initialize();
+    expect(useAuthStore.getState().user?.id).toBe("bob");
+    expect(useMessageStore.getState().messagesByChannel.c1).toBeUndefined();
+    expect(useOutboxStore.getState().pendingByConversation.c1).toBeUndefined();
+    expect(useServerStore.getState().servers).toEqual([]);
+    unmount();
   });
 
   it("should stay in the app, not on the connecting screen, when the server cannot be reached", async () => {

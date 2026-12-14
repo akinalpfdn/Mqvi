@@ -11,8 +11,25 @@ import { apiClient, uploadRequest, appendThumbnails, type UploadOptions } from "
 import type { GeneratedThumbnail } from "../utils/imageEncoding";
 import type { DMChannelWithUser, DMMessagePage, DMMessage } from "../types";
 
-export function listDMChannels() {
-  return apiClient<DMChannelWithUser[]>("/dms");
+export async function listDMChannels() {
+  // A stalled list also blocks plaintext sends. Bound the wait even when
+  // the transport is waiting on a shared token refresh.
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(null);
+      controller.abort();
+    }, 15_000);
+  });
+  try {
+    const result = await Promise.race([
+      apiClient<DMChannelWithUser[]>("/dms", { signal: controller.signal }), timeout,
+    ]);
+    return result ?? { success: false, httpStatus: 408 };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function createDMChannel(userId: string) {
@@ -68,6 +85,7 @@ export async function sendDMMessage(
       ...(clientNonce ? { client_nonce: clientNonce } : {}),
     },
     signal: upload?.signal,
+    canRetry: upload?.canRetry,
   });
 }
 
@@ -119,6 +137,7 @@ export async function sendEncryptedDMMessage(
       ...(clientNonce ? { client_nonce: clientNonce } : {}),
     },
     signal: upload?.signal,
+    canRetry: upload?.canRetry,
   });
 }
 

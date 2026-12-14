@@ -1,6 +1,7 @@
 /** DMChatProvider — Maps DM store to ChatContext (no roles/permissions in DMs). */
 
 import { useEffect, useMemo, useCallback, useRef, type ReactNode } from "react";
+import { usePhoneReply } from "../../hooks/usePhoneReply";
 import { ChatContext, TypingProvider, type ChatContextValue, type ChatMessage } from "../../hooks/useChatContext";
 import { useDMStore } from "../../stores/dmStore";
 import type { UploadOptions } from "../../api/client";
@@ -35,7 +36,11 @@ function DMChatProvider({
   const hasMore = useDMStore((s) =>
     channelId ? s.hasMoreByChannel[channelId] ?? false : false
   );
-  const replyingTo = useDMStore((s) => s.replyingTo) as ChatMessage | null;
+  const phoneReply = usePhoneReply("dm", channelId);
+  const desktopReply = useDMStore((s) => s.replyingTo?.dm_channel_id === channelId ? s.replyingTo : null);
+  const pending = useDMStore((s) => s.channels.some((ch) => ch.id === channelId && ch.status === "pending"));
+  const canSend = !pending && !otherUser?.deleted_at;
+  const replyingTo = phoneReply ? phoneReply.reply : desktopReply;
   const scrollToMessageId = useDMStore((s) => s.scrollToMessageId);
   const typingUsers = useDMStore((s) =>
     channelId ? s.typingUsers[channelId] ?? EMPTY_STRINGS : EMPTY_STRINGS
@@ -95,7 +100,7 @@ function DMChatProvider({
     [channelId, storeToggleReaction]
   );
 
-  const setReplyingTo = useCallback(
+  const setDesktopReply = useCallback(
     (msg: ChatMessage | null) => {
       // Safe cast — runtime object is already a DMMessage
       storeSetReplyingTo(msg as DMMessage | null);
@@ -103,6 +108,7 @@ function DMChatProvider({
     [storeSetReplyingTo]
   );
 
+  const setReplyingTo = phoneReply?.select ?? setDesktopReply;
   const setScrollToMessageId = useCallback(
     (id: string | null) => storeSetScrollToMessageId(id),
     [storeSetScrollToMessageId]
@@ -125,16 +131,6 @@ function DMChatProvider({
       await storeUnpinMessage(channelId, messageId);
     },
     [channelId, storeUnpinMessage]
-  );
-
-  /** Check is_pinned directly on message (no separate pinStore for DMs) */
-  const isMessagePinned = useCallback(
-    (messageId: string) => {
-      const msgs = useDMStore.getState().messagesByChannel[channelId];
-      if (!msgs) return false;
-      return msgs.some((m) => m.id === messageId && m.is_pinned);
-    },
-    [channelId]
   );
 
   const members = useMemo<MemberWithRoles[]>(
@@ -184,8 +180,7 @@ function DMChatProvider({
       sendTyping,
       pinMessage,
       unpinMessage,
-      isMessagePinned,
-      canSend: true,
+      canSend,
       canManageMessages: true,
       showRoleColors: false,
       members,
@@ -196,7 +191,7 @@ function DMChatProvider({
       replyingTo, scrollToMessageId,
       sendMessage, retryPending, discardPending, editMessage, deleteMessage, fetchMessages, fetchOlderMessages,
       toggleReaction, setReplyingTo, setScrollToMessageId, sendTyping,
-      pinMessage, unpinMessage, isMessagePinned, members, addFilesRef,
+      pinMessage, unpinMessage, canSend, members, addFilesRef,
     ]
   );
 

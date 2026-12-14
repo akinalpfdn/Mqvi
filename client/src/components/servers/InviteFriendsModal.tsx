@@ -3,6 +3,7 @@
  * Select friends from checkbox list, sends invite URL as DM to each.
  */
 
+import { useBackHandler } from "../../hooks/useBackHandler";
 import { useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -21,6 +22,7 @@ type InviteFriendsModalProps = {
 };
 
 function InviteFriendsModal({ serverId, serverName, onClose }: InviteFriendsModalProps) {
+  useBackHandler(onClose);
   const { t } = useTranslation("servers");
   const friends = useFriendStore((s) => s.friends);
   const getOrCreatePermanentInvite = useInviteStore((s) => s.getOrCreatePermanentInvite);

@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { PhoneChannelStatus } from "./PhoneChannelStatus";
 import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
@@ -7,17 +9,22 @@ import type { Channel } from "../../types";
 
 type ChannelItemProps = {
   channel: Channel;
+  phone?: boolean;
+  heading?: string;
+  joining?: boolean;
+  participants?: number;
   isActive: boolean;
   unread: number;
   isEffectivelyMuted: boolean;
   isVoiceLocked: boolean;
+  readLocked?: boolean;
   /** `data-tour` marker: set only on a channel the user can actually use (guide tours). */
   tourTarget?: string;
   voiceDropTarget: boolean;
   canManageChannels: boolean;
   isDragging: boolean;
   dropPos: "above" | "below" | null;
-  onClick: () => void;
+  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onContextMenu: (e: React.MouseEvent) => void;
   onDragStart: () => void;
   onDragOver: (e: React.DragEvent) => void;
@@ -37,10 +44,15 @@ type ChannelItemProps = {
 
 function ChannelItem({
   channel,
+  phone,
+  heading,
+  joining,
+  participants = 0,
   isActive,
   unread,
   isEffectivelyMuted,
   isVoiceLocked,
+  readLocked,
   tourTarget,
   voiceDropTarget,
   canManageChannels,
@@ -63,6 +75,8 @@ function ChannelItem({
   onOpenRenameEmoji,
   children,
 }: ChannelItemProps) {
+  const [showParticipants, setShowParticipants] = useState(false);
+  const { t } = useTranslation("channels");
   const { t: tVoice } = useTranslation("voice");
   // iOS has no right click and never turns a long press into one.
   const longPressMenu = useLongPressContextMenu();
@@ -72,14 +86,18 @@ function ChannelItem({
   return (
     <div
       className={`ch-tree-drag-wrap${isDragging ? " dragging" : ""}${dropPos === "above" ? " drop-above" : ""}${dropPos === "below" ? " drop-below" : ""}`}
-      draggable={canManageChannels}
+      draggable={!phone && canManageChannels}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       onDragEnd={onDragEnd}
     >
+      {heading && <h3 className="phone-channel-heading">{heading}</h3>}
+      <div className={phone ? "phone-channel-line" : undefined}>
       <button
+        aria-disabled={isVoiceLocked || readLocked || undefined}
+        aria-busy={joining || undefined}
         className={`ch-tree-item${isActive ? " active" : ""}${!isText ? " voice" : ""}${isVoiceLocked ? " locked" : ""}${unread > 0 && !isEffectivelyMuted ? " has-unread" : ""}${voiceDropTarget ? " voice-drop-target" : ""}${mutedClass}`}
         onClick={onClick}
         onContextMenu={onContextMenu}
@@ -93,8 +111,12 @@ function ChannelItem({
               : `${channel.name} — ${tVoice("joinVoice")}`
         }
       >
-        <span className="ch-tree-icon">
-          {isText ? "#" : isVoiceLocked ? (
+        <span className="ch-tree-icon" aria-hidden="true">
+          {isText && phone && !readLocked ? (
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2">
+              <path d="M5 9h16M3 15h16M10 4 7 20M17 4l-3 16" />
+            </svg>
+          ) : isText && !readLocked ? "#" : isVoiceLocked || readLocked ? (
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="none">
               <path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1s3.1 1.39 3.1 3.1v2z"/>
             </svg>
@@ -137,12 +159,26 @@ function ChannelItem({
           <span className="ch-tree-label">{channel.name}</span>
         )}
         {!isText && !isRenaming && <VoiceChannelDuration channelId={channel.id} />}
-        {unread > 0 && !isEffectivelyMuted && (
+        {phone && !isRenaming && isText && !readLocked && <PhoneChannelStatus id={channel.id} muted={isEffectivelyMuted} count={unread} />}
+        {joining && <span className="phone-channel-state">{t("common:loading")}</span>}
+        {phone && !isText && isActive && <span className="phone-channel-state">{t("voiceConnected")}</span>}
+        {!phone && unread > 0 && !isEffectivelyMuted && (
           <span className="ch-tree-unread-dot" title={`${unread}`} />
         )}
       </button>
 
-      {children}
+      {phone && participants > 0 && (
+        <button className="phone-voice-count" aria-expanded={showParticipants}
+          aria-label={t("voiceParticipants", { count: participants, name: channel.name })}
+          onClick={() => setShowParticipants((visible) => !visible)}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <circle cx="9" cy="8" r="4" /><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M17 5a3.5 3.5 0 0 1 0 7M18 15q4 1 4 5" />
+          </svg>
+          {participants}
+        </button>
+      )}
+      </div>
+      {(!phone || showParticipants) && children}
     </div>
   );
 }

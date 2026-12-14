@@ -26,7 +26,7 @@ const OUTGOING_CALL_TIMEOUT = 30_000;
  * to cover it, and on iOS, where CallKit alone rings a call it handles, nothing did (2026-12-12).
  */
 export function callTabOpens(call: Pick<P2PCall, "caller_id" | "status">, userId: string | undefined): boolean {
-  return call.caller_id === userId || call.status !== "ringing";
+  return call.status === "active" || (call.status === "ringing" && call.caller_id === userId);
 }
 
 export function useP2PCall() {
@@ -53,35 +53,37 @@ export function useP2PCall() {
 
   // ─── Effect: Open/close UI tab on activeCall change ───
   useEffect(() => {
-    const unsubscribe = useP2PCallStore.subscribe((state) => {
-      const call = state.activeCall;
-      const prevId = prevActiveCallRef.current;
-
+    function syncTab() {
+      const { activeCall: call } = useP2PCallStore.getState();
       const userId = useAuthStore.getState().user?.id;
-      if (call && call.id !== prevId && callTabOpens(call, userId)) {
-        prevActiveCallRef.current = call.id;
+      const next = call && userId && callTabOpens(call, userId) ? call : null;
+      const prevId = prevActiveCallRef.current;
+      if (prevId === (next?.id ?? null)) return;
+      prevActiveCallRef.current = next?.id ?? null;
 
-        const otherUser =
-          call.caller_id === userId
-            ? call.receiver_display_name ?? call.receiver_username
-            : call.caller_display_name ?? call.caller_username;
-
-        useUIStore.getState().openTab(call.id, "p2p", otherUser);
-      } else if (!call && prevId) {
-        prevActiveCallRef.current = null;
-        // Find and close the p2p tab
-        const panels = useUIStore.getState().panels;
-        for (const [panelId, panel] of Object.entries(panels)) {
-          const tab = panel.tabs.find((t) => t.type === "p2p");
-          if (tab) {
-            useUIStore.getState().closeTab(panelId, tab.id);
-            break;
-          }
+      // A replacement may arrive without an intermediate empty state. Only
+      // retire our own tab, and never focus a minimized call on a remount.
+      const ui = useUIStore.getState();
+      if (next && !Object.values(ui.panels).some((p) =>
+        p.tabs.some((tab) => tab.type === "p2p" && tab.channelId === next.id))) {
+        const name = next.caller_id === userId
+          ? next.receiver_display_name ?? next.receiver_username
+          : next.caller_display_name ?? next.caller_username;
+        ui.openTab(next.id, "p2p", name);
+      }
+      if (prevId) {
+        for (const panel of Object.values(useUIStore.getState().panels)) {
+          const old = panel.tabs.find((tab) => tab.type === "p2p" && tab.channelId === prevId);
+          if (old) ui.closeTab(panel.id, old.id);
         }
       }
+    }
+    syncTab();
+    const unsubscribe = useP2PCallStore.subscribe(syncTab);
+    const unsubscribeUser = useAuthStore.subscribe((s, prev) => {
+      if (s.user?.id !== prev.user?.id) syncTab();
     });
-
-    return () => unsubscribe();
+    return () => { unsubscribe(); unsubscribeUser(); };
   }, []);
 
   // ─── Effect: Route caller/receiver on call initiate ───
@@ -113,12 +115,13 @@ export function useP2PCall() {
         state.activeCall.caller_id === userId &&
         (!prev.activeCall || prev.activeCall.id !== state.activeCall.id);
 
-      if (isNewOutgoing) {
+      if (isNewOutgoing && state.activeCall) {
         if (outgoingTimeoutRef.current) clearTimeout(outgoingTimeoutRef.current);
 
+        const outgoingId = state.activeCall.id;
         outgoingTimeoutRef.current = setTimeout(() => {
           const current = useP2PCallStore.getState();
-          if (current.activeCall?.status === "ringing") {
+          if (current.activeCall?.id === outgoingId && current.activeCall.status === "ringing") {
             useToastStore.getState().addToast("info", i18n.t("common:callNoAnswer"));
             current.endCall();
           }

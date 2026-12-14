@@ -9,6 +9,7 @@
  * forwarding dropped files to MessageInput via addFilesRef.
  */
 
+import SharedContentButton from "../chat/SharedContent";
 import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { usePinStore } from "../../stores/pinStore";
@@ -139,6 +140,7 @@ function ChatAreaContent({
               <path strokeLinecap="round" strokeLinejoin="round" d="M16 4v4l2 2v4h-5v6l-1 1-1-1v-6H6v-4l2-2V4a1 1 0 011-1h6a1 1 0 011 1z" />
             </svg>
           </button>
+          <SharedContentButton key={channelId} mode="text" channelId={channelId} serverId={serverId} name={channel.name} />
           <button
             type="button"
             className={showSearch ? "active" : ""}

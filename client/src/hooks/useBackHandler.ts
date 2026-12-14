@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { BackPriority, pushBackHandler } from "../utils/backStack";
 
 /**
@@ -12,14 +12,13 @@ import { BackPriority, pushBackHandler } from "../utils/backStack";
  * next back would skip it and leave the app.
  */
 export function useBackHandler(onBack: () => void, enabled = true, priority: number = BackPriority.Layer): void {
-  const latest = useRef(onBack);
-  latest.current = onBack;
+  const handleBack = useEffectEvent(onBack);
   const [generation, setGeneration] = useState(0);
 
   useEffect(() => {
     if (!enabled) return;
     return pushBackHandler(() => {
-      latest.current();
+      handleBack();
       setGeneration((g) => g + 1);
     }, priority);
   }, [enabled, priority, generation]);

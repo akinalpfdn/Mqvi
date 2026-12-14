@@ -411,8 +411,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         void window.electronAPI?.setFileAuthToken(fileToken, API_BASE_URL);
       }
 
+      const owner = get().user?.id;
       const res = await authApi.getMe();
+      if (get().user?.id !== owner) return;
       if (res.success && res.data) {
+        if (owner && owner !== res.data.id) {
+          // Drop the old shell through the same synchronous sign-out boundary
+          // before exposing the confirmed account. Never replay its outbox.
+          suspendConversationCache();
+          resetOutbox();
+          useGuideStore.getState().reset();
+          useSettingsStore.getState().closeSettings();
+          set({ user: null });
+        }
         rememberSignIn(); // an existing session from before this flag existed
         syncLanguageFromUser(res.data);
         set({ user: res.data, isInitialized: true, isServerUnreachable: false, isSessionConfirmed: true });

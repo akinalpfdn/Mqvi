@@ -1,4 +1,10 @@
 {
+  "unseenMention": "Unseen mention",
+  "voiceConnected": "Connected",
+  "voiceParticipants": "Participants in {{name}} ({{count}})",
+  "searchMembers": "Search members",
+  "searchChannels": "Search channels",
+  "retryMembers": "Could not load members. Try again",
   "textChannels": "Text Channels",
   "voiceChannels": "Voice Channels",
   "createChannel": "Create Channel",

@@ -2,8 +2,12 @@
  * Server Store — Multi-server state management.
  */
 
+import { useAuthStore } from "./authStore";
 import { create } from "zustand";
 import * as serversApi from "../api/servers";
+import { useMemberStore } from "./memberStore";
+import { useRoleStore } from "./roleStore";
+import { useMobileStore } from "./mobileStore";
 import { useChannelStore } from "./channelStore";
 import { useReadStateStore } from "./readStateStore";
 import { useE2EEStore } from "./e2eeStore";
@@ -37,13 +41,14 @@ export function forgetLastServer(): void {
 export type JoinOutcome =
   | { status: "joined"; server: Server }
   | { status: "pending" }
-  | { status: "error" };
+  | { status: "error"; reason?: "member" | "stale" };
 
 type ServerState = {
   servers: ServerListItem[];
   /** All server-scoped stores depend on this */
   activeServerId: string | null;
   activeServer: Server | null;
+  detailRequest: symbol | null;
   isLoading: boolean;
   mutedServerIds: Set<string>;
 
@@ -54,8 +59,8 @@ type ServerState = {
   /** Cascade refetch is done by the caller (AppLayout) to avoid circular deps. */
   setActiveServer: (serverId: string) => void;
   fetchActiveServer: () => Promise<void>;
-  createServer: (req: CreateServerRequest) => Promise<{ server: Server | null; error?: string }>;
-  joinServer: (inviteCode: string) => Promise<JoinOutcome>;
+  createServer: (req: CreateServerRequest, activate?: boolean) => Promise<{ server: Server | null; error?: string }>;
+  joinServer: (inviteCode: string, activate?: boolean) => Promise<JoinOutcome>;
   leaveServer: (serverId: string) => Promise<boolean>;
   deleteServer: (serverId: string) => Promise<boolean>;
   reorderServers: (items: { id: string; position: number }[]) => Promise<boolean>;
@@ -71,6 +76,7 @@ type ServerState = {
   uploadServerBanner: (serverId: string, file: File) => Promise<ServerMutation>;
 
   handleServerUpdate: (server: Server) => void;
+  acceptMembership: (server: Server, activate: boolean) => void;
   handleServerCreate: (server: ServerListItem) => void;
   handleServerDelete: (serverId: string) => void;
 
@@ -123,11 +129,26 @@ export const useServerStore = create<ServerState>((set, get) => ({
   servers: [],
   activeServerId: localStorage.getItem(LAST_SERVER_KEY),
   activeServer: null,
+  detailRequest: null,
   isLoading: false,
   mutedServerIds: new Set<string>(),
 
   setServersFromReady: (servers) => {
-    set({ servers });
+    // A kick or deletion during a disconnect has no live server_delete event.
+    const ids = new Set(servers.map((server) => server.id));
+    for (const previous of get().servers) {
+      if (!ids.has(previous.id)) get().handleServerDelete(previous.id);
+    }
+    const previousId = get().activeServerId;
+    // The active detail normally wins the encryption lookup, but it predates this socket.
+    const active = get().activeServer;
+    const fresh = active && servers.find((server) => server.id === active.id);
+    set({
+      servers,
+      activeServer: active && typeof fresh?.e2ee_enabled === "boolean"
+        ? { ...active, e2ee_enabled: fresh.e2ee_enabled }
+        : null,
+    });
     const state = get();
     if (servers.length > 0) {
       // If no active server or active not in list, select first
@@ -135,8 +156,11 @@ export const useServerStore = create<ServerState>((set, get) => ({
       const exists = savedId && servers.some((s) => s.id === savedId);
       if (!exists) {
         const firstServer = servers[0];
-        set({ activeServerId: firstServer.id });
-        localStorage.setItem(LAST_SERVER_KEY, firstServer.id);
+        get().setActiveServer(firstServer.id);
+      } else if (previousId && useMobileStore.getState().serverPageId === previousId) {
+        void useChannelStore.getState().fetchChannels(previousId);
+        void get().fetchActiveServer();
+        void useRoleStore.getState().fetchRoles(previousId);
       }
     } else {
       // No servers — clear stale activeServerId and channel data
@@ -163,7 +187,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
     useChannelStore.getState().switchToServer(serverId);
     useReadStateStore.getState().clearForServerSwitch();
 
-    set({ activeServerId: serverId, activeServer: null });
+    set({ activeServerId: serverId, activeServer: null, detailRequest: null });
     localStorage.setItem(LAST_SERVER_KEY, serverId);
   },
 
@@ -171,52 +195,45 @@ export const useServerStore = create<ServerState>((set, get) => ({
     const serverId = get().activeServerId;
     if (!serverId) return;
 
+    const request = Symbol();
+    const before = get().servers.find((server) => server.id === serverId);
+    set({ detailRequest: request });
     const res = await serversApi.getServer(serverId);
-    if (res.success && res.data) {
-      set({ activeServer: res.data });
+    if (get().activeServerId !== serverId || get().detailRequest !== request) return;
+    if (res.success && res.data?.id === serverId) {
+      const latest = get().servers.find((server) => server.id === serverId);
+      if (latest !== before && latest) {
+        if (typeof latest.e2ee_enabled !== "boolean") return;
+        set({ activeServer: { ...res.data, e2ee_enabled: latest.e2ee_enabled } });
+      } else {
+        set({ activeServer: res.data });
+      }
     }
   },
 
-  createServer: async (req) => {
+  createServer: async (req, activate = true) => {
     const res = await serversApi.createServer(req);
     if (res.success && res.data) {
       const server = res.data;
-      // Add to list + set active (atomic). WS event will also come but we add here against race.
-      set((state) => {
-        const servers = state.servers.some((s) => s.id === server.id)
-          ? state.servers
-          : [...state.servers, toServerListItem(server)];
-        return {
-          servers,
-          activeServerId: server.id,
-          activeServer: server,
-        };
-      });
-      localStorage.setItem(LAST_SERVER_KEY, server.id);
+      get().acceptMembership(server, activate);
       return { server };
     }
     return { server: null, error: res.error };
   },
 
-  joinServer: async (inviteCode) => {
-    const res = await serversApi.joinServer(inviteCode);
-    if (!res.success || !res.data) return { status: "error" };
+  joinServer: async (inviteCode, activate = true) => {
+    const owner = useAuthStore.getState().user?.id;
+    const res = await serversApi.joinServer(inviteCode).catch(() => null);
+    if (owner !== useAuthStore.getState().user?.id) return { status: "error", reason: "stale" };
+    if (!res?.success || !res.data) {
+      return res?.error?.includes("already a member")
+        ? { status: "error", reason: "member" } : { status: "error" };
+    }
     // Approval-required server → a request was queued, no membership yet.
     if (res.data.pending) return { status: "pending" };
     const server = res.data.server;
     if (!server) return { status: "error" };
-    // Add to list + set active (WS event will also come)
-    set((state) => {
-      const servers = state.servers.some((s) => s.id === server.id)
-        ? state.servers
-        : [...state.servers, toServerListItem(server)];
-      return {
-        servers,
-        activeServerId: server.id,
-        activeServer: server,
-      };
-    });
-    localStorage.setItem(LAST_SERVER_KEY, server.id);
+    get().acceptMembership(server, activate);
     return { status: "joined", server };
   },
 
@@ -306,6 +323,19 @@ export const useServerStore = create<ServerState>((set, get) => ({
     });
   },
 
+  // Phone admission can finish after the user dismissed the form. Register the
+  // membership, but let the still-visible caller decide whether to navigate.
+  acceptMembership: (server, activate) => {
+    if (!activate) return get().handleServerCreate(toServerListItem(server));
+    if (get().activeServerId !== server.id) useChannelStore.getState().switchToServer(server.id);
+    set((state) => ({
+      servers: state.servers.some((s) => s.id === server.id)
+        ? state.servers : [...state.servers, toServerListItem(server)],
+      activeServerId: server.id, activeServer: server, detailRequest: null,
+    }));
+    localStorage.setItem(LAST_SERVER_KEY, server.id);
+  },
+
   handleServerCreate: (server) => {
     set((state) => {
       if (state.servers.some((s) => s.id === server.id)) return state;
@@ -339,11 +369,18 @@ export const useServerStore = create<ServerState>((set, get) => ({
           localStorage.removeItem(LAST_SERVER_KEY);
         }
       }
-      return { servers, activeServerId, activeServer: null };
+      return { servers, activeServerId,
+        ...(state.activeServerId === serverId ? { activeServer: null, detailRequest: null } : {}),
+      };
     });
 
     // The server is gone — drop its cached channel tree so the cache can't grow unbounded.
     useChannelStore.getState().evictServerCache(serverId);
+    useMemberStore.getState().clearServer(serverId);
+    useRoleStore.getState().clearServer(serverId);
+    if (useMobileStore.getState().serverPageId === serverId) {
+      useMobileStore.getState().showRoot("servers");
+    }
 
     // If we were viewing the deleted server, cascade-clear server-scoped stores
     // so the open channel/messages UI doesn't linger with stale data.

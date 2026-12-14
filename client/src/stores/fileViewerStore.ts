@@ -13,7 +13,9 @@
 import { create } from "zustand";
 
 export type FileViewerItem = {
-  /** Source URL: either an http(s) asset URL or a blob: URL from E2EE decrypt. */
+  /** A conversation owns its media list and URLs. The global overlay only tracks its selection. */
+  gallery?: { source: symbol; id: string };
+  /** Empty for a gallery selection. Source URL: either an http(s) asset URL or a blob: URL from E2EE decrypt. */
   src: string;
   filename: string;
   /** MIME type used for viewer dispatch. */

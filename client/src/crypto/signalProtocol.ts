@@ -375,6 +375,28 @@ export async function processPreKeyMessage(
   senderDeviceId: string,
   preKeyInfo: PreKeyMessageInfo
 ): Promise<SessionState> {
+  const { sessionState, senderIdentityKey } = await derivePreKeySession(preKeyInfo);
+  // TOFU
+  await keyStorage.saveTrustedIdentity({
+    userId: senderUserId,
+    deviceId: senderDeviceId,
+    identityKey: senderIdentityKey,
+    firstSeen: Date.now(),
+    verified: false,
+  });
+
+  await keyStorage.saveSession({
+    userId: senderUserId,
+    deviceId: senderDeviceId,
+    state: sessionState,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+
+  return sessionState;
+}
+
+async function derivePreKeySession(preKeyInfo: PreKeyMessageInfo) {
   const identityKeyPair = await keyStorage.getIdentityKeyPair();
   if (!identityKeyPair) {
     throw new Error("Identity key pair not found");
@@ -467,24 +489,7 @@ export async function processPreKeyMessage(
     skippedMessageKeys: [],
   };
 
-  // TOFU
-  await keyStorage.saveTrustedIdentity({
-    userId: senderUserId,
-    deviceId: senderDeviceId,
-    identityKey: senderIdentityKey,
-    firstSeen: Date.now(),
-    verified: false,
-  });
-
-  await keyStorage.saveSession({
-    userId: senderUserId,
-    deviceId: senderDeviceId,
-    state: sessionState,
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-  });
-
-  return sessionState;
+  return { sessionState, senderIdentityKey };
 }
 
 // ──────────────────────────────────
@@ -565,11 +570,18 @@ async function encryptMessageLocked(
 export function decryptMessage(
   senderUserId: string,
   senderDeviceId: string,
-  wireMessage: SignalWireMessage
+  wireMessage: SignalWireMessage,
+  options?: { recoverCachedEdit: boolean }
 ): Promise<string> {
-  return withSessionLock(signalSessionKey(senderUserId, senderDeviceId), () =>
-    decryptMessageLocked(senderUserId, senderDeviceId, wireMessage)
-  );
+  return withSessionLock(signalSessionKey(senderUserId, senderDeviceId), async () => {
+    // Replaying a historical first message must not replace the live session
+    // or trusted identity, even when authentication of that message fails.
+    if (options?.recoverCachedEdit && wireMessage.type === SignalMessageType.PreKey && wireMessage.preKeyInfo) {
+      const { sessionState } = await derivePreKeySession(wireMessage.preKeyInfo);
+      return decryptWithState(sessionState, wireMessage);
+    }
+    return decryptMessageLocked(senderUserId, senderDeviceId, wireMessage);
+  });
 }
 
 /**
@@ -604,7 +616,13 @@ async function decryptMessageLocked(
     );
   }
 
-  const state = session.state;
+  const decoded = await decryptWithState(session.state, wireMessage);
+  session.updatedAt = Date.now();
+  await keyStorage.saveSession(session);
+  return decoded;
+}
+
+async function decryptWithState(state: SessionState, wireMessage: SignalWireMessage): Promise<string> {
   const header = wireMessage.header;
   const ciphertext = fromBase64(wireMessage.ciphertext);
 
@@ -620,13 +638,7 @@ async function decryptMessageLocked(
     state.skippedMessageKeys.splice(skippedIdx, 1);
 
     const plaintext = await aesGcmDecrypt(skipped.messageKey, ciphertext, header);
-    const decoded = new TextDecoder().decode(plaintext);
-
-    session.state = state;
-    session.updatedAt = Date.now();
-    await keyStorage.saveSession(session);
-
-    return decoded;
+    return new TextDecoder().decode(plaintext);
   }
 
   // DH ratchet step needed?
@@ -691,13 +703,7 @@ async function decryptMessageLocked(
   state.receiveMessageNumber++;
 
   const plaintext = await aesGcmDecrypt(messageKey, ciphertext, header);
-  const decoded = new TextDecoder().decode(plaintext);
-
-  session.state = state;
-  session.updatedAt = Date.now();
-  await keyStorage.saveSession(session);
-
-  return decoded;
+  return new TextDecoder().decode(plaintext);
 }
 
 // ──────────────────────────────────

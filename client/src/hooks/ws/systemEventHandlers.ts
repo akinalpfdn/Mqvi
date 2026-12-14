@@ -8,6 +8,7 @@ import { useMessageStore } from "../../stores/messageStore";
 import { useMemberStore } from "../../stores/memberStore";
 import { useVoiceModerationStore } from "../../stores/voiceModerationStore";
 import { useRoleStore } from "../../stores/roleStore";
+import { refreshVoiceChat } from "./voiceEventHandlers";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useReadStateStore } from "../../stores/readStateStore";
@@ -56,7 +57,9 @@ const RESYNC_CONCURRENCY = 4;
  * from the phone that was going to show it.
  */
 export async function resyncOpenTabs(): Promise<void> {
+  const owner = useAuthStore.getState().user?.id;
   await mapWithConcurrency(getOpenConversations(), RESYNC_CONCURRENCY, async (open) => {
+    if (useAuthStore.getState().user?.id !== owner) return;
     try {
       if (open.type === "text") {
         await useMessageStore
@@ -73,6 +76,84 @@ export async function resyncOpenTabs(): Promise<void> {
       console.warn("[ws ready] resync failed", { channelId: open.channelId, err });
     }
   });
+}
+
+// A ready socket can outlive a transient /me outage. One retry chain belongs
+// to that socket and account. A fresh ready or a sign-out retires the old chain.
+let cancelRecovery: (() => void) | undefined;
+
+export function stopPendingSendRecovery() {
+  cancelRecovery?.();
+}
+
+function resumePendingSends(hasServers: boolean) {
+  stopPendingSendRecovery();
+  const owner = useAuthStore.getState().user?.id;
+  if (!owner) return;
+  const delays = [1000, 3000, 10000, 30000];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let attempt = 0;
+  let unsubscribeDM: (() => void) | undefined;
+  const unsubscribe = useAuthStore.subscribe((state) => {
+    if (state.user?.id !== owner) stop();
+  });
+  function stop() {
+    clearTimeout(timer);
+    unsubscribe();
+    unsubscribeDM?.();
+    if (cancelRecovery === stop) cancelRecovery = undefined;
+  }
+  cancelRecovery = stop;
+
+  async function confirm() {
+    const auth = useAuthStore.getState();
+    if (cancelRecovery !== stop || auth.user?.id !== owner) return;
+    if (!auth.isSessionConfirmed) {
+      try {
+        await auth.initialize();
+      } catch {
+        // A failed attempt never authorizes replay. Retry only while the owner remains.
+      }
+    }
+    if (cancelRecovery !== stop) return;
+    const current = useAuthStore.getState();
+    if (current.user?.id !== owner) return stop();
+    if (!current.isSessionConfirmed) {
+      if (attempt === delays.length) return stop();
+      timer = setTimeout(confirm, delays[attempt++]);
+      return;
+    }
+    if (hasServers) useMessageStore.getState().retryFailedSends();
+    // Another list request can supersede the one started by ready. Wait for
+    // the winning snapshot, not the first promise to settle.
+    let listAttempts = 0;
+    function resumeDMs() {
+      if (cancelRecovery !== stop) return;
+      const session = useAuthStore.getState();
+      if (session.user?.id !== owner || !session.isSessionConfirmed) return stop();
+      const dm = useDMStore.getState();
+      // A manual or newer refresh owns the next result. No parallel timer.
+      clearTimeout(timer);
+      if (dm.isLoading) return;
+      if (dm.listFailed || dm.policyPending) {
+        // Stay subscribed after exhaustion so a manual refresh can unblock
+        // the same queue without waiting for another socket connection.
+        if (dm.listRetryable && listAttempts < delays.length) {
+          timer = setTimeout(() => {
+            if (cancelRecovery === stop) void useDMStore.getState().fetchChannels();
+          }, delays[listAttempts++]);
+        }
+        return;
+      }
+      stop();
+      dm.retryFailedSends();
+    }
+    unsubscribeDM = useDMStore.subscribe((next, previous) => {
+      if (next.isLoading !== previous.isLoading) resumeDMs();
+    });
+    resumeDMs();
+  }
+  void confirm();
 }
 
 export async function handleSystemEvent(
@@ -117,20 +198,15 @@ export async function handleSystemEvent(
       void resyncOpenTabs();
       // Text that failed while the connection was down goes out again under the nonce it had, so
       // one that did land the first time is not stored twice. Files wait for the user to retry.
-      useMessageStore.getState().retryFailedSends();
-      useDMStore.getState().retryFailedSends();
+      void useDMStore.getState().fetchChannels("ready");
+      resumePendingSends(Array.isArray(data.servers));
       useReadStateStore.getState().fetchAllUnreadCounts();
-      useDMStore.getState().fetchChannels();
       useDMStore.getState().fetchDMSettings();
       useFriendStore.getState().fetchFriends();
       useFriendStore.getState().fetchRequests();
       useBlockStore.getState().fetchBlocked();
 
       setConnectionStatus("connected");
-
-      // Opened from the device cache while /users/me could not be reached: the server is back, so
-      // confirm the session now — a rejection signs out, a success refreshes the cached user.
-      if (!useAuthStore.getState().isSessionConfirmed) void useAuthStore.getState().initialize();
 
       // Before anything voice sends: what this server understands of a leave and a join.
       useVoiceStore.getState().setServerVoiceOwnership(data.voice_ownership === true);
@@ -147,7 +223,11 @@ export async function handleSystemEvent(
       // answers a call moved, ended or taken over meanwhile. An SFU drop is VoiceProvider's to heal.
       {
         const previousChannel = useVoiceStore.getState().currentVoiceChannelId;
-        if (previousChannel) ctx.sendVoiceJoin(previousChannel, reassertIntent());
+        if (previousChannel) {
+          ctx.sendVoiceJoin(previousChannel, reassertIntent());
+          // Legacy servers do not send voice_joined.
+          if (!data.voice_ownership || !useVoiceStore.getState().voiceJoinId) void refreshVoiceChat(previousChannel);
+        }
       }
       // A reconnect may have missed what the user did elsewhere; the first connect is covered
       // by GuideBootstrap's own load.
@@ -285,7 +365,7 @@ export async function handleSystemEvent(
     case "join_request_update": {
       // Pending join-request count changed; only PermApproveMembers holders render it.
       const d = msg.d as { server_id: string; pending_count: number };
-      useJoinRequestStore.getState().setPendingCount(d.server_id, d.pending_count);
+      useJoinRequestStore.getState().receiveCount(d.server_id, d.pending_count);
       return true;
     }
 

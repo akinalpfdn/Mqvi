@@ -405,6 +405,7 @@ export class NativeCallEngine implements CallMediaEngine {
   private onConnectionState(state: NativeConnectionState): void {
     if (this.closed) return;
     this.state = state;
+    this.events.onConnectionState?.(state);
     this.recovery.handleState(state);
   }
 }

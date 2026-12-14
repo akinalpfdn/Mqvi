@@ -6,7 +6,7 @@
  * This pins the separation itself, not a provider: it is the context wiring that regressed.
  */
 import { describe, it, expect } from "vitest";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { render, screen, act } from "@testing-library/react";
 
 import {
@@ -48,7 +48,9 @@ function ProviderWithTyping({
   children: React.ReactNode;
 }) {
   const [typing, setTyping] = useState<string[]>([]);
-  startTyping = () => setTyping(["ada"]);
+  useEffect(() => {
+    startTyping = () => setTyping(["ada"]);
+  }, []);
   return (
     <ChatContext.Provider value={stableValue}>
       <TypingProvider value={typing}>{children}</TypingProvider>

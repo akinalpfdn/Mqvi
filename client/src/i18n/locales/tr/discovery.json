@@ -6,6 +6,7 @@
   "allCategories": "Ana Sayfa",
   "featured": "Öne Çıkan Sunucular",
   "allServers": "Tüm Sunucular",
+  "retryDirectory": "Sunucular yüklenemedi. Tekrar dene",
   "empty": "Sunucu bulunamadı.",
   "prev": "Önceki",
   "next": "Sonraki",

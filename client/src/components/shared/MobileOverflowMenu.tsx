@@ -7,7 +7,6 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ContextMenu from "./ContextMenu";
 import { useContextMenu } from "../../hooks/useContextMenu";
-import { useBackHandler } from "../../hooks/useBackHandler";
 
 export type OverflowAction = {
   key: string;
@@ -26,7 +25,6 @@ function MobileOverflowMenu({ actions }: MobileOverflowMenuProps) {
   const anchorRef = useRef<DOMRect | null>(null);
   // State, not a ref: the menu reads it while rendering.
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
-  useBackHandler(closeMenu, menuState.isOpen);
 
   return (
     <>

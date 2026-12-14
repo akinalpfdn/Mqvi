@@ -1,5 +1,7 @@
 {
   "appName": "mqvi",
+  "mobileChats": "Chats",
+  "mobileNavigation": "Main navigation",
   "notifChannels": {
     "messages": "Messages",
     "messagesDesc": "Direct messages",
@@ -70,6 +72,14 @@
   "friends": "Friends",
   "friendsOnline": "Online",
   "friendsAll": "All",
+  "friendRequests": "Requests",
+  "sharedContent": "Shared content",
+  "sharedMedia": "Media",
+  "sharedLinks": "Links",
+  "sharedFiles": "Files",
+  "sharedRecent": "Showing accessible items from the latest {{count}} messages.",
+  "sharedJump": "Go to message",
+  "sharedUnavailable": "Could not verify access to this conversation.",
   "friendsPending": "Pending",
   "friendsIncoming": "Incoming",
   "friendsOutgoing": "Outgoing",

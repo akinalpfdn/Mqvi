@@ -1,3 +1,6 @@
+import { updateDraftReply } from "../shared/draftReply";
+import { snapshots } from "../shared/snapshots";
+import { dmPages } from "../shared/messagePages";
 import type { StateCreator } from "zustand";
 import type { DMChannelWithUser, DMDeliveryMark, DMMessage, ReactionGroup } from "../../types";
 import { useUIStore } from "../uiStore";
@@ -9,6 +12,8 @@ import {
   updateAuthorInRecord,
   fullerCopy,
 } from "../shared/messageUtils";
+import { previewOf, resolvePreview } from "../shared/dmPreview";
+import { liveMessages } from "../shared/liveMessages";
 import { sortChannelsByActivity } from "../shared/dmSort";
 import { useAuthStore } from "../authStore";
 import { useOutboxStore } from "../outboxStore";
@@ -31,12 +36,19 @@ export type DMWsSlice = {
   handleDMMessagePin: (data: { dm_channel_id: string; message: DMMessage }) => void;
   handleDMMessageUnpin: (data: { dm_channel_id: string; message_id: string }) => void;
   handleDMSettingsUpdate: (data: { dm_channel_id: string; action: string }) => void;
-  handleDMChannelUpdate: (channel: DMChannelWithUser) => void;
+  handleDMChannelUpdate: (channel: Pick<DMChannelWithUser, "id" | "e2ee_enabled">) => void;
   handleDMChannelStatusChange: (data: { dm_channel_id: string; status: "accepted" | "pending"; initiated_by: string | null }) => void;
   handleDMRequestAccept: (data: { dm_channel_id: string }) => void;
   handleDMRequestDecline: (data: { dm_channel_id: string }) => void;
   handleDMAuthorUpdate: (userId: string, patch: { display_name?: string | null; avatar_url?: string | null }) => void;
 };
+
+// Even a repeated value may supersede an older list or toggle response.
+export const dmPolicyReads = snapshots<DMChannelWithUser[]>();
+
+// The inbox also gets echoes for unopened conversations with no message array.
+// Remember just the IDs seen in the preview's second, never their content.
+const previewTies = new WeakMap<NonNullable<DMChannelWithUser["last_message"]>, Set<string>>();
 
 export const createDMWsSlice: StateCreator<
   DMStore,
@@ -73,7 +85,7 @@ export const createDMWsSlice: StateCreator<
   handleDMChannelCreate: (channel) => {
     set((state) => {
       if (state.channels.some((ch) => ch.id === channel.id)) return state;
-      return { channels: [channel, ...state.channels] };
+      return { channels: sortChannelsByActivity([channel, ...state.channels]) };
     });
   },
 
@@ -85,11 +97,22 @@ export const createDMWsSlice: StateCreator<
         mark?.message_id === incoming.id && incoming.user_id === useAuthStore.getState().user?.id
           ? { ...incoming, delivered: true }
           : incoming;
-      const updatedChannels = state.channels.map((ch) =>
-        ch.id === message.dm_channel_id
-          ? { ...ch, last_message_at: message.created_at }
-          : ch
-      );
+      const updatedChannels = state.channels.map((ch) => {
+        if (ch.id !== message.dm_channel_id) return ch;
+        if (ch.last_message_at && Date.parse(ch.last_message_at) > Date.parse(message.created_at)) return ch;
+        const last = ch.last_message;
+        const tied = last && ch.last_message_at && Date.parse(ch.last_message_at) === Date.parse(message.created_at);
+        const seen = last && tied ? previewTies.get(last) ?? new Set([last.id]) : new Set<string>();
+        if (tied && last.id !== message.id && (seen.has(message.id) ||
+          state.messagesByChannel[ch.id]?.some((m) => m.id === message.id))) return ch;
+        // REST confirmation and WS echo can arrive in either order. A placeholder
+        // or a late original must not overwrite an already decoded or edited copy.
+        const preview = previewOf(message);
+        if (last?.id === message.id && (last.edited_at ||
+            (preview.kind === "encrypted" && last.kind !== "encrypted"))) return ch;
+        previewTies.set(preview, seen.add(message.id));
+        return { ...ch, last_message_at: message.created_at, last_message: preview };
+      });
       const sortedChannels = sortChannelsByActivity(updatedChannels);
 
       const typingUsers = { ...state.typingUsers };
@@ -99,8 +122,11 @@ export const createDMWsSlice: StateCreator<
         );
       }
 
+      dmPages.create(message.dm_channel_id, message);
       const channelMessages = state.messagesByChannel[message.dm_channel_id];
       if (!channelMessages) {
+        // The first page is still in flight. Keep the incoming message in socket order
+        // without marking an unopened conversation as already loaded.
         return { channels: sortedChannels, typingUsers };
       }
 
@@ -119,6 +145,7 @@ export const createDMWsSlice: StateCreator<
         };
       }
 
+      liveMessages.add(message);
       return {
         channels: sortedChannels,
         messagesByChannel: {
@@ -136,22 +163,48 @@ export const createDMWsSlice: StateCreator<
   },
 
   handleDMMessageUpdate: (message) => {
+    dmPages.edit(message.dm_channel_id, message);
+    updateDraftReply("dm", message.dm_channel_id, message.id, message);
     set((state) => ({
-      messagesByChannel: updateMessageInRecord(
-        state.messagesByChannel, message.dm_channel_id, message
-      ),
+      channels: state.channels.map((ch) => {
+        if (ch.id !== message.dm_channel_id) return ch;
+        const last = resolvePreview(ch, state.messagesByChannel[ch.id]?.at(-1));
+        if (last?.id !== message.id) return ch;
+        const preview = previewOf(message);
+        const ties = ch.last_message && previewTies.get(ch.last_message);
+        if (ties) previewTies.set(preview, ties);
+        return { ...ch, last_message: preview };
+      }),
+      messagesByChannel: updateMessageInRecord(state.messagesByChannel, message.dm_channel_id, message),
     }));
   },
 
   handleDMMessageDelete: (data) => {
-    set((state) => ({
-      messagesByChannel: deleteMessageFromRecord(
-        state.messagesByChannel, data.dm_channel_id, data.id
-      ),
-    }));
+    dmPages.remove(data.dm_channel_id, data.id);
+    updateDraftReply("dm", data.dm_channel_id, data.id, null);
+    const channelId = data.dm_channel_id;
+    const state = get();
+    const channel = state.channels.find((ch) => ch.id === channelId);
+    const held = state.messagesByChannel[channelId];
+    const last = channel && resolvePreview(channel, held?.at(-1));
+    const messagesByChannel = deleteMessageFromRecord(state.messagesByChannel, channelId, data.id);
+    if (!last || last.id !== data.id) {
+      set({ messagesByChannel });
+      return;
+    }
+    const previous = held?.at(-1)?.id === data.id ? messagesByChannel[channelId]?.at(-1) : undefined;
+    set({
+      messagesByChannel,
+      channels: sortChannelsByActivity(state.channels.map((ch) => ch.id === channelId
+        ? { ...ch, last_message: previous && previewOf(previous), last_message_at: previous?.created_at ?? null }
+        : ch)),
+    });
+    // An unopened conversation has no local predecessor. Refresh the list, never its history.
+    if (!previous) void get().fetchChannels();
   },
 
   handleDMReactionUpdate: (data) => {
+    dmPages.react(data.dm_channel_id, data.dm_message_id, data.reactions);
     set((state) => ({
       messagesByChannel: updateReactionInRecord(
         state.messagesByChannel, data.dm_channel_id, data.dm_message_id, data.reactions
@@ -247,6 +300,9 @@ export const createDMWsSlice: StateCreator<
   },
 
   handleDMChannelUpdate: (channel) => {
+    dmPolicyReads.record("inbox", (channels) => channels.map((ch) =>
+      ch.id === channel.id ? { ...ch, e2ee_enabled: channel.e2ee_enabled } : ch
+    ), channel.id);
     set((state) => ({
       channels: state.channels.map((ch) =>
         ch.id === channel.id ? { ...ch, ...channel } : ch

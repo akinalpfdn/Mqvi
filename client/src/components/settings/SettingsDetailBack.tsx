@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useIsMobile } from "../../hooks/useMediaQuery";
+import { useSettingsDetail } from "./phoneSettingsNavigation";
 import { useBackHandler } from "../../hooks/useBackHandler";
 
 type SettingsDetailBackProps = {
@@ -16,9 +17,10 @@ function SettingsDetailBack({ onBack, label }: SettingsDetailBackProps) {
   const { t } = useTranslation("common");
   const isMobile = useIsMobile();
 
-  useBackHandler(onBack, isMobile);
+  const back = useSettingsDetail(onBack);
+  useBackHandler(onBack, isMobile && !back);
 
-  if (!isMobile) return null;
+  if (!isMobile || back) return null;
 
   return (
     <button type="button" className="settings-detail-back" onClick={onBack}>

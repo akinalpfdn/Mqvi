@@ -32,8 +32,8 @@ type ChannelPermissionState = {
   handleOverrideDelete: (channelID: string, roleID: string) => void;
 };
 
-/** Fetches in flight, so a second caller does not repeat one that has not answered yet. */
-const inFlight = new Set<string>();
+/** Keep WS changes received while a channel's initial permission snapshot is in flight. */
+const inFlight = new Map<string, Map<string, ChannelPermissionOverride | null>>();
 
 export const useChannelPermissionStore = create<ChannelPermissionState>(
   (set, get) => ({
@@ -46,13 +46,24 @@ export const useChannelPermissionStore = create<ChannelPermissionState>(
       const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
       if (!serverId) return;
 
-      inFlight.add(channelID);
-      const res = await channelPermApi.getOverrides(serverId, channelID).finally(() => inFlight.delete(channelID));
+      const changes = new Map<string, ChannelPermissionOverride | null>();
+      inFlight.set(channelID, changes);
+      let res;
+      try {
+        res = await channelPermApi.getOverrides(serverId, channelID);
+      } finally {
+        inFlight.delete(channelID);
+      }
       if (res.data) {
+        const merged = new Map(res.data.map((o) => [o.role_id, o]));
+        for (const [role, override] of changes) {
+          if (override) merged.set(role, override);
+          else merged.delete(role);
+        }
         set((state) => ({
           overridesByChannel: {
             ...state.overridesByChannel,
-            [channelID]: res.data!,
+            [channelID]: [...merged.values()],
           },
           fetchedChannels: new Set([...state.fetchedChannels, channelID]),
         }));
@@ -96,6 +107,7 @@ export const useChannelPermissionStore = create<ChannelPermissionState>(
     // ─── WS Event Handlers ───
 
     handleOverrideUpdate: (override) => {
+      inFlight.get(override.channel_id)?.set(override.role_id, override);
       set((state) => {
         const existing = state.overridesByChannel[override.channel_id] ?? [];
         // Upsert: update existing or append new
@@ -116,6 +128,7 @@ export const useChannelPermissionStore = create<ChannelPermissionState>(
     },
 
     handleOverrideDelete: (channelID, roleID) => {
+      inFlight.get(channelID)?.set(roleID, null);
       set((state) => {
         const existing = state.overridesByChannel[channelID];
         if (!existing) return state;

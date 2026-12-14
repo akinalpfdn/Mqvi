@@ -7,7 +7,7 @@
  * │ (240px) │ (flex-1, recursive)  │ (240px) │
  * └─────────┴──────────────────────┴─────────┘
  *
- * Mobile (<768px): MobileAppLayout with drawer sidebar/members.
+ * Mobile: touch navigation or the compact desktop layout.
  *
  * Single WS hook here — routes all events to stores.
  * Voice orchestration props passed down to Sidebar/UserBar.
@@ -143,7 +143,7 @@ function AppLayout() {
   const categories = useChannelStore((s) => s.categories);
   const layout = useUIStore((s) => s.layout);
   const openTab = useUIStore((s) => s.openTab);
-  const discoveryOpen = useUIStore((s) => s.discoveryOpen);
+  const discoveryOpen = useUIStore((s) => s.discoveryOpen && !s.singleConversation);
 
   // Prevents duplicate auto-tab-open; reset on server switch
   const autoOpenedRef = useRef(false);
@@ -183,7 +183,8 @@ function AppLayout() {
 
   // Auto-open the first selected channel as a UI tab after channels load
   useEffect(() => {
-    if (!selectedChannelId || autoOpenedRef.current) return;
+    // On phones server selection opens the channel list. Only a tap opens a conversation.
+    if (useUIStore.getState().singleConversation || !selectedChannelId || autoOpenedRef.current) return;
     if (categories.length === 0) return;
 
     const channel = categories
@@ -211,7 +212,7 @@ function AppLayout() {
 
   // Auto-mark-read when switching channels
   useEffect(() => {
-    if (!selectedChannelId) return;
+    if (!selectedChannelId || useUIStore.getState().singleConversation) return;
 
     const messages = useMessageStore.getState().messagesByChannel[selectedChannelId];
     if (messages && messages.length > 0) {
@@ -362,58 +363,29 @@ function AppLayout() {
     </>
   );
 
-  // Mobile layout
-  if (isMobile) {
-    const mobileContent = (
-      <VoiceProvider>
-        <ChatCommandActionsProvider value={chatCommandActions}>
-          <VoiceActionsProvider value={voiceActions}>
-            <MobileAppLayout
-              sidebarProps={sidebarProps}
-              sendTyping={sendTyping}
-              sendDMTyping={sendDMTyping}
-            />
-          </VoiceActionsProvider>
-        </ChatCommandActionsProvider>
-        {overlays}
-      </VoiceProvider>
-    );
-
-    return mobileContent;
-  }
-
-  // Desktop layout
-  const desktopContent = (
-    <div className="mqvi-app">
-      {/* Sidebar */}
-      <Sidebar {...sidebarProps} />
-
-      {/* VoiceProvider wraps body — keeps LiveKit connection alive across tab switches */}
-      <VoiceProvider>
-        <ChatCommandActionsProvider value={chatCommandActions}>
-          <VoiceActionsProvider value={voiceActions}>
-            <div className="app-body">
-              {/* Main content area */}
-              <div className="main-area">
-                <SplitPaneContainer
-                  node={layout}
-                  sendTyping={sendTyping}
-                  sendDMTyping={sendDMTyping}
-                />
-
-                {/* Member list panel */}
-                <MemberList />
+  // Keep the room, remote audio and dialogs mounted across tablet rotation.
+  return (
+    <VoiceProvider>
+      <ChatCommandActionsProvider value={chatCommandActions}>
+        <VoiceActionsProvider value={voiceActions}>
+          {isMobile ? (
+            <MobileAppLayout sidebarProps={sidebarProps} sendTyping={sendTyping} sendDMTyping={sendDMTyping} />
+          ) : (
+            <div className="mqvi-app">
+              <Sidebar {...sidebarProps} />
+              <div className="app-body">
+                <div className="main-area">
+                  <SplitPaneContainer node={layout} sendTyping={sendTyping} sendDMTyping={sendDMTyping} />
+                  <MemberList />
+                </div>
               </div>
             </div>
-          </VoiceActionsProvider>
-        </ChatCommandActionsProvider>
-      </VoiceProvider>
-
+          )}
+        </VoiceActionsProvider>
+      </ChatCommandActionsProvider>
       {overlays}
-    </div>
+    </VoiceProvider>
   );
-
-  return desktopContent;
 }
 
 export default AppLayout;

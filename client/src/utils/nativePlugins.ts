@@ -478,5 +478,7 @@ export async function configureMobileUI(): Promise<void> {
 
   try {
     await StatusBar.setStyle({ style: Style.Dark });
-  } catch {}
+  } catch {
+    // Some native shells do not provide a status bar.
+  }
 }

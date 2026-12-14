@@ -34,7 +34,7 @@ vi.mock("./e2eeStore", () => ({
 import { useDMStore } from "./dmStore";
 import { resetMarkReadTracking } from "./shared/markReadTracking";
 import { dismissReadNotifications } from "../utils/pushDismiss";
-import type { DMMessage } from "../types";
+import type { DMChannelWithUser, DMMessage } from "../types";
 
 function msg(id: string, over: Partial<DMMessage> = {}): DMMessage {
   return {
@@ -179,6 +179,16 @@ describe("markDMReadAll — an explicit claim by the user", () => {
     expect(markDMRead).toHaveBeenCalledWith("c1", undefined);
     expect(useDMStore.getState().dmUnreadCounts.c1).toBeUndefined();
   });
+});
+
+it.each([false, true])("keeps a live encryption update while refreshing an initially %s DM", async (initial) => {
+  const channel = { id: "c1", e2ee_enabled: initial } as DMChannelWithUser;
+  useDMStore.setState({ channels: [channel] });
+  listDMChannels.mockResolvedValueOnce({ success: true, data: [{ ...channel, e2ee_enabled: false }] });
+  const fetching = useDMStore.getState().fetchChannels();
+  useDMStore.getState().handleDMChannelUpdate({ ...channel, e2ee_enabled: true });
+  await fetching;
+  expect(useDMStore.getState().channels[0].e2ee_enabled).toBe(true);
 });
 
 describe("applyServerUnread — a snapshot that raced is not a truth", () => {

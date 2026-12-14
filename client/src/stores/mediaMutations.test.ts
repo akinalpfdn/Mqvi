@@ -32,6 +32,7 @@ vi.mock("./voiceStore", () => ({
   useVoiceStore: { getState: () => ({ currentVoiceChannelId: null }), subscribe: () => () => {} },
 }));
 
+const { createVoiceSearch } = await import("./voiceSearch");
 const { useVoiceMessageStore } = await import("./voiceMessageStore");
 const { useSoundboardStore } = await import("./soundboardStore");
 
@@ -62,7 +63,9 @@ const soundIds = () => useSoundboardStore.getState().sounds.map((s) => s.id);
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useVoiceMessageStore.setState({ messagesByChannel: { vc1: [vmsg("m1")] } });
+  useVoiceMessageStore.setState({ messagesByChannel: { vc1: [vmsg("m1")] }, sessions: {
+    vc1: { identity: new AbortController(), ready: true, interactive: true, canManage: false, before: "" },
+  } });
   useSoundboardStore.setState({ sounds: [sound("s-a")] });
 });
 
@@ -197,4 +200,98 @@ describe("the soundboard without the socket", () => {
 
     expect(soundIds()).toEqual([]);
   });
+});
+
+describe("voice session snapshots", () => {
+  it("does not resurrect a moderated echo or replace a newer edit", async () => {
+    const store = useVoiceMessageStore.getState();
+    voiceApi.sendVoiceMessage.mockResolvedValueOnce(ok(vmsg("sent")));
+    voiceApi.editVoiceMessage.mockResolvedValueOnce(ok(vmsg("m1", "old")));
+    const send = store.send("vc1", "sent");
+    const edit = store.edit("vc1", "m1", "old");
+    store.append(vmsg("sent"));
+    store.remove("vc1", "sent");
+    store.update(vmsg("m1", "latest"));
+    await Promise.all([send, edit]);
+    expect(voiceIds()).toEqual(["m1"]);
+    expect(useVoiceMessageStore.getState().messagesByChannel.vc1[0].content).toBe("latest");
+  });
+
+  it("binds a concurrent create to the replacement lifetime only", async () => {
+    const store = useVoiceMessageStore.getState();
+    voiceApi.listVoiceMessages.mockResolvedValueOnce(ok({ session_id: "next", messages: [], before: "" }));
+    const loading = store.load("vc1");
+    store.append({ ...vmsg("new"), session_id: "next" });
+    expect(voiceIds()).toEqual(["m1"]);
+    await loading;
+    expect(voiceIds()).toEqual(["new"]);
+    expect(store.sessions.vc1.identity.signal.aborted).toBe(true);
+  });
+
+  it("pins sends to the server lifetime and cancels only on leave", async () => {
+    const store = useVoiceMessageStore.getState();
+    const id = "1734528910123456789";
+    store.wipeChannel("vc1");
+    voiceApi.listVoiceMessages.mockResolvedValueOnce(ok({ session_id: id, messages: [], before: "" }));
+    await store.load("vc1");
+    store.append({ ...vmsg("old"), session_id: "stale" });
+    expect(voiceIds()).toEqual([]);
+    voiceApi.sendVoiceMessage.mockResolvedValueOnce(ok({ ...vmsg("new"), session_id: id }));
+    const sent = store.send("vc1", "new");
+    const args = voiceApi.sendVoiceMessage.mock.calls[0];
+    expect(args[5]).toBe(id);
+    expect(args[3].signal.aborted).toBe(false);
+    store.wipeChannel("vc1");
+    expect(args[3].signal.aborted).toBe(true);
+    expect(await sent).toBe(false);
+    expect(voiceIds()).toEqual([]);
+  });
+
+  it("preserves arrivals, reactions and deletion of a quoted parent during the initial fetch", async () => {
+    const store = useVoiceMessageStore.getState();
+    const quote = { ...vmsg("m2"), reply_to_id: "m1", referenced_message: { id: "m1", content: "text", author: null } };
+    voiceApi.listVoiceMessages.mockResolvedValueOnce(ok({ messages: [vmsg("m1"), quote], before: "" }));
+    const request = store.load("vc1");
+    store.append(vmsg("m3"));
+    store.remove("vc1", "m1");
+    store.react("vc1", "m2", [{ emoji: "🔥", count: 1, users: ["u1"] }]);
+    expect(await request).toBe(true);
+    const messages = useVoiceMessageStore.getState().messagesByChannel.vc1;
+    expect(messages.map((m) => m.id)).toEqual(["m2", "m3"]);
+    expect(messages[0].referenced_message).toBeNull();
+    expect(messages[0].reactions?.[0].emoji).toBe("🔥");
+  });
+
+  it("does not let an old fetch or send recreate a wiped conversation", async () => {
+    const store = useVoiceMessageStore.getState();
+    voiceApi.listVoiceMessages.mockResolvedValueOnce(ok([vmsg("m1")]));
+    voiceApi.sendVoiceMessage.mockResolvedValueOnce(ok(vmsg("m2")));
+    const request = store.load("vc1");
+    const send = store.send("vc1", "late");
+    store.wipeChannel("vc1");
+    expect(await request).toBe(false);
+    expect(await send).toBe(false);
+    expect(useVoiceMessageStore.getState().messagesByChannel.vc1).toBeUndefined();
+  });
+});
+
+it("reuses voice history within the open search without retaining attachments", async () => {
+  const store = useVoiceMessageStore.getState();
+  voiceApi.listVoiceMessages.mockResolvedValueOnce(ok({ messages: [vmsg("a")], before: "1" }));
+  await store.load("vc1");
+  voiceApi.listVoiceMessages.mockResolvedValueOnce(ok({ messages: [vmsg("b")], before: "" }));
+  const matches = vi.fn(() => true);
+  const search = createVoiceSearch("vc1", matches);
+  const signal = new AbortController().signal;
+  const first = await search("test", 1, 0, signal);
+  const second = await search("test", 1, 1, signal);
+  expect(first?.messages[0].id).toBe("a");
+  expect(second?.messages[0].id).toBe("b");
+  expect(second?.messages[0]).not.toHaveProperty("attachments");
+  expect(matches).toHaveBeenCalledTimes(2);
+  await search("other", 1, 0, signal);
+  expect(matches).toHaveBeenCalledTimes(4);
+  store.remove("vc1", "b");
+  expect(await search("other", 1, 0, signal)).toBeNull();
+  expect(voiceApi.listVoiceMessages).toHaveBeenCalledTimes(2);
 });

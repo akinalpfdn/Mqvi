@@ -4,7 +4,7 @@
  * Rendered when useIsMobile() is true. Hooks remain in AppLayout;
  * this component only manages mobile layout structure.
  *
- * Structure:
+ * Touch devices use PhoneNavigation. Narrow desktop windows keep the drawer layout:
  * - Hamburger + members buttons live inside PanelTabBar (mobile-only) — saves a row
  * - MobileDrawer left (Sidebar) / right (MemberList)
  * - OngoingCallBar above the content while a call runs off screen
@@ -13,11 +13,12 @@
  * Swipe: left-edge → sidebar drawer, right-edge → members drawer.
  */
 
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
+import PhoneNavigation from "./PhoneNavigation";
 import { useUIStore } from "../../stores/uiStore";
 import { useMobileStore } from "../../stores/mobileStore";
 import { useSwipeGesture } from "../../hooks/useSwipeGesture";
-import { useIsTouch } from "../../hooks/useMediaQuery";
+import { useIsTouch, useMediaQuery } from "../../hooks/useMediaQuery";
 import { getCapacitorPlatform } from "../../utils/constants";
 import MobileDrawer from "./MobileDrawer";
 import BlurWarmup from "./BlurWarmup";
@@ -49,10 +50,13 @@ function MobileAppLayout({
   // A phone shows one conversation and has no tabs to close them with. Touch, not width: a desktop
   // window narrowed for a moment keeps its tabs for when it is widened again.
   const isTouch = useIsTouch();
-  useEffect(() => {
-    setSingleConversation(isTouch);
+  // Keep the live split layout behind portrait navigation so closing/revoking a tab
+  // also removes it from the landscape view.
+  const tablet = useMediaQuery("(min-width: 600px) and (min-height: 600px)");
+  useLayoutEffect(() => {
+    setSingleConversation(isTouch, isTouch && tablet);
     return () => setSingleConversation(false);
-  }, [isTouch, setSingleConversation]);
+  }, [isTouch, tablet, setSingleConversation]);
 
   const leftDrawerOpen = useMobileStore((s) => s.leftDrawerOpen);
   const rightDrawerOpen = useMobileStore((s) => s.rightDrawerOpen);
@@ -77,6 +81,10 @@ function MobileAppLayout({
     threshold: 30,
     velocityThreshold: 0.15,
   });
+
+  if (isTouch) {
+    return <PhoneNavigation sidebarProps={sidebarProps} sendTyping={sendTyping} sendDMTyping={sendDMTyping} />;
+  }
 
   return (
     <div className="mqvi-app mobile" {...swipeHandlers}>
@@ -117,3 +125,4 @@ function MobileAppLayout({
 }
 
 export default MobileAppLayout;
+export type { MobileAppLayoutProps };
