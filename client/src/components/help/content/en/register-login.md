@@ -14,7 +14,7 @@ Getting into mqvi takes under a minute.
 ## Sign in
 
 1. Choose **Log In** and enter your username and password.
-2. On desktop, tick **Remember me** to stay signed in (credentials are stored encrypted by your OS).
+2. In the desktop or mobile app, select **Remember me** to fill in your login the next time. On mobile, saved logins are separate for each HTTPS server. To remove one, uncheck the box and sign in again on that server.
 
 ## Forgot your password?
 

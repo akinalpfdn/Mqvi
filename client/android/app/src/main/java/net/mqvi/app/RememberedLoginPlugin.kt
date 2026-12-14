@@ -1,0 +1,90 @@
+package net.mqvi.app
+
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+@CapacitorPlugin(name = "RememberedLogin")
+class RememberedLoginPlugin : Plugin() {
+    // Capacitor dispatches calls on its serial worker. Keep the key and file operations together.
+    private val keyStore by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
+
+    private fun key(): SecretKey {
+        val alias = "net.mqvi.remembered-login.v1"
+        (keyStore.getKey(alias, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setKeySize(256)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
+    private fun access(call: PluginCall, action: (AtomicFile, String) -> Unit) {
+        val scope = call.getString("scope").orEmpty()
+        if (!scope.matches(Regex("[0-9a-f]{64}"))) {
+            call.reject("Invalid login scope")
+            return
+        }
+        try {
+            action(AtomicFile(File(context.noBackupFilesDir, "login-$scope")), scope)
+        } catch (_: Exception) {
+            call.reject("Login storage unavailable")
+        }
+    }
+
+    @PluginMethod
+    fun read(call: PluginCall) = access(call) { file, scope ->
+        val reply = JSObject()
+        if (file.baseFile.exists()) {
+            val bytes = file.readFully()
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
+            cipher.updateAAD(scope.toByteArray())
+            reply.put("value", String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
+        }
+        call.resolve(reply)
+    }
+
+    @PluginMethod
+    fun save(call: PluginCall) = access(call) { file, scope ->
+        val value = requireNotNull(call.getString("value"))
+        require(value.length in 1..8192)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        cipher.updateAAD(scope.toByteArray())
+        require(cipher.iv.size == 12)
+        val bytes = cipher.iv + cipher.doFinal(value.toByteArray())
+        val stream = file.startWrite()
+        try {
+            stream.write(bytes)
+            file.finishWrite(stream)
+        } catch (failure: Exception) {
+            file.failWrite(stream)
+            throw failure
+        }
+        check(file.readFully().contentEquals(bytes))
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun forget(call: PluginCall) = access(call) { file, _ ->
+        file.delete()
+        check(!file.baseFile.exists())
+        call.resolve()
+    }
+}

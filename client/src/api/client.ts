@@ -217,6 +217,8 @@ async function sendFetch<T>(
     // is cross-site).
     credentials: "include",
   };
+  // A 307/308 redirect would otherwise forward the login password to another endpoint.
+  if (endpoint === "/auth/login") fetchOptions.redirect = "error";
   if (body) fetchOptions.body = body instanceof FormData ? body : JSON.stringify(body);
 
   const joined = joinSession(signal);

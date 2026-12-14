@@ -43,7 +43,12 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(OrientationPlugin.class);
         registerPlugin(MediaPosterPlugin.class);
         registerPlugin(AttachmentSaverPlugin.class);
+        registerPlugin(RememberedLoginPlugin.class);
+        registerPlugin(PasswordManagerPlugin.class);
         super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getBridge().getWebView().setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
+        }
         handleCallLaunch(getIntent());
 
         // Portrait on a phone, free on a tablet. The JS side turns this to landscape while a

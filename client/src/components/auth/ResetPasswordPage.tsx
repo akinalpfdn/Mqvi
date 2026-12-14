@@ -94,13 +94,15 @@ function ResetPasswordPage() {
 
         {error && <div className="auth-error">{error}</div>}
 
-        <form onSubmit={handleSubmit}>
+        <form method="post" autoComplete="on" onSubmit={handleSubmit}>
           <div className="auth-field">
             <label htmlFor="new-password" className="auth-label">
               {t("newPassword")}
             </label>
             <input
               id="new-password"
+              name="new-password"
+              autoComplete="new-password"
               type="password"
               value={newPassword}
               onChange={(e) => {
@@ -119,6 +121,8 @@ function ResetPasswordPage() {
             </label>
             <input
               id="confirm-password"
+              name="confirm-password"
+              autoComplete="new-password"
               type="password"
               value={confirmPassword}
               onChange={(e) => {

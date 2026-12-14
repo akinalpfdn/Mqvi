@@ -1,12 +1,16 @@
 /** LoginPage — User login page. i18n: "auth" namespace. */
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuthStore, hasSignedInBefore } from "../../stores/authStore";
-import { isElectron, isNativeApp } from "../../utils/constants";
+import { isCapacitor, isNativeApp, SERVER_URL } from "../../utils/constants";
 import { detectOS, shouldShowDownloadPrompt } from "../../utils/detectOS";
-import { queueCredentialFailure, flushCredentialFailures } from "../../utils/credentialFailureReport";
+import {
+  androidPasswordServer, canRememberLogin, choosePassword, finishLogin,
+  loadRememberedLogin, loginServer, offerPasswordSave, usernameForLogin,
+} from "../../utils/rememberedLogin";
+import { useToastStore } from "../../stores/toastStore";
 import AccountRecoveryModal from "./AccountRecoveryModal";
 import ConnectionsModal from "../settings/ConnectionsModal";
 
@@ -23,25 +27,22 @@ function LoginPage() {
   const [searchParams] = useSearchParams();
 
   const [isReturning] = useState(hasSignedInBefore);
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  const usernameInput = useRef<HTMLInputElement>(null);
+  const passwordInput = useRef<HTMLInputElement>(null);
+  const touched = useRef(false);
+  const submitting = useRef(false);
+  // Keep the original pair only for this form. Editing a field does not imply that
+  // the password submitted to the server differs from the one we already know.
+  const prefill = useRef<{ username: string; password: string; provider: boolean } | null>(null);
+  const pickerOpen = useRef(false);
+  const [choosing, setChoosing] = useState(false);
+  const passwordServer = androidPasswordServer();
+  const canRemember = canRememberLogin();
+  const server = isCapacitor() && loginServer(SERVER_URL);
+  const [readFailed, setReadFailed] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConnections, setShowConnections] = useState(false);
-
-  // Load saved credentials from Electron safeStorage on mount
-  useEffect(() => {
-    if (!isElectron()) return;
-    window.electronAPI?.loadCredentials().then(({ credentials, failure }) => {
-      // Reported after sign-in: there is no session to report with yet.
-      if (failure) queueCredentialFailure("load", failure);
-      if (credentials) {
-        setUsername(credentials.username);
-        setPassword(credentials.password);
-        setRememberMe(true);
-      }
-    });
-  }, []);
 
   // Navigate after successful login OR account restore — both populate `user`.
   useEffect(() => {
@@ -52,27 +53,105 @@ function LoginPage() {
   }, [user, navigate, searchParams]);
 
   // ─── Handlers ───
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const success = await login(username, password);
-    if (success) {
-      // Electron: save or clear credentials
-      if (isElectron() && window.electronAPI) {
-        if (rememberMe) {
-          const saved = await window.electronAPI.saveCredentials(username, password);
-          if (!saved.ok) queueCredentialFailure("save", saved.failure);
-        } else {
-          await window.electronAPI.clearCredentials();
+  const pickAccount = useCallback(async (automatic: boolean) => {
+    const username = usernameInput.current;
+    const password = passwordInput.current;
+    if (!username || !password || pickerOpen.current || submitting.current) return;
+    if (automatic && (touched.current || username.value || password.value)) return;
+    touched.current = true;
+    pickerOpen.current = true;
+    setChoosing(true);
+    try {
+      const choice = await choosePassword(automatic);
+      if (usernameInput.current !== username || passwordInput.current !== password) return;
+      if (choice.status === "cancelled") return;
+      if (choice.status !== "selected") {
+        if (!automatic || choice.status === "wrongServer") {
+          useToastStore.getState().addToast("info", t(choice.status === "empty" ? "noSavedAccounts" : "differentServer"));
         }
-        void flushCredentialFailures();
+        return;
       }
-      // Redirect to returnUrl (e.g. invite link) or /channels
-      const returnUrl = searchParams.get("returnUrl");
-      navigate(returnUrl ?? "/channels");
+      if (automatic && (username.value || password.value)) return;
+      setShowPassword(false);
+      username.value = choice.username;
+      password.value = choice.password;
+      prefill.current = { username: choice.username, password: choice.password, provider: true };
+      clearError();
+    } catch {
+      if (!automatic && usernameInput.current === username) {
+        useToastStore.getState().addToast("error", t("passwordManagerUnavailable"));
+      }
+    } finally {
+      pickerOpen.current = false;
+      setChoosing(false);
+    }
+  }, [clearError, t]);
+
+  useEffect(() => {
+    if (!canRemember || touched.current) return;
+    let cancelled = false;
+    async function fillLogin() {
+      const saved = await loadRememberedLogin().catch(() => {
+        if (!cancelled) setReadFailed(true);
+        return null;
+      });
+      const username = usernameInput.current;
+      const password = passwordInput.current;
+      // Some autofill providers update the DOM without dispatching an input event.
+      if (cancelled || touched.current || !username || !password || username.value || password.value) return;
+      if (saved) {
+        username.value = saved.username;
+        password.value = saved.password;
+        if (passwordServer) prefill.current = { ...saved, provider: false };
+        setRememberMe(true);
+      } else if (passwordServer && isReturning) {
+        await pickAccount(true);
+      }
+    }
+    void fillLogin();
+    return () => { cancelled = true; };
+  }, [canRemember, passwordServer, isReturning, pickAccount]);
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (isLoading || choosing || submitting.current) return;
+    const username = usernameInput.current?.value.trim();
+    const password = passwordInput.current?.value;
+    if (!username || !password) return;
+    const loginName = usernameForLogin(username);
+    if (!loginName) {
+      useToastStore.getState().addToast("error", t("differentServer"));
+      return;
+    }
+    const original = prefill.current;
+    const sameAccount = original?.username.trim().toLowerCase() === loginName.toLowerCase();
+    const alreadyFilled = sameAccount && original?.password === password;
+    const offerSave = passwordServer && loginName === username && !alreadyFilled;
+    const changedProviderPassword = sameAccount && original?.provider === true && !alreadyFilled;
+    touched.current = true;
+    submitting.current = true;
+    try {
+      if (!await login(loginName, password)) return;
+      prefill.current = null;
+      if (offerSave) {
+        void offerPasswordSave({ username: loginName, password }, changedProviderPassword).catch(() => {
+          useToastStore.getState().addToast("error", t("passwordManagerSaveFailed"));
+        });
+      }
+      // LoginPage may already be unmounted. A storage failure must not undo sign-in.
+      if (isNativeApp()) {
+        void finishLogin(rememberMe ? { username: loginName, password } : null).catch(() => {
+          useToastStore.getState().addToast("error", t(rememberMe ? "rememberSaveFailed" : "rememberClearFailed"));
+        });
+      }
+      navigate(searchParams.get("returnUrl") ?? "/channels");
+    } finally {
+      submitting.current = false;
     }
   }
 
   function handleInputChange() {
+    touched.current = true;
     if (error) clearError();
   }
 
@@ -86,11 +165,14 @@ function LoginPage() {
         <h1 className="auth-title">{t(isReturning ? "welcomeBack" : "welcomeNew")}</h1>
         <p className="auth-subtitle">{t(isReturning ? "excitedToSeeYou" : "welcomeNewSubtitle")}</p>
 
+        {server && <p className="auth-login-server">{new URL(server).host}</p>}
+        {readFailed && <div role="status" className="auth-error">{t("rememberReadFailed")}</div>}
+
         {/* Error Banner */}
         {error && <div className="auth-error">{error}</div>}
 
         {/* Form */}
-        <form onSubmit={handleSubmit}>
+        <form method="post" autoComplete="on" onSubmit={handleSubmit}>
           <div className="auth-field">
             <label htmlFor="username" className="auth-label">
               {t("username")}
@@ -98,11 +180,15 @@ function LoginPage() {
             <input
               id="username"
               type="text"
-              value={username}
-              onChange={(e) => {
-                setUsername(e.target.value);
-                handleInputChange();
-              }}
+              name="username"
+              ref={usernameInput}
+              readOnly={choosing || isLoading}
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="next"
+              onChange={handleInputChange}
               required
               autoFocus
               className="auth-input"
@@ -117,11 +203,15 @@ function LoginPage() {
               <input
                 id="password"
                 type={showPassword ? "text" : "password"}
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  handleInputChange();
-                }}
+                name="password"
+                ref={passwordInput}
+                readOnly={choosing || isLoading}
+                autoComplete="current-password"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="go"
+                onChange={handleInputChange}
                 required
                 className="auth-input"
               />
@@ -148,19 +238,30 @@ function LoginPage() {
             </div>
           </div>
 
-          {/* Electron: Remember me checkbox */}
-          {isElectron() && (
-            <label className="auth-remember">
-              <input
-                type="checkbox"
-                checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-              />
-              <span>{t("rememberMe")}</span>
-            </label>
+          {canRemember && (
+            <div className="auth-login-options">
+              <label className="auth-remember">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  disabled={isLoading || choosing}
+                  onChange={(e) => {
+                    touched.current = true;
+                    setRememberMe(e.target.checked);
+                  }}
+                />
+                <span>{t("rememberMe")}</span>
+              </label>
+              {passwordServer && (
+                <button type="button" className="auth-saved-accounts" onClick={() => pickAccount(false)}
+                  disabled={choosing || isLoading} aria-busy={choosing}>
+                  {t("savedAccounts")}
+                </button>
+              )}
+            </div>
           )}
 
-          <button type="submit" disabled={isLoading} className="auth-btn">
+          <button type="submit" disabled={isLoading || choosing} className="auth-btn">
             {isLoading ? t("loggingIn") : t("login")}
           </button>
         </form>
@@ -193,7 +294,7 @@ function LoginPage() {
 
         {isNativeApp() && (
           <p className="auth-link">
-            <button type="button" className="auth-terms-link" onClick={() => setShowConnections(true)}>
+            <button type="button" className="auth-terms-link" disabled={isLoading || choosing} onClick={() => { touched.current = true; setShowConnections(true); }}>
               {t("changeServer")}
             </button>
           </p>

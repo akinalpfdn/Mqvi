@@ -94,13 +94,18 @@ function ForgotPasswordPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit}>
+        <form method="post" autoComplete="on" onSubmit={handleSubmit}>
           <div className="auth-field">
             <label htmlFor="email" className="auth-label">
               {t("email")}
             </label>
             <input
               id="email"
+              name="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               type="email"
               value={email}
               onChange={(e) => {

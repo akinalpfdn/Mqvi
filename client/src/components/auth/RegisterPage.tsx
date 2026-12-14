@@ -177,13 +177,18 @@ function RegisterPage() {
         {displayError && <div className="auth-error">{displayError}</div>}
 
         {/* Form */}
-        <form onSubmit={handleSubmit}>
+        <form method="post" autoComplete="on" onSubmit={handleSubmit}>
           <div className="auth-field">
             <label htmlFor="username" className="auth-label">
               {t("username")} <span style={{ color: "var(--red)" }}>*</span>
             </label>
             <input
               id="username"
+              name="username"
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               type="text"
               value={username}
               onChange={(e) => {
@@ -206,6 +211,8 @@ function RegisterPage() {
             </label>
             <input
               id="displayName"
+              name="displayName"
+              autoComplete="nickname"
               type="text"
               value={displayName}
               onChange={(e) => {
@@ -223,6 +230,11 @@ function RegisterPage() {
             </label>
             <input
               id="email"
+              name="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               type="email"
               value={email}
               onChange={(e) => {
@@ -245,6 +257,8 @@ function RegisterPage() {
             <div className="auth-field-password">
               <input
                 id="password"
+                name="password"
+                autoComplete="new-password"
                 type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={(e) => {
@@ -274,6 +288,8 @@ function RegisterPage() {
             <div className="auth-field-password">
               <input
                 id="confirmPassword"
+                name="confirmPassword"
+                autoComplete="new-password"
                 type={showConfirmPassword ? "text" : "password"}
                 value={confirmPassword}
                 onChange={(e) => {
