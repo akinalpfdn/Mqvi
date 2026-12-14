@@ -106,12 +106,52 @@ describe("phone navigation", () => {
     fireEvent.click(within(nav).getByRole("button", { name }));
   }
 
+  function indicator() {
+    const slot = screen.getByRole("navigation", { name: "Main navigation" })
+      .querySelector<HTMLElement>(".phone-nav-indicator");
+    if (!slot) throw new Error("Missing navigation indicator");
+    return slot;
+  }
+
   function swipe(dx: number, dy = 0, target: Element = screen.getByRole("heading", { level: 1 })) {
     const point = { clientX: 180 + dx, clientY: 140 + dy };
     fireEvent.touchStart(target, { touches: [{ clientX: 180, clientY: 140 }] });
     fireEvent.touchMove(target, { touches: [point] });
     fireEvent.touchEnd(target, { changedTouches: [point] });
   }
+
+  it("retargets the pill and bounces only the newly selected icon, even as badges change", () => {
+    useSettingsBadgeStore.setState({ refreshMyFeedback: async () => {} });
+    mount();
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    const pill = nav.querySelector<HTMLElement>(".phone-nav-pill");
+    const icons = nav.querySelectorAll("svg");
+    if (!pill) throw new Error("Missing navigation pill");
+    const cancel = vi.fn();
+    const bounce = vi.fn(() => ({ cancel }));
+    const stretch = vi.fn();
+    Object.defineProperty(icons[3], "animate", { value: bounce });
+    Object.defineProperty(pill, "animate", { value: stretch });
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    try {
+      go("Settings");
+      expect(indicator().style.getPropertyValue("--nav-position")).toBe("300%");
+      expect(bounce).toHaveBeenCalledTimes(1);
+      act(() => useDMStore.setState({
+        channels: [{ id: "d1", is_muted: false } as DMChannelWithUser], dmUnreadCounts: { d1: 3 },
+      }));
+      expect(within(nav).getByText("3")).toBeInTheDocument();
+      go("Settings");
+      expect(bounce).toHaveBeenCalledTimes(1);
+      expect(stretch).toHaveBeenCalledTimes(1);
+      go("Servers");
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(indicator().style.getPropertyValue("--nav-position")).toBe("100%");
+      expect(stretch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("reveals the next list under the finger, reverses and cancels without selecting it", () => {
     const fetchFriends = vi.fn(async () => {});
@@ -120,6 +160,8 @@ describe("phone navigation", () => {
     go("Servers");
     const title = screen.getByRole("heading", { name: "Servers" });
     const track = title.closest(".phone-track") as HTMLElement;
+    Object.defineProperty(track, "clientWidth", { value: 320 });
+    const slot = indicator();
     const move = (clientX: number) => fireEvent.touchMove(title, { touches: [{ clientX, clientY: 100 }] });
     fireEvent.touchStart(title, { touches: [{ clientX: 180, clientY: 100 }] });
     move(150);
@@ -128,11 +170,18 @@ describe("phone navigation", () => {
     expect(track.querySelector('[data-side="1"]')).toHaveAttribute("inert");
     expect(fetchFriends).not.toHaveBeenCalled();
     expect(useMobileStore.getState().root).toBe("servers");
+    move(20);
+    expect(slot.style.getPropertyValue("--nav-drag")).toBe("50%");
+    expect(Number(slot.style.getPropertyValue("--nav-scale"))).toBeGreaterThan(1);
     move(260);
+    expect(slot.style.getPropertyValue("--nav-drag")).toBe("-25%");
     expect(track.style.transform).toBe("translate3d(80px,0,0)");
     expect(track.querySelector('[data-side="-1"] .ch-tree')).toBeInTheDocument();
     expect(track.querySelector(".friends-view")).toBeNull();
     fireEvent.touchCancel(title);
+    expect(slot).not.toHaveAttribute("data-dragging");
+    expect(slot.style.getPropertyValue("--nav-drag")).toBe("");
+    expect(slot.style.getPropertyValue("--nav-position")).toBe("100%");
     expect(track.style.transform).toBe("");
     expect(track.querySelectorAll(".phone-content")).toHaveLength(1);
     expect(useMobileStore.getState().root).toBe("servers");
@@ -153,6 +202,8 @@ describe("phone navigation", () => {
       const list = track.querySelector('[data-side="1"] .phone-servers');
       expect(list).toBeInTheDocument();
       fireEvent.touchEnd(title, { changedTouches: [point] });
+      expect(indicator()).not.toHaveAttribute("data-dragging");
+      expect(indicator().style.getPropertyValue("--nav-position")).toBe("100%");
       expect(track.animate).toHaveBeenCalledWith([
         { transform: "translate3d(230px,0,0)" }, { transform: "translate3d(0,0,0)" },
       ], expect.anything());
@@ -172,6 +223,9 @@ describe("phone navigation", () => {
     if (!track) throw new Error("Missing navigation track");
     Object.defineProperty(track, "clientWidth", { value: 320 });
     track.animate = vi.fn();
+    const navMotion = vi.fn();
+    screen.getByRole("navigation", { name: "Main navigation" }).querySelectorAll(".phone-nav-pill, svg")
+      .forEach((el) => Object.defineProperty(el, "animate", { value: navMotion }));
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)" }));
     try {
       expect(nav.getAllByRole("button")).toHaveLength(4);
@@ -182,6 +236,7 @@ describe("phone navigation", () => {
       expect(nav.getByRole("button", { current: "page" })).toHaveAccessibleName("Chats");
       expect(screen.queryByRole("heading", { name: "Servers" })).not.toBeInTheDocument();
       expect(track.animate).not.toHaveBeenCalled();
+      expect(navMotion).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -199,6 +254,7 @@ describe("phone navigation", () => {
     fireEvent.touchEnd(title, { changedTouches: [{ clientX: 110, clientY: 80 }] });
     expect(track.querySelectorAll(".phone-content")).toHaveLength(1);
     expect(track.style.transform).toBe("");
+    expect(indicator()).not.toHaveAttribute("data-dragging");
     expect(useMobileStore.getState().root).toBe("chats");
   });
 

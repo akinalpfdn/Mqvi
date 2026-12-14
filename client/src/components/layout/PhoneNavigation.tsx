@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { hasBackLayer } from "../../utils/backStack";
 import { useAuthStore } from "../../stores/authStore";
@@ -40,9 +40,54 @@ const roots = [
   { id: "settings", tour: "user-settings", path: "M3 7h4m6 0h8M3 17h8m6 0h4M13 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM17 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" },
 ] as const;
 
-function RootBar({ labels, select }: { labels: Record<MobileRoot, string>; select: (index: number) => void }) {
+const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+// Sample the damped spring from Motion Lab once. The compositor plays it on the SVG alone.
+const iconBounce = Array.from({ length: 17 }, (_, frame) => {
+  const t = frame / 16;
+  const rebound = Math.sin(2 * Math.PI * t) * (1 - t);
+  return { transform: `translateY(${-6 * rebound}px) scale(${1 + .28 * rebound})` };
+});
+
+function stopStretch(slot: HTMLElement) {
+  const pill = slot.querySelector(".phone-nav-pill");
+  pill?.getAnimations?.().forEach((animation) => animation.cancel());
+  return pill;
+}
+
+type RootBarProps = {
+  labels: Record<MobileRoot, string>;
+  index: number;
+  select: (index: number) => void;
+  indicator: RefObject<HTMLSpanElement | null>;
+};
+
+function RootBar({ labels, index, select, indicator }: RootBarProps) {
   const { t } = useTranslation("common");
-  const root = useMobileStore((s) => s.root);
+  const activeIcon = useRef<SVGSVGElement>(null);
+  const previous = useRef(index);
+  useLayoutEffect(() => {
+    if (previous.current === index) return;
+    previous.current = index;
+    if (reducedMotion()) return;
+    const bounce = activeIcon.current?.animate?.(iconBounce, 560);
+    return () => bounce?.cancel();
+  }, [index]);
+
+  function choose(next: number) {
+    if (next === index) return;
+    select(next);
+    const slot = indicator.current;
+    if (slot && !reducedMotion()) {
+      const scale = Math.abs(next - index) === 1 ? 1.7 : 1.9;
+      stopStretch(slot)?.animate?.([
+        { transform: "scaleX(1)", easing: "ease-in-out" },
+        { transform: "scaleX(" + scale + ")", easing: "ease-in-out" },
+        { transform: "scaleX(1)" },
+      ], 480);
+    }
+  }
+
   const me = useAuthStore((s) => s.user?.id);
   const ownsActive = useServerStore((s) => !!me && s.servers.some((server) =>
     server.id === s.activeServerId && server.owner_id === me));
@@ -53,10 +98,17 @@ function RootBar({ labels, select }: { labels: Record<MobileRoot, string>; selec
   const badges = { chats, servers, friends, settings: 0 };
   return (
     <nav className="phone-nav" aria-label={t("mobileNavigation")}>
-      {roots.map(({ id, path, tour }, index) => (
-        <button key={id} data-tour={id === "settings" && ownsActive ? "user-settings phone-owner-settings" : tour} aria-current={id === root ? "page" : undefined} onClick={() => select(index)}>
+      <span ref={indicator} className="phone-nav-indicator" aria-hidden="true"
+        style={{ "--nav-position": index * 100 + "%" } as CSSProperties}>
+        <span className="phone-nav-pill" />
+      </span>
+      {roots.map(({ id, path, tour }, position) => (
+        <button key={id}
+          data-tour={id === "settings" && ownsActive ? "user-settings phone-owner-settings" : tour}
+          aria-current={position === index ? "page" : undefined}
+          onClick={() => choose(position)}>
           <span className="phone-nav-icon">
-            <svg width="22" height="22" viewBox="0 0 24 24"
+            <svg ref={position === index ? activeIcon : null} width="22" height="22" viewBox="0 0 24 24"
               strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d={path} />
             </svg>
@@ -106,8 +158,26 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
   const back = useUIStore((s) => s.backFromMobileTab);
   const index = roots.findIndex((item) => item.id === root);
   const showRoot = useMobileStore((s) => s.showRoot);
+  const indicator = useRef<HTMLSpanElement>(null);
+  const dragIndicator = useCallback((offset: number | null) => {
+    const slot = indicator.current;
+    if (!slot) return;
+    if (offset === null) {
+      delete slot.dataset.dragging;
+      slot.style.removeProperty("--nav-drag");
+      slot.style.removeProperty("--nav-scale");
+      return;
+    }
+    if (!slot.hasAttribute("data-dragging")) {
+      stopStretch(slot);
+      slot.dataset.dragging = "";
+    }
+    slot.style.setProperty("--nav-drag", offset * 100 + "%");
+    slot.style.setProperty("--nav-scale", String(1 + .7 * Math.sin(Math.abs(offset) * Math.PI)));
+  }, []);
   const { track, neighbor, select, handlers } = useSwipePager(
-    index, roots.length, !tab && !discovery && !serverOpen && !rightOpen, (next) => showRoot(roots[next].id), hasBackLayer,
+    index, roots.length, !tab && !discovery && !serverOpen && !rightOpen,
+    (next) => showRoot(roots[next].id), hasBackLayer, dragIndicator,
   );
   useBackHandler(closeRight, rightOpen);
   const accessible = usePhoneChannelAccess(tab);
@@ -165,7 +235,7 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
                 })}
               </div>
             </div>
-            {!serverOpen && <RootBar labels={labels} select={select} />}
+            {!serverOpen && <RootBar labels={labels} index={index} select={select} indicator={indicator} />}
           </div>
           {discovery && !tab && <DiscoveryOverlay phone />}
           {tab && accessible && (

@@ -71,10 +71,41 @@
   stroke: currentColor;
 }
 .phone-nav {
+  --nav-icon-height: 28px;
+  --nav-icon-padding: 2px;
+  position: relative;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   flex: none;
   padding: 5px;
+}
+/* A single grid cell tracks the icon centres, independent of label wrapping and safe areas. */
+.phone-nav-indicator {
+  position: absolute;
+  grid-area: 1 / 1 / 2 / 2;
+  inset: var(--nav-icon-padding) 0 auto;
+  display: grid;
+  place-items: center;
+  transform: translateX(var(--nav-position));
+  pointer-events: none;
+}
+.phone-nav-pill, .phone-nav-icon {
+  width: min(58px, 100%);
+  height: var(--nav-icon-height);
+  border-radius: 14px;
+}
+.phone-nav-pill { background: var(--primary-s); }
+@media (prefers-reduced-motion: no-preference) {
+  .phone-nav-indicator { transition: transform .48s ease-in-out; }
+  .phone-nav-pill { transition: transform .2s ease-out; }
+  .phone-nav-indicator[data-dragging] {
+    transition: none;
+    transform: translateX(calc(var(--nav-position) + var(--nav-drag)));
+  }
+  .phone-nav-indicator[data-dragging] .phone-nav-pill {
+    transition: none;
+    transform: scaleX(var(--nav-scale));
+  }
 }
 .phone-nav button {
   display: grid;
@@ -85,7 +116,7 @@
   min-width: 0;
   min-height: var(--mobile-touch-target);
   gap: 3px;
-  padding: 2px 0;
+  padding: var(--nav-icon-padding) 0;
   border: none;
   background: none;
   color: var(--t2);
@@ -100,12 +131,8 @@
   display: grid;
   place-items: center;
   position: relative;
-  width: min(58px, 100%);
-  height: 28px;
-  border-radius: 14px;
 }
-.phone-nav button:active .phone-nav-icon { background: var(--bg-h); }
-.phone-nav button[aria-current] .phone-nav-icon { background: var(--primary-s); }
+.phone-nav-icon svg { transform-origin: center; }
 .phone-nav .ch-tree-badge { position: absolute; left: calc(50% + 4px); top: -2px; }
 .phone-servers { display: contents; }
 .phone-home .ch-tree-section-body--scroll { max-height: none; overflow: visible; }
