@@ -9,6 +9,7 @@
   "callYouDeclined": "Aramayı reddettin",
   "voiceMessageHold": "Sesli mesaj için basılı tut",
   "voiceMessageLockHint": "Kilitlemek için yukarı kaydır",
+  "voiceMessageRelease": "Bırak",
   "voiceMessageCancel": "İptal",
   "voiceMessageDone": "Bitti",
   "messagePlaceholder": "Mesaj yaz",

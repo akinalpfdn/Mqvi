@@ -44,15 +44,99 @@ beforeEach(() => {
   vi.spyOn(Date, "now").mockImplementation(() => now);
 });
 
-async function hold(onRecorded = vi.fn()) {
-  const view = render(<VoiceRecordButton onRecorded={onRecorded} />);
+async function hold(onRecorded = vi.fn(), phone = false) {
+  const view = render(<VoiceRecordButton phone={phone} onRecorded={onRecorded} />);
   const mic = screen.getByTitle("voiceMessageHold");
   await act(async () => {
-    fireEvent(mic, new FakePointerEvent("pointerdown", { clientY: 500 }));
+    fireEvent(mic, new FakePointerEvent("pointerdown", { clientX: 300, clientY: 500 }));
   });
-  view.rerender(<VoiceRecordButton onRecorded={onRecorded} />);
+  view.rerender(<VoiceRecordButton phone={phone} onRecorded={onRecorded} />);
   return { onRecorded, view };
 }
+
+function pointer(type: string, clientX: number, clientY = 500, pointerId = 1) {
+  fireEvent(window, new FakePointerEvent(type, { clientX, clientY, pointerId }));
+}
+
+describe("phone recording gestures", () => {
+  it("follows the active finger and discards only on release past the left threshold", async () => {
+    const { onRecorded } = await hold(vi.fn(), true);
+    now += 1200;
+    pointer("pointermove", 215, 430, 2);
+    expect(screen.queryByText("voiceMessageRelease")).toBeNull();
+    pointer("pointermove", 216, 430);
+    expect(screen.queryByText("voiceMessageRelease")).toBeNull();
+    pointer("pointermove", 215, 430);
+    expect(screen.getByRole("status")).toHaveTextContent("voiceMessageRelease");
+    expect(recorder.cancel).not.toHaveBeenCalled();
+    pointer("pointerup", 215, 430);
+    expect(recorder.cancel).toHaveBeenCalledOnce();
+    expect(recorder.stop).not.toHaveBeenCalled();
+    expect(onRecorded).not.toHaveBeenCalled();
+  });
+
+  it("allows moving back from cancel to stage the clip normally", async () => {
+    const { onRecorded } = await hold(vi.fn(), true);
+    now += 1000;
+    pointer("pointermove", 190);
+    pointer("pointermove", 260);
+    expect(screen.getByRole("status")).toHaveTextContent("voiceMessageCancel");
+    await act(async () => pointer("pointerup", 260));
+    expect(recorder.cancel).not.toHaveBeenCalled();
+    expect(onRecorded).toHaveBeenCalledWith(clip);
+  });
+
+  it("keeps an upward lock through sideways movement and stages only on Done", async () => {
+    const { onRecorded } = await hold(vi.fn(), true);
+    pointer("pointermove", 285, 401);
+    expect(screen.queryByRole("button", { name: "voiceMessageDone" })).toBeNull();
+    pointer("pointermove", 285, 400);
+    pointer("pointermove", 180);
+    pointer("pointerup", 180);
+    expect(recorder.cancel).not.toHaveBeenCalled();
+    expect(recorder.stop).not.toHaveBeenCalled();
+    now += 1500;
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "voiceMessageDone" })); });
+    expect(onRecorded).toHaveBeenCalledOnce();
+  });
+
+  it("discards a locked clip with the cancel icon", async () => {
+    const { onRecorded } = await hold(vi.fn(), true);
+    pointer("pointermove", 300, 400);
+    pointer("pointerup", 300, 400);
+    now += 1500;
+    fireEvent.click(screen.getByRole("button", { name: "voiceMessageCancel" }));
+    expect(recorder.cancel).toHaveBeenCalledOnce();
+    expect(recorder.stop).not.toHaveBeenCalled();
+    expect(onRecorded).not.toHaveBeenCalled();
+  });
+
+  it("discards after capture loss and ignores a later release", async () => {
+    const { onRecorded } = await hold(vi.fn(), true);
+    now += 1000;
+    pointer("lostpointercapture", 280);
+    pointer("pointerup", 280);
+    expect(recorder.cancel).toHaveBeenCalledOnce();
+    expect(recorder.stop).not.toHaveBeenCalled();
+    expect(onRecorded).not.toHaveBeenCalled();
+  });
+
+  it("does not stage a short tap", async () => {
+    const { onRecorded } = await hold(vi.fn(), true);
+    now += 499;
+    await act(async () => pointer("pointerup", 300));
+    expect(recorder.stop).toHaveBeenCalledOnce();
+    expect(onRecorded).not.toHaveBeenCalled();
+  });
+
+  it("leaves horizontal desktop drags unchanged", async () => {
+    const { onRecorded } = await hold();
+    now += 900;
+    pointer("pointermove", 160);
+    await act(async () => pointer("pointerup", 160));
+    expect(onRecorded).toHaveBeenCalledWith(clip);
+  });
+});
 
 describe("holding the mic", () => {
   it("stages the clip when the finger lifts outside the button", async () => {
@@ -130,6 +214,37 @@ describe("holding the mic", () => {
       act(async () => {
         window.dispatchEvent(new FakePointerEvent("pointerup"));
       });
+
+    it("clears a denied phone hold and accepts the next press", async () => {
+      const pending = deferredStarts();
+      const { view, onRecorded } = await hold(vi.fn(), true);
+      expect(view.container.querySelector(".voice-rec-mic")).toBeInTheDocument();
+      expect(view.container.querySelector(".voice-rec-dot")).toBeNull();
+      expect(screen.queryByText("0:00")).toBeNull();
+      pointer("pointermove", 200);
+      await act(async () => pending[0](false));
+      expect(view.container.querySelector(".voice-rec-overlay")).toBeNull();
+      pointer("pointerup", 200);
+      expect(recorder.cancel).not.toHaveBeenCalled();
+      await press(screen.getByTitle("voiceMessageHold"));
+      await act(async () => pending[1](true));
+      view.rerender(<VoiceRecordButton phone onRecorded={onRecorded} />);
+      expect(screen.getByRole("status")).toHaveTextContent("voiceMessageCancel");
+      now += 800;
+      await act(async () => pointer("pointerup", 0));
+      expect(onRecorded).toHaveBeenCalledWith(clip);
+    });
+
+    it("aborts a phone hold released before permission even after an upward drag", async () => {
+      const pending = deferredStarts();
+      const { onRecorded } = await hold(vi.fn(), true);
+      pointer("pointermove", 300, 400);
+      pointer("pointerup", 300, 400);
+      expect(recorder.cancel).toHaveBeenCalledOnce();
+      await act(async () => pending[0](false));
+      expect(recorder.stop).not.toHaveBeenCalled();
+      expect(onRecorded).not.toHaveBeenCalled();
+    });
 
     it("ignores a quick second tap instead of losing track of the hold", async () => {
       const pending = deferredStarts();

@@ -631,7 +631,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
           ) : (
             <VoiceRecordButton
               disabled={isSending}
-              showIcon={!phoneComposer}
+              phone={phoneComposer}
               onRecorded={(file) => acceptFiles([file])}
             />
           )}

@@ -108,9 +108,10 @@ export function useVoiceRecorder() {
       return false;
     }
 
-    const mime = pickMimeType();
+    let mime: string;
     let rec: MediaRecorder;
     try {
+      mime = pickMimeType();
       rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
     } catch {
       stream.getTracks().forEach((t) => t.stop());
@@ -145,7 +146,15 @@ export function useVoiceRecorder() {
       resolve?.(blob.size > 0 ? file : null);
     };
 
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      // A platform can accept the format at construction but reject it at start.
+      rec.ondataavailable = null;
+      rec.onstop = null;
+      cleanup();
+      return false;
+    }
     setState("recording");
     setElapsedMs(0);
     timerRef.current = window.setInterval(() => {

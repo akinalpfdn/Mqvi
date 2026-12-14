@@ -242,6 +242,93 @@
   fill: none;
 }
 
+.phone-composer .voice-rec-overlay {
+  --rec-slide: 0;
+  --rec-lift: 0;
+  padding: 0 7px 0 14px;
+  border-radius: 26px;
+  background: var(--bg-4);
+}
+.phone-composer .voice-rec-hint {
+  margin-inline: auto;
+  padding-right: 64px;
+  white-space: nowrap;
+}
+.phone-composer .voice-rec-lock {
+  right: 8px;
+  bottom: calc(100% + 36px);
+  width: 48px;
+  height: 96px;
+  padding: 12px 0;
+  justify-content: space-between;
+  overflow: hidden;
+  animation: none;
+  color: var(--t1);
+  opacity: calc(1 - var(--rec-slide));
+}
+.phone-composer .voice-rec-lock::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--primary-m);
+  transform-origin: bottom;
+  transform: scaleY(var(--rec-lift));
+}
+.phone-composer .voice-rec-lock svg { position: relative; width: 24px; height: 24px; }
+.voice-rec-mic {
+  position: absolute;
+  z-index: 1;
+  right: -2px;
+  bottom: 8px;
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--bg-0);
+}
+.voice-rec-mic svg { width: 30px; height: 30px; }
+.phone-composer [data-cancel] .voice-rec-mic { background: var(--red); }
+.phone-composer .voice-rec-actions button {
+  width: var(--mobile-touch-target);
+  height: var(--mobile-touch-target);
+  padding: 0;
+  background: transparent;
+}
+.phone-composer .voice-rec-actions .voice-rec-cancel { color: var(--red); }
+.phone-composer .voice-rec-actions .voice-rec-done { color: var(--primary); }
+@media (prefers-reduced-motion: no-preference) {
+  .voice-rec-mic {
+    transform: translate(var(--rec-x, 0px), calc(-72px * var(--rec-lift)));
+    transform-origin: 60% 75%;
+    animation: recordingGrow 280ms cubic-bezier(.2, .9, .3, 1.35);
+  }
+  .phone-composer .voice-rec-lock {
+    transform-origin: bottom;
+    animation: recordingGrow 260ms cubic-bezier(.2, .9, .3, 1.2);
+    transform: translateY(calc(-12px * var(--rec-lift)));
+  }
+  .phone-composer .voice-rec-lock svg:first-of-type {
+    transform: scale(calc(1 + .2 * var(--rec-lift)));
+  }
+  .phone-composer .voice-rec-lock svg:last-of-type {
+    transform: translateY(calc(-18px * var(--rec-lift)));
+    opacity: calc(1 - var(--rec-lift));
+  }
+  .phone-composer .voice-rec-hint {
+    transform: translateX(calc(-12px * var(--rec-slide)));
+    opacity: calc(1 - .92 * var(--rec-slide));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .phone-composer .voice-rec-dot { animation: none; }
+}
+@keyframes recordingGrow {
+  from { opacity: 0; scale: .45; }
+  to { opacity: 1; scale: 1; }
+}
+
 .messages-scroll .history-spinner { display: flex; justify-content: center; padding: 16px 0; }
 .phone-bubbles { overflow-anchor: none; }
 .phone-bubbles .history-spinner { position: absolute; inset: 0 0 auto; pointer-events: none; }
