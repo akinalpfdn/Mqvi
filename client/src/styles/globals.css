@@ -56,6 +56,7 @@
   /* Picker surface: more opaque than --panel-bg so emoji/GIF grids stay readable over the
      busy message list (their content is transparent, so a faint frost shows straight through). */
   --picker-bg:var(--bg-1);
+  --app-canvas:var(--wallpaper-shade),var(--bg-0);
   --wallpaper-shade:linear-gradient(rgba(5,6,11,0.55),rgba(5,6,11,0.55));
 }
 
@@ -134,9 +135,12 @@ button, a, [role="button"] { touch-action: manipulation; }
      the owner already framed. Kept in step with BANNER_ASPECT in ServerGeneralSettings.tsx. */
   --banner-aspect: 16 / 9;
 }
-html, body { height:100%; width:100%; overflow:hidden;color-scheme:dark;background:var(--wallpaper-shade),var(--bg-0); }
+html, body { height:100%; width:100%; overflow:hidden;color-scheme:dark;background:var(--app-canvas); }
 :root[data-theme="crispLight"] {
   --wallpaper-tint:color-mix(in srgb, var(--bg-0) 60%, transparent);
+}
+:root.native-mobile:not([data-theme="crispLight"]) {
+  --app-canvas:#121419;
 }
 :root.native-mobile {
   --default-wallpaper:url('../assets/aksam-koyu-mobile.svg') center / 100% 100% no-repeat;
