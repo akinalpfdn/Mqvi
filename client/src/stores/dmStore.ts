@@ -3,7 +3,7 @@ import { create } from "zustand";
 import i18n from "../i18n";
 import * as dmApi from "../api/dm";
 import type { DMSearchResult } from "../api/dm";
-import type { UploadOptions } from "../api/client";
+import { isTransientStatus, type UploadOptions } from "../api/client";
 import { buildAttachmentPreview } from "../utils/attachmentPreview";
 import { mapWithConcurrency } from "../utils/concurrency";
 import { PREVIEW_CONCURRENCY } from "../utils/constants";
@@ -77,6 +77,7 @@ type DMCoreState = {
   hasMoreByChannel: Record<string, boolean>;
   isLoading: boolean;
   listFailed: boolean;
+  listRetryable: boolean;
   /** Cached DM settings cannot authorize plaintext while reconnect is refreshing the list. */
   policyPending: boolean;
   /** Per conversation, like messageStore: first page in flight, and an older page in flight. */
@@ -189,6 +190,9 @@ function dmAttempt(nonce: string): SendAttempt {
     const entry = useOutboxStore.getState().find(nonce);
     if (entry?.kind !== "dm") return "rejected";
     const { conversationId: channelId, content, files } = entry;
+    // Nothing has reached the transport. Preserve eligibility for recovery
+    // instead of turning a temporary list outage into a permanent refusal.
+    if (entry.sendMode === "plaintext" && useDMStore.getState().policyPending) return "transient";
     const reply = entry.replyToId ?? undefined;
     const channel = () => useDMStore.getState().channels.find((ch) => ch.id === channelId);
     return deliverMessage<DMMessage>(entry, ctx, {
@@ -274,6 +278,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   hasMoreByChannel: {},
   isLoading: false,
   listFailed: false,
+  listRetryable: false,
   policyPending: false,
   loadingByChannel: {},
   loadingMoreByChannel: {},
@@ -293,7 +298,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
     policy.close();
     if (!currentRequest) return;
     if (!list) {
-      set({ isLoading: false, listFailed: true });
+      set({ isLoading: false, listFailed: true, listRetryable: isTransientStatus(res?.httpStatus) });
       get().applyServerUnread(null, gen);
       return;
     }
@@ -338,7 +343,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       for (const id of before.keys()) if (!visible.has(id)) useUIStore.getState().closeDMTab(id);
     }
     set({
-      channels: sortChannelsByActivity(channels), isLoading: false, listFailed: false, policyPending: false,
+      channels: sortChannelsByActivity(channels), isLoading: false, listFailed: false, listRetryable: false, policyPending: false,
       selectedDMId: selected && before.has(selected) && !visible.has(selected) ? null : selected,
     });
     get().applyServerUnread(serverKnows ? counts : null, gen);

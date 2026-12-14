@@ -26,7 +26,7 @@ import { useContextMenu, type ContextMenuItem } from "../../hooks/useContextMenu
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import { useAuthStore } from "../../stores/authStore";
 import type { DMChannelWithUser, User } from "../../types";
-import MobileInbox from "./MobileInbox";
+import MobileInbox, { InboxRetry } from "./MobileInbox";
 import GuideSidebarRow from "../guide/GuideSidebarRow";
 
 type DMSectionProps = {
@@ -259,6 +259,7 @@ function DMSection({ onShowUserCard, standalone = false }: DMSectionProps) {
 
         {isExpanded && (
           <div className="ch-tree-section-body ch-tree-section-body--scroll">
+            <InboxRetry className="ch-tree-item" />
             <GuideSidebarRow />
             {/* ── Message Requests (collapsible, default collapsed) ── */}
             {pendingChannels.length > 0 && (

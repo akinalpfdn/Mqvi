@@ -126,13 +126,31 @@ function resumePendingSends(hasServers: boolean) {
     if (hasServers) useMessageStore.getState().retryFailedSends();
     // Another list request can supersede the one started by ready. Wait for
     // the winning snapshot, not the first promise to settle.
+    let listAttempts = 0;
     function resumeDMs() {
+      if (cancelRecovery !== stop) return;
+      const session = useAuthStore.getState();
+      if (session.user?.id !== owner || !session.isSessionConfirmed) return stop();
       const dm = useDMStore.getState();
-      if (cancelRecovery !== stop || dm.isLoading) return;
+      // A manual or newer refresh owns the next result. No parallel timer.
+      clearTimeout(timer);
+      if (dm.isLoading) return;
+      if (dm.listFailed || dm.policyPending) {
+        // Stay subscribed after exhaustion so a manual refresh can unblock
+        // the same queue without waiting for another socket connection.
+        if (dm.listRetryable && listAttempts < delays.length) {
+          timer = setTimeout(() => {
+            if (cancelRecovery === stop) void useDMStore.getState().fetchChannels();
+          }, delays[listAttempts++]);
+        }
+        return;
+      }
       stop();
-      if (!dm.listFailed && useAuthStore.getState().user?.id === owner) dm.retryFailedSends();
+      dm.retryFailedSends();
     }
-    unsubscribeDM = useDMStore.subscribe(resumeDMs);
+    unsubscribeDM = useDMStore.subscribe((next, previous) => {
+      if (next.isLoading !== previous.isLoading) resumeDMs();
+    });
     resumeDMs();
   }
   void confirm();

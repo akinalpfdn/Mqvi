@@ -146,6 +146,23 @@ describe("Signal round-trip", () => {
     expect(await bobReceivesFirst(bob, wire)).toBe(plaintext);
   });
 
+  it("reads a historical prekey edit without rewinding a newer live session", async () => {
+    const first = await as(alice, () =>
+      establishAndEncrypt(BOB.userId, BOB.deviceId, bundleOf(bob), "edited")
+    );
+    await bobReceivesFirst(bob, first);
+    const reply = await as(bob, () => encryptMessage(ALICE.userId, ALICE.deviceId, "reply"));
+    await as(alice, () => decryptMessage(BOB.userId, BOB.deviceId, reply));
+    const before = clone(bob.sessions);
+    const recovered = await as(bob, () =>
+      decryptMessage(ALICE.userId, ALICE.deviceId, first, { recoverCachedEdit: true })
+    );
+    expect(recovered).toBe("edited");
+    expect(bob.sessions).toEqual(before);
+    const next = await as(alice, () => encryptMessage(BOB.userId, BOB.deviceId, "next"));
+    expect(await as(bob, () => decryptMessage(ALICE.userId, ALICE.deviceId, next))).toBe("next");
+  });
+
   it("should keep working when they take turns", async () => {
     const first = await as(alice, () =>
       establishAndEncrypt(BOB.userId, BOB.deviceId, bundleOf(bob), "hello")

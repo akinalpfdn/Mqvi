@@ -135,6 +135,19 @@ function InboxRow({ channel, time, onOpen, onMenu }: InboxActions & { channel: D
   );
 }
 
+export function InboxRetry({ className }: { className: string }) {
+  const { t } = useTranslation("dm");
+  const failed = useDMStore((s) => s.listFailed);
+  const loading = useDMStore((s) => s.isLoading);
+  const refresh = useDMStore((s) => s.fetchChannels);
+  if (!failed) return null;
+  return (
+    <button type="button" className={className} disabled={loading} onClick={() => void refresh()}>
+      {t("retryInbox")}
+    </button>
+  );
+}
+
 export default function MobileInbox({ onOpen, onMenu }: InboxActions) {
   const { t } = useTranslation("dm");
   const { t: common } = useTranslation("common");
@@ -164,6 +177,7 @@ export default function MobileInbox({ onOpen, onMenu }: InboxActions) {
     <>
       <InboxSearch query={query} onChange={setQuery} />
       <div className="ch-tree inbox-list">
+        <InboxRetry className="inbox-requests" />
         {!filter && <GuideSidebarRow />}
         {requests.length > 0 && (
           <>
@@ -177,13 +191,9 @@ export default function MobileInbox({ onOpen, onMenu }: InboxActions) {
           </>
         )}
         {matches.map(row)}
-        {!matches.length && !requests.length && (
+        {!failed && !matches.length && !requests.length && (
           <div className="fv-empty">
-            {filter ? common("noResults") : loading ? common("loading") : failed ? (
-              <button className="inbox-requests" onClick={() => void useDMStore.getState().fetchChannels()}>
-                {t("retryInbox")}
-              </button>
-            ) : t("emptyInbox")}
+            {filter ? common("noResults") : loading ? common("loading") : t("emptyInbox")}
           </div>
         )}
       </div>

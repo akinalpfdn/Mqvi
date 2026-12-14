@@ -55,6 +55,31 @@ afterEach(() => {
   useDMStore.getState().invalidateFetchCache();
 });
 
+it.each([false, true])("offers a list retry even with cached DMs (phone %s)", async (phone) => {
+  useUIStore.setState({ singleConversation: phone });
+  useDMStore.setState({ listFailed: true, policyPending: true });
+  const list = vi.spyOn(dmApi, "listDMChannels").mockResolvedValue({ success: true, data: [channel()] });
+  render(<DMSection standalone={phone} onShowUserCard={vi.fn()} />);
+  expect(screen.getByText("İpek")).toBeInTheDocument();
+  const retry = screen.getByRole("button", { name: /Try again/ });
+  await act(async () => { fireEvent.click(retry); });
+  expect(list).toHaveBeenCalledOnce();
+  expect(useDMStore.getState().policyPending).toBe(false);
+  expect(screen.queryByText(/Try again/)).toBeNull();
+});
+
+it.each(["pending", "accepted"] as const)("keeps the order when a %s DM has no known latest message", (status) => {
+  const first = channel({ status, created_at: "2026-01-01T00:00:00Z" });
+  const other = channel({ id: "second", last_message_at: "2026-09-01T00:00:00Z" });
+  const old = message({ created_at: "2026-05-01T00:00:00Z" });
+  const fetchChannels = vi.fn();
+  useDMStore.setState({ channels: [first, other], messagesByChannel: { d: [old] }, fetchChannels });
+  useDMStore.getState().handleDMMessageDelete({ id: old.id, dm_channel_id: "d" });
+  expect(useDMStore.getState().messagesByChannel.d).toEqual([]);
+  expect(useDMStore.getState().channels).toEqual([first, other]);
+  expect(fetchChannels).not.toHaveBeenCalled();
+});
+
 describe("phone inbox", () => {
   it("opens actions on long press, keeps mute options in the sheet and handles back once", () => {
     const pinDM = vi.fn();

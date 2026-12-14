@@ -188,7 +188,7 @@ export const createDMWsSlice: StateCreator<
     const held = state.messagesByChannel[channelId];
     const last = channel && resolvePreview(channel, held?.at(-1));
     const messagesByChannel = deleteMessageFromRecord(state.messagesByChannel, channelId, data.id);
-    if (!channel || (last && last.id !== data.id)) {
+    if (!last || last.id !== data.id) {
       set({ messagesByChannel });
       return;
     }

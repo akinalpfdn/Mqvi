@@ -12,7 +12,8 @@ vi.mock("../../stores/shared/voiceLeaveOutbox", () => outbox);
 const api = vi.hoisted(() => ({ getVoiceToken: vi.fn(), getVoiceSelf: vi.fn() }));
 vi.mock("../../api/voice", async (importOriginal) => ({ ...(await importOriginal<object>()), ...api }));
 
-import { handleSystemEvent } from "./systemEventHandlers";
+import * as dmApi from "../../api/dm";
+import { handleSystemEvent, stopPendingSendRecovery } from "./systemEventHandlers";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
@@ -109,6 +110,77 @@ describe("a websocket reconnect while in voice", () => {
     await reconnect();
 
     expect(sendVoiceJoin).not.toHaveBeenCalled();
+  });
+});
+
+describe("DM list recovery", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    useAuthStore.setState({ user: { id: "alice" } as User });
+    useDMStore.setState({ fetchChannels: useDMStore.getInitialState().fetchChannels });
+    return () => {
+      stopPendingSendRecovery();
+      useDMStore.setState(useDMStore.getInitialState());
+      useAuthStore.setState({ user: null });
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    };
+  });
+
+  it("aborts a stalled list request and reports a retryable timeout", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const pending = dmApi.listDMChannels();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await pending).toMatchObject({ success: false, httpStatus: 408 });
+      expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("replays only after a successful retry on the same connection", async () => {
+    const list = vi.spyOn(dmApi, "listDMChannels")
+      .mockResolvedValueOnce({ success: false, httpStatus: 503 })
+      .mockResolvedValue({ success: true, data: [] });
+    await reconnect();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(list).toHaveBeenCalledOnce();
+    expect(useDMStore.getState().policyPending).toBe(true);
+    expect(useDMStore.getState().retryFailedSends).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(useDMStore.getState().policyPending).toBe(false);
+    expect(useDMStore.getState().retryFailedSends).toHaveBeenCalledOnce();
+    expect(useMessageStore.getState().retryFailedSends).toHaveBeenCalledOnce();
+  });
+
+  it("bounds the retries and resumes once after a manual refresh", async () => {
+    const list = vi.spyOn(dmApi, "listDMChannels").mockResolvedValue({ success: false, httpStatus: 0 });
+    await reconnect();
+    for (const delay of [1000, 3000, 10000, 30000]) await vi.advanceTimersByTimeAsync(delay);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(list).toHaveBeenCalledTimes(5);
+    expect(useDMStore.getState().retryFailedSends).not.toHaveBeenCalled();
+    list.mockResolvedValue({ success: true, data: [] });
+    await useDMStore.getState().fetchChannels();
+    await useDMStore.getState().fetchChannels();
+    expect(useDMStore.getState().retryFailedSends).toHaveBeenCalledOnce();
+  });
+
+  it.each(["signout", "socket", "manual", "permanent"])("cancels automatic attempts on %s", async (reason) => {
+    const list = vi.spyOn(dmApi, "listDMChannels")
+      .mockResolvedValueOnce({ success: false, httpStatus: reason === "permanent" ? 403 : 500 })
+      .mockResolvedValue({ success: true, data: [] });
+    await reconnect();
+    await vi.advanceTimersByTimeAsync(200);
+    if (reason === "signout") useAuthStore.setState({ user: null });
+    if (reason === "socket") stopPendingSendRecovery();
+    if (reason === "manual") await useDMStore.getState().fetchChannels();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(list).toHaveBeenCalledTimes(reason === "manual" ? 2 : 1);
+    expect(useDMStore.getState().retryFailedSends).toHaveBeenCalledTimes(reason === "manual" ? 1 : 0);
   });
 });
 

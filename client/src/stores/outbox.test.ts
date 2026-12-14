@@ -111,7 +111,7 @@ describe("pending delivery ownership", () => {
     dm.retryPending(pendingIn("d1")[0].nonce);
     await flush();
     expect(dmApi.sendDMMessage).toHaveBeenCalledTimes(1);
-    expect(pendingIn("d1")[0].status).toBe("failed");
+    expect(pendingIn("d1")[0]).toMatchObject({ status: "failed", failure: "transient" });
   });
 
   it("honors the ready policy even with an active server detail from before disconnect", async () => {
