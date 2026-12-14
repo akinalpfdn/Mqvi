@@ -89,7 +89,7 @@ func (s *voiceService) handOver(ctx context.Context, roomClient *lksdk.RoomServi
 		return "", nil, fmt.Errorf("encode hand-over envelope: %w", err)
 	}
 	topic := MoveHandoverTopic
-	if _, err := roomClient.SendData(ctx, &livekit.SendDataRequest{
+	if _, err := roomClient.SendData(roomRPCContext(ctx), &livekit.SendDataRequest{
 		Room:                  roomName,
 		Data:                  payload,
 		Kind:                  livekit.DataPacket_RELIABLE,

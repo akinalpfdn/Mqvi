@@ -1,14 +1,17 @@
 package net.mqvi.app.voice;
 
+import io.livekit.android.e2ee.E2EEManager;
+import io.livekit.android.events.RoomEvent;
+import io.livekit.android.room.Room;
 import io.livekit.android.room.track.RemoteAudioTrack;
 import io.livekit.android.room.track.RemoteVideoTrack;
 import io.livekit.android.room.track.Track;
+import livekit.org.webrtc.FrameCryptor;
 import livekit.org.webrtc.RtpReceiver;
 
 /**
- * LiveKit Android keeps a remote track's RtpReceiver `internal`; Kotlin outside the SDK cannot name
- * it, Java can (the getter is public in bytecode). Needed to put our own frame cryptor on an
- * encrypted share (VoiceEngine.decryptOnly). A rename in a future SDK breaks this build, not the app.
+ * LiveKit's per-track receiver and transformer methods are Kotlin-internal but public in
+ * bytecode. Keep the calls here so signature changes fail at compile time.
  */
 final class LiveKitInternals {
     private LiveKitInternals() {}
@@ -17,5 +20,12 @@ final class LiveKitInternals {
         if (track instanceof RemoteVideoTrack) return ((RemoteVideoTrack) track).getReceiver$livekit_android_sdk_release();
         if (track instanceof RemoteAudioTrack) return ((RemoteAudioTrack) track).getReceiver$livekit_android_sdk_release();
         return null;
+    }
+
+    static void replaceDecryptor(Room room, E2EEManager manager, RoomEvent.TrackSubscribed event, FrameCryptor cryptor) {
+        manager.removeSubscribedTrack$livekit_android_sdk_release(
+                event.getTrack(), event.getPublication(), event.getParticipant(), room);
+        // Let Room install on the RTC thread and keep any metadata transformer ahead of decryption.
+        room.installReceiveTransformers$livekit_android_sdk_release(event.getTrack(), cryptor);
     }
 }

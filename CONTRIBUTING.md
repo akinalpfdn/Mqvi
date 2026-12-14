@@ -243,7 +243,7 @@ One branch = one concern. If your branch does two things, split it.
 
 ### Prerequisites
 
-- **Go** 1.22+
+- **Go** 1.26.12+
 - **Node.js** 22+
 - **Git**
 - **LiveKit Server** — required for voice/video functionality

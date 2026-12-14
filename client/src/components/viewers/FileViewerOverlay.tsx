@@ -25,6 +25,7 @@ import { useBackHandler } from "../../hooks/useBackHandler";
 import { downloadAttachment } from "../../native/attachmentDownload";
 import { isCapacitor, SERVER_URL } from "../../utils/constants";
 import { copyImageToClipboard } from "./imageClipboard";
+import LoadingIndicator from "../shared/LoadingIndicator";
 import MediaStage from "./MediaStage";
 import MediaStrip from "./MediaStrip";
 import type { GalleryControls } from "./mediaContext";
@@ -172,7 +173,7 @@ export function OverlayShell({ item, onClose, gallery }: ShellProps) {
     if (isCapacitor()) {
       return <button type="button" className={className} aria-label={label} title={label}
         onClick={download} disabled={downloading} aria-busy={downloading}>
-        {downloading ? <span className="spinner" aria-hidden="true" /> : content}
+        {downloading ? <LoadingIndicator decorative /> : content}
       </button>;
     }
     return <a className={className} href={downloadHref} download={item.filename} target="_blank"
@@ -352,7 +353,7 @@ function CopyImageButton({ item, imageRef, compact }: {
   return (
     <button className="file-viewer-btn" aria-label={t("copy")} title={t("copy")}
       disabled={busy} aria-busy={busy} onClick={copy}>
-      {busy ? <span className="spinner" aria-hidden="true" /> : compact ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3" /><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2" /></svg> : t("copy")}
+      {busy ? <LoadingIndicator decorative /> : compact ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3" /><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2" /></svg> : t("copy")}
     </button>
   );
 }

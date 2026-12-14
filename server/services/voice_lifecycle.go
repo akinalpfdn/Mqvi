@@ -265,6 +265,12 @@ func (s *voiceService) sweepOrphanStates() {
 	}
 }
 
+// Keep one deadline and one attempt per call, even on LiveKit Cloud. The
+// writer, move courier and sweeps recheck state before retrying an operation.
+func roomRPCContext(ctx context.Context) context.Context {
+	return lksdk.WithFailover(ctx, false)
+}
+
 // newLiveKitRoomClient builds a room-service client for a room that already exists. Shared by
 // every server-side LiveKit operation (participant removal, participant listing, server-mute
 // enforcement).
@@ -358,7 +364,7 @@ func (s *voiceService) removeScreenShareFromLiveKit(serverID, channelID, userID 
 // removeIdentity removes one participant from roomName. quietIfMissing skips logging a participant
 // that is not there, for identities whose absence is the normal case.
 func (s *voiceService) removeIdentity(ctx context.Context, roomClient *lksdk.RoomServiceClient, roomName, channelID, userID, identity string, quietIfMissing bool) {
-	_, err := roomClient.RemoveParticipant(ctx, &livekit.RoomParticipantIdentity{
+	_, err := roomClient.RemoveParticipant(roomRPCContext(ctx), &livekit.RoomParticipantIdentity{
 		Room:     roomName,
 		Identity: identity,
 	})
@@ -530,7 +536,7 @@ func (s *voiceService) listRoom(ctx context.Context, serverID, channelID string)
 		return roomListing{}, err
 	}
 
-	resp, err := roomClient.ListParticipants(ctx, &livekit.ListParticipantsRequest{Room: room.name})
+	resp, err := roomClient.ListParticipants(roomRPCContext(ctx), &livekit.ListParticipantsRequest{Room: room.name})
 	if err != nil {
 		// Room not found = the SFU closed it because it's empty. That is a
 		// CONFIRMED-empty signal (the exact phantom case), not a transient

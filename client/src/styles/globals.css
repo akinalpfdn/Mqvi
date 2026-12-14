@@ -1046,8 +1046,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .reply-bar-close:hover { color:var(--t1);background:var(--bg-h); }
 .reply-bar + .input-box { border-radius:0 0 10px 10px; }
 
-@keyframes spin { to { transform:rotate(360deg); } }
-
 .upload-progress {
   display:flex;align-items:center;gap:10px;
   padding:8px 12px;margin:4px 0;
@@ -1896,7 +1894,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* Avatar upload */
 .avatar-upload { position:relative;cursor:pointer;display:inline-block; }
 .avatar-upload-overlay { position:absolute;inset:0;border-radius:inherit;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .15s;font-size:13px;color:#fff; }
-.avatar-upload:hover .avatar-upload-overlay { opacity:1; }
+.avatar-upload:hover .avatar-upload-overlay,
+.avatar-upload[aria-busy="true"] .avatar-upload-overlay { opacity:1; }
 
 /* ── Crop Modal ── */
 .crop-modal-backdrop { position:fixed;inset:0;background:rgba(0,0,0,0.7);display:flex;align-items:center;justify-content:center;z-index:9999; }
@@ -2904,15 +2903,14 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .screen-share-resize.horizontal .screen-share-resize-line { width:2px;height:48px; }
 
 /* ═══════════════════════════════════════
-   LOADING SPINNER
+   LOADING INDICATOR
    ═══════════════════════════════════════ */
-.spinner { width:24px;height:24px;border:2px solid var(--b1);border-top-color:var(--primary);border-radius:999px;animation:spin .6s linear infinite; }
-@keyframes spin { to{transform:rotate(360deg)} }
+.loading-indicator { display:block;flex:none;width:36px;aspect-ratio:1;pointer-events:none; }
+.file-viewer-btn .loading-indicator { width:28px; }
+.progress-ring .loading-indicator, .avatar-upload .loading-indicator { width:44px; }
 
-/* App boot — must match #app-loader in index.html, which this replaces the moment React mounts */
+/* The boot indicator size is shared with the pre-React loader in index.html. */
 .app-loading { display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:16px; }
-.app-loading-logo { width:72px;height:72px; }
-.app-loading-spinner { width:28px;height:28px;border:3px solid rgba(255,255,255,0.1);border-top-color:var(--primary);border-radius:999px;animation:spin .7s linear infinite; }
 .app-connecting { padding:0 16px;text-align:center; }
 .app-connecting-text { margin:0;max-width:340px;font-family:var(--f-ui);font-size:14px;line-height:1.5;color:var(--t2); }
 .app-connecting-logout { border:none;background:none;padding:8px;font-family:var(--f-ui);font-size:14px;color:var(--t2);cursor:pointer; }
@@ -4856,14 +4854,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   justify-content: center;
   padding: 24px 0;
 }
-.sb-spinner {
-  width: 24px;
-  height: 24px;
-  border: 3px solid var(--b3);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
 
 /* Upload modal body */
 .sb-upload-body {
@@ -5306,7 +5296,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   transform:rotate(-90deg);transform-origin:50% 50%;
   transition:stroke-dashoffset .15s linear;
 }
-.progress-ring svg.spin { animation:spin 1s linear infinite; }
 
 /* Shown over the preview when the original fails to decrypt. The file row that normally carries
    this message is unreachable while a thumbnail is on screen, so the failure had no symptom at all. */

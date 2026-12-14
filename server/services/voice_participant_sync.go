@@ -110,7 +110,7 @@ func (s *voiceService) updateParticipant(ctx context.Context, serverID, channelI
 		return fmt.Errorf("room client for %s: %w", channelID, err)
 	}
 	req.Room = room.name
-	if _, err := roomClient.UpdateParticipant(ctx, req); err != nil {
+	if _, err := roomClient.UpdateParticipant(roomRPCContext(ctx), req); err != nil {
 		if isLiveKitNotFound(err) {
 			return errParticipantAbsent
 		}

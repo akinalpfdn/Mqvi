@@ -203,7 +203,7 @@ cd client && npm install && npm run dev   # frontend, separate terminal
 npm run electron:dev           # desktop shell, from the repo root
 ```
 
-You need Go 1.22+, Node 22+, and a LiveKit server for voice — `deploy/livekit-setup.sh` sets one up
+You need Go 1.26.12+, Node 22+, and a LiveKit server for voice — `deploy/livekit-setup.sh` sets one up
 locally in a few seconds.
 
 **[ARCHITECTURE.md](ARCHITECTURE.md)** explains how the pieces fit together: the layering, the

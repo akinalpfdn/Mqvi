@@ -237,7 +237,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version-file: server/go.mod
           cache: true
           cache-dependency-path: server/go.sum
 
