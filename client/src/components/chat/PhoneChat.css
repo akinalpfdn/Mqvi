@@ -184,10 +184,53 @@
   color: var(--t1);
   border-radius: 50%;
 }
-.phone-composer .input-box .voice-rec-btn { color: var(--primary); }
-.phone-composer .input-box .input-send-btn {
+.phone-composer .input-box :is(.composer-attach, .composer-expression) {
+  background: transparent;
+}
+.composer-primary { display: contents; }
+.phone-composer .composer-primary {
+  display: grid;
+  flex: none;
+  color: var(--primary);
+}
+.phone-composer .composer-primary > :is(button, .composer-swap) { grid-area: 1 / 1; }
+.phone-composer .composer-primary > .input-send-btn { background: transparent; }
+.composer-primary > button:disabled ~ .composer-swap { opacity: .5; }
+.composer-send {
+  display: grid;
+  place-items: center;
+  width: var(--mobile-touch-target);
+  height: var(--mobile-touch-target);
+  border-radius: 50%;
   background: var(--primary);
   color: var(--bg-0);
+}
+.composer-swap {
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.composer-swap > * { grid-area: 1 / 1; }
+.composer-swap[data-alternate="true"] > :first-child,
+.composer-swap[data-alternate="false"] > :nth-child(2) {
+  opacity: 0;
+  transform: translateY(var(--swap-offset, 6px));
+  scale: .45;
+}
+.composer-swap > :nth-child(2) { --swap-offset: -6px; }
+.composer-attach[aria-expanded="true"] > svg { transform: rotate(45deg); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer-attach > svg { transition: transform 420ms ease-in-out; }
+  .phone-composer .composer-swap > * {
+    transition: opacity 360ms ease-in-out, transform 360ms ease-in-out, scale 360ms ease-in-out;
+  }
+  .composer-primary .composer-swap > * { transition-duration: 420ms; }
+  /* Rebound only on entry, so a quick reversal starts at the current scale. */
+  .composer-swap[data-alternate="false"] > :first-child,
+  .composer-swap[data-alternate="true"] > :nth-child(2) {
+    transition-timing-function: ease-in-out, ease-in-out, linear(0, .19 20%, .91 50%, 1.25 68%, 1.15 80%, 1);
+  }
 }
 .composer-icon {
   width: 22px;

@@ -365,6 +365,34 @@ describe("phone conversation", () => {
     expect(animate).toHaveBeenCalledTimes(1);
   });
 
+  it("switches the live action immediately on typing, clearing and attaching without losing focus", async () => {
+    const addFilesRef: ChatContextValue["addFilesRef"] = { current: null };
+    const sendMessage = vi.fn().mockResolvedValue(true);
+    render(chat([], { addFilesRef, sendMessage }, true));
+    const field = screen.getByRole("textbox");
+    field.focus();
+    const mic = "Hold to record a voice message";
+    const artwork = document.querySelector(".composer-primary .composer-swap");
+    expect(artwork).toHaveAttribute("aria-hidden", "true");
+    fireEvent.change(field, { target: { value: "a" } });
+    expect(screen.queryByRole("button", { name: mic })).toBeNull();
+    expect(artwork).toHaveAttribute("data-alternate", "true");
+    fireEvent.change(field, { target: { value: " " } });
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.getByRole("button", { name: mic })).toBeEnabled();
+    expect(artwork).toHaveAttribute("data-alternate", "false");
+    const file = new File(["test"], "note.txt", { type: "text/plain" });
+    act(() => addFilesRef.current?.([file]));
+    const send = screen.getByRole("button", { name: "Send" });
+    expect(artwork).toHaveAttribute("data-alternate", "true");
+    expect(fireEvent.pointerDown(send)).toBe(false);
+    await act(async () => { fireEvent.click(send); });
+    expect(sendMessage).toHaveBeenCalledWith("", [file], undefined, undefined);
+    expect(screen.getByRole("button", { name: mic })).toBeEnabled();
+    expect(artwork).toHaveAttribute("data-alternate", "false");
+    expect(field).toHaveFocus();
+  });
+
   it("moves GIFs out of attachments and keeps the same drawer through search and Back", async () => {
     vi.mocked(trendingGifs).mockResolvedValue({ success: false, error: "503" });
     render(chat([], {}, true));
@@ -372,13 +400,19 @@ describe("phone conversation", () => {
     const field = screen.getByRole("textbox");
     fireEvent.change(field, { target: { value: "hello\nworld" } });
     expect(screen.getByLabelText("Send")).toBeInTheDocument();
-    fireEvent.click(screen.getByTitle("Attach file"));
+    const attach = screen.getByTitle("Attach file");
+    fireEvent.click(attach);
+    expect(attach).toHaveAttribute("aria-expanded", "true");
     const slot = document.querySelector(".phone-composer .phone-picker-slot");
     expect(slot).toHaveAttribute("data-enter");
     expect(document.querySelector(".mobile-bottom-sheet.open")).toBeNull();
     expect(screen.queryByText("GIF")).toBeNull();
     expect(document.querySelectorAll(".phone-picker-content .mobile-bs-action")).toHaveLength(3);
-    fireEvent.click(screen.getByTitle("Emoji"));
+    const expression = screen.getByTitle("Emoji");
+    const icons = expression.querySelector(".composer-swap");
+    fireEvent.click(expression);
+    expect(attach).toHaveAttribute("aria-expanded", "false");
+    expect(icons).toHaveAttribute("data-alternate", "true");
     expect(screen.getAllByRole("tab")).toHaveLength(2);
     expect(screen.getByRole("tab", { name: "Emoji", selected: true })).toBeInTheDocument();
     expect(screen.queryByRole("searchbox")).toBeNull();
@@ -400,6 +434,8 @@ describe("phone conversation", () => {
     act(() => { handleBack(); });
     expect(slot).not.toBeInTheDocument();
     expect(drawer).not.toBeInTheDocument();
+    expect(icons).toHaveAttribute("data-alternate", "false");
+    expect(expression).toHaveAccessibleName("Emoji");
     expect(field).toHaveValue("hello\nworld");
   });
 
