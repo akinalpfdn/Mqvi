@@ -118,11 +118,11 @@ export const createDMWsSlice: StateCreator<
         );
       }
 
+      dmPages.create(message.dm_channel_id, message);
       const channelMessages = state.messagesByChannel[message.dm_channel_id];
       if (!channelMessages) {
         // The first page is still in flight. Keep the incoming message in socket order
         // without marking an unopened conversation as already loaded.
-        dmPages.create(message.dm_channel_id, message);
         return { channels: sortedChannels, typingUsers };
       }
 

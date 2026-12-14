@@ -5,13 +5,13 @@
  * opens it. Messages predating thumbnails have none, and those still decrypt the whole image inline
  * so old conversations do not go blank.
  *
- * The component owns both blob URL lifecycles: they live while the surrounding message is rendered
- * and are revoked on unmount.
+ * The row owns its thumbnail and shares the full-size file with the viewer until both close.
  */
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { decryptFile, decryptThumbnail } from "../../crypto/fileEncryption";
+import { acquireDecryptedFile } from "../../crypto/decryptedFile";
+import { decryptThumbnail } from "../../crypto/fileEncryption";
 import { resolveAssetUrl } from "../../utils/constants";
 import { formatBytes } from "../../utils/formatBytes";
 import { useFileViewerStore, type FileViewerItem } from "../../stores/fileViewerStore";
@@ -36,13 +36,12 @@ function EncryptedAttachment({ attachment, fileMeta, phone, onOpen, openMedia }:
   const openViewer = useFileViewerStore((s) => onOpen ?? s.open);
   const [state, setState] = useState<DecryptState>("idle");
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
-  const revokeRef = useRef<string | null>(null);
+  const lease = useRef<ReturnType<typeof acquireDecryptedFile> | null>(null);
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
   /** Preview decrypt failed — the image falls back to the original rather than sitting on "decrypting". */
   const [failedPreview, setFailedPreview] = useState<string | null>(null);
   const thumbRevokeRef = useRef<string | null>(null);
   const [progress, setProgress] = useState<{ loaded: number; total: number | null } | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
 
   const isImage = fileMeta.mimeType.startsWith("image/");
   const isVideo = fileMeta.mimeType.startsWith("video/");
@@ -52,17 +51,12 @@ function EncryptedAttachment({ attachment, fileMeta, phone, onOpen, openMedia }:
   // Object URL cleanup on unmount
   useEffect(() => {
     return () => {
-      if (revokeRef.current) {
-        URL.revokeObjectURL(revokeRef.current);
-        revokeRef.current = null;
-      }
+      lease.current?.release();
+      lease.current = null;
       if (thumbRevokeRef.current) {
         URL.revokeObjectURL(thumbRevokeRef.current);
         thumbRevokeRef.current = null;
       }
-      // Scrolling a message out of view should stop its download, not keep pulling megabytes for
-      // something no longer on screen.
-      abortRef.current?.abort();
     };
   }, []);
 
@@ -71,28 +65,22 @@ function EncryptedAttachment({ attachment, fileMeta, phone, onOpen, openMedia }:
     if (state === "loading") return null;
 
     setState("loading");
+    setProgress({ loaded: 0, total: null });
+    const current = acquireDecryptedFile(resolveAssetUrl(attachment.file_url), fileMeta,
+      (loaded, total) => setProgress({ loaded, total }));
+    lease.current?.release();
+    lease.current = current;
     try {
-      const url = resolveAssetUrl(attachment.file_url);
-      const controller = new AbortController();
-      abortRef.current = controller;
-      setProgress({ loaded: 0, total: null });
-      const decryptedFile = await decryptFile(url, fileMeta, {
-        signal: controller.signal,
-        onProgress: (loaded, total) => setProgress({ loaded, total }),
-      });
-      if (controller.signal.aborted) return null;
-      const blobUrl = URL.createObjectURL(decryptedFile);
-
-      if (revokeRef.current) {
-        URL.revokeObjectURL(revokeRef.current);
-      }
-      revokeRef.current = blobUrl;
-
+      const blobUrl = await current.url;
+      if (lease.current !== current) return null;
       setObjectUrl(blobUrl);
       setProgress(null);
       setState("ready");
       return blobUrl;
     } catch (err) {
+      if (lease.current !== current) return null;
+      current.release();
+      lease.current = null;
       console.error("[EncryptedAttachment] Decrypt failed:", err);
       setProgress(null);
       setState("error");

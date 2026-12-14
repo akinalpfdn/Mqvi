@@ -289,3 +289,30 @@ it("routes both mobile document fallback actions through the same saver", async 
   expect(save).toHaveBeenCalledWith("blob:document", "test.bin", "", expect.any(AbortSignal));
   expect(buttons[1]).toBeEnabled();
 });
+
+it("shares a legacy encrypted image until both the gallery and the row release it", async () => {
+  const secret = row("enc", file("sealed", "application/octet-stream"));
+  secret.encryption_version = 1;
+  secret.e2ee_file_keys = [{ key: "k", iv: "i", filename: "secret.png", mimeType: "image/png", originalSize: 4, digest: "" }];
+  const decrypt = vi.spyOn(crypto, "decryptFile").mockResolvedValue(new File(["demo"], "secret.png"));
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = () => "blob:shared";
+    static revokeObjectURL = revoke;
+  });
+  const view = render(<View rows={[secret]} />);
+  fireEvent.click(await screen.findByAltText("secret.png"));
+  await screen.findByRole("dialog");
+  expect(decrypt).toHaveBeenCalledOnce();
+  act(() => useFileViewerStore.getState().close());
+  expect(revoke).not.toHaveBeenCalled();
+  view.unmount();
+  expect(revoke).toHaveBeenCalledWith("blob:shared");
+});
+
+it("refuses to open media while block visibility is unknown", () => {
+  useBlockStore.setState({ hasLoaded: false });
+  render(<View />);
+  fireEvent.click(screen.getByLabelText("two.mp4"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

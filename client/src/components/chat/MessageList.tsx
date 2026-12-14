@@ -16,7 +16,7 @@ import { animateBubbleSend } from "./bubbleSendMotion";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useOutboxStore, type PendingMessage } from "../../stores/outboxStore";
 import { MessageSkeleton } from "../shared/Skeleton";
-import Message from "./Message";
+import Message, { type MessageActions } from "./Message";
 import { useMessageDirectory } from "./useMessageDirectory";
 import CallLogRow from "./CallLogRow";
 import BlockedMessagesRow from "./BlockedMessagesRow";
@@ -74,6 +74,27 @@ function MessageList() {
   </MediaGallery>;
 }
 
+// Subscribe once. Row actions have no dependency on message, loading or reply state.
+function useMessageActions() {
+  const {
+    mode, serverId, supportsRepliesAndReactions, editMessage,
+    deleteMessage, toggleReaction, setReplyingTo, setScrollToMessageId,
+    pinMessage, unpinMessage, isMessagePinned, canSend,
+    canManageMessages, showRoleColors, members,
+  } = useChatContext();
+  return useMemo<MessageActions>(() => ({
+    mode, serverId, supportsRepliesAndReactions, editMessage,
+    deleteMessage, toggleReaction, setReplyingTo, setScrollToMessageId,
+    pinMessage, unpinMessage, isMessagePinned, canSend,
+    canManageMessages, showRoleColors, members,
+  }), [
+    mode, serverId, supportsRepliesAndReactions, editMessage,
+    deleteMessage, toggleReaction, setReplyingTo, setScrollToMessageId,
+    pinMessage, unpinMessage, isMessagePinned, canSend,
+    canManageMessages, showRoleColors, members,
+  ]);
+}
+
 function ConversationRows({ visit }: { visit: string }) {
   const { t, i18n } = useTranslation("chat");
   const {
@@ -97,6 +118,7 @@ function ConversationRows({ visit }: { visit: string }) {
   const electron = isElectron();
   const phone = useUIStore((s) => s.singleConversation) && !electron;
   const bubbles = phone || electron;
+  const actions = useMessageActions();
   const directory = useMessageDirectory(members, serverId);
   const mobile = useIsMobile() && !electron;
   const touch = useIsTouch();
@@ -127,6 +149,10 @@ function ConversationRows({ visit }: { visit: string }) {
       : messages),
     [messages, pending, currentUser]
   );
+  const rowDates = useMemo(() => bubbles ? rows.map((message) => {
+    const date = new Date(message.created_at);
+    return { day: date.toDateString(), date, valid: Number.isFinite(date.getTime()) };
+  }) : [], [bubbles, rows]);
   const blockedUserIds = useBlockStore((s) => s.blockedUserIds);
 
   // Blocked authors' messages collapse into one row; "show" reveals them for this visit only.
@@ -246,13 +272,7 @@ function ConversationRows({ visit }: { visit: string }) {
     if (mode === "voice") setSeenInRoom((seen) => new Set(seen).add(msgId));
     else if (msg) markMentionSeen(channelId, msgId, msg.created_at);
 
-    if (phone) return setScrollToMessageId(msgId);
-    const el = document.getElementById(`msg-${msgId}`);
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-      el.classList.add("msg-highlight");
-      setTimeout(() => el.classList.remove("msg-highlight"), 2000);
-    }
+    setScrollToMessageId(msgId);
   }
 
   // A layout effect, declared before the restore below, so the reset runs FIRST. As a plain
@@ -264,7 +284,7 @@ function ConversationRows({ visit }: { visit: string }) {
   }, [channelId]);
 
   useEffect(() => {
-    if (channelId) fetchMessages();
+    if (channelId) fetchMessages?.();
   }, [channelId, fetchMessages]);
 
   // Auto-scroll on new message when intent is sticky. Sending is the user's own act, so a new
@@ -351,21 +371,21 @@ function ConversationRows({ visit }: { visit: string }) {
     }
   }, [isLoadingMore, rows]);
 
-  /** Scroll-to-message effect — triggered when reply preview is clicked. */
+  const clearHighlight = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => clearHighlight.current?.(), []);
   useEffect(() => {
     if (phone || !scrollToMessageId) return;
-
-    const el = document.getElementById(`msg-${scrollToMessageId}`);
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-      el.classList.add("msg-highlight");
-      const timer = setTimeout(() => {
-        el.classList.remove("msg-highlight");
-      }, 2000);
-      setScrollToMessageId(null);
-      return () => clearTimeout(timer);
-    }
-
+    const el = scrollRef.current?.querySelector<HTMLElement>(`#msg-${CSS.escape(scrollToMessageId)}`);
+    if (!el) return;
+    clearHighlight.current?.();
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.add("msg-highlight");
+    const clear = () => {
+      el.classList.remove("msg-highlight");
+      clearHighlight.current = undefined;
+    };
+    const timer = setTimeout(clear, 2000);
+    clearHighlight.current = () => { clearTimeout(timer); clear(); };
     setScrollToMessageId(null);
   }, [phone, scrollToMessageId, setScrollToMessageId, messages, isHidden]);
 
@@ -458,10 +478,9 @@ function ConversationRows({ visit }: { visit: string }) {
         return;
       }
       flushRun();
-      const date = bubbles ? new Date(msg.created_at) : undefined;
-      const day = date?.toDateString() ?? "";
-      const validDate = date && Number.isFinite(date.getTime());
-      const showDate = validDate && day !== previousDay;
+      const stamp = rowDates[index];
+      const day = stamp?.day ?? "";
+      const showDate = stamp?.valid && day !== previousDay;
       previousDay = day;
       const own = msg.user_id === currentUser?.id;
       nodes.push(
@@ -471,16 +490,16 @@ function ConversationRows({ visit }: { visit: string }) {
             <div className="bubble-date">
               <time dateTime={msg.created_at}>
                 {day === todayKey ? t("today") : day === yesterdayKey ? t("yesterday")
-                  : date.toLocaleDateString(i18n.language, { day: "numeric", month: "long", year: "numeric" })}
+                  : stamp.date.toLocaleDateString(i18n.language, { day: "numeric", month: "long", year: "numeric" })}
               </time>
             </div>
           )}
           {msg.message_type === "call" && msg.call_meta ? (
             <CallLogRow meta={msg.call_meta} createdAt={msg.created_at} />
           ) : (
-            <Message directory={directory} message={msg} isCompact={compact[index]}
+            <Message actions={actions} directory={directory} message={msg} isCompact={compact[index]}
               isMobile={mobile} isTouch={touch} actionsOpen={actionId === msg.id} selectActions={selectActions} pending={pendingByMessageId.get(msg.id)}
-              bubbleTime={validDate ? clock.format(date) : undefined} />
+              bubbleClock={stamp?.valid ? clock : undefined} />
           )}
         </div>,
       );

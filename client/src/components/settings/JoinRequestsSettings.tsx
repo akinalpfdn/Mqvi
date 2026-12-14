@@ -19,9 +19,7 @@ function JoinRequestsSettings() {
 function ServerRequests({ activeServerId }: { activeServerId: string }) {
   const { t } = useTranslation("settings");
   const addToast = useToastStore((s) => s.addToast);
-  const pendingCount = useJoinRequestStore((s) =>
-    s.pendingCounts[activeServerId]
-  );
+  const remoteRevision = useJoinRequestStore((s) => s.revisions[activeServerId]);
   const setPendingCount = useJoinRequestStore((s) => s.setPendingCount);
   const approve = useJoinRequestStore((s) => s.approve);
   const reject = useJoinRequestStore((s) => s.reject);
@@ -31,17 +29,12 @@ function ServerRequests({ activeServerId }: { activeServerId: string }) {
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
 
   const [revision, setRevision] = useState(0);
-  const [loadedCount, setLoadedCount] = useState<number>();
-  const stale = loadedCount !== pendingCount;
   useEffect(() => {
-    if (!stale && revision === 0 && loadedCount !== undefined) return;
     let current = true;
     listJoinRequests(activeServerId).then((res) => {
-      if (!current) return;
+      if (!current || useJoinRequestStore.getState().revisions[activeServerId] !== remoteRevision) return;
       if (res.success && res.data) {
         setRequests(res.data.requests ?? []);
-        setLoadedCount(res.data.total);
-        setRevision(0);
         setPendingCount(activeServerId, res.data.total);
       } else {
         addToast("error", res.error ?? t("joinRequestsLoadError"));
@@ -49,7 +42,7 @@ function ServerRequests({ activeServerId }: { activeServerId: string }) {
       setIsLoading(false);
     });
     return () => { current = false; };
-  }, [activeServerId, pendingCount, stale, loadedCount, revision, addToast, setPendingCount, t]);
+  }, [activeServerId, remoteRevision, revision, addToast, setPendingCount, t]);
 
   function setBusy(userId: string, busy: boolean) {
     setBusyIds((prev) => {

@@ -78,15 +78,54 @@ export async function resyncOpenTabs(): Promise<void> {
   });
 }
 
-// Reconnecting a cached session may precede /me. The queue belongs to the
-// cached account and must never be replayed with another account's credentials.
-async function resumePendingSends(): Promise<void> {
-  const auth = useAuthStore.getState();
-  if (!auth.isSessionConfirmed) await auth.initialize();
-  const current = useAuthStore.getState();
-  if (!current.isSessionConfirmed || !auth.user || current.user?.id !== auth.user.id) return;
-  useMessageStore.getState().retryFailedSends();
-  useDMStore.getState().retryFailedSends();
+// A ready socket can outlive a transient /me outage. One retry chain belongs
+// to that socket and account. A fresh ready or a sign-out retires the old chain.
+let cancelRecovery: (() => void) | undefined;
+
+export function stopPendingSendRecovery() {
+  cancelRecovery?.();
+}
+
+function resumePendingSends() {
+  stopPendingSendRecovery();
+  const owner = useAuthStore.getState().user?.id;
+  if (!owner) return;
+  const delays = [1000, 3000, 10000, 30000];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let attempt = 0;
+  const unsubscribe = useAuthStore.subscribe((state) => {
+    if (state.user?.id !== owner) stop();
+  });
+  function stop() {
+    clearTimeout(timer);
+    unsubscribe();
+    if (cancelRecovery === stop) cancelRecovery = undefined;
+  }
+  cancelRecovery = stop;
+
+  async function confirm() {
+    const auth = useAuthStore.getState();
+    if (cancelRecovery !== stop || auth.user?.id !== owner) return;
+    if (!auth.isSessionConfirmed) {
+      try {
+        await auth.initialize();
+      } catch {
+        // A failed attempt never authorizes replay. Retry only while the owner remains.
+      }
+    }
+    if (cancelRecovery !== stop) return;
+    const current = useAuthStore.getState();
+    if (current.user?.id !== owner) return stop();
+    if (!current.isSessionConfirmed) {
+      if (attempt === delays.length) return stop();
+      timer = setTimeout(confirm, delays[attempt++]);
+      return;
+    }
+    stop();
+    useMessageStore.getState().retryFailedSends();
+    useDMStore.getState().retryFailedSends();
+  }
+  void confirm();
 }
 
 export async function handleSystemEvent(
@@ -131,7 +170,7 @@ export async function handleSystemEvent(
       void resyncOpenTabs();
       // Text that failed while the connection was down goes out again under the nonce it had, so
       // one that did land the first time is not stored twice. Files wait for the user to retry.
-      void resumePendingSends();
+      resumePendingSends();
       useReadStateStore.getState().fetchAllUnreadCounts();
       useDMStore.getState().fetchChannels();
       useDMStore.getState().fetchDMSettings();
@@ -298,7 +337,7 @@ export async function handleSystemEvent(
     case "join_request_update": {
       // Pending join-request count changed; only PermApproveMembers holders render it.
       const d = msg.d as { server_id: string; pending_count: number };
-      useJoinRequestStore.getState().setPendingCount(d.server_id, d.pending_count);
+      useJoinRequestStore.getState().receiveCount(d.server_id, d.pending_count);
       return true;
     }
 

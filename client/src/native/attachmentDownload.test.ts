@@ -92,3 +92,12 @@ it("aborts a stalled request and releases the download slot", async () => {
     vi.useRealTimers();
   }
 });
+
+it("rejects a truncated legacy Blob before staging any bytes", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+    ok: true, headers: new Headers({ "Content-Length": "12" }), blob: async () => new Blob(["abc"]),
+  }));
+  await expect(downloadAttachment("blob:short", "a.png", "image/png")).rejects.toThrow("Incomplete");
+  expect(saver.append).not.toHaveBeenCalled();
+  expect(saver.save).not.toHaveBeenCalled();
+});

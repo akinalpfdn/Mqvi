@@ -262,3 +262,32 @@ it("does not apply an older snapshot after a newer one has committed", async () 
   await first;
   expect(useMessageStore.getState().messagesByChannel.c1.map((m) => m.id)).toEqual(["new"]);
 });
+
+it.each([403, 404])("rejects both late conversation reads after %i", async (httpStatus) => {
+  const old = deferred<unknown>();
+  for (const fn of [messageApi.getMessages, dmApi.getDMMessages]) {
+    fn.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ success: false, httpStatus });
+  }
+  const read = () => Promise.all([useMessageStore.getState().resyncChannel("c1", "s1"), useDMStore.getState().resyncChannel("d1")]);
+  const first = read();
+  await read();
+  old.resolve(page([chMsg("old", 1)]));
+  await first;
+  expect(useMessageStore.getState().messagesByChannel.c1).toBeUndefined();
+  expect(useDMStore.getState().messagesByChannel.d1).toBeUndefined();
+});
+
+it.each([true, false])("replays live messages after an empty or disjoint page (empty %s)", async (empty) => {
+  useMessageStore.setState({ messagesByChannel: { c1: [chMsg("old", 1)] } });
+  useDMStore.setState({ messagesByChannel: { d1: [dmMsg("old", 1)] } });
+  messageApi.getMessages.mockResolvedValueOnce(page(empty ? [] : [chMsg("page", 2)]));
+  dmApi.getDMMessages.mockResolvedValueOnce(page(empty ? [] : [dmMsg("page", 2)]));
+  const reads = [useMessageStore.getState().resyncChannel("c1", "s1"), useDMStore.getState().resyncChannel("d1")];
+  useMessageStore.getState().handleMessageCreate(chMsg("live", 3));
+  useDMStore.getState().handleDMMessageCreate(dmMsg("live", 3));
+  const confirmed = empty ? [] : ["page"];
+  expect(await Promise.all(reads)).toEqual([confirmed, confirmed]);
+  for (const list of [useMessageStore.getState().messagesByChannel.c1, useDMStore.getState().messagesByChannel.d1]) {
+    expect(list.map((m) => m.id)).toEqual([...confirmed, "live"]);
+  }
+});

@@ -25,6 +25,9 @@ type Props = {
   initialQuery?: string;
   onClose: () => void;
   onSelect: (id: string) => void;
+  closeOnSelect?: boolean;
+  onQueryChange?: () => void;
+  authors?: ReadonlyMap<string, Pick<User, "username" | "display_name">>;
   searchLocal?: (channelId: string, term: string) => Promise<CachedDecryptedMessage[]>;
   heldMessages?: (id: string) => Hit[] | undefined;
   searchRemote: (term: string, limit: number, offset: number, signal: AbortSignal) => Promise<{ messages: Hit[]; total_count: number } | null>;
@@ -34,7 +37,7 @@ type Props = {
 
 export default function MessageSearch({
   channelId, onClose, initialQuery = "", encrypted, onSelect, searchLocal,
-  heldMessages, searchRemote, blockedIds, formatContent,
+  heldMessages, searchRemote, blockedIds, formatContent, authors, closeOnSelect = true, onQueryChange,
 }: Props) {
   const { t, i18n } = useTranslation("chat");
   const owner = useAuthStore((s) => s.user?.id);
@@ -86,6 +89,7 @@ export default function MessageSearch({
 
   function change(value: string, pageOffset = 0) {
     if (term !== value.trim() || offset !== pageOffset) setResults(null);
+    onQueryChange?.();
     setQuery(value);
     setOffset(pageOffset);
   }
@@ -110,13 +114,14 @@ export default function MessageSearch({
       <div className="search-results" key={offset}>
         <p role="status" className={hits?.length ? "search-count" : "search-empty"}>{status}</p>
         {hits?.map((msg) => {
-          const name = msg.author ? authorDisplayName(msg.author) : "";
+          const member = msg.user_id ? authors?.get(msg.user_id) : undefined;
+          const name = msg.author ? authorDisplayName(msg.author) : member?.display_name || member?.username || t("unknownUser");
           const content = formatContent ? formatContent(msg.content ?? "") : msg.content ?? "";
           const match = content.toLocaleLowerCase().indexOf(term.toLocaleLowerCase());
           const start = phone ? Math.max(0, match - 40) : 0;
           return (
             <div key={msg.id} className="search-result-item dm-search-hit"
-              onClick={() => { onSelect(msg.id); onClose(); }}>
+              onClick={() => { onSelect(msg.id); if (closeOnSelect) onClose(); }}>
               <button type="button" className="search-hit-target"
                 aria-label={[name, content || msg.created_at].filter(Boolean).join(" ")} />
               <div className="search-result-header">

@@ -10,7 +10,7 @@ import { useMessageStore } from "../../stores/messageStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useUIStore } from "../../stores/uiStore";
 import type { Message, Server, User } from "../../types";
-import PhoneChannelSearch from "./PhoneChannelSearch";
+import SearchPanel from "./SearchPanel";
 
 const close = vi.fn();
 const server = (encrypted: boolean) => ({ id: "s", e2ee_enabled: encrypted } as Server);
@@ -44,11 +44,11 @@ it("keeps chat visible until typing, filters blocked authors and jumps to the se
       { id: "blocked", user_id: "hidden", content: "hidden hello", created_at: "2026-12-13" } as Message,
     ], total_count: 2,
   } });
-  const { container } = render(<PhoneChannelSearch serverId="s" channelId="c" onClose={close} />);
+  const { container } = render(<SearchPanel serverId="s" channelId="c" onClose={close} />);
   expect(screen.getByRole("searchbox")).toHaveFocus();
   expect(container.querySelector(".search-results")).toBeNull();
   await type("hello");
-  expect(search).toHaveBeenCalledWith("s", "hello", "c", 25, 0);
+  expect(search).toHaveBeenCalledWith("s", "hello", "c", 25, 0, expect.any(AbortSignal));
   expect(container.querySelectorAll("mark")).toHaveLength(1);
   await type(" ");
   expect(container.querySelector(".search-results")).toBeNull();
@@ -67,7 +67,7 @@ it("never sends the query when metadata or keys are missing, and searches encryp
     { messageId: "m", senderId: "visible", channelId: "c", dmChannelId: null, content: "private", timestamp: 1234567 },
   ]);
   useServerStore.setState({ servers: [] });
-  render(<PhoneChannelSearch serverId="s" channelId="c" onClose={close} />);
+  render(<SearchPanel serverId="s" channelId="c" onClose={close} />);
   await type("unknown");
   act(() => useServerStore.setState({ servers: [server(true)] }));
   expect(screen.getByRole("searchbox")).toHaveValue("");
@@ -80,4 +80,22 @@ it("never sends the query when metadata or keys are missing, and searches encryp
   expect(document.querySelectorAll(".dm-search-hit")).toHaveLength(1);
   expect(document.querySelector(".search-pagination")).toBeNull();
   expect(remote).not.toHaveBeenCalled();
+});
+
+it("opens a desktop search hit from an older page", async () => {
+  useUIStore.setState({ singleConversation: false });
+  const target = { id: "hit", user_id: "visible", content: "old", created_at: "2026-12-13" } as Message;
+  vi.spyOn(api, "searchMessages").mockResolvedValue({ success: true, data: { messages: [target], total_count: 1 } });
+  const original = useMessageStore.getState().fetchOlderMessages;
+  const more = vi.fn(async () => { useMessageStore.setState({ messagesByChannel: { c: [target] } }); });
+  useMessageStore.setState({ fetchOlderMessages: more, messagesByChannel: { c: [{ ...target, id: "recent" }] }, hasMoreByChannel: { c: true } });
+  try {
+    render(<SearchPanel serverId="s" channelId="c" onClose={close} />);
+    await type("old");
+    await act(async () => { fireEvent.click(screen.getByText("old")); });
+    expect(more).toHaveBeenCalledWith("c", "s");
+    expect(useMessageStore.getState().scrollToMessageId).toBe("hit");
+  } finally {
+    useMessageStore.setState({ fetchOlderMessages: original, messagesByChannel: {}, hasMoreByChannel: {} });
+  }
 });

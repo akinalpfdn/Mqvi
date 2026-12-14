@@ -5,9 +5,10 @@ import { useToastStore } from "../../stores/toastStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { useBlockStore } from "../../stores/blockStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useVoiceStore } from "../../stores/voiceStore";
-import { useChannelStore } from "../../stores/channelStore";
+import { channelNameIn, useChannelStore } from "../../stores/channelStore";
 import type { MemberWithRoles } from "../../types";
 import type { ChatCommandResult } from "../../utils/chatCommands";
 
@@ -84,7 +85,8 @@ export function useComposerCommands(openSearch: (query: string) => void) {
     if (commandResult.action === "dm") {
       const dmChannelId = await useDMStore.getState().createOrGetChannel(member.id);
       if (useAuthStore.getState().user?.id !== currentUserId) return false;
-      if (!dmChannelId) {
+      const peer = useDMStore.getState().channels.find((ch) => ch.id === dmChannelId)?.other_user;
+      if (!currentUserId || !dmChannelId || peer?.id !== member.id || peer.deleted_at || useBlockStore.getState().isBlocked(member.id)) {
         addToast("error", t("dmOpenError"));
         return false;
       }
@@ -97,16 +99,15 @@ export function useComposerCommands(openSearch: (query: string) => void) {
     }
 
     if (commandResult.action === "invite") {
-      const currentVoiceChannelId = useVoiceStore.getState().currentVoiceChannelId;
+      const { currentVoiceChannelId, currentVoiceServerId } = useVoiceStore.getState();
       if (!currentVoiceChannelId) {
         addToast("error", t("inviteNoVoiceChannel"));
         return false;
       }
 
-      const voiceChannel = useChannelStore
-        .getState()
-        .categories.flatMap((group) => group.channels)
-        .find((channel) => channel.id === currentVoiceChannelId);
+      const channels = useChannelStore.getState();
+      const tree = (currentVoiceServerId && channels.categoriesByServer[currentVoiceServerId]) || channels.categories;
+      const voiceChannel = channelNameIn(tree, currentVoiceChannelId);
       if (!voiceChannel) {
         addToast("error", t("inviteNoVoiceChannel"));
         return false;
@@ -114,7 +115,7 @@ export function useComposerCommands(openSearch: (query: string) => void) {
 
       const inviteMessage = t("voiceInviteMessage", {
         user: member.username,
-        channel: voiceChannel.name,
+        channel: voiceChannel,
       });
       const success = await sendMessage(inviteMessage, [], replyingTo?.id);
       if (!success) {
@@ -125,8 +126,8 @@ export function useComposerCommands(openSearch: (query: string) => void) {
       return true;
     }
 
-    useP2PCallStore.getState().initiateCall(member.id, "voice");
-    addToast("success", t("callStarted", { user: member.display_name ?? member.username }));
-    return true;
+    const sent = useP2PCallStore.getState().initiateCall(member.id, "voice");
+    if (!sent) addToast("error", t("common:callFailed"));
+    return sent;
   };
 }

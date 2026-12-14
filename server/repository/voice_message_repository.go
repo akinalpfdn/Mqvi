@@ -8,6 +8,7 @@ import (
 
 // VoiceMessageRepository — ephemeral chat for active voice channel sessions.
 type VoiceMessageRepository interface {
+	RecoverBefore(ctx context.Context, cutoff int64) error
 	CreateComplete(ctx context.Context, message *models.VoiceMessage) (*models.VoiceMessage, error)
 	RemoveWithFiles(ctx context.Context, channelID string, session int64, messageID string) ([]string, error)
 	QueueFile(ctx context.Context, url string) error

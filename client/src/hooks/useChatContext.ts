@@ -86,7 +86,7 @@ export type ChatContextValue = {
   discardPending?: (nonce: string) => void;
   editMessage: (id: string, content: string) => Promise<boolean>;
   deleteMessage: (id: string) => Promise<boolean>;
-  fetchMessages: () => Promise<void>;
+  fetchMessages?: () => Promise<void>;
   fetchOlderMessages: () => Promise<void>;
 
   // ─── Reaction ───

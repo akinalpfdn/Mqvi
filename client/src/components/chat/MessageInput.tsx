@@ -1,28 +1,20 @@
 /** MessageInput — Message compose area. Works in both channel and DM via ChatContext. */
 
-import { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
+import { useComposerFiles } from "./useComposerFiles";
 import { useComposerCommands } from "./useComposerCommands";
 import { useTranslation } from "react-i18next";
 import { useChatContext } from "../../hooks/useChatContext";
 import { useToastStore } from "../../stores/toastStore";
-import { useDMStore } from "../../stores/dmStore";
 import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useIsTouch } from "../../hooks/useMediaQuery";
 import { useUploadProgress } from "../../hooks/useUploadProgress";
-import { validateFiles } from "../../utils/fileValidation";
+import { convertMentionTokens } from "../../utils/mentionTokens";
 import { textLeftAfterSend } from "../../utils/composerText";
-import { pickNative, supportsNativePicker, type PickKind } from "../../utils/nativePicker";
-import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
-import { useServerStore, selectServerE2EE } from "../../stores/serverStore";
-import {
-  MAX_MESSAGE_LENGTH,
-  MAX_FILE_SIZE,
-  MAX_E2EE_FILE_SIZE,
-  MAX_ATTACHMENTS_PER_MESSAGE,
-} from "../../utils/constants";
+import { MAX_MESSAGE_LENGTH } from "../../utils/constants";
 import {
   executeChatCommand,
   getCommandQuery,
@@ -76,19 +68,9 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     replyingTo,
     setReplyingTo,
     sendTyping,
-    addFilesRef,
     members,
   } = useChatContext();
   const addToast = useToastStore((s) => s.addToast);
-  const notifyRejected = useFileRejectionNotice();
-  // Both selectors return a boolean, so the composer re-renders when encryption flips — not on
-  // every unrelated DM-list or server-list update.
-  // undefined = the channel list has not arrived yet, which is not the same as "not encrypted".
-  const dmE2EE = useDMStore((s) => s.channels.find((ch) => ch.id === channelId)?.e2ee_enabled);
-  // Same fallback as everywhere else: a tab opened before the server list loaded has no serverId,
-  // and defaulting to "not encrypted" would hand an encrypted channel the 100MB cap.
-  const activeServerId = useServerStore((s) => s.activeServerId);
-  const channelE2EE = useServerStore(selectServerE2EE(serverId ?? activeServerId));
   const isTouch = useIsTouch();
 
   const phoneComposer = useUIStore((s) => s.singleConversation);
@@ -104,8 +86,8 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     const mentions = mentionSelectionsRef.current;
     useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, text, mentions }));
   }
-  const [files, setFiles] = useState<File[]>([]);
   const [isSending, setIsSending] = useState(false);
+  const sending = useRef(false);
   const { progress: uploadProgress, begin: beginUpload, end: endUpload, cancel: cancelUpload } =
     useUploadProgress();
 
@@ -138,75 +120,8 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const [showAttachSheet, setShowAttachSheet] = useState(false);
 
-  // The one place that decides native-vs-web. Mobile picks through the platform so native code gets
-  // a path it can open; everywhere else keeps the input elements above.
-  function pickFrom(kind: PickKind, ref: React.RefObject<HTMLInputElement | null>) {
-    dock.close();
-    setShowAttachSheet(false);
-    if (!supportsNativePicker(kind)) {
-      ref.current?.click();
-      return;
-    }
-    pickNative(kind, attachmentLimit, MAX_ATTACHMENTS_PER_MESSAGE - files.length)
-      .then(({ files: picked, skipped, oversized }) => {
-        if (picked.length > 0) acceptFiles(picked.map((entry) => entry.file));
-        // Refused on the platform's reported size, so these never reached memory.
-        notifyRejected(oversized, {
-          reason: isEncrypted ? "e2eeSize" : "size",
-          maxBytes: attachmentLimit,
-        });
-        // A file the platform would not hand over used to vanish with no explanation.
-        if (skipped.length > 0) {
-          addToast("error", t("attachPickPartial", { name: skipped[0], n: skipped.length }));
-        }
-      })
-      .catch((err) => {
-        console.error("[MessageInput] Native picker failed:", err);
-        addToast("error", t("attachPickFailed"));
-      });
-  }
-
-  // Encryption buffers the whole file plus its ciphertext in memory, so an encrypted conversation
-  // takes a smaller cap than the transport allows. An unknown server state assumes encrypted: the
-  // tighter cap is the safe guess, and the send itself refuses until the state is known.
-  const isEncrypted =
-    mode === "dm" ? (dmE2EE ?? true) : mode === "channel" ? (channelE2EE ?? true) : false;
-  const attachmentLimit = isEncrypted ? MAX_E2EE_FILE_SIZE : MAX_FILE_SIZE;
-
-  // Every way a file enters the composer — drop zone, paste, picker, camera — funnels through here,
-  // so the limit and the rejection notice cannot diverge between entry points.
-  const acceptFiles = useCallback(
-    (incoming: File[] | FileList) => {
-      const { accepted, rejected } = validateFiles(incoming, attachmentLimit);
-      notifyRejected(rejected, {
-        reason: isEncrypted ? "e2eeSize" : "size",
-        maxBytes: attachmentLimit,
-      });
-      if (accepted.length === 0) return;
-
-      setFiles((prev) => {
-        // The server refuses the whole send past this count, so the extras have to be dropped here
-        // — picking fifteen photos on a phone used to lose the entire message at submit.
-        const room = MAX_ATTACHMENTS_PER_MESSAGE - prev.length;
-        if (accepted.length > room) {
-          notifyRejected(accepted.slice(Math.max(room, 0)), {
-            reason: "count",
-            max: MAX_ATTACHMENTS_PER_MESSAGE,
-          });
-        }
-        if (room <= 0) return prev;
-        return [...prev, ...accepted.slice(0, room)];
-      });
-    },
-    [attachmentLimit, isEncrypted, notifyRejected]
-  );
-
-  useEffect(() => {
-    addFilesRef.current = acceptFiles;
-    return () => {
-      addFilesRef.current = null;
-    };
-  }, [addFilesRef, acceptFiles]);
+  const { files, clearSentFiles, acceptFiles, pickFrom, handlePaste, handleFileSelect, handleFileRemove } =
+    useComposerFiles(() => { dock.close(); setShowAttachSheet(false); });
 
   useEffect(() => {
     // On touch, auto-focusing on every channel/DM switch yanks the soft keyboard open unprompted.
@@ -244,17 +159,6 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     ta.style.height = `${Math.min(ta.scrollHeight, AUTO_MAX_HEIGHT)}px`;
   }, [content, manualHeight]);
 
-  function convertMentionTokens(text: string): string {
-    let result = text;
-    const sorted = [...mentionSelectionsRef.current].sort((a, b) => b.name.length - a.name.length);
-    for (const m of sorted) {
-      const token = m.type === "role" ? `<@&${m.id}>` : `<@${m.id}>`;
-      const escaped = m.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      result = result.replace(new RegExp(`@${escaped}`, "gi"), token);
-    }
-    return result;
-  }
-
   function clearInput(sentContent = content, gif = false) {
     if (draftId) {
       if (useAuthStore.getState().user?.id !== owner) return;
@@ -271,7 +175,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
       if (gif) return;
       setLocalText((current) => textLeftAfterSend(current, sentContent));
     }
-    setFiles((current) => current.filter((file) => !files.includes(file)));
+    clearSentFiles();
     setCommandQuery(null);
     if (!draftId || !useMobileStore.getState().drafts[draftId]?.text) mentionSelectionsRef.current = [];
   }
@@ -299,26 +203,23 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     const messageContent =
       commandResult?.ok && "content" in commandResult
         ? commandResult.content
-        : convertMentionTokens(content.trim());
+        : convertMentionTokens(content.trim(), mentionSelectionsRef.current);
 
+    await submit(messageContent, files);
+  }
+
+  async function submit(text: string, attachments: File[], gif = false) {
+    if (sending.current) return;
+    sending.current = true;
     setIsSending(true);
-    const sentContent = content;
-    const replyToId = replyingTo?.id;
-    // Only files need a progress/cancel channel; a text-only send is over before a bar could paint.
-    // A background send reports progress on its own bubble instead.
-    const upload = files.length > 0 && !sendsInBackground ? beginUpload() : undefined;
+    const upload = attachments.length && !sendsInBackground ? beginUpload() : undefined;
     try {
-      const success = await sendMessage(messageContent, files, replyToId, upload);
-      // Left intact on failure or cancel, so the same content and files can be re-sent. A
-      // background send succeeds as soon as it is queued, so this clears at once.
-      if (success) {
-        clearInput(sentContent);
-      }
+      if (await sendMessage(text, attachments, replyingTo?.id, upload)) clearInput(content, gif);
     } finally {
       endUpload(upload);
+      sending.current = false;
       setIsSending(false);
     }
-
     if (!panel) requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
@@ -471,42 +372,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   async function handleGifSelect(url: string) {
     if (!channelId || isSending) return;
     setShowGifPicker(false);
-    setIsSending(true);
-    try {
-      if (await sendMessage(url, [], replyingTo?.id)) clearInput(content, true);
-    } finally {
-      setIsSending(false);
-    }
-    if (!panel) requestAnimationFrame(() => textareaRef.current?.focus());
-  }
-
-  function handlePaste(e: React.ClipboardEvent) {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-
-    const pastedFiles: File[] = [];
-    for (const item of Array.from(items)) {
-      if (item.kind === "file") {
-        const file = item.getAsFile();
-        if (file) pastedFiles.push(file);
-      }
-    }
-
-    if (pastedFiles.length > 0) {
-      e.preventDefault();
-      acceptFiles(pastedFiles);
-    }
-  }
-
-  function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    if (!e.target.files) return;
-
-    acceptFiles(e.target.files);
-    e.target.value = "";
-  }
-
-  function handleFileRemove(index: number) {
-    setFiles((prev) => prev.filter((_, i) => i !== index));
+    await submit(url, [], true);
   }
 
   if (!channelId) return null;

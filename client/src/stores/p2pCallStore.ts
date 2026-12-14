@@ -140,12 +140,12 @@ export type P2PCallStore = {
   // ─── WS Send ───
 
   /** Injected WS send callback (DI pattern from useWebSocket) */
-  _sendWS: ((op: string, data?: unknown) => void) | null;
-  registerSendWS: (fn: ((op: string, data?: unknown) => void) | null) => void;
+  _sendWS: ((op: string, data?: unknown) => boolean | void) | null;
+  registerSendWS: (fn: ((op: string, data?: unknown) => boolean | void) | null) => void;
 
   // ─── Actions ───
 
-  initiateCall: (receiverId: string, callType: P2PCallType) => void;
+  initiateCall: (receiverId: string, callType: P2PCallType) => boolean;
   /** Reclaim a live call after the socket carrying it was replaced. */
   resumeCallAfterReconnect: () => void;
   acceptCall: (callId: string) => void;
@@ -302,12 +302,12 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
 
   initiateCall: (receiverId, callType) => {
     const { _sendWS } = get();
-    if (!_sendWS) return;
+    if (!_sendWS) return false;
 
-    _sendWS("p2p_call_initiate", {
+    return _sendWS("p2p_call_initiate", {
       receiver_id: receiverId,
       call_type: callType,
-    });
+    }) !== false;
   },
 
   // The socket carrying the call died and this one replaced it. Media is peer-to-peer and never

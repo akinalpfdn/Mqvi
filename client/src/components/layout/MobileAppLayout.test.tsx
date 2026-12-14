@@ -26,7 +26,8 @@ import { useFriendStore } from "../../stores/friendStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useMessageStore } from "../../stores/messageStore";
 import { useAppFocusStore } from "../../stores/appFocusStore";
-import type { Message } from "../../types";
+import { useAuthStore } from "../../stores/authStore";
+import type { Message, User, DMChannelWithUser } from "../../types";
 import { handleBack, pushBackHandler } from "../../utils/backStack";
 import MobileAppLayout from "./MobileAppLayout";
 import * as directory from "../../api/discovery";
@@ -42,6 +43,7 @@ const sidebarProps = {
 };
 
 beforeEach(() => {
+  useAuthStore.setState({ user: null });
   touch.value = true;
   touch.tablet = false;
   useUIStore.setState(useUIStore.getInitialState());
@@ -249,10 +251,16 @@ describe("phone navigation", () => {
   });
 
   it("keeps the friends query, filter and scroll position after a row opens a DM", async () => {
+    useAuthStore.setState({ user: { id: "me", username: "Me" } as User });
     const friend = { id: "f", user_id: "u", username: "ipek", display_name: "İpek", status: "accepted",
       user_status: "online", user_custom_status: null, avatar_url: null, created_at: "" } as const;
     useFriendStore.setState({ fetchFriends: async () => {}, fetchRequests: async () => {}, friends: [friend] });
-    useDMStore.setState({ createOrGetChannel: async () => "d1" });
+    useDMStore.setState({ createOrGetChannel: async () => {
+      useDMStore.setState({ channels: [{
+        id: "d1", status: "accepted", other_user: { id: friend.user_id, username: friend.username },
+      } as DMChannelWithUser] });
+      return "d1";
+    } });
     mount();
     go("Friends");
     const filter = screen.getByRole("tab", { name: "Online" });

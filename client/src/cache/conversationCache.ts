@@ -144,7 +144,7 @@ async function flush(w: Writer): Promise<void> {
     for (const key of keys) {
       const ref = w.recent.get(key);
       const snapshot = ref ? snapshotConversation(w, key, ref) : null;
-      if (snapshot) await w.backend.putConversation(snapshot, stillCurrent);
+      if (snapshot) await w.backend.putConversation(snapshot, () => stillCurrent() && w.recent.get(key) === ref);
     }
     const shell = shellDirty ? snapshotShell(w) : null;
     if (shell) await w.backend.putShell(shell, stillCurrent);
@@ -327,6 +327,16 @@ async function evict(w: Writer): Promise<void> {
     w.dirty.delete(key);
   }
   await w.backend.deleteConversations(dropped);
+}
+
+/** A definitive access denial also retires pending writes for this conversation. */
+export function forgetConversation(kind: ConversationRef["kind"], id: string) {
+  const w = writer;
+  if (!w || w.stopped) return;
+  const key = conversationKey(w.partition, kind, id);
+  w.recent.delete(key);
+  w.dirty.delete(key);
+  void w.backend.deleteConversations([key]).catch((err) => console.error("[cache] removal failed:", err));
 }
 
 /** A conversation was opened: it becomes the most recent one, and its messages are cached. */

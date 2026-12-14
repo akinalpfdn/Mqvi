@@ -35,7 +35,8 @@ import {
 } from "./outboxStore";
 import type { Message, MessageReference, ReactionGroup } from "../types";
 import { DEFAULT_MESSAGE_LIMIT } from "../utils/constants";
-import { mergeLatestPage, resyncLimit, withFlag } from "../utils/messageSync";
+import { forgetConversation } from "../cache/conversationCache";
+import { resyncLimit, withFlag } from "../utils/messageSync";
 import {
   encryptFilesForE2EE,
   encryptedEditPayload,
@@ -255,6 +256,21 @@ function referenceFor(messages: Message[] | undefined, replyToId: string | undef
   return target ? { id: target.id, author: target.author, content: target.content } : null;
 }
 
+function retireConversation(channelId: string) {
+  channelPages.cancel(channelId);
+  forgetConversation("channel", channelId);
+  staleChannels.delete(channelId);
+  fetchedChannels.delete(channelId);
+  useMessageStore.setState((state) => {
+    const messagesByChannel = { ...state.messagesByChannel };
+    const hasMoreByChannel = { ...state.hasMoreByChannel };
+    delete messagesByChannel[channelId];
+    delete hasMoreByChannel[channelId];
+    return { messagesByChannel, hasMoreByChannel };
+  });
+  useUIStore.getState().closeTextTabByChannel(channelId);
+}
+
 export const useMessageStore = create<MessageState>((set, get) => ({
   messagesByChannel: {},
   hasMoreByChannel: {},
@@ -298,17 +314,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       const res = await messageApi.getMessages(serverId, channelId, undefined, resyncLimit(held));
       if (!read.pending() || generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
       if (!res.success || !res.data) {
-        const ui = useUIStore.getState();
-        if (ui.singleConversation && (res.httpStatus === 403 || res.httpStatus === 404)) {
-          ui.closeTextTabByChannel(channelId);
-          staleChannels.delete(channelId);
-          fetchedChannels.delete(channelId);
-          const messagesByChannel = { ...get().messagesByChannel };
-          const hasMoreByChannel = { ...get().hasMoreByChannel };
-          delete messagesByChannel[channelId];
-          delete hasMoreByChannel[channelId];
-          set({ messagesByChannel, hasMoreByChannel });
-        }
+        if (res.httpStatus === 403 || res.httpStatus === 404) retireConversation(channelId);
         return;
       }
       const data = res.data;
@@ -330,7 +336,9 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       // folding this in would overwrite the freshly refilled content with what the old keys could
       // read — and marking the channel fetched would stop anything from correcting it.
       if (!read.pending() || generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
-      const page = read.apply(decrypted);
+      const { messages, replaced, confirmed } = channelPages.latest(
+        read, get().messagesByChannel[channelId] ?? [], decrypted, data.has_more === false,
+      );
 
       fetchedChannels.add(channelId);
       // Checked against the server now — only here, so a resync that bailed out above (keys not
@@ -338,8 +346,6 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       staleChannels.delete(channelId);
 
       set((state) => {
-        const held = state.messagesByChannel[channelId] ?? [];
-        const { messages, replaced } = mergeLatestPage(held, page);
         return {
           messagesByChannel: { ...state.messagesByChannel, [channelId]: messages },
           hasMoreByChannel: {
@@ -358,7 +364,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         }
       }
       // Older scrollback may still be in the store. Only this page was confirmed.
-      return page.map((message) => message.id);
+      return confirmed.map((message) => message.id);
     } finally {
       read.close();
     }
@@ -381,7 +387,11 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     const read = channelPages.begin(channelId);
     try {
       const res = await messageApi.getMessages(serverId, channelId, undefined, DEFAULT_MESSAGE_LIMIT);
-      if (!res.success || !res.data) return;
+      if (!read.pending() || generation !== cacheGeneration) return;
+      if (!res.success || !res.data) {
+        if (res.httpStatus === 403 || res.httpStatus === 404) retireConversation(channelId);
+        return;
+      }
       const data = res.data;
       // Go nil slice -> JSON null; fallback to empty array
       const snapshot = await decryptChannelMessages(data.messages ?? [], (id) => generation === cacheGeneration && read.unchanged(id));
@@ -439,7 +449,11 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       const generation = cacheGeneration;
       const beforeId = messages[0].id;
       const res = await messageApi.getMessages(serverId, channelId, beforeId, DEFAULT_MESSAGE_LIMIT);
-      if (!res.success || !res.data) return;
+      if (!read.pending() || generation !== cacheGeneration) return;
+      if (!res.success || !res.data) {
+        if (res.httpStatus === 403 || res.httpStatus === 404) retireConversation(channelId);
+        return;
+      }
       const data = res.data;
       const snapshot = await decryptChannelMessages(data.messages ?? [], (id) => generation === cacheGeneration && read.unchanged(id));
 
@@ -605,6 +619,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
   // ─── WebSocket Event Handlers ───
 
   handleMessageCreate: (message) => {
+    channelPages.create(message.channel_id, message);
     set((state) => {
       // Buffer messages even if channel isn't fetched yet.
       // fetchMessages will merge buffered messages when it completes.

@@ -29,7 +29,7 @@ export function useOpenDirectChat(enabled = true) {
     setOpening(false);
     if (owner !== useAuthStore.getState().user?.id) return;
     const channel = useDMStore.getState().channels.find((ch) => ch.id === id);
-    if (!id || channel?.other_user.deleted_at || useBlockStore.getState().isBlocked(userId)) {
+    if (!owner || !id || !channel || channel.other_user.id !== userId || channel.other_user.deleted_at || useBlockStore.getState().isBlocked(userId)) {
       setFailed(true);
       return;
     }

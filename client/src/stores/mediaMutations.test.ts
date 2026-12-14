@@ -32,6 +32,7 @@ vi.mock("./voiceStore", () => ({
   useVoiceStore: { getState: () => ({ currentVoiceChannelId: null }), subscribe: () => () => {} },
 }));
 
+const { createVoiceSearch } = await import("./voiceSearch");
 const { useVoiceMessageStore } = await import("./voiceMessageStore");
 const { useSoundboardStore } = await import("./soundboardStore");
 
@@ -202,6 +203,31 @@ describe("the soundboard without the socket", () => {
 });
 
 describe("voice session snapshots", () => {
+  it("does not resurrect a moderated echo or replace a newer edit", async () => {
+    const store = useVoiceMessageStore.getState();
+    voiceApi.sendVoiceMessage.mockResolvedValueOnce(ok(vmsg("sent")));
+    voiceApi.editVoiceMessage.mockResolvedValueOnce(ok(vmsg("m1", "old")));
+    const send = store.send("vc1", "sent");
+    const edit = store.edit("vc1", "m1", "old");
+    store.append(vmsg("sent"));
+    store.remove("vc1", "sent");
+    store.update(vmsg("m1", "latest"));
+    await Promise.all([send, edit]);
+    expect(voiceIds()).toEqual(["m1"]);
+    expect(useVoiceMessageStore.getState().messagesByChannel.vc1[0].content).toBe("latest");
+  });
+
+  it("binds a concurrent create to the replacement lifetime only", async () => {
+    const store = useVoiceMessageStore.getState();
+    voiceApi.listVoiceMessages.mockResolvedValueOnce(ok({ session_id: "next", messages: [], before: "" }));
+    const loading = store.load("vc1");
+    store.append({ ...vmsg("new"), session_id: "next" });
+    expect(voiceIds()).toEqual(["m1"]);
+    await loading;
+    expect(voiceIds()).toEqual(["new"]);
+    expect(store.sessions.vc1.identity.signal.aborted).toBe(true);
+  });
+
   it("pins sends to the server lifetime and cancels only on leave", async () => {
     const store = useVoiceMessageStore.getState();
     const id = "1734528910123456789";
@@ -247,4 +273,25 @@ describe("voice session snapshots", () => {
     expect(await send).toBe(false);
     expect(useVoiceMessageStore.getState().messagesByChannel.vc1).toBeUndefined();
   });
+});
+
+it("reuses voice history within the open search without retaining attachments", async () => {
+  const store = useVoiceMessageStore.getState();
+  voiceApi.listVoiceMessages.mockResolvedValueOnce(ok({ messages: [vmsg("a")], before: "1" }));
+  await store.load("vc1");
+  voiceApi.listVoiceMessages.mockResolvedValueOnce(ok({ messages: [vmsg("b")], before: "" }));
+  const matches = vi.fn(() => true);
+  const search = createVoiceSearch("vc1", matches);
+  const signal = new AbortController().signal;
+  const first = await search("test", 1, 0, signal);
+  const second = await search("test", 1, 1, signal);
+  expect(first?.messages[0].id).toBe("a");
+  expect(second?.messages[0].id).toBe("b");
+  expect(second?.messages[0]).not.toHaveProperty("attachments");
+  expect(matches).toHaveBeenCalledTimes(2);
+  await search("other", 1, 0, signal);
+  expect(matches).toHaveBeenCalledTimes(4);
+  store.remove("vc1", "b");
+  expect(await search("other", 1, 0, signal)).toBeNull();
+  expect(voiceApi.listVoiceMessages).toHaveBeenCalledTimes(2);
 });

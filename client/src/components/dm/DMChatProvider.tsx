@@ -133,16 +133,6 @@ function DMChatProvider({
     [channelId, storeUnpinMessage]
   );
 
-  /** Check is_pinned directly on message (no separate pinStore for DMs) */
-  const isMessagePinned = useCallback(
-    (messageId: string) => {
-      const msgs = useDMStore.getState().messagesByChannel[channelId];
-      if (!msgs) return false;
-      return msgs.some((m) => m.id === messageId && m.is_pinned);
-    },
-    [channelId]
-  );
-
   const members = useMemo<MemberWithRoles[]>(
     () => otherUser
       ? [{
@@ -190,7 +180,6 @@ function DMChatProvider({
       sendTyping,
       pinMessage,
       unpinMessage,
-      isMessagePinned,
       canSend,
       canManageMessages: true,
       showRoleColors: false,
@@ -202,7 +191,7 @@ function DMChatProvider({
       replyingTo, scrollToMessageId,
       sendMessage, retryPending, discardPending, editMessage, deleteMessage, fetchMessages, fetchOlderMessages,
       toggleReaction, setReplyingTo, setScrollToMessageId, sendTyping,
-      pinMessage, unpinMessage, isMessagePinned, canSend, members, addFilesRef,
+      pinMessage, unpinMessage, canSend, members, addFilesRef,
     ]
   );
 

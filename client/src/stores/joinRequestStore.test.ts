@@ -84,3 +84,16 @@ describe("deciding a join request", () => {
     expect(useJoinRequestStore.getState().pendingCounts["s2"]).toBe(5);
   });
 });
+
+it("invalidates equal-count lists and does not decrement twice after the socket echo", async () => {
+  const store = useJoinRequestStore.getState();
+  store.receiveCount("s1", 2);
+  const revision = useJoinRequestStore.getState().revisions.s1;
+  api.approveJoinRequest.mockResolvedValue(ok);
+  const pending = store.approve("s1", "a");
+  store.receiveCount("s1", 1);
+  store.receiveCount("s1", 2);
+  await pending;
+  expect(useJoinRequestStore.getState().revisions.s1).toBeGreaterThan(revision);
+  expect(count()).toBe(2);
+});

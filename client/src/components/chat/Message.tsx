@@ -1,12 +1,12 @@
 /** Message — Renders a single message. Works in both channel and DM via ChatContext. */
 
-import { memo, useState, useMemo, useCallback, useRef, useContext } from "react";
+import { memo, useState, useMemo, useCallback, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { formatMessageTime, formatFullDateTime } from "../../utils/dateFormat";
-import { mentionsToText } from "../../utils/mentions";
+import MessageReplyPreview from "./MessageReplyPreview";
+import { useToastStore } from "../../stores/toastStore";
 import { useAuthStore } from "../../stores/authStore";
-import { useBlockStore } from "../../stores/blockStore";
-import { useChatContext, type ChatMessage } from "../../hooks/useChatContext";
+import type { ChatContextValue, ChatMessage } from "../../hooks/useChatContext";
 import { copyToClipboard, isElectron } from "../../utils/constants";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useContextMenu } from "../../hooks/useContextMenu";
@@ -16,11 +16,10 @@ import type { ContextMenuItem } from "../../hooks/useContextMenu";
 import Avatar from "../shared/Avatar";
 import BadgePill from "../shared/BadgePill";
 import ContextMenu from "../shared/ContextMenu";
-import EmojiPicker from "../shared/EmojiPicker";
+import MessageEditor from "./MessageEditor";
 import InviteCard from "./InviteCard";
 import LinkPreviewCard from "./LinkPreviewCard";
 import MemberCard from "../members/MemberCard";
-import MentionAutocomplete from "./MentionAutocomplete";
 import { OpenMedia } from "../viewers/mediaContext";
 import { KLIPY_REGEX } from "./sharedItems";
 import MessageAttachments from "./MessageAttachments";
@@ -41,7 +40,14 @@ import type { MemberWithRoles, User } from "../../types";
 const INVITE_REGEX = /^https?:\/\/[^\s/]+\/invite\/([a-f0-9]{16})$/i;
 
 
+export type MessageActions = Pick<ChatContextValue,
+  "mode" | "serverId" | "supportsRepliesAndReactions" | "editMessage" |
+  "deleteMessage" | "toggleReaction" | "setReplyingTo" | "setScrollToMessageId" |
+  "pinMessage" | "unpinMessage" | "isMessagePinned" | "canSend" |
+  "canManageMessages" | "showRoleColors" | "members">;
+
 type MessageProps = {
+  actions: MessageActions;
   directory: ReturnType<typeof useMessageDirectory>;
   isMobile: boolean;
   isTouch: boolean;
@@ -51,7 +57,7 @@ type MessageProps = {
   /** Consecutive message from same author? (compact mode) */
   isCompact: boolean;
   /** Bubble layouts put a short time beside the content. */
-  bubbleTime?: string;
+  bubbleClock?: Intl.DateTimeFormat;
   /**
    * Set while the server has not confirmed this message. It has no server id yet, so every action
    * that needs one (react, reply, edit, delete, pin, report) is off and a delivery line shows.
@@ -84,14 +90,9 @@ function getHighestRoleColor(member: MemberWithRoles | undefined): string | unde
   return highest.color || undefined;
 }
 
-/** Size an edit textarea to its content so the whole message is visible while editing. */
-function autoGrowEdit(el: HTMLTextAreaElement) {
-  el.style.height = "auto";
-  el.style.height = `${el.scrollHeight}px`;
-}
-
-function Message({ directory, message, isCompact, pending, bubbleTime, isMobile, isTouch, actionsOpen, selectActions }: MessageProps) {
+function Message({ actions, directory, message, isCompact, pending, bubbleClock, isMobile, isTouch, actionsOpen, selectActions }: MessageProps) {
   const { t, i18n } = useTranslation("chat");
+  const bubbleTime = bubbleClock?.format(new Date(message.created_at));
   const currentUser = useAuthStore((s) => s.user);
 
   const openMedia = useContext(OpenMedia);
@@ -99,9 +100,7 @@ function Message({ directory, message, isCompact, pending, bubbleTime, isMobile,
   // ChatContext — abstracts channel vs DM store differences
   const {
     mode,
-    serverId,
     supportsRepliesAndReactions = true,
-    editMessage,
     deleteMessage,
     toggleReaction,
     setReplyingTo,
@@ -113,35 +112,21 @@ function Message({ directory, message, isCompact, pending, bubbleTime, isMobile,
     canManageMessages,
     showRoleColors,
     members,
-  } = useChatContext();
+  } = actions;
 
   const { roles, roleById, roleByName, memberById, memberByName } = directory;
   const electron = isElectron();
   const confirm = useConfirm();
   const { menuState, openMenu, closeMenu } = useContextMenu();
   const [isEditing, setIsEditing] = useState(false);
-  const [editContent, setEditContent] = useState(message.content ?? "");
-  const [editMentionQuery, setEditMentionQuery] = useState<string | null>(null);
-  const editMentionStartRef = useRef<number>(-1);
-  const editMentionSelectionsRef = useRef<import("./MentionAutocomplete").MentionSelection[]>([]);
-  const editTextareaRef = useRef<HTMLTextAreaElement>(null);
-  // Callback ref: size the textarea to its content as soon as edit mode opens.
-  const setEditTextareaRef = useCallback((el: HTMLTextAreaElement | null) => {
-    editTextareaRef.current = el;
-    if (el) autoGrowEdit(el);
-  }, []);
+  const startEdit = () => setIsEditing(true);
   const [pickerSource, setPickerSource] = useState<"bar" | "hover" | null>(null);
-  const [editEmojiOpen, setEditEmojiOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [profileTarget, setProfileTarget] = useState<{ user: User; top: number; left: number } | null>(null);
 
   const isOwner = currentUser?.id === message.user_id;
   // Report: other users' messages only; a deleted author has nothing left to eject.
   const canReport = !isOwner && !!message.author && !message.author.deleted_at;
-  const blockedUserIds = useBlockStore((s) => s.blockedUserIds);
-  const isReplyToBlocked =
-    !!message.referenced_message?.author && blockedUserIds.includes(message.referenced_message.author.id);
-
   // Role info — skipped in DM where showRoleColors=false, members=[]
   const member = showRoleColors ? memberById.get(message.user_id) : undefined;
   const roleType = getRoleType(member);
@@ -150,8 +135,8 @@ function Message({ directory, message, isCompact, pending, bubbleTime, isMobile,
   const showIdentity = !bubbleTime || (!isCompact && !isOwner && (mode !== "dm" || !!message.author?.deleted_at));
   const userBadges = useUserBadges(message.user_id, showIdentity);
 
-  const supportsPins = mode !== "voice" && !!(isMessagePinned && pinMessage && unpinMessage);
-  const isPinned = isMessagePinned?.(message.id) ?? false;
+  const supportsPins = mode !== "voice" && !!(pinMessage && unpinMessage && (mode === "dm" || isMessagePinned));
+  const isPinned = mode === "dm" ? message.is_pinned : isMessagePinned?.(message.id) ?? false;
   const delivery = deliveryState(isOwner, mode, pending, message.delivered);
 
   // Check if current user is mentioned (user mention or role mention)
@@ -179,106 +164,6 @@ function Message({ directory, message, isCompact, pending, bubbleTime, isMobile,
   const formatFullDate = (dateStr: string) =>
     formatFullDateTime(dateStr, locale);
 
-  /** Save edit on Enter */
-  async function handleEditSave() {
-    const tokenized = convertEditMentionTokens(editContent.trim());
-    if (tokenized && tokenized !== message.content) {
-      await editMessage(message.id, tokenized);
-    }
-    editMentionSelectionsRef.current = [];
-    setIsEditing(false);
-  }
-
-  /** Cancel edit on Escape */
-  function handleEditCancel() {
-    setEditContent(message.content ?? "");
-    setEditMentionQuery(null);
-    setIsEditing(false);
-  }
-
-  /** Detect @mention while editing */
-  function handleEditChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
-    const value = e.target.value;
-    setEditContent(value);
-    autoGrowEdit(e.target);
-
-    const cursorPos = e.target.selectionStart ?? value.length;
-    const textBeforeCursor = value.slice(0, cursorPos);
-    const atIndex = textBeforeCursor.lastIndexOf("@");
-
-    if (atIndex >= 0) {
-      const charBeforeAt = atIndex > 0 ? textBeforeCursor[atIndex - 1] : " ";
-      if (charBeforeAt === " " || charBeforeAt === "\n" || atIndex === 0) {
-        const query = textBeforeCursor.slice(atIndex + 1);
-        if (!query.includes("\n")) {
-          editMentionStartRef.current = atIndex;
-          setEditMentionQuery(query);
-        } else {
-          setEditMentionQuery(null);
-        }
-      } else {
-        setEditMentionQuery(null);
-      }
-    } else {
-      setEditMentionQuery(null);
-    }
-  }
-
-  /** Insert selected mention into edit content */
-  function handleEditMentionSelect(mention: import("./MentionAutocomplete").MentionSelection) {
-    const start = editMentionStartRef.current;
-    if (start < 0) return;
-
-    editMentionSelectionsRef.current.push(mention);
-
-    const cursorPos = editTextareaRef.current?.selectionStart ?? editContent.length;
-    const before = editContent.slice(0, start);
-    const after = editContent.slice(cursorPos);
-    const displayText = `@${mention.name}`;
-    const newContent = `${before}${displayText} ${after}`;
-
-    setEditContent(newContent);
-    setEditMentionQuery(null);
-    editMentionStartRef.current = -1;
-
-    requestAnimationFrame(() => {
-      if (editTextareaRef.current) {
-        const pos = start + displayText.length + 1;
-        editTextareaRef.current.selectionStart = pos;
-        editTextareaRef.current.selectionEnd = pos;
-        editTextareaRef.current.focus();
-      }
-    });
-  }
-
-  /** Convert @name mentions to tokens in edit content */
-  function convertEditMentionTokens(text: string): string {
-    let result = text;
-    const sorted = [...editMentionSelectionsRef.current].sort((a, b) => b.name.length - a.name.length);
-    for (const m of sorted) {
-      const token = m.type === "role" ? `<@&${m.id}>` : `<@${m.id}>`;
-      const escaped = m.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      result = result.replace(new RegExp(`@${escaped}`, "gi"), token);
-    }
-    return result;
-  }
-
-  /** Insert an emoji at the cursor while editing */
-  function handleEditEmojiSelect(emoji: string) {
-    const cursorPos = editTextareaRef.current?.selectionStart ?? editContent.length;
-    setEditContent(editContent.slice(0, cursorPos) + emoji + editContent.slice(cursorPos));
-    setEditEmojiOpen(false);
-    requestAnimationFrame(() => {
-      const el = editTextareaRef.current;
-      if (!el) return;
-      const pos = cursorPos + emoji.length;
-      el.selectionStart = pos;
-      el.selectionEnd = pos;
-      el.focus();
-      autoGrowEdit(el);
-    });
-  }
-
   /** Delete with confirmation dialog */
   async function handleDelete() {
     const ok = await confirm({
@@ -287,7 +172,9 @@ function Message({ directory, message, isCompact, pending, bubbleTime, isMobile,
       danger: true,
     });
     if (!ok) return;
-    await deleteMessage(message.id);
+    if (!await deleteMessage(message.id).catch(() => false)) {
+      useToastStore.getState().addToast("error", t("deleteMessageFailed"));
+    }
   }
 
   /** Toggle pin/unpin */
@@ -325,67 +212,32 @@ function Message({ directory, message, isCompact, pending, bubbleTime, isMobile,
     setProfileTarget({ user: message.author, top: rect.top, left: rect.right + 8 });
   }
 
+  const menu = {
+    isPinned,
+    onReply: supportsRepliesAndReactions && canSend ? handleReply : undefined,
+    onReaction: supportsRepliesAndReactions ? handleReaction : undefined,
+    onCopy: message.content ? () => copyToClipboard(message.content ?? "") : undefined,
+    onPinToggle: supportsPins && canManageMessages ? handlePinToggle : undefined,
+    onEdit: isOwner ? startEdit : undefined,
+    onDelete: isOwner || canManageMessages ? handleDelete : undefined,
+    onReport: canReport ? () => setReportOpen(true) : undefined,
+  };
+
   /** Right-click context menu */
   function handleContextMenu(e: React.MouseEvent) {
     const items: ContextMenuItem[] = [];
 
-    if (supportsRepliesAndReactions) {
-      items.push({
-        label: t("replyMessage"),
-        onClick: handleReply,
-      });
-      items.push({
-        label: t("addReaction"),
-        onClick: () => setPickerSource("bar"),
-      });
-    }
-
-    // Copy Message — everyone
-    items.push({
-      label: t("copyMessage"),
-      onClick: () => {
-        if (message.content) copyToClipboard(message.content);
-      },
+    if (menu.onReply) items.push({ label: t("replyMessage"), onClick: menu.onReply });
+    if (menu.onReaction) items.push({ label: t("addReaction"), onClick: () => setPickerSource("bar") });
+    if (menu.onCopy) items.push({ label: t("copyMessage"), onClick: menu.onCopy });
+    if (menu.onPinToggle) items.push({
+      label: isPinned ? t("unpinMessage") : t("pinMessage"), onClick: menu.onPinToggle, separator: true,
     });
-
-    if (supportsPins && canManageMessages) {
-      items.push({
-        label: isPinned ? t("unpinMessage") : t("pinMessage"),
-        onClick: handlePinToggle,
-        separator: true,
-      });
-    }
-
-    // Edit — owner only
-    if (isOwner) {
-      items.push({
-        label: t("editMessage"),
-        onClick: () => {
-          setEditContent(message.content ?? "");
-          setIsEditing(true);
-        },
-        separator: !canManageMessages,
-      });
-    }
-
-    // Delete — owner or ManageMessages
-    if (isOwner || canManageMessages) {
-      items.push({
-        label: t("deleteMessage"),
-        onClick: handleDelete,
-        danger: true,
-      });
-    }
-
-    // Report — other users' messages
-    if (canReport) {
-      items.push({
-        label: t("reportMessage"),
-        onClick: () => setReportOpen(true),
-        danger: true,
-        separator: true,
-      });
-    }
+    if (menu.onEdit) items.push({ label: t("editMessage"), onClick: menu.onEdit, separator: !menu.onPinToggle });
+    if (menu.onDelete) items.push({ label: t("deleteMessage"), onClick: menu.onDelete, danger: true });
+    if (menu.onReport) items.push({
+      label: t("reportMessage"), onClick: menu.onReport, danger: true, separator: true,
+    });
 
     // Copy ID — everyone (debug/power user)
     items.push({
@@ -402,7 +254,7 @@ function Message({ directory, message, isCompact, pending, bubbleTime, isMobile,
     useCallback(() => selectActions(message.id), [selectActions, message.id]),
     { delay: 500 }
   );
-  const swipeEnabled = !!bubbleTime && !electron && supportsRepliesAndReactions && canSend && !pending && !isEditing;
+  const swipeEnabled = !!bubbleTime && !electron && !!menu.onReply && !pending && !isEditing;
   const swipeHandlers = useSwipeReply(swipeEnabled, longPressHandlers, handleReply);
 
   // Tombstone/soft-deleted authors render as "[deleted user]" — protects privacy
@@ -599,33 +451,7 @@ function Message({ directory, message, isCompact, pending, bubbleTime, isMobile,
 
           {/* Reply preview */}
           {message.reply_to_id && (
-            <div className="msg-reply-preview" onClick={handleScrollToReply}
-              role="button" tabIndex={0} onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handleScrollToReply(); }
-              }}>
-              <div className="msg-reply-bar" />
-              {message.referenced_message?.author ? (
-                isReplyToBlocked ? (
-                  <span className="msg-reply-deleted">{t("blockedMessageReply")}</span>
-                ) : (
-                <>
-                  <span className="msg-reply-author">
-                    {message.referenced_message.author.deleted_at
-                      ? t("deletedUser", { ns: "common" })
-                      : (message.referenced_message.author.display_name ??
-                        message.referenced_message.author.username)}
-                  </span>
-                  <span className="msg-reply-content">
-                    {message.referenced_message.content
-                      ? mentionsToText(message.referenced_message.content, members, roles)
-                      : t("noContent")}
-                  </span>
-                </>
-                )
-              ) : (
-                <span className="msg-reply-deleted">{t("replyDeleted")}</span>
-              )}
-            </div>
+            <MessageReplyPreview message={message} members={members} roles={roles} onJump={handleScrollToReply} />
           )}
 
           {/* Pin indicator */}
@@ -640,74 +466,7 @@ function Message({ directory, message, isCompact, pending, bubbleTime, isMobile,
 
           {/* Content */}
           {isEditing ? (
-            <div className="msg-edit-area">
-              {editMentionQuery !== null && mode !== "dm" && (
-                <MentionAutocomplete
-                  query={editMentionQuery}
-                  serverId={serverId}
-                  participants={mode === "voice" ? members : undefined}
-                  onSelect={handleEditMentionSelect}
-                  onClose={() => { setEditMentionQuery(null); editMentionStartRef.current = -1; }}
-                />
-              )}
-              <textarea
-                ref={setEditTextareaRef}
-                value={editContent}
-                onChange={handleEditChange}
-                onKeyDown={(e) => {
-                  if (editMentionQuery !== null) {
-                    if (["Enter", "Tab", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) return;
-                  }
-                  // Touch has no Shift+Enter and no Escape — the footer buttons take over.
-                  if (e.key === "Enter" && !e.shiftKey && !isTouch) {
-                    e.preventDefault();
-                    handleEditSave();
-                  }
-                  if (e.key === "Escape") handleEditCancel();
-                }}
-                className="msg-edit-textarea"
-                rows={1}
-                autoFocus
-              />
-              <div className="msg-edit-footer">
-                <div className="msg-edit-emoji-wrap">
-                  <button
-                    type="button"
-                    className="msg-edit-emoji-btn"
-                    onClick={() => setEditEmojiOpen((v) => !v)}
-                    title={t("emoji")}
-                  >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="12" cy="12" r="10" />
-                      <path d="M8 14s1.5 2 4 2 4-2 4-2" />
-                      <line x1="9" y1="9" x2="9.01" y2="9" />
-                      <line x1="15" y1="9" x2="15.01" y2="9" />
-                    </svg>
-                  </button>
-                  {editEmojiOpen && (
-                    <EmojiPicker
-                      onSelect={handleEditEmojiSelect}
-                      onClose={() => setEditEmojiOpen(false)}
-                      column
-                    />
-                  )}
-                </div>
-                {isTouch ? (
-                  <div className="msg-edit-actions">
-                    <button type="button" className="msg-edit-cancel-btn" onClick={handleEditCancel}>
-                      {t("editCancelButton")}
-                    </button>
-                    <button type="button" className="msg-edit-save-btn" onClick={handleEditSave}>
-                      {t("editSaveButton")}
-                    </button>
-                  </div>
-                ) : (
-                  <p className="msg-edit-hint">
-                    escape = {t("editCancel", "cancel")}, enter = {t("editSave", "save")}
-                  </p>
-                )}
-              </div>
-            </div>
+            <MessageEditor message={message} actions={actions} isTouch={isTouch} onClose={() => setIsEditing(false)} />
           ) : (
             <div className={emojiOnly ? "msg-text bubble-emoji" : "msg-text"}>
               {locked ? <span className="bubble-locked">{t("encryptedMessage", { ns: "e2ee" })}</span>
@@ -753,25 +512,10 @@ function Message({ directory, message, isCompact, pending, bubbleTime, isMobile,
 
         {(!bubbleTime || electron) && !isEditing && !pending && (
           <MessageHoverActions
-            isOwner={isOwner}
-            isPinned={isPinned}
-            canManageMessages={canManageMessages}
+            {...menu}
             pickerSource={pickerSource}
-            onReply={handleReply}
-            onReaction={handleReaction}
             onPickerOpen={() => setPickerSource("hover")}
             onPickerClose={() => setPickerSource(null)}
-            onPinToggle={handlePinToggle}
-            onEditStart={() => {
-              setEditContent(message.content ?? "");
-              setIsEditing(true);
-            }}
-            onDelete={handleDelete}
-            onReport={() => setReportOpen(true)}
-            showReport={canReport}
-            showReply={supportsRepliesAndReactions}
-            showReactions={supportsRepliesAndReactions}
-            showPin={supportsPins}
           />
         )}
       </div>
@@ -784,22 +528,7 @@ function Message({ directory, message, isCompact, pending, bubbleTime, isMobile,
         <MobileMessageActions
           isOpen
           onClose={() => selectActions(null)}
-          message={message}
-          onReply={canSend && supportsRepliesAndReactions ? handleReply : undefined}
-          onPinToggle={supportsPins ? handlePinToggle : undefined}
-          onEdit={() => {
-            setEditContent(message.content ?? "");
-            setIsEditing(true);
-          }}
-          onDelete={handleDelete}
-          onReport={() => setReportOpen(true)}
-          canReport={canReport}
-          onReaction={supportsRepliesAndReactions ? handleReaction : undefined}
-          onCopy={() => {
-            if (message.content) copyToClipboard(message.content);
-          }}
-          canManageMessages={canManageMessages}
-          isPinned={isPinned}
+          {...menu}
         />
       )}
 

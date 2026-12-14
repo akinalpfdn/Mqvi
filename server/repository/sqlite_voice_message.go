@@ -49,6 +49,38 @@ func (r *sqliteVoiceMessageRepo) CreateComplete(ctx context.Context, msg *models
 	return full, nil
 }
 
+// At startup no room from the prior single-instance process can be joined.
+// Keep each transaction scoped to one room. Files remain in the durable retry
+// queue even if the process dies between recovery and the next cleanup sweep.
+func (r *sqliteVoiceMessageRepo) RecoverBefore(ctx context.Context, cutoff int64) error {
+	rows, err := r.db.QueryContext(ctx, "SELECT DISTINCT channel_id FROM voice_messages WHERE session_start < ?", cutoff)
+	if err != nil {
+		return fmt.Errorf("find expired voice rooms: %w", err)
+	}
+	defer rows.Close()
+	var rooms []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		rooms = append(rooms, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var failures []error
+	for _, id := range rooms {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := r.RemoveWithFiles(ctx, id, cutoff-1, ""); err != nil {
+			failures = append(failures, fmt.Errorf("recover voice room %s: %w", id, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
 // Commit the retry record before a cascade can take the last reference to a file.
 // The normal path removes it immediately after unlink. The cleanup worker recovers
 // from process exit or a failed unlink using the same idempotent URL.

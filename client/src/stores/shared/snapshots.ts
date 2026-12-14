@@ -6,10 +6,13 @@ type Read<T> = { key: string; page: string; changes: Change<T>[]; touched: Set<s
 export function snapshots<T>() {
   const pending = new Set<Read<T>>();
   return {
-    record(key: string, change: Change<T>, id?: string) {
+    cancel(key: string) {
+      for (const read of pending) if (read.key === key) pending.delete(read);
+    },
+    record(key: string, change: Change<T> | undefined, id?: string, page?: string) {
       for (const read of pending) {
-        if (read.key !== key) continue;
-        read.changes.push(change);
+        if (read.key !== key || (page !== undefined && read.page !== page)) continue;
+        if (change) read.changes.push(change);
         if (id) read.touched.add(id);
       }
     },

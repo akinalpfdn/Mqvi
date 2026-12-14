@@ -25,7 +25,8 @@ import { useVoiceStore } from "../../stores/voiceStore";
 import { handleBack } from "../../utils/backStack";
 import { initKeyboardScroll } from "../../utils/keyboardScroll";
 
-vi.mock("../../hooks/useUserBadges", () => ({ useUserBadges: () => [] }));
+const badgeRender = vi.hoisted(() => vi.fn(() => []));
+vi.mock("../../hooks/useUserBadges", () => ({ useUserBadges: badgeRender }));
 vi.mock("../../api/gif", () => ({ trendingGifs: vi.fn(), searchGifs: vi.fn() }));
 vi.mock("../shared/EmojiPicker", () => ({
   default: ({ onSelect }: { onSelect: (emoji: string) => void }) =>
@@ -71,7 +72,7 @@ beforeEach(() => {
   useMobileStore.setState({ drafts: {} });
   useAuthStore.setState({ user: me });
   useUIStore.setState({ singleConversation: true });
-  useBlockStore.setState({ blockedUserIds: [] });
+  useBlockStore.setState({ blockedUserIds: [], hasLoaded: true });
   useDMStore.setState({ messagesByChannel: { d: [] } });
   reduceMotion = false;
   animate.mockClear();
@@ -436,7 +437,7 @@ describe("phone conversation", () => {
     expect(searchGifs).toHaveBeenCalledWith("wave", 24);
     await act(async () => finishTrending());
     await act(async () => { fireEvent.click(screen.getByAltText("wave")); });
-    expect(sendMessage).toHaveBeenCalledWith(gif.url, [], "parent");
+    expect(sendMessage).toHaveBeenCalledWith(gif.url, [], "parent", undefined);
     expect(document.querySelector(".phone-picker-drawer")).toBeNull();
   });
 
@@ -722,6 +723,29 @@ describe("temporary voice conversation", () => {
     expect(voiceApi.listVoiceMessages).toHaveBeenCalledTimes(1);
   });
 
+  it("retries an initial voice history failure without leaving the room", async () => {
+    vi.mocked(voiceApi.listVoiceMessages).mockRejectedValueOnce(new Error("offline"));
+    render(panel(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("original")).toBeInTheDocument();
+    expect(voiceApi.listVoiceMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears the open search when older history belongs to a new room lifetime", async () => {
+    vi.mocked(voiceApi.listVoiceMessages)
+      .mockResolvedValueOnce({ success: true, data: { messages: [entry], before: "2", can_manage_messages: false, session_id: "42" } })
+      .mockResolvedValueOnce({ success: true, data: { messages: [], before: "", can_manage_messages: false, session_id: "43" } })
+      .mockResolvedValueOnce({ success: true, data: { messages: [], before: "", can_manage_messages: false, session_id: "43" } });
+    render(panel(true));
+    await screen.findByText("original");
+    fireEvent.click(screen.getByRole("button", { name: "Search Messages" }));
+    expect(screen.getByRole("searchbox")).toBeInTheDocument();
+    await act(async () => { await useVoiceMessageStore.getState().load("voice", true); });
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.queryByText("original")).toBeNull();
+    expect(voiceApi.listVoiceMessages).toHaveBeenCalledTimes(3);
+  });
+
   it("sets a voice reaction from the shared picker and accepts removal", async () => {
     useUIStore.setState({ singleConversation: false });
     const react = vi.spyOn(voiceApi, "setVoiceReaction")
@@ -784,4 +808,29 @@ describe("temporary voice conversation", () => {
     expect(screen.queryByTitle("Reply")).toBeNull();
     expect(screen.queryByTitle("Add Reaction")).toBeNull();
   });
+});
+
+it("does not rerender held message bodies when a message is appended", () => {
+  const first = message("one");
+  const value = chatValue([first]);
+  const view = render(chat([first], value));
+  badgeRender.mockClear();
+  view.rerender(chat([], { ...value, messages: [first, message("two")] }));
+  expect(screen.getByText("two")).toBeInTheDocument();
+  expect(badgeRender).toHaveBeenCalledTimes(1);
+});
+
+it("expires desktop highlights after the jump request is consumed", () => {
+  vi.useFakeTimers();
+  useUIStore.setState({ singleConversation: false });
+  const value = chatValue([message("target")]);
+  const view = render(chat([], value));
+  const row = document.getElementById("msg-target");
+  if (!row) throw new Error("Missing message");
+  row.scrollIntoView = vi.fn();
+  view.rerender(chat([], { ...value, scrollToMessageId: "target" }));
+  view.rerender(chat([], value));
+  expect(row).toHaveClass("msg-highlight");
+  act(() => vi.advanceTimersByTime(2000));
+  expect(row).not.toHaveClass("msg-highlight");
 });

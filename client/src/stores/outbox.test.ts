@@ -383,7 +383,7 @@ describe("encrypted DM own echo", () => {
 
     // Still pending while the write ran: an echo landing then still found its text.
     expect(pendingDuringWrite).toBe(true);
-    expect(dmCrypto.persistSentPlaintext).toHaveBeenCalledWith("m1", "d1", "secret", undefined);
+    expect(dmCrypto.persistSentPlaintext).toHaveBeenCalledWith("m1", "d1", "secret", undefined, expect.any(String));
     expect(useDMStore.getState().messagesByChannel["d1"].map((m) => m.content)).toEqual(["secret"]);
     expect(pendingIn("d1")).toEqual([]);
   });

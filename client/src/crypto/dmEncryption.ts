@@ -14,6 +14,7 @@
  * Double Ratchet session.
  */
 
+import { envelopeHash, matchesDMRevision } from "./dmRevision";
 import * as signalProtocol from "./signalProtocol";
 import * as e2eeApi from "../api/e2ee";
 import * as keyStorage from "./keyStorage";
@@ -32,18 +33,19 @@ import type { SignalWireMessage } from "./types";
 // reads its text from the outbox under the nonce it carries (outboxStore.sentPayload); the send
 // response persists it to IndexedDB for history.
 
-/** In-memory cache for edit operations. messageId is known, so a direct Map suffices. */
+// Only the echo of this exact edit may consume its plaintext.
 const editCache = new Map<string, E2EEPayload>();
 
-/** Cache plaintext before edit API call. */
-export function cacheEditPlaintext(messageId: string, payload: E2EEPayload): void {
-  editCache.set(messageId, payload);
+export function cacheEditPlaintext(messageId: string, ciphertext: string, payload: E2EEPayload) {
+  const key = messageId + envelopeHash(ciphertext);
+  editCache.set(key, payload);
+  return () => editCache.delete(key);
 }
 
-/** Pop plaintext from edit cache. */
-export function popEditPlaintext(messageId: string): E2EEPayload | null {
-  const payload = editCache.get(messageId) ?? null;
-  if (payload) editCache.delete(messageId);
+export function popEditPlaintext(messageId: string, ciphertext: string): E2EEPayload | null {
+  const key = messageId + envelopeHash(ciphertext);
+  const payload = editCache.get(key) ?? null;
+  editCache.delete(key);
   return payload;
 }
 
@@ -52,7 +54,8 @@ export async function persistSentPlaintext(
   messageId: string,
   dmChannelId: string,
   content: string,
-  fileKeys: EncryptedFileMeta[] | undefined
+  fileKeys: EncryptedFileMeta[] | undefined,
+  ciphertext?: string,
 ): Promise<void> {
   await keyStorage.cacheDecryptedMessage({
     messageId,
@@ -60,6 +63,7 @@ export async function persistSentPlaintext(
     dmChannelId,
     content,
     timestamp: Date.now(),
+    envelopeHash: ciphertext ? envelopeHash(ciphertext) : undefined,
     fileKeys,
   });
 }
@@ -286,10 +290,11 @@ export async function decryptDMMessages(
       // Check IndexedDB cache first — re-decrypting breaks Double Ratchet state
       try {
         const cached = await keyStorage.getCachedDecryptedMessage(msg.id);
-        if (cached) {
+        if (cached && matchesDMRevision(cached, msg)) {
           result.push({ ...msg, content: cached.content, e2ee_file_keys: cached.fileKeys });
           continue;
         }
+        if (cached && canCache(msg.id)) await keyStorage.removeCachedMessage(msg.id, cached);
       } catch {
         // Cache read error — fall through to decrypt
       }
@@ -312,6 +317,8 @@ export async function decryptDMMessages(
           if (isCacheable(payload)) {
             toCache.push({
               messageId: msg.id,
+              senderId: msg.user_id,
+              envelopeHash: envelopeHash(msg.ciphertext),
               channelId: "",
               dmChannelId: msg.dm_channel_id,
               content: payload.content,

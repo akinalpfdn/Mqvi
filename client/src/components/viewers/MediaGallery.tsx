@@ -5,7 +5,7 @@ import { useFileViewerStore } from "../../stores/fileViewerStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useChannelReadDenied } from "../../hooks/usePhoneChannelAccess";
 import { useServerStore } from "../../stores/serverStore";
-import { decryptFile } from "../../crypto/fileEncryption";
+import { acquireDecryptedFile } from "../../crypto/decryptedFile";
 import { resolveAssetUrl } from "../../utils/constants";
 import { messageFiles, type SourceMessage } from "../chat/sharedItems";
 import { OpenMedia, type GalleryEntry } from "./mediaContext";
@@ -45,6 +45,7 @@ function ActiveGallery({ messages, confirmed, mode, channelId, serverId, onJump,
   close: () => void;
   open: (id: string, name: string, mime: string) => void;
 }) {
+  const known = useBlockStore((s) => s.hasLoaded);
   const blocked = useBlockStore((s) => s.blockedUserIds);
   const activeServer = useServerStore((s) => s.activeServerId);
   const denied = useChannelReadDenied(mode === "dm" ? undefined : channelId, serverId ?? activeServer ?? undefined);
@@ -61,7 +62,7 @@ function ActiveGallery({ messages, confirmed, mode, channelId, serverId, onJump,
   }, [messages, confirmed, blocked]);
   const index = entries.findIndex((entry) => entry.attachment.id === id);
   const entry = entries[index];
-  const unavailable = !entry || denied || (mode === "dm" && (!peer || peer.deleted_at || blocked.includes(peer.id)));
+  const unavailable = !known || !entry || denied || (mode === "dm" && (!peer || peer.deleted_at || blocked.includes(peer.id)));
   useLayoutEffect(() => {
     if (unavailable) close();
   }, [unavailable, close]);
@@ -95,19 +96,14 @@ function SelectedMedia({ entries, index, select, jump, close }: {
   useEffect(() => {
     const { source, fileMeta } = request;
     if (!fileMeta) return;
-    let url: string | undefined;
-    const controller = new AbortController();
-    void decryptFile(source, fileMeta, { signal: controller.signal }).then((file) => {
-      if (controller.signal.aborted) return;
-      url = URL.createObjectURL(file);
-      setResult({ request, url });
-    }).catch(() => {
-      if (!controller.signal.aborted) setResult({ request, url: null });
+    let active = true;
+    const file = acquireDecryptedFile(source, fileMeta);
+    void file.url.then((url) => {
+      if (active) setResult({ request, url });
+    }, () => {
+      if (active) setResult({ request, url: null });
     });
-    return () => {
-      controller.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
+    return () => { active = false; file.release(); };
   }, [request]);
 
   return <OverlayShell onClose={close}

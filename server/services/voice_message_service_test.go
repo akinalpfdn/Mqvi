@@ -198,3 +198,42 @@ func TestVoiceChatReactionsPublishInCommitOrder(t *testing.T) {
 		t.Fatalf("published counts: %v", counts)
 	}
 }
+
+func TestVoiceChatRecoveryBoundary(t *testing.T) {
+	ctx := context.Background()
+	f := dbtest.New(t)
+	f.User("u1")
+	repo := repository.NewSQLiteVoiceMessageRepo(f.DB)
+	for _, start := range []int64{10, 20} {
+		name := "current"
+		if start == 10 {
+			name = "old"
+		}
+		_, err := repo.CreateComplete(ctx, &models.VoiceMessage{
+			ChannelID: "vc", UserID: "u1", SessionStart: start,
+			Attachments: []models.VoiceMessageAttachment{{Filename: name, FileURL: "/" + name, FileSize: 1}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := repo.RecoverBefore(ctx, 20); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var current, queued int
+	if err := f.DB.QueryRow("SELECT count(*) FROM voice_messages WHERE session_start=20").Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.DB.QueryRow("SELECT count(*) FROM cleanup_failed_files WHERE file_url='/old'").Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := f.DB.QueryRow("SELECT count(*) FROM voice_messages WHERE session_start<20").Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 || current != 1 || queued != 1 {
+		t.Fatalf("old=%d current=%d queued=%d", left, current, queued)
+	}
+}

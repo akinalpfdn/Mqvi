@@ -84,7 +84,7 @@ describe("encrypted DM edit", () => {
 
     expect(encrypted(dmCrypto.encryptDMMessage)).toEqual({ content: "new caption", file_keys: keys });
     // The conversation id is what DM search filters on.
-    expect(dmCrypto.persistSentPlaintext).toHaveBeenCalledWith("m1", "d1", "new caption", keys);
+    expect(dmCrypto.persistSentPlaintext).toHaveBeenCalledWith("m1", "d1", "new caption", keys, "[]");
   });
 
   it("should refuse the edit when this device does not hold the attachment keys", async () => {

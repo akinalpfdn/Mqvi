@@ -45,6 +45,7 @@ async function stage(id: string, response: Response, progress: () => void, signa
     if (!(length > 0)) throw new Error("Missing attachment size");
     const blob = await response.blob();
     if (!blob.size || blob.size > MAX_FILE_SIZE) throw new Error("Invalid attachment size");
+    if (!response.headers.has("Content-Encoding") && blob.size !== length) throw new Error("Incomplete attachment");
     for (let offset = 0; offset < blob.size; offset += CHUNK) {
       if (signal.aborted) throw new Error("Download cancelled");
       await append(id, offset, blob.slice(offset, offset + CHUNK));

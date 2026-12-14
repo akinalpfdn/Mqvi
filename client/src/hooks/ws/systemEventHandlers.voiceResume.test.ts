@@ -113,6 +113,26 @@ describe("a websocket reconnect while in voice", () => {
 });
 
 describe("reconnecting an offline account", () => {
+  it("recovers from a transient confirmation failure without another ready", async () => {
+    vi.useFakeTimers();
+    const previous = useAuthStore.getState();
+    const initialize = vi.fn().mockResolvedValueOnce(undefined).mockImplementationOnce(async () => {
+      useAuthStore.setState({ isSessionConfirmed: true });
+    });
+    try {
+      useAuthStore.setState({ user: { id: "alice" } as User, isSessionConfirmed: false, initialize });
+      await reconnect();
+      expect(useMessageStore.getState().retryFailedSends).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(initialize).toHaveBeenCalledTimes(2);
+      expect(useDMStore.getState().retryFailedSends).toHaveBeenCalledOnce();
+      expect(useMessageStore.getState().retryFailedSends).toHaveBeenCalledOnce();
+    } finally {
+      useAuthStore.setState(previous);
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["alice", "bob"])("checks the queue owner after confirming %s", async (id) => {
     const previous = useAuthStore.getState();
     let finish!: () => void;
