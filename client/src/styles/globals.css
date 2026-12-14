@@ -47,6 +47,7 @@
   /* Frosted panel tokens (shared) */
   --panel-gap:14px;
   --panel-radius:14px;
+  --action-pill-radius:999px;
   --waveform-shade:rgba(0,0,0,0.4);
   --panel-border:rgba(255,255,255,0.10);
   --panel-inset:inset 0 1px 0 rgba(255,255,255,0.10);
@@ -3364,7 +3365,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   white-space: normal;
   overflow-wrap: anywhere;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--action-pill-radius);
   background: var(--primary) padding-box;
   color: var(--t-on-primary);
   font-size: 13px;
@@ -3953,7 +3954,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .phone-role-editor .role-editor-item input[type="checkbox"] { width: 20px; height: 20px; }
 .phone-role-editor .role-badge { border: 0; background: transparent; padding: 0; font-size: 16px; gap: 8px; overflow-wrap: anywhere; }
 .phone-role-editor .role-editor-actions { padding: 10px 16px; }
-.phone-role-editor .role-editor-save { width: 100%; min-height: var(--mobile-touch-target); font-size: 15px; border-radius: 12px; }
+.phone-role-editor .role-editor-save { width: 100%; min-height: var(--mobile-touch-target); font-size: 15px; }
 
 /* Bottom sheet drag handle */
 .mobile-bottom-sheet-handle {
@@ -5585,7 +5586,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   padding-inline: 12px;
   background: var(--bg-h);
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--action-pill-radius);
   color: var(--t0);
   font: inherit;
   cursor: pointer;
@@ -5605,4 +5606,26 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   .ch-tree-server-group { transition: opacity .16s, scale .17s, rotate .17s; }
   .ch-tree-server-group.srv-dragging { scale: .955; rotate: -2deg; opacity: .7; }
   .ch-tree-section-body:has(> .srv-dragging) > .ch-tree-server-group:not(.srv-dragging) { opacity: .82; }
+}
+
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
+  /* Standalone actions, including dialogs portalled outside the app shell.
+     List rows, segmented controls and icon toolbars keep their own shapes. */
+  .auth-btn, .btn, .settings-btn, .dz-btn, .blocked-user-unblock, .vs-mic-test-btn,
+  .role-editor-save, .bam-create-btn, .bam-submit-btn,
+  .admin-server-confirm-btn, .admin-server-cancel-btn, .admin-report-confirm-btn,
+  .admin-report-cancel-btn, .admin-report-attach-btn, .filter-dropdown-actions button,
+  .add-server-btn-primary, .add-server-btn-secondary, .disc-card-join, .disc-page-btn,
+  .invite-join-btn, .invite-join-btn-secondary,
+  .invite-friends-copy-btn, .invite-friends-send, .frf-btn, .dm-profile-btn,
+  .dm-request-accept, .dm-request-decline, .dm-request-block, .report-btn,
+  .block-confirm-btn-cancel, .block-confirm-btn-block, .msg-edit-cancel-btn, .msg-edit-save-btn,
+  .search-page-btn, .ub-game-btn, .screen-share-stop-btn, .afk-kick-btn,
+  .sb-upload-btn, .sb-file-btn, .sb-cancel-btn, .sb-submit-btn,
+  .guide-card-btn, .guide-spot-skip, .guide-spot-next, .error-boundary-retry,
+  .download-prompt-btn-primary, .download-prompt-btn-dismiss,
+  .file-viewer-overlay:not(.viewer-gallery) .file-viewer-btn,
+  .viewer-gallery .viewer-error .file-viewer-btn {
+    border-radius: var(--action-pill-radius);
+  }
 }

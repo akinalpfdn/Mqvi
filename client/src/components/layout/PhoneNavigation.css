@@ -133,7 +133,14 @@
   position: relative;
 }
 .phone-nav-icon svg { transform-origin: center; }
-.phone-nav .ch-tree-badge { position: absolute; left: calc(50% + 4px); top: -2px; }
+.phone-nav .ch-tree-badge {
+  position: absolute;
+  left: calc(50% + 4px);
+  top: -2px;
+  /* The tab label may wrap, but the count must grow past the icon slot as one unit. */
+  width: max-content;
+  white-space: nowrap;
+}
 .phone-servers { display: contents; }
 .phone-home .ch-tree-section-body--scroll { max-height: none; overflow: visible; }
 .phone-server-list { display: flex; flex-direction: column; min-height: 0; flex: 1; }
