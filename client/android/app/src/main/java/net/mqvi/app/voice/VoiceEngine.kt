@@ -104,8 +104,9 @@ class VoiceEngine(
             listener.onMoveFailed(move, e.message ?: e.javaClass.simpleName)
         },
     )
-    // Our cryptors on encrypted shares, by publication sid (decryptOnly).
-    private val decryptors = HashMap<String, FrameCryptor>()
+    // A resubscription can reuse the publication SID with a new track.
+    private data class ShareDecryptor(val track: Track, val cryptor: FrameCryptor)
+    private val decryptors = HashMap<String, ShareDecryptor>()
     // The current room's E2EE passphrase: the key a move's sealed target passphrase opens with.
     private var roomPassphrase: String? = null
     // This user's key for authenticating moves (hex), from the page's connect; it is the same in every room.
@@ -163,9 +164,9 @@ class VoiceEngine(
         mic.set(!isMuted)
         roomEvents = scope.launch { newRoom.events.collect { event -> onRoomEvent(newRoom, event) } }
         try {
-            // Subscriptions are explicit, as on the web: microphones always (unless deafened), screen
-            // shares only while watched — and watching does not exist in native voice yet (NAT-05).
-            newRoom.connect(url, token, ConnectOptions(autoSubscribe = false))
+            // With 2.32's single connection, subscribing to a Smooth share after joining can
+            // leave video inactive after audio negotiates. Keep the separate subscriber connection.
+            newRoom.connect(url, token, ConnectOptions(autoSubscribe = false, singlePeerConnection = false))
             // Left or replaced while connecting: this room is no longer the call.
             if (room !== newRoom) throw CancellationException("voice room replaced while connecting")
             // Before anything is published or subscribed: no cryptor runs unless decryptOnly turns it on.
@@ -326,6 +327,8 @@ class VoiceEngine(
             is RoomEvent.ActiveSpeakersChanged ->
                 listener.onActiveSpeakers(event.speakers.mapNotNull { it.identity?.value })
             is RoomEvent.TrackSubscribed -> {
+                // The SDK may already have replaced this track while the event waited on main.
+                if (event.participant.trackPublications[event.publication.sid]?.track !== event.track) return
                 trace { "subscribed: ${event.participant.identity?.value} ${event.publication.source}" }
                 decryptOnly(eventRoom, event)
                 // A new track plays at unity gain: someone joined, or everyone came back after a deafen.
@@ -339,7 +342,8 @@ class VoiceEngine(
                 }
             }
             is RoomEvent.TrackUnsubscribed -> {
-                dropDecryptor(event.publications.sid)
+                val sid = event.publications.sid
+                if (decryptors[sid]?.track === event.track) dropDecryptor(sid)
                 if (event.publications.source != Track.Source.SCREEN_SHARE) return
                 val userId = userIdOf(event.participant) ?: return
                 if (shareVideos[userId] === event.track) {
@@ -359,9 +363,9 @@ class VoiceEngine(
             is RoomEvent.ParticipantDisconnected -> publishScreenShares(eventRoom)
             // The SDK raises no TrackPublished for a publication that arrives while the room is not
             // CONNECTED, and connect() returns before it is: the scan at the end of connect() can miss it
-            // (2.31.0 Room.getOrCreateRemoteParticipant). Scanned again once connected, and after a reconnect.
+            // (Room.getOrCreateRemoteParticipant). Scanned again once connected, and after a reconnect.
             // A deafen written while the link was down arrives in the rejoin's participant info while the room
-            // is still RECONNECTING, and its attribute change is dropped (2.31.0 Room.emitWhenConnected): read again.
+            // is still RECONNECTING, and its attribute change is dropped (Room.emitWhenConnected): read again.
             is RoomEvent.Connected, is RoomEvent.Reconnected -> {
                 syncServerDeafen(eventRoom)
                 applyMicSubscriptions(eventRoom)
@@ -441,6 +445,9 @@ class VoiceEngine(
      * encryption, and the receiver of an encrypted track gets a cryptor of its own, switched on.
      */
     private fun decryptOnly(eventRoom: Room, event: RoomEvent.TrackSubscribed) {
+        val sid = event.publication.sid
+        if (decryptors[sid]?.track === event.track) return
+        dropDecryptor(sid)
         val encryption = event.publication.encryptionType
         val manager = eventRoom.e2eeManager
         if (manager == null) {
@@ -454,34 +461,39 @@ class VoiceEngine(
             trace { "no receiver for $identity ${event.publication.source}" }
             return
         }
-        // The room already gave this receiver one of the manager's cryptors, off. It is replaced by
-        // one of ours: since 2.31.0 every write of `manager.enabled` reaches all of the manager's
-        // cryptors at once, so switching one on through it switched it off again with the rest.
-        manager.removeSubscribedTrack(event.track, event.publication, event.participant, eventRoom)
-        val cryptor = FrameCryptorFactory.createFrameCryptorForRtpReceiver(
-            manager.peerConnectionFactory,
-            receiver,
-            identity,
-            FrameCryptorAlgorithm.AES_GCM,
-            manager.keyProvider.rtcKeyProvider,
-        )
-        cryptor.keyIndex = manager.keyProvider.getLatestKeyIndex(identity)
-        if (traces) {
-            cryptor.setObserver { participant, state -> Log.i(TAG, "decryption $participant ${event.publication.source}: $state") }
+        // Create without attaching: LiveKit 2.32 installs the entire receive chain in one step.
+        try {
+            val cryptor = FrameCryptorFactory.createUninstalledFrameCryptor(
+                manager.peerConnectionFactory,
+                receiver,
+                identity,
+                FrameCryptorAlgorithm.AES_GCM,
+                manager.keyProvider.rtcKeyProvider,
+            )
+            try {
+                cryptor.keyIndex = manager.keyProvider.getLatestKeyIndex(identity)
+                if (traces) {
+                    cryptor.setObserver { participant, state -> Log.i(TAG, "decryption $participant ${event.publication.source}: $state") }
+                }
+                cryptor.isEnabled = true
+                LiveKitInternals.replaceDecryptor(eventRoom, manager, event, cryptor)
+                decryptors[sid] = ShareDecryptor(event.track, cryptor)
+            } finally {
+                if (decryptors[sid]?.cryptor !== cryptor) cryptor.dispose()
+            }
+        } catch (e: IllegalStateException) {
+            // A disconnect can dispose the receiver before the subscription event reaches us.
+            Log.w(TAG, "share receiver unavailable during decryption setup", e)
         }
-        cryptor.isEnabled = true
-        trace { "decrypting $identity ${event.publication.source} keyIndex=${cryptor.keyIndex}" }
-        decryptors.remove(event.publication.sid)?.dispose()
-        decryptors[event.publication.sid] = cryptor
     }
 
     /** Before its receiver goes (unsubscribed) or its factory goes (room released). */
     private fun dropDecryptor(publicationSid: String) {
-        decryptors.remove(publicationSid)?.dispose()
+        decryptors.remove(publicationSid)?.cryptor?.dispose()
     }
 
     private fun dropDecryptors() {
-        decryptors.values.forEach { it.dispose() }
+        decryptors.values.forEach { it.cryptor.dispose() }
         decryptors.clear()
     }
 
