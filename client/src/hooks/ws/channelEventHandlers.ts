@@ -99,7 +99,7 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
 
           if (payload?.content) {
             keyStorage.cacheDecryptedMessage({
-              messageId: message.id, channelId: message.channel_id, dmChannelId: null,
+              senderId: message.user_id, messageId: message.id, channelId: message.channel_id, dmChannelId: null,
               content: payload.content, timestamp: new Date(message.created_at).getTime(),
             }).catch(() => {});
           }
@@ -161,7 +161,7 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
 
           if (payload?.content) {
             keyStorage.cacheDecryptedMessage({
-              messageId: updatedMsg.id, channelId: updatedMsg.channel_id, dmChannelId: null,
+              senderId: updatedMsg.user_id, messageId: updatedMsg.id, channelId: updatedMsg.channel_id, dmChannelId: null,
               content: payload.content, timestamp: new Date(updatedMsg.created_at).getTime(),
             }).catch(() => {});
           }
@@ -190,6 +190,7 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
       }
 
       useMessageStore.getState().handleMessageDelete(delData);
+      void keyStorage.removeCachedMessage(delData.id).catch(() => console.warn("[chat] Failed to evict deleted message"));
       return true;
     }
 

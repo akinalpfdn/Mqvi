@@ -78,15 +78,21 @@
 }
 .phone-nav button {
   display: grid;
-  place-items: center;
+  /* Keep icons level when a larger label wraps in just one column. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  place-items: start center;
+  min-width: 0;
   min-height: var(--mobile-touch-target);
   gap: 3px;
   padding: 2px 0;
   border: none;
   background: none;
   color: var(--t2);
-  font-size: 13px;
+  font-size: max(13px, 0.8125rem);
   font-weight: 500;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
   cursor: pointer;
 }
 .phone-nav button[aria-current] { color: var(--primary); font-weight: 700; }

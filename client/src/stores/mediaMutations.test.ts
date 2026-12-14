@@ -62,7 +62,9 @@ const soundIds = () => useSoundboardStore.getState().sounds.map((s) => s.id);
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useVoiceMessageStore.setState({ messagesByChannel: { vc1: [vmsg("m1")] }, sessions: {} });
+  useVoiceMessageStore.setState({ messagesByChannel: { vc1: [vmsg("m1")] }, sessions: {
+    vc1: { identity: new AbortController(), ready: true, interactive: true, canManage: false, before: "" },
+  } });
   useSoundboardStore.setState({ sounds: [sound("s-a")] });
 });
 
@@ -200,6 +202,25 @@ describe("the soundboard without the socket", () => {
 });
 
 describe("voice session snapshots", () => {
+  it("pins sends to the server lifetime and cancels only on leave", async () => {
+    const store = useVoiceMessageStore.getState();
+    const id = "1734528910123456789";
+    store.wipeChannel("vc1");
+    voiceApi.listVoiceMessages.mockResolvedValueOnce(ok({ session_id: id, messages: [], before: "" }));
+    await store.load("vc1");
+    store.append({ ...vmsg("old"), session_id: "stale" });
+    expect(voiceIds()).toEqual([]);
+    voiceApi.sendVoiceMessage.mockResolvedValueOnce(ok({ ...vmsg("new"), session_id: id }));
+    const sent = store.send("vc1", "new");
+    const args = voiceApi.sendVoiceMessage.mock.calls[0];
+    expect(args[5]).toBe(id);
+    expect(args[3].signal.aborted).toBe(false);
+    store.wipeChannel("vc1");
+    expect(args[3].signal.aborted).toBe(true);
+    expect(await sent).toBe(false);
+    expect(voiceIds()).toEqual([]);
+  });
+
   it("preserves arrivals, reactions and deletion of a quoted parent during the initial fetch", async () => {
     const store = useVoiceMessageStore.getState();
     const quote = { ...vmsg("m2"), reply_to_id: "m1", referenced_message: { id: "m1", content: "text", author: null } };

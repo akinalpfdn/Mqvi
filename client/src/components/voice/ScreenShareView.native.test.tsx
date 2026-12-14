@@ -7,9 +7,9 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
 const h = vi.hoisted(() => ({
-  setLayout: vi.fn(async (_layout: { shares: Record<string, unknown>; cornerRadius: number }) => {}),
+  setLayout: vi.fn<(layout: { shares: Record<string, unknown>; cornerRadius: number }) => Promise<void>>().mockResolvedValue(undefined),
   hide: vi.fn(async () => {}),
-  stats: vi.fn(async (_userId: string) => null),
+  stats: vi.fn<(userId: string) => Promise<null>>().mockResolvedValue(null),
 }));
 
 vi.mock("react-i18next", async (importOriginal) => ({

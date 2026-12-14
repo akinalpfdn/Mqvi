@@ -8,6 +8,7 @@ import { useMessageStore } from "../../stores/messageStore";
 import { useMemberStore } from "../../stores/memberStore";
 import { useVoiceModerationStore } from "../../stores/voiceModerationStore";
 import { useRoleStore } from "../../stores/roleStore";
+import { refreshVoiceChat } from "./voiceEventHandlers";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useReadStateStore } from "../../stores/readStateStore";
@@ -155,7 +156,11 @@ export async function handleSystemEvent(
       // answers a call moved, ended or taken over meanwhile. An SFU drop is VoiceProvider's to heal.
       {
         const previousChannel = useVoiceStore.getState().currentVoiceChannelId;
-        if (previousChannel) ctx.sendVoiceJoin(previousChannel, reassertIntent());
+        if (previousChannel) {
+          ctx.sendVoiceJoin(previousChannel, reassertIntent());
+          // Legacy servers do not send voice_joined.
+          if (!data.voice_ownership || !useVoiceStore.getState().voiceJoinId) void refreshVoiceChat(previousChannel);
+        }
       }
       // A reconnect may have missed what the user did elsewhere; the first connect is covered
       // by GuideBootstrap's own load.

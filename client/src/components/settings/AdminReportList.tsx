@@ -5,7 +5,8 @@
  * Only visible to platform admins (backend-protected).
  */
 
-import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef } from "react";
+import { useAdminReports } from "./useAdminReports";
 import { useTranslation } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -149,8 +150,9 @@ function AdminReportList() {
   const openAttachment = useAttachmentViewer();
 
   // --- Data state ---
-  const [reports, setReports] = useState<AdminReportListItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const { reports, isLoading, statusFilter, setStatusFilter, refresh } = useAdminReports(
+    listAdminReports
+  );
 
   // --- Dialog state ---
   const [banTarget, setBanTarget] = useState<{ id: string; username: string } | null>(null);
@@ -164,7 +166,6 @@ function AdminReportList() {
 
   // --- Table state ---
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("created_at");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>(getDefaultWidths);
@@ -180,23 +181,9 @@ function AdminReportList() {
     startWidth: number;
   } | null>(null);
   const widthsRef = useRef(columnWidths);
-  widthsRef.current = columnWidths;
-
-  // --- Fetch ---
-  const fetchReports = useCallback(async () => {
-    setIsLoading(true);
-    const res = await listAdminReports(statusFilter || undefined);
-    if (res.success && res.data) {
-      setReports(res.data.reports);
-    } else {
-      addToast("error", res.error ?? t("platformReportLoadError"));
-    }
-    setIsLoading(false);
-  }, [statusFilter, addToast, t]);
-
-  useEffect(() => {
-    fetchReports();
-  }, [fetchReports]);
+  useLayoutEffect(() => {
+    widthsRef.current = columnWidths;
+  }, [columnWidths]);
 
   // Clear the admin "new reports" badge once this panel is viewed.
   const clearReportsBadge = useSettingsBadgeStore((s) => s.clearReports);
@@ -268,7 +255,7 @@ function AdminReportList() {
         delete next[reportId];
         return next;
       });
-      await fetchReports();
+      refresh();
     } else {
       addToast("error", res.error ?? t("platformReportStatusUpdateError"));
     }
@@ -338,7 +325,7 @@ function AdminReportList() {
     const res = await deleteReportedMessage(report.id);
     if (res.success) {
       addToast("success", t("platformReportDeleteMessageSuccess"));
-      fetchReports();
+      refresh();
     } else {
       addToast("error", t("platformReportDeleteMessageError"));
     }
@@ -361,7 +348,7 @@ function AdminReportList() {
     const res = await platformBanUser(targetId, { reason, delete_messages: deleteMessages });
     if (res.success) {
       addToast("success", t("platformBanSuccess", { username: targetName }));
-      await fetchReports();
+      refresh();
     } else {
       addToast("error", res.error ?? t("platformBanError"));
     }
@@ -376,7 +363,7 @@ function AdminReportList() {
     const res = await hardDeleteUser(targetId, reason ? { reason } : undefined);
     if (res.success) {
       addToast("success", t("platformDeleteSuccess", { username: targetName }));
-      await fetchReports();
+      refresh();
     } else {
       addToast("error", res.error ?? t("platformDeleteError"));
     }

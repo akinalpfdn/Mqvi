@@ -1,3 +1,4 @@
+import { dmPages } from "./shared/messagePages";
 import { create } from "zustand";
 import i18n from "../i18n";
 import * as dmApi from "../api/dm";
@@ -397,15 +398,17 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
     // decryptDMMessages leaves placeholders for what it cannot read yet, and refillAfterKeysReady
     // refetches once the keys land. Matches messageStore.fetchMessages.
     set((state) => ({ loadingByChannel: withFlag(state.loadingByChannel, channelId, true) }));
+    const read = dmPages.begin(channelId);
     try {
       const generation = cacheGeneration;
       const res = await dmApi.getDMMessages(channelId, undefined, 50);
       if (!res.success || !res.data) return;
       const data = res.data;
-      const messages = await decryptDMMessages(data.messages ?? []);
+      const snapshot = await decryptDMMessages(data.messages ?? [], (id) => generation === cacheGeneration && read.unchanged(id));
 
       // Invalidated while in flight — this page predates the keys. Let the refill's fetch win.
-      if (generation !== cacheGeneration) return;
+      if (!read.pending() || generation !== cacheGeneration) return;
+      const messages = read.apply(snapshot);
 
       set((state) => ({
         messagesByChannel: {
@@ -419,6 +422,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       }));
       reportNewestReceived(channelId, messages);
     } finally {
+      read.close();
       set((state) => ({ loadingByChannel: withFlag(state.loadingByChannel, channelId, false) }));
     }
   },
@@ -427,52 +431,58 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
     const owner = useAuthStore.getState().user?.id;
     const generation = cacheGeneration;
     const held = get().messagesByChannel[channelId]?.length ?? 0;
-    const res = await dmApi.getDMMessages(channelId, undefined, resyncLimit(held));
-    if (generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
-    if (!res.success || !res.data) {
-      const ui = useUIStore.getState();
-      if (ui.singleConversation && (res.httpStatus === 403 || res.httpStatus === 404)) {
-        ui.closeDMTab(channelId);
-        if (get().selectedDMId === channelId) get().selectDM(null);
-        staleChannels.delete(channelId);
-        get().invalidateMessages(channelId);
+    const read = dmPages.begin(channelId);
+    try {
+      const res = await dmApi.getDMMessages(channelId, undefined, resyncLimit(held));
+      if (!read.pending() || generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
+      if (!res.success || !res.data) {
+        const ui = useUIStore.getState();
+        if (ui.singleConversation && (res.httpStatus === 403 || res.httpStatus === 404)) {
+          ui.closeDMTab(channelId);
+          if (get().selectedDMId === channelId) get().selectDM(null);
+          staleChannels.delete(channelId);
+          get().invalidateMessages(channelId);
+        }
+        return;
       }
-      return;
+      const data = res.data;
+
+      // Folding placeholders into the held cache would hide real content behind them, and unlike
+      // the mount-time fetch there is nothing to invalidate afterwards. Leave the cache alone and
+      // let refillAfterKeysReady cover it. Matches messageStore.resyncChannel.
+      const raw = data.messages ?? [];
+      if (
+        useE2EEStore.getState().initStatus !== "ready" &&
+        raw.some((m) => m.encryption_version === 1)
+      ) {
+        return;
+      }
+
+      const decrypted = await decryptDMMessages(raw, (id) => generation === cacheGeneration && read.unchanged(id));
+
+      // Keys changed mid-flight — the page would win on id and undo the refill. Same guard as
+      // messageStore.resyncChannel.
+      if (!read.pending() || generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
+      const page = read.apply(decrypted);
+      staleChannels.delete(channelId);
+
+      reportNewestReceived(channelId, page);
+
+      set((state) => {
+        const held = state.messagesByChannel[channelId] ?? [];
+        const { messages, replaced } = mergeLatestPage(held, page);
+        return {
+          messagesByChannel: { ...state.messagesByChannel, [channelId]: messages },
+          hasMoreByChannel: {
+            ...state.hasMoreByChannel,
+            [channelId]: replaced ? data.has_more : (state.hasMoreByChannel[channelId] ?? data.has_more),
+          },
+        };
+      });
+      return page.map((message) => message.id);
+    } finally {
+      read.close();
     }
-    const data = res.data;
-
-    // Folding placeholders into the held cache would hide real content behind them, and unlike
-    // the mount-time fetch there is nothing to invalidate afterwards. Leave the cache alone and
-    // let refillAfterKeysReady cover it. Matches messageStore.resyncChannel.
-    const raw = data.messages ?? [];
-    if (
-      useE2EEStore.getState().initStatus !== "ready" &&
-      raw.some((m) => m.encryption_version === 1)
-    ) {
-      return;
-    }
-
-    const page = await decryptDMMessages(raw);
-
-    // Keys changed mid-flight — the page would win on id and undo the refill. Same guard as
-    // messageStore.resyncChannel.
-    if (generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
-    staleChannels.delete(channelId);
-
-    reportNewestReceived(channelId, page);
-
-    set((state) => {
-      const held = state.messagesByChannel[channelId] ?? [];
-      const { messages, replaced } = mergeLatestPage(held, page);
-      return {
-        messagesByChannel: { ...state.messagesByChannel, [channelId]: messages },
-        hasMoreByChannel: {
-          ...state.hasMoreByChannel,
-          [channelId]: replaced ? data.has_more : (state.hasMoreByChannel[channelId] ?? data.has_more),
-        },
-      };
-    });
-    return page.map((message) => message.id);
   },
 
   fetchOlderMessages: async (channelId) => {
@@ -485,17 +495,19 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
     if (get().loadingMoreByChannel[channelId]) return;
 
     set((state) => ({ loadingMoreByChannel: withFlag(state.loadingMoreByChannel, channelId, true) }));
+    const read = dmPages.begin(channelId, "older");
     try {
       const generation = cacheGeneration;
       const beforeId = messages[0].id;
       const res = await dmApi.getDMMessages(channelId, beforeId, 50);
       if (!res.success || !res.data) return;
       const data = res.data;
-      const decrypted = await decryptDMMessages(data.messages);
+      const snapshot = await decryptDMMessages(data.messages, (id) => generation === cacheGeneration && read.unchanged(id));
 
       // The keys changed while this was in flight: the page was decrypted under the old ones, and
       // the refill that followed already holds what the conversation shows now.
-      if (generation !== cacheGeneration) return;
+      if (!read.pending() || generation !== cacheGeneration) return;
+      const decrypted = read.apply(snapshot);
 
       set((state) => {
         const held = state.messagesByChannel[channelId];
@@ -508,6 +520,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
         };
       });
     } finally {
+      read.close();
       set((state) => ({ loadingMoreByChannel: withFlag(state.loadingMoreByChannel, channelId, false) }));
     }
   },

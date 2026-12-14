@@ -15,48 +15,34 @@ type LinkPreviewCardProps = {
 };
 
 function LinkPreviewCard({ url }: LinkPreviewCardProps) {
-  const [preview, setPreview] = useState<LinkPreview | null>(
-    previewCache.get(url) ?? null
-  );
-  const [loaded, setLoaded] = useState(previewCache.has(url));
+  return <Preview key={url} url={url} />;
+}
+
+function Preview({ url }: LinkPreviewCardProps) {
+  const [preview, setPreview] = useState<LinkPreview | null>(() => previewCache.get(url) ?? null);
 
   useEffect(() => {
-    // Skip fetch if cached
-    if (previewCache.has(url)) {
-      setPreview(previewCache.get(url) ?? null);
-      setLoaded(true);
-      return;
-    }
-
+    if (previewCache.has(url)) return;
     let cancelled = false;
-
-    async function load() {
-      // Deduplicate: reuse pending fetch for same URL
-      let fetchPromise = pendingFetches.get(url);
-      if (!fetchPromise) {
-        fetchPromise = (async () => {
-          const res = await getLinkPreview(url);
+    let pending = pendingFetches.get(url);
+    if (!pending) {
+      pending = getLinkPreview(url)
+        .then((res) => {
           const data = res.success && res.data ? res.data : null;
           previewCache.set(url, data);
-          pendingFetches.delete(url);
           return data;
-        })();
-        pendingFetches.set(url, fetchPromise);
-      }
-
-      const data = await fetchPromise;
-      if (!cancelled) {
-        setPreview(data);
-        setLoaded(true);
-      }
+        })
+        .catch(() => null)
+        .finally(() => pendingFetches.delete(url));
+      pendingFetches.set(url, pending);
     }
-
-    load();
+    pending.then((data) => {
+      if (!cancelled) setPreview(data);
+    });
     return () => { cancelled = true; };
   }, [url]);
 
-  // Show nothing until loaded
-  if (!loaded || !preview) return null;
+  if (!preview) return null;
 
   return (
     <a

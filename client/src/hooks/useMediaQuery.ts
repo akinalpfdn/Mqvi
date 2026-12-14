@@ -11,7 +11,7 @@ function useMediaQuery(query: string): boolean {
   // All consumers read the same viewport during a rotation, including a change
   // between render and listener registration.
   const media = useMemo(() => {
-    const list = typeof window === "undefined" ? null : window.matchMedia(query);
+    const list = typeof window === "undefined" ? null : window.matchMedia?.(query);
     return {
       read: () => list?.matches ?? false,
       subscribe(notify: () => void) {

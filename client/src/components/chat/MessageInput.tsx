@@ -2,17 +2,14 @@
 
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
+import { useComposerCommands } from "./useComposerCommands";
 import { useTranslation } from "react-i18next";
 import { useChatContext } from "../../hooks/useChatContext";
-import { useChatCommandActions } from "../../hooks/useChatCommandActions";
 import { useToastStore } from "../../stores/toastStore";
 import { useDMStore } from "../../stores/dmStore";
 import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useUIStore } from "../../stores/uiStore";
-import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
-import { useVoiceStore } from "../../stores/voiceStore";
-import { useChannelStore } from "../../stores/channelStore";
 import { useIsTouch } from "../../hooks/useMediaQuery";
 import { useUploadProgress } from "../../hooks/useUploadProgress";
 import { validateFiles } from "../../utils/fileValidation";
@@ -31,9 +28,7 @@ import {
   getCommandQuery,
   hasCommandSuggestion,
   isChatCommand,
-  type ChatCommandResult,
 } from "../../utils/chatCommands";
-import type { MemberWithRoles } from "../../types";
 import EmojiPicker from "../shared/EmojiPicker";
 import PhoneExpressionPicker from "./PhoneExpressionPicker";
 import { usePhonePicker } from "./usePhonePicker";
@@ -70,7 +65,7 @@ function MessageInput(props: MessageInputProps) {
 
 function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string | null }) {
   const { t } = useTranslation("chat");
-  const { sendPresenceUpdate, toggleMute, toggleDeafen } = useChatCommandActions();
+  const executeCommandAction = useComposerCommands(openSearch);
   const {
     mode,
     channelId,
@@ -222,7 +217,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
 
   const lastReply = useRef(draftId ? replyingTo : null);
   useEffect(() => {
-    if (replyingTo && replyingTo !== lastReply.current) textareaRef.current?.focus();
+    if (replyingTo && replyingTo.id !== lastReply.current?.id) textareaRef.current?.focus();
     lastReply.current = replyingTo;
   }, [replyingTo]);
 
@@ -260,15 +255,6 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     return result;
   }
 
-  function findMemberByTarget(target: string): MemberWithRoles | null {
-    const normalized = target.replace(/^@/, "").toLowerCase();
-    return members.find((member) => {
-      const username = member.username.toLowerCase();
-      const displayName = member.display_name?.toLowerCase();
-      return username === normalized || displayName === normalized;
-    }) ?? null;
-  }
-
   function clearInput(sentContent = content, gif = false) {
     if (draftId) {
       if (useAuthStore.getState().user?.id !== owner) return;
@@ -276,7 +262,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
       useMobileStore.getState().updateDraft(draftId, (current) => {
         if (current.identity !== draft?.identity) return current;
         const text = gif ? current.text : textLeftAfterSend(current.text, sentContent);
-        const reply = current.reply === replyingTo ? null : current.reply;
+        const reply = current.reply?.id === replyingTo?.id ? null : current.reply;
         return { ...current, text, reply, mentions: text ? current.mentions : [] };
       });
       if (gif) return;
@@ -288,109 +274,6 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     setFiles((current) => current.filter((file) => !files.includes(file)));
     setCommandQuery(null);
     if (!draftId || !useMobileStore.getState().drafts[draftId]?.text) mentionSelectionsRef.current = [];
-  }
-
-  async function executeCommandAction(commandResult: ChatCommandResult): Promise<boolean> {
-    if (!commandResult.ok) {
-      addToast("error", t(commandResult.errorKey));
-      return false;
-    }
-
-    if ("content" in commandResult) {
-      return false;
-    }
-
-    if (commandResult.action === "status") {
-      sendPresenceUpdate(commandResult.status);
-      useAuthStore.getState().updateUser({ status: commandResult.status });
-      addToast("success", t("statusUpdated", { status: commandResult.status }));
-      return true;
-    }
-
-    if (commandResult.action === "mute") {
-      toggleMute();
-      addToast("success", t("muteToggled"));
-      return true;
-    }
-
-    if (commandResult.action === "deafen") {
-      toggleDeafen();
-      addToast("success", t("deafenToggled"));
-      return true;
-    }
-
-    if (commandResult.action === "search") {
-      openSearch(commandResult.query);
-      return true;
-    }
-
-    if (commandResult.action === "help") {
-      addToast("info", t("commandHelpText"), 8000);
-      return true;
-    }
-
-    if (!("target" in commandResult)) {
-      return false;
-    }
-
-    const member = findMemberByTarget(commandResult.target);
-    if (!member) {
-      addToast("error", t("commandUserNotFound", { user: commandResult.target }));
-      return false;
-    }
-
-    const currentUserId = useAuthStore.getState().user?.id;
-    if (member.id === currentUserId) {
-      addToast("error", t("commandSelfTarget"));
-      return false;
-    }
-
-    if (commandResult.action === "dm") {
-      const dmChannelId = await useDMStore.getState().createOrGetChannel(member.id);
-      if (!dmChannelId) {
-        addToast("error", t("dmOpenError"));
-        return false;
-      }
-
-      const label = member.display_name ?? member.username;
-      useDMStore.getState().selectDM(dmChannelId);
-      useUIStore.getState().openTab(dmChannelId, "dm", label);
-      useDMStore.getState().fetchMessages(dmChannelId);
-      return true;
-    }
-
-    if (commandResult.action === "invite") {
-      const currentVoiceChannelId = useVoiceStore.getState().currentVoiceChannelId;
-      if (!currentVoiceChannelId) {
-        addToast("error", t("inviteNoVoiceChannel"));
-        return false;
-      }
-
-      const voiceChannel = useChannelStore
-        .getState()
-        .categories.flatMap((group) => group.channels)
-        .find((channel) => channel.id === currentVoiceChannelId);
-      if (!voiceChannel) {
-        addToast("error", t("inviteNoVoiceChannel"));
-        return false;
-      }
-
-      const inviteMessage = t("voiceInviteMessage", {
-        user: member.username,
-        channel: voiceChannel.name,
-      });
-      const success = await sendMessage(inviteMessage, [], replyingTo?.id);
-      if (!success) {
-        addToast("error", t("voiceInviteError"));
-        return false;
-      }
-
-      return true;
-    }
-
-    useP2PCallStore.getState().initiateCall(member.id, "voice");
-    addToast("success", t("callStarted", { user: member.display_name ?? member.username }));
-    return true;
   }
 
   async function handleSend() {

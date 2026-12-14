@@ -7,7 +7,7 @@ import { useChatContext } from "../../hooks/useChatContext";
 import { useFileDrop } from "../../hooks/useFileDrop";
 import { useRolesForServer } from "../../stores/roleStore";
 import { useBlockStore } from "../../stores/blockStore";
-import { loadVoiceHistory, useVoiceMessageStore } from "../../stores/voiceMessageStore";
+import { searchVoiceHistory } from "../../stores/voiceMessageStore";
 import { mentionsToText } from "../../utils/mentions";
 import MessageList from "../chat/MessageList";
 import MessageInput from "../chat/MessageInput";
@@ -38,13 +38,10 @@ function Conversation({ onClose }: Pick<Props, "onClose">) {
   const { isDragging, dragHandlers } = useFileDrop((files) => addFilesRef.current?.(files));
   const roles = useRolesForServer(serverId);
   const format = useCallback((text: string) => mentionsToText(text, members, roles), [members, roles]);
-  const searchSession = useCallback(async (query: string, limit: number, offset: number) => {
-    if (!await loadVoiceHistory(channelId)) return null;
+  const searchSession = useCallback((query: string, limit: number, offset: number, signal: AbortSignal) => {
     const term = query.toLowerCase();
-    const messages = useVoiceMessageStore.getState().messagesByChannel[channelId] ?? [];
-    const hits = messages.filter((msg) => !blocked.includes(msg.user_id) &&
-      msg.content && format(msg.content).toLowerCase().includes(term)).reverse();
-    return { messages: hits.slice(offset, offset + limit), total_count: hits.length };
+    return searchVoiceHistory(channelId, (msg) => !blocked.includes(msg.user_id) &&
+      !!msg.content && format(msg.content).toLowerCase().includes(term), limit, offset, signal);
   }, [channelId, blocked, format]);
 
   return (

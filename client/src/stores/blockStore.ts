@@ -8,7 +8,7 @@ import * as blockApi from "../api/block";
 import { useToastStore } from "./toastStore";
 import { useFriendStore } from "./friendStore";
 import { useAuthStore } from "./authStore";
-import type { FriendshipWithUser } from "../types";
+import { snapshots } from "./shared/snapshots";
 
 /** Stable empty ref to prevent infinite re-renders in selectors */
 const EMPTY_BLOCKED: string[] = [];
@@ -28,6 +28,15 @@ type BlockState = {
   handleUserUnblock: (data: { user_id: string; unblocked_user_id: string }) => void;
 };
 
+const reads = snapshots<string[]>();
+function changeBlock(id: string, blocked: boolean) {
+  const apply = (ids: string[]) => blocked
+    ? ids.includes(id) ? ids : [...ids, id]
+    : ids.filter((other) => other !== id);
+  reads.record("blocks", apply);
+  return (state: BlockState) => ({ blockedUserIds: apply(state.blockedUserIds) });
+}
+
 export const useBlockStore = create<BlockState>((set, get) => ({
   blockedUserIds: EMPTY_BLOCKED,
   isLoading: false,
@@ -35,25 +44,26 @@ export const useBlockStore = create<BlockState>((set, get) => ({
 
   fetchBlocked: async () => {
     const owner = useAuthStore.getState().user?.id;
-    const before = get().blockedUserIds;
+    const read = reads.begin("blocks");
     set({ isLoading: true });
     try {
-      const res = await blockApi.listBlocked();
-      if (owner !== useAuthStore.getState().user?.id || before !== get().blockedUserIds) return;
-      if (res.success && res.data) {
-        set({ hasLoaded: true, blockedUserIds: res.data.map((f: FriendshipWithUser) => f.user_id) });
+      const res = await blockApi.listBlocked().catch(() => null);
+      if (owner !== useAuthStore.getState().user?.id || !read.pending()) return;
+      if (res?.success && res.data) {
+        set({ hasLoaded: true, blockedUserIds: read.apply(res.data.map((f) => f.user_id)) });
       }
     } finally {
-      if (owner === useAuthStore.getState().user?.id) set({ isLoading: false });
+      if (read.pending() && owner === useAuthStore.getState().user?.id) set({ isLoading: false });
+      read.close();
     }
   },
 
   blockUser: async (userId) => {
+    const owner = useAuthStore.getState().user?.id;
     const res = await blockApi.blockUser(userId);
+    if (owner !== useAuthStore.getState().user?.id) return false;
     if (res.success) {
-      set((s) => ({
-        blockedUserIds: [...s.blockedUserIds, userId],
-      }));
+      set(changeBlock(userId, true));
       // Backend already removes friendship
       useFriendStore.getState().handleFriendRemove({ user_id: userId });
       useToastStore.getState().addToast("success", i18n.t("dm:userBlocked"));
@@ -63,11 +73,11 @@ export const useBlockStore = create<BlockState>((set, get) => ({
   },
 
   unblockUser: async (userId) => {
+    const owner = useAuthStore.getState().user?.id;
     const res = await blockApi.unblockUser(userId);
+    if (owner !== useAuthStore.getState().user?.id) return false;
     if (res.success) {
-      set((s) => ({
-        blockedUserIds: s.blockedUserIds.filter((id) => id !== userId),
-      }));
+      set(changeBlock(userId, false));
       useToastStore.getState().addToast("success", i18n.t("dm:userUnblocked"));
       return true;
     }
@@ -89,10 +99,7 @@ export const useBlockStore = create<BlockState>((set, get) => ({
     const myId = useAuthStore.getState().user?.id;
 
     if (data.user_id === myId) {
-      set((s) => {
-        if (s.blockedUserIds.includes(data.blocked_user_id)) return s;
-        return { blockedUserIds: [...s.blockedUserIds, data.blocked_user_id] };
-      });
+      set(changeBlock(data.blocked_user_id, true));
       useFriendStore.getState().handleFriendRemove({ user_id: data.blocked_user_id });
     } else if (data.blocked_user_id === myId) {
       useFriendStore.getState().handleFriendRemove({ user_id: data.user_id });
@@ -103,9 +110,7 @@ export const useBlockStore = create<BlockState>((set, get) => ({
     const myId = useAuthStore.getState().user?.id;
 
     if (data.user_id === myId) {
-      set((s) => ({
-        blockedUserIds: s.blockedUserIds.filter((id) => id !== data.unblocked_user_id),
-      }));
+      set(changeBlock(data.unblocked_user_id, false));
     }
   },
 }));

@@ -21,7 +21,8 @@ import DMChat from "../dm/DMChat";
 import FriendsView from "../friends/FriendsView";
 import GuideView from "../guide/GuideView";
 import P2PCallScreen from "../p2p/P2PCallScreen";
-import DropZoneOverlay, { calculateZone } from "./DropZoneOverlay";
+import DropZoneOverlay from "./DropZoneOverlay";
+import { calculateZone } from "./dropZone";
 import type { DropZone } from "./DropZoneOverlay";
 
 type PanelViewProps = {

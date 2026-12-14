@@ -17,24 +17,21 @@ type ConnectionBannerProps = {
   reconnectAttempt: number;
 };
 
-function ConnectionBanner({ status, reconnectAttempt }: ConnectionBannerProps) {
+function ConnectionBanner(props: ConnectionBannerProps) {
+  return props.status === "connected" ? null : <OfflineBanner {...props} />;
+}
+
+function OfflineBanner({ status, reconnectAttempt }: ConnectionBannerProps) {
   const { t } = useTranslation("common");
   const [isVisible, setIsVisible] = useState(false);
 
-  const isOffline = status !== "connected";
-
-  // Keyed on isOffline, not status: a connecting → disconnected transition must not
-  // restart the grace timer and blank an already-visible banner.
+  // Only reconnecting successfully resets the grace timer.
   useEffect(() => {
-    if (!isOffline) {
-      setIsVisible(false);
-      return;
-    }
     const timer = setTimeout(() => setIsVisible(true), BANNER_GRACE);
     return () => clearTimeout(timer);
-  }, [isOffline]);
+  }, []);
 
-  if (!isOffline || !isVisible) return null;
+  if (!isVisible) return null;
 
   function handleRefresh() {
     window.location.reload();

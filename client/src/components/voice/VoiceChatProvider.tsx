@@ -52,9 +52,9 @@ export default function VoiceChatProvider({ channelId, channelName, children }: 
   }, [channelId, failure]);
 
   const jump = useCallback(async (id: string | null) => {
-    if (id && !await loadVoiceHistory(channelId, id)) return;
+    if (id && !setPhoneReply && !await loadVoiceHistory(channelId, id)) return;
     setTarget(id);
-  }, [channelId]);
+  }, [channelId, setPhoneReply]);
 
   const toggleReaction = useCallback(async (id: string, emoji: string) => {
     const store = useVoiceMessageStore.getState();
@@ -93,8 +93,7 @@ export default function VoiceChatProvider({ channelId, channelName, children }: 
       lastTyping.current = Date.now();
       useVoiceStore.getState()._wsSend?.("voice_typing", { channel_id: channelId });
     },
-    sendsInBackground: false, retryPending: () => {}, discardPending: () => {},
-    pinMessage: async () => {}, unpinMessage: async () => {}, isMessagePinned: () => false,
+    sendsInBackground: false,
     canSend: true, canManageMessages: !!session?.canManage, showRoleColors: true,
   }), [channelId, channelName, serverId, members, messages, loading, session, draftReply, setPhoneReply, desktopReply, target, jump,
     fetchMessages, fetchOlderMessages, toggleReaction, t]);

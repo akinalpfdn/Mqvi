@@ -25,6 +25,7 @@ export default function PhoneChannelSearch({ channelId, serverId, initialQuery, 
   const server = useServerStore((s) => serverId ?? s.activeServerId);
   const encrypted = useServerStore(selectServerE2EE(server));
   const owner = useAuthStore((s) => s.user?.id);
+  const known = useBlockStore((s) => s.hasLoaded);
   const blocked = useBlockStore((s) => s.blockedUserIds);
   const members = useMemberStore((s) => server ? s.membersByServer[server] : undefined);
   const roles = useRoleStore((s) => server ? s.rolesByServer[server] : undefined);
@@ -41,7 +42,7 @@ export default function PhoneChannelSearch({ channelId, serverId, initialQuery, 
 
   return (
     <MessageSearch key={scope} channelId={channelId} onClose={onClose} onSelect={select}
-      encrypted={owner ? encrypted : undefined} initialQuery={scope === initialScope ? initialQuery : ""}
+      encrypted={owner && known ? encrypted : undefined} initialQuery={scope === initialScope ? initialQuery : ""}
       searchLocal={searchCachedMessages} heldMessages={heldMessages} searchRemote={searchRemote}
       blockedIds={blocked} formatContent={(text) => mentionsToText(text, members ?? [], roles ?? [])} />
   );

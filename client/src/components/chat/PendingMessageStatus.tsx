@@ -15,6 +15,7 @@ function PendingMessageStatus({ pending }: PendingMessageStatusProps) {
   // Its own subscription, so an upload tick re-renders this line and nothing else.
   const progress = useOutboxStore((s) => s.progressByNonce[pending.nonce]);
 
+  if (!retryPending || !discardPending) return null;
   if (pending.status === "failed") {
     // Without its files a retry sends the text alone — nothing to send when there is no text.
     const canRetry = !pending.filesLost || pending.content.trim() !== "";

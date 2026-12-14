@@ -163,6 +163,28 @@ describe("phone navigation", () => {
     }
   });
 
+  it("exposes one current page and skips animated transitions with reduced motion", () => {
+    mount();
+    const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
+    const track = screen.getByRole("heading", { name: "Chats" }).closest<HTMLElement>(".phone-track");
+    if (!track) throw new Error("Missing navigation track");
+    Object.defineProperty(track, "clientWidth", { value: 320 });
+    track.animate = vi.fn();
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)" }));
+    try {
+      expect(nav.getAllByRole("button")).toHaveLength(4);
+      expect(nav.getByRole("button", { current: "page" })).toHaveAccessibleName("Chats");
+      go("Servers");
+      expect(nav.getByRole("button", { current: "page" })).toHaveAccessibleName("Servers");
+      swipe(120);
+      expect(nav.getByRole("button", { current: "page" })).toHaveAccessibleName("Chats");
+      expect(screen.queryByRole("heading", { name: "Servers" })).not.toBeInTheDocument();
+      expect(track.animate).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("clears a partial preview when a conversation interrupts the drag", () => {
     mount();
     const title = screen.getByRole("heading", { name: "Chats" });

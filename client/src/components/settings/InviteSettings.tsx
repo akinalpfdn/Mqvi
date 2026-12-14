@@ -1,6 +1,7 @@
 /** InviteSettings — Invite code management (create, list, copy, delete). */
 
 import { useState, useEffect, useCallback } from "react";
+import { useMinuteClock } from "../../hooks/useMinuteClock";
 import { useTranslation } from "react-i18next";
 import { useInviteStore } from "../../stores/inviteStore";
 import { useServerStore } from "../../stores/serverStore";
@@ -30,6 +31,7 @@ const MAX_USES_OPTIONS = [
 ] as const;
 
 function InviteSettings() {
+  const now = useMinuteClock();
   const { t } = useTranslation("settings");
   const serverId = useServerStore((s) => s.activeServerId);
   const invites = useInviteStore((s) => s.invites);
@@ -169,6 +171,7 @@ function InviteSettings() {
             <InviteItem
               key={invite.code}
               invite={invite}
+              now={now}
               onCopyCode={handleCopyCode}
               onCopyLink={handleCopyLink}
               onDelete={handleDelete}
@@ -182,6 +185,7 @@ function InviteSettings() {
 
 
 type InviteItemProps = {
+  now: number;
   invite: {
     code: string;
     creator_username: string;
@@ -195,11 +199,11 @@ type InviteItemProps = {
   onDelete: (code: string) => void;
 };
 
-function InviteItem({ invite, onCopyCode, onCopyLink, onDelete }: InviteItemProps) {
+function InviteItem({ now, invite, onCopyCode, onCopyLink, onDelete }: InviteItemProps) {
   const { t } = useTranslation("settings");
 
   const isExpired =
-    invite.expires_at !== null && new Date(invite.expires_at) < new Date();
+    invite.expires_at !== null && new Date(invite.expires_at).getTime() <= now;
   const isMaxed =
     invite.max_uses > 0 && invite.uses >= invite.max_uses;
   const isInvalid = isExpired || isMaxed;
@@ -210,7 +214,7 @@ function InviteItem({ invite, onCopyCode, onCopyLink, onDelete }: InviteItemProp
     if (!invite.expires_at) return t("expiryNever");
     if (isExpired) return t("inviteExpired");
 
-    const diff = new Date(invite.expires_at).getTime() - Date.now();
+    const diff = new Date(invite.expires_at).getTime() - now;
     const hours = Math.floor(diff / (1000 * 60 * 60));
     const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
 

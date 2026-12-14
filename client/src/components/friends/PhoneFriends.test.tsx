@@ -1,3 +1,4 @@
+import * as blockApi from "../../api/block";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import "../../i18n";
@@ -104,4 +105,16 @@ it("opens the existing request form in a dismissible sheet", () => {
   expect(screen.getByRole("textbox").closest(".mobile-bottom-sheet.open")).toBeTruthy();
   act(() => { handleBack(); });
   expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+it("combines a cold block list with live changes and preserves unrelated friends", async () => {
+  vi.spyOn(blockApi, "listBlocked").mockResolvedValue({ success: true, data: [friend, { ...friend, user_id: "old" }] });
+  vi.spyOn(api, "listFriends").mockResolvedValue({ success: true, data: [friend, { ...friend, user_id: "new" }] });
+  const blocks = useBlockStore.getState();
+  const pending = [blocks.fetchBlocked(), useFriendStore.getState().fetchFriends()];
+  blocks.handleUserUnblock({ user_id: "me", unblocked_user_id: "u" });
+  blocks.handleUserBlock({ user_id: "me", blocked_user_id: "new" });
+  await Promise.all(pending);
+  expect(useBlockStore.getState()).toMatchObject({ hasLoaded: true, blockedUserIds: ["old", "new"] });
+  expect(useFriendStore.getState().friends).toEqual([friend]);
 });

@@ -8,7 +8,7 @@
  * share one code path.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVoiceRecorder } from "../../hooks/useVoiceRecorder";
 
@@ -74,11 +74,12 @@ function VoiceRecordButton({ onRecorded, disabled }: VoiceRecordButtonProps) {
 
   // Auto-finish (stage) a recording that hits the max duration — prevents a
   // locked-and-forgotten recording from running indefinitely.
+  const finishAtLimit = useEffectEvent(finishStage);
   useEffect(() => {
     if (recording && elapsedMs >= MAX_MS) {
-      void finishStage();
+      void finishAtLimit();
     }
-  }, [recording, elapsedMs, finishStage]);
+  }, [recording, elapsedMs]);
 
   /** Removes the window listeners of the hold in progress. */
   const detachHoldRef = useRef<(() => void) | null>(null);

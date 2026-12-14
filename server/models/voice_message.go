@@ -10,7 +10,7 @@ import (
 // VoiceMessage — ephemeral chat tied to an active voice channel session.
 // All rows for a channel are deleted when the last participant leaves.
 type VoiceMessage struct {
-	SessionStart      int64                    `json:"-"`
+	SessionStart      int64                    `json:"session_id,string"`
 	Sequence          int64                    `json:"-"`
 	ReplyToID         *string                  `json:"reply_to_id,omitempty"`
 	ReferencedMessage *MessageReference        `json:"referenced_message,omitempty"`
@@ -35,9 +35,11 @@ type VoiceMessageAttachment struct {
 }
 
 type CreateVoiceMessageRequest struct {
-	ReplyToID *string `json:"reply_to_id,omitempty"`
-	Content   string  `json:"content"`
-	HasFiles  bool    `json:"-"`
+	SessionStart int64                    `json:"-"`
+	Attachments  []VoiceMessageAttachment `json:"-"`
+	ReplyToID    *string                  `json:"reply_to_id,omitempty"`
+	Content      string                   `json:"content"`
+	HasFiles     bool                     `json:"-"`
 }
 
 func (r *CreateVoiceMessageRequest) Validate() error {

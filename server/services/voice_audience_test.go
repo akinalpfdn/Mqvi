@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -620,18 +621,21 @@ func (f afkGetterFunc) GetByID(_ context.Context, id string) (*models.Server, er
 // they hold ConnectVoice keeps that call.
 func TestPermissionEnforce_DoesNotDisconnectAUserWhoMovedSince(t *testing.T) {
 	h := newAudienceHarness(t)
-	h.join("insider", openCh)
-	snapshot := *h.svc.GetUserVoiceState("insider")
-
-	h.join("insider", hiddenCh)
+	// The participant writer may still be reading permissions after join returns.
+	// Keep the resolver stable and change only the permission it reports.
+	var revoked atomic.Bool
 	h.svc.permResolver = &testutil.MockChannelPermResolver{
 		ResolveChannelPermissionsFn: func(_ context.Context, _, channelID string) (models.Permission, error) {
-			if channelID == openCh {
+			if channelID == openCh && revoked.Load() {
 				return 0, nil // lost ConnectVoice in the channel the enforcement is about
 			}
 			return models.PermAll, nil
 		},
 	}
+	h.join("insider", openCh)
+	snapshot := *h.svc.GetUserVoiceState("insider")
+	h.join("insider", hiddenCh)
+	revoked.Store(true)
 	h.log.reset()
 
 	h.svc.enforceVoicePermissions([]models.VoiceState{snapshot})

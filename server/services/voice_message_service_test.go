@@ -39,18 +39,22 @@ func TestVoiceChatSession(t *testing.T) {
 	files := &testutil.MockFileDeleter{DeleteFromURLFn: func(url string) { removed = append(removed, url) }}
 	chat := NewVoiceMessageService(repo, rooms, hub, &testutil.MockFileURLSigner{}, files, grants{"mod:vc": models.PermManageMessages}.resolver())
 	create := func(text string, parent *string) *models.VoiceMessage {
-		msg, err := chat.Create(ctx, "u1", "vc", &models.CreateVoiceMessageRequest{Content: text, ReplyToID: parent})
+		msg, err := chat.Create(ctx, "u1", "vc", &models.CreateVoiceMessageRequest{SessionStart: rooms["vc"], Content: text, ReplyToID: parent})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return msg
 	}
 	parent := create("original", nil)
-	reply := create("reply", &parent.ID)
+	reply, err := chat.Create(ctx, "u1", "vc", &models.CreateVoiceMessageRequest{SessionStart: 11, Content: "reply", ReplyToID: &parent.ID, Attachments: []models.VoiceMessageAttachment{{Filename: "a.jpg", FileURL: "/a.jpg", FileSize: 123}}})
+	if err != nil || len(reply.Attachments) != 1 {
+		t.Fatal(err)
+	}
+	events = nil
 	if ref := reply.ReferencedMessage; ref == nil || ref.Author.ID != "u1" || *ref.Content != "original" {
 		t.Fatalf("missing reply: %+v", ref)
 	}
-	if _, err := chat.Create(ctx, "u1", "other", &models.CreateVoiceMessageRequest{Content: "leak", ReplyToID: &parent.ID}); !errors.Is(err, pkg.ErrNotFound) {
+	if _, err := chat.Create(ctx, "u1", "other", &models.CreateVoiceMessageRequest{SessionStart: 22, Content: "leak", ReplyToID: &parent.ID}); !errors.Is(err, pkg.ErrNotFound) {
 		t.Fatalf("cross-room reply: %v", err)
 	}
 	if _, err := chat.SetReaction(ctx, "outsider", "vc", reply.ID, "🔥", true); !errors.Is(err, pkg.ErrForbidden) {
@@ -91,9 +95,6 @@ func TestVoiceChatSession(t *testing.T) {
 	if msg, err := repo.GetByID(ctx, reply.ID); err != nil || msg.ReferencedMessage != nil || msg.ReplyToID == nil {
 		t.Fatalf("deleted reference: %+v %v", msg, err)
 	}
-	if _, err := chat.AttachFile(ctx, reply.ID, "a.jpg", "/a.jpg", 123, nil); err != nil {
-		t.Fatal(err)
-	}
 	// The old cleanup may run after a new call has started in the very same channel.
 	rooms["vc"] = 33
 	fresh := create("new session", nil)
@@ -101,7 +102,9 @@ func TestVoiceChatSession(t *testing.T) {
 		t.Fatalf("previous session: %v", err)
 	}
 	count := len(events)
-	chat.BroadcastCreate(ctx, reply)
+	if _, err := chat.Create(ctx, "u1", "vc", &models.CreateVoiceMessageRequest{SessionStart: 11, Content: "stale"}); !errors.Is(err, pkg.ErrConflict) {
+		t.Fatal(err)
+	}
 	if len(events) != count {
 		t.Fatal("late upload reached the new room")
 	}
@@ -117,5 +120,81 @@ func TestVoiceChatSession(t *testing.T) {
 	}
 	if msgs, err := chat.List(ctx, "u1", "vc", 0, 10); err != nil || len(msgs) != 1 || msgs[0].ID != fresh.ID {
 		t.Fatalf("new session: %v %v", msgs, err)
+	}
+}
+
+func TestVoiceChatRollbackAndRetry(t *testing.T) {
+	f := dbtest.New(t)
+	f.User("u1")
+	ctx := context.Background()
+	files := &testutil.MockFileDeleter{DeleteFromURLCheckedFn: func(string) error { return errors.New("busy") }}
+	repo := repository.NewSQLiteVoiceMessageRepo(f.DB)
+	chat := NewVoiceMessageService(repo, chatSessions{"vc": 11}, &testutil.MockBroadcaster{}, &testutil.MockFileURLSigner{}, files, grants{}.resolver())
+	create := func() error {
+		_, err := chat.Create(ctx, "u1", "vc", &models.CreateVoiceMessageRequest{SessionStart: 11, HasFiles: true, Attachments: []models.VoiceMessageAttachment{{Filename: "a", FileURL: "/a"}, {Filename: "b", FileURL: "/b"}}})
+		return err
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := f.DB.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(query string, want int) {
+		t.Helper()
+		var n int
+		if err := f.DB.QueryRow(query).Scan(&n); err != nil || n != want {
+			t.Fatalf("%s: %d, %v", query, n, err)
+		}
+	}
+	exec("CREATE TEMP TRIGGER reject_file BEFORE INSERT ON voice_message_attachments WHEN NEW.file_name = 'b' BEGIN SELECT RAISE(ABORT, 'failed'); END")
+	if err := create(); err == nil {
+		t.Fatal("expected failed attachment")
+	}
+	count("SELECT count(*) FROM voice_messages", 0)
+	count("SELECT count(*) FROM voice_message_attachments", 0)
+	exec("DROP TRIGGER reject_file")
+	if err := create(); err != nil {
+		t.Fatal(err)
+	}
+	exec("CREATE TEMP TRIGGER reject_queue BEFORE INSERT ON cleanup_failed_files BEGIN SELECT RAISE(ABORT, 'busy'); END")
+	if _, err := repo.RemoveWithFiles(ctx, "vc", 11, ""); err == nil {
+		t.Fatal("expected failed queue")
+	}
+	count("SELECT count(*) FROM voice_message_attachments", 2)
+	exec("DROP TRIGGER reject_queue")
+	chat.CleanupChannel(ctx, "vc", 11)
+	count("SELECT count(*) FROM voice_messages", 0)
+	count("SELECT count(*) FROM cleanup_failed_files WHERE file_url IN ('/a','/b')", 2)
+}
+
+func TestVoiceChatReactionsPublishInCommitOrder(t *testing.T) {
+	f := dbtest.New(t)
+	for _, user := range []string{"u1", "u2"} {
+		f.User(user)
+	}
+	var counts []int
+	hub := &testutil.MockBroadcaster{BroadcastToUsersFn: func(_ []string, e ws.Event) {
+		if e.Op == ws.OpVoiceReactionUpdate {
+			reactions := e.Data.(map[string]any)["reactions"].([]models.ReactionGroup)
+			counts = append(counts, reactions[0].Count)
+		}
+	}}
+	chat := NewVoiceMessageService(repository.NewSQLiteVoiceMessageRepo(f.DB), chatSessions{"vc": 11}, hub, &testutil.MockFileURLSigner{}, &testutil.MockFileDeleter{}, grants{}.resolver())
+	msg, err := chat.Create(t.Context(), "u1", "vc", &models.CreateVoiceMessageRequest{SessionStart: 11, Content: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	for _, user := range []string{"u1", "u2"} {
+		go func() { _, err := chat.SetReaction(t.Context(), user, "vc", msg.ID, "ok", true); results <- err }()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	if !slices.Equal(counts, []int{1, 2}) {
+		t.Fatalf("published counts: %v", counts)
 	}
 }

@@ -1,6 +1,6 @@
 /** JoinRequestsSettings — approve/reject pending join requests (PermApproveMembers). */
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
 import { useServerStore } from "../../stores/serverStore";
@@ -12,11 +12,15 @@ import UserAvatarButton from "../shared/UserAvatarButton";
 import { identityToUser } from "../../utils/identityUser";
 
 function JoinRequestsSettings() {
+  const serverId = useServerStore((s) => s.activeServerId);
+  return serverId ? <ServerRequests key={serverId} activeServerId={serverId} /> : null;
+}
+
+function ServerRequests({ activeServerId }: { activeServerId: string }) {
   const { t } = useTranslation("settings");
   const addToast = useToastStore((s) => s.addToast);
-  const activeServerId = useServerStore((s) => s.activeServerId);
   const pendingCount = useJoinRequestStore((s) =>
-    activeServerId ? s.pendingCounts[activeServerId] : undefined
+    s.pendingCounts[activeServerId]
   );
   const setPendingCount = useJoinRequestStore((s) => s.setPendingCount);
   const approve = useJoinRequestStore((s) => s.approve);
@@ -26,33 +30,26 @@ function JoinRequestsSettings() {
   const [isLoading, setIsLoading] = useState(true);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
 
-  const fetchRequests = useCallback(async () => {
-    if (!activeServerId) return;
-    setIsLoading(true);
-    const res = await listJoinRequests(activeServerId);
-    if (res.success && res.data) {
-      setRequests(res.data.requests ?? []);
-      setPendingCount(activeServerId, res.data.total);
-    } else {
-      addToast("error", res.error ?? t("joinRequestsLoadError"));
-    }
-    setIsLoading(false);
-  }, [activeServerId, addToast, setPendingCount, t]);
-
+  const [revision, setRevision] = useState(0);
+  const [loadedCount, setLoadedCount] = useState<number>();
+  const stale = loadedCount !== pendingCount;
   useEffect(() => {
-    fetchRequests();
-  }, [fetchRequests]);
-
-  // Live refresh: refetch when a WS `join_request_update` changes the count (someone
-  // requested or withdrew). The ref guard skips the initial set so the mount fetch
-  // above isn't duplicated and there's no fetch loop.
-  const prevCountRef = useRef<number | undefined>(undefined);
-  useEffect(() => {
-    if (prevCountRef.current !== undefined && prevCountRef.current !== pendingCount) {
-      fetchRequests();
-    }
-    prevCountRef.current = pendingCount;
-  }, [pendingCount, fetchRequests]);
+    if (!stale && revision === 0 && loadedCount !== undefined) return;
+    let current = true;
+    listJoinRequests(activeServerId).then((res) => {
+      if (!current) return;
+      if (res.success && res.data) {
+        setRequests(res.data.requests ?? []);
+        setLoadedCount(res.data.total);
+        setRevision(0);
+        setPendingCount(activeServerId, res.data.total);
+      } else {
+        addToast("error", res.error ?? t("joinRequestsLoadError"));
+      }
+      setIsLoading(false);
+    });
+    return () => { current = false; };
+  }, [activeServerId, pendingCount, stale, loadedCount, revision, addToast, setPendingCount, t]);
 
   function setBusy(userId: string, busy: boolean) {
     setBusyIds((prev) => {
@@ -64,7 +61,6 @@ function JoinRequestsSettings() {
   }
 
   async function handleApprove(req: JoinRequest) {
-    if (!activeServerId) return;
     setBusy(req.user_id, true);
     const res = await approve(activeServerId, req.user_id);
     setBusy(req.user_id, false);
@@ -73,12 +69,11 @@ function JoinRequestsSettings() {
       addToast("success", t("joinRequestApproved", { user: req.display_name ?? req.username }));
     } else {
       addToast("error", res.error ?? t("joinRequestActionError"));
-      fetchRequests();
+      setRevision((n) => n + 1);
     }
   }
 
   async function handleReject(req: JoinRequest) {
-    if (!activeServerId) return;
     setBusy(req.user_id, true);
     const res = await reject(activeServerId, req.user_id);
     setBusy(req.user_id, false);
@@ -86,7 +81,7 @@ function JoinRequestsSettings() {
       setRequests((prev) => prev.filter((r) => r.user_id !== req.user_id));
     } else {
       addToast("error", res.error ?? t("joinRequestActionError"));
-      fetchRequests();
+      setRevision((n) => n + 1);
     }
   }
 

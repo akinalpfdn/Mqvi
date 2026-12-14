@@ -5,7 +5,7 @@
  * since SERVER_URL is computed at module level.
  */
 
-import { useState, useCallback } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
 import { useConfirm } from "../../hooks/useConfirm";
@@ -39,14 +39,18 @@ function loadConnections(): SavedConnection[] {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed;
     }
-  } catch {}
+  } catch {
+    // Invalid or inaccessible storage starts with an empty list.
+  }
   return [];
 }
 
 function saveConnections(connections: SavedConnection[]): void {
   try {
     localStorage.setItem(CONNECTIONS_STORAGE_KEY, JSON.stringify(connections));
-  } catch {}
+  } catch {
+    // The in-memory list still works when storage is unavailable.
+  }
 }
 
 /** Check if the given URL is the currently active connection. */
@@ -85,26 +89,26 @@ function ConnectionsSettings() {
 
   // ─── Handlers ───
 
-  const handleAdd = useCallback(() => {
+  function handleAdd() {
     setIsAdding(true);
     setEditingId(null);
     setFormName("");
     setFormUrl("");
-  }, []);
+  }
 
-  const handleEdit = useCallback((conn: SavedConnection) => {
+  function handleEdit(conn: SavedConnection) {
     setEditingId(conn.id);
     setIsAdding(false);
     setFormName(conn.name);
     setFormUrl(conn.url);
-  }, []);
+  }
 
-  const handleCancelForm = useCallback(() => {
+  function handleCancelForm() {
     setIsAdding(false);
     setEditingId(null);
     setFormName("");
     setFormUrl("");
-  }, []);
+  }
 
   function handleSaveNew() {
     const trimmedName = formName.trim();

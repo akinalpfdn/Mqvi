@@ -603,7 +603,7 @@ export function useWebSocket() {
 
     return () => {
       // Increment (not reset) to invalidate all callbacks from this connection
-      activeConnectionIdRef.current++;
+      activeConnectionIdRef.current = myId + 1;
       cleanupTimers();
       startHeartbeatRef.current = null;
       heartbeatProbingRef.current = false;
@@ -615,7 +615,7 @@ export function useWebSocket() {
         wsRef.current = null;
       }
     };
-  }, []);
+  }, [updateStatus]);
 
   return { sendTyping, sendDMTyping, sendPresenceUpdate, sendVoiceJoin, sendVoiceLeave, sendVoiceStateUpdate, sendWS, connectionStatus, reconnectAttempt };
 }

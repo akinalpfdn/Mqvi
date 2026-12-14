@@ -1,6 +1,6 @@
 /** Message — Renders a single message. Works in both channel and DM via ChatContext. */
 
-import { useState, useMemo, useCallback, useRef, useContext } from "react";
+import { memo, useState, useMemo, useCallback, useRef, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { formatMessageTime, formatFullDateTime } from "../../utils/dateFormat";
 import { mentionsToText } from "../../utils/mentions";
@@ -10,8 +10,6 @@ import { useChatContext, type ChatMessage } from "../../hooks/useChatContext";
 import { copyToClipboard, isElectron } from "../../utils/constants";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useContextMenu } from "../../hooks/useContextMenu";
-import { useIsMobile } from "../../hooks/useMediaQuery";
-import { useIsTouch } from "../../hooks/useMediaQuery";
 import { useLongPress } from "../../hooks/useLongPress";
 import { useSwipeReply } from "./useSwipeReply";
 import type { ContextMenuItem } from "../../hooks/useContextMenu";
@@ -35,7 +33,7 @@ import { deliveryState } from "../../utils/deliveryState";
 import ReportModal from "../shared/ReportModal";
 import { REPORT_EXCERPT_MAX } from "../../api/report";
 import { useUserBadges } from "../../hooks/useUserBadges";
-import { useRolesForServer } from "../../stores/roleStore";
+import type { useMessageDirectory } from "./useMessageDirectory";
 import type { PendingMessage } from "../../stores/outboxStore";
 import type { MemberWithRoles, User } from "../../types";
 
@@ -44,6 +42,11 @@ const INVITE_REGEX = /^https?:\/\/[^\s/]+\/invite\/([a-f0-9]{16})$/i;
 
 
 type MessageProps = {
+  directory: ReturnType<typeof useMessageDirectory>;
+  isMobile: boolean;
+  isTouch: boolean;
+  actionsOpen: boolean;
+  selectActions: (id: string | null) => void;
   message: ChatMessage;
   /** Consecutive message from same author? (compact mode) */
   isCompact: boolean;
@@ -87,7 +90,7 @@ function autoGrowEdit(el: HTMLTextAreaElement) {
   el.style.height = `${el.scrollHeight}px`;
 }
 
-function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
+function Message({ directory, message, isCompact, pending, bubbleTime, isMobile, isTouch, actionsOpen, selectActions }: MessageProps) {
   const { t, i18n } = useTranslation("chat");
   const currentUser = useAuthStore((s) => s.user);
 
@@ -112,10 +115,8 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
     members,
   } = useChatContext();
 
-  const roles = useRolesForServer(serverId);
+  const { roles, roleById, roleByName, memberById, memberByName } = directory;
   const electron = isElectron();
-  const isMobile = useIsMobile() && !electron;
-  const isTouch = useIsTouch();
   const confirm = useConfirm();
   const { menuState, openMenu, closeMenu } = useContextMenu();
   const [isEditing, setIsEditing] = useState(false);
@@ -131,7 +132,6 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
   }, []);
   const [pickerSource, setPickerSource] = useState<"bar" | "hover" | null>(null);
   const [editEmojiOpen, setEditEmojiOpen] = useState(false);
-  const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [profileTarget, setProfileTarget] = useState<{ user: User; top: number; left: number } | null>(null);
 
@@ -143,18 +143,19 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
     !!message.referenced_message?.author && blockedUserIds.includes(message.referenced_message.author.id);
 
   // Role info — skipped in DM where showRoleColors=false, members=[]
-  const member = showRoleColors ? members.find((m) => m.id === message.user_id) : undefined;
+  const member = showRoleColors ? memberById.get(message.user_id) : undefined;
   const roleType = getRoleType(member);
   const roleColor = getHighestRoleColor(member);
 
   const showIdentity = !bubbleTime || (!isCompact && !isOwner && (mode !== "dm" || !!message.author?.deleted_at));
   const userBadges = useUserBadges(message.user_id, showIdentity);
 
-  const isPinned = isMessagePinned(message.id);
+  const supportsPins = mode !== "voice" && !!(isMessagePinned && pinMessage && unpinMessage);
+  const isPinned = isMessagePinned?.(message.id) ?? false;
   const delivery = deliveryState(isOwner, mode, pending, message.delivered);
 
   // Check if current user is mentioned (user mention or role mention)
-  const currentMember = members.find((m) => m.id === currentUser?.id);
+  const currentMember = currentUser && memberById.get(currentUser.id);
   const isMentioned = useMemo(() => {
     if (!currentUser) return false;
     // Direct @user mention
@@ -291,6 +292,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
 
   /** Toggle pin/unpin */
   async function handlePinToggle() {
+    if (!supportsPins) return;
     if (isPinned) {
       await unpinMessage(message.id);
     } else {
@@ -346,7 +348,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
       },
     });
 
-    if (mode !== "voice" && canManageMessages) {
+    if (supportsPins && canManageMessages) {
       items.push({
         label: isPinned ? t("unpinMessage") : t("pinMessage"),
         onClick: handlePinToggle,
@@ -397,7 +399,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
 
   // Long-press — opens bottom sheet on mobile instead of context menu
   const longPressHandlers = useLongPress(
-    useCallback(() => setMobileActionsOpen(true), []),
+    useCallback(() => selectActions(message.id), [selectActions, message.id]),
     { delay: 500 }
   );
   const swipeEnabled = !!bubbleTime && !electron && supportsRepliesAndReactions && canSend && !pending && !isEditing;
@@ -432,21 +434,6 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
       );
     }
 
-    // Build lookup maps for token resolution
-    const roleById = new Map<string, { name: string; color: string }>();
-    for (const r of roles) {
-      roleById.set(r.id, { name: r.name, color: r.color });
-    }
-    const memberById = new Map<string, { username: string; displayName: string | null }>();
-    for (const m of members) {
-      memberById.set(m.id, { username: m.username, displayName: m.display_name });
-    }
-    // Legacy: role name lookup for old @rolename format
-    const roleByName = new Map<string, { color: string }>();
-    for (const r of roles) {
-      roleByName.set(r.name.toLowerCase(), { color: r.color });
-    }
-
     const parts = text.split(TOKEN_REGEX);
     return parts.map((part, i) => {
       // Token mention: <@&roleId> or <@userId>
@@ -473,7 +460,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
         if (member) {
           return (
             <span key={i} className="msg-mention">
-              @{member.displayName ?? member.username}
+              @{member.display_name ?? member.username}
             </span>
           );
         }
@@ -495,7 +482,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
             </span>
           );
         }
-        const mentionedMember = members.find((m) => m.username.toLowerCase() === name);
+        const mentionedMember = memberByName.get(name);
         if (mentionedMember) {
           return (
             <span key={i} className="msg-mention">
@@ -784,7 +771,7 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
             showReport={canReport}
             showReply={supportsRepliesAndReactions}
             showReactions={supportsRepliesAndReactions}
-            showPin={mode !== "voice"}
+            showPin={supportsPins}
           />
         )}
       </div>
@@ -793,13 +780,13 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
       <ContextMenu state={menuState} onClose={closeMenu} />
 
       {/* Mobile message actions bottom sheet — opens on long-press */}
-      {isMobile && !pending && (
+      {actionsOpen && isMobile && !pending && (
         <MobileMessageActions
-          isOpen={mobileActionsOpen}
-          onClose={() => setMobileActionsOpen(false)}
+          isOpen
+          onClose={() => selectActions(null)}
           message={message}
           onReply={canSend && supportsRepliesAndReactions ? handleReply : undefined}
-          onPinToggle={mode === "voice" ? undefined : handlePinToggle}
+          onPinToggle={supportsPins ? handlePinToggle : undefined}
           onEdit={() => {
             setEditContent(message.content ?? "");
             setIsEditing(true);
@@ -842,4 +829,4 @@ function Message({ message, isCompact, pending, bubbleTime }: MessageProps) {
   );
 }
 
-export default Message;
+export default memo(Message);

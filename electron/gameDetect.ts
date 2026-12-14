@@ -362,7 +362,7 @@ export function classify(candidates: ProbeCandidate[], deps: ClassifyDeps): Dete
       // admitting it on GPU load alone would put "OBS 30.0.0" in the row.
       if (!c.exePath) return false;
       // Before any layer, including the libraries: Steam sells Wallpaper Engine and Blender.
-      return !DENYLIST.has(path.basename(c.exePath).toLowerCase());
+      return !DENYLIST.has(path.win32.basename(c.exePath).toLowerCase());
     })
     .sort((a, b) => b.gpu3d - a.gpu3d);
 

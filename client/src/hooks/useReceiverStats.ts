@@ -56,15 +56,18 @@ function codecName(mimeType: string | undefined): string | undefined {
 export function useReceiverStats(read: ReceiverStatsReader | null): ReceiverSample | null {
   const [sample, setSample] = useState<ReceiverSample | null>(null);
 
+  const [reader, setReader] = useState(() => read);
+  if (reader !== read) {
+    setReader(() => read);
+    setSample(null);
+  }
+
   // The previous counters are the input to the next reading, not something to render — in state
   // they would double the renders for no one's benefit.
   const prevRef = useRef<{ frames: number; bytes: number; at: number } | null>(null);
 
   useEffect(() => {
-    if (!read) {
-      setSample(null);
-      return;
-    }
+    if (!read) return;
 
     let cancelled = false;
     prevRef.current = null;

@@ -8,7 +8,6 @@ import { useUIStore } from "../../stores/uiStore";
 import { useToastStore } from "../../stores/toastStore";
 import { resolveAssetUrl, getInviteUrl, copyToClipboard } from "../../utils/constants";
 import { getInvitePreview, type InvitePreview } from "../../api/invites";
-import * as serversApi from "../../api/servers";
 import Avatar from "../shared/Avatar";
 
 type InviteCardProps = {
@@ -54,43 +53,27 @@ function InviteCard({ code }: InviteCardProps) {
     const button = event.currentTarget;
     setIsJoining(true);
 
-    // Call API directly to parse error messages
-    const res = await serversApi.joinServer(code);
-    if (!button.isConnected) {
-      if (res.success && res.data?.server && !res.data.pending) {
-        useServerStore.getState().acceptMembership(res.data.server, false);
-      }
-      return;
-    }
-    if (res.success && res.data) {
-      // Approval-required server — request queued, no membership yet.
-      if (res.data.pending) {
-        addToast("info", t("joinRequestSent"));
-        setPending(true);
-        setIsJoining(false);
-        return;
-      }
-      const server = res.data.server;
-      if (server) {
-        useServerStore.getState().acceptMembership(server, !phone);
-        const current = useUIStore.getState();
-        if (phone && current.singleConversation && source && current.panels[current.activePanelId]?.activeTabId === source) {
-          current.backFromMobileTab(source);
-          openMobileServer(server.id);
-        }
-        addToast("success", t("serverJoined"));
-        setJoined(true);
-      }
-    } else {
-      // Parse error — backend returns specific messages
-      const err = res.error ?? "";
-      if (err.includes("already a member")) {
-        addToast("info", t("alreadyMember"));
-      } else {
-        addToast("error", t("inviteExpired"));
-      }
-    }
+    const result = await useServerStore.getState().joinServer(code, false);
+    if (!button.isConnected) return;
     setIsJoining(false);
+    if (result.status === "pending") {
+      addToast("info", t("joinRequestSent"));
+      setPending(true);
+    } else if (result.status === "joined") {
+      const { server } = result;
+      if (!phone) useServerStore.getState().acceptMembership(server, true);
+      const current = useUIStore.getState();
+      if (phone && current.singleConversation && source && current.panels[current.activePanelId]?.activeTabId === source) {
+        current.backFromMobileTab(source);
+        openMobileServer(server.id);
+      }
+      setJoined(true);
+      addToast("success", t("serverJoined"));
+    } else if (result.reason === "member") {
+      addToast("info", t("alreadyMember"));
+    } else if (result.reason !== "stale") {
+      addToast("error", t("inviteExpired"));
+    }
   }
 
   // Minimal skeleton until preview loads

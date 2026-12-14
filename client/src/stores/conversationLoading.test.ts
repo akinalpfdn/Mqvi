@@ -42,6 +42,20 @@ beforeEach(() => {
 });
 
 describe("per-conversation loading", () => {
+  it("keeps a create during the first DM read, without duplicating an echo or reviving a delete", async () => {
+    const pending = deferred<unknown>();
+    dmApi.getDMMessages.mockReturnValueOnce(pending.promise);
+    const dm = useDMStore.getState();
+    const loading = dm.fetchMessages("d1");
+    dm.handleDMMessageCreate(dmMsg("m1", 1));
+    dm.handleDMMessageCreate(dmMsg("m2", 2));
+    dm.handleDMMessageCreate(dmMsg("m3", 3));
+    dm.handleDMMessageDelete({ id: "m2", dm_channel_id: "d1" });
+    pending.resolve(page([dmMsg("m1", 1)]));
+    await loading;
+    expect(useDMStore.getState().messagesByChannel.d1.map((m) => m.id)).toEqual(["m1", "m3"]);
+  });
+
   it("should mark only the conversation being fetched as loading", async () => {
     const pending = deferred<unknown>();
     messageApi.getMessages.mockReturnValue(pending.promise);
@@ -217,4 +231,34 @@ describe("phone reconnect", () => {
     expect(useDMStore.getState().messagesByChannel.d1).toBeUndefined();
     expect(useDMStore.getState().selectedDMId).toBeNull();
   });
+});
+
+it("replays live edits and removals before confirming gallery IDs in both conversations", async () => {
+  const c = [chMsg("gone", 1), chMsg("edited", 2)];
+  const d = [dmMsg("gone", 1), dmMsg("edited", 2)];
+  useMessageStore.setState({ messagesByChannel: { c1: c } });
+  useDMStore.setState({ messagesByChannel: { d1: d } });
+  messageApi.getMessages.mockResolvedValue(page(c));
+  dmApi.getDMMessages.mockResolvedValue(page(d));
+  const channel = useMessageStore.getState();
+  const dm = useDMStore.getState();
+  const reads = [channel.resyncChannel("c1", "s1"), dm.resyncChannel("d1")];
+  channel.handleMessageDelete(c[0]);
+  dm.handleDMMessageDelete(d[0]);
+  channel.handleMessageUpdate({ ...c[1], content: "live" });
+  dm.handleDMMessageUpdate({ ...d[1], content: "live" });
+  expect(await Promise.all(reads)).toEqual([["edited"], ["edited"]]);
+  expect(useMessageStore.getState().messagesByChannel.c1).toMatchObject([{ content: "live" }]);
+  expect(useDMStore.getState().messagesByChannel.d1).toMatchObject([{ content: "live" }]);
+});
+
+it("does not apply an older snapshot after a newer one has committed", async () => {
+  const old = deferred<unknown>();
+  messageApi.getMessages.mockReturnValueOnce(old.promise).mockResolvedValueOnce(page([chMsg("new", 2)]));
+  const store = useMessageStore.getState();
+  const first = store.resyncChannel("c1", "s1");
+  await store.resyncChannel("c1", "s1");
+  old.resolve(page([chMsg("old", 1)]));
+  await first;
+  expect(useMessageStore.getState().messagesByChannel.c1.map((m) => m.id)).toEqual(["new"]);
 });

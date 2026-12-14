@@ -2,6 +2,7 @@
  * The unread badge is derived from events, and an event about a message we do not hold tells us
  * almost nothing. These tests pin down what the delete handler is allowed to infer.
  */
+import { removeCachedMessage } from "../../crypto/keyStorage";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 vi.mock("../../crypto/dmEncryption", () => ({
@@ -9,6 +10,7 @@ vi.mock("../../crypto/dmEncryption", () => ({
   popEditPlaintext: vi.fn(),
 }));
 vi.mock("../../crypto/keyStorage", () => ({
+  removeCachedMessage: vi.fn(async () => {}),
   cacheDecryptedMessage: vi.fn(async () => {}),
   getCachedDecryptedMessage: vi.fn(async () => null),
 }));
@@ -157,6 +159,7 @@ describe("dm_message_delete — what the badge may infer", () => {
     useDMStore.setState({ messagesByChannel: {} });
 
     await handleDMEvent(deleteEvent("ghost"));
+    expect(removeCachedMessage).toHaveBeenCalledWith("ghost");
 
     expect(useDMStore.getState().dmUnreadCounts.c1).toBe(2);
   });

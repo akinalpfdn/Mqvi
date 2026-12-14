@@ -52,10 +52,11 @@
   user-select: none;
 }
 .inbox-row:active, .inbox-requests:active { background: var(--bg-h); }
-.inbox-row:disabled { opacity: .6; }
+button.inbox-cell { background: none; color: inherit; font: inherit; text-align: start; padding: 0; border: none; cursor: pointer; }
+.inbox-row:disabled, .inbox-cell:disabled { opacity: .6; }
 .inbox-requests { color: var(--primary); font-weight: 600; }
 .inbox-requests .ch-tree-badge { margin-left: auto; }
-.inbox-cell {
+.inbox-row .inbox-cell, .inbox-cell {
   display: flex;
   flex-direction: column;
   justify-content: center;

@@ -1,3 +1,5 @@
+import i18n from "../../i18n";
+import { useToastStore } from "../../stores/toastStore";
 /**
  * Voice-domain WS event handlers.
  * Handles: voice state, screen share, force move/disconnect, AFK kick, voice replaced.
@@ -13,6 +15,20 @@ import type { WSHandlerContext } from "./types";
 import { isVoiceRecoveryAllowed, voiceRecoveryJoinId } from "../../stores/shared/voiceRecovery";
 import { reassertIntent } from "../../stores/shared/voiceJoin";
 import { handleServerVoiceMove, handleVoiceMoveFallback } from "../../stores/shared/voiceMove";
+
+// A read started before the connection returned cannot account for missed events.
+// Wait for that read (possibly scrollback) before fetching the latest page.
+export async function refreshVoiceChat(channel: string) {
+  const get = useVoiceMessageStore.getState;
+  const current = get().sessions[channel];
+  if (!current) return;
+  if (current.loading) await current.loading;
+  if (get().sessions[channel]?.identity !== current.identity ||
+    useVoiceStore.getState().currentVoiceChannelId !== channel) return;
+  if (!await get().load(channel) && get().sessions[channel]?.identity === current.identity) {
+    useToastStore.getState().addToast("error", i18n.t("chat:voiceChatFailed"));
+  }
+}
 
 export async function handleVoiceEvent(
   msg: WSMessage,
@@ -223,8 +239,12 @@ export async function handleVoiceEvent(
     }
 
     case "voice_joined": {
-      const d = msg.d as { join_id: string };
-      useVoiceStore.getState().acknowledgeVoiceJoin(d.join_id);
+      const d = msg.d as { join_id: string; channel_id: string };
+      const voice = useVoiceStore.getState();
+      voice.acknowledgeVoiceJoin(d.join_id);
+      if (d.join_id === voice.voiceJoinId && d.channel_id === voice.currentVoiceChannelId) {
+        void refreshVoiceChat(d.channel_id);
+      }
       return true;
     }
 

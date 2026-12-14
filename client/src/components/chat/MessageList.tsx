@@ -2,6 +2,7 @@
 
 import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useIsMobile, useIsTouch } from "../../hooks/useMediaQuery";
 import { isElectron } from "../../utils/constants";
 import { isUnseenMention } from "../../utils/unseenMention";
 import MediaGallery from "../viewers/MediaGallery";
@@ -16,6 +17,7 @@ import { useReadStateStore } from "../../stores/readStateStore";
 import { useOutboxStore, type PendingMessage } from "../../stores/outboxStore";
 import { MessageSkeleton } from "../shared/Skeleton";
 import Message from "./Message";
+import { useMessageDirectory } from "./useMessageDirectory";
 import CallLogRow from "./CallLogRow";
 import BlockedMessagesRow from "./BlockedMessagesRow";
 import { useChatLayoutStore } from "../../hooks/useNarrowChat";
@@ -78,6 +80,7 @@ function ConversationRows({ visit }: { visit: string }) {
     mode,
     channelId,
     channelName,
+    serverId,
     members,
     messages,
     isLoading,
@@ -94,6 +97,11 @@ function ConversationRows({ visit }: { visit: string }) {
   const electron = isElectron();
   const phone = useUIStore((s) => s.singleConversation) && !electron;
   const bubbles = phone || electron;
+  const directory = useMessageDirectory(members, serverId);
+  const mobile = useIsMobile() && !electron;
+  const touch = useIsTouch();
+  const [actionId, selectActions] = useState<string | null>(null);
+  if (actionId && (!mobile || !messages.some((m) => m.id === actionId))) selectActions(null);
   const clock = useMemo(() => new Intl.DateTimeFormat(i18n?.language, {
     hour: "2-digit", minute: "2-digit",
   }), [i18n?.language]);
@@ -440,6 +448,9 @@ function ConversationRows({ visit }: { visit: string }) {
     const today = new Date();
     const yesterday = new Date(today);
     yesterday.setDate(today.getDate() - 1);
+    const compact = rows.map((_, index) => isCompact(index));
+    const todayKey = today.toDateString();
+    const yesterdayKey = yesterday.toDateString();
     let previousDay = "";
     rows.forEach((msg, index) => {
       if (isHidden(msg)) {
@@ -455,11 +466,11 @@ function ConversationRows({ visit }: { visit: string }) {
       const own = msg.user_id === currentUser?.id;
       nodes.push(
         <div key={rowKey(msg)} id={`msg-${msg.id}`} data-side={bubbles ? (own ? "out" : "in") : undefined}
-          data-joined={bubbles && isCompact(index + 1) ? "" : undefined}>
+          data-joined={bubbles && compact[index + 1] ? "" : undefined}>
           {showDate && (
             <div className="bubble-date">
               <time dateTime={msg.created_at}>
-                {day === today.toDateString() ? t("today") : day === yesterday.toDateString() ? t("yesterday")
+                {day === todayKey ? t("today") : day === yesterdayKey ? t("yesterday")
                   : date.toLocaleDateString(i18n.language, { day: "numeric", month: "long", year: "numeric" })}
               </time>
             </div>
@@ -467,7 +478,8 @@ function ConversationRows({ visit }: { visit: string }) {
           {msg.message_type === "call" && msg.call_meta ? (
             <CallLogRow meta={msg.call_meta} createdAt={msg.created_at} />
           ) : (
-            <Message message={msg} isCompact={isCompact(index)} pending={pendingByMessageId.get(msg.id)}
+            <Message directory={directory} message={msg} isCompact={compact[index]}
+              isMobile={mobile} isTouch={touch} actionsOpen={actionId === msg.id} selectActions={selectActions} pending={pendingByMessageId.get(msg.id)}
               bubbleTime={validDate ? clock.format(date) : undefined} />
           )}
         </div>,

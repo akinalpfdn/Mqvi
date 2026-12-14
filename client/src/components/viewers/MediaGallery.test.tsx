@@ -264,7 +264,7 @@ it("saves the selected mobile video once without a browser link and restores the
   expect(download).toBeDisabled();
   await act(async () => {});
   expect(save).toHaveBeenCalledOnce();
-  expect(save).toHaveBeenCalledWith(expect.stringMatching(/\/two.mp4$/), "two.mp4", "video/mp4");
+  expect(save).toHaveBeenCalledWith(expect.stringMatching(/\/two.mp4$/), "two.mp4", "video/mp4", expect.any(AbortSignal));
   expect(download).toBeEnabled();
 });
 
@@ -286,6 +286,6 @@ it("routes both mobile document fallback actions through the same saver", async 
   fireEvent.click(buttons[1]);
   expect(buttons[0]).toBeDisabled();
   await act(async () => {});
-  expect(save).toHaveBeenCalledWith("blob:document", "test.bin", "");
+  expect(save).toHaveBeenCalledWith("blob:document", "test.bin", "", expect.any(AbortSignal));
   expect(buttons[1]).toBeEnabled();
 });

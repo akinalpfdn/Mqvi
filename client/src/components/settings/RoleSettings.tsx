@@ -1,6 +1,6 @@
 /** RoleSettings — Role management panel with drag-and-drop reordering and hierarchy enforcement. */
 
-import { useEffect, useState, useRef, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useRoleStore, useActiveRoles } from "../../stores/roleStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -101,7 +101,7 @@ function RoleSettings() {
   const canEditSelected = canManageRoles && !isRoleAboveActor && !isOwnerRole;
   const canEditOwnerAppearance = isOwnerRole && isActorOwner;
 
-  const dragRoleIdRef = useRef<string | null>(null);
+  const [dragRoleId, setDragRoleId] = useState<string | null>(null);
   const [dropIndicator, setDropIndicator] = useState<{
     roleId: string;
     position: "above" | "below";
@@ -118,7 +118,9 @@ function RoleSettings() {
     fetchRoles();
   }, [fetchRoles]);
 
-  useEffect(() => {
+  const [editing, setEditing] = useState(selectedRole);
+  if (editing !== selectedRole) {
+    setEditing(selectedRole);
     if (selectedRole) {
       setEditName(selectedRole.name);
       setEditColor(selectedRole.color);
@@ -126,16 +128,16 @@ function RoleSettings() {
       setEditMentionable(selectedRole.mentionable);
       setHasChanges(false);
     }
-  }, [selectedRole]);
+  }
 
   function handleDragStart(roleId: string) {
-    dragRoleIdRef.current = roleId;
+    setDragRoleId(roleId);
   }
 
   function handleDragOver(e: React.DragEvent, roleId: string) {
     const role = roles.find((r) => r.id === roleId);
     if (!role || !isDraggable(role)) return;
-    if (dragRoleIdRef.current === roleId) {
+    if (dragRoleId === roleId) {
       e.preventDefault();
       setDropIndicator(null);
       return;
@@ -156,8 +158,8 @@ function RoleSettings() {
     e.preventDefault();
     setDropIndicator(null);
 
-    const dragId = dragRoleIdRef.current;
-    dragRoleIdRef.current = null;
+    const dragId = dragRoleId;
+    setDragRoleId(null);
 
     if (!dragId || dragId === targetRoleId) return;
 
@@ -194,7 +196,7 @@ function RoleSettings() {
   }
 
   function handleDragEnd() {
-    dragRoleIdRef.current = null;
+    setDragRoleId(null);
     setDropIndicator(null);
   }
 
@@ -303,7 +305,7 @@ function RoleSettings() {
             return (
               <div
                 key={role.id}
-                className={`role-drag-wrap${dragRoleIdRef.current === role.id ? " dragging" : ""}${dropPos === "above" ? " drop-above" : ""}${dropPos === "below" ? " drop-below" : ""}`}
+                className={`role-drag-wrap${dragRoleId === role.id ? " dragging" : ""}${dropPos === "above" ? " drop-above" : ""}${dropPos === "below" ? " drop-below" : ""}`}
                 draggable={draggable}
                 onDragStart={() => handleDragStart(role.id)}
                 onDragOver={(e) => handleDragOver(e, role.id)}

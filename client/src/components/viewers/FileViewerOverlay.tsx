@@ -146,16 +146,21 @@ export function OverlayShell({ item, onClose, gallery }: ShellProps) {
 
   const downloadHref = item.downloadHref ?? item.src;
   const [downloading, setDownloading] = useState(false);
+  const transfer = useRef<AbortController | null>(null);
+  useEffect(() => () => transfer.current?.abort(), [downloadHref]);
   const download = async () => {
     if (downloading) return;
+    const controller = new AbortController();
+    transfer.current = controller;
     setDownloading(true);
     const { addToast } = useToastStore.getState();
     try {
-      const result = await downloadAttachment(downloadHref, item.filename, item.mime);
+      const result = await downloadAttachment(downloadHref, item.filename, item.mime, controller.signal);
       if (result !== "cancelled") addToast("success", t(result === "downloads" ? "downloaded" : "saved"));
     } catch {
       addToast("error", t("downloadFailed"));
     } finally {
+      transfer.current = null;
       setDownloading(false);
     }
   };

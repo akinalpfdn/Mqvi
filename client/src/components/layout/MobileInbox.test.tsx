@@ -317,3 +317,22 @@ describe("phone inbox", () => {
     expect(previewOf(message({ message_type: "call" })).kind).toBe("call");
   });
 });
+
+it.each([true, false])("does not roll the last preview back on a same-second echo (loaded %s)", (loaded) => {
+  if (loaded) useDMStore.setState({ messagesByChannel: { d: [] } });
+  const dm = useDMStore.getState();
+  dm.handleDMMessageCreate(message({ id: "first" }));
+  dm.handleDMMessageCreate(message({ id: "second" }));
+  dm.handleDMMessageCreate(message({ id: "first" }));
+  expect(useDMStore.getState().channels[0].last_message?.id).toBe("second");
+});
+
+it("updates the quoted DM without losing a draft when its parent disappears", () => {
+  const key = draftKey("me", "dm", "d");
+  useMobileStore.getState().updateDraft(key, (d) => ({ ...d, reply: message(), text: "unsent" }));
+  const dm = useDMStore.getState();
+  dm.handleDMMessageUpdate(message({ content: "edited" }));
+  expect(useMobileStore.getState().drafts[key].reply?.content).toBe("edited");
+  dm.handleDMMessageDelete({ id: "m", dm_channel_id: "d" });
+  expect(useMobileStore.getState().drafts[key]).toMatchObject({ text: "unsent", reply: null });
+});

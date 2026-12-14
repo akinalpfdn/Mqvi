@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/akinalp/mqvi/database"
 	"github.com/akinalp/mqvi/models"
@@ -14,14 +15,86 @@ import (
 )
 
 type sqliteVoiceMessageRepo struct {
-	db database.TxQuerier
+	db   database.TxQuerier
+	pool *sql.DB
 }
 
-func NewSQLiteVoiceMessageRepo(db database.TxQuerier) VoiceMessageRepository {
-	return &sqliteVoiceMessageRepo{db: db}
+func NewSQLiteVoiceMessageRepo(db *sql.DB) VoiceMessageRepository {
+	return &sqliteVoiceMessageRepo{db: db, pool: db}
 }
 
-func (r *sqliteVoiceMessageRepo) Create(ctx context.Context, m *models.VoiceMessage) error {
+// Publish only after the row, its author and all attachment records are available.
+func (r *sqliteVoiceMessageRepo) CreateComplete(ctx context.Context, msg *models.VoiceMessage) (*models.VoiceMessage, error) {
+	var full *models.VoiceMessage
+	err := database.WithTx(ctx, r.pool, func(tx *sql.Tx) error {
+		q := sqliteVoiceMessageRepo{db: tx}
+		if err := q.create(ctx, msg); err != nil {
+			return err
+		}
+		for i := range msg.Attachments {
+			a := &msg.Attachments[i]
+			a.VoiceMessageID = msg.ID
+			if err := q.createAttachment(ctx, a); err != nil {
+				return err
+			}
+		}
+		var err error
+		full, err = q.GetByID(ctx, msg.ID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	full.Attachments = msg.Attachments
+	return full, nil
+}
+
+// Commit the retry record before a cascade can take the last reference to a file.
+// The normal path removes it immediately after unlink. The cleanup worker recovers
+// from process exit or a failed unlink using the same idempotent URL.
+func (r *sqliteVoiceMessageRepo) QueueFile(ctx context.Context, url string) error {
+	return NewSQLiteCleanupRepo(r.db).EnqueueFailedFile(ctx, url, "voice attachment removal", time.Now().UTC().Add(time.Minute))
+}
+
+func (r *sqliteVoiceMessageRepo) FileRemoved(ctx context.Context, url string) error {
+	_, err := r.db.ExecContext(ctx, "DELETE FROM cleanup_failed_files WHERE file_url = ?", url)
+	return err
+}
+
+func (r *sqliteVoiceMessageRepo) RemoveWithFiles(ctx context.Context, channelID string, session int64, messageID string) ([]string, error) {
+	var urls []string
+	err := database.WithTx(ctx, r.pool, func(tx *sql.Tx) error {
+		q := sqliteVoiceMessageRepo{db: tx}
+		var err error
+		if messageID == "" {
+			urls, err = q.attachmentURLs(ctx, channelID, session)
+		} else {
+			var byID map[string][]models.VoiceMessageAttachment
+			byID, err = q.GetAttachmentsByMessageIDs(ctx, []string{messageID})
+			for _, a := range byID[messageID] {
+				urls = append(urls, a.FileURL)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		for _, url := range urls {
+			if err := q.QueueFile(ctx, url); err != nil {
+				return err
+			}
+		}
+		if messageID != "" {
+			return q.deleteMessage(ctx, messageID)
+		}
+		return q.deleteByChannel(ctx, channelID, session)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return urls, nil
+}
+
+func (r *sqliteVoiceMessageRepo) create(ctx context.Context, m *models.VoiceMessage) error {
 	query := `
 		INSERT INTO voice_messages (id, channel_id, user_id, content, reply_to_id, session_start)
 		VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?)
@@ -128,7 +201,7 @@ func (r *sqliteVoiceMessageRepo) UpdateContent(ctx context.Context, id, content 
 	return nil
 }
 
-func (r *sqliteVoiceMessageRepo) Delete(ctx context.Context, id string) error {
+func (r *sqliteVoiceMessageRepo) deleteMessage(ctx context.Context, id string) error {
 	res, err := r.db.ExecContext(ctx, `DELETE FROM voice_messages WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete voice message: %w", err)
@@ -143,7 +216,7 @@ func (r *sqliteVoiceMessageRepo) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-func (r *sqliteVoiceMessageRepo) AttachmentURLs(ctx context.Context, channelID string, session int64) ([]string, error) {
+func (r *sqliteVoiceMessageRepo) attachmentURLs(ctx context.Context, channelID string, session int64) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT a.file_url FROM voice_message_attachments a
         JOIN voice_messages m ON m.id = a.voice_message_id WHERE m.channel_id = ? AND m.session_start <= ?`, channelID, session)
 	if err != nil {
@@ -161,7 +234,7 @@ func (r *sqliteVoiceMessageRepo) AttachmentURLs(ctx context.Context, channelID s
 	return urls, rows.Err()
 }
 
-func (r *sqliteVoiceMessageRepo) DeleteByChannel(ctx context.Context, channelID string, session int64) error {
+func (r *sqliteVoiceMessageRepo) deleteByChannel(ctx context.Context, channelID string, session int64) error {
 	if _, err := r.db.ExecContext(ctx, "DELETE FROM voice_messages WHERE channel_id = ? AND session_start <= ?", channelID, session); err != nil {
 		return fmt.Errorf("delete voice messages by channel: %w", err)
 	}
@@ -207,7 +280,7 @@ func (r *sqliteVoiceMessageRepo) Reactions(ctx context.Context, ids []string) (m
 	return out, rows.Err()
 }
 
-func (r *sqliteVoiceMessageRepo) CreateAttachment(ctx context.Context, a *models.VoiceMessageAttachment) error {
+func (r *sqliteVoiceMessageRepo) createAttachment(ctx context.Context, a *models.VoiceMessageAttachment) error {
 	err := r.db.QueryRowContext(ctx,
 		`INSERT INTO voice_message_attachments (id, voice_message_id, file_name, file_url, file_size, mime_type)
 		 VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?)

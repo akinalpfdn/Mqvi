@@ -5,7 +5,7 @@
  * Shared by the InfoModal Features tab (and, later, a landing /features route).
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -72,23 +72,18 @@ function FeatureGuide() {
     setSelected(slug);
     setArticleOpen(true);
   }
-  const [article, setArticle] = useState<LoadedArticle | null>(null);
-  const [loading, setLoading] = useState(false);
-  const reqRef = useRef(0);
+  const [page, setPage] = useState<{ lang: string; slug: string; article: LoadedArticle | null } | null>(null);
+  const current = page?.slug === selected && page.lang === lang;
+  const article = current ? page.article : null;
+  const loading = !!selected && !current;
 
-  // Load the selected article's body whenever the slug or language changes.
   useEffect(() => {
-    if (!selected) {
-      setArticle(null);
-      return;
-    }
-    const id = ++reqRef.current;
-    setLoading(true);
-    loadArticleBody(lang, selected).then((loaded) => {
-      if (reqRef.current !== id) return; // a newer selection won
-      setArticle(loaded);
-      setLoading(false);
+    if (!selected) return;
+    let active = true;
+    loadArticleBody(lang, selected).then((article) => {
+      if (active) setPage({ lang, slug: selected, article });
     });
+    return () => { active = false; };
   }, [selected, lang]);
 
   const toggleCategory = (catId: string) =>
@@ -101,16 +96,19 @@ function FeatureGuide() {
 
   // ─── Search ───
   const [query, setQuery] = useState("");
-  const [bodies, setBodies] = useState<Map<string, string> | null>(null);
+  const [index, setIndex] = useState<{ lang: string; bodies: Map<string, string> } | null>(null);
+  const bodies = index?.lang === lang ? index.bodies : null;
   const q = query.trim().toLowerCase();
+  const searching = !!q;
 
-  // Re-index when the language changes (search the active language's bodies).
-  useEffect(() => setBodies(null), [lang]);
-
-  // Load every article body on the first search (cached thereafter).
   useEffect(() => {
-    if (q && !bodies) loadAllBodies(lang, ALL_SLUGS).then(setBodies);
-  }, [q, bodies, lang]);
+    if (!searching || bodies) return;
+    let active = true;
+    loadAllBodies(lang, ALL_SLUGS).then((loaded) => {
+      if (active) setIndex({ lang, bodies: loaded });
+    });
+    return () => { active = false; };
+  }, [searching, bodies, lang]);
 
   const results = q
     ? ALL_ARTICLES.filter((a) => {
@@ -212,10 +210,10 @@ function FeatureGuide() {
                 remarkPlugins={[remarkGfm]}
                 components={{
                   // Open external links in the browser, not in-app.
-                  a: ({ node: _node, ...props }) => (
-                    <a {...props} target="_blank" rel="noopener noreferrer" />
+                  a: ({ href, title, children, className }) => (
+                    <a href={href} title={title} className={className} children={children} target="_blank" rel="noopener noreferrer" />
                   ),
-                  img: ({ node: _node, src, alt }) => <HelpMedia src={src as string} alt={alt} />,
+                  img: ({ src, alt }) => <HelpMedia src={src as string} alt={alt} />,
                 }}
               >
                 {article.body}

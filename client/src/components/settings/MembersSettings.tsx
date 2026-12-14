@@ -1,6 +1,6 @@
 /** MembersSettings — Member management with role assignment, kick/ban, and ban list. */
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useMemberStore, useActiveMembers } from "../../stores/memberStore";
 import { useRoleStore, useActiveRoles } from "../../stores/roleStore";
@@ -38,8 +38,10 @@ function MembersSettings() {
   const [editRoleIds, setEditRoleIds] = useState<string[]>([]);
   const [hasChanges, setHasChanges] = useState(false);
 
-  const [bans, setBans] = useState<Ban[]>([]);
-  const [isBansLoading, setIsBansLoading] = useState(false);
+  const serverId = useServerStore((s) => s.activeServerId);
+  const [banList, setBanList] = useState<{ serverId: string; items: Ban[] } | null>(null);
+  const bans = banList?.serverId === serverId ? banList?.items ?? [] : [];
+  const isBansLoading = !!serverId && banList?.serverId !== serverId;
   const [selectedBanUserId, setSelectedBanUserId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -49,12 +51,12 @@ function MembersSettings() {
 
   const selectedMember = members.find((m) => m.id === selectedMemberId);
 
-  useEffect(() => {
-    if (selectedMember) {
-      setEditRoleIds(selectedMember.roles.map((r) => r.id));
-      setHasChanges(false);
-    }
-  }, [selectedMember]);
+  const [editing, setEditing] = useState(selectedMember);
+  if (editing !== selectedMember) {
+    setEditing(selectedMember);
+    setEditRoleIds(selectedMember?.roles.map((r) => r.id) ?? []);
+    setHasChanges(false);
+  }
 
   const myPerms = useMemo(() => {
     const me = members.find((m) => m.id === currentUser?.id);
@@ -87,24 +89,17 @@ function MembersSettings() {
     return sorted[0].color || "var(--color-text-secondary)";
   }
 
-  const fetchBans = useCallback(async () => {
-    const serverId = useServerStore.getState().activeServerId;
-    if (!serverId) return;
-    setIsBansLoading(true);
-    const res = await memberApi.getBans(serverId);
-    if (res.data) {
-      setBans(res.data);
-    }
-    setIsBansLoading(false);
-  }, []);
-
   useEffect(() => {
-    if (activeTab === "bans" && canBan) {
-      fetchBans();
-    }
-  }, [activeTab, canBan, fetchBans]);
+    if (!serverId || activeTab !== "bans" || !canBan) return;
+    let current = true;
+    memberApi.getBans(serverId).then((res) => {
+      if (current) setBanList({ serverId, items: res.data ?? [] });
+    });
+    return () => { current = false; };
+  }, [activeTab, canBan, serverId]);
 
   function handleTabChange(tab: Tab) {
+    if (tab !== activeTab) setBanList(null);
     setActiveTab(tab);
     setSelectedMemberId(null);
     setSelectedBanUserId(null);
@@ -187,7 +182,9 @@ function MembersSettings() {
     const res = await memberApi.unbanMember(serverId, selectedBan.user_id);
     if (res.data) {
       addToast("success", t("memberUnbanned"));
-      setBans((prev) => prev.filter((b) => b.user_id !== selectedBan.user_id));
+      setBanList((prev) => prev && prev.serverId === serverId
+        ? { ...prev, items: prev.items.filter((b) => b.user_id !== selectedBan.user_id) }
+        : prev);
       setSelectedBanUserId(null);
     } else {
       addToast("error", res.error ?? t("memberUnbanError"));

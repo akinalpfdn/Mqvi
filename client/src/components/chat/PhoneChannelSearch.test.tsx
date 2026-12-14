@@ -27,7 +27,7 @@ beforeEach(() => {
   useMessageStore.setState({ scrollToMessageId: null });
   useServerStore.setState({ activeServerId: "other", servers: [server(false)] });
   useE2EEStore.setState({ initStatus: "uninitialized" });
-  useBlockStore.setState({ blockedUserIds: ["hidden"] });
+  useBlockStore.setState({ hasLoaded: true, blockedUserIds: ["hidden"] });
 });
 
 afterEach(() => {
@@ -61,7 +61,10 @@ it("keeps chat visible until typing, filters blocked authors and jumps to the se
 it("never sends the query when metadata or keys are missing, and searches encrypted channels locally", async () => {
   const remote = vi.spyOn(api, "searchMessages");
   const local = vi.spyOn(cache, "searchCachedMessages").mockResolvedValue([
-    { messageId: "m", channelId: "c", dmChannelId: null, content: "private", timestamp: 1234567 },
+    ...Array.from({ length: 26 }, (_, i) => ({ messageId: String(i), senderId: "hidden", channelId: "c",
+      dmChannelId: null, content: "private hidden", timestamp: 1234568 })),
+    { messageId: "legacy", channelId: "c", dmChannelId: null, content: "private unknown", timestamp: 1234569 },
+    { messageId: "m", senderId: "visible", channelId: "c", dmChannelId: null, content: "private", timestamp: 1234567 },
   ]);
   useServerStore.setState({ servers: [] });
   render(<PhoneChannelSearch serverId="s" channelId="c" onClose={close} />);
@@ -74,5 +77,7 @@ it("never sends the query when metadata or keys are missing, and searches encryp
   await act(async () => vi.advanceTimersByTimeAsync(300));
   expect(local).toHaveBeenCalledWith("c", "private");
   expect(screen.getByText("private")).toBeInTheDocument();
+  expect(document.querySelectorAll(".dm-search-hit")).toHaveLength(1);
+  expect(document.querySelector(".search-pagination")).toBeNull();
   expect(remote).not.toHaveBeenCalled();
 });

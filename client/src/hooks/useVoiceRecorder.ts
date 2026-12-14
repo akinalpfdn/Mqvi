@@ -64,12 +64,16 @@ export function useVoiceRecorder() {
     setElapsedMs(0);
   }, []);
 
+  const invalidateStart = useCallback(() => {
+    startSeqRef.current++;
+  }, []);
+
   // Stop the mic + timer if the component unmounts mid-recording (e.g. the user
   // switches channel/DM while a locked recording is running). Without this the
   // mic stream stays live — a privacy leak. No setState here (already unmounting).
   useEffect(() => {
     return () => {
-      startSeqRef.current++; // abort any in-flight start
+      invalidateStart();
       if (timerRef.current !== null) clearInterval(timerRef.current);
       const rec = recorderRef.current;
       if (rec && rec.state !== "inactive") {
@@ -82,7 +86,7 @@ export function useVoiceRecorder() {
       }
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
-  }, []);
+  }, [invalidateStart]);
 
   const start = useCallback(async (): Promise<boolean> => {
     if (recorderRef.current) return false;

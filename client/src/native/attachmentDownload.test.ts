@@ -49,7 +49,7 @@ it("discards a failed write, allows another attempt with decrypted bytes and han
   expect(Object.getOwnPropertyNames(window).some((key) => key.startsWith("__mqviDownload_"))).toBe(false);
   saver.save.mockResolvedValue({ destination: "cancelled" });
   await expect(downloadAttachment("blob:decrypted", "a.png", "image/png")).resolves.toBe("cancelled");
-  expect(fetch).toHaveBeenCalledWith("blob:decrypted", { redirect: "error" });
+  expect(fetch).toHaveBeenCalledWith("blob:decrypted", { redirect: "error", signal: expect.any(AbortSignal) });
 });
 
 it("rejects unavailable and oversized downloads without publishing a partial file", async () => {
@@ -61,4 +61,34 @@ it("rejects unavailable and oversized downloads without publishing a partial fil
   await expect(downloadAttachment("/huge", "a", "")).rejects.toThrow();
   expect(saver.append).not.toHaveBeenCalled();
   expect(saver.save).not.toHaveBeenCalled();
+});
+
+it("streams unknown lengths and refuses to publish a truncated response", async () => {
+  const bytes = new Uint8Array(262145);
+  saver.append.mockResolvedValue(undefined);
+  saver.save.mockResolvedValue({ destination: "downloads" });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(bytes))
+    .mockResolvedValueOnce(new Response(bytes, { headers: { "Content-Length": "262146" } })));
+  await expect(downloadAttachment("/a", "a", "")).resolves.toBe("downloads");
+  expect(saver.append.mock.calls.map(([arg]) => arg.offset)).toEqual([0, 262144]);
+  await expect(downloadAttachment("/b", "b", "")).rejects.toThrow("Incomplete");
+  expect(saver.save).toHaveBeenCalledOnce();
+  expect(saver.discard).toHaveBeenCalledOnce();
+});
+
+it("aborts a stalled request and releases the download slot", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("fetch", vi.fn((_url, { signal }) => new Promise((_resolve, reject) =>
+      signal.addEventListener("abort", () => reject(new Error("timeout"))))));
+    const result = expect(downloadAttachment("/a", "a", "")).rejects.toThrow("timeout");
+    await vi.advanceTimersByTimeAsync(60_001);
+    await result;
+    const abort = new AbortController();
+    const next = downloadAttachment("/b", "b", "", abort.signal);
+    abort.abort();
+    await expect(next).resolves.toBe("cancelled");
+  } finally {
+    vi.useRealTimers();
+  }
 });

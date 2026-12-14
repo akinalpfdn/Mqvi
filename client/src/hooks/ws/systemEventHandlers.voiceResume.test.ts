@@ -132,3 +132,22 @@ describe("reconnecting an offline account", () => {
     }
   });
 });
+
+it("refreshes a mounted chat only on the matching voice acknowledgement", async () => {
+  const { handleVoiceEvent } = await import("./voiceEventHandlers");
+  const { useVoiceMessageStore } = await import("../../stores/voiceMessageStore");
+  const load = vi.fn(async () => true);
+  useVoiceMessageStore.setState({ sessions: { vc: { identity: new AbortController(), before: "", interactive: true, canManage: false } }, load });
+  const ack = (join_id: string) => handleVoiceEvent({
+    op: "voice_joined", d: { join_id, channel_id: "vc" }, seq: 2,
+  } as WSMessage, {} as WSHandlerContext);
+  try {
+    await ack("stale");
+    expect(load).not.toHaveBeenCalled();
+    await ack("j1");
+    expect(load).toHaveBeenCalledWith("vc");
+    stillInTheCall();
+  } finally {
+    useVoiceMessageStore.setState(useVoiceMessageStore.getInitialState());
+  }
+});

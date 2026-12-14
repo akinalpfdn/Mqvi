@@ -1,3 +1,5 @@
+import { updateDraftReply } from "../shared/draftReply";
+import { dmPages } from "../shared/messagePages";
 import type { StateCreator } from "zustand";
 import type { DMChannelWithUser, DMDeliveryMark, DMMessage, ReactionGroup } from "../../types";
 import { useUIStore } from "../uiStore";
@@ -39,6 +41,10 @@ export type DMWsSlice = {
   handleDMRequestDecline: (data: { dm_channel_id: string }) => void;
   handleDMAuthorUpdate: (userId: string, patch: { display_name?: string | null; avatar_url?: string | null }) => void;
 };
+
+// The inbox also gets echoes for unopened conversations with no message array.
+// Remember just the IDs seen in the preview's second, never their content.
+const previewTies = new WeakMap<NonNullable<DMChannelWithUser["last_message"]>, Set<string>>();
 
 export const createDMWsSlice: StateCreator<
   DMStore,
@@ -91,11 +97,16 @@ export const createDMWsSlice: StateCreator<
         if (ch.id !== message.dm_channel_id) return ch;
         if (ch.last_message_at && Date.parse(ch.last_message_at) > Date.parse(message.created_at)) return ch;
         const last = ch.last_message;
+        const tied = last && ch.last_message_at && Date.parse(ch.last_message_at) === Date.parse(message.created_at);
+        const seen = last && tied ? previewTies.get(last) ?? new Set([last.id]) : new Set<string>();
+        if (tied && last.id !== message.id && (seen.has(message.id) ||
+          state.messagesByChannel[ch.id]?.some((m) => m.id === message.id))) return ch;
         // REST confirmation and WS echo can arrive in either order. A placeholder
         // or a late original must not overwrite an already decoded or edited copy.
         const preview = previewOf(message);
         if (last?.id === message.id && (last.edited_at ||
             (preview.kind === "encrypted" && last.kind !== "encrypted"))) return ch;
+        previewTies.set(preview, seen.add(message.id));
         return { ...ch, last_message_at: message.created_at, last_message: preview };
       });
       const sortedChannels = sortChannelsByActivity(updatedChannels);
@@ -109,6 +120,9 @@ export const createDMWsSlice: StateCreator<
 
       const channelMessages = state.messagesByChannel[message.dm_channel_id];
       if (!channelMessages) {
+        // The first page is still in flight. Keep the incoming message in socket order
+        // without marking an unopened conversation as already loaded.
+        dmPages.create(message.dm_channel_id, message);
         return { channels: sortedChannels, typingUsers };
       }
 
@@ -145,17 +159,25 @@ export const createDMWsSlice: StateCreator<
   },
 
   handleDMMessageUpdate: (message) => {
+    dmPages.edit(message.dm_channel_id, message);
+    updateDraftReply("dm", message.dm_channel_id, message.id, message);
     set((state) => ({
       channels: state.channels.map((ch) => {
         if (ch.id !== message.dm_channel_id) return ch;
         const last = resolvePreview(ch, state.messagesByChannel[ch.id]?.at(-1));
-        return last?.id === message.id ? { ...ch, last_message: previewOf(message) } : ch;
+        if (last?.id !== message.id) return ch;
+        const preview = previewOf(message);
+        const ties = ch.last_message && previewTies.get(ch.last_message);
+        if (ties) previewTies.set(preview, ties);
+        return { ...ch, last_message: preview };
       }),
       messagesByChannel: updateMessageInRecord(state.messagesByChannel, message.dm_channel_id, message),
     }));
   },
 
   handleDMMessageDelete: (data) => {
+    dmPages.remove(data.dm_channel_id, data.id);
+    updateDraftReply("dm", data.dm_channel_id, data.id, null);
     const channelId = data.dm_channel_id;
     const state = get();
     const channel = state.channels.find((ch) => ch.id === channelId);
@@ -178,6 +200,7 @@ export const createDMWsSlice: StateCreator<
   },
 
   handleDMReactionUpdate: (data) => {
+    dmPages.react(data.dm_channel_id, data.dm_message_id, data.reactions);
     set((state) => ({
       messagesByChannel: updateReactionInRecord(
         state.messagesByChannel, data.dm_channel_id, data.dm_message_id, data.reactions

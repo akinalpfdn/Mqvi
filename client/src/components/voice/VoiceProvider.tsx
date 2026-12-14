@@ -136,14 +136,15 @@ function VoiceProvider({ children }: VoiceProviderProps) {
 
   // SFrame worker runs off main thread. Created/terminated on passphrase toggle.
   // useMemo (not useRef+useEffect) so roomOptions can reference it in the same render pass.
+  const encryptionEnabled = !!e2eePassphrase;
   const e2eeWorker = useMemo(() => {
-    if (e2eePassphrase) {
+    if (encryptionEnabled) {
       return new Worker(
         new URL("livekit-client/e2ee-worker", import.meta.url)
       );
     }
     return null;
-  }, [!!e2eePassphrase]);
+  }, [encryptionEnabled]);
 
   // Terminate previous worker on passphrase change or unmount
   useEffect(() => {
@@ -287,7 +288,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
       }
       leaveVoiceChannel();
     },
-    [leaveVoiceChannel, rejoinBudget, t]
+    [isNativeVoice, leaveVoiceChannel, rejoinBudget, t]
   );
 
   /**

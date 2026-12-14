@@ -45,6 +45,7 @@ function SharedDialog({ mobile, mode, channelId, name, serverId, close }: Dialog
   const [owner] = useState(() => useAuthStore.getState().user?.id);
   const sameAccount = useAuthStore((s) => !!owner && owner === s.user?.id);
   const dm = useDMStore((s) => mode === "dm" ? s.channels.find((ch) => ch.id === channelId) : undefined);
+  const checkingBlocks = useBlockStore((s) => s.isLoading);
   const blocksReady = useBlockStore((s) => s.hasLoaded);
   const blocked = useBlockStore((s) => s.blockedUserIds);
   const denied = useChannelReadDenied(mode === "text" ? channelId : undefined, mode === "text" ? server : undefined);
@@ -90,7 +91,11 @@ function SharedDialog({ mobile, mode, channelId, name, serverId, close }: Dialog
       <h2 dir="auto">{name}</h2>
     </header>
     {allowed ? <SharedResults mode={mode} channelId={channelId} serverId={server} close={close} />
-      : <p role="alert">{t("sharedUnavailable")}</p>}
+      : <>
+        <p role="alert">{t("sharedUnavailable")}</p>
+        {sameAccount && !blocksReady && <button className="shared-retry" disabled={checkingBlocks}
+          onClick={() => void useBlockStore.getState().fetchBlocked()}>{t("errorRetry")}</button>}
+      </>}
   </section>;
 
   return mobile ? <div className="shared-page">

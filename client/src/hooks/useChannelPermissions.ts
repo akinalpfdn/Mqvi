@@ -18,14 +18,12 @@ import {
 export function useChannelPermissions(channelID: string | null) {
   const currentUser = useAuthStore((s) => s.user);
   const members = useActiveMembers();
-  const getOverrides = useChannelPermissionStore((s) => s.getOverrides);
+  const overrides = useChannelPermissionStore((s) => s.getOverrides(channelID ?? ""));
 
   const currentMember = useMemo(
     () => members.find((m) => m.id === currentUser?.id),
     [members, currentUser?.id]
   );
-
-  const overrides = channelID ? getOverrides(channelID) : [];
 
   const roleIds = useMemo(
     () => currentMember?.roles.map((r) => r.id) ?? [],

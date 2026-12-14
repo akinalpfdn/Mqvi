@@ -274,11 +274,12 @@ describe("phone conversation", () => {
   it("keeps a long press on the action sheet even if the finger moves before release", () => {
     vi.useFakeTimers();
     const setReplyingTo = vi.fn();
-    render(chat([message("hold")], { setReplyingTo }));
+    render(chat([message("hold"), ...Array.from({ length: 99 }, (_, i) => message(String(i)))], { setReplyingTo }));
+    expect(document.querySelectorAll(".mobile-msg-emoji-bar")).toHaveLength(0);
     const target = document.querySelector("#msg-hold .msg-text")!;
     fireEvent.touchStart(target, { touches: [{ clientX: 90, clientY: 100 }] });
     act(() => vi.advanceTimersByTime(520));
-    expect(document.querySelector(".mobile-bottom-sheet.open")).not.toBeNull();
+    expect(document.querySelectorAll(".mobile-msg-emoji-bar")).toHaveLength(1);
     fireEvent.touchMove(target, { touches: [{ clientX: 170, clientY: 100 }] });
     expect(fireEvent.touchEnd(target, { touches: [], cancelable: true })).toBe(false);
     expect(setReplyingTo).not.toHaveBeenCalled();
@@ -681,7 +682,7 @@ function DraftChat({ id, mode, send }: { id: string; mode: "channel" | "dm"; sen
 }
 
 describe("temporary voice conversation", () => {
-  const entry = { ...message("original"), channel_id: "voice", attachments: [] };
+  const entry = { ...message("original"), session_id: "42", channel_id: "voice", attachments: [] };
   const panel = (mobile: boolean) => (
     <ChatCommandActionsProvider value={{ sendPresenceUpdate: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }}>
       <VoiceChatPanel mobile={mobile} channelId="voice" channelName="Studio" onClose={vi.fn()} />
@@ -691,7 +692,7 @@ describe("temporary voice conversation", () => {
   beforeEach(() => {
     useVoiceStore.setState({ currentVoiceChannelId: "voice", _wsSend: vi.fn() });
     vi.spyOn(voiceApi, "listVoiceMessages").mockResolvedValue({
-      success: true, data: { messages: [entry], before: "", can_manage_messages: true },
+      success: true, data: { messages: [entry], before: "", can_manage_messages: true, session_id: "42" },
     });
   });
   afterEach(() => {
@@ -717,7 +718,7 @@ describe("temporary voice conversation", () => {
     expect(screen.getByText(file.name)).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Send"));
     await screen.findByText("sent");
-    expect(send).toHaveBeenCalledWith("voice", "", [file], expect.any(Object), "original");
+    expect(send).toHaveBeenCalledWith("voice", "", [file], expect.any(Object), "original", "42");
     expect(voiceApi.listVoiceMessages).toHaveBeenCalledTimes(1);
   });
 
@@ -769,6 +770,7 @@ describe("temporary voice conversation", () => {
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "earlier" } });
     expect(await screen.findByText("earlier", { selector: "mark" })).toBeInTheDocument();
     expect(document.querySelectorAll(".dm-search-hit")).toHaveLength(1);
+    expect(useVoiceMessageStore.getState().messagesByChannel.voice).toHaveLength(1);
     act(() => { handleBack(); });
     expect(screen.queryByRole("searchbox")).toBeNull();
     expect(screen.getByText("original")).toBeInTheDocument();

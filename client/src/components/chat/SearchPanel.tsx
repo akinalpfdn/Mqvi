@@ -56,8 +56,9 @@ function SearchPanel({ channelId, serverId, onClose, initialQuery = "", onSelect
   const useLocalSearch = (serverE2eeEnabled ?? true) && isE2EEReady;
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<SearchResult | null>(null);
+  const known = useBlockStore((s) => s.hasLoaded);
   const blockedUserIds = useBlockStore((s) => s.blockedUserIds);
-  const visibleResults = results?.messages.filter((m) => !blockedUserIds.includes(m.user_id)) ?? [];
+  const visibleResults = known ? results?.messages.filter((m) => !blockedUserIds.includes(m.user_id)) ?? [] : [];
   const [isSearching, setIsSearching] = useState(false);
   const [offset, setOffset] = useState(0);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -82,7 +83,9 @@ function SearchPanel({ channelId, serverId, onClose, initialQuery = "", onSelect
       // E2EE active — client-side IndexedDB search (server has NULL content)
       if (useLocalSearch && channelId) {
         try {
-          const cached = await searchCachedMessages(channelId, searchQuery.trim());
+          const matches = await searchCachedMessages(channelId, searchQuery.trim());
+          const { blockedUserIds, hasLoaded } = useBlockStore.getState();
+          const cached = matches.filter((m) => hasLoaded && m.senderId && !blockedUserIds.includes(m.senderId));
           // Simulate pagination (IndexedDB returns all results)
           const total = cached.length;
           const paged = cached
@@ -93,7 +96,7 @@ function SearchPanel({ channelId, serverId, onClose, initialQuery = "", onSelect
           const messages: Message[] = paged.map((c) => ({
             id: c.messageId,
             channel_id: c.channelId,
-            user_id: "",
+            user_id: c.senderId ?? "",
             content: c.content,
             created_at: new Date(c.timestamp).toISOString(),
             edited_at: null,
@@ -116,7 +119,7 @@ function SearchPanel({ channelId, serverId, onClose, initialQuery = "", onSelect
       }
 
       // Plaintext — server-side FTS5 search
-      if (!effectiveServerId) {
+      if (!effectiveServerId || selectServerE2EE(effectiveServerId)(useServerStore.getState()) !== false) {
         setResults({ messages: [], total_count: 0 });
         setIsSearching(false);
         return;
@@ -233,6 +236,8 @@ function SearchPanel({ channelId, serverId, onClose, initialQuery = "", onSelect
                   className="search-result-item"
                   onClick={() => onSelectResult?.(msg)}
                 >
+                  <button type="button" className="search-hit-target"
+                    aria-label={[displayName, msg.content || msg.created_at].join(" ")} />
                   <div className="search-result-header">
                     <UserAvatarButton user={msg.author} label={displayName}>
                       <Avatar

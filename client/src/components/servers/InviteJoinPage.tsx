@@ -13,7 +13,6 @@ import { useIsMobile, useIsTouch } from "../../hooks/useMediaQuery";
 import { useToastStore } from "../../stores/toastStore";
 import { resolveAssetUrl, publicAsset, isElectron } from "../../utils/constants";
 import { getInvitePreview, type InvitePreview } from "../../api/invites";
-import * as serversApi from "../../api/servers";
 import Avatar from "../shared/Avatar";
 
 function InviteJoinPage() {
@@ -58,37 +57,24 @@ function InviteJoinPage() {
     const button = event.currentTarget;
     setIsJoining(true);
 
-    const res = await serversApi.joinServer(code);
-    if (!button.isConnected) {
-      if (res.success && res.data?.server && !res.data.pending) {
-        useServerStore.getState().acceptMembership(res.data.server, false);
-      }
-      return;
-    }
-    if (res.success && res.data) {
-      // Approval-required server — the request was queued; stay on the pending screen.
-      if (res.data.pending) {
-        setJoinPending(true);
-        setIsJoining(false);
-        return;
-      }
-      const server = res.data.server;
-      if (server) {
-        useServerStore.getState().acceptMembership(server, !phone);
-        if (phone) openMobileServer(server.id);
-        addToast("success", t("serverJoined"));
-        navigate("/channels", { replace: true });
-      }
-    } else {
-      const err = res.error ?? "";
-      if (err.includes("already a member")) {
-        addToast("info", t("alreadyMember"));
-        navigate("/channels", { replace: true });
-      } else {
-        addToast("error", t("inviteExpired"));
-      }
-    }
+    const result = await useServerStore.getState().joinServer(code, false);
+    if (!button.isConnected) return;
     setIsJoining(false);
+    if (result.status === "pending") {
+      addToast("info", t("joinRequestSent"));
+      setJoinPending(true);
+    } else if (result.status === "joined") {
+      const { server } = result;
+      if (!phone) useServerStore.getState().acceptMembership(server, true);
+      if (phone) openMobileServer(server.id);
+      navigate("/channels", { replace: true });
+      addToast("success", t("serverJoined"));
+    } else if (result.reason === "member") {
+      addToast("info", t("alreadyMember"));
+      navigate("/channels", { replace: true });
+    } else if (result.reason !== "stale") {
+      addToast("error", t("inviteExpired"));
+    }
   }
 
   return (

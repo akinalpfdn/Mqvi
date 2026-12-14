@@ -201,6 +201,7 @@ export async function handleDMEvent(msg: WSMessage): Promise<boolean> {
         }
       }
       dmState.handleDMMessageDelete(dmDelData);
+      void keyStorage.removeCachedMessage(dmDelData.id).catch(() => console.warn("[dm] Failed to evict deleted message"));
       return true;
     }
 

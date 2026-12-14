@@ -238,7 +238,7 @@ function SoundUploadForm({ onClose }: Props) {
       setFile(selected);
       loadAudioMeta(selected);
     }
-  }, [name, loadAudioMeta, t]);
+  }, [name, loadAudioMeta, notifyRejected, t]);
 
   const handlePreview = () => {
     if (!objectUrl) return;

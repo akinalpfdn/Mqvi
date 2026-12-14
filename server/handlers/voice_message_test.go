@@ -40,7 +40,7 @@ func TestVoiceChatHTTP(t *testing.T) {
 	f.User("author")
 	signer := &testutil.MockFileURLSigner{}
 	chat := services.NewVoiceMessageService(repository.NewSQLiteVoiceMessageRepo(f.DB), activeVoiceRoom{}, &testutil.MockBroadcaster{}, signer, &testutil.MockFileDeleter{}, &testutil.MockChannelPermResolver{})
-	h := NewVoiceMessageHandler(chat, voiceUploads{}, signer, nil, 1024)
+	h := NewVoiceMessageHandler(chat, voiceUploads{}, nil, 1024)
 	request := func(method, path, contentType string, body io.Reader, handler http.HandlerFunc, want int) json.RawMessage {
 		t.Helper()
 		req := httptest.NewRequest(method, path, body)
@@ -60,6 +60,7 @@ func TestVoiceChatHTTP(t *testing.T) {
 		}
 		return resp.Data
 	}
+	request("POST", "/messages?session_id=2", "application/json", strings.NewReader(`{"content":"old"}`), h.Create, http.StatusConflict)
 	data := request("POST", "/messages", "application/json", strings.NewReader(`{"content":"original"}`), h.Create, http.StatusCreated)
 	var original models.VoiceMessage
 	if err := json.Unmarshal(data, &original); err != nil {
@@ -99,9 +100,10 @@ func TestVoiceChatHTTP(t *testing.T) {
 	}
 	data = request("GET", "/messages?view=session", "", nil, h.List, http.StatusOK)
 	var page struct {
+		Session  string                `json:"session_id"`
 		Messages []models.VoiceMessage `json:"messages"`
 	}
-	if err := json.Unmarshal(data, &page); err != nil || len(page.Messages) != 2 || len(page.Messages[1].Reactions) != 1 {
+	if err := json.Unmarshal(data, &page); err != nil || page.Session != "1" || len(page.Messages) != 2 || len(page.Messages[1].Reactions) != 1 {
 		t.Fatalf("session: %s %v", data, err)
 	}
 }

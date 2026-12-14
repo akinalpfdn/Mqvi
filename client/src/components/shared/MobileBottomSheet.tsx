@@ -40,7 +40,7 @@ function MobileBottomSheet({ isOpen, onClose, onBack = onClose, expanded, childr
         className={`mobile-bottom-sheet-backdrop${isOpen ? " open" : ""}`}
         onClick={onClose}
       />
-      <div ref={sheet} className={`mobile-bottom-sheet${expanded ? " expanded" : ""}${isOpen ? " open" : ""}`}>
+      <div ref={sheet} inert={!isOpen} aria-hidden={!isOpen} className={`mobile-bottom-sheet${expanded ? " expanded" : ""}${isOpen ? " open" : ""}`}>
         <div className="mobile-bottom-sheet-handle" />
         {children}
       </div>

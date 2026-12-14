@@ -2,6 +2,7 @@
  * Server Store — Multi-server state management.
  */
 
+import { useAuthStore } from "./authStore";
 import { create } from "zustand";
 import * as serversApi from "../api/servers";
 import { useMemberStore } from "./memberStore";
@@ -40,7 +41,7 @@ export function forgetLastServer(): void {
 export type JoinOutcome =
   | { status: "joined"; server: Server }
   | { status: "pending" }
-  | { status: "error" };
+  | { status: "error"; reason?: "member" | "stale" };
 
 type ServerState = {
   servers: ServerListItem[];
@@ -206,8 +207,13 @@ export const useServerStore = create<ServerState>((set, get) => ({
   },
 
   joinServer: async (inviteCode, activate = true) => {
-    const res = await serversApi.joinServer(inviteCode);
-    if (!res.success || !res.data) return { status: "error" };
+    const owner = useAuthStore.getState().user?.id;
+    const res = await serversApi.joinServer(inviteCode).catch(() => null);
+    if (owner !== useAuthStore.getState().user?.id) return { status: "error", reason: "stale" };
+    if (!res?.success || !res.data) {
+      return res?.error?.includes("already a member")
+        ? { status: "error", reason: "member" } : { status: "error" };
+    }
     // Approval-required server → a request was queued, no membership yet.
     if (res.data.pending) return { status: "pending" };
     const server = res.data.server;

@@ -103,12 +103,12 @@ function InboxRow({ channel, time, onOpen, onMenu }: InboxActions & { channel: D
   const tick = preview && (preview.id === delivered || (preview.id === latest?.id && latest.delivered));
   const important = !!unread && !channel.is_muted;
   return (
-    <button className="inbox-row" data-unread={important} onClick={() => onOpen(id, name)}
+    <div className="inbox-row" data-unread={important}
       onContextMenu={(event) => onMenu(event, channel)} {...longPress}>
       <UserAvatarButton user={user} label={name}>
         <Avatar name={name} avatarUrl={authorAvatarURL(user)} size={48} isCircle />
       </UserAvatarButton>
-      <span className="inbox-cell">
+      <button className="inbox-cell" type="button" onClick={() => onOpen(id, name)}>
         <span className="inbox-line">
           <strong dir="auto">{name}</strong>
           {time && <time dateTime={channel.last_message_at ?? undefined}>{time}</time>}
@@ -130,8 +130,8 @@ function InboxRow({ channel, time, onOpen, onMenu }: InboxActions & { channel: D
           </svg>}
           {unread > 0 && <span className="ch-tree-badge">{unread > 99 ? "99+" : unread}</span>}
         </span>
-      </span>
-    </button>
+      </button>
+    </div>
   );
 }
 
@@ -221,16 +221,16 @@ function NewChatPicker({ close }: { close: () => void }) {
       <InboxSearch query={query} onChange={setQuery} />
       {failed && <p role="alert">{t("openFailed")}</p>}
       {matches.map((friend) => (
-        <button className="inbox-row" key={friend.user_id} disabled={opening}
-          onClick={() => void open(friend.user_id, friend.display_name ?? friend.username, close)}>
+        <div className="inbox-row" key={friend.user_id}>
           <UserAvatarButton user={friendToUser(friend)} label={friend.display_name ?? friend.username}>
             <Avatar name={friend.display_name ?? friend.username} avatarUrl={friend.avatar_url} size={44} />
           </UserAvatarButton>
-          <span className="inbox-cell">
+          <button className="inbox-cell" type="button" disabled={opening}
+            onClick={() => void open(friend.user_id, friend.display_name ?? friend.username, close)}>
             <strong>{friend.display_name ?? friend.username}</strong>
             <span className="inbox-preview">@{friend.username}</span>
-          </span>
-        </button>
+          </button>
+        </div>
       ))}
       {!matches.length && <div className="fv-empty">{loading ? common("loading") : common("noResults")}</div>}
       {!friends.length && !loading && <button className="inbox-requests" onClick={() => {

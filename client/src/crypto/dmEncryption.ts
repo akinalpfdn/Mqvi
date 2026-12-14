@@ -262,7 +262,8 @@ export async function decryptDMMessage(
  * Successfully decrypted messages are cached to IndexedDB for client-side search.
  */
 export async function decryptDMMessages(
-  messages: DMMessage[]
+  messages: DMMessage[],
+  canCache: (id: string) => boolean = () => true
 ): Promise<DMMessage[]> {
   // Before init completes there are no keys to decrypt with, and an attempt is not free:
   // decryptMessage runs processPreKeyMessage first, which writes session and trusted-identity
@@ -343,7 +344,7 @@ export async function decryptDMMessages(
 
   // Batch cache write for performance
   if (toCache.length > 0) {
-    keyStorage.cacheDecryptedMessages(toCache).catch((err) => {
+    keyStorage.cacheDecryptedMessages(toCache.filter((m) => canCache(m.messageId))).catch((err) => {
       console.error("[dmEncryption] Failed to cache messages:", err);
     });
   }

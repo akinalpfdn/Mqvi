@@ -2,6 +2,7 @@
 import { create } from "zustand";
 import type { ChatMessage } from "../hooks/useChatContext";
 import { liveMessages } from "./shared/liveMessages";
+import { updateDraftReply } from "./shared/draftReply";
 import { useAuthStore } from "./authStore";
 import { draftKey, useMobileStore } from "./mobileStore";
 import { useVoiceStore } from "./voiceStore";
@@ -31,7 +32,9 @@ type Session = {
   canManage: boolean;
   loading?: Promise<boolean>;
   changes?: Change[];
-  identity: object;
+  identity: AbortController;
+  sessionId?: string;
+  ready?: boolean;
 };
 
 type VoiceMessageState = {
@@ -47,14 +50,6 @@ type VoiceMessageState = {
   edit: (id: string, messageId: string, content: string) => Promise<boolean>;
   del: (id: string, messageId: string) => Promise<boolean>;
 };
-
-function updateReply(id: string, messageId: string, reply: ChatMessage | null) {
-  const owner = useAuthStore.getState().user?.id;
-  if (!owner) return;
-  const key = draftKey(owner, "voice", id);
-  const mobile = useMobileStore.getState();
-  if (mobile.drafts[key]?.reply?.id === messageId) mobile.updateDraft(key, (draft) => ({ ...draft, reply }));
-}
 
 function merge(older: VoiceMessage[], newer: VoiceMessage[]) {
   const ids = new Set(newer.map((m) => m.id));
@@ -73,23 +68,31 @@ export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => {
     const previous = get().sessions[id];
     if (previous?.loading) return previous.loading;
     if (older && !previous?.before) return Promise.resolve(true);
-    const session = previous ?? { identity: {}, before: "", interactive: false, canManage: false };
+    const session: Session = previous ?? { identity: new AbortController(), before: "", interactive: false, canManage: false };
     const changes: Change[] = [];
-    const loading = api.listVoiceMessages(id, older ? session.before : "").then((res) => {
+    const loading = api.listVoiceMessages(id, older ? session.before : "", session.identity.signal).catch(() => null).then((res) => {
       const { sessions, messagesByChannel } = get();
       if (sessions[id]?.changes !== changes) return false;
-      if (!res.success || !res.data) {
+      if (!res?.success || !res.data) {
         set({ sessions: { ...sessions, [id]: session } });
         return false;
       }
       const page = res.data;
+      const sessionId = Array.isArray(page) ? undefined : page.session_id;
+      const replaced = session.ready && sessionId !== session.sessionId;
+      if (replaced) {
+        get().wipeChannel(id);
+        if (older) return get().load(id);
+      }
       const batch = Array.isArray(page) ? page : page.messages;
       const base = older ? merge(batch, messagesByChannel[id] ?? []) : batch;
-      const messages = changes.reduce((list, apply) => apply(list), base);
+      const merged = changes.reduce((list, apply) => apply(list), base);
+      const messages = sessionId ? merged.filter((m) => m.session_id === sessionId) : merged;
       set({
         messagesByChannel: { ...messagesByChannel, [id]: messages },
         sessions: { ...sessions, [id]: {
-          identity: session.identity, before: Array.isArray(page) ? "" : page.before,
+          identity: replaced ? new AbortController() : session.identity, sessionId, ready: true,
+          before: Array.isArray(page) ? "" : page.before,
           interactive: !Array.isArray(page),
           canManage: older ? session.canManage : !Array.isArray(page) && page.can_manage_messages,
         } },
@@ -105,11 +108,13 @@ export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => {
     sessions: {},
     load,
     append: (msg) => {
+      const session = get().sessions[msg.channel_id];
+      if (msg.session_id && (!session || (session.ready && session.sessionId !== msg.session_id))) return;
       liveMessages.add(voiceChatMessage(msg));
       change(msg.channel_id, (list) => list.some((m) => m.id === msg.id) ? list : [...list, msg]);
     },
     update: (msg) => {
-      updateReply(msg.channel_id, msg.id, voiceChatMessage(msg));
+      updateDraftReply("voice", msg.channel_id, msg.id, voiceChatMessage(msg));
       change(msg.channel_id, (list) => list.map((m) => {
         if (m.id === msg.id) return { ...msg, reactions: m.reactions ?? msg.reactions };
         return m.reply_to_id === msg.id ? { ...m, referenced_message: { id: msg.id, content: msg.content, author: msg.author } } : m;
@@ -118,7 +123,7 @@ export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => {
     react: (id, messageId, reactions) => change(id, (list) =>
       list.map((m) => m.id === messageId ? { ...m, reactions } : m)),
     remove: (id, messageId) => {
-      updateReply(id, messageId, null);
+      updateDraftReply("voice", id, messageId, null);
       change(id, (list) => list.filter((m) => m.id !== messageId)
         .map((m) => m.reply_to_id === messageId ? { ...m, referenced_message: null } : m));
     },
@@ -131,13 +136,26 @@ export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => {
       }
       const sessions = { ...get().sessions };
       const messagesByChannel = { ...get().messagesByChannel };
+      sessions[id]?.identity.abort();
       delete sessions[id];
       delete messagesByChannel[id];
       set({ sessions, messagesByChannel });
     },
     send: async (id, content, files, upload, replyToId) => {
-      const identity = get().sessions[id]?.identity;
-      const res = await api.sendVoiceMessage(id, content, files, upload, replyToId);
+      const current = get().sessions[id];
+      if (!current?.ready) return false;
+      const { identity, sessionId } = current;
+      const cancel = new AbortController();
+      const abort = () => cancel.abort();
+      const signals = [identity.signal, upload?.signal];
+      if (signals.some((signal) => signal?.aborted)) return false;
+      signals.forEach((signal) => signal?.addEventListener("abort", abort));
+      let res;
+      try {
+        res = await api.sendVoiceMessage(id, content, files, { ...upload, signal: cancel.signal }, replyToId, sessionId);
+      } finally {
+        signals.forEach((signal) => signal?.removeEventListener("abort", abort));
+      }
       if (!res.success || !res.data || identity !== get().sessions[id]?.identity) return false;
       get().append(res.data);
       return true;
@@ -159,14 +177,54 @@ export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => {
   };
 });
 
-/** Only a jump outside the loaded window or a session-wide search needs older pages. */
-export async function loadVoiceHistory(channelId: string, target?: string) {
+/** Search unread pages without feeding the conversation or keeping every matching attachment. */
+export async function searchVoiceHistory(
+  channelId: string, matches: (message: VoiceMessage) => boolean,
+  limit: number, offset: number, signal: AbortSignal,
+) {
+  const { sessions, messagesByChannel } = useVoiceMessageStore.getState();
+  const session = sessions[channelId];
+  if (!session?.ready || signal.aborted) return null;
+  const hits: VoiceMessage[] = [];
+  let count = 0;
+  function scan(batch: VoiceMessage[]) {
+    for (let i = batch.length - 1; i >= 0; i--) {
+      const item = batch[i];
+      if (!matches(item)) continue;
+      if (count++ >= offset && hits.length < limit) hits.push(item);
+    }
+  }
+  scan(messagesByChannel[channelId] ?? []);
+  let before = session.before;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const room = session.identity.signal;
+  room.addEventListener("abort", abort);
+  signal.addEventListener("abort", abort);
+  try {
+    while (before && !controller.signal.aborted) {
+      const res = await api.listVoiceMessages(channelId, before, controller.signal);
+      const page = res.data;
+      if (!res.success || !page || Array.isArray(page) || page.session_id !== session.sessionId ||
+        page.before === before || controller.signal.aborted) return null;
+      scan(page.messages);
+      before = page.before;
+    }
+    return controller.signal.aborted ? null : { messages: hits, total_count: count };
+  } finally {
+    room.removeEventListener("abort", abort);
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+/** A desktop jump may need older pages. */
+export async function loadVoiceHistory(channelId: string, target: string) {
   const get = useVoiceMessageStore.getState;
   const identity = get().sessions[channelId]?.identity;
   while (identity && get().sessions[channelId]?.identity === identity) {
-    if (target && get().messagesByChannel[channelId]?.some((m) => m.id === target)) return true;
+    if (get().messagesByChannel[channelId]?.some((m) => m.id === target)) return true;
     const { loading, before } = get().sessions[channelId];
-    if (!loading && !before) return !target;
+    if (!loading && !before) return false;
     if (!await (loading ?? get().load(channelId, true))) break;
   }
   return false;

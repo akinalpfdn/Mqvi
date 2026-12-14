@@ -515,6 +515,11 @@ export async function cacheDecryptedMessage(
   await db.put("messageCache", message);
 }
 
+export async function removeCachedMessage(id: string): Promise<void> {
+  const db = await getDB();
+  await db.delete("messageCache", id);
+}
+
 /**
  * Reads a single decrypted message by ID.
  *

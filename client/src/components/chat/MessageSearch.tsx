@@ -27,7 +27,7 @@ type Props = {
   onSelect: (id: string) => void;
   searchLocal?: (channelId: string, term: string) => Promise<CachedDecryptedMessage[]>;
   heldMessages?: (id: string) => Hit[] | undefined;
-  searchRemote: (term: string, limit: number, offset: number) => Promise<{ messages: Hit[]; total_count: number } | null>;
+  searchRemote: (term: string, limit: number, offset: number, signal: AbortSignal) => Promise<{ messages: Hit[]; total_count: number } | null>;
   blockedIds?: string[];
   formatContent?: (text: string) => string;
 };
@@ -54,6 +54,7 @@ export default function MessageSearch({
   useEffect(() => {
     if (!term || !available) return;
     let active = true;
+    const controller = new AbortController();
     async function load() {
       try {
         if (!owner || useAuthStore.getState().user?.id !== owner) return;
@@ -61,15 +62,18 @@ export default function MessageSearch({
           if (!searchLocal) return;
           const cached = await searchLocal(channelId, term);
           if (!active) return;
-          const held = heldMessages?.(channelId) ?? [];
-          const messages = cached.sort((a, b) => b.timestamp - a.timestamp)
-            .slice(offset, offset + LIMIT).map((c) => ({
-              id: c.messageId, content: c.content, created_at: new Date(c.timestamp).toISOString(),
-              author: held.find((m) => m.id === c.messageId)?.author,
-            }));
-          setResults({ messages, totalCount: cached.length });
+          const held = new Map(heldMessages?.(channelId)?.map((msg) => [msg.id, msg]));
+          const visible = cached.flatMap((c) => {
+            const original = held.get(c.messageId);
+            const sender = original?.user_id ?? original?.author?.id ?? c.senderId;
+            if (blockedIds && (!sender || blockedIds.includes(sender))) return [];
+            return [{ id: c.messageId, content: c.content, created_at: new Date(c.timestamp).toISOString(),
+              user_id: sender, author: original?.author, timestamp: c.timestamp }];
+          });
+          const messages = visible.sort((a, b) => b.timestamp - a.timestamp).slice(offset, offset + LIMIT);
+          setResults({ messages, totalCount: visible.length });
         } else {
-          const page = await searchRemote(term, LIMIT, offset);
+          const page = await searchRemote(term, LIMIT, offset, controller.signal);
           if (active) setResults(page ? { messages: page.messages, totalCount: page.total_count } : "error");
         }
       } catch {
@@ -77,8 +81,8 @@ export default function MessageSearch({
       }
     }
     const timer = setTimeout(load, DEBOUNCE_MS);
-    return () => { active = false; clearTimeout(timer); };
-  }, [available, encrypted, channelId, term, offset, searchRemote, searchLocal, heldMessages, owner]);
+    return () => { active = false; clearTimeout(timer); controller.abort(); };
+  }, [available, encrypted, channelId, term, offset, searchRemote, searchLocal, heldMessages, owner, blockedIds]);
 
   function change(value: string, pageOffset = 0) {
     if (term !== value.trim() || offset !== pageOffset) setResults(null);
@@ -111,11 +115,10 @@ export default function MessageSearch({
           const match = content.toLocaleLowerCase().indexOf(term.toLocaleLowerCase());
           const start = phone ? Math.max(0, match - 40) : 0;
           return (
-            <div key={msg.id} className="search-result-item dm-search-hit" role="button" tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); }
-              }}
+            <div key={msg.id} className="search-result-item dm-search-hit"
               onClick={() => { onSelect(msg.id); onClose(); }}>
+              <button type="button" className="search-hit-target"
+                aria-label={[name, content || msg.created_at].filter(Boolean).join(" ")} />
               <div className="search-result-header">
                 {msg.author && <UserAvatarButton user={msg.author} label={name}>
                   <Avatar name={name} avatarUrl={authorAvatarURL(msg.author)} size={phone ? 36 : 18} />
