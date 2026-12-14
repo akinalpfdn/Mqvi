@@ -1,4 +1,5 @@
 import { OpenMedia } from "../viewers/mediaContext";
+import PhotoThumbnail from "../viewers/PhotoThumbnail";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFileViewerStore, type FileViewerItem } from "../../stores/fileViewerStore";
 import { resolveAssetUrl } from "../../utils/constants";
@@ -52,7 +53,7 @@ export default function SharedAttachment({ file, media }: { file: SharedFile; me
         {failed ? <span>{name}</span> : video && !attachment.thumb_url
           ? <video src={resolveAssetUrl(attachment.file_url) + "#t=0.1"} muted playsInline preload="metadata"
             onError={() => setFailed(true)} />
-          : <img src={resolveAssetUrl(attachment.thumb_url ?? attachment.file_url)} alt="" loading="lazy"
+          : <PhotoThumbnail mediaId={attachment.id} src={resolveAssetUrl(attachment.thumb_url ?? attachment.file_url)} alt="" loading="lazy"
             onError={() => setFailed(true)} />}
         {video && <span className="attachment-play-badge" aria-hidden="true" />}
       </button> : <button className="msg-attachment-file" onClick={showOriginal}>

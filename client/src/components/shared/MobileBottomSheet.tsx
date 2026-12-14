@@ -10,6 +10,7 @@ type MobileBottomSheetProps = {
   onClose: () => void;
   onBack?: () => void;
   expanded?: boolean;
+  liftChat?: boolean;
   children: React.ReactNode;
 };
 
@@ -17,9 +18,10 @@ type MobileBottomSheetProps = {
 let openSheets = 0;
 let previousOverflow = "";
 
-function MobileBottomSheet({ isOpen, onClose, onBack = onClose, expanded, children }: MobileBottomSheetProps) {
-  useBackHandler(onBack, isOpen);
-  const { sheet, backdrop } = useSheetPull(isOpen, onClose);
+function MobileBottomSheet({ isOpen, onClose, onBack, expanded, liftChat, children }: MobileBottomSheetProps) {
+  const { sheet, backdrop, slideOut } = useSheetPull(isOpen, onClose, liftChat);
+  const dismiss = liftChat ? slideOut : onClose;
+  useBackHandler(onBack ?? dismiss, isOpen);
   // Body scroll lock
   useEffect(() => {
     if (isOpen) {
@@ -38,7 +40,7 @@ function MobileBottomSheet({ isOpen, onClose, onBack = onClose, expanded, childr
       <div
         ref={backdrop}
         className={`mobile-bottom-sheet-backdrop${isOpen ? " open" : ""}`}
-        onClick={onClose}
+        onClick={dismiss}
       />
       <div ref={sheet} inert={!isOpen} aria-hidden={!isOpen} className={`mobile-bottom-sheet${expanded ? " expanded" : ""}${isOpen ? " open" : ""}`}>
         <div className="mobile-bottom-sheet-handle" />

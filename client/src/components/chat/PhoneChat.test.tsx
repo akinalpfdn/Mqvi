@@ -365,6 +365,34 @@ describe("phone conversation", () => {
     expect(animate).toHaveBeenCalledTimes(1);
   });
 
+  it("switches the live action immediately on typing, clearing and attaching without losing focus", async () => {
+    const addFilesRef: ChatContextValue["addFilesRef"] = { current: null };
+    const sendMessage = vi.fn().mockResolvedValue(true);
+    render(chat([], { addFilesRef, sendMessage }, true));
+    const field = screen.getByRole("textbox");
+    field.focus();
+    const mic = "Hold to record a voice message";
+    const artwork = document.querySelector(".composer-primary .composer-swap");
+    expect(artwork).toHaveAttribute("aria-hidden", "true");
+    fireEvent.change(field, { target: { value: "a" } });
+    expect(screen.queryByRole("button", { name: mic })).toBeNull();
+    expect(artwork).toHaveAttribute("data-alternate", "true");
+    fireEvent.change(field, { target: { value: " " } });
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.getByRole("button", { name: mic })).toBeEnabled();
+    expect(artwork).toHaveAttribute("data-alternate", "false");
+    const file = new File(["test"], "note.txt", { type: "text/plain" });
+    act(() => addFilesRef.current?.([file]));
+    const send = screen.getByRole("button", { name: "Send" });
+    expect(artwork).toHaveAttribute("data-alternate", "true");
+    expect(fireEvent.pointerDown(send)).toBe(false);
+    await act(async () => { fireEvent.click(send); });
+    expect(sendMessage).toHaveBeenCalledWith("", [file], undefined, undefined);
+    expect(screen.getByRole("button", { name: mic })).toBeEnabled();
+    expect(artwork).toHaveAttribute("data-alternate", "false");
+    expect(field).toHaveFocus();
+  });
+
   it("moves GIFs out of attachments and keeps the same drawer through search and Back", async () => {
     vi.mocked(trendingGifs).mockResolvedValue({ success: false, error: "503" });
     render(chat([], {}, true));
@@ -372,13 +400,19 @@ describe("phone conversation", () => {
     const field = screen.getByRole("textbox");
     fireEvent.change(field, { target: { value: "hello\nworld" } });
     expect(screen.getByLabelText("Send")).toBeInTheDocument();
-    fireEvent.click(screen.getByTitle("Attach file"));
+    const attach = screen.getByTitle("Attach file");
+    fireEvent.click(attach);
+    expect(attach).toHaveAttribute("aria-expanded", "true");
     const slot = document.querySelector(".phone-composer .phone-picker-slot");
     expect(slot).toHaveAttribute("data-enter");
     expect(document.querySelector(".mobile-bottom-sheet.open")).toBeNull();
     expect(screen.queryByText("GIF")).toBeNull();
     expect(document.querySelectorAll(".phone-picker-content .mobile-bs-action")).toHaveLength(3);
-    fireEvent.click(screen.getByTitle("Emoji"));
+    const expression = screen.getByTitle("Emoji");
+    const icons = expression.querySelector(".composer-swap");
+    fireEvent.click(expression);
+    expect(attach).toHaveAttribute("aria-expanded", "false");
+    expect(icons).toHaveAttribute("data-alternate", "true");
     expect(screen.getAllByRole("tab")).toHaveLength(2);
     expect(screen.getByRole("tab", { name: "Emoji", selected: true })).toBeInTheDocument();
     expect(screen.queryByRole("searchbox")).toBeNull();
@@ -400,6 +434,8 @@ describe("phone conversation", () => {
     act(() => { handleBack(); });
     expect(slot).not.toBeInTheDocument();
     expect(drawer).not.toBeInTheDocument();
+    expect(icons).toHaveAttribute("data-alternate", "false");
+    expect(expression).toHaveAccessibleName("Emoji");
     expect(field).toHaveValue("hello\nworld");
   });
 
@@ -466,6 +502,60 @@ describe("phone conversation", () => {
     expect(handle).toBeInTheDocument();
     act(() => slide.onfinish!());
     expect(document.querySelector(".phone-picker-drawer, .phone-picker-slot")).toBeNull();
+  });
+
+  it("keeps the emoji slot through a slow keyboard handoff and releases it if the keyboard never appears", () => {
+    vi.useFakeTimers();
+    render(chat([], {}, true));
+    fireEvent.click(screen.getByTitle("Emoji"));
+    fireEvent.click(screen.getByTitle("Show keyboard"));
+    const slot = document.querySelector(".phone-picker-slot");
+    act(() => {
+      vi.advanceTimersByTime(190);
+      window.dispatchEvent(new CustomEvent("mqvikeyboard", { detail: { phase: "willShow", duration: 350 } }));
+      vi.advanceTimersByTime(200);
+      window.dispatchEvent(new CustomEvent("mqvikeyboardframe", { detail: 270, cancelable: true }));
+      vi.advanceTimersByTime(110);
+    });
+    expect(slot).toBeInTheDocument();
+    act(() => { window.dispatchEvent(new CustomEvent("mqvikeyboard", { detail: { phase: "didShow" } })); });
+    expect(slot).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Emoji"));
+    fireEvent.click(screen.getByTitle("Show keyboard"));
+    act(() => vi.advanceTimersByTime(400));
+    expect(document.querySelector(".phone-picker-slot")).toBeNull();
+  });
+
+  it("slides attachments and the pinned chat down together and cancels a stale close when reopened", () => {
+    render(<div className="chat-area">{chat([], {}, true)}</div>);
+    const toggle = screen.getByTitle("Attach file");
+    fireEvent.click(toggle);
+    const drawer = document.querySelector<HTMLElement>(".phone-picker-drawer")!;
+    const slot = document.querySelector<HTMLElement>(".phone-picker-slot")!;
+    Object.defineProperty(slot, "offsetHeight", { value: 300 });
+    const slide = { onfinish: null as (() => void) | null, cancel: vi.fn() };
+    const lift = { cancel: vi.fn() };
+    Object.defineProperty(drawer, "animate", { value: vi.fn().mockReturnValue(slide) });
+    animate.mockReturnValue(lift);
+    try {
+      fireEvent.click(toggle);
+      expect(drawer).toBeInTheDocument();
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(animate.mock.contexts).toContain(document.querySelector(".phone-composer"));
+      expect(animate.mock.contexts).toContain(document.querySelector(".phone-bubbles"));
+      const stale = slide.onfinish!;
+      fireEvent.click(toggle);
+      expect(slide.cancel).toHaveBeenCalledOnce();
+      expect(lift.cancel).toHaveBeenCalled();
+      act(() => stale());
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      expect(slot.style.display).toBe("");
+      fireEvent.click(toggle);
+      act(() => slide.onfinish!());
+      expect(document.querySelector(".phone-picker-slot, .phone-picker-drawer")).toBeNull();
+    } finally {
+      animate.mockReset();
+    }
   });
 
   it("exchanges the Android keyboard for the picker, keeps the caret and reuses the measured inset", async () => {
@@ -647,6 +737,30 @@ describe("Electron message bubbles", () => {
     // Even the narrow-window media query above must not switch a mouse to long press.
     vi.stubGlobal("electronAPI", { platform: "darwin" });
     useUIStore.setState({ singleConversation: false });
+  });
+
+  it("shows the encrypted voice preview before downloading audio and honors a pre-play seek", async () => {
+    const decrypt = vi.spyOn(fileEncryption, "decryptFile").mockResolvedValue(new File([], "voice.webm"));
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = () => "blob:note";
+      static revokeObjectURL = vi.fn();
+    });
+    render(chat([message("note", {
+      encryption_version: 1, content: null,
+      attachments: [{ id: "clip", dm_message_id: "note", file_url: "/clip", filename: "enc",
+        mime_type: "application/octet-stream", file_size: 200 }],
+      e2ee_file_keys: [{ filename: "voice.webm", originalSize: 100, mimeType: "audio/webm",
+        key: "k", iv: "iv", digest: "d", waveform: { durationMs: 5000, peaks: Array(40).fill(60) } }],
+    })]));
+    expect(document.querySelector(".electron-bubbles .voice-wave")).toBeInTheDocument();
+    expect(screen.getByText("0:05")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "2.5" } });
+    expect(decrypt).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByLabelText("Play audio")); });
+    expect(decrypt).toHaveBeenCalledOnce();
+    expect(play).toHaveBeenCalledOnce();
+    expect(document.querySelector("audio")?.currentTime).toBe(2.5);
   });
 
   it.each(["dm", "channel", "voice"] as const)("keeps hover and right-click actions for %s", (mode) => {
@@ -846,4 +960,56 @@ it("expires desktop highlights after the jump request is consumed", () => {
   expect(row).toHaveClass("msg-highlight");
   act(() => vi.advanceTimersByTime(2000));
   expect(row).not.toHaveClass("msg-highlight");
+});
+
+it("confirms deletion inside the message sheet and cancels the first back without deleting", async () => {
+  vi.useFakeTimers();
+  const deleteMessage = vi.fn().mockResolvedValue(true);
+  render(chat([message("mine", { user_id: me.id, author: me })], { deleteMessage }));
+  const target = document.querySelector("#msg-mine .msg-text")!;
+  fireEvent.touchStart(target, { touches: [{ clientX: 90, clientY: 100 }] });
+  act(() => vi.advanceTimersByTime(520));
+  const ask = screen.getByTitle("Delete Message");
+  fireEvent.click(ask);
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  act(() => { handleBack(); });
+  expect(ask).toHaveFocus();
+  expect(deleteMessage).not.toHaveBeenCalled();
+  fireEvent.click(ask);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Delete" })); });
+  expect(deleteMessage).toHaveBeenCalledExactlyOnceWith("mine");
+  expect(ask).not.toBeInTheDocument();
+});
+
+it("does not burst stored reactions or changes made by other users", () => {
+  const row = (users: string[]) => chat([message("hello", {
+    reactions: [{ emoji: "👍", count: users.length, users }],
+  })]);
+  const { rerender } = render(row(["other"]));
+  const button = document.querySelector(".msg-reaction-btn")!;
+  expect(button).not.toHaveAttribute("data-burst");
+  rerender(row(["other", "someone"]));
+  expect(button).not.toHaveAttribute("data-burst");
+  rerender(row(["other", "someone", "me"]));
+  expect(button).toHaveAttribute("data-burst", "add");
+  expect(button).toHaveAttribute("aria-pressed", "true");
+  rerender(row(["other", "someone"]));
+  expect(button).toHaveAttribute("data-burst", "remove");
+});
+
+it("releases only removed previews and keeps the remaining thumbnail mounted", () => {
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = (file: File) => "blob:" + file.name;
+    static revokeObjectURL = revoke;
+  });
+  const addFilesRef: ChatContextValue["addFilesRef"] = { current: null };
+  const { unmount } = render(chat([], { addFilesRef }, true));
+  act(() => addFilesRef.current?.(["a", "b"].map((id) => new File(["image"], id, { type: "image/png" }))));
+  const second = screen.getByAltText("b");
+  fireEvent.click(document.querySelector(".file-preview-remove")!);
+  expect(screen.getByAltText("b")).toBe(second);
+  expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:a");
+  unmount();
+  expect(revoke).toHaveBeenLastCalledWith("blob:b");
 });

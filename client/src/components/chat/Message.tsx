@@ -122,7 +122,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
   const startEdit = () => setIsEditing(true);
   const [pickerSource, setPickerSource] = useState<"bar" | "hover" | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
-  const [profileTarget, setProfileTarget] = useState<{ user: User; top: number; left: number } | null>(null);
+  const [profileTarget, setProfileTarget] = useState<{ user: User; top: number; left: number; source?: HTMLElement } | null>(null);
 
   const isOwner = currentUser?.id === message.user_id;
   // Report: other users' messages only; a deleted author has nothing left to eject.
@@ -171,7 +171,10 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
       confirmLabel: t("deleteMessage"),
       danger: true,
     });
-    if (!ok) return;
+    if (ok) await deleteConfirmed();
+  }
+
+  async function deleteConfirmed() {
     if (!await deleteMessage(message.id).catch(() => false)) {
       useToastStore.getState().addToast("error", t("deleteMessageFailed"));
     }
@@ -205,21 +208,25 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
   }
 
   /** Open the author's profile card, anchored to the clicked avatar */
-  function openProfileCard(e: React.MouseEvent) {
+  function openProfileCard(e: React.MouseEvent<HTMLButtonElement>) {
     // A deleted account keeps its old name and avatar on the row; the card would show them.
     if (!message.author || isAuthorDeleted) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    setProfileTarget({ user: message.author, top: rect.top, left: rect.right + 8 });
+    setProfileTarget({ source: e.currentTarget, user: message.author, top: rect.top, left: rect.right + 8 });
+  }
+
+  function copy(text: string) {
+    return copyToClipboard(text).catch(() => useToastStore.getState().addToast("error", t("servers:inviteCopyFailed")));
   }
 
   const menu = {
     isPinned,
     onReply: supportsRepliesAndReactions && canSend ? handleReply : undefined,
     onReaction: supportsRepliesAndReactions ? handleReaction : undefined,
-    onCopy: message.content ? () => copyToClipboard(message.content ?? "") : undefined,
+    onCopy: message.content ? () => copy(message.content ?? "") : undefined,
     onPinToggle: supportsPins && canManageMessages ? handlePinToggle : undefined,
     onEdit: isOwner ? startEdit : undefined,
-    onDelete: isOwner || canManageMessages ? handleDelete : undefined,
+    onDelete: isOwner || canManageMessages ? deleteConfirmed : undefined,
     onReport: canReport ? () => setReportOpen(true) : undefined,
   };
 
@@ -234,7 +241,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
       label: isPinned ? t("unpinMessage") : t("pinMessage"), onClick: menu.onPinToggle, separator: true,
     });
     if (menu.onEdit) items.push({ label: t("editMessage"), onClick: menu.onEdit, separator: !menu.onPinToggle });
-    if (menu.onDelete) items.push({ label: t("deleteMessage"), onClick: menu.onDelete, danger: true });
+    if (menu.onDelete) items.push({ label: t("deleteMessage"), onClick: handleDelete, danger: true });
     if (menu.onReport) items.push({
       label: t("reportMessage"), onClick: menu.onReport, danger: true, separator: true,
     });
@@ -242,7 +249,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
     // Copy ID — everyone (debug/power user)
     items.push({
       label: t("copyId"),
-      onClick: () => copyToClipboard(message.id),
+      onClick: () => copy(message.id),
       separator: true,
     });
 
@@ -494,7 +501,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
           )}
 
           {/* Attachments */}
-          {!locked && <MessageAttachments openMedia={pending ? null : openMedia} message={message} phone={!!bubbleTime} stamp={media ? stamp : null} />}
+          {!locked && !!message.attachments?.length && <MessageAttachments pending={!!pending} openMedia={pending ? null : openMedia} message={message} phone={!!bubbleTime} stamp={media ? stamp : null} />}
           {!media && !!message.attachments?.length && stamp}
 
           {pending && <PendingMessageStatus pending={pending} />}
@@ -549,6 +556,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
       {profileTarget && (
         <MemberCard
           member={member}
+          source={profileTarget.source}
           user={profileTarget.user}
           position={{ top: profileTarget.top, left: profileTarget.left }}
           onClose={() => setProfileTarget(null)}

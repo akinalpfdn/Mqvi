@@ -269,6 +269,7 @@ function UserBar({
       {ownCardPos && (
         <MemberCard
           user={user}
+          source={userRowRef}
           position={ownCardPos}
           onClose={() => setOwnCardPos(null)}
         />

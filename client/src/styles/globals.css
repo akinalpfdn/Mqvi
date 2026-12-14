@@ -877,6 +877,28 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .msg-reaction-emoji { font-size:14px;line-height:1; }
 .msg-reaction-count { font-size:13px;color:var(--t1);font-family:var(--f-m);min-width:8px;text-align:center; }
 .msg-reaction-btn.active .msg-reaction-count { color:var(--primary); }
+@media (prefers-reduced-motion: no-preference) {
+  .msg-reaction-btn[data-burst] { position: relative; }
+  .msg-reaction-btn[data-burst]::before, .msg-reaction-btn[data-burst="add"]::after {
+    content: ""; position: absolute; pointer-events: none; border-radius: 50%;
+  }
+  .msg-reaction-btn[data-burst]::before {
+    inset: 0; border-radius: inherit; border: 1px solid var(--primary);
+    animation: reaction-ring .47s ease-out both;
+  }
+  .msg-reaction-btn[data-burst="add"]::after {
+    left: 50%; top: 50%; width: 3px; height: 3px; color: var(--primary);
+    box-shadow: 18px 0, 11px 10px, -5px 12px, -17px 5px, -17px -5px, -5px -12px, 11px -10px;
+    animation: reaction-sparks .42s ease-out both;
+  }
+  .msg-reaction-btn[data-burst] .msg-reaction-emoji { animation: reaction-pop .35s ease; }
+  .msg-reaction-btn[data-burst] .msg-reaction-count { animation: reaction-count .24s ease-out; }
+  .msg-reaction-btn[data-burst="remove"] .msg-reaction-count { --count-start: -8px; }
+}
+@keyframes reaction-ring { from { opacity: .8; } to { opacity: 0; scale: 1.7; } }
+@keyframes reaction-pop { 45% { scale: 1.24; } }
+@keyframes reaction-count { from { translate: 0 var(--count-start, 8px); opacity: 0; } }
+@keyframes reaction-sparks { from { scale: .7; opacity: 0; } 35% { opacity: 1; } to { scale: 1.9; opacity: 0; } }
 .msg-reaction-add-wrap { position:relative; }
 .msg-reaction-add { width:24px;height:24px;border-radius:999px;border:1px solid var(--b1);background:var(--bg-3);color:var(--t2);cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:14px;transition:all .1s;opacity:0; }
 .msg:hover .msg-reaction-add { opacity:1; }
@@ -1038,7 +1060,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .input-area { padding:0;flex-shrink:0;position:relative;z-index:2; }
 
 /* Reply bar (above input — preview of replied message) */
-.reply-bar { display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--bg-3);border-radius:8px 8px 0 0;border:1px solid var(--b1);border-bottom:none;margin-bottom:-1px; }
+.reply-bar { position:relative;display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--bg-3);border-radius:8px 8px 0 0;border:1px solid var(--b1);border-bottom:none;margin-bottom:-1px; }
 .reply-bar-icon { color:var(--t2);flex-shrink:0; }
 .reply-bar-user { font-size:13px;font-weight:600;color:var(--t0);white-space:nowrap; }
 .reply-bar-text { font-size:13px;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0; }
@@ -1057,12 +1079,20 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   background:var(--bg-4);border-radius:3px;overflow:hidden;
 }
 .upload-progress-fill {
-  display:block;height:100%;width:var(--upload-pct,0%);
+  display:block;height:100%;transform-origin:left center;
   background:var(--primary);border-radius:3px;
-  transition:width .15s linear;
 }
+.upload-progress-fill:not(.indeterminate) { transform:scaleX(var(--upload-ratio, 0)); }
+@media (prefers-reduced-motion: no-preference) {
+  .upload-progress-fill:not(.indeterminate) { transition:transform .18s ease-out; }
+  .upload-progress { animation: upload-arrive .21s ease-out; }
+}
+@keyframes upload-arrive { from { opacity: 0; translate: 0 8px; } }
 /* No computable total — sweep instead of reporting a percentage we'd be inventing. */
 .upload-progress-fill.indeterminate { width:35%;animation:upload-sweep 1.1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .upload-progress-fill.indeterminate { animation:none; width:100%; opacity:.45; }
+}
 @keyframes upload-sweep { from { transform:translateX(-100%); } to { transform:translateX(340%); } }
 /* May shrink and ellipsize: on a narrow phone the byte readout plus the cancel button would
    otherwise push the row wider than the composer. */
@@ -2585,7 +2615,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* ═══════════════════════════════════════
    TOAST NOTIFICATIONS
    ═══════════════════════════════════════ */
-.toast-container { position:fixed;bottom:24px;right:24px;z-index:10001;display:flex;flex-direction:column-reverse;gap:8px; }
+.toast-container { position:fixed;bottom:24px;right:24px;z-index:10001;display:flex;flex-direction:column-reverse;gap:8px;pointer-events:none; }
+.toast-container > * { pointer-events:auto; }
 .toast { width:360px;background:var(--bg-3);border:1px solid var(--b1);border-radius:10px;padding:12px 14px;box-shadow:0 8px 32px rgba(0,0,0,0.4);display:flex;align-items:flex-start;gap:10px;animation:vpIn .3s cubic-bezier(.22,1,.36,1); }
 .toast-icon { width:20px;height:20px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:14px; }
 .toast-success .toast-icon { color:var(--green); }
@@ -2601,10 +2632,34 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .stream-focus-hint-actions { display:flex;align-items:center;gap:12px;margin-top:10px; }
 .stream-focus-hint-never { padding:5px 0;border:none;background:transparent;color:var(--t2);font-size:13px;cursor:pointer; }
 .stream-focus-hint-never:hover { color:var(--t0);text-decoration:underline; }
-.toast-border-success { border-left:3px solid var(--green); }
-.toast-border-error { border-left:3px solid var(--red); }
-.toast-border-warning { border-left:3px solid var(--primary); }
-.toast-border-info { border-left:3px solid var(--teal); }
+.toast-capsule {
+  align-items:center;
+  align-self:flex-end;
+  width:fit-content;
+  max-width:min(360px, 100vw - 32px);
+  padding:4px 5px 4px 16px;
+  border-radius:27px;
+  background:var(--panel-bg);
+  border-color:var(--panel-border);
+  backdrop-filter:var(--panel-backdrop);
+  -webkit-backdrop-filter:var(--panel-backdrop);
+  box-shadow:var(--panel-inset),var(--panel-shadow);
+  touch-action:pan-x pinch-zoom;
+  user-select:none;
+  animation:toast-rise .42s cubic-bezier(.2,.75,.2,1);
+  transition:translate .18s ease-out;
+}
+.toast-capsule[data-dragging] { transition:none; }
+.toast-capsule .toast-message { color:var(--t0); overflow-wrap:anywhere; min-width:0; padding-block:6px; animation:toast-text .38s; }
+.toast-capsule .toast-close { width:var(--mobile-touch-target); height:var(--mobile-touch-target); border-radius:50%; color:var(--t1); }
+.toast-capsule.toast-exiting { animation:toast-drop .3s ease-in forwards; pointer-events:none; }
+@keyframes toast-rise { from { opacity:0; transform:translateY(84px) scale(.58); } }
+@keyframes toast-text { 0%, 45% { opacity:0; } }
+@keyframes toast-drop { to { opacity:0; transform:translateY(90px); } }
+@media (prefers-reduced-motion: reduce) {
+  .toast.toast-capsule, .toast-capsule .toast-message { animation:none; transition:none; }
+  .toast-capsule.toast-exiting { visibility:hidden; }
+}
 
 /* ═══════════════════════════════════════
    MODAL (Generic)
@@ -3227,16 +3282,46 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .invite-card { display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 14px;margin:4px 0;border:1px solid var(--panel-border);border-radius:var(--panel-radius);background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);box-shadow:var(--panel-inset);max-width:360px; }
 .invite-card-icon { display:flex;align-items:center;flex-shrink:0; }
 .invite-card-img { width:36px;height:36px;border-radius:8px;object-fit:cover; }
-.invite-card-info { display:flex;flex-direction:column;min-width:0;flex:1 1 150px;gap:2px; }
+.invite-card-info { display:flex;flex-direction:column;min-width:0;flex:1 1 84px;gap:2px; }
 .invite-card-name { font-size:14px;font-weight:600;color:var(--t0);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .invite-card-meta { font-size:13px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
-.invite-card-btn { padding:6px 14px;border:none;border-radius:6px;background:var(--primary);color:var(--text-white, #fff);font-size:13px;font-weight:600;cursor:pointer;flex-shrink:0;transition:opacity .1s; }
+.invite-card-btn {
+  width: 92px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border: none;
+  border-radius: 999px;
+  background: var(--primary) padding-box;
+  color: var(--t0);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity .1s;
+}
 .invite-card-btn:hover:not(:disabled) { opacity:.9; }
 .invite-card-btn:disabled { opacity:.5;cursor:default; }
-.invite-card-actions { display:flex;align-items:center;gap:8px;flex-shrink:0; }
-.invite-card-copy { display:flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--panel-border);border-radius:6px;background:transparent;color:var(--t1);font-size:13px;font-weight:600;cursor:pointer;flex-shrink:0;transition:background .1s,border-color .1s; }
-.invite-card-copy:hover { background:var(--bg-h);border-color:var(--primary-m); }
-.invite-card-copy svg { width:15px;height:15px;flex-shrink:0; }
+.invite-card-actions { display:flex;max-width:100%;min-width:0;margin-inline-start:auto; }
+.invite-card-copy {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--t1);
+  cursor: pointer;
+}
+.invite-card-copy:hover { color: var(--primary); }
+.invite-card-copy svg { width: 18px; height: 18px; }
+.phone-bubbles .invite-card-actions { min-height:var(--mobile-touch-target); }
+.phone-bubbles .invite-card-copy { width:var(--mobile-touch-target); }
+/* Keep the full touch target around the slim pill. */
+.phone-bubbles .invite-card-btn { width: 104px; border: 6px solid transparent; }
 
 /* ═══════════════════════════════════════
    INVITE JOIN PAGE — /invite/:code
@@ -3700,8 +3785,17 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 }
 /* Profile cards mount already open, so there is no closed frame to transition from. */
 @media (prefers-reduced-motion: no-preference) {
-  .mobile-bottom-sheet.expanded.open { animation: sheet-enter .3s cubic-bezier(.4, 0, .2, 1); }
+  .mobile-bottom-sheet.open { animation: sheet-enter .3s cubic-bezier(.2,.75,.2,1); }
+  .mobile-bottom-sheet-backdrop.open:not([data-dragging]) { animation: sheet-dim .22s ease-out; }
+  .mobile-bottom-sheet.open .mobile-bs-actions-list > * { animation: sheet-action .32s ease-out backwards; }
+  .mobile-bottom-sheet.open .mobile-bs-actions-list > :nth-child(n+2) { --sheet-offset: 20px; }
+  .mobile-bottom-sheet.open .mobile-bs-actions-list > :nth-child(n+3) { --sheet-offset: 30px; }
+  .mobile-bottom-sheet.open .mobile-bs-actions-list > :nth-child(n+4) { --sheet-offset: 40px; }
+  .phone-page[data-sheet-depth] { will-change: translate, scale; }
+  .phone-page[data-sheet-depth]:not([data-pulling]) { transition: translate .23s ease-out, scale .23s ease-out; }
 }
+@keyframes sheet-dim { from { opacity: 0; } }
+@keyframes sheet-action { from { translate: 0 var(--sheet-offset, 10px); opacity: 0; } }
 @keyframes sheet-enter { from { transform: translateY(100%); } to { transform: translateY(0); } }
 .mobile-bottom-sheet.expanded .mobile-bs-action { min-height: var(--mobile-touch-target); }
 .mobile-bottom-sheet.expanded .mobile-bs-action:disabled { opacity: .4; cursor: default; }
@@ -3984,6 +4078,15 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   justify-content: center;
   transition: background 0.1s;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-bottom-sheet.open .mobile-msg-emoji-btn {
+    animation: quick-reaction .32s cubic-bezier(.2,.86,.34,1.22) var(--stagger) backwards;
+  }
+}
+@keyframes quick-reaction {
+  from { translate: var(--spread) 19px; scale: .35; opacity: 0; }
+  65% { opacity: 1; }
+}
 .mobile-msg-emoji-btn:active { background: var(--bg-5); }
 
 .mobile-bs-actions-list {
@@ -4265,11 +4368,12 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
     left: 8px !important;
     right: 8px !important;
     /* var(), not env(): env() is 0 in Android WebView (see MainActivity inset injection). */
-    bottom: max(8px, var(--safe-area-inset-bottom)) !important;
+    bottom: calc(8px + max(var(--keyboard-bottom), var(--safe-area-inset-bottom))) !important;
   }
   .toast {
     max-width: 100%;
   }
+  .toast-capsule { align-self:center; }
 
   /* ─── Context Menu → Centered Bottom ─── */
   .ctx-menu {
@@ -5391,3 +5495,43 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .guide-spot-next { height:30px;padding:0 14px;border:none;border-radius:6px;background:var(--primary);color:#fff;font-size:13px;font-weight:600;cursor:pointer; }
 .guide-spot-next:hover { background:var(--primary-h); }
 
+
+.avatar.profile-flight {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 52;
+  pointer-events: none;
+  transform-origin: top left;
+}
+.avatar.profile-in-transit { visibility: hidden; }
+
+.msg-delete > button[hidden] { display: none; }
+.msg-delete-choice { display: flex; gap: 6px; }
+.msg-delete-choice button,
+.msg-hover-actions .msg-delete-choice button {
+  flex: 1;
+  min-height: var(--mobile-touch-target);
+  padding-inline: 12px;
+  background: var(--bg-h);
+  border: 0;
+  border-radius: 999px;
+  color: var(--t0);
+  font: inherit;
+  cursor: pointer;
+}
+.mobile-bs-actions-list .msg-delete-choice { margin-inline: 16px; gap: 10px; }
+.msg-delete-choice button:last-child { background: var(--danger); color: var(--t0); }
+.msg-delete-choice button:last-child:active { background: var(--red-hover); }
+.msg-hover-actions .msg-delete-choice button { min-height: 24px; width: auto; font-size: 13px; }
+.msg-hover-actions:has(.msg-delete[data-asking="true"]) { pointer-events: auto; opacity: 1; }
+.msg-hover-actions:has(.msg-delete[data-asking="true"]) > :not(.msg-delete) { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .msg-delete-choice button { animation: confirm-expand .25s cubic-bezier(.2,.8,.3,1.15); }
+}
+@keyframes confirm-expand { from { scale: .28; opacity: 0; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ch-tree-server-group { transition: opacity .16s, scale .17s, rotate .17s; }
+  .ch-tree-server-group.srv-dragging { scale: .955; rotate: -2deg; opacity: .7; }
+  .ch-tree-section-body:has(> .srv-dragging) > .ch-tree-server-group:not(.srv-dragging) { opacity: .82; }
+}

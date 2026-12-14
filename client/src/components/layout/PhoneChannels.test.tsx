@@ -19,6 +19,8 @@ import { Permissions } from "../../utils/permissions";
 import { handleBack } from "../../utils/backStack";
 import type { CategoryWithChannels, MemberWithRoles, Message, Server, User, VoiceState } from "../../types";
 import ChannelTree from "./ChannelTree";
+import OngoingCallBar from "./OngoingCallBar";
+import { useCallMotion } from "./useCallMotion";
 import MemberList from "./MemberList";
 import InviteCard from "../chat/InviteCard";
 import { usePhoneChannelAccess } from "../../hooks/usePhoneChannelAccess";
@@ -126,6 +128,45 @@ it("lets members view participants without joining and admits a single explicit 
   expect(active()).toBeTruthy();
 });
 
+function VoiceEntry() {
+  const tab = useUIStore((s) => {
+    const panel = s.panels[s.activePanelId];
+    return panel.tabs.find((t) => t.id === panel.activeTabId);
+  });
+  const { stack, enteringRoom, enterRoom } = useCallMotion(tab);
+  return <>
+    <OngoingCallBar enteringRoom={enteringRoom} onToggleMute={vi.fn()} onDisconnect={vi.fn()} />
+    <div data-testid="stack" ref={stack}>
+      <ChannelTree serversOnly onJoinVoice={join} onVoiceEntry={enterRoom} />
+    </div>
+  </>;
+}
+
+it.each([true, false])("reserves the call bar until entry settles (stay on server: %s)", async (stay) => {
+  roster(base | Permissions.ConnectVoice);
+  let finish!: () => void;
+  join.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+  render(<VoiceEntry />);
+  const stack = screen.getByTestId("stack");
+  const row = screen.getByText("Lounge").closest("button")!;
+  vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 200, 300, 60));
+  vi.spyOn(stack, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 10, 360, 700));
+  fireEvent.click(row);
+  act(() => useVoiceStore.setState({ currentVoiceChannelId: "voice", voiceJoinAcked: false }));
+  expect(document.querySelector(".ongoing-call-bar")).toBeNull();
+  if (!stay) act(() => useMobileStore.setState({ serverPageId: null }));
+  await act(async () => finish());
+  if (stay) {
+    expect(stack.dataset.callMotion).toBe("restore");
+    expect(stack.style.getPropertyValue("--call-origin")).toBe("170px 220px");
+    expect(document.querySelector(".ongoing-call-bar")).toBeNull();
+    act(() => useUIStore.getState().backFromMobileTab(active()!));
+  }
+  expect(active()).toBeNull();
+  expect(stack.style.getPropertyValue("--call-origin")).toBe("");
+  expect(document.querySelector(".ongoing-call-bar")).toBeInTheDocument();
+});
+
 it("offers scoped moderator actions and removes them after a demotion", () => {
   roster(base | Permissions.ManageChannels);
   mount();
@@ -180,7 +221,8 @@ it("routes an accepted in-chat invite to its own server with no channel selected
     pending: false, server: { id: "new", name: "New" } as Server,
   } });
   render(<InviteCard code="invite" />);
-  const join = await screen.findByText("Join Server");
+  const join = await screen.findByRole("button", { name: "Join" });
+  expect(screen.getByRole("button", { name: "Copy Invite Link" }).textContent).toBe("");
   await act(async () => { fireEvent.click(join); });
   expect(useMobileStore.getState().serverPageId).toBe("new");
   expect(active()).toBeNull();

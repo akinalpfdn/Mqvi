@@ -43,6 +43,27 @@ export type JoinOutcome =
   | { status: "pending" }
   | { status: "error"; reason?: "member" | "stale" };
 
+type OrderRequest = {
+  token: symbol;
+  desired: string[];
+  confirmed: string[];
+};
+
+// A reorder response owns positions only. Never resurrect a departed server or
+// overwrite newer names, permissions or encryption flags with a stale HTTP row.
+function ordered(servers: ServerListItem[], ids: string[]) {
+  const rank = new Map(ids.map((id, i) => [id, i]));
+  return [...servers].sort((a, b) => (rank.get(a.id) ?? ids.length) - (rank.get(b.id) ?? ids.length));
+}
+
+function listSnapshot(servers: ServerListItem[], pending: OrderRequest | null) {
+  if (!pending) return { servers };
+  return {
+    servers: ordered(servers, pending.desired),
+    orderRequest: { ...pending, confirmed: servers.map((s) => s.id) },
+  };
+}
+
 type ServerState = {
   servers: ServerListItem[];
   /** All server-scoped stores depend on this */
@@ -63,6 +84,7 @@ type ServerState = {
   joinServer: (inviteCode: string, activate?: boolean) => Promise<JoinOutcome>;
   leaveServer: (serverId: string) => Promise<boolean>;
   deleteServer: (serverId: string) => Promise<boolean>;
+  orderRequest: OrderRequest | null;
   reorderServers: (items: { id: string; position: number }[]) => Promise<boolean>;
 
   // ─── WS Event Handlers ───
@@ -144,7 +166,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
     const active = get().activeServer;
     const fresh = active && servers.find((server) => server.id === active.id);
     set({
-      servers,
+      ...listSnapshot(servers, get().orderRequest),
       activeServer: active && typeof fresh?.e2ee_enabled === "boolean"
         ? { ...active, e2ee_enabled: fresh.e2ee_enabled }
         : null,
@@ -174,7 +196,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
     set({ isLoading: true });
     const res = await serversApi.getMyServers();
     if (res.success && res.data) {
-      set({ servers: res.data, isLoading: false });
+      set({ ...listSnapshot(res.data, get().orderRequest), isLoading: false });
     } else {
       set({ isLoading: false });
     }
@@ -257,27 +279,40 @@ export const useServerStore = create<ServerState>((set, get) => ({
     return false;
   },
 
+  orderRequest: null,
   reorderServers: async (items) => {
-    // Save for rollback
-    const prevServers = get().servers;
+    const { servers, orderRequest } = get();
+    if (orderRequest || items.length !== servers.length) return false;
+    const positions = new Map(items.map((item) => [item.id, item.position]));
+    if (servers.some((s) => !positions.has(s.id))) return false;
+    const desired = [...items].sort((a, b) => a.position - b.position).map((s) => s.id);
+    const token = Symbol();
+    set({ servers: ordered(servers, desired), orderRequest: { token, desired, confirmed: servers.map((s) => s.id) } });
 
-    // Optimistic update: sort by new positions
-    const positionMap = new Map(items.map((item) => [item.id, item.position]));
-    const sorted = [...prevServers].sort((a, b) => {
-      const posA = positionMap.get(a.id) ?? 9999;
-      const posB = positionMap.get(b.id) ?? 9999;
-      return posA - posB;
-    });
-    set({ servers: sorted });
+    const result = await serversApi.reorderServers(items).catch(() => null);
+    const pending = get().orderRequest;
+    if (pending?.token !== token) return false;
+    let ids = result?.success ? result.data?.map((s) => s.id) ?? desired : undefined;
 
-    const res = await serversApi.reorderServers(items);
-    if (!res.success) {
-      // Rollback
-      set({ servers: prevServers });
-      return false;
+    // A lost reply or failed reload can follow a committed write. Read once,
+    // without retrying the mutation or replacing live membership.
+    const status = result?.httpStatus;
+    if (!ids && (!result || status === 0 || status === 408 || (status && status >= 500))) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      const check = await serversApi.getMyServers(controller.signal).catch(() => null).finally(() => clearTimeout(timeout));
+      const current = get().orderRequest;
+      if (current?.token !== token) return false;
+      ids = current !== pending ? current.confirmed : check?.success ? check.data?.map((s) => s.id) : undefined;
     }
 
-    return true;
+    const current = get().servers;
+    const next = ordered(current, ids ?? pending.confirmed);
+    set({ servers: next, orderRequest: null });
+    if (result?.success) return true;
+    if (!ids) return false;
+    const expected = ordered(current, desired);
+    return next.every((s, i) => s.id === expected[i].id);
   },
 
   // ─── WS Event Handlers ───

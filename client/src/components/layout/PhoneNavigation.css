@@ -71,10 +71,41 @@
   stroke: currentColor;
 }
 .phone-nav {
+  --nav-icon-height: 28px;
+  --nav-icon-padding: 2px;
+  position: relative;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   flex: none;
   padding: 5px;
+}
+/* A single grid cell tracks the icon centres, independent of label wrapping and safe areas. */
+.phone-nav-indicator {
+  position: absolute;
+  grid-area: 1 / 1 / 2 / 2;
+  inset: var(--nav-icon-padding) 0 auto;
+  display: grid;
+  place-items: center;
+  transform: translateX(var(--nav-position));
+  pointer-events: none;
+}
+.phone-nav-pill, .phone-nav-icon {
+  width: min(58px, 100%);
+  height: var(--nav-icon-height);
+  border-radius: 14px;
+}
+.phone-nav-pill { background: var(--primary-s); }
+@media (prefers-reduced-motion: no-preference) {
+  .phone-nav-indicator { transition: transform .48s ease-in-out; }
+  .phone-nav-pill { transition: transform .2s ease-out; }
+  .phone-nav-indicator[data-dragging] {
+    transition: none;
+    transform: translateX(calc(var(--nav-position) + var(--nav-drag)));
+  }
+  .phone-nav-indicator[data-dragging] .phone-nav-pill {
+    transition: none;
+    transform: scaleX(var(--nav-scale));
+  }
 }
 .phone-nav button {
   display: grid;
@@ -85,7 +116,7 @@
   min-width: 0;
   min-height: var(--mobile-touch-target);
   gap: 3px;
-  padding: 2px 0;
+  padding: var(--nav-icon-padding) 0;
   border: none;
   background: none;
   color: var(--t2);
@@ -100,12 +131,8 @@
   display: grid;
   place-items: center;
   position: relative;
-  width: min(58px, 100%);
-  height: 28px;
-  border-radius: 14px;
 }
-.phone-nav button:active .phone-nav-icon { background: var(--bg-h); }
-.phone-nav button[aria-current] .phone-nav-icon { background: var(--primary-s); }
+.phone-nav-icon svg { transform-origin: center; }
 .phone-nav .ch-tree-badge { position: absolute; left: calc(50% + 4px); top: -2px; }
 .phone-servers { display: contents; }
 .phone-home .ch-tree-section-body--scroll { max-height: none; overflow: visible; }
@@ -196,6 +223,7 @@
 .phone-discovery .disc-page-btn { min-height: var(--mobile-touch-target); padding: 8px 12px; font-size: 14px; }
 .report-overlay-top .report-modal { max-height: min(85vh, calc(100% - var(--safe-area-inset-top) - 16px)); }
 
+.phone-page.call-minimizing { pointer-events: none; }
 /* A minimized call stays above the current list or conversation. */
 .phone-layout .ongoing-call-bar {
   gap: 6px;
@@ -250,4 +278,38 @@
 .phone-layout .p2p-duration { font-variant-numeric: tabular-nums; color: var(--t1); }
 @media (prefers-reduced-motion: reduce) {
   .phone-layout .vr-mobile-chat { animation: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .phone-layout .ongoing-call-bar { animation: call-bar-in .23s ease-out; }
+  .phone-stack[data-call-motion="restore"] > .phone-page {
+    transform-origin: var(--call-origin, top center);
+    animation: call-expand .29s cubic-bezier(.2,.75,.2,1);
+  }
+  .phone-stack[data-call-motion="minimize"] > :is(.phone-page, .phone-home:not([inert])) {
+    animation: call-reveal .22s ease-out;
+  }
+}
+@keyframes call-bar-in { from { translate: 0 -22px; opacity: 0; } }
+@keyframes call-reveal { from { translate: 0 24px; opacity: .45; } }
+@keyframes call-expand { from { transform: scale(.22); opacity: 0; } }
+
+.server-sort-row { display: flex; align-items: center; position: relative; }
+.server-sort-row > .phone-server-row { flex: 1; min-width: 0; }
+.server-grip {
+  flex: none; display: grid; place-items: center;
+  width: var(--mobile-touch-target); height: var(--mobile-touch-target);
+  cursor: grab; color: var(--t2); background: transparent; border: none;
+  touch-action: none; user-select: none; -webkit-touch-callout: none;
+}
+.server-grip:active { cursor: grabbing; }
+.server-sort-row[data-held] {
+  z-index: 1; background: var(--bg-3); border-radius: var(--panel-radius);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .server-sort-row { transition: scale .17s, rotate .17s, opacity .17s; }
+  [data-sorting] .server-sort-row:not([data-held]) {
+    opacity: .82; transition: translate .18s ease-out, opacity .17s;
+  }
+  .server-sort-row[data-held] { scale: .955; rotate: -2deg; }
 }

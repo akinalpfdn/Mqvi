@@ -31,7 +31,7 @@ import FilePreview from "./FilePreview";
 import MentionAutocomplete, { type MentionSelection } from "./MentionAutocomplete";
 import CommandAutocomplete from "./CommandAutocomplete";
 import ReplyBar from "./ReplyBar";
-import VoiceRecordButton from "./VoiceRecordButton";
+import VoiceRecordButton, { MicrophoneIcon } from "./VoiceRecordButton";
 
 type MessageInputProps = {
   openSearch: (query: string) => void;
@@ -108,6 +108,8 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const dock = usePhonePicker(textareaRef, phoneComposer && canSend ? channelId : null);
   const panel = dock.picker?.panel;
   const expressionsOpen = panel === "emoji" || panel === "gif";
+  const showKeyboard = expressionsOpen && !dock.closing && dock.picker?.mode !== "return";
+  const attachmentsOpen = panel === "attachments" && !dock.closing && dock.picker?.mode !== "return";
   const pickerProps = dock.picker && {
     "data-panel": panel,
     "data-enter": dock.picker.animate || undefined,
@@ -395,6 +397,8 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   /** Mirrors handleSend's guard — the send button must never be live on a no-op. */
   const hasContent = content.trim().length > 0 || files.length > 0;
 
+  const showSend = isTouch && hasContent;
+
   const attachmentActions = (
     <div className="mobile-bs-actions-list">
       <button className="mobile-bs-action" onClick={() => pickFrom("camera", cameraInputRef)}>
@@ -481,14 +485,14 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
           onDoubleClick={() => setManualHeight(null)}
         />}
         <button
-          className="input-action-btn"
+          className="input-action-btn composer-attach"
           // Touch only. On a mouse there is one system dialog behind all three choices, so the
           // sheet would ask a question whose answers are identical.
           onPointerDown={(e) => { if (phoneComposer) e.preventDefault(); }}
-          aria-expanded={phoneComposer ? panel === "attachments" : undefined}
+          aria-expanded={phoneComposer ? attachmentsOpen : undefined}
           onClick={() => {
             if (phoneComposer) {
-              if (panel === "attachments") dock.close();
+              if (attachmentsOpen) dock.back();
               else dock.open("attachments");
             } else if (isTouch) setShowAttachSheet(true);
             else fileInputRef.current?.click();
@@ -551,12 +555,12 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
 
         <div style={{ position: "relative" }}>
           <button
-            className="input-action-btn"
-            title={t(expressionsOpen ? "showKeyboard" : "emoji")}
+            className="input-action-btn composer-expression"
+            title={t(showKeyboard ? "showKeyboard" : "emoji")}
             onPointerDown={(e) => { if (phoneComposer) e.preventDefault(); }}
             onClick={() => {
               if (phoneComposer) {
-                if (expressionsOpen) textareaRef.current?.focus({ preventScroll: true });
+                if (showKeyboard) textareaRef.current?.focus({ preventScroll: true });
                 else dock.open("emoji");
                 return;
               }
@@ -564,17 +568,20 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
               setShowEmojiPicker((prev) => !prev);
             }}
           >
-            {expressionsOpen ? (
-              <svg className="composer-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="2" y="5" width="20" height="14" rx="3" />
-                <path d="M6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M9 15h6" />
+            <span className="composer-swap" data-alternate={showKeyboard} aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+                <line x1="9" y1="9" x2="9.01" y2="9" />
+                <line x1="15" y1="9" x2="15.01" y2="9" />
               </svg>
-            ) : <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10" />
-              <path d="M8 14s1.5 2 4 2 4-2 4-2" />
-              <line x1="9" y1="9" x2="9.01" y2="9" />
-              <line x1="15" y1="9" x2="15.01" y2="9" />
-            </svg>}
+              {phoneComposer && (
+                <svg className="composer-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="2" y="5" width="20" height="14" rx="3" />
+                  <path d="M6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M9 15h6" />
+                </svg>
+              )}
+            </span>
           </button>
           {showEmojiPicker && (
             <EmojiPicker
@@ -604,33 +611,43 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
           )}
         </div>
 
-        {isTouch && hasContent ? (
-          <button
-            type="button"
-            className="input-action-btn input-send-btn"
-            title={t("sendMessage")}
-            aria-label={t("sendMessage")}
-            disabled={isSending}
-            // Keep focus on the textarea so the soft keyboard stays up on send. pointerdown covers
-            // touch (mousedown doesn't fire before focus moves on Android), preventing the blur.
-            onPointerDown={(e) => e.preventDefault()}
-            onClick={() => void handleSend()}
-          >
-            {phoneComposer ? (
-              <svg className="composer-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 20V4m-7 7 7-7 7 7" />
-              </svg>
-            ) : <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="22" y1="2" x2="11" y2="13" />
-              <polygon points="22 2 15 22 11 13 2 9 22 2" />
-            </svg>}
-          </button>
-        ) : (
-          <VoiceRecordButton
-            disabled={isSending}
-            onRecorded={(file) => acceptFiles([file])}
-          />
-        )}
+        {/* Only the artwork persists across swaps. The live action changes immediately. */}
+        <div className="composer-primary">
+          {showSend ? (
+            <button
+              type="button"
+              className="input-action-btn input-send-btn"
+              title={t("sendMessage")}
+              aria-label={t("sendMessage")}
+              disabled={isSending}
+              // Keep focus on the textarea so the soft keyboard stays up on send. pointerdown covers
+              // touch (mousedown doesn't fire before focus moves on Android), preventing the blur.
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => void handleSend()}
+            >
+              {!phoneComposer && <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="22" y1="2" x2="11" y2="13" />
+                <polygon points="22 2 15 22 11 13 2 9 22 2" />
+              </svg>}
+            </button>
+          ) : (
+            <VoiceRecordButton
+              disabled={isSending}
+              phone={phoneComposer}
+              onRecorded={(file) => acceptFiles([file])}
+            />
+          )}
+          {phoneComposer && (
+            <span className="composer-swap" data-alternate={showSend} aria-hidden="true">
+              <MicrophoneIcon />
+              <span className="composer-send">
+                <svg className="composer-icon" viewBox="0 0 24 24">
+                  <path d="M12 20V4m-7 7 7-7 7 7" />
+                </svg>
+              </span>
+            </span>
+          )}
+        </div>
       </div>
 
       {content.length > MAX_MESSAGE_LENGTH - 100 && (
@@ -643,10 +660,11 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
         </span>
       )}
       {pickerProps && <>
-        <div className="phone-picker-slot" {...pickerProps} aria-hidden="true" />
+        <div ref={dock.slot} className="phone-picker-slot" {...pickerProps} aria-hidden="true" />
         {createPortal(
           <div
             ref={dock.sheet}
+            inert={dock.closing}
             className="phone-picker-drawer"
             {...pickerProps}
           >

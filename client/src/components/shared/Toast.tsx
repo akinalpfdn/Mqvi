@@ -1,8 +1,4 @@
-/**
- * Toast — Single toast notification with type-colored left border and enter animation.
- */
-
-import { useCallback } from "react";
+import { useRef, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 type ToastProps = {
@@ -15,14 +11,45 @@ type ToastProps = {
 
 function Toast({ id, type, message, isExiting, onDismiss }: ToastProps) {
   const { t } = useTranslation("common");
-  const handleDismiss = useCallback(() => {
-    onDismiss(id);
-  }, [id, onDismiss]);
+  const drag = useRef<{ pointer: number; x: number; y: number; pulling: boolean } | null>(null);
 
-  const toastClass = `toast toast-${type} toast-border-${type}${isExiting ? " toast-exiting" : ""}`;
+  function start(e: PointerEvent<HTMLDivElement>) {
+    if (isExiting || e.button !== 0 || drag.current || (e.target instanceof Element && e.target.closest("button"))) return;
+    drag.current = { pointer: e.pointerId, x: e.clientX, y: e.clientY, pulling: false };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  }
+
+  function move(e: PointerEvent<HTMLDivElement>) {
+    const d = drag.current;
+    if (!d || e.pointerId !== d.pointer || isExiting) return;
+    const dy = e.clientY - d.y;
+    if (!d.pulling) {
+      const dx = Math.abs(e.clientX - d.x);
+      if (Math.max(dx, Math.abs(dy)) < 6) return;
+      if (dx >= dy) {
+        drag.current = null;
+        return;
+      }
+      d.pulling = true;
+      e.currentTarget.dataset.dragging = "";
+    }
+    e.currentTarget.style.translate = "0 " + Math.min(96, Math.max(0, dy)) + "px";
+  }
+
+  function finish(e: PointerEvent<HTMLDivElement>) {
+    const d = drag.current;
+    if (!d || e.pointerId !== d.pointer || (e.type === "lostpointercapture" && e.target !== e.currentTarget)) return;
+    drag.current = null;
+    delete e.currentTarget.dataset.dragging;
+    if (isExiting) return;
+    if (e.type === "pointerup" && d.pulling && e.clientY - d.y > 32) onDismiss(id);
+    else e.currentTarget.style.translate = "";
+  }
 
   return (
-    <div className={toastClass} role="alert">
+    <div className={`toast toast-capsule toast-${type}${isExiting ? " toast-exiting" : ""}`} role="alert"
+      onPointerDown={start} onPointerMove={move} onPointerUp={finish}
+      onPointerCancel={finish} onLostPointerCapture={finish}>
       {/* Icon */}
       <div className="toast-icon">
         <ToastIcon type={type} />
@@ -32,7 +59,7 @@ function Toast({ id, type, message, isExiting, onDismiss }: ToastProps) {
       <span className="toast-message">{message}</span>
 
       {/* Dismiss */}
-      <button onClick={handleDismiss} className="toast-close" aria-label={t("close")} title={t("close")}>
+      <button disabled={isExiting} onClick={() => onDismiss(id)} className="toast-close" aria-label={t("close")} title={t("close")}>
         ✕
       </button>
     </div>

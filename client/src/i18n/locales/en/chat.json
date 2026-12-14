@@ -13,6 +13,7 @@
   "seekAudio": "Playback position",
   "audioFailed": "Couldn’t play audio. Tap play to retry.",
   "voiceMessageLockHint": "Slide up to lock",
+  "voiceMessageRelease": "Release",
   "voiceMessageCancel": "Cancel",
   "voiceMessageDone": "Done",
   "messagePlaceholder": "Message",

@@ -5,6 +5,7 @@
  * comes first; it leaves channel voice as it starts, so the two are never up together.
  */
 
+import MediaToggleIcon from "../voice/controls/MediaToggleIcon";
 import { useTranslation } from "react-i18next";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { callTabOpens } from "../../hooks/useP2PCall";
@@ -20,6 +21,8 @@ type OngoingCallBarProps = {
   /** Acts on the live audio, a call's included (AppLayout's toggle). */
   onToggleMute: () => void;
   onDisconnect: () => void;
+  enteringRoom?: string | null;
+  onReturn?: () => void;
 };
 
 /** The tab that shows the call, wherever it is. */
@@ -31,7 +34,7 @@ function findCallTab(match: (tab: Tab) => boolean): { panelId: string; tab: Tab 
   return null;
 }
 
-function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
+function OngoingCallBar({ onToggleMute, onDisconnect, onReturn, enteringRoom }: OngoingCallBarProps) {
   const { t } = useTranslation("voice");
   const myId = useAuthStore((s) => s.user?.id);
   // A call the user has not answered is not theirs yet: it rings, and the bar waits for the answer.
@@ -72,7 +75,7 @@ function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
     return "";
   });
 
-  if ((!call && !voiceChannelId) || onCallScreen) return null;
+  if (onCallScreen || (!call && (!voiceChannelId || voiceChannelId === enteringRoom))) return null;
 
   const name = call
     ? call.caller_id === myId
@@ -90,6 +93,7 @@ function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
 
   function handleReturn() {
     if (!stillCurrent()) return;
+    onReturn?.();
     const found = findCallTab(matchCall);
     const ui = useUIStore.getState();
     if (found) ui.setActiveTab(found.panelId, found.tab.id);
@@ -119,13 +123,7 @@ function OngoingCallBar({ onToggleMute, onDisconnect }: OngoingCallBarProps) {
         aria-label={locked ? t("serverMuted") : isMuted ? t("unmute") : t("mute")}
         title={locked ? t("serverMuted") : isMuted ? t("unmute") : t("mute")}
       >
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          {isMuted ? (
-            <path d="M12 1a4 4 0 0 0-4 4v6a4 4 0 0 0 8 0V5a4 4 0 0 0-4-4zM2.7 2.7a1 1 0 0 1 1.4 0l17 17a1 1 0 0 1-1.4 1.4L2.7 4.1a1 1 0 0 1 0-1.4zM6 10a1 1 0 0 0-2 0 8 8 0 0 0 7 7.9V21H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-3.1A8 8 0 0 0 20 10a1 1 0 1 0-2 0 6 6 0 0 1-9.7 4.7" />
-          ) : (
-            <path d="M12 1a4 4 0 0 0-4 4v6a4 4 0 0 0 8 0V5a4 4 0 0 0-4-4zM6 10a1 1 0 0 0-2 0 8 8 0 0 0 7 7.9V21H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-3.1A8 8 0 0 0 20 10a1 1 0 1 0-2 0 6 6 0 0 1-12 0z" />
-          )}
-        </svg>
+        <MediaToggleIcon kind="mic" off={isMuted} size={22} />
       </button>
 
       <button type="button" className="ocb-return" onClick={handleReturn} aria-label={t("returnToCall", { name })}>

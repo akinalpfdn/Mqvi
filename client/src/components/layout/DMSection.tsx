@@ -177,8 +177,12 @@ function DMSection({ onShowUserCard, standalone = false }: DMSectionProps) {
     const copyId = {
       label: tDM("copyUserId"),
       onClick: async () => {
-        await copyToClipboard(user.id);
-        addToast("success", tDM("userIdCopied"));
+        try {
+          await copyToClipboard(user.id);
+          addToast("success", tDM("userIdCopied"));
+        } catch {
+          addToast("error", t("servers:inviteCopyFailed"));
+        }
       },
       separator: true,
     };

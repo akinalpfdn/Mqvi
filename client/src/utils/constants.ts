@@ -136,8 +136,11 @@ export async function copyToClipboard(text: string): Promise<void> {
   textarea.style.opacity = "0";
   document.body.appendChild(textarea);
   textarea.select();
-  document.execCommand("copy");
-  document.body.removeChild(textarea);
+  try {
+    if (!document.execCommand("copy")) throw new Error("Clipboard write refused");
+  } finally {
+    textarea.remove();
+  }
 }
 
 // ─── Screen Share Identity ───

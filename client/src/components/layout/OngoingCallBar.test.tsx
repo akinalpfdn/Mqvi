@@ -1,3 +1,4 @@
+import { useCallMotion } from "./useCallMotion";
 /** The phone's way back to a call it navigated away from, and its mute and hang-up buttons. */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
@@ -199,4 +200,37 @@ it("minimizes and restores only the current call, returning to the same chat aft
   expect(current()?.channelId).toBe("d");
   expect(screen.queryByRole("region")).toBeNull();
   expect(endCall).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("only completes a minimize for its own session (replaced=%s)", (replaced) => {
+  const current = tab("p2p", "p2p", call.id);
+  useUIStore.setState({ singleConversation: true });
+  showTabs([current], current.id);
+  useP2PCallStore.setState({ activeCall: call });
+  const slide = { cancel: vi.fn(), onfinish: null as (() => void) | null };
+  const animate = vi.fn(() => slide);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const view = renderHook(() => useCallMotion(current));
+  const stack = document.createElement("div");
+  const page = document.createElement("div");
+  page.className = "phone-page";
+  stack.append(page);
+  document.body.append(stack);
+  Object.defineProperty(page, "animate", { value: animate });
+  view.result.current.stack.current = stack;
+  try {
+    view.result.current.minimize?.();
+    view.result.current.minimize?.();
+    expect(animate).toHaveBeenCalledOnce();
+    expect(useUIStore.getState().panels.p.activeTabId).toBe("p2p");
+    if (replaced) useP2PCallStore.setState({ activeCall: { ...call, id: "replacement" } });
+    act(() => slide.onfinish?.());
+    expect(useUIStore.getState().panels.p.activeTabId === "p2p").toBe(replaced);
+    expect(useP2PCallStore.getState().activeCall?.id).toBe(replaced ? "replacement" : call.id);
+  } finally {
+    view.unmount();
+    stack.remove();
+    vi.unstubAllGlobals();
+  }
+  expect(slide.cancel).toHaveBeenCalledOnce();
 });

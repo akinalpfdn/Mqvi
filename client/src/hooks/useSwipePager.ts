@@ -14,6 +14,8 @@ type Drag = {
 export function useSwipePager(
   index: number, count: number, enabled: boolean, onSelect: (next: number) => void,
   blocked?: () => boolean,
+  // Fractional pages relative to the selected index. Null hands control back to the selection.
+  onDrag?: (offset: number | null) => void,
 ) {
   const track = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -25,17 +27,19 @@ export function useSwipePager(
   useLayoutEffect(() => {
     const element = track.current;
     return () => {
+      if (drag.current?.step) onDrag?.(null);
       drag.current = null;
       if (element) element.style.transform = "";
       animation.current?.cancel();
       animation.current = null;
     };
-  }, [enabled]);
+  }, [enabled, onDrag]);
 
   function settle(next: number) {
     const element = track.current;
     const gesture = drag.current;
     drag.current = null;
+    if (gesture?.step) onDrag?.(null);
     if (!element) return;
     animation.current?.cancel();
     animation.current = null;
@@ -107,6 +111,7 @@ export function useSwipePager(
     }
     d.distance = valid ? Math.max(-d.width, Math.min(d.width, dx)) : 0;
     event.currentTarget.style.transform = "translate3d(" + d.distance + "px,0,0)";
+    onDrag?.(-d.distance / d.width);
   }
 
   function end(event: TouchEvent<HTMLDivElement>) {

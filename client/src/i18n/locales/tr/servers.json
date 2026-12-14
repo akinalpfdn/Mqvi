@@ -57,6 +57,7 @@
   "discover": "Sunucu Keşfet",
   "addServerDesc": "Yeni bir sunucu oluşturun",
   "orSeparator": "veya",
+  "reorderServer": "{{name}} sunucusunu sırala",
   "reorderError": "Sunucu sıralaması güncellenemedi",
   "serverSettings": "Sunucu Ayarları",
   "markAllAsRead": "Tümünü Okundu İşaretle",

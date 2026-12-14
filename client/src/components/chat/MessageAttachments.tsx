@@ -1,22 +1,39 @@
 /** MessageAttachments — Renders file/image attachments for a message. */
 
+import { useLayoutEffect, useRef } from "react";
 import { resolveMime } from "../../hooks/useAttachmentViewer";
 import { resolveAssetUrl } from "../../utils/constants";
 import { formatBytes } from "../../utils/formatBytes";
 import EncryptedAttachment from "./EncryptedAttachment";
 import BubbleAudio from "./BubbleAudio";
+import PhotoThumbnail from "../viewers/PhotoThumbnail";
 import { useFileViewerStore } from "../../stores/fileViewerStore";
 import type { ChatAttachment, ChatMessage } from "../../hooks/useChatContext";
 
 type MessageAttachmentsProps = {
   message: ChatMessage;
+  pending?: boolean;
   openMedia: ((id: string, name: string, mime: string) => void) | null;
   phone: boolean;
   stamp: React.ReactNode;
 };
 
-function MessageAttachments({ message, phone, stamp, openMedia }: MessageAttachmentsProps) {
+function MessageAttachments({ message, phone, stamp, openMedia, pending }: MessageAttachmentsProps) {
   const attachments = message.attachments;
+  const group = useRef<HTMLDivElement>(null);
+  const wasPending = useRef(pending);
+  useLayoutEffect(() => {
+    // The same nonce keeps this mounted when the stored message replaces its preview.
+    const confirmed = wasPending.current && !pending;
+    wasPending.current = pending;
+    const el = group.current;
+    if (!confirmed || !el?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const settle = el.animate([
+      { translate: "0 14px", scale: .9, opacity: .55 },
+      { translate: "0 0", scale: 1, opacity: 1 },
+    ], { duration: 240, easing: "ease-out" });
+    return () => settle?.cancel();
+  }, [pending]);
   const openViewer = useFileViewerStore((s) => s.open);
   if (!attachments || attachments.length === 0) return null;
 
@@ -30,7 +47,7 @@ function MessageAttachments({ message, phone, stamp, openMedia }: MessageAttachm
   }
 
   return (
-    <div className="msg-attachments">
+    <div className="msg-attachments" ref={group}>
       {attachments.map((attachment, idx) => {
         // E2EE encrypted file — decrypt via EncryptedAttachment
         const fileMeta = message.encryption_version === 1
@@ -66,7 +83,7 @@ function MessageAttachments({ message, phone, stamp, openMedia }: MessageAttachm
             >
               {/* The preview when there is one — the original is only fetched once opened. Width
                   and height come from the stored dimensions so the list does not reflow on load. */}
-              <img
+              <PhotoThumbnail mediaId={attachment.id}
                 src={resolveAssetUrl(attachment.thumb_url ?? attachment.file_url)}
                 alt={attachment.filename}
                 className="msg-attachment-img"
@@ -107,7 +124,7 @@ function MessageAttachments({ message, phone, stamp, openMedia }: MessageAttachm
 
         if (isAudio) {
           if (phone) return <BubbleAudio key={attachment.id} src={resolveAssetUrl(attachment.file_url)}
-            name={attachment.filename} onOpen={() => open(attachment)} />;
+            attachment={attachment} onOpen={() => open(attachment)} />;
           return (
             <audio
               key={attachment.id}

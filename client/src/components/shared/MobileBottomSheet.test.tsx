@@ -90,3 +90,46 @@ describe("bottom sheet pull to dismiss", () => {
     expect(close).not.toHaveBeenCalled();
   });
 });
+
+it("restores the conversation depth on pull cancellation and releases it on dismissal", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const close = vi.fn();
+  const { unmount } = render(
+    <div className="phone-stack">
+      <div className="phone-page" data-testid="chat" />
+      <MobileBottomSheet liftChat isOpen onClose={close}><button>Reply</button></MobileBottomSheet>
+    </div>
+  );
+  const page = screen.getByTestId("chat");
+  const button = screen.getByText("Reply");
+  const sheet = button.closest<HTMLElement>(".mobile-bottom-sheet")!;
+  const slide = { cancel: vi.fn(), onfinish: null as (() => void) | null };
+  Object.defineProperty(sheet, "offsetHeight", { value: 300 });
+  Object.defineProperty(sheet, "animate", { value: () => slide });
+  const atRest = page.style.scale;
+  pull(button, 40);
+  expect(Number(page.style.scale)).toBeGreaterThan(Number(atRest));
+  const raf = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(88);
+  const cancel = vi.spyOn(window, "cancelAnimationFrame");
+  try {
+    fireEvent.touchMove(button, { touches: [{ clientX: 10, clientY: 155 }] });
+    fireEvent.touchMove(button, { touches: [{ clientX: 10, clientY: 165 }] });
+    expect(raf).toHaveBeenCalledOnce();
+    raf.mock.calls[0][0](16);
+    expect(sheet.style.transform).toBe("translateY(65px)");
+    fireEvent.touchMove(button, { touches: [{ clientX: 10, clientY: 180 }] });
+    fireEvent.touchCancel(button);
+    expect(cancel).toHaveBeenCalledWith(88);
+    expect(page.style.scale).toBe(atRest);
+  } finally {
+    raf.mockRestore();
+    cancel.mockRestore();
+  }
+  fireEvent.click(document.querySelector(".mobile-bottom-sheet-backdrop")!);
+  expect(close).not.toHaveBeenCalled();
+  expect(page.style.scale).toBe("1");
+  slide.onfinish?.();
+  expect(close).toHaveBeenCalledOnce();
+  unmount();
+  expect(page.style.scale).toBe("");
+});

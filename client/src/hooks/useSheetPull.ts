@@ -11,9 +11,10 @@ function canPull(target: EventTarget | null, sheet: HTMLElement) {
   return false;
 }
 
-export function useSheetPull(isOpen: boolean, onClose: () => void) {
+export function useSheetPull(isOpen: boolean, onClose: () => void, liftChat = false) {
   const ref = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
+  const slideOut = useRef<(() => void) | null>(null);
   const dismiss = useEffectEvent(onClose);
   useLayoutEffect(() => {
     if (!isOpen || !ref.current) return;
@@ -25,13 +26,47 @@ export function useSheetPull(isOpen: boolean, onClose: () => void) {
     let height = 0;
     let closing: Animation | undefined;
 
+    const chat = liftChat ? document.querySelector<HTMLElement>(".phone-stack > .phone-page") : null;
+    const handle = backdrop && sheet.querySelector<HTMLElement>(".mobile-bottom-sheet-handle");
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    function reveal(progress: number) {
+      if (reduced) return;
+      if (handle) handle.style.scale = String(1 + .5 * Math.sin(progress * Math.PI));
+      if (chat) {
+        chat.style.scale = String(1 - progress * .035);
+        chat.style.translate = "0 " + (-14 * progress) + "px";
+      }
+    }
+    if (chat && !reduced) {
+      chat.dataset.sheetDepth = "";
+      reveal(1);
+    }
+
+    let frame: number | undefined;
+    function cancelFrame() {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+
+    function paint() {
+      frame = undefined;
+      sheet.style.transform = `translateY(${distance}px)`;
+      const progress = 1 - distance / height;
+      if (backdrop) backdrop.style.opacity = String(progress);
+      reveal(progress);
+    }
+
     function reset() {
+      cancelFrame();
       start = undefined;
       distance = 0;
       sheet.style.transform = "";
       if (backdrop) backdrop.style.opacity = "";
       delete sheet.dataset.dragging;
       if (backdrop) delete backdrop.dataset.dragging;
+      if (chat) delete chat.dataset.pulling;
+      if (handle) handle.style.scale = "";
+      if (chat) reveal(1);
     }
 
     function begin(event: TouchEvent) {
@@ -47,19 +82,25 @@ export function useSheetPull(isOpen: boolean, onClose: () => void) {
       if (event.touches.length !== 1 || !event.cancelable) return reset();
       const finger = event.touches[0];
       const dy = finger.clientY - start.clientY;
-      if (!sheet.hasAttribute("data-dragging")) {
+      const first = !sheet.hasAttribute("data-dragging");
+      if (first) {
         const dx = Math.abs(finger.clientX - start.clientX);
         if (Math.max(dx, Math.abs(dy)) < 6) return;
         if (dy <= dx) return reset();
         // Don't restart the entrance animation when a short pull springs back.
         sheet.style.animation = "none";
         sheet.dataset.dragging = "";
-        if (backdrop) backdrop.dataset.dragging = "";
+        if (backdrop) {
+          backdrop.style.animation = "none";
+          backdrop.dataset.dragging = "";
+        }
+        if (chat) chat.dataset.pulling = "";
       }
       event.preventDefault();
       distance = Math.max(0, Math.min(dy, height));
-      sheet.style.transform = `translateY(${distance}px)`;
-      if (backdrop) backdrop.style.opacity = String(1 - distance / height);
+      // Keep initial contact immediate. Coalesce subsequent full-chat transforms.
+      if (first || !chat || reduced) paint();
+      else frame ??= requestAnimationFrame(paint);
     }
 
     function end(event: TouchEvent) {
@@ -72,19 +113,38 @@ export function useSheetPull(isOpen: boolean, onClose: () => void) {
       const threshold = Math.min(112, Math.max(56, height * 0.25));
       const flick = distance >= 40 && distance / Math.max(1, event.timeStamp - startedAt) > 0.65;
       if (!flick && distance < threshold) return reset();
+      slide();
+    }
+
+    function slide() {
+      if (closing) return;
+      if (frame !== undefined) {
+        cancelFrame();
+        paint();
+      }
       // Some parents unmount immediately on close. Finish sliding before notifying them.
-      if (!sheet.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (!sheet.animate || (!distance && !sheet.offsetHeight) || reduced) {
         dismiss();
         return;
       }
-      const from = sheet.style.transform;
+      if (chat) delete chat.dataset.pulling;
+      reveal(0);
+      const from = sheet.style.transform || getComputedStyle(sheet).transform || "none";
+      sheet.dataset.dragging = "";
       sheet.style.transform = "translateY(100%)";
-      if (backdrop) delete backdrop.dataset.dragging;
-      if (backdrop) backdrop.style.opacity = "0";
+      sheet.style.animation = "none";
+      if (backdrop) sheet.inert = true;
+      if (backdrop) {
+        delete backdrop.dataset.dragging;
+        backdrop.style.animation = "none";
+        backdrop.style.opacity = "0";
+      }
       closing = sheet.animate([{ transform: from }, { transform: "translateY(100%)" }],
         { duration: 180, easing: "ease-out" });
-      closing.onfinish = () => dismiss();
+      closing.onfinish = closing.oncancel = () => dismiss();
     }
+
+    slideOut.current = slide;
 
     // React delegates passive touchmove listeners. Only cancel the native scroll
     // after a downward pull wins the gesture.
@@ -98,12 +158,20 @@ export function useSheetPull(isOpen: boolean, onClose: () => void) {
       sheet.removeEventListener("touchend", end);
       sheet.removeEventListener("touchcancel", reset);
       if (closing) {
-        closing.onfinish = null;
+        if (backdrop && sheet.classList.contains("open")) sheet.inert = false;
+        closing.onfinish = closing.oncancel = null;
         closing.cancel();
       }
+      slideOut.current = null;
       reset();
+      if (chat && !reduced) {
+        chat.style.scale = "";
+        chat.style.translate = "";
+        delete chat.dataset.sheetDepth;
+      }
+      if (backdrop) backdrop.style.animation = "";
       sheet.style.animation = "";
     };
-  }, [isOpen]);
-  return { sheet: ref, backdrop: backdropRef };
+  }, [isOpen, liftChat]);
+  return { sheet: ref, backdrop: backdropRef, slideOut: () => slideOut.current?.() };
 }

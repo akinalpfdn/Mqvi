@@ -66,7 +66,39 @@
   stroke-linejoin: round;
   fill: none;
 }
-.shared-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+.shared-tabs { position: relative; }
+.shared-content .shared-tabs button[aria-selected="true"] { border-bottom-color: transparent; }
+.shared-tabs button { min-width: 0; overflow-wrap: anywhere; }
+.shared-indicator {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: calc(100% / 3);
+  height: 2px;
+  background: var(--primary);
+  pointer-events: none;
+}
+.shared-pages {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: pan-y pinch-zoom;
+}
+.shared-track, .shared-scroll { position: absolute; inset: 0; }
+.shared-scroll { overflow-y: auto; overscroll-behavior: contain; }
+.shared-scroll[data-side="-1"] { left: -100%; right: 100%; }
+.shared-scroll[data-side="1"] { left: 100%; right: -100%; }
+@media (prefers-reduced-motion: no-preference) {
+  .shared-indicator:not([data-dragging]) {
+    transition: translate .24s cubic-bezier(.2,.75,.2,1), transform .24s cubic-bezier(.2,.75,.2,1);
+  }
+  .shared-scroll { transition: opacity .24s ease-out; }
+  .shared-scroll[inert] { opacity: .4; }
+  @starting-style {
+    .shared-scroll:not(:only-child) { opacity: .4; }
+  }
+}
 .shared-scroll h3 { font-size: 14px; color: var(--t1); margin: 16px var(--panel-gap) 10px; }
 .shared-grid {
   display: grid;

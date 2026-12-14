@@ -42,9 +42,7 @@ function UploadProgress({ loaded, total, onCancel }: UploadProgressProps) {
       >
         <span
           className={`upload-progress-fill${percent === null ? " indeterminate" : ""}`}
-          // A data-driven width cannot be a theme token; it rides a custom property so the rule
-          // itself stays in the stylesheet.
-          style={percent === null ? undefined : ({ "--upload-pct": `${percent}%` } as React.CSSProperties)}
+          style={hasTotal ? { "--upload-ratio": Math.max(0, Math.min(1, loaded / total)) } as React.CSSProperties : undefined}
         />
       </div>
 

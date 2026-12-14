@@ -8,7 +8,8 @@
  */
 
 import SharedContentButton from "../chat/SharedContent";
-import { useCallback, useRef, useState } from "react";
+import { MinimizeCall } from "./useCallMotion";
+import { useContext, useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSpotlightStore } from "../../stores/spotlightStore";
 import { handleBack, hasBackLayer } from "../../utils/backStack";
@@ -32,6 +33,7 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   const { t } = useTranslation("common");
   const isMobile = useIsMobile();
   const phone = useUIStore((s) => s.singleConversation);
+  const minimize = useContext(MinimizeCall);
   const backFromMobileTab = useUIStore((s) => s.backFromMobileTab);
   const panel = useUIStore((s) => s.panels[panelId]);
   const activePanelId = useUIStore((s) => s.activePanelId);
@@ -127,6 +129,7 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
             // During the voice tour this is the highlighted minimize control.
             // The hardware back gesture still dismisses the spotlight first.
             if (inCall && !useSpotlightStore.getState().tour && hasBackLayer()) handleBack();
+            else if (inCall && minimize) minimize();
             else if (panel.activeTabId) backFromMobileTab(panel.activeTabId);
           }}>
           <svg className="phone-back-icon" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

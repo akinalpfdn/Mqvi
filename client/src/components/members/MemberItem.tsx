@@ -9,6 +9,7 @@ import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import ContextMenu from "../shared/ContextMenu";
 import { useContextMenu } from "../../hooks/useContextMenu";
 import type { ContextMenuItem } from "../../hooks/useContextMenu";
+import { useToastStore } from "../../stores/toastStore";
 import { copyToClipboard } from "../../utils/constants";
 import { useAuthStore } from "../../stores/authStore";
 import { useActiveMembers, useMemberStore } from "../../stores/memberStore";
@@ -188,7 +189,7 @@ function MemberItem({ member, isOnline, phone }: MemberItemProps) {
       // ─── Copy ID ───
       items.push({
         label: "Copy ID",
-        onClick: () => copyToClipboard(member.id),
+        onClick: () => copyToClipboard(member.id).catch(() => useToastStore.getState().addToast("error", t("servers:inviteCopyFailed"))),
         separator: !isSelf,
       });
 
@@ -364,6 +365,7 @@ function MemberItem({ member, isOnline, phone }: MemberItemProps) {
         createPortal(
           <MemberCard
             member={member}
+            source={itemRef}
             position={cardPos}
             onClose={() => setShowCard(false)}
           />,

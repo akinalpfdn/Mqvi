@@ -1,5 +1,7 @@
 /** InviteSettings — Invite code management (create, list, copy, delete). */
 
+import { useCopyFeedback } from "../../hooks/useCopyFeedback";
+import { CopyFeedback } from "../shared/CopyFeedback";
 import { useState, useEffect, useCallback } from "react";
 import { useMinuteClock } from "../../hooks/useMinuteClock";
 import { useTranslation } from "react-i18next";
@@ -69,32 +71,6 @@ function InviteSettings() {
 
     setIsCreating(false);
   }, [isCreating, serverId, createInvite, maxUses, expiresIn, addToast, t]);
-
-  /** Copy raw invite code */
-  const handleCopyCode = useCallback(
-    async (code: string) => {
-      try {
-        await copyToClipboard(code);
-        addToast("success", t("inviteCopied"));
-      } catch {
-        addToast("error", t("inviteCopyError"));
-      }
-    },
-    [addToast, t]
-  );
-
-  /** Copy full invite URL */
-  const handleCopyLink = useCallback(
-    async (code: string) => {
-      try {
-        await copyToClipboard(getInviteUrl(code));
-        addToast("success", t("inviteLinkCopied"));
-      } catch {
-        addToast("error", t("inviteCopyError"));
-      }
-    },
-    [addToast, t]
-  );
 
   const handleDelete = useCallback(
     async (code: string) => {
@@ -172,8 +148,6 @@ function InviteSettings() {
               key={invite.code}
               invite={invite}
               now={now}
-              onCopyCode={handleCopyCode}
-              onCopyLink={handleCopyLink}
               onDelete={handleDelete}
             />
           ))}
@@ -194,13 +168,24 @@ type InviteItemProps = {
     uses: number;
     expires_at: string | null;
   };
-  onCopyCode: (code: string) => void;
-  onCopyLink: (code: string) => void;
   onDelete: (code: string) => void;
 };
 
-function InviteItem({ now, invite, onCopyCode, onCopyLink, onDelete }: InviteItemProps) {
+function InviteItem({ now, invite, onDelete }: InviteItemProps) {
   const { t } = useTranslation("settings");
+  const code = useCopyFeedback();
+  const link = useCopyFeedback();
+  const toast = useToastStore((s) => s.addToast);
+  async function copy(asLink: boolean) {
+    const done = (asLink ? link : code).beginCopy();
+    try {
+      await copyToClipboard(asLink ? getInviteUrl(invite.code) : invite.code);
+      done();
+      toast("success", t(asLink ? "inviteLinkCopied" : "inviteCopied"));
+    } catch {
+      toast("error", t("inviteCopyError"));
+    }
+  }
 
   const isExpired =
     invite.expires_at !== null && new Date(invite.expires_at).getTime() <= now;
@@ -275,20 +260,20 @@ function InviteItem({ now, invite, onCopyCode, onCopyLink, onDelete }: InviteIte
 
       <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
         <button
-          onClick={() => onCopyCode(invite.code)}
+          onClick={() => copy(false)}
           className="settings-btn settings-btn-secondary"
           style={{ height: 28, padding: "0 10px", fontSize: 13 }}
           title={invite.code}
         >
-          {t("inviteCopy")}
+          <CopyFeedback copied={code.copied}>{t("inviteCopy")}</CopyFeedback>
         </button>
         <button
-          onClick={() => onCopyLink(invite.code)}
+          onClick={() => copy(true)}
           className="settings-btn settings-btn-secondary"
           style={{ height: 28, padding: "0 10px", fontSize: 13 }}
           title={getInviteUrl(invite.code)}
         >
-          {t("inviteCopyLink")}
+          <CopyFeedback copied={link.copied}>{t("inviteCopyLink")}</CopyFeedback>
         </button>
         <button
           onClick={() => onDelete(invite.code)}

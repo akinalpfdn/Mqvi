@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { useServerHandle } from "./useServerOrder";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import { useAuthStore } from "../../stores/authStore";
 import { useServerUnreadTotals } from "../../hooks/useServerUnreadTotals";
@@ -63,6 +64,8 @@ export default function MobileServers({ covered, add, open, more }: Props) {
     return byServer;
   }, [voice]);
   const filter = searchKey(query);
+  const sortable = !filter && servers.length > 1;
+  const order = useServerHandle(sortable && !covered);
   const matches = filter ? servers.filter((s) => searchKey(s.name).includes(filter)) : servers;
 
   function activity(id: string) {
@@ -86,30 +89,49 @@ export default function MobileServers({ covered, add, open, more }: Props) {
       </header>
       <InboxSearch label={t("discovery:searchPlaceholder")} query={query} onChange={setQuery} />
       <div ref={list} className="ch-tree inbox-list" onScroll={(e) => { if (!covered) lastTop.current = e.currentTarget.scrollTop; }}>
-        {matches.map((server) => {
+        {matches.map((server, index) => {
           const { id, name } = server;
           const count = totals.get(id) ?? 0;
           return (
-            <button key={id} className="inbox-row phone-server-row" data-unread={count > 0}
-              data-tour={me && server.owner_id === me ? "server phone-owned-server" : "server"}
-              onClick={() => open(id)} onContextMenu={(e) => more(e, id, name)} {...hold}>
-              <ServerIcon server={server} />
-              <span className="inbox-cell">
-                <span className="phone-server-info">
-                  <span className="inbox-line">
-                    <strong dir="auto">{name}</strong>
-                    {server.verified && <VerifiedBadge title={t("discovery:verified")} />}
+            <div key={id} className="server-sort-row" data-server-row>
+              <button className="inbox-row phone-server-row" data-unread={count > 0}
+                data-tour={me && server.owner_id === me ? "server phone-owned-server" : "server"}
+                onClick={() => open(id)} onContextMenu={(e) => more(e, id, name)} {...hold}>
+                <ServerIcon server={server} />
+                <span className="inbox-cell">
+                  <span className="phone-server-info">
+                    <span className="inbox-line">
+                      <strong dir="auto">{name}</strong>
+                      {server.verified && <VerifiedBadge title={t("discovery:verified")} />}
+                    </span>
+                    <span className="inbox-preview">{activity(id)}</span>
                   </span>
-                  <span className="inbox-preview">{activity(id)}</span>
+                  {muted.has(id) && <svg className="inbox-status" role="img" aria-label={t("dm:muted")} viewBox="0 0 24 24">
+                    <path d="M3 3l18 18M6 6v9l-2 2h13M9 4a6 6 0 0 1 9 5v5M10 20q2 2 4 0" />
+                  </svg>}
+                  {count > 0 && <span className="ch-tree-badge" aria-label={t("unreadMessages", { count })}>
+                    {count > 99 ? "99+" : count}
+                  </span>}
                 </span>
-                {muted.has(id) && <svg className="inbox-status" role="img" aria-label={t("dm:muted")} viewBox="0 0 24 24">
-                  <path d="M3 3l18 18M6 6v9l-2 2h13M9 4a6 6 0 0 1 9 5v5M10 20q2 2 4 0" />
-                </svg>}
-                {count > 0 && <span className="ch-tree-badge" aria-label={t("unreadMessages", { count })}>
-                  {count > 99 ? "99+" : count}
-                </span>}
-              </span>
-            </button>
+              </button>
+              {sortable && <div tabIndex={0} role="slider" className="server-grip"
+                aria-label={t("reorderServer", { name })} aria-valuemin={1}
+                aria-valuemax={servers.length} aria-valuenow={index + 1}
+                aria-disabled={order.saving} aria-orientation="vertical"
+                onPointerDown={(e) => order.start(e, index)} onPointerMove={order.update}
+                onPointerUp={order.finish} onPointerCancel={order.finish} onLostPointerCapture={order.finish}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") return order.cancel();
+                  const delta = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+                  if (!list.current || !delta) return;
+                  e.preventDefault();
+                  order.move(list.current, index, index + delta);
+                }}>
+                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="currentColor">
+                  {[6, 12, 18].map((y) => <g key={y}><circle cx="9" cy={y} r="1.5" /><circle cx="15" cy={y} r="1.5" /></g>)}
+                </svg>
+              </div>}
+            </div>
           );
         })}
         {!matches.length && <div className="phone-server-empty" role="status">

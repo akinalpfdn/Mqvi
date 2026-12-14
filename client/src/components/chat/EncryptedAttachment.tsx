@@ -17,6 +17,7 @@ import { formatBytes } from "../../utils/formatBytes";
 import { useFileViewerStore, type FileViewerItem } from "../../stores/fileViewerStore";
 import ProgressRing from "../shared/ProgressRing";
 import BubbleAudio from "./BubbleAudio";
+import PhotoThumbnail from "../viewers/PhotoThumbnail";
 import type { EncryptedFileMeta } from "../../crypto/fileEncryption";
 import type { ChatAttachment } from "../../hooks/useChatContext";
 
@@ -168,7 +169,7 @@ function EncryptedAttachment({ attachment, fileMeta, phone, onOpen, openMedia }:
           onClick={openInViewer}
           aria-label={fileMeta.filename}
         >
-          <img
+          <PhotoThumbnail mediaId={attachment.id}
             src={preview}
             alt={fileMeta.filename}
             className="msg-attachment-img"
@@ -229,7 +230,7 @@ function EncryptedAttachment({ attachment, fileMeta, phone, onOpen, openMedia }:
   }
 
   if (phone && fileMeta.mimeType.startsWith("audio/")) {
-    return <BubbleAudio name={fileMeta.filename} load={doDecrypt} onOpen={openInViewer} />;
+    return <BubbleAudio key={fileMeta.digest} attachment={attachment} fileMeta={fileMeta} load={doDecrypt} onOpen={openInViewer} />;
   }
 
   // ─── File rendering ───

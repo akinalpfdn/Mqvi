@@ -8,6 +8,7 @@
 
 import { useRef, useState, useCallback, useEffect } from "react";
 import { ensureMicPermission } from "../utils/devicePermissions";
+import { createVoiceMeter } from "../utils/voiceWaveform";
 
 type RecorderState = "idle" | "recording";
 
@@ -35,6 +36,8 @@ function extForMime(type: string): string {
 export function useVoiceRecorder() {
   const [state, setState] = useState<RecorderState>("idle");
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [levels, setLevels] = useState<number[]>([]);
+  const meterRef = useRef<ReturnType<typeof createVoiceMeter>>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -50,7 +53,14 @@ export function useVoiceRecorder() {
   // return the same in-flight promise so chunks aren't cleared mid-finalize.
   const stopPromiseRef = useRef<Promise<File | null> | null>(null);
 
+  const releaseMeter = useCallback(() => {
+    meterRef.current?.close();
+    meterRef.current = null;
+  }, []);
+
   const cleanup = useCallback(() => {
+    releaseMeter();
+    setLevels([]);
     if (timerRef.current !== null) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -62,7 +72,7 @@ export function useVoiceRecorder() {
     stopPromiseRef.current = null;
     setState("idle");
     setElapsedMs(0);
-  }, []);
+  }, [releaseMeter]);
 
   const invalidateStart = useCallback(() => {
     startSeqRef.current++;
@@ -74,6 +84,7 @@ export function useVoiceRecorder() {
   useEffect(() => {
     return () => {
       invalidateStart();
+      releaseMeter();
       if (timerRef.current !== null) clearInterval(timerRef.current);
       const rec = recorderRef.current;
       if (rec && rec.state !== "inactive") {
@@ -86,7 +97,7 @@ export function useVoiceRecorder() {
       }
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
-  }, [invalidateStart]);
+  }, [invalidateStart, releaseMeter]);
 
   const start = useCallback(async (): Promise<boolean> => {
     if (recorderRef.current) return false;
@@ -108,9 +119,10 @@ export function useVoiceRecorder() {
       return false;
     }
 
-    const mime = pickMimeType();
+    let mime: string;
     let rec: MediaRecorder;
     try {
+      mime = pickMimeType();
       rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
     } catch {
       stream.getTracks().forEach((t) => t.stop());
@@ -141,18 +153,36 @@ export function useVoiceRecorder() {
       const type = rec.mimeType || mime || "audio/webm";
       const blob = new Blob(chunksRef.current, { type });
       const file = new File([blob], `voice-message-${startedAtRef.current}.${extForMime(type)}`, { type });
+      if (blob.size) meterRef.current?.save(file, Date.now() - startedAtRef.current);
       cleanup();
       resolve?.(blob.size > 0 ? file : null);
     };
 
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      // A platform can accept the format at construction but reject it at start.
+      rec.ondataavailable = null;
+      rec.onstop = null;
+      cleanup();
+      return false;
+    }
+    meterRef.current = createVoiceMeter(stream);
     setState("recording");
     setElapsedMs(0);
     timerRef.current = window.setInterval(() => {
       setElapsedMs(Date.now() - startedAtRef.current);
+      try {
+        const frame = meterRef.current?.sample();
+        if (frame) setLevels(frame);
+      } catch {
+        // Losing Web Audio must not interrupt recording or its time limit.
+        releaseMeter();
+        setLevels([]);
+      }
     }, 100);
     return true;
-  }, [cleanup]);
+  }, [cleanup, releaseMeter]);
 
   // stop finishes the recording and resolves with the produced File (or null).
   const stop = useCallback((): Promise<File | null> => {
@@ -192,5 +222,5 @@ export function useVoiceRecorder() {
     }
   }, [cleanup]);
 
-  return { state, elapsedMs, start, stop, cancel };
+  return { state, elapsedMs, levels, start, stop, cancel };
 }

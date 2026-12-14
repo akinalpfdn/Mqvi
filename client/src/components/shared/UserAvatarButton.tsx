@@ -36,7 +36,7 @@ function UserAvatarButton({ user, label, className, children }: UserAvatarButton
   function open(e: MouseEvent<HTMLSpanElement> | KeyboardEvent<HTMLSpanElement>) {
     e.stopPropagation();
     e.preventDefault();
-    openCard(target, e.currentTarget.getBoundingClientRect());
+    openCard(target, e.currentTarget.getBoundingClientRect(), e.currentTarget);
   }
 
   return (

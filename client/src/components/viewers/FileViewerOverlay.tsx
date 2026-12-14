@@ -11,6 +11,8 @@
  * while it is mounted; plaintext callers pass plain asset URLs).
  */
 
+import { useCopyFeedback } from "../../hooks/useCopyFeedback";
+import { CopyFeedback } from "../shared/CopyFeedback";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -28,6 +30,7 @@ import { copyImageToClipboard } from "./imageClipboard";
 import LoadingIndicator from "../shared/LoadingIndicator";
 import MediaStage from "./MediaStage";
 import MediaStrip from "./MediaStrip";
+import { usePhotoMotion } from "./usePhotoMotion";
 import type { GalleryControls } from "./mediaContext";
 import "./MediaGallery.css";
 import { formatBytes } from "../../utils/formatBytes";
@@ -94,7 +97,7 @@ function FileViewerOverlay() {
   useEffect(() => {
     if (!visible) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape" && !useFileViewerStore.getState().item?.gallery) close();
     };
     document.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
@@ -121,7 +124,7 @@ function FileViewerOverlay() {
 
 type ShellProps = { item: FileViewerItem; onClose: () => void; gallery?: GalleryControls };
 
-export function OverlayShell({ item, onClose, gallery }: ShellProps) {
+export function OverlayShell({ item, onClose: close, gallery }: ShellProps) {
   const { t } = useTranslation("viewer");
   const imageRef = useRef<HTMLImageElement>(null);
   const isTouch = useIsTouch();
@@ -130,10 +133,18 @@ export function OverlayShell({ item, onClose, gallery }: ShellProps) {
   const zoom = useRef<ReactZoomPanPinchContentRef | null>(null);
   const [failedSrc, setFailedSrc] = useState<string>();
   const kind = classifyMime(item.mime, item.filename);
+  const photoId = kind === "image" ? gallery?.entries[gallery.index]?.attachment.id : undefined;
+  const failed = !!gallery?.error || failedSrc === item.src;
+  const motion = usePhotoMotion(photoId, containerRef, imageRef, zoom, close, failed);
+  const onClose = motion.dismiss;
 
   useEffect(() => {
     if (!gallery) return;
     function move(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
       if (!gallery || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || isTextEntry(document.activeElement)) return;
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       if (document.fullscreenElement || (zoom.current?.state.scale ?? 1) > 1.01) return;
@@ -143,7 +154,7 @@ export function OverlayShell({ item, onClose, gallery }: ShellProps) {
     }
     document.addEventListener("keydown", move, true);
     return () => document.removeEventListener("keydown", move, true);
-  }, [gallery]);
+  }, [gallery, onClose]);
 
   const downloadHref = item.downloadHref ?? item.src;
   const [downloading, setDownloading] = useState(false);
@@ -232,12 +243,12 @@ export function OverlayShell({ item, onClose, gallery }: ShellProps) {
     return () => {
       cancelAnimationFrame(id);
       document.removeEventListener("keydown", onKey);
-      if (restoreFocus) previouslyFocused?.focus?.();
+      if (restoreFocus) previouslyFocused?.focus?.({ preventScroll: true });
     };
   }, [isTouch]);
 
   let body: ReactNode;
-  if (gallery && (gallery.error || failedSrc === item.src)) {
+  if (gallery && failed) {
     body = <div className="viewer-error" role="alert">
       {t("previewFailed")}
       <button className="file-viewer-btn" onClick={() => { setFailedSrc(undefined); gallery.retry(); }}>{t("common:errorRetry")}</button>
@@ -273,9 +284,11 @@ export function OverlayShell({ item, onClose, gallery }: ShellProps) {
     );
   }
 
-  return (
+  return (<>
     <div
       ref={containerRef}
+      data-photo={photoId ? "" : undefined}
+      onLoadCapture={(e) => { if (e.target === imageRef.current) motion.loaded(); }}
       className={gallery ? "file-viewer-overlay viewer-gallery" : "file-viewer-overlay"}
       onContextMenu={gallery ? (event) => event.stopPropagation() : undefined}
       onClick={onBackdropClick}
@@ -296,7 +309,7 @@ export function OverlayShell({ item, onClose, gallery }: ShellProps) {
             title={t("common:sharedJump")} aria-label={t("common:sharedJump")}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 1-8 8H8l-5 3 1-7a9 9 0 1 1 16-4Z" /><path d="M8 10h8m-8 4h5" /></svg>
           </button>}
-          {!!item.src && kind === "image" && failedSrc !== item.src && !gallery?.error && (
+          {!!item.src && kind === "image" && !failed && (
             <CopyImageButton key={item.src} item={item} imageRef={imageRef} compact={!!gallery} />
           )}
           {downloadHref && downloadButton()}
@@ -312,12 +325,16 @@ export function OverlayShell({ item, onClose, gallery }: ShellProps) {
       </div>
       <div className="file-viewer-body" onClick={onBackdropClick}>
         {gallery || kind === "image" ? (
-          <MediaStage gallery={gallery} zoom={zoom} touch={isTouch} close={onClose}>{body}</MediaStage>
+          <MediaStage gallery={gallery} zoom={zoom} touch={isTouch} close={close}
+            motion={photoId && !failed ? motion : undefined}>{body}</MediaStage>
         ) : body}
       </div>
       {gallery && <MediaStrip {...gallery} />}
     </div>
-  );
+    {gallery && <div className="viewer-photo-frame" aria-hidden="true">
+      <img ref={motion.layer} className="viewer-photo-flight" alt="" draggable={false} />
+    </div>}
+  </>);
 }
 
 // ─── Per-type viewers ───
@@ -331,14 +348,19 @@ function CopyImageButton({ item, imageRef, compact }: {
   const [busy, setBusy] = useState(false);
   useLayoutEffect(() => () => pending.current?.abort(), []);
 
+  const { copied, beginCopy } = useCopyFeedback();
   async function copy() {
     if (pending.current) return;
+    const done = beginCopy();
     const request = new AbortController();
     pending.current = request;
     setBusy(true);
     try {
       await copyImageToClipboard(item.src, item.mime, imageRef.current, request.signal);
-      if (!request.signal.aborted) addToast("success", t("copied"));
+      if (!request.signal.aborted) {
+        done();
+        addToast("success", t("copied"));
+      }
     } catch {
       if (!request.signal.aborted) addToast("error", t("copyFailed"));
     } finally {
@@ -353,7 +375,7 @@ function CopyImageButton({ item, imageRef, compact }: {
   return (
     <button className="file-viewer-btn" aria-label={t("copy")} title={t("copy")}
       disabled={busy} aria-busy={busy} onClick={copy}>
-      {busy ? <LoadingIndicator decorative /> : compact ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3" /><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2" /></svg> : t("copy")}
+      {busy ? <LoadingIndicator decorative /> : <CopyFeedback copied={copied}>{compact ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3" /><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2" /></svg> : t("copy")}</CopyFeedback>}
     </button>
   );
 }

@@ -1,5 +1,6 @@
 /** ReplyBar — Reply preview bar shown above input. */
 
+import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { ChatMessage } from "../../hooks/useChatContext";
 import { authorDisplayName } from "../../utils/deletedUser";
@@ -12,13 +13,31 @@ type ReplyBarProps = {
 function ReplyBar({ message, onCancel }: ReplyBarProps) {
   const { t } = useTranslation("chat");
 
+  const bar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const target = bar.current;
+    if (!target?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // Scope to this column: split panes can display the same conversation.
+    const area = target.closest(".chat-area");
+    const source = area?.querySelector(`#msg-${CSS.escape(message.id)} .msg-body`)?.getBoundingClientRect();
+    const dest = target.getBoundingClientRect();
+    const visible = source && source.bottom > (area?.getBoundingClientRect().top ?? 0) && source.top < dest.top;
+    const x = visible ? source.left + source.width / 2 - dest.left - dest.width / 2 : 0;
+    const y = visible ? source.top - dest.top + source.height / 2 : -56;
+    const animation = target.animate([
+      { transform: `translate(${x}px, ${Math.min(-12, y)}px) scale(.7)`, opacity: 0 },
+      { transform: "none", opacity: 1 },
+    ], { duration: 310, easing: "cubic-bezier(.19,.8,.28,1)" });
+    return () => animation?.cancel();
+  }, [message.id]);
+
   const authorName = authorDisplayName(message.author, t("unknownUser"));
 
   /** Content preview — shows "noContent" for file-only messages */
   const previewText = message.content ?? t("noContent");
 
   return (
-    <div className="reply-bar">
+    <div ref={bar} className="reply-bar">
       {/* Reply arrow icon */}
       <svg
         className="reply-bar-icon"
