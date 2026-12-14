@@ -10,6 +10,7 @@ import {
   setTokens,
   clearTokens,
   getAccessToken,
+  getFileToken,
   getRefreshToken,
   isTransientStatus,
   setAuthRejectedHandler,
@@ -323,7 +324,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Unregister this device's push token while the access token is still valid.
     await unregisterCurrentPushToken();
 
-    const refreshToken = localStorage.getItem("refresh_token");
+    const refreshToken = getRefreshToken();
     if (refreshToken) {
       await authApi.logout(refreshToken);
     }
@@ -401,12 +402,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // Before anything can read the cache: a wipe an earlier sign-out could not finish.
       await retryPendingWipe();
 
-      const token = localStorage.getItem("access_token");
+      const token = getAccessToken();
       if (!token) {
+        if (SERVER_URL) void window.electronAPI?.clearFileAuthToken();
         set({ isInitialized: true, isServerUnreachable: false });
         return;
       }
-      const fileToken = localStorage.getItem("file_token");
+      const fileToken = getFileToken();
       if (fileToken) {
         void window.electronAPI?.setFileAuthToken(fileToken, API_BASE_URL);
       }

@@ -428,13 +428,15 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.authService.ResetPassword(r.Context(), req.Token, req.NewPassword); err != nil {
+	username, err := h.authService.ResetPassword(r.Context(), req.Token, req.NewPassword)
+	if err != nil {
 		pkg.Error(w, err)
 		return
 	}
 
 	pkg.JSON(w, http.StatusOK, map[string]string{
-		"message": "password has been reset successfully",
+		"message":  "password has been reset successfully",
+		"username": username,
 	})
 }
 

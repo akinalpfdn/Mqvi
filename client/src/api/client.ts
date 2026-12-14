@@ -5,29 +5,53 @@
  */
 
 import type { APIResponse } from "../types";
-import { API_BASE_URL } from "../utils/constants";
+import { API_BASE_URL, SERVER_URL } from "../utils/constants";
 import { clientHeaders } from "../utils/clientPlatform";
 import { extensionForType, type GeneratedThumbnail } from "../utils/imageEncoding";
 
-function getAccessToken(): string | null {
-  return localStorage.getItem("access_token");
+// Native connections share one WebView origin. Store the owner and the three
+// tokens in one write. Unbound legacy tokens cannot establish a native session.
+const SESSION_KEY = "mqvi_native_session";
+
+function tokenFor(key: "access_token" | "refresh_token" | "file_token"): string | null {
+  if (!SERVER_URL) return localStorage.getItem(key);
+  const raw = localStorage.getItem(SESSION_KEY);
+  if (!raw) return null;
+  try {
+    const session = JSON.parse(raw);
+    return session?.server === SERVER_URL && typeof session[key] === "string" ? session[key] : null;
+  } catch {
+    return null;
+  }
 }
 
-function getRefreshToken(): string | null {
-  return localStorage.getItem("refresh_token");
+function getAccessToken() { return tokenFor("access_token"); }
+function getRefreshToken() { return tokenFor("refresh_token"); }
+export function getFileToken() { return tokenFor("file_token"); }
+
+function removeLegacyTokens() {
+  localStorage.removeItem("access_token");
+  localStorage.removeItem("refresh_token");
+  localStorage.removeItem("file_token");
 }
 
 function setTokens(access: string, refresh: string, file: string): void {
-  localStorage.setItem("access_token", access);
-  localStorage.setItem("refresh_token", refresh);
-  localStorage.setItem("file_token", file);
+  if (SERVER_URL) {
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      server: SERVER_URL, access_token: access, refresh_token: refresh, file_token: file,
+    }));
+    removeLegacyTokens();
+  } else {
+    localStorage.setItem("access_token", access);
+    localStorage.setItem("refresh_token", refresh);
+    localStorage.setItem("file_token", file);
+  }
   void window.electronAPI?.setFileAuthToken(file, API_BASE_URL);
 }
 
 function clearTokens(): void {
-  localStorage.removeItem("access_token");
-  localStorage.removeItem("refresh_token");
-  localStorage.removeItem("file_token");
+  if (SERVER_URL) localStorage.removeItem(SESSION_KEY);
+  removeLegacyTokens();
   void window.electronAPI?.clearFileAuthToken();
 }
 
@@ -71,12 +95,14 @@ async function doRefresh(): Promise<boolean> {
   try {
     const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
       method: "POST",
+      redirect: "error",
       headers: { "Content-Type": "application/json", ...clientHeaders() },
       body: JSON.stringify({ refresh_token: refreshToken }),
       // Honor the rotated file-serve cookie that /auth/refresh sets.
       credentials: "include",
     });
 
+    if (getRefreshToken() !== refreshToken) return false;
     if (!res.ok) {
       // Only clear tokens on explicit auth rejection — 5xx/429/network errors
       // don't mean the token is invalid, just that the server/network failed.
@@ -95,6 +121,7 @@ async function doRefresh(): Promise<boolean> {
     const data: APIResponse<{ access_token: string; refresh_token: string; file_token: string }> =
       await res.json();
 
+    if (getRefreshToken() !== refreshToken) return false;
     if (data.success && data.data) {
       setTokens(data.data.access_token, data.data.refresh_token, data.data.file_token);
       return true;
@@ -217,8 +244,10 @@ async function sendFetch<T>(
     // is cross-site).
     credentials: "include",
   };
-  // A 307/308 redirect would otherwise forward the login password to another endpoint.
-  if (endpoint === "/auth/login") fetchOptions.redirect = "error";
+  // A 307/308 may forward the entire body, including passwords or reset tokens.
+  if (endpoint.startsWith("/auth/") || endpoint === "/users/me" || endpoint.startsWith("/users/me/")) {
+    fetchOptions.redirect = "error";
+  }
   if (body) fetchOptions.body = body instanceof FormData ? body : JSON.stringify(body);
 
   const joined = joinSession(signal);
@@ -447,7 +476,7 @@ async function ensureFreshToken(): Promise<string | null> {
  * so after a long sleep images would fail until something else happened to refresh.
  */
 async function ensureFreshFileToken(): Promise<void> {
-  const fileToken = localStorage.getItem("file_token");
+  const fileToken = getFileToken();
   if (!fileToken || !getRefreshToken() || !isTokenExpired(fileToken)) return;
   await refreshAccessToken();
 }

@@ -1717,25 +1717,32 @@ function setupIPC(): void {
   });
 
   // ─── Credential Storage (Remember Me) ───
-  // Encrypted with safeStorage (DPAPI-protected key on Windows, Keychain on macOS, the desktop's
-  // secret store on Linux), stored at <userData>/cred.enc. See credentialStore.ts.
-
-  const credentials = createCredentialStore(
-    path.join(app.getPath("userData"), "cred.enc"),
-    safeStorage,
-    () => ({
-      platform: process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux",
-      backend: process.platform === "linux" ? safeStorage.getSelectedStorageBackend() : "",
-    })
-  );
+  // Never associate a legacy unscoped copy with a guessed server.
+  const stores = new Map<string, ReturnType<typeof createCredentialStore>>();
+  function credentials(scope: string) {
+    const existing = stores.get(scope);
+    if (existing) return existing;
+    if (typeof scope !== "string" || !/^[a-f0-9]{64}$/.test(scope)) throw new Error("Invalid credential scope");
+    const store = createCredentialStore(
+      path.join(app.getPath("userData"), "cred.enc"),
+      safeStorage,
+      () => ({
+        platform: process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux",
+        backend: process.platform === "linux" ? safeStorage.getSelectedStorageBackend() : "",
+      }),
+      scope
+    );
+    stores.set(scope, store);
+    return store;
+  }
 
   ipcMain.handle(
     "save-credentials",
-    (_e: Electron.IpcMainInvokeEvent, username: string, password: string) =>
-      credentials.save({ username, password })
+    (_event, username: string, password: string, scope: string) =>
+      credentials(scope).save({ username, password })
   );
-  ipcMain.handle("load-credentials", () => credentials.load());
-  ipcMain.handle("clear-credentials", () => credentials.clear());
+  ipcMain.handle("load-credentials", (_event, scope: string) => credentials(scope).load());
+  ipcMain.handle("clear-credentials", (_event, scope: string) => credentials(scope).clear());
 
   // ─── Global PTT (Push-to-Talk) Shortcut ───
   // Renderer tells us which key to watch; uIOhook fires keydown/keyup globally.

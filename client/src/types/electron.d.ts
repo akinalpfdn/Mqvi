@@ -164,14 +164,15 @@ interface ElectronAPI {
   /** Save credentials encrypted with safeStorage; reports why when it could not. */
   saveCredentials: (
     username: string,
-    password: string
+    password: string,
+    scope: string
   ) => Promise<{ ok: true } | { ok: false; failure: CredentialStoreFailure }>;
   /** `failure` says why a stored copy could not be read; the bad copy has been removed. */
-  loadCredentials: () => Promise<{
+  loadCredentials: (scope: string) => Promise<{
     credentials: { username: string; password: string } | null;
     failure?: CredentialStoreFailure;
   }>;
-  clearCredentials: () => Promise<void>;
+  clearCredentials: (scope: string) => Promise<void>;
 
   /** Read all app settings */
   getAppSettings: () => Promise<{ openAtLogin: boolean; startMinimized: boolean; closeToTray: boolean; transparentBackground: boolean }>;

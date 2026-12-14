@@ -29,6 +29,7 @@ vi.mock("../api/messages", () => messageApi);
 vi.mock("../api/readState", () => ({ markRead: vi.fn(async () => ({ success: true })) }));
 vi.mock("../crypto/channelEncryption", () => ({ decryptChannelMessages: vi.fn(async (m: unknown[]) => m) }));
 
+const { setTokens, clearTokens } = await import("../api/client");
 const { restoreFromCache } = await import("./cacheBoot");
 const { indexedDBBackend: backend, CACHE_SCHEMA } = await import("./cacheBackend");
 const { rememberCachedUser, partitionFor } = await import("./cacheSession");
@@ -88,8 +89,7 @@ async function seed() {
   await backend.putConversation(conversation, yes);
   await backend.putPending(unsent, yes);
   rememberCachedUser("alice");
-  localStorage.setItem("access_token", tokenFor("alice"));
-  localStorage.setItem("refresh_token", "r");
+  setTokens(tokenFor("alice"), "r", "f");
 }
 
 beforeEach(async () => {
@@ -137,7 +137,7 @@ describe("cold start from the cache", () => {
 
   it("rejects a stale shell hint after a different login replaces the token", async () => {
     await seed();
-    localStorage.setItem("access_token", tokenFor("bob"));
+    setTokens(tokenFor("bob"), "r", "f");
     expect(await restoreFromCache()).toBe(false);
     expect(useAuthStore.getState().user).toBeNull();
     expect(useOutboxStore.getState().pendingByConversation.c1).toBeUndefined();
@@ -173,7 +173,7 @@ describe("cold start from the cache", () => {
 
   it("should start normally without a stored session", async () => {
     await seed();
-    localStorage.removeItem("access_token");
+    clearTokens();
 
     expect(await restoreFromCache()).toBe(false);
     expect(useAuthStore.getState().user).toBeNull();

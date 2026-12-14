@@ -3,14 +3,16 @@ import { StrictMode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import LoginPage from "./LoginPage";
+import RegisterPage from "./RegisterPage";
+import { setTokens } from "../../api/client";
 import { useAuthStore } from "../../stores/authStore";
 import { useToastStore } from "../../stores/toastStore";
-import { finishLogin, loadRememberedLogin } from "../../utils/rememberedLogin";
+import { finishLogin, loadRememberedLogin, reconcileRememberedPassword } from "../../utils/rememberedLogin";
 
 const device = vi.hoisted(() => ({
   server: "https://test.example",
   platform: "android",
-  read: vi.fn(), save: vi.fn(), forget: vi.fn(), choose: vi.fn(), offerSave: vi.fn(),
+  read: vi.fn(), save: vi.fn(), forget: vi.fn(), choose: vi.fn(), dismissAutofill: vi.fn(), offerSave: vi.fn(),
 }));
 
 vi.mock("@capacitor/core", async (load) => {
@@ -27,14 +29,19 @@ vi.mock("../../utils/constants", async (load) => ({
   isNativeApp: () => device.platform !== "web",
   getCapacitorPlatform: () => device.platform,
 }));
-vi.mock("./AccountRecoveryModal", () => ({ default: () => null }));
 vi.mock("../settings/ConnectionsModal", () => ({ default: () => null }));
 vi.mock("react-i18next", async (load) => ({
   ...await load<typeof import("react-i18next")>(),
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
 
 const login = vi.fn();
+let version = 0;
+function issueSession(username: string) {
+  const payload = btoa(JSON.stringify({ username, user_id: "uid-" + username.toLowerCase(), tv: version || undefined }));
+  setTokens("header." + payload + ".sig", "refresh", "file");
+  return true;
+}
 const pair = { username: "alice", password: "test-only" };
 const saved = { value: JSON.stringify(pair) };
 const show = () => render(<MemoryRouter><LoginPage /></MemoryRouter>);
@@ -48,9 +55,11 @@ beforeEach(() => {
   device.choose.mockResolvedValue({ status: "empty" });
   device.save.mockResolvedValue(undefined);
   device.forget.mockResolvedValue(undefined);
+  device.dismissAutofill.mockResolvedValue(undefined);
   device.offerSave.mockResolvedValue({ status: "saved" });
-  login.mockResolvedValue(true);
-  useAuthStore.setState({ user: null, login, isLoading: false, error: null });
+  version = 0;
+  login.mockImplementation(async (username: string) => issueSession(username));
+  useAuthStore.setState({ user: null, accountDeleted: null, login, isLoading: false, error: null });
   useToastStore.setState({ toasts: [] });
 });
 
@@ -72,10 +81,12 @@ it("accepts password manager values without change events and remembers only aft
   expect(login).toHaveBeenCalledWith(pair.username, pair.password);
   expect(device.save).not.toHaveBeenCalled();
   expect(device.forget).not.toHaveBeenCalled();
+  expect(device.dismissAutofill).not.toHaveBeenCalled();
+  expect(username.value).toBe(pair.username);
   expect(device.offerSave).not.toHaveBeenCalled();
   submit();
   await waitFor(() => expect(device.save).toHaveBeenCalledWith(expect.objectContaining(saved)));
-  expect(device.offerSave).toHaveBeenCalledWith({ ...pair, server: "https://test.example/" });
+  expect(device.offerSave).toHaveBeenCalledWith({ server: "https://test.example/", ...pair });
 });
 
 it("prefills a saved iOS login without submitting and forgets it when unchecked", async () => {
@@ -177,7 +188,7 @@ it.each(["cancelled", "empty", "wrongServer"])("preserves the draft when the pic
   if (status === "cancelled") expect(useToastStore.getState().toasts).toHaveLength(0);
 });
 
-it("offers an unchecked login to Android independently of local storage and tolerates dismissal", async () => {
+it("offers a new account to the provider independently of local storage", async () => {
   device.offerSave.mockResolvedValue({ status: "cancelled" });
   show();
   fireEvent.change(screen.getByLabelText("username"), { target: { value: pair.username } });
@@ -185,7 +196,7 @@ it("offers an unchecked login to Android independently of local storage and tole
   await act(async () => { submit(); });
   expect(device.offerSave).toHaveBeenCalledWith({ server: "https://test.example/", ...pair });
   expect(device.save).not.toHaveBeenCalled();
-  expect(device.forget).toHaveBeenCalledOnce();
+  expect(device.forget).not.toHaveBeenCalled();
   expect(useToastStore.getState().toasts).toHaveLength(0);
 });
 
@@ -228,15 +239,16 @@ it("suggests accounts once on return and does not submit or resave a selected lo
   expect(device.offerSave).not.toHaveBeenCalled();
 });
 
-it("prefers the remembered login and offers only a corrected password", async () => {
+it("offers a device-only account once and another offer after an external password change", async () => {
   returning();
   device.read.mockResolvedValue(saved);
   const first = show();
   await waitFor(() => expect(screen.getByRole("checkbox")).toBeChecked());
   expect(device.choose).not.toHaveBeenCalled();
   await act(async () => { submit(); });
-  expect(device.offerSave).not.toHaveBeenCalled();
+  expect(device.offerSave).toHaveBeenCalledWith({ server: "https://test.example/", ...pair });
   first.unmount();
+  version++;
   show();
   await waitFor(() => expect(screen.getByRole("checkbox")).toBeChecked());
   fireEvent.change(screen.getByLabelText("password"), { target: { value: "corrected" } });
@@ -244,7 +256,7 @@ it("prefers the remembered login and offers only a corrected password", async ()
   expect(device.offerSave).toHaveBeenCalledWith({ server: "https://test.example/", username: pair.username, password: "corrected" });
 });
 
-it.each(["saved", "cancelled"])("does not repeat a %s prompt on re-entry for the same server and account", async (status) => {
+it.each(["saved", "cancelled"])("suppresses a %s offer only for the same account, server and version", async (status) => {
   device.offerSave.mockResolvedValue({ status });
   async function enter(username: string) {
     const form = show();
@@ -256,10 +268,15 @@ it.each(["saved", "cancelled"])("does not repeat a %s prompt on re-entry for the
   await enter("alice");
   await enter("alice");
   expect(device.offerSave).toHaveBeenCalledOnce();
+  expect(device.dismissAutofill).toHaveBeenCalledWith({ reason: status });
+  version++;
+  await enter("alice");
+  await enter("alice");
+  expect(device.offerSave).toHaveBeenCalledTimes(2);
   await enter("bob");
   device.server = "https://live.example";
   await enter("alice");
-  expect(device.offerSave).toHaveBeenCalledTimes(3);
+  expect(device.offerSave).toHaveBeenCalledTimes(4);
   expect(JSON.stringify(localStorage)).not.toContain(pair.password);
 });
 
@@ -288,7 +305,15 @@ it("skips the automatic sheet once the user has started typing", async () => {
 it.each(["provider", "device"])("does not re-save a %s password erased and typed again", async (source) => {
   returning();
   if (source === "provider") device.choose.mockResolvedValue({ status: "selected", ...pair });
-  else device.read.mockResolvedValue(saved);
+  else {
+    device.read.mockResolvedValue(saved);
+    const initial = show();
+    await waitFor(() => expect(screen.getByRole("checkbox")).toBeChecked());
+    await act(async () => { submit(); });
+    expect(device.offerSave).toHaveBeenCalledOnce();
+    device.offerSave.mockClear();
+    initial.unmount();
+  }
   show();
   const password = screen.getByLabelText("password");
   await waitFor(() => expect(password).toHaveValue(pair.password));
@@ -296,10 +321,11 @@ it.each(["provider", "device"])("does not re-save a %s password erased and typed
   fireEvent.change(password, { target: { value: pair.password } });
   await act(async () => { submit(); });
   expect(login).toHaveBeenCalledWith(pair.username, pair.password);
+  expect(device.dismissAutofill).toHaveBeenCalledOnce();
   expect(device.offerSave).not.toHaveBeenCalled();
 });
 
-it("recognizes a manually typed saved login after logout, even when the picker is dismissed", async () => {
+it("recognizes a manually typed saved login after logout when the picker is dismissed", async () => {
   returning();
   device.choose.mockResolvedValueOnce({ status: "selected", ...pair }).mockResolvedValueOnce({ status: "cancelled" });
   const first = show();
@@ -314,6 +340,7 @@ it("recognizes a manually typed saved login after logout, even when the picker i
   expect(device.offerSave).not.toHaveBeenCalled();
   expect(device.save).not.toHaveBeenCalled();
   expect(login).toHaveBeenCalledTimes(2);
+  expect(device.dismissAutofill.mock.calls).toEqual([[{ reason: "provider" }], [{ reason: "saved" }]]);
 });
 
 it("offers an update when a different password succeeds for the selected account", async () => {
@@ -328,4 +355,88 @@ it("offers an update when a different password succeeds for the selected account
   expect(device.offerSave).not.toHaveBeenCalled();
   await act(async () => { submit(); });
   expect(device.offerSave).toHaveBeenCalledWith({ server: "https://test.example/", username: pair.username, password: "changed" });
+});
+
+it.each(["late", "failed"])("preserves the saved pair when a %s read leaves the checkbox untouched", async (mode) => {
+  let release!: (value: object) => void;
+  if (mode === "late") device.read.mockReturnValue(new Promise((resolve) => { release = resolve; }));
+  else device.read.mockRejectedValue(new Error("vault unavailable"));
+  show();
+  if (mode === "failed") await screen.findByRole("status");
+  fireEvent.change(screen.getByLabelText("username"), { target: { value: "bob" } });
+  fireEvent.change(screen.getByLabelText("password"), { target: { value: "fixture" } });
+  await act(async () => { submit(); });
+  if (mode === "late") await act(async () => release(saved));
+  expect(login).toHaveBeenCalledOnce();
+  expect(device.forget).not.toHaveBeenCalled();
+  expect(device.save).not.toHaveBeenCalled();
+});
+
+it("keeps an already checked preference when switching accounts", async () => {
+  device.read.mockResolvedValue(saved);
+  device.choose.mockResolvedValue({ status: "selected", username: "bob", password: "other" });
+  show();
+  await waitFor(() => expect(screen.getByRole("checkbox")).toBeChecked());
+  await act(async () => { pick(); });
+  await act(async () => { submit(); });
+  expect(device.save).toHaveBeenCalledWith(expect.objectContaining({
+    value: JSON.stringify({ username: "bob", password: "other" }),
+  }));
+});
+
+it("only applies explicit removal after confirmed recovery", async () => {
+  device.read.mockResolvedValue(saved);
+  const restoreAccount = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  show();
+  await waitFor(() => expect(screen.getByRole("checkbox")).toBeChecked());
+  fireEvent.click(screen.getByRole("checkbox"));
+  act(() => useAuthStore.setState({
+    restoreAccount, accountDeleted: { ...pair, deletedAt: "2026-11-11", permanentDeleteAt: "2026-12-11" },
+  }));
+  const button = screen.getByRole("button", { name: "accountDeletedRestoreButton" });
+  await act(async () => { fireEvent.click(button); });
+  expect(device.forget).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(button); });
+  expect(device.forget).toHaveBeenCalledOnce();
+});
+
+it("updates only the remembered account and removes it only for a verified matching reset", async () => {
+  device.read.mockResolvedValue(saved);
+  await reconcileRememberedPassword("bob", "new");
+  await reconcileRememberedPassword("bob");
+  await reconcileRememberedPassword(undefined);
+  expect(device.save).not.toHaveBeenCalled();
+  expect(device.forget).not.toHaveBeenCalled();
+  await reconcileRememberedPassword("Alice", "new");
+  expect(device.save).toHaveBeenCalledWith({
+    ...device.read.mock.calls[0][0], value: JSON.stringify({ ...pair, password: "new" }),
+  });
+  await reconcileRememberedPassword("alice");
+  expect(device.forget).toHaveBeenCalledWith(device.read.mock.calls[0][0]);
+});
+
+it("does not enroll a new device on password change or guess after an unreadable vault", async () => {
+  await reconcileRememberedPassword("alice", "changed");
+  device.read.mockRejectedValue(new Error("locked"));
+  await expect(reconcileRememberedPassword("alice")).rejects.toThrow("locked");
+  expect(device.save).not.toHaveBeenCalled();
+  expect(device.forget).not.toHaveBeenCalled();
+});
+
+it("asks the provider after successful registration, never on rejection", async () => {
+  const register = vi.fn().mockResolvedValueOnce(false).mockImplementation(async () => issueSession("alice"));
+  useAuthStore.setState({ register });
+  render(<MemoryRouter><RegisterPage /></MemoryRouter>);
+  const password = "example-test-only";
+  for (const [id, value] of Object.entries({ username: "alice", password, confirmPassword: password })) {
+    fireEvent.change(document.getElementById(id)!, { target: { value } });
+  }
+  fireEvent.click(screen.getByRole("checkbox"));
+  const registerButton = screen.getByRole("button", { name: "register" });
+  await act(async () => { fireEvent.click(registerButton); });
+  expect(register).toHaveBeenCalledOnce();
+  expect(device.offerSave).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(registerButton); });
+  expect(device.offerSave).toHaveBeenCalledWith({ server: "https://test.example/", username: "alice", password });
+  expect(device.save).not.toHaveBeenCalled();
 });

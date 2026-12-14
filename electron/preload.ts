@@ -254,19 +254,20 @@ contextBridge.exposeInMainWorld("electronAPI", {
   /** Save credentials encrypted via safeStorage; reports why when it could not. */
   saveCredentials: (
     username: string,
-    password: string
+    password: string,
+    scope: string
   ): Promise<{ ok: true } | { ok: false; failure: CredentialStoreFailure }> =>
-    ipcRenderer.invoke("save-credentials", username, password),
+    ipcRenderer.invoke("save-credentials", username, password, scope),
 
   /** Load saved credentials (null if none); `failure` says why a stored copy could not be read. */
-  loadCredentials: (): Promise<{
+  loadCredentials: (scope: string): Promise<{
     credentials: { username: string; password: string } | null;
     failure?: CredentialStoreFailure;
-  }> => ipcRenderer.invoke("load-credentials"),
+  }> => ipcRenderer.invoke("load-credentials", scope),
 
   /** Clear saved credentials */
-  clearCredentials: (): Promise<void> =>
-    ipcRenderer.invoke("clear-credentials"),
+  clearCredentials: (scope: string): Promise<void> =>
+    ipcRenderer.invoke("clear-credentials", scope),
 
   // ─── App Settings (General / Windows Settings) ───
 

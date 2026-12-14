@@ -9,6 +9,8 @@ import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import * as authApi from "../../api/auth";
 import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_BYTES, passwordByteLength } from "../../utils/constants";
+import { reconcileRememberedPassword } from "../../utils/rememberedLogin";
+import { useToastStore } from "../../stores/toastStore";
 import { passwordErrorMessage } from "../../utils/passwordError";
 
 function ResetPasswordPage() {
@@ -47,11 +49,16 @@ function ResetPasswordPage() {
     const res = await authApi.resetPassword(token, newPassword);
     setIsLoading(false);
 
-    if (res.error) {
+    if (!res.success || res.error) {
       setError(passwordErrorMessage(res, "auth:resetFailed"));
       return;
     }
 
+    void reconcileRememberedPassword(res.data?.username).catch(() => {
+      useToastStore.getState().addToast("error", t("rememberClearFailed"));
+    });
+    setNewPassword("");
+    setConfirmPassword("");
     setIsSuccess(true);
   }
 

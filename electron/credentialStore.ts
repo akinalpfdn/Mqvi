@@ -39,8 +39,14 @@ function isStoredCredentials(v: unknown): v is StoredCredentials {
 export function createCredentialStore(
   path: string,
   crypto: SafeStorageLike,
-  describe: () => Pick<CredentialFailure, "platform" | "backend">
+  describe: () => Pick<CredentialFailure, "platform" | "backend">,
+  scope?: string
 ) {
+  if (scope !== undefined) {
+    if (!/^[a-f0-9]{64}$/.test(scope)) throw new Error("Invalid credential scope");
+    path = path + "." + scope;
+  }
+
   // fs errors carry the full path, and with it the OS user name; their code (EACCES, ENOSPC…) is
   // what diagnoses them. safeStorage errors have no code and no path, so their message is kept.
   const failure = (reason: CredentialFailure["reason"], err?: unknown): CredentialFailure => {
@@ -60,7 +66,7 @@ export function createCredentialStore(
     }
     let encrypted: Buffer;
     try {
-      encrypted = await crypto.encryptStringAsync(JSON.stringify(creds));
+      encrypted = await crypto.encryptStringAsync(JSON.stringify({ username: creds.username, password: creds.password, scope }));
     } catch (err) {
       return { ok: false, failure: failure("encrypt_failed", err) };
     }
@@ -115,15 +121,36 @@ export function createCredentialStore(
       return { credentials: null, failure: failure("decrypt_failed", "unexpected content") };
     }
 
-    if (reEncrypt) {
-      const saved = await save(parsed);
-      if (!saved.ok) return { credentials: parsed, failure: saved.failure };
+    if (scope !== undefined && (!("scope" in parsed) || parsed.scope !== scope)) {
+      return { credentials: null };
     }
-    return { credentials: parsed };
+    const credentials = { username: parsed.username, password: parsed.password };
+    if (reEncrypt) {
+      const saved = await save(credentials);
+      if (!saved.ok) return { credentials, failure: saved.failure };
+    }
+    return { credentials };
   }
 
   // Missing already is the goal state.
-  const clear = () => discard();
+  const clear = async () => {
+    try {
+      await unlink(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  };
 
-  return { save, load, clear };
+  // A key rotation performed by load must not race a later save or clear.
+  let pending = Promise.resolve();
+  function enqueue<T>(action: () => Promise<T>) {
+    const result = pending.then(action);
+    pending = result.then(() => {}, () => {});
+    return result;
+  }
+  return {
+    save: (value: StoredCredentials) => enqueue(() => save(value)),
+    load: () => enqueue(load),
+    clear: () => enqueue(clear),
+  };
 }

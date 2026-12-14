@@ -7,8 +7,8 @@ import { useAuthStore, hasSignedInBefore } from "../../stores/authStore";
 import { isCapacitor, isNativeApp, SERVER_URL } from "../../utils/constants";
 import { detectOS, shouldShowDownloadPrompt } from "../../utils/detectOS";
 import {
-  androidPasswordServer, canRememberLogin, choosePassword, finishLogin,
-  loadRememberedLogin, loginServer, offerPasswordSave, usernameForLogin,
+  type RememberIntent, androidPasswordServer, canRememberLogin, choosePassword, finishLogin,
+  loadRememberedLogin, loginServer, finishAndroidLogin, usernameForLogin,
 } from "../../utils/rememberedLogin";
 import { useToastStore } from "../../stores/toastStore";
 import AccountRecoveryModal from "./AccountRecoveryModal";
@@ -31,16 +31,15 @@ function LoginPage() {
   const passwordInput = useRef<HTMLInputElement>(null);
   const touched = useRef(false);
   const submitting = useRef(false);
-  // Keep the original pair only for this form. Editing a field does not imply that
-  // the password submitted to the server differs from the one we already know.
-  const prefill = useRef<{ username: string; password: string; provider: boolean } | null>(null);
+  // Only a provider selection proves this password is already in the provider.
+  const selectedLogin = useRef<{ username: string; password: string } | null>(null);
   const pickerOpen = useRef(false);
   const [choosing, setChoosing] = useState(false);
   const passwordServer = androidPasswordServer();
   const canRemember = canRememberLogin();
   const server = isCapacitor() && loginServer(SERVER_URL);
   const [readFailed, setReadFailed] = useState(false);
-  const [rememberMe, setRememberMe] = useState(false);
+  const [remember, setRemember] = useState<RememberIntent>("keep");
   const [showPassword, setShowPassword] = useState(false);
   const [showConnections, setShowConnections] = useState(false);
 
@@ -75,7 +74,7 @@ function LoginPage() {
       setShowPassword(false);
       username.value = choice.username;
       password.value = choice.password;
-      prefill.current = { username: choice.username, password: choice.password, provider: true };
+      selectedLogin.current = { username: choice.username, password: choice.password };
       clearError();
     } catch {
       if (!automatic && usernameInput.current === username) {
@@ -102,8 +101,7 @@ function LoginPage() {
       if (saved) {
         username.value = saved.username;
         password.value = saved.password;
-        if (passwordServer) prefill.current = { ...saved, provider: false };
-        setRememberMe(true);
+        setRemember("save");
       } else if (passwordServer && isReturning) {
         await pickAccount(true);
       }
@@ -111,6 +109,22 @@ function LoginPage() {
     void fillLogin();
     return () => { cancelled = true; };
   }, [canRemember, passwordServer, isReturning, pickAccount]);
+
+  function persistLogin(username: string, password: string, keyboardAccount = false) {
+    if (passwordServer) {
+      const original = selectedLogin.current;
+      const same = original?.username.toLowerCase() === username.toLowerCase() && original.password === password;
+      selectedLogin.current = null;
+      const source = keyboardAccount || same ? "provider" : "manual";
+      void finishAndroidLogin({ username, password }, source).catch(() => {
+        useToastStore.getState().addToast("error", t("passwordManagerSaveFailed"));
+      });
+    }
+    // The route may already have changed. Storage failures cannot undo sign-in.
+    void finishLogin({ username, password }, remember).catch(() => {
+      useToastStore.getState().addToast("error", t(remember === "save" ? "rememberSaveFailed" : "rememberClearFailed"));
+    });
+  }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -123,27 +137,11 @@ function LoginPage() {
       useToastStore.getState().addToast("error", t("differentServer"));
       return;
     }
-    const original = prefill.current;
-    const sameAccount = original?.username.trim().toLowerCase() === loginName.toLowerCase();
-    const alreadyFilled = sameAccount && original?.password === password;
-    const offerSave = passwordServer && loginName === username && !alreadyFilled;
-    const changedProviderPassword = sameAccount && original?.provider === true && !alreadyFilled;
     touched.current = true;
     submitting.current = true;
     try {
       if (!await login(loginName, password)) return;
-      prefill.current = null;
-      if (offerSave) {
-        void offerPasswordSave({ username: loginName, password }, changedProviderPassword).catch(() => {
-          useToastStore.getState().addToast("error", t("passwordManagerSaveFailed"));
-        });
-      }
-      // LoginPage may already be unmounted. A storage failure must not undo sign-in.
-      if (isNativeApp()) {
-        void finishLogin(rememberMe ? { username: loginName, password } : null).catch(() => {
-          useToastStore.getState().addToast("error", t(rememberMe ? "rememberSaveFailed" : "rememberClearFailed"));
-        });
-      }
+      persistLogin(loginName, password, loginName !== username);
       navigate(searchParams.get("returnUrl") ?? "/channels");
     } finally {
       submitting.current = false;
@@ -158,7 +156,7 @@ function LoginPage() {
   // ─── Render ───
   return (
     <div className="auth-page">
-      {accountDeleted && <AccountRecoveryModal />}
+      {accountDeleted && <AccountRecoveryModal onRestored={persistLogin} />}
       <ConnectionsModal isOpen={showConnections} onClose={() => setShowConnections(false)} />
       <div className="auth-card">
         {/* Header */}
@@ -243,11 +241,11 @@ function LoginPage() {
               <label className="auth-remember">
                 <input
                   type="checkbox"
-                  checked={rememberMe}
+                  checked={remember === "save"}
                   disabled={isLoading || choosing}
                   onChange={(e) => {
                     touched.current = true;
-                    setRememberMe(e.target.checked);
+                    setRemember(e.target.checked ? "save" : "forget");
                   }}
                 />
                 <span>{t("rememberMe")}</span>

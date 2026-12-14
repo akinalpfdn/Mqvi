@@ -64,7 +64,7 @@ export async function forgotPassword(email: string) {
 }
 
 export async function resetPassword(token: string, newPassword: string) {
-  return apiClient<{ message: string }>("/auth/reset-password", {
+  return apiClient<{ message: string; username?: string }>("/auth/reset-password", {
     method: "POST",
     body: { token, new_password: newPassword },
   });

@@ -140,3 +140,19 @@ describe("credential store", () => {
     expect(existsSync(path)).toBe(false);
   });
 });
+
+it("separates servers, rejects swapped files and never imports unbound passwords", async () => {
+  const { crypto } = fakeCrypto();
+  const scoped = (scope: string) => createCredentialStore(path, crypto, () => ({ platform: "macos", backend: "" }), scope);
+  const a = "a".repeat(64);
+  const b = "b".repeat(64);
+  await store(crypto).save(creds);
+  expect((await scoped(a).load()).credentials).toBeNull();
+  await scoped(a).save(creds);
+  expect((await scoped(b).load()).credentials).toBeNull();
+  writeFileSync(path + "." + b, readFileSync(path + "." + a));
+  expect((await scoped(b).load()).credentials).toBeNull();
+  await scoped(b).clear();
+  expect((await scoped(a).load()).credentials).toEqual(creds);
+  expect(() => scoped("../bad")).toThrow();
+});
