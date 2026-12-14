@@ -16,6 +16,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { useConfirmStore } from "../../stores/confirmStore";
 import { hasPermission, Permissions } from "../../utils/permissions";
 import SoundUploadForm from "./SoundUploadForm";
+import LoadingIndicator from "../shared/LoadingIndicator";
 
 function SoundboardPanel() {
   const { t } = useTranslation("soundboard");
@@ -166,7 +167,7 @@ function SoundboardPanel() {
 
       {/* Grid */}
       {isLoading ? (
-        <div className="sb-loading"><div className="sb-spinner" /></div>
+        <div className="sb-loading"><LoadingIndicator /></div>
       ) : sounds.length === 0 ? (
         <div className="sb-empty">
           <p className="sb-empty-title">{t("noSounds")}</p>

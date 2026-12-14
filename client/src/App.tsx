@@ -14,6 +14,7 @@ import TermsPage from "./components/landing/TermsPage";
 import DeleteAccountPage from "./components/landing/DeleteAccountPage";
 import InviteJoinPage from "./components/servers/InviteJoinPage";
 import UpdateNotification from "./components/shared/UpdateNotification";
+import LoadingIndicator from "./components/shared/LoadingIndicator";
 import CustomTitleBar from "./components/layout/CustomTitleBar";
 import FileViewerOverlay from "./components/viewers/FileViewerOverlay";
 import MobileUpdatePrompt from "./components/shared/MobileUpdatePrompt";
@@ -25,12 +26,12 @@ import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useDeepLinks } from "./hooks/useDeepLinks";
 import { useFileTokenFreshness } from "./hooks/useFileTokenFreshness";
 import { useResetOnSignOut } from "./hooks/useResetOnSignOut";
-import { isElectron, isNativeApp, publicAsset } from "./utils/constants";
+import { isElectron, isNativeApp } from "./utils/constants";
 import { restoreFromCache } from "./cache/cacheBoot";
 
 /**
  * App — Root component. Handles routing and auth initialization.
- * Shows loading spinner until auth state is resolved, then routes
+ * Shows the loading animation until auth state is resolved, then routes
  * to /channels (authenticated) or /login (unauthenticated).
  */
 function App() {
@@ -71,10 +72,9 @@ function App() {
 
   if (!isInitialized) {
     // Mirrors #app-loader in index.html so React mounting over it is invisible.
-    const spinner = (
+    const loading = (
       <div className="app-loading">
-        <img src={publicAsset("mqvi-icon-128.png")} alt="" className="app-loading-logo" />
-        <div className="app-loading-spinner" />
+        <LoadingIndicator />
       </div>
     );
 
@@ -82,12 +82,12 @@ function App() {
       return (
         <div className="electron-app-wrapper">
           <CustomTitleBar />
-          {spinner}
+          {loading}
         </div>
       );
     }
 
-    return spinner;
+    return loading;
   }
 
   // A stored session the server could not confirm yet: never show login for it.

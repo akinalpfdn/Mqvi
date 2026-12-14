@@ -3,7 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { useAuthStore } from "../../stores/authStore";
 import { useBootRetry } from "../../hooks/useBootRetry";
-import { publicAsset } from "../../utils/constants";
+import LoadingIndicator from "../shared/LoadingIndicator";
 
 function ConnectingScreen() {
   const { t } = useTranslation("auth");
@@ -13,9 +13,8 @@ function ConnectingScreen() {
 
   return (
     <div className="app-loading app-connecting">
-      <img src={publicAsset("mqvi-icon-128.png")} alt="" className="app-loading-logo" />
+      <LoadingIndicator decorative />
       <p className="app-connecting-text" aria-live="polite">{t("connectingMessage")}</p>
-      <div className="app-loading-spinner" />
       <button type="button" className="app-connecting-logout" onClick={abandonSession}>
         {t("connectingLogout")}
       </button>

@@ -16,6 +16,7 @@ import { animateBubbleSend } from "./bubbleSendMotion";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useOutboxStore, type PendingMessage } from "../../stores/outboxStore";
 import { MessageSkeleton } from "../shared/Skeleton";
+import LoadingIndicator from "../shared/LoadingIndicator";
 import Message, { type MessageActions } from "./Message";
 import { useMessageDirectory } from "./useMessageDirectory";
 import CallLogRow from "./CallLogRow";
@@ -535,7 +536,7 @@ function ConversationRows({ visit }: { visit: string }) {
         {/* Loading more indicator */}
         {isLoadingMore && (
           <div className="history-spinner">
-            <div className="spinner" />
+            <LoadingIndicator />
           </div>
         )}
 
