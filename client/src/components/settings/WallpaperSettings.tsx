@@ -1,15 +1,35 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import { deleteWallpaper, uploadWallpaper } from "../../api/profile";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
 import { useAuthStore } from "../../stores/authStore";
 import { useSettingsStore } from "../../stores/settingsStore";
-import { useToastStore } from "../../stores/toastStore";
+import { useWallpaperStore } from "../../stores/wallpaperStore";
 import { themeScheme } from "../../styles/themes";
-import { MAX_AVATAR_UPLOAD_SIZE, resolveAssetUrl } from "../../utils/constants";
-import { blurWallpaper, DEFAULT_EFFECTS, wallpaperIntensity, type WallpaperEffects } from "../../utils/wallpaperBlur";
-import { cacheUploadedWallpaper, clearWallpaperCache, resolveWallpaper } from "../../utils/wallpaperCache";
+import { MAX_AVATAR_UPLOAD_SIZE } from "../../utils/constants";
+import { DEFAULT_EFFECTS, wallpaperIntensity, type WallpaperEffects } from "../../utils/wallpaperBlur";
+import { resolveOriginal, wallpaperSource } from "../../utils/wallpaperCache";
 import { useSettingsDraft } from "./phoneSettingsNavigation";
+
+function useOriginalPreview(userId?: string, path?: string | null) {
+  const [preview, setPreview] = useState<{ userId: string; path: string; url: string } | null>(null);
+  useEffect(() => {
+    if (!userId || !path) return;
+    let cancelled = false;
+    let url: string | undefined;
+    resolveOriginal(wallpaperSource(userId, path)).then((blob) => {
+      if (cancelled) return;
+      url = URL.createObjectURL(blob);
+      setPreview({ userId, path, url });
+    }).catch(() => {
+      // Use the built-in preview while the original is unavailable.
+    });
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [userId, path]);
+  return preview && preview.userId === userId && preview.path === path ? preview.url : null;
+}
 
 function WallpaperSettings() {
   const { t } = useTranslation("settings");
@@ -20,17 +40,18 @@ function WallpaperSettings() {
   const setPreview = useSettingsStore((s) => s.setPendingWallpaperPreviewUrl);
   const userId = useAuthStore((s) => s.user?.id);
   const path = useAuthStore((s) => s.user?.wallpaper_url);
-  const addToast = useToastStore((s) => s.addToast);
+  const saving = useWallpaperStore((s) => s.busy);
+  const apply = useWallpaperStore((s) => s.apply);
   const notifyRejected = useFileRejectionNotice();
   const fileInput = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<{ file: File; url: string } | null>(null);
-  const [draft, setDraft] = useState<WallpaperEffects>(saved);
-  const [saving, setSaving] = useState(false);
+  const [edits, setDraft] = useState<WallpaperEffects | null>(null);
+  const draft = edits ?? saved;
   const changed = draft.blur !== saved.blur || draft.intensity !== saved.intensity;
   const dirty = !!pending || changed;
-  const remote = path ? resolveAssetUrl(path) : null;
+  const remote = useOriginalPreview(enabled ? userId : undefined, path);
   const preview = pending?.url ?? remote;
-  const intensity = wallpaperIntensity(draft, !!preview, scheme);
+  const intensity = wallpaperIntensity(draft, !!(pending || path), scheme);
   useSettingsDraft(dirty, saving);
 
   useEffect(() => {
@@ -54,62 +75,10 @@ function WallpaperSettings() {
   }
 
   async function save() {
-    if (!dirty || saving || !userId) return;
-    const current = () => useAuthStore.getState().user?.id === userId;
-    setSaving(true);
-    let errorKey = "wallpaperEffectsError";
-    try {
-      if (pending) {
-        // Prepare before uploading so a decode error cannot replace the original.
-        const filtered = draft.blur ? await blurWallpaper(pending.file, draft.blur) : null;
-        if (!current()) return;
-        errorKey = "wallpaperUploadError";
-        const res = await uploadWallpaper(pending.file);
-        if (!current()) return;
-        if (!res.success || !res.data) {
-          addToast("error", t(errorKey));
-          return;
-        }
-        const url = res.data.wallpaper_url;
-        await cacheUploadedWallpaper(resolveAssetUrl(url), pending.file, draft.blur, filtered);
-        if (!current()) return;
-        useAuthStore.getState().updateUser({ wallpaper_url: url });
-        setPending(null);
-      } else if (draft.blur && draft.blur !== saved.blur) {
-        await resolveWallpaper(remote, scheme, draft.blur);
-        if (!current()) return;
-      }
-      if (changed && !useSettingsStore.getState().saveWallpaperEffects(draft)) {
-        addToast("error", t("wallpaperEffectsError"));
-        return;
-      }
-      if (pending && !enabled) setEnabled(true);
-      addToast("success", t("wallpaperUpdated"));
-    } catch {
-      if (current()) addToast("error", t(errorKey));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function remove() {
-    if (saving || !userId) return;
-    setSaving(true);
-    try {
-      const res = await deleteWallpaper();
-      if (useAuthStore.getState().user?.id !== userId) return;
-      if (!res.success) {
-        addToast("error", t("wallpaperRemoveError"));
-        return;
-      }
-      useAuthStore.getState().updateUser({ wallpaper_url: null });
-      await clearWallpaperCache();
-      addToast("success", t("wallpaperRemoved"));
-    } catch {
-      if (useAuthStore.getState().user?.id === userId) addToast("error", t("wallpaperRemoveError"));
-    } finally {
-      setSaving(false);
-    }
+    if (!dirty) return;
+    const result = await apply({ type: "save", file: pending?.file ?? null, effects: draft });
+    if (result) setPending(null);
+    if (result === "saved") setDraft(null);
   }
 
   return (
@@ -151,7 +120,7 @@ function WallpaperSettings() {
                   {saving ? t("loading") : t("save", { ns: "common" })}
                 </button>
                 <button type="button" className="settings-btn settings-btn-secondary" disabled={saving}
-                  onClick={() => { setPending(null); setDraft(saved); }}>
+                  onClick={() => { setPending(null); setDraft(null); }}>
                   {t("cancel")}
                 </button>
               </>
@@ -161,7 +130,7 @@ function WallpaperSettings() {
                   {path ? t("wallpaperChange") : t("wallpaperChoose")}
                 </button>
                 {path && (
-                  <button type="button" className="settings-btn settings-btn-danger" disabled={saving} onClick={remove}>
+                  <button type="button" className="settings-btn settings-btn-danger" disabled={saving} onClick={() => apply({ type: "remove" })}>
                     {t("wallpaperRemove")}
                   </button>
                 )}

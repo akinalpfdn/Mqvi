@@ -473,6 +473,29 @@ type PaletteSeed = {
   secondary: string;
 };
 
+function rgb(hex: string) {
+  return [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
+}
+
+// Keep the hover swatch measurable as well as the base swatch (82% primary, 18% text).
+function primaryHover(primary: string, text: string) {
+  const target = rgb(text);
+  return "#" + rgb(primary).map((value, i) =>
+    Math.round(value * 0.82 + target[i] * 0.18).toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+function foregroundOn(hex: string) {
+  const [r, g, b] = rgb(hex).map((value) => {
+    const c = value / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const blackContrast = (luminance + 0.05) / 0.05;
+  const whiteContrast = 1.05 / (luminance + 0.05);
+  return blackContrast >= whiteContrast ? "#000000" : "#ffffff";
+}
+
 function palette(id: ThemeId, { base, bubble, text, primary, secondary }: PaletteSeed): ThemePalette {
   const light = themeScheme(id) === "light";
   const nameKey = "theme" + id.charAt(0).toUpperCase() + id.slice(1);
@@ -503,7 +526,7 @@ function palette(id: ThemeId, { base, bubble, text, primary, secondary }: Palett
       "--primary": primary,
       "--primary-s": primary + "1A",
       "--primary-m": primary + "33",
-      "--primary-h": mix(primary, text, 82),
+      "--primary-h": primaryHover(primary, text),
       "--green": green,
       "--green-s": green + "1A",
       "--red": red,
@@ -579,6 +602,8 @@ export function applyTheme(id: ThemeId): void {
   root.dataset.theme = id;
   root.dataset.scheme = themeScheme(id);
 
+  root.style.setProperty("--t-on-primary", foregroundOn(theme.colors["--primary"]));
+  root.style.setProperty("--t-on-primary-h", foregroundOn(theme.colors["--primary-h"]));
   for (const [key, value] of Object.entries(theme.colors)) {
     root.style.setProperty(key, value);
   }

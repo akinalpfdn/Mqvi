@@ -2,9 +2,9 @@
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { blurPixels, blurWallpaper, DEFAULT_EFFECTS, wallpaperIntensity } from "./wallpaperBlur";
-import { cacheUploadedWallpaper, clearWallpaperCache, resolveWallpaper } from "./wallpaperCache";
+import { cacheUploadedWallpaper, clearWallpaperCache, resolveWallpaper, wallpaperSource } from "./wallpaperCache";
 
-vi.mock("./constants", () => ({ isCapacitor: () => false }));
+vi.mock("./constants", () => ({ isCapacitor: () => false, resolveAssetUrl: (path: string) => path }));
 vi.mock("./wallpaperBlur", async (load) => ({
   ...await load<typeof import("./wallpaperBlur")>(),
   blurWallpaper: vi.fn(async () => new Blob(["filtered"])),
@@ -37,16 +37,20 @@ it("keeps separate light and dark renders, reusing them until the blur changes",
   expect(blurWallpaper).toHaveBeenCalledTimes(3);
 });
 
+const path = "https://test.example/api/files/wallpapers/u/a.png";
+const photo = wallpaperSource("u", path + "?exp=1&sig=old");
+const renewed = wallpaperSource("u", path + "?exp=2&sig=new");
+
 it("keeps the original for reset and never substitutes a previous photo on download failure", async () => {
   const fetch = vi.fn().mockRejectedValue(new Error("offline"));
   vi.stubGlobal("fetch", fetch);
-  await cacheUploadedWallpaper("photo-a", new Blob(["photo"]), 40, new Blob(["soft"]));
-  expect(await (await resolveWallpaper("photo-a", "dark", 40))?.text()).toBe("soft");
-  expect(await (await resolveWallpaper("photo-a", "light", 0))?.text()).toBe("photo");
+  await cacheUploadedWallpaper(photo, new Blob(["photo"]), 40, new Blob(["soft"]));
+  expect(await (await resolveWallpaper(photo, "dark", 40))?.text()).toBe("soft");
+  expect(await (await resolveWallpaper(photo, "light", 0))?.text()).toBe("photo");
   expect(fetch).not.toHaveBeenCalled();
-  await expect(resolveWallpaper("photo-b", "dark", 40)).rejects.toThrow("offline");
+  await expect(resolveWallpaper(wallpaperSource("u", path + ".new"), "dark", 40)).rejects.toThrow("offline");
   await clearWallpaperCache();
-  await expect(resolveWallpaper("photo-a", "dark", 40)).rejects.toThrow("offline");
+  await expect(resolveWallpaper(photo, "dark", 40)).rejects.toThrow("offline");
 });
 
 it("smooths both axes without introducing transparent borders", () => {
@@ -64,4 +68,36 @@ it("smooths both axes without introducing transparent borders", () => {
     expect(pixels[i + 1]).toBe(120);
     expect(pixels[i + 3]).toBe(255);
   }
+});
+
+it("reuses originals and renders across signature renewals only for the same owner, server and file", async () => {
+  const fetch = vi.fn().mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", fetch);
+  await cacheUploadedWallpaper(photo, new Blob(["original"]), 45, new Blob(["blurred"]));
+  expect(await (await resolveWallpaper(renewed, "dark", 45))?.text()).toBe("blurred");
+  expect(await (await resolveWallpaper(renewed, "light", 0))?.text()).toBe("original");
+  expect(blurWallpaper).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  for (const other of [
+    wallpaperSource("v", renewed.url),
+    wallpaperSource("u", renewed.url.replace("test.example", "live.example")),
+    wallpaperSource("u", renewed.url.replace("a.png", "b.png")),
+    wallpaperSource("u", renewed.url + "&version=2"),
+  ]) {
+    await expect(resolveWallpaper(other, "light", 45)).rejects.toThrow("offline");
+    expect(fetch).toHaveBeenLastCalledWith(other.url, { credentials: "include" });
+  }
+});
+
+it("does not restore a cleared original or render when a download completes late", async () => {
+  let finish!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => { finish = resolve; });
+  const fetch = vi.fn().mockReturnValueOnce(response).mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", fetch);
+  const work = resolveWallpaper(photo, "dark", 40);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  await clearWallpaperCache();
+  finish(new Response("original"));
+  await work;
+  await expect(resolveWallpaper(renewed, "dark", 40)).rejects.toThrow("offline");
 });

@@ -1,10 +1,25 @@
 // One original custom image, one processed copy and one processed image per built-in scheme.
 import type { ThemeScheme } from "../styles/themes";
+import { resolveAssetUrl } from "./constants";
 import { blurWallpaper, builtInWallpaper } from "./wallpaperBlur";
 
 const DB_NAME = "mqvi_wallpaper";
 const STORE = "wallpaper";
-type Entry = { url: string; blob: Blob };
+type WallpaperSource = { url: string; key: string };
+let customRevision = 0;
+
+// Uploads get a unique path. Only the short-lived authorization changes on profile refresh.
+export function wallpaperSource(userId: string, path: string): WallpaperSource {
+  const url = resolveAssetUrl(path);
+  const stable = new URL(url, globalThis.location?.href);
+  if (stable.pathname.startsWith("/api/files/wallpapers/")) {
+    stable.searchParams.delete("exp");
+    stable.searchParams.delete("sig");
+  }
+  return { url, key: JSON.stringify([userId, stable.href]) };
+}
+
+type Entry = { key: string; blob: Blob };
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -15,15 +30,15 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
-async function read(key: string, url: string): Promise<Blob | null> {
+async function read(slot: string, key: string): Promise<Blob | null> {
   try {
     const db = await openDB();
     try {
       return await new Promise<Blob | null>((resolve, reject) => {
-        const req = db.transaction(STORE).objectStore(STORE).get(key);
+        const req = db.transaction(STORE).objectStore(STORE).get(slot);
         req.onsuccess = () => {
           const cached: Entry | undefined = req.result;
-          resolve(cached?.url === url ? cached.blob : null);
+          resolve(cached?.key === key ? cached.blob : null);
         };
         req.onerror = () => reject(req.error);
       });
@@ -35,10 +50,11 @@ async function read(key: string, url: string): Promise<Blob | null> {
   }
 }
 
-async function change(update: (store: IDBObjectStore) => void): Promise<void> {
+async function change(update: (store: IDBObjectStore) => void, revision?: number): Promise<void> {
   try {
     const db = await openDB();
     try {
+      if (revision !== undefined && revision !== customRevision) return;
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE, "readwrite");
         tx.oncomplete = () => resolve();
@@ -53,28 +69,29 @@ async function change(update: (store: IDBObjectStore) => void): Promise<void> {
   }
 }
 
+// A late download or render must not repopulate a cleared slot or replace a newer upload.
 export async function clearWallpaperCache() {
   await change((store) => {
     store.delete("current");
     store.delete("custom");
-  });
+  }, ++customRevision);
 }
 
-export async function cacheUploadedWallpaper(url: string, blob: Blob, blur: number, filtered: Blob | null) {
+export async function cacheUploadedWallpaper({ key }: WallpaperSource, blob: Blob, blur: number, filtered: Blob | null) {
   await change((store) => {
-    store.put({ url, blob }, "current");
-    if (filtered) store.put({ url: cacheKey(url, blur), blob: filtered }, "custom");
+    store.put({ key, blob }, "current");
+    if (filtered) store.put({ key: cacheKey(key, blur), blob: filtered }, "custom");
     else store.delete("custom");
-  });
+  }, ++customRevision);
 }
 
-async function original(url: string): Promise<Blob> {
-  const cached = await read("current", url);
+export async function resolveOriginal({ url, key }: WallpaperSource, revision = customRevision): Promise<Blob> {
+  const cached = await read("current", key);
   if (cached) return cached;
   const res = await fetch(url, { credentials: "include" });
   if (!res.ok) throw new Error("Wallpaper unavailable");
   const blob = await res.blob();
-  await change((store) => store.put({ url, blob }, "current"));
+  await change((store) => store.put({ key, blob }, "current"), revision);
   return blob;
 }
 
@@ -82,14 +99,15 @@ function cacheKey(source: string, blur: number) {
   return JSON.stringify([source, blur]);
 }
 
-export async function resolveWallpaper(url: string | null, scheme: ThemeScheme, blur: number): Promise<Blob | null> {
-  if (!blur) return url ? original(url) : null;
-  const slot = url ? "custom" : scheme;
-  const key = cacheKey(url ?? "aksam-v1", blur);
+export async function resolveWallpaper(photo: WallpaperSource | null, scheme: ThemeScheme, blur: number): Promise<Blob | null> {
+  const revision = customRevision;
+  if (!blur) return photo ? resolveOriginal(photo, revision) : null;
+  const slot = photo ? "custom" : scheme;
+  const key = cacheKey(photo?.key ?? "aksam-v1", blur);
   const cached = await read(slot, key);
   if (cached) return cached;
-  const source = url ? await original(url) : builtInWallpaper(scheme);
+  const source = photo ? await resolveOriginal(photo, revision) : builtInWallpaper(scheme);
   const blob = await blurWallpaper(source, blur);
-  await change((store) => store.put({ url: key, blob }, slot));
+  await change((store) => store.put({ key, blob }, slot), photo ? revision : undefined);
   return blob;
 }

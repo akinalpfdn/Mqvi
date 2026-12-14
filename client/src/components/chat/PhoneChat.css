@@ -203,7 +203,7 @@
   height: var(--mobile-touch-target);
   border-radius: 50%;
   background: var(--primary);
-  color: var(--bg-0);
+  color: var(--t-on-primary);
 }
 .composer-swap {
   display: grid;
@@ -307,7 +307,7 @@
   height: 68px;
   border-radius: 50%;
   background: var(--primary);
-  color: var(--bg-0);
+  color: var(--t-on-primary);
 }
 .voice-rec-mic svg { width: 30px; height: 30px; }
 .phone-composer [data-cancel] .voice-rec-mic { background: var(--red); }
@@ -809,7 +809,7 @@
   margin-right: 6px;
   border-radius: 14px;
   background: var(--primary);
-  color: var(--bg-0);
+  color: var(--t-on-primary);
   font-weight: 700;
 }
 .chat-bubbles .msg-highlight .msg-body { outline: 2px solid var(--primary); }
