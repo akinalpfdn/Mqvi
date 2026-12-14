@@ -135,6 +135,7 @@ func main() {
 	}
 
 	svcs, limiters, metricsCollector := initServices(db.Conn, repos, hub, cfg, encryptionKey, urlSigner, geoReader)
+	defer limiters.SessionProof.Stop()
 
 	// 10b. Wire structured app logger into Hub and services
 	hub.SetAppLogger(svcs.AppLog)
@@ -189,7 +190,10 @@ func main() {
 		log.Println("[main] ANDROID_CERT_FINGERPRINTS unset — mqvi.net links will open in the browser, not the app")
 	}
 
-	// iOS Universal Links — the AASA counterpart of assetlinks.json.
+	if !h.SessionProof.Enabled() {
+		log.Println("[main] native session upgrade unavailable: set APP_URL to the public HTTPS server base")
+	}
+	// Universal Links and Password AutoFill share the same AASA document.
 	mux.Handle("GET "+aasaPath, h.AASA)
 	if h.AASA.Enabled() {
 		log.Printf("[main] iOS Universal Links enabled for app ID %s", cfg.AppLinks.IOSAppID)

@@ -37,7 +37,7 @@ import {
   type ProbeCandidate,
   type SuffixIndex,
 } from "./gameDetect";
-import { createCredentialStore } from "./credentialStore";
+import { createCredentialStore, removeCredentialFiles } from "./credentialStore";
 import { createRedactor } from "./redact";
 import { createOutputTracker } from "./helperOutput";
 import { hdrActiveFrom, runProbe, smoothSupportFrom, type ProbeAnswer } from "./helperProbe";
@@ -1718,13 +1718,18 @@ function setupIPC(): void {
 
   // ─── Credential Storage (Remember Me) ───
   // Never associate a legacy unscoped copy with a guessed server.
+  const legacyCredentials = path.join(app.getPath("userData"), "cred.enc");
+  void removeCredentialFiles(legacyCredentials).catch(() => {
+    // Do not log filesystem errors containing the user's home directory.
+    console.warn("[credentials] legacy cleanup failed, will retry on save or clear");
+  });
   const stores = new Map<string, ReturnType<typeof createCredentialStore>>();
   function credentials(scope: string) {
     const existing = stores.get(scope);
     if (existing) return existing;
     if (typeof scope !== "string" || !/^[a-f0-9]{64}$/.test(scope)) throw new Error("Invalid credential scope");
     const store = createCredentialStore(
-      path.join(app.getPath("userData"), "cred.enc"),
+      legacyCredentials,
       safeStorage,
       () => ({
         platform: process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux",

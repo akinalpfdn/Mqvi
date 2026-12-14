@@ -97,3 +97,32 @@ func TestAssetLinks404sWhenUnconfigured(t *testing.T) {
 }
 
 const assetLinksTestPath = "/.well-known/assetlinks.json"
+
+func TestAASAWebCredentialsAndUniversalLinks(t *testing.T) {
+	const appID = "TEAM.net.mqvi.app"
+	for _, id := range []string{"", appID} {
+		rec := httptest.NewRecorder()
+		NewAASAHandler(id).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/apple-app-site-association", nil))
+		if id == "" {
+			if rec.Code != http.StatusNotFound {
+				t.Fatal("unconfigured association must stay disabled")
+			}
+			continue
+		}
+		var doc struct {
+			Web struct {
+				Apps []string `json:"apps"`
+			} `json:"webcredentials"`
+			Links aasaApplinks `json:"applinks"`
+		}
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || json.Unmarshal(rec.Body.Bytes(), &doc) != nil {
+			t.Fatal("invalid association response")
+		}
+		if len(doc.Web.Apps) != 1 || doc.Web.Apps[0] != appID {
+			t.Fatal("wrong credential audience")
+		}
+		if len(doc.Links.Details) != 1 || len(doc.Links.Details[0].AppIDs) != 1 || doc.Links.Details[0].AppIDs[0] != appID || len(doc.Links.Details[0].Components) != 3 {
+			t.Fatal("missing universal links")
+		}
+	}
+}

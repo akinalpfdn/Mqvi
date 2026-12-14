@@ -57,6 +57,7 @@ type Handlers struct {
 	P2PHangup         *handlers.P2PHangupHandler
 	P2PAlive          *handlers.P2PAliveHandler
 	PushToken         *handlers.PushTokenHandler
+	SessionProof      *handlers.SessionProofHandler
 	Session           *handlers.SessionHandler
 	Discovery         *handlers.DiscoveryHandler
 	AssetLinks        *handlers.AssetLinksHandler
@@ -67,6 +68,7 @@ type Handlers struct {
 func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, hub *ws.Hub, cfg *config.Config, encryptionKey []byte, urlSigner services.FileURLSigner) *Handlers {
 	fileLocator := files.NewLocator(cfg.Upload.Dir, cfg.Upload.PublicURL)
 	h := &Handlers{
+		SessionProof:      handlers.NewSessionProofHandler(services.NewSessionProof(repos.Session, cfg.Email.AppURL), limiters.SessionProof),
 		Auth:              handlers.NewAuthHandler(svcs.Auth, limiters.Login, limiters.Register, limiters.ForgotPwd, limiters.ResetPwd, urlSigner, time.Duration(cfg.JWT.FileTokenExpiry)*time.Hour, limiters.CredentialStore),
 		Channel:           handlers.NewChannelHandler(svcs.Channel),
 		Category:          handlers.NewCategoryHandler(svcs.Category),

@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuthStore } from "../../stores/authStore";
 import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_BYTES, passwordByteLength } from "../../utils/constants";
-import { finishAndroidLogin } from "../../utils/rememberedLogin";
+import { finishPasswordLogin } from "../../utils/passwordManager";
 import { useToastStore } from "../../stores/toastStore";
 import ConnectionsModal from "../settings/ConnectionsModal";
 
@@ -140,7 +140,7 @@ function RegisterPage() {
       email || undefined,
     );
     if (success) {
-      void finishAndroidLogin({ username: username.trim(), password }, "manual").catch(() => {
+      void finishPasswordLogin({ username: username.trim(), password }, "manual").catch(() => {
         useToastStore.getState().addToast("error", t("passwordManagerSaveFailed"));
       });
       // Redirect to returnUrl (e.g. invite link) or /channels

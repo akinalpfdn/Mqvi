@@ -50,7 +50,7 @@ function App() {
   useEffect(() => {
     // On a native app with a warm cache this opens the app before any network response;
     // initialize then confirms the session in the background.
-    void restoreFromCache().then(() => initialize());
+    void initialize(restoreFromCache);
   }, [initialize]);
 
   useFileTokenFreshness(user !== null);

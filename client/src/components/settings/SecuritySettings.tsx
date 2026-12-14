@@ -10,7 +10,8 @@ import { useAuthStore } from "../../stores/authStore";
 import * as authApi from "../../api/auth";
 import * as serversApi from "../../api/servers";
 import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_BYTES, passwordByteLength } from "../../utils/constants";
-import { finishAndroidLogin, reconcileRememberedPassword } from "../../utils/rememberedLogin";
+import { finishPasswordLogin } from "../../utils/passwordManager";
+import { reconcileRememberedPassword } from "../../utils/rememberedLogin";
 import { passwordErrorKey } from "../../utils/passwordError";
 import ActiveSessions from "./ActiveSessions";
 import type { DeletedServerInfo } from "../../api/servers";
@@ -157,7 +158,7 @@ function SecuritySettings() {
         if (useAuthStore.getState().user?.id !== user?.id) return;
         replaceTokens(res.data.access_token, res.data.refresh_token, res.data.file_token);
         if (user) {
-          void finishAndroidLogin({ username: user.username, password: newPassword }, "manual").catch(() => {
+          void finishPasswordLogin({ username: user.username, password: newPassword }, "manual").catch(() => {
             addToast("error", i18n.t("auth:passwordManagerSaveFailed"));
           });
         }

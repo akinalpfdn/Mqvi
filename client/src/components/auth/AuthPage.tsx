@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { isNativeApp, publicAsset, SERVER_URL } from "../../utils/constants";
 import { detectOS, shouldShowDownloadPrompt } from "../../utils/detectOS";
-import { loginServer } from "../../utils/rememberedLogin";
+import { loginServer } from "../../utils/loginServer";
 import "./AuthPage.css";
 
 type AuthPageProps = {

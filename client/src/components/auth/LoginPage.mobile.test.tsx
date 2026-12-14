@@ -440,3 +440,55 @@ it("asks the provider after successful registration, never on rejection", async 
   expect(device.offerSave).toHaveBeenCalledWith({ server: "https://test.example/", username: "alice", password });
   expect(device.save).not.toHaveBeenCalled();
 });
+
+it("lets iOS present the production picker on request, without resaving its result", async () => {
+  device.platform = "ios";
+  device.server = "https://mqvi.net";
+  localStorage.setItem("mqvi_signed_in_before", "1");
+  device.choose.mockResolvedValue({ status: "selected", ...pair });
+  await act(async () => { show(); });
+  expect(device.choose).not.toHaveBeenCalled();
+  await act(async () => { pick(); });
+  expect(device.choose).toHaveBeenCalledWith({ server: "https://mqvi.net/", automatic: false });
+  expect(screen.getByLabelText("username")).toHaveValue(pair.username);
+  expect(login).not.toHaveBeenCalled();
+  await act(async () => { submit(); });
+  expect(login).toHaveBeenCalledWith(pair.username, pair.password);
+  expect(device.offerSave).not.toHaveBeenCalled();
+  expect(device.dismissAutofill).not.toHaveBeenCalled();
+  expect(device.save).not.toHaveBeenCalled();
+});
+
+it.each(["https://test.mqvi.net", "https://mqvi.net/test", "https://mqvi.net:8443", "https://mqvi.net.example"])(
+  "does not request or save production iOS credentials for %s", async (server) => {
+    device.platform = "ios";
+    device.server = server;
+    show();
+    expect(screen.queryByRole("button", { name: "savedAccounts" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("username"), { target: { value: pair.username } });
+    fireEvent.change(screen.getByLabelText("password"), { target: { value: pair.password } });
+    await act(async () => { submit(); });
+    expect(login).toHaveBeenCalledOnce();
+    expect(device.choose).not.toHaveBeenCalled();
+    expect(device.offerSave).not.toHaveBeenCalled();
+  },
+);
+
+it("offers iOS a confirmed password once per account revision, never on rejected login", async () => {
+  device.platform = "ios";
+  device.server = "https://mqvi.net";
+  login.mockResolvedValueOnce(false);
+  show();
+  fireEvent.change(screen.getByLabelText("username"), { target: { value: pair.username } });
+  fireEvent.change(screen.getByLabelText("password"), { target: { value: pair.password } });
+  await act(async () => { submit(); });
+  expect(device.offerSave).not.toHaveBeenCalled();
+  await act(async () => { submit(); });
+  await act(async () => { submit(); });
+  expect(device.offerSave).toHaveBeenCalledOnce();
+  expect(device.offerSave).toHaveBeenCalledWith({ server: "https://mqvi.net/", ...pair });
+  version++;
+  await act(async () => { submit(); });
+  expect(device.offerSave).toHaveBeenCalledTimes(2);
+  expect(device.dismissAutofill).not.toHaveBeenCalled();
+});

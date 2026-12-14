@@ -11,7 +11,7 @@ import { extensionForType, type GeneratedThumbnail } from "../utils/imageEncodin
 
 // Native connections share one WebView origin. Store the owner and the three
 // tokens in one write. Unbound legacy tokens cannot establish a native session.
-const SESSION_KEY = "mqvi_native_session";
+export const SESSION_KEY = "mqvi_native_session";
 
 function tokenFor(key: "access_token" | "refresh_token" | "file_token"): string | null {
   if (!SERVER_URL) return localStorage.getItem(key);
@@ -88,19 +88,24 @@ async function refreshAccessToken(): Promise<boolean> {
   }
 }
 
+export function requestRefresh(refreshToken: string, signal?: AbortSignal) {
+  return fetch(`${API_BASE_URL}/auth/refresh`, {
+    method: "POST",
+    signal,
+    redirect: "error",
+    headers: { "Content-Type": "application/json", ...clientHeaders() },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+    // Honor the rotated file-serve cookie that /auth/refresh sets.
+    credentials: "include",
+  });
+}
+
 async function doRefresh(): Promise<boolean> {
   const refreshToken = getRefreshToken();
   if (!refreshToken) return false;
 
   try {
-    const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
-      method: "POST",
-      redirect: "error",
-      headers: { "Content-Type": "application/json", ...clientHeaders() },
-      body: JSON.stringify({ refresh_token: refreshToken }),
-      // Honor the rotated file-serve cookie that /auth/refresh sets.
-      credentials: "include",
-    });
+    const res = await requestRefresh(refreshToken);
 
     if (getRefreshToken() !== refreshToken) return false;
     if (!res.ok) {

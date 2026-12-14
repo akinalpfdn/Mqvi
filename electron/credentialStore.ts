@@ -36,12 +36,26 @@ function isStoredCredentials(v: unknown): v is StoredCredentials {
   );
 }
 
+async function removeIfPresent(file: string) {
+  try {
+    await unlink(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+// No origin was recorded for the pre-scope password. Never decrypt or rebind it.
+export async function removeCredentialFiles(path: string) {
+  await Promise.all([removeIfPresent(path), removeIfPresent(path + ".tmp")]);
+}
+
 export function createCredentialStore(
   path: string,
   crypto: SafeStorageLike,
   describe: () => Pick<CredentialFailure, "platform" | "backend">,
   scope?: string
 ) {
+  const legacyPath = path;
   if (scope !== undefined) {
     if (!/^[a-f0-9]{64}$/.test(scope)) throw new Error("Invalid credential scope");
     path = path + "." + scope;
@@ -76,6 +90,7 @@ export function createCredentialStore(
     try {
       await writeFile(tmp, encrypted);
       await rename(tmp, path);
+      if (scope) await removeCredentialFiles(legacyPath);
     } catch (err) {
       return { ok: false, failure: failure("write_failed", err) };
     }
@@ -134,11 +149,8 @@ export function createCredentialStore(
 
   // Missing already is the goal state.
   const clear = async () => {
-    try {
-      await unlink(path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
+    await removeCredentialFiles(path);
+    if (scope) await removeCredentialFiles(legacyPath);
   };
 
   // A key rotation performed by load must not race a later save or clear.

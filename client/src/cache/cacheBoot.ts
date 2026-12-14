@@ -13,18 +13,14 @@ import { useMessageStore } from "../stores/messageStore";
 import { useUIStore } from "../stores/uiStore";
 import { useOutboxStore, previewAttachments } from "../stores/outboxStore";
 import { CACHE_SCHEMA, indexedDBBackend, type CacheBackend, type CachedPending, type CachedShell } from "./cacheBackend";
+import { sessionClaims } from "../utils/sessionClaims";
 import { getAccessToken } from "../api/client";
 import { cacheEnabled, cachedUserId, partitionFor, retryPendingWipe } from "./cacheSession";
 
 // A login can replace the access token before the shell writer updates its hint.
 // This local comparison can only veto a stale restore. /me still confirms the session.
 function matchesCachedUser(token: string, userId: string): boolean {
-  try {
-    const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-    return JSON.parse(atob(payload)).user_id === userId;
-  } catch {
-    return false;
-  }
+  return sessionClaims(token)?.user_id === userId;
 }
 
 /**

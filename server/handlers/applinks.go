@@ -74,8 +74,13 @@ type AASAHandler struct {
 	body []byte
 }
 
+type aasaWebCredentials struct {
+	Apps []string `json:"apps"`
+}
+
 type aasaDocument struct {
-	Applinks aasaApplinks `json:"applinks"`
+	WebCredentials aasaWebCredentials `json:"webcredentials"`
+	Applinks       aasaApplinks       `json:"applinks"`
 }
 
 type aasaApplinks struct {
@@ -97,6 +102,7 @@ func NewAASAHandler(appID string) *AASAHandler {
 	}
 
 	body, err := json.Marshal(aasaDocument{
+		WebCredentials: aasaWebCredentials{Apps: []string{appID}},
 		Applinks: aasaApplinks{
 			Details: []aasaDetail{{
 				AppIDs: []string{appID},

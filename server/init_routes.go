@@ -67,6 +67,7 @@ func initRoutes(
 	// Auth
 	mux.HandleFunc("POST /api/auth/register", h.Auth.Register)
 	mux.HandleFunc("POST /api/auth/login", h.Auth.Login)
+	mux.Handle("POST /api/auth/session-proof", h.SessionProof)
 	mux.HandleFunc("POST /api/auth/refresh", h.Auth.Refresh)
 	// No access token required: the refresh token is the credential, as for /refresh, so a device
 	// can still end its session after the access token has lapsed (an offline sign-out sent later).
