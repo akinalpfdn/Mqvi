@@ -21,40 +21,12 @@ const UpdateNotification: FC<Props> = ({
   const { t } = useTranslation("settings");
 
   return (
-    <div
-      style={{
-        flexShrink: 0,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 12,
-        padding: "10px 16px",
-        background: "var(--primary)",
-        color: "#fff",
-        fontSize: 14,
-      }}
-    >
+    <div className="update-notification">
       {status === "downloading" && (
         <div style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", maxWidth: 400 }}>
           <span>{t("updateDownloading", { version })}</span>
-          <div
-            style={{
-              flex: 1,
-              height: 6,
-              borderRadius: 3,
-              background: "rgba(255,255,255,0.2)",
-              overflow: "hidden",
-            }}
-          >
-            <div
-              style={{
-                width: `${progress}%`,
-                height: "100%",
-                borderRadius: 3,
-                background: "#fff",
-                transition: "width 0.2s ease",
-              }}
-            />
+          <div className="update-notification-track">
+            <div style={{ width: `${progress}%` }} />
           </div>
           <span style={{ fontSize: 13, minWidth: 36, textAlign: "right" }}>
             {progress}%
@@ -65,32 +37,10 @@ const UpdateNotification: FC<Props> = ({
       {status === "ready" && (
         <>
           <span>{t("updateReady", { version })}</span>
-          <button
-            onClick={onRestart}
-            style={{
-              padding: "4px 14px",
-              borderRadius: 4,
-              border: "1px solid rgba(255,255,255,0.3)",
-              background: "rgba(255,255,255,0.15)",
-              color: "#fff",
-              fontSize: 13,
-              cursor: "pointer",
-                  }}
-          >
+          <button onClick={onRestart}>
             {t("updateRestart")}
           </button>
-          <button
-            onClick={onDismiss}
-            style={{
-              padding: "4px 10px",
-              borderRadius: 4,
-              border: "none",
-              background: "transparent",
-              color: "rgba(255,255,255,0.7)",
-              fontSize: 13,
-              cursor: "pointer",
-                  }}
-          >
+          <button onClick={onDismiss}>
             {t("updateLater")}
           </button>
         </>

@@ -5,18 +5,23 @@
  * applyTheme() sets CSS custom properties on :root, instantly updating all UI.
  */
 
-export type ThemeId =
-  | "ocean"
-  | "aurora"
-  | "midnight"
-  | "ember"
-  | "deepTeal"
-  | "crispLight"
-  | "velvetNight"
-  | "nordicFrost"
-  | "obsidianRose"
-  | "sageTerminal"
-  | "slateOcean";
+export const DARK_THEMES = [
+  "midnight", "obsidianRose", "aurora", "nordicFrost", "velvetNight", "blackCherry", "pineCoral",
+] as const;
+export const LIGHT_THEMES = [
+  "porcelain", "crispLight", "siennaPaper", "wisteria", "mintLeaf", "rosewater", "lemonGrove",
+] as const;
+
+// Old installations and synced accounts can still use their original palette.
+type LegacyThemeId = "ocean" | "ember" | "deepTeal" | "sageTerminal" | "slateOcean";
+export type ThemeId = typeof DARK_THEMES[number] | typeof LIGHT_THEMES[number] | LegacyThemeId;
+export type ThemeScheme = "dark" | "light";
+export const DEFAULT_THEME = DARK_THEMES[0];
+export const DEFAULT_LIGHT_THEME = LIGHT_THEMES[0];
+
+export function themeScheme(id: ThemeId): ThemeScheme {
+  return LIGHT_THEMES.some((light) => light === id) ? "light" : "dark";
+}
 
 export type ThemePalette = {
   id: ThemeId;
@@ -458,39 +463,126 @@ const slateOcean: ThemePalette = {
   },
 };
 
-// ────────────────────────────────────────
-// Export
-// ────────────────────────────────────────
-
-export const THEMES: Record<ThemeId, ThemePalette> = {
-  ocean,
-  aurora,
-  midnight,
-  ember,
-  deepTeal,
-  crispLight,
-  velvetNight,
-  nordicFrost,
-  obsidianRose,
-  sageTerminal,
-  slateOcean,
+// The base, incoming bubble, text and accent are the approved palette samples.
+// Derive the related surfaces consistently instead of keeping eight copies of each ramp.
+type PaletteSeed = {
+  base: string;
+  bubble: string;
+  text: string;
+  primary: string;
+  secondary: string;
 };
 
-export const THEME_ORDER: ThemeId[] = [
-  "midnight",
-  "aurora",
-  "ocean",
-  "deepTeal",
-  "ember",
-  "crispLight",
-  "velvetNight",
-  "nordicFrost",
-  "obsidianRose",
-  "sageTerminal",
-  "slateOcean",
-];
+function rgb(hex: string) {
+  return [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
+}
 
-export const DEFAULT_THEME: ThemeId = "midnight";
+// Keep the hover swatch measurable as well as the base swatch (82% primary, 18% text).
+function primaryHover(primary: string, text: string) {
+  const target = rgb(text);
+  return "#" + rgb(primary).map((value, i) =>
+    Math.round(value * 0.82 + target[i] * 0.18).toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+function foregroundOn(hex: string) {
+  const [r, g, b] = rgb(hex).map((value) => {
+    const c = value / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const blackContrast = (luminance + 0.05) / 0.05;
+  const whiteContrast = 1.05 / (luminance + 0.05);
+  return blackContrast >= whiteContrast ? "#000000" : "#ffffff";
+}
+
+function palette(id: ThemeId, { base, bubble, text, primary, secondary }: PaletteSeed): ThemePalette {
+  const light = themeScheme(id) === "light";
+  const nameKey = "theme" + id.charAt(0).toUpperCase() + id.slice(1);
+  const mix = (a: string, b: string, percent: number) =>
+    `color-mix(in srgb, ${a} ${percent}%, ${b})`;
+  const green = light ? "#167045" : "#6ACF94";
+  const red = light ? "#B6233D" : "#FF8591";
+  return {
+    id,
+    nameKey,
+    descKey: nameKey + "Desc",
+    swatches: [base, primary, secondary],
+    colors: {
+      "--bg-0": base,
+      "--bg-1": light ? mix(base, "#FFFFFF", 35) : mix(base, bubble, 50),
+      "--bg-2": bubble,
+      "--bg-3": mix(text, bubble, 5),
+      "--bg-4": mix(text, bubble, 10),
+      "--bg-5": mix(text, bubble, 16),
+      "--bg-h": "var(--bg-3)",
+      "--bg-ub": light ? bubble : mix(base, "#000000", 80),
+      "--b1": text + "14",
+      "--b2": text + "26",
+      "--t0": text,
+      "--t1": mix(text, base, 87),
+      "--t2": mix(text, base, 74),
+      "--t3": mix(text, base, 77),
+      "--primary": primary,
+      "--primary-s": primary + "1A",
+      "--primary-m": primary + "33",
+      "--primary-h": primaryHover(primary, text),
+      "--green": green,
+      "--green-s": green + "1A",
+      "--red": red,
+      "--red-s": red + "1A",
+      "--yellow": light ? "#885200" : "#F3C46B",
+      "--teal": primary,
+      "--secondary": secondary,
+      "--secondary-s": secondary + "1A",
+      "--gradient": `linear-gradient(135deg, ${base}, ${bubble})`,
+    },
+  };
+}
+
+export const THEMES: Record<ThemeId, ThemePalette> = {
+  midnight, obsidianRose, aurora, nordicFrost, velvetNight,
+  blackCherry: palette("blackCherry", {
+    base: "#181217", bubble: "#322028", text: "#F7EAF0", primary: "#CA92A8", secondary: "#B67680",
+  }),
+  pineCoral: palette("pineCoral", {
+    base: "#131D19", bubble: "#253122", text: "#F0F3EA", primary: "#F48067", secondary: "#A5C8D1",
+  }),
+  porcelain: palette("porcelain", {
+    base: "#F6FBFC", bubble: "#E2F2F4", text: "#112C37", primary: "#006683", secondary: "#CC8230",
+  }),
+  crispLight,
+  siennaPaper: palette("siennaPaper", {
+    base: "#FFF8E9", bubble: "#F4E8D0", text: "#362D20", primary: "#93421D", secondary: "#064F6E",
+  }),
+  wisteria: palette("wisteria", {
+    base: "#F9F6FF", bubble: "#EBE7F6", text: "#351931", primary: "#733F79", secondary: "#B32550",
+  }),
+  mintLeaf: palette("mintLeaf", {
+    base: "#F2FBF6", bubble: "#DFF1E8", text: "#142F26", primary: "#236A4B", secondary: "#BB7125",
+  }),
+  rosewater: palette("rosewater", {
+    base: "#FFF6F4", bubble: "#F9E6E4", text: "#3B222A", primary: "#9E4054", secondary: "#007B6C",
+  }),
+  lemonGrove: palette("lemonGrove", {
+    base: "#FFFCEB", bubble: "#F5ECC2", text: "#253122", primary: "#60601E", secondary: "#CC7940",
+  }),
+  ocean, ember, deepTeal, sageTerminal, slateOcean,
+};
+
+export function isThemeId(value: string | null): value is ThemeId {
+  return value !== null && Object.hasOwn(THEMES, value);
+}
+
+export function applySwatches(node: HTMLElement | null, theme: ThemePalette): void {
+  if (!node) return;
+  const [base, primary, accent] = theme.swatches;
+  node.style.setProperty("--swatch-base", base);
+  node.style.setProperty("--swatch-primary", primary);
+  node.style.setProperty("--swatch-accent", accent);
+}
+
+let transitionTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * Applies theme CSS variables to :root. Uses a temporary "theme-transitioning"
@@ -502,14 +594,17 @@ export function applyTheme(id: ThemeId): void {
 
   const root = document.documentElement;
 
+  if (root.dataset.theme && root.dataset.theme !== id) {
+    clearTimeout(transitionTimer);
+    root.classList.add("theme-transitioning");
+    transitionTimer = setTimeout(() => root.classList.remove("theme-transitioning"), 400);
+  }
   root.dataset.theme = id;
-  root.classList.add("theme-transitioning");
+  root.dataset.scheme = themeScheme(id);
 
+  root.style.setProperty("--t-on-primary", foregroundOn(theme.colors["--primary"]));
+  root.style.setProperty("--t-on-primary-h", foregroundOn(theme.colors["--primary-h"]));
   for (const [key, value] of Object.entries(theme.colors)) {
     root.style.setProperty(key, value);
   }
-
-  setTimeout(() => {
-    root.classList.remove("theme-transitioning");
-  }, 400);
 }
