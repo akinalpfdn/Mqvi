@@ -126,6 +126,29 @@ it("holds the thumbnail until the original loads and returns to the currently se
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it.each([true, false])("preserves the close intent on a late image failure (closing: %s)", (closing) => {
+  const { one } = photoScene();
+  fireEvent.click(one.thumb);
+  act(() => vi.advanceTimersByTime(550));
+  if (closing) fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.error(document.querySelector(".file-viewer-image")!);
+  act(() => vi.advanceTimersByTime(550));
+  expect(one.thumb).not.toHaveAttribute("data-photo-origin");
+  if (closing) expect(screen.queryByRole("dialog")).toBeNull();
+  else expect(screen.getByRole("alert")).toBeInTheDocument();
+});
+
+it("does not let a closing photo dismiss a subsequently selected item", () => {
+  const { one } = photoScene();
+  fireEvent.click(one.thumb);
+  act(() => vi.advanceTimersByTime(200));
+  fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.keyDown(document, { key: "ArrowRight" });
+  act(() => vi.advanceTimersByTime(550));
+  expect(one.thumb).not.toHaveAttribute("data-photo-origin");
+  expect(screen.getByRole("dialog")).toHaveAccessibleName("two.mp4");
+});
+
 it("reverses an in-flight opening from its current transform without a stale completion", () => {
   const { one, animate } = photoScene();
   fireEvent.click(one.thumb);

@@ -21,20 +21,48 @@ function setup() {
     getChannelData: () => new Float32Array([0, .25, .5, 0]),
   });
   vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = decode; });
-  let notify: (entries: { isIntersecting: boolean }[]) => void;
+  let notify: ((entries: { isIntersecting: boolean }[]) => void) | undefined;
   vi.stubGlobal("IntersectionObserver", class {
     constructor(callback: typeof notify) { notify = callback; }
     observe() {}
     disconnect() {}
   });
-  return { fetch, decode, visible: (isIntersecting: boolean) => act(async () => notify([{ isIntersecting }])) };
+  return { fetch, decode, visible: (isIntersecting: boolean) => act(async () => notify?.([{ isIntersecting }])) };
 }
+
+function metadata(duration: number) {
+  const audio = document.querySelector("audio")!;
+  Object.defineProperty(audio, "duration", { configurable: true, value: duration });
+  fireEvent.loadedMetadata(audio);
+}
+
+it.each([311, Infinity])("skips automatic analysis of large audio with duration %s", async (duration) => {
+  const { fetch, visible } = setup();
+  render(<BubbleAudio src="/song" attachment={{ ...clip(), file_size: 2 * 1024 * 1024 }} onOpen={vi.fn()} />);
+  await visible(true);
+  expect(fetch).not.toHaveBeenCalled();
+  metadata(duration);
+  await visible(true);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Play audio")).toBeEnabled();
+});
+
+it("bounds streamed bytes even without a content length", async () => {
+  const { fetch, decode, visible } = setup();
+  fetch.mockResolvedValueOnce(new Response(new Uint8Array(1024 * 1024 + 1)));
+  render(<BubbleAudio src="/note" attachment={clip()} onOpen={vi.fn()} />);
+  metadata(Infinity);
+  await visible(true);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(decode).not.toHaveBeenCalled();
+});
 
 it("analyzes only visible clips, seeks through the waveform and reuses the envelope on remount", async () => {
   const { fetch, decode, visible } = setup();
   const attachment = clip();
   const element = <BubbleAudio src="/note" attachment={attachment} onOpen={vi.fn()} />;
   const view = render(element);
+  metadata(4);
   await visible(false);
   expect(fetch).not.toHaveBeenCalled();
   await visible(true);
@@ -64,8 +92,44 @@ it("does not analyze legacy encrypted audio before play or request the encrypted
   expect(load).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
   await act(async () => { fireEvent.click(screen.getByLabelText("Play audio")); });
+  metadata(Infinity);
   expect(await screen.findByText("0:04")).toBeVisible();
   expect(fetch).toHaveBeenCalledExactlyOnceWith("blob:decrypted", expect.anything());
+});
+
+it.each(["codec", "duration"])("remembers a permanent %s rejection only for this attachment", async (reason) => {
+  const { fetch, decode, visible } = setup();
+  if (reason === "codec") decode.mockRejectedValueOnce(new DOMException("unsupported", "EncodingError"));
+  else decode.mockResolvedValueOnce({ duration: 400, getChannelData: () => new Float32Array() });
+  const attachment = clip();
+  const view = render(<BubbleAudio src="/note" attachment={attachment} onOpen={vi.fn()} />);
+  metadata(Infinity);
+  await visible(true);
+  await visible(false);
+  await visible(true);
+  view.unmount();
+  const again = render(<BubbleAudio src="/note" attachment={attachment} onOpen={vi.fn()} />);
+  metadata(Infinity);
+  await visible(true);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(decode).toHaveBeenCalledOnce();
+  again.unmount();
+  render(<BubbleAudio src="/note" attachment={clip()} onOpen={vi.fn()} />);
+  metadata(4);
+  await visible(true);
+  expect(decode).toHaveBeenCalledTimes(2);
+});
+
+it("retries a transient failure on the next appearance", async () => {
+  const { fetch, decode, visible } = setup();
+  fetch.mockRejectedValueOnce(new TypeError("offline"));
+  render(<BubbleAudio src="/note" attachment={clip()} onOpen={vi.fn()} />);
+  metadata(4);
+  await visible(true);
+  await visible(false);
+  await visible(true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(decode).toHaveBeenCalledOnce();
 });
 
 it("abandons an off-screen fetch and keeps playback available if analysis fails", async () => {
@@ -78,6 +142,7 @@ it("abandons an off-screen fetch and keeps playback available if analysis fails"
   }).mockResolvedValue(new Response(new Uint8Array([1]))));
   decode.mockRejectedValueOnce(new Error("unsupported"));
   render(<BubbleAudio src="/note" attachment={clip()} onOpen={vi.fn()} />);
+  metadata(4);
   await visible(true);
   await visible(false);
   expect(signal?.aborted).toBe(true);

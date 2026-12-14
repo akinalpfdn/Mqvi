@@ -109,8 +109,22 @@ it("restores the conversation depth on pull cancellation and releases it on dism
   const atRest = page.style.scale;
   pull(button, 40);
   expect(Number(page.style.scale)).toBeGreaterThan(Number(atRest));
-  fireEvent.touchCancel(button);
-  expect(page.style.scale).toBe(atRest);
+  const raf = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(88);
+  const cancel = vi.spyOn(window, "cancelAnimationFrame");
+  try {
+    fireEvent.touchMove(button, { touches: [{ clientX: 10, clientY: 155 }] });
+    fireEvent.touchMove(button, { touches: [{ clientX: 10, clientY: 165 }] });
+    expect(raf).toHaveBeenCalledOnce();
+    raf.mock.calls[0][0](16);
+    expect(sheet.style.transform).toBe("translateY(65px)");
+    fireEvent.touchMove(button, { touches: [{ clientX: 10, clientY: 180 }] });
+    fireEvent.touchCancel(button);
+    expect(cancel).toHaveBeenCalledWith(88);
+    expect(page.style.scale).toBe(atRest);
+  } finally {
+    raf.mockRestore();
+    cancel.mockRestore();
+  }
   fireEvent.click(document.querySelector(".mobile-bottom-sheet-backdrop")!);
   expect(close).not.toHaveBeenCalled();
   expect(page.style.scale).toBe("1");

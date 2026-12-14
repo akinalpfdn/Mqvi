@@ -42,7 +42,22 @@ export function useSheetPull(isOpen: boolean, onClose: () => void, liftChat = fa
       reveal(1);
     }
 
+    let frame: number | undefined;
+    function cancelFrame() {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+
+    function paint() {
+      frame = undefined;
+      sheet.style.transform = `translateY(${distance}px)`;
+      const progress = 1 - distance / height;
+      if (backdrop) backdrop.style.opacity = String(progress);
+      reveal(progress);
+    }
+
     function reset() {
+      cancelFrame();
       start = undefined;
       distance = 0;
       sheet.style.transform = "";
@@ -67,7 +82,8 @@ export function useSheetPull(isOpen: boolean, onClose: () => void, liftChat = fa
       if (event.touches.length !== 1 || !event.cancelable) return reset();
       const finger = event.touches[0];
       const dy = finger.clientY - start.clientY;
-      if (!sheet.hasAttribute("data-dragging")) {
+      const first = !sheet.hasAttribute("data-dragging");
+      if (first) {
         const dx = Math.abs(finger.clientX - start.clientX);
         if (Math.max(dx, Math.abs(dy)) < 6) return;
         if (dy <= dx) return reset();
@@ -82,10 +98,9 @@ export function useSheetPull(isOpen: boolean, onClose: () => void, liftChat = fa
       }
       event.preventDefault();
       distance = Math.max(0, Math.min(dy, height));
-      sheet.style.transform = `translateY(${distance}px)`;
-      const progress = 1 - distance / height;
-      if (backdrop) backdrop.style.opacity = String(progress);
-      reveal(progress);
+      // Keep initial contact immediate. Coalesce subsequent full-chat transforms.
+      if (first || !chat || reduced) paint();
+      else frame ??= requestAnimationFrame(paint);
     }
 
     function end(event: TouchEvent) {
@@ -103,6 +118,10 @@ export function useSheetPull(isOpen: boolean, onClose: () => void, liftChat = fa
 
     function slide() {
       if (closing) return;
+      if (frame !== undefined) {
+        cancelFrame();
+        paint();
+      }
       // Some parents unmount immediately on close. Finish sliding before notifying them.
       if (!sheet.animate || (!distance && !sheet.offsetHeight) || reduced) {
         dismiss();

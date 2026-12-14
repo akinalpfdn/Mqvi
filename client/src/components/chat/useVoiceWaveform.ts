@@ -3,20 +3,51 @@ import { summarizeVoice, validWaveform, voiceWaveforms, type VoiceWaveform } fro
 
 // Decode one visible clip at a time. Never decode a whole music library on chat open.
 const MAX_BYTES = 8 * 1024 * 1024;
+// MediaRecorder WebM clips can lack a finite duration even after metadata loads.
+const UNKNOWN_DURATION_BYTES = 1024 * 1024;
+const MAX_SECONDS = 310;
+const unsupported = new WeakSet<object>();
 let queue = Promise.resolve();
 
-async function analyze(url: string, signal: AbortSignal) {
+async function analyze(url: string, signal: AbortSignal, limit: number) {
   const response = await fetch(url, { signal });
-  if (!response.ok || Number(response.headers.get("Content-Length")) > MAX_BYTES) {
+  if (!response.ok || Number(response.headers.get("Content-Length")) > limit) {
     await response.body?.cancel();
     return;
   }
-  const bytes = await response.arrayBuffer();
-  if (signal.aborted || !bytes.byteLength || bytes.byteLength > MAX_BYTES) return;
+  const reader = response.body?.getReader();
+  if (!reader) return;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (signal.aborted || size > limit) {
+      await reader.cancel();
+      return;
+    }
+    chunks.push(value);
+  }
+  if (signal.aborted || !size) return;
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
   // No speaker, microphone or live audio context needed for a low-resolution envelope.
   const decoder = new OfflineAudioContext(1, 1, 12000);
-  const audio = await decoder.decodeAudioData(bytes);
-  if (signal.aborted || audio.duration > 310) return;
+  let audio: AudioBuffer;
+  try {
+    audio = await decoder.decodeAudioData(bytes.buffer);
+  } catch (error) {
+    // Only cache permanent failures from the decoder, never HTTP or stream errors.
+    if (error instanceof DOMException && ["EncodingError", "NotSupportedError"].includes(error.name)) return null;
+    throw error;
+  }
+  if (signal.aborted) return;
+  if (audio.duration > MAX_SECONDS) return null;
   return summarizeVoice(audio.getChannelData(0), Math.round(audio.duration * 1000));
 }
 
@@ -25,15 +56,20 @@ export function useVoiceWaveform(
   owner: object,
   url: string | undefined,
   bytes: number | null,
+  duration: number | undefined,
   preview?: VoiceWaveform,
 ) {
   const [decoded, setDecoded] = useState<{ owner: object; waveform: VoiceWaveform }>();
   const waveform = validWaveform(preview) ? preview
     : decoded?.owner === owner ? decoded.waveform : voiceWaveforms.get(owner);
 
+  // Wait for the existing player's metadata before downloading a second copy.
+  const limit = duration === undefined || duration > MAX_SECONDS ? 0
+    : duration > 0 ? MAX_BYTES : UNKNOWN_DURATION_BYTES;
+
   useEffect(() => {
     const node = container.current;
-    if (waveform || !node || !url || !bytes || bytes < 0 || bytes > MAX_BYTES || typeof OfflineAudioContext === "undefined") return;
+    if (waveform || !node || !url || !bytes || bytes < 0 || bytes > limit || typeof OfflineAudioContext === "undefined") return;
     let disposed = false;
     let active: AbortController | undefined;
     function hide() {
@@ -46,12 +82,14 @@ export function useVoiceWaveform(
       active = controller;
       const { signal } = controller;
       queue = queue.then(async () => {
-        if (signal.aborted) return;
+        if (signal.aborted || unsupported.has(owner)) return;
         // A stalled download must not monopolize the queue.
         const timeout = window.setTimeout(() => controller.abort(), 15000);
         try {
-          const result = voiceWaveforms.get(owner) ?? await analyze(url, signal);
-          if (!signal.aborted && result) {
+          const result = voiceWaveforms.get(owner) ?? await analyze(url, signal, limit);
+          if (signal.aborted) return;
+          if (result === null) unsupported.add(owner);
+          else if (result) {
             voiceWaveforms.set(owner, result);
             setDecoded({ owner, waveform: result });
           }
@@ -73,7 +111,7 @@ export function useVoiceWaveform(
       observer.disconnect();
       hide();
     };
-  }, [container, owner, url, bytes, waveform]);
+  }, [container, owner, url, bytes, limit, waveform]);
 
   return waveform;
 }

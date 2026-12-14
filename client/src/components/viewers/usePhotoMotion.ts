@@ -118,7 +118,7 @@ function transition(root: HTMLElement, layer: HTMLImageElement, thumb: HTMLImage
 }
 
 export function usePhotoMotion(id: string | undefined, root: RefObject<HTMLDivElement | null>,
-  image: RefObject<HTMLImageElement | null>, zoom: RefObject<{ state: { scale: number } } | null>, close: () => void) {
+  image: RefObject<HTMLImageElement | null>, zoom: RefObject<{ state: { scale: number } } | null>, close: () => void, failed: boolean) {
   const sources = useContext(PhotoSources);
   const layer = useRef<HTMLImageElement>(null);
   const current = useRef<ReturnType<typeof transition>>(undefined);
@@ -137,6 +137,7 @@ export function usePhotoMotion(id: string | undefined, root: RefObject<HTMLDivEl
     else waiting.current = true;
   }
   function start() {
+    if (failed) return;
     if (current.current) return current.current;
     const thumb = id && sources?.get(id);
     if (!thumb || !root.current || !layer.current || (zoom.current?.state.scale ?? 1) > 1.01 ||
@@ -153,19 +154,25 @@ export function usePhotoMotion(id: string | undefined, root: RefObject<HTMLDivEl
     motion.run(1, reveal);
   });
   useLayoutEffect(() => { enter(); }, []);
+  const settle = useEffectEvent(() => {
+    const dismissing = closing.current;
+    clear();
+    if (dismissing) close();
+  });
   useLayoutEffect(() => {
     if (!id) return;
-    function resize() {
-      const dismissing = closing.current;
-      clear();
-      if (dismissing) close();
-    }
+    const resize = () => settle();
     window.addEventListener("resize", resize);
     return () => {
       window.removeEventListener("resize", resize);
       clear();
     };
-  }, [id, close]);
+  }, [id]);
+  // Changing the selection clears the old intent first. A failure of the same
+  // image, like a resize, must still complete an already requested dismissal.
+  useLayoutEffect(() => {
+    if (failed) settle();
+  }, [failed]);
 
   function dismiss() {
     if (closing.current) return;

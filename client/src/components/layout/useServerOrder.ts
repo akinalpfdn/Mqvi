@@ -42,6 +42,10 @@ export function useServerOrder() {
   return { servers, saving, move };
 }
 
+// Match the original 7 px/frame at 60 Hz. Cap elapsed time after a stalled frame.
+const SCROLL_PX_PER_MS = 420 / 1000;
+const MAX_STEP_MS = 32;
+
 type Drag = { pointer: number; update: (y: number) => void; end: (commit: boolean) => void };
 
 export function useServerHandle(enabled: boolean) {
@@ -73,15 +77,26 @@ export function useServerHandle(enabled: boolean) {
     let y = startY;
     let to = from;
     let frame = 0;
+    let lastTick = 0;
+    let remainder = 0;
     e.currentTarget.setPointerCapture(pointer);
     list.dataset.sorting = "";
     rows[from].dataset.held = "";
 
-    const paint = () => {
+    const paint = (now?: number) => {
       frame = 0;
-      const scroll = y < bounds.top + 36 ? -7 : y > bounds.bottom - 36 ? 7 : 0;
+      const direction = y < bounds.top + 36 ? -1 : y > bounds.bottom - 36 ? 1 : 0;
       const previous = list.scrollTop;
-      if (scroll) list.scrollTop += scroll;
+      if (direction && now !== undefined) {
+        const elapsed = Math.max(0, Math.min(MAX_STEP_MS, now - lastTick));
+        lastTick = Math.max(lastTick, now);
+        const step = direction * SCROLL_PX_PER_MS * elapsed + remainder;
+        list.scrollTop = previous + step;
+        // Some WebViews round scrollTop to whole CSS pixels.
+        remainder = step - (list.scrollTop - previous);
+        if (list.scrollTop !== previous || Math.abs(step) < 1) frame = requestAnimationFrame(paint);
+      }
+      if (!frame) remainder = 0;
       const offset = y - startY + list.scrollTop - top;
       const distance = Math.min(rects[rects.length - 1].top - origin.top, Math.max(rects[0].top - origin.top, offset));
       rows[from].style.translate = "0 " + distance + "px";
@@ -95,20 +110,21 @@ export function useServerHandle(enabled: boolean) {
           row.style.translate = shift ? "0 " + shift + "px" : "";
         });
       }
-      if (previous !== list.scrollTop) frame = requestAnimationFrame(paint);
     };
 
     drag.current = {
       pointer,
       update(next) {
         y = next;
-        if (!frame) frame = requestAnimationFrame(paint);
+        if (!frame) {
+          lastTick = performance.now();
+          frame = requestAnimationFrame(paint);
+        }
       },
       end(commit) {
         if (frame) cancelAnimationFrame(frame);
         if (commit && (y !== startY || list.scrollTop !== top)) {
           paint();
-          if (frame) cancelAnimationFrame(frame);
           move(list, from, to);
         }
         drag.current = null;

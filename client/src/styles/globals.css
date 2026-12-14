@@ -3791,6 +3791,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   .mobile-bottom-sheet.open .mobile-bs-actions-list > :nth-child(n+2) { --sheet-offset: 20px; }
   .mobile-bottom-sheet.open .mobile-bs-actions-list > :nth-child(n+3) { --sheet-offset: 30px; }
   .mobile-bottom-sheet.open .mobile-bs-actions-list > :nth-child(n+4) { --sheet-offset: 40px; }
+  .phone-page[data-sheet-depth] { will-change: translate, scale; }
   .phone-page[data-sheet-depth]:not([data-pulling]) { transition: translate .23s ease-out, scale .23s ease-out; }
 }
 @keyframes sheet-dim { from { opacity: 0; } }

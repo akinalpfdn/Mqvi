@@ -133,9 +133,9 @@ export function OverlayShell({ item, onClose: close, gallery }: ShellProps) {
   const zoom = useRef<ReactZoomPanPinchContentRef | null>(null);
   const [failedSrc, setFailedSrc] = useState<string>();
   const kind = classifyMime(item.mime, item.filename);
-  const photoId = kind === "image" && !gallery?.error && failedSrc !== item.src
-    ? gallery?.entries[gallery.index]?.attachment.id : undefined;
-  const motion = usePhotoMotion(photoId, containerRef, imageRef, zoom, close);
+  const photoId = kind === "image" ? gallery?.entries[gallery.index]?.attachment.id : undefined;
+  const failed = !!gallery?.error || failedSrc === item.src;
+  const motion = usePhotoMotion(photoId, containerRef, imageRef, zoom, close, failed);
   const onClose = motion.dismiss;
 
   useEffect(() => {
@@ -248,7 +248,7 @@ export function OverlayShell({ item, onClose: close, gallery }: ShellProps) {
   }, [isTouch]);
 
   let body: ReactNode;
-  if (gallery && (gallery.error || failedSrc === item.src)) {
+  if (gallery && failed) {
     body = <div className="viewer-error" role="alert">
       {t("previewFailed")}
       <button className="file-viewer-btn" onClick={() => { setFailedSrc(undefined); gallery.retry(); }}>{t("common:errorRetry")}</button>
@@ -309,7 +309,7 @@ export function OverlayShell({ item, onClose: close, gallery }: ShellProps) {
             title={t("common:sharedJump")} aria-label={t("common:sharedJump")}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 1-8 8H8l-5 3 1-7a9 9 0 1 1 16-4Z" /><path d="M8 10h8m-8 4h5" /></svg>
           </button>}
-          {!!item.src && kind === "image" && failedSrc !== item.src && !gallery?.error && (
+          {!!item.src && kind === "image" && !failed && (
             <CopyImageButton key={item.src} item={item} imageRef={imageRef} compact={!!gallery} />
           )}
           {downloadHref && downloadButton()}
@@ -326,7 +326,7 @@ export function OverlayShell({ item, onClose: close, gallery }: ShellProps) {
       <div className="file-viewer-body" onClick={onBackdropClick}>
         {gallery || kind === "image" ? (
           <MediaStage gallery={gallery} zoom={zoom} touch={isTouch} close={close}
-            motion={photoId ? motion : undefined}>{body}</MediaStage>
+            motion={photoId && !failed ? motion : undefined}>{body}</MediaStage>
         ) : body}
       </div>
       {gallery && <MediaStrip {...gallery} />}

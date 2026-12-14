@@ -19,8 +19,8 @@ import type {
   CreateServerRequest,
 } from "../types";
 
-export async function getMyServers() {
-  return apiClient<ServerListItem[]>("/servers");
+export async function getMyServers(signal?: AbortSignal) {
+  return apiClient<ServerListItem[]>("/servers", { signal });
 }
 
 export async function createServer(data: CreateServerRequest) {

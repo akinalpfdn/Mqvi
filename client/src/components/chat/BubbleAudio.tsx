@@ -21,12 +21,12 @@ export default function BubbleAudio({ attachment, fileMeta, src, load, onOpen }:
   const container = useRef<HTMLDivElement>(null);
   const player = useRef<HTMLAudioElement>(null);
   const [decrypted, setDecrypted] = useState<string>();
+  const [nativeDuration, setNativeDuration] = useState<number>();
   const waveform = useVoiceWaveform(container, fileMeta ?? attachment, src ?? decrypted,
-    fileMeta?.originalSize ?? attachment.file_size, fileMeta?.waveform);
+    fileMeta?.originalSize ?? attachment.file_size, nativeDuration, fileMeta?.waveform);
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [nativeDuration, setNativeDuration] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const duration = nativeDuration || (waveform?.durationMs ?? 0) / 1000;
   const position = Math.min(duration, elapsed);
@@ -66,7 +66,11 @@ export default function BubbleAudio({ attachment, fileMeta, src, load, onOpen }:
       <audio ref={player} src={src} preload="metadata"
         onPlaying={() => setPlaying(true)} onPause={() => setPlaying(false)}
         onEnded={() => { setElapsed(0); setPlaying(false); }}
-        onDurationChange={({ currentTarget }) => setNativeDuration(Number.isFinite(currentTarget.duration) ? currentTarget.duration : 0)}
+        onEmptied={() => setNativeDuration(undefined)}
+        onLoadedMetadata={({ currentTarget }) => setNativeDuration(Number.isFinite(currentTarget.duration) ? currentTarget.duration : 0)}
+        onDurationChange={({ currentTarget }) => {
+          if (Number.isFinite(currentTarget.duration)) setNativeDuration(currentTarget.duration);
+        }}
         onTimeUpdate={({ currentTarget }) => setElapsed(currentTarget.currentTime)}
         onError={() => { setPlaying(false); setFailed(true); }} />
       <button className="bubble-audio-toggle" type="button" aria-label={t(playing ? "pauseAudio" : "playAudio")} disabled={loading} onClick={toggle}>
