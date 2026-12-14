@@ -1,10 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useVoiceRecorder } from "./useVoiceRecorder";
+import { voiceWaveforms } from "../utils/voiceWaveform";
 
 vi.mock("../utils/devicePermissions", () => ({ ensureMicPermission: async () => true }));
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 function mockCapture() {
   const stop = vi.fn();
@@ -15,10 +16,60 @@ function mockCapture() {
   vi.stubGlobal("MediaRecorder", class {
     static isTypeSupported() { return true; }
     start = start;
-    stop() {}
+    state = "recording";
+    ondataavailable?: (event: { data: Blob }) => void;
+    onstop?: () => void;
+    stop() {
+      this.state = "inactive";
+      queueMicrotask(() => {
+        this.ondataavailable?.({ data: new Blob(["audio"]) });
+        this.onstop?.();
+      });
+    }
   });
   return { start, stop, getUserMedia, stream };
 }
+
+it.each(["stop", "cancel", "unmount"] as const)("samples the existing mic and releases the analyser on %s", async (end) => {
+  vi.useFakeTimers();
+  const capture = mockCapture();
+  const close = vi.fn().mockResolvedValue(undefined);
+  const disconnect = vi.fn();
+  let amplitude = 0;
+  const connect = vi.fn();
+  vi.stubGlobal("AudioContext", class {
+    state = "running";
+    close = close;
+    createMediaStreamSource(stream: unknown) {
+      expect(stream).toBe(capture.stream);
+      return { connect, disconnect };
+    }
+    createAnalyser() {
+      return { disconnect, getFloatTimeDomainData: (samples: Float32Array) => samples.fill(amplitude) };
+    }
+  });
+  const { result, unmount } = renderHook(useVoiceRecorder);
+  await act(async () => { await result.current.start(); });
+  act(() => vi.advanceTimersByTime(500));
+  expect(result.current.levels.at(-1)).toBe(0);
+  amplitude = .25;
+  act(() => vi.advanceTimersByTime(500));
+  expect(result.current.levels.at(-1)).toBeGreaterThan(0);
+  expect(capture.getUserMedia).toHaveBeenCalledOnce();
+  expect(connect).toHaveBeenCalledOnce();
+  if (end === "unmount") unmount();
+  else if (end === "cancel") await act(async () => { result.current.cancel(); });
+  else await act(async () => {
+    const file = await result.current.stop();
+    const waveform = file && voiceWaveforms.get(file);
+    expect(waveform?.durationMs).toBe(1000);
+    expect(waveform?.peaks[0]).toBe(0);
+    expect(waveform?.peaks.at(-1)).toBe(100);
+  });
+  expect(disconnect).toHaveBeenCalledTimes(2);
+  expect(close).toHaveBeenCalledOnce();
+  expect(capture.stop).toHaveBeenCalledOnce();
+});
 
 it("releases late microphone access when the hold was cancelled during startup", async () => {
   const capture = mockCapture();

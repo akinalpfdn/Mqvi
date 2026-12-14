@@ -229,7 +229,7 @@ function EncryptedAttachment({ attachment, fileMeta, phone, onOpen, openMedia }:
   }
 
   if (phone && fileMeta.mimeType.startsWith("audio/")) {
-    return <BubbleAudio name={fileMeta.filename} load={doDecrypt} onOpen={openInViewer} />;
+    return <BubbleAudio key={fileMeta.digest} attachment={attachment} fileMeta={fileMeta} load={doDecrypt} onOpen={openInViewer} />;
   }
 
   // ─── File rendering ───

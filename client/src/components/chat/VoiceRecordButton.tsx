@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVoiceRecorder } from "../../hooks/useVoiceRecorder";
+import VoiceWaveform from "./VoiceWaveform";
 
 type VoiceRecordButtonProps = {
   onRecorded: (file: File) => void;
@@ -53,7 +54,7 @@ function paintDrag(node: HTMLDivElement | null, left: number, up: number) {
 
 function VoiceRecordButton({ onRecorded, disabled, phone = false }: VoiceRecordButtonProps) {
   const { t } = useTranslation("chat");
-  const { state, elapsedMs, start, stop, cancel } = useVoiceRecorder();
+  const { state, elapsedMs, levels, start, stop, cancel } = useVoiceRecorder();
   const [starting, setStarting] = useState(false);
   const [locked, setLocked] = useState(false);
   const [cancelReady, setCancelReady] = useState(false);
@@ -252,6 +253,7 @@ function VoiceRecordButton({ onRecorded, disabled, phone = false }: VoiceRecordB
           {recording && <>
             <span className="voice-rec-dot" />
             <span className="voice-rec-time">{formatElapsed(elapsedMs)}</span>
+            {levels.length > 0 && <VoiceWaveform peaks={levels} />}
           </>}
           {showActions ? (
             <div className="voice-rec-actions">

@@ -254,6 +254,27 @@
   padding-right: 64px;
   white-space: nowrap;
 }
+.voice-wave {
+  display: block;
+  min-width: 0;
+  height: 30px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.voice-rec-overlay .voice-wave {
+  flex: 1 1 0;
+  max-width: 160px;
+  color: var(--primary);
+}
+.voice-rec-overlay .voice-rec-time,
+.voice-rec-overlay .voice-rec-dot,
+.voice-rec-overlay .voice-rec-actions { flex-shrink: 0; }
+.phone-composer .voice-rec-overlay:not(.locked) .voice-wave {
+  opacity: calc(1 - var(--rec-slide));
+}
 .phone-composer .voice-rec-lock {
   right: 8px;
   bottom: calc(100% + 36px);
@@ -431,10 +452,10 @@
   background: none;
 }
 .bubble-audio {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: var(--mobile-touch-target) minmax(0, 1fr);
   align-items: center;
-  gap: 6px;
+  column-gap: 4px;
   width: 260px;
 }
 .bubble-audio button {
@@ -447,17 +468,64 @@
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   min-width: var(--mobile-touch-target);
-  min-height: var(--mobile-touch-target);
 }
-.bubble-audio svg { width: 24px; height: 24px; fill: var(--primary); }
+.bubble-audio-toggle { height: var(--mobile-touch-target); }
+.bubble-audio-toggle svg { width: 26px; height: 26px; fill: var(--primary); }
+.bubble-audio-track {
+  position: relative;
+  display: grid;
+  align-items: center;
+  height: var(--mobile-touch-target);
+}
+.bubble-audio-track :is(.voice-wave, .voice-wave-pending) {
+  position: absolute;
+  left: 7px;
+  width: calc(100% - 14px);
+  color: var(--t1);
+}
+.voice-wave-pending {
+  height: 4px;
+  background: radial-gradient(circle, currentColor 1.5px, transparent 2px) left center / 6px 4px repeat-x;
+  opacity: .55;
+}
+.bubble-audio-track .voice-wave path:first-child { opacity: .55; }
+.voice-wave-played { stroke: var(--primary); }
 .bubble-audio input {
-  flex: 1;
+  position: relative;
+  width: 100%;
   min-width: 0;
   margin: 0;
   height: var(--mobile-touch-target);
   accent-color: var(--primary);
+  cursor: pointer;
 }
-.bubble-audio [role="alert"] { flex-basis: 100%; color: var(--danger); font-size: 13px; }
+.bubble-audio-track input {
+  appearance: none;
+  background: transparent;
+  padding: 0;
+}
+.bubble-audio-track input::-webkit-slider-thumb {
+  appearance: none;
+  background: var(--t0);
+  border-radius: 50%;
+  width: 14px;
+  height: 14px;
+}
+.bubble-audio .bubble-audio-time {
+  grid-column: 2;
+  justify-self: start;
+  justify-content: start;
+  min-height: 24px;
+  line-height: 16px;
+}
+/* Share the duration row with the timestamp when the message ends in a voice note. */
+.chat-bubbles .msg-attachments:has(> .bubble-audio:last-child):not(:has([role="alert"])) + .bubble-stamp:has(> time:first-child) {
+  width: fit-content;
+  margin-left: auto;
+  margin-top: -20px;
+  margin-bottom: 4px;
+}
+.bubble-audio [role="alert"] { grid-column: 1 / -1; color: var(--danger); font-size: 13px; }
 
 /* Only the spacer sits inside the clipped chat column. The drawer reaches
    through the app gutter and safe area, behind the moving native keyboard. */

@@ -107,7 +107,7 @@ function MessageAttachments({ message, phone, stamp, openMedia }: MessageAttachm
 
         if (isAudio) {
           if (phone) return <BubbleAudio key={attachment.id} src={resolveAssetUrl(attachment.file_url)}
-            name={attachment.filename} onOpen={() => open(attachment)} />;
+            attachment={attachment} onOpen={() => open(attachment)} />;
           return (
             <audio
               key={attachment.id}

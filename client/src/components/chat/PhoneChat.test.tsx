@@ -685,6 +685,30 @@ describe("Electron message bubbles", () => {
     useUIStore.setState({ singleConversation: false });
   });
 
+  it("shows the encrypted voice preview before downloading audio and honors a pre-play seek", async () => {
+    const decrypt = vi.spyOn(fileEncryption, "decryptFile").mockResolvedValue(new File([], "voice.webm"));
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = () => "blob:note";
+      static revokeObjectURL = vi.fn();
+    });
+    render(chat([message("note", {
+      encryption_version: 1, content: null,
+      attachments: [{ id: "clip", dm_message_id: "note", file_url: "/clip", filename: "enc",
+        mime_type: "application/octet-stream", file_size: 200 }],
+      e2ee_file_keys: [{ filename: "voice.webm", originalSize: 100, mimeType: "audio/webm",
+        key: "k", iv: "iv", digest: "d", waveform: { durationMs: 5000, peaks: Array(40).fill(60) } }],
+    })]));
+    expect(document.querySelector(".electron-bubbles .voice-wave")).toBeInTheDocument();
+    expect(screen.getByText("0:05")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "2.5" } });
+    expect(decrypt).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByLabelText("Play audio")); });
+    expect(decrypt).toHaveBeenCalledOnce();
+    expect(play).toHaveBeenCalledOnce();
+    expect(document.querySelector("audio")?.currentTime).toBe(2.5);
+  });
+
   it.each(["dm", "channel", "voice"] as const)("keeps hover and right-click actions for %s", (mode) => {
     const reply = vi.fn();
     const incoming = message("incoming");

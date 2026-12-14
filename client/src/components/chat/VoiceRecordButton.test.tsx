@@ -10,7 +10,7 @@ const recorder = vi.hoisted(() => ({
 }));
 
 vi.mock("../../hooks/useVoiceRecorder", () => ({
-  useVoiceRecorder: () => ({ ...recorder, elapsedMs: 0 }),
+  useVoiceRecorder: () => ({ ...recorder, elapsedMs: 0, levels: [0, 32, 65, 96] }),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -59,6 +59,15 @@ function pointer(type: string, clientX: number, clientY = 500, pointerId = 1) {
 }
 
 describe("phone recording gestures", () => {
+  it.each([true, false])("keeps live input visible in hands-free mode (phone %s)", async (phone) => {
+    const { view } = await hold(vi.fn(), phone);
+    const wave = view.container.querySelector<SVGSVGElement>(".voice-rec-overlay .voice-wave");
+    expect(wave).toBeInTheDocument();
+    pointer("pointermove", 300, 380);
+    pointer("pointerup", 300, 380);
+    expect(view.container.querySelector(".voice-rec-overlay.locked")).toContainElement(wave);
+  });
+
   it("follows the active finger and discards only on release past the left threshold", async () => {
     const { onRecorded } = await hold(vi.fn(), true);
     now += 1200;

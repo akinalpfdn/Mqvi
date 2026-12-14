@@ -10,6 +10,7 @@
 
 import { toBase64 } from "./signalProtocol";
 import { buildAttachmentPreview } from "../utils/attachmentPreview";
+import { voiceWaveforms, type VoiceWaveform } from "../utils/voiceWaveform";
 
 // ──────────────────────────────────
 // Types
@@ -31,6 +32,8 @@ export type EncryptedFileMeta = {
   digest: string;
   /** Thumbnail IV. Reuses the file key with a distinct IV, which AES-GCM allows. Absent = no preview. */
   thumbIv?: string;
+  /** Optional voice note preview, carried only inside the encrypted payload. */
+  waveform?: VoiceWaveform;
 };
 
 export type EncryptedFileResult = {
@@ -95,6 +98,7 @@ export async function encryptFile(file: File): Promise<EncryptedFileResult> {
       mimeType: file.type || "application/octet-stream",
       originalSize: file.size,
       digest: hashHex,
+      waveform: voiceWaveforms.get(file),
     },
   };
 }
