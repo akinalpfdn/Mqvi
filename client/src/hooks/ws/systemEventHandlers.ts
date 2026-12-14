@@ -86,19 +86,21 @@ export function stopPendingSendRecovery() {
   cancelRecovery?.();
 }
 
-function resumePendingSends() {
+function resumePendingSends(hasServers: boolean) {
   stopPendingSendRecovery();
   const owner = useAuthStore.getState().user?.id;
   if (!owner) return;
   const delays = [1000, 3000, 10000, 30000];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
+  let unsubscribeDM: (() => void) | undefined;
   const unsubscribe = useAuthStore.subscribe((state) => {
     if (state.user?.id !== owner) stop();
   });
   function stop() {
     clearTimeout(timer);
     unsubscribe();
+    unsubscribeDM?.();
     if (cancelRecovery === stop) cancelRecovery = undefined;
   }
   cancelRecovery = stop;
@@ -121,9 +123,17 @@ function resumePendingSends() {
       timer = setTimeout(confirm, delays[attempt++]);
       return;
     }
-    stop();
-    useMessageStore.getState().retryFailedSends();
-    useDMStore.getState().retryFailedSends();
+    if (hasServers) useMessageStore.getState().retryFailedSends();
+    // Another list request can supersede the one started by ready. Wait for
+    // the winning snapshot, not the first promise to settle.
+    function resumeDMs() {
+      const dm = useDMStore.getState();
+      if (cancelRecovery !== stop || dm.isLoading) return;
+      stop();
+      if (!dm.listFailed && useAuthStore.getState().user?.id === owner) dm.retryFailedSends();
+    }
+    unsubscribeDM = useDMStore.subscribe(resumeDMs);
+    resumeDMs();
   }
   void confirm();
 }
@@ -170,9 +180,9 @@ export async function handleSystemEvent(
       void resyncOpenTabs();
       // Text that failed while the connection was down goes out again under the nonce it had, so
       // one that did land the first time is not stored twice. Files wait for the user to retry.
-      resumePendingSends();
+      void useDMStore.getState().fetchChannels("ready");
+      resumePendingSends(Array.isArray(data.servers));
       useReadStateStore.getState().fetchAllUnreadCounts();
-      useDMStore.getState().fetchChannels();
       useDMStore.getState().fetchDMSettings();
       useFriendStore.getState().fetchFriends();
       useFriendStore.getState().fetchRequests();

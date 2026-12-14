@@ -1,4 +1,5 @@
 import { updateDraftReply } from "../shared/draftReply";
+import { snapshots } from "../shared/snapshots";
 import { dmPages } from "../shared/messagePages";
 import type { StateCreator } from "zustand";
 import type { DMChannelWithUser, DMDeliveryMark, DMMessage, ReactionGroup } from "../../types";
@@ -35,12 +36,15 @@ export type DMWsSlice = {
   handleDMMessagePin: (data: { dm_channel_id: string; message: DMMessage }) => void;
   handleDMMessageUnpin: (data: { dm_channel_id: string; message_id: string }) => void;
   handleDMSettingsUpdate: (data: { dm_channel_id: string; action: string }) => void;
-  handleDMChannelUpdate: (channel: DMChannelWithUser) => void;
+  handleDMChannelUpdate: (channel: Pick<DMChannelWithUser, "id" | "e2ee_enabled">) => void;
   handleDMChannelStatusChange: (data: { dm_channel_id: string; status: "accepted" | "pending"; initiated_by: string | null }) => void;
   handleDMRequestAccept: (data: { dm_channel_id: string }) => void;
   handleDMRequestDecline: (data: { dm_channel_id: string }) => void;
   handleDMAuthorUpdate: (userId: string, patch: { display_name?: string | null; avatar_url?: string | null }) => void;
 };
+
+// Even a repeated value may supersede an older list or toggle response.
+export const dmPolicyReads = snapshots<DMChannelWithUser[]>();
 
 // The inbox also gets echoes for unopened conversations with no message array.
 // Remember just the IDs seen in the preview's second, never their content.
@@ -296,6 +300,9 @@ export const createDMWsSlice: StateCreator<
   },
 
   handleDMChannelUpdate: (channel) => {
+    dmPolicyReads.record("inbox", (channels) => channels.map((ch) =>
+      ch.id === channel.id ? { ...ch, e2ee_enabled: channel.e2ee_enabled } : ch
+    ), channel.id);
     set((state) => ({
       channels: state.channels.map((ch) =>
         ch.id === channel.id ? { ...ch, ...channel } : ch

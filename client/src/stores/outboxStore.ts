@@ -32,6 +32,9 @@ export type PendingMessage = {
   nonce: string;
   kind: "channel" | "dm";
   conversationId: string;
+  /** Older cached sends have no mode and must not silently fall back to plaintext. */
+  sendMode?: "plaintext" | "e2ee";
+  ownerId?: string;
   /** Channel sends only: the server the channel belongs to. */
   serverId?: string;
   content: string;
@@ -179,7 +182,8 @@ export const UPLOAD_IDLE_TIMEOUT_MS = 30_000;
 /** Once every byte is up the server still scans and stores the files before it answers. */
 export const UPLOAD_RESPONSE_TIMEOUT_MS = 120_000;
 
-export type SendOutcome = "sent" | "transient" | "rejected";
+// Blocked locally: a previous attempt may have reached the server. Keep its exact payload.
+export type SendOutcome = "sent" | "transient" | "rejected" | "blocked";
 
 export type AttemptContext = {
   /** Aborted on timeout or cancel. Check it before each network step. */
@@ -259,7 +263,7 @@ async function runAttempt(nonce: string, attempt: SendAttempt, onCancelled: () =
   // A refusal means nothing was stored, so the next try may be built afresh — and must be, when
   // what was refused is the request itself (encrypted for a conversation that turned plaintext).
   // Only a lost answer has to repeat the exact request the server may hold.
-  if (failure === "rejected") preparedByNonce.delete(nonce);
+  if (outcome === "rejected") preparedByNonce.delete(nonce);
   useOutboxStore.getState().setStatus(nonce, "failed", failure);
 }
 

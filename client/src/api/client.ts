@@ -112,6 +112,7 @@ type RequestOptions = {
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  canRetry?: () => boolean;
 };
 
 /**
@@ -127,7 +128,8 @@ type RequestOptions = {
  * Shared by the fetch and XHR transports so the refresh policy cannot drift between them.
  */
 async function withTokenRefresh<T>(
-  send: (token: string | null) => Promise<XhrResult<T>>
+  send: (token: string | null) => Promise<XhrResult<T>>,
+  canRetry?: () => boolean,
 ): Promise<APIResponse<T>> {
   const token = getAccessToken();
   const first = await send(token);
@@ -142,6 +144,8 @@ async function withTokenRefresh<T>(
     return getRefreshToken() ? { ...first.response, httpStatus: 0 } : withStatus(first);
   }
 
+  // A message may no longer be safe to replay after waiting for a token.
+  if (canRetry && !canRetry()) return { success: false, code: UPLOAD_ABORTED };
   return withStatus(await send(getAccessToken()));
 }
 
@@ -249,8 +253,9 @@ export async function apiClient<T>(
   options: RequestOptions = {}
 ): Promise<APIResponse<T>> {
   const { method = "GET", body, headers: extraHeaders, signal } = options;
-  return withTokenRefresh<T>((token) =>
-    sendFetch<T>(endpoint, method, body, extraHeaders, signal, token)
+  return withTokenRefresh<T>(
+    (token) => sendFetch<T>(endpoint, method, body, extraHeaders, signal, token),
+    options.canRetry,
   );
 }
 
@@ -282,6 +287,7 @@ type UploadOptions = {
   method?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  canRetry?: () => boolean;
   /** `total` is null when the browser cannot compute the body length. */
   onProgress?: (loaded: number, total: number | null) => void;
 };
@@ -395,8 +401,9 @@ async function uploadRequest<T>(
   options: UploadOptions = {}
 ): Promise<APIResponse<T>> {
   const { method = "POST", headers, signal, onProgress } = options;
-  return withTokenRefresh<T>((token) =>
-    sendXhr<T>(endpoint, body, method, headers, signal, onProgress, token)
+  return withTokenRefresh<T>(
+    (token) => sendXhr<T>(endpoint, body, method, headers, signal, onProgress, token),
+    options.canRetry,
   );
 }
 

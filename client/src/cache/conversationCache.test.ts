@@ -182,7 +182,7 @@ describe("partitions and sign-out", () => {
 
 describe("unsent messages", () => {
   const pending = (nonce: string, files: File[] = []) => ({
-    nonce, kind: "dm" as const, conversationId: "d1", content: "hi", files, attachments: [],
+    nonce, kind: "dm" as const, sendMode: "e2ee" as const, conversationId: "d1", content: "hi", files, attachments: [],
     replyToId: null, referencedMessage: null, createdAt: "2026-10-21T10:00:00Z",
     status: "sending" as const, failure: null,
   });
@@ -191,7 +191,7 @@ describe("unsent messages", () => {
   it("should keep a queued message with its files until it is confirmed", async () => {
     useOutboxStore.getState().add(pending("n1", [file]));
     await vi.waitFor(() =>
-      expect(store.outbox.get("https://chat.example|alice|n1")).toMatchObject({ files: [file], filesLost: false })
+      expect(store.outbox.get("https://chat.example|alice|n1")).toMatchObject({ files: [file], filesLost: false, sendMode: "e2ee" })
     );
 
     useOutboxStore.getState().remove("n1");

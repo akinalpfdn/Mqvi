@@ -3,7 +3,7 @@
  * At launch that difference is "connecting" versus the login screen.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { apiClient } from "./client";
+import { apiClient, UPLOAD_ABORTED } from "./client";
 
 const fetchMock = vi.fn();
 
@@ -21,6 +21,15 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it("does not replay a request revoked while refreshing its token", async () => {
+  fetchMock.mockResolvedValueOnce(respond(401)).mockResolvedValueOnce(respond(200, {
+    success: true, data: { access_token: "new", refresh_token: "next", file_token: "file" },
+  }));
+  const result = await apiClient("/messages", { method: "POST", canRetry: () => false });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(result.code).toBe(UPLOAD_ABORTED);
 });
 
 describe("a 401 whose refresh fails", () => {

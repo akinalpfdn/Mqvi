@@ -28,11 +28,10 @@ import {
   cancelDelivery,
   previewAttachments,
   autoRetryable,
-  getPrepared,
-  setPrepared,
   type PreparedSend,
   type SendAttempt,
 } from "./outboxStore";
+import { deliverMessage } from "./shared/messageDelivery";
 import type { Message, MessageReference, ReactionGroup } from "../types";
 import { DEFAULT_MESSAGE_LIMIT } from "../utils/constants";
 import { forgetConversation } from "../cache/conversationCache";
@@ -41,8 +40,6 @@ import {
   encryptFilesForE2EE,
   encryptedEditPayload,
   fullerCopy,
-  sendFailureOutcome,
-  encryptionFailureOutcome,
   createTypingHandler,
   updateMessageInRecord,
   deleteMessageFromRecord,
@@ -207,46 +204,20 @@ async function prepareChannelSend(
 }
 
 function channelAttempt(nonce: string): SendAttempt {
-  return async ({ signal, upload }) => {
+  return async (ctx) => {
     const entry = useOutboxStore.getState().find(nonce);
-    if (!entry?.serverId) return "rejected";
-
-    let prepared = getPrepared(nonce);
-    if (!prepared) {
-      const mode = channelSendMode(entry.serverId);
-      if (typeof mode === "object") {
-        useToastStore.getState().addToast("error", i18n.t(mode.refusal));
-        return "rejected";
-      }
-      try {
-        prepared = await prepareChannelSend(mode, entry.conversationId, entry.content, entry.files, signal);
-      } catch (err) {
-        return encryptionFailureOutcome(err, "messageStore");
-      }
-      setPrepared(nonce, prepared);
-    }
-    if (signal.aborted) return "transient";
-
-    const replyToId = entry.replyToId ?? undefined;
-    const sealed = prepared.encrypted;
-    const res = sealed
-      ? await messageApi.sendEncryptedMessage(
-          entry.serverId, entry.conversationId, sealed.ciphertext, sealed.deviceId, sealed.metadata,
-          sealed.files, replyToId, upload, prepared.thumbs, nonce
-        )
-      : await messageApi.sendMessage(
-          entry.serverId, entry.conversationId, entry.content, entry.files, replyToId, upload, prepared.thumbs, nonce
-        );
-
-    if (!res.success) return sendFailureOutcome(res);
-    if (res.data) {
-      // The response carries the ciphertext; the sender already has what it says.
-      const stored = sealed ? { ...res.data, content: entry.content, e2ee_file_keys: sealed.fileMetas } : res.data;
-      useMessageStore.getState().handleMessageCreate({ ...stored, client_nonce: nonce });
-    }
-    // Without a body the echo delivers it; the pending copy must not outlive the send either way.
-    useOutboxStore.getState().remove(nonce);
-    return "sent";
+    if (entry?.kind !== "channel" || !entry.serverId) return "rejected";
+    const { serverId, conversationId: channelId, content, files } = entry;
+    const reply = entry.replyToId ?? undefined;
+    return deliverMessage<Message>(entry, ctx, {
+      mode: () => channelSendMode(serverId),
+      prepare: (mode) => prepareChannelSend(mode, channelId, content, files, ctx.signal),
+      send: ({ encrypted, thumbs }, upload) => encrypted
+        ? messageApi.sendEncryptedMessage(serverId, channelId, encrypted.ciphertext, encrypted.deviceId,
+            encrypted.metadata, encrypted.files, reply, upload, thumbs, nonce)
+        : messageApi.sendMessage(serverId, channelId, content, files, reply, upload, thumbs, nonce),
+      confirm: (message) => useMessageStore.getState().handleMessageCreate(message),
+    });
   };
 }
 
@@ -495,6 +466,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     useOutboxStore.getState().add({
       nonce,
       kind: "channel",
+      ownerId: useAuthStore.getState().user?.id,
+      sendMode: mode,
       conversationId: channelId,
       serverId,
       content,

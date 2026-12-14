@@ -78,7 +78,7 @@ const conversation: CachedConversation = {
 };
 const unsent: CachedPending = {
   key: `${partition}|n1`, partition, schema: CACHE_SCHEMA, nonce: "n1", kind: "channel", conversationId: "c1",
-  serverId: "s1", content: "queued", replyToId: null, referencedMessage: null, createdAt: at(9), files: [], filesLost: false,
+  serverId: "s1", sendMode: "e2ee", content: "queued", replyToId: null, referencedMessage: null, createdAt: at(9), files: [], filesLost: false,
 };
 
 const tokenFor = (user_id: string) => `header.${btoa(JSON.stringify({ user_id }))}.signature`;
@@ -119,7 +119,7 @@ describe("cold start from the cache", () => {
     expect(panels.flatMap((p) => p.tabs.map((t) => t.channelId))).toEqual(["c1"]);
     expect(panels[0].id).not.toBe("panel-7"); // fresh ids, so the next panel opened cannot collide
     expect(useOutboxStore.getState().pendingByConversation["c1"]).toMatchObject([
-      { nonce: "n1", status: "failed", failure: "transient" },
+      { nonce: "n1", status: "failed", failure: "transient", sendMode: "e2ee", ownerId: "alice" },
     ]);
   });
 

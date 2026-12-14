@@ -175,6 +175,16 @@ describe("uploadRequest", () => {
     expect(seen[0]).toEqual([40, null]);
   });
 
+  it("does not repeat a revoked upload after refreshing its token", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, data: { access_token: "tok-2", refresh_token: "refresh-2", file_token: "file-2" },
+    }))));
+    MockXHR.onSend = (xhr) => xhr.respond(401, '{"success":false}');
+    const result = await uploadRequest("/x", form(), { canRetry: () => false });
+    expect(MockXHR.instances).toHaveLength(1);
+    expect(result.code).toBe(UPLOAD_ABORTED);
+  });
+
   it("should refresh once and retry after a 401", async () => {
     vi.stubGlobal(
       "fetch",

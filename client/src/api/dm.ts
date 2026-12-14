@@ -68,6 +68,7 @@ export async function sendDMMessage(
       ...(clientNonce ? { client_nonce: clientNonce } : {}),
     },
     signal: upload?.signal,
+    canRetry: upload?.canRetry,
   });
 }
 
@@ -119,6 +120,7 @@ export async function sendEncryptedDMMessage(
       ...(clientNonce ? { client_nonce: clientNonce } : {}),
     },
     signal: upload?.signal,
+    canRetry: upload?.canRetry,
   });
 }
 

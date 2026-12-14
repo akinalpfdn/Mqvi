@@ -31,16 +31,13 @@ import {
   cancelDelivery,
   previewAttachments,
   autoRetryable,
-  getPrepared,
-  setPrepared,
   type PreparedSend,
   type SendAttempt,
 } from "./outboxStore";
+import { deliverMessage } from "./shared/messageDelivery";
 import {
   encryptFilesForE2EE,
   encryptedEditPayload,
-  sendFailureOutcome,
-  encryptionFailureOutcome,
 } from "./shared/messageUtils";
 import {
   createDMSettingsSlice,
@@ -48,6 +45,7 @@ import {
 } from "./slices/dmSettingsSlice";
 import {
   createDMWsSlice,
+  dmPolicyReads,
   type DMWsSlice,
 } from "./slices/dmWsSlice";
 
@@ -79,6 +77,8 @@ type DMCoreState = {
   hasMoreByChannel: Record<string, boolean>;
   isLoading: boolean;
   listFailed: boolean;
+  /** Cached DM settings cannot authorize plaintext while reconnect is refreshing the list. */
+  policyPending: boolean;
   /** Per conversation, like messageStore: first page in flight, and an older page in flight. */
   loadingByChannel: Record<string, true>;
   loadingMoreByChannel: Record<string, true>;
@@ -88,7 +88,7 @@ type DMCoreState = {
 
   typingUsers: Record<string, string[]>;
 
-  fetchChannels: () => Promise<void>;
+  fetchChannels: (source?: "ready") => Promise<void>;
   selectDM: (channelId: string | null) => void;
   createOrGetChannel: (userId: string) => Promise<string | null>;
   fetchMessages: (channelId: string) => Promise<void>;
@@ -185,55 +185,23 @@ async function prepareDMSend(
 }
 
 function dmAttempt(nonce: string): SendAttempt {
-  return async ({ signal, upload }) => {
+  return async (ctx) => {
     const entry = useOutboxStore.getState().find(nonce);
-    if (!entry) return "rejected";
-    const channelId = entry.conversationId;
-
-    let prepared = getPrepared(nonce);
-    if (!prepared) {
-      const channel = useDMStore.getState().channels.find((ch) => ch.id === channelId);
-      const mode = dmSendMode(channel);
-      if (typeof mode === "object") {
-        useToastStore.getState().addToast("error", i18n.t(mode.refusal));
-        return "rejected";
-      }
-      try {
-        // dmSendMode answers "e2ee" only for a channel it found.
-        prepared = await prepareDMSend(mode, channel?.other_user.id ?? "", entry.content, entry.files, signal);
-      } catch (err) {
-        return encryptionFailureOutcome(err, "dmStore");
-      }
-      setPrepared(nonce, prepared);
-    }
-    if (signal.aborted) return "transient";
-
-    const replyToId = entry.replyToId ?? undefined;
-    const sealed = prepared.encrypted;
-    const res = sealed
-      ? await dmApi.sendEncryptedDMMessage(
-          channelId, sealed.ciphertext, sealed.deviceId, sealed.metadata,
-          sealed.files, replyToId, upload, prepared.thumbs, nonce
-        )
-      : await dmApi.sendDMMessage(channelId, entry.content, entry.files, replyToId, upload, prepared.thumbs, nonce);
-
-    if (!res.success) return sendFailureOutcome(res);
-    if (res.data) {
-      let stored: DMMessage = { ...res.data, client_nonce: nonce };
-      if (sealed) {
-        stored = { ...stored, content: entry.content, e2ee_file_keys: sealed.fileMetas };
-        // Before the pending copy goes: an echo landing after that finds neither the outbox entry
-        // nor, for a conversation that is not loaded, a stored copy — only this.
-        try {
-          await persistSentPlaintext(res.data.id, channelId, entry.content, sealed.fileMetas, sealed.ciphertext);
-        } catch {
-          /* IndexedDB optional */
-        }
-      }
-      useDMStore.getState().handleDMMessageCreate(stored);
-    }
-    useOutboxStore.getState().remove(nonce);
-    return "sent";
+    if (entry?.kind !== "dm") return "rejected";
+    const { conversationId: channelId, content, files } = entry;
+    const reply = entry.replyToId ?? undefined;
+    const channel = () => useDMStore.getState().channels.find((ch) => ch.id === channelId);
+    return deliverMessage<DMMessage>(entry, ctx, {
+      mode: () => useDMStore.getState().policyPending && !channel()?.e2ee_enabled
+        ? { refusal: "chat:encryptionStateUnknown" } : dmSendMode(channel()),
+      prepare: (mode) => prepareDMSend(mode, channel()?.other_user.id ?? "", content, files, ctx.signal),
+      send: ({ encrypted, thumbs }, upload) => encrypted
+        ? dmApi.sendEncryptedDMMessage(channelId, encrypted.ciphertext, encrypted.deviceId, encrypted.metadata,
+            encrypted.files, reply, upload, thumbs, nonce)
+        : dmApi.sendDMMessage(channelId, content, files, reply, upload, thumbs, nonce),
+      persist: (message, sealed) => persistSentPlaintext(message.id, channelId, content, sealed.fileMetas, sealed.ciphertext),
+      confirm: (message) => useDMStore.getState().handleDMMessageCreate(message),
+    });
   };
 }
 
@@ -250,6 +218,8 @@ function queueDMSend(channelId: string, content: string, files: File[], replyToI
   useOutboxStore.getState().add({
     nonce,
     kind: "dm",
+    ownerId: useAuthStore.getState().user?.id,
+    sendMode: mode,
     conversationId: channelId,
     content,
     files,
@@ -304,20 +274,25 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   hasMoreByChannel: {},
   isLoading: false,
   listFailed: false,
+  policyPending: false,
   loadingByChannel: {},
   loadingMoreByChannel: {},
   replyingTo: null,
   scrollToMessageId: null,
   typingUsers: {},
 
-  fetchChannels: async () => {
-    set({ isLoading: true });
+  fetchChannels: async (source) => {
+    set({ isLoading: true, policyPending: source === "ready" || get().policyPending });
     const owner = useAuthStore.getState().user?.id;
     const before = new Map(get().channels.map((ch) => [ch.id, ch]));
     const gen = get().beginUnreadFetch();
-    const res = await dmApi.listDMChannels();
-    if (owner !== useAuthStore.getState().user?.id || gen !== get()._unreadFetchGen) return;
-    if (!res.success || !res.data) {
+    const policy = dmPolicyReads.begin("inbox", "list");
+    const res = await dmApi.listDMChannels().catch(() => null);
+    const currentRequest = owner === useAuthStore.getState().user?.id && gen === get()._unreadFetchGen;
+    const list = currentRequest && res?.success && res.data ? policy.apply(res.data) : null;
+    policy.close();
+    if (!currentRequest) return;
+    if (!list) {
       set({ isLoading: false, listFailed: true });
       get().applyServerUnread(null, gen);
       return;
@@ -327,7 +302,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
     // said nothing. Treating the gap as zero wipes every badge and purges the notification tray.
     const counts: Record<string, number> = {};
     let serverKnows = true;
-    for (const ch of res.data) {
+    for (const ch of list) {
       if (typeof ch.unread_count !== "number") {
         serverKnows = false;
         break;
@@ -337,7 +312,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
 
     // Don't roll back activity that arrived over WS while the list was in flight.
     const current = new Map(get().channels.map((ch) => [ch.id, ch]));
-    const channels = res.data.flatMap((snapshot) => {
+    const channels = list.flatMap((snapshot) => {
       const old = before.get(snapshot.id);
       const live = current.get(snapshot.id);
       current.delete(snapshot.id);
@@ -363,14 +338,14 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       for (const id of before.keys()) if (!visible.has(id)) useUIStore.getState().closeDMTab(id);
     }
     set({
-      channels: sortChannelsByActivity(channels), isLoading: false, listFailed: false,
+      channels: sortChannelsByActivity(channels), isLoading: false, listFailed: false, policyPending: false,
       selectedDMId: selected && before.has(selected) && !visible.has(selected) ? null : selected,
     });
     get().applyServerUnread(serverKnows ? counts : null, gen);
     // The list is how a freshly connected app learns of messages it has not downloaded: they
     // reached it, so their senders get the double tick now rather than when each is opened.
     void reportDMsDeliveredLatest(
-      res.data
+      list
         .filter((ch) => counts[ch.id])
         .map((ch) => ({ id: ch.id, lastMessageAt: ch.last_message_at ?? "" }))
     );
@@ -587,7 +562,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       }
     }
 
-    if (typeof editChannelE2EE !== "boolean") {
+    if (typeof editChannelE2EE !== "boolean" || (!editChannelE2EE && editState.policyPending)) {
       useToastStore.getState().addToast("error", i18n.t("chat:encryptionStateUnknown"));
       return false;
     }
@@ -675,6 +650,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   },
 
   searchMessages: async (channelId, query, limit = 25, offset = 0) => {
+    if (get().policyPending) return null;
     const res = await dmApi.searchDMMessages(channelId, query, limit, offset);
     if (res.success && res.data) {
       return res.data;
@@ -705,13 +681,14 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   },
 
   toggleE2EE: async (channelId, enabled) => {
-    const res = await dmApi.toggleDME2EE(channelId, enabled);
-    if (res.success && res.data) {
-      set((state) => ({
-        channels: state.channels.map((ch) =>
-          ch.id === channelId ? { ...ch, e2ee_enabled: enabled } : ch
-        ),
-      }));
+    const owner = useAuthStore.getState().user?.id;
+    const policy = dmPolicyReads.begin("inbox", "toggle");
+    const res = await dmApi.toggleDME2EE(channelId, enabled).catch(() => null);
+    const current = policy.unchanged(channelId) && owner === useAuthStore.getState().user?.id;
+    policy.close();
+    if (!res) return false;
+    if (current && res.success && res.data) {
+      get().handleDMChannelUpdate({ id: channelId, e2ee_enabled: enabled });
       if (enabled) {
         useE2EEStore.getState().checkAndPromptRecovery();
       }

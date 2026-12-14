@@ -98,6 +98,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("isolates desktop text and files when the same panel switches channels", () => {
+  useUIStore.setState({ singleConversation: false });
+  const addFilesRef: ChatContextValue["addFilesRef"] = { current: null };
+  const panel = (channelId: string) => chat([], { mode: "channel", channelId, addFilesRef }, true);
+  const { rerender } = render(panel("first"));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "private" } });
+  act(() => addFilesRef.current?.([new File(["secret"], "private.txt", { type: "text/plain" })]));
+  expect(screen.getByText("private.txt")).toBeTruthy();
+  rerender(panel("second"));
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+  expect(screen.queryByText("private.txt")).toBeNull();
+});
+
 describe("phone conversation", () => {
   it("keeps focus on search across the command's next frame without rebuilding the rows", async () => {
     vi.useFakeTimers();

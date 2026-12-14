@@ -51,8 +51,9 @@ function MessageInput(props: MessageInputProps) {
   const { mode, channelId } = useChatContext();
   const owner = useAuthStore((s) => s.user?.id);
   const phone = useUIStore((s) => s.singleConversation);
-  const draftId = phone && channelId && owner ? draftKey(owner, mode, channelId) : null;
-  return <Composer key={draftId} {...props} draftId={draftId} />;
+  const identity = draftKey(owner ?? "", mode, channelId ?? "");
+  const draftId = phone && channelId && owner ? identity : null;
+  return <Composer key={identity} {...props} draftId={draftId} />;
 }
 
 function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string | null }) {

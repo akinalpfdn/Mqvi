@@ -25,7 +25,7 @@ import { useBlockStore } from "../../stores/blockStore";
 import type { User, WSMessage } from "../../types";
 import type { WSHandlerContext } from "./types";
 
-const ready = { op: "ready", d: { session_id: "s", online_user_ids: [] }, seq: 1 } as unknown as WSMessage;
+const ready = { op: "ready", d: { session_id: "s", online_user_ids: [], servers: [] }, seq: 1 } as unknown as WSMessage;
 
 const sendVoiceJoin = vi.fn();
 const leaveVoiceChannel = vi.fn();
@@ -113,6 +113,26 @@ describe("a websocket reconnect while in voice", () => {
 });
 
 describe("reconnecting an offline account", () => {
+  it("waits for the current DM list and skips replay on failure", async () => {
+    const previous = useAuthStore.getState();
+    useAuthStore.setState({ user: { id: "alice" } as User });
+    try {
+      useDMStore.setState({ fetchChannels: async () => {
+        useDMStore.setState({ isLoading: true });
+      } });
+      await reconnect();
+      expect(useDMStore.getState().retryFailedSends).not.toHaveBeenCalled();
+      useDMStore.setState({ isLoading: false, listFailed: true });
+      expect(useDMStore.getState().retryFailedSends).not.toHaveBeenCalled();
+      await reconnect();
+      useDMStore.setState({ isLoading: false, listFailed: false });
+      expect(useDMStore.getState().retryFailedSends).toHaveBeenCalledOnce();
+    } finally {
+      useDMStore.setState({ isLoading: false, listFailed: false });
+      useAuthStore.setState(previous);
+    }
+  });
+
   it("recovers from a transient confirmation failure without another ready", async () => {
     vi.useFakeTimers();
     const previous = useAuthStore.getState();

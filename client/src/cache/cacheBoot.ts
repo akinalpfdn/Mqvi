@@ -31,13 +31,15 @@ function matchesCachedUser(token: string, userId: string): boolean {
  * app closed between the confirmation landing and its outbox record being deleted. The caller
  * drops those first; they would sit next to their own stored copy under the same row key.
  */
-function restorePending(records: CachedPending[]): void {
+function restorePending(records: CachedPending[], ownerId: string): void {
   const outbox = useOutboxStore.getState();
   const ordered = [...records].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   for (const r of ordered) {
     if (r.schema !== CACHE_SCHEMA || outbox.find(r.nonce)) continue;
     outbox.add({
       nonce: r.nonce,
+      ownerId,
+      sendMode: r.sendMode,
       kind: r.kind,
       conversationId: r.conversationId,
       serverId: r.serverId,
@@ -64,7 +66,7 @@ function hydrateShell(shell: CachedShell): void {
     categoriesByServer: shell.categoriesByServer,
     categories: (activeServerId && shell.categoriesByServer[activeServerId]) || [],
   });
-  useDMStore.setState({ channels: shell.dmChannels, dmUnreadCounts: shell.dmUnreadCounts });
+  useDMStore.setState({ policyPending: true, channels: shell.dmChannels, dmUnreadCounts: shell.dmUnreadCounts });
   useReadStateStore.setState({ unreadCounts: shell.unreadCounts, channelServerMap: shell.channelServerMap });
 }
 
@@ -120,7 +122,7 @@ export async function restoreFromCache(backend: CacheBackend = indexedDBBackend)
       if (c.kind === "channel") useMessageStore.getState().hydrateConversation(c.id, c.messages, c.hasMore);
       else useDMStore.getState().hydrateConversation(c.id, c.messages, c.hasMore);
     }
-    restorePending(pending.filter((p) => !storedNonces.has(p.nonce)));
+    restorePending(pending.filter((p) => !storedNonces.has(p.nonce)), userId);
     useUIStore.getState().restoreLayout(shell.ui, (tab) => tab.type === "dm"
       ? dmIds.has(tab.channelId) : visible(tab.channelId, tab.serverInfo?.serverId));
 

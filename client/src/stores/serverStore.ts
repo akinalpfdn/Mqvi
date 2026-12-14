@@ -140,7 +140,15 @@ export const useServerStore = create<ServerState>((set, get) => ({
       if (!ids.has(previous.id)) get().handleServerDelete(previous.id);
     }
     const previousId = get().activeServerId;
-    set({ servers });
+    // The active detail normally wins the encryption lookup, but it predates this socket.
+    const active = get().activeServer;
+    const fresh = active && servers.find((server) => server.id === active.id);
+    set({
+      servers,
+      activeServer: active && typeof fresh?.e2ee_enabled === "boolean"
+        ? { ...active, e2ee_enabled: fresh.e2ee_enabled }
+        : null,
+    });
     const state = get();
     if (servers.length > 0) {
       // If no active server or active not in list, select first
@@ -188,11 +196,18 @@ export const useServerStore = create<ServerState>((set, get) => ({
     if (!serverId) return;
 
     const request = Symbol();
+    const before = get().servers.find((server) => server.id === serverId);
     set({ detailRequest: request });
     const res = await serversApi.getServer(serverId);
     if (get().activeServerId !== serverId || get().detailRequest !== request) return;
     if (res.success && res.data?.id === serverId) {
-      set({ activeServer: res.data });
+      const latest = get().servers.find((server) => server.id === serverId);
+      if (latest !== before && latest) {
+        if (typeof latest.e2ee_enabled !== "boolean") return;
+        set({ activeServer: { ...res.data, e2ee_enabled: latest.e2ee_enabled } });
+      } else {
+        set({ activeServer: res.data });
+      }
     }
   },
 

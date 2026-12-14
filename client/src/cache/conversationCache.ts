@@ -197,6 +197,7 @@ async function storePending(w: Writer, entry: PendingMessage, stillCurrent: () =
     partition: w.partition,
     schema: CACHE_SCHEMA,
     nonce: entry.nonce,
+    sendMode: entry.sendMode,
     kind: entry.kind,
     conversationId: entry.conversationId,
     serverId: entry.serverId,

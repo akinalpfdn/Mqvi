@@ -65,6 +65,7 @@ export type CachedPending = {
   partition: string;
   schema: number;
   nonce: string;
+  sendMode?: "plaintext" | "e2ee";
   kind: "channel" | "dm";
   conversationId: string;
   serverId?: string;
