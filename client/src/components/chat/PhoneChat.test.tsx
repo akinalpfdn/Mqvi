@@ -504,6 +504,60 @@ describe("phone conversation", () => {
     expect(document.querySelector(".phone-picker-drawer, .phone-picker-slot")).toBeNull();
   });
 
+  it("keeps the emoji slot through a slow keyboard handoff and releases it if the keyboard never appears", () => {
+    vi.useFakeTimers();
+    render(chat([], {}, true));
+    fireEvent.click(screen.getByTitle("Emoji"));
+    fireEvent.click(screen.getByTitle("Show keyboard"));
+    const slot = document.querySelector(".phone-picker-slot");
+    act(() => {
+      vi.advanceTimersByTime(190);
+      window.dispatchEvent(new CustomEvent("mqvikeyboard", { detail: { phase: "willShow", duration: 350 } }));
+      vi.advanceTimersByTime(200);
+      window.dispatchEvent(new CustomEvent("mqvikeyboardframe", { detail: 270, cancelable: true }));
+      vi.advanceTimersByTime(110);
+    });
+    expect(slot).toBeInTheDocument();
+    act(() => { window.dispatchEvent(new CustomEvent("mqvikeyboard", { detail: { phase: "didShow" } })); });
+    expect(slot).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Emoji"));
+    fireEvent.click(screen.getByTitle("Show keyboard"));
+    act(() => vi.advanceTimersByTime(400));
+    expect(document.querySelector(".phone-picker-slot")).toBeNull();
+  });
+
+  it("slides attachments and the pinned chat down together and cancels a stale close when reopened", () => {
+    render(<div className="chat-area">{chat([], {}, true)}</div>);
+    const toggle = screen.getByTitle("Attach file");
+    fireEvent.click(toggle);
+    const drawer = document.querySelector<HTMLElement>(".phone-picker-drawer")!;
+    const slot = document.querySelector<HTMLElement>(".phone-picker-slot")!;
+    Object.defineProperty(slot, "offsetHeight", { value: 300 });
+    const slide = { onfinish: null as (() => void) | null, cancel: vi.fn() };
+    const lift = { cancel: vi.fn() };
+    Object.defineProperty(drawer, "animate", { value: vi.fn().mockReturnValue(slide) });
+    animate.mockReturnValue(lift);
+    try {
+      fireEvent.click(toggle);
+      expect(drawer).toBeInTheDocument();
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(animate.mock.contexts).toContain(document.querySelector(".phone-composer"));
+      expect(animate.mock.contexts).toContain(document.querySelector(".phone-bubbles"));
+      const stale = slide.onfinish!;
+      fireEvent.click(toggle);
+      expect(slide.cancel).toHaveBeenCalledOnce();
+      expect(lift.cancel).toHaveBeenCalled();
+      act(() => stale());
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      expect(slot.style.display).toBe("");
+      fireEvent.click(toggle);
+      act(() => slide.onfinish!());
+      expect(document.querySelector(".phone-picker-slot, .phone-picker-drawer")).toBeNull();
+    } finally {
+      animate.mockReset();
+    }
+  });
+
   it("exchanges the Android keyboard for the picker, keeps the caret and reuses the measured inset", async () => {
     vi.useFakeTimers();
     const stop = await initKeyboardScroll("android");

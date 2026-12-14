@@ -1,3 +1,5 @@
+import { chatLiftLayout } from "./chatLift";
+
 /**
  * MainActivity sends the IME height above the navigation bar. During a phone chat
  * animation keep the full-size viewport clipped by its parent and move just the
@@ -51,27 +53,16 @@ export function androidChatKeyboard() {
 }
 
 function prepare(field: HTMLElement, showing: boolean) {
-  const area = field.closest(".chat-area");
-  const list = area?.querySelector<HTMLElement>(".phone-bubbles");
-  const viewport = list?.parentElement;
-  if (!area || !list || !viewport) return null;
-
   const root = document.documentElement.style;
   const applied = parseFloat(root.getPropertyValue("--keyboard-inset")) || 0;
   // Changes between two nonzero keyboard sizes keep the normal layout path.
   if (showing && applied > 0) return null;
-  const gap = Math.max(0, list.scrollHeight - list.clientHeight - list.scrollTop);
-  const pinned = gap < 20;
+  const layout = chatLiftLayout(field);
+  if (!layout) return null;
+  const { list, layers, gap } = layout;
   // Growing the viewport can clamp scrollTop near the end. Compensate for
   // precisely that distance; a reader further up keeps the same top row.
-  const shift = pinned ? 0 : showing ? Infinity : gap;
-  // Search stays at the top while the visible conversation follows the IME.
-  const layers: HTMLElement[] = [];
-  for (const child of [...area.children, ...viewport.children]) {
-    if (child instanceof HTMLElement && child.matches(".phone-composer, .typing-indicator, .phone-jump-latest, .mention-nav-fab")) {
-      layers.push(child);
-    }
-  }
+  const shift = showing && gap ? Infinity : gap;
 
   for (const layer of [list, ...layers]) layer.style.willChange = "translate";
   const move = (px: number) => {

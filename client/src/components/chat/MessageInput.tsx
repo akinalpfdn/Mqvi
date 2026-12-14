@@ -108,6 +108,8 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const dock = usePhonePicker(textareaRef, phoneComposer && canSend ? channelId : null);
   const panel = dock.picker?.panel;
   const expressionsOpen = panel === "emoji" || panel === "gif";
+  const showKeyboard = expressionsOpen && !dock.closing && dock.picker?.mode !== "return";
+  const attachmentsOpen = panel === "attachments" && !dock.closing && dock.picker?.mode !== "return";
   const pickerProps = dock.picker && {
     "data-panel": panel,
     "data-enter": dock.picker.animate || undefined,
@@ -487,10 +489,10 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
           // Touch only. On a mouse there is one system dialog behind all three choices, so the
           // sheet would ask a question whose answers are identical.
           onPointerDown={(e) => { if (phoneComposer) e.preventDefault(); }}
-          aria-expanded={phoneComposer ? panel === "attachments" : undefined}
+          aria-expanded={phoneComposer ? attachmentsOpen : undefined}
           onClick={() => {
             if (phoneComposer) {
-              if (panel === "attachments") dock.close();
+              if (attachmentsOpen) dock.back();
               else dock.open("attachments");
             } else if (isTouch) setShowAttachSheet(true);
             else fileInputRef.current?.click();
@@ -554,11 +556,11 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
         <div style={{ position: "relative" }}>
           <button
             className="input-action-btn composer-expression"
-            title={t(expressionsOpen ? "showKeyboard" : "emoji")}
+            title={t(showKeyboard ? "showKeyboard" : "emoji")}
             onPointerDown={(e) => { if (phoneComposer) e.preventDefault(); }}
             onClick={() => {
               if (phoneComposer) {
-                if (expressionsOpen) textareaRef.current?.focus({ preventScroll: true });
+                if (showKeyboard) textareaRef.current?.focus({ preventScroll: true });
                 else dock.open("emoji");
                 return;
               }
@@ -566,7 +568,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
               setShowEmojiPicker((prev) => !prev);
             }}
           >
-            <span className="composer-swap" data-alternate={expressionsOpen} aria-hidden="true">
+            <span className="composer-swap" data-alternate={showKeyboard} aria-hidden="true">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="12" cy="12" r="10" />
                 <path d="M8 14s1.5 2 4 2 4-2 4-2" />
@@ -658,10 +660,11 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
         </span>
       )}
       {pickerProps && <>
-        <div className="phone-picker-slot" {...pickerProps} aria-hidden="true" />
+        <div ref={dock.slot} className="phone-picker-slot" {...pickerProps} aria-hidden="true" />
         {createPortal(
           <div
             ref={dock.sheet}
+            inert={dock.closing}
             className="phone-picker-drawer"
             {...pickerProps}
           >
