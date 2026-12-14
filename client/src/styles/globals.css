@@ -2585,7 +2585,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* ═══════════════════════════════════════
    TOAST NOTIFICATIONS
    ═══════════════════════════════════════ */
-.toast-container { position:fixed;bottom:24px;right:24px;z-index:10001;display:flex;flex-direction:column-reverse;gap:8px; }
+.toast-container { position:fixed;bottom:24px;right:24px;z-index:10001;display:flex;flex-direction:column-reverse;gap:8px;pointer-events:none; }
+.toast-container > * { pointer-events:auto; }
 .toast { width:360px;background:var(--bg-3);border:1px solid var(--b1);border-radius:10px;padding:12px 14px;box-shadow:0 8px 32px rgba(0,0,0,0.4);display:flex;align-items:flex-start;gap:10px;animation:vpIn .3s cubic-bezier(.22,1,.36,1); }
 .toast-icon { width:20px;height:20px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:14px; }
 .toast-success .toast-icon { color:var(--green); }
@@ -2601,10 +2602,34 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .stream-focus-hint-actions { display:flex;align-items:center;gap:12px;margin-top:10px; }
 .stream-focus-hint-never { padding:5px 0;border:none;background:transparent;color:var(--t2);font-size:13px;cursor:pointer; }
 .stream-focus-hint-never:hover { color:var(--t0);text-decoration:underline; }
-.toast-border-success { border-left:3px solid var(--green); }
-.toast-border-error { border-left:3px solid var(--red); }
-.toast-border-warning { border-left:3px solid var(--primary); }
-.toast-border-info { border-left:3px solid var(--teal); }
+.toast-capsule {
+  align-items:center;
+  align-self:flex-end;
+  width:fit-content;
+  max-width:min(360px, 100vw - 32px);
+  padding:4px 5px 4px 16px;
+  border-radius:27px;
+  background:var(--panel-bg);
+  border-color:var(--panel-border);
+  backdrop-filter:var(--panel-backdrop);
+  -webkit-backdrop-filter:var(--panel-backdrop);
+  box-shadow:var(--panel-inset),var(--panel-shadow);
+  touch-action:pan-x pinch-zoom;
+  user-select:none;
+  animation:toast-rise .42s cubic-bezier(.2,.75,.2,1);
+  transition:translate .18s ease-out;
+}
+.toast-capsule[data-dragging] { transition:none; }
+.toast-capsule .toast-message { color:var(--t0); overflow-wrap:anywhere; min-width:0; padding-block:6px; animation:toast-text .38s; }
+.toast-capsule .toast-close { width:var(--mobile-touch-target); height:var(--mobile-touch-target); border-radius:50%; color:var(--t1); }
+.toast-capsule.toast-exiting { animation:toast-drop .3s ease-in forwards; pointer-events:none; }
+@keyframes toast-rise { from { opacity:0; transform:translateY(84px) scale(.58); } }
+@keyframes toast-text { 0%, 45% { opacity:0; } }
+@keyframes toast-drop { to { opacity:0; transform:translateY(90px); } }
+@media (prefers-reduced-motion: reduce) {
+  .toast.toast-capsule, .toast-capsule .toast-message { animation:none; transition:none; }
+  .toast-capsule.toast-exiting { visibility:hidden; }
+}
 
 /* ═══════════════════════════════════════
    MODAL (Generic)
@@ -4265,11 +4290,12 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
     left: 8px !important;
     right: 8px !important;
     /* var(), not env(): env() is 0 in Android WebView (see MainActivity inset injection). */
-    bottom: max(8px, var(--safe-area-inset-bottom)) !important;
+    bottom: calc(8px + max(var(--keyboard-bottom), var(--safe-area-inset-bottom))) !important;
   }
   .toast {
     max-width: 100%;
   }
+  .toast-capsule { align-self:center; }
 
   /* ─── Context Menu → Centered Bottom ─── */
   .ctx-menu {

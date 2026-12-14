@@ -5,6 +5,7 @@
  */
 
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useToastStore } from "../../stores/toastStore";
 import Toast from "./Toast";
 
@@ -19,7 +20,8 @@ function ToastContainer({ leading = null }: ToastContainerProps) {
 
   if (toasts.length === 0 && !leading) return null;
 
-  return (
+  // Shared content makes #root inert while its viewer can still report a copy or download.
+  return createPortal(
     <div className="toast-container">
       {leading}
       {toasts.map((toast) => (
@@ -32,7 +34,8 @@ function ToastContainer({ leading = null }: ToastContainerProps) {
           onDismiss={removeToast}
         />
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -69,6 +69,86 @@ it("keeps the avatar separate from the DM title and goes back without closing th
   expect(useDMStore.getState().scrollToMessageId).toBeNull();
 });
 
+it("previews adjacent content, cancels short or vertical drags and leaves Back to the first tab", async () => {
+  dm();
+  open();
+  await screen.findByRole("tabpanel", { name: "Media" });
+  const drag = (dx: number, dy = 0) => {
+    const pane = screen.getByRole("tabpanel");
+    const point = { clientX: 180 + dx, clientY: 170 + dy };
+    fireEvent.touchStart(pane, { touches: [{ clientX: 180, clientY: 170 }] });
+    fireEvent.touchMove(pane, { touches: [point] });
+    return () => fireEvent.touchEnd(pane, { touches: [], changedTouches: [point] });
+  };
+  drag(-80, 140)();
+  expect(screen.queryByText("example.org")).toBeNull();
+  const cancel = drag(-30);
+  expect(screen.getByText("example.org").closest("[inert]")).toHaveAttribute("aria-hidden", "true");
+  expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Media");
+  cancel();
+  expect(screen.queryByText("example.org")).toBeNull();
+  drag(-120)();
+  expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Links");
+  drag(-120)();
+  expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Files");
+  drag(140)();
+  drag(140)();
+  expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Media");
+  expect(useDMStore.getState().resyncChannel).toHaveBeenCalledTimes(1);
+  drag(140)();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("slides directly across two tabs and ignores the old finish when the target changes", async () => {
+  dm();
+  open();
+  const media = await screen.findByRole("tabpanel", { name: "Media" });
+  const track = media.parentElement!;
+  const animate = vi.fn(() => ({ cancel: vi.fn(), onfinish: null as (() => void) | null }));
+  Object.defineProperty(track, "animate", { value: animate });
+  Object.defineProperty(track, "clientWidth", { value: 360 });
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  try {
+    tab("Files");
+    expect(media).toHaveAttribute("data-side", "-1");
+    expect(screen.queryByText("example.org")).toBeNull();
+    const files = screen.getByRole("tabpanel", { name: "Files" });
+    tab("Links");
+    const [first, last] = animate.mock.results;
+    expect(first.value.cancel).toHaveBeenCalledOnce();
+    act(() => first.value.onfinish());
+    expect(files).toHaveAttribute("data-side", "1");
+    act(() => last.value.onfinish());
+    expect(files).not.toBeInTheDocument();
+    expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Links");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps keyboard focus and the selected page together on desktop with reduced motion", async () => {
+  render(<SharedContentButton mode="dm" channelId="d" name="Azra" />);
+  open();
+  const media = await screen.findByRole("tabpanel", { name: "Media" });
+  const track = media.parentElement!;
+  const animate = vi.fn();
+  Object.defineProperty(track, "animate", { value: animate });
+  Object.defineProperty(track, "clientWidth", { value: 600 });
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  try {
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Media" }), { key: "End" });
+    const files = screen.getByRole("tab", { name: "Files" });
+    expect(files).toHaveFocus();
+    expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Files");
+    fireEvent.keyDown(files, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Media" })).toHaveFocus();
+    expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Media");
+    expect(animate).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("jumps from a link to its source and never fetches a link preview", async () => {
   dm();
   open();
