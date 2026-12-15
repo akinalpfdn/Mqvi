@@ -2,7 +2,7 @@
  * Reveals a focused field that the soft keyboard would otherwise hide.
  *
  * On both platforms the WebView keeps its size: the app shrinks above the keyboard through
- * `--keyboard-inset` (Android: native, per animation frame; iOS: iosKeyboardInset.ts, animated
+ * `--keyboard-inset` (Android: chat target or native frames; iOS: iosKeyboardInset.ts, animated
  * on the keyboard's curve). The field's own scroll container moves by exactly the hidden
  * amount, and only when the field is genuinely hidden; a field above the keyboard is left alone.
  *
@@ -29,6 +29,8 @@ type NativeKeyboardEvent = CustomEvent<{
   phase: "willShow" | "didShow" | "willHide" | "didHide";
   /** The whole keyboard from the screen's bottom edge, in CSS px; 0 while hidden. */
   height: number;
+  /** Android target above the navigation bar, already in CSS px. */
+  inset?: number;
   /** The animation's length (willShow / willHide); 0 when it has ended. */
   duration: number;
 }>;
@@ -178,10 +180,14 @@ export async function initKeyboardScroll(platform: "android" | "ios"): Promise<(
   const chat = androidChatKeyboard();
   const onNativeKeyboard = (event: Event) => {
     // Dispatched by native code; the window event map has no entry for it.
-    const { phase, height, duration } = (event as NativeKeyboardEvent).detail;
+    const { phase, height, duration, inset } = (event as NativeKeyboardEvent).detail;
     if (phase === "willShow") {
-      chat.begin(true);
       r.keyboardHeight = height;
+      if (chat.begin(true, inset)) {
+        event.preventDefault();
+        cancelAnimation(r);
+        return;
+      }
       revealWhileRising(r, duration > 0 ? duration : KEYBOARD_ANIMATION_MS);
     } else if (phase === "didShow") {
       // Android has just written the resting inset, excluding the navigation bar.
@@ -189,8 +195,9 @@ export async function initKeyboardScroll(platform: "android" | "ios"): Promise<(
       r.keyboardHeight = height;
       revealFocusedField(r);
     } else {
-      if (phase === "willHide") chat.begin(false);
-      else chat.stop();
+      if (phase === "willHide") {
+        if (chat.begin(false, inset)) event.preventDefault();
+      } else chat.stop();
       clear();
     }
   };

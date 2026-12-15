@@ -1,89 +1,39 @@
-import { chatLiftLayout } from "./chatLift";
+// A phone chat takes the final IME space in one step. Other inputs keep the
+// regular frame stream, including when an older shell provides no target.
+const CHAT_FIELDS = ".phone-composer, .phone-dm-search, .phone-picker-drawer";
 
-/**
- * MainActivity sends the IME height above the navigation bar. During a phone chat
- * animation keep the full-size viewport clipped by its parent and move just the
- * scroll layer and composer. No inherited style writes or row reads per frame.
- * All other fields (including the emoji drawer) use the normal root inset.
- */
 export function androidChatKeyboard() {
-  let field: HTMLElement | null = null;
-  let motion: ReturnType<typeof prepare> = null;
+  let fromChat = false;
+  let snapped = false;
+
+  function begin(showing: boolean, inset: number | undefined) {
+    const active = document.activeElement;
+    // Blurring the editor to show a picker can precede willHide.
+    const inChat = !!active?.closest(CHAT_FIELDS) ||
+      (!showing && fromChat && (!active || active === document.body));
+    fromChat = inChat;
+    snapped = false;
+    if (!inChat || inset === undefined || !Number.isFinite(inset) || inset < 0) return false;
+
+    const root = document.documentElement.style;
+    if (parseFloat(root.getPropertyValue("--keyboard-inset")) !== inset) {
+      root.setProperty("--keyboard-inset", inset + "px");
+    }
+    snapped = true;
+    return true;
+  }
+
+  // Progress already queued before native receives the acknowledgement must
+  // not move the chat back. The noncancelable end always reconciles the inset.
+  function frame(event: Event) {
+    if (!event.cancelable) snapped = false;
+    else if (snapped) event.preventDefault();
+  }
 
   function stop() {
-    motion?.clear();
-    motion = null;
-    field = null;
-  }
-
-  function begin(showing: boolean) {
-    // Android may have blurred the textarea by willHide. A reversal may start
-    // without the superseded animation ever sending its resting frame.
-    const active = document.activeElement;
-    const target = !showing && active === document.body ? field : active;
-    const next = target?.closest<HTMLElement>(".phone-composer, .phone-dm-search") ?? null;
-    // Keep the exact last frame until the reversing IME supplies a new one.
-    if (motion && next === field && next?.isConnected && !next.querySelector(".phone-picker-slot")) return;
-    motion?.clear();
-    motion = null;
-    field = next;
-    if (!field?.isConnected || field.querySelector(".phone-picker-slot")) return;
-    motion = prepare(field, showing);
-  }
-
-  function frame(event: Event) {
-    if (!event.cancelable) {
-      motion?.clear();
-      motion = null;
-      return;
-    }
-    if (!motion || !field) return;
-    const inset = (event as CustomEvent<number>).detail;
-    const active = document.activeElement;
-    if (!Number.isFinite(inset) || inset < 0 || !field.isConnected ||
-        (active && active !== document.body && !field.contains(active)) ||
-        field.querySelector(".phone-picker-slot") || !motion.move(inset)) {
-      stop();
-      return;
-    }
-    event.preventDefault();
+    fromChat = false;
+    snapped = false;
   }
 
   return { begin, frame, stop };
-}
-
-function prepare(field: HTMLElement, showing: boolean) {
-  const root = document.documentElement.style;
-  const applied = parseFloat(root.getPropertyValue("--keyboard-inset")) || 0;
-  // Changes between two nonzero keyboard sizes keep the normal layout path.
-  if (showing && applied > 0) return null;
-  const layout = chatLiftLayout(field);
-  if (!layout) return null;
-  const { list, layers, gap } = layout;
-  // Growing the viewport can clamp scrollTop near the end. Compensate for
-  // precisely that distance; a reader further up keeps the same top row.
-  const shift = showing && gap ? Infinity : gap;
-
-  for (const layer of [list, ...layers]) layer.style.willChange = "translate";
-  const move = (px: number) => {
-    if (!list.isConnected) return false;
-    const lift = Math.max(0, px - shift);
-    list.style.translate = lift ? `0 -${lift}px` : "";
-    list.style.clipPath = lift < px ? `inset(0 0 ${px - lift}px)` : "";
-    for (const layer of layers) layer.style.translate = `0 -${px}px`;
-    return true;
-  };
-  const clear = () => {
-    for (const layer of [list, ...layers]) layer.style.willChange = "";
-    list.style.translate = "";
-    list.style.clipPath = "";
-    for (const layer of layers) layer.style.translate = "";
-  };
-
-  if (applied) {
-    // Expand once before a fall and cover that change before the next paint.
-    root.setProperty("--keyboard-inset", "0px");
-    move(applied);
-  }
-  return { move, clear };
 }

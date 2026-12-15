@@ -24,6 +24,7 @@ import * as voiceApi from "../../api/voiceMessages";
 import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { handleBack } from "../../utils/backStack";
+import * as platform from "../../utils/constants";
 import { initKeyboardScroll } from "../../utils/keyboardScroll";
 
 const badgeRender = vi.hoisted(() => vi.fn(() => []));
@@ -559,12 +560,37 @@ describe("phone conversation", () => {
     }
   });
 
+  it.each(["Attach file", "Emoji"])("on Android only the %s drawer slides when dismissed", (button) => {
+    vi.spyOn(platform, "getCapacitorPlatform").mockReturnValue("android");
+    render(<div className="chat-area">{chat([], {}, true)}</div>);
+    fireEvent.click(screen.getByTitle(button));
+    const drawer = document.querySelector<HTMLElement>(".phone-picker-drawer")!;
+    const slot = document.querySelector<HTMLElement>(".phone-picker-slot")!;
+    expect(slot).toHaveAttribute("data-snap");
+    expect(drawer).toHaveAttribute("data-enter");
+    Object.defineProperty(slot, "offsetHeight", { value: 300 });
+    const slide = { onfinish: null as (() => void) | null, cancel: vi.fn() };
+    const play = vi.fn().mockReturnValue(slide);
+    Object.defineProperty(drawer, "animate", { value: play });
+    animate.mockClear();
+    fireEvent.click(document.body);
+    expect(play).toHaveBeenCalledOnce();
+    expect(slot.style.display).toBe("none");
+    expect(animate.mock.contexts).not.toContain(document.querySelector(".phone-composer"));
+    expect(animate.mock.contexts).not.toContain(document.querySelector(".phone-bubbles"));
+    act(() => slide.onfinish!());
+    expect(document.querySelector(".phone-picker-slot, .phone-picker-drawer")).toBeNull();
+  });
+
   it("exchanges the Android keyboard for the picker, keeps the caret and reuses the measured inset", async () => {
     vi.useFakeTimers();
+    vi.spyOn(platform, "getCapacitorPlatform").mockReturnValue("android");
     const stop = await initKeyboardScroll("android");
     const root = document.documentElement;
     const signal = (phase: string, height: number) => act(() => {
-      window.dispatchEvent(new CustomEvent("mqvikeyboard", { detail: { phase, height, duration: 0 } }));
+      window.dispatchEvent(new CustomEvent("mqvikeyboard", {
+        cancelable: phase.startsWith("will"), detail: { phase, height, inset: Math.max(0, height - 24), duration: 550 },
+      }));
     });
     try {
       render(chat([], {}, true));
@@ -572,14 +598,15 @@ describe("phone conversation", () => {
       field.focus();
       fireEvent.change(field, { target: { value: "ab" } });
       field.setSelectionRange(1, 1);
-      root.style.setProperty("--keyboard-inset", "296px");
+      signal("willShow", 320);
       signal("didShow", 320);
       fireEvent.click(screen.getByTitle("Emoji"));
       const slot = document.querySelector<HTMLElement>(".phone-picker-slot")!;
       expect(field).not.toHaveFocus();
       expect(slot.style.getPropertyValue("--picker-height")).toBe("296px");
       expect(slot).not.toHaveAttribute("data-enter");
-      root.style.setProperty("--keyboard-inset", "0px");
+      signal("willHide", 0);
+      expect(root.style.getPropertyValue("--keyboard-inset")).toBe("0px");
       signal("didHide", 0);
       for (let i = 0; i < 2; i++) {
         fireEvent.click(screen.getByText("Choose emoji"));
@@ -590,8 +617,15 @@ describe("phone conversation", () => {
       fireEvent.click(screen.getByTitle("Show keyboard"));
       expect(field).toHaveFocus();
       expect(slot).toHaveAttribute("data-mode", "return");
+      signal("willShow", 320);
+      expect(root.style.getPropertyValue("--keyboard-inset")).toBe("296px");
+      const queued = new CustomEvent("mqvikeyboardframe", { detail: 25, cancelable: true });
+      expect(window.dispatchEvent(queued)).toBe(false);
+      act(() => vi.advanceTimersByTime(500));
+      expect(slot).toBeInTheDocument();
       signal("didShow", 320);
       expect(slot).not.toBeInTheDocument();
+      signal("willHide", 0);
       signal("didHide", 0);
       fireEvent.click(screen.getByTitle("Attach file"));
       expect(document.querySelector<HTMLElement>(".phone-picker-slot")!.style.getPropertyValue("--picker-height")).toBe("296px");

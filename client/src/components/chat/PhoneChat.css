@@ -547,6 +547,11 @@
   --picker-space: max(0px, calc(var(--picker-height) - var(--keyboard-inset)));
 }
 .phone-picker-slot { height: var(--picker-space); }
+/* On Android the IME takes the entire slot at once, even if its new height
+   differs from the last keyboard used to size the drawer. */
+.phone-picker-slot[data-snap][data-mode="return"] {
+  height: max(0px, calc(var(--picker-height) - var(--keyboard-inset) * 1000));
+}
 .phone-picker-drawer {
   position: fixed;
   inset: auto 0 0;
@@ -583,7 +588,7 @@
 }
 .phone-picker-drawer[data-mode="return"] { pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .phone-picker-slot[data-enter] { animation: phone-picker-rise .23s cubic-bezier(.38, .7, .125, 1); }
+  .phone-picker-slot[data-enter]:not([data-snap]) { animation: phone-picker-rise .23s cubic-bezier(.38, .7, .125, 1); }
   .phone-picker-drawer[data-enter] { animation: phone-picker-slide .23s cubic-bezier(.38, .7, .125, 1); }
   .phone-picker-drawer:not([data-dragging]) { transition: transform .18s ease-out; }
 }

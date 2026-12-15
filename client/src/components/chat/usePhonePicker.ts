@@ -3,6 +3,7 @@ import { useBackHandler } from "../../hooks/useBackHandler";
 import { useSheetPull } from "../../hooks/useSheetPull";
 import { lastKeyboardInset } from "../../utils/keyboardSize";
 import { chatLiftLayout } from "../../utils/chatLift";
+import { getCapacitorPlatform } from "../../utils/constants";
 
 type Panel = "emoji" | "attachments" | "gif";
 type Picker = { panel: Panel; height?: number; animate: boolean; mode: "open" | "search" | "return" | "closing" };
@@ -12,6 +13,7 @@ function dismiss(p: Picker | null): Picker | null {
 }
 
 export function usePhonePicker(field: RefObject<HTMLTextAreaElement | null>, conversation: string | null) {
+  const snap = getCapacitorPlatform() === "android";
   const [picker, setPicker] = useState<Picker | null>(null);
   const slot = useRef<HTMLDivElement>(null);
   const close = () => setPicker(null);
@@ -35,9 +37,9 @@ export function usePhonePicker(field: RefObject<HTMLTextAreaElement | null>, con
       return;
     }
 
-    // Expand the history once. Translate its visible layers back into place on
-    // the same curve as the drawer, including a close halfway through entry.
-    const layout = chatLiftLayout(spacer);
+    // Android reserves/releases the space in one step, just like the IME.
+    // The drawer still slides, including when closed halfway through entry.
+    const layout = snap ? null : chatLiftLayout(spacer);
     const from = getComputedStyle(drawer).transform || "none";
     const timing: KeyframeAnimationOptions = { duration: 230, easing: "cubic-bezier(.38,.7,.125,1)", fill: "both" };
     spacer.style.display = "none";
@@ -55,7 +57,7 @@ export function usePhonePicker(field: RefObject<HTMLTextAreaElement | null>, con
       if (hidden) lifts.push(layout.list.animate({
         clipPath: [`inset(0 0 ${hidden}px)`, "inset(0)"],
       }, timing));
-    } else {
+    } else if (!snap) {
       const composer = spacer.closest<HTMLElement>(".phone-composer");
       if (composer) lower(composer, height);
     }
@@ -67,7 +69,7 @@ export function usePhonePicker(field: RefObject<HTMLTextAreaElement | null>, con
       for (const lift of lifts) lift.cancel();
       spacer.style.display = "";
     };
-  }, [closing, picker, sheet]);
+  }, [closing, picker, sheet, snap]);
 
   useEffect(() => {
     if (!active || closing) return;
@@ -98,14 +100,20 @@ export function usePhonePicker(field: RefObject<HTMLTextAreaElement | null>, con
     const root = document.documentElement;
     const finish = () => setPicker((current) => current === picker ? null : current);
     let timer: number;
-    function progress() {
+    function progress(event?: Event) {
+      // A queued frame ignored by the chat must not shorten the handoff.
+      if (event?.defaultPrevented) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(finish, 400);
     }
     function shown(e: Event) {
-      const phase = (e as CustomEvent).detail.phase;
+      const { phase, duration } = (e as CustomEvent).detail;
       if (phase === "didShow") finish();
-      else if (phase === "willShow") progress();
+      else if (phase === "willShow") {
+        // Target-only Android animations need no progress events.
+        window.clearTimeout(timer);
+        timer = window.setTimeout(finish, 400 + (duration > 0 ? duration : 0));
+      }
     }
     function insetTransition(e: TransitionEvent) {
       if (e.target !== root || e.propertyName !== "--keyboard-inset") return;
@@ -129,7 +137,8 @@ export function usePhonePicker(field: RefObject<HTMLTextAreaElement | null>, con
   function open(panel: Panel) {
     const root = document.documentElement;
     const inset = parseFloat(root.style.getPropertyValue("--keyboard-inset")) || 0;
-    const height = picker?.height ?? lastKeyboardInset() ?? (inset || undefined);
+    const currentHeight = snap && inset ? inset : lastKeyboardInset();
+    const height = picker?.height ?? currentHeight ?? (inset || undefined);
     setPicker({ panel, height, animate: !picker && !inset && !root.classList.contains("keyboard-lifting"), mode: "open" });
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && (field.current === focused || picker?.mode === "search")) focused.blur();
@@ -143,5 +152,5 @@ export function usePhonePicker(field: RefObject<HTMLTextAreaElement | null>, con
     setPicker((p) => p && { ...p, mode: p.mode === "search" ? "open" : "search", animate: false });
   }
 
-  return { sheet, slot, picker: active ? picker : null, closing, open, close, back, returnToKeyboard, toggleSearch };
+  return { sheet, slot, snap, picker: active ? picker : null, closing, open, close, back, returnToKeyboard, toggleSearch };
 }
