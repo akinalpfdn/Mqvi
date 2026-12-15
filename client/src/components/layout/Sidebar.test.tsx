@@ -249,14 +249,24 @@ function mockPanelAnimations() {
   } };
 }
 
+function mountChatSurface(panelId: string) {
+  return render(
+    <div className="panel-surface">
+      <PanelTabBar panelId={panelId} />
+      <div className="chat-area" />
+    </div>
+  );
+}
+
 it("moves the whole DM row to its tab, retargets on a quick switch and leaves the real rows in place", () => {
   vi.spyOn(useDMStore.getState(), "fetchMessages").mockResolvedValue(undefined);
   mount();
-  const { container } = render(<PanelTabBar panelId={useUIStore.getState().activePanelId} />);
+  const { container } = mountChatSurface(useUIStore.getState().activePanelId);
   const motion = mockPanelAnimations();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     if (this.matches(".panel-tabs")) return new DOMRect(260, 20, 500, 34);
     if (this.matches(".panel-tab")) return new DOMRect(262, 22, 120, 30);
+    if (this.matches(".chat-area")) return new DOMRect(260, 68, 800, 600);
     return new DOMRect(16, 180, 220, 36);
   });
   try {
@@ -269,16 +279,26 @@ it("moves the whole DM row to its tab, retargets on a quick switch and leaves th
     expect(first.frames[0].transform).toBe("translate3d(16px,198px,0)");
     expect(first.frames.at(-1)?.transform).toBe("translate3d(262px,37px,0)");
     expect(rows[0]).toBeVisible();
+    const entrances = () => motion.calls.filter((call) => call.node.matches(".chat-area"));
+    const [entrance] = entrances();
+    expect(entrance.frames[0]).toMatchObject({ transformOrigin: "62px -31px", opacity: 0 });
+    expect(entrance.frames.at(-1)).toMatchObject({ transform: "scale(1)", opacity: 1 });
+    expect(entrance.options.delay).toBeLessThan(Number(first.options.duration));
     const stale = first.onfinish;
     fireEvent.click(rows[1]);
+    expect(entrance.cancel).toHaveBeenCalledOnce();
     stale?.();
     expect(first.node).not.toBeInTheDocument();
     expect(container.querySelectorAll(".tab-arriving")).toHaveLength(1);
     motion.calls.at(-1)?.onfinish?.();
     expect(document.querySelector(".tab-flight")).toBeNull();
     expect(container.querySelector(".tab-arriving")).toBeNull();
+    expect(entrances()[1].cancel).not.toHaveBeenCalled();
     fireEvent.click(rows[1]);
     expect(document.querySelector(".tab-flight")).toBeNull();
+    fireEvent.click(rows[0]);
+    expect(entrances()[1].cancel).toHaveBeenCalledOnce();
+    expect(entrances()).toHaveLength(2);
   } finally {
     motion.restore();
   }
@@ -303,7 +323,7 @@ it.each([false, true])("focuses the text channel in its existing split (reduced 
     }));
     mount();
     fireEvent.click(tab("Servers"));
-    const view = render(<PanelTabBar panelId={original.id} />);
+    const view = mountChatSurface(original.id);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.matches(".panel-tabs")) return new DOMRect(260, 20, 300, 34);
       if (this.matches(".panel-tab")) return new DOMRect(540 - (this.parentElement?.scrollLeft ?? 0), 22, 120, 30);
@@ -313,6 +333,14 @@ it.each([false, true])("focuses the text channel in its existing split (reduced 
     expect(useUIStore.getState().activePanelId).toBe(original.id);
     expect(view.container.querySelector(".panel-tabs")?.scrollLeft).toBe(100);
     expect(view.container.querySelectorAll(".tab-arriving")).toHaveLength(reduced ? 0 : 1);
+    expect(motion.calls.some((call) => call.node.matches(".chat-area"))).toBe(false);
+    act(() => useUIStore.getState().closeTab(original.id, original.tabs[0].id));
+    const reopened = mountChatSurface(useUIStore.getState().activePanelId);
+    fireEvent.click(within(panel()).getByText("General"));
+    const entrances = motion.calls.filter((call) => call.node.matches(".chat-area"));
+    expect(entrances).toHaveLength(reduced ? 0 : 1);
+    reopened.unmount();
+    if (!reduced) expect(entrances[0].cancel).toHaveBeenCalledOnce();
     view.unmount();
     expect(document.querySelector(".tab-flight")).toBeNull();
   } finally {

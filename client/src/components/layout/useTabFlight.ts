@@ -1,48 +1,75 @@
 import { useLayoutEffect, useRef } from "react";
+import { getOpenConversations } from "../../stores/uiStore";
 
 // openTab may focus a different split. Let the winning strip claim this click
 // during layout, before its first paint. Never replay it on later navigation.
-let pending: { channelId: string; row: HTMLElement; rect: DOMRect } | undefined;
+type FlightSource = { channelId: string; row: HTMLElement; rect: DOMRect; labelInset?: number; isNew: boolean };
+let pending: FlightSource | undefined;
 
 export function prepareTabFlight(row: HTMLElement, channelId: string) {
-  const source = { channelId, row, rect: row.getBoundingClientRect() };
+  const isNew = !getOpenConversations().some((tab) => tab.channelId === channelId);
+  const rect = row.getBoundingClientRect();
+  const label = row.querySelector(".ch-tree-label")?.getBoundingClientRect();
+  const source = { channelId, row, rect, labelInset: label && label.left - rect.left, isNew };
   pending = source;
   requestAnimationFrame(() => {
     if (pending === source) pending = undefined;
   });
 }
 
-function revealTab(strip: HTMLElement, tab: HTMLElement) {
+function measureLanding(strip: HTMLElement, tab: HTMLElement) {
   const bounds = strip.getBoundingClientRect();
   const rect = tab.getBoundingClientRect();
+  const label = tab.querySelector(".tab-label")?.getBoundingClientRect();
+  const labelInset = label && label.left - rect.left;
   const delta = rect.left < bounds.left ? rect.left - bounds.left
     : rect.right > bounds.right ? rect.right - bounds.right : 0;
-  if (!delta) return rect;
+  if (!delta) return { rect, labelInset };
   // Only scroll the tab strip, never a conversation or the whole workspace.
   strip.scrollLeft += delta;
-  return tab.getBoundingClientRect();
+  return { rect: tab.getBoundingClientRect(), labelInset };
 }
 
 export function useTabFlight(channelId: string | undefined) {
   const strip = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!pending || pending.channelId !== channelId || !strip.current) return;
-    const { row, rect: from } = pending;
+    const source = pending;
     pending = undefined;
     const tab = strip.current.querySelector<HTMLElement>(".panel-tab.active");
     if (!tab) return;
-    const to = revealTab(strip.current, tab);
-    if (!row.isConnected || !tab.animate || !from.width || !to.width ||
+    // Read geometry before starting either animation. A transform on the chat
+    // invalidates style and would otherwise force layout again for the labels.
+    const landing = measureLanding(strip.current, tab);
+    const { rect: to } = landing;
+    if (!source.row.isConnected || !tab.animate || !source.rect.width || !to.width ||
         window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    return fly(row, tab, strip.current, from, to);
+    return fly(source, tab, strip.current, landing);
   }, [channelId]);
   return strip;
 }
 
-function fly(row: HTMLElement, tab: HTMLElement, strip: HTMLElement, from: DOMRect, to: DOMRect) {
+// Both DMChat and ChatArea render directly below their own tab bar. Keep the
+// header stationary and the message list mounted at its final layout size.
+function expandChat(strip: HTMLElement, tab: DOMRect) {
+  const chat = strip.closest(".panel-surface")?.querySelector<HTMLElement>(":scope > .chat-area");
+  if (!chat) return;
+  const bounds = chat.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+  const origin = `${tab.left + tab.width / 2 - bounds.left}px ${tab.top + tab.height / 2 - bounds.top}px`;
+  const start = Math.min(.25, tab.width / bounds.width);
+  return chat.animate([
+    { transformOrigin: origin, transform: `scale(${start})`, opacity: 0, pointerEvents: "none", easing: "cubic-bezier(.2,.65,.24,1)" },
+    { transformOrigin: origin, transform: "scale(1.012)", opacity: 1, pointerEvents: "auto", offset: .76, easing: "ease-in-out" },
+    { transformOrigin: origin, transform: "scale(1)", opacity: 1 },
+  ], { delay: 220, duration: 240, fill: "backwards" });
+}
+
+function fly(origin: FlightSource, tab: HTMLElement, strip: HTMLElement, landing: ReturnType<typeof measureLanding>) {
+  const { row, rect: from } = origin;
+  const { rect: to, labelInset } = landing;
   const scrollLeft = strip.scrollLeft;
-  const rowLabel = row.querySelector(".ch-tree-label")?.getBoundingClientRect();
-  const tabLabel = tab.querySelector(".tab-label")?.getBoundingClientRect();
+  const entrance = origin.isNew ? expandChat(strip, to) : undefined;
   const flight = document.createElement("div");
   flight.className = "tab-flight";
   flight.style.width = `${to.width}px`;
@@ -67,8 +94,8 @@ function fly(row: HTMLElement, tab: HTMLElement, strip: HTMLElement, from: DOMRe
     { opacity: 0 },
   ], timing);
   // Align the name before the leading icon and close button crossfade in.
-  if (rowLabel && tabLabel) {
-    const shift = tabLabel.left - to.left - (rowLabel.left - from.left);
+  if (origin.labelInset !== undefined && labelInset !== undefined) {
+    const shift = labelInset - origin.labelInset;
     source.querySelector(".ch-tree-label")?.animate([
       { transform: "translateX(0)" },
       { transform: `translateX(${shift}px)`, offset: .42 },
@@ -91,12 +118,20 @@ function fly(row: HTMLElement, tab: HTMLElement, strip: HTMLElement, from: DOMRe
   ], timing);
   tab.classList.add("tab-arriving");
   const listeners = new AbortController();
-  const clear = () => {
-    if (listeners.signal.aborted) return;
-    listeners.abort();
+  const land = () => {
+    if (!flight.isConnected) return;
     motion.onfinish = motion.oncancel = null;
     tab.classList.remove("tab-arriving");
     flight.remove();
+  };
+  const clear = () => {
+    if (listeners.signal.aborted) return;
+    listeners.abort();
+    land();
+    if (entrance) {
+      entrance.onfinish = entrance.oncancel = null;
+      entrance.cancel();
+    }
   };
   // A drag or a manual scroll invalidates the measured landing spot.
   const { signal } = listeners;
@@ -105,6 +140,9 @@ function fly(row: HTMLElement, tab: HTMLElement, strip: HTMLElement, from: DOMRe
   strip.addEventListener("scroll", () => {
     if (strip.scrollLeft !== scrollLeft) clear();
   }, { signal });
-  motion.onfinish = motion.oncancel = clear;
+  // The row lands at 360 ms, while the chat settles until 460 ms.
+  motion.onfinish = entrance ? land : clear;
+  motion.oncancel = clear;
+  if (entrance) entrance.onfinish = entrance.oncancel = clear;
   return clear;
 }
