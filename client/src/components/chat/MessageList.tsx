@@ -3,7 +3,7 @@
 import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useIsMobile, useIsTouch } from "../../hooks/useMediaQuery";
-import { isElectron } from "../../utils/constants";
+import { getCapacitorPlatform, isElectron } from "../../utils/constants";
 import { isUnseenMention } from "../../utils/unseenMention";
 import MediaGallery from "../viewers/MediaGallery";
 import { useChatContext, type ChatMessage } from "../../hooks/useChatContext";
@@ -34,6 +34,16 @@ const NARROW_COLUMN_WIDTH = 600;
 const COMPACT_THRESHOLD = 5 * 60 * 1000;
 
 const NO_PENDING: PendingMessage[] = [];
+
+const historyStyle = { display: "flex", flexDirection: "column", justifyContent: "flex-end", padding: "8px 0" } as const;
+// Keep Android keyboard updates on the viewport and composer. Override the
+// inherited inset and its derived values directly on the history, not each row.
+const androidHistoryStyle = {
+  ...historyStyle,
+  "--keyboard-inset": "0px",
+  "--keyboard-bottom": "0px",
+  "--safe-bottom-unless-keyboard": "0px",
+};
 
 /**
  * One key for a send from pending to stored. Keyed by id, confirming a send deleted its pending row
@@ -698,7 +708,7 @@ function ConversationRows({ visit }: { visit: string }) {
           </div>
         ) : (
           <div ref={contentRef} className={bubbles ? "bubble-stack" : undefined}
-            style={{ display: "flex", flexDirection: "column", justifyContent: "flex-end", padding: "8px 0" }}>
+            style={phone && getCapacitorPlatform() === "android" ? androidHistoryStyle : historyStyle}>
             {messageNodes}
           </div>
         )}
