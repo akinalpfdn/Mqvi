@@ -1,6 +1,21 @@
 .file-viewer-overlay.viewer-gallery[data-photo] { animation: none; }
 [data-photo-origin] { opacity: 0; }
-.viewer-gallery[data-photo-moving] .file-viewer-image-outer,
+.viewer-photo-shade { display: none; }
+.viewer-gallery[data-photo-moving="image"] { background: transparent; }
+.viewer-gallery[data-photo-moving="image"] .viewer-photo-shade {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--viewer-bg);
+  pointer-events: none;
+}
+/* The image can travel under the toolbar and strip on its way back to the chat. */
+.viewer-gallery[data-photo-moving="image"] :is(.file-viewer-body, .viewer-stage, .file-viewer-image-wrap) {
+  overflow: visible;
+}
+.viewer-gallery[data-photo-moving="image"] .viewer-neighbor { visibility: hidden; }
+.viewer-gallery[data-photo-moving="frame"] .file-viewer-image-outer,
 .viewer-gallery[data-photo-moving] .viewer-error { opacity: 0; }
 .viewer-photo-frame {
   position: fixed;

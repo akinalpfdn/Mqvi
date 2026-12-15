@@ -138,6 +138,14 @@ export function OverlayShell({ item, onClose: close, gallery }: ShellProps) {
   const motion = usePhotoMotion(photoId, containerRef, imageRef, zoom, close, failed);
   const onClose = motion.dismiss;
 
+  // A transparent original may otherwise be decoded only when the flight ends.
+  // Start early, including when a decrypted URL arrives during the transition.
+  useEffect(() => {
+    if (!photoId || !item.src || failed || !containerRef.current?.hasAttribute("data-photo-moving")) return;
+    // Load/error events still own the handoff and CORS fallback if decode is interrupted.
+    void imageRef.current?.decode?.().catch(() => {});
+  }, [photoId, item.src, failed]);
+
   useEffect(() => {
     if (!gallery) return;
     function move(e: KeyboardEvent) {
@@ -296,6 +304,8 @@ export function OverlayShell({ item, onClose: close, gallery }: ShellProps) {
       aria-modal="true"
       aria-label={item.filename}
     >
+      {/* Reuse the painted photo on touch devices. The separate flight frame is faster on desktop. */}
+      {isTouch && photoId && <div className="viewer-photo-shade" aria-hidden="true" />}
       <div className="file-viewer-header">
         <div className="file-viewer-meta">
           <span className="file-viewer-filename" title={item.filename}>{item.filename}</span>

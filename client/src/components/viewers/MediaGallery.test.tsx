@@ -89,7 +89,8 @@ function photoScene() {
     Object.defineProperties(thumb, {
       complete: { value: true }, naturalWidth: { value: 800 }, naturalHeight: { value: 600 },
     });
-    const bounds = vi.spyOn(thumb, "getBoundingClientRect").mockReturnValue(new DOMRect(left, 200, 100, 100));
+    const bounds = vi.fn(() => new DOMRect(left, 200, 100, 100));
+    thumb.getBoundingClientRect = bounds;
     return { thumb, bounds };
   }
   const one = prepare("one.jpg", 16);
@@ -103,6 +104,41 @@ function finishPhoto() {
   fireEvent.load(image);
   act(() => vi.advanceTimersByTime(550));
 }
+
+it("starts decoding the selected photo during the transition and tolerates a decode rejection", async () => {
+  const { one } = photoScene();
+  const decode = vi.fn().mockRejectedValue(new Error("source replaced"));
+  const original = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "decode");
+  Object.defineProperty(HTMLImageElement.prototype, "decode", { value: decode, configurable: true });
+  try {
+    fireEvent.click(one.thumb);
+    expect(decode).toHaveBeenCalledOnce();
+    expect(decode.mock.contexts[0]).toBe(document.querySelector(".file-viewer-image"));
+    await act(async () => { await Promise.resolve(); });
+    expect(document.querySelector(".viewer-photo-flight")).toHaveAttribute("src");
+    finishPhoto();
+    expect(screen.getByRole("dialog")).not.toHaveAttribute("data-photo-moving");
+  } finally {
+    if (original) Object.defineProperty(HTMLImageElement.prototype, "decode", original);
+    else Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+  }
+});
+
+it.each([true, false])("uses the displayed photo on touch and the separate desktop frame (touch: %s)", (isTouch) => {
+  touch.current = isTouch;
+  const { one, animate } = photoScene();
+  one.bounds.mockReturnValue(new DOMRect(50, 120, 160, 120));
+  fireEvent.click(one.thumb);
+  finishPhoto();
+  const full = within(screen.getByRole("dialog")).getByAltText("one.jpg");
+  full.getBoundingClientRect = () => new DOMRect(0, 200, 360, 270);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(animate.mock.contexts).toContain(isTouch ? full : document.querySelector(".viewer-photo-frame"));
+  expect(document.querySelector(".viewer-photo-flight")?.hasAttribute("src")).toBe(!isTouch);
+  act(() => vi.advanceTimersByTime(550));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(one.thumb).not.toHaveAttribute("data-photo-origin");
+});
 
 it("holds the thumbnail until the original loads and returns to the currently selected image", () => {
   const { one, three } = photoScene();
@@ -191,13 +227,21 @@ it.each(["pointerCancel", "lostPointerCapture"] as const)("restores a pull on st
   finishPhoto();
   const stage = document.querySelector(".viewer-stage")!;
   const overlay = screen.getByRole("dialog");
+  const image = within(overlay).getByAltText("one.jpg");
+  const direct = cancel === "pointerCancel";
+  if (direct) {
+    one.bounds.mockReturnValue(new DOMRect(50, 120, 160, 120));
+    image.getBoundingClientRect = () => new DOMRect(0, 200, 360, 270);
+  }
+  const backdrop = direct ? overlay.querySelector<HTMLElement>(".viewer-photo-shade")! : overlay;
   fireEvent.pointerDown(stage, { pointerId: 1, clientX: 150, clientY: 100, button: 0 });
   fireEvent.pointerMove(stage, { pointerId: 1, clientX: 150, clientY: 250 });
-  expect(Number(overlay.style.opacity)).toBeGreaterThan(0);
-  expect(Number(overlay.style.opacity)).toBeLessThan(1);
+  expect(Number(backdrop.style.opacity)).toBeGreaterThan(0);
+  expect(Number(backdrop.style.opacity)).toBeLessThan(1);
   fireEvent[cancel](stage, { pointerId: 1 });
   act(() => vi.advanceTimersByTime(550));
-  expect(overlay.style.opacity).toBe("");
+  expect(backdrop.style.opacity).toBe("");
+  expect(image.style.transform).toBe("");
   expect(one.thumb).not.toHaveAttribute("data-photo-origin");
   swipe(0, 150);
   expect(one.thumb).toHaveAttribute("data-photo-origin");
