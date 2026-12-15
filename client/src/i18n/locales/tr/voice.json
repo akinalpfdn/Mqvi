@@ -36,6 +36,7 @@
   "screenShareVolume": "Ekran Paylaşımı Sesi",
   "voiceChannelFull": "Bu ses kanalı dolu",
   "connectingToVoice": "Bağlanıyor...",
+  "chatUnread": "{{count}} okunmamış sohbet mesajı",
   "chatShow": "Ses sohbetini göster",
   "chatHide": "Ses sohbetini gizle",
   "reconnectingToVoice": "Yeniden bağlanıyor...",

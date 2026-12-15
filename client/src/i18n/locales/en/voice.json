@@ -36,6 +36,8 @@
   "screenShareVolume": "Screen Share Volume",
   "voiceChannelFull": "This voice channel is full",
   "connectingToVoice": "Connecting...",
+  "chatUnread_one": "{{count}} unread chat message",
+  "chatUnread_other": "{{count}} unread chat messages",
   "chatShow": "Show voice chat",
   "chatHide": "Hide voice chat",
   "reconnectingToVoice": "Reconnecting...",

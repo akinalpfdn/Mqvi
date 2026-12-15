@@ -1,5 +1,5 @@
 /** One chat surface, beside the room on desktop and over it on phones. */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BackPriority } from "../../utils/backStack";
 import { useBackHandler } from "../../hooks/useBackHandler";
@@ -10,6 +10,9 @@ import { useToastStore } from "../../stores/toastStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { createVoiceSearch } from "../../stores/voiceSearch";
 import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
+import { useAppFocusStore } from "../../stores/appFocusStore";
+import { useSettingsStore } from "../../stores/settingsStore";
+import { useFileViewerStore } from "../../stores/fileViewerStore";
 import { mentionsToText } from "../../utils/mentions";
 import MessageList from "../chat/MessageList";
 import MessageInput from "../chat/MessageInput";
@@ -22,6 +25,13 @@ type Props = { mobile: boolean; channelId: string; channelName: string; onClose:
 
 export default function VoiceChatPanel({ mobile, channelId, channelName, onClose }: Props) {
   const lifetime = useVoiceMessageStore((s) => s.sessions[channelId]?.sessionId);
+  const ready = useVoiceMessageStore((s) => s.sessions[channelId]?.ready);
+  const foreground = useAppFocusStore((s) => s.isForeground);
+  const settings = useSettingsStore((s) => s.isOpen);
+  const viewingFile = useFileViewerStore((s) => !!s.item);
+  useLayoutEffect(() => {
+    if (foreground && !settings && !viewingFile) return useVoiceMessageStore.getState().observeChat(channelId);
+  }, [channelId, foreground, settings, viewingFile, ready, lifetime]);
   const { t } = useTranslation("chat");
   // Mount owns the read. A new room lifetime remounts only the transient UI.
   useEffect(() => {

@@ -2740,6 +2740,21 @@ dialog.desktop-update {
 .ocb-hangup { background:var(--red);color:var(--t0); }
 .ocb-return { flex:1;min-width:0;height:var(--mobile-touch-target);display:flex;align-items:center;justify-content:center;gap:8px;border:none;background:transparent;color:var(--green);font-family:inherit;font-size:16px;font-weight:600;cursor:pointer; }
 .ocb-name { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.voice-chat-alert { position:relative; }
+.voice-chat-alert .voice-chat-badge {
+  position:absolute;top:-7px;right:-3px;height:16px;min-width:16px;padding:0 4px;
+  font-size:11px;pointer-events:none;
+}
+.voice-chat-badge { font-variant-numeric:tabular-nums; }
+@media (prefers-reduced-motion: no-preference) {
+  .voice-chat-alert > svg, .voice-chat-badge { animation:voice-chat-pop .36s ease-out; }
+}
+@keyframes voice-chat-pop {
+  0% { transform:scale(.85); }
+  38% { transform:scale(1.18); }
+  68% { transform:scale(.96); }
+  100% { transform:scale(1); }
+}
 .ocb-time { flex-shrink:0;font-variant-numeric:tabular-nums; }
 .ocb-time::before { content:"·";margin-right:8px; }
 @keyframes vrChatIn { from { transform:translateY(100%); } to { transform:none; } }

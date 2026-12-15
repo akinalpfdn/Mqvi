@@ -10,6 +10,7 @@ import { useControlBarFloats } from "../../hooks/useControlBarFloats";
 import UserBar from "../layout/UserBar";
 import VoiceActionsProvider from "./VoiceActionsProvider";
 import type { VoiceActions } from "../../hooks/useVoiceActions";
+import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -156,6 +157,24 @@ describe("the voice room control bar", () => {
 });
 
 describe("the chat toggle in the control bar", () => {
+  it("wakes the floating bar for a bounded unread badge and lets it hide again", () => {
+    vi.useFakeTimers();
+    render(<VoiceActionsProvider value={voiceActions()}>
+      <VoiceControlBar floats chat={{ isOpen: false, onToggle: vi.fn() }} />
+    </VoiceActionsProvider>);
+    act(() => vi.advanceTimersByTime(3100));
+    expect(bar()).toHaveClass("vcb-hidden");
+    const ids = new Set(Array.from({ length: 101 }, (_, i) => String(i)));
+    act(() => useVoiceMessageStore.setState({ unread: { channelId: "vc", ids } }));
+    expect(bar()).not.toHaveClass("vcb-hidden");
+    const button = screen.getByRole("button", { name: "Show voice chat" });
+    expect(button).toHaveTextContent("99+");
+    expect(button).toHaveAttribute("aria-description", "101 unread chat messages");
+    act(() => vi.advanceTimersByTime(3100));
+    expect(bar()).toHaveClass("vcb-hidden");
+    act(() => useVoiceMessageStore.setState({ unread: null }));
+  });
+
   it("should open and close the chat beside the room", () => {
     let isOpen = false;
     const onToggle = vi.fn(() => {

@@ -9,7 +9,9 @@ import { useVoiceStore } from "../../stores/voiceStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
-import { playJoinSound, playLeaveSound } from "../../utils/sounds";
+import { useChannelStore } from "../../stores/channelStore";
+import { useBlockStore } from "../../stores/blockStore";
+import { playJoinSound, playLeaveSound, playNotificationSound } from "../../utils/sounds";
 import type { WSMessage, VoiceState, VoiceStateUpdateData, VoiceMessage, ReactionGroup } from "../../types";
 import type { WSHandlerContext } from "./types";
 import { isVoiceRecoveryAllowed, voiceRecoveryJoinId } from "../../stores/shared/voiceRecovery";
@@ -182,8 +184,18 @@ export async function handleVoiceEvent(
 
     case "voice_message_create": {
       const d = msg.d as VoiceMessage;
-      if (useVoiceStore.getState().currentVoiceChannelId !== d.channel_id) return true;
-      useVoiceMessageStore.getState().append(d);
+      const { currentVoiceChannelId, currentVoiceServerId } = useVoiceStore.getState();
+      if (currentVoiceChannelId !== d.channel_id) return true;
+      const chat = useVoiceMessageStore.getState();
+      const me = useAuthStore.getState().user?.id;
+      const notify = me && d.user_id !== me && d.author?.id !== me &&
+        !useBlockStore.getState().isBlocked(d.user_id) &&
+        !useChannelStore.getState().mutedChannelIds.has(d.channel_id) &&
+        !(currentVoiceServerId && useServerStore.getState().isServerMuted(currentVoiceServerId));
+      // Check for duplicates before append. An unopened chat keeps only unread IDs.
+      const ring = notify && chat.noteArrival(d);
+      chat.append(d);
+      if (ring) playNotificationSound();
       return true;
     }
 

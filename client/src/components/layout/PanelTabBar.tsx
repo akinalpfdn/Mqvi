@@ -7,6 +7,8 @@
  * Phones use this row as a detail header. Narrow desktop windows retain the drawer.
  */
 
+import VoiceChatBadge from "../voice/VoiceChatBadge";
+import { useVoiceUnread } from "../../stores/voiceMessageStore";
 import SharedContentButton from "../chat/SharedContent";
 import { MinimizeCall } from "./useCallMotion";
 import { useContext } from "react";
@@ -29,6 +31,11 @@ type PanelTabBarProps = {
   /** Receives the element the active view's header buttons are rendered into. */
   onActionsSlot?: (el: HTMLDivElement | null) => void;
 };
+
+function RoomTabBadge({ channelId }: { channelId: string }) {
+  const unread = useVoiceUnread(channelId);
+  return <VoiceChatBadge count={unread} />;
+}
 
 function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   const { t } = useTranslation("common");
@@ -192,6 +199,8 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
 
             {/* Label */}
             <span className="tab-label">{tab.label}</span>
+
+            {(isVoice || isScreen) && !isActive && <RoomTabBadge channelId={tab.channelId} />}
 
             {/* Unread dot — shown on inactive tabs with unread messages */}
             {tab.hasUnread && !isActive && (

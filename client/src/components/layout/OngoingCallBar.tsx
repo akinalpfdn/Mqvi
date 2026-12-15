@@ -5,6 +5,8 @@
  * comes first; it leaves channel voice as it starts, so the two are never up together.
  */
 
+import VoiceChatBadge from "../voice/VoiceChatBadge";
+import { useVoiceUnread } from "../../stores/voiceMessageStore";
 import MediaToggleIcon from "../voice/controls/MediaToggleIcon";
 import { useTranslation } from "react-i18next";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
@@ -42,6 +44,7 @@ function OngoingCallBar({ onToggleMute, onDisconnect, onReturn, enteringRoom }: 
   const joinId = useVoiceStore((s) => s.voiceJoinId);
   const endCall = useP2PCallStore((s) => s.endCall);
   const voiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
+  const unread = useVoiceUnread(call ? null : voiceChannelId);
   const localMute = useActiveMicMuted();
   const restricted = useVoiceStore((s) => s.isServerMuted || s.isServerDeafened);
   const locked = !call && restricted;
@@ -126,7 +129,8 @@ function OngoingCallBar({ onToggleMute, onDisconnect, onReturn, enteringRoom }: 
         <MediaToggleIcon kind="mic" off={isMuted} size={22} />
       </button>
 
-      <button type="button" className="ocb-return" onClick={handleReturn} aria-label={t("returnToCall", { name })}>
+      <button type="button" className="ocb-return" onClick={handleReturn} aria-label={t("returnToCall", { name })}
+        aria-description={unread ? t("chatUnread", { count: unread }) : undefined}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.6a1 1 0 0 1-.25 1z" />
         </svg>
@@ -136,6 +140,7 @@ function OngoingCallBar({ onToggleMute, onDisconnect, onReturn, enteringRoom }: 
             {call ? <DirectCallStatus /> : voiceChannelId && <RoomStatus channelId={voiceChannelId} />}
           </span>
         </span>
+        <VoiceChatBadge count={unread} />
       </button>
 
       <button
