@@ -1,11 +1,15 @@
 /** RegisterPage — User registration page. i18n: "auth" namespace. */
 
 import { useState, useRef, useEffect } from "react";
+import AuthPage from "./AuthPage";
+import AuthInput from "./AuthInput";
+import { useAuthReveal } from "./useAuthReveal";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuthStore } from "../../stores/authStore";
-import { isNativeApp, PASSWORD_MIN_LENGTH, PASSWORD_MAX_BYTES, passwordByteLength } from "../../utils/constants";
-import { detectOS, shouldShowDownloadPrompt } from "../../utils/detectOS";
+import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_BYTES, passwordByteLength } from "../../utils/constants";
+import { finishPasswordLogin } from "../../utils/passwordManager";
+import { useToastStore } from "../../stores/toastStore";
 import ConnectionsModal from "../settings/ConnectionsModal";
 
 /** Inline modal for Terms of Service / Privacy Policy */
@@ -93,6 +97,7 @@ function RegisterPage() {
   const isLoading = useAuthStore((s) => s.isLoading);
   const error = useAuthStore((s) => s.error);
   const clearError = useAuthStore((s) => s.clearError);
+  const submitButton = useAuthReveal();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -135,6 +140,9 @@ function RegisterPage() {
       email || undefined,
     );
     if (success) {
+      void finishPasswordLogin({ username: username.trim(), password }, "manual").catch(() => {
+        useToastStore.getState().addToast("error", t("passwordManagerSaveFailed"));
+      });
       // Redirect to returnUrl (e.g. invite link) or /channels
       const returnUrl = searchParams.get("returnUrl");
       navigate(returnUrl ?? "/channels");
@@ -148,42 +156,26 @@ function RegisterPage() {
 
   const displayError = localError ?? error;
 
-  // ─── Password toggle icon ───
-  const EyeIcon = (
-    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-
-  const EyeOffIcon = (
-    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
-      <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
-      <line x1="1" y1="1" x2="23" y2="23" />
-      <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
-    </svg>
-  );
-
   // ─── Render ───
   return (
-    <div className="auth-page">
+    <>
       <ConnectionsModal isOpen={showConnections} onClose={() => setShowConnections(false)} />
-      <div className="auth-card">
-        {/* Header */}
-        <h1 className="auth-title">{t("createAccount")}</h1>
+      <AuthPage compact title={t("createAccount")} onChangeServer={() => setShowConnections(true)}>
+        {displayError && <div role="alert" className="auth-error">{displayError}</div>}
 
-        {/* Error Banner */}
-        {displayError && <div className="auth-error">{displayError}</div>}
-
-        {/* Form */}
-        <form onSubmit={handleSubmit}>
+        <form method="post" autoComplete="on" onSubmit={handleSubmit}>
           <div className="auth-field">
             <label htmlFor="username" className="auth-label">
-              {t("username")} <span style={{ color: "var(--red)" }}>*</span>
+              {t("username")} <span className="auth-required" aria-hidden="true">*</span>
             </label>
-            <input
+            <AuthInput
+              icon="user"
               id="username"
+              name="username"
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               type="text"
               value={username}
               onChange={(e) => {
@@ -196,7 +188,6 @@ function RegisterPage() {
               maxLength={32}
               pattern="[a-zA-Z0-9_]+"
               title="Letters, numbers, and underscores only"
-              className="auth-input"
             />
           </div>
 
@@ -204,8 +195,11 @@ function RegisterPage() {
             <label htmlFor="displayName" className="auth-label">
               {t("displayName")}
             </label>
-            <input
+            <AuthInput
+              icon="name"
               id="displayName"
+              name="displayName"
+              autoComplete="nickname"
               type="text"
               value={displayName}
               onChange={(e) => {
@@ -213,7 +207,6 @@ function RegisterPage() {
                 handleInputChange();
               }}
               maxLength={32}
-              className="auth-input"
             />
           </div>
 
@@ -221,8 +214,14 @@ function RegisterPage() {
             <label htmlFor="email" className="auth-label">
               {t("emailOptional")}
             </label>
-            <input
+            <AuthInput
+              icon="email"
               id="email"
+              name="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               type="email"
               value={email}
               onChange={(e) => {
@@ -230,7 +229,6 @@ function RegisterPage() {
                 handleInputChange();
               }}
               placeholder={t("emailPlaceholder")}
-              className="auth-input"
             />
             {/* Warn if no email — password reset won't work */}
             {!email.trim() && (
@@ -240,58 +238,44 @@ function RegisterPage() {
 
           <div className="auth-field">
             <label htmlFor="password" className="auth-label">
-              {t("password")} <span style={{ color: "var(--red)" }}>*</span>
+              {t("password")} <span className="auth-required" aria-hidden="true">*</span>
             </label>
-            <div className="auth-field-password">
-              <input
-                id="password"
-                type={showPassword ? "text" : "password"}
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  handleInputChange();
-                }}
-                required
-                minLength={PASSWORD_MIN_LENGTH}
-                className="auth-input"
-              />
-              <button
-                type="button"
-                className="auth-password-toggle"
-                onClick={() => setShowPassword(!showPassword)}
-                aria-label={t(showPassword ? "hidePassword" : "showPassword")}
-              >
-                {showPassword ? EyeOffIcon : EyeIcon}
-              </button>
-            </div>
+            <AuthInput
+              icon="lock"
+              onTogglePassword={() => setShowPassword(!showPassword)}
+              id="password"
+              name="password"
+              autoComplete="new-password"
+              type={showPassword ? "text" : "password"}
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                handleInputChange();
+              }}
+              required
+              minLength={PASSWORD_MIN_LENGTH}
+            />
             <span className="auth-hint">{t("passwordHint")}</span>
           </div>
 
           <div className="auth-field">
             <label htmlFor="confirmPassword" className="auth-label">
-              {t("confirmPassword")} <span style={{ color: "var(--red)" }}>*</span>
+              {t("confirmPassword")} <span className="auth-required" aria-hidden="true">*</span>
             </label>
-            <div className="auth-field-password">
-              <input
-                id="confirmPassword"
-                type={showConfirmPassword ? "text" : "password"}
-                value={confirmPassword}
-                onChange={(e) => {
-                  setConfirmPassword(e.target.value);
-                  handleInputChange();
-                }}
-                required
-                className="auth-input"
-              />
-              <button
-                type="button"
-                className="auth-password-toggle"
-                onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                aria-label={t(showConfirmPassword ? "hidePassword" : "showPassword")}
-              >
-                {showConfirmPassword ? EyeOffIcon : EyeIcon}
-              </button>
-            </div>
+            <AuthInput
+              icon="lock"
+              onTogglePassword={() => setShowConfirmPassword(!showConfirmPassword)}
+              id="confirmPassword"
+              name="confirmPassword"
+              autoComplete="new-password"
+              type={showConfirmPassword ? "text" : "password"}
+              value={confirmPassword}
+              onChange={(e) => {
+                setConfirmPassword(e.target.value);
+                handleInputChange();
+              }}
+              required
+            />
           </div>
 
           <label className="auth-terms-check">
@@ -309,54 +293,18 @@ function RegisterPage() {
             </span>
           </label>
 
-          <button type="submit" disabled={isLoading || !acceptedTerms} className="auth-btn">
+          <button ref={submitButton} type="submit" disabled={isLoading || !acceptedTerms} className="auth-btn">
             {isLoading ? t("registering") : t("register")}
           </button>
         </form>
 
-        {/* Legal document modal */}
-        {legalModal && (
-          <LegalModal type={legalModal} onClose={() => setLegalModal(null)} />
-        )}
-
-        {/* Footer Link */}
         <p className="auth-link">
           {t("alreadyHaveAccount")}{" "}
           <Link to={searchParams.get("returnUrl") ? `/login?returnUrl=${searchParams.get("returnUrl")}` : "/login"}>{t("loginLink")}</Link>
         </p>
-
-        {shouldShowDownloadPrompt() && (() => {
-          const { url, i18nKey } = detectOS();
-          return (
-            <a href={url} className="auth-download-link" target="_blank" rel="noopener noreferrer">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="7 10 12 15 17 10" />
-                <line x1="12" y1="15" x2="12" y2="3" />
-              </svg>
-              {t(i18nKey)}
-            </a>
-          );
-        })()}
-
-        {isNativeApp() && (
-          <p className="auth-link">
-            <button type="button" className="auth-terms-link" onClick={() => setShowConnections(true)}>
-              {t("changeServer")}
-            </button>
-          </p>
-        )}
-
-        {!isNativeApp() && (
-          <Link to="/" className="auth-home-link">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M15 18l-6-6 6-6" />
-            </svg>
-            {t("backToHome")}
-          </Link>
-        )}
-      </div>
-    </div>
+      </AuthPage>
+      {legalModal && <LegalModal type={legalModal} onClose={() => setLegalModal(null)} />}
+    </>
   );
 }
 

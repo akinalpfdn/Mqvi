@@ -18,6 +18,7 @@ vi.mock("../stores/authStore", () => ({
   useAuthStore: { getState: () => ({ forceLogout: vi.fn() }) },
 }));
 
+import { login } from "./auth";
 import { markDMRead } from "./dm";
 
 const fetchMock = vi.fn();
@@ -63,4 +64,9 @@ describe("markDMRead — the body on the wire", () => {
     expect(init.method).toBe("POST");
     expect((init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
   });
+});
+
+it("never forwards the login body to a redirect target", async () => {
+  await login({ username: "alice", password: "sample" });
+  expect(fetchMock).toHaveBeenCalledWith("/api/auth/login", expect.objectContaining({ redirect: "error" }));
 });

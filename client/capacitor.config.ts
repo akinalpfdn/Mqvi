@@ -5,6 +5,9 @@ const config: CapacitorConfig = {
   appName: "mqvi",
   webDir: "dist",
 
+  // The Capacitor debug logger prints plugin arguments and replies, including saved logins.
+  loggingBehavior: "none",
+
   // Dev server — uncomment for live reload during development:
   // server: {
   //   url: "http://<YOUR_LOCAL_IP>:3030",

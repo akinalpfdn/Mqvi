@@ -140,3 +140,31 @@ describe("credential store", () => {
     expect(existsSync(path)).toBe(false);
   });
 });
+
+it("separates servers, rejects swapped files and never imports unbound passwords", async () => {
+  const { crypto } = fakeCrypto();
+  const scoped = (scope: string) => createCredentialStore(path, crypto, () => ({ platform: "macos", backend: "" }), scope);
+  const a = "a".repeat(64);
+  const b = "b".repeat(64);
+  await store(crypto).save(creds);
+  expect((await scoped(a).load()).credentials).toBeNull();
+  await scoped(a).save(creds);
+  expect((await scoped(b).load()).credentials).toBeNull();
+  writeFileSync(path + "." + b, readFileSync(path + "." + a));
+  expect((await scoped(b).load()).credentials).toBeNull();
+  await scoped(b).clear();
+  expect((await scoped(a).load()).credentials).toEqual(creds);
+  expect(() => scoped("../bad")).toThrow();
+});
+
+it.each(["save", "clear"])("removes only the legacy files on scoped %s", async (operation) => {
+  const { crypto } = fakeCrypto();
+  const scoped = createCredentialStore(path, crypto, () => ({ platform: "macos", backend: "" }), "a".repeat(64));
+  const other = path + "." + "b".repeat(64);
+  for (const file of [path, path + ".tmp", other]) writeFileSync(file, "fixture");
+  if (operation === "save") expect(await scoped.save(creds)).toEqual({ ok: true });
+  else await scoped.clear();
+  expect(existsSync(path)).toBe(false);
+  expect(existsSync(path + ".tmp")).toBe(false);
+  expect(readFileSync(other, "utf8")).toBe("fixture");
+});

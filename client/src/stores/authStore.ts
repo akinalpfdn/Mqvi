@@ -3,6 +3,7 @@
  */
 
 import { create } from "zustand";
+import { migrateNativeSession } from "../api/sessionMigration";
 import * as authApi from "../api/auth";
 import * as profileApi from "../api/profile";
 import { passwordErrorMessage } from "../utils/passwordError";
@@ -10,6 +11,7 @@ import {
   setTokens,
   clearTokens,
   getAccessToken,
+  getFileToken,
   getRefreshToken,
   isTransientStatus,
   setAuthRejectedHandler,
@@ -148,7 +150,7 @@ type AuthState = {
    * unregister) + routes to login by clearing user. Idempotent.
    */
   forceLogout: () => Promise<void>;
-  initialize: () => Promise<void>;
+  initialize: (restore?: () => Promise<boolean>) => Promise<void>;
   /**
    * Sign out while the server is unreachable: local state goes now, the server-side logout is
    * queued and sent on the next successful contact.
@@ -323,7 +325,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Unregister this device's push token while the access token is still valid.
     await unregisterCurrentPushToken();
 
-    const refreshToken = localStorage.getItem("refresh_token");
+    const refreshToken = getRefreshToken();
     if (refreshToken) {
       await authApi.logout(refreshToken);
     }
@@ -392,7 +394,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
    * cleared by the API layer → login); unreachable (network/5xx — tokens kept, `isServerUnreachable`
    * set, and the caller retries). Safe to call repeatedly; concurrent calls share one attempt.
    */
-  initialize: async () => {
+  initialize: async (restore) => {
     if (initializeInFlight) return initializeInFlight;
     initializeInFlight = (async () => {
       armAuthRejection();
@@ -401,12 +403,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // Before anything can read the cache: a wipe an earlier sign-out could not finish.
       await retryPendingWipe();
 
-      const token = localStorage.getItem("access_token");
+      const migration = await migrateNativeSession();
+      if (migration === "superseded") return;
+      if (migration === "retry") {
+        set({ isInitialized: true, isServerUnreachable: true });
+        return;
+      }
+      // On an upgrade the outbox must be restored AFTER the server has proved
+      // ownership, before /me can start the writers for this account.
+      if (restore && !get().user) await restore();
+
+      const token = getAccessToken();
       if (!token) {
+        if (SERVER_URL) void window.electronAPI?.clearFileAuthToken();
         set({ isInitialized: true, isServerUnreachable: false });
         return;
       }
-      const fileToken = localStorage.getItem("file_token");
+      const fileToken = getFileToken();
       if (fileToken) {
         void window.electronAPI?.setFileAuthToken(fileToken, API_BASE_URL);
       }

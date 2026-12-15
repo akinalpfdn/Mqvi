@@ -14,7 +14,7 @@ mqvi'ye girmek bir dakikadan az sürer.
 ## Giriş yap
 
 1. **Giriş yap**'ı seç ve kullanıcı adınla şifreni gir.
-2. Masaüstünde, giriş yapmış kalmak için **Beni hatırla**'yı işaretle (kimlik bilgilerin işletim sistemin tarafından şifreli olarak saklanır).
+2. Masaüstü veya mobil uygulamada sonraki girişte bilgilerin otomatik dolması için **Beni hatırla** seçeneğini işaretle. Mobilde her HTTPS sunucusu için ayrı kayıt tutulur. Kaydı silmek için o sunucuda işareti kaldırıp tekrar giriş yap.
 
 ## Şifreni mi unuttun?
 

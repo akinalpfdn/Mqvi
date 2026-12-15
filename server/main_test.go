@@ -52,8 +52,8 @@ func (s fileTokenAuthStub) ChangeEmail(context.Context, string, string, string) 
 func (s fileTokenAuthStub) ForgotPassword(context.Context, string) (int, error) {
 	return 0, nil
 }
-func (s fileTokenAuthStub) ResetPassword(context.Context, string, string) error {
-	return nil
+func (s fileTokenAuthStub) ResetPassword(context.Context, string, string) (string, error) {
+	return "", nil
 }
 func (s fileTokenAuthStub) SoftDeleteSelf(context.Context, string, string) error {
 	return nil

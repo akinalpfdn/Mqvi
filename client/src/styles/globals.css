@@ -47,6 +47,7 @@
   /* Frosted panel tokens (shared) */
   --panel-gap:14px;
   --panel-radius:14px;
+  --action-pill-radius:999px;
   --waveform-shade:rgba(0,0,0,0.4);
   --panel-border:rgba(255,255,255,0.10);
   --panel-inset:inset 0 1px 0 rgba(255,255,255,0.10);
@@ -182,7 +183,6 @@ body.show-wallpaper, body.show-wallpaper .shared-phone {
 .transparent-bg { background:transparent !important; }
 .transparent-bg #root { background:var(--canvas-shade);border:1px solid var(--panel-border);border-radius:12px; }
 .transparent-bg .settings-overlay { background:var(--canvas-shade); }
-.transparent-bg .auth-page,
 .transparent-bg .landing-page { background:transparent !important; }
 #root {
   height: 100%;
@@ -1685,46 +1685,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   transition:background .05s;
 }
 .vs-mic-bar.active { background:var(--green); }
-
-/* ═══════════════════════════════════════
-   AUTH PAGES (Login / Register)
-   ═══════════════════════════════════════ */
-/* Scrolls when the card is taller than the screen; the card's auto margins centre it otherwise.
-   align-items:center would clip a tall card at the top, out of reach of scrolling. */
-.auth-page { display:flex;flex-direction:column;height:100%;overflow-y:auto;overscroll-behavior:contain;background:var(--bg-0); }
-.auth-card { margin:auto;flex-shrink:0;width:100%;max-width:480px;padding:40px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:14px;box-shadow:var(--panel-inset),var(--panel-shadow); }
-.auth-title { font-size:26px;font-weight:700;color:var(--t0);text-align:center;margin-bottom:8px; }
-.auth-subtitle { font-size:14px;color:var(--t2);text-align:center;margin-bottom:28px; }
-.auth-error { background:var(--red-s);border:1px solid var(--red);border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:13px;color:var(--red); }
-.auth-email-warning { margin-top:6px;font-size:13px;color:var(--yellow);line-height:1.4; }
-.auth-label { display:block;font-size:13px;font-weight:600;color:var(--t2);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px; }
-.auth-input { width:100%;height:44px;background:var(--input-bg);border:1px solid var(--input-border);border-radius:8px;padding:0 14px;color:var(--t0);font-size:16px;outline:none;transition:border-color .15s; }
-.auth-input:focus { border-color:var(--primary); }
-.auth-input::placeholder { color:var(--t3); }
-.auth-field { margin-bottom:16px; }
-.auth-hint { display:block;margin-top:6px;font-size:13px;color:var(--t3);line-height:1.4; }
-.auth-field-password { position:relative;display:flex;align-items:center; }
-.auth-field-password .auth-input { padding-right:42px; }
-.auth-password-toggle { position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:var(--t2);display:flex;align-items:center;justify-content:center;padding:4px;border-radius:6px;transition:color .15s,background .15s; }
-.auth-password-toggle:hover { color:var(--t0);background:var(--bg-4); }
-.auth-btn { width:100%;height:44px;border:none;border-radius:8px;background:var(--primary);color:var(--t-on-primary);font-size:14px;font-weight:600;cursor:pointer;transition:background .15s; }
-.auth-btn:hover { background:var(--primary-h);color:var(--t-on-primary-h); }
-.auth-btn:disabled { opacity:.5;cursor:not-allowed; }
-.auth-remember { display:flex;align-items:center;gap:8px;margin-bottom:16px;cursor:pointer;font-size:14px;color:var(--t1);user-select:none; }
-.auth-remember input[type="checkbox"] { width:16px;height:16px;accent-color:var(--primary);cursor:pointer; }
-.auth-link { display:block;text-align:center;margin-top:16px;font-size:13px;color:var(--t2); }
-.auth-link a { color:var(--primary);text-decoration:none; }
-.auth-link a:hover { text-decoration:underline; }
-.auth-download-link { display:flex;align-items:center;justify-content:center;gap:6px;margin-top:16px;padding:8px 20px;border-radius:8px;border:1px solid var(--primary);color:var(--primary);font-size:13px;font-weight:500;text-decoration:none;transition:background .15s,color .15s; }
-.auth-download-link:hover { background:var(--primary);color:var(--t-on-primary); }
-.auth-home-link { display:flex;align-items:center;justify-content:center;gap:4px;margin-top:12px;color:var(--t3);font-size:13px;text-decoration:none;transition:color .15s; }
-.auth-home-link:hover { color:var(--t1); }
-
-/* ── Terms Checkbox ── */
-.auth-terms-check { display:flex;align-items:flex-start;gap:8px;margin:16px 0 4px;font-size:13px;color:var(--t2);cursor:pointer;line-height:1.5; }
-.auth-terms-check input[type="checkbox"] { margin-top:3px;flex-shrink:0;accent-color:var(--primary); }
-.auth-terms-link { background:none;border:none;padding:0;color:var(--primary);font-size:13px;cursor:pointer;text-decoration:underline;font-family:inherit; }
-.auth-terms-link:hover { color:var(--primary-h); }
 
 /* ── Legal Modal ── */
 .legal-modal-overlay { position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.6);backdrop-filter:var(--overlay-backdrop,none);-webkit-backdrop-filter:var(--overlay-backdrop,none); }
@@ -3355,7 +3315,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   white-space: normal;
   overflow-wrap: anywhere;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--action-pill-radius);
   background: var(--primary) padding-box;
   color: var(--t-on-primary);
   font-size: 13px;
@@ -3944,7 +3904,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .phone-role-editor .role-editor-item input[type="checkbox"] { width: 20px; height: 20px; }
 .phone-role-editor .role-badge { border: 0; background: transparent; padding: 0; font-size: 16px; gap: 8px; overflow-wrap: anywhere; }
 .phone-role-editor .role-editor-actions { padding: 10px 16px; }
-.phone-role-editor .role-editor-save { width: 100%; min-height: var(--mobile-touch-target); font-size: 15px; border-radius: 12px; }
+.phone-role-editor .role-editor-save { width: 100%; min-height: var(--mobile-touch-target); font-size: 15px; }
 
 /* Bottom sheet drag handle */
 .mobile-bottom-sheet-handle {
@@ -4465,15 +4425,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   .confirm-card {
     width: 90vw !important;
     max-width: 400px;
-  }
-
-  /* ─── Auth Pages (login/register) — zaten responsive ama ensure ─── */
-  .auth-card {
-    width: 90vw;
-    max-width: 420px;
-    /* Top-aligned: a centred card jumps up when the keyboard shrinks the screen. */
-    margin: 16px auto;
-    padding: 24px;
   }
 
   /* ─── Invite Modal ─── */
@@ -5576,7 +5527,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   padding-inline: 12px;
   background: var(--bg-h);
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--action-pill-radius);
   color: var(--t0);
   font: inherit;
   cursor: pointer;
@@ -5596,4 +5547,26 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   .ch-tree-server-group { transition: opacity .16s, scale .17s, rotate .17s; }
   .ch-tree-server-group.srv-dragging { scale: .955; rotate: -2deg; opacity: .7; }
   .ch-tree-section-body:has(> .srv-dragging) > .ch-tree-server-group:not(.srv-dragging) { opacity: .82; }
+}
+
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
+  /* Standalone actions, including dialogs portalled outside the app shell.
+     List rows, segmented controls and icon toolbars keep their own shapes. */
+  .btn, .settings-btn, .dz-btn, .blocked-user-unblock, .vs-mic-test-btn,
+  .role-editor-save, .bam-create-btn, .bam-submit-btn,
+  .admin-server-confirm-btn, .admin-server-cancel-btn, .admin-report-confirm-btn,
+  .admin-report-cancel-btn, .admin-report-attach-btn, .filter-dropdown-actions button,
+  .add-server-btn-primary, .add-server-btn-secondary, .disc-card-join, .disc-page-btn,
+  .invite-join-btn, .invite-join-btn-secondary,
+  .invite-friends-copy-btn, .invite-friends-send, .frf-btn, .dm-profile-btn,
+  .dm-request-accept, .dm-request-decline, .dm-request-block, .report-btn,
+  .block-confirm-btn-cancel, .block-confirm-btn-block, .msg-edit-cancel-btn, .msg-edit-save-btn,
+  .search-page-btn, .ub-game-btn, .screen-share-stop-btn, .afk-kick-btn,
+  .sb-upload-btn, .sb-file-btn, .sb-cancel-btn, .sb-submit-btn,
+  .guide-card-btn, .guide-spot-skip, .guide-spot-next, .error-boundary-retry,
+  .download-prompt-btn-primary, .download-prompt-btn-dismiss,
+  .file-viewer-overlay:not(.viewer-gallery) .file-viewer-btn,
+  .viewer-gallery .viewer-error .file-viewer-btn {
+    border-radius: var(--action-pill-radius);
+  }
 }

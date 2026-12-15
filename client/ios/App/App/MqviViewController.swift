@@ -13,6 +13,8 @@ class MqviViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(NativeP2PCallPlugin())
         bridge?.registerPluginInstance(MediaPosterPlugin())
         bridge?.registerPluginInstance(AttachmentSaverPlugin())
+        bridge?.registerPluginInstance(RememberedLoginPlugin())
+        bridge?.registerPluginInstance(PasswordManagerPlugin())
     }
 
     override func viewDidLoad() {

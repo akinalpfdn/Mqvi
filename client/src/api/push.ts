@@ -10,11 +10,12 @@ export function registerPushToken(req: {
   platform: "android" | "ios" | "web";
   token_type?: "fcm" | "apns" | "apns_voip";
   device_label?: string;
-}) {
+}, canRetry?: () => boolean) {
   // The same device id the WebSocket handshake sends. It is what lets the server skip this
   // device when it tells the user's OTHER devices to stop ringing.
   return apiClient<{ id: string }>("/push/tokens", {
     method: "POST",
+    canRetry,
     body: { ...req, device_id: getDeviceId() },
   });
 }

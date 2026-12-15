@@ -471,8 +471,9 @@ func TestResetPassword_ShouldCloseEveryOpenConnectionOfTheUser(t *testing.T) {
 	auth := NewAuthService(users, &testutil.MockSessionRepo{}, reset, hub, &testutil.MockEmailSender{},
 		password.NoopChecker{}, geoip.Noop{}, testJWTSecret, testEncryptionKey, 15, 90, 24)
 
-	if err := auth.ResetPassword(context.Background(), "reset-token", "another horse battery staple"); err != nil {
-		t.Fatalf("reset: %v", err)
+	username, err := auth.ResetPassword(context.Background(), "reset-token", "another horse battery staple")
+	if err != nil || username != "alice" {
+		t.Fatalf("reset returned %q, %v", username, err)
 	}
 
 	if !called || revokedFor != "u1" || len(keep) != 0 {

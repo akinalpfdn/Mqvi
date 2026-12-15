@@ -49,8 +49,8 @@ type AuthService interface {
 	// Cooldown: 1 request per 90s per email. cooldownRemaining > 0 = seconds left.
 	ForgotPassword(ctx context.Context, email string) (cooldownRemaining int, err error)
 
-	// ResetPassword validates token, updates password, and deletes token (one-time use).
-	ResetPassword(ctx context.Context, token, newPassword string) error
+	// ResetPassword returns the verified username only after consuming the one-time token.
+	ResetPassword(ctx context.Context, token, newPassword string) (string, error)
 
 	// SoftDeleteSelf marks the user soft-deleted after password verification.
 	// Sessions/realtime connections are disconnected by the caller (handler).
@@ -796,9 +796,9 @@ func (s *authService) ForgotPassword(ctx context.Context, emailAddr string) (int
 }
 
 // ResetPassword validates the token, updates the password, and deletes all tokens for the user.
-func (s *authService) ResetPassword(ctx context.Context, token, newPassword string) error {
+func (s *authService) ResetPassword(ctx context.Context, token, newPassword string) (string, error) {
 	if s.resetRepo == nil {
-		return fmt.Errorf("%w: password reset is not configured on this server", pkg.ErrBadRequest)
+		return "", fmt.Errorf("%w: password reset is not configured on this server", pkg.ErrBadRequest)
 	}
 
 	hashBytes := sha256.Sum256([]byte(token))
@@ -807,16 +807,16 @@ func (s *authService) ResetPassword(ctx context.Context, token, newPassword stri
 	resetToken, err := s.resetRepo.GetByTokenHash(ctx, tokenHash)
 	if err != nil {
 		if errors.Is(err, pkg.ErrNotFound) {
-			return fmt.Errorf("%w: invalid or expired reset token", pkg.ErrBadRequest)
+			return "", fmt.Errorf("%w: invalid or expired reset token", pkg.ErrBadRequest)
 		}
-		return fmt.Errorf("failed to look up reset token: %w", err)
+		return "", fmt.Errorf("failed to look up reset token: %w", err)
 	}
 
 	if time.Now().After(resetToken.ExpiresAt) {
 		if delErr := s.resetRepo.DeleteByID(ctx, resetToken.ID); delErr != nil {
 			log.Printf("[auth] warning: failed to delete expired token %s: %v", resetToken.ID, delErr)
 		}
-		return fmt.Errorf("%w: reset token has expired", pkg.ErrBadRequest)
+		return "", fmt.Errorf("%w: reset token has expired", pkg.ErrBadRequest)
 	}
 
 	// Held back until the token proves out, so the policy is checked against the real account
@@ -827,27 +827,27 @@ func (s *authService) ResetPassword(ctx context.Context, token, newPassword stri
 		// same "invalid token" it gives any other dead token; keep it that way rather than
 		// leaking a 404 that says the token was real but the user is not.
 		if errors.Is(err, pkg.ErrNotFound) {
-			return fmt.Errorf("%w: invalid or expired reset token", pkg.ErrBadRequest)
+			return "", fmt.Errorf("%w: invalid or expired reset token", pkg.ErrBadRequest)
 		}
-		return fmt.Errorf("failed to load user for reset: %w", err)
+		return "", fmt.Errorf("failed to load user for reset: %w", err)
 	}
 	if err := s.checkPasswordOffline(newPassword, user.Username, emailOf(user)); err != nil {
-		return err
+		return "", err
 	}
 	if err := s.checkPasswordBreached(ctx, newPassword); err != nil {
-		return err
+		return "", err
 	}
 
 	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), 12)
 	if err != nil {
-		return fmt.Errorf("failed to hash new password: %w", err)
+		return "", fmt.Errorf("failed to hash new password: %w", err)
 	}
 
 	if _, err := s.userRepo.ResetPasswordWithToken(ctx, resetToken.UserID, resetToken.ID, string(newHash)); err != nil {
 		if errors.Is(err, pkg.ErrNotFound) {
-			return fmt.Errorf("%w: invalid or expired reset token", pkg.ErrBadRequest)
+			return "", fmt.Errorf("%w: invalid or expired reset token", pkg.ErrBadRequest)
 		}
-		return fmt.Errorf("failed to update password: %w", err)
+		return "", fmt.Errorf("failed to update password: %w", err)
 	}
 
 	// The reset deleted every session; sockets still open (possibly whoever took the account)
@@ -857,7 +857,7 @@ func (s *authService) ResetPassword(ctx context.Context, token, newPassword stri
 	}
 
 	log.Printf("[auth] password reset completed for user %s", resetToken.UserID)
-	return nil
+	return user.Username, nil
 }
 
 // ─── Private Helpers ───

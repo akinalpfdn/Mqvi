@@ -17,7 +17,7 @@ function formatDate(iso: string, locale: string): string {
   }
 }
 
-function AccountRecoveryModal() {
+function AccountRecoveryModal({ onRestored }: { onRestored: (username: string, password: string) => void }) {
   const { t, i18n } = useTranslation("auth");
   const accountDeleted = useAuthStore((s) => s.accountDeleted);
   const isLoading = useAuthStore((s) => s.isLoading);
@@ -27,7 +27,7 @@ function AccountRecoveryModal() {
   if (!accountDeleted) return null;
 
   return (
-    <div className="modal-backdrop" onClick={cancelAccountDeleted}>
+    <div className="modal-backdrop" onClick={isLoading ? undefined : cancelAccountDeleted}>
       <div
         className="modal-card"
         onClick={(e) => e.stopPropagation()}
@@ -44,7 +44,7 @@ function AccountRecoveryModal() {
           <button
             type="button"
             className="settings-btn settings-btn-secondary"
-            onClick={cancelAccountDeleted}
+            onClick={isLoading ? undefined : cancelAccountDeleted}
             disabled={isLoading}
           >
             {t("accountDeletedCancel")}
@@ -52,7 +52,9 @@ function AccountRecoveryModal() {
           <button
             type="button"
             className="settings-btn"
-            onClick={() => void restoreAccount()}
+            onClick={async () => {
+              if (await restoreAccount()) onRestored(accountDeleted.username, accountDeleted.password);
+            }}
             disabled={isLoading}
           >
             {t("accountDeletedRestoreButton")}

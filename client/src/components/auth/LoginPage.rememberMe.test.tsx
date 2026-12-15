@@ -4,6 +4,10 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 
+vi.mock("../../utils/constants", async (load) => ({
+  ...await load<typeof import("../../utils/constants")>(),
+  SERVER_URL: "https://desktop.example",
+}));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
   initReactI18next: { type: "3rdParty", init: () => {} },
@@ -94,7 +98,7 @@ describe("LoginPage remember me", () => {
 
     await signIn();
 
-    await waitFor(() => expect(save).toHaveBeenCalledWith("alice", "correct horse"));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("alice", "correct horse", expect.stringMatching(/^[a-f0-9]{64}$/)));
     expect(report).not.toHaveBeenCalled();
   });
 });

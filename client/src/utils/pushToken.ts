@@ -3,6 +3,8 @@
  * re-asserted later, since one failed request used to leave a server unable to reach the device.
  */
 
+import { getAccessToken } from "../api/client";
+import { sessionClaims } from "./sessionClaims";
 import { registerPushToken, unregisterPushToken } from "../api/push";
 import { getCapacitorPlatform, SERVER_URL } from "./constants";
 
@@ -17,7 +19,14 @@ const BACKOFF_MS = 2_000;
 const REASSERT_MS = 30 * 60 * 1000;
 
 type TokenType = "fcm" | "apns" | "apns_voip";
-type Registration = { server: string; token: string; at: number };
+type Registration = { server: string; owner: string; token: string; at: number };
+
+function registrationOwner() {
+  const claims = sessionClaims(getAccessToken());
+  if (!claims) return null;
+  return typeof claims.sid === "string" && claims.sid
+    ? JSON.stringify([claims.user_id, claims.sid]) : null;
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -44,30 +53,47 @@ function writeRegistration(type: TokenType, entry: Registration | null): void {
 }
 
 /** True when this exact token is already registered with this server and recently enough. */
-function alreadyRegistered(type: TokenType, token: string): boolean {
+function alreadyRegistered(type: TokenType, token: string, owner: string): boolean {
   const entry = readRegistrations()[type];
   return (
     !!entry &&
-    entry.token === token &&
+    entry.token === token && entry.owner === owner &&
     entry.server === SERVER_URL &&
     Date.now() - entry.at < REASSERT_MS
   );
 }
 
-/** Records nothing on failure, so the next launch or foreground tries again. */
+// Finish the old owner's write before reassigning the same device token.
+// An expired retry must never register the previous token on a new login.
+const registrations = new Map<TokenType, Promise<void>>();
 async function syncToken(type: TokenType, token: string, platform: "ios" | "android"): Promise<void> {
-  if (alreadyRegistered(type, token)) return;
-
-  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
-    const res = await registerPushToken({ token, platform, token_type: type });
-    if (res.success) {
-      writeRegistration(type, { server: SERVER_URL, token, at: Date.now() });
-      return;
+  const server = SERVER_URL;
+  const owner = registrationOwner();
+  const key = type === "apns_voip" ? VOIP_TOKEN_KEY : PUSH_TOKEN_KEY;
+  const current = () => server === SERVER_URL && registrationOwner() === owner && localStorage.getItem(key) === token;
+  const register = async () => {
+    if (!current() || !getAccessToken() || (owner && alreadyRegistered(type, token, owner))) return;
+    for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+      if (!current()) return;
+      const res = await registerPushToken({ token, platform, token_type: type }, current);
+      if (!current()) return;
+      if (res.success) {
+        if (owner) writeRegistration(type, { server, owner, token, at: Date.now() });
+        return;
+      }
+      if (attempt < ATTEMPTS) await sleep(BACKOFF_MS * attempt);
     }
-    if (attempt < ATTEMPTS) await sleep(BACKOFF_MS * attempt);
+    writeRegistration(type, null);
+    console.error(`[push] ${type} token registration failed after ${ATTEMPTS} attempts`);
+  };
+  const previous = registrations.get(type);
+  const task = previous ? previous.then(register, register) : register();
+  registrations.set(type, task);
+  try {
+    await task;
+  } finally {
+    if (registrations.get(type) === task) registrations.delete(type);
   }
-  writeRegistration(type, null);
-  console.error(`[push] ${type} token registration failed after ${ATTEMPTS} attempts`);
 }
 
 /** Caches the message push token locally and registers it with the backend. Android
@@ -110,8 +136,7 @@ export async function reassertPushTokens(): Promise<void> {
   localStorage.removeItem(REGISTERED_KEY);
   const fcm = localStorage.getItem(PUSH_TOKEN_KEY);
   const voip = localStorage.getItem(VOIP_TOKEN_KEY);
-  if (fcm) await syncPushToken(fcm);
-  if (voip) await syncVoipToken(voip);
+  await Promise.all([fcm && syncPushToken(fcm), voip && syncVoipToken(voip)]);
 }
 
 /**

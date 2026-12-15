@@ -91,6 +91,8 @@ type RateLimiters struct {
 	ICE    *ratelimit.MessageRateLimiter
 	// Keyed call hang-ups, per IP: the route has no session to limit by.
 	Hangup *ratelimit.MessageRateLimiter
+	// Anonymous native upgrade checks have their own IP budget.
+	SessionProof *ratelimit.LoginRateLimiter
 	// Keyed call keep-alives from Android's native call engine: a broad per-IP ceiling only.
 	AliveIP   *ratelimit.MessageRateLimiter
 	Discovery *ratelimit.MessageRateLimiter
@@ -436,6 +438,7 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 		Report:          reportLimiter,
 		ICE:             iceLimiter,
 		Hangup:          hangupLimiter,
+		SessionProof:    ratelimit.NewLoginRateLimiter(120, time.Minute),
 		AliveIP:         aliveIPLimiter,
 		Discovery:       discoveryLimiter,
 		ScreenShare:     screenShareLimiter,

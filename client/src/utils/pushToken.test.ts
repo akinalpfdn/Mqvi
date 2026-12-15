@@ -5,6 +5,13 @@ const { registerPushToken } = vi.hoisted(() => ({
   registerPushToken: vi.fn(async () => ({ success: true }) as { success: boolean; error?: string }),
 }));
 
+let account = "alice";
+let session = "first";
+vi.mock("../api/client", () => ({
+  getAccessToken: () => "a." + btoa(JSON.stringify({ user_id: account, sid: session })) + ".b",
+}));
+beforeEach(() => { account = "alice"; session = "first"; });
+
 let server = "https://live.example";
 
 vi.mock("../api/push", () => ({ registerPushToken, unregisterPushToken: vi.fn() }));
@@ -41,6 +48,29 @@ describe("syncVoipToken", () => {
     await run("tok-1");
     await run("tok-1");
     expect(registerPushToken).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not reuse an old registration across accounts, session changes or missing ids", async () => {
+    await run("same");
+    session = "next";
+    await run("same");
+    account = "bob";
+    await run("same");
+    session = "";
+    await run("same");
+    await run("same");
+    expect(registerPushToken).toHaveBeenCalledTimes(5);
+  });
+
+  it("drops an old retry when the login changes and registers the new owner", async () => {
+    registerPushToken.mockResolvedValueOnce({ success: false });
+    const pending = syncVoipToken("same");
+    await vi.advanceTimersByTimeAsync(1);
+    session = "replacement";
+    await run("same");
+    await pending;
+    await run("same");
+    expect(registerPushToken).toHaveBeenCalledTimes(2);
   });
 
   it("should retry until the server accepts the token", async () => {
@@ -107,7 +137,7 @@ describe("reassertPushTokens", () => {
     await vi.runAllTimersAsync();
     await done;
 
-    expect(registerPushToken).toHaveBeenCalledWith(expect.objectContaining({ token: "voip-1", token_type: "apns_voip" }));
+    expect(registerPushToken).toHaveBeenCalledWith(expect.objectContaining({ token: "voip-1", token_type: "apns_voip" }), expect.any(Function));
   });
 
   it("should do nothing on a device that never registered", async () => {

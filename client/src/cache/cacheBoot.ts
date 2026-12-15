@@ -13,17 +13,14 @@ import { useMessageStore } from "../stores/messageStore";
 import { useUIStore } from "../stores/uiStore";
 import { useOutboxStore, previewAttachments } from "../stores/outboxStore";
 import { CACHE_SCHEMA, indexedDBBackend, type CacheBackend, type CachedPending, type CachedShell } from "./cacheBackend";
+import { sessionClaims } from "../utils/sessionClaims";
+import { getAccessToken } from "../api/client";
 import { cacheEnabled, cachedUserId, partitionFor, retryPendingWipe } from "./cacheSession";
 
 // A login can replace the access token before the shell writer updates its hint.
 // This local comparison can only veto a stale restore. /me still confirms the session.
 function matchesCachedUser(token: string, userId: string): boolean {
-  try {
-    const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-    return JSON.parse(atob(payload)).user_id === userId;
-  } catch {
-    return false;
-  }
+  return sessionClaims(token)?.user_id === userId;
 }
 
 /**
@@ -76,7 +73,7 @@ function hydrateShell(shell: CachedShell): void {
  * or when nothing is cached for it.
  */
 export async function restoreFromCache(backend: CacheBackend = indexedDBBackend): Promise<boolean> {
-  const token = localStorage.getItem("access_token");
+  const token = getAccessToken();
   if (!cacheEnabled() || !token) return false;
   try {
     // A sign-out whose wipe failed must not be undone by reading what it left.
@@ -86,7 +83,7 @@ export async function restoreFromCache(backend: CacheBackend = indexedDBBackend)
 
     const partition = partitionFor(userId);
     // A sign-out, a new login or a second bootstrap may win while IndexedDB is busy.
-    const current = () => cachedUserId() === userId && localStorage.getItem("access_token") === token
+    const current = () => cachedUserId() === userId && getAccessToken() === token
       && !useAuthStore.getState().user;
     const shell = await backend.getShell(partition);
     if (!current() || !shell || shell.partition !== partition || shell.schema !== CACHE_SCHEMA || shell.user.id !== userId) return false;
