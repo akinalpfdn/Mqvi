@@ -756,6 +756,96 @@ describe("Electron message bubbles", () => {
     expect(animate).not.toHaveBeenCalled();
   });
 
+  function saveMidpoint(mode: "dm" | "channel", channelId: string, rowHeight = 50) {
+    vi.useFakeTimers();
+    const history = Array.from({ length: 160 }, (_, i) => message("mid-" + i));
+    const props = { mode, channelId };
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return Math.round((this.querySelector(".bubble-stack")?.childElementCount ?? 0) * rowHeight);
+    });
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+      return this.parentElement ? Math.round(Array.from(this.parentElement.children).indexOf(this) * rowHeight) : 0;
+    });
+    const first = render(chat(history, props));
+    for (let i = 0; i < 10; i++) act(() => vi.advanceTimersToNextFrame());
+    const list = first.container.querySelector<HTMLElement>(".messages-scroll")!;
+    fireEvent.scroll(list, { target: { scrollTop: list.scrollHeight - list.clientHeight } });
+    fireEvent.scroll(list, { target: { scrollTop: Math.round(80 * rowHeight) + 17 } });
+    first.unmount();
+    return { history, props };
+  }
+
+  it.each(["dm", "channel"] as const)("resumes %s around the held row before filling both sides", (mode) => {
+    const { history, props } = saveMidpoint(mode, "resume");
+    const view = render(chat([message("older"), ...history, message("newer")], props));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    const held = document.getElementById("msg-mid-80")!;
+    expect(held).toBeInTheDocument();
+    expect(document.getElementById("msg-older")).toBeNull();
+    expect(document.getElementById("msg-newer")).toBeNull();
+    for (let i = 0; i < 12; i++) {
+      expect(held.offsetTop - list.scrollTop).toBe(-17);
+      act(() => vi.advanceTimersToNextFrame());
+    }
+    expect(list.scrollTop).toBe(4067);
+    expect(document.getElementById("msg-mid-80")).toBe(held);
+    expect(list.querySelectorAll(".msg-row")).toHaveLength(162);
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("does not accumulate rounded pixel errors as both edges expand", () => {
+    const { history, props } = saveMidpoint("dm", "fractional", 50.43);
+    const view = render(chat(history, props));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    const held = document.getElementById("msg-mid-80")!;
+    for (let i = 0; i < 10; i++) {
+      act(() => vi.advanceTimersToNextFrame());
+      expect(held.offsetTop - list.scrollTop).toBe(-17);
+    }
+  });
+
+  it("retains the reader through another switch during staging and a live arrival", () => {
+    const { history, props } = saveMidpoint("dm", "rapid");
+    const view = render(chat(history, props));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    act(() => vi.advanceTimersToNextFrame());
+    const row = document.getElementById("msg-mid-76")!;
+    fireEvent.scroll(list, { target: { scrollTop: row.offsetTop + 11 } });
+    view.unmount();
+    const next = render(chat(history, props));
+    const held = document.getElementById("msg-mid-76")!;
+    const current = next.container.querySelector<HTMLElement>(".messages-scroll")!;
+    next.rerender(chat([...history, message("arrival")], props));
+    expect(held.offsetTop - current.scrollTop).toBe(-11);
+    for (let i = 0; i < 12; i++) act(() => vi.advanceTimersToNextFrame());
+    expect(held.offsetTop - current.scrollTop).toBe(-11);
+    expect(document.getElementById("msg-arrival")).toBeInTheDocument();
+  });
+
+  it("falls back to the saved top when the held message was removed or blocked", () => {
+    const { history, props } = saveMidpoint("channel", "missing");
+    const removed = render(chat(history.filter((m) => m.id !== "mid-80"), props));
+    expect(removed.container.querySelector(".messages-scroll")?.scrollTop).toBe(4017);
+    removed.unmount();
+    useBlockStore.setState({ blockedUserIds: ["blocked"] });
+    const blocked = render(chat(history.map((m) => m.id === "mid-80" ? { ...m, user_id: "blocked" } : m), props));
+    expect(blocked.container.querySelector(".messages-scroll")?.scrollTop).toBe(4017);
+    expect(document.getElementById("msg-mid-80")).toBeNull();
+  });
+
+  it("reveals the real tail on a local send during a mid-history restore", () => {
+    const { history, props } = saveMidpoint("dm", "sending");
+    const view = render(chat(history, props));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    act(() => useOutboxStore.getState().add({
+      nonce: "sent-now", kind: "dm", conversationId: props.channelId, content: "new", files: [], attachments: [],
+      replyToId: null, referencedMessage: null, createdAt: time, status: "sending", failure: null,
+    }));
+    expect(list.querySelector(".bubble-stack")?.lastElementChild?.id).toBe("msg-pending-sent-now");
+    expect(list.scrollTop).toBe(list.scrollHeight);
+  });
+
   it("keeps a saved reading position and exposes an older search target immediately", () => {
     vi.useFakeTimers();
     const history = Array.from({ length: 64 }, (_, i) => message("saved-" + i));

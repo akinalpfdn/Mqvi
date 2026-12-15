@@ -11,6 +11,7 @@ import { useBlockStore } from "../../stores/blockStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useUIStore } from "../../stores/uiStore";
 import { liveMessages } from "../../stores/shared/liveMessages";
+import { expandHistory, fullHistory, initialHistory, readingAnchor, restoredViewport, scrollPositions } from "./desktopHistory";
 import { usePhoneReading } from "./usePhoneReading";
 import { animateBubbleSend } from "./bubbleSendMotion";
 import { useReadStateStore } from "../../stores/readStateStore";
@@ -30,23 +31,6 @@ const NARROW_COLUMN_WIDTH = 600;
 
 /** Compact threshold for consecutive messages from same author (ms) */
 const COMPACT_THRESHOLD = 5 * 60 * 1000;
-
-/** Per-channel scroll position cache. Survives component unmount/remount. */
-type ScrollPosition = {
-  top: number;
-  bottomKey?: string;
-  partial?: { distanceFromEnd: number; anchor?: { id: string; offset: number } };
-};
-const scrollPositions = new Map<string, ScrollPosition>();
-const HISTORY_BATCH = 16;
-
-function restoredTop(list: HTMLElement, saved: ScrollPosition) {
-  if (!saved.partial) return saved.top;
-  const { anchor, distanceFromEnd } = saved.partial;
-  const row = anchor && document.getElementById(anchor.id);
-  if (anchor && row && list.contains(row)) return row.offsetTop - anchor.offset;
-  return list.scrollHeight - list.clientHeight - distanceFromEnd;
-}
 
 const NO_PENDING: PendingMessage[] = [];
 
@@ -188,20 +172,17 @@ function ConversationRows({ visit }: { visit: string }) {
   const desktopHistory = electron && mode !== "voice";
   const bottomKey = desktopHistory && tail ? rowKey(tail) : undefined;
 
-  // Only stage a cached desktop history opening at its end. Saved reading
-  // positions and explicit jumps need the entire list for exact coordinates.
-  const [deferred, setDeferred] = useState(() => {
-    const saved = scrollPositions.get(visit);
-    if (!bottomKey || scrollToMessageId || (saved && saved.bottomKey !== bottomKey)) return 0;
-    // Leave headroom above the viewport, including on a tall display.
-    let visible = Math.max(32, Math.ceil(window.innerHeight / 36) + 4);
-    let index = messages.length;
-    while (visible && index > 0) {
-      if (!isHidden(messages[--index])) visible--;
-    }
-    return index;
-  });
-  if (deferred && (scrollToMessageId || messages.length <= deferred || isLoadingMore)) setDeferred(0);
+  const [range, setRange] = useState(() => bottomKey && !scrollToMessageId
+    ? initialHistory(messages, scrollPositions.get(visit), bottomKey, isHidden)
+    : fullHistory);
+  const { start: deferred, end } = range;
+  const staging = deferred > 0 || end !== undefined;
+  // A navigation target or a page replacement must be addressable immediately.
+  if (staging && (scrollToMessageId || messages.length <= deferred || isLoadingMore)) {
+    setRange(fullHistory);
+  } else if (end !== undefined && (end >= messages.length || pending.some((p) => p.status === "sending"))) {
+    setRange({ start: deferred });
+  }
 
   // Reflow the message layout by the column's real width (survives sidebar toggles / split-view).
   const narrowObserverRef = useRef<ResizeObserver | null>(null);
@@ -228,7 +209,6 @@ function ConversationRows({ visit }: { visit: string }) {
     return fetchOlderMessages();
   }, [fetchOlderMessages]);
 
-  const staging = deferred > 0;
   const batchAnchor = useRef<{ row: HTMLElement; offset: number } | null>(null);
   // A scroll can precede its event, even between a commit and ResizeObserver.
   const followHistory = useCallback((list: HTMLElement) => {
@@ -245,15 +225,17 @@ function ConversationRows({ visit }: { visit: string }) {
     return () => { list.style.removeProperty("overflow-anchor"); };
   }, [staging]);
   useEffect(() => {
-    if (!deferred) return;
+    if (!staging) return;
     const frame = requestAnimationFrame(() => {
-      // The first row can lose its date header as earlier messages appear.
-      const row = contentRef.current?.lastElementChild;
+      // offsetTop rounds to pixels. Switching anchors each batch accumulates
+      // rounding errors as we fill both sides of a restored viewport.
+      const held = batchAnchor.current?.row;
+      const row = held?.isConnected ? held : contentRef.current?.lastElementChild;
       if (row instanceof HTMLElement) batchAnchor.current = { row, offset: row.offsetTop };
-      setDeferred((remaining) => Math.max(0, remaining - HISTORY_BATCH));
+      setRange((current) => expandHistory(current, messages.length));
     });
     return () => cancelAnimationFrame(frame);
-  }, [deferred]);
+  }, [range, staging, messages.length]);
   const { measure, incoming, controls, navigating } = usePhoneReading({
     enabled: phone, list: scrollRef, sticky: stickToBottomRef, previousTop: prevScrollTopRef, loadOlder,
   });
@@ -404,9 +386,11 @@ function ConversationRows({ visit }: { visit: string }) {
       const savedPos = scrollPositions.get(visit);
       if (savedPos && (!bottomKey || savedPos.bottomKey !== bottomKey)) {
         const list = scrollRef.current;
-        list.scrollTop = restoredTop(list, savedPos);
+        const { top, row } = restoredViewport(list, savedPos);
+        list.scrollTop = top;
+        if (staging && row) batchAnchor.current = { row, offset: row.offsetTop };
         const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;
-        stickToBottomRef.current = scrollHeight - scrollTop - clientHeight < 20;
+        stickToBottomRef.current = end === undefined && scrollHeight - scrollTop - clientHeight < 20;
       } else {
         scrollToBottom();
         stickToBottomRef.current = true;
@@ -422,7 +406,7 @@ function ConversationRows({ visit }: { visit: string }) {
 
   useLayoutEffect(() => {
     const anchor = batchAnchor.current;
-    batchAnchor.current = null;
+    if (!staging) batchAnchor.current = null;
     const list = scrollRef.current;
     if (!anchor || !list || scrollToMessageId) return;
     if (followHistory(list)) scrollToBottom();
@@ -430,7 +414,7 @@ function ConversationRows({ visit }: { visit: string }) {
       list.scrollTop += anchor.row.offsetTop - anchor.offset;
     }
     prevScrollTopRef.current = list.scrollTop;
-  }, [deferred, scrollToMessageId, followHistory]);
+  }, [range, staging, scrollToMessageId, followHistory]);
 
   // Keep the first held row at its previous screen offset when prepending a page.
   // Height deltas would also count an incoming message below the reader.
@@ -475,22 +459,22 @@ function ConversationRows({ visit }: { visit: string }) {
     if (scrollTop < prev - 5) {
       stickToBottomRef.current = false;
     }
-    if (scrollHeight - scrollTop - clientHeight < 20) {
+    if (end === undefined && scrollHeight - scrollTop - clientHeight < 20) {
       stickToBottomRef.current = true;
     }
     prevScrollTopRef.current = scrollTop;
 
     if (channelId) {
-      // A partial list has no stable absolute top. Keep the last mounted row
-      // in place even if newer messages arrive while this tab is hidden.
-      const row = staging && contentRef.current?.lastElementChild;
+      const stack = contentRef.current;
+      const anchor = desktopHistory && stack && !stickToBottomRef.current
+        ? readingAnchor(stack, scrollTop) : undefined;
+      const tailRow = staging && end === undefined && stack?.lastElementChild;
       scrollPositions.set(visit, {
         top: scrollTop,
         bottomKey: stickToBottomRef.current ? bottomKey : undefined,
-        partial: staging ? {
-          distanceFromEnd: scrollHeight - clientHeight - scrollTop,
-          anchor: row instanceof HTMLElement && row.id ? { id: row.id, offset: row.offsetTop - scrollTop } : undefined,
-        } : undefined,
+        anchor: anchor ?? (tailRow instanceof HTMLElement && tailRow.id
+          ? { id: tailRow.id, offset: tailRow.offsetTop - scrollTop } : undefined),
+        distanceFromEnd: staging && end === undefined ? scrollHeight - clientHeight - scrollTop : undefined,
       });
     }
 
@@ -508,7 +492,7 @@ function ConversationRows({ visit }: { visit: string }) {
         }
       });
     }
-  }, [phone, hasMore, isLoadingMore, channelId, fetchOlderMessages, visit, measure, loadOlder, navigating, staging, bottomKey]);
+  }, [phone, hasMore, isLoadingMore, channelId, fetchOlderMessages, visit, measure, loadOlder, navigating, staging, bottomKey, desktopHistory, end]);
 
   /** Compact mode for consecutive messages from same author within 5min. Replies always show full header. */
   function isCompact(index: number): boolean {
@@ -552,7 +536,7 @@ function ConversationRows({ visit }: { visit: string }) {
     const today = new Date();
     const yesterday = new Date(today);
     yesterday.setDate(today.getDate() - 1);
-    const visibleRows = deferred ? rows.slice(deferred) : rows;
+    const visibleRows = staging ? rows.slice(deferred, end) : rows;
     const compact = visibleRows.map((_, index) => isCompact(deferred + index));
     const todayKey = today.toDateString();
     const yesterdayKey = yesterday.toDateString();
