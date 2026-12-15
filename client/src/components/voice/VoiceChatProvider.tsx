@@ -40,9 +40,14 @@ export default function VoiceChatProvider({ channelId, channelName, children }: 
   const messages = useMemo(() => raw.map(voiceChatMessage), [raw]);
 
   const failure = useCallback(() => useToastStore.getState().addToast("error", t("voiceChatFailed")), [t]);
-  const fetchOlderMessages = useCallback(async () => {
-    if (!await useVoiceMessageStore.getState().load(channelId, true)) failure();
-  }, [channelId, failure]);
+  const fetchOlderMessages = useCallback<ChatContextValue["fetchOlderMessages"]>(async () => {
+    const store = useVoiceMessageStore.getState;
+    const session = store().sessions[channelId];
+    if (!session?.before) return "skipped";
+    const loaded = await store().load(channelId, true);
+    if (session.identity !== store().sessions[channelId]?.identity) return "skipped";
+    return loaded ? "loaded" : "failed";
+  }, [channelId]);
 
   const jump = useCallback(async (id: string | null) => {
     if (id && !setPhoneReply && !await loadVoiceHistory(channelId, id)) return;

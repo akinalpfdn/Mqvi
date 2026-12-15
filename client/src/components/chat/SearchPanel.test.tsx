@@ -9,6 +9,7 @@ import { useE2EEStore } from "../../stores/e2eeStore";
 import { useMessageStore } from "../../stores/messageStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useUIStore } from "../../stores/uiStore";
+import { useToastStore } from "../../stores/toastStore";
 import type { Message, Server, User } from "../../types";
 import SearchPanel from "./SearchPanel";
 
@@ -87,12 +88,20 @@ it("opens a desktop search hit from an older page", async () => {
   const target = { id: "hit", user_id: "visible", content: "old", created_at: "2026-12-13" } as Message;
   vi.spyOn(api, "searchMessages").mockResolvedValue({ success: true, data: { messages: [target], total_count: 1 } });
   const original = useMessageStore.getState().fetchOlderMessages;
-  const more = vi.fn(async () => { useMessageStore.setState({ messagesByChannel: { c: [target] } }); });
+  const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+  const more = vi.fn<typeof original>().mockResolvedValueOnce("failed").mockImplementation(async () => {
+    useMessageStore.setState({ messagesByChannel: { c: [target] } });
+    return "loaded";
+  });
   useMessageStore.setState({ fetchOlderMessages: more, messagesByChannel: { c: [{ ...target, id: "recent" }] }, hasMoreByChannel: { c: true } });
   try {
     render(<SearchPanel serverId="s" channelId="c" onClose={close} />);
     await type("old");
     await act(async () => { fireEvent.click(screen.getByText("old")); });
+    expect(toast).toHaveBeenCalledWith("error", "Could not load earlier messages. Try again.");
+    expect(close).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByText("old")); });
+    expect(toast).toHaveBeenCalledOnce();
     expect(more).toHaveBeenCalledWith("c", "s");
     expect(useMessageStore.getState().scrollToMessageId).toBe("hit");
   } finally {

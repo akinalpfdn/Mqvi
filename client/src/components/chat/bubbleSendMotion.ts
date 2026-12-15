@@ -21,7 +21,7 @@ export function animateBubbleSend(body: HTMLElement, stack: HTMLElement, onDone:
   if (!surface.textContent) return;
   body.dataset.sending = "";
   let motion: Animation | undefined;
-  let lift: Animation | undefined;
+  const lifts: Animation[] = [];
 
   function clear() {
     surface.remove();
@@ -46,6 +46,20 @@ export function animateBubbleSend(body: HTMLElement, stack: HTMLElement, onDone:
       transform: `translate3d(${x}px,${y}px,0)`, width: w + "px", height: h + "px",
     });
 
+    // Transforming the full stack promotes the entire history during a send.
+    // Include rows just above the viewport that the initial shift brings into view.
+    // Finish reading geometry before starting any of the animations.
+    const row = body.closest<HTMLElement>("[data-side]");
+    const viewport = stack.parentElement?.getBoundingClientRect();
+    const shift = Math.min(row?.offsetHeight ?? target.height, viewport?.height ?? 0);
+    const visible: Element[] = [];
+    if (row?.previousElementSibling && viewport && shift > 0 && target.top <= viewport.bottom) {
+      for (let item: Element | null = row; item; item = item.previousElementSibling) {
+        if (item.getBoundingClientRect().bottom + shift <= viewport.top) break;
+        visible.push(item);
+      }
+    }
+
     chat.append(surface);
     motion = surface.animate([
       { ...at(startX, startY, width, from.height), opacity: .38, offset: 0, easing },
@@ -54,12 +68,10 @@ export function animateBubbleSend(body: HTMLElement, stack: HTMLElement, onDone:
       { ...at(endX, endY - 2, target.width, target.height), opacity: 1, offset: .84 },
       { ...at(endX, endY, target.width, target.height), opacity: 1 },
     ], { duration, fill: "both" });
-    const row = body.closest<HTMLElement>("[data-side]");
-    const shift = Math.min(row?.offsetHeight ?? target.height, stack.parentElement?.clientHeight ?? stack.clientHeight);
-    if (row?.previousElementSibling && shift > 0) {
-      lift = stack.animate([
+    for (const item of visible) {
+      lifts.push(item.animate([
         { transform: `translateY(${shift}px)` }, { transform: "none" },
-      ], { duration: 240, easing });
+      ], { duration: 240, easing }));
     }
     motion.onfinish = clear;
     motion.oncancel = clear;
@@ -70,7 +82,7 @@ export function animateBubbleSend(body: HTMLElement, stack: HTMLElement, onDone:
       motion.onfinish = motion.oncancel = null;
       motion.cancel();
     }
-    lift?.cancel();
+    for (const lift of lifts) lift.cancel();
     clear();
   };
 }

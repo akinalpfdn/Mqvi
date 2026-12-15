@@ -158,6 +158,14 @@
 }
 .electron-bubbles [data-side="out"] .msg-hover-actions { order: -1; }
 .electron-bubbles .msg-hover-actions:focus-within { opacity: 1; pointer-events: auto; }
+/* Fixed-size buttons keep their layout and tab stops. Only lay out their SVGs
+   while the toolbar is visible, including its 100ms fade-out. */
+.electron-bubbles .msg-hover-actions button > svg {
+  transition: display .1s allow-discrete;
+}
+.electron-bubbles .msg:not(:hover, .picker-open, :focus-within) .msg-hover-actions button > svg {
+  display: none;
+}
 /* Allow a full bubble, avatar and five actions. Below that width, floating
    the toolbar keeps the text from rewrapping when a pending send is confirmed. */
 @container (max-width: 768px) {
@@ -356,9 +364,16 @@
   to { opacity: 1; scale: 1; }
 }
 
-.messages-scroll .history-spinner { display: flex; justify-content: center; padding: 16px 0; }
+.messages-scroll .history-spinner {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: center;
+  padding: 16px 0;
+  pointer-events: none;
+  z-index: 1;
+}
 .phone-bubbles { overflow-anchor: none; }
-.phone-bubbles .history-spinner { position: absolute; inset: 0 0 auto; pointer-events: none; }
 .chat-bubbles:is([data-mode="channel"], [data-mode="voice"]) [data-side="in"] .grouped .msg-row {
   padding-left: calc(var(--mobile-touch-target) + 2px);
 }
@@ -540,6 +555,11 @@
   --picker-space: max(0px, calc(var(--picker-height) - var(--keyboard-inset)));
 }
 .phone-picker-slot { height: var(--picker-space); }
+/* On Android the IME takes the entire slot at once, even if its new height
+   differs from the last keyboard used to size the drawer. */
+.phone-picker-slot[data-snap][data-mode="return"] {
+  height: max(0px, calc(var(--picker-height) - var(--keyboard-inset) * 1000));
+}
 .phone-picker-drawer {
   position: fixed;
   inset: auto 0 0;
@@ -576,7 +596,7 @@
 }
 .phone-picker-drawer[data-mode="return"] { pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .phone-picker-slot[data-enter] { animation: phone-picker-rise .23s cubic-bezier(.38, .7, .125, 1); }
+  .phone-picker-slot[data-enter]:not([data-snap]) { animation: phone-picker-rise .23s cubic-bezier(.38, .7, .125, 1); }
   .phone-picker-drawer[data-enter] { animation: phone-picker-slide .23s cubic-bezier(.38, .7, .125, 1); }
   .phone-picker-drawer:not([data-dragging]) { transition: transform .18s ease-out; }
 }

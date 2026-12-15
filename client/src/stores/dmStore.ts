@@ -1,4 +1,4 @@
-import { dmPages } from "./shared/messagePages";
+import { dmPages, olderPageFailure, type OlderPageResult } from "./shared/messagePages";
 import { create } from "zustand";
 import i18n from "../i18n";
 import * as dmApi from "../api/dm";
@@ -93,7 +93,7 @@ type DMCoreState = {
   selectDM: (channelId: string | null) => void;
   createOrGetChannel: (userId: string) => Promise<string | null>;
   fetchMessages: (channelId: string) => Promise<void>;
-  fetchOlderMessages: (channelId: string) => Promise<void>;
+  fetchOlderMessages: (channelId: string) => Promise<OlderPageResult>;
   /** Re-fetch the newest page and fold it in — recovers messages a dead socket never delivered */
   /** Only ids confirmed by the newest page, excluding older local scrollback. */
   resyncChannel: (channelId: string) => Promise<string[] | undefined>;
@@ -475,12 +475,12 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
 
   fetchOlderMessages: async (channelId) => {
     const messages = get().messagesByChannel[channelId];
-    if (!messages || messages.length === 0) return;
-    if (!get().hasMoreByChannel[channelId]) return;
+    if (!messages || messages.length === 0) return "skipped";
+    if (!get().hasMoreByChannel[channelId]) return "skipped";
     // Every scroll event near the top calls this. Without the guard each one refetched the same
     // page while the first was in flight: duplicates prepended, and an encrypted page decrypted
     // twice fails — a received message's ratchet key is spent on the first decrypt.
-    if (get().loadingMoreByChannel[channelId]) return;
+    if (get().loadingMoreByChannel[channelId]) return "skipped";
 
     set((state) => ({ loadingMoreByChannel: withFlag(state.loadingMoreByChannel, channelId, true) }));
     const read = dmPages.begin(channelId, "older");
@@ -488,29 +488,27 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       const generation = cacheGeneration;
       const beforeId = messages[0].id;
       const res = await dmApi.getDMMessages(channelId, beforeId, 50);
-      if (!read.pending() || generation !== cacheGeneration) return;
+      if (!read.pending() || generation !== cacheGeneration) return "skipped";
       if (!res.success || !res.data) {
-        if (res.httpStatus === 403 || res.httpStatus === 404) retireConversation(channelId);
-        return;
+        const sameCursor = get().messagesByChannel[channelId]?.[0]?.id === beforeId;
+        return olderPageFailure(res, sameCursor, () => retireConversation(channelId));
       }
       const data = res.data;
       const snapshot = await decryptDMMessages(data.messages, (id) => generation === cacheGeneration && read.unchanged(id));
 
       // The keys changed while this was in flight: the page was decrypted under the old ones, and
       // the refill that followed already holds what the conversation shows now.
-      if (!read.pending() || generation !== cacheGeneration) return;
+      if (!read.pending() || generation !== cacheGeneration) return "skipped";
       const decrypted = read.apply(snapshot);
 
-      set((state) => {
-        const held = state.messagesByChannel[channelId];
-        // The page continues the list it was requested from. Emptied or refetched meanwhile, the
-        // list no longer starts there, and prepending would throw or leave a hidden gap.
-        if (held?.[0]?.id !== beforeId) return state;
-        return {
-          messagesByChannel: { ...state.messagesByChannel, [channelId]: [...decrypted, ...held] },
-          hasMoreByChannel: { ...state.hasMoreByChannel, [channelId]: data.has_more },
-        };
-      });
+      // Only prepend to the same window. A refetch or deletion can change the cursor.
+      const held = get().messagesByChannel[channelId];
+      if (held?.[0]?.id !== beforeId) return "skipped";
+      set((state) => ({
+        messagesByChannel: { ...state.messagesByChannel, [channelId]: [...decrypted, ...held] },
+        hasMoreByChannel: { ...state.hasMoreByChannel, [channelId]: data.has_more },
+      }));
+      return "loaded";
     } finally {
       read.close();
       set((state) => ({ loadingMoreByChannel: withFlag(state.loadingMoreByChannel, channelId, false) }));

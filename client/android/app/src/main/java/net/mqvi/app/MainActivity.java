@@ -141,9 +141,8 @@ public class MainActivity extends BridgeActivity {
     }
 
     // The soft keyboard is tracked separately from the safe-area insets. adjustNothing means the
-    // window never resizes when the IME opens, so the web layer lifts itself against
-    // --keyboard-inset or the phone chat's compositor lift, and keyboardScroll.ts brings the
-    // focused field up from the `mqvikeyboard` events sent as the animation starts and ends.
+    // window never resizes. Phone chat reserves the target inset at the start. Other
+    // fields follow the intermediate frames while keyboardScroll.ts reveals the input.
     //
     // The callback sits on the root view and replaces the Keyboard plugin's: the plugin's root
     // callback is DISPATCH_MODE_STOP, and a STOP callback keeps the animation from every view
@@ -173,7 +172,7 @@ public class MainActivity extends BridgeActivity {
                     WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(root);
                     if (keyboardState.owns(animation) && insets != null) {
                         boolean showing = insets.isVisible(WindowInsetsCompat.Type.ime());
-                        emitKeyboardEvent(webView, showing ? "willShow" : "willHide", insets, animation.getDurationMillis());
+                        emitKeyboardEvent(webView, showing ? "willShow" : "willHide", insets, animation);
                     }
                     return bounds;
                 }
@@ -184,7 +183,7 @@ public class MainActivity extends BridgeActivity {
                     List<WindowInsetsAnimationCompat> runningAnimations
                 ) {
                     for (WindowInsetsAnimationCompat animation : runningAnimations) {
-                        if (!keyboardState.owns(animation)) continue;
+                        if (!keyboardState.needsProgress(animation)) continue;
                         int ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
                         int nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
                         emitKeyboardInset(webView, Math.max(0, ime - nav), false);
@@ -209,19 +208,27 @@ public class MainActivity extends BridgeActivity {
     }
 
     /** `height` is the whole keyboard from the screen's bottom edge, as keyboardScroll.ts expects. */
-    private void emitKeyboardEvent(WebView webView, String phase, WindowInsetsCompat insets, long durationMs) {
+    private void emitKeyboardEvent(WebView webView, String phase, WindowInsetsCompat insets,
+                                   WindowInsetsAnimationCompat animation) {
         float density = getResources().getDisplayMetrics().density;
-        float height = insets.isVisible(WindowInsetsCompat.Type.ime())
-            ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom / density
-            : 0f;
+        boolean visible = insets.isVisible(WindowInsetsCompat.Type.ime());
+        int ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+        int nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+        float height = visible ? ime / density : 0f;
+        float inset = KeyboardInsetState.bottomInset(visible, ime, nav) / density;
+        long durationMs = animation == null ? 0 : animation.getDurationMillis();
         String js = String.format(
             Locale.US,
-            "window.dispatchEvent(new CustomEvent('mqvikeyboard',{detail:{phase:'%s',height:%.1f,duration:%d}}));",
+            "window.dispatchEvent(new CustomEvent('mqvikeyboard',{cancelable:%b,detail:{phase:'%s',height:%.1f,inset:%.1f,duration:%d}}));",
+            animation != null,
             phase,
             height,
+            inset,
             durationMs
         );
-        webView.evaluateJavascript(js, null);
+        webView.evaluateJavascript(js, animation == null ? null : result -> {
+            if ("false".equals(result)) keyboardState.acknowledgeTarget(animation);
+        });
     }
 
     private void applyKeyboardInsets(WebView webView, WindowInsetsCompat insets) {
@@ -231,7 +238,7 @@ public class MainActivity extends BridgeActivity {
         int bottom = keyboardState.apply(visible, ime, nav);
         if (bottom == KeyboardInsetState.UNCHANGED) return;
         emitKeyboardInset(webView, bottom, true);
-        emitKeyboardEvent(webView, visible ? "didShow" : "didHide", insets, 0);
+        emitKeyboardEvent(webView, visible ? "didShow" : "didHide", insets, null);
     }
 
     // #root already reserves the navigation bar in --safe-area-inset-bottom.
@@ -242,12 +249,12 @@ public class MainActivity extends BridgeActivity {
             return;
         }
         lastKeyboardPx = rounded;
-        // Only a moving phone chat can consume progress. A resting frame always restores
-        // normal layout in the same JS task that removes the translation, even if the last
-        // animation frame had the very same height. No listener (including startup) is safe.
+        // Reconcile the real end value even after an interruption. Avoid another
+        // inherited style change when the chat already applied this exact inset.
         String js = String.format(
             Locale.US,
-            "if(window.dispatchEvent(new CustomEvent('mqvikeyboardframe',{detail:%1$.1f,cancelable:%2$b})))"
+            "if(window.dispatchEvent(new CustomEvent('mqvikeyboardframe',{detail:%1$.1f,cancelable:%2$b}))"
+                + "&&parseFloat(document.documentElement.style.getPropertyValue('--keyboard-inset'))!==%1$.1f)"
                 + "document.documentElement.style.setProperty('--keyboard-inset','%1$.1fpx');",
             rounded, !settled
         );

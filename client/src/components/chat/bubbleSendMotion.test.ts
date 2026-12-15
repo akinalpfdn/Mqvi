@@ -47,3 +47,41 @@ it.each(["input-area", "input-area phone-composer"])("moves only the composed te
     Reflect.deleteProperty(HTMLElement.prototype, "animate");
   }
 });
+
+it("lifts only rows that can enter the viewport and cancels them together on interruption", () => {
+  vi.useFakeTimers();
+  const chat = document.createElement("div");
+  chat.className = "chat-area";
+  chat.innerHTML = `
+    <div class="input-area"><div class="input-box"><textarea></textarea></div></div>
+    <div class="messages-scroll"><div class="bubble-stack">
+      <div data-side="in"></div><div data-side="in"></div><div data-side="in"></div>
+      <div data-side="out"><div class="msg-body"><div class="msg-text">send</div></div></div>
+    </div></div>`;
+  document.body.append(chat);
+  const stack = chat.querySelector<HTMLElement>(".bubble-stack")!;
+  const body = chat.querySelector<HTMLElement>(".msg-body")!;
+  const rows = Array.from(stack.children);
+  Object.defineProperty(body, "offsetWidth", { value: 90 });
+  Object.defineProperty(rows[3], "offsetHeight", { value: 40 });
+  vi.spyOn(chat.querySelector("textarea")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 200, 200, 44));
+  vi.spyOn(stack.parentElement!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 200, 80));
+  vi.spyOn(body, "getBoundingClientRect").mockReturnValue(new DOMRect(110, 140, 90, 40));
+  rows.forEach((row, i) => vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 20 + 40 * i, 200, 40)));
+  const cancel = vi.fn();
+  const animate = vi.fn(() => ({ cancel }));
+  Object.defineProperty(HTMLElement.prototype, "animate", { value: animate, configurable: true });
+  try {
+    const stop = animateBubbleSend(body, stack, vi.fn());
+    vi.advanceTimersToNextFrame();
+    expect(animate.mock.contexts).not.toContain(stack);
+    expect(animate.mock.contexts).not.toContain(rows[0]);
+    for (const row of rows.slice(1)) expect(animate.mock.contexts).toContain(row);
+    stop?.();
+    expect(cancel).toHaveBeenCalledTimes(4);
+    expect(body).not.toHaveAttribute("data-sending");
+    expect(chat.querySelector(".bubble-flight")).toBeNull();
+  } finally {
+    Reflect.deleteProperty(HTMLElement.prototype, "animate");
+  }
+});

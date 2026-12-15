@@ -86,6 +86,44 @@ describe("per-conversation loading", () => {
 });
 
 describe("older pages", () => {
+  it("distinguishes a channel HTTP failure from cancellation and releases the paging guard", async () => {
+    const held = [chMsg("m10", 10)];
+    useMessageStore.setState({ messagesByChannel: { c1: held }, hasMoreByChannel: { c1: true } });
+    messageApi.getMessages
+      .mockResolvedValueOnce({ success: false, httpStatus: 503 })
+      .mockResolvedValueOnce({ success: false, code: "UPLOAD_ABORTED" })
+      .mockResolvedValueOnce(page([chMsg("m1", 1)]));
+    const load = () => useMessageStore.getState().fetchOlderMessages("c1", "s1");
+    await expect(load()).resolves.toBe("failed");
+    expect(useMessageStore.getState().loadingMoreByChannel).toEqual({});
+    await expect(load()).resolves.toBe("skipped");
+    expect(useMessageStore.getState().messagesByChannel.c1).toBe(held);
+    await expect(load()).resolves.toBe("loaded");
+    expect(useMessageStore.getState().messagesByChannel.c1.map(m => m.id)).toEqual(["m1", "m10"]);
+  });
+
+  it("ignores a failed older DM request after the cursor is replaced", async () => {
+    useDMStore.setState({ messagesByChannel: { d1: [dmMsg("m10", 10)] }, hasMoreByChannel: { d1: true } });
+    const older = deferred<unknown>();
+    dmApi.getDMMessages.mockReturnValueOnce(older.promise);
+    const loading = useDMStore.getState().fetchOlderMessages("d1");
+    useDMStore.setState({ messagesByChannel: { d1: [dmMsg("m50", 50)] } });
+    older.resolve({ success: false, httpStatus: 500 });
+    await expect(loading).resolves.toBe("skipped");
+  });
+
+  it.each([403, 404])("still retires the conversation on %i after the oldest message changes", async (httpStatus) => {
+    useMessageStore.setState({ messagesByChannel: { c1: [chMsg("m10", 10)] }, hasMoreByChannel: { c1: true } });
+    const older = deferred<unknown>();
+    messageApi.getMessages.mockReturnValueOnce(older.promise);
+    const loading = useMessageStore.getState().fetchOlderMessages("c1", "s1");
+    useMessageStore.setState({ messagesByChannel: { c1: [chMsg("m11", 11)] } });
+    older.resolve({ success: false, httpStatus });
+    await expect(loading).resolves.toBe("skipped");
+    expect(useMessageStore.getState().messagesByChannel.c1).toBeUndefined();
+    expect(useMessageStore.getState().loadingMoreByChannel).toEqual({});
+  });
+
   it("should fetch a DM's older page once however many scroll events ask", async () => {
     useDMStore.setState({ messagesByChannel: { d1: [dmMsg("m10", 10)] }, hasMoreByChannel: { d1: true } });
     const older = deferred<unknown>();
@@ -93,7 +131,7 @@ describe("older pages", () => {
 
     const calls = [1, 2, 3].map(() => useDMStore.getState().fetchOlderMessages("d1"));
     older.resolve(page([dmMsg("m1", 1)]));
-    await Promise.all(calls);
+    expect(await Promise.all(calls)).toEqual(["loaded", "skipped", "skipped"]);
 
     expect(dmApi.getDMMessages).toHaveBeenCalledTimes(1);
     expect(useDMStore.getState().messagesByChannel["d1"].map((m) => m.id)).toEqual(["m1", "m10"]);
@@ -124,7 +162,7 @@ describe("older page against a changed conversation", () => {
     useMessageStore.getState().invalidateFetchCache();
     older.resolve(page([chMsg("m1", 1)], true));
 
-    await expect(loading).resolves.toBeUndefined();
+    await expect(loading).resolves.toBe("skipped");
     expect(useMessageStore.getState().messagesByChannel["c1"]).toBeUndefined();
   });
 

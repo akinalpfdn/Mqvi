@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { useChatContext } from "../../hooks/useChatContext";
+import { useChatContext, type ChatContextValue } from "../../hooks/useChatContext";
 import { BackPriority } from "../../utils/backStack";
 import { useBackHandler } from "../../hooks/useBackHandler";
 
-type Jump = { id: string; status: "loading" | "more" | "missing" | "found"; pages: number; before?: string };
+type Jump = { id: string; status: "loading" | "more" | "missing" | "failed" | "found"; pages: number; before?: string };
 type Position = { row?: HTMLElement; offset: number; top: number };
 type View = {
   enabled: boolean;
   list: RefObject<HTMLDivElement | null>;
   sticky: RefObject<boolean>;
   previousTop: RefObject<number>;
-  loadOlder: () => Promise<void>;
+  loadOlder: ChatContextValue["fetchOlderMessages"];
 };
 
 function position(list: HTMLElement): Position {
@@ -97,10 +97,10 @@ export function usePhoneReading({ enabled, list, sticky, previousTop, loadOlder 
       if (inFlight.current !== request) return;
       inFlight.current = null;
       setJump((current) => current !== request ? current : {
-        ...request, pages: request.pages + 1, before, status: failed ? "missing" : "loading",
+        ...request, pages: request.pages + 1, before, status: failed ? "failed" : "loading",
       });
     };
-    loadOlder().then(() => complete(false), () => complete(true));
+    loadOlder().then((result) => complete(result === "failed"), () => complete(true));
   });
   // Run after the list has compensated for the newly prepended page.
   useEffect(() => {
@@ -121,6 +121,7 @@ export function usePhoneReading({ enabled, list, sticky, previousTop, loadOlder 
       {jump && <div className="phone-reading-return">
         {jump.status === "loading" && <span role="status">{t("searching")}</span>}
         {jump.status === "missing" && <span role="status">{t("messageUnavailable")}</span>}
+        {jump.status === "failed" && <span role="status">{t("historyLoadFailed")}</span>}
         {jump.status === "more" && <button onClick={() => setJump({ id: jump.id, status: "loading", pages: 0 })}>
           {t("searchOlder")}
         </button>}

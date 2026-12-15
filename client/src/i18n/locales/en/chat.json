@@ -50,6 +50,7 @@
   "pinnedBy": "Pinned by {{user}}",
   "pinCount": "{{count}} pinned",
   "searchNotReady": "Search is not ready yet",
+  "historyLoadFailed": "Could not load earlier messages. Try again.",
   "searchFailed": "Search failed. Try again.",
   "messageUnavailable": "Message unavailable",
   "searchOlder": "Search further back",

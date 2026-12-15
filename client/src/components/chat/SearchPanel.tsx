@@ -61,7 +61,14 @@ export default function SearchPanel({ channelId, serverId, initialQuery, onClose
         return;
       }
       previous = before;
-      await state().fetchOlderMessages(channelId, server ?? undefined);
+      const result = await state().fetchOlderMessages(channelId, server ?? undefined).catch(() => "failed");
+      if (result === "failed") {
+        if (current === jump.current && owner === useAuthStore.getState().user?.id) {
+          useToastStore.getState().addToast("error", t("historyLoadFailed"));
+        }
+        return;
+      }
+      if (result === "skipped") return;
     }
   }
 

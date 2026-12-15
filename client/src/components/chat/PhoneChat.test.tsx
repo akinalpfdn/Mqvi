@@ -11,6 +11,7 @@ import { resetUserState } from "../../stores/shared/resetUserState";
 import { usePhoneReply } from "../../hooks/usePhoneReply";
 import { useMessageStore } from "../../stores/messageStore";
 import { useUIStore } from "../../stores/uiStore";
+import { useToastStore } from "../../stores/toastStore";
 import { resetOutbox, useOutboxStore } from "../../stores/outboxStore";
 import type { DMMessage, User } from "../../types";
 import MessageList from "./MessageList";
@@ -20,9 +21,11 @@ import * as fileEncryption from "../../crypto/fileEncryption";
 import { searchGifs, trendingGifs } from "../../api/gif";
 import VoiceChatPanel from "../voice/VoiceChatPanel";
 import * as voiceApi from "../../api/voiceMessages";
+import * as dmApi from "../../api/dm";
 import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { handleBack } from "../../utils/backStack";
+import * as platform from "../../utils/constants";
 import { initKeyboardScroll } from "../../utils/keyboardScroll";
 
 const badgeRender = vi.hoisted(() => vi.fn(() => []));
@@ -558,12 +561,37 @@ describe("phone conversation", () => {
     }
   });
 
+  it.each(["Attach file", "Emoji"])("on Android only the %s drawer slides when dismissed", (button) => {
+    vi.spyOn(platform, "getCapacitorPlatform").mockReturnValue("android");
+    render(<div className="chat-area">{chat([], {}, true)}</div>);
+    fireEvent.click(screen.getByTitle(button));
+    const drawer = document.querySelector<HTMLElement>(".phone-picker-drawer")!;
+    const slot = document.querySelector<HTMLElement>(".phone-picker-slot")!;
+    expect(slot).toHaveAttribute("data-snap");
+    expect(drawer).toHaveAttribute("data-enter");
+    Object.defineProperty(slot, "offsetHeight", { value: 300 });
+    const slide = { onfinish: null as (() => void) | null, cancel: vi.fn() };
+    const play = vi.fn().mockReturnValue(slide);
+    Object.defineProperty(drawer, "animate", { value: play });
+    animate.mockClear();
+    fireEvent.click(document.body);
+    expect(play).toHaveBeenCalledOnce();
+    expect(slot.style.display).toBe("none");
+    expect(animate.mock.contexts).not.toContain(document.querySelector(".phone-composer"));
+    expect(animate.mock.contexts).not.toContain(document.querySelector(".phone-bubbles"));
+    act(() => slide.onfinish!());
+    expect(document.querySelector(".phone-picker-slot, .phone-picker-drawer")).toBeNull();
+  });
+
   it("exchanges the Android keyboard for the picker, keeps the caret and reuses the measured inset", async () => {
     vi.useFakeTimers();
+    vi.spyOn(platform, "getCapacitorPlatform").mockReturnValue("android");
     const stop = await initKeyboardScroll("android");
     const root = document.documentElement;
     const signal = (phase: string, height: number) => act(() => {
-      window.dispatchEvent(new CustomEvent("mqvikeyboard", { detail: { phase, height, duration: 0 } }));
+      window.dispatchEvent(new CustomEvent("mqvikeyboard", {
+        cancelable: phase.startsWith("will"), detail: { phase, height, inset: Math.max(0, height - 24), duration: 550 },
+      }));
     });
     try {
       render(chat([], {}, true));
@@ -571,14 +599,15 @@ describe("phone conversation", () => {
       field.focus();
       fireEvent.change(field, { target: { value: "ab" } });
       field.setSelectionRange(1, 1);
-      root.style.setProperty("--keyboard-inset", "296px");
+      signal("willShow", 320);
       signal("didShow", 320);
       fireEvent.click(screen.getByTitle("Emoji"));
       const slot = document.querySelector<HTMLElement>(".phone-picker-slot")!;
       expect(field).not.toHaveFocus();
       expect(slot.style.getPropertyValue("--picker-height")).toBe("296px");
       expect(slot).not.toHaveAttribute("data-enter");
-      root.style.setProperty("--keyboard-inset", "0px");
+      signal("willHide", 0);
+      expect(root.style.getPropertyValue("--keyboard-inset")).toBe("0px");
       signal("didHide", 0);
       for (let i = 0; i < 2; i++) {
         fireEvent.click(screen.getByText("Choose emoji"));
@@ -589,8 +618,15 @@ describe("phone conversation", () => {
       fireEvent.click(screen.getByTitle("Show keyboard"));
       expect(field).toHaveFocus();
       expect(slot).toHaveAttribute("data-mode", "return");
+      signal("willShow", 320);
+      expect(root.style.getPropertyValue("--keyboard-inset")).toBe("296px");
+      const queued = new CustomEvent("mqvikeyboardframe", { detail: 25, cancelable: true });
+      expect(window.dispatchEvent(queued)).toBe(false);
+      act(() => vi.advanceTimersByTime(500));
+      expect(slot).toBeInTheDocument();
       signal("didShow", 320);
       expect(slot).not.toBeInTheDocument();
+      signal("willHide", 0);
       signal("didHide", 0);
       fireEvent.click(screen.getByTitle("Attach file"));
       expect(document.querySelector<HTMLElement>(".phone-picker-slot")!.style.getPropertyValue("--picker-height")).toBe("296px");
@@ -627,7 +663,7 @@ describe("phone conversation", () => {
   it("loads an older quote, highlights it and returns relative to the held row after prepend", async () => {
     const held = message("held");
     let complete: () => void;
-    const fetchOlderMessages = vi.fn(() => new Promise<void>((resolve) => { complete = resolve; }));
+    const fetchOlderMessages = vi.fn(() => new Promise<"loaded">((resolve) => { complete = () => resolve("loaded"); }));
     const opts = { channelId: "quote", hasMore: true, fetchOlderMessages };
     const { rerender } = render(chat([held], opts));
     const list = document.querySelector<HTMLElement>(".messages-scroll")!;
@@ -650,8 +686,17 @@ describe("phone conversation", () => {
     expect(screen.queryByText("Return to previous position")).toBeNull();
   });
 
+  it("distinguishes a failed quote lookup from a missing message and lets the reader return", async () => {
+    const fetchOlderMessages = vi.fn().mockResolvedValue("failed");
+    render(chat([message("held")], { channelId: "failed-quote", hasMore: true, fetchOlderMessages, scrollToMessageId: "older" }));
+    expect(await screen.findByText("Could not load earlier messages. Try again.")).toBeInTheDocument();
+    expect(fetchOlderMessages).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByText("Return to previous position"));
+    expect(screen.queryByText("Could not load earlier messages. Try again.")).toBeNull();
+  });
+
   it("stops on stalled history, and never opens a blocked target automatically", async () => {
-    const fetchOlderMessages = vi.fn().mockResolvedValue(undefined);
+    const fetchOlderMessages = vi.fn().mockResolvedValue("loaded");
     const opts = { channelId: "missing", hasMore: true, fetchOlderMessages };
     const { rerender } = render(chat([message("held")], { ...opts, scrollToMessageId: "gone" }));
     expect(await screen.findByText("Message unavailable")).toBeInTheDocument();
@@ -666,7 +711,7 @@ describe("phone conversation", () => {
 
   it("does not jump when a cancelled history request completes", async () => {
     let complete: () => void;
-    const fetchOlderMessages = vi.fn(() => new Promise<void>((resolve) => { complete = resolve; }));
+    const fetchOlderMessages = vi.fn(() => new Promise<"loaded">((resolve) => { complete = () => resolve("loaded"); }));
     const held = message("held");
     const { rerender } = render(chat([held], { hasMore: true, fetchOlderMessages, scrollToMessageId: "target" }));
     fireEvent.click(screen.getByText("Cancel"));
@@ -732,6 +777,124 @@ describe("phone conversation", () => {
   });
 });
 
+describe("paging chat history", () => {
+  it("reports a resolved network failure from the DM store once and permits retry", async () => {
+    const held = message("held");
+    const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+    const api = vi.spyOn(dmApi, "getDMMessages")
+      .mockResolvedValueOnce({ success: false, httpStatus: 0 })
+      .mockResolvedValueOnce({ success: true, data: { messages: [], has_more: false } });
+    useDMStore.setState({ messagesByChannel: { d: [held] }, hasMoreByChannel: { d: true } });
+    const view = render(chat([held], { hasMore: true, fetchOlderMessages: () => useDMStore.getState().fetchOlderMessages("d") }));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    await act(async () => { fireEvent.scroll(list, { target: { scrollTop: 60 } }); });
+    expect(toast).toHaveBeenCalledWith("error", "Could not load earlier messages. Try again.");
+    expect(list.scrollTop).toBe(60);
+    await act(async () => { fireEvent.scroll(list, { target: { scrollTop: 40 } }); });
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(toast).toHaveBeenCalledOnce();
+    expect(useDMStore.getState().hasMoreByChannel.d).toBe(false);
+  });
+
+  function page(mode: ChatContextValue["mode"], electron: boolean) {
+    if (electron) vi.stubGlobal("electronAPI", { platform: "darwin" });
+    useUIStore.setState({ singleConversation: false });
+    let finish!: () => void;
+    let rejectPage!: (error: Error) => void;
+    const fetchOlderMessages = vi.fn(() => new Promise<"loaded">((resolve, reject) => {
+      finish = () => resolve("loaded");
+      rejectPage = reject;
+    }));
+    const props = { channelId: "paging-" + mode, mode, hasMore: true, fetchOlderMessages };
+    const held = message("held");
+    const view = render(chat([held], props));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    let offset = 16;
+    let height = 1300;
+    Object.defineProperties(list, { scrollHeight: { get: () => height }, clientHeight: { value: 400 } });
+    Object.defineProperty(document.getElementById("msg-held")!, "offsetTop", { get: () => offset });
+    const scroll = (scrollTop: number) => fireEvent.scroll(list, { target: { scrollTop } });
+    scroll(900);
+    scroll(62);
+    view.rerender(chat([held], { ...props, isLoadingMore: true }));
+    return {
+      list, scroll, fetchOlderMessages,
+      async reject(replaced = false) {
+        if (!replaced) view.rerender(chat([held], props));
+        await act(async () => rejectPage(new Error("Request failed")));
+      },
+      replace() {
+        view.rerender(chat([message("other")], { ...props, channelId: "other-chat" }));
+        return view.container.querySelector<HTMLElement>(".messages-scroll")!;
+      },
+      async resolve() {
+        await act(async () => finish());
+      },
+      arrive() {
+        height += 93;
+        view.rerender(chat([held, message("incoming")], { ...props, isLoadingMore: true }));
+      },
+      async complete(prepend: number) {
+        offset += prepend;
+        height += prepend;
+        const rows = prepend ? [message("older"), held, message("incoming")] : [held];
+        view.rerender(chat(rows, props));
+        await act(async () => finish());
+      },
+    };
+  }
+
+  it.each(["dm", "channel", "voice"] as const)("keeps the %s reading offset through an overlapping arrival", async (mode) => {
+    const request = page(mode, true);
+    request.arrive();
+    await request.complete(387);
+    expect(request.list.scrollTop).toBe(62 + 387);
+    expect(request.fetchOlderMessages).toHaveBeenCalledOnce();
+  });
+
+  it("respects continued scrolling while a web history page is pending", async () => {
+    const request = page("channel", false);
+    request.scroll(186);
+    request.arrive();
+    await request.complete(277);
+    expect(request.list.scrollTop).toBe(186 + 277);
+  });
+
+  it("leaves the viewport untouched on an empty or failed page and permits retry", async () => {
+    const request = page("dm", true);
+    await request.complete(0);
+    expect(request.list.scrollTop).toBe(62);
+    expect(request.fetchOlderMessages).toHaveBeenCalledOnce();
+    request.scroll(46);
+    expect(request.fetchOlderMessages).toHaveBeenCalledTimes(2);
+    await request.resolve();
+  });
+
+  it("reports a rejected request without changing the reading position", async () => {
+    const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+    const request = page("dm", true);
+    await request.reject();
+    expect(toast).toHaveBeenCalledWith("error", "Could not load earlier messages. Try again.");
+    expect(request.list.scrollTop).toBe(62);
+  });
+
+  it("ignores a late response after another conversation takes over", async () => {
+    const request = page("channel", true);
+    const replacement = request.replace();
+    replacement.scrollTop = 111;
+    await request.resolve();
+    expect(replacement.scrollTop).toBe(111);
+  });
+
+  it("keeps a late paging error out of the next conversation", async () => {
+    const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+    const request = page("channel", true);
+    request.replace();
+    await request.reject(true);
+    expect(toast).not.toHaveBeenCalled();
+  });
+});
+
 describe("Electron message bubbles", () => {
   beforeEach(() => {
     // Even the narrow-window media query above must not switch a mouse to long press.
@@ -754,6 +917,169 @@ describe("Electron message bubbles", () => {
     expect(count()).toBe(history.length);
     expect(document.getElementById("msg-held-67")).toBe(latest);
     expect(animate).not.toHaveBeenCalled();
+  });
+
+  it.each(["dm", "channel"] as const)("sizes the first %s batch for tall previews and keeps the tail mounted", (mode) => {
+    vi.useFakeTimers();
+    const history = Array.from({ length: 48 }, (_, i) => message("photo-" + i));
+    const initial = (width?: number, height?: number) => {
+      const rows = history.map((row) => ({
+        ...row, content: "", attachments: [{
+          id: row.id, filename: "photo.jpg", file_url: "/photo.jpg", file_size: 400,
+          mime_type: "image/jpeg", thumb_width: width, thumb_height: height,
+        }],
+      }));
+      const view = render(chat(rows, { mode, channelId: "photos" }));
+      const count = () => view.container.querySelectorAll(".msg-row").length;
+      const size = count();
+      const tail = document.getElementById("msg-photo-47");
+      expect(tail).toBeInTheDocument();
+      for (let i = 0; i < 3; i++) act(() => vi.advanceTimersToNextFrame());
+      expect(count()).toBe(history.length);
+      expect(document.getElementById("msg-photo-47")).toBe(tail);
+      view.unmount();
+      return size;
+    };
+    const unknown = initial();
+    expect(initial(1200, 40)).toBe(unknown);
+    expect(initial(480, 320)).toBeLessThan(unknown);
+  });
+
+  function saveMidpoint(mode: "dm" | "channel", channelId: string, rowHeight = 50, index = 80) {
+    vi.useFakeTimers();
+    const history = Array.from({ length: 160 }, (_, i) => message("mid-" + i));
+    const props = { mode, channelId };
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return Math.round((this.querySelector(".bubble-stack")?.childElementCount ?? 0) * rowHeight);
+    });
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+      return this.parentElement ? Math.round(Array.from(this.parentElement.children).indexOf(this) * rowHeight) : 0;
+    });
+    const first = render(chat(history, props));
+    for (let i = 0; i < 10; i++) act(() => vi.advanceTimersToNextFrame());
+    const list = first.container.querySelector<HTMLElement>(".messages-scroll")!;
+    fireEvent.scroll(list, { target: { scrollTop: list.scrollHeight - list.clientHeight } });
+    fireEvent.scroll(list, { target: { scrollTop: Math.round(index * rowHeight) + 17 } });
+    first.unmount();
+    return { history, props };
+  }
+
+  it.each(["dm", "channel"] as const)("rechecks the %s top edge once after filling below the reader", (mode) => {
+    const { history, props } = saveMidpoint(mode, "early-top", 50, 5);
+    const fetchOlderMessages = vi.fn().mockResolvedValue("loaded");
+    const view = render(chat(history, { ...props, hasMore: true, fetchOlderMessages }));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    expect(document.getElementById("msg-mid-0")).toBeInTheDocument();
+    expect(document.getElementById("msg-mid-159")).toBeNull();
+    fireEvent.scroll(list, { target: { scrollTop: 40 } });
+    fireEvent.scroll(list, { target: { scrollTop: 0 } });
+    expect(fetchOlderMessages).not.toHaveBeenCalled();
+    for (let i = 0; i < 10; i++) act(() => vi.advanceTimersToNextFrame());
+    expect(document.getElementById("msg-mid-159")).toBeInTheDocument();
+    expect(fetchOlderMessages).toHaveBeenCalledOnce();
+    view.rerender(chat(history, { ...props, hasMore: true, fetchOlderMessages }));
+    expect(fetchOlderMessages).toHaveBeenCalledOnce();
+  });
+
+  it("drops a deferred page request if the reader moves away before staging ends", () => {
+    const { history, props } = saveMidpoint("dm", "away", 50, 5);
+    const fetchOlderMessages = vi.fn();
+    const view = render(chat(history, { ...props, hasMore: true, fetchOlderMessages }));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    fireEvent.scroll(list, { target: { scrollTop: 0 } });
+    fireEvent.scroll(list, { target: { scrollTop: 350 } });
+    for (let i = 0; i < 10; i++) act(() => vi.advanceTimersToNextFrame());
+    expect(fetchOlderMessages).not.toHaveBeenCalled();
+  });
+
+  it("does not page when an explicit jump ends staging at the top", () => {
+    const { history, props } = saveMidpoint("channel", "jump-top", 50, 5);
+    const fetchOlderMessages = vi.fn();
+    const opts = { ...props, hasMore: true, fetchOlderMessages };
+    const view = render(chat(history, opts));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    fireEvent.scroll(list, { target: { scrollTop: 0 } });
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    try {
+      view.rerender(chat(history, { ...opts, scrollToMessageId: "mid-150" }));
+      expect(document.getElementById("msg-mid-150")).toHaveClass("msg-highlight");
+      view.rerender(chat(history, opts));
+      expect(fetchOlderMessages).not.toHaveBeenCalled();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  it.each(["dm", "channel"] as const)("resumes %s around the held row before filling both sides", (mode) => {
+    const { history, props } = saveMidpoint(mode, "resume");
+    const view = render(chat([message("older"), ...history, message("newer")], props));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    const held = document.getElementById("msg-mid-80")!;
+    expect(held).toBeInTheDocument();
+    expect(document.getElementById("msg-older")).toBeNull();
+    expect(document.getElementById("msg-newer")).toBeNull();
+    for (let i = 0; i < 12; i++) {
+      expect(held.offsetTop - list.scrollTop).toBe(-17);
+      act(() => vi.advanceTimersToNextFrame());
+    }
+    expect(list.scrollTop).toBe(4067);
+    expect(document.getElementById("msg-mid-80")).toBe(held);
+    expect(list.querySelectorAll(".msg-row")).toHaveLength(162);
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("does not accumulate rounded pixel errors as both edges expand", () => {
+    const { history, props } = saveMidpoint("dm", "fractional", 50.43);
+    const view = render(chat(history, props));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    const held = document.getElementById("msg-mid-80")!;
+    for (let i = 0; i < 10; i++) {
+      act(() => vi.advanceTimersToNextFrame());
+      expect(held.offsetTop - list.scrollTop).toBe(-17);
+    }
+  });
+
+  it("retains the reader through another switch during staging and a live arrival", () => {
+    const { history, props } = saveMidpoint("dm", "rapid");
+    const view = render(chat(history, props));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    act(() => vi.advanceTimersToNextFrame());
+    const row = document.getElementById("msg-mid-76")!;
+    fireEvent.scroll(list, { target: { scrollTop: row.offsetTop + 11 } });
+    view.unmount();
+    const next = render(chat(history, props));
+    const held = document.getElementById("msg-mid-76")!;
+    const current = next.container.querySelector<HTMLElement>(".messages-scroll")!;
+    next.rerender(chat([...history, message("arrival")], props));
+    expect(held.offsetTop - current.scrollTop).toBe(-11);
+    for (let i = 0; i < 12; i++) act(() => vi.advanceTimersToNextFrame());
+    expect(held.offsetTop - current.scrollTop).toBe(-11);
+    expect(document.getElementById("msg-arrival")).toBeInTheDocument();
+  });
+
+  it("falls back to the saved top when the held message was removed or blocked", () => {
+    const { history, props } = saveMidpoint("channel", "missing");
+    const removed = render(chat(history.filter((m) => m.id !== "mid-80"), props));
+    expect(removed.container.querySelector(".messages-scroll")?.scrollTop).toBe(4017);
+    removed.unmount();
+    useBlockStore.setState({ blockedUserIds: ["blocked"] });
+    const blocked = render(chat(history.map((m) => m.id === "mid-80" ? { ...m, user_id: "blocked" } : m), props));
+    expect(blocked.container.querySelector(".messages-scroll")?.scrollTop).toBe(4017);
+    expect(document.getElementById("msg-mid-80")).toBeNull();
+  });
+
+  it("reveals the real tail on a local send during a mid-history restore", () => {
+    const { history, props } = saveMidpoint("dm", "sending");
+    const view = render(chat(history, props));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    act(() => useOutboxStore.getState().add({
+      nonce: "sent-now", kind: "dm", conversationId: props.channelId, content: "new", files: [], attachments: [],
+      replyToId: null, referencedMessage: null, createdAt: time, status: "sending", failure: null,
+    }));
+    expect(list.querySelector(".bubble-stack")?.lastElementChild?.id).toBe("msg-pending-sent-now");
+    expect(list.scrollTop).toBe(list.scrollHeight);
   });
 
   it("keeps a saved reading position and exposes an older search target immediately", () => {
@@ -1027,6 +1353,43 @@ it("does not rerender held message bodies when a message is appended", () => {
   view.rerender(chat([], { ...value, messages: [first, message("two")] }));
   expect(screen.getByText("two")).toBeInTheDocument();
   expect(badgeRender).toHaveBeenCalledTimes(1);
+});
+
+it("reuses held dates while the latest message is edited and reacted to", () => {
+  const readDate = vi.fn(() => time);
+  const held = Object.defineProperty(message("held"), "created_at", { get: readDate });
+  const last = message("last");
+  const value = chatValue([held, last]);
+  const view = render(chat([], value));
+  readDate.mockClear();
+  badgeRender.mockClear();
+  const edited = { ...last, content: "updated", edited_at: time };
+  view.rerender(chat([], { ...value, messages: [held, edited] }));
+  expect(screen.getByText("updated")).toBeInTheDocument();
+  const reacted = { ...edited, reactions: [{ emoji: "👍", count: 1, users: [me.id] }] };
+  view.rerender(chat([], { ...value, messages: [held, reacted] }));
+  expect(document.querySelector("#msg-last .msg-reaction-btn")).toHaveAttribute("aria-pressed", "true");
+  expect(badgeRender).toHaveBeenCalledTimes(2);
+  expect(readDate).not.toHaveBeenCalled();
+});
+
+it("updates held neighbours and date headings as a group splits and rejoins", () => {
+  const a = message("a");
+  const b = message("b");
+  const value = chatValue([a, b], { mode: "channel" });
+  const view = render(chat([], value));
+  const first = document.getElementById("msg-a");
+  const second = document.getElementById("msg-b");
+  expect(first).toHaveAttribute("data-joined");
+  expect(second?.querySelector(".msg-name")).toBeNull();
+  view.rerender(chat([], { ...value, messages: [a, message("reply", { reply_to_id: "a" }), b] }));
+  expect(first).not.toHaveAttribute("data-joined");
+  expect(second?.querySelector(".msg-name")).toHaveTextContent("Mert");
+  view.rerender(chat([], { ...value, messages: [b] }));
+  expect(second?.querySelector(".bubble-date")).toBeInTheDocument();
+  view.rerender(chat([], value));
+  expect(document.getElementById("msg-a")).toHaveAttribute("data-joined");
+  expect(second?.querySelector(".bubble-date, .msg-name")).toBeNull();
 });
 
 it("expires desktop highlights after the jump request is consumed", () => {

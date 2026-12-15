@@ -1,7 +1,20 @@
-import type { DMMessage, Message, ReactionGroup } from "../../types";
+import { UPLOAD_ABORTED } from "../../api/client";
+import type { APIResponse, DMMessage, Message, ReactionGroup } from "../../types";
 import { keepClientNonce, mergeLatestPage } from "../../utils/messageSync";
 import { snapshots } from "./snapshots";
 import { deleteMessageFromRecord, updateMessageInRecord, updateReactionInRecord } from "./messageUtils";
+
+export type OlderPageResult = "loaded" | "skipped" | "failed";
+
+// A cancelled request or a retired conversation must not invite the reader to retry.
+export function olderPageFailure(response: APIResponse, sameCursor: boolean, retire: () => void): OlderPageResult {
+  // Access applies to the whole conversation even if its oldest message changed.
+  if (response.httpStatus === 403 || response.httpStatus === 404) {
+    retire();
+    return "skipped";
+  }
+  return sameCursor && response.code !== UPLOAD_ABORTED ? "failed" : "skipped";
+}
 
 function messagePages<T extends Message | DMMessage>() {
   const reads = snapshots<T[]>();

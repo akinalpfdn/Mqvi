@@ -1,5 +1,5 @@
 import { updateDraftReply } from "./shared/draftReply";
-import { channelPages } from "./shared/messagePages";
+import { channelPages, olderPageFailure, type OlderPageResult } from "./shared/messagePages";
 /**
  * Message Store — Channel message state management.
  */
@@ -68,7 +68,7 @@ type MessageState = {
 
   // ─── Actions ───
   fetchMessages: (channelId: string, serverId?: string) => Promise<void>;
-  fetchOlderMessages: (channelId: string, serverId?: string) => Promise<void>;
+  fetchOlderMessages: (channelId: string, serverId?: string) => Promise<OlderPageResult>;
   /**
    * Re-fetch the newest page and fold it in — recovers messages a dead socket never delivered.
    * `markRead` must be false for a tab the user is not looking at, or reconnecting clears the
@@ -416,12 +416,12 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
   fetchOlderMessages: async (channelId, explicitServerId?) => {
     const messages = get().messagesByChannel[channelId];
-    if (!messages || messages.length === 0) return;
-    if (!get().hasMoreByChannel[channelId]) return;
-    if (get().loadingMoreByChannel[channelId]) return;
+    if (!messages || messages.length === 0) return "skipped";
+    if (!get().hasMoreByChannel[channelId]) return "skipped";
+    if (get().loadingMoreByChannel[channelId]) return "skipped";
 
     const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
-    if (!serverId) return;
+    if (!serverId) return "skipped";
 
     set((state) => ({ loadingMoreByChannel: withFlag(state.loadingMoreByChannel, channelId, true) }));
     const read = channelPages.begin(channelId, "older");
@@ -429,29 +429,27 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       const generation = cacheGeneration;
       const beforeId = messages[0].id;
       const res = await messageApi.getMessages(serverId, channelId, beforeId, DEFAULT_MESSAGE_LIMIT);
-      if (!read.pending() || generation !== cacheGeneration) return;
+      if (!read.pending() || generation !== cacheGeneration) return "skipped";
       if (!res.success || !res.data) {
-        if (res.httpStatus === 403 || res.httpStatus === 404) retireConversation(channelId);
-        return;
+        const sameCursor = get().messagesByChannel[channelId]?.[0]?.id === beforeId;
+        return olderPageFailure(res, sameCursor, () => retireConversation(channelId));
       }
       const data = res.data;
       const snapshot = await decryptChannelMessages(data.messages ?? [], (id) => generation === cacheGeneration && read.unchanged(id));
 
       // The keys changed while this was in flight: the page was decrypted under the old ones, and
       // the refill that followed already holds what the conversation shows now.
-      if (!read.pending() || generation !== cacheGeneration) return;
+      if (!read.pending() || generation !== cacheGeneration) return "skipped";
       const decrypted = read.apply(snapshot);
 
-      set((state) => {
-        const held = state.messagesByChannel[channelId];
-        // The page continues the list it was requested from. Emptied or refetched meanwhile, the
-        // list no longer starts there, and prepending would throw or leave a hidden gap.
-        if (held?.[0]?.id !== beforeId) return state;
-        return {
-          messagesByChannel: { ...state.messagesByChannel, [channelId]: [...decrypted, ...held] },
-          hasMoreByChannel: { ...state.hasMoreByChannel, [channelId]: data.has_more },
-        };
-      });
+      // Only prepend to the same window. A refetch or deletion can change the cursor.
+      const held = get().messagesByChannel[channelId];
+      if (held?.[0]?.id !== beforeId) return "skipped";
+      set((state) => ({
+        messagesByChannel: { ...state.messagesByChannel, [channelId]: [...decrypted, ...held] },
+        hasMoreByChannel: { ...state.hasMoreByChannel, [channelId]: data.has_more },
+      }));
+      return "loaded";
     } finally {
       read.close();
       set((state) => ({ loadingMoreByChannel: withFlag(state.loadingMoreByChannel, channelId, false) }));

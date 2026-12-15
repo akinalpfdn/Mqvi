@@ -9,6 +9,23 @@ import org.junit.Test;
 public class KeyboardInsetStateTest {
     private final KeyboardInsetState<Object> state = new KeyboardInsetState<>();
 
+    @Test public void acknowledgedTargetSkipsOnlyItsOwnProgressAndStillAppliesTheRealEnd() {
+        Object show = new Object(), hide = new Object();
+        state.prepare(show);
+        assertTrue(state.needsProgress(show));
+        state.acknowledgeTarget(show);
+        assertFalse(state.needsProgress(show));
+        assertTrue(state.finish(show));
+        assertEquals(982, state.apply(true, 1027, 45));
+
+        state.prepare(hide);
+        state.acknowledgeTarget(show);
+        assertTrue(state.needsProgress(hide));
+        assertFalse(state.needsProgress(show));
+        assertTrue(state.finish(hide));
+        assertEquals(0, state.apply(false, 1027, 45));
+    }
+
     @Test public void nonAnimatedHideClearsTheLastShownHeight() {
         Object show = new Object();
         state.prepare(show);

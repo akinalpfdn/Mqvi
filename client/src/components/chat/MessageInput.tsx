@@ -660,7 +660,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
         </span>
       )}
       {pickerProps && <>
-        <div ref={dock.slot} className="phone-picker-slot" {...pickerProps} aria-hidden="true" />
+        <div ref={dock.slot} className="phone-picker-slot" {...pickerProps} data-snap={dock.snap || undefined} aria-hidden="true" />
         {createPortal(
           <div
             ref={dock.sheet}
