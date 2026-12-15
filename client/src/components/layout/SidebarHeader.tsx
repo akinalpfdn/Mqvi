@@ -9,7 +9,7 @@ import { useMobileStore } from "../../stores/mobileStore";
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import { publicAsset } from "../../utils/constants";
 
-function SidebarHeader() {
+function SidebarHeader({ onCollapse }: { onCollapse: () => void }) {
   const { t } = useTranslation("common");
   const collapseSidebar = useSidebarStore((s) => s.collapseSidebar);
   const toggleQuickSwitcher = useUIStore((s) => s.toggleQuickSwitcher);
@@ -39,7 +39,7 @@ function SidebarHeader() {
         {/* Collapse sidebar (mobile: closes drawer) */}
         <button
           className="sb-header-btn"
-          onClick={isMobile ? closeLeftDrawer : collapseSidebar}
+          onClick={isMobile ? closeLeftDrawer : () => { onCollapse(); collapseSidebar(); }}
           title={isMobile ? t("closeSidebar") : t("collapseSidebar")}
           aria-label={isMobile ? t("closeSidebar") : t("collapseSidebar")}
         >

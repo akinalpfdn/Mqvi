@@ -10,6 +10,7 @@ import { useResizeHandle } from "../../hooks/useResizeHandle";
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import SidebarTabs from "./SidebarTabs";
 import { useSwipePager } from "../../hooks/useSwipePager";
+import { usePanelSpring } from "./usePanelSpring";
 import { navigationSlide } from "./useNavigationMotion";
 import { sidebarRoots, type SidebarRoot } from "./sidebarNavigation";
 import SidebarHeader from "./SidebarHeader";
@@ -49,6 +50,15 @@ function Sidebar({
 }: SidebarProps) {
   const isExpanded = useSidebarStore((s) => s.isExpanded && !s.isFocusCollapsed);
   const isMobile = useIsMobile();
+  const { width, handleMouseDown, isDragging } = useResizeHandle({
+    initialWidth: SIDEBAR_DEFAULT,
+    minWidth: SIDEBAR_MIN,
+    maxWidth: SIDEBAR_MAX,
+    direction: "right",
+    storageKey: "mqvi_sidebar_width",
+  });
+
+  const { panel: surfaceRef, compact: compactRef, playing, start } = usePanelSpring<HTMLDivElement>("sidebar", isExpanded, !isMobile && !isDragging);
   const [section, setSection] = useState(initialSection);
   const prefix = useId();
   const panel = useRef<HTMLDivElement>(null);
@@ -63,14 +73,6 @@ function Sidebar({
   useLayoutEffect(() => {
     if (panel.current) panel.current.scrollTop = scrollPositions.current[section];
   }, [section, isExpanded, isMobile]);
-
-  const { width, handleMouseDown, isDragging } = useResizeHandle({
-    initialWidth: SIDEBAR_DEFAULT,
-    minWidth: SIDEBAR_MIN,
-    maxWidth: SIDEBAR_MAX,
-    direction: "right",
-    storageKey: "mqvi_sidebar_width",
-  });
 
   function renderPages(pages: Record<SidebarRoot, ReactNode>) {
     return (
@@ -92,15 +94,10 @@ function Sidebar({
     );
   }
 
-  // Always expanded on mobile (inside drawer)
-  if (!isExpanded && !isMobile) {
-    return <CollapsedSidebar onShowServer={() => setSection("servers")} />;
-  }
-
-  return (
-    <div className="sidebar" style={{ width }}>
+  const expanded = (
+    <div className="sidebar" style={{ width }} ref={surfaceRef} inert={!isExpanded && !isMobile}>
       <div className="sb-main app-panel">
-        <SidebarHeader />
+        <SidebarHeader onCollapse={start} />
         {isMobile ? <ChannelTree onJoinVoice={onJoinVoice} /> : (
           <>
             <SidebarTabs active={section} select={(next) => select(next, navigationSlide)} prefix={prefix} />
@@ -122,6 +119,17 @@ function Sidebar({
         className={`resize-handle resize-handle-v${isDragging ? " active" : ""}`}
         onMouseDown={handleMouseDown}
       />
+    </div>
+  );
+
+  if (isMobile) return expanded;
+  return (
+    <div className="sidebar-frame">
+      {(isExpanded || playing) && expanded}
+      {(!isExpanded || playing) && (
+        <CollapsedSidebar railRef={compactRef} inert={isExpanded} onExpand={start}
+          onShowServer={() => setSection("servers")} />
+      )}
     </div>
   );
 }

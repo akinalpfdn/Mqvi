@@ -14,6 +14,8 @@ import FriendsView from "../friends/FriendsView";
 import type { DMChannelWithUser, FriendshipWithUser, Server, User } from "../../types";
 import { Permissions } from "../../utils/permissions";
 import Sidebar from "./Sidebar";
+import MemberList from "./MemberList";
+import { usePreferencesStore } from "../../stores/preferencesStore";
 
 const viewport = vi.hoisted(() => ({ mobile: false }));
 vi.mock("../../hooks/useMediaQuery", async (load) => ({
@@ -225,4 +227,115 @@ it("slides both lists together, isolates the outgoing list and ignores stale fin
   expect(animate).toHaveBeenCalledTimes(2);
   expect(chats).not.toBeInTheDocument();
   expect(panel()).toHaveAccessibleName("Servers");
+});
+
+function mockPanelAnimations() {
+  const calls: { node: Element; frames: Keyframe[]; options: KeyframeAnimationOptions;
+    cancel: () => void; onfinish: (() => void) | null }[] = [];
+  const old = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
+  Object.defineProperty(Element.prototype, "animate", {
+    configurable: true,
+    value(this: Element, frames: Keyframe[], options: KeyframeAnimationOptions) {
+      const animation = { node: this, frames, options, cancel: vi.fn(), onfinish: null };
+      calls.push(animation);
+      return animation;
+    },
+  });
+  return { calls, restore() {
+    if (old) Object.defineProperty(Element.prototype, "animate", old);
+    else Reflect.deleteProperty(Element.prototype, "animate");
+  } };
+}
+
+it("waves from the top, isolates closing content and releases it after a rapid reversal", () => {
+  vi.spyOn(usePreferencesStore.getState(), "set").mockImplementation(() => {});
+  const { container } = mount();
+  const motion = mockPanelAnimations();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains("sb-main")) return new DOMRect(0, 0, 240, 720);
+    if (this.classList.contains("sb-dock")) return new DOMRect(0, 730, 240, 70);
+    return new DOMRect(0, 0, this.classList.contains("sb-collapsed") ? 52 : 240, 800);
+  });
+  function edge(frame: Keyframe) {
+    const curves = [...String(frame.clipPath).matchAll(/C ([\d.]+) [\d.]+ [\d.]+ [\d.]+ ([\d.]+)/g)];
+    expect(curves).toHaveLength(2);
+    return { top: Number(curves[0][1]), bottom: Number(curves[1][2]) };
+  }
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    const [close, dock] = motion.calls;
+    expect(close.node).toHaveClass("sb-main", "app-panel");
+    expect(dock.node).toHaveClass("sb-dock", "app-panel");
+    expect(close.node.parentElement).toHaveAttribute("inert");
+    expect(motion.calls.some(({ node }) => node.classList.contains("sidebar"))).toBe(false);
+    expect(close.options.duration).toBe(500);
+    const wave = edge(close.frames[8]);
+    expect(wave.top).toBeLessThan(wave.bottom);
+    expect(wave.bottom).toBeGreaterThanOrEqual(240);
+    expect(edge(dock.frames[8]).top).toBeGreaterThanOrEqual(wave.bottom);
+    const staleFinish = close.onfinish;
+    fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+    expect(close.cancel).toHaveBeenCalled();
+    expect(dock.cancel).toHaveBeenCalled();
+    expect(close.node.parentElement).not.toHaveAttribute("inert");
+    expect(container.querySelector(".sb-collapsed")).toHaveAttribute("inert");
+    const open = motion.calls[3];
+    const openingWave = edge(open.frames[8]);
+    expect(openingWave.top).toBeGreaterThan(openingWave.bottom);
+    expect(edge(motion.calls[4].frames[8]).bottom).toBe(52);
+    act(() => staleFinish?.());
+    expect(container.querySelector(".sb-collapsed")).toBeInTheDocument();
+    act(() => open.onfinish?.());
+    expect(container.querySelector(".sb-collapsed")).not.toBeInTheDocument();
+    expect(panel()).toHaveAccessibleName("Chats");
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    act(() => motion.calls[6].onfinish?.());
+    expect(container.querySelector(".sidebar")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeInTheDocument();
+  } finally {
+    motion.restore();
+  }
+});
+
+it("springs the members panel around the actual button", () => {
+  const { container } = render(<MemberList />);
+  const motion = mockPanelAnimations();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("members-fab") ? new DOMRect(556, 28, 32, 32) : new DOMRect(300, 20, 290, 800);
+  });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    const close = motion.calls[0];
+    expect(close.options.direction).toBe("reverse");
+    expect(close.frames[0].transformOrigin).toBe("272px 24px");
+    expect(close.node).toHaveAttribute("inert");
+    act(() => close.onfinish?.());
+    fireEvent.click(screen.getByTitle("Members"));
+    expect(motion.calls[2].options.direction).toBe("normal");
+    act(() => motion.calls[2].onfinish?.());
+    expect(container.querySelector(".members-fab")).not.toBeInTheDocument();
+    expect(close.node).not.toHaveAttribute("inert");
+  } finally {
+    motion.restore();
+  }
+});
+
+it("switches both panels immediately with reduced motion", () => {
+  vi.spyOn(usePreferencesStore.getState(), "set").mockImplementation(() => {});
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("reduced-motion"), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+  mount();
+  render(<MemberList />);
+  const motion = mockPanelAnimations();
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.getByTitle("Members")).toBeInTheDocument();
+    expect(motion.calls).toHaveLength(0);
+  } finally {
+    motion.restore();
+  }
 });

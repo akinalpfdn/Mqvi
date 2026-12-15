@@ -1,6 +1,5 @@
 /**
  * MemberList — Right panel: online/offline users grouped by highest role.
- * Panel width is CSS-transitioned via .members-panel.open toggle.
  */
 
 import { useState, useCallback } from "react";
@@ -10,6 +9,7 @@ import { useUIStore } from "../../stores/uiStore";
 import { useMobileStore } from "../../stores/mobileStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useIsMobile } from "../../hooks/useMediaQuery";
+import { usePanelSpring } from "./usePanelSpring";
 import { useResizeHandle } from "../../hooks/useResizeHandle";
 import { resolveAssetUrl } from "../../utils/constants";
 import MemberItem from "../members/MemberItem";
@@ -156,19 +156,26 @@ function MemberList({ phone = false }: { phone?: boolean }) {
 
   // Searching reveals matching offline and collapsed groups without persisting a toggle.
   const isCollapsedGroup = (id: string) => !filter && collapsed.has(id);
-  /** Dynamic width when open, 0 when closed */
-  const panelWidth = membersOpen ? width : 0;
+  const desktop = !phone && !isMobile;
+  const { panel: surfaceRef, compact: compactRef, playing, start } = usePanelSpring<HTMLButtonElement>("members", membersOpen, desktop && !isDragging);
+  function toggle() {
+    start();
+    toggleMembers();
+  }
 
   return (
     <div
       className={`members-panel${membersOpen || phone ? " open" : ""}${phone ? " phone-members" : ""}`}
-      style={membersOpen ? { width: panelWidth } : undefined}
+      style={membersOpen ? { width } : undefined}
+      data-spring={playing || undefined}
     >
       {/* FAB to re-open member list when collapsed */}
-      {!phone && !membersOpen && !isMobile && (
+      {desktop && (!membersOpen || playing) && (
         <button
           className="members-fab"
-          onClick={toggleMembers}
+          ref={compactRef}
+          inert={membersOpen}
+          onClick={toggle}
           title={t("members")}
         >
           <IconMembers width={16} height={16} />
@@ -181,7 +188,7 @@ function MemberList({ phone = false }: { phone?: boolean }) {
           onMouseDown={handleMouseDown}
         />
       )}
-      <div className="members-inner app-panel" style={{ width }}>
+      <div className="members-inner app-panel" style={{ width }} ref={surfaceRef} inert={desktop && !membersOpen}>
         {/* ─── Header ─── */}
         <div className="members-header">
           <div className="members-header-left">
@@ -198,7 +205,7 @@ function MemberList({ phone = false }: { phone?: boolean }) {
             ) : null)}
             <h3>{isFriendsView ? t("activeNow") : t("members")}</h3>
           </div>
-          <button aria-label={t("close")} onClick={phone || isMobile ? closeRightDrawer : toggleMembers}>✕</button>
+          <button aria-label={t("close")} onClick={desktop ? toggle : closeRightDrawer}>✕</button>
         </div>
 
         {phone && <InboxSearch label={t("channels:searchMembers")} query={search} onChange={setSearch} />}

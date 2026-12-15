@@ -112,3 +112,19 @@
   color: var(--t2);
 }
 .sidebar-friend-group ~ .ch-tree-item { padding-left: 10px; min-height: 36px; }
+
+/* The outgoing surface no longer participates in layout or hit testing. */
+.sidebar-frame { position: relative; display: flex; flex-shrink: 0; }
+.sidebar-frame > .sidebar > .app-panel { transform-origin: left top; }
+.sidebar-frame > [inert] { position: absolute; inset: 0 auto 0 0; pointer-events: none; }
+.sidebar-frame > .sidebar[inert] { z-index: 1; }
+.members-panel[data-spring] { overflow: visible; }
+.members-panel[data-spring] .members-inner[inert] {
+  display: flex;
+  position: absolute;
+  right: 0;
+  top: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.members-panel[data-spring] .members-fab[inert] { position: absolute; right: 2px; top: 0; }
