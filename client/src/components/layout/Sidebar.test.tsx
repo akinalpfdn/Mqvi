@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "../../i18n";
 import { useAuthStore } from "../../stores/authStore";
+import { useChannelStore } from "../../stores/channelStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useFriendStore } from "../../stores/friendStore";
 import { useJoinRequestStore } from "../../stores/joinRequestStore";
@@ -14,6 +15,7 @@ import FriendsView from "../friends/FriendsView";
 import type { DMChannelWithUser, FriendshipWithUser, Server, User } from "../../types";
 import { Permissions } from "../../utils/permissions";
 import Sidebar from "./Sidebar";
+import PanelTabBar from "./PanelTabBar";
 import MemberList from "./MemberList";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 
@@ -246,6 +248,79 @@ function mockPanelAnimations() {
     else Reflect.deleteProperty(Element.prototype, "animate");
   } };
 }
+
+it("moves the whole DM row to its tab, retargets on a quick switch and leaves the real rows in place", () => {
+  vi.spyOn(useDMStore.getState(), "fetchMessages").mockResolvedValue(undefined);
+  mount();
+  const { container } = render(<PanelTabBar panelId={useUIStore.getState().activePanelId} />);
+  const motion = mockPanelAnimations();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.matches(".panel-tabs")) return new DOMRect(260, 20, 500, 34);
+    if (this.matches(".panel-tab")) return new DOMRect(262, 22, 120, 30);
+    return new DOMRect(16, 180, 220, 36);
+  });
+  try {
+    const rows = within(panel()).getAllByText("alice");
+    fireEvent.click(rows[0]);
+    const first = motion.calls.find((call) => call.node.matches(".tab-flight"));
+    if (!first) throw new Error("Missing row transition");
+    expect(first.node.querySelector(".ch-tree-dm .ch-tree-label")).toHaveTextContent("alice");
+    expect(first.node.querySelector(".panel-tab .tab-label")).toHaveTextContent("alice");
+    expect(first.frames[0].transform).toBe("translate3d(16px,198px,0)");
+    expect(first.frames.at(-1)?.transform).toBe("translate3d(262px,37px,0)");
+    expect(rows[0]).toBeVisible();
+    const stale = first.onfinish;
+    fireEvent.click(rows[1]);
+    stale?.();
+    expect(first.node).not.toBeInTheDocument();
+    expect(container.querySelectorAll(".tab-arriving")).toHaveLength(1);
+    motion.calls.at(-1)?.onfinish?.();
+    expect(document.querySelector(".tab-flight")).toBeNull();
+    expect(container.querySelector(".tab-arriving")).toBeNull();
+    fireEvent.click(rows[1]);
+    expect(document.querySelector(".tab-flight")).toBeNull();
+  } finally {
+    motion.restore();
+  }
+});
+
+it.each([false, true])("focuses the text channel in its existing split (reduced motion: %s)", (reduced) => {
+  const ui = useUIStore.getState();
+  ui.openTab("c", "text", "General");
+  ui.openTab("d", "dm", "alice");
+  const original = useUIStore.getState().panels[ui.activePanelId];
+  ui.splitPanel(original.id, "vertical", original.tabs[1].id);
+  const previous = useChannelStore.getState();
+  useChannelStore.setState({ categories: [{
+    category: { id: "group", name: "Channels", server_id: "s", position: 0 },
+    channels: [{ id: "c", name: "General", type: "text", category_id: "group", position: 0,
+      created_at: "", bitrate: 0, user_limit: 0, topic: null }],
+  }] });
+  const motion = mockPanelAnimations();
+  try {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: reduced && query.includes("reduced-motion"), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    mount();
+    fireEvent.click(tab("Servers"));
+    const view = render(<PanelTabBar panelId={original.id} />);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.matches(".panel-tabs")) return new DOMRect(260, 20, 300, 34);
+      if (this.matches(".panel-tab")) return new DOMRect(540 - (this.parentElement?.scrollLeft ?? 0), 22, 120, 30);
+      return new DOMRect(20, 150, 180, 32);
+    });
+    fireEvent.click(within(panel()).getByText("General"));
+    expect(useUIStore.getState().activePanelId).toBe(original.id);
+    expect(view.container.querySelector(".panel-tabs")?.scrollLeft).toBe(100);
+    expect(view.container.querySelectorAll(".tab-arriving")).toHaveLength(reduced ? 0 : 1);
+    view.unmount();
+    expect(document.querySelector(".tab-flight")).toBeNull();
+  } finally {
+    motion.restore();
+    cleanup();
+    useChannelStore.setState(previous);
+  }
+});
 
 it("waves from the top, isolates closing content and releases it after a rapid reversal", () => {
   vi.spyOn(usePreferencesStore.getState(), "set").mockImplementation(() => {});

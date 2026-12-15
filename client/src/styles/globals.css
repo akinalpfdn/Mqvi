@@ -1501,6 +1501,14 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .panel-tab.active { border-color:var(--primary);color:var(--t0);box-shadow:var(--panel-inset),0 0 0 1px var(--primary); }
 .panel-tab.active .tab-icon { color:var(--primary); }
 .panel-tab.active .tab-label { color:var(--t0);font-weight:500; }
+.panel-tab.tab-arriving { opacity:0; }
+.tab-flight { position:fixed;top:0;left:0;height:0;z-index:52;pointer-events:none; }
+.tab-flight > .ch-tree-item, .tab-flight > .panel-tab {
+  position:absolute;top:0;left:0;translate:0 -50%;width:100%;transition:none;
+  background:var(--panel-bg);background-color:var(--bg-1);
+}
+.tab-flight > .ch-tree-item { background:linear-gradient(var(--primary-s),var(--primary-s)),var(--bg-1); }
+.tab-flight > .panel-tab { backdrop-filter:none;-webkit-backdrop-filter:none; }
 .panel-tab.tab-voice .tab-icon { color:var(--green); }
 .panel-tab.tab-voice.active { border-color:var(--green);box-shadow:var(--panel-inset),0 0 0 1px var(--green); }
 .panel-tab.tab-screen .tab-icon { color:var(--red); }

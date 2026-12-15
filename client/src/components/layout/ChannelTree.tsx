@@ -41,6 +41,7 @@ import ServerList from "./ServerList";
 import { openMobileServer } from "../../stores/shared/mobileServer";
 import CategoryItem from "./CategoryItem";
 import ChannelItem from "./ChannelItem";
+import { prepareTabFlight } from "./useTabFlight";
 import VoiceParticipantList from "./VoiceParticipantList";
 import { useContextMenu, type ContextMenuItem } from "../../hooks/useContextMenu";
 import { searchKey } from "../../utils/mobileSearch";
@@ -619,7 +620,8 @@ function ChannelTree({ onJoinVoice, onVoiceEntry, desktop, serversOnly = false, 
     return { serverId: srv.id, serverName: srv.name, serverIconUrl: srv.icon_url };
   }
 
-  function handleTextChannelClick(channelId: string, channelName: string) {
+  function handleTextChannelClick(channelId: string, channelName: string, row: HTMLElement) {
+    if (desktop) prepareTabFlight(row, channelId);
     selectChannel(channelId);
     openTab(channelId, "text", channelName, getActiveServerInfo());
     closeAllDrawers();
@@ -946,7 +948,7 @@ function ChannelTree({ onJoinVoice, onVoiceEntry, desktop, serversOnly = false, 
                         dropPos={dropIndicator?.channelId === ch.id ? dropIndicator.position : null}
                         onClick={(event) => {
                           if (preview || isVoiceLocked || readLocked) return;
-                          if (isText) handleTextChannelClick(ch.id, ch.name);
+                          if (isText) handleTextChannelClick(ch.id, ch.name, event.currentTarget);
                           else void handleVoiceChannelClick(ch.id, ch.name, event.currentTarget);
                         }}
                         onContextMenu={(e) => handleChannelContextMenu(e, ch)}

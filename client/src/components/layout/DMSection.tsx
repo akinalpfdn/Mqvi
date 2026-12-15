@@ -27,6 +27,7 @@ import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
 import { useAuthStore } from "../../stores/authStore";
 import type { DMChannelWithUser, User } from "../../types";
 import MobileInbox, { InboxRetry } from "./MobileInbox";
+import { prepareTabFlight } from "./useTabFlight";
 import GuideSidebarRow from "../guide/GuideSidebarRow";
 
 type DMSectionProps = {
@@ -97,7 +98,8 @@ function DMSection({ tabbed = false, onShowUserCard, standalone = false }: DMSec
     (dm) => dm.status === "pending" && dm.initiated_by === currentUserId
   );
 
-  function handleDMClick(dmId: string, userName: string) {
+  function handleDMClick(dmId: string, userName: string, row?: HTMLElement) {
+    if (tabbed && row) prepareTabFlight(row, dmId);
     selectDM(dmId);
     openTab(dmId, "dm", userName);
     // DMChat marks it read once the messages are actually loaded and on screen.
@@ -286,7 +288,7 @@ function DMSection({ tabbed = false, onShowUserCard, standalone = false }: DMSec
                     <button
                       key={dm.id}
                       className={`ch-tree-item ch-tree-dm ch-tree-dm--pending${isActive ? " active" : ""}`}
-                      onClick={() => handleDMClick(dm.id, name)}
+                      onClick={(event) => handleDMClick(dm.id, name, event.currentTarget)}
                     >
                       <UserAvatarButton user={dm.other_user} label={name}>
                         <Avatar name={name} avatarUrl={authorAvatarURL(dm.other_user)} size={24} isCircle />
@@ -312,7 +314,7 @@ function DMSection({ tabbed = false, onShowUserCard, standalone = false }: DMSec
                   <button
                     key={dm.id}
                     className={`ch-tree-item ch-tree-dm${isActive ? " active" : ""}${unread > 0 ? " has-unread" : ""}${dm.is_muted ? " muted" : ""}`}
-                    onClick={() => handleDMClick(dm.id, name)}
+                    onClick={(event) => handleDMClick(dm.id, name, event.currentTarget)}
                     onContextMenu={(e) => handleDMContextMenu(e, dm)}
                     {...longPressMenu}
                   >

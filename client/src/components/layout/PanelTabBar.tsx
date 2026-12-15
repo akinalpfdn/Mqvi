@@ -13,6 +13,7 @@ import SharedContentButton from "../chat/SharedContent";
 import { MinimizeCall } from "./useCallMotion";
 import { useContext } from "react";
 import { usePanelDrag } from "./usePanelDrag";
+import { useTabFlight } from "./useTabFlight";
 import { useTranslation } from "react-i18next";
 import { useSpotlightStore } from "../../stores/spotlightStore";
 import { handleBack, hasBackLayer } from "../../utils/backStack";
@@ -58,9 +59,9 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   const openRightDrawer = useMobileStore((s) => s.openRightDrawer);
   const closeRightDrawer = useMobileStore((s) => s.closeRightDrawer);
 
+  const active = panel?.tabs.find((tab) => tab.id === panel.activeTabId);
+  const strip = useTabFlight(!isMobile && activePanelId === panelId ? active?.channelId : undefined);
   if (!panel || (!panel.tabs.length && !isMobile)) return null;
-
-  const active = panel.tabs.find((tab) => tab.id === panel.activeTabId);
   const inCall = active?.type === "voice" || active?.type === "screen" || active?.type === "p2p";
   const isActivePanel = activePanelId === panelId;
   let barClass = "panel-tab-bar";
@@ -118,7 +119,7 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
       )}
 
       {!isMobile && (
-      <div className="panel-tabs">
+      <div className="panel-tabs" ref={strip}>
       {panel.tabs.map((tab) => {
         const isActive = tab.id === panel.activeTabId;
         const isVoice = tab.type === "voice";
