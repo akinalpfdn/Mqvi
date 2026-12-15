@@ -3,7 +3,7 @@ import { getAccessToken } from "../api/client";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { getCapacitorPlatform, isCapacitor, SERVER_URL } from "./constants";
+import { getCapacitorPlatform, isCapacitor, MQVI_ORIGIN, SERVER_URL } from "./constants";
 import { sessionClaims } from "./sessionClaims";
 import type { Login } from "./rememberedLogin";
 
@@ -19,7 +19,7 @@ export function passwordManagerServer(): string | null {
   const server = loginServer(SERVER_URL);
   if (getCapacitorPlatform() === "android") return server;
   // The iOS target has exactly one webcredentials association.
-  return getCapacitorPlatform() === "ios" && server === "https://mqvi.net/" ? server : null;
+  return getCapacitorPlatform() === "ios" && server === MQVI_ORIGIN + "/" ? server : null;
 }
 
 // A keyboard can insert an app-wide account id without going through the picker.

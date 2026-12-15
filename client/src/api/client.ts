@@ -6,6 +6,7 @@
 
 import type { APIResponse } from "../types";
 import { API_BASE_URL, SERVER_URL } from "../utils/constants";
+import { sessionClaims } from "../utils/sessionClaims";
 import { clientHeaders } from "../utils/clientPlatform";
 import { extensionForType, type GeneratedThumbnail } from "../utils/imageEncoding";
 
@@ -68,24 +69,48 @@ function setAuthRejectedHandler(handler: (() => void) | null): void {
   onAuthRejected = handler;
 }
 
-/**
- * Refreshes an expired access token using the refresh token.
- *
- * Uses a shared promise lock to prevent multiple concurrent refresh requests.
- * Without this, parallel 401s would each try to refresh, invalidating each other's
- * tokens and causing unexpected logouts.
- */
-let refreshPromise: Promise<boolean> | null = null;
+// Only callers holding the same credentials may share an in-flight rotation.
+type Credentials = { access: string | null; refresh: string };
+let pendingRefresh: { owner: Credentials; result: Promise<string | null> } | null = null;
 
-async function refreshAccessToken(): Promise<boolean> {
-  if (refreshPromise) return refreshPromise;
+function ownsSession(owner: Credentials) {
+  return getRefreshToken() === owner.refresh && getAccessToken() === owner.access;
+}
 
-  refreshPromise = doRefresh();
-  try {
-    return await refreshPromise;
-  } finally {
-    refreshPromise = null;
+function refreshAccessToken(access: string | null): Promise<string | null> {
+  const refresh = getRefreshToken();
+  if (!refresh || getAccessToken() !== access) return Promise.resolve(null);
+  if (pendingRefresh?.owner.refresh === refresh && pendingRefresh.owner.access === access) {
+    return pendingRefresh.result;
   }
+
+  // Web storage updates the access and refresh keys separately. During an
+  // account switch they may briefly belong to different logins.
+  if (!SERVER_URL && access) {
+    const sid = sessionClaims(access)?.sid;
+    if (typeof sid === "string" && sid && !refresh.startsWith(sid + ".")) return Promise.resolve(null);
+  }
+  const owner = { access, refresh };
+  const result = doRefresh(owner).finally(() => {
+    if (pendingRefresh?.owner === owner) pendingRefresh = null;
+  });
+  pendingRefresh = { owner, result };
+  return result;
+}
+
+// Another web tab may already have rotated the session, even if our response
+// was lost. Never replay a request under a replacement login or a partial write.
+function usableAccess(previous: string | null, issued: string | null): string | null {
+  const current = getAccessToken();
+  if (current && current === issued) return current;
+  if (SERVER_URL || !current || current === previous) return null;
+  const before = sessionClaims(previous);
+  const after = sessionClaims(current);
+  if (!before || !after || before.user_id !== after.user_id ||
+      typeof before.sid !== "string" || !before.sid || before.sid !== after.sid ||
+      typeof after.exp !== "number" || after.exp * 1000 <= Date.now() + 10_000 ||
+      !getRefreshToken()?.startsWith(before.sid + ".")) return null;
+  return current;
 }
 
 export function requestRefresh(refreshToken: string, signal?: AbortSignal) {
@@ -100,14 +125,11 @@ export function requestRefresh(refreshToken: string, signal?: AbortSignal) {
   });
 }
 
-async function doRefresh(): Promise<boolean> {
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) return false;
-
+async function doRefresh(owner: Credentials): Promise<string | null> {
   try {
-    const res = await requestRefresh(refreshToken);
+    const res = await requestRefresh(owner.refresh);
 
-    if (getRefreshToken() !== refreshToken) return false;
+    if (!ownsSession(owner)) return null;
     if (!res.ok) {
       // Only clear tokens on explicit auth rejection — 5xx/429/network errors
       // don't mean the token is invalid, just that the server/network failed.
@@ -120,22 +142,22 @@ async function doRefresh(): Promise<boolean> {
         // a logout. Idempotent on the receiver, so parallel 401s are safe.
         onAuthRejected?.();
       }
-      return false;
+      return null;
     }
 
     const data: APIResponse<{ access_token: string; refresh_token: string; file_token: string }> =
       await res.json();
 
-    if (getRefreshToken() !== refreshToken) return false;
+    if (!ownsSession(owner)) return null;
     if (data.success && data.data) {
       setTokens(data.data.access_token, data.data.refresh_token, data.data.file_token);
-      return true;
+      return data.data.access_token;
     }
 
-    return false;
+    return null;
   } catch {
     // Network error (timeout, DNS, offline) — tokens may still be valid, don't clear.
-    return false;
+    return null;
   }
 }
 
@@ -163,22 +185,27 @@ async function withTokenRefresh<T>(
   send: (token: string | null) => Promise<XhrResult<T>>,
   canRetry?: () => boolean,
 ): Promise<APIResponse<T>> {
+  const session = sessionController.signal;
   const token = getAccessToken();
   const first = await send(token);
   if (first.status !== 401) return withStatus(first);
 
-  if (!getRefreshToken()) return withStatus(first);
+  if (!getRefreshToken() || session.aborted) return withStatus(first);
 
-  const refreshed = await refreshAccessToken();
-  if (!refreshed) {
+  const issued = await refreshAccessToken(token);
+  const next = usableAccess(token, issued);
+  if (!next) {
+    if (getAccessToken() !== token && getRefreshToken()) return { success: false, code: UPLOAD_ABORTED };
     // Tokens still stored means the refresh did not get an answer (network, 5xx), not a
     // rejection: report no response, so callers treat it as the server being away.
     return getRefreshToken() ? { ...first.response, httpStatus: 0 } : withStatus(first);
   }
 
   // A message may no longer be safe to replay after waiting for a token.
-  if (canRetry && !canRetry()) return { success: false, code: UPLOAD_ABORTED };
-  return withStatus(await send(getAccessToken()));
+  if (session.aborted || (canRetry && !canRetry()) || getAccessToken() !== next) {
+    return { success: false, code: UPLOAD_ABORTED };
+  }
+  return withStatus(await send(next));
 }
 
 function withStatus<T>(result: XhrResult<T>): APIResponse<T> {
@@ -470,10 +497,7 @@ async function ensureFreshToken(): Promise<string | null> {
 
   if (!isTokenExpired(token)) return token;
 
-  const refreshed = await refreshAccessToken();
-  if (!refreshed) return null;
-
-  return getAccessToken();
+  return usableAccess(token, await refreshAccessToken(token));
 }
 
 /**
@@ -483,7 +507,7 @@ async function ensureFreshToken(): Promise<string | null> {
 async function ensureFreshFileToken(): Promise<void> {
   const fileToken = getFileToken();
   if (!fileToken || !getRefreshToken() || !isTokenExpired(fileToken)) return;
-  await refreshAccessToken();
+  await refreshAccessToken(getAccessToken());
 }
 
 export {

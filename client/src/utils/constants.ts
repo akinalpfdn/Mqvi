@@ -47,6 +47,9 @@ export function isNativeApp(): boolean {
 
 // ─── Server URL Resolution ───
 
+// The official installation is also the only associated Apple Passwords domain.
+export const MQVI_ORIGIN = "https://mqvi.net";
+
 /**
  * Resolves the server base URL based on runtime environment.
  *
@@ -68,7 +71,7 @@ function resolveServerUrl(): string {
   const envUrl = import.meta.env.VITE_SERVER_URL;
   if (envUrl) return (envUrl as string).replace(/\/$/, "");
 
-  return "https://mqvi.net";
+  return MQVI_ORIGIN;
 }
 
 /** Absolute in native mode (Electron/Capacitor), empty in web mode */

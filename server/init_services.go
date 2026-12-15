@@ -24,6 +24,7 @@ import (
 // Services holds all service instances.
 type Services struct {
 	Auth               services.AuthService
+	SessionProof       *services.SessionProof
 	Server             services.ServerService
 	Channel            services.ChannelService
 	Category           services.CategoryService
@@ -373,6 +374,7 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 
 	svcs := &Services{
 		Auth:               authService,
+		SessionProof:       services.NewSessionProof(repos.Session, cfg.Email.AppURL),
 		Server:             serverService,
 		Channel:            channelService,
 		Category:           categoryService,
