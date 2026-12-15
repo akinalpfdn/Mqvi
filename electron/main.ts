@@ -808,8 +808,10 @@ function createWindow(): void {
     // Normal mode: dark background to prevent white flash before CSS loads.
     transparent: isTransparent,
     ...(isTransparent ? {} : { backgroundColor: "#111111" }),
-    // Frameless window — custom titlebar with -webkit-app-region: drag
-    frame: false,
+    // Center native macOS controls in the renderer's 32px drag region.
+    ...(process.platform === "darwin"
+      ? { titleBarStyle: "hidden" as const, trafficLightPosition: { x: 12, y: 9 } }
+      : { frame: false }),
     // Hide until ready-to-show to avoid partially loaded content
     show: false,
     webPreferences: {
