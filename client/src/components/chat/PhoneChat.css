@@ -158,6 +158,14 @@
 }
 .electron-bubbles [data-side="out"] .msg-hover-actions { order: -1; }
 .electron-bubbles .msg-hover-actions:focus-within { opacity: 1; pointer-events: auto; }
+/* Fixed-size buttons keep their layout and tab stops. Only lay out their SVGs
+   while the toolbar is visible, including its 100ms fade-out. */
+.electron-bubbles .msg-hover-actions button > svg {
+  transition: display .1s allow-discrete;
+}
+.electron-bubbles .msg:not(:hover, .picker-open, :focus-within) .msg-hover-actions button > svg {
+  display: none;
+}
 /* Allow a full bubble, avatar and five actions. Below that width, floating
    the toolbar keeps the text from rewrapping when a pending send is confirmed. */
 @container (max-width: 768px) {

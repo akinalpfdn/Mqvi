@@ -41,6 +41,16 @@ type Range = { start: number; end?: number };
 export const fullHistory: Range = { start: 0 };
 const HISTORY_BATCH = 16;
 
+// A 320px photo at 2:1 or taller normally occupies at least four text rows.
+// Use this only to budget the first paint, never to compute a scroll offset.
+function hasTallPreview(message: ChatMessage) {
+  return message.attachments?.some(({ thumb_width: width, thumb_height: height, mime_type }, index) => {
+    if (!width || width <= 0 || !height || height < width / 2) return false;
+    const mime = message.encryption_version === 1 ? message.e2ee_file_keys?.[index]?.mimeType : mime_type;
+    return mime?.startsWith("image/");
+  });
+}
+
 export function initialHistory(
   messages: ChatMessage[], saved: ScrollPosition | undefined, bottomKey: string,
   isHidden: (msg: ChatMessage) => boolean,
@@ -67,8 +77,18 @@ export function initialHistory(
       if (!isHidden(messages[end++])) below--;
     }
   }
-  while (above && start > 0) {
-    if (!isHidden(messages[--start])) above--;
+  // Leave the saved reading anchor's context intact. Even in a narrow split
+  // with smaller previews, keep at least half the normal visible row count.
+  let previewBudget = start === messages.length ? Math.floor(size / 2) : 0;
+  while (above > 0 && start > 0) {
+    const message = messages[--start];
+    if (isHidden(message)) continue;
+    above--;
+    if (previewBudget && hasTallPreview(message)) {
+      const extra = Math.min(3, previewBudget);
+      previewBudget -= extra;
+      above -= extra;
+    }
   }
   return { start, end: end < messages.length ? end : undefined };
 }

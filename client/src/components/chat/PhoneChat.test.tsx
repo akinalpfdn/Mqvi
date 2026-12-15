@@ -883,6 +883,32 @@ describe("Electron message bubbles", () => {
     expect(animate).not.toHaveBeenCalled();
   });
 
+  it.each(["dm", "channel"] as const)("sizes the first %s batch for tall previews and keeps the tail mounted", (mode) => {
+    vi.useFakeTimers();
+    const history = Array.from({ length: 48 }, (_, i) => message("photo-" + i));
+    const initial = (width?: number, height?: number) => {
+      const rows = history.map((row) => ({
+        ...row, content: "", attachments: [{
+          id: row.id, filename: "photo.jpg", file_url: "/photo.jpg", file_size: 400,
+          mime_type: "image/jpeg", thumb_width: width, thumb_height: height,
+        }],
+      }));
+      const view = render(chat(rows, { mode, channelId: "photos" }));
+      const count = () => view.container.querySelectorAll(".msg-row").length;
+      const size = count();
+      const tail = document.getElementById("msg-photo-47");
+      expect(tail).toBeInTheDocument();
+      for (let i = 0; i < 3; i++) act(() => vi.advanceTimersToNextFrame());
+      expect(count()).toBe(history.length);
+      expect(document.getElementById("msg-photo-47")).toBe(tail);
+      view.unmount();
+      return size;
+    };
+    const unknown = initial();
+    expect(initial(1200, 40)).toBe(unknown);
+    expect(initial(480, 320)).toBeLessThan(unknown);
+  });
+
   function saveMidpoint(mode: "dm" | "channel", channelId: string, rowHeight = 50) {
     vi.useFakeTimers();
     const history = Array.from({ length: 160 }, (_, i) => message("mid-" + i));
