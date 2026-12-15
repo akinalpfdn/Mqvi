@@ -1698,6 +1698,24 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .download-prompt-modal h3 { font-size:18px;font-weight:700;margin-bottom:8px;color:var(--t1); }
 .download-prompt-modal p { font-size:14px;color:var(--t2);margin-bottom:24px;line-height:1.5; }
 .download-prompt-actions { display:flex;flex-direction:column;gap:10px; }
+/* Modal top layer keeps the update above settings, media, and other portals. */
+dialog.desktop-update {
+  width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;
+  color:var(--t0);-webkit-app-region:no-drag;
+}
+.desktop-update::backdrop { background:transparent; }
+.desktop-update .loading-indicator { width:76px;margin:0 auto 16px; }
+.desktop-update-label {
+  display:flex;justify-content:space-between;gap:12px;color:var(--t1);
+  font-size:13px;font-variant-numeric:tabular-nums;
+}
+.desktop-update progress {
+  display:block;appearance:none;width:100%;height:6px;margin-top:10px;
+  border:none;border-radius:3px;overflow:hidden;
+}
+.desktop-update progress::-webkit-progress-bar { background:var(--bg-h); }
+.desktop-update progress::-webkit-progress-value { background:var(--primary); }
+.desktop-update .download-prompt-btn-primary { margin-top:16px;cursor:pointer;border:0; }
 .update-notification {
   flex-shrink:0;display:flex;align-items:center;justify-content:center;gap:12px;padding:10px 16px;
   background:var(--primary);color:var(--t-on-primary);font-size:14px;

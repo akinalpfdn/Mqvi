@@ -5,7 +5,8 @@
  * Accessible in renderer as window.electronAPI.
  */
 
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import type { DesktopUpdate } from "../client/src/types/desktopUpdate";
 import type { CredentialFailure as CredentialStoreFailure } from "./credentialStore";
 
 contextBridge.exposeInMainWorld("electronAPI", {
@@ -23,14 +24,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   clearFileAuthToken: (): Promise<void> =>
     ipcRenderer.invoke("clear-file-auth-token"),
 
-  /** Whether pre-launch update check ran — prevents duplicate checks in renderer */
-  wasUpdateChecked: (): Promise<boolean> => ipcRenderer.invoke("was-update-checked"),
-
-  /** Check for updates — returns UpdateInfo or null */
-  checkUpdate: (): Promise<unknown> => ipcRenderer.invoke("check-update"),
-
-  /** Download the update */
-  downloadUpdate: (): Promise<boolean> => ipcRenderer.invoke("download-update"),
+  retryUpdate: (): Promise<void> => ipcRenderer.invoke("retry-update"),
 
   /** Install update and restart */
   installUpdate: (): Promise<void> => ipcRenderer.invoke("install-update"),
@@ -334,23 +328,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // ─── Event listeners (main → renderer) ───
 
-  /** Update available */
-  onUpdateAvailable: (cb: (info: unknown) => void): void => {
-    ipcRenderer.on("update-available", (_e, info) => cb(info));
-  },
-
-  /** Download progress */
-  onUpdateProgress: (cb: (progress: unknown) => void): void => {
-    ipcRenderer.on("update-progress", (_e, progress) => cb(progress));
-  },
-
-  /** Download completed */
-  onUpdateDownloaded: (cb: () => void): void => {
-    ipcRenderer.on("update-downloaded", () => cb());
-  },
-
-  /** Update error */
-  onUpdateError: (cb: (message: string) => void): void => {
-    ipcRenderer.on("update-error", (_e, message) => cb(message));
+  onUpdateState: (cb: (state: DesktopUpdate) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, state: DesktopUpdate) => cb(state);
+    ipcRenderer.on("update-state", handler);
+    ipcRenderer.send("request-update-state");
+    return () => { ipcRenderer.removeListener("update-state", handler); };
   },
 });

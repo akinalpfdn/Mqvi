@@ -7,6 +7,7 @@
 
 import {
   app,
+  autoUpdater as nativeUpdater,
   BrowserWindow,
   clipboard,
   ipcMain,
@@ -23,6 +24,7 @@ import {
   systemPreferences,
 } from "electron";
 import { autoUpdater } from "electron-updater";
+import { createDesktopUpdates } from "./desktopUpdates";
 import { uIOhook, UiohookKey } from "uiohook-napi";
 import { spawn, ChildProcess } from "child_process";
 import { readFileSync, writeFileSync, existsSync } from "fs";
@@ -505,13 +507,6 @@ async function resolveCaptureTarget(sourceId?: string): Promise<string[]> {
   }
   throw new Error(`cannot capture source '${sourceId ?? ""}'`);
 }
-
-/**
- * Pre-launch update check result.
- * true = check completed (renderer should not re-check).
- * false = splash didn't run (dev mode) or check failed.
- */
-let prelaunchUpdateChecked = false;
 
 /** Whether the PCM header has been parsed from the capture process stdout */
 let captureHeaderParsed = false;
@@ -1152,35 +1147,6 @@ function setupIPC(): void {
   ipcMain.handle("clear-file-auth-token", () => {
     fileAuthToken = null;
     fileAuthOrigin = null;
-  });
-
-  // ─── Auto-Updater IPC ───
-
-  // Prevents duplicate update checks — renderer skips if splash already checked
-  ipcMain.handle("was-update-checked", () => prelaunchUpdateChecked);
-
-  // Update check and install from renderer
-  ipcMain.handle("check-update", async () => {
-    try {
-      const result = await autoUpdater.checkForUpdates();
-      return result?.updateInfo ?? null;
-    } catch {
-      return null;
-    }
-  });
-
-  ipcMain.handle("download-update", async () => {
-    try {
-      await autoUpdater.downloadUpdate();
-      return true;
-    } catch {
-      return false;
-    }
-  });
-
-  ipcMain.handle("install-update", () => {
-    // isSilent=true: no installer window, isForceRunAfter=true: auto-restart
-    autoUpdater.quitAndInstall(true, true);
   });
 
   // ─── Desktop Capturer ───
@@ -1831,34 +1797,33 @@ function setupIPC(): void {
 
 // ─── Auto Updater ───
 
-/** Configure electron-updater for GitHub Releases auto-updates. */
 function setupAutoUpdater(): void {
-  // Auto-download when update is found
-  autoUpdater.autoDownload = true;
-  // Install on app quit
+  if (!app.isPackaged || process.env.NODE_ENV === "development") return;
+
+  // Native update quits close windows before app.before-quit on macOS.
+  // Let the installer close the main window even when close-to-tray is enabled.
+  nativeUpdater.on("before-quit-for-update", () => { isQuitting = true; });
+  autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
-
-  autoUpdater.on("update-available", (info) => {
-    mainWindow?.webContents.send("update-available", info);
+  const updates = createDesktopUpdates(autoUpdater, (state) => {
+    mainWindow?.webContents.send("update-state", state);
+  });
+  // Replay on the same ordered channel as live events, including after a reload.
+  ipcMain.on("request-update-state", (event) => {
+    if (event.sender === mainWindow?.webContents) event.sender.send("update-state", updates.snapshot());
+  });
+  ipcMain.handle("retry-update", (event) => {
+    if (event.sender === mainWindow?.webContents) void updates.retry();
+  });
+  ipcMain.handle("install-update", (event) => {
+    if (event.sender === mainWindow?.webContents) updates.install();
   });
 
-  autoUpdater.on("download-progress", (progress) => {
-    mainWindow?.webContents.send("update-progress", progress);
-  });
-
-  autoUpdater.on("update-downloaded", (info) => {
-    mainWindow?.webContents.send("update-downloaded", info);
-  });
-
-  autoUpdater.on("error", (err) => {
-    mainWindow?.webContents.send("update-error", err.message);
-  });
-
-  // Check for updates on launch + every 5 minutes
-  autoUpdater.checkForUpdates().catch(() => {});
-  setInterval(() => {
-    autoUpdater.checkForUpdates().catch(() => {});
-  }, 5 * 60 * 1000);
+  autoUpdater.on("download-progress", ({ percent }) => updates.progress(percent));
+  autoUpdater.on("error", updates.error);
+  void updates.check();
+  const poll = setInterval(() => void updates.check(), 5 * 60 * 1000);
+  app.once("will-quit", () => clearInterval(poll));
 }
 
 // ─── Renderer Priority While Occluded ───
@@ -1919,170 +1884,15 @@ if (!gotTheLock) {
   });
 }
 
-// ─── Pre-Launch Update Check ───
-
-/**
- * Pre-launch update check with splash window.
- * Shows splash, checks for updates, downloads if available, then launches app.
- * Skipped in dev mode.
- */
-let updateWindow: BrowserWindow | null = null;
-
-function createUpdateWindow(): BrowserWindow {
-  const win = new BrowserWindow({
-    width: 380,
-    height: 180,
-    frame: false,
-    resizable: false,
-    center: true,
-    transparent: false,
-    alwaysOnTop: true,
-    backgroundColor: "#111111",
-    icon: path.join(__dirname, "../icons/mqvi-icon.ico"),
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
-
-  // Inline HTML — logo injected via JS to avoid encodeURIComponent issues with base64
-  const html = `<!DOCTYPE html>
-<html>
-<head>
-  <style>
-    * { margin:0; padding:0; box-sizing:border-box; }
-    body {
-      background: #111111; color: #e0e0e0;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      display: flex; flex-direction: column;
-      align-items: center; justify-content: center;
-      height: 100vh; user-select: none;
-      -webkit-app-region: drag;
-    }
-    .logo { width: 64px; height: 64px; margin-bottom: 16px; }
-    .logo-text { font-size: 32px; font-weight: 800; color: #3b82f6; margin-bottom: 16px; }
-    .status { font-size: 14px; color: #888; }
-    .progress-wrap {
-      width: 240px; height: 4px; background: #222222;
-      border-radius: 2px; margin-top: 12px; overflow: hidden;
-    }
-    .progress-bar {
-      height: 100%; width: 0%; background: #3b82f6;
-      border-radius: 2px; transition: width 0.3s ease;
-    }
-  </style>
-</head>
-<body>
-  <div id="logo-container"></div>
-  <div class="status" id="status">Checking for updates...</div>
-  <div class="progress-wrap"><div class="progress-bar" id="bar"></div></div>
-  <script>
-    window.setStatus = (text) => document.getElementById('status').textContent = text;
-    window.setProgress = (pct) => document.getElementById('bar').style.width = pct + '%';
-    window.setLogo = (dataUrl) => {
-      const c = document.getElementById('logo-container');
-      if (dataUrl) {
-        c.innerHTML = '<img class="logo" src="' + dataUrl + '" alt="mqvi" />';
-      } else {
-        c.innerHTML = '<div class="logo-text">mqvi</div>';
-      }
-    };
-  </script>
-</body>
-</html>`;
-
-  win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-
-  // Set logo after HTML loads via JS
-  win.webContents.once("did-finish-load", () => {
-    const logoPath = path.join(__dirname, "../icons/mqvi-icon-128x128.png");
-    try {
-      const logoBuffer = readFileSync(logoPath);
-      const dataUrl = `data:image/png;base64,${logoBuffer.toString("base64")}`;
-      win.webContents.executeJavaScript(`window.setLogo(${JSON.stringify(dataUrl)})`);
-    } catch {
-      win.webContents.executeJavaScript(`window.setLogo(null)`);
-    }
-  });
-
-  return win;
-}
-
-async function checkForUpdateBeforeLaunch(): Promise<boolean> {
-  // Skip update check in dev mode
-  const isDev = process.env.NODE_ENV === "development" || !app.isPackaged;
-  if (isDev) return false;
-
-  updateWindow = createUpdateWindow();
-
-  try {
-    autoUpdater.autoDownload = false;
-
-    const result = await autoUpdater.checkForUpdates();
-    // Mark as checked so renderer won't re-check
-    prelaunchUpdateChecked = true;
-
-    if (!result || !result.updateInfo || result.updateInfo.version === app.getVersion()) {
-      // No update — close splash, continue
-      updateWindow.close();
-      updateWindow = null;
-      return false;
-    }
-
-    // Update available — show progress and download
-    const newVersion = result.updateInfo.version;
-    updateWindow.webContents.executeJavaScript(
-      `window.setStatus('Downloading v${newVersion}...')`
-    );
-
-    autoUpdater.on("download-progress", (progress) => {
-      if (updateWindow && !updateWindow.isDestroyed()) {
-        updateWindow.webContents.executeJavaScript(
-          `window.setProgress(${Math.round(progress.percent)})`
-        );
-      }
-    });
-
-    autoUpdater.on("update-downloaded", () => {
-      if (updateWindow && !updateWindow.isDestroyed()) {
-        updateWindow.webContents.executeJavaScript(
-          `window.setStatus('Installing...'); window.setProgress(100)`
-        );
-      }
-      // Brief delay then silent install and restart
-      setTimeout(() => {
-        autoUpdater.quitAndInstall(true, true);
-      }, 1000);
-    });
-
-    await autoUpdater.downloadUpdate();
-    return true; // Update downloading, app will restart
-  } catch (err) {
-    // Check failed — continue silently, mark as checked
-    prelaunchUpdateChecked = true;
-    console.error("[updater] pre-launch check failed:", err);
-    if (updateWindow && !updateWindow.isDestroyed()) {
-      updateWindow.close();
-    }
-    updateWindow = null;
-    return false;
-  }
-}
-
 // ─── App Lifecycle ───
 
-app.whenReady().then(async () => {
+app.whenReady().then(() => {
   setupPermissions();
   setupFileAuthInjection();
-
-  // Pre-launch update check
-  const updating = await checkForUpdateBeforeLaunch();
-  if (updating) return; // Update downloading, quitAndInstall will be triggered
-
   setupIPC();
-  setupAutoUpdater();
   createWindow();
   createTray();
+  setupAutoUpdater();
 });
 
 // macOS: keep app running when all windows are closed

@@ -3,30 +3,29 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuthStore } from "../../stores/authStore";
 import { useSettingsStore } from "../../stores/settingsStore";
+import { useUpdateChecker } from "../../hooks/useUpdateChecker";
+import RequiredDesktopUpdate from "../shared/RequiredDesktopUpdate";
+import UpdateNotification from "../shared/UpdateNotification";
 import InfoModal from "../shared/InfoModal";
 
 function CustomTitleBar() {
   const { t } = useTranslation("settings");
   const { t: tc } = useTranslation("common");
   const isMac = window.electronAPI?.platform === "darwin";
-  const [updateReady, setUpdateReady] = useState(false);
+  const { state, dismissed, dismiss } = useUpdateChecker();
   const [infoOpen, setInfoOpen] = useState(false);
   const user = useAuthStore((s) => s.user);
   const openSettings = useSettingsStore((s) => s.openSettings);
-
-  useEffect(() => {
-    window.electronAPI?.onUpdateDownloaded(() => setUpdateReady(true));
-  }, []);
 
   function handleUpdate() {
     window.electronAPI?.installUpdate();
   }
 
-  return (
+  return <>
     <div className="custom-titlebar">
       <div className="titlebar-drag-region" />
 
-      {updateReady && (
+      {state.status === "ready" && !state.required && (
         <button className="titlebar-update-btn" onClick={handleUpdate}>
           {t("updateRestart")}
         </button>
@@ -58,7 +57,13 @@ function CustomTitleBar() {
 
       <InfoModal isOpen={infoOpen} onClose={() => setInfoOpen(false)} />
     </div>
-  );
+    {state.status !== "idle" && state.required && <RequiredDesktopUpdate state={state} />}
+    {(state.status === "downloading" || state.status === "ready") && !state.required &&
+      (state.status === "downloading" || dismissed !== state.version) && (
+        <UpdateNotification status={state.status} version={state.version} progress={state.progress}
+          onRestart={handleUpdate} onDismiss={dismiss} />
+      )}
+  </>;
 }
 
 function WindowControls() {

@@ -5,26 +5,15 @@
  * window.electronAPI is only available in Electron — undefined in browser mode.
  */
 
-export /** Why a "remember me" save or read failed, as main reports it. Mirrors electron/credentialStore.ts. */
-type CredentialStoreFailure = {
+import type { DesktopUpdate } from "./desktopUpdate";
+
+/** Why a "remember me" save or read failed, as main reports it. Mirrors electron/credentialStore.ts. */
+export type CredentialStoreFailure = {
   reason: "unavailable" | "encrypt_failed" | "write_failed" | "decrypt_failed" | "read_failed";
   detail: string;
   platform: "windows" | "macos" | "linux";
   backend: string;
 };
-
-interface ElectronUpdateInfo {
-  version: string;
-  releaseNotes?: string;
-  releaseName?: string;
-}
-
-interface ElectronDownloadProgress {
-  percent: number;
-  bytesPerSecond: number;
-  transferred: number;
-  total: number;
-}
 
 /** A running game worth offering to share, as detected by game-probe.exe + electron/gameDetect.ts. */
 export interface DetectedGame {
@@ -60,10 +49,7 @@ interface ElectronAPI {
   setFileAuthToken: (token: string, apiOrigin: string) => Promise<void>;
   clearFileAuthToken: () => Promise<void>;
 
-  /** Whether update check was already performed at splash */
-  wasUpdateChecked: () => Promise<boolean>;
-  checkUpdate: () => Promise<ElectronUpdateInfo | null>;
-  downloadUpdate: () => Promise<boolean>;
+  retryUpdate: () => Promise<void>;
   installUpdate: () => Promise<void>;
 
   getDesktopSources: () => Promise<ElectronDesktopSource[]>;
@@ -205,10 +191,7 @@ interface ElectronAPI {
    */
   onPowerEvent?: (cb: (event: string) => void) => () => void;
 
-  onUpdateAvailable: (cb: (info: ElectronUpdateInfo) => void) => void;
-  onUpdateProgress: (cb: (progress: ElectronDownloadProgress) => void) => void;
-  onUpdateDownloaded: (cb: () => void) => void;
-  onUpdateError: (cb: (message: string) => void) => void;
+  onUpdateState: (cb: (state: DesktopUpdate) => void) => () => void;
 }
 
 declare global {
