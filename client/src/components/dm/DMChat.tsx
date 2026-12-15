@@ -4,11 +4,12 @@
  */
 
 import SharedContentButton from "../chat/SharedContent";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useDMStore } from "../../stores/dmStore";
 import { useE2EEStore } from "../../stores/e2eeStore";
-import { useAppFocusStore } from "../../stores/appFocusStore";
+import { isAppInForeground, useAppFocusStore } from "../../stores/appFocusStore";
+import { whenChatVisible } from "../../stores/shared/chatEntrance";
 import { authorDisplayName, authorAvatarURL, isAuthorDeleted } from "../../utils/deletedUser";
 import { useToastStore } from "../../stores/toastStore";
 import { useBlockStore } from "../../stores/blockStore";
@@ -139,9 +140,11 @@ function DMChatContent({
   // e2eeReady is a dependency, not a condition. markDMReadUpTo refuses to claim anything while
   // E2EE is still coming up, and a plaintext conversation now renders during that window — so
   // without re-running here, the user reads it and the badge stays up until the next message.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isForeground !== true) return;
-    markDMReadUpTo(channelId);
+    return whenChatVisible(channelId, () => {
+      if (isAppInForeground()) markDMReadUpTo(channelId);
+    });
   }, [channelId, heldMessages, isForeground, e2eeReady, markDMReadUpTo]);
 
   // The "E2EE just became ready, refetch what was cached without keys" effect used to live here.

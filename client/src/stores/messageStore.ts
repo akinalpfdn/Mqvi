@@ -15,7 +15,9 @@ import { PREVIEW_CONCURRENCY } from "../utils/constants";
 import { useServerStore, selectServerE2EE } from "./serverStore";
 import { useE2EEStore, canEncrypt } from "./e2eeStore";
 import { useAuthStore } from "./authStore";
-import { useUIStore } from "./uiStore";
+import { getOpenConversations, useUIStore } from "./uiStore";
+import { isChatEntering } from "./shared/chatEntrance";
+import { isAppInForeground } from "./appFocusStore";
 import { useReadStateStore } from "./readStateStore";
 import { useToastStore } from "./toastStore";
 import { encryptChannelMessage, decryptChannelMessages } from "../crypto/channelEncryption";
@@ -242,6 +244,13 @@ function retireConversation(channelId: string) {
   useUIStore.getState().closeTextTabByChannel(channelId);
 }
 
+// A response may arrive during entry, after a tab switch or after focus loss.
+// ChatArea will acknowledge the held page when it becomes visible again.
+function canReadPage(channelId: string) {
+  return !useUIStore.getState().singleConversation && !isChatEntering(channelId) && isAppInForeground() &&
+    getOpenConversations().some((tab) => tab.type === "text" && tab.channelId === channelId && tab.isOnScreen);
+}
+
 export const useMessageStore = create<MessageState>((set, get) => ({
   messagesByChannel: {},
   hasMoreByChannel: {},
@@ -328,7 +337,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
       // Only the tab on screen. A background tab is marked read by uiStore.setActiveTab when the
       // user actually switches to it, so nothing is lost by staying quiet here.
-      if (opts?.markRead && !useUIStore.getState().singleConversation) {
+      if (opts?.markRead && canReadPage(channelId)) {
         const merged = get().messagesByChannel[channelId];
         if (merged && merged.length > 0) {
           useReadStateStore.getState().markAsRead(channelId, merged[merged.length - 1].id);
@@ -393,7 +402,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
       // A phone may have returned to the list during the fetch. PhoneNavigation owns its reads.
       const allMessages = get().messagesByChannel[channelId];
-      if (allMessages && allMessages.length > 0 && !useUIStore.getState().singleConversation) {
+      if (allMessages && allMessages.length > 0 && canReadPage(channelId)) {
         const lastMsg = allMessages[allMessages.length - 1];
         useReadStateStore.getState().markAsRead(channelId, lastMsg.id);
       }

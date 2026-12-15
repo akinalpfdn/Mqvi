@@ -7,6 +7,7 @@ import { useDMStore } from "../../stores/dmStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useAuthStore } from "../../stores/authStore";
 import { isAppInForeground } from "../../stores/appFocusStore";
+import { isChatEntering } from "../../stores/shared/chatEntrance";
 import { useE2EEStore } from "../../stores/e2eeStore";
 import { matchesDMRevision, envelopeHash } from "../../crypto/dmRevision";
 import { decryptDMMessage, popEditPlaintext, isCacheable } from "../../crypto/dmEncryption";
@@ -107,7 +108,7 @@ export async function handleDMEvent(msg: WSMessage): Promise<boolean> {
       // the server still counted it unread and pushed to the phone — the one conversation the
       // desktop stayed silent about was the one it had open.
       const isLookingAtIt =
-        dmMsg.dm_channel_id === dmState.selectedDMId && isAppInForeground();
+        dmMsg.dm_channel_id === dmState.selectedDMId && isAppInForeground() && !isChatEntering(dmMsg.dm_channel_id);
 
       if (!isLookingAtIt) {
         // The badge still counts a muted conversation — muting silences the interruption, not the

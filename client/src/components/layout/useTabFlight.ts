@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { getOpenConversations } from "../../stores/uiStore";
+import { beginChatEntrance } from "../../stores/shared/chatEntrance";
 
 // openTab may focus a different split. Let the winning strip claim this click
 // during layout, before its first paint. Never replay it on later navigation.
@@ -70,6 +71,7 @@ function fly(origin: FlightSource, tab: HTMLElement, strip: HTMLElement, landing
   const { rect: to, labelInset } = landing;
   const scrollLeft = strip.scrollLeft;
   const entrance = origin.isNew ? expandChat(strip, to) : undefined;
+  const reveal = entrance && beginChatEntrance(origin.channelId);
   const flight = document.createElement("div");
   flight.className = "tab-flight";
   flight.style.width = `${to.width}px`;
@@ -131,6 +133,7 @@ function fly(origin: FlightSource, tab: HTMLElement, strip: HTMLElement, landing
     if (entrance) {
       entrance.onfinish = entrance.oncancel = null;
       entrance.cancel();
+      reveal?.();
     }
   };
   // A drag or a manual scroll invalidates the measured landing spot.

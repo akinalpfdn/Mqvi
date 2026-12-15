@@ -27,6 +27,8 @@ vi.mock("../../utils/sounds", () => ({ playNotificationSound: vi.fn() }));
 vi.mock("../../i18n", () => ({ default: { t: (k: string) => k } }));
 
 import { resyncOpenTabs } from "./systemEventHandlers";
+import { useAppFocusStore } from "../../stores/appFocusStore";
+import { beginChatEntrance } from "../../stores/shared/chatEntrance";
 import { useUIStore, type Panel } from "../../stores/uiStore";
 import { useMessageStore } from "../../stores/messageStore";
 import { useReadStateStore } from "../../stores/readStateStore";
@@ -83,6 +85,7 @@ function pageFor(channelId: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useAppFocusStore.setState({ isForeground: true });
 
   useUIStore.setState({ panels: panelWithTwoTabs(), activePanelId: "panel-1" });
   useMessageStore.setState({ messagesByChannel: {}, hasMoreByChannel: {} });
@@ -100,6 +103,23 @@ beforeEach(() => {
 });
 
 describe("resyncOpenTabs", () => {
+  it("does not clear unread while the channel is hidden by its entrance", async () => {
+    const reveal = beginChatEntrance(ON_SCREEN);
+    try {
+      await resyncOpenTabs();
+      expect(useReadStateStore.getState().unreadCounts[ON_SCREEN]).toBe(3);
+    } finally {
+      reveal();
+    }
+  });
+
+  it("rechecks visibility when a request completes after a tab switch", async () => {
+    const pending = resyncOpenTabs();
+    useUIStore.getState().setActiveTab("panel-1", "tab-background");
+    await pending;
+    expect(useReadStateStore.getState().unreadCounts[ON_SCREEN]).toBe(3);
+  });
+
   it("should refill every open tab, not only the one on screen", async () => {
     await resyncOpenTabs();
 

@@ -783,6 +783,27 @@ describe("Electron message bubbles", () => {
     }
   });
 
+  it.each(["dm", "channel"] as const)("restores the partial %s viewport after a background arrival", (mode) => {
+    vi.useFakeTimers();
+    const history = Array.from({ length: 96 }, (_, i) => message("anchor-" + i));
+    const props = { mode, channelId: "left-early" };
+    const height = (el: HTMLElement) => (el.querySelector(".bubble-stack")?.childElementCount ?? 0) * 50;
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return height(this);
+    });
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+      return this.parentElement ? Array.from(this.parentElement.children).indexOf(this) * 50 : 0;
+    });
+    const first = render(chat(history, props));
+    const list = first.container.querySelector<HTMLElement>(".messages-scroll")!;
+    expect(height(list)).toBeLessThan(history.length * 50);
+    fireEvent.scroll(list, { target: { scrollTop: height(list) - 400 } });
+    first.unmount();
+    const reopened = render(chat([...history, message("new")], props));
+    expect(reopened.container.querySelector(".messages-scroll")?.scrollTop).toBe(history.length * 50 - 400);
+  });
+
   it("does not re-pin a scroll that precedes the browser's scroll event during history expansion", () => {
     vi.useFakeTimers();
     const history = Array.from({ length: 95 }, (_, i) => message("held-" + i));

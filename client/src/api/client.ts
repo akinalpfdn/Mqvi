@@ -98,12 +98,12 @@ function refreshAccessToken(access: string | null): Promise<string | null> {
   return result;
 }
 
-// Another web tab may already have rotated the session, even if our response
-// was lost. Never replay a request under a replacement login or a partial write.
+// A sibling request or web tab may have finished rotating before our 401.
+// Native token reads already enforce server ownership in tokenFor.
 function usableAccess(previous: string | null, issued: string | null): string | null {
   const current = getAccessToken();
   if (current && current === issued) return current;
-  if (SERVER_URL || !current || current === previous) return null;
+  if (!current || current === previous) return null;
   const before = sessionClaims(previous);
   const after = sessionClaims(current);
   if (!before || !after || before.user_id !== after.user_id ||

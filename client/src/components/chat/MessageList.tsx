@@ -32,8 +32,21 @@ const NARROW_COLUMN_WIDTH = 600;
 const COMPACT_THRESHOLD = 5 * 60 * 1000;
 
 /** Per-channel scroll position cache. Survives component unmount/remount. */
-const scrollPositions = new Map<string, { top: number; bottomKey?: string; distanceFromEnd?: number }>();
+type ScrollPosition = {
+  top: number;
+  bottomKey?: string;
+  partial?: { distanceFromEnd: number; anchor?: { id: string; offset: number } };
+};
+const scrollPositions = new Map<string, ScrollPosition>();
 const HISTORY_BATCH = 16;
+
+function restoredTop(list: HTMLElement, saved: ScrollPosition) {
+  if (!saved.partial) return saved.top;
+  const { anchor, distanceFromEnd } = saved.partial;
+  const row = anchor && document.getElementById(anchor.id);
+  if (anchor && row && list.contains(row)) return row.offsetTop - anchor.offset;
+  return list.scrollHeight - list.clientHeight - distanceFromEnd;
+}
 
 const NO_PENDING: PendingMessage[] = [];
 
@@ -391,8 +404,7 @@ function ConversationRows({ visit }: { visit: string }) {
       const savedPos = scrollPositions.get(visit);
       if (savedPos && (!bottomKey || savedPos.bottomKey !== bottomKey)) {
         const list = scrollRef.current;
-        list.scrollTop = savedPos.distanceFromEnd === undefined ? savedPos.top
-          : list.scrollHeight - list.clientHeight - savedPos.distanceFromEnd;
+        list.scrollTop = restoredTop(list, savedPos);
         const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;
         stickToBottomRef.current = scrollHeight - scrollTop - clientHeight < 20;
       } else {
@@ -469,10 +481,16 @@ function ConversationRows({ visit }: { visit: string }) {
     prevScrollTopRef.current = scrollTop;
 
     if (channelId) {
+      // A partial list has no stable absolute top. Keep the last mounted row
+      // in place even if newer messages arrive while this tab is hidden.
+      const row = staging && contentRef.current?.lastElementChild;
       scrollPositions.set(visit, {
         top: scrollTop,
         bottomKey: stickToBottomRef.current ? bottomKey : undefined,
-        distanceFromEnd: staging && !stickToBottomRef.current ? scrollHeight - clientHeight - scrollTop : undefined,
+        partial: staging ? {
+          distanceFromEnd: scrollHeight - clientHeight - scrollTop,
+          anchor: row instanceof HTMLElement && row.id ? { id: row.id, offset: row.offsetTop - scrollTop } : undefined,
+        } : undefined,
       });
     }
 

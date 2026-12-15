@@ -57,7 +57,6 @@ import { useRoleStore } from "../../stores/roleStore";
 import { useUIStore, type TabServerInfo } from "../../stores/uiStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { registerVoiceLeave } from "../../stores/shared/voiceControl";
-import { useMessageStore } from "../../stores/messageStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useInviteStore } from "../../stores/inviteStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
@@ -172,20 +171,6 @@ function AppLayout() {
       autoOpenedRef.current = true;
     }
   }, [selectedChannelId, categories, openTab, activeServerId, servers]);
-
-  // Auto-mark-read when switching channels
-  useEffect(() => {
-    if (!selectedChannelId || useUIStore.getState().singleConversation) return;
-
-    const messages = useMessageStore.getState().messagesByChannel[selectedChannelId];
-    if (messages && messages.length > 0) {
-      const lastMessage = messages[messages.length - 1];
-      useReadStateStore.getState().markAsRead(selectedChannelId, lastMessage.id);
-    } else {
-      // Messages not loaded yet — still clear local badge
-      useReadStateStore.getState().clearUnread(selectedChannelId);
-    }
-  }, [selectedChannelId]);
 
   const { joinVoice, leaveVoice, toggleMute: toggleVoiceMute, toggleDeafen: toggleVoiceDeafen, toggleScreenShare } = useVoice({
     sendVoiceJoin,

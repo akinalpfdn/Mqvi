@@ -6,6 +6,8 @@ import { create } from "zustand";
 import { useVoiceStore } from "./voiceStore";
 import { useMessageStore } from "./messageStore";
 import { useReadStateStore } from "./readStateStore";
+import { isChatEntering } from "./shared/chatEntrance";
+import { isAppInForeground } from "./appFocusStore";
 
 // ──────────────────────────────────
 // Types
@@ -590,7 +592,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     // Mark-as-read when switching to a text tab — sidebar-selection isn't the
     // only path into a channel; tab-switching needs to clear the unread badge too.
     const tab = panel.tabs.find((t) => t.id === tabId);
-    if (!state.singleConversation && tab && tab.type === "text") {
+    if (!state.singleConversation && tab?.type === "text" && isAppInForeground() && !isChatEntering(tab.channelId)) {
       const messages = useMessageStore.getState().messagesByChannel[tab.channelId];
       if (messages && messages.length > 0) {
         useReadStateStore.getState().markAsRead(tab.channelId, messages[messages.length - 1].id);

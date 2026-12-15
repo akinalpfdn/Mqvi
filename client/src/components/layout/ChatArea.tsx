@@ -10,9 +10,14 @@
  */
 
 import SharedContentButton from "../chat/SharedContent";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { usePinStore } from "../../stores/pinStore";
+import { useMessageStore } from "../../stores/messageStore";
+import { useReadStateStore } from "../../stores/readStateStore";
+import { useUIStore } from "../../stores/uiStore";
+import { useAppFocusStore } from "../../stores/appFocusStore";
+import { whenChatVisible } from "../../stores/shared/chatEntrance";
 import { useChannelPermissionStore } from "../../stores/channelPermissionStore";
 import { useChatContext } from "../../hooks/useChatContext";
 import { useFileDrop } from "../../hooks/useFileDrop";
@@ -78,6 +83,18 @@ function ChatAreaContent({
   const [showPins, setShowPins] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+
+  // The mounted pane owns the read. Sidebar selection can outlive this view.
+  const foreground = useAppFocusStore((s) => s.isForeground);
+  useLayoutEffect(() => {
+    if (useUIStore.getState().singleConversation || !foreground) return;
+    return whenChatVisible(channelId, () => {
+      const latest = useMessageStore.getState().messagesByChannel[channelId]?.at(-1);
+      if (latest && useAppFocusStore.getState().isForeground) {
+        useReadStateStore.getState().markAsRead(channelId, latest.id);
+      }
+    });
+  }, [channelId, foreground]);
 
   // Fetch pins and permission overrides when channel changes
   useEffect(() => {
