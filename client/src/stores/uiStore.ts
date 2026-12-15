@@ -11,6 +11,7 @@ import { useReadStateStore } from "./readStateStore";
 // Types
 // ──────────────────────────────────
 
+export type FriendsTab = "online" | "all" | "pending" | "add";
 export type TabType = "text" | "voice" | "screen" | "dm" | "friends" | "p2p" | "guide";
 
 /** Server info for multi-server tab disambiguation. Not needed for DM/friends/p2p. */
@@ -80,6 +81,10 @@ type UIState = {
     saved: { panels: Record<string, Panel>; layout: LayoutNode; activePanelId: string },
     canOpen: (tab: Tab) => boolean
   ) => void;
+
+  // The single Friends tab can be targeted from the sidebar even when already open.
+  friendsTab: FriendsTab;
+  setFriendsTab: (tab: FriendsTab) => void;
 
   // Tab actions
   openTab: (channelId: string, type: TabType, label: string, serverInfo?: TabServerInfo, mode?: "backgroundVoice") => void;
@@ -357,6 +362,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   membersOpen: true,
   quickSwitcherOpen: false,
   discoveryOpen: false,
+  friendsTab: "online",
+  setFriendsTab: (friendsTab) => set({ friendsTab }),
   singleConversation: false,
   preserveTabletTabs: false,
 

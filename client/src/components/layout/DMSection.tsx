@@ -30,11 +30,12 @@ import MobileInbox, { InboxRetry } from "./MobileInbox";
 import GuideSidebarRow from "../guide/GuideSidebarRow";
 
 type DMSectionProps = {
+  tabbed?: boolean;
   standalone?: boolean;
   onShowUserCard: (user: User, top: number, left: number) => void;
 };
 
-function DMSection({ onShowUserCard, standalone = false }: DMSectionProps) {
+function DMSection({ tabbed = false, onShowUserCard, standalone = false }: DMSectionProps) {
   const { t } = useTranslation("common");
   const { t: tDM } = useTranslation("dm");
   const toggleSection = useSidebarStore((s) => s.toggleSection);
@@ -253,16 +254,18 @@ function DMSection({ onShowUserCard, standalone = false }: DMSectionProps) {
         <MobileInbox onOpen={handleDMClick} onMenu={handleDMContextMenu} />
       ) : (
       <div className="ch-tree-section">
-        <button
-          className="ch-tree-section-header"
-          onClick={() => toggleSection("dms")}
-        >
-          <span className={`ch-tree-chevron${isExpanded ? " expanded" : ""}`}>&#x276F;</span>
-          <span>{t("directMessages")}</span>
-        </button>
+        {!tabbed && (
+          <button
+            className="ch-tree-section-header"
+            onClick={() => toggleSection("dms")}
+          >
+            <span className={`ch-tree-chevron${isExpanded ? " expanded" : ""}`}>&#x276F;</span>
+            <span>{t("directMessages")}</span>
+          </button>
+        )}
 
-        {isExpanded && (
-          <div className="ch-tree-section-body ch-tree-section-body--scroll">
+        {(tabbed || isExpanded) && (
+          <div className={tabbed ? "ch-tree-section-body" : "ch-tree-section-body ch-tree-section-body--scroll"}>
             <InboxRetry className="ch-tree-item" />
             <GuideSidebarRow />
             {/* ── Message Requests (collapsible, default collapsed) ── */}

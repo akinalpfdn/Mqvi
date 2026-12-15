@@ -12,7 +12,7 @@ import { useChannelStore } from "../../stores/channelStore";
 import Avatar from "../shared/Avatar";
 import { resolveAssetUrl } from "../../utils/constants";
 
-function CollapsedSidebar() {
+function CollapsedSidebar({ onShowServer }: { onShowServer: () => void }) {
   const { t } = useTranslation("common");
   const expandSidebar = useSidebarStore((s) => s.expandSidebar);
   const user = useAuthStore((s) => s.user);
@@ -47,7 +47,7 @@ function CollapsedSidebar() {
       {activeServer && (
         <button
           className="sb-collapsed-btn sb-collapsed-server"
-          onClick={expandSidebar}
+          onClick={() => { onShowServer(); expandSidebar(); }}
           title={activeServer.name}
         >
           {activeServer.icon_url ? (
