@@ -1,0 +1,80 @@
+.panel-host { flex: 1; position: relative; }
+.panel-surface { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.panel-surface .panel-tab { user-select: none; touch-action: none; }
+.panel-surface .panel-tab img { -webkit-user-drag: none; }
+.panel-dragging, .panel-dragging * { cursor: grabbing !important; user-select: none; }
+.panel-dragging .panel-drag-source { opacity: .55; }
+.panel-preview-card {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 280px;
+  height: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px;
+  color: var(--t0);
+  font-size: 13px;
+}
+.panel-preview-card strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  padding: 2px 0 5px;
+}
+.panel-preview-card strong:only-child { margin: auto; max-width: 100%; }
+.panel-preview-card > span {
+  align-self: flex-start;
+  max-width: 90%;
+  padding: 4px 9px;
+  background: var(--bg-2);
+  border-radius: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.panel-preview-card > span[data-side="out"] {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--primary) 24%, var(--bg-2));
+}
+.panel-lifted, .panel-lifted * { pointer-events: none !important; }
+.panel-lifted {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 1000;
+  overflow: hidden;
+  transform-origin: 0 0;
+  background: var(--panel-bg);
+  backdrop-filter: var(--panel-backdrop);
+  -webkit-backdrop-filter: var(--panel-backdrop);
+  box-shadow: var(--panel-inset), var(--panel-shadow);
+  outline: 1px solid var(--primary);
+}
+.panel-settling { position: relative; transform-origin: 0 0; z-index: 21; }
+.split-pane:has(.panel-settling) { overflow: visible; }
+@media (prefers-reduced-motion: no-preference) {
+  .panel-lifted { transition: rotate .14s ease-out; }
+}
+.panel-host[data-drop]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  background: var(--primary-m);
+  border: 2px solid var(--primary);
+  border-radius: var(--panel-radius);
+}
+.panel-host[data-drop="left"]::after { right: 50%; }
+.panel-host[data-drop="right"]::after { left: 50%; }
+.panel-host[data-drop="top"]::after { bottom: 50%; }
+.panel-host[data-drop="bottom"]::after { top: 50%; }
+.panel-host[data-drop="bar"]::after { bottom: auto; height: 34px; }
+@media (prefers-reduced-motion: no-preference) {
+  .panel-host[data-drop]::after { animation: panel-drop-in .14s ease-out; transition: inset .14s ease-out; }
+}
+@keyframes panel-drop-in { from { opacity: 0; } }

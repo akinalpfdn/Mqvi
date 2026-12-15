@@ -1,9 +1,9 @@
-import type { DropZone } from "./DropZoneOverlay";
+export type DropZone = "left" | "right" | "top" | "bottom" | "center";
 
 /**
  * Determines which zone the cursor is in based on relative distance
  * to each edge. Closest edge within 25% threshold wins; otherwise center.
- * Exported for use by PanelView.
+ * Both preview and drop use this same calculation.
  */
 export function calculateZone(
   clientX: number,

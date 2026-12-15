@@ -1493,7 +1493,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* A row of floating tab cards with the active view's header buttons at its right end; no
    background of its own and no header row under it (PanelTabBar, PanelHeaderActions). */
 .panel-tab-bar { display:flex;align-items:center;gap:6px;flex-shrink:0;min-height:34px;margin-bottom:var(--panel-gap); }
-.panel-tab-bar.drop-hover .panel-tabs { outline:2px dashed var(--primary);outline-offset:2px;border-radius:var(--panel-radius); }
 .panel-tabs { display:flex;align-items:center;gap:6px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;padding:2px; }
 .panel-tabs::-webkit-scrollbar { display:none; }
 .panel-tab { display:flex;align-items:center;gap:5px;height:30px;padding:0 5px 0 10px;cursor:pointer;font-size:13px;color:var(--t2);flex-shrink:0;max-width:220px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:var(--panel-radius);box-shadow:var(--panel-inset);transition:border-color .12s,color .12s; }
@@ -1514,16 +1513,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .panel-tab-actions > .user-avatar-btn { width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0;border:1px solid var(--panel-border);background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);box-shadow:var(--panel-inset);color:var(--t2);cursor:pointer;transition:color .12s,border-color .12s; }
 .panel-tab-actions > button:hover { color:var(--t0);border-color:var(--b2); }
 .panel-tab-actions > button.active { color:var(--primary);border-color:var(--primary); }
-
-/* Drop Zone Overlay (shown over panel during tab drag) */
-.drop-zone-overlay { position:absolute;inset:0;z-index:20;pointer-events:none; }
-.drop-zone { position:absolute;border-radius:4px;border:2px solid transparent;transition:background .15s,border-color .15s; }
-.drop-zone.highlight { background:var(--primary-m);border-color:var(--primary); }
-.drop-zone-left { top:0;left:0;width:50%;bottom:0; }
-.drop-zone-right { top:0;right:0;width:50%;bottom:0; }
-.drop-zone-top { top:0;left:0;right:0;height:50%; }
-.drop-zone-bottom { bottom:0;left:0;right:0;height:50%; }
-.drop-zone-center { top:0;left:0;right:0;bottom:0; }
 
 /* No tab / placeholder */
 .no-channel { display:flex;align-items:center;justify-content:center;flex:1;color:var(--t3);font-size:13px; }
