@@ -5,25 +5,25 @@ import { useTranslation } from "react-i18next";
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import { useFriendStore } from "../../stores/friendStore";
 import { useDMStore } from "../../stores/dmStore";
-import { useUIStore } from "../../stores/uiStore";
+import { useUIStore, type FriendsTab } from "../../stores/uiStore";
 import { useConfirmStore } from "../../stores/confirmStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import FriendItem from "./FriendItem";
 import FriendRequestForm from "./FriendRequestForm";
 import type { FriendshipWithUser } from "../../types";
 
-type FriendsTab = "online" | "all" | "pending" | "add";
-
 function FriendsView({ preview = false }: { preview?: boolean }) {
   const { t } = useTranslation("common");
   const isMobile = useIsMobile();
-  const [activeTab, setActiveTab] = useState<FriendsTab>("online");
+  const activeTab = useUIStore((s) => s.friendsTab);
+  const setActiveTab = useUIStore((s) => s.setFriendsTab);
   const [searchQuery, setSearchQuery] = useState("");
 
   const friends = useFriendStore((s) => s.friends);
   const incoming = useFriendStore((s) => s.incoming);
   const outgoing = useFriendStore((s) => s.outgoing);
-  const isLoading = useFriendStore((s) => s.isLoading);
+  const isLoading = useFriendStore((s) => activeTab === "pending" ? s.loadingRequests : s.isLoading);
+  const failed = useFriendStore((s) => activeTab === "pending" ? s.requestsFailed : s.friendsFailed);
   const fetchFriends = useFriendStore((s) => s.fetchFriends);
   const fetchRequests = useFriendStore((s) => s.fetchRequests);
   const acceptRequest = useFriendStore((s) => s.acceptRequest);
@@ -152,6 +152,7 @@ function FriendsView({ preview = false }: { preview?: boolean }) {
   }
 
   /** Search bar shown only on Online and All tabs */
+  const hasRows = activeTab === "pending" ? incoming.length + outgoing.length > 0 : friends.length > 0;
   const showSearch = activeTab === "online" || activeTab === "all";
 
   return (
@@ -231,13 +232,20 @@ function FriendsView({ preview = false }: { preview?: boolean }) {
           </div>
         )}
 
-        {isLoading ? (
+        {failed && activeTab !== "add" && (
+          <button className="fv-tab" onClick={() => void (activeTab === "pending" ? fetchRequests() : fetchFriends())}>
+            {t("errorRetry")}
+          </button>
+        )}
+        {activeTab === "add" ? (
+          <FriendRequestForm />
+        ) : failed && !hasRows ? null : isLoading && !hasRows ? (
           <div className="fv-empty">{t("loading")}</div>
         ) : activeTab === "online" ? (
           renderList(filteredOnline, "online")
         ) : activeTab === "all" ? (
           renderList(filteredAll, "friend")
-        ) : activeTab === "pending" ? (
+        ) : (
           <div>
             {incoming.length > 0 && (
               <div className="fv-pending-section">
@@ -255,8 +263,6 @@ function FriendsView({ preview = false }: { preview?: boolean }) {
               <div className="fv-empty">{t("noPendingRequests")}</div>
             )}
           </div>
-        ) : (
-          <FriendRequestForm />
         )}
       </div>
     </div>

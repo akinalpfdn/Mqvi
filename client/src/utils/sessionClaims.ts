@@ -5,7 +5,7 @@ export function sessionClaims(token: string | null) {
     if (!body) return null;
     const claims = JSON.parse(atob(body.replace(/-/g, "+").replace(/_/g, "/")));
     if (!claims || typeof claims.user_id !== "string" || !claims.user_id) return null;
-    return claims as { user_id: string; sid?: unknown; username?: unknown; tv?: unknown };
+    return claims as { user_id: string; sid?: unknown; exp?: unknown; username?: unknown; tv?: unknown };
   } catch {
     return null;
   }

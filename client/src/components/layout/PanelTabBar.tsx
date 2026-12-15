@@ -7,9 +7,13 @@
  * Phones use this row as a detail header. Narrow desktop windows retain the drawer.
  */
 
+import VoiceChatBadge from "../voice/VoiceChatBadge";
+import { useVoiceUnread } from "../../stores/voiceMessageStore";
 import SharedContentButton from "../chat/SharedContent";
 import { MinimizeCall } from "./useCallMotion";
-import { useContext, useCallback, useRef, useState } from "react";
+import { useContext } from "react";
+import { usePanelDrag } from "./usePanelDrag";
+import { useTabFlight } from "./useTabFlight";
 import { useTranslation } from "react-i18next";
 import { useSpotlightStore } from "../../stores/spotlightStore";
 import { handleBack, hasBackLayer } from "../../utils/backStack";
@@ -29,6 +33,11 @@ type PanelTabBarProps = {
   onActionsSlot?: (el: HTMLDivElement | null) => void;
 };
 
+function RoomTabBadge({ channelId }: { channelId: string }) {
+  const unread = useVoiceUnread(channelId);
+  return <VoiceChatBadge count={unread} />;
+}
+
 function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   const { t } = useTranslation("common");
   const isMobile = useIsMobile();
@@ -39,7 +48,7 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   const activePanelId = useUIStore((s) => s.activePanelId);
   const setActiveTab = useUIStore((s) => s.setActiveTab);
   const closeTab = useUIStore((s) => s.closeTab);
-  const moveTab = useUIStore((s) => s.moveTab);
+  const drag = usePanelDrag(panelId, !isMobile);
 
   // Mobile-only: hamburger (sidebar) + members drawer toggles inside the tab bar.
   // On desktop these come from the regular sidebar layout.
@@ -50,79 +59,17 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
   const openRightDrawer = useMobileStore((s) => s.openRightDrawer);
   const closeRightDrawer = useMobileStore((s) => s.closeRightDrawer);
 
-  // Highlight when a tab is dragged over the bar
-  const [dropHover, setDropHover] = useState(false);
-  const enterCountRef = useRef(0);
-
-  // ─── Tab bar drop handlers ───
-
-  const handleBarDragEnter = useCallback((e: React.DragEvent) => {
-    if (!e.dataTransfer.types.includes("text/tab-id")) return;
-    e.preventDefault();
-    enterCountRef.current += 1;
-    if (enterCountRef.current === 1) setDropHover(true);
-  }, []);
-
-  const handleBarDragOver = useCallback((e: React.DragEvent) => {
-    if (!e.dataTransfer.types.includes("text/tab-id")) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
-  }, []);
-
-  const handleBarDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    enterCountRef.current -= 1;
-    if (enterCountRef.current <= 0) {
-      enterCountRef.current = 0;
-      setDropHover(false);
-    }
-  }, []);
-
-  const handleBarDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      e.stopPropagation(); // Don't trigger PanelView's drop handler
-      enterCountRef.current = 0;
-      setDropHover(false);
-
-      const tabId = e.dataTransfer.getData("text/tab-id");
-      const fromPanelId = e.dataTransfer.getData("text/panel-id");
-      if (!tabId || !fromPanelId) return;
-
-      // Drop on same panel → no-op
-      if (fromPanelId === panelId) return;
-
-      moveTab(fromPanelId, panelId, tabId);
-    },
-    [panelId, moveTab]
-  );
-
-  if (!panel) return null;
-  // Hide empty tab bar when nothing is selected — still mount briefly while
-  // a tab is being dragged over (dropHover keeps it visible for drop feedback).
-  // On mobile, keep the bar mounted so the hamburger/members nav buttons stay accessible.
-  if (panel.tabs.length === 0 && !dropHover && !isMobile) return null;
-
-  const active = panel.tabs.find((tab) => tab.id === panel.activeTabId);
+  const active = panel?.tabs.find((tab) => tab.id === panel.activeTabId);
+  const strip = useTabFlight(!isMobile && activePanelId === panelId ? active?.channelId : undefined);
+  if (!panel || (!panel.tabs.length && !isMobile)) return null;
   const inCall = active?.type === "voice" || active?.type === "screen" || active?.type === "p2p";
   const isActivePanel = activePanelId === panelId;
   let barClass = "panel-tab-bar";
   if (isActivePanel) barClass += " active-panel";
-  if (dropHover) barClass += " drop-hover";
   if (isMobile) barClass += " mobile";
 
-  // Disable drag-drop on mobile — HTML5 DnD doesn't work with touch
-  const dragHandlers = isMobile
-    ? {}
-    : {
-        onDragEnter: handleBarDragEnter,
-        onDragOver: handleBarDragOver,
-        onDragLeave: handleBarDragLeave,
-        onDrop: handleBarDrop,
-      };
-
   return (
-    <div className={barClass} {...dragHandlers}>
+    <div className={barClass}>
       {isMobile && phone && panel.activeTabId && (
         <button className="panel-tab-nav-btn" data-tour="phone-back" aria-label={inCall ? t("voice:minimize") : t("back")}
           onClick={() => {
@@ -172,7 +119,7 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
       )}
 
       {!isMobile && (
-      <div className="panel-tabs">
+      <div className="panel-tabs" ref={strip}>
       {panel.tabs.map((tab) => {
         const isActive = tab.id === panel.activeTabId;
         const isVoice = tab.type === "voice";
@@ -187,17 +134,12 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
           <div
             key={tab.id}
             className={tabClass}
-            draggable={!isMobile}
-            onDragStart={
-              isMobile
-                ? undefined
-                : (e) => {
-                    e.dataTransfer.setData("text/tab-id", tab.id);
-                    e.dataTransfer.setData("text/panel-id", panelId);
-                    e.dataTransfer.effectAllowed = "move";
-                  }
-            }
-            onClick={() => setActiveTab(panelId, tab.id)}
+            onDragStart={(event) => event.preventDefault()}
+            onPointerDown={(event) => drag.begin(event, tab)}
+            onClick={(event) => {
+              if (drag.suppressClick(event)) return;
+              setActiveTab(panelId, tab.id);
+            }}
             onMouseDown={(e) => {
               if (e.button === 1) e.preventDefault();
             }}
@@ -258,6 +200,8 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
 
             {/* Label */}
             <span className="tab-label">{tab.label}</span>
+
+            {(isVoice || isScreen) && !isActive && <RoomTabBadge channelId={tab.channelId} />}
 
             {/* Unread dot — shown on inactive tabs with unread messages */}
             {tab.hasUnread && !isActive && (

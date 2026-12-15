@@ -13,11 +13,14 @@ public final class PasswordManagerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "offerSave", returnType: CAPPluginReturnPromise)
     ]
 
+    // Must match the webcredentials entitlement, independent of the selected server.
+    private static let associatedHost = "mqvi.net"
+
     @MainActor private var picker: PasswordPicker?
     @MainActor private var saving = false
 
     @MainActor private func window(for call: CAPPluginCall) -> UIWindow? {
-        guard call.getString("server") == "https://mqvi.net/",
+        guard call.getString("server") == "https://\(Self.associatedHost)/",
               webView?.url?.scheme == "capacitor", webView?.url?.host == "localhost",
               let window = webView?.window, picker == nil, !saving else {
             call.reject("Password manager unavailable")
@@ -61,7 +64,7 @@ public final class PasswordManagerPlugin: CAPPlugin, CAPBridgedPlugin {
             do {
                 try await ASCredentialDataManager().save(
                     password: ASPasswordCredential(user: username, password: password),
-                    for: ASAutoFillURLScope(host: "mqvi.net"), anchor: window
+                    for: ASAutoFillURLScope(host: Self.associatedHost), anchor: window
                 )
                 call.resolve(["status": "saved"])
             } catch let error as ASAuthorizationError where error.code == .canceled {

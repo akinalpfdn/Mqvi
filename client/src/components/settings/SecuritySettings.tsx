@@ -159,11 +159,11 @@ function SecuritySettings() {
         replaceTokens(res.data.access_token, res.data.refresh_token, res.data.file_token);
         if (user) {
           void finishPasswordLogin({ username: user.username, password: newPassword }, "manual").catch(() => {
-            addToast("error", i18n.t("auth:passwordManagerSaveFailed"));
+            addToast("error", i18n.t("auth:changePasswordManagerFailed"));
           });
         }
         void reconcileRememberedPassword(user?.username, newPassword).catch(() => {
-          addToast("error", i18n.t("auth:rememberSaveFailed"));
+          addToast("error", i18n.t("auth:changeRememberSaveFailed"));
         });
         addToast("success", t("passwordChanged"));
         setCurrentPassword("");

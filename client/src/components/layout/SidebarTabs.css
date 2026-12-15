@@ -1,0 +1,137 @@
+/* The soundboard also uses .sb-header. Keep this adjustment local to the sidebar. */
+.sb-main > .sb-header:has(+ .sidebar-tabs) {
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+
+.sidebar-pages {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: clip;
+}
+
+.sidebar-track, .sidebar-track > .ch-tree {
+  position: absolute;
+  inset: 0;
+}
+
+.sidebar-track > [data-side="-1"] { left: -100%; right: 100%; }
+.sidebar-track > [data-side="1"] { left: 100%; right: -100%; }
+
+.sidebar-pages .ch-tree-section-body > .ch-tree-item {
+  padding-left: 10px;
+  min-height: 36px;
+}
+
+.sidebar-tabs {
+  container-type: inline-size;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  padding: 8px 8px 9px;
+  border-bottom: 1px solid var(--b1);
+}
+
+.sidebar-tabs > button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 34px;
+  padding: 0 4px;
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  color: var(--t2);
+  font: inherit;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.sidebar-tab-pill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--primary-s);
+  pointer-events: none;
+}
+
+.sidebar-tabs > button:hover { color: var(--t0); background: var(--bg-h); }
+.sidebar-tabs > button[aria-selected="true"] { color: var(--primary); background: transparent; }
+.sidebar-tabs > button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.sidebar-tabs svg { flex-shrink: 0; }
+.sidebar-tab-label { display: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.sidebar-tabs .ch-tree-badge {
+  position: absolute;
+  top: -6px;
+  right: -2px;
+  width: max-content;
+  white-space: nowrap;
+  padding: 0 4px;
+  min-width: 16px;
+  height: 16px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Measured against the resizable sidebar, independently of the window size. */
+@container (min-width: 214px) {
+  .sidebar-tabs > button { flex: 0 0 clamp(38px, 17cqi, 76px); }
+  .sidebar-tabs > button[aria-selected="true"] { flex: 1 1 0; }
+  .sidebar-tab-label { display: block; }
+  .sidebar-tabs [aria-selected="true"] .ch-tree-badge { position: static; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar-tabs > button { transition: background-color .16s, color .16s; }
+  .sidebar-tab-label { animation: sidebar-tab-reveal .16s ease-out; }
+}
+
+@keyframes sidebar-tab-reveal {
+  from { opacity: 0; transform: translateX(-3px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.sidebar-pages .sidebar-add-action { color: var(--primary); font-weight: 600; }
+.sidebar-add-action .ch-tree-icon { color: inherit; font-size: 18px; width: 18px; }
+.sidebar-friend-group {
+  margin: 8px 10px 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--b1);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t2);
+}
+.sidebar-friend-group ~ .ch-tree-item { padding-left: 10px; min-height: 36px; }
+
+/* The outgoing surface no longer participates in layout or hit testing. */
+.sidebar-frame { position: relative; display: flex; flex-shrink: 0; }
+.sidebar-frame > .sidebar > .app-panel { transform-origin: left top; }
+.sidebar-frame > [inert] { position: absolute; inset: 0 auto 0 0; pointer-events: none; }
+.sidebar-frame > .sidebar[inert] { z-index: 1; }
+.members-panel[data-spring] { overflow: visible; }
+.members-panel[data-spring] .members-inner[inert] {
+  display: flex;
+  position: absolute;
+  right: 0;
+  top: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.members-panel[data-spring] .members-fab[inert] { position: absolute; right: 2px; top: 0; }
+
+/* Let long desktop rosters skip off-screen layout. Use the avatar height until
+   the browser has a measured block size for rows with a second line. */
+.main-area > .members-panel .members-list .member {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 32px;
+}

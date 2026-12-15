@@ -7,6 +7,7 @@ import "../../i18n";
 import OngoingCallBar from "./OngoingCallBar";
 import { useP2PCall } from "../../hooks/useP2PCall";
 import { useUIStore, type Tab } from "../../stores/uiStore";
+import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -51,6 +52,17 @@ describe("the ongoing call bar", () => {
     render(<OngoingCallBar onToggleMute={() => {}} onDisconnect={() => {}} />);
 
     expect(screen.queryByRole("region")).not.toBeInTheDocument();
+  });
+
+  it("keeps the room unread count on the minimized call without marking it read on return", () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "v1" });
+    useVoiceMessageStore.setState({ unread: { channelId: "v1", ids: new Set(["a", "b"]) } });
+    showTabs([tab("v", "voice", "v1", "Lobby"), tab("a", "text", "c1")], "a");
+    render(<OngoingCallBar onToggleMute={() => {}} onDisconnect={() => {}} />);
+    const button = screen.getByRole("button", { name: "Back to the call with Lobby" });
+    expect(button).toHaveAttribute("aria-description", "2 unread chat messages");
+    fireEvent.click(button);
+    expect(useVoiceMessageStore.getState().unread?.ids.size).toBe(2);
   });
 
   it("should take the user back to the voice channel from another conversation", () => {

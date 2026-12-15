@@ -13,7 +13,6 @@ import PrivacyPage from "./components/landing/PrivacyPage";
 import TermsPage from "./components/landing/TermsPage";
 import DeleteAccountPage from "./components/landing/DeleteAccountPage";
 import InviteJoinPage from "./components/servers/InviteJoinPage";
-import UpdateNotification from "./components/shared/UpdateNotification";
 import LoadingIndicator from "./components/shared/LoadingIndicator";
 import CustomTitleBar from "./components/layout/CustomTitleBar";
 import FileViewerOverlay from "./components/viewers/FileViewerOverlay";
@@ -22,7 +21,6 @@ import ConfirmDialog from "./components/shared/ConfirmDialog";
 import ToastContainer from "./components/shared/ToastContainer";
 import StreamFocusHint from "./components/voice/StreamFocusHint";
 import { useStreamFocusStore } from "./stores/streamFocusStore";
-import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useDeepLinks } from "./hooks/useDeepLinks";
 import { useFileTokenFreshness } from "./hooks/useFileTokenFreshness";
 import { useResetOnSignOut } from "./hooks/useResetOnSignOut";
@@ -39,7 +37,6 @@ function App() {
   const isInitialized = useAuthStore((s) => s.isInitialized);
   const user = useAuthStore((s) => s.user);
   const isServerUnreachable = useAuthStore((s) => s.isServerUnreachable);
-  const updater = useUpdateChecker();
   const blurEnabled = useSettingsStore((s) => s.blurEnabled);
   const transparentBackground = useSettingsStore((s) => s.transparentBackground);
 
@@ -102,17 +99,6 @@ function App() {
     }
     return <ConnectingScreen />;
   }
-
-  const updateBanner =
-    (updater.status === "downloading" || updater.status === "ready") ? (
-      <UpdateNotification
-        status={updater.status}
-        version={updater.update?.version ?? ""}
-        progress={updater.progress}
-        onRestart={updater.restartAndInstall}
-        onDismiss={updater.dismiss}
-      />
-    ) : null;
 
   // Fed to the toast stack from here, so the shared stack knows nothing of voice.
   const streamFocusHint = isStreamFocusHintVisible ? <StreamFocusHint /> : null;
@@ -180,7 +166,6 @@ function App() {
     return (
       <div className="electron-app-wrapper">
         <CustomTitleBar />
-        {updateBanner}
         {routes}
         <FileViewerOverlay />
         <ConfirmDialog />

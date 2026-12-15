@@ -34,8 +34,8 @@ const VOICE_POPUP_HOVER_MS = 300;
 const VOICE_POPUP_CLOSE_MS = 200;
 
 type ServerListProps = {
+  tabbed?: boolean;
   phone?: boolean;
-  preview?: boolean;
   onAddServer: () => void;
   onCreateChannel: () => void;
   onInviteServer: (serverId: string, serverName: string) => void;
@@ -45,8 +45,8 @@ type ServerListProps = {
 };
 
 function ServerList({
+  tabbed = false,
   phone = false,
-  preview = false,
   onAddServer,
   onCreateChannel,
   onInviteServer,
@@ -99,16 +99,7 @@ function ServerList({
     ? hasPermission(currentMember.effective_permissions, Permissions.ApproveMembers)
     : false;
 
-  // Pending join-request count for the active server's badge. Only perm-holders may read the
-  // count endpoint (perm-gated server-side); the WS join_request_update event keeps it fresh.
   const pendingJoinCount = useJoinRequestStore((s) => s.pendingCounts[activeServerId ?? ""] ?? 0);
-  const fetchJoinRequestCount = useJoinRequestStore((s) => s.fetchCount);
-
-  useEffect(() => {
-    if (!preview && (!phone || pageId === activeServerId) && activeServerId && canApproveMembers) {
-      fetchJoinRequestCount(activeServerId);
-    }
-  }, [preview, phone, pageId, activeServerId, canApproveMembers, fetchJoinRequestCount]);
 
   function isSectionExpanded(key: string): boolean {
     return expandedSections[key] ?? true;
@@ -338,19 +329,21 @@ function ServerList({
         <MobileServers covered={!!page} add={onAddServer} open={openMobileServer} more={handleServerContextMenu} />
       ) : (
       <div className="ch-tree-section">
-        <button
-          className="ch-tree-section-header"
-          onClick={() => toggleSection("servers")}
-          data-tour={isSectionExpanded("servers") ? undefined : "servers-section"}
-        >
-          <Chevron expanded={isSectionExpanded("servers")} />
-          <span>{tServers("servers")}</span>
-        </button>
+        {!tabbed && (
+          <button
+            className="ch-tree-section-header"
+            onClick={() => toggleSection("servers")}
+            data-tour={isSectionExpanded("servers") ? undefined : "servers-section"}
+          >
+            <Chevron expanded={isSectionExpanded("servers")} />
+            <span>{tServers("servers")}</span>
+          </button>
+        )}
 
-        {isSectionExpanded("servers") && (
+        {(tabbed || isSectionExpanded("servers")) && (
           <div className="ch-tree-section-body">
             <button
-              className="ch-tree-item ch-tree-add-server"
+              className={tabbed ? "ch-tree-item sidebar-add-action" : "ch-tree-item ch-tree-add-server"}
               onClick={onAddServer}
               data-tour="add-server"
             >

@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from "react";
 
-export function useIdleVisibility(enabled: boolean, isPinned: boolean, delayMs: number): boolean {
+export function useIdleVisibility(enabled: boolean, isPinned: boolean, delayMs: number, activity?: number): boolean {
   const [isIdle, setIsIdle] = useState(false);
   const isActive = enabled && !isPinned;
 
@@ -25,7 +25,7 @@ export function useIdleVisibility(enabled: boolean, isPinned: boolean, delayMs: 
       // Next time it starts from shown, not from the idle state it was left in.
       setIsIdle(false);
     };
-  }, [isActive, delayMs]);
+  }, [isActive, delayMs, activity]);
 
   return !isActive || !isIdle;
 }

@@ -35,7 +35,7 @@ export function useSwipePager(
     };
   }, [enabled, onDrag]);
 
-  function settle(next: number) {
+  function settle(next: number, timing?: KeyframeAnimationOptions) {
     const element = track.current;
     const gesture = drag.current;
     drag.current = null;
@@ -55,7 +55,7 @@ export function useSwipePager(
       const slide = element.animate([
         { transform: "translate3d(" + remaining + "px,0,0)" },
         { transform: "translate3d(0,0,0)" },
-      ], { duration: 120 + 120 * Math.abs(remaining) / width, easing: "cubic-bezier(.2,.75,.2,1)" });
+      ], timing ?? { duration: 120 + 120 * Math.abs(remaining) / width, easing: "cubic-bezier(.2,.75,.2,1)" });
       animation.current = slide;
       slide.onfinish = () => {
         if (animation.current !== slide) return;
@@ -130,7 +130,9 @@ export function useSwipePager(
 
   return {
     track, neighbor,
-    select: (next: number) => { if (enabled && next !== index) settle(next); },
+    select: (next: number, timing?: KeyframeAnimationOptions) => {
+      if (enabled && next !== index) settle(next, timing);
+    },
     handlers: { onTouchStart: start, onTouchMove: move, onTouchEnd: end, onTouchCancel: cancel },
   };
 }

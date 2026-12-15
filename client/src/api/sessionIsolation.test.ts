@@ -16,6 +16,46 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+const accessFor = (sid: string, user_id = "me", seconds = 900) =>
+  "header." + btoa(JSON.stringify({ user_id, sid, exp: Math.floor(Date.now() / 1000) + seconds })) + ".sig";
+
+it("retries a late native 401 with the same session's completed rotation", async () => {
+  const old = accessFor("sid", "me", -30);
+  const next = accessFor("sid");
+  setTokens(old, "sid.old", "old-file");
+  let finish!: (response: Response) => void;
+  const late = new Promise<Response>((resolve) => { finish = resolve; });
+  request.mockReturnValueOnce(late)
+    .mockResolvedValueOnce(Response.json({}, { status: 401 }))
+    .mockResolvedValueOnce(Response.json({ success: true, data: {
+      access_token: next, refresh_token: "sid.next", file_token: "new-file",
+    } }))
+    .mockResolvedValueOnce(Response.json({ success: true }))
+    .mockResolvedValueOnce(Response.json({ success: true }));
+  const slow = apiClient("/dms/d/messages");
+  expect((await apiClient("/users/me")).success).toBe(true);
+  finish(Response.json({}, { status: 401 }));
+  expect((await slow).success).toBe(true);
+  expect(request).toHaveBeenCalledTimes(5);
+  expect(request.mock.calls[4][0]).toBe(connection.url + "/api/dms/d/messages");
+  expect(request.mock.calls[4][1].headers.Authorization).toBe("Bearer " + next);
+});
+
+it.each([
+  ["replacement login", accessFor("other"), "other.next"],
+  ["different account", accessFor("sid", "other"), "sid.next"],
+  ["mixed tokens", accessFor("sid"), "other.next"],
+  ["expired rotation", accessFor("sid", "me", -20), "sid.next"],
+])("does not replay a native request after %s", async (_, access, refresh) => {
+  setTokens(accessFor("sid", "me", -30), "sid.old", "old-file");
+  request.mockImplementationOnce(() => {
+    setTokens(access, refresh, "other-file");
+    return Response.json({}, { status: 401 });
+  });
+  expect((await apiClient("/messages", { method: "POST" })).success).toBe(false);
+  expect(request).toHaveBeenCalledOnce();
+});
+
 it("never sends unbound or foreign credentials on startup, even on 401", async () => {
   localStorage.setItem("access_token", "legacy");
   localStorage.setItem("refresh_token", "legacy");

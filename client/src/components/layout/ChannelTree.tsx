@@ -3,11 +3,12 @@
  * Friends and DM sections are extracted into their own components.
  */
 
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState, useRef, useCallback, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useSidebarStore } from "../../stores/sidebarStore";
 import { useChannelStore } from "../../stores/channelStore";
+import { useJoinRequestStore } from "../../stores/joinRequestStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useUIStore, type TabServerInfo } from "../../stores/uiStore";
 import { useVoiceStore } from "../../stores/voiceStore";
@@ -33,12 +34,14 @@ import ChannelMuteDurationPicker from "../channels/ChannelMuteDurationPicker";
 import ChannelPermissionEditor from "../settings/ChannelPermissionEditor";
 import Modal from "../shared/Modal";
 import EmojiPicker from "../shared/EmojiPicker";
+import type { SidebarRoot } from "./sidebarNavigation";
 import FriendsSection from "./FriendsSection";
 import DMSection from "./DMSection";
 import ServerList from "./ServerList";
 import { openMobileServer } from "../../stores/shared/mobileServer";
 import CategoryItem from "./CategoryItem";
 import ChannelItem from "./ChannelItem";
+import { prepareTabFlight } from "./useTabFlight";
 import VoiceParticipantList from "./VoiceParticipantList";
 import { useContextMenu, type ContextMenuItem } from "../../hooks/useContextMenu";
 import { searchKey } from "../../utils/mobileSearch";
@@ -48,11 +51,15 @@ import type { Channel, User } from "../../types";
 type ChannelTreeProps = {
   onJoinVoice: (channelId: string) => void | Promise<void>;
   onVoiceEntry?: (channelId: string, button: HTMLElement) => (open: boolean) => void;
+  desktop?: {
+    active: SidebarRoot;
+    renderPages: (pages: Record<SidebarRoot, ReactNode>) => ReactNode;
+  };
   serversOnly?: boolean;
   preview?: boolean;
 };
 
-function ChannelTree({ onJoinVoice, onVoiceEntry, serversOnly = false, preview = false }: ChannelTreeProps) {
+function ChannelTree({ onJoinVoice, onVoiceEntry, desktop, serversOnly = false, preview = false }: ChannelTreeProps) {
   const toggleSection = useSidebarStore((s) => s.toggleSection);
   const expandedSections = useSidebarStore((s) => s.expandedSections);
 
@@ -128,7 +135,7 @@ function ChannelTree({ onJoinVoice, onVoiceEntry, serversOnly = false, preview =
   useEffect(() => {
     if (!showRenameEmoji) return;
     function handleScroll() { setShowRenameEmoji(false); }
-    const tree = document.querySelector(".ch-tree");
+    const tree = document.querySelector(".ch-tree:not([inert])");
     tree?.addEventListener("scroll", handleScroll);
     return () => tree?.removeEventListener("scroll", handleScroll);
   }, [showRenameEmoji]);
@@ -157,6 +164,17 @@ function ChannelTree({ onJoinVoice, onVoiceEntry, serversOnly = false, preview =
 
   // MANAGE_CHANNELS permission
   const currentMember = members.find((m) => m.id === currentUser?.id);
+  // Fetch once per eligible server, independent of desktop tab switches.
+  // Subsequent count changes arrive via join_request_update.
+  const pageId = useMobileStore((s) => serversOnly ? s.serverPageId : null);
+  const canApproveMembers = !!currentMember && hasPermission(currentMember.effective_permissions, Permissions.ApproveMembers);
+  const fetchJoinRequestCount = useJoinRequestStore((s) => s.fetchCount);
+  useEffect(() => {
+    if (!preview && (!serversOnly || pageId === activeServerId) && activeServerId && canApproveMembers) {
+      fetchJoinRequestCount(activeServerId);
+    }
+  }, [preview, serversOnly, pageId, activeServerId, canApproveMembers, fetchJoinRequestCount]);
+
   const canManageChannels = currentMember
     ? hasPermission(currentMember.effective_permissions, Permissions.ManageChannels)
     : false;
@@ -602,7 +620,8 @@ function ChannelTree({ onJoinVoice, onVoiceEntry, serversOnly = false, preview =
     return { serverId: srv.id, serverName: srv.name, serverIconUrl: srv.icon_url };
   }
 
-  function handleTextChannelClick(channelId: string, channelName: string) {
+  function handleTextChannelClick(channelId: string, channelName: string, row: HTMLElement) {
+    if (desktop) prepareTabFlight(row, channelId);
     selectChannel(channelId);
     openTab(channelId, "text", channelName, getActiveServerInfo());
     closeAllDrawers();
@@ -804,14 +823,14 @@ function ChannelTree({ onJoinVoice, onVoiceEntry, serversOnly = false, preview =
     closeChMenu();
   }
 
-  return (
-    <div className={serversOnly ? "phone-servers" : "ch-tree"}>
-      {!serversOnly && <FriendsSection onShowUserCard={handleShowUserCard} />}
-      {!serversOnly && <DMSection onShowUserCard={handleShowUserCard} />}
-
+  const friends = (
+    <FriendsSection tabbed={!!desktop} preview={!!desktop && desktop.active !== "friends"} onShowUserCard={handleShowUserCard} />
+  );
+  const chats = <DMSection tabbed={!!desktop} onShowUserCard={handleShowUserCard} />;
+  const serverList = (
       <ServerList
+        tabbed={!!desktop}
         phone={serversOnly}
-        preview={preview}
         onAddServer={() => setShowAddServer(true)}
         onCreateChannel={() => {
           setCreateModalMode(undefined);
@@ -929,7 +948,7 @@ function ChannelTree({ onJoinVoice, onVoiceEntry, serversOnly = false, preview =
                         dropPos={dropIndicator?.channelId === ch.id ? dropIndicator.position : null}
                         onClick={(event) => {
                           if (preview || isVoiceLocked || readLocked) return;
-                          if (isText) handleTextChannelClick(ch.id, ch.name);
+                          if (isText) handleTextChannelClick(ch.id, ch.name, event.currentTarget);
                           else void handleVoiceChannelClick(ch.id, ch.name, event.currentTarget);
                         }}
                         onContextMenu={(e) => handleChannelContextMenu(e, ch)}
@@ -970,6 +989,17 @@ function ChannelTree({ onJoinVoice, onVoiceEntry, serversOnly = false, preview =
           </>;
         }}
       />
+  );
+
+  return (
+    <div className={serversOnly ? "phone-servers" : desktop ? "sidebar-pages" : "ch-tree"}>
+      {desktop ? desktop.renderPages({ friends, chats, servers: serverList }) : (
+        <>
+          {!serversOnly && friends}
+          {!serversOnly && chats}
+          {serverList}
+        </>
+      )}
 
       {/* Add Server Modal */}
       {showAddServer && (

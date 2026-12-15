@@ -43,6 +43,7 @@ import { playNotificationSound } from "../../utils/sounds";
 import { useDMStore } from "../../stores/dmStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useAppFocusStore } from "../../stores/appFocusStore";
+import { beginChatEntrance } from "../../stores/shared/chatEntrance";
 import type { DMMessage, WSMessage } from "../../types";
 
 const ME = "me";
@@ -94,6 +95,19 @@ describe("dm_message_create — what muting is allowed to suppress", () => {
       dmUnreadCounts: {},
     });
   }
+
+  it("retains an arrival while the selected DM is still entering", async () => {
+    withChannel(false);
+    useDMStore.setState({ selectedDMId: "c1" });
+    useAppFocusStore.setState({ isForeground: true });
+    const reveal = beginChatEntrance("c1");
+    try {
+      await handleDMEvent(incoming("new"));
+      expect(useDMStore.getState().dmUnreadCounts.c1).toBe(1);
+    } finally {
+      reveal();
+    }
+  });
 
   it("stays silent for a muted conversation", async () => {
     withChannel(true);

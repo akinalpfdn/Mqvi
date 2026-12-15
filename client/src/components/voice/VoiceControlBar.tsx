@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useVoiceUnread } from "../../stores/voiceMessageStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useVoiceActions } from "../../hooks/useVoiceActions";
 import { useIdleVisibility } from "../../hooks/useIdleVisibility";
@@ -41,7 +42,9 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
   // State, not a ref: the observer below needs the element once it exists.
   const [barEl, setBarEl] = useState<HTMLDivElement | null>(null);
   const [hasOpenPopup, setHasOpenPopup] = useState(false);
-  const isVisible = useIdleVisibility(floats, isHovered || hasOpenPopup, IDLE_FADE_MS);
+  const channel = useVoiceStore((s) => s.currentVoiceChannelId);
+  const unread = useVoiceUnread(channel);
+  const isVisible = useIdleVisibility(floats, isHovered || hasOpenPopup, IDLE_FADE_MS, unread);
 
   // A control's popup (devices, quality, soundboard, ⋯) is drawn in a portal, outside the bar: with
   // the pointer resting on it the bar faded and left the popup floating alone. Every such control
@@ -73,7 +76,7 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
         <DeafenControl variant="room" locked={serverDeafened} onToggleDeafen={toggleDeafen} showOptions={!isMobile} />
         <ScreenShareControl variant="room" onToggleScreenShare={toggleScreenShare} showOptions={!isMobile} />
         {!isMobile && <SoundboardControl variant="room" />}
-        {chat && <ChatControl variant="room" isOpen={chat.isOpen} onToggle={chat.onToggle} />}
+        {chat && <ChatControl variant="room" unread={unread} isOpen={chat.isOpen} onToggle={chat.onToggle} />}
         {isMobile && <MoreControl variant="room" />}
         <EndCallControl variant="room" onDisconnect={leaveVoice} />
       </div>

@@ -69,6 +69,24 @@ it("recovers after a network failure, 429 and a lost rotation response", async (
   expect(getRefreshToken()).toBe("rotated");
 });
 
+it.each(["missing route", "mismatched public base"])(
+  "keeps legacy keys private after a %s and resumes after the server is corrected", async (failure) => {
+    request.mockResolvedValueOnce(failure === "missing route"
+      ? new Response(null, { status: 404 })
+      : response({ proof: "" }));
+    expect(await migrateNativeSession()).toBe("continue");
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0][1].body).not.toContain(token);
+    expect([getAccessToken(), getRefreshToken(), getFileToken()]).toEqual([null, null, null]);
+    expect(localStorage.getItem("refresh_token")).toBe(token);
+
+    request.mockResolvedValueOnce(response({ proof })).mockResolvedValueOnce(response(fresh));
+    await migrateNativeSession();
+    expect(getRefreshToken()).toBe("rotated");
+    expect(localStorage.getItem("refresh_token")).toBeNull();
+  },
+);
+
 it("never resurrects a session after the user has signed out", async () => {
   request.mockImplementationOnce(() => { clearTokens(); return response({ proof }); });
   expect(await migrateNativeSession()).toBe("superseded");

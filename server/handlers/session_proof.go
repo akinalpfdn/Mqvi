@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -10,12 +11,17 @@ import (
 	"github.com/akinalp/mqvi/services"
 )
 
+type SessionProver interface {
+	Enabled() bool
+	Answer(context.Context, services.SessionChallenge) (string, error)
+}
+
 type SessionProofHandler struct {
-	proof   *services.SessionProof
+	proof   SessionProver
 	limiter *ratelimit.LoginRateLimiter
 }
 
-func NewSessionProofHandler(proof *services.SessionProof, limiter *ratelimit.LoginRateLimiter) *SessionProofHandler {
+func NewSessionProofHandler(proof SessionProver, limiter *ratelimit.LoginRateLimiter) *SessionProofHandler {
 	return &SessionProofHandler{proof: proof, limiter: limiter}
 }
 

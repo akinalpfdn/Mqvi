@@ -6,11 +6,14 @@ import { create } from "zustand";
 import { useVoiceStore } from "./voiceStore";
 import { useMessageStore } from "./messageStore";
 import { useReadStateStore } from "./readStateStore";
+import { isChatEntering } from "./shared/chatEntrance";
+import { isAppInForeground } from "./appFocusStore";
 
 // ──────────────────────────────────
 // Types
 // ──────────────────────────────────
 
+export type FriendsTab = "online" | "all" | "pending" | "add";
 export type TabType = "text" | "voice" | "screen" | "dm" | "friends" | "p2p" | "guide";
 
 /** Server info for multi-server tab disambiguation. Not needed for DM/friends/p2p. */
@@ -80,6 +83,10 @@ type UIState = {
     saved: { panels: Record<string, Panel>; layout: LayoutNode; activePanelId: string },
     canOpen: (tab: Tab) => boolean
   ) => void;
+
+  // The single Friends tab can be targeted from the sidebar even when already open.
+  friendsTab: FriendsTab;
+  setFriendsTab: (tab: FriendsTab) => void;
 
   // Tab actions
   openTab: (channelId: string, type: TabType, label: string, serverInfo?: TabServerInfo, mode?: "backgroundVoice") => void;
@@ -357,6 +364,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   membersOpen: true,
   quickSwitcherOpen: false,
   discoveryOpen: false,
+  friendsTab: "online",
+  setFriendsTab: (friendsTab) => set({ friendsTab }),
   singleConversation: false,
   preserveTabletTabs: false,
 
@@ -583,7 +592,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     // Mark-as-read when switching to a text tab — sidebar-selection isn't the
     // only path into a channel; tab-switching needs to clear the unread badge too.
     const tab = panel.tabs.find((t) => t.id === tabId);
-    if (!state.singleConversation && tab && tab.type === "text") {
+    if (!state.singleConversation && tab?.type === "text" && isAppInForeground() && !isChatEntering(tab.channelId)) {
       const messages = useMessageStore.getState().messagesByChannel[tab.channelId];
       if (messages && messages.length > 0) {
         useReadStateStore.getState().markAsRead(tab.channelId, messages[messages.length - 1].id);

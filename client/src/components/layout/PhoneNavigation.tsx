@@ -6,9 +6,8 @@ import { usePhoneChannelAccess } from "../../hooks/usePhoneChannelAccess";
 import { useSwipePager } from "../../hooks/useSwipePager";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useAppFocusStore } from "../../stores/appFocusStore";
-import { useServerUnreadTotals } from "../../hooks/useServerUnreadTotals";
-import { useDMStore } from "../../stores/dmStore";
-import { useFriendStore } from "../../stores/friendStore";
+import { reducedMotion, stretchNavigationPill, useNavigationBounce } from "./useNavigationMotion";
+import { sidebarRoots, useNavigationBadges } from "./sidebarNavigation";
 import { useMessageStore } from "../../stores/messageStore";
 import { useMobileStore, type MobileRoot } from "../../stores/mobileStore";
 import { useProfileCardStore } from "../../stores/profileCardStore";
@@ -35,20 +34,9 @@ import UserBar from "./UserBar";
 import "./PhoneNavigation.css";
 
 const roots = [
-  { id: "chats", tour: undefined, path: "M21 11a9 9 0 0 1-13 8l-5 1.5L4.5 16A9 9 0 1 1 21 11ZM8 10h8M8 14h5" },
-  { id: "servers", tour: "servers-section", path: "M12 2 2 7l10 5 10-5-10-5ZM2 12l10 5 10-5M2 17l10 5 10-5" },
-  { id: "friends", tour: "friends", path: "M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M17 5a3.5 3.5 0 0 1 0 7M18 15q4 1 4 5" },
+  ...sidebarRoots,
   { id: "settings", tour: "user-settings", path: "M3 7h4m6 0h8M3 17h8m6 0h4M13 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM17 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" },
 ] as const;
-
-const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
-// Sample the damped spring from Motion Lab once. The compositor plays it on the SVG alone.
-const iconBounce = Array.from({ length: 17 }, (_, frame) => {
-  const t = frame / 16;
-  const rebound = Math.sin(2 * Math.PI * t) * (1 - t);
-  return { transform: `translateY(${-6 * rebound}px) scale(${1 + .28 * rebound})` };
-});
 
 function stopStretch(slot: HTMLElement) {
   const pill = slot.querySelector(".phone-nav-pill");
@@ -65,38 +53,22 @@ type RootBarProps = {
 
 function RootBar({ labels, index, select, indicator }: RootBarProps) {
   const { t } = useTranslation("common");
-  const activeIcon = useRef<SVGSVGElement>(null);
-  const previous = useRef(index);
-  useLayoutEffect(() => {
-    if (previous.current === index) return;
-    previous.current = index;
-    if (reducedMotion()) return;
-    const bounce = activeIcon.current?.animate?.(iconBounce, 560);
-    return () => bounce?.cancel();
-  }, [index]);
+  const activeIcon = useNavigationBounce(index);
 
   function choose(next: number) {
     if (next === index) return;
     select(next);
     const slot = indicator.current;
     if (slot && !reducedMotion()) {
-      const scale = Math.abs(next - index) === 1 ? 1.7 : 1.9;
-      stopStretch(slot)?.animate?.([
-        { transform: "scaleX(1)", easing: "ease-in-out" },
-        { transform: "scaleX(" + scale + ")", easing: "ease-in-out" },
-        { transform: "scaleX(1)" },
-      ], 480);
+      const pill = stopStretch(slot);
+      if (pill) stretchNavigationPill(pill, Math.abs(next - index));
     }
   }
 
   const me = useAuthStore((s) => s.user?.id);
   const ownsActive = useServerStore((s) => !!me && s.servers.some((server) =>
     server.id === s.activeServerId && server.owner_id === me));
-  const chats = useDMStore((s) => s.channels.reduce((sum, dm) =>
-    sum + (dm.is_muted ? 0 : s.dmUnreadCounts[dm.id] ?? 0), 0));
-  const friends = useFriendStore((s) => s.incoming.length);
-  const { total: servers } = useServerUnreadTotals();
-  const badges = { chats, servers, friends, settings: 0 };
+  const badges = { ...useNavigationBadges(), settings: 0 };
   return (
     <nav className="phone-nav" aria-label={t("mobileNavigation")}>
       <span ref={indicator} className="phone-nav-indicator" aria-hidden="true"

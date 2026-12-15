@@ -5,6 +5,7 @@ import { snapshots } from "./shared/snapshots";
 import { liveMessages } from "./shared/liveMessages";
 import { updateDraftReply } from "./shared/draftReply";
 import { useAuthStore } from "./authStore";
+import { isAppInForeground } from "./appFocusStore";
 import { draftKey, useMobileStore } from "./mobileStore";
 import { useVoiceStore } from "./voiceStore";
 import * as api from "../api/voiceMessages";
@@ -38,7 +39,20 @@ type Session = {
   ready?: boolean;
 };
 
+const ALERT_GAP_MS = 3000;
+
+type VoiceUnread = {
+  channelId: string;
+  sessionId?: string;
+  ids: ReadonlySet<string>;
+  lastSoundAt?: number;
+};
+
 type VoiceMessageState = {
+  unread: VoiceUnread | null;
+  observeChat: (id: string) => () => void;
+  /** Live arrivals only. Returns whether this arrival should play a sound. */
+  noteArrival: (message: VoiceMessage) => boolean;
   messagesByChannel: Record<string, VoiceMessage[]>;
   sessions: Record<string, Session>;
   load: (id: string, older?: boolean) => Promise<boolean>;
@@ -59,6 +73,7 @@ function merge(older: VoiceMessage[], newer: VoiceMessage[]) {
 }
 
 export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => {
+  const readers = new Set<{ channel: string }>();
   const writes = snapshots<void>();
   const touched = (id: string, messageId: string) => writes.record(id, undefined, messageId);
   // A snapshot may arrive after an edit, deletion or new message from the socket.
@@ -96,7 +111,9 @@ export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => {
       const base = older ? merge(batch, messagesByChannel[id] ?? []) : batch;
       const merged = changes.reduce((list, apply) => apply(list), base);
       const messages = sessionId ? merged.filter((m) => m.session_id === sessionId) : merged;
+      const unread = get().unread;
       set({
+        unread: unread?.channelId === id && unread.sessionId !== sessionId ? null : unread,
         messagesByChannel: { ...messagesByChannel, [id]: messages },
         sessions: { ...sessions, [id]: {
           identity: replaced ? new AbortController() : session.identity, sessionId, ready: true,
@@ -112,6 +129,37 @@ export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => {
   }
 
   return {
+    unread: null,
+    observeChat: (channel) => {
+      const reader = { channel };
+      readers.add(reader);
+      const { unread, sessions } = get();
+      // Do not acknowledge messages if the first history request failed.
+      if (unread?.channelId === channel && unread.ids.size && sessions[channel]?.ready) {
+        set({ unread: { ...unread, ids: new Set() } });
+      }
+      return () => { readers.delete(reader); };
+    },
+    noteArrival: (msg) => {
+      const { channel_id: channelId, session_id: sessionId, id } = msg;
+      const { unread, sessions, messagesByChannel } = get();
+      if (isAppInForeground() && Array.from(readers).some((r) => r.channel === channelId)) return false;
+      const session = sessions[channelId];
+      if (session?.ready && sessionId !== session.sessionId) return false;
+      // Before the first panel open, the room timer is the only lifetime we know.
+      // Session IDs are Unix nanoseconds as strings, room timers are milliseconds.
+      const started = useVoiceStore.getState().channelTimers[channelId];
+      if (!session?.ready && started && sessionId && sessionId.slice(0, -6) !== String(started)) return false;
+      const current = unread?.channelId === channelId && unread.sessionId === sessionId ? unread : null;
+      if (current?.ids.has(id) || messagesByChannel[channelId]?.some((m) => m.id === id)) return false;
+      const now = performance.now();
+      const ring = current?.lastSoundAt === undefined || now - current.lastSoundAt >= ALERT_GAP_MS;
+      set({ unread: {
+        channelId, sessionId, ids: new Set(current?.ids).add(id),
+        lastSoundAt: ring ? now : current?.lastSoundAt,
+      } });
+      return ring;
+    },
     messagesByChannel: {},
     sessions: {},
     load,
@@ -138,6 +186,12 @@ export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => {
     react: (id, messageId, reactions) => change(id, (list) =>
       list.map((m) => m.id === messageId ? { ...m, reactions } : m)),
     remove: (id, messageId) => {
+      const { unread } = get();
+      if (unread?.channelId === id && unread.ids.has(messageId)) {
+        const ids = new Set(unread.ids);
+        ids.delete(messageId);
+        set({ unread: { ...unread, ids } });
+      }
       touched(id, messageId);
       updateDraftReply("voice", id, messageId, null);
       change(id, (list) => list.filter((m) => m.id !== messageId)
@@ -156,7 +210,7 @@ export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => {
       sessions[id]?.identity.abort();
       delete sessions[id];
       delete messagesByChannel[id];
-      set({ sessions, messagesByChannel });
+      set((state) => ({ sessions, messagesByChannel, unread: state.unread?.channelId === id ? null : state.unread }));
     },
     send: async (id, content, files, upload, replyToId) => {
       const current = get().sessions[id];
@@ -216,6 +270,10 @@ export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => {
     },
   };
 });
+
+export function useVoiceUnread(channelId: string | null) {
+  return useVoiceMessageStore(({ unread }) => unread?.channelId === channelId ? unread.ids.size : 0);
+}
 
 /** A desktop jump may need older pages. */
 export async function loadVoiceHistory(channelId: string, target: string) {

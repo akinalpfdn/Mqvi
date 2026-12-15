@@ -1479,13 +1479,14 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* ═══════════════════════════════════════
    SPLIT PANE
    ═══════════════════════════════════════ */
-.split-container { display:flex;flex:1;min-height:0;min-width:0; }
-.split-container.vertical { flex-direction:column; }
+.split-container { position:relative;flex:1;min-height:0;min-width:0; }
+.split-slot { position:absolute;display:flex; }
+.split-region { position:absolute;pointer-events:none; }
 .split-pane { display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden; }
-.split-handle { background:transparent;flex-shrink:0;position:relative;z-index:5;transition:background .15s; }
+.split-handle { background:transparent;pointer-events:auto;position:absolute;z-index:5;transition:background .15s; }
 .split-handle:hover { background:var(--primary); }
-.split-handle.horizontal { width:4px;cursor:col-resize; }
-.split-handle.vertical { height:4px;cursor:row-resize; }
+.split-handle.horizontal { top:0;bottom:0;cursor:col-resize; }
+.split-handle.vertical { left:0;right:0;cursor:row-resize; }
 .split-handle-dot { position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:4px;height:4px;border-radius:999px;background:var(--t3);opacity:0;transition:opacity .15s; }
 .split-handle:hover .split-handle-dot { opacity:1; }
 
@@ -1493,7 +1494,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* A row of floating tab cards with the active view's header buttons at its right end; no
    background of its own and no header row under it (PanelTabBar, PanelHeaderActions). */
 .panel-tab-bar { display:flex;align-items:center;gap:6px;flex-shrink:0;min-height:34px;margin-bottom:var(--panel-gap); }
-.panel-tab-bar.drop-hover .panel-tabs { outline:2px dashed var(--primary);outline-offset:2px;border-radius:var(--panel-radius); }
 .panel-tabs { display:flex;align-items:center;gap:6px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;padding:2px; }
 .panel-tabs::-webkit-scrollbar { display:none; }
 .panel-tab { display:flex;align-items:center;gap:5px;height:30px;padding:0 5px 0 10px;cursor:pointer;font-size:13px;color:var(--t2);flex-shrink:0;max-width:220px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:var(--panel-radius);box-shadow:var(--panel-inset);transition:border-color .12s,color .12s; }
@@ -1501,6 +1501,14 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .panel-tab.active { border-color:var(--primary);color:var(--t0);box-shadow:var(--panel-inset),0 0 0 1px var(--primary); }
 .panel-tab.active .tab-icon { color:var(--primary); }
 .panel-tab.active .tab-label { color:var(--t0);font-weight:500; }
+.panel-tab.tab-arriving { opacity:0; }
+.tab-flight { position:fixed;top:0;left:0;height:0;z-index:52;pointer-events:none; }
+.tab-flight > .ch-tree-item, .tab-flight > .panel-tab {
+  position:absolute;top:0;left:0;translate:0 -50%;width:100%;transition:none;
+  background:var(--panel-bg);background-color:var(--bg-1);
+}
+.tab-flight > .ch-tree-item { background:linear-gradient(var(--primary-s),var(--primary-s)),var(--bg-1); }
+.tab-flight > .panel-tab { backdrop-filter:none;-webkit-backdrop-filter:none; }
 .panel-tab.tab-voice .tab-icon { color:var(--green); }
 .panel-tab.tab-voice.active { border-color:var(--green);box-shadow:var(--panel-inset),0 0 0 1px var(--green); }
 .panel-tab.tab-screen .tab-icon { color:var(--red); }
@@ -1514,16 +1522,6 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .panel-tab-actions > .user-avatar-btn { width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0;border:1px solid var(--panel-border);background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);box-shadow:var(--panel-inset);color:var(--t2);cursor:pointer;transition:color .12s,border-color .12s; }
 .panel-tab-actions > button:hover { color:var(--t0);border-color:var(--b2); }
 .panel-tab-actions > button.active { color:var(--primary);border-color:var(--primary); }
-
-/* Drop Zone Overlay (shown over panel during tab drag) */
-.drop-zone-overlay { position:absolute;inset:0;z-index:20;pointer-events:none; }
-.drop-zone { position:absolute;border-radius:4px;border:2px solid transparent;transition:background .15s,border-color .15s; }
-.drop-zone.highlight { background:var(--primary-m);border-color:var(--primary); }
-.drop-zone-left { top:0;left:0;width:50%;bottom:0; }
-.drop-zone-right { top:0;right:0;width:50%;bottom:0; }
-.drop-zone-top { top:0;left:0;right:0;height:50%; }
-.drop-zone-bottom { bottom:0;left:0;right:0;height:50%; }
-.drop-zone-center { top:0;left:0;right:0;bottom:0; }
 
 /* No tab / placeholder */
 .no-channel { display:flex;align-items:center;justify-content:center;flex:1;color:var(--t3);font-size:13px; }
@@ -1708,6 +1706,24 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .download-prompt-modal h3 { font-size:18px;font-weight:700;margin-bottom:8px;color:var(--t1); }
 .download-prompt-modal p { font-size:14px;color:var(--t2);margin-bottom:24px;line-height:1.5; }
 .download-prompt-actions { display:flex;flex-direction:column;gap:10px; }
+/* Modal top layer keeps the update above settings, media, and other portals. */
+dialog.desktop-update {
+  width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;
+  color:var(--t0);-webkit-app-region:no-drag;
+}
+.desktop-update::backdrop { background:transparent; }
+.desktop-update .loading-indicator { width:76px;margin:0 auto 16px; }
+.desktop-update-label {
+  display:flex;justify-content:space-between;gap:12px;color:var(--t1);
+  font-size:13px;font-variant-numeric:tabular-nums;
+}
+.desktop-update progress {
+  display:block;appearance:none;width:100%;height:6px;margin-top:10px;
+  border:none;border-radius:3px;overflow:hidden;
+}
+.desktop-update progress::-webkit-progress-bar { background:var(--bg-h); }
+.desktop-update progress::-webkit-progress-value { background:var(--primary); }
+.desktop-update .download-prompt-btn-primary { margin-top:16px;cursor:pointer;border:0; }
 .update-notification {
   flex-shrink:0;display:flex;align-items:center;justify-content:center;gap:12px;padding:10px 16px;
   background:var(--primary);color:var(--t-on-primary);font-size:14px;
@@ -2732,6 +2748,21 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .ocb-hangup { background:var(--red);color:var(--t0); }
 .ocb-return { flex:1;min-width:0;height:var(--mobile-touch-target);display:flex;align-items:center;justify-content:center;gap:8px;border:none;background:transparent;color:var(--green);font-family:inherit;font-size:16px;font-weight:600;cursor:pointer; }
 .ocb-name { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.voice-chat-alert { position:relative; }
+.voice-chat-alert .voice-chat-badge {
+  position:absolute;top:-7px;right:-3px;height:16px;min-width:16px;padding:0 4px;
+  font-size:11px;pointer-events:none;
+}
+.voice-chat-badge { font-variant-numeric:tabular-nums; }
+@media (prefers-reduced-motion: no-preference) {
+  .voice-chat-alert > svg, .voice-chat-badge { animation:voice-chat-pop .36s ease-out; }
+}
+@keyframes voice-chat-pop {
+  0% { transform:scale(.85); }
+  38% { transform:scale(1.18); }
+  68% { transform:scale(.96); }
+  100% { transform:scale(1); }
+}
 .ocb-time { flex-shrink:0;font-variant-numeric:tabular-nums; }
 .ocb-time::before { content:"·";margin-right:8px; }
 @keyframes vrChatIn { from { transform:translateY(100%); } to { transform:none; } }

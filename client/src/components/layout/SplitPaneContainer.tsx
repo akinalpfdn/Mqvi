@@ -1,18 +1,11 @@
-/**
- * SplitPaneContainer — Recursive split pane renderer.
- * Desktop: recursive split tree with resize handles.
- * Mobile: flattened — only the active panel is rendered.
- */
-
-import { useCallback, useRef, useState } from "react";
-import type { LayoutNode } from "../../stores/uiStore";
-import { useUIStore } from "../../stores/uiStore";
-import { useIsMobile } from "../../hooks/useMediaQuery";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { useUIStore, type LayoutNode, type Panel } from "../../stores/uiStore";
 import PanelView from "./PanelView";
+import { splitGeometry } from "./splitGeometry";
+import { useIsMobile } from "../../hooks/useMediaQuery";
 
 type SplitPaneContainerProps = {
   node: LayoutNode;
-  path?: number[];
   sendTyping: (channelId: string) => void;
   sendDMTyping: (dmChannelId: string) => void;
 };
@@ -37,123 +30,96 @@ function firstLeaf(node: LayoutNode): string {
   return firstLeaf(node.children[0]);
 }
 
-function SplitPaneContainer({
-  node,
-  path = [],
-  sendTyping,
-  sendDMTyping,
-}: SplitPaneContainerProps) {
-  const isMobile = useIsMobile();
-
-  if (isMobile) {
-    const activePanelId = useUIStore.getState().activePanelId;
-    const panelId = findActiveLeaf(node, activePanelId);
-    return (
-      <PanelView
-        panelId={panelId}
-        sendTyping={sendTyping}
-        sendDMTyping={sendDMTyping}
-      />
-    );
+function SplitPaneContainer(props: SplitPaneContainerProps) {
+  const mobile = useIsMobile();
+  const active = useUIStore((s) => mobile ? s.activePanelId : null);
+  if (active !== null) {
+    return <PanelView panelId={findActiveLeaf(props.node, active)}
+      sendTyping={props.sendTyping} sendDMTyping={props.sendDMTyping} />;
   }
+  return <DesktopPanes {...props} />;
+}
 
-  if (node.type === "leaf") {
-    return (
-      <PanelView
-        panelId={node.panelId}
-        sendTyping={sendTyping}
-        sendDMTyping={sendDMTyping}
-      />
-    );
+const DesktopView = memo(PanelView);
+
+type Surfaces = {
+  panels: Record<string, Panel>;
+  keys: Record<string, number>;
+  next: number;
+};
+
+// Keep a mounted view with its visible tab on moves. An ordinary tab switch keeps
+// the panel's existing surface (including the scroll position of its tab strip).
+function matchSurfaces(panels: Record<string, Panel>, previous?: Surfaces): Surfaces {
+  const keys: Record<string, number> = {};
+  let next = previous?.next ?? 0;
+  const available = new Map(Object.entries(previous?.keys ?? {}));
+  const owners = new Map<string, string>();
+  for (const panel of Object.values(previous?.panels ?? {})) {
+    if (panel.activeTabId) owners.set(panel.activeTabId, panel.id);
   }
+  for (const panel of Object.values(panels)) {
+    const from = panel.activeTabId && owners.get(panel.activeTabId);
+    if (!from) continue;
+    const key = available.get(from);
+    if (key === undefined) continue;
+    keys[panel.id] = key;
+    available.delete(from);
+  }
+  for (const id of Object.keys(panels)) keys[id] ??= available.get(id) ?? next++;
+  return { panels, keys, next };
+}
 
-  const isVertical = node.direction === "vertical";
-
+function DesktopPanes({ node, sendTyping, sendDMTyping }: SplitPaneContainerProps) {
+  const panels = useUIStore((s) => s.panels);
+  const [surfaces, setSurfaces] = useState(() => matchSurfaces(panels));
+  const { panes, handles } = useMemo(() => splitGeometry(node), [node]);
+  if (surfaces.panels !== panels) {
+    setSurfaces(matchSurfaces(panels, surfaces));
+    return null;
+  }
   return (
-    <div className={`split-container${isVertical ? " vertical" : ""}`}>
-      {/* Left / Top panel */}
-      <div className="split-pane" style={{ flex: node.ratio }}>
-        <SplitPaneContainer
-          node={node.children[0]}
-          path={[...path, 0]}
-          sendTyping={sendTyping}
-          sendDMTyping={sendDMTyping}
-        />
-      </div>
-
-      {/* Resize handle */}
-      <SplitResizeHandle
-        direction={node.direction}
-        path={path}
-        ratio={node.ratio}
-      />
-
-      {/* Right / Bottom panel */}
-      <div className="split-pane" style={{ flex: 1 - node.ratio }}>
-        <SplitPaneContainer
-          node={node.children[1]}
-          path={[...path, 1]}
-          sendTyping={sendTyping}
-          sendDMTyping={sendDMTyping}
-        />
-      </div>
+    <div className="split-container">
+      {panes.map(({ id, style }) => (
+        <div className="split-slot" key={surfaces.keys[id]} style={style}>
+          <DesktopView panelId={id} sendTyping={sendTyping} sendDMTyping={sendDMTyping} />
+        </div>
+      ))}
+      {handles.map((handle) => (
+        <SplitResizeHandle key={handle.path.join("-")} {...handle} />
+      ))}
     </div>
   );
 }
 
-/** Draggable divider between split panels. */
-type ResizeHandleProps = {
-  direction: "horizontal" | "vertical";
-  path: number[];
-  ratio: number;
-};
+type ResizeHandleProps = ReturnType<typeof splitGeometry>["handles"][number];
 
-function SplitResizeHandle({ direction, path }: ResizeHandleProps) {
-  const setSplitRatio = useUIStore((s) => s.setSplitRatio);
-  const [isDragging, setIsDragging] = useState(false);
-  const handleRef = useRef<HTMLDivElement>(null);
+function SplitResizeHandle({ horizontal, path, region, style }: ResizeHandleProps) {
+  const stop = useRef<AbortController | null>(null);
+  useEffect(() => () => stop.current?.abort(), []);
 
-  const isHorizontal = direction === "horizontal";
-
-  const handleMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      setIsDragging(true);
-
-      const parent = handleRef.current?.parentElement;
-      if (!parent) return;
-
-      const parentRect = parent.getBoundingClientRect();
-
-      function onMouseMove(ev: MouseEvent) {
-        const newRatio = isHorizontal
-          ? (ev.clientX - parentRect.left) / parentRect.width
-          : (ev.clientY - parentRect.top) / parentRect.height;
-
-        setSplitRatio(path, newRatio);
-      }
-
-      function onMouseUp() {
-        setIsDragging(false);
-        document.removeEventListener("mousemove", onMouseMove);
-        document.removeEventListener("mouseup", onMouseUp);
-      }
-
-      document.addEventListener("mousemove", onMouseMove);
-      document.addEventListener("mouseup", onMouseUp);
-    },
-    [isHorizontal, path, setSplitRatio]
-  );
-
-  const handleClass = `split-handle ${isHorizontal ? "horizontal" : "vertical"}${isDragging ? " active" : ""}`;
+  function begin(event: React.MouseEvent<HTMLDivElement>) {
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    stop.current?.abort();
+    const controller = new AbortController();
+    stop.current = controller;
+    const options = { signal: controller.signal };
+    document.addEventListener("mousemove", (e) => {
+      const ratio = horizontal
+        ? (e.clientX - rect.left) / rect.width
+        : (e.clientY - rect.top) / rect.height;
+      if (Number.isFinite(ratio)) useUIStore.getState().setSplitRatio(path, ratio);
+    }, options);
+    document.addEventListener("mouseup", () => controller.abort(), options);
+    window.addEventListener("blur", () => controller.abort(), options);
+  }
 
   return (
-    <div
-      ref={handleRef}
-      className={handleClass}
-      onMouseDown={handleMouseDown}
-    >
-      <div className="split-handle-dot" />
+    <div className="split-region" style={region} onMouseDown={begin}>
+      <div className={`split-handle ${horizontal ? "horizontal" : "vertical"}`} style={style}>
+        <div className="split-handle-dot" />
+      </div>
     </div>
   );
 }

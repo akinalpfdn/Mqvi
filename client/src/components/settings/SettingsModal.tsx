@@ -8,6 +8,7 @@ import { useIsMobile, useIsTouch } from "../../hooks/useMediaQuery";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { SETTINGS_TAB_LABEL_KEYS } from "./settingsTabs";
 import SettingsNav from "./SettingsNav";
+import { useSettingsMotion } from "./useSettingsMotion";
 import RoleSettings from "./RoleSettings";
 import ProfileSettings from "./ProfileSettings";
 import AppearanceSettings from "./AppearanceSettings";
@@ -43,6 +44,7 @@ function SettingsModal() {
   const isMobile = useIsMobile();
   const touch = useIsTouch();
   const phone = isMobile && touch;
+  const { overlay, requestClose } = useSettingsMotion(isOpen && !isMobile && !openedAtTab, closeSettings);
   const [navOpen, setNavOpen] = useState(false);
 
   // On mobile the nav is a drawer, so opening settings to browse would otherwise drop the
@@ -72,13 +74,13 @@ function SettingsModal() {
 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        closeSettings();
+        requestClose();
       }
     }
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, closeSettings, phone]);
+  }, [isOpen, requestClose, phone]);
 
   // Body scroll lock
   useEffect(() => {
@@ -101,12 +103,12 @@ function SettingsModal() {
 
   function handleOverlayClick(e: React.MouseEvent<HTMLDivElement>) {
     if (e.target === e.currentTarget) {
-      closeSettings();
+      requestClose();
     }
   }
 
   return (
-    <div className="settings-overlay" onClick={handleOverlayClick}>
+    <div ref={overlay} className="settings-overlay" onClick={handleOverlayClick}>
       {/* Mobile: dim backdrop behind the nav drawer */}
       {isMobile && navOpen && (
         <div className="settings-nav-backdrop" onClick={() => setNavOpen(false)} />
@@ -147,7 +149,7 @@ function SettingsModal() {
           </div>
         ) : (
           <button
-            onClick={closeSettings}
+            onClick={requestClose}
             className="settings-close"
             title={t("title") + " — ESC"}
           >

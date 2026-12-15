@@ -59,7 +59,7 @@ function ResetPasswordPage() {
     }
 
     void reconcileRememberedPassword(res.data?.username).catch(() => {
-      useToastStore.getState().addToast("error", t("rememberClearFailed"));
+      useToastStore.getState().addToast("error", t("resetRememberClearFailed"));
     });
     setNewPassword("");
     setConfirmPassword("");

@@ -13,11 +13,10 @@ function visibleRect(image: HTMLImageElement) {
   return rect;
 }
 
-// Animate a temporary image outside the zoom and swipe transforms. Only the origin
-// and destination are measured; the drag never reads layout again.
+// Measure only the endpoints. A drag reuses the same geometry on every move.
 function transition(root: HTMLElement, layer: HTMLImageElement, thumb: HTMLImageElement, full: HTMLImageElement | null) {
-  const frame = layer.parentElement;
-  if (!frame?.animate) return;
+  const flight = layer.parentElement;
+  if (!flight?.animate) return;
   const from = visibleRect(thumb);
   const stage = root.querySelector(".viewer-stage")?.getBoundingClientRect();
   if (!from || !stage?.width || !stage.height) return;
@@ -37,12 +36,22 @@ function transition(root: HTMLElement, layer: HTMLImageElement, thumb: HTMLImage
   const sy = from.height / h;
   const cropped = Math.abs(sx - sy) > .005;
   const controls = root.querySelectorAll<HTMLElement>(".file-viewer-header, .viewer-strip, .viewer-arrow");
-  const image = loaded ?? thumb;
-  layer.crossOrigin = image.crossOrigin;
-  layer.src = image.currentSrc || image.src;
-  Object.assign(frame.style, { left: left + "px", top: top + "px", width: w + "px", height: h + "px" });
+  // The touch viewer has an independent backdrop, so an uncropped photo
+  // can move directly without rasterizing a second full-size image.
+  const shade = root.querySelector<HTMLElement>(".viewer-photo-shade");
+  // During a horizontal swipe the parent can still be translating.
+  const sliding = shade && loaded?.closest(".viewer-plane")?.getAnimations?.().length;
+  const direct = loaded && target && !cropped && !sliding && shade ? { frame: loaded, backdrop: shade } : undefined;
+  const frame = direct?.frame ?? flight;
+  const backdrop = direct?.backdrop ?? root;
+  if (!direct) {
+    const image = loaded ?? thumb;
+    layer.crossOrigin = image.crossOrigin;
+    layer.src = image.currentSrc || image.src;
+    Object.assign(frame.style, { left: left + "px", top: top + "px", width: w + "px", height: h + "px" });
+  }
   thumb.dataset.photoOrigin = "";
-  root.dataset.photoMoving = "";
+  root.dataset.photoMoving = direct ? "image" : "frame";
 
   function frameAt(open: number) {
     const k = 1 - open;
@@ -60,10 +69,7 @@ function transition(root: HTMLElement, layer: HTMLImageElement, thumb: HTMLImage
   let running: Animation[] = [];
   let destination = 1;
 
-  function stop() {
-    if (!running.length) return;
-    const progress = running[0].effect?.getComputedTiming().progress ?? 0;
-    position += (destination - position) * progress;
+  function cancel() {
     for (const animation of running) {
       animation.onfinish = null;
       animation.cancel();
@@ -71,19 +77,26 @@ function transition(root: HTMLElement, layer: HTMLImageElement, thumb: HTMLImage
     running = [];
   }
 
+  function interrupt() {
+    if (!running.length) return;
+    const progress = running[0].effect?.getComputedTiming().progress ?? 0;
+    position += (destination - position) * progress;
+    cancel();
+  }
+
   return {
     fromThumbnail() { position = 0; },
     pull(progress: number) {
-      stop();
+      interrupt();
       pullStart ??= position;
       position = pullStart * (1 - Math.min(1, progress));
       frame.style.transform = frameAt(position);
       if (cropped) layer.style.transform = imageAt(position);
-      root.style.opacity = String(position);
+      backdrop.style.opacity = String(position);
       controls.forEach((el) => { el.style.opacity = String(controlsAt(position)); });
     },
     run(to: 0 | 1, done: () => void) {
-      stop();
+      interrupt();
       pullStart = undefined;
       destination = to;
       const timing: KeyframeAnimationOptions = {
@@ -92,7 +105,7 @@ function transition(root: HTMLElement, layer: HTMLImageElement, thumb: HTMLImage
         fill: "both",
       };
       const move = frame.animate({ transform: [frameAt(position), frameAt(to)] }, timing);
-      running.push(move, root.animate({ opacity: [position, to] }, timing));
+      running.push(move, backdrop.animate({ opacity: [position, to] }, timing));
       if (cropped) {
         // The inverse scale is nonlinear. Sample it once, before playback.
         const transform = Array.from({ length: 25 }, (_, i) => imageAt(position + (to - position) * i / 24));
@@ -105,13 +118,13 @@ function transition(root: HTMLElement, layer: HTMLImageElement, thumb: HTMLImage
       move.onfinish = done;
     },
     dispose() {
-      stop();
-      layer.removeAttribute("src");
+      cancel();
+      if (!direct) layer.removeAttribute("src");
       delete thumb.dataset.photoOrigin;
       delete root.dataset.photoMoving;
       frame.style.transform = "";
       layer.style.transform = "";
-      root.style.opacity = "";
+      backdrop.style.opacity = "";
       controls.forEach((el) => { el.style.opacity = ""; });
     },
   };

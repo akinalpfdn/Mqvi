@@ -9,6 +9,7 @@ import { useServerStore } from "../../stores/serverStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useAuthStore } from "../../stores/authStore";
 import { isAppInForeground } from "../../stores/appFocusStore";
+import { isChatEntering } from "../../stores/shared/chatEntrance";
 import { useUIStore } from "../../stores/uiStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { usePinStore } from "../../stores/pinStore";
@@ -130,7 +131,7 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
       const activeTab = panel?.tabs.find((t) => t.id === panel.activeTabId);
       const isViewingThisChannel =
         activeTab?.type === "text" && activeTab.channelId === message.channel_id &&
-        (!uiState.singleConversation || isAppInForeground());
+        isAppInForeground() && !isChatEntering(message.channel_id);
 
       if (isViewingThisChannel) {
         if (!uiState.singleConversation) useReadStateStore.getState().markAsRead(message.channel_id, message.id);
@@ -225,7 +226,7 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
           const panel = uiState.panels[uiState.activePanelId];
           const activeTab = panel?.tabs.find((tab) => tab.id === panel.activeTabId);
           const isViewingChannel = activeTab?.type === "text" && activeTab.channelId === reactionData.channel_id &&
-            (!uiState.singleConversation || isAppInForeground());
+            isAppInForeground() && !isChatEntering(reactionData.channel_id);
           if (!isViewingChannel) {
             useReadStateStore.getState().incrementUnread(reactionData.channel_id);
             playNotificationSound();

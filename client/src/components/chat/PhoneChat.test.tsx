@@ -739,6 +739,88 @@ describe("Electron message bubbles", () => {
     useUIStore.setState({ singleConversation: false });
   });
 
+  it.each(["dm", "channel"] as const)("stages cached %s history without remounting the newest row", (mode) => {
+    vi.useFakeTimers();
+    const history = Array.from({ length: 68 }, (_, i) => message("held-" + i));
+    const view = render(chat(history, { mode, channelId: "long" }));
+    const latest = document.getElementById("msg-held-67");
+    const count = () => view.container.querySelectorAll(".msg-row").length;
+    const initial = count();
+    expect(latest).toBeInTheDocument();
+    expect(initial).toBeLessThan(history.length);
+    act(() => vi.advanceTimersToNextFrame());
+    expect(count()).toBeGreaterThan(initial);
+    for (let i = 0; i < 4; i++) act(() => vi.advanceTimersToNextFrame());
+    expect(count()).toBe(history.length);
+    expect(document.getElementById("msg-held-67")).toBe(latest);
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("keeps a saved reading position and exposes an older search target immediately", () => {
+    vi.useFakeTimers();
+    const history = Array.from({ length: 64 }, (_, i) => message("saved-" + i));
+    const view = render(chat(history, { channelId: "saved" }));
+    for (let i = 0; i < 3; i++) act(() => vi.advanceTimersToNextFrame());
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll");
+    if (!list) throw new Error("Missing scroll container");
+    Object.defineProperty(list, "scrollHeight", { value: 1800 });
+    Object.defineProperty(list, "clientHeight", { value: 400 });
+    fireEvent.scroll(list, { target: { scrollTop: 1400 } });
+    fireEvent.scroll(list, { target: { scrollTop: 700 } });
+    view.unmount();
+    const restored = render(chat(history, { channelId: "saved" }));
+    expect(restored.container.querySelectorAll(".msg-row")).toHaveLength(history.length);
+    expect(restored.container.querySelector(".messages-scroll")?.scrollTop).toBe(700);
+    restored.rerender(chat(history, { channelId: "search" }));
+    expect(document.getElementById("msg-saved-0")).toBeNull();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    try {
+      restored.rerender(chat(history, { channelId: "search", scrollToMessageId: "saved-0" }));
+      expect(document.getElementById("msg-saved-0")).toHaveClass("msg-highlight");
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  it.each(["dm", "channel"] as const)("restores the partial %s viewport after a background arrival", (mode) => {
+    vi.useFakeTimers();
+    const history = Array.from({ length: 96 }, (_, i) => message("anchor-" + i));
+    const props = { mode, channelId: "left-early" };
+    const height = (el: HTMLElement) => (el.querySelector(".bubble-stack")?.childElementCount ?? 0) * 50;
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return height(this);
+    });
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+      return this.parentElement ? Array.from(this.parentElement.children).indexOf(this) * 50 : 0;
+    });
+    const first = render(chat(history, props));
+    const list = first.container.querySelector<HTMLElement>(".messages-scroll")!;
+    expect(height(list)).toBeLessThan(history.length * 50);
+    fireEvent.scroll(list, { target: { scrollTop: height(list) - 400 } });
+    first.unmount();
+    const reopened = render(chat([...history, message("new")], props));
+    expect(reopened.container.querySelector(".messages-scroll")?.scrollTop).toBe(history.length * 50 - 400);
+  });
+
+  it("does not re-pin a scroll that precedes the browser's scroll event during history expansion", () => {
+    vi.useFakeTimers();
+    const history = Array.from({ length: 95 }, (_, i) => message("held-" + i));
+    const view = render(chat(history, { channelId: "interrupted" }));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll");
+    const stack = view.container.querySelector(".bubble-stack");
+    if (!list || !stack) throw new Error("Missing message history");
+    Object.defineProperty(list, "scrollHeight", { value: 1800 });
+    Object.defineProperty(list, "clientHeight", { value: 400 });
+    fireEvent.scroll(list, { target: { scrollTop: 1400 } });
+    list.scrollTop -= 260;
+    act(() => resize.get(stack)?.());
+    expect(list.scrollTop).toBe(1140);
+    act(() => vi.advanceTimersToNextFrame());
+    expect(list.scrollTop).toBe(1140);
+  });
+
   it("shows the encrypted voice preview before downloading audio and honors a pre-play seek", async () => {
     const decrypt = vi.spyOn(fileEncryption, "decryptFile").mockResolvedValue(new File([], "voice.webm"));
     const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
