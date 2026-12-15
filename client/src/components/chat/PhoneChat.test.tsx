@@ -21,6 +21,7 @@ import * as fileEncryption from "../../crypto/fileEncryption";
 import { searchGifs, trendingGifs } from "../../api/gif";
 import VoiceChatPanel from "../voice/VoiceChatPanel";
 import * as voiceApi from "../../api/voiceMessages";
+import * as dmApi from "../../api/dm";
 import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { handleBack } from "../../utils/backStack";
@@ -662,7 +663,7 @@ describe("phone conversation", () => {
   it("loads an older quote, highlights it and returns relative to the held row after prepend", async () => {
     const held = message("held");
     let complete: () => void;
-    const fetchOlderMessages = vi.fn(() => new Promise<void>((resolve) => { complete = resolve; }));
+    const fetchOlderMessages = vi.fn(() => new Promise<"loaded">((resolve) => { complete = () => resolve("loaded"); }));
     const opts = { channelId: "quote", hasMore: true, fetchOlderMessages };
     const { rerender } = render(chat([held], opts));
     const list = document.querySelector<HTMLElement>(".messages-scroll")!;
@@ -685,8 +686,17 @@ describe("phone conversation", () => {
     expect(screen.queryByText("Return to previous position")).toBeNull();
   });
 
+  it("distinguishes a failed quote lookup from a missing message and lets the reader return", async () => {
+    const fetchOlderMessages = vi.fn().mockResolvedValue("failed");
+    render(chat([message("held")], { channelId: "failed-quote", hasMore: true, fetchOlderMessages, scrollToMessageId: "older" }));
+    expect(await screen.findByText("Could not load earlier messages. Try again.")).toBeInTheDocument();
+    expect(fetchOlderMessages).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByText("Return to previous position"));
+    expect(screen.queryByText("Could not load earlier messages. Try again.")).toBeNull();
+  });
+
   it("stops on stalled history, and never opens a blocked target automatically", async () => {
-    const fetchOlderMessages = vi.fn().mockResolvedValue(undefined);
+    const fetchOlderMessages = vi.fn().mockResolvedValue("loaded");
     const opts = { channelId: "missing", hasMore: true, fetchOlderMessages };
     const { rerender } = render(chat([message("held")], { ...opts, scrollToMessageId: "gone" }));
     expect(await screen.findByText("Message unavailable")).toBeInTheDocument();
@@ -701,7 +711,7 @@ describe("phone conversation", () => {
 
   it("does not jump when a cancelled history request completes", async () => {
     let complete: () => void;
-    const fetchOlderMessages = vi.fn(() => new Promise<void>((resolve) => { complete = resolve; }));
+    const fetchOlderMessages = vi.fn(() => new Promise<"loaded">((resolve) => { complete = () => resolve("loaded"); }));
     const held = message("held");
     const { rerender } = render(chat([held], { hasMore: true, fetchOlderMessages, scrollToMessageId: "target" }));
     fireEvent.click(screen.getByText("Cancel"));
@@ -768,13 +778,31 @@ describe("phone conversation", () => {
 });
 
 describe("paging chat history", () => {
+  it("reports a resolved network failure from the DM store once and permits retry", async () => {
+    const held = message("held");
+    const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+    const api = vi.spyOn(dmApi, "getDMMessages")
+      .mockResolvedValueOnce({ success: false, httpStatus: 0 })
+      .mockResolvedValueOnce({ success: true, data: { messages: [], has_more: false } });
+    useDMStore.setState({ messagesByChannel: { d: [held] }, hasMoreByChannel: { d: true } });
+    const view = render(chat([held], { hasMore: true, fetchOlderMessages: () => useDMStore.getState().fetchOlderMessages("d") }));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    await act(async () => { fireEvent.scroll(list, { target: { scrollTop: 60 } }); });
+    expect(toast).toHaveBeenCalledWith("error", "Could not load earlier messages. Try again.");
+    expect(list.scrollTop).toBe(60);
+    await act(async () => { fireEvent.scroll(list, { target: { scrollTop: 40 } }); });
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(toast).toHaveBeenCalledOnce();
+    expect(useDMStore.getState().hasMoreByChannel.d).toBe(false);
+  });
+
   function page(mode: ChatContextValue["mode"], electron: boolean) {
     if (electron) vi.stubGlobal("electronAPI", { platform: "darwin" });
     useUIStore.setState({ singleConversation: false });
     let finish!: () => void;
     let rejectPage!: (error: Error) => void;
-    const fetchOlderMessages = vi.fn(() => new Promise<void>((resolve, reject) => {
-      finish = resolve;
+    const fetchOlderMessages = vi.fn(() => new Promise<"loaded">((resolve, reject) => {
+      finish = () => resolve("loaded");
       rejectPage = reject;
     }));
     const props = { channelId: "paging-" + mode, mode, hasMore: true, fetchOlderMessages };
@@ -791,8 +819,8 @@ describe("paging chat history", () => {
     view.rerender(chat([held], { ...props, isLoadingMore: true }));
     return {
       list, scroll, fetchOlderMessages,
-      async reject() {
-        view.rerender(chat([held], props));
+      async reject(replaced = false) {
+        if (!replaced) view.rerender(chat([held], props));
         await act(async () => rejectPage(new Error("Request failed")));
       },
       replace() {
@@ -857,6 +885,14 @@ describe("paging chat history", () => {
     await request.resolve();
     expect(replacement.scrollTop).toBe(111);
   });
+
+  it("keeps a late paging error out of the next conversation", async () => {
+    const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+    const request = page("channel", true);
+    request.replace();
+    await request.reject(true);
+    expect(toast).not.toHaveBeenCalled();
+  });
 });
 
 describe("Electron message bubbles", () => {
@@ -909,7 +945,7 @@ describe("Electron message bubbles", () => {
     expect(initial(480, 320)).toBeLessThan(unknown);
   });
 
-  function saveMidpoint(mode: "dm" | "channel", channelId: string, rowHeight = 50) {
+  function saveMidpoint(mode: "dm" | "channel", channelId: string, rowHeight = 50, index = 80) {
     vi.useFakeTimers();
     const history = Array.from({ length: 160 }, (_, i) => message("mid-" + i));
     const props = { mode, channelId };
@@ -924,10 +960,57 @@ describe("Electron message bubbles", () => {
     for (let i = 0; i < 10; i++) act(() => vi.advanceTimersToNextFrame());
     const list = first.container.querySelector<HTMLElement>(".messages-scroll")!;
     fireEvent.scroll(list, { target: { scrollTop: list.scrollHeight - list.clientHeight } });
-    fireEvent.scroll(list, { target: { scrollTop: Math.round(80 * rowHeight) + 17 } });
+    fireEvent.scroll(list, { target: { scrollTop: Math.round(index * rowHeight) + 17 } });
     first.unmount();
     return { history, props };
   }
+
+  it.each(["dm", "channel"] as const)("rechecks the %s top edge once after filling below the reader", (mode) => {
+    const { history, props } = saveMidpoint(mode, "early-top", 50, 5);
+    const fetchOlderMessages = vi.fn().mockResolvedValue("loaded");
+    const view = render(chat(history, { ...props, hasMore: true, fetchOlderMessages }));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    expect(document.getElementById("msg-mid-0")).toBeInTheDocument();
+    expect(document.getElementById("msg-mid-159")).toBeNull();
+    fireEvent.scroll(list, { target: { scrollTop: 40 } });
+    fireEvent.scroll(list, { target: { scrollTop: 0 } });
+    expect(fetchOlderMessages).not.toHaveBeenCalled();
+    for (let i = 0; i < 10; i++) act(() => vi.advanceTimersToNextFrame());
+    expect(document.getElementById("msg-mid-159")).toBeInTheDocument();
+    expect(fetchOlderMessages).toHaveBeenCalledOnce();
+    view.rerender(chat(history, { ...props, hasMore: true, fetchOlderMessages }));
+    expect(fetchOlderMessages).toHaveBeenCalledOnce();
+  });
+
+  it("drops a deferred page request if the reader moves away before staging ends", () => {
+    const { history, props } = saveMidpoint("dm", "away", 50, 5);
+    const fetchOlderMessages = vi.fn();
+    const view = render(chat(history, { ...props, hasMore: true, fetchOlderMessages }));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    fireEvent.scroll(list, { target: { scrollTop: 0 } });
+    fireEvent.scroll(list, { target: { scrollTop: 350 } });
+    for (let i = 0; i < 10; i++) act(() => vi.advanceTimersToNextFrame());
+    expect(fetchOlderMessages).not.toHaveBeenCalled();
+  });
+
+  it("does not page when an explicit jump ends staging at the top", () => {
+    const { history, props } = saveMidpoint("channel", "jump-top", 50, 5);
+    const fetchOlderMessages = vi.fn();
+    const opts = { ...props, hasMore: true, fetchOlderMessages };
+    const view = render(chat(history, opts));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    fireEvent.scroll(list, { target: { scrollTop: 0 } });
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    try {
+      view.rerender(chat(history, { ...opts, scrollToMessageId: "mid-150" }));
+      expect(document.getElementById("msg-mid-150")).toHaveClass("msg-highlight");
+      view.rerender(chat(history, opts));
+      expect(fetchOlderMessages).not.toHaveBeenCalled();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
 
   it.each(["dm", "channel"] as const)("resumes %s around the held row before filling both sides", (mode) => {
     const { history, props } = saveMidpoint(mode, "resume");

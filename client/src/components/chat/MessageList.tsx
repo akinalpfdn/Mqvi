@@ -250,10 +250,12 @@ function ConversationRows({ visit }: { visit: string }) {
     const anchor = position && firstId ? { ...position, firstId } : null;
     historyAnchor.current = anchor;
     try {
-      await fetchOlderMessages();
-    } catch (error) {
+      const result = await fetchOlderMessages();
+      if (result !== "loaded" && historyAnchor.current === anchor) historyAnchor.current = null;
+      return result;
+    } catch {
       if (historyAnchor.current === anchor) historyAnchor.current = null;
-      throw error;
+      return "failed" as const;
     }
   }, [fetchOlderMessages, firstId]);
 
@@ -501,6 +503,26 @@ function ConversationRows({ visit }: { visit: string }) {
     setScrollToMessageId(null);
   }, [phone, scrollToMessageId, setScrollToMessageId, messages, isHidden]);
 
+  // A restored viewport can reach the real top while we are still filling
+  // rows below it. Appending those rows won't fire another scroll event.
+  const deferredPaging = useRef(false);
+  const checkPaging = useCallback((list: HTMLElement) => {
+    const eligible = !navigating && !scrollToMessageId && list.scrollTop < 100 && hasMore && !isLoadingMore && !!channelId;
+    deferredPaging.current = staging && eligible;
+    if (!eligible || staging) return;
+    void loadOlder().then((result) => {
+      if (result === "failed" && scrollRef.current === list) {
+        useToastStore.getState().addToast("error", t(mode === "voice" ? "voiceChatFailed" : "historyLoadFailed"));
+      }
+    });
+  }, [navigating, scrollToMessageId, hasMore, isLoadingMore, channelId, staging, loadOlder, t, mode]);
+  useLayoutEffect(() => {
+    if (staging || !deferredPaging.current) return;
+    deferredPaging.current = false;
+    const list = scrollRef.current;
+    if (list && !stickToBottomRef.current) checkPaging(list);
+  }, [staging, checkPaging]);
+
   /** Scroll handler — direction-based intent tracking + persist position + infinite scroll. */
   const handleScroll = useCallback(() => {
     if (!scrollRef.current) return;
@@ -538,13 +560,8 @@ function ConversationRows({ visit }: { visit: string }) {
       anchor.offset = anchor.row.offsetTop - scrollTop;
     }
     if (phone) measure(scrollRef.current);
-    if (!staging && !navigating && scrollTop < 100 && hasMore && !isLoadingMore && channelId) {
-      const list = scrollRef.current;
-      void loadOlder().catch(() => {
-        if (scrollRef.current === list) useToastStore.getState().addToast("error", t("historyLoadFailed"));
-      });
-    }
-  }, [phone, hasMore, isLoadingMore, firstId, channelId, visit, measure, loadOlder, navigating, staging, bottomKey, desktopHistory, end, t]);
+    checkPaging(scrollRef.current);
+  }, [phone, isLoadingMore, firstId, channelId, visit, measure, checkPaging, staging, bottomKey, desktopHistory, end]);
 
   // Keep the JSX for unchanged rows, including the wrapper above memo(Message).
   // Shared inputs replace the whole cache. Group boundaries, headings and menu

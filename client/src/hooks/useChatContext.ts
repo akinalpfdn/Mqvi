@@ -10,6 +10,7 @@
 import { createContext, useContext, type RefObject } from "react";
 import type { User, ReactionGroup, MessageReference, MemberWithRoles, CallMeta } from "../types";
 import type { UploadOptions } from "../api/client";
+import type { OlderPageResult } from "../stores/shared/messagePages";
 import type { EncryptedFileMeta } from "../crypto/fileEncryption";
 
 // ─── ChatMessage — Common message type ───
@@ -87,7 +88,7 @@ export type ChatContextValue = {
   editMessage: (id: string, content: string) => Promise<boolean>;
   deleteMessage: (id: string) => Promise<boolean>;
   fetchMessages?: () => Promise<void>;
-  fetchOlderMessages: () => Promise<void>;
+  fetchOlderMessages: () => Promise<OlderPageResult>;
 
   // ─── Reaction ───
   toggleReaction: (messageId: string, emoji: string) => void;
