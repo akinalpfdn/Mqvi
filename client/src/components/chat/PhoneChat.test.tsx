@@ -1212,6 +1212,43 @@ it("does not rerender held message bodies when a message is appended", () => {
   expect(badgeRender).toHaveBeenCalledTimes(1);
 });
 
+it("reuses held dates while the latest message is edited and reacted to", () => {
+  const readDate = vi.fn(() => time);
+  const held = Object.defineProperty(message("held"), "created_at", { get: readDate });
+  const last = message("last");
+  const value = chatValue([held, last]);
+  const view = render(chat([], value));
+  readDate.mockClear();
+  badgeRender.mockClear();
+  const edited = { ...last, content: "updated", edited_at: time };
+  view.rerender(chat([], { ...value, messages: [held, edited] }));
+  expect(screen.getByText("updated")).toBeInTheDocument();
+  const reacted = { ...edited, reactions: [{ emoji: "👍", count: 1, users: [me.id] }] };
+  view.rerender(chat([], { ...value, messages: [held, reacted] }));
+  expect(document.querySelector("#msg-last .msg-reaction-btn")).toHaveAttribute("aria-pressed", "true");
+  expect(badgeRender).toHaveBeenCalledTimes(2);
+  expect(readDate).not.toHaveBeenCalled();
+});
+
+it("updates held neighbours and date headings as a group splits and rejoins", () => {
+  const a = message("a");
+  const b = message("b");
+  const value = chatValue([a, b], { mode: "channel" });
+  const view = render(chat([], value));
+  const first = document.getElementById("msg-a");
+  const second = document.getElementById("msg-b");
+  expect(first).toHaveAttribute("data-joined");
+  expect(second?.querySelector(".msg-name")).toBeNull();
+  view.rerender(chat([], { ...value, messages: [a, message("reply", { reply_to_id: "a" }), b] }));
+  expect(first).not.toHaveAttribute("data-joined");
+  expect(second?.querySelector(".msg-name")).toHaveTextContent("Mert");
+  view.rerender(chat([], { ...value, messages: [b] }));
+  expect(second?.querySelector(".bubble-date")).toBeInTheDocument();
+  view.rerender(chat([], value));
+  expect(document.getElementById("msg-a")).toHaveAttribute("data-joined");
+  expect(second?.querySelector(".bubble-date, .msg-name")).toBeNull();
+});
+
 it("expires desktop highlights after the jump request is consumed", () => {
   vi.useFakeTimers();
   useUIStore.setState({ singleConversation: false });

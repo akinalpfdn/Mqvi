@@ -35,7 +35,6 @@ const COMPACT_THRESHOLD = 5 * 60 * 1000;
 
 const NO_PENDING: PendingMessage[] = [];
 
-/** A pending send drawn as the message it will become, authored by the current user. */
 /**
  * One key for a send from pending to stored. Keyed by id, confirming a send deleted its pending row
  * and inserted the stored one: for a moment the list was a row shorter, Safari (no scroll
@@ -44,6 +43,22 @@ const NO_PENDING: PendingMessage[] = [];
  */
 const rowKey = (msg: ChatMessage) => (msg.client_nonce ? `send-${msg.client_nonce}` : msg.id);
 
+// Messages are immutable snapshots. A replacement gets a fresh timestamp even
+// when it has the same id (e.g. a server correction after a local send).
+function createDateLookup() {
+  const dates = new WeakMap<ChatMessage, { day: string; time: number }>();
+  return (message: ChatMessage) => {
+    let stamp = dates.get(message);
+    if (!stamp) {
+      const date = new Date(message.created_at);
+      stamp = { day: date.toDateString(), time: date.getTime() };
+      dates.set(message, stamp);
+    }
+    return stamp;
+  };
+}
+
+/** A pending send drawn as the message it will become, authored by the current user. */
 function pendingAsMessage(pending: PendingMessage, author: ChatMessage["author"]): ChatMessage {
   return {
     id: `pending-${pending.nonce}`,
@@ -162,10 +177,10 @@ function ConversationRows({ visit }: { visit: string }) {
       : messages),
     [messages, pending, currentUser]
   );
-  const rowDates = useMemo(() => bubbles ? rows.map((message) => {
-    const date = new Date(message.created_at);
-    return { day: date.toDateString(), date, valid: Number.isFinite(date.getTime()) };
-  }) : [], [bubbles, rows]);
+  const dateOf = useMemo(() => createDateLookup(), []);
+  const dateFormat = useMemo(() => new Intl.DateTimeFormat(i18n?.language, {
+    day: "numeric", month: "long", year: "numeric",
+  }), [i18n?.language]);
   const blockedUserIds = useBlockStore((s) => s.blockedUserIds);
 
   // Blocked authors' messages collapse into one row; "show" reveals them for this visit only.
@@ -521,6 +536,48 @@ function ConversationRows({ visit }: { visit: string }) {
     }
   }, [phone, hasMore, isLoadingMore, firstId, channelId, visit, measure, loadOlder, navigating, staging, bottomKey, desktopHistory, end, t]);
 
+  // Keep the JSX for unchanged rows, including the wrapper above memo(Message).
+  // Shared inputs replace the whole cache. Group boundaries, headings and menu
+  // state can change independently of a message, so check them on each lookup.
+  const renderRow = useMemo(() => {
+    type Entry = {
+      compact: boolean;
+      joined: boolean;
+      heading?: string;
+      actionsOpen: boolean;
+      pending?: PendingMessage;
+      node: ReactNode;
+    };
+    const cache = new WeakMap<ChatMessage, Entry>();
+    return (msg: ChatMessage, compact: boolean, joined: boolean, heading: string | undefined,
+      actionsOpen: boolean, pending: PendingMessage | undefined) => {
+      const held = cache.get(msg);
+      if (held && held.compact === compact && held.joined === joined && held.heading === heading &&
+        held.actionsOpen === actionsOpen && held.pending === pending) return held.node;
+
+      const own = msg.user_id === currentUser?.id;
+      const node = (
+        <div key={rowKey(msg)} id={`msg-${msg.id}`} data-side={bubbles ? (own ? "out" : "in") : undefined}
+          data-joined={joined ? "" : undefined}>
+          {heading && (
+            <div className="bubble-date">
+              <time dateTime={msg.created_at}>{heading}</time>
+            </div>
+          )}
+          {msg.message_type === "call" && msg.call_meta ? (
+            <CallLogRow meta={msg.call_meta} createdAt={msg.created_at} />
+          ) : (
+            <Message actions={actions} directory={directory} message={msg} isCompact={compact}
+              isMobile={mobile} isTouch={touch} actionsOpen={actionsOpen} selectActions={selectActions} pending={pending}
+              bubbleClock={bubbles && Number.isFinite(dateOf(msg).time) ? clock : undefined} />
+          )}
+        </div>
+      );
+      cache.set(msg, { compact, joined, heading, actionsOpen, pending, node });
+      return node;
+    };
+  }, [actions, directory, currentUser?.id, bubbles, mobile, touch, dateOf, clock]);
+
   // Showing the paging indicator alone must not reconcile every held row.
   const messageNodes = useMemo(() => {
     /** Compact mode for consecutive messages from same author within 5min. Replies always show full header. */
@@ -537,11 +594,9 @@ function ConversationRows({ visit }: { visit: string }) {
       if (current.user_id !== previous.user_id) return false;
       if (bubbles && (isHidden(current) || previous.reply_to_id ||
         current.message_type === "call" || previous.message_type === "call" ||
-        new Date(current.created_at).toDateString() !== new Date(previous.created_at).toDateString())) return false;
+        dateOf(current).day !== dateOf(previous).day)) return false;
 
-      const timeDiff =
-        new Date(current.created_at).getTime() -
-        new Date(previous.created_at).getTime();
+      const timeDiff = dateOf(current).time - dateOf(previous).time;
 
       return (!bubbles || timeDiff >= 0) && timeDiff < COMPACT_THRESHOLD;
     }
@@ -575,36 +630,19 @@ function ConversationRows({ visit }: { visit: string }) {
         return;
       }
       flushRun();
-      const stamp = rowDates[deferred + index];
-      const day = stamp?.day ?? "";
-      const showDate = stamp?.valid && day !== previousDay;
-      previousDay = day;
-      const own = msg.user_id === currentUser?.id;
-      nodes.push(
-        <div key={rowKey(msg)} id={`msg-${msg.id}`} data-side={bubbles ? (own ? "out" : "in") : undefined}
-          data-joined={bubbles && compact[index + 1] ? "" : undefined}>
-          {showDate && (
-            <div className="bubble-date">
-              <time dateTime={msg.created_at}>
-                {day === todayKey ? t("today") : day === yesterdayKey ? t("yesterday")
-                  : stamp.date.toLocaleDateString(i18n?.language, { day: "numeric", month: "long", year: "numeric" })}
-              </time>
-            </div>
-          )}
-          {msg.message_type === "call" && msg.call_meta ? (
-            <CallLogRow meta={msg.call_meta} createdAt={msg.created_at} />
-          ) : (
-            <Message actions={actions} directory={directory} message={msg} isCompact={compact[index]}
-              isMobile={mobile} isTouch={touch} actionsOpen={actionId === msg.id} selectActions={selectActions} pending={pendingByMessageId.get(msg.id)}
-              bubbleClock={stamp?.valid ? clock : undefined} />
-          )}
-        </div>,
-      );
+      const stamp = bubbles ? dateOf(msg) : undefined;
+      let heading: string | undefined;
+      if (stamp && stamp.day !== previousDay && Number.isFinite(stamp.time)) {
+        heading = stamp.day === todayKey ? t("today") : stamp.day === yesterdayKey ? t("yesterday")
+          : dateFormat.format(stamp.time);
+      }
+      previousDay = stamp?.day ?? "";
+      nodes.push(renderRow(msg, compact[index], bubbles && !!compact[index + 1], heading,
+        actionId === msg.id, pendingByMessageId.get(msg.id)));
     });
     flushRun();
     return nodes;
-  }, [rows, staging, deferred, end, bubbles, isHidden, rowDates, currentUser?.id, t, i18n?.language,
-    actions, directory, mobile, touch, actionId, pendingByMessageId, clock]);
+  }, [rows, staging, deferred, end, bubbles, isHidden, dateOf, dateFormat, t, renderRow, actionId, pendingByMessageId]);
 
   if (!channelId) {
     return <div className="no-channel">{t("noChannel")}</div>;
