@@ -339,3 +339,19 @@ it("switches both panels immediately with reduced motion", () => {
     motion.restore();
   }
 });
+
+it("keeps the directory current while the members panel is collapsed", () => {
+  const { container } = render(<MemberList />);
+  const list = container.querySelector(".members-list")!;
+  const me = useMemberStore.getState().membersByServer.s[0];
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  act(() => useMemberStore.setState({
+    membersByServer: { s: [me, { ...me, id: "new", username: "newcomer" }] },
+    onlineUserIds: new Set(["new"]),
+  }));
+  fireEvent.click(screen.getByTitle("Members"));
+  expect(container.querySelector(".members-list")).toBe(list);
+  expect(list.querySelector(".member:not(.offline)")).toHaveTextContent("newcomer");
+  act(() => useMemberStore.setState({ onlineUserIds: new Set() }));
+  expect(list.querySelector(".member:not(.offline)")).toBeNull();
+});

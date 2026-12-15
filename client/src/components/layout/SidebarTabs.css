@@ -128,3 +128,10 @@
   pointer-events: none;
 }
 .members-panel[data-spring] .members-fab[inert] { position: absolute; right: 2px; top: 0; }
+
+/* Let long desktop rosters skip off-screen layout. Use the avatar height until
+   the browser has a measured block size for rows with a second line. */
+.main-area > .members-panel .members-list .member {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 32px;
+}

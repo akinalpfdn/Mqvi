@@ -69,7 +69,7 @@ export function liftPanel(surface: HTMLElement, button: HTMLElement, tab: Tab, a
   landings.get(surface)?.cancel();
   const origin = (active ? surface : button).getBoundingClientRect();
   const node = active ? surface : backgroundCard(tab, button);
-  const { width, height } = node.getBoundingClientRect();
+  const { width, height } = active ? origin : node.getBoundingClientRect();
   const scale = Math.min(1, 280 / Math.max(1, width), 180 / Math.max(1, height));
   const reduce = reducedMotion();
   const left = (clientX: number) => clientX - width * scale / 2;

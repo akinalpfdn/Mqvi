@@ -25,7 +25,7 @@ const ui = useUIStore.getState;
 const hosts = () => document.querySelectorAll<HTMLElement>(".panel-host");
 const pointer = { pointerId: 1, button: 0, isPrimary: true };
 const point = vi.fn<() => Element | null>();
-const originalHit = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+const originalHit = Object.getOwnPropertyDescriptor(document, "elementsFromPoint");
 const originalAnimate = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
 const animate = vi.fn(() => ({ cancel: vi.fn() }));
 
@@ -48,7 +48,8 @@ beforeEach(() => {
     return new DOMRect(0, 0, 800, 600);
   });
   point.mockImplementation(() => hosts()[0]);
-  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: point });
+  Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () =>
+    [document.body, document.querySelector(".panel-lifted .tab-label"), document.querySelector(".panel-lifted"), point()].filter(Boolean) });
   Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
   useUIStore.setState(useUIStore.getInitialState());
   useAuthStore.setState({ user: { id: "me" } as User });
@@ -69,8 +70,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   animate.mockClear();
-  if (originalHit) Object.defineProperty(document, "elementFromPoint", originalHit);
-  else Reflect.deleteProperty(document, "elementFromPoint");
+  if (originalHit) Object.defineProperty(document, "elementsFromPoint", originalHit);
+  else Reflect.deleteProperty(document, "elementsFromPoint");
   if (originalAnimate) Object.defineProperty(HTMLElement.prototype, "animate", originalAnimate);
   else Reflect.deleteProperty(HTMLElement.prototype, "animate");
 });
@@ -88,6 +89,7 @@ it.each([
   release(x, y);
   expect(ui().layout).toMatchObject({ type: "split", direction: axis });
   expect(hosts()[index]).toHaveTextContent("view-b");
+  expect(screen.getByText("view-b")).toBe(content);
   expect(hosts()[index].querySelector(".panel-settling")).not.toBeNull();
   expect(document.querySelector(".panel-lifted, [data-drop]")).toBeNull();
 });
@@ -114,13 +116,15 @@ it.each(["bar", "center"])("merges through the %s and removes an empty source", 
   render(<Workspace />);
   hold("Beta");
   release();
+  const moved = screen.getByText("view-b");
   point.mockImplementation(() => zone === "bar" ? hosts()[0].querySelector(".panel-tab-bar") : hosts()[0]);
   hold("Beta", 400, 260);
   expect(hosts()[0]).toHaveAttribute("data-drop", zone);
   release(400, 260);
   expect(hosts()).toHaveLength(1);
   expect(ui().panels[ui().activePanelId].tabs.map((t) => t.label)).toEqual(["Alpha", "Beta"]);
-  expect(screen.getByText("view-b")).toBeInTheDocument();
+  expect(screen.getByText("view-b")).toBe(moved);
+  expect(screen.queryByText("view-a")).toBeNull();
 });
 
 it("handles pointer cancellation, unmount and invalid drops without retaining a drag", () => {
@@ -170,4 +174,67 @@ it("leaves ordinary clicks alone and skips the animations with reduced motion", 
   release();
   expect(hosts()).toHaveLength(2);
   expect(animate).not.toHaveBeenCalled();
+});
+
+it("keeps sibling surfaces and routes nested resize to the right split", () => {
+  render(<Workspace />);
+  hold("Beta");
+  release();
+  const sibling = screen.getByText("view-a");
+  const strip = hosts()[1].querySelector(".panel-tabs");
+  const panel = ui().activePanelId;
+  act(() => ui().openTab("c", "text", "Gamma"));
+  const gamma = screen.getByText("view-c");
+  expect(hosts()[1].querySelector(".panel-tabs")).toBe(strip);
+  act(() => ui().splitPanel(panel, "vertical", ui().panels[panel].tabs[0].id, "before"));
+  expect(screen.getByText("view-a")).toBe(sibling);
+  expect(screen.getByText("view-c")).toBe(gamma);
+  expect(screen.getByText("view-b")).not.toBe(gamma);
+  const handle = document.querySelector(".split-handle.vertical")!;
+  fireEvent.mouseDown(handle, { clientY: 300 });
+  fireEvent.mouseMove(document, { clientY: 450 });
+  fireEvent.mouseUp(document);
+  expect(ui().layout).toMatchObject({ ratio: .5, children: [
+    { type: "leaf" }, { type: "split", ratio: .75 },
+  ] });
+  expect(screen.getByText("view-c")).toBe(gamma);
+  const slots = document.querySelectorAll<HTMLElement>(".split-slot");
+  expect(slots[0].style.width).toBe("calc(50% - 2px)");
+  expect(slots[1].style.left).toBe("calc(50% + 2px)");
+  expect(slots[1].style.height).toBe("calc(75% - 3px)");
+  expect(slots[2].style.top).toBe("calc(75% + 1px)");
+});
+
+it.each([true, false])("preserves the visible chat during a non-empty merge (moving active: %s)", (active) => {
+  render(<Workspace />);
+  hold("Beta");
+  release();
+  const from = ui().activePanelId;
+  const to = hosts()[0].dataset.panelId!;
+  act(() => ui().openTab("c", "text", "Gamma"));
+  const visible = screen.getByText("view-c");
+  const moved = ui().panels[from].tabs[active ? 1 : 0];
+  act(() => ui().moveTab(from, to, moved.id));
+  expect(hosts()).toHaveLength(2);
+  expect(ui().activePanelId).toBe(to);
+  expect(hosts()[0]).toHaveTextContent(active ? "view-c" : "view-b");
+  expect(hosts()[1]).toHaveTextContent(active ? "view-b" : "view-c");
+  expect(screen.getByText("view-c")).toBe(visible);
+  expect(screen.queryByText("view-a")).toBeNull();
+  act(() => ui().closeTab(to, moved.id));
+  expect(screen.getByText("view-a")).toBeInTheDocument();
+  expect(hosts()[1]).toHaveTextContent(active ? "view-b" : "view-c");
+});
+
+it("does not drop through an unrelated overlay", () => {
+  render(<Workspace />);
+  const before = ui().panels;
+  hold("Beta");
+  expect(hosts()[0]).toHaveAttribute("data-drop", "right");
+  const modal = document.createElement("dialog");
+  vi.spyOn(document, "elementsFromPoint").mockReturnValue([document.body, modal, hosts()[0]]);
+  release();
+  expect(ui().panels).toBe(before);
+  expect(document.body).not.toHaveClass("panel-dragging");
+  expect(document.querySelector("[data-drop]")).toBeNull();
 });

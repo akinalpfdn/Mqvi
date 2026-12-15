@@ -7,7 +7,9 @@ import { liftPanel, settlePanel } from "./panelPreview";
 type Target = { host: HTMLElement; id: string; zone: DropZone | "bar" };
 
 function targetAt(x: number, y: number, from: string, tabId: string, barBottom: number): Target | null {
-  const hit = document.elementFromPoint(x, y);
+  // Skip only the drag shield and floating preview. Other overlays still block drops.
+  const hit = document.elementsFromPoint(x, y).find((el) =>
+    el !== document.body && !el.closest(".panel-lifted"));
   const host = hit?.closest<HTMLElement>(".panel-host");
   const id = host?.dataset.panelId;
   const { panels } = useUIStore.getState();
@@ -75,11 +77,11 @@ export function usePanelDrag(panelId: string, enabled: boolean) {
       unsubscribe?.();
       cleanup.current = null;
       cancelAnimationFrame(frame);
-      if (highlight) delete highlight.dataset.drop;
       if (button.hasPointerCapture?.(pointerId)) button.releasePointerCapture(pointerId);
       if (!preview || !surface) return;
       const target = commit ? targetAt(x, y, panelId, tab.id, barBottom) : null;
       const bounds = preview.release();
+      if (highlight) delete highlight.dataset.drop;
       preview = undefined;
       const destination = target ? drop(target, panelId, tab.id) : active ? surface : button;
       if (animate && destination?.isConnected) settlePanel(destination, bounds);

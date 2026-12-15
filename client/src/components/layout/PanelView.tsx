@@ -6,19 +6,23 @@
  * Tab types: text -> ChatArea, voice/screen -> VoiceRoom, dm -> DMChat, etc.
  */
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useUIStore } from "../../stores/uiStore";
 import { useChannelStore } from "../../stores/channelStore";
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import PanelTabBar from "./PanelTabBar";
 import { PanelActionsSlotContext } from "../../hooks/usePanelActionsSlot";
-import ChatArea from "./ChatArea";
+import ChannelView from "./ChatArea";
 import VoiceRoom from "../voice/VoiceRoom";
-import DMChat from "../dm/DMChat";
+import DirectView from "../dm/DMChat";
 import FriendsView from "../friends/FriendsView";
 import GuideView from "../guide/GuideView";
 import P2PCallScreen from "../p2p/P2PCallScreen";
+
+// A new panel ID or tab strip does not change the mounted conversation.
+const ChatArea = memo(ChannelView);
+const DMChat = memo(DirectView);
 
 type PanelViewProps = {
   panelId: string;
