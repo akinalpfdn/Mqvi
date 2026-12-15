@@ -9,6 +9,7 @@ import MediaGallery from "../viewers/MediaGallery";
 import { useChatContext, type ChatMessage } from "../../hooks/useChatContext";
 import { useBlockStore } from "../../stores/blockStore";
 import { useAuthStore } from "../../stores/authStore";
+import { useToastStore } from "../../stores/toastStore";
 import { useUIStore } from "../../stores/uiStore";
 import { liveMessages } from "../../stores/shared/liveMessages";
 import { expandHistory, fullHistory, initialHistory, readingAnchor, restoredViewport, scrollPositions } from "./desktopHistory";
@@ -92,6 +93,19 @@ function useMessageActions() {
     pinMessage, unpinMessage, isMessagePinned, canSend,
     canManageMessages, showRoleColors, members,
   ]);
+}
+
+// The first message may lose its date heading or join a group on prepend.
+// Anchor the message itself, not its wrapper or the total height of the list.
+function pagePosition(stack: HTMLElement, top: number) {
+  let row = stack.firstElementChild;
+  while (row instanceof HTMLElement && row.nextElementSibling && row.offsetTop + row.offsetHeight <= top) {
+    row = row.nextElementSibling;
+  }
+  if (!(row instanceof HTMLElement)) return null;
+  const message = row.id && row.lastElementChild;
+  const held = message instanceof HTMLElement && message.offsetParent ? message : row;
+  return { row: held, offset: held.offsetTop - top };
 }
 
 function ConversationRows({ visit }: { visit: string }) {
@@ -202,12 +216,21 @@ function ConversationRows({ visit }: { visit: string }) {
   const prevScrollTopRef = useRef(0);
   const prevMessageCountRef = useRef(0);
 
-  const historyAnchor = useRef<{ row: HTMLElement; offset: number } | null>(null);
-  const loadOlder = useCallback(() => {
-    const row = contentRef.current?.firstElementChild;
-    if (row instanceof HTMLElement) historyAnchor.current = { row, offset: row.offsetTop };
-    return fetchOlderMessages();
-  }, [fetchOlderMessages]);
+  const firstId = messages[0]?.id;
+  const historyAnchor = useRef<{ firstId: string; row: HTMLElement; offset: number } | null>(null);
+  const loadOlder = useCallback(async () => {
+    const list = scrollRef.current;
+    const stack = contentRef.current;
+    const position = list && stack && pagePosition(stack, list.scrollTop);
+    const anchor = position && firstId ? { ...position, firstId } : null;
+    historyAnchor.current = anchor;
+    try {
+      await fetchOlderMessages();
+    } catch (error) {
+      if (historyAnchor.current === anchor) historyAnchor.current = null;
+      throw error;
+    }
+  }, [fetchOlderMessages, firstId]);
 
   const batchAnchor = useRef<{ row: HTMLElement; offset: number } | null>(null);
   // A scroll can precede its event, even between a commit and ResizeObserver.
@@ -416,18 +439,24 @@ function ConversationRows({ visit }: { visit: string }) {
     prevScrollTopRef.current = list.scrollTop;
   }, [range, staging, scrollToMessageId, followHistory]);
 
-  // Keep the first held row at its previous screen offset when prepending a page.
-  // Height deltas would also count an incoming message below the reader.
+  // Restore on the DOM commit, not HTTP completion. An absolute target also
+  // works when the browser has already applied its own scroll anchoring.
   useLayoutEffect(() => {
     const anchor = historyAnchor.current;
-    const scroller = scrollRef.current;
-    if (!anchor || !scroller || isLoadingMore) return;
-    historyAnchor.current = null;
-    if (!stickToBottomRef.current && scroller.contains(anchor.row)) {
-      scroller.scrollTop += anchor.row.offsetTop - anchor.offset;
-      prevScrollTopRef.current = scroller.scrollTop;
+    const list = scrollRef.current;
+    if (!anchor || !list) return;
+    if (stickToBottomRef.current || scrollToMessageId || !list.contains(anchor.row)) {
+      historyAnchor.current = null;
+      return;
     }
-  }, [isLoadingMore, rows]);
+    if (firstId === anchor.firstId) {
+      if (!isLoadingMore) historyAnchor.current = null;
+      return;
+    }
+    historyAnchor.current = null;
+    list.scrollTop = anchor.row.offsetTop - anchor.offset;
+    prevScrollTopRef.current = list.scrollTop;
+  }, [firstId, isLoadingMore, scrollToMessageId, rows]);
 
   const clearHighlight = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => clearHighlight.current?.(), []);
@@ -478,47 +507,46 @@ function ConversationRows({ visit }: { visit: string }) {
       });
     }
 
+    const anchor = historyAnchor.current;
+    if (anchor && isLoadingMore && anchor.firstId === firstId) {
+      // The reader can keep scrolling while the page is in flight.
+      anchor.offset = anchor.row.offsetTop - scrollTop;
+    }
     if (phone) measure(scrollRef.current);
     if (!staging && !navigating && scrollTop < 100 && hasMore && !isLoadingMore && channelId) {
-      if (phone) {
-        void loadOlder();
-        return;
-      }
-      const prevScrollHeight = scrollRef.current.scrollHeight;
-      fetchOlderMessages().then(() => {
-        if (scrollRef.current) {
-          scrollRef.current.scrollTop =
-            scrollRef.current.scrollHeight - prevScrollHeight;
-        }
+      const list = scrollRef.current;
+      void loadOlder().catch(() => {
+        if (scrollRef.current === list) useToastStore.getState().addToast("error", t("historyLoadFailed"));
       });
     }
-  }, [phone, hasMore, isLoadingMore, channelId, fetchOlderMessages, visit, measure, loadOlder, navigating, staging, bottomKey, desktopHistory, end]);
+  }, [phone, hasMore, isLoadingMore, firstId, channelId, visit, measure, loadOlder, navigating, staging, bottomKey, desktopHistory, end, t]);
 
-  /** Compact mode for consecutive messages from same author within 5min. Replies always show full header. */
-  function isCompact(index: number): boolean {
-    if (index === 0 || index >= rows.length) return false;
+  // Showing the paging indicator alone must not reconcile every held row.
+  const messageNodes = useMemo(() => {
+    /** Compact mode for consecutive messages from same author within 5min. Replies always show full header. */
+    function isCompact(index: number): boolean {
+      if (index === 0 || index >= rows.length) return false;
 
-    const current = rows[index];
-    if (current.reply_to_id) return false;
+      const current = rows[index];
+      if (current.reply_to_id) return false;
 
-    const previous = rows[index - 1];
-    // A collapsed blocked message cannot lend its header to the next one.
-    if (isHidden(previous)) return false;
+      const previous = rows[index - 1];
+      // A collapsed blocked message cannot lend its header to the next one.
+      if (isHidden(previous)) return false;
 
-    if (current.user_id !== previous.user_id) return false;
-    if (bubbles && (isHidden(current) || previous.reply_to_id ||
-      current.message_type === "call" || previous.message_type === "call" ||
-      new Date(current.created_at).toDateString() !== new Date(previous.created_at).toDateString())) return false;
+      if (current.user_id !== previous.user_id) return false;
+      if (bubbles && (isHidden(current) || previous.reply_to_id ||
+        current.message_type === "call" || previous.message_type === "call" ||
+        new Date(current.created_at).toDateString() !== new Date(previous.created_at).toDateString())) return false;
 
-    const timeDiff =
-      new Date(current.created_at).getTime() -
-      new Date(previous.created_at).getTime();
+      const timeDiff =
+        new Date(current.created_at).getTime() -
+        new Date(previous.created_at).getTime();
 
-    return (!bubbles || timeDiff >= 0) && timeDiff < COMPACT_THRESHOLD;
-  }
+      return (!bubbles || timeDiff >= 0) && timeDiff < COMPACT_THRESHOLD;
+    }
 
-  /** Consecutive hidden (blocked) messages become one BlockedMessagesRow. */
-  function renderMessages(): ReactNode[] {
+    // Consecutive blocked messages share a single reveal action.
     const nodes: ReactNode[] = [];
     let run: ChatMessage[] = [];
     const flushRun = () => {
@@ -559,7 +587,7 @@ function ConversationRows({ visit }: { visit: string }) {
             <div className="bubble-date">
               <time dateTime={msg.created_at}>
                 {day === todayKey ? t("today") : day === yesterdayKey ? t("yesterday")
-                  : stamp.date.toLocaleDateString(i18n.language, { day: "numeric", month: "long", year: "numeric" })}
+                  : stamp.date.toLocaleDateString(i18n?.language, { day: "numeric", month: "long", year: "numeric" })}
               </time>
             </div>
           )}
@@ -575,7 +603,8 @@ function ConversationRows({ visit }: { visit: string }) {
     });
     flushRun();
     return nodes;
-  }
+  }, [rows, staging, deferred, end, bubbles, isHidden, rowDates, currentUser?.id, t, i18n?.language,
+    actions, directory, mobile, touch, actionId, pendingByMessageId, clock]);
 
   if (!channelId) {
     return <div className="no-channel">{t("noChannel")}</div>;
@@ -632,7 +661,7 @@ function ConversationRows({ visit }: { visit: string }) {
         ) : (
           <div ref={contentRef} className={bubbles ? "bubble-stack" : undefined}
             style={{ display: "flex", flexDirection: "column", justifyContent: "flex-end", padding: "8px 0" }}>
-            {renderMessages()}
+            {messageNodes}
           </div>
         )}
       </div>

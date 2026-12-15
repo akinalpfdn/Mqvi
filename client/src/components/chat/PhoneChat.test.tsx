@@ -11,6 +11,7 @@ import { resetUserState } from "../../stores/shared/resetUserState";
 import { usePhoneReply } from "../../hooks/usePhoneReply";
 import { useMessageStore } from "../../stores/messageStore";
 import { useUIStore } from "../../stores/uiStore";
+import { useToastStore } from "../../stores/toastStore";
 import { resetOutbox, useOutboxStore } from "../../stores/outboxStore";
 import type { DMMessage, User } from "../../types";
 import MessageList from "./MessageList";
@@ -729,6 +730,98 @@ describe("phone conversation", () => {
     rerender(chat([message("desktop")]));
     expect(document.querySelector(".phone-bubbles")).toBeNull();
     expect(document.querySelector(".msg-meta")).toHaveTextContent("Mert");
+  });
+});
+
+describe("paging chat history", () => {
+  function page(mode: ChatContextValue["mode"], electron: boolean) {
+    if (electron) vi.stubGlobal("electronAPI", { platform: "darwin" });
+    useUIStore.setState({ singleConversation: false });
+    let finish!: () => void;
+    let rejectPage!: (error: Error) => void;
+    const fetchOlderMessages = vi.fn(() => new Promise<void>((resolve, reject) => {
+      finish = resolve;
+      rejectPage = reject;
+    }));
+    const props = { channelId: "paging-" + mode, mode, hasMore: true, fetchOlderMessages };
+    const held = message("held");
+    const view = render(chat([held], props));
+    const list = view.container.querySelector<HTMLElement>(".messages-scroll")!;
+    let offset = 16;
+    let height = 1300;
+    Object.defineProperties(list, { scrollHeight: { get: () => height }, clientHeight: { value: 400 } });
+    Object.defineProperty(document.getElementById("msg-held")!, "offsetTop", { get: () => offset });
+    const scroll = (scrollTop: number) => fireEvent.scroll(list, { target: { scrollTop } });
+    scroll(900);
+    scroll(62);
+    view.rerender(chat([held], { ...props, isLoadingMore: true }));
+    return {
+      list, scroll, fetchOlderMessages,
+      async reject() {
+        view.rerender(chat([held], props));
+        await act(async () => rejectPage(new Error("Request failed")));
+      },
+      replace() {
+        view.rerender(chat([message("other")], { ...props, channelId: "other-chat" }));
+        return view.container.querySelector<HTMLElement>(".messages-scroll")!;
+      },
+      async resolve() {
+        await act(async () => finish());
+      },
+      arrive() {
+        height += 93;
+        view.rerender(chat([held, message("incoming")], { ...props, isLoadingMore: true }));
+      },
+      async complete(prepend: number) {
+        offset += prepend;
+        height += prepend;
+        const rows = prepend ? [message("older"), held, message("incoming")] : [held];
+        view.rerender(chat(rows, props));
+        await act(async () => finish());
+      },
+    };
+  }
+
+  it.each(["dm", "channel", "voice"] as const)("keeps the %s reading offset through an overlapping arrival", async (mode) => {
+    const request = page(mode, true);
+    request.arrive();
+    await request.complete(387);
+    expect(request.list.scrollTop).toBe(62 + 387);
+    expect(request.fetchOlderMessages).toHaveBeenCalledOnce();
+  });
+
+  it("respects continued scrolling while a web history page is pending", async () => {
+    const request = page("channel", false);
+    request.scroll(186);
+    request.arrive();
+    await request.complete(277);
+    expect(request.list.scrollTop).toBe(186 + 277);
+  });
+
+  it("leaves the viewport untouched on an empty or failed page and permits retry", async () => {
+    const request = page("dm", true);
+    await request.complete(0);
+    expect(request.list.scrollTop).toBe(62);
+    expect(request.fetchOlderMessages).toHaveBeenCalledOnce();
+    request.scroll(46);
+    expect(request.fetchOlderMessages).toHaveBeenCalledTimes(2);
+    await request.resolve();
+  });
+
+  it("reports a rejected request without changing the reading position", async () => {
+    const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+    const request = page("dm", true);
+    await request.reject();
+    expect(toast).toHaveBeenCalledWith("error", "Could not load earlier messages. Try again.");
+    expect(request.list.scrollTop).toBe(62);
+  });
+
+  it("ignores a late response after another conversation takes over", async () => {
+    const request = page("channel", true);
+    const replacement = request.replace();
+    replacement.scrollTop = 111;
+    await request.resolve();
+    expect(replacement.scrollTop).toBe(111);
   });
 });
 
