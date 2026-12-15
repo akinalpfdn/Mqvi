@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ChatAttachment } from "../../hooks/useChatContext";
 import type { EncryptedFileMeta } from "../../crypto/fileEncryption";
@@ -8,15 +8,15 @@ import { useVoiceWaveform } from "./useVoiceWaveform";
 type Props = {
   attachment: ChatAttachment;
   onOpen: () => void;
-} & ({ src: string; load?: never; fileMeta?: never }
-  | { src?: never; load: () => Promise<string | null>; fileMeta: EncryptedFileMeta });
+} & ({ src: string; defer?: boolean; load?: never; fileMeta?: never }
+  | { src?: never; defer?: never; load: () => Promise<string | null>; fileMeta: EncryptedFileMeta });
 
 function clock(seconds: number) {
   return Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
 }
 
 /** Phone and Electron share the player. EncryptedAttachment owns the lazy blob URL. */
-export default function BubbleAudio({ attachment, fileMeta, src, load, onOpen }: Props) {
+export default function BubbleAudio({ attachment, fileMeta, src, defer, load, onOpen }: Props) {
   const { t } = useTranslation("chat");
   const container = useRef<HTMLDivElement>(null);
   const player = useRef<HTMLAudioElement>(null);
@@ -31,6 +31,13 @@ export default function BubbleAudio({ attachment, fileMeta, src, load, onOpen }:
   const duration = nativeDuration || (waveform?.durationMs ?? 0) / 1000;
   const position = Math.min(duration, elapsed);
 
+  // A tap can precede the observer. Assigning the same src again would
+  // restart playback, even when the URL hasn't changed.
+  useEffect(() => {
+    const audio = player.current;
+    if (!defer && audio && src && audio.getAttribute("src") !== src) audio.src = src;
+  }, [src, defer]);
+
   async function toggle() {
     const audio = player.current;
     if (!audio || loading) return;
@@ -41,6 +48,7 @@ export default function BubbleAudio({ attachment, fileMeta, src, load, onOpen }:
     setLoading(true);
     setFailed(false);
     try {
+      if (src && audio.getAttribute("src") !== src) audio.src = src;
       if (load && !audio.getAttribute("src")) {
         const url = await load();
         if (player.current !== audio) return;
@@ -63,7 +71,7 @@ export default function BubbleAudio({ attachment, fileMeta, src, load, onOpen }:
 
   return (
     <div className="bubble-audio" ref={container}>
-      <audio ref={player} src={src} preload="metadata"
+      <audio ref={player} preload="metadata"
         onPlaying={() => setPlaying(true)} onPause={() => setPlaying(false)}
         onEnded={() => { setElapsed(0); setPlaying(false); }}
         onEmptied={() => setNativeDuration(undefined)}

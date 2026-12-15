@@ -1,6 +1,6 @@
 /** MessageAttachments — Renders file/image attachments for a message. */
 
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { resolveMime } from "../../hooks/useAttachmentViewer";
 import { resolveAssetUrl } from "../../utils/constants";
 import { formatBytes } from "../../utils/formatBytes";
@@ -21,6 +21,25 @@ type MessageAttachmentsProps = {
 function MessageAttachments({ message, phone, stamp, openMedia, pending }: MessageAttachmentsProps) {
   const attachments = message.attachments;
   const group = useRef<HTMLDivElement>(null);
+  // Observe the whole group once. Keep it active afterwards so scrolling away
+  // never interrupts playback or forces a second download on the way back.
+  const [reached, setReached] = useState(false);
+  const defer = !pending && !reached && typeof IntersectionObserver !== "undefined" &&
+    attachments?.some((attachment, index) => {
+      const meta = message.encryption_version === 1 ? message.e2ee_file_keys?.[index] : undefined;
+      return meta ? meta.mimeType.startsWith("image/") || (meta.mimeType.startsWith("video/") && !!attachment.thumb_url)
+        : resolveMime(attachment).startsWith("audio/");
+    });
+  useEffect(() => {
+    const node = group.current;
+    if (!defer || !node) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setReached(true);
+    }, { root: node.closest(".messages-scroll"), rootMargin: "640px 0px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [defer]);
+
   const wasPending = useRef(pending);
   useLayoutEffect(() => {
     // The same nonce keeps this mounted when the stored message replaces its preview.
@@ -62,6 +81,7 @@ function MessageAttachments({ message, phone, stamp, openMedia, pending }: Messa
               fileMeta={fileMeta}
               openMedia={openMedia}
               phone={phone}
+              deferPreview={defer}
             />
           );
         }
@@ -124,14 +144,14 @@ function MessageAttachments({ message, phone, stamp, openMedia, pending }: Messa
 
         if (isAudio) {
           if (phone) return <BubbleAudio key={attachment.id} src={resolveAssetUrl(attachment.file_url)}
-            attachment={attachment} onOpen={() => open(attachment)} />;
+            attachment={attachment} defer={defer} onOpen={() => open(attachment)} />;
           return (
             <audio
               key={attachment.id}
               src={resolveAssetUrl(attachment.file_url)}
               controls
               className="msg-attachment-audio"
-              preload="metadata"
+              preload={defer ? "none" : "metadata"}
             />
           );
         }

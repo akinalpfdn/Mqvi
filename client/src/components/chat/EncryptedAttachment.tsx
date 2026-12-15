@@ -1,7 +1,7 @@
 /**
  * EncryptedAttachment — displays E2EE encrypted file attachments.
  * Downloads encrypted file from server, decrypts with AES-256-GCM.
- * Only the small companion preview is decrypted on mount; the full attachment waits until the user
+ * Only the small companion preview is decrypted near the viewport; the full attachment waits until the user
  * opens it. Messages predating thumbnails have none, and those still decrypt the whole image inline
  * so old conversations do not go blank.
  *
@@ -25,6 +25,7 @@ type DecryptState = "idle" | "loading" | "ready" | "error";
 
 type EncryptedAttachmentProps = {
   phone?: boolean;
+  deferPreview?: boolean;
   openMedia?: ((id: string, name: string, mime: string) => void) | null;
   onOpen?: (item: FileViewerItem) => void;
   attachment: ChatAttachment;
@@ -32,7 +33,7 @@ type EncryptedAttachmentProps = {
   fileMeta: EncryptedFileMeta;
 };
 
-function EncryptedAttachment({ attachment, fileMeta, phone, onOpen, openMedia }: EncryptedAttachmentProps) {
+function EncryptedAttachment({ attachment, fileMeta, phone, deferPreview, onOpen, openMedia }: EncryptedAttachmentProps) {
   const { t } = useTranslation("e2ee");
   const openViewer = useFileViewerStore((s) => onOpen ?? s.open);
   const [state, setState] = useState<DecryptState>("idle");
@@ -95,14 +96,14 @@ function EncryptedAttachment({ attachment, fileMeta, phone, onOpen, openMedia }:
   // re-ran this on every idle→loading→ready step, re-decrypting the preview and leaking its blob URL
   // each time the user opened the original.
   useEffect(() => {
-    if (!canPreview) return;
+    if (!canPreview || deferPreview) return;
     const thumbSource = attachment.thumb_url;
     if (!thumbSource || !fileMeta.thumbIv) return;
 
-    let cancelled = false;
-    decryptThumbnail(resolveAssetUrl(thumbSource), fileMeta.key, fileMeta.thumbIv)
+    const controller = new AbortController();
+    decryptThumbnail(resolveAssetUrl(thumbSource), fileMeta.key, fileMeta.thumbIv, controller.signal)
       .then((url) => {
-        if (cancelled) {
+        if (controller.signal.aborted) {
           URL.revokeObjectURL(url);
           return;
         }
@@ -117,26 +118,24 @@ function EncryptedAttachment({ attachment, fileMeta, phone, onOpen, openMedia }:
         // below skips any attachment that HAS a thumbnail. The common trigger is a stale signed URL:
         // the one in the store expires after an hour, so scrolling back to an old message remounts
         // this with a 401. Record the failure so the original is fetched instead.
-        if (!cancelled) setFailedPreview(thumbSource);
+        if (!controller.signal.aborted) setFailedPreview(thumbSource);
       });
 
-    return () => {
-      cancelled = true;
-    };
-  }, [canPreview, attachment.thumb_url, fileMeta.thumbIv, fileMeta.key]);
+    return () => controller.abort();
+  }, [canPreview, deferPreview, attachment.thumb_url, fileMeta.thumbIv, fileMeta.key]);
 
   // An image whose preview is missing or unusable is decrypted whole, so messages predating
   // thumbnails — and ones whose thumbnail just failed — still render instead of going blank. A video
   // never falls back this way: that would pull the entire attachment just for a frame, so it drops
   // to the file row instead.
   useEffect(() => {
-    if (!isImage) return;
+    if (!isImage || deferPreview) return;
     const hasUsablePreview = attachment.thumb_url && fileMeta.thumbIv && attachment.thumb_url !== failedPreview;
     if (hasUsablePreview || state !== "idle") return;
     // Only start full-size downloads for rows that survive the first frame.
     const frame = requestAnimationFrame(() => void doDecrypt());
     return () => cancelAnimationFrame(frame);
-  }, [isImage, attachment.thumb_url, fileMeta.thumbIv, failedPreview, state, doDecrypt]);
+  }, [isImage, deferPreview, attachment.thumb_url, fileMeta.thumbIv, failedPreview, state, doDecrypt]);
 
   const openInViewer = useCallback(async () => {
     if (openMedia && canPreview) {
@@ -152,6 +151,21 @@ function EncryptedAttachment({ attachment, fileMeta, phone, onOpen, openMedia }:
       size: fileMeta.originalSize,
     });
   }, [state, objectUrl, doDecrypt, openViewer, fileMeta, openMedia, canPreview, attachment.id]);
+
+  // Keep the bubble at its final height even before the preview request starts.
+  // The gallery can open the original directly if the user gets here first.
+  const { thumb_width: width, thumb_height: height } = attachment;
+  if (phone && openMedia && canPreview && !thumbUrl && !objectUrl && state !== "error" &&
+    width && width > 0 && height && height > 0 &&
+    (isImage || (attachment.thumb_url && fileMeta.thumbIv && failedPreview !== attachment.thumb_url))) {
+    return (
+      <button type="button" className="msg-attachment-imgbtn" onClick={openInViewer}
+        style={{ aspectRatio: `${width} / ${height}` }} aria-label={fileMeta.filename}>
+        <EncryptedFileIcon />
+        <span className="msg-attachment-file-size">{t("decryptingFile")}</span>
+      </button>
+    );
+  }
 
   // ─── Preview rendering (image, or a video with a poster) ───
   // A video with no poster has nothing to show and nothing decrypting, so it must fall through to
