@@ -17,10 +17,14 @@ import java.util.UUID
 internal class RingAction private constructor(val id: String, private val registration: String, private val key: String) {
     data class Answer(val owner: VoiceHost.Owner, val url: String, val token: String)
 
-    fun intent(context: Context, answer: Boolean): PendingIntent {
+    fun intent(context: Context, answer: Boolean, video: Boolean = false): PendingIntent {
         val target = if (answer) VoiceCallService::class.java else VoiceActionReceiver::class.java
         val command = Intent(context, target).apply {
-            action = if (answer) ANSWER else DECLINE
+            action = when {
+                !answer -> DECLINE
+                video -> ANSWER_VIDEO
+                else -> ANSWER
+            }
             data = Uri.fromParts("mqvi-call", id, null)
             putExtra("registration",registration)
             putExtra("key",key)
@@ -62,6 +66,7 @@ internal class RingAction private constructor(val id: String, private val regist
 
     companion object {
         const val ANSWER = "net.mqvi.app.ANSWER"
+        const val ANSWER_VIDEO = "net.mqvi.app.ANSWER_VIDEO"
         const val DECLINE = "net.mqvi.app.DECLINE"
         const val END = "net.mqvi.app.END"
         private const val PREFS = "voice-rings"

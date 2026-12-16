@@ -2807,6 +2807,65 @@ dialog.desktop-update {
 .camera-picker select { position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer; }
 .voice-room-grid:not(.crowded):has(.call-camera) { align-content:safe center;align-items:center; }
 .voice-room-grid .voice-participant:has(.call-camera) { min-width:0;max-width:100%; }
+/* Two cameras share the room left by the sidebars. Start at the same height and
+   shrink in proportion to the video widths instead of wrapping the second feed. */
+.voice-room-content:has(> .voice-room-grid[data-count="2"]:not([data-split]) .call-camera) { container: camera-room / size; }
+.voice-room-grid[data-count="2"]:has(.call-camera) {
+  container-type:size;
+  flex-wrap:nowrap;
+  /* Reserve tile padding, name, gap and any screen-share action. */
+  --camera-height:max(36px,calc(100cqh - 54px - var(--share-space,0px)));
+}
+.voice-room-grid[data-count="2"]:has(.vp-live) { --share-space:48px; }
+.voice-room-grid[data-count="2"]:has(.call-camera) .voice-participant {
+  width:auto;
+  padding:6px;
+}
+.voice-room-grid[data-count="2"] .voice-camera-button {
+  width:calc(var(--camera-height) * var(--camera-ratio));
+  overflow:clip;
+}
+.voice-room-grid[data-count="2"]:has(.call-camera) .voice-participant-name {
+  width:100%;max-width:240px;text-align:center;contain:inline-size;
+}
+@container camera-room (aspect-ratio < 4/5) {
+  .voice-room-grid[data-count="2"]:has(.voice-participant-avatar) {
+    flex-wrap:wrap;
+    --camera-height:max(36px,calc(100cqh - 246px - var(--share-space,0px)));
+  }
+  .voice-room-grid[data-count="2"]:has(.call-camera) .voice-participant {
+    width:100%;
+  }
+}
+.voice-room-grid[data-split] {
+  position:relative;gap:0;--divider:20px;
+}
+.voice-room-grid[data-split] > .screen-share-resize { order:1;flex:0 0 var(--divider); }
+.voice-room-grid[data-split] > .voice-participant {
+  order:0;--fraction:var(--camera-first,.5);justify-content:center;min-height:0;flex-grow:1;
+}
+.voice-room-grid[data-split]:not([data-reversed]) > .voice-participant:nth-child(2),
+.voice-room-grid[data-split][data-reversed] > .voice-participant:first-child {
+  order:2;--fraction:calc(1 - var(--camera-first,.5));
+}
+.voice-room-grid[data-split="horizontal"][data-resized] > .voice-participant {
+  flex:0 0 calc((100% - var(--divider)) * var(--fraction));
+}
+.voice-room-grid[data-split="vertical"] { flex-direction:column; }
+.voice-room-grid[data-split="vertical"][data-count="2"] > .voice-participant:has(.call-camera) {
+  /* Keep room for a picture and caption even after resizing a previously tall window. */
+  --available:calc(100% - var(--divider));
+  --minimum:min(calc(var(--available) / 2),calc(96px + var(--share-space,0px)));
+  flex:0 0 clamp(var(--minimum),calc(var(--available) * var(--fraction)),calc(var(--available) - var(--minimum)));
+  width:100%;container-type:size;
+  --camera-height:max(28px,calc(100cqh - 40px - var(--share-space,0px)));
+}
+.camera-pair-controls { position:absolute;top:8px;right:8px;display:flex;gap:4px;z-index:10; }
+.camera-pair-controls .screen-share-toggle { position:static;border-radius:50%; }
+@media (pointer:coarse) {
+  .camera-pair-controls .screen-share-toggle { width:40px;height:40px; }
+  .voice-room-grid[data-split] { --divider:28px; }
+}
 /* Keep the same video nodes mounted as participants move into and out of focus. */
 .voice-participant-id { display:contents; }
 /* Size the clip to the visible video, including height-constrained portrait feeds. */
@@ -4406,12 +4465,9 @@ dialog.desktop-update {
   .voice-room-grid[data-count="1"] .voice-participant:has(.call-camera) {
     width: 100%; --camera-width: calc(100cqw - 12px); --camera-height: max(80px, calc(100cqh - 44px));
   }
-  @media (orientation: portrait) {
-    .voice-room-grid[data-count="2"] .voice-participant:has(.call-camera) {
-      width: 100%; --camera-width: calc(100cqw - 12px); --camera-height: max(80px, calc(50cqh - 48px));
-    }
-    .voice-room-grid[data-count="2"]:has(.voice-participant-avatar) .voice-participant:has(.call-camera) {
-      --camera-height: max(80px, calc(100cqh - 188px));
+  @container camera-room (aspect-ratio < 4/5) {
+    .voice-room-grid[data-count="2"]:has(.voice-participant-avatar) {
+      --camera-height:max(36px,calc(100cqh - 188px - var(--share-space,0px)));
     }
   }
   .voice-room-grid .voice-participant-avatar { width: 90px; height: 90px; font-size: 28px; }

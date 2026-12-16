@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { ResizeObserverStub } from "../../test/resizeObserverStub";
 
 const { nativeVoice, roomParticipants, cameras } = vi.hoisted(() => ({
   nativeVoice: { current: true },
@@ -84,6 +85,51 @@ beforeEach(() => {
 });
 
 describe("the voice room grid", () => {
+  it.each([false, true])("adjusts two cameras locally without replacing their feeds (native=%s)", (native) => {
+    nativeVoice.current = native;
+    roomParticipants.current = [{ identity: "alice" }, { identity: "bob" }];
+    cameras.current = roomParticipants.current.map((participant) => ({ participant, publication: { isMuted: false } }));
+    useRoomCameraStore.setState({ native: native ? {
+      generation: 1, localId: "alice", front: true, allowed: true, cameras: ["alice", "bob"],
+      muted: [], reconnecting: false, ratios: { alice: 16 / 9, bob: 9 / 16 },
+    } : null });
+    const { container } = render(<VoiceParticipantGrid />);
+    const grid = container.querySelector<HTMLElement>(".voice-room-grid")!;
+    const original = grid.querySelector(".call-camera");
+    Object.defineProperties(grid, { clientWidth: { value: 360 }, clientHeight: { value: 540 } });
+    act(() => ResizeObserverStub.flush());
+    expect(grid.dataset.split).toBe("vertical");
+    fireEvent.click(screen.getByRole("button", { name: "toggleLayout" }));
+    fireEvent.click(screen.getByRole("button", { name: "swapCameras" }));
+    expect(grid.dataset.split).toBe("horizontal");
+    expect(grid.dataset.reversed).toBe("true");
+    const divider = grid.querySelector<HTMLElement>(".screen-share-resize")!;
+    divider.setPointerCapture = vi.fn();
+    Object.defineProperty(tileOf("Alice"), "offsetWidth", { value: 300 });
+    Object.defineProperty(tileOf("Bob"), "offsetWidth", { value: 100 });
+    fireEvent.pointerDown(divider, { pointerId: 1, button: 0, clientX: 100 });
+    fireEvent.pointerMove(divider, { pointerId: 1, clientX: 120 });
+    expect(grid.style.getPropertyValue("--camera-first")).toBe("0.3");
+    fireEvent.pointerCancel(divider, { pointerId: 1 });
+    fireEvent.pointerMove(divider, { pointerId: 1, clientX: 400 });
+    expect(grid.style.getPropertyValue("--camera-first")).toBe("0.3");
+    fireEvent.click(screen.getAllByLabelText("focusCamera")[0]);
+    expect(screen.queryByTitle("toggleLayout")).toBeNull();
+    fireEvent.click(screen.getByLabelText("exitCameraFocus"));
+    expect(grid.querySelector(".call-camera")).toBe(original);
+    expect(grid.dataset.reversed).toBe("true");
+    fireEvent.doubleClick(grid.querySelector(".screen-share-resize")!);
+    expect(grid.dataset.split).toBe("vertical");
+    expect(grid.dataset.reversed).toBeUndefined();
+    act(() => useVoiceStore.setState({ watchingScreenShares: { bob: true } }));
+    expect(screen.queryByTitle("toggleLayout")).toBeNull();
+    act(() => useVoiceStore.setState({ watchingScreenShares: {} }));
+    act(() => useRoomCameraStore.getState().toggleHidden("bob"));
+    expect(grid.querySelectorAll(".call-camera")).toHaveLength(1);
+    expect(screen.queryByTitle("toggleLayout")).toBeNull();
+    act(() => useRoomCameraStore.setState({ native: null, hidden: new Set() }));
+  });
+
   // Phones show two columns, centred up to eight people; past that the grid starts at the top and scrolls.
   it("should start at the top past eight people, and stay centred up to eight", () => {
     const people = (n: number) => Array.from({ length: n }, (_, i) => state(`u${i}`, `User ${i}`));

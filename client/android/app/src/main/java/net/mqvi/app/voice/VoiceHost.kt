@@ -1,7 +1,9 @@
 package net.mqvi.app.voice
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,8 +36,10 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         private set
     var owner: Owner? = null
         private set
-    private var answering: String? = null
+    private var answering: RingAction? = null
     val pending get() = answering != null
+    var startingCamera = false
+        private set
 
     fun attach(plugin: NativeVoicePlugin) {
         page = plugin
@@ -53,6 +57,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     }
 
     fun claim(next: Owner?) {
+        if (next == null || next.callId != answering?.id) startingCamera = false
         answering = null
         owner = next
         val key = next?.endKey
@@ -69,8 +74,9 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     }
 
     fun end(callId: String) {
-        if (answering == callId) {
+        if (answering?.id == callId) {
             answering = null
+            startingCamera = false
             if (engine.hasRoom) VoiceCallService.refresh() else stopService()
             return
         }
@@ -89,32 +95,47 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         if (dm != null) stopService()
     }
 
-    fun answer(ring: RingAction) {
+    private fun hasCameraPermission() =
+        app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    fun answer(ring: RingAction, video: Boolean) {
         if (pending || owner != null) return
         // A channel stays up until the server approves the switch. Remember a muted
         // channel even if the server removes this participant before the HTTP reply.
         val muted = engine.hasRoom && !engine.micEnabled
         val deafened = engine.hasRoom && engine.deafened
-        answering = ring.id
-        VoiceCallService.refresh()
+        answering = ring
+        // Request the camera service type during the notification tap, before the network wait.
+        startingCamera = video && hasCameraPermission()
+        if (!VoiceCallService.refresh() && startingCamera) {
+            startingCamera = false
+            VoiceCallService.refresh()
+        }
         scope.launch {
             val result = ring.respond(app, true)
-            if (answering != ring.id) {
+            if (answering !== ring) {
                 result?.let { report(it.owner) }
                 return@launch
             }
-            answering = null
             if (result == null) {
-                if (engine.hasRoom) VoiceCallService.refresh() else stopService()
+                end(ring.id)
                 return@launch
             }
             val accepted = result.owner
             claim(accepted)
             try {
-                // The notification answers audio. Only the visible page may enable a camera.
                 engine.moveKey = null
                 engine.setWatchedScreenShares(emptySet())
                 engine.connect(result.url, result.token, muted || deafened, deafened, null)
+                if (owner === accepted && startingCamera) {
+                    RoomCameras.startForAnswer(engine.cameras.state, hasCameraPermission()) { generation ->
+                        engine.cameras.change(generation, enabled = true, flip = false)
+                    }
+                    if (owner === accepted) {
+                        startingCamera = false
+                        VoiceCallService.refresh()
+                    }
+                }
                 if (owner === accepted) page?.offerCall()
             } catch (_: Exception) {
                 if (owner === accepted) end(accepted.callId)
@@ -122,7 +143,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         }
     }
 
-    val ongoingId get() = answering ?: owner?.callId
+    val ongoingId get() = answering?.id ?: owner?.callId
 
     private fun stopService() {
         app.stopService(Intent(app, VoiceCallService::class.java))

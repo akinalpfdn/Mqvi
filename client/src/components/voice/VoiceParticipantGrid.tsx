@@ -15,7 +15,7 @@
 
 import { DirectCallContext } from "./directCall";
 import { useNativeCameraLayout } from "../../hooks/useNativeCameraLayout";
-import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useMemo, useState, type ReactNode } from "react";
 import { Track } from "livekit-client";
 import { useParticipants, useTracks } from "@livekit/components-react";
 import { useTranslation } from "react-i18next";
@@ -24,6 +24,7 @@ import { useVoiceStore } from "../../stores/voiceStore";
 import { isScreenShareIdentity } from "../../utils/constants";
 import { usesNativeVoice } from "../../utils/nativePlugins";
 import type { VoiceState } from "../../types";
+import ParticipantStage from "./ParticipantStage";
 import VoiceParticipant from "./VoiceParticipant";
 import NativeVoiceParticipant from "./NativeVoiceParticipant";
 
@@ -31,18 +32,15 @@ const NO_STATES: VoiceState[] = [];
 
 type ParticipantLayoutProps = {
   count: number;
+  cameraPair?: string;
   focused?: string | null;
   renderTiles: (compact: boolean) => ReactNode;
 };
 
 /** The empty message, the compact strip under a screen share, or the full grid. */
-function ParticipantLayout({ count, focused, renderTiles }: ParticipantLayoutProps) {
+function ParticipantLayout({ count, cameraPair, focused, renderTiles }: ParticipantLayoutProps) {
   const { t } = useTranslation("voice");
   const watchingScreenShares = useVoiceStore((s) => s.watchingScreenShares);
-  const focusGrid = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (focused && focusGrid.current) focusGrid.current.scrollTop = 0;
-  }, [focused]);
   const hasScreenShare = Object.values(watchingScreenShares).some(Boolean);
 
   if (count === 0) {
@@ -56,16 +54,11 @@ function ParticipantLayout({ count, focused, renderTiles }: ParticipantLayoutPro
     );
   }
 
-  if (focused) return <div ref={focusGrid} className="voice-camera-focus">{renderTiles(true)}</div>;
-
-  // Compact strip below screen share
-  if (hasScreenShare) {
-    return <div className="voice-grid-strip">{renderTiles(true)}</div>;
-  }
-
-  // Full grid. Past eight people it fills from the top and scrolls: five columns of four rows on desktop,
-  // two columns on phones (.voice-room-grid.crowded).
-  return <div data-count={count} className={`voice-room-grid${count > 8 ? " crowded" : ""}`}>{renderTiles(false)}</div>;
+  return (
+    <ParticipantStage count={count} cameraPair={cameraPair} focused={focused} watching={hasScreenShare}>
+      {renderTiles(!!focused || hasScreenShare)}
+    </ParticipantStage>
+  );
 }
 
 function RoomParticipants() {
@@ -94,6 +87,9 @@ function RoomParticipants() {
     <ParticipantLayout
       focused={focused}
       count={participants.length}
+      cameraPair={participants.length === 2 && participants.every((p) =>
+        byIdentity.has(p.identity) && (p.isLocal || !hidden.has(p.identity)))
+        ? JSON.stringify(participants.map((p) => p.identity)) : undefined}
       renderTiles={(compact) =>
         participants.map((participant) => (
           <VoiceParticipant key={participant.identity} participant={participant}
@@ -126,6 +122,8 @@ function NativeParticipants() {
   return (
     <ParticipantLayout
       count={ids.length}
+      cameraPair={ids.length === 2 && ids.every((id) => native?.cameras.includes(id) && !hidden.has(id))
+        ? JSON.stringify(ids) : undefined}
       focused={focused}
       renderTiles={(compact) =>
         ids.map((id) => (

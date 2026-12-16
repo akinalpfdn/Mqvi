@@ -15,7 +15,7 @@ import { DirectCallContext, callIdentity } from "./directCall";
 import { useState, useRef, useCallback, useMemo, useContext } from "react";
 import { isTrackReference, useTracks } from "@livekit/components-react";
 import { Track } from "livekit-client";
-import { useTranslation } from "react-i18next";
+import SplitLayoutButton from "./SplitLayoutButton";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { resolveUserId, shareEngine } from "../../utils/constants";
 import { usesNativeVoice } from "../../utils/nativePlugins";
@@ -34,7 +34,6 @@ const SHARE_CORNER_RADIUS = 8;
 
 function ScreenShareView() {
   const call = useContext(DirectCallContext);
-  const { t } = useTranslation("voice");
 
   const watchingScreenShares = useVoiceStore((s) => s.watchingScreenShares);
   const isNative = usesNativeVoice();
@@ -173,40 +172,7 @@ function ScreenShareView() {
 
     return (
       <div ref={setViewEl} className="screen-share-view">
-        {/* Layout toggle — shows icon for the mode it will switch TO */}
-        <button
-          onClick={handleToggleLayout}
-          className="screen-share-toggle"
-          title={t("toggleLayout")}
-        >
-          {isVertical ? (
-            <svg
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={1.5}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M12 3v18M3.75 3h16.5a.75.75 0 01.75.75v16.5a.75.75 0 01-.75.75H3.75a.75.75 0 01-.75-.75V3.75A.75.75 0 013.75 3z"
-              />
-            </svg>
-          ) : (
-            <svg
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={1.5}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M3 12h18M3.75 3h16.5a.75.75 0 01.75.75v16.5a.75.75 0 01-.75.75H3.75a.75.75 0 01-.75-.75V3.75A.75.75 0 013.75 3z"
-              />
-            </svg>
-          )}
-        </button>
+        <SplitLayoutButton vertical={isVertical} onClick={handleToggleLayout} />
 
         {/* Split container — flex ratio determines panel sizes */}
         <div ref={containerRef} className={splitClass}>

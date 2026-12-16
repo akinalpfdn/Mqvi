@@ -66,6 +66,7 @@
   "cinema": "Watch sideways",
   "exitCinema": "Back to portrait",
   "toggleLayout": "Toggle Layout",
+  "swapCameras": "Swap camera positions",
   "endCall": "End Call",
   "minimize": "Minimize",
   "livekitConnectionError": "Could not connect to the voice server. Please check that the server is running and try again.",

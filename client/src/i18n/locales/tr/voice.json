@@ -66,6 +66,7 @@
   "cinema": "Yatay izle",
   "exitCinema": "Dikeye dön",
   "toggleLayout": "Düzen Değiştir",
+  "swapCameras": "Kameraların yerini değiştir",
   "endCall": "Aramayı Bitir",
   "minimize": "Küçült",
   "livekitConnectionError": "Ses sunucusuna bağlanılamadı. Lütfen sunucunun çalıştığından emin olun ve tekrar deneyin.",

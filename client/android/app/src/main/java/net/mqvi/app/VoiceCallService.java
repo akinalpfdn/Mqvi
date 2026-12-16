@@ -33,8 +33,8 @@ public class VoiceCallService extends Service {
     private String shownId;
     private boolean showingCamera;
 
-    public static void refresh() {
-        if (current != null) current.update(false);
+    public static boolean refresh() {
+        return current != null && current.update(false);
     }
 
     @Override
@@ -47,14 +47,16 @@ public class VoiceCallService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        boolean answer = intent != null && RingAction.ANSWER.equals(intent.getAction());
+        String action = intent == null ? null : intent.getAction();
+        boolean video = RingAction.ANSWER_VIDEO.equals(action);
+        boolean answer = video || RingAction.ANSWER.equals(action);
         if (!update(true)) {
             stopSelf(startId);
         } else if (answer) {
             RingAction ring = RingAction.Companion.read(this, intent);
             if (ring != null && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == 0) {
                 P2PCallPlugin.Companion.cancelCallNotification(this, ring.getId());
-                host.answer(ring);
+                host.answer(ring, video);
             } else if (host.getOngoingId() == null && !host.getEngine().getHasRoom()) {
                 stopSelf(startId);
             }
@@ -67,7 +69,8 @@ public class VoiceCallService extends Service {
     private boolean update(boolean force) {
         String id = host.getOngoingId();
         RoomCameras.State state = host.getEngine().getCameras().getState();
-        boolean camera = state != null && state.getCameras().contains(state.getLocalId());
+        boolean camera = host.getStartingCamera() ||
+            (state != null && state.getCameras().contains(state.getLocalId()));
         if (!force && camera == showingCamera && java.util.Objects.equals(id, shownId)) return true;
         Notification notification = buildNotification(id);
         try {

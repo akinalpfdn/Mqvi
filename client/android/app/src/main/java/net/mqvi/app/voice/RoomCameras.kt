@@ -8,6 +8,8 @@ import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.VideoCaptureParameter
 import io.livekit.android.room.track.VideoTrack
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -121,6 +123,16 @@ internal class RoomCameras(private val listener: VoiceEngine.Listener) {
     }
 
     companion object {
+        suspend fun startForAnswer(state: State?, permitted: Boolean, publish: suspend (Int) -> Unit) {
+            if (!permitted || state == null || !state.allowed || state.localId in state.cameras) return
+            try {
+                publish(state.generation)
+            } catch (_: Exception) {
+                // A camera failure must not hang up a connected audio call.
+                currentCoroutineContext().ensureActive()
+            }
+        }
+
         // Older servers never granted a camera explicitly.
         fun allowed(permission: ParticipantPermission?): Boolean =
             permission != null && permission.canPublish && Track.Source.CAMERA in permission.canPublishSources

@@ -347,7 +347,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         scope.launch {
             val dm = host.owner
             val state = engine.cameras.state
-            if (dm == null || !engine.hasRoom || call.getString("server") != dm.server) {
+            if (dm == null || host.startingCamera || !engine.hasRoom || call.getString("server") != dm.server) {
                 call.resolve(JSObject())
                 return@launch
             }
