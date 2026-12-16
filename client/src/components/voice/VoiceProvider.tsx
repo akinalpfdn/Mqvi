@@ -55,9 +55,9 @@ import VoiceStateManager from "./VoiceStateManager";
 import NativeVoiceStateSync from "./NativeVoiceStateSync";
 import VoiceRoomControlBridge from "./VoiceRoomControlBridge";
 import PhoneScreenShareSync from "./PhoneScreenShareSync";
-import AndroidDirectCall from "./AndroidDirectCall";
-import AndroidRoomCamera from "./AndroidRoomCamera";
-import { getCapacitorPlatform, isCapacitor } from "../../utils/constants";
+import NativeDirectCall from "./NativeDirectCall";
+import NativeRoomCamera from "./NativeRoomCamera";
+import { isCapacitor } from "../../utils/constants";
 
 /** Re-registers this app's call after a drop: never takes a call another app of the user holds. */
 function sendReassert(channelId: string) {
@@ -513,10 +513,10 @@ function VoiceProvider({ children }: VoiceProviderProps) {
       {isConnected && <RoomMedia />}
       {!isNativeVoice && <VoiceRoomControlBridge />}
       {isInVoice && isNativeVoice && <NativeVoiceStateSync />}
-      {isNativeVoice && getCapacitorPlatform() === "android" && (
+      {isNativeVoice && (
         <>
-          <AndroidDirectCall connected={handleConnected} dropped={handleDisconnected} />
-          {isInVoice && <AndroidRoomCamera />}
+          <NativeDirectCall connected={handleConnected} dropped={handleDisconnected} />
+          {isInVoice && <NativeRoomCamera />}
         </>
       )}
       {isInVoice && !callTarget && isCapacitor() && <PhoneScreenShareSync />}

@@ -8,7 +8,7 @@ import { announceCamera } from "../../utils/cameraPresence";
 import { NativeVoice, type NativeCameraState } from "../../utils/nativePlugins";
 
 /** Keep capture independent of the visible tab and of the lifetime of the control bar. */
-export default function AndroidRoomCamera() {
+export default function NativeRoomCamera() {
   const target = useVoiceStore((s) => s.voiceTarget);
   useEffect(() => {
     if (!target) return;

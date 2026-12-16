@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useRoomCameraStore } from "../../../stores/roomCameraStore";
-import { getCapacitorPlatform } from "../../../utils/constants";
+import { isCapacitor } from "../../../utils/constants";
 import MediaToggleIcon from "./MediaToggleIcon";
 import { VOICE_CONTROL_CLASSES, controlClass, type VoiceControlVariant } from "./voiceControlClasses";
 
@@ -12,7 +12,6 @@ type CameraControlProps = {
 export default function CameraControl({ variant, showOptions = true }: CameraControlProps) {
   const { t } = useTranslation("common");
   const { controls, denied } = useRoomCameraStore();
-  if (getCapacitorPlatform() === "ios") return null;
 
   // Keep both slots stable while LiveKit connects and the device list arrives.
   const classes = VOICE_CONTROL_CLASSES[variant];
@@ -26,7 +25,7 @@ export default function CameraControl({ variant, showOptions = true }: CameraCon
         title={t("toggleCamera")} aria-label={t("toggleCamera")} aria-pressed={on}>
         <MediaToggleIcon kind="camera" off={!on} />
       </button>
-      {showOptions && getCapacitorPlatform() !== "android" && (
+      {showOptions && !isCapacitor() && (
         <label className={classes.chevron + " camera-picker"} title={t("switchCamera")}>
           <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
             <path d="M2 3l3 4 3-4H2z" />

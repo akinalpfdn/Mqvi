@@ -6,6 +6,23 @@ import org.junit.Test
 
 class RingActionTest {
     @Test
+    fun acceptsHttpsRegardlessOfSchemeCase() {
+        for (scheme in listOf("https", "Https", "HTTPS", "hTtPs")) {
+            assertTrue(scheme, RingAction.isValidServer("$scheme://example.invalid:8443/mqvi"))
+        }
+    }
+
+    @Test
+    fun rejectsNonHttpsAndAmbiguousRingDestinations() {
+        for (server in listOf(
+            "http://example.invalid", "https:///missing", "//example.invalid", "not a URI",
+            "HTTPS://user@example.invalid", "https://example.invalid?query", "https://example.invalid#fragment"
+        )) {
+            assertFalse(server, RingAction.isValidServer(server))
+        }
+    }
+
+    @Test
     fun onlyBoundCanonicalRingsOfferActions() {
         val id = "50a87925-842c-4370-aa75-f3da297363b0"
         val key = "a9".repeat(32)

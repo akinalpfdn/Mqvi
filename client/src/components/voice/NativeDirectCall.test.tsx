@@ -1,7 +1,7 @@
 import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import AndroidDirectCall from "./AndroidDirectCall";
-import AndroidRoomCamera from "./AndroidRoomCamera";
+import NativeDirectCall from "./NativeDirectCall";
+import NativeRoomCamera from "./NativeRoomCamera";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { INSTANCE_ID } from "../../utils/deviceId";
@@ -51,7 +51,7 @@ beforeEach(() => {
 it("joins with the end capability and publishes only an explicitly requested camera", async () => {
   useP2PCallStore.setState({ isVideoOn: true });
   const connected = vi.fn();
-  render(<><AndroidDirectCall connected={connected} dropped={vi.fn()} /><AndroidRoomCamera /></>);
+  render(<><NativeDirectCall connected={connected} dropped={vi.fn()} /><NativeRoomCamera /></>);
   await waitFor(() => expect(connected).toHaveBeenCalledOnce());
   expect(h.connect).toHaveBeenCalledWith(expect.objectContaining({
     callId: "dm", instanceId: INSTANCE_ID, token: "room", endKey: "end", keepAliveMs: 5000,
@@ -62,7 +62,7 @@ it("joins with the end capability and publishes only an explicitly requested cam
 it("adopts a notification without a second permission request or opening the camera on a video call", async () => {
   useP2PCallStore.setState({ _adopted: { callId: "dm", instanceId: "notification", inCallKit: false } });
   const connected = vi.fn();
-  render(<><AndroidDirectCall connected={connected} dropped={vi.fn()} /><AndroidRoomCamera /></>);
+  render(<><NativeDirectCall connected={connected} dropped={vi.fn()} /><NativeRoomCamera /></>);
   await waitFor(() => expect(connected).toHaveBeenCalledOnce());
   expect(h.connect).toHaveBeenCalledWith(expect.objectContaining({ adoptFrom: "notification" }));
   expect(h.mic).not.toHaveBeenCalled();
@@ -73,7 +73,7 @@ it("adopts a notification without a second permission request or opening the cam
 it("ignores a delayed microphone permission after the call ends", async () => {
   let allow!: (value: boolean) => void;
   h.mic.mockImplementationOnce(() => new Promise((resolve) => { allow = resolve; }));
-  render(<AndroidDirectCall connected={vi.fn()} dropped={vi.fn()} />);
+  render(<NativeDirectCall connected={vi.fn()} dropped={vi.fn()} />);
   await waitFor(() => expect(h.mic).toHaveBeenCalledOnce());
   await act(async () => {
     useVoiceStore.setState({ voiceTarget: null });

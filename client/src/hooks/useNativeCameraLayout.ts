@@ -1,10 +1,10 @@
 import { useCallback, useState } from "react";
-import { getCapacitorPlatform } from "../utils/constants";
+import { isCapacitor } from "../utils/constants";
 import { NativeVoice } from "../utils/nativePlugins";
 import { useNativeOverlayLayout, type OverlayLayout } from "./useNativeOverlayLayout";
 
 const hide = () => {
-  if (getCapacitorPlatform() === "android") void NativeVoice.hideCameras().catch(() => {});
+  if (isCapacitor()) void NativeVoice.hideCameras().catch(() => {});
 };
 
 export function useNativeCameraLayout(front?: boolean) {

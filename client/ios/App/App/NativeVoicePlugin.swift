@@ -16,6 +16,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     public let identifier = "NativeVoicePlugin"
     public let jsName = "NativeVoice"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "getCameraState", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "changeCamera", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setHiddenCameras", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setCameraLayout", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "hideCameras", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "connect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "disconnect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setMicEnabled", returnType: CAPPluginReturnPromise),
@@ -35,6 +40,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// The participant attribute the server writes while it keeps the user deafened: Go's serverDeafenedAttribute.
     private static let serverDeafenedAttribute = "mqvi.server_deafened"
 
+    @MainActor private lazy var cameras: RoomCameras = {
+        let controller = RoomCameras()
+        controller.onChange = { [weak self] state in self?.notifyListeners("nativeCameraState", data: state) }
+        return controller
+    }()
     private var room: Room?
 
     /// Playout gain per user, computed by the page (utils/remoteAudioGain.ts). Main actor only.
@@ -167,8 +177,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             serverDeafened = Self.isServerDeafened(room.localParticipant)
             // Not awaited: a refused publish holds for the SDK's add-track deadline, and the join is done now.
             mic.attach(RoomMic(room))
+            cameras.attach(room)
 
-            applySubscriptions(in: room, sources: [.microphone, .screenShareVideo, .screenShareAudio])
+            applySubscriptions(in: room, sources: [.microphone, .camera, .screenShareVideo, .screenShareAudio])
             publishScreenShares(of: room)
         } catch {
             let replaced = room !== self.room
@@ -385,6 +396,54 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         call.resolve(["connected": connected])
     }
 
+    @objc func getCameraState(_ call: CAPPluginCall) {
+        Task { @MainActor in call.resolve(self.cameras.state) }
+    }
+
+    @objc func changeCamera(_ call: CAPPluginCall) {
+        guard let generation = call.getInt("generation"), let enabled = call.getBool("enabled") else {
+            return call.reject("Missing camera request")
+        }
+        Task { @MainActor in
+            do {
+                try await self.cameras.change(generation: generation, enabled: enabled, flip: call.getBool("flip") ?? false)
+                call.resolve()
+            } catch { call.reject("Camera unavailable") }
+        }
+    }
+
+    @objc func setHiddenCameras(_ call: CAPPluginCall) {
+        guard let generation = call.getInt("generation"), let ids = call.getArray("userIds") as? [String] else {
+            return call.reject("Missing camera visibility")
+        }
+        Task { @MainActor in
+            guard let room = self.room, self.cameras.hide(ids, generation: generation) else {
+                return call.reject("Room changed")
+            }
+            self.applySubscriptions(in: room, sources: [.camera])
+            call.resolve()
+        }
+    }
+
+    @objc func setCameraLayout(_ call: CAPPluginCall) {
+        layoutVideo(call, camera: true)
+    }
+
+    @objc func hideCameras(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            NativeShareVideo.cameras.hide()
+            call.resolve()
+        }
+    }
+
+    public func room(_ room: Room, participant: Participant, trackPublication: TrackPublication, didUpdateIsMuted isMuted: Bool) {
+        Task { @MainActor in self.cameras.refresh(room) }
+    }
+
+    public func room(_ room: Room, didUpdateConnectionState connectionState: ConnectionState, from oldConnectionState: ConnectionState) {
+        Task { @MainActor in self.cameras.refresh(room) }
+    }
+
     // MARK: - Screen shares
 
     /// The users whose screen shares (video and audio) are received.
@@ -404,6 +463,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Where to draw each watched share, in the page's CSS px (== points).
     /// Expects: { clip, shares: { [userId]: rect | null }, holes: rect[], cornerRadius }
     @objc func setScreenShareLayout(_ call: CAPPluginCall) {
+        layoutVideo(call, camera: false)
+    }
+
+    private func layoutVideo(_ call: CAPPluginCall, camera: Bool) {
         let clip = Self.rect(from: call.getObject("clip"))
         var rects: [String: CGRect] = [:]
         for (userId, value) in call.getObject("shares") ?? [:] {
@@ -412,8 +475,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         let holes = (call.getArray("holes") ?? []).compactMap { Self.rect(from: $0 as? JSObject) }
         let radius = CGFloat(call.getDouble("cornerRadius") ?? 0)
         Task { @MainActor in
-            if let webView = self.webView { NativeShareVideo.shared.attach(to: webView) }
-            NativeShareVideo.shared.layout(clip: clip, rects: rects, holes: holes, cornerRadius: radius)
+            let surface = camera ? NativeShareVideo.cameras : NativeShareVideo.shared
+            if let webView = self.webView { surface.attach(to: webView) }
+            surface.layout(clip: clip, rects: rects, holes: holes, cornerRadius: radius)
             call.resolve()
         }
     }
@@ -502,6 +566,8 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     private func applySubscription(to publication: RemoteTrackPublication, of participant: RemoteParticipant) {
         let wanted: Bool
         switch publication.source {
+        case .camera:
+            wanted = participant.identity.map { !cameras.hidden.contains($0.stringValue) } ?? false
         case .microphone:
             wanted = !isDeafened
         case .screenShareVideo, .screenShareAudio:
@@ -540,6 +606,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// The room is going: no share is published or drawn any more.
     @MainActor
     private func forgetScreenShares() {
+        cameras.detach()
         shareVideos.removeAll()
         NativeShareVideo.shared.teardown()
         if !screenShares.isEmpty {
@@ -651,6 +718,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             #if DEBUG
             print("[NativeVoice] subscribed \(identity) \(publication.source): engineRunning=\(AudioManager.shared.isEngineRunning) availability=\(AudioManager.shared.engineAvailability)")
             #endif
+            self.cameras.refresh(room)
             self.applyGain(to: publication, of: identity)
             guard publication.source == .screenShareVideo,
                   let track = publication.track as? VideoTrack,
@@ -668,6 +736,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     @objc(room:participant:didUnsubscribeTrack:)
     public func room(_ room: Room, participant: RemoteParticipant, didUnsubscribeTrack publication: RemoteTrackPublication) {
         Task { @MainActor in
+            self.cameras.refresh(room)
             guard room === self.room, publication.source == .screenShareVideo,
                   let userId = Self.userId(of: participant) else { return }
             // A track already replaced by a newer one stays.
@@ -686,8 +755,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     public func room(_ room: Room, didCompleteReconnectWithMode reconnectMode: ReconnectMode) {
         Task { @MainActor in
             guard room === self.room else { return }
+            self.cameras.refresh(room)
             self.serverDeafened = Self.isServerDeafened(room.localParticipant)
-            self.applySubscriptions(in: room, sources: [.microphone, .screenShareVideo, .screenShareAudio])
+            self.applySubscriptions(in: room, sources: [.microphone, .camera, .screenShareVideo, .screenShareAudio])
             room.remoteParticipants.values.forEach { self.applyGains(to: $0) }
             self.publishScreenShares(of: room)
         }
@@ -697,6 +767,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     public func room(_ room: Room, participant: RemoteParticipant, didPublishTrack publication: RemoteTrackPublication) {
         Task { @MainActor in
             guard room === self.room else { return }
+            self.cameras.refresh(room)
             self.applySubscription(to: publication, of: participant)
             if publication.source == .screenShareVideo { self.publishScreenShares(of: room) }
         }
@@ -705,6 +776,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     @objc(room:remoteParticipant:didUnpublishTrack:)
     public func room(_ room: Room, participant: RemoteParticipant, didUnpublishTrack publication: RemoteTrackPublication) {
         Task { @MainActor in
+            self.cameras.refresh(room)
             guard room === self.room, publication.source == .screenShareVideo else { return }
             self.publishScreenShares(of: room)
         }
@@ -714,6 +786,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     public func room(_ room: Room, participantDidDisconnect participant: RemoteParticipant) {
         Task { @MainActor in
             guard room === self.room else { return }
+            self.cameras.refresh(room)
             self.publishScreenShares(of: room)
         }
     }
@@ -723,6 +796,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     public func room(_ room: Room, participant: Participant, didUpdatePermissions permissions: ParticipantPermissions) {
         Task { @MainActor in
             guard room === self.room, participant === room.localParticipant else { return }
+            self.cameras.refresh(room)
             self.mic.refresh()
         }
     }

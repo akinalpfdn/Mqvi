@@ -9,7 +9,7 @@ import { ensureMicPermission } from "../../utils/devicePermissions";
 import { NativeVoice, nativeVoiceReleased, startVoiceCallService } from "../../utils/nativePlugins";
 
 /** A ringing notification can answer while the app is asleep or before the first page loads. */
-export default function AndroidDirectCall({ connected, dropped }: { connected: () => void; dropped: () => void }) {
+export default function NativeDirectCall({ connected, dropped }: { connected: () => void; dropped: () => void }) {
   const target = useVoiceStore((s) => s.voiceTarget);
   const token = useVoiceStore((s) => s.livekitToken);
   const onDrop = useRef(dropped);

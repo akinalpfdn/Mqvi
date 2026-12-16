@@ -7,10 +7,10 @@ import UIKit
 @MainActor
 final class NativeShareVideo {
     static let shared = NativeShareVideo()
+    static let cameras = NativeShareVideo()
 
     private let container = UIView()
     private var shares: [String: ShareView] = [:]
-    private var attached = false
     private weak var hostView: UIView?
 
     private init() {
@@ -23,9 +23,8 @@ final class NativeShareVideo {
     /// Puts the container over the web view, without taking touches from it.
     func attach(to webView: UIView) {
         hostView = webView
-        guard !attached, let parent = webView.superview else { return }
+        guard let parent = webView.superview, container.superview !== parent else { return }
         parent.insertSubview(container, aboveSubview: webView)
-        attached = true
     }
 
     /// A watched share's video, or nil when it went away.

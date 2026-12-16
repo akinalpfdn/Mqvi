@@ -9,9 +9,12 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.view.View
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import com.capacitorjs.plugins.pushnotifications.MessagingService
 import com.google.firebase.messaging.RemoteMessage
+import net.mqvi.app.voice.RingAction
 
 /**
  * Intercepts incoming-call data messages to show a ringing notification, and delegates
@@ -82,6 +85,7 @@ class MqviMessagingService : MessagingService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val ring = RingAction.read(this, callId, data["registration_id"], data["ring_key"])
         val notification = NotificationCompat.Builder(this, CALLS_CHANNEL)
             .setSmallIcon(android.R.drawable.sym_call_incoming)
             .setContentTitle(title)
@@ -93,14 +97,12 @@ class MqviMessagingService : MessagingService() {
             .setContentIntent(pi)
             .addExtras(android.os.Bundle().apply { putString("call_id", callId) })
             .apply {
-                val app = this@MqviMessagingService
-                val ring = net.mqvi.app.voice.RingAction.read(app, callId, data["registration_id"], data["ring_key"])
                 if (ring != null) {
-                    if (app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
-                        android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                        addAction(0, app.getString(R.string.answer_call), ring.intent(app, true))
-                    }
-                    addAction(0, app.getString(R.string.decline_call), ring.intent(app, false))
+                    val content = incomingCallView(title, body, ring)
+                    setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                    setCustomContentView(content)
+                    setCustomHeadsUpContentView(content)
+                    setCustomBigContentView(content)
                 }
             }
             // Auto-stop the ring around the server's 60s ring window.
@@ -111,6 +113,20 @@ class MqviMessagingService : MessagingService() {
 
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             .notify(CALL_NOTIFICATION_ID, notification)
+    }
+
+    private fun incomingCallView(title: String, body: String, ring: RingAction): RemoteViews {
+        val view = RemoteViews(packageName, R.layout.notification_incoming_call)
+        view.setTextViewText(R.id.incoming_caller, title)
+        view.setTextViewText(R.id.incoming_call_type, body)
+        view.setOnClickPendingIntent(R.id.incoming_decline, ring.intent(this, false))
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            view.setOnClickPendingIntent(R.id.incoming_answer, ring.intent(this, true))
+        } else {
+            view.setViewVisibility(R.id.incoming_answer, View.GONE)
+        }
+        return view
     }
 
     // Fresh channel id (a prior build created "incoming_call" silent, and channel

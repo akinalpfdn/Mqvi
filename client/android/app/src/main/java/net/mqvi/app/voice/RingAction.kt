@@ -66,12 +66,17 @@ internal class RingAction private constructor(val id: String, private val regist
         const val END = "net.mqvi.app.END"
         private const val PREFS = "voice-rings"
 
+        // Keep the original server string for exact owner checks when the page adopts a call.
+        fun isValidServer(server: String): Boolean {
+            val uri = runCatching { URI(server) }.getOrNull() ?: return false
+            return uri.scheme.equals("https", ignoreCase = true) && uri.host != null && uri.rawUserInfo == null &&
+                uri.query == null && uri.fragment == null
+        }
+
         fun bind(context: Context, server: String?, id: String?) {
             val edit = context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().clear()
             if (!server.isNullOrBlank() && !id.isNullOrBlank()) {
-                val uri = URI(server)
-                require(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null &&
-                    uri.query == null && uri.fragment == null)
+                require(isValidServer(server))
                 edit.putString("id",id).putString("server",server.trimEnd('/'))
             }
             edit.apply()
