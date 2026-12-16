@@ -185,7 +185,7 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
                   <path d="M16 3.13a4 4 0 0 1 0 7.75" />
                 </svg>
               )}
-              {tab.type === "guide" && (
+              {(tab.type === "guide" || tab.type === "discovery") && (
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="12" cy="12" r="10" />
                   <path d="M16.24 7.76l-2.12 6.36-6.36 2.12 2.12-6.36 6.36-2.12z" />

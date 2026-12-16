@@ -387,36 +387,34 @@ select option:disabled {
 .server-banner-placeholder { display:flex;align-items:center;justify-content:center;width:100%;height:100%;color:var(--t3);font-size:13px; }
 
 /* ─── Discovery (public server directory) ─── */
-.disc-overlay { position:fixed;inset:0;z-index:500;display:flex;flex-direction:column;background:var(--bg-1);color:var(--t0);overflow:hidden;
-  padding:var(--safe-area-inset-top) var(--safe-area-inset-right) var(--safe-bottom-unless-keyboard) var(--safe-area-inset-left); }
-.disc-header { padding:32px 40px 16px;border-bottom:1px solid var(--b1);flex-shrink:0;background:linear-gradient(180deg, var(--bg-2), var(--bg-1)); }
-.disc-header-top { display:flex;align-items:flex-start;justify-content:space-between; }
+.disc-view { flex:1;min-width:0;min-height:0;overflow-y:auto;color:var(--t0); }
+.disc-header { padding:16px;border-bottom:1px solid var(--b1); }
 .disc-title { font-size:28px;font-weight:800;color:var(--t0);letter-spacing:-0.02em; }
-.disc-close { width:32px;height:32px;border:none;background:var(--bg-3);color:var(--t2);border-radius:8px;cursor:pointer;font-size:16px;display:flex;align-items:center;justify-content:center;transition:background .1s,color .1s;flex-shrink:0; }
-.disc-close:hover { background:var(--bg-h);color:var(--t0); }
 .disc-subtitle { font-size:14px;color:var(--t2);margin-top:6px;margin-bottom:16px; }
 .disc-search { display:flex;align-items:center;gap:10px;max-width:520px;background:var(--input-bg);border:1px solid var(--b1);border-radius:10px;padding:10px 14px;color:var(--t3); }
-.disc-search-input { flex:1;border:none;background:transparent;color:var(--t0);font-size:14px;outline:none; }
+.disc-search-input { flex:1;min-width:0;border:none;background:transparent;color:var(--t0);font-size:14px;outline:none; }
 .disc-search-input::placeholder { color:var(--t3); }
-.disc-tabs { display:flex;gap:8px;padding:12px 40px;overflow-x:auto;border-bottom:1px solid var(--b1);flex-shrink:0; }
+.disc-tabs { display:flex;gap:8px;padding:12px 16px;overflow-x:auto;border-bottom:1px solid var(--b1);flex-shrink:0; }
 .disc-tab { padding:7px 14px;border:none;background:transparent;color:var(--t2);font-size:13px;font-weight:600;border-radius:8px;cursor:pointer;white-space:nowrap;transition:background .1s,color .1s; }
 .disc-tab:hover { background:var(--bg-h);color:var(--t0); }
 .disc-tab.active { background:var(--primary);color:var(--t-on-primary); }
-.disc-content { flex:1;overflow-y:auto;padding:24px 40px 48px; }
+.disc-content { flex:1;overflow-y:auto;padding:16px; }
+.disc-view .disc-content { overflow:visible; }
 .disc-section { margin-bottom:32px; }
 .disc-section-title { font-size:18px;font-weight:700;color:var(--t0);margin-bottom:16px; }
 .disc-empty { color:var(--t2);font-size:14px;padding:32px 0;text-align:center; }
-.disc-grid { display:grid;grid-template-columns:repeat(auto-fill, minmax(280px, 1fr));gap:16px; }
+.disc-grid { display:grid;grid-template-columns:repeat(auto-fill, minmax(min(100%, 280px), 1fr));gap:16px; }
 
-.disc-card { display:flex;flex-direction:column;background:var(--bg-2);border:1px solid var(--b1);border-radius:12px;overflow:hidden;transition:border-color .1s; }
-.disc-card:hover { border-color:var(--bg-h); }
+.disc-card { display:flex;flex-direction:column;overflow:hidden;transition:border-color .1s; }
+.disc-card:hover { border-color:var(--b2); }
 /* aspect-ratio, not a fixed height: the column is 1fr, so a fixed height made the card's crop
    depend on the viewport — the same banner lost a different slice on every screen width. */
-.disc-card-banner { aspect-ratio:var(--banner-aspect);background:var(--bg-3); }
+.disc-card-banner { aspect-ratio:var(--banner-aspect); }
 .disc-card-banner-img { width:100%;height:100%;object-fit:cover;display:block; }
-.disc-card-banner-fallback { width:100%;height:100%;background:linear-gradient(135deg, var(--bg-3), var(--bg-2)); }
+.disc-card-banner-fallback { width:100%;height:100%;background:linear-gradient(135deg, var(--primary-s), transparent); }
 .disc-card-body { padding:0 16px 16px;display:flex;flex-direction:column;flex:1; }
 .disc-card-icon { width:56px;height:56px;border-radius:14px;overflow:hidden;border:4px solid var(--bg-2);margin-top:-28px;margin-bottom:8px;background:var(--bg-2);flex-shrink:0; }
+.disc-view .disc-card-icon { background:var(--panel-bg);border-color:var(--panel-border); }
 .disc-card-icon-img { width:100%;height:100%;object-fit:cover;display:block; }
 .disc-card-head { display:flex;align-items:center;gap:6px;margin-bottom:6px; }
 .disc-card-name { font-size:15px;font-weight:700;color:var(--t0);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
@@ -425,7 +423,7 @@ select option:disabled {
 .disc-badge-verified { color:var(--primary);flex-shrink:0; }
 .disc-badge-featured { color:var(--yellow);flex-shrink:0; }
 /* Fixed four-line box keeps every card the same height; longer text scrolls inside it. */
-.disc-card-desc { font-size:13px;color:var(--t2);line-height:1.4;margin-bottom:12px;height:calc(1.4em * 4);overflow-y:auto;overscroll-behavior:contain;flex:none;scrollbar-width:thin;scrollbar-color:var(--bg-5) transparent; }
+.disc-card-desc { font-size:13px;color:var(--t2);line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:12px;height:calc(1.4em * 4);overflow-y:auto;overscroll-behavior:contain;flex:none;scrollbar-width:thin;scrollbar-color:var(--bg-5) transparent; }
 /* Was pushed down by the description's flex:1; that box is fixed height now. */
 .disc-card-footer { display:flex;gap:14px;margin-bottom:12px;margin-top:auto; }
 .disc-card-stat { display:flex;align-items:center;gap:6px;font-size:13px;color:var(--t2); }
@@ -434,6 +432,7 @@ select option:disabled {
 .disc-card-join { width:100%;padding:9px;border:none;border-radius:8px;background:var(--primary);color:var(--t-on-primary);font-size:13px;font-weight:600;cursor:pointer;transition:opacity .1s; }
 .disc-card-join:hover:not(:disabled) { opacity:0.9; }
 .disc-card-join:disabled { background:var(--bg-3);color:var(--t3);cursor:default; }
+.disc-view .disc-card-join:disabled { background:var(--input-bg); }
 
 .disc-pagination { display:flex;align-items:center;justify-content:center;gap:16px;margin-top:24px; }
 .disc-page-btn { padding:7px 16px;border:1px solid var(--b1);background:var(--bg-2);color:var(--t1);font-size:13px;font-weight:600;border-radius:8px;cursor:pointer;transition:background .1s; }
@@ -2703,7 +2702,7 @@ dialog.desktop-update {
    MODAL (Generic)
    ═══════════════════════════════════════ */
 .modal-backdrop { position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:50;display:flex;align-items:center;justify-content:center; }
-/* The promise-based confirm must sit above every surface that can open it — member-card 51, role editor 52, pickers 60, soundboard sp-overlay 150 — and below disc-overlay 500. At the shared 50 it rendered behind the full-screen mobile member card, so logout from the profile was unreachable. */
+/* The promise-based confirm must sit above every surface that can open it — member-card 51, role editor 52, pickers 60, soundboard sp-overlay 150. At the shared 50 it rendered behind the full-screen mobile member card, so logout from the profile was unreachable. */
 .modal-backdrop.modal-backdrop-confirm { z-index:300; }
 .modal-card { background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:14px;max-width:480px;width:100%;padding:24px;box-shadow:var(--panel-inset),0 12px 48px rgba(0,0,0,0.5);max-height:min(calc(100vh - 40px), calc(100% - 24px));overflow-y:auto; }
 /* Modal.tsx: the header stays put and only the body scrolls. */
@@ -3345,7 +3344,6 @@ dialog.desktop-update {
 
 /* ─── Report Modal ─── */
 .report-overlay { position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6); }
-/* Report modal opened from the discovery overlay (z-index 500) must sit above it. */
 .report-overlay.report-overlay-top { z-index:600; }
 .report-modal { width:440px;max-width:90vw;max-height:85vh;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;box-shadow:var(--panel-inset),var(--panel-shadow);animation:vpIn .15s ease-out; }
 .report-header { padding:20px 24px 0;display:flex;align-items:center;justify-content:space-between; }
@@ -5596,7 +5594,7 @@ dialog.desktop-update {
    They escape #root's padding, so each one that can hold an input lifts its own bottom edge
    above the keyboard. Every new fixed layer with an input belongs in this list.
    ═══════════════════════════════════════ */
-.disc-overlay,.modal-backdrop,.quick-switcher-overlay,.report-overlay,.block-confirm-overlay,
+.modal-backdrop,.quick-switcher-overlay,.report-overlay,.block-confirm-overlay,
 .ico-overlay,.sp-overlay,.add-server-overlay,.legal-modal-overlay,
 .download-prompt-overlay,.crop-modal-backdrop,.mobile-bottom-sheet-backdrop { bottom:var(--keyboard-bottom); }
 /* Only while open: a closed sheet waits just below the screen, and lifting it would park it

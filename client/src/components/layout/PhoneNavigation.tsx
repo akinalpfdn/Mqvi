@@ -14,7 +14,7 @@ import { useProfileCardStore } from "../../stores/profileCardStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useUIStore } from "../../stores/uiStore";
-import DiscoveryOverlay from "../discovery/DiscoveryOverlay";
+import DiscoveryView from "../discovery/DiscoveryView";
 import PhoneFriends, { AddFriendButton } from "../friends/PhoneFriends";
 import { useSettingsStore } from "../../stores/settingsStore";
 import SettingsNav from "../settings/SettingsNav";
@@ -220,7 +220,7 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
             </div>
             {!serverOpen && <RootBar labels={labels} index={index} select={select} indicator={indicator} />}
           </div>
-          {discovery && !tab && <DiscoveryOverlay phone />}
+          {discovery && !tab && <DiscoveryView phone />}
           {tab && accessible && (
             <MinimizeCall.Provider value={minimize}>
               <MobilePage key={tab.id} onBack={minimize ?? (() => back(tab.id))}>

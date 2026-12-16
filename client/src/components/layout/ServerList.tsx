@@ -78,7 +78,7 @@ function ServerList({
   const markAllAsRead = useReadStateStore((s) => s.markAllAsRead);
   const getServerUnreadTotal = useReadStateStore((s) => s.getServerUnreadTotal);
   const openSettings = useSettingsStore((s) => s.openSettings);
-  const openDiscovery = useUIStore((s) => s.openDiscovery);
+  const openTab = useUIStore((s) => s.openTab);
   const addToast = useToastStore((s) => s.addToast);
   const currentUser = useAuthStore((s) => s.user);
   const members = useActiveMembers();
@@ -353,7 +353,10 @@ function ServerList({
 
             <button
               className="ch-tree-item ch-tree-add-server"
-              onClick={openDiscovery}
+              onClick={() => {
+                openTab("discovery", "discovery", tServers("discover"));
+                if (!tabbed) useMobileStore.getState().closeLeftDrawer();
+              }}
               data-tour="discover"
             >
               <span className="ch-tree-icon">

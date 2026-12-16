@@ -1,22 +1,26 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { resolveAssetUrl } from "../../utils/constants";
 import Avatar from "../shared/Avatar";
 import { VerifiedBadge, FeaturedBadge } from "./DiscoveryBadges";
 import type { PublicServerListItem } from "../../api/discovery";
 
-export type JoinStatus = "idle" | "joining" | "pending";
+export type JoinStatus = "idle" | "joining" | "pending" | "joined";
 
 type Props = {
   item: PublicServerListItem;
+  phone?: boolean;
   status: JoinStatus;
   onJoin: (item: PublicServerListItem) => void;
   onReport: (item: PublicServerListItem) => void;
 };
 
-function DiscoveryServerCard({ item, status, onJoin, onReport }: Props) {
+function DiscoveryServerCard({ item, phone, status, onJoin, onReport }: Props) {
   const { t } = useTranslation("discovery");
+  const [failedBanner, setFailedBanner] = useState<string>();
+  const banner = item.banner_url && resolveAssetUrl(item.banner_url);
 
-  const label = item.is_member
+  const label = item.is_member || status === "joined"
     ? t("joined")
     : status === "pending"
       ? t("requested")
@@ -29,10 +33,11 @@ function DiscoveryServerCard({ item, status, onJoin, onReport }: Props) {
   const disabled = item.is_member || status !== "idle";
 
   return (
-    <div className="disc-card">
+    <div className={phone ? "disc-card" : "disc-card app-panel"}>
       <div className="disc-card-banner">
-        {item.banner_url ? (
-          <img src={resolveAssetUrl(item.banner_url)} alt="" className="disc-card-banner-img" loading="lazy" />
+        {banner && banner !== failedBanner ? (
+          <img src={banner} alt="" className="disc-card-banner-img" loading="lazy"
+            onError={() => setFailedBanner(banner)} />
         ) : (
           <div className="disc-card-banner-fallback" />
         )}

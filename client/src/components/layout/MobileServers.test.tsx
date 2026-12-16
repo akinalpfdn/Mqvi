@@ -15,7 +15,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { Permissions } from "../../utils/permissions";
 import { handleBack } from "../../utils/backStack";
 import type { CategoryWithChannels, MemberWithRoles, Server, User, VoiceState } from "../../types";
-import DiscoveryOverlay from "../discovery/DiscoveryOverlay";
+import DiscoveryView from "../discovery/DiscoveryView";
 import QuickSwitcher from "../shared/QuickSwitcher";
 import AddServerModal from "../servers/AddServerModal";
 import ServerList from "./ServerList";
@@ -170,7 +170,7 @@ it("browses discovery without autofocus, retries a failed category and closes re
   });
   vi.spyOn(directory, "joinPublicServer").mockResolvedValue({ success: true, data: { pending: true } });
   useUIStore.getState().openDiscovery();
-  render(<DiscoveryOverlay phone />);
+  render(<DiscoveryView phone />);
   expect(await screen.findByText("Public")).toBeInTheDocument();
   expect(screen.getByRole("searchbox")).not.toHaveFocus();
   fireEvent.click(screen.getByText("Music"));

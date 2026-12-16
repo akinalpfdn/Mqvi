@@ -37,7 +37,7 @@ function initialSection(): SidebarRoot {
   const panel = panels[activePanelId];
   const type = panel?.tabs.find((tab) => tab.id === panel.activeTabId)?.type;
   if (type === "friends") return "friends";
-  if (type === "text" || type === "voice" || type === "screen") return "servers";
+  if (type === "text" || type === "voice" || type === "screen" || type === "discovery") return "servers";
   return "chats";
 }
 

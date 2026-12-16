@@ -1,7 +1,7 @@
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { useAuthStore } from "../../stores/authStore";
 import { useUIStore } from "../../stores/uiStore";
 import { openMobileServer } from "../../stores/shared/mobileServer";
 import { useServerStore } from "../../stores/serverStore";
@@ -14,11 +14,12 @@ import MobilePage from "../layout/MobilePage";
 import DiscoveryServerCard, { type JoinStatus } from "./DiscoveryServerCard";
 import ReportServerModal from "./ReportServerModal";
 
-function DiscoveryOverlay({ phone = false }: { phone?: boolean }) {
+type DiscoveryViewProps = { phone: true; tabId?: never } | { phone?: false; tabId: string };
+
+function DiscoveryView({ phone, tabId }: DiscoveryViewProps) {
   const { t } = useTranslation("discovery");
   const { t: tSettings } = useTranslation("settings");
   const closeDiscovery = useUIStore((s) => s.closeDiscovery);
-  useBackHandler(closeDiscovery, !phone);
   const addToast = useToastStore((s) => s.addToast);
 
   const {
@@ -38,7 +39,7 @@ function DiscoveryOverlay({ phone = false }: { phone?: boolean }) {
     retry,
   } = useDiscovery();
 
-  const overlay = useRef<HTMLDivElement>(null);
+  const view = useRef<HTMLDivElement>(null);
   const [joinStatus, setJoinStatus] = useState<Record<string, JoinStatus>>({});
   const [reportTarget, setReportTarget] = useState<PublicServerListItem | null>(null);
 
@@ -46,6 +47,7 @@ function DiscoveryOverlay({ phone = false }: { phone?: boolean }) {
 
   // Close only the topmost surface.
   useEffect(() => {
+    if (!phone && !reportTarget) return;
     function onKey(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
       if (reportTarget) setReportTarget(null);
@@ -53,13 +55,15 @@ function DiscoveryOverlay({ phone = false }: { phone?: boolean }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [closeDiscovery, reportTarget]);
+  }, [closeDiscovery, phone, reportTarget]);
 
   async function handleJoin(item: PublicServerListItem) {
     if (joinStatus[item.id] || item.is_member) return;
     setJoinStatus((s) => ({ ...s, [item.id]: "joining" }));
 
+    const owner = useAuthStore.getState().user?.id;
     const res = await joinPublicServer(item.id);
+    if (owner !== useAuthStore.getState().user?.id) return;
     if (res.success && res.data) {
       if (res.data.pending) {
         setJoinStatus((s) => ({ ...s, [item.id]: "pending" }));
@@ -68,12 +72,23 @@ function DiscoveryOverlay({ phone = false }: { phone?: boolean }) {
       }
       const server = res.data.server;
       if (server) {
-        const visible = !!overlay.current?.isConnected && useUIStore.getState().discoveryOpen;
-        useServerStore.getState().acceptMembership(server, !phone && visible);
-        if (!visible) return;
-        if (phone) openMobileServer(server.id);
+        // A delayed join must not take focus from another tab or split pane.
+        const ui = useUIStore.getState();
+        const current = view.current?.isConnected && (phone
+          ? ui.discoveryOpen
+          : ui.panels[ui.activePanelId]?.activeTabId === tabId);
+        useServerStore.getState().acceptMembership(server, !phone && !!current);
+        if (!current) {
+          if (view.current) setJoinStatus((s) => ({ ...s, [item.id]: "joined" }));
+          return;
+        }
+        if (phone) {
+          openMobileServer(server.id);
+          closeDiscovery();
+        } else {
+          ui.closeTab(ui.activePanelId, tabId);
+        }
         addToast("success", t("joined"));
-        closeDiscovery();
         return;
       }
     }
@@ -91,6 +106,7 @@ function DiscoveryOverlay({ phone = false }: { phone?: boolean }) {
         <DiscoveryServerCard
           key={item.id}
           item={item}
+          phone={phone}
           status={joinStatus[item.id] ?? "idle"}
           onJoin={handleJoin}
           onReport={setReportTarget}
@@ -100,7 +116,7 @@ function DiscoveryOverlay({ phone = false }: { phone?: boolean }) {
   );
 
   const content = (
-    <div ref={overlay} className={phone ? "phone-discovery" : "disc-overlay"}>
+    <div ref={view} className={phone ? "phone-discovery" : "disc-view"}>
       {phone ? (
         <>
           <header className="phone-header panel-tab-bar mobile">
@@ -115,12 +131,7 @@ function DiscoveryOverlay({ phone = false }: { phone?: boolean }) {
         </>
       ) : (
         <div className="disc-header">
-          <div className="disc-header-top">
-            <h1 className="disc-title">{t("title")}</h1>
-            <button className="disc-close" onClick={closeDiscovery} title={t("close")}>
-              &#x2715;
-            </button>
-          </div>
+          <h1 className="disc-title">{t("title")}</h1>
           <p className="disc-subtitle">{t("subtitle")}</p>
           <div className="disc-search">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -131,6 +142,7 @@ function DiscoveryOverlay({ phone = false }: { phone?: boolean }) {
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
+              aria-label={t("searchPlaceholder")}
               placeholder={t("searchPlaceholder")}
               className="disc-search-input"
               autoFocus
@@ -221,7 +233,7 @@ function DiscoveryOverlay({ phone = false }: { phone?: boolean }) {
 
   return phone
     ? <MobilePage onBack={closeDiscovery}>{content}</MobilePage>
-    : createPortal(content, document.body);
+    : content;
 }
 
-export default DiscoveryOverlay;
+export default DiscoveryView;
