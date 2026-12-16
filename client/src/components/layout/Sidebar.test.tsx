@@ -32,6 +32,7 @@ const tab = (name: string) => screen.getByRole("tab", { name });
 const panel = () => screen.getByRole("tabpanel");
 
 beforeEach(() => {
+  localStorage.clear();
   viewport.mobile = false;
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   useUIStore.setState(useUIStore.getInitialState());
@@ -55,6 +56,30 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("restores the chosen list independently of the active DM and account", () => {
+  useUIStore.getState().openTab("d", "dm", "alice");
+  const first = mount();
+  fireEvent.click(tab("Servers"));
+  first.unmount();
+  const restored = mount();
+  expect(panel()).toHaveAccessibleName("Servers");
+  restored.unmount();
+  useAuthStore.setState({ user: { id: "other" } as User });
+  mount();
+  expect(panel()).toHaveAccessibleName("Chats");
+});
+
+it("keeps the workspace fallback and keyboard navigation when storage is blocked", () => {
+  useUIStore.getState().openTab("c", "text", "General");
+  const blocked = () => { throw new Error("Storage blocked"); };
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+  mount();
+  expect(panel()).toHaveAccessibleName("Servers");
+  fireEvent.keyDown(tab("Servers"), { key: "End" });
+  expect(panel()).toHaveAccessibleName("Friends");
 });
 
 it("switches just the list, keeping the workspace, dock and server subscription intact", () => {

@@ -1,6 +1,8 @@
 import { useServerUnreadTotals } from "../../hooks/useServerUnreadTotals";
+import { useAuthStore } from "../../stores/authStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useFriendStore } from "../../stores/friendStore";
+import { SERVER_URL } from "../../utils/constants";
 
 export const sidebarRoots = [
   { id: "chats", tour: undefined, path: "M21 11a9 9 0 0 1-13 8l-5 1.5L4.5 16A9 9 0 1 1 21 11ZM8 10h8M8 14h5" },
@@ -9,6 +11,31 @@ export const sidebarRoots = [
 ] as const;
 
 export type SidebarRoot = typeof sidebarRoots[number]["id"];
+
+// Only explicit navigation persists. A notification or a restored workspace can
+// temporarily open a different conversation without changing the next launch.
+export function navigationPreference<T extends string>(
+  layout: "desktop" | "phone", roots: readonly { id: T }[],
+) {
+  const userId = useAuthStore.getState().user?.id;
+  const key = userId && `mqvi_navigation:${layout}:${SERVER_URL}:${userId}`;
+  let initial: T | undefined;
+  if (key) {
+    try {
+      const saved = localStorage.getItem(key);
+      initial = roots.find(({ id }) => id === saved)?.id;
+    } catch { /* Storage is optional. */ }
+  }
+  return {
+    initial,
+    remember(root: T) {
+      if (!key) return;
+      try {
+        localStorage.setItem(key, root);
+      } catch { /* Keep navigating even if storage is blocked or full. */ }
+    },
+  };
+}
 
 // Both layouts count only unmuted conversations and incoming friend requests.
 export function useNavigationBadges() {

@@ -7,7 +7,7 @@ import { useSwipePager } from "../../hooks/useSwipePager";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useAppFocusStore } from "../../stores/appFocusStore";
 import { reducedMotion, stretchNavigationPill, useNavigationBounce } from "./useNavigationMotion";
-import { sidebarRoots, useNavigationBadges } from "./sidebarNavigation";
+import { navigationPreference, sidebarRoots, useNavigationBadges } from "./sidebarNavigation";
 import { useMessageStore } from "../../stores/messageStore";
 import { useMobileStore, type MobileRoot } from "../../stores/mobileStore";
 import { useProfileCardStore } from "../../stores/profileCardStore";
@@ -107,7 +107,12 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
   const { t: tServers } = useTranslation("servers");
   const labels = { chats: t("mobileChats"), servers: tServers("servers"), friends: t("friends"), settings: t("settings") };
   const settingsOpen = useSettingsStore((s) => s.isOpen);
-  const root = useMobileStore((s) => s.root);
+  const [preference] = useState(() => navigationPreference("phone", roots));
+  const initialRoot = preference.initial ?? "chats";
+  const root = useMobileStore((s) => s.root ?? initialRoot);
+  useLayoutEffect(() => {
+    if (useMobileStore.getState().root === null) useMobileStore.setState({ root: initialRoot });
+  }, [initialRoot]);
   const serverId = useMobileStore((s) => s.serverPageId);
   const activeServerId = useServerStore((s) => s.activeServerId);
   const serverOpen = useServerStore((s) => !!serverId && s.activeServerId === serverId && s.servers.some((srv) => srv.id === serverId));
@@ -151,7 +156,11 @@ export default function PhoneNavigation({ sidebarProps, sendTyping, sendDMTyping
   }, []);
   const { track, neighbor, select, handlers } = useSwipePager(
     index, roots.length, !tab && !discovery && !serverOpen && !rightOpen,
-    (next) => showRoot(roots[next].id), hasBackLayer, dragIndicator,
+    (next) => {
+      const selected = roots[next].id;
+      showRoot(selected);
+      preference.remember(selected);
+    }, hasBackLayer, dragIndicator,
   );
   useBackHandler(closeRight, rightOpen);
   const accessible = usePhoneChannelAccess(tab);
