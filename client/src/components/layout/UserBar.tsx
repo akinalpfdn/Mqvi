@@ -1,6 +1,6 @@
 /**
  * UserBar — User info, voice controls, and status picker at the bottom of the sidebar.
- * Shows mic/deafen/screen/disconnect when in voice, status picker on avatar click.
+ * Shows mic/deafen/camera/screen/disconnect when in voice, status picker on avatar click.
  */
 
 import { useState, useRef, useCallback } from "react";
@@ -18,6 +18,7 @@ import GameShareRow from "../voice/GameShareRow";
 import MicSilentRow from "../voice/MicSilentRow";
 import MicControl from "../voice/controls/MicControl";
 import DeafenControl from "../voice/controls/DeafenControl";
+import CameraControl from "../voice/controls/CameraControl";
 import ScreenShareControl from "../voice/controls/ScreenShareControl";
 import SoundboardControl from "../voice/controls/SoundboardControl";
 import EndCallControl from "../voice/controls/EndCallControl";
@@ -208,6 +209,7 @@ function UserBar({
           />
 
           <div className="ub-voice-btns">
+            <CameraControl variant="userBar" />
             <ScreenShareControl variant="userBar" onToggleScreenShare={onToggleScreenShare} tourId="voice-share" />
             <SoundboardControl variant="userBar" tourId="voice-soundboard" />
             <EndCallControl variant="userBar" onDisconnect={isCall ? () => useP2PCallStore.getState().endCall() : onDisconnect} tourId="voice-disconnect" />

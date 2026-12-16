@@ -102,7 +102,7 @@ func (s *voiceService) resolveTokenPermissions(ctx context.Context, serverID, us
 	if err != nil {
 		return 0, permissionStamp{}, fmt.Errorf("resolve %s in %s: %w", userID, channelID, err)
 	}
-	s.speaks.record(serverID, channelID, userID, perms.Has(models.PermSpeak), stamp)
+	s.speaks.record(serverID, channelID, userID, perms, stamp)
 	return perms, stamp, nil
 }
 
@@ -154,11 +154,7 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 		return nil, err
 	}
 
-	canPublish := effectivePerms.Has(models.PermSpeak)
-	canSubscribe := true
-	// Only the server sends data in a channel room (the move hand-over); a member able to send one could
-	// point a moved user's native engine at a room of its choosing.
-	canPublishData := false
+	publish := channelPublishPermission(moderation.ServerMuted, effectivePerms)
 
 	if s.explicitPlatformRooms && room.platformManaged {
 		if err := createPlatformRoom(ctx, room, roomName); err != nil {
@@ -170,17 +166,11 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 	grant := &auth.VideoGrant{
 		RoomJoin:       true,
 		Room:           roomName,
-		CanPublish:     &canPublish,
-		CanSubscribe:   &canSubscribe,
-		CanPublishData: &canPublishData,
+		CanPublish:     &publish.CanPublish,
+		CanSubscribe:   &publish.CanSubscribe,
+		CanPublishData: &publish.CanPublishData,
 	}
-
-	// A server-muted member's token leaves out the microphone (same allow-list as the live SFU
-	// enforcement in applyVoiceModeration). The flag is the member's in this server, stored until a
-	// moderator lifts it, so the session and every client show the same mute in any of its channels.
-	if canPublish && moderation.ServerMuted {
-		grant.SetCanPublishSources(serverMuteAllowedSources())
-	}
+	grant.SetCanPublishSources(publish.CanPublishSources)
 
 	participantName := username
 	if displayName != "" {
@@ -365,7 +355,7 @@ func (s *voiceService) GenerateScreenShareToken(ctx context.Context, userID, use
 		return nil, fmt.Errorf("%w: must be in the voice channel to screen share", pkg.ErrBadRequest)
 	}
 
-	// Same publish gate as the main voice token (canPublish = Speak). Stream is not checked: the
+	// Same screen-share gate as the main voice token (Speak). Stream is not checked: the
 	// everyone role does not carry it and the browser share path does not enforce it either.
 	perms, err := s.permResolver.ResolveChannelPermissions(ctx, userID, channelID)
 	if err != nil {

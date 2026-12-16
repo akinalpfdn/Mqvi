@@ -21,25 +21,25 @@ import (
 //   - in voice elsewhere, with no token for here: only listening, as a move leaves them in the old room
 //     until they go.
 
-// participantBasis is what a write reads from the database: the member's Speak in the channel, and the
+// participantBasis is what a write reads from the database: the member's media permissions in the channel, and the
 // stored server mute of someone with no call. A zero basis has read nothing, which is all a member in
-// voice elsewhere needs. A Speak read carries the permission stamp read before it: once a permission
+// voice elsewhere needs. A media permission read carries the permission stamp read before it: once a permission
 // change is enforced since, the basis no longer counts, whoever read it.
 type participantBasis struct {
 	speakRead   bool
-	canSpeak    bool
+	perms       models.Permission
 	serverID    string
 	stamp       permissionStamp
 	storedRead  bool
 	storedMuted bool
 }
 
-// speakBasis is a basis holding a fresh Speak read, stamped as read before it.
-func speakBasis(serverID string, canSpeak bool, stamp permissionStamp) participantBasis {
-	return participantBasis{speakRead: true, canSpeak: canSpeak, serverID: serverID, stamp: stamp}
+// speakBasis is a basis holding a fresh permission read, stamped as read before it.
+func speakBasis(serverID string, perms models.Permission, stamp permissionStamp) participantBasis {
+	return participantBasis{speakRead: true, perms: perms, serverID: serverID, stamp: stamp}
 }
 
-// participantBasis reads what desiredParticipant needs for the session as it is now; the Speak it reads
+// participantBasis reads what desiredParticipant needs for the session as it is now; the permission set it reads
 // is recorded in the ledger. False when a read failed. MUST NOT be called under s.mu (database reads).
 func (s *voiceService) participantBasis(ctx context.Context, serverID, channelID, identity string) (participantBasis, bool) {
 	s.mu.RLock()
@@ -57,9 +57,8 @@ func (s *voiceService) participantBasis(ctx context.Context, serverID, channelID
 		log.Printf("[voice] permission resolve user=%s channel=%s: %v", identity, channelID, err)
 		return participantBasis{}, false
 	}
-	canSpeak := perms.Has(models.PermSpeak)
-	s.speaks.record(serverID, channelID, identity, canSpeak, stamp)
-	basis := speakBasis(serverID, canSpeak, stamp)
+	s.speaks.record(serverID, channelID, identity, perms, stamp)
+	basis := speakBasis(serverID, perms, stamp)
 	if here {
 		return basis, true
 	}
@@ -75,7 +74,7 @@ func (s *voiceService) participantBasis(ctx context.Context, serverID, channelID
 
 // desiredParticipant is what identity should hold now, from the session and basis; memory only. False
 // when the session changed in a way basis did not read for, or a permission change was enforced since
-// its Speak was read (the caller reads a new basis): an older read never lands after a newer one.
+// its permissions were read (the caller reads a new basis): an older read never lands after a newer one.
 func (s *voiceService) desiredParticipant(channelID, identity string, basis participantBasis) (participantDesire, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -89,13 +88,13 @@ func (s *voiceService) desiredParticipant(channelID, identity string, basis part
 			return participantDesire{}, false
 		}
 		return participantDesire{
-			permission: buildServerMutePermission(st.IsServerMuted, basis.canSpeak),
+			permission: channelPublishPermission(st.IsServerMuted, basis.perms),
 			attributes: serverDeafenAttributes(st.IsServerDeafened),
 		}, true
 	case !speakCurrent || !basis.storedRead:
 		return participantDesire{}, false
 	default:
-		return participantDesire{permission: buildServerMutePermission(basis.storedMuted, basis.canSpeak)}, true
+		return participantDesire{permission: channelPublishPermission(basis.storedMuted, basis.perms)}, true
 	}
 }
 

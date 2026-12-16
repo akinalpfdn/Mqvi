@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/akinalp/mqvi/models"
+
 	"github.com/livekit/protocol/livekit"
 )
 
@@ -32,13 +34,13 @@ func (f *fakeDesires) participantBasis(context.Context, string, string, string) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.basisReads++
-	return participantBasis{speakRead: true, canSpeak: true}, f.decided
+	return participantBasis{speakRead: true, perms: models.PermAll}, f.decided
 }
 
 func (f *fakeDesires) desiredParticipant(_, _ string, basis participantBasis) (participantDesire, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return participantDesire{permission: buildServerMutePermission(f.muted, basis.canSpeak)}, true
+	return participantDesire{permission: channelPublishPermission(f.muted, basis.perms)}, true
 }
 
 func (f *fakeDesires) reads() int {
@@ -84,7 +86,7 @@ func (f *fakeUpdater) updateParticipant(_ context.Context, _, _, _ string, req *
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.running--
-	f.written = append(f.written, len(req.GetPermission().GetCanPublishSources()) > 0)
+	f.written = append(f.written, !micAllowedBy(req.GetPermission()))
 	return nil
 }
 
@@ -322,7 +324,7 @@ func TestParticipantWriter_ShouldNotReadTheDatabaseWhenTheRequestBringsTheBasis(
 	w := newTestWriter(t, d, u)
 
 	w.SyncAllWait(context.Background(), []participantRef{{
-		serverID: "srv", channelID: "ch", identity: "user", basis: &participantBasis{speakRead: true, canSpeak: true},
+		serverID: "srv", channelID: "ch", identity: "user", basis: &participantBasis{speakRead: true, perms: models.PermAll},
 	}})
 
 	if n := d.reads(); n != 0 {

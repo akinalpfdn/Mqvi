@@ -29,7 +29,7 @@ vi.mock("@livekit/components-react", () => ({
   },
   RoomAudioRenderer: () => null,
 }));
-vi.mock("./DirectCallMedia", () => ({ default: () => null }));
+vi.mock("./RoomMedia", () => ({ default: () => null }));
 vi.mock("./VoiceStateManager", () => ({ default: () => null }));
 vi.mock("./VoiceRoomControlBridge", () => ({ default: () => null }));
 vi.mock("./NativeVoiceStateSync", () => ({ default: () => null }));

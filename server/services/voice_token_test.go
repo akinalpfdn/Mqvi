@@ -35,7 +35,7 @@ func TestVoiceTokenRoundTrip(t *testing.T) {
 		publish, subscribe bool
 		sources            []string
 	}{
-		{"speaker", speaker.Token, true, true, nil},
+		{"speaker", speaker.Token, true, true, []string{"microphone", "screen_share", "screen_share_audio"}},
 		{"speaker_ss", share.Token, true, false, []string{"screen_share", "screen_share_audio"}},
 		{"listener", listener.Token, false, true, nil},
 	} {
@@ -53,5 +53,20 @@ func TestVoiceTokenRoundTrip(t *testing.T) {
 				t.Fatalf("unexpected participant permissions: %+v", v)
 			}
 		})
+	}
+}
+
+func TestVoiceVideoIndependentOfSpeak(t *testing.T) {
+	const listen = models.PermConnectVoice | models.PermViewChannel
+	svc, _ := newAuthzVoiceService(t, grants{"camera:vc": listen | models.PermVideo, "both:vc": listen | models.PermVideo | models.PermSpeak})
+	for user, want := range map[string][]string{"camera": {"camera"}, "both": {"microphone", "screen_share", "screen_share_audio", "camera"}} {
+		token, err := svc.GenerateToken(t.Context(), user, user, "", "vc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := tokenClaims(t, token.Token).Video
+		if !v.GetCanPublish() || !slices.Equal(v.CanPublishSources, want) {
+			t.Fatalf("%s: %v, want %v", user, v, want)
+		}
 	}
 }

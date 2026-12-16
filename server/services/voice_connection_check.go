@@ -18,7 +18,7 @@ import (
 // of an identity and the newer one holds its own token's rights), a connect slower than the writer waits.
 // The join webhook checks a connection as it comes; the reconciliation sweep checks every connection each
 // minute and stands in for a webhook LiveKit dropped. Both compare from memory — the session, a pending
-// token, the Speak ledger — and have the writer write when the connection differs or memory cannot tell.
+// token, the media permission ledger — and have the writer write when the connection differs or memory cannot tell.
 
 // connectionVerdict is what a check from memory found.
 type connectionVerdict int
@@ -26,7 +26,7 @@ type connectionVerdict int
 const (
 	connectionHolds   connectionVerdict = iota // holds what it should
 	connectionDiffers                          // holds something else: written, and logged
-	connectionUnknown                          // memory cannot tell (Speak not known, no token to compare): written
+	connectionUnknown                          // memory cannot tell (permissions not known, no token to compare): written
 	connectionNotOurs                          // a screen share, or a leftover after a move (the courier's)
 )
 
@@ -59,12 +59,12 @@ func (s *voiceService) checkConnectionLocked(serverID, channelID string, partici
 		return connectionUnknown
 	}
 
-	canSpeak, known := s.speaks.speak(serverID, channelID, userID)
+	perms, known := s.speaks.speak(serverID, channelID, userID)
 	if !known {
 		return connectionUnknown
 	}
 	deafened := participant.GetAttributes()[serverDeafenedAttribute] == "1"
-	if !permissionHolds(participant.GetPermission(), buildServerMutePermission(flags.ServerMuted, canSpeak)) ||
+	if !permissionHolds(participant.GetPermission(), channelPublishPermission(flags.ServerMuted, perms)) ||
 		deafened != flags.ServerDeafened {
 		return connectionDiffers
 	}

@@ -3,11 +3,13 @@ package services
 import (
 	"sync"
 	"time"
+
+	"github.com/akinalp/mqvi/models"
 )
 
-// speakLedger is what the voice service knows of members' Speak without reading the database: the value
+// speakLedger is what the voice service knows of members' media permissions without reading the database: the value
 // of the last fresh permission read per member and channel, valid while no permission change that could
-// alter it was enforced since. A connection's speaking right is checked against it on every LiveKit join
+// alter it was enforced since. A connection's publish grant is checked against it on every LiveKit join
 // webhook and every reconciliation sweep, so a connection made on an older token is corrected.
 //
 // Permission changes reach voice only through the Enforce* entry points (voice_permission_enforce.go);
@@ -29,7 +31,7 @@ type speakKey struct{ userID, channelID string }
 
 type speakEntry struct {
 	serverID string
-	canSpeak bool
+	perms    models.Permission
 	stamp    permissionStamp
 }
 
@@ -78,26 +80,26 @@ func (l *speakLedger) current(serverID, channelID, userID string, stamp permissi
 	return l.stampLocked(serverID, channelID, userID) == stamp
 }
 
-// record keeps a fresh read of userID's Speak in channelID, stamped as read before it. A read a change
+// record keeps a fresh read of userID's permissions in channelID, stamped as read before it. A read a change
 // has overtaken is not kept: it would replace a newer read with one that no longer counts.
-func (l *speakLedger) record(serverID, channelID, userID string, canSpeak bool, stamp permissionStamp) {
+func (l *speakLedger) record(serverID, channelID, userID string, perms models.Permission, stamp permissionStamp) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.stampLocked(serverID, channelID, userID) != stamp {
 		return
 	}
-	l.speaks[speakKey{userID, channelID}] = speakEntry{serverID: serverID, canSpeak: canSpeak, stamp: stamp}
+	l.speaks[speakKey{userID, channelID}] = speakEntry{serverID: serverID, perms: perms, stamp: stamp}
 }
 
-// speak is userID's Speak in channelID, if a read of it is still valid.
-func (l *speakLedger) speak(serverID, channelID, userID string) (bool, bool) {
+// speak is userID's permissions in channelID, if a read of it is still valid.
+func (l *speakLedger) speak(serverID, channelID, userID string) (models.Permission, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	e, ok := l.speaks[speakKey{userID, channelID}]
 	if !ok || e.serverID != serverID || e.stamp != l.stampLocked(serverID, channelID, userID) {
-		return false, false
+		return 0, false
 	}
-	return e.canSpeak, true
+	return e.perms, true
 }
 
 // prune drops the values no longer asked for: keep reports whether a member's value in a channel still

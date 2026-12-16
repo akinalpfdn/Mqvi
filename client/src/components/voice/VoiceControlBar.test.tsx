@@ -12,6 +12,7 @@ import UserBar from "../layout/UserBar";
 import VoiceActionsProvider from "./VoiceActionsProvider";
 import type { VoiceActions } from "../../hooks/useVoiceActions";
 import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
+import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -94,11 +95,33 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  act(() => useRoomCameraStore.setState({ controls: null }));
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("the voice room control bar", () => {
+  it("keeps both camera buttons in place while connecting and shares their state", () => {
+    renderRoomAndSidebar();
+    const buttons = () => screen.getAllByRole("button", { name: "Toggle Camera" });
+    const initial = buttons();
+    expect(initial).toHaveLength(2);
+    expect(initial[0].closest(".ub-voice-btns")).not.toBeNull();
+    expect(bar().contains(initial[1])).toBe(true);
+    initial.forEach((button) => expect(button).toBeDisabled());
+    const toggle = vi.fn();
+    const controls = { on: false, busy: false, deviceId: "", devices: [], toggle, select: vi.fn() };
+    act(() => useRoomCameraStore.setState({ controls }));
+    buttons().forEach((button, i) => {
+      expect(button).toBe(initial[i]);
+      expect(button).toBeEnabled();
+    });
+    fireEvent.click(initial[0]);
+    expect(toggle).toHaveBeenCalledOnce();
+    act(() => useRoomCameraStore.setState({ controls: { ...controls, on: true } }));
+    initial.forEach((button) => expect(button).toHaveAttribute("aria-pressed", "true"));
+  });
+
   it("should mute from the room and show it in both places", () => {
     renderRoomAndSidebar();
 
@@ -136,6 +159,7 @@ describe("the voice room control bar", () => {
         <DirectCallContext.Provider value={call}><RoomBar /></DirectCallContext.Provider>
       </VoiceActionsProvider>
     );
+    expect(screen.getAllByRole("button", { name: "Toggle Camera" })).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "Soundboard" })).toHaveLength(2);
     fireEvent.click(within(bar()).getByRole("button", { name: "Soundboard" }));
     expect(screen.getByTestId("soundboard-panel")).toBeInTheDocument();

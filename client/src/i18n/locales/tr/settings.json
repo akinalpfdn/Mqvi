@@ -46,6 +46,8 @@
   "permViewChannelDesc": "Üyelerin bu kanalı kenar çubuğunda görmesine izin verir",
   "permConnect": "Bağlan",
   "permConnectDesc": "Ses kanallarına katılma",
+  "permVideo": "Video",
+  "permVideoDesc": "Ses kanallarında kamera açabilir",
   "permSpeak": "Konuş",
   "permSpeakDesc": "Ses kanallarında konuşma",
   "permStream": "Ekran Paylaşımı",

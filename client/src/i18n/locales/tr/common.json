@@ -127,6 +127,8 @@
   "callCameraFailed": "Kamera durumu değiştirilemedi.",
   "toggleCamera": "Kamerayı Aç/Kapat",
   "toggleMic": "Mikrofonu Aç/Kapat",
+  "defaultCamera": "Varsayılan kamera",
+  "cameraDevice": "Kamera {{number}}",
   "switchCamera": "Kamerayı değiştir",
   "callDuration": "Arama Süresi",
   "streamVolume": "Yayın Sesi",

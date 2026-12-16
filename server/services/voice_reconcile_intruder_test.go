@@ -428,7 +428,7 @@ func TestReconcile_RevokesDataSendingAndKeepsTheServerMute(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("got %d permission updates, want 1", len(got))
 	}
-	want := buildServerMutePermission(true, true)
+	want := channelPublishPermission(true, models.PermSpeak)
 	if got[0].GetRoom() != "srv1:ch1" || got[0].GetIdentity() != "member" || !proto.Equal(got[0].GetPermission(), want) {
 		t.Fatalf("update %v, want member in srv1:ch1 with %v", got[0], want)
 	}
@@ -451,7 +451,7 @@ func TestReconcile_RewritesTheRevokeWhenAMuteLandedBeforeIt(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("got %d permission updates, want the revoke and its correction", len(got))
 	}
-	if want := buildServerMutePermission(true, true); !proto.Equal(got[1].GetPermission(), want) {
+	if want := channelPublishPermission(true, models.PermSpeak); !proto.Equal(got[1].GetPermission(), want) {
 		t.Fatalf("last update %v, want the mute kept: %v", got[1].GetPermission(), want)
 	}
 }
@@ -492,7 +492,7 @@ func TestReconcile_RevokesDataSendingFromAParticipantNotInVoice(t *testing.T) {
 
 	s.sweepLiveKitReconciliation()
 
-	want := buildServerMutePermission(false, true)
+	want := channelPublishPermission(false, models.PermSpeak)
 	for _, u := range sfu.permissionUpdates() {
 		if u.GetIdentity() == "lurker" {
 			if !proto.Equal(u.GetPermission(), want) {

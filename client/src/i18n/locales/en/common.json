@@ -127,6 +127,8 @@
   "callCameraFailed": "Could not change the camera state.",
   "toggleCamera": "Toggle Camera",
   "toggleMic": "Toggle Microphone",
+  "defaultCamera": "Default camera",
+  "cameraDevice": "Camera {{number}}",
   "switchCamera": "Switch camera",
   "callDuration": "Call Duration",
   "streamVolume": "Stream Volume",

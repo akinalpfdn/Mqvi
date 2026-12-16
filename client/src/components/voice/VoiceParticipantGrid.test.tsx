@@ -5,15 +5,19 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 
-const { nativeVoice, roomParticipants } = vi.hoisted(() => ({
+const { nativeVoice, roomParticipants, cameras } = vi.hoisted(() => ({
   nativeVoice: { current: true },
-  roomParticipants: { current: [] as { identity: string; name?: string }[] },
+  cameras: { current: [] as { participant: { identity: string }; publication: { isMuted: boolean } }[] },
+  roomParticipants: { current: [] as { identity: string; name?: string; isLocal?: boolean }[] },
 }));
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("@livekit/components-react", () => ({
   useParticipants: () => roomParticipants.current,
   useIsSpeaking: () => false,
+  useTracks: () => cameras.current,
+  VideoTrack: ({ className, manageSubscription }: { className: string; manageSubscription: boolean }) =>
+    <video className={className} data-managed={manageSubscription} />,
   useParticipantTracks: (_sources: unknown, id: string) => id === "peer"
     ? [{ source: "screen_share", publication: { isMuted: false } }] : [],
 }));
@@ -65,6 +69,7 @@ function tileOf(name: string): HTMLElement {
 
 beforeEach(() => {
   nativeVoice.current = true;
+  cameras.current = [];
   // What the unconnected JS room reports on iOS: the lone local participant, with no name.
   roomParticipants.current = [{ identity: "" }];
   useVoiceStore.setState({
@@ -105,6 +110,23 @@ describe("the voice room grid", () => {
       within(tileOf(name)).getByText(name.charAt(0)).classList.contains("speaking");
     expect(speaking("Bob")).toBe(true);
     expect(speaking("Alice")).toBe(false);
+  });
+
+  it("renders visible cameras alongside shares, mirrors only self and keeps the server mute indicator", () => {
+    nativeVoice.current = false;
+    roomParticipants.current = [{ identity: "alice", isLocal: true }, { identity: "bob" }];
+    cameras.current = roomParticipants.current.map((participant) => ({ participant, publication: { isMuted: false } }));
+    useVoiceStore.setState({
+      voiceStates: { ch: [state("alice", "Alice"), { ...state("bob", "Bob"), is_server_muted: true }] },
+      watchingScreenShares: { bob: true },
+    });
+    const { container, rerender } = render(<VoiceParticipantGrid />);
+    expect(container.querySelectorAll(".voice-grid-strip video[data-managed=true]")).toHaveLength(2);
+    expect(container.querySelectorAll("video.local")).toHaveLength(1);
+    expect(container.querySelector(".voice-camera-frame .by-server")).not.toBeNull();
+    cameras.current = [{ participant: { identity: "alice" }, publication: { isMuted: true } }];
+    rerender(<VoiceParticipantGrid />);
+    expect(container.querySelector("video")).toBeNull();
   });
 
   it("still lists the page's LiveKit room elsewhere", () => {

@@ -37,12 +37,13 @@ type VoiceParticipantTileProps = {
   rawSpeaking: boolean;
   /** Shown when the server has no voice state for the user yet. */
   fallbackName?: string;
-  callMedia?: { muted: boolean; streaming: boolean; camera: ReactNode };
+  callMedia?: { muted: boolean; streaming: boolean };
+  camera?: ReactNode;
   /** Compact mode for screen share strip */
   compact?: boolean;
 };
 
-function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, compact = false }: VoiceParticipantTileProps) {
+function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, camera, compact = false }: VoiceParticipantTileProps) {
   const isSpeaking = useSpeakingHold(rawSpeaking);
 
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
@@ -121,7 +122,12 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, co
     </div>
   );
   // Before the server reports the user there is no identity to show a card for.
-  const avatarSlot = callMedia?.camera ?? (identity ? (
+  const avatarSlot = camera ? (
+    <div className={`voice-camera-frame${isSpeaking || isPlayingSound ? " speaking" : ""}`}>
+      {camera}
+      {overlay}
+    </div>
+  ) : (identity ? (
     <UserAvatarButton user={identityToUser(identity)} label={displayName}>
       {avatar}
     </UserAvatarButton>

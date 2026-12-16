@@ -50,7 +50,7 @@ import {
 } from "../../utils/nativePlugins";
 import { VOICE_CONNECT_FAILURE, watchVoiceConnect, type VoiceConnectWatch } from "../../utils/voiceConnectWatch";
 import { errorReporting } from "../../errorReporting";
-import DirectCallMedia from "./DirectCallMedia";
+import RoomMedia from "./RoomMedia";
 import VoiceStateManager from "./VoiceStateManager";
 import NativeVoiceStateSync from "./NativeVoiceStateSync";
 import VoiceRoomControlBridge from "./VoiceRoomControlBridge";
@@ -508,7 +508,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     >
       {isConnected && !isNativeVoice && <RoomAudioRenderer />}
       {isConnected && !isNativeVoice && <VoiceStateManager />}
-      {isConnected && callTarget && <DirectCallMedia callId={callTarget.callId} />}
+      {isConnected && <RoomMedia />}
       {!isNativeVoice && <VoiceRoomControlBridge />}
       {isInVoice && isNativeVoice && <NativeVoiceStateSync />}
       {isInVoice && isCapacitor() && <PhoneScreenShareSync />}

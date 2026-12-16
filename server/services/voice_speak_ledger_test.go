@@ -3,6 +3,8 @@ package services
 import (
 	"testing"
 	"time"
+
+	"github.com/akinalp/mqvi/models"
 )
 
 func TestSpeakLedger_ShouldKeepAReadUntilAChangeInItsScope(t *testing.T) {
@@ -22,7 +24,7 @@ func TestSpeakLedger_ShouldKeepAReadUntilAChangeInItsScope(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			l := newSpeakLedger()
-			l.record("srv1", "ch1", "u1", true, l.stamp("srv1", "ch1", "u1"))
+			l.record("srv1", "ch1", "u1", models.PermAll, l.stamp("srv1", "ch1", "u1"))
 
 			tc.bump(l)
 
@@ -40,7 +42,7 @@ func TestSpeakLedger_ShouldTreatAReadStampedBeforeAChangeAsStale(t *testing.T) {
 	stamp := l.stamp("srv1", "ch1", "u1")
 	l.bumpServer("srv1")
 
-	l.record("srv1", "ch1", "u1", true, stamp)
+	l.record("srv1", "ch1", "u1", models.PermAll, stamp)
 
 	if _, ok := l.speak("srv1", "ch1", "u1"); ok {
 		t.Fatal("a read from before the change was taken as current")
@@ -52,8 +54,8 @@ func TestSpeakLedger_ShouldTreatAReadStampedBeforeAChangeAsStale(t *testing.T) {
 
 func TestSpeakLedger_ShouldPruneTheValuesNoLongerAsked(t *testing.T) {
 	l := newSpeakLedger()
-	l.record("srv1", "ch1", "kept", true, l.stamp("srv1", "ch1", "kept"))
-	l.record("srv1", "ch1", "gone", true, l.stamp("srv1", "ch1", "gone"))
+	l.record("srv1", "ch1", "kept", models.PermAll, l.stamp("srv1", "ch1", "kept"))
+	l.record("srv1", "ch1", "gone", models.PermAll, l.stamp("srv1", "ch1", "gone"))
 
 	l.prune(func(userID, _ string) bool { return userID == "kept" })
 

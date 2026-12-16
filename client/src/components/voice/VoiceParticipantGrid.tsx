@@ -9,12 +9,12 @@
  * and the JS room never connects, so it would list one nameless local participant. The server's
  * voice states for the channel are the list instead, as the sidebar already uses them.
  *
- * Uses voiceStore.watchingScreenShares instead of useTracks to avoid
- * adding ~6 internal listeners per useTracks call.
+ * Observe camera publications once per grid. Screen shares stay watch-on-demand.
  */
 
 import { useMemo, type ReactNode } from "react";
-import { useParticipants } from "@livekit/components-react";
+import { Track } from "livekit-client";
+import { useParticipants, useTracks } from "@livekit/components-react";
 import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { isScreenShareIdentity } from "../../utils/constants";
@@ -59,6 +59,10 @@ function ParticipantLayout({ count, renderTiles }: ParticipantLayoutProps) {
 
 function RoomParticipants() {
   const allParticipants = useParticipants();
+  const cameras = useTracks([Track.Source.Camera], { onlySubscribed: false });
+  const byIdentity = useMemo(() => new Map(cameras
+    .filter((ref) => !ref.publication.isMuted)
+    .map((ref) => [ref.participant.identity, ref])), [cameras]);
 
   // Filter out the phones' native screen share sub-participants (identity ends with "_ss").
   // They are separate LiveKit connections that only publish screen share tracks.
@@ -72,7 +76,8 @@ function RoomParticipants() {
       count={participants.length}
       renderTiles={(compact) =>
         participants.map((participant) => (
-          <VoiceParticipant key={participant.identity} participant={participant} compact={compact} />
+          <VoiceParticipant key={participant.identity} participant={participant} compact={compact}
+            camera={byIdentity.get(participant.identity)} />
         ))
       }
     />

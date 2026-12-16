@@ -43,7 +43,7 @@ func (s *voiceService) EnforceUserVoicePermissions(userID string) {
 }
 
 // enforceVoicePermissions decides each participant, then has the writer write the ones who stay all at
-// once: one participant not in the room must not hold back the speaking right of the rest. The permission
+// once: one participant not in the room must not hold back the media permissions of the rest. The permission
 // read to decide is handed to the writer, so each participant's permission is read once.
 func (s *voiceService) enforceVoicePermissions(participants []models.VoiceState) {
 	var refs []participantRef
@@ -101,8 +101,7 @@ func (s *voiceService) keepsVoiceAccess(p models.VoiceState) (participantBasis, 
 	}
 
 	// Retains ConnectVoice — the writer builds the permission from the session at the moment it writes
-	// (Speak resolved fresh, the current server mute on top), so a mute applied after the snapshot holds.
-	canSpeak := perms.Has(models.PermSpeak)
-	s.speaks.record(p.ServerID, p.ChannelID, p.UserID, canSpeak, stamp)
-	return speakBasis(p.ServerID, canSpeak, stamp), s.stillInChannel(p.UserID, p.ChannelID)
+	// (Speak and Video resolved fresh, the current server mute on top), so a mute applied after the snapshot holds.
+	s.speaks.record(p.ServerID, p.ChannelID, p.UserID, perms, stamp)
+	return speakBasis(p.ServerID, perms, stamp), s.stillInChannel(p.UserID, p.ChannelID)
 }

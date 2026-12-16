@@ -72,6 +72,7 @@ func TestPermAll_Covers_All_Permissions(t *testing.T) {
 		PermManageMessages, PermSendMessages, PermConnectVoice, PermSpeak,
 		PermStream, PermAdmin, PermManageInvites, PermReadMessages,
 		PermViewChannel, PermMoveMembers, PermMuteMembers, PermDeafenMembers,
+ PermUseSoundboard, PermManageSoundboard, PermApproveMembers, PermVideo,
 	}
 
 	for _, perm := range allPerms {

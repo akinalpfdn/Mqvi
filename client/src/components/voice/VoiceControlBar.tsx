@@ -10,7 +10,8 @@
 
 import { DirectCallContext } from "./directCall";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
-import { DirectCameraControl, DirectChatControl } from "./controls/DirectCallControls";
+import CameraControl from "./controls/CameraControl";
+import { DirectChatControl } from "./controls/DirectCallControls";
 import { useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVoiceUnread } from "../../stores/voiceMessageStore";
@@ -78,7 +79,7 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
       <div className="vcb-inner p2p-controls">
         <MicControl variant="room" locked={serverMuted} onToggleMute={toggleMute} showOptions={!isMobile} />
         <DeafenControl variant="room" locked={serverDeafened} onToggleDeafen={toggleDeafen} showOptions={!isMobile} />
-        {call?.call_type === "video" && <DirectCameraControl />}
+        <CameraControl variant="room" showOptions={!isMobile} />
         <ScreenShareControl variant="room" onToggleScreenShare={toggleScreenShare} showOptions={!isMobile} />
         {call && <DirectChatControl />}
         {!isMobile && <SoundboardControl variant="room" />}

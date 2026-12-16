@@ -1,28 +1,10 @@
 import { useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { DirectCallContext } from "../directCall";
-import { useP2PCallStore } from "../../../stores/p2pCallStore";
 import { useAuthStore } from "../../../stores/authStore";
 import { useDMStore } from "../../../stores/dmStore";
 import { useUIStore } from "../../../stores/uiStore";
 import ChatControl from "./ChatControl";
-import MediaToggleIcon from "./MediaToggleIcon";
-import { VOICE_CONTROL_CLASSES, controlClass } from "./voiceControlClasses";
-
-const ROOM = VOICE_CONTROL_CLASSES.room;
-
-export function DirectCameraControl() {
-  const { t } = useTranslation("common");
-  const on = useP2PCallStore((s) => s.isVideoOn);
-  const busy = useP2PCallStore((s) => s._mediaChanging || s.mediaStatus !== "connected");
-  return (
-    <button type="button" className={controlClass(ROOM.button, ROOM.off, !on)}
-      disabled={busy} onClick={() => useP2PCallStore.setState({ isVideoOn: !on })}
-      title={t("toggleCamera")} aria-label={t("toggleCamera")} aria-pressed={on}>
-      <MediaToggleIcon kind="camera" off={!on} />
-    </button>
-  );
-}
 
 export function DirectChatControl() {
   const call = useContext(DirectCallContext);

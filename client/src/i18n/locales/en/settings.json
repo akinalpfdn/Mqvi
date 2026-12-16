@@ -46,6 +46,8 @@
   "permViewChannelDesc": "Allows members to see this channel in the sidebar",
   "permConnect": "Connect",
   "permConnectDesc": "Join voice channels",
+  "permVideo": "Video",
+  "permVideoDesc": "Turn on the camera in voice channels",
   "permSpeak": "Speak",
   "permSpeakDesc": "Speak in voice channels",
   "permStream": "Screen Share",
