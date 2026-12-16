@@ -19,6 +19,14 @@ internal class LogoFrames(svg: String) {
     val scaleX = floatArrayOf(1f, 1f, .93f, 1.11f, .95f, 1.02f, 1f)
     val scaleY = floatArrayOf(1f, 1f, 1.05f, .9f, 1.06f, .98f, 1f)
 
+    // The SVG holds each of its four shapes for the first 36% of that beat.
+    // Reuse the posted frame during that hold without shifting the moving frames.
+    fun sampleTime(fraction: Float): Float {
+        val beat = fraction * 4f
+        val start = beat.toInt()
+        return if (beat - start <= beats[1]) start / 4f else fraction
+    }
+
     init {
         require(times.first() == 0f && times.last() == 1f && times.asList().zipWithNext().all { it.first < it.second })
         require(colors.size == 3 && widths.size == times.size && points.size == times.size)
