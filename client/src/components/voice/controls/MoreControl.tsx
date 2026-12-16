@@ -14,11 +14,12 @@ import { VOICE_CONTROL_CLASSES, controlClass, type VoiceControlVariant } from ".
 
 type MoreControlProps = {
   variant: VoiceControlVariant;
+  allowSoundboard?: boolean;
 };
 
 type SheetView = "menu" | "input" | "output" | "quality" | "soundboard";
 
-function MoreControl({ variant }: MoreControlProps) {
+function MoreControl({ variant, allowSoundboard = true }: MoreControlProps) {
   const { t } = useTranslation("voice");
   const { t: tSb } = useTranslation("soundboard");
   const { t: tc } = useTranslation("common");
@@ -107,14 +108,14 @@ function MoreControl({ variant }: MoreControlProps) {
               </span>
               {t("screenShareOptions")}
             </button>
-            <button type="button" className="mobile-bs-action" onClick={() => openPage("soundboard")}>
+            {allowSoundboard && <button type="button" className="mobile-bs-action" onClick={() => openPage("soundboard")}>
               <span className="mobile-bs-action-icon">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
                   <path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6zM10 19a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" />
                 </svg>
               </span>
               {tSb("soundboard")}
-            </button>
+            </button>}
           </div>
         )}
       </MobileBottomSheet>

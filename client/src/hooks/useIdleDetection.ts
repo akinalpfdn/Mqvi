@@ -48,7 +48,7 @@ export function useIdleDetection({ sendPresenceUpdate }: UseIdleDetectionParams)
         }
         if (stopped) return; // re-check: component may have unmounted during await
 
-        const inVoice = useVoiceStore.getState().currentVoiceChannelId !== null;
+        const inVoice = !!useVoiceStore.getState().voiceTarget;
         const shouldBeIdle = !inVoice && idleSec * 1000 >= IDLE_TIMEOUT;
 
         if (shouldBeIdle && !isIdleRef.current) {
@@ -96,7 +96,7 @@ export function useIdleDetection({ sendPresenceUpdate }: UseIdleDetectionParams)
           return;
         }
 
-        const inVoice = useVoiceStore.getState().currentVoiceChannelId !== null;
+        const inVoice = !!useVoiceStore.getState().voiceTarget;
         if (inVoice) {
           timerRef.current = setTimeout(idleCheck, IDLE_TIMEOUT);
           return;

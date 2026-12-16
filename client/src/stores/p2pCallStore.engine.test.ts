@@ -11,6 +11,12 @@ const { engineInstances, pendingSwitches, pendingVideo, startFailure } = vi.hois
   pendingSwitches: [] as ((facing: "front" | "back" | null) => void)[],
 }));
 
+// The in-page WebRTC engine remains only as a Capacitor fallback.
+vi.mock("../utils/constants", async (actual) => ({
+  ...await actual<typeof import("../utils/constants")>(),
+  usesCallRoom: () => false,
+}));
+
 vi.mock("../call/WebCallEngine", () => ({
   WebCallEngine: class {
     constructor(events: Record<string, (arg?: unknown) => void>) {

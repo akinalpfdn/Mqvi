@@ -26,6 +26,7 @@ import type { AudioCaptureOptions, RoomOptions } from "livekit-client";
 setLogLevel(LogLevel.warn);
 // Development only, with MIC_TRACE_FILE (audio/micTrace): after the level above, which it raises.
 installMicTrace();
+import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { decideAfterVoiceDropOwned, type VoiceDropAction } from "../../stores/shared/voiceDropDecision";
@@ -49,6 +50,7 @@ import {
 } from "../../utils/nativePlugins";
 import { VOICE_CONNECT_FAILURE, watchVoiceConnect, type VoiceConnectWatch } from "../../utils/voiceConnectWatch";
 import { errorReporting } from "../../errorReporting";
+import DirectCallMedia from "./DirectCallMedia";
 import VoiceStateManager from "./VoiceStateManager";
 import NativeVoiceStateSync from "./NativeVoiceStateSync";
 import VoiceRoomControlBridge from "./VoiceRoomControlBridge";
@@ -122,6 +124,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
   const e2eePassphrase = useVoiceStore((s) => s.e2eePassphrase);
   const leaveVoiceChannel = useVoiceStore((s) => s.leaveVoiceChannel);
 
+  const callTarget = useVoiceStore((s) => s.voiceTarget?.kind === "call" ? s.voiceTarget : null);
   const isInVoice = !!livekitUrl && !!livekitToken;
 
   // Mobile apps: the native SDK handles the voice connection — don't connect the JS SDK.
@@ -171,7 +174,10 @@ function VoiceProvider({ children }: VoiceProviderProps) {
   const reportContextRef = useRef({ serverUrl: livekitUrl, e2ee: !!e2eePassphrase });
   reportContextRef.current = { serverUrl: livekitUrl, e2ee: !!e2eePassphrase };
   useEffect(() => {
-    if (!isConnected || !livekitToken) return;
+    if (!isConnected || !livekitToken) {
+      roomConnectedRef.current = false;
+      return;
+    }
     const watch = watchVoiceConnect({
       isRoomConnected: () => roomConnectedRef.current,
       report: (detail) => errorReporting.reportFailure(VOICE_CONNECT_FAILURE, detail),
@@ -188,11 +194,16 @@ function VoiceProvider({ children }: VoiceProviderProps) {
   const [rejoinBudget] = useState(() => new RejoinBudget());
 
   const handleConnected = useCallback(() => {
+    if (callTarget) {
+      const voice = useVoiceStore.getState();
+      if (!livekitToken || voice.voiceTarget !== callTarget || voice.livekitToken !== livekitToken) return;
+      useP2PCallStore.setState({ mediaStatus: "connected" });
+    }
     roomConnectedRef.current = true;
     connectWatchRef.current?.connected();
     rejoinBudget.connected();
     useVoiceStore.getState().clearVoiceReconnecting();
-  }, [rejoinBudget]);
+  }, [rejoinBudget, callTarget, livekitToken]);
 
   // A join or leave the user makes moves the generation; a rejoin's token swap does not.
   const joinGeneration = useVoiceStore((s) => s._joinGeneration);
@@ -212,6 +223,31 @@ function VoiceProvider({ children }: VoiceProviderProps) {
    */
   const handleDisconnected = useCallback(
     (reason?: DisconnectReason) => {
+      const voice = useVoiceStore.getState();
+      if (callTarget || voice.voiceTarget?.kind === "call") {
+        if (!callTarget || voice.voiceTarget !== callTarget || !livekitToken ||
+            voice.livekitToken !== livekitToken || reason === DisconnectReason.CLIENT_INITIATED) return;
+        const call = useP2PCallStore.getState();
+        if (call.activeCall?.id !== callTarget.callId) return;
+        roomConnectedRef.current = false;
+        rejoinBudget.disconnected();
+        if (!rejoinBudget.take() || reason === DisconnectReason.ROOM_DELETED ||
+            reason === DisconnectReason.PARTICIPANT_REMOVED) {
+          call.endCall("failed");
+          return;
+        }
+        voice.markVoiceReconnecting();
+        useP2PCallStore.setState({ mediaStatus: "reconnecting" });
+        // A full SFU disconnect retires the old publications. Never start a
+        // new screen capture without another explicit source selection.
+        useVoiceStore.setState({
+          voiceTarget: { ...callTarget }, // a new attempt even if the SFU issues an identical grant
+          livekitToken: null, livekitUrl: null, isStreaming: false,
+          pickedShareSourceId: null, watchingScreenShares: {},
+        });
+        void call.refreshRoom();
+        return;
+      }
       roomConnectedRef.current = false;
       rejoinBudget.disconnected();
       // Native voice (mobile): the JS SDK isn't used — ignore all JS disconnect events
@@ -288,7 +324,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
       }
       leaveVoiceChannel();
     },
-    [isNativeVoice, leaveVoiceChannel, rejoinBudget, t]
+    [isNativeVoice, leaveVoiceChannel, rejoinBudget, t, callTarget, livekitToken]
   );
 
   /**
@@ -389,7 +425,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
 
   const handleError = useCallback(
     (err: Error) => {
-      console.error("[VoiceProvider] LiveKit error:", err);
+      console.error("[VoiceProvider] LiveKit error:", callTarget ? err.name : err);
       connectWatchRef.current?.failed(err);
 
       // Connection errors are transient failed (re)connect attempts — the SDK's
@@ -399,18 +435,24 @@ function VoiceProvider({ children }: VoiceProviderProps) {
       const isConnectionError =
         err.name === "ConnectionError" ||
         /could not establish|client initiated/i.test(err.message ?? "");
-      if (isConnectionError) return;
+      if (isConnectionError) {
+        if (callTarget && !roomConnectedRef.current) handleDisconnected();
+        return;
+      }
 
       useToastStore.getState().addToast("error", t("livekitConnectionError"), 8000);
     },
-    [t]
+    [t, callTarget, handleDisconnected]
   );
 
   // Read once per connection. LiveKit builds a new Room whenever its options change, so a mic or
   // share-quality change mid-call used to drop the whole call: the mic now moves with
   // switchActiveDevice (useSavedAudioDevices), and share encoding is given per share.
+  // Prepare the room while admission is pending. The SDK replaces its
+  // Room when options change; a retry must not race a second connection.
+  const prepareRoom = isConnected || !!callTarget;
   const audioCaptureDefaults: AudioCaptureOptions | undefined = useMemo(() => {
-    if (!isConnected) return undefined;
+    if (!prepareRoom) return undefined;
     const inputDevice = useVoiceStore.getState().inputDevice;
     return {
       channelCount: 1,
@@ -419,11 +461,11 @@ function VoiceProvider({ children }: VoiceProviderProps) {
       echoCancellation: true,
       ...(inputDevice ? { deviceId: inputDevice } : {}),
     };
-  }, [isConnected]);
+  }, [prepareRoom]);
 
   // Attach E2EE config when passphrase + worker are available
   const roomOptions: RoomOptions | undefined = useMemo(() => {
-    if (!isConnected) return undefined;
+    if (!prepareRoom) return undefined;
 
     const base: RoomOptions = {
       audioCaptureDefaults,
@@ -444,7 +486,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     }
 
     return base;
-  }, [isConnected, audioCaptureDefaults, e2eePassphrase, keyProvider, e2eeWorker]);
+  }, [prepareRoom, audioCaptureDefaults, e2eePassphrase, keyProvider, e2eeWorker]);
 
   // LiveKitRoom always rendered — connect prop toggles connection.
   // display:contents makes wrapper invisible to flex/grid layout.
@@ -466,6 +508,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     >
       {isConnected && !isNativeVoice && <RoomAudioRenderer />}
       {isConnected && !isNativeVoice && <VoiceStateManager />}
+      {isConnected && callTarget && <DirectCallMedia callId={callTarget.callId} />}
       {!isNativeVoice && <VoiceRoomControlBridge />}
       {isInVoice && isNativeVoice && <NativeVoiceStateSync />}
       {isInVoice && isCapacitor() && <PhoneScreenShareSync />}

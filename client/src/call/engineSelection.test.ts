@@ -1,4 +1,4 @@
-/** Native engine on iOS, where WKWebView gets no microphone under CallKit; the page elsewhere. */
+/** Mobile stays native while web and Electron use the common room. */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { platform, built } = vi.hoisted(() => ({
@@ -9,6 +9,7 @@ const { platform, built } = vi.hoisted(() => ({
 vi.mock("../utils/constants", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils/constants")>()),
   getCapacitorPlatform: () => platform.current,
+  usesCallRoom: () => platform.current === "web",
 }));
 vi.mock("./WebCallEngine", () => ({
   WebCallEngine: class {
@@ -35,9 +36,14 @@ vi.mock("../stores/toastStore", () => ({
 vi.mock("../utils/nativePlugins", () => ({
   startVoiceCallService: vi.fn(),
   stopVoiceCallService: vi.fn(),
+  stopNativeVoiceSession: vi.fn(),
+}));
+vi.mock("../api/voice", () => ({
+  getCallToken: vi.fn(async () => ({ success: true, data: { token: "room", url: "wss://test.invalid", e2ee_enabled: false } })),
 }));
 vi.mock("../native/p2pCall", () => ({ dismissIncomingCallUI: vi.fn() }));
 
+import { useVoiceStore } from "../stores/voiceStore";
 import { useP2PCallStore } from "../stores/p2pCallStore";
 import type { P2PCall, P2PCallType } from "../types";
 
@@ -85,7 +91,10 @@ describe("engine selection", () => {
     expect(await engineFor("android", "voice")).toBe("native");
   });
 
-  it("should keep the browser in the page", async () => {
-    expect(await engineFor("web", "voice")).toBe("web");
+  it("should connect the browser through the room without constructing a P2P engine", async () => {
+    await engineFor("web", "voice");
+    expect(built).toEqual([]);
+    expect(useVoiceStore.getState().livekitToken).toBe("room");
+    expect(useVoiceStore.getState().voiceTarget).toEqual({ kind: "call", callId: "c1" });
   });
 });

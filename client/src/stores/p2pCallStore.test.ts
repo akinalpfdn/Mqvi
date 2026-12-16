@@ -1,5 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
+// Exercise the legacy Capacitor signalling path here.
+vi.mock("../utils/constants", async (actual) => ({
+  ...await actual<typeof import("../utils/constants")>(),
+  usesCallRoom: () => false,
+}));
+
 // Module-level imports of p2pCallStore — stub them so the store loads in isolation.
 vi.mock("../api/calls", () => ({ fetchIceServers: vi.fn(), fetchIceServersForRecovery: vi.fn() }));
 vi.mock("../i18n", () => ({ default: { t: (k: string) => k } }));

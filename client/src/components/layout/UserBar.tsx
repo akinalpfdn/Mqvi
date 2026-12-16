@@ -6,6 +6,8 @@
 import { useState, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuthStore } from "../../stores/authStore";
+import { DirectCallStatus } from "./CallStatus";
+import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { channelNameIn, useChannelStore } from "../../stores/channelStore";
@@ -51,7 +53,7 @@ function UserBar({
   const isNativeCapturing = useVoiceStore((s) => s.isNativeCapturing);
   const isSharing = isStreaming || isNativeCapturing;
   const openSettings = useSettingsStore((s) => s.openSettings);
-  // Shown in the voice section; a DM call has none, so there it gets a section of its own.
+  const isCall = useVoiceStore((s) => s.voiceTarget?.kind === "call");
   const isMicSilent = useMicSilenceStore((s) => s.isSilent);
 
   const noiseReductionMode = useVoiceStore((s) => s.noiseReductionMode);
@@ -95,7 +97,7 @@ function UserBar({
   const endNrDrag = useCallback(() => setNrDragging(false), []);
   const rtt = useVoiceStore((s) => s.rtt);
   const isReconnecting = useVoiceStore((s) => s.voiceReconnectingSince !== null);
-  const isInVoice = !!currentVoiceChannelId;
+  const isInVoice = isCall || !!currentVoiceChannelId;
   // Connected voice channel name
   const categories = useChannelStore((s) => s.categories);
   const activeServer = useServerStore((s) => s.activeServer);
@@ -139,7 +141,7 @@ function UserBar({
       {isInVoice && (
         <div className="ub-voice-row" data-tour="voice-panel">
           <div className="ub-voice-info">
-            <span className="ub-voice-label">{t(isReconnecting ? "voiceReconnecting" : "voiceConnected")}</span>
+            <span className="ub-voice-label">{isCall ? <DirectCallStatus /> : t(isReconnecting ? "voiceReconnecting" : "voiceConnected")}</span>
             {!isReconnecting && rtt > 0 && (
               <div className="ub-ping-tooltip">
                 <span className={`ub-ping-value ${pingColor}`}>{rtt} ms</span>
@@ -200,15 +202,15 @@ function UserBar({
           <MicSilentRow />
           {/* The game you're playing, if any — one click, no picker. Renders nothing otherwise. */}
           <GameShareRow
-            isInVoice={isInVoice}
+            isInVoice={!!currentVoiceChannelId}
             isSharing={isSharing}
             onFallbackShare={onToggleScreenShare}
           />
 
           <div className="ub-voice-btns">
             <ScreenShareControl variant="userBar" onToggleScreenShare={onToggleScreenShare} tourId="voice-share" />
-            <SoundboardControl variant="userBar" tourId="voice-soundboard" />
-            <EndCallControl variant="userBar" onDisconnect={onDisconnect} tourId="voice-disconnect" />
+            {!isCall && <SoundboardControl variant="userBar" tourId="voice-soundboard" />}
+            <EndCallControl variant="userBar" onDisconnect={isCall ? () => useP2PCallStore.getState().endCall() : onDisconnect} tourId="voice-disconnect" />
           </div>
         </div>
       )}

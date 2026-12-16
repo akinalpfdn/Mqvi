@@ -21,6 +21,9 @@ import UserAvatarButton from "../shared/UserAvatarButton";
 import { identityToUser } from "../../utils/identityUser";
 import { DirectCallStatus } from "../layout/CallStatus";
 import { useUIStore } from "../../stores/uiStore";
+import { usesCallRoom } from "../../utils/constants";
+import VoiceRoom from "../voice/VoiceRoom";
+import { DirectCallContext } from "../voice/directCall";
 import P2PCallControls from "./P2PCallControls";
 import P2PParticipant from "./P2PParticipant";
 import { useP2PSpeaking } from "../../hooks/useP2PSpeaking";
@@ -161,6 +164,14 @@ function formatDuration(seconds: number): string {
 }
 
 function P2PCallScreen() {
+  const call = useP2PCallStore((s) => s.activeCall);
+  if (usesCallRoom() && call?.status === "active") {
+    return <DirectCallContext.Provider value={call}><VoiceRoom /></DirectCallContext.Provider>;
+  }
+  return <LegacyCallScreen />;
+}
+
+function LegacyCallScreen() {
   const { t } = useTranslation("common");
   const activeCall = useP2PCallStore((s) => s.activeCall);
   const localStream = useP2PCallStore((s) => s.localStream);

@@ -52,7 +52,7 @@ function call(status: P2PCall["status"]): P2PCall {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useVoiceStore.setState({ isMuted: false, isDeafened: false });
+  useVoiceStore.setState({ voiceTarget: null, isMuted: false, isDeafened: false });
   useP2PCallStore.setState({
     activeCall: null,
     isMuted: false,
@@ -60,6 +60,19 @@ beforeEach(() => {
     toggleMute: callToggleMute,
     toggleDeafen: callToggleDeafen,
   });
+});
+
+it("routes both controls to the shared media room during a LiveKit call", () => {
+  useP2PCallStore.setState({ activeCall: call("active"), isMuted: false });
+  useVoiceStore.setState({ voiceTarget: { kind: "call", callId: "dm" }, isMuted: true, isDeafened: true });
+  expect(renderHook(useActiveMicMuted).result.current).toBe(true);
+  expect(renderHook(useActiveDeafened).result.current).toBe(true);
+  renderHook(() => useToggleActiveMute(voiceToggleMute)).result.current();
+  renderHook(() => useToggleActiveDeafen(voiceToggleDeafen)).result.current();
+  expect(voiceToggleMute).toHaveBeenCalledOnce();
+  expect(voiceToggleDeafen).toHaveBeenCalledOnce();
+  expect(callToggleMute).not.toHaveBeenCalled();
+  expect(callToggleDeafen).not.toHaveBeenCalled();
 });
 
 describe("the user bar's microphone", () => {

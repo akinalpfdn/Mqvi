@@ -2800,6 +2800,10 @@ dialog.desktop-update {
 .voice-grid-strip { flex-shrink:0;display:flex;align-items:flex-start;justify-content:safe center;gap:16px;padding:12px 16px;border-top:1px solid var(--b1);overflow-x:auto;overflow-y:hidden;scrollbar-width:thin; }
 
 /* Participant — full mode */
+.call-camera { width:min(42vw,640px);max-height:55vh;object-fit:contain;border-radius:16px; }
+.call-camera.local { transform:scaleX(-1); }
+.voice-participant-compact .call-camera { width:72px;height:40px;border-radius:8px; }
+.call-camera:fullscreen { width:100%;max-height:none;border-radius:0; }
 .voice-participant { display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px; }
 .voice-participant-avatar { width:128px;height:128px;border-radius:999px;background:linear-gradient(135deg,var(--primary),var(--secondary));display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:700;color:#fff;transition:box-shadow .15s;position:relative; }
 .voice-participant-avatar.speaking { box-shadow:0 0 0 3px var(--bg-2),0 0 0 6px var(--green); }

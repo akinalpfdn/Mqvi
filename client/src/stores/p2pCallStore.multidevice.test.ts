@@ -199,10 +199,9 @@ describe("resumeCallAfterReconnect", () => {
 
     useP2PCallStore.getState().resumeCallAfterReconnect();
 
-    // Resume first: the server only relays signals from the session that owns the call.
+    // The web client resumes ownership without sending legacy media signals.
     expect(sent).toEqual([
       { op: "p2p_call_resume", data: { call_id: "call-1" } },
-      { op: "p2p_signal", data: { call_id: "call-1", type: "video-query" } },
     ]);
   });
 

@@ -3,7 +3,7 @@
  * room showed one nameless icon. There the grid lists the server's voice states instead.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
 const { nativeVoice, roomParticipants } = vi.hoisted(() => ({
   nativeVoice: { current: true },
@@ -14,6 +14,8 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock("@livekit/components-react", () => ({
   useParticipants: () => roomParticipants.current,
   useIsSpeaking: () => false,
+  useParticipantTracks: (_sources: unknown, id: string) => id === "peer"
+    ? [{ source: "screen_share", publication: { isMuted: false } }] : [],
 }));
 vi.mock("../../utils/nativePlugins", () => ({ usesNativeVoice: () => nativeVoice.current }));
 vi.mock("../../stores/voiceStore", async () => {
@@ -37,6 +39,7 @@ vi.mock("../../stores/soundboardStore", async () => {
 });
 vi.mock("./VoiceUserContextMenu", () => ({ default: () => null }));
 
+import { DirectCallContext } from "./directCall";
 import VoiceParticipantGrid from "./VoiceParticipantGrid";
 import { useVoiceStore } from "../../stores/voiceStore";
 import type { VoiceState } from "../../types";
@@ -131,4 +134,26 @@ describe("the tile's mute mark", () => {
     expect(mark).not.toBeNull();
     expect(mark?.classList.contains("by-server")).toBe(byServer);
   });
+});
+
+
+it("shows the DM identity and offers an unsubscribed screen without channel presence", () => {
+  nativeVoice.current = false;
+  roomParticipants.current = [{ identity: "me" }, { identity: "peer" }];
+  const toggle = vi.fn();
+  useVoiceStore.setState({
+    currentVoiceChannelId: null, voiceStates: {}, screenShareViewers: {}, toggleWatchScreenShare: toggle,
+  });
+  render(
+    <DirectCallContext.Provider value={{
+      id: "dm", status: "active", call_type: "voice", created_at: "",
+      caller_id: "me", caller_username: "me", caller_display_name: null, caller_avatar: null,
+      receiver_id: "peer", receiver_username: "other", receiver_display_name: "Peer", receiver_avatar: null,
+    }}>
+      <VoiceParticipantGrid />
+    </DirectCallContext.Provider>
+  );
+  expect(toggle).not.toHaveBeenCalled();
+  fireEvent.click(within(tileOf("Peer")).getByRole("button", { name: "watchScreenShare" }));
+  expect(toggle).toHaveBeenCalledWith("peer");
 });

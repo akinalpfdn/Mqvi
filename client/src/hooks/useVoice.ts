@@ -93,6 +93,7 @@ export function useVoice({
     storeToggleMute();
 
     const { isMuted, isDeafened } = useVoiceStore.getState();
+    if (useVoiceStore.getState().voiceTarget?.kind === "call") return;
     sendVoiceStateUpdate({ is_muted: isMuted, is_deafened: isDeafened });
   }, [storeToggleMute, sendVoiceStateUpdate]);
 
@@ -100,6 +101,7 @@ export function useVoice({
     storeToggleDeafen();
 
     const { isMuted, isDeafened } = useVoiceStore.getState();
+    if (useVoiceStore.getState().voiceTarget?.kind === "call") return;
     sendVoiceStateUpdate({ is_muted: isMuted, is_deafened: isDeafened });
   }, [storeToggleDeafen, sendVoiceStateUpdate]);
 

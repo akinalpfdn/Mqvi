@@ -25,7 +25,7 @@ vi.mock("../../api/client", async () => ({
   ensureFreshToken: vi.fn(async () => "access"),
 }));
 vi.mock("../../utils/devicePermissions", () => ({ ensureMicPermission: vi.fn(async () => true) }));
-vi.mock("./p2pCallControl", () => ({ endP2PCallForVoice: vi.fn(async () => true) }));
+vi.mock("./p2pCallControl", () => ({ releaseCallReservation: vi.fn(), endP2PCallForVoice: vi.fn(async () => true) }));
 vi.mock("../../utils/nativePlugins", async () => ({
   ...(await vi.importActual<typeof import("../../utils/nativePlugins")>("../../utils/nativePlugins")),
   usesNativeVoice: () => true,

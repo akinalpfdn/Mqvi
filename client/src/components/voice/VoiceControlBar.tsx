@@ -8,7 +8,10 @@
  * On a phone the row has no room for the option arrows and the soundboard: they move behind ⋯.
  */
 
-import { useEffect, useState } from "react";
+import { DirectCallContext } from "./directCall";
+import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { DirectCameraControl, DirectChatControl } from "./controls/DirectCallControls";
+import { useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVoiceUnread } from "../../stores/voiceMessageStore";
 import { useVoiceStore } from "../../stores/voiceStore";
@@ -42,6 +45,7 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
   // State, not a ref: the observer below needs the element once it exists.
   const [barEl, setBarEl] = useState<HTMLDivElement | null>(null);
   const [hasOpenPopup, setHasOpenPopup] = useState(false);
+  const call = useContext(DirectCallContext);
   const channel = useVoiceStore((s) => s.currentVoiceChannelId);
   const unread = useVoiceUnread(channel);
   const isVisible = useIdleVisibility(floats, isHovered || hasOpenPopup, IDLE_FADE_MS, unread);
@@ -74,11 +78,13 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
       <div className="vcb-inner p2p-controls">
         <MicControl variant="room" locked={serverMuted} onToggleMute={toggleMute} showOptions={!isMobile} />
         <DeafenControl variant="room" locked={serverDeafened} onToggleDeafen={toggleDeafen} showOptions={!isMobile} />
+        {call?.call_type === "video" && <DirectCameraControl />}
         <ScreenShareControl variant="room" onToggleScreenShare={toggleScreenShare} showOptions={!isMobile} />
-        {!isMobile && <SoundboardControl variant="room" />}
+        {call && <DirectChatControl />}
+        {!call && !isMobile && <SoundboardControl variant="room" />}
         {chat && <ChatControl variant="room" unread={unread} isOpen={chat.isOpen} onToggle={chat.onToggle} />}
-        {isMobile && <MoreControl variant="room" />}
-        <EndCallControl variant="room" onDisconnect={leaveVoice} />
+        {isMobile && <MoreControl variant="room" allowSoundboard={!call} />}
+        <EndCallControl variant="room" onDisconnect={call ? () => useP2PCallStore.getState().endCall() : leaveVoice} />
       </div>
     </div>
   );

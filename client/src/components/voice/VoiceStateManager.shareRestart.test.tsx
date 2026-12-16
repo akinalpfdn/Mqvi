@@ -8,7 +8,7 @@
  * dropped every viewer.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { act, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { RoomEvent, Track, ConnectionState } from "livekit-client";
 
 const h = vi.hoisted(() => ({
@@ -85,6 +85,8 @@ class FakeLocalParticipant extends Emitter {
 }
 
 class FakeRoom extends Emitter {
+  options = { audioCaptureDefaults: {} };
+  switchActiveDevice = vi.fn(async () => true);
   state = ConnectionState.Connected;
   remoteParticipants = new Map<string, unknown>();
   localParticipant = new FakeLocalParticipant(this);
@@ -111,16 +113,14 @@ vi.mock("@livekit/components-react", async () => {
     },
   };
 });
-vi.mock("../../hooks/usePushToTalk", () => ({ usePushToTalk: () => {} }));
-vi.mock("../../hooks/useMicProcessor", () => ({
-  useMicProcessor: () => ({ processorRef: { current: null }, currentKind: "none" }),
-}));
 vi.mock("../../hooks/useSystemAudioCapture", () => ({
   useSystemAudioCapture: () => ({ start: vi.fn(), stop: vi.fn() }),
 }));
 vi.mock("../../hooks/useMicHealthReport", () => ({ useMicHealthReport: () => () => {} }));
-vi.mock("../../hooks/useSavedAudioDevices", () => ({ useSavedAudioDevices: () => {} }));
-vi.mock("../../audio/RNNoiseProcessor", () => ({ RNNoiseProcessor: class {} }));
+vi.mock("../../stores/audioDeviceStore", () => ({
+  useAudioDeviceStore: { getState: () => ({ refresh: vi.fn(), devices: [] }) },
+}));
+vi.mock("../../audio/RNNoiseProcessor", () => ({ RNNoiseProcessor: class { setMicSensitivity() {} setInputVolume() {} } }));
 vi.mock("../../audio/GtcrnProcessor", () => ({ GtcrnProcessor: class {} }));
 vi.mock("../../audio/VadGateProcessor", () => ({ VadGateProcessor: class {} }));
 vi.mock("../../utils/constants", async (importOriginal) => ({
@@ -139,12 +139,20 @@ import { useVoiceStore } from "../../stores/voiceStore";
 const wsSend = vi.fn();
 
 beforeEach(() => {
+  vi.stubGlobal("navigator", Object.assign(new EventTarget(), {
+    mediaDevices: Object.assign(new EventTarget(), { enumerateDevices: async () => [
+      { kind: "audioinput", deviceId: "usb", groupId: "usb", label: "USB mic" },
+      { kind: "audiooutput", deviceId: "speaker", groupId: "speaker", label: "Speaker" },
+    ] }),
+  }));
   h.room = new FakeRoom();
   h.reportScreenShareStop.mockReset();
   wsSend.mockReset();
   Object.defineProperty(window, "electronAPI", {
     configurable: true,
     value: {
+      removePTTListeners: vi.fn(), onPTTGlobalDown: vi.fn(), onPTTGlobalUp: vi.fn(),
+      registerPTTShortcut: vi.fn(), unregisterPTTShortcut: vi.fn(),
       onGameCaptureStopped: () => {},
       removeGameCaptureListeners: () => {},
       setPrePickedSource: vi.fn(async () => undefined),
@@ -152,6 +160,8 @@ beforeEach(() => {
     },
   });
   useVoiceStore.setState({
+    voiceTarget: { kind: "channel", channelId: "c1", serverId: "s1" },
+    isMuted: false, isDeafened: false, inputMode: "voice_activity", inputDevice: "", outputDevice: "",
     currentVoiceServerId: "s1",
     currentVoiceChannelId: "c1",
     voiceStates: {},
@@ -299,5 +309,66 @@ describe("watching a share that restarts", () => {
 
       expect(useVoiceStore.getState().watchingScreenShares.bob).toBe(true);
     });
+  });
+});
+
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("the same media manager in a direct call", () => {
+  beforeEach(() => {
+    useVoiceStore.setState({
+      voiceTarget: { kind: "call", callId: "dm" }, currentVoiceChannelId: null, currentVoiceServerId: null,
+    });
+  });
+
+  it("holds the microphone closed until the PTT key is pressed and releases on key up", () => {
+    useVoiceStore.setState({ inputMode: "push_to_talk", pttKey: "KeyV" });
+    render(<VoiceStateManager />);
+    const mic = h.room.localParticipant.setMicrophoneEnabled;
+    expect(mic).toHaveBeenLastCalledWith(false);
+    fireEvent.keyDown(document, { code: "KeyV" });
+    expect(mic).toHaveBeenLastCalledWith(true);
+    fireEvent.keyUp(document, { code: "KeyV" });
+    expect(mic).toHaveBeenLastCalledWith(false);
+  });
+
+  it("applies RNNoise to the new publication and removes it when disabled", async () => {
+    const { RNNoiseProcessor } = await import("../../audio/RNNoiseProcessor");
+    useVoiceStore.setState({ noiseReductionMode: "standard", micSensitivity: 100, inputVolume: 100 });
+    render(<VoiceStateManager />);
+    const mic = pub(Track.Source.Microphone);
+    let live: unknown;
+    const stopProcessor = vi.fn(async () => { live = null; });
+    Object.assign(mic.track, {
+      constraints: {}, getProcessor: () => live, setProcessor: async (processor: unknown) => { live = processor; }, stopProcessor,
+    });
+    h.room.localParticipant.pubs.set(mic.source, mic);
+    act(() => { h.room.emit(RoomEvent.LocalTrackPublished, mic); });
+    await waitFor(() => expect(live).toBeInstanceOf(RNNoiseProcessor));
+    act(() => useVoiceStore.setState({ noiseReductionMode: "off" }));
+    await waitFor(() => expect(stopProcessor).toHaveBeenCalled());
+  });
+
+  it("switches input and output in the same room", async () => {
+    render(<VoiceStateManager />);
+    act(() => useVoiceStore.setState({ inputDevice: "usb", outputDevice: "speaker" }));
+    await waitFor(() => expect(h.room.switchActiveDevice).toHaveBeenCalledWith("audioinput", "usb", true));
+    expect(h.room.switchActiveDevice).toHaveBeenCalledWith("audiooutput", "speaker");
+  });
+
+  it("subscribes to share audio and video on demand without channel signalling", () => {
+    const tracks = [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]
+      .map((source) => ({ source, setSubscribed: vi.fn() }));
+    const peer = { identity: "peer", trackPublications: new Map(tracks.map((track) => [track.source, track])),
+      setVolume: vi.fn() };
+    h.room.remoteParticipants.set(peer.identity, peer);
+    render(<VoiceStateManager />);
+    for (const track of tracks) expect(track.setSubscribed).toHaveBeenLastCalledWith(false);
+    act(() => useVoiceStore.getState().toggleWatchScreenShare("peer"));
+    for (const track of tracks) expect(track.setSubscribed).toHaveBeenLastCalledWith(true);
+    act(() => useVoiceStore.getState().toggleWatchScreenShare("peer"));
+    for (const track of tracks) expect(track.setSubscribed).toHaveBeenLastCalledWith(false);
+    expect(wsSend).not.toHaveBeenCalled();
   });
 });

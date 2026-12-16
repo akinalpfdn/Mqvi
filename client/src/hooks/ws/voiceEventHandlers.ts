@@ -45,6 +45,9 @@ export async function handleVoiceEvent(
       const prevStreaming = prevStates.find((s) => s.user_id === voiceData.user_id)?.is_streaming ?? false;
       const myUserId = useAuthStore.getState().user?.id;
       voiceState.handleVoiceStateUpdate(voiceData);
+      // Keep channel rosters current, but a late channel update cannot mute
+      // the DM microphone or stop watching a call participant's screen.
+      if (voiceState.voiceTarget?.kind === "call") return true;
       // Presence is what says a share ended; a LiveKit track going away may be a restart.
       if (voiceData.action === "leave" || !voiceData.is_streaming) {
         voiceState.removeWatchScreenShare(voiceData.user_id);
@@ -77,6 +80,7 @@ export async function handleVoiceEvent(
     }
 
     case "screen_share_viewer_update": {
+      if (useVoiceStore.getState().voiceTarget?.kind === "call") return true;
       const viewerData = msg.d as {
         streamer_user_id: string; channel_id: string;
         viewer_count: number; viewer_user_id: string; action: string;
@@ -96,6 +100,7 @@ export async function handleVoiceEvent(
       const vs = useVoiceStore.getState();
       vs.handleVoiceStatesSync(syncData.states);
       vs.applyChannelTimers(syncData.channel_timers ?? {});
+      if (vs.voiceTarget?.kind === "call") return true;
       useVoiceStore.getState().pruneWatchesToLiveShares();
 
       const myId = useAuthStore.getState().user?.id;

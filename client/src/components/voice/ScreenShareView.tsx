@@ -11,7 +11,8 @@
  * room (nativeScreenShares), which also draws them, into the boxes laid out here.
  */
 
-import { useState, useRef, useCallback, useMemo } from "react";
+import { DirectCallContext, callIdentity } from "./directCall";
+import { useState, useRef, useCallback, useMemo, useContext } from "react";
 import { isTrackReference, useTracks } from "@livekit/components-react";
 import { Track } from "livekit-client";
 import { useTranslation } from "react-i18next";
@@ -32,6 +33,7 @@ const DEFAULT_RATIO = 50;
 const SHARE_CORNER_RADIUS = 8;
 
 function ScreenShareView() {
+  const call = useContext(DirectCallContext);
   const { t } = useTranslation("voice");
 
   const watchingScreenShares = useVoiceStore((s) => s.watchingScreenShares);
@@ -72,7 +74,7 @@ function ScreenShareView() {
       .filter((t) => watchingScreenShares[resolveUserId(t.participant.identity)] ?? false)
       .map((t) => {
         const userId = resolveUserId(t.participant.identity);
-        const state = channelVoiceStates?.find((v) => v.user_id === userId);
+        const state = call ? callIdentity(call, userId) : channelVoiceStates?.find((v) => v.user_id === userId);
         return {
           kind: "web" as const,
           key: t.participant.identity,
@@ -84,7 +86,7 @@ function ScreenShareView() {
           trackRef: t,
         };
       });
-  }, [isNative, nativeShares, channelVoiceStates, allScreenShareTracks, watchingScreenShares]);
+  }, [call, isNative, nativeShares, channelVoiceStates, allScreenShareTracks, watchingScreenShares]);
 
   // Native voice: the boxes the native room draws into, and the panel in cinema mode if any.
   const [viewEl, setViewEl] = useState<HTMLDivElement | null>(null);

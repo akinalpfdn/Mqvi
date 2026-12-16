@@ -124,6 +124,7 @@
   "acceptCall": "Accept",
   "declineCall": "Decline",
   "screenShare": "Screen Share",
+  "callCameraFailed": "Could not change the camera state.",
   "toggleCamera": "Toggle Camera",
   "toggleMic": "Toggle Microphone",
   "switchCamera": "Switch camera",

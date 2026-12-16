@@ -124,6 +124,7 @@
   "acceptCall": "Kabul Et",
   "declineCall": "Reddet",
   "screenShare": "Ekran Paylaş",
+  "callCameraFailed": "Kamera durumu değiştirilemedi.",
   "toggleCamera": "Kamerayı Aç/Kapat",
   "toggleMic": "Mikrofonu Aç/Kapat",
   "switchCamera": "Kamerayı değiştir",

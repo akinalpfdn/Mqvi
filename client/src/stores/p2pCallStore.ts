@@ -1,19 +1,7 @@
-/**
- * p2pCallStore — P2P call state management.
- *
- * WebRTC P2P flow:
- * - Media flows directly between users (no server relay)
- * - Server only handles signaling (SDP/ICE exchange)
- * - STUN server helps devices behind NAT discover each other
- *
- * Call flow:
- * 1. Caller: initiateCall -> server validate -> broadcast to receiver
- * 2. Receiver: acceptCall -> WebRTC negotiation starts
- * 3. Caller: createOffer -> relay -> Receiver: createAnswer -> relay
- * 4. ICE candidates relayed bidirectionally
- * 5. Media starts flowing P2P
- */
-
+/** DM signalling and lifetime. Web and Electron use the shared LiveKit room.
+ * Capacitor retains its existing engine during the native migration. */
+import { usesCallRoom } from "../utils/constants";
+import { claimCallRoom, refreshCallRoom, releaseCallRoom } from "./shared/callRoom";
 import { callClock } from "./shared/callClock";
 import { create } from "zustand";
 import i18n from "../i18n";
@@ -28,7 +16,7 @@ import type { P2PCall, P2PCallType, P2PSignalPayload } from "../types";
 import { useAuthStore } from "./authStore";
 import { useToastStore } from "./toastStore";
 import { useVoiceStore } from "./voiceStore";
-import { registerP2PCallControl } from "./shared/p2pCallControl";
+import { registerP2PCallControl, trackCallEnd, confirmCallEnd } from "./shared/p2pCallControl";
 import { leaveVoiceForCall } from "./shared/voiceControl";
 import { remoteVideo } from "./shared/p2pRemoteVideo";
 import { createAdoptionSlice } from "./p2pCallAdoption";
@@ -159,6 +147,7 @@ export type P2PCallStore = {
   toggleVideo: () => void;
   switchCamera: () => void;
   toggleScreenShare: () => void;
+  refreshRoom: () => Promise<void>;
   startWebRTC: (isCaller: boolean) => Promise<void>;
   cleanup: () => void;
 
@@ -182,7 +171,7 @@ export type P2PCallStore = {
   handleSignal: (data: P2PSignalPayload) => void;
 };
 
-/** The mobile apps run native WebRTC (usesNativeCallMedia says why); the rest run it in the page. */
+/** Legacy Capacitor engines, including the in-page fallback. */
 function createEngine(events: CallEngineEvents): CallMediaEngine {
   if (usesNativeCallMedia()) {
     return new NativeCallEngine(events);
@@ -334,6 +323,10 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     }
 
     _sendWS("p2p_call_resume", { call_id: activeCall.id });
+    if (usesCallRoom()) {
+      if (activeCall.status === "active") void get().refreshRoom();
+      return;
+    }
     if (activeCall.status !== "active") return;
 
     // Video announcements are not queued while the socket is down: ours may have been dropped on
@@ -382,6 +375,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
       });
     }
     // Name the call: a late hang-up would otherwise end whatever call came after it.
+    if (activeCall?.status === "active") trackCallEnd(activeCall.id);
     _sendWS?.("p2p_call_end", activeCall ? { call_id: activeCall.id } : undefined);
     // Local teardown even with no socket to tell the server: the microphone stops now.
     get().cleanup();
@@ -453,6 +447,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
   },
 
   _ensureEngine: () => {
+    if (usesCallRoom()) return null;
     const existing = get().engine;
     if (existing) return existing;
 
@@ -544,6 +539,16 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     return engine;
   },
 
+  refreshRoom: async () => {
+    const call = get().activeCall;
+    if (call?.status !== "active" || !usesCallRoom()) return;
+    await refreshCallRoom(call.id, () => {
+      if (get().activeCall?.id !== call.id) return;
+      useToastStore.getState().addToast("error", i18n.t("voice:livekitConnectionError"));
+      get().endCall("failed");
+    });
+  },
+
   startWebRTC: async (isCaller) => {
     const { activeCall, _sendWS } = get();
     if (!activeCall || !_sendWS) return;
@@ -551,6 +556,13 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
 
     // Channel voice and a call cannot share the audio session, and the native engine waits for
     // voice to let go of it — so the leaving has to start before the engine does.
+    if (usesCallRoom()) {
+      if (activeCall.status !== "active") return;
+      leaveVoiceForCall();
+      claimCallRoom(callId);
+      set({ mediaStatus: "connecting", isVideoOn: activeCall.call_type === "video" });
+      return get().refreshRoom();
+    }
     leaveVoiceForCall();
 
     const engine = get()._ensureEngine();
@@ -570,6 +582,8 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
   },
 
   cleanup: () => {
+    const call = get().activeCall;
+    if (call && usesCallRoom()) releaseCallRoom(call.id);
     const { engine, _durationInterval } = get();
 
     // Release the mic foreground service this call may have started. The "p2p" holder is
@@ -653,6 +667,14 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
       return;
     }
     if (!activeCall || activeCall.id !== data.call_id) return;
+    // A resumed call can now belong to another app. Retire our room without
+    // sending a hangup to its new owner.
+    if (usesCallRoom() && activeCall.status === "active" &&
+        activeCall.receiver_id === useAuthStore.getState().user?.id &&
+        data.accepted_by_instance && data.accepted_by_instance !== INSTANCE_ID) {
+      get().cleanup();
+      return;
+    }
     // A repeated accept started a second duration timer and leaked the first.
     if (activeCall.status === "active") {
       // Only the key can be new: a state reply after a lost confirmation carries it.
@@ -715,6 +737,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
   },
 
   handleCallEnd: (data) => {
+    confirmCallEnd(data.call_id);
     const { activeCall, incomingCall, _adoptCandidate } = get();
     if (_adoptCandidate?.callId === data.call_id) {
       get().abandonAdoption();
@@ -751,6 +774,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
   },
 
   handleSignal: async (data) => {
+    if (usesCallRoom()) return;
     const { activeCall } = get();
 
     // Ignore signals that do not belong to the current call — a delayed offer, answer or
@@ -821,6 +845,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
 }));
 
 registerP2PCallControl({
+  isAccepted: () => useP2PCallStore.getState().activeCall?.status === "active",
   hasLiveMedia: () => {
     const { activeCall, _adoptCandidate } = useP2PCallStore.getState();
     return activeCall !== null || _adoptCandidate !== null;

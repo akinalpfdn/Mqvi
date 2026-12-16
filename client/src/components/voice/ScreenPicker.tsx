@@ -61,7 +61,10 @@ function ScreenPicker() {
   // The helper ships on Windows and macOS only. Offering the choice everywhere meant a Linux user
   // could pick "Smooth Video", get "Sharp Video" on every single share, and never be told why — the
   // same silent lie this whole arc has been closing, just on a platform nobody here tests on.
-  const smoothOffered = hasCaptureHelper(window.electronAPI?.platform);
+  // The helper needs a separate channel-only grant. A call publishes
+  // directly from the owning participant at the selected resolution.
+  const isCall = useVoiceStore((s) => s.voiceTarget?.kind === "call");
+  const smoothOffered = !isCall && hasCaptureHelper(window.electronAPI?.platform);
   // A Windows machine with no hardware encoder is the same lie: every share tried the helper,
   // waited for it to fail, and fell back with a warning. It is shown disabled there, with why.
   const smoothAvailable = smoothOffered && smoothCaptureSupported !== false;

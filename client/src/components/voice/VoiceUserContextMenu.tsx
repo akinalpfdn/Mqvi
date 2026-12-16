@@ -21,6 +21,7 @@ import { layoutSize } from "../../utils/layoutSize";
 type VoiceUserContextMenuProps = {
   userId: string;
   username: string;
+  allowModeration?: boolean;
   displayName: string;
   avatarUrl: string;
   position: { x: number; y: number };
@@ -30,6 +31,7 @@ type VoiceUserContextMenuProps = {
 function VoiceUserContextMenu({
   userId,
   username,
+  allowModeration = true,
   displayName,
   avatarUrl,
   position,
@@ -90,7 +92,7 @@ function VoiceUserContextMenu({
   const targetServerId = targetVoiceState?.server_id ?? activeServerId;
   const setModeration = useVoiceModerationStore((s) => s.setModeration);
 
-  const hasAnyModPerm = canMuteMembers || canDeafenMembers || canMoveMembers;
+  const hasAnyModPerm = allowModeration && (canMuteMembers || canDeafenMembers || canMoveMembers);
 
   // Voice channels for "Move to Channel" (exclude target's current channel)
   const voiceChannels = useMemo(() => {

@@ -23,6 +23,11 @@ export function isCapacitor(): boolean {
   return Capacitor.isNativePlatform();
 }
 
+/** Capacitor keeps the native call engine until its background media migration. */
+export function usesCallRoom(): boolean {
+  return !isCapacitor();
+}
+
 /**
  * Returns the Capacitor platform: "ios", "android", or "web".
  */

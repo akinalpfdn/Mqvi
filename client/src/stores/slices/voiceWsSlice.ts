@@ -213,10 +213,12 @@ export const createVoiceWsSlice: StateCreator<
   handleForceDisconnect: () => {
     // Admin force-disconnected us — same cleanup as leave but no WS event sent
     // (server already cleared state). isMuted/isDeafened preserved.
+    if (get().voiceTarget?.kind === "call") return;
     get()._teardownSession();
   },
 
   handleAFKKick: (channelName: string, serverName: string) => {
+    if (get().voiceTarget?.kind === "call") return;
     get()._teardownSession({ afkKickInfo: { channelName, serverName } });
   },
 
@@ -225,6 +227,7 @@ export const createVoiceWsSlice: StateCreator<
   handleVoiceReplaced: (channelId: string) => {
     // No leave is sent: the call is the other app's now, and a leave would end it.
     if (get().currentVoiceChannelId !== channelId) return;
+    if (get().voiceTarget?.kind === "call") return;
     get()._teardownSession({ wasReplaced: true });
     useToastStore.getState().addToast("info", i18n.t("voice:voiceMovedToAnotherDevice"), 6000);
   },
