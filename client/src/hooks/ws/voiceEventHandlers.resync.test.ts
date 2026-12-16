@@ -18,6 +18,7 @@ vi.mock("../../utils/sounds", () => ({
 }));
 
 import { handleVoiceEvent } from "./voiceEventHandlers";
+import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import type { User, WSMessage } from "../../types";
@@ -35,12 +36,15 @@ const entry = (user_id: string, channel_id: string) => ({
 
 beforeEach(() => {
   sendVoiceJoin.mockReset();
+  useRoomCameraStore.setState({ publishingIn: null });
   leaveVoiceChannel.mockReset();
   teardown.mockReset();
   // Fixture: the handler reads only the id.
   useAuthStore.setState({ user: { id: ME } as unknown as User });
   useVoiceStore.setState({
     currentVoiceChannelId: "c1",
+    voiceTarget: { kind: "channel", channelId: "c1", serverId: "s1" },
+    _wsSend: vi.fn(),
     currentVoiceServerId: "s1",
     livekitToken: "live",
     voiceStates: {},
@@ -69,6 +73,19 @@ function stillInTheCall() {
 }
 
 describe("a resync while in a call", () => {
+  it("repairs a missed camera toggle without rejoining or repeating a matching update", async () => {
+    useRoomCameraStore.setState({ publishingIn: "c1" });
+    await resync([entry(ME, "c1")]);
+    const send = useVoiceStore.getState()._wsSend;
+    expect(send).toHaveBeenCalledWith("voice_state_update_request", {
+      channel_id: "c1", join_id: "j1", is_camera_on: true,
+    });
+    const synced = { ...entry(ME, "c1"), is_camera_on: true };
+    await resync([synced]);
+    expect(send).toHaveBeenCalledOnce();
+    expect(sendVoiceJoin).not.toHaveBeenCalled();
+  });
+
   it("should re-assert the call when the server has lost it, and keep it", async () => {
     await resync([entry("someone", "c1")]);
 

@@ -12,6 +12,10 @@ export default function RoomMedia() {
   const room = useRoomContext();
   const target = useVoiceStore((s) => s.voiceTarget);
   const callId = target?.kind === "call" ? target.callId : null;
+  useEffect(() => () => {
+    useRoomCameraStore.setState({ hidden: new Set<string>() });
+  }, [target]);
+
   const permissions = useLocalParticipantPermissions();
   const allowed = mayPublishCamera(permissions);
   const known = !!permissions;

@@ -39,11 +39,12 @@ type VoiceParticipantTileProps = {
   fallbackName?: string;
   callMedia?: { muted: boolean; streaming: boolean };
   camera?: ReactNode;
+  cameraAvailable?: boolean;
   /** Compact mode for screen share strip */
   compact?: boolean;
 };
 
-function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, camera, compact = false }: VoiceParticipantTileProps) {
+function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, camera, cameraAvailable, compact = false }: VoiceParticipantTileProps) {
   const isSpeaking = useSpeakingHold(rawSpeaking);
 
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
@@ -139,6 +140,7 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
     <VoiceUserContextMenu
       userId={userId}
       allowModeration={!call}
+      cameraAvailable={cameraAvailable}
       username={identity?.username ?? fallbackName ?? userId}
       displayName={displayName}
       avatarUrl={avatarUrl}
@@ -147,34 +149,17 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
     />
   ) : null;
 
-  if (compact) {
-    return (
-      <>
-        <div
-          className="voice-participant-compact"
-          onContextMenu={handleContextMenu}
-          {...longPressMenu}
-        >
-          <div className="voice-participant-compact-id">
-            {avatarSlot}
-            <span className="voice-participant-name">{displayName}</span>
-          </div>
-          {live}
-        </div>
-        {contextMenu}
-      </>
-    );
-  }
-
   return (
     <>
       <div
-        className="voice-participant"
+        className={compact ? "voice-participant-compact" : "voice-participant"}
         onContextMenu={handleContextMenu}
         {...longPressMenu}
       >
-        {avatarSlot}
-        <span className="voice-participant-name">{displayName}</span>
+        <div className={compact ? "voice-participant-compact-id" : "voice-participant-id"}>
+          {avatarSlot}
+          <span className="voice-participant-name">{displayName}</span>
+        </div>
         {live}
       </div>
       {contextMenu}

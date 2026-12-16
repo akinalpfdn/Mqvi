@@ -1,4 +1,5 @@
 import { ConnectionState, LocalVideoTrack, Track, VideoPresets, type Room } from "livekit-client";
+import { announceCamera } from "../../utils/cameraPresence";
 import i18n from "../../i18n";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useRoomCameraStore } from "../../stores/roomCameraStore";
@@ -38,6 +39,13 @@ export function ownRoomCamera(room: Room, target: VoiceTarget) {
     if (!current()) return;
     const on = !!camera;
     useRoomCameraStore.setState({ controls: { on, busy, deviceId, devices, toggle, select } });
+    if (!busy && target.kind === "channel") {
+      const publishingIn = on ? target.channelId : null;
+      if (useRoomCameraStore.getState().publishingIn !== publishingIn) {
+        useRoomCameraStore.setState({ publishingIn });
+        announceCamera();
+      }
+    }
     if (callId && !busy && useP2PCallStore.getState().isVideoOn !== on) {
       useP2PCallStore.setState({ isVideoOn: on });
     }
@@ -129,7 +137,9 @@ export function ownRoomCamera(room: Room, target: VoiceTarget) {
     }
     disposed = true;
     navigator.mediaDevices?.removeEventListener("devicechange", refreshDevices);
-    useRoomCameraStore.setState({ controls: null });
+    const wasPublishing = useRoomCameraStore.getState().publishingIn !== null;
+    useRoomCameraStore.setState({ controls: null, publishingIn: null });
     void stop().catch(() => {});
+    if (wasPublishing && useVoiceStore.getState().voiceTarget === target) announceCamera();
   };
 }

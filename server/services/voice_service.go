@@ -109,7 +109,7 @@ type VoiceService interface {
 	DisconnectUserFromChannel(userID, channelID string) bool
 	// UpdateStateFrom applies an app's mute, deafen and share to the user's call, only if it is that
 	// app's. An empty app is a client that binds no call to an app.
-	UpdateStateFrom(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) error
+	UpdateStateFrom(userID, app string, data ws.VoiceStateUpdateRequestData) error
 	UpdateUserProfile(userID, username, displayName, avatarURL string)
 	GetChannelParticipants(channelID string) []models.VoiceState
 	VoiceChatSession(channelID string) (int64, []string)

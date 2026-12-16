@@ -13,6 +13,7 @@ vi.mock("../../api/voiceModeration", () => ({
 }));
 
 import VoiceUserContextMenu from "./VoiceUserContextMenu";
+import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useServerStore } from "../../stores/serverStore";
@@ -40,6 +41,8 @@ function renderMenu() {
 
 beforeEach(() => {
   setModeration.mockClear();
+  useRoomCameraStore.setState({ hidden: new Set() });
+  useVoiceStore.setState({ currentVoiceChannelId: null });
   useAuthStore.setState({ user: { id: "mod" } as unknown as User });
   useServerStore.setState({ activeServerId: "s1" });
   useVoiceStore.setState({ voiceStates: { vc: [target] }, _wsSend: vi.fn() });
@@ -86,5 +89,23 @@ describe("voice user menu moderation", () => {
 
     expect(screen.queryByText("Server Unmute")).toBeNull();
     expect(screen.queryByText("Server Undeafen")).toBeNull();
+  });
+});
+
+describe("local camera visibility", () => {
+  it("hides and restores the camera locally without changing the publisher or their audio", () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "vc", voiceStates: { vc: [{ ...target, is_camera_on: true }] } });
+    renderMenu();
+    fireEvent.click(screen.getByText("Hide camera for me"));
+    expect(useRoomCameraStore.getState().hidden.has("target")).toBe(true);
+    fireEvent.click(screen.getByText("Show camera"));
+    expect(useRoomCameraStore.getState().hidden.has("target")).toBe(false);
+    expect(useVoiceStore.getState()._wsSend).not.toHaveBeenCalled();
+  });
+
+  it("does not offer to hide a camera in another channel", () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "other", voiceStates: { vc: [{ ...target, is_camera_on: true }] } });
+    renderMenu();
+    expect(screen.queryByText("Hide camera for me")).toBeNull();
   });
 });

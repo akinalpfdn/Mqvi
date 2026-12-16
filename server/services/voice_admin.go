@@ -247,6 +247,7 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 	// re-assert that changes nothing: a share carried over would stay "live" with no track.
 	s.leaveSharesLocked(state, sourceServerID, sourceChannelID)
 	state.IsStreaming = false
+	state.IsCameraOn = false
 	state.ShareQuality = ""
 
 	state.ChannelID = targetChannelID
@@ -292,6 +293,7 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 			IsMuted:          state.IsMuted,
 			IsDeafened:       state.IsDeafened,
 			IsStreaming:      state.IsStreaming,
+			IsCameraOn:       state.IsCameraOn,
 			ShareQuality:     state.ShareQuality,
 			IsServerMuted:    state.IsServerMuted,
 			IsServerDeafened: state.IsServerDeafened,

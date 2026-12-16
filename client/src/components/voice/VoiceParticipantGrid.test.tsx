@@ -3,7 +3,7 @@
  * room showed one nameless icon. There the grid lists the server's voice states instead.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 const { nativeVoice, roomParticipants, cameras } = vi.hoisted(() => ({
   nativeVoice: { current: true },
@@ -45,6 +45,7 @@ vi.mock("./VoiceUserContextMenu", () => ({ default: () => null }));
 
 import { DirectCallContext } from "./directCall";
 import VoiceParticipantGrid from "./VoiceParticipantGrid";
+import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import type { VoiceState } from "../../types";
 
@@ -70,6 +71,7 @@ function tileOf(name: string): HTMLElement {
 beforeEach(() => {
   nativeVoice.current = true;
   cameras.current = [];
+  useRoomCameraStore.setState({ hidden: new Set() });
   // What the unconnected JS room reports on iOS: the lone local participant, with no name.
   roomParticipants.current = [{ identity: "" }];
   useVoiceStore.setState({
@@ -110,6 +112,61 @@ describe("the voice room grid", () => {
       within(tileOf(name)).getByText(name.charAt(0)).classList.contains("speaking");
     expect(speaking("Bob")).toBe(true);
     expect(speaking("Alice")).toBe(false);
+  });
+
+  it("focuses and switches cameras without remounting the videos, then returns to the share strip", () => {
+    nativeVoice.current = false;
+    roomParticipants.current = [{ identity: "alice" }, { identity: "bob" }];
+    cameras.current = roomParticipants.current.map((participant) => ({ participant, publication: { isMuted: false } }));
+    useVoiceStore.setState({ watchingScreenShares: { bob: true } });
+    const { container } = render(<VoiceParticipantGrid />);
+    const [alice, bob] = container.querySelectorAll("video");
+    fireEvent.click(alice);
+    expect(tileOf("Alice")).toContainElement(alice);
+    expect(bob.closest(".voice-participant-compact")).toBeTruthy();
+    fireEvent.click(bob);
+    expect(tileOf("Bob")).toContainElement(bob);
+    fireEvent.keyDown(bob, { key: "Escape" });
+    expect(container.querySelector(".voice-grid-strip")).toContainElement(alice);
+    expect(container.querySelector(".voice-grid-strip")).toContainElement(bob);
+  });
+
+  it("releases the managed video when hidden and clears focus on hide or mute", () => {
+    nativeVoice.current = false;
+    roomParticipants.current = [{ identity: "alice" }];
+    cameras.current = [{ participant: roomParticipants.current[0], publication: { isMuted: false } }];
+    const { container, rerender } = render(<VoiceParticipantGrid />);
+    const toggle = () => act(() => useRoomCameraStore.getState().toggleHidden("alice"));
+    fireEvent.click(screen.getByLabelText("focusCamera"));
+    expect(screen.getByLabelText("exitCameraFocus")).toBeTruthy();
+    toggle();
+    expect(container.querySelector("video")).toBeNull();
+    expect(container.querySelector(".voice-room-grid")).toContainElement(tileOf("Alice"));
+    toggle();
+    expect(container.querySelector("video[data-managed=true]")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("focusCamera"));
+    cameras.current = [{ participant: roomParticipants.current[0], publication: { isMuted: true } }];
+    rerender(<VoiceParticipantGrid />);
+    expect(container.querySelector(".voice-camera-focus")).toBeNull();
+  });
+
+  it("keeps double click reserved for fullscreen", () => {
+    nativeVoice.current = false;
+    roomParticipants.current = [{ identity: "alice" }];
+    cameras.current = [{ participant: roomParticipants.current[0], publication: { isMuted: false } }];
+    const { container } = render(<VoiceParticipantGrid />);
+    const video = container.querySelector("video")!;
+    video.requestFullscreen = vi.fn(async () => {});
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(video, { detail: 1 });
+      fireEvent.doubleClick(video);
+      act(() => vi.advanceTimersByTime(300));
+      expect(video.requestFullscreen).toHaveBeenCalledOnce();
+      expect(container.querySelector(".voice-camera-focus")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("renders visible cameras alongside shares, mirrors only self and keeps the server mute indicator", () => {

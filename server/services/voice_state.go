@@ -416,6 +416,7 @@ func (s *voiceService) takeOverLocked(state *models.VoiceState, req voiceJoinReq
 	state.IsMuted = req.isMuted
 	state.IsDeafened = req.isDeafened
 	state.IsStreaming = false
+	state.IsCameraOn = false
 	state.ShareQuality = ""
 	state.LastActivity = time.Now()
 	delete(s.livekitAbsentSince, state.UserID) // the new app is connecting now
@@ -622,11 +623,14 @@ func (s *voiceService) leaveSharesLocked(state *models.VoiceState, serverID, cha
 	}
 }
 
-// UpdateStateFrom applies an app's own mute, deafen and share to the user's call — only when the call
+// UpdateStateFrom applies an app's own media flags to the user's call — only when the call
 // is that app's: an app that lost it to another reporting its share ended must not end the new one's.
-func (s *voiceService) UpdateStateFrom(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) error {
+func (s *voiceService) UpdateStateFrom(userID, app string, data ws.VoiceStateUpdateRequestData) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	isMuted, isDeafened := data.IsMuted, data.IsDeafened
+	isStreaming, shareQuality := data.IsStreaming, data.ShareQuality
 
 	// A join of this app still waiting on a read lands with these flags, not the request's older ones.
 	if d, waiting := s.deferredJoins[userID]; waiting && sameApp(d.app, app) {
@@ -642,6 +646,17 @@ func (s *voiceService) UpdateStateFrom(userID, app string, isMuted, isDeafened, 
 	state, ok := s.states[userID]
 	if !ok || !sameApp(state.OwnerApp, app) {
 		return nil
+	}
+
+	// This is a presence hint, never a grant. A late report must not follow a
+	// move, a new join in the same channel, or a takeover on another device.
+	if data.IsCameraOn != nil {
+		if app == "" || app != state.OwnerApp || data.JoinID == "" || data.JoinID != state.JoinID || data.ChannelID != state.ChannelID {
+			return nil
+		}
+		if state.IsCameraOn == *data.IsCameraOn && isMuted == nil && isDeafened == nil && isStreaming == nil && shareQuality == nil {
+			return nil
+		}
 	}
 
 	wasStreaming := state.IsStreaming
@@ -663,6 +678,9 @@ func (s *voiceService) UpdateStateFrom(userID, app string, isMuted, isDeafened, 
 	}
 	if isDeafened != nil {
 		state.IsDeafened = *isDeafened
+	}
+	if data.IsCameraOn != nil {
+		state.IsCameraOn = *data.IsCameraOn
 	}
 	if isStreaming != nil {
 		state.IsStreaming = *isStreaming
@@ -708,6 +726,7 @@ func (s *voiceService) stateUpdateBroadcast(state *models.VoiceState) ws.VoiceSt
 		IsMuted:          state.IsMuted,
 		IsDeafened:       state.IsDeafened,
 		IsStreaming:      state.IsStreaming,
+		IsCameraOn:       state.IsCameraOn,
 		ShareQuality:     state.ShareQuality,
 		IsServerMuted:    state.IsServerMuted,
 		IsServerDeafened: state.IsServerDeafened,

@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionState, Track } from "livekit-client";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useToastStore } from "../../stores/toastStore";
 import type { P2PCall } from "../../types";
@@ -52,6 +53,7 @@ async function button() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useVoiceStore.setState({ voiceJoinAcked: false, voiceJoinId: null, _wsSend: null });
   room.state = ConnectionState.Connected;
   participant.permissions = { canPublish: true, canPublishSources: [camera] };
   capture.mockResolvedValue(stream);
@@ -69,6 +71,24 @@ afterEach(() => {
 });
 
 describe("camera publication in a JS room", () => {
+  it("announces publishing and revocation only for the acknowledged channel join", async () => {
+    const send = vi.fn();
+    useVoiceStore.setState({ _wsSend: send, voiceJoinId: "join", voiceJoinAcked: true });
+    const { rerender, unmount } = render(view());
+    const toggle = await button();
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+    const join = { channel_id: "ch", join_id: "join" };
+    await waitFor(() => expect(send).toHaveBeenCalledWith("voice_state_update_request", { ...join, is_camera_on: true }));
+    act(() => useRoomCameraStore.getState().toggleHidden("peer"));
+    participant.permissions.canPublishSources = [mic];
+    rerender(view());
+    expect(send).toHaveBeenLastCalledWith("voice_state_update_request", { ...join, is_camera_on: false });
+    expect(useRoomCameraStore.getState().hidden.has("peer")).toBe(true);
+    unmount();
+    expect(useRoomCameraStore.getState().hidden.size).toBe(0);
+  });
+
   it.each([{ sources: [mic] }, { sources: [] }])("hides the camera for missing or legacy grants ($sources)", async ({ sources }) => {
     participant.permissions.canPublishSources = sources;
     render(view());

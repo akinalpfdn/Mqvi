@@ -1,9 +1,10 @@
 /**
  * VoiceParticipantGrid — Renders all participants in the voice room.
  *
- * Two modes:
+ * Layouts:
  * 1. Full (no screen share): flex-1, participants in centered grid
  * 2. Compact (screen share active): fixed-height strip at bottom
+ * 3. Camera focus: one large tile above the compact participants
  *
  * Participants come from the JS LiveKit room, except in the mobile apps: voice runs in the native room there
  * and the JS room never connects, so it would list one nameless local participant. The server's
@@ -12,10 +13,11 @@
  * Observe camera publications once per grid. Screen shares stay watch-on-demand.
  */
 
-import { useMemo, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Track } from "livekit-client";
 import { useParticipants, useTracks } from "@livekit/components-react";
 import { useTranslation } from "react-i18next";
+import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { isScreenShareIdentity } from "../../utils/constants";
 import { usesNativeVoice } from "../../utils/nativePlugins";
@@ -27,13 +29,18 @@ const NO_STATES: VoiceState[] = [];
 
 type ParticipantLayoutProps = {
   count: number;
+  focused?: string | null;
   renderTiles: (compact: boolean) => ReactNode;
 };
 
 /** The empty message, the compact strip under a screen share, or the full grid. */
-function ParticipantLayout({ count, renderTiles }: ParticipantLayoutProps) {
+function ParticipantLayout({ count, focused, renderTiles }: ParticipantLayoutProps) {
   const { t } = useTranslation("voice");
   const watchingScreenShares = useVoiceStore((s) => s.watchingScreenShares);
+  const focusGrid = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (focused && focusGrid.current) focusGrid.current.scrollTop = 0;
+  }, [focused]);
   const hasScreenShare = Object.values(watchingScreenShares).some(Boolean);
 
   if (count === 0) {
@@ -47,6 +54,8 @@ function ParticipantLayout({ count, renderTiles }: ParticipantLayoutProps) {
     );
   }
 
+  if (focused) return <div ref={focusGrid} className="voice-camera-focus">{renderTiles(true)}</div>;
+
   // Compact strip below screen share
   if (hasScreenShare) {
     return <div className="voice-grid-strip">{renderTiles(true)}</div>;
@@ -58,6 +67,8 @@ function ParticipantLayout({ count, renderTiles }: ParticipantLayoutProps) {
 }
 
 function RoomParticipants() {
+  const [focused, setFocused] = useState<string | null>(null);
+  const hidden = useRoomCameraStore((s) => s.hidden);
   const allParticipants = useParticipants();
   const cameras = useTracks([Track.Source.Camera], { onlySubscribed: false });
   const byIdentity = useMemo(() => new Map(cameras
@@ -71,12 +82,23 @@ function RoomParticipants() {
     [allParticipants]
   );
 
+  // Don't restore focus automatically when a participant republishes.
+  if (focused && (!byIdentity.has(focused) || hidden.has(focused) ||
+    !participants.some((p) => p.identity === focused))) {
+    setFocused(null);
+  }
+
   return (
     <ParticipantLayout
+      focused={focused}
       count={participants.length}
       renderTiles={(compact) =>
         participants.map((participant) => (
-          <VoiceParticipant key={participant.identity} participant={participant} compact={compact}
+          <VoiceParticipant key={participant.identity} participant={participant}
+            compact={compact && focused !== participant.identity}
+            focused={focused === participant.identity}
+            onFocusCamera={() => setFocused(focused === participant.identity ? null : participant.identity)}
+            cameraHidden={!participant.isLocal && hidden.has(participant.identity)}
             camera={byIdentity.get(participant.identity)} />
         ))
       }

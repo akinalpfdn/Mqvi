@@ -179,8 +179,8 @@ func registerHubCallbacks(
 	hub.OnVoiceLeave(func(userID, app, channelID, leaveID, joinID string) {
 		voiceService.LeaveVoice(userID, app, channelID, leaveID, joinID)
 	})
-	hub.OnVoiceStateUpdate(func(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) {
-		if err := voiceService.UpdateStateFrom(userID, app, isMuted, isDeafened, isStreaming, shareQuality); err != nil {
+	hub.OnVoiceStateUpdate(func(userID, app string, data ws.VoiceStateUpdateRequestData) {
+		if err := voiceService.UpdateStateFrom(userID, app, data); err != nil {
 			log.Printf("[voice] state update error user=%s: %v", userID, err)
 		}
 	})

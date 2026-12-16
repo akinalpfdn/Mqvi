@@ -29,6 +29,15 @@ export function IconFriends(props: IconProps) {
 
 /* ─── Audio / Voice ─── */
 
+export function IconCamera(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} {...props}>
+      <rect x="2" y="5" width="14" height="14" rx="3" />
+      <path strokeLinejoin="round" d="M16 10l6-4v12l-6-4" />
+    </svg>
+  );
+}
+
 export function IconSpeaker(props: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} {...props}>

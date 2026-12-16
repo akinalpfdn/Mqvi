@@ -288,6 +288,10 @@ type VoiceStateUpdateRequestData struct {
 	IsMuted    *bool `json:"is_muted,omitempty"`
 	IsDeafened *bool `json:"is_deafened,omitempty"`
 	IsStreaming *bool `json:"is_streaming,omitempty"`
+	// Camera presence is scoped to the owning app's current channel join.
+	IsCameraOn *bool  `json:"is_camera_on,omitempty"`
+	ChannelID  string `json:"channel_id,omitempty"`
+	JoinID     string `json:"join_id,omitempty"`
 	// The quality ceiling chosen for this share. Sent alongside is_streaming.
 	ShareQuality *string `json:"share_quality,omitempty"`
 }
@@ -351,6 +355,7 @@ type VoiceStateUpdateBroadcast struct {
 	IsMuted          bool   `json:"is_muted"`
 	IsDeafened       bool   `json:"is_deafened"`
 	IsStreaming      bool   `json:"is_streaming"`
+	IsCameraOn       bool   `json:"is_camera_on"`
 	ShareQuality     string `json:"share_quality,omitempty"`
 	IsServerMuted    bool   `json:"is_server_muted"`
 	IsServerDeafened bool   `json:"is_server_deafened"`
@@ -400,6 +405,7 @@ type VoiceStateItem struct {
 	IsMuted          bool   `json:"is_muted"`
 	IsDeafened       bool   `json:"is_deafened"`
 	IsStreaming      bool   `json:"is_streaming"`
+	IsCameraOn       bool   `json:"is_camera_on"`
 	ShareQuality     string `json:"share_quality,omitempty"`
 	IsServerMuted    bool   `json:"is_server_muted"`
 	IsServerDeafened bool   `json:"is_server_deafened"`

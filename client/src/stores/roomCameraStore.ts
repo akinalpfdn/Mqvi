@@ -13,7 +13,18 @@ export type RoomCameraControls = {
 export const useRoomCameraStore = create<{
   controls: RoomCameraControls | null;
   denied: boolean;
-}>(() => ({
+  publishingIn: string | null;
+  hidden: ReadonlySet<string>;
+  toggleHidden: (userId: string) => void;
+}>((set) => ({
   controls: null,
   denied: false,
+  publishingIn: null,
+  hidden: new Set<string>(),
+  toggleHidden: (userId) => set((state) => {
+    const hidden = new Set(state.hidden);
+    if (hidden.has(userId)) hidden.delete(userId);
+    else hidden.add(userId);
+    return { hidden };
+  }),
 }));

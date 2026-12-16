@@ -455,7 +455,7 @@ func (c *Client) handleVoiceStateUpdate(event Event) {
 	}
 
 	if c.hub.onVoiceStateUpdate != nil {
-		c.hub.onVoiceStateUpdate(c.userID, c.voiceApp, data.IsMuted, data.IsDeafened, data.IsStreaming, data.ShareQuality)
+		c.hub.onVoiceStateUpdate(c.userID, c.voiceApp, data)
 	}
 }
 

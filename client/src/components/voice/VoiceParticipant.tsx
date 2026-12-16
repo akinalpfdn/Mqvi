@@ -6,18 +6,22 @@
 import { useContext } from "react";
 import { DirectCallContext } from "./directCall";
 import { Track } from "livekit-client";
-import { useIsSpeaking, useParticipantTracks, VideoTrack, type TrackReference } from "@livekit/components-react";
+import { useIsSpeaking, useParticipantTracks, type TrackReference } from "@livekit/components-react";
 import type { Participant } from "livekit-client";
+import CameraVideo from "./CameraVideo";
 import VoiceParticipantTile from "./VoiceParticipantTile";
 
 type VoiceParticipantProps = {
   participant: Participant;
   camera?: TrackReference;
+  cameraHidden: boolean;
+  focused: boolean;
+  onFocusCamera: () => void;
   /** Compact mode for screen share strip */
   compact?: boolean;
 };
 
-function VoiceParticipant({ participant, compact = false, camera }: VoiceParticipantProps) {
+function VoiceParticipant({ participant, compact = false, camera, cameraHidden, focused, onFocusCamera }: VoiceParticipantProps) {
   const rawSpeaking = useIsSpeaking(participant);
   const call = useContext(DirectCallContext);
   const tile = {
@@ -25,10 +29,11 @@ function VoiceParticipant({ participant, compact = false, camera }: VoicePartici
     rawSpeaking,
     fallbackName: participant.name,
     compact,
-    camera: camera && (
-      <VideoTrack trackRef={camera} manageSubscription muted
-        className={participant.isLocal ? "call-camera local" : "call-camera"}
-        onDoubleClick={(event) => void event.currentTarget.requestFullscreen?.().catch(() => {})} />
+    cameraAvailable: !!camera,
+    // Unmounting the managed VideoTrack also releases its remote subscription.
+    camera: camera && !cameraHidden && (
+      <CameraVideo key={camera.publication.trackSid} camera={camera} local={participant.isLocal}
+        focused={focused} onFocusCamera={onFocusCamera} />
     ),
   };
   return call ? <CallParticipant {...tile} /> : <VoiceParticipantTile {...tile} />;

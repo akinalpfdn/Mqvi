@@ -6,6 +6,8 @@
 import { useEffect, useRef, useCallback, useState, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { useRoomCameraStore } from "../../stores/roomCameraStore";
+import { usesNativeVoice } from "../../utils/nativePlugins";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useActiveMembers } from "../../stores/memberStore";
@@ -15,13 +17,14 @@ import { useVoiceModerationStore } from "../../stores/voiceModerationStore";
 import { useServerStore } from "../../stores/serverStore";
 import { hasPermission, Permissions, resolveChannelPermissions } from "../../utils/permissions";
 import Avatar from "../shared/Avatar";
-import { IconSpeaker, IconSpeakerOff, IconSpeakerMuted, IconMic, IconMicMuted, IconHeadphones, IconHeadphonesMuted } from "../shared/Icons";
+import { IconCamera, IconSpeaker, IconSpeakerOff, IconSpeakerMuted, IconMic, IconMicMuted, IconHeadphones, IconHeadphonesMuted } from "../shared/Icons";
 import { layoutSize } from "../../utils/layoutSize";
 
 type VoiceUserContextMenuProps = {
   userId: string;
   username: string;
   allowModeration?: boolean;
+  cameraAvailable?: boolean;
   displayName: string;
   avatarUrl: string;
   position: { x: number; y: number };
@@ -32,6 +35,7 @@ function VoiceUserContextMenu({
   userId,
   username,
   allowModeration = true,
+  cameraAvailable,
   displayName,
   avatarUrl,
   position,
@@ -70,6 +74,10 @@ function VoiceUserContextMenu({
   }, [voiceStates, userId]);
 
   const targetChannelId = targetVoiceState?.channel_id ?? "";
+  const currentChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
+  const cameraHidden = useRoomCameraStore((s) => s.hidden.has(userId));
+  // The tile has the actual publication. The sidebar only has channel presence.
+  const hasCamera = cameraAvailable ?? (targetChannelId === currentChannelId && targetVoiceState?.is_camera_on);
   const channelOverrides = getOverrides(targetChannelId);
 
   // Channel-level effective permissions (Discord algorithm)
@@ -252,6 +260,16 @@ function VoiceUserContextMenu({
           {isLocallyMuted ? <IconSpeakerMuted /> : <IconSpeaker />}
           {isLocallyMuted ? t("localUnmute") : t("localMute")}
         </button>
+
+        {!isSelf && hasCamera && !usesNativeVoice() && (
+          <button className="voice-ctx-item" onClick={() => {
+            useRoomCameraStore.getState().toggleHidden(userId);
+            onClose();
+          }}>
+            <IconCamera />
+            {t(cameraHidden ? "showCamera" : "hideCamera")}
+          </button>
+        )}
 
         {/* Moderation: server mute/deafen by role permission, disconnect/move by channel permission */}
         {hasAnyModPerm && (

@@ -565,6 +565,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
             channel_name: move.channelName ?? own.channel_name,
             server_id: move.serverId ?? own.server_id,
             is_streaming: false,
+            is_camera_on: false,
             is_server_muted: flags.isServerMuted,
             is_server_deafened: flags.isServerDeafened,
           },

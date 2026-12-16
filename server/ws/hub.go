@@ -151,10 +151,10 @@ type VoiceJoinCallback func(join VoiceJoin) (refused bool)
 // and leaveID this leave; all are empty for clients before ownership.
 type VoiceLeaveCallback func(userID, app, channelID, leaveID, joinID string)
 
-// VoiceStateUpdateCallback — user toggled mute/deafen/stream.
+// VoiceStateUpdateCallback — user changed local media state.
 // Nil pointers mean "no change" (partial update).
 // app is the sending app (Client.voiceApp): only the app holding the call may change it.
-type VoiceStateUpdateCallback func(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string)
+type VoiceStateUpdateCallback func(userID, app string, data VoiceStateUpdateRequestData)
 
 // PresenceManualUpdateCallback — user's visible presence changed (a pick, an auto-idle flip, or a
 // connection coming or going). status is what others see; prefStatus is the user's own pick, which only

@@ -1,0 +1,42 @@
+import { useEffect, useRef } from "react";
+import { VideoTrack, type TrackReference } from "@livekit/components-react";
+import { useTranslation } from "react-i18next";
+
+type CameraVideoProps = {
+  camera: TrackReference;
+  local: boolean;
+  focused: boolean;
+  onFocusCamera: () => void;
+};
+
+export default function CameraVideo({ camera, local, focused, onFocusCamera }: CameraVideoProps) {
+  const { t } = useTranslation("voice");
+  const pendingClick = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(pendingClick.current), []);
+
+  const label = t(focused ? "exitCameraFocus" : "focusCamera");
+  return (
+    <button type="button" className="voice-camera-button" title={label} aria-label={label}
+      aria-pressed={focused}
+      onClick={(event) => {
+        // Keep the video under the pointer until a possible double click has completed.
+        window.clearTimeout(pendingClick.current);
+        if (event.detail === 0) onFocusCamera();
+        else if (event.detail === 1) pendingClick.current = window.setTimeout(onFocusCamera, 220);
+      }}
+      onDoubleClick={(event) => {
+        window.clearTimeout(pendingClick.current);
+        const video = event.currentTarget.querySelector("video");
+        if (document.fullscreenElement === video) void document.exitFullscreen?.().catch(() => {});
+        else void video?.requestFullscreen?.().catch(() => {});
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && focused && !document.fullscreenElement) {
+          event.stopPropagation();
+          onFocusCamera();
+        }
+      }}>
+      <VideoTrack trackRef={camera} manageSubscription muted className={local ? "call-camera local" : "call-camera"} />
+    </button>
+  );
+}

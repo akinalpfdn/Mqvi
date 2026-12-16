@@ -1,3 +1,4 @@
+import { announceCamera } from "../../utils/cameraPresence";
 import i18n from "../../i18n";
 import { useToastStore } from "../../stores/toastStore";
 /**
@@ -118,6 +119,8 @@ export async function handleVoiceEvent(
           // is answered with the move or the disconnect, a join that never arrived is applied.
           ctx.sendVoiceJoin(myVoiceChannel, reassertIntent());
         } else {
+          // The socket can recover without a fresh join acknowledgement.
+          announceCamera(!!selfEntry.is_camera_on);
           // An admin's change made while the websocket was down reached no one.
           useVoiceStore.setState({
             isServerMuted: selfEntry.is_server_muted,
@@ -260,6 +263,7 @@ export async function handleVoiceEvent(
       const voice = useVoiceStore.getState();
       voice.acknowledgeVoiceJoin(d.join_id);
       if (d.join_id === voice.voiceJoinId && d.channel_id === voice.currentVoiceChannelId) {
+        announceCamera();
         void refreshVoiceChat(d.channel_id);
       }
       return true;
