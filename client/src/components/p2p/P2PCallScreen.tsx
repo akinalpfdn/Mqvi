@@ -166,7 +166,7 @@ function formatDuration(seconds: number): string {
 function P2PCallScreen() {
   const call = useP2PCallStore((s) => s.activeCall);
   if (usesCallRoom() && call?.status === "active") {
-    return <DirectCallContext.Provider value={call}><VoiceRoom /></DirectCallContext.Provider>;
+    return <DirectCallContext.Provider value={{ ...call, layout: "one-to-one" }}><VoiceRoom /></DirectCallContext.Provider>;
   }
   return <LegacyCallScreen />;
 }

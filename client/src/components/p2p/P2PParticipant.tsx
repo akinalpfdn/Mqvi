@@ -1,5 +1,5 @@
 /**
- * P2PParticipant — one side of a DM voice call: avatar, name and the speaking ring, in the voice
+ * P2PParticipant — one side of a DM voice call: avatar and the speaking ring, in the voice
  * room's participant layout (VoiceParticipantTile). The other party's avatar opens their profile card.
  */
 
@@ -17,7 +17,7 @@ type P2PParticipantProps = {
 
 function P2PParticipant({ name, avatarUrl, isSpeaking, user }: P2PParticipantProps) {
   return (
-    <div className="voice-participant">
+    <div className="voice-participant" role="group" aria-label={name}>
       <UserAvatarButton user={user} label={name}>
         {/* Drawn as the channel tile draws it: filling its circle, which the layout sizes (smaller on phones). */}
         <div className={`voice-participant-avatar${isSpeaking ? " speaking" : ""}`}>
@@ -28,7 +28,6 @@ function P2PParticipant({ name, avatarUrl, isSpeaking, user }: P2PParticipantPro
           )}
         </div>
       </UserAvatarButton>
-      <span className="voice-participant-name">{name}</span>
     </div>
   );
 }

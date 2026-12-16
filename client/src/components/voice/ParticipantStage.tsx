@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { PrivateViewContext } from "./privateView";
 import { useTranslation } from "react-i18next";
 import ScreenShareResizeHandle from "./ScreenShareResizeHandle";
 import SplitLayoutButton from "./SplitLayoutButton";
@@ -22,6 +23,7 @@ type Split = {
 export default function ParticipantStage({ count, cameraPair, focused, watching, children }: Props) {
   const { t } = useTranslation("voice");
   const grid = useRef<HTMLDivElement>(null);
+  const privateView = useContext(PrivateViewContext);
   const [split, setSplit] = useState<Split>({ pair: cameraPair });
   const [tall, setTall] = useState(false);
   if (split.pair !== cameraPair) setSplit({ pair: cameraPair });
@@ -65,7 +67,8 @@ export default function ParticipantStage({ count, cameraPair, focused, watching,
   };
 
   return (
-    <div ref={grid} className={className} data-count={!focused && !watching ? count : undefined}
+    <div ref={grid} className={className} data-count={!focused && !watching && !privateView ? count : undefined}
+      data-private={privateView?.preview ? true : undefined}
       data-split={pairVisible ? direction : undefined} data-reversed={pairVisible && split.reversed || undefined}
       data-resized={pairVisible && split.fraction !== undefined || undefined} style={style}>
       {children}

@@ -18,6 +18,7 @@
  */
 
 import { DirectCallContext, callIdentity } from "./directCall";
+import { PrivateViewContext } from "./privateView";
 import { useState, useCallback, useContext, type ReactNode } from "react";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -63,6 +64,7 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
   );
 
   const call = useContext(DirectCallContext);
+  const privateView = useContext(PrivateViewContext);
   const identity = call ? callIdentity(call, userId) : voiceState;
   const displayName = identity?.display_name || identity?.username || fallbackName || userId;
   const firstLetter = displayName.charAt(0).toUpperCase();
@@ -153,12 +155,15 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
     <>
       <div
         className={compact ? "voice-participant-compact" : "voice-participant"}
+        data-preview={privateView?.preview === userId || undefined}
+        aria-label={privateView ? displayName : undefined}
+        role={privateView ? "group" : undefined}
         onContextMenu={handleContextMenu}
         {...longPressMenu}
       >
         <div className={compact ? "voice-participant-compact-id" : "voice-participant-id"}>
           {avatarSlot}
-          <span className="voice-participant-name">{displayName}</span>
+          {!privateView && <span className="voice-participant-name">{displayName}</span>}
         </div>
         {live}
       </div>

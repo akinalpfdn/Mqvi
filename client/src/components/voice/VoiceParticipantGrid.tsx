@@ -25,23 +25,26 @@ import { isScreenShareIdentity } from "../../utils/constants";
 import { usesNativeVoice } from "../../utils/nativePlugins";
 import type { VoiceState } from "../../types";
 import ParticipantStage from "./ParticipantStage";
+import { PrivateViewContext, usePrivateView } from "./privateView";
 import VoiceParticipant from "./VoiceParticipant";
 import NativeVoiceParticipant from "./NativeVoiceParticipant";
 
 const NO_STATES: VoiceState[] = [];
 
 type ParticipantLayoutProps = {
-  count: number;
+  ids: string[];
   cameraPair?: string;
   focused?: string | null;
   renderTiles: (compact: boolean) => ReactNode;
 };
 
 /** The empty message, the compact strip under a screen share, or the full grid. */
-function ParticipantLayout({ count, cameraPair, focused, renderTiles }: ParticipantLayoutProps) {
+function ParticipantLayout({ ids, cameraPair, focused, renderTiles }: ParticipantLayoutProps) {
   const { t } = useTranslation("voice");
   const watchingScreenShares = useVoiceStore((s) => s.watchingScreenShares);
   const hasScreenShare = Object.values(watchingScreenShares).some(Boolean);
+  const count = ids.length;
+  const view = usePrivateView(ids, !!cameraPair, !!focused || hasScreenShare);
 
   if (count === 0) {
     // Don't show empty message when screen share is active
@@ -55,9 +58,11 @@ function ParticipantLayout({ count, cameraPair, focused, renderTiles }: Particip
   }
 
   return (
-    <ParticipantStage count={count} cameraPair={cameraPair} focused={focused} watching={hasScreenShare}>
-      {renderTiles(!!focused || hasScreenShare)}
-    </ParticipantStage>
+    <PrivateViewContext.Provider value={view}>
+      <ParticipantStage count={count} cameraPair={view ? undefined : cameraPair} focused={focused} watching={hasScreenShare}>
+        {renderTiles(!!focused || hasScreenShare)}
+      </ParticipantStage>
+    </PrivateViewContext.Provider>
   );
 }
 
@@ -86,7 +91,7 @@ function RoomParticipants() {
   return (
     <ParticipantLayout
       focused={focused}
-      count={participants.length}
+      ids={participants.map((p) => p.identity)}
       cameraPair={participants.length === 2 && participants.every((p) =>
         byIdentity.has(p.identity) && (p.isLocal || !hidden.has(p.identity)))
         ? JSON.stringify(participants.map((p) => p.identity)) : undefined}
@@ -121,7 +126,7 @@ function NativeParticipants() {
 
   return (
     <ParticipantLayout
-      count={ids.length}
+      ids={ids}
       cameraPair={ids.length === 2 && ids.every((id) => native?.cameras.includes(id) && !hidden.has(id))
         ? JSON.stringify(ids) : undefined}
       focused={focused}

@@ -49,7 +49,7 @@ import { DirectCallContext } from "./directCall";
 import VoiceParticipantGrid from "./VoiceParticipantGrid";
 import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useVoiceStore } from "../../stores/voiceStore";
-import type { VoiceState } from "../../types";
+import type { P2PCall, VoiceState } from "../../types";
 
 function state(userId: string, displayName: string): VoiceState {
   return {
@@ -73,7 +73,7 @@ function tileOf(name: string): HTMLElement {
 beforeEach(() => {
   nativeVoice.current = true;
   cameras.current = [];
-  useRoomCameraStore.setState({ hidden: new Set() });
+  useRoomCameraStore.setState({ hidden: new Set(), native: null });
   // What the unconnected JS room reports on iOS: the lone local participant, with no name.
   roomParticipants.current = [{ identity: "" }];
   useVoiceStore.setState({
@@ -81,7 +81,78 @@ beforeEach(() => {
     voiceStates: { ch: [state("alice", "Alice"), state("bob", "Bob")] },
     activeSpeakers: {},
     watchingScreenShares: {},
+    screenShareViewers: {},
+    nativeScreenShares: [],
   });
+});
+
+const privateCall: P2PCall = {
+  id: "dm", status: "active", call_type: "video", created_at: "",
+  caller_id: "peer", caller_username: "peer", caller_display_name: "Peer", caller_avatar: null,
+  receiver_id: "me", receiver_username: "me", receiver_display_name: "Me", receiver_avatar: null,
+};
+
+it.each([false, true])("keeps the peer large in a private call and swaps only on tap (native=%s)", (native) => {
+  nativeVoice.current = native;
+  roomParticipants.current = [{ identity: "peer" }, { identity: "me", isLocal: true }];
+  cameras.current = roomParticipants.current.map((participant) => ({ participant, publication: { isMuted: false } }));
+  useRoomCameraStore.setState({ native: {
+    generation: 1, localId: "me", front: true, allowed: true, cameras: ["me", "peer"],
+    muted: [], reconnecting: false, ratios: { me: 9 / 16, peer: 16 / 9 },
+  } });
+  const { container } = render(
+    <DirectCallContext.Provider value={{ ...privateCall, layout: "one-to-one" }}>
+      <VoiceParticipantGrid />
+    </DirectCallContext.Provider>
+  );
+  const grid = container.querySelector(".voice-room-grid")!;
+  const self = screen.getByRole("group", { name: "Me" });
+  const peer = screen.getByRole("group", { name: "Peer" });
+  expect(grid.querySelector(".voice-participant-name")).toBeNull();
+  expect(screen.queryByTitle("toggleLayout")).toBeNull();
+  expect(self).toHaveAttribute("data-preview");
+  expect(peer).not.toHaveAttribute("data-preview");
+  const selfFeed = self.querySelector(".call-camera");
+  const peerFeed = peer.querySelector(".call-camera");
+  const preview = within(self).getByRole("button", { name: "swapCameras" });
+  preview.setPointerCapture = vi.fn();
+  fireEvent.pointerDown(preview, { pointerId: 1, button: 0, clientX: 100, clientY: 100 });
+  fireEvent.pointerMove(preview, { pointerId: 1, clientX: 130, clientY: 140 });
+  fireEvent.lostPointerCapture(preview, { pointerId: 1 });
+  fireEvent.click(preview, { detail: 1 });
+  expect(self).toHaveAttribute("data-preview");
+  expect(grid).toHaveStyle("--pip-x: 30px");
+  fireEvent.pointerDown(preview, { pointerId: 2, button: 0 });
+  fireEvent.click(preview, { detail: 1 });
+  expect(peer).toHaveAttribute("data-preview");
+  expect(self).not.toHaveAttribute("data-preview");
+  expect(self.querySelector(".call-camera")).toBe(selfFeed);
+  expect(peer.querySelector(".call-camera")).toBe(peerFeed);
+  act(() => useVoiceStore.setState({ watchingScreenShares: { peer: true } }));
+  expect(container.querySelector(".voice-grid-strip [data-preview]")).toBeNull();
+  act(() => useVoiceStore.setState({ watchingScreenShares: {} }));
+  expect(peer).toHaveAttribute("data-preview");
+  act(() => useRoomCameraStore.getState().toggleHidden("peer"));
+  expect(screen.queryByTitle("swapCameras")).toBeNull();
+  act(() => useRoomCameraStore.getState().toggleHidden("peer"));
+  expect(self).toHaveAttribute("data-preview");
+});
+
+it("requires explicit 1:1 layout and matching identities even when only two cameras are visible", () => {
+  nativeVoice.current = false;
+  roomParticipants.current = [{ identity: "me", isLocal: true }, { identity: "peer" }];
+  cameras.current = roomParticipants.current.map((participant) => ({ participant, publication: { isMuted: false } }));
+  const { container, rerender } = render(
+    <DirectCallContext.Provider value={privateCall}><VoiceParticipantGrid /></DirectCallContext.Provider>
+  );
+  expect(screen.getByTitle("toggleLayout")).toBeTruthy();
+  rerender(
+    <DirectCallContext.Provider value={{ ...privateCall, layout: "one-to-one", caller_id: "other" }}>
+      <VoiceParticipantGrid />
+    </DirectCallContext.Provider>
+  );
+  expect(container.querySelector("[data-private]")).toBeNull();
+  expect(screen.getByTitle("toggleLayout")).toBeTruthy();
 });
 
 describe("the voice room grid", () => {

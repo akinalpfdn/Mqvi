@@ -2,7 +2,7 @@ import { createContext } from "react";
 import type { P2PCall } from "../../types";
 
 /** Only the DM tab provides this. Channel tabs can remain mounted next to it. */
-export const DirectCallContext = createContext<P2PCall | null>(null);
+export const DirectCallContext = createContext<(P2PCall & { layout?: "one-to-one" }) | null>(null);
 
 export function callIdentity(call: P2PCall, userId: string) {
   if (userId === call.caller_id) {

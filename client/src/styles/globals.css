@@ -2807,6 +2807,28 @@ dialog.desktop-update {
 .camera-picker select { position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer; }
 .voice-room-grid:not(.crowded):has(.call-camera) { align-content:safe center;align-items:center; }
 .voice-room-grid .voice-participant:has(.call-camera) { min-width:0;max-width:100%; }
+/* Private calls keep both live tracks mounted. The preview position belongs to
+   the stage so swapping a portrait and a landscape feed keeps it in bounds. */
+.voice-room-grid[data-private]:has(.call-camera) {
+  position:relative;container-type:size;isolation:isolate;overflow:hidden;padding:0;
+  --camera-width:calc(100cqw - 16px);--camera-height:calc(100cqh - 16px);
+}
+.voice-room-grid[data-private]:has(.call-camera) > .voice-participant {
+  width:auto;padding:0;min-width:0;gap:4px;
+}
+.voice-room-grid[data-private] > .voice-participant:has(.vp-live) {
+  --camera-height:calc(100cqh - 64px);
+}
+.voice-room-grid[data-private]:has(.call-camera) > [data-preview] {
+  position:absolute;top:0;left:0;z-index:1;
+  --camera-width:min(38cqw,220px);--camera-height:min(32cqh,160px);
+  translate:clamp(8px,var(--pip-x,100cqw),100cqw - 100% - 8px)
+            clamp(8px,var(--pip-y,100cqh),100cqh - 100% - 8px);
+}
+.voice-room-grid[data-private] > [data-preview] .voice-camera-button {
+  touch-action:none;user-select:none;box-shadow:0 4px 16px rgba(0,0,0,.32);
+}
+.voice-room-grid[data-private]:has(.call-camera) > [data-preview] .user-avatar-btn { display:none; }
 /* Two cameras share the room left by the sidebars. Start at the same height and
    shrink in proportion to the video widths instead of wrapping the second feed. */
 .voice-room-content:has(> .voice-room-grid[data-count="2"]:not([data-split]) .call-camera) { container: camera-room / size; }

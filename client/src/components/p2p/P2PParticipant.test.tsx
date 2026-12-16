@@ -6,7 +6,8 @@ describe("P2PParticipant", () => {
   it("should show the speaking ring while the person speaks", () => {
     const { container } = render(<P2PParticipant name="Ali" isSpeaking />);
 
-    expect(screen.getByText("Ali")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Ali" })).toBeInTheDocument();
+    expect(screen.queryByText("Ali")).not.toBeInTheDocument();
     expect(container.querySelector(".voice-participant-avatar")).toHaveClass("speaking");
   });
 

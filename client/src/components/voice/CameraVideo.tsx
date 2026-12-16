@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cameraGeometry } from "./cameraGeometry";
+import { useCameraPreview } from "./privateView";
 import { VideoTrack, type TrackReference } from "@livekit/components-react";
 import { useTranslation } from "react-i18next";
 
@@ -29,6 +30,7 @@ export default function CameraVideo({ camera, local, focused, onFocusCamera }: C
   }, []);
 
   const label = t(focused ? "exitCameraFocus" : "focusCamera");
+  const preview = useCameraPreview(camera.participant.identity, onFocusCamera);
   return (
     <button type="button" className="voice-camera-button" title={label} aria-label={label}
       aria-pressed={focused} style={cameraGeometry(ratio)}
@@ -49,7 +51,8 @@ export default function CameraVideo({ camera, local, focused, onFocusCamera }: C
           event.stopPropagation();
           onFocusCamera();
         }
-      }}>
+      }}
+      {...preview}>
       <VideoTrack ref={videoRef} trackRef={camera} manageSubscription muted className={local ? "call-camera local" : "call-camera"} />
     </button>
   );
