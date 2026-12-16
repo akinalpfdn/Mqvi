@@ -110,7 +110,7 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		DownloadPrompt:    handlers.NewDownloadPromptHandler(repos.User),
 		Guide:             handlers.NewGuideHandler(svcs.Guide),
 		Feedback:          handlers.NewFeedbackHandler(svcs.Feedback, svcs.FeedbackUpload, svcs.Storage, svcs.SettingsBadge, cfg.Upload.MaxSize, limiters.Feedback, svcs.AppLog, urlSigner),
-		Soundboard:        handlers.NewSoundboardHandler(svcs.Soundboard, svcs.Storage, cfg.Upload.MaxSize, urlSigner),
+		Soundboard:        handlers.NewSoundboardHandler(svcs.Soundboard, svcs.Storage, cfg.Upload.MaxSize, urlSigner, limiters.CallSound),
 		Storage:           handlers.NewStorageHandler(svcs.Storage),
 		LiveKitWebhook:    handlers.NewLiveKitWebhookHandler(repos.LiveKit, encryptionKey, svcs.AppLog, svcs.Voice, svcs.Voice),
 		VoiceMessage:      handlers.NewVoiceMessageHandler(svcs.VoiceMessage, svcs.UploadPipeline, limiters.Message, cfg.Upload.MaxSize),

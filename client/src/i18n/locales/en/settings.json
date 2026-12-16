@@ -112,7 +112,7 @@
   "permApproveMembers": "Approve Members",
   "permApproveMembersDesc": "Review and approve or reject requests to join an approval-required server",
   "permUseSoundboard": "Use Soundboard",
-  "permUseSoundboardDesc": "Play sounds from the soundboard in voice channels",
+  "permUseSoundboardDesc": "Play sounds from the soundboard in voice channels and DM calls",
   "permManageSoundboard": "Manage Soundboard",
   "permManageSoundboardDesc": "Add, edit, and delete sounds in the soundboard",
   "inviteExpiry": "Expire After",

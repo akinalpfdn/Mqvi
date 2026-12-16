@@ -1,11 +1,12 @@
 /**
  * The DM call's row is the voice room's row: the same controls in the same look, minus what a DM
- * call cannot do (soundboard, mic picker mid-call, share quality). Its chat button opens the DM.
+ * call cannot do (mic picker mid-call, share quality). Its chat button opens the DM.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 
-vi.mock("../../hooks/useMediaQuery", () => ({ useIsMobile: () => false, useIsTouch: () => false, useMediaQuery: () => false }));
+let phone = false;
+vi.mock("../../hooks/useMediaQuery", () => ({ useIsMobile: () => phone, useIsTouch: () => false, useMediaQuery: () => false }));
 
 import "../../i18n";
 import P2PCallControls from "./P2PCallControls";
@@ -31,6 +32,7 @@ const call: P2PCall = {
 };
 
 beforeEach(() => {
+  phone = false;
   // Only the id is read here.
   useAuthStore.setState({ user: { id: "me" } as User });
   useP2PCallStore.setState({ activeCall: call, isMuted: false, isDeafened: false, isScreenSharing: false, isNativeVideo: false });
@@ -49,10 +51,17 @@ describe("the DM call's row", () => {
     const { container } = render(<P2PCallControls />);
 
     expect(container.querySelector(".vcb .vcb-inner.p2p-controls")).not.toBeNull();
-    for (const name of ["Mute", "Deafen", "Screen Share", "Open chat", "End Call"]) {
+    for (const name of ["Mute", "Deafen", "Screen Share", "Open chat", "Soundboard", "End Call"]) {
       expect(screen.getByRole("button", { name })).toHaveClass("p2p-ctrl-btn");
     }
-    expect(screen.queryByRole("button", { name: "Soundboard" })).not.toBeInTheDocument();
+  });
+
+  it("offers soundboard under More on phones without unsupported media options", () => {
+    phone = true;
+    render(<P2PCallControls />);
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+    expect(screen.getByRole("button", { name: "Soundboard" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Screen share options" })).not.toBeInTheDocument();
   });
 
   it("should mute and deafen the call", () => {

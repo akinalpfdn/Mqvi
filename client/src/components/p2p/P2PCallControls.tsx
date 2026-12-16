@@ -1,13 +1,7 @@
-/**
- * P2PCallControls — the DM call's row, built from the voice room's controls in their room look so
- * the two rows read the same: mic, deafen (with the output picker), camera, screen share, chat,
- * hang up.
- *
- * What a DM call cannot do is left out rather than shown dead: the soundboard plays into a voice
- * channel's room, the microphone is chosen when the call starts (so no mic picker mid-call), and a
- * screen share has no quality options. `minimal` (ringing) shows hang up alone.
- */
-
+/** Native DM calls keep their own media controls until the LiveKit cutover.
+ * Ringing calls only expose hang up. */
+import MoreControl from "../voice/controls/MoreControl";
+import SoundboardControl from "../voice/controls/SoundboardControl";
 import MediaToggleIcon from "../voice/controls/MediaToggleIcon";
 import { useTranslation } from "react-i18next";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
@@ -113,7 +107,9 @@ function P2PCallControls({ minimal = false }: P2PCallControlsProps) {
               </button>
             )}
 
+            {activeCall?.status === "active" && !isMobile && <SoundboardControl variant="room" />}
             {dmChannel && <ChatControl variant="room" isOpen={false} onToggle={openChat} label={t("openChat")} />}
+            {activeCall?.status === "active" && isMobile && <MoreControl variant="room" nativeCall />}
           </>
         )}
 

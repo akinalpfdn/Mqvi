@@ -147,19 +147,21 @@ type ChannelPermissionResolver interface {
 type SoundboardService interface {
 	List(ctx context.Context, serverID string) ([]models.SoundboardSound, error)
 	// ListForUser returns the sounds of every server the user is in, so the panel can offer them
-	// all at once. What may be PLAYED is decided per-channel at play time, not here.
+	// all at once. Playback always rechecks the relevant target permissions.
 	ListForUser(ctx context.Context, userID string) ([]models.SoundboardSound, error)
 	Get(ctx context.Context, id string) (*models.SoundboardSound, error)
 	Create(ctx context.Context, serverID, userID string, req *models.CreateSoundboardSoundRequest, file multipart.File, header *multipart.FileHeader, durationMs int) (*models.SoundboardSound, error)
 	Update(ctx context.Context, serverID string, id string, req *models.UpdateSoundboardSoundRequest) (*models.SoundboardSound, error)
 	Delete(ctx context.Context, serverID string, id string) error
 	Play(ctx context.Context, serverID, soundID, userID, username string) error
+	PlayInCall(ctx context.Context, request CallSoundRequest) error
 }
 
 type soundboardService struct {
 	repo           repository.SoundboardRepository
 	userRepo       repository.UserRepository
-	hub            ws.Broadcaster
+	hub            SoundboardHub
+	calls          CallSoundRouter
 	voice          VoiceStateGetter
 	channelPerms   ChannelPermissionResolver
 	pipeline       UploadPipeline
@@ -171,7 +173,8 @@ type soundboardService struct {
 func NewSoundboardService(
 	repo repository.SoundboardRepository,
 	userRepo repository.UserRepository,
-	hub ws.Broadcaster,
+	hub SoundboardHub,
+	calls CallSoundRouter,
 	voice VoiceStateGetter,
 	channelPerms ChannelPermissionResolver,
 	pipeline UploadPipeline,
@@ -183,6 +186,7 @@ func NewSoundboardService(
 		repo:           repo,
 		userRepo:       userRepo,
 		hub:            hub,
+		calls:          calls,
 		voice:          voice,
 		channelPerms:   channelPerms,
 		pipeline:       pipeline,

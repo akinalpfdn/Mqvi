@@ -8,7 +8,9 @@
 
 import { useEffect, useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { useSoundboardStore } from "../../stores/soundboardStore";
+import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { useToastStore } from "../../stores/toastStore";
+import { activeSoundCall, useSoundboardStore } from "../../stores/soundboardStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useActiveMembers } from "../../stores/memberStore";
@@ -20,7 +22,10 @@ import LoadingIndicator from "../shared/LoadingIndicator";
 
 function SoundboardPanel() {
   const { t } = useTranslation("soundboard");
-  const sounds = useSoundboardStore((s) => s.sounds);
+  const catalog = useSoundboardStore((s) => s.sounds);
+  const callId = useP2PCallStore(activeSoundCall);
+  const sounds = useMemo(() => callId ? catalog.filter((s) => s.can_use_in_call) : catalog, [catalog, callId]);
+  const loadFailed = useSoundboardStore((s) => s.loadFailed);
   const isLoading = useSoundboardStore((s) => s.isLoading);
   const playingSound = useSoundboardStore((s) => s.playingSound);
   const playSound = useSoundboardStore((s) => s.playSound);
@@ -31,6 +36,7 @@ function SoundboardPanel() {
   const setVolume = useSoundboardStore((s) => s.setVolume);
   const toggleMuted = useSoundboardStore((s) => s.toggleMuted);
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
+  const canPlay = !!(callId || currentVoiceChannelId);
   const serverId = useServerStore((s) => s.activeServerId);
   const servers = useServerStore((s) => s.servers);
   const members = useActiveMembers();
@@ -43,15 +49,16 @@ function SoundboardPanel() {
   // the server on screen is open, the rest are folded away.
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
 
+  const defaultGroup = callId && !sounds.some((s) => s.server_id === serverId) ? sounds[0]?.server_id : serverId;
   const isSearching = search.trim().length > 0;
   // A collapsed section would hide its own matches, so a search opens everything it hits.
-  const isExpanded = (id: string) => isSearching || (toggled[id] ?? id === serverId);
+  const isExpanded = (id: string) => isSearching || (toggled[id] ?? id === defaultGroup);
   const toggleGroup = (id: string) =>
-    setToggled((prev) => ({ ...prev, [id]: !(prev[id] ?? id === serverId) }));
+    setToggled((prev) => ({ ...prev, [id]: !(prev[id] ?? id === defaultGroup) }));
 
   const currentMember = members.find((m) => m.id === userId);
   const perms = currentMember?.effective_permissions ?? 0;
-  const canManage = hasPermission(perms, Permissions.ManageSoundboard);
+  const canManage = !callId && hasPermission(perms, Permissions.ManageSoundboard);
 
   const filtered = useMemo(() => {
     if (!search.trim()) return sounds;
@@ -82,12 +89,12 @@ function SoundboardPanel() {
   }, [filtered, servers, serverId]);
 
   useEffect(() => {
-    fetchSounds();
-  }, [fetchSounds]);
+    void fetchSounds();
+  }, [fetchSounds, callId]);
 
-  const handlePlay = (soundId: string) => {
-    if (!currentVoiceChannelId) return;
-    playSound(soundId);
+  const handlePlay = async (soundId: string) => {
+    const failure = await playSound(soundId, callId);
+    if (failure) useToastStore.getState().addToast("error", t(failure));
   };
 
   // Only ever the active server's sounds — see canManage below.
@@ -104,7 +111,7 @@ function SoundboardPanel() {
     }
   };
 
-  if (showUpload) {
+  if (showUpload && canManage) {
     return (
       <div className="sb-panel">
         <SoundUploadForm onClose={() => setShowUpload(false)} />
@@ -168,10 +175,15 @@ function SoundboardPanel() {
       {/* Grid */}
       {isLoading ? (
         <div className="sb-loading"><LoadingIndicator /></div>
+      ) : loadFailed ? (
+        <div className="sb-empty">
+          <p role="alert" className="sb-empty-title">{t("loadFailed")}</p>
+          <button type="button" className="sb-group-header" onClick={() => void fetchSounds()}>{t("retry")}</button>
+        </div>
       ) : sounds.length === 0 ? (
         <div className="sb-empty">
           <p className="sb-empty-title">{t("noSounds")}</p>
-          <p className="sb-empty-desc">{t("noSoundsDesc")}</p>
+          <p className="sb-empty-desc">{t(callId ? "noCallSounds" : "noSoundsDesc")}</p>
         </div>
       ) : filtered.length === 0 ? (
         <div className="sb-empty">
@@ -213,10 +225,10 @@ function SoundboardPanel() {
                 return (
                   <button
                     key={sound.id}
-                    className={`sb-sound-btn${isPlaying ? " playing" : ""}${!currentVoiceChannelId ? " disabled" : ""}`}
+                    className={`sb-sound-btn${isPlaying ? " playing" : ""}${!canPlay ? " disabled" : ""}`}
                     onClick={() => handlePlay(sound.id)}
-                    disabled={!currentVoiceChannelId}
-                    title={!currentVoiceChannelId ? t("mustBeInVoice") : sound.name}
+                    disabled={!canPlay}
+                    title={!canPlay ? t("mustBeInVoice") : sound.name}
                   >
                     <span className="sb-sound-emoji">{sound.emoji ?? "🔊"}</span>
                     <span className="sb-sound-name">{sound.name}</span>

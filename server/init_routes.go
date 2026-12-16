@@ -458,6 +458,8 @@ func initRoutes(
 	// check. PermUseSoundboard belongs to the voice channel the sound will be PLAYED into —
 	// which routinely belongs to a different server — so the service resolves it there.
 	mux.Handle("POST /api/servers/{serverId}/soundboard/sounds/{soundId}/play", authServer(h.Soundboard.Play))
+	// Keep the call target explicit, even on a rolling upgrade to a server that only knows /play.
+	mux.Handle("POST /api/servers/{serverId}/soundboard/sounds/{soundId}/calls/{callId}", authServerPermLoad(h.Soundboard.PlayInCall))
 
 	// WebSocket
 	mux.HandleFunc("GET /ws", h.WS.HandleConnection)

@@ -209,7 +209,7 @@ function UserBar({
 
           <div className="ub-voice-btns">
             <ScreenShareControl variant="userBar" onToggleScreenShare={onToggleScreenShare} tourId="voice-share" />
-            {!isCall && <SoundboardControl variant="userBar" tourId="voice-soundboard" />}
+            <SoundboardControl variant="userBar" tourId="voice-soundboard" />
             <EndCallControl variant="userBar" onDisconnect={isCall ? () => useP2PCallStore.getState().endCall() : onDisconnect} tourId="voice-disconnect" />
           </div>
         </div>

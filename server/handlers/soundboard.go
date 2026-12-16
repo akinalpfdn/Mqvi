@@ -8,7 +8,9 @@ import (
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
 	"github.com/akinalp/mqvi/pkg/ctxkeys"
+	"github.com/akinalp/mqvi/pkg/ratelimit"
 	"github.com/akinalp/mqvi/services"
+	"github.com/google/uuid"
 )
 
 type SoundboardHandler struct {
@@ -16,10 +18,11 @@ type SoundboardHandler struct {
 	storageService services.StorageService
 	maxUpload      int64
 	urlSigner      services.FileURLSigner
+	callLimiter    *ratelimit.MessageRateLimiter
 }
 
-func NewSoundboardHandler(service services.SoundboardService, storageService services.StorageService, maxUpload int64, urlSigner services.FileURLSigner) *SoundboardHandler {
-	return &SoundboardHandler{service: service, storageService: storageService, maxUpload: maxUpload, urlSigner: urlSigner}
+func NewSoundboardHandler(service services.SoundboardService, storageService services.StorageService, maxUpload int64, urlSigner services.FileURLSigner, callLimiter *ratelimit.MessageRateLimiter) *SoundboardHandler {
+	return &SoundboardHandler{service: service, storageService: storageService, maxUpload: maxUpload, urlSigner: urlSigner, callLimiter: callLimiter}
 }
 
 // List returns all sounds for a server.
@@ -179,6 +182,39 @@ func (h *SoundboardHandler) Play(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.service.Play(r.Context(), serverID, soundID, user.ID, user.Username); err != nil {
+		pkg.Error(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *SoundboardHandler) PlayInCall(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	user, _ := ctx.Value(ctxkeys.User).(*models.User)
+	sid, _ := ctx.Value(ctxkeys.AuthSessionID).(string)
+	if user == nil || sid == "" {
+		pkg.Error(w, pkg.ErrUnauthorized)
+		return
+	}
+	serverID, _ := ctx.Value(ctxkeys.ServerID).(string)
+	perms, _ := ctx.Value(ctxkeys.Permissions).(models.Permission)
+	callID, soundID := r.PathValue("callId"), r.PathValue("soundId")
+	app := r.URL.Query().Get("instance_id")
+	parsed, err := uuid.Parse(callID)
+	if err != nil || parsed.String() != callID || app == "" || len(app) > models.MaxInstanceIDLength || serverID == "" || soundID == "" {
+		pkg.Error(w, pkg.ErrBadRequest)
+		return
+	}
+	if !h.callLimiter.Allow(user.ID) {
+		w.Header().Set("Retry-After", strconv.Itoa(h.callLimiter.CooldownSeconds(user.ID)))
+		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many soundboard requests")
+		return
+	}
+	err = h.service.PlayInCall(ctx, services.CallSoundRequest{
+		ServerID: serverID, SoundID: soundID, Permissions: perms, UserID: user.ID, Username: user.Username,
+		CallID: callID, InstanceID: app, AuthSessionID: sid,
+	})
+	if err != nil {
 		pkg.Error(w, err)
 		return
 	}

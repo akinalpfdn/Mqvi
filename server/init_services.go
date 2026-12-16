@@ -90,6 +90,7 @@ type RateLimiters struct {
 	// User + server reports: each one emails every platform admin.
 	Report    *ratelimit.MessageRateLimiter
 	CallMedia *ratelimit.MessageRateLimiter
+	CallSound *ratelimit.MessageRateLimiter
 	ICE       *ratelimit.MessageRateLimiter
 	// Keyed call hang-ups, per IP: the route has no session to limit by.
 	Hangup *ratelimit.MessageRateLimiter
@@ -136,6 +137,7 @@ type RateLimiters struct {
 type serviceHub interface {
 	ws.EventPublisher
 	services.CallSessionReader
+	services.SoundboardHub
 }
 
 // initServices creates all services. Order matters:
@@ -322,7 +324,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	})
 	feedbackUploadService := services.NewFeedbackUploadService(repos.Feedback, uploadPipeline, cfg.Upload.MaxSize)
 	soundboardService := services.NewSoundboardService(
-		repos.Soundboard, repos.User, hub, voiceService, channelPermService,
+		repos.Soundboard, repos.User, hub, p2pCallService, voiceService, channelPermService,
 		uploadPipeline, cfg.Upload.MaxSize, urlSigner, storageService,
 	)
 	metricsCollector := services.NewMetricsCollector(
@@ -453,6 +455,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		ResetPwd:        resetPwdLimiter,
 		Feedback:        feedbackLimiter,
 		Report:          reportLimiter,
+		CallSound:       ratelimit.NewMessageRateLimiter(5, 5*time.Second, 5*time.Second),
 		CallMedia:       ratelimit.NewMessageRateLimiter(30, time.Minute, 30*time.Second),
 		ICE:             iceLimiter,
 		Hangup:          hangupLimiter,

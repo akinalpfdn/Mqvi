@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { handleBack } from "../../utils/backStack";
+import { DirectCallContext } from "./directCall";
 import VoiceControlBar from "./VoiceControlBar";
 import { useControlBarFloats } from "../../hooks/useControlBarFloats";
 import UserBar from "../layout/UserBar";
@@ -78,6 +79,7 @@ beforeEach(() => {
   useAuthStore.setState({ user: { id: "alice", username: "alice" } as User });
   useVoiceStore.setState({
     currentVoiceChannelId: "vc",
+    voiceTarget: { kind: "channel", channelId: "vc", serverId: "s" },
     isServerMuted: false,
     isServerDeafened: false,
     isMuted: false,
@@ -120,6 +122,23 @@ describe("the voice room control bar", () => {
     renderRoomAndSidebar();
 
     expect(screen.getAllByRole("button", { name: "Unmute" })).toHaveLength(2);
+  });
+
+  it("offers the soundboard in the LiveKit DM row and the ongoing call bar", () => {
+    const call = { id: "c", status: "active", call_type: "voice" } as P2PCall;
+    useP2PCallStore.setState({ activeCall: call });
+    useVoiceStore.setState({ voiceTarget: { kind: "call", callId: call.id }, currentVoiceChannelId: null });
+    const actions = voiceActions();
+    render(
+      <VoiceActionsProvider value={actions}>
+        <UserBar onToggleMute={actions.toggleMute} onToggleDeafen={actions.toggleDeafen}
+          onToggleScreenShare={actions.toggleScreenShare} onDisconnect={actions.leaveVoice} />
+        <DirectCallContext.Provider value={call}><RoomBar /></DirectCallContext.Provider>
+      </VoiceActionsProvider>
+    );
+    expect(screen.getAllByRole("button", { name: "Soundboard" })).toHaveLength(2);
+    fireEvent.click(within(bar()).getByRole("button", { name: "Soundboard" }));
+    expect(screen.getByTestId("soundboard-panel")).toBeInTheDocument();
   });
 
   it("should leave the channel from the room", () => {

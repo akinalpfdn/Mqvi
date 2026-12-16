@@ -1,4 +1,9 @@
 {
+  "noCallSounds": "Only sounds from servers where you can use the soundboard are available in calls.",
+  "loadFailed": "Could not load sounds.",
+  "retry": "Try again",
+  "playFailed": "Could not play the sound.",
+  "rateLimited": "Wait a few seconds before playing another sound.",
   "startTime": "Start (s)",
   "endTime": "End (s)",
   "soundboard": "Soundboard",

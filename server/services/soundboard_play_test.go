@@ -15,8 +15,9 @@ import (
 
 type sbHub struct {
 	fakeHub
-	mu   sync.Mutex
-	sent []ws.Event
+	mu      sync.Mutex
+	sent    []ws.Event
+	sockets []socketSound
 }
 
 func (h *sbHub) BroadcastToUsers(_ []string, e ws.Event) {
@@ -56,8 +57,8 @@ func (r *sbRepo) ListForUser(context.Context, string) ([]models.SoundboardSound,
 	return nil, nil
 }
 func (r *sbRepo) Update(context.Context, *models.SoundboardSound) error { return nil }
-func (r *sbRepo) Delete(context.Context, string) error                 { return nil }
-func (r *sbRepo) CountByServer(context.Context, string) (int, error)   { return 0, nil }
+func (r *sbRepo) Delete(context.Context, string) error                  { return nil }
+func (r *sbRepo) CountByServer(context.Context, string) (int, error)    { return 0, nil }
 
 type sbVoice struct{ state *models.VoiceState }
 
@@ -209,5 +210,70 @@ func TestPlay_RejectsASoundThatIsNotInTheNamedServer(t *testing.T) {
 	}
 	if hub.plays() != 0 {
 		t.Fatal("a sound was played through a server it does not belong to")
+	}
+}
+
+type socketSound struct {
+	user, socket string
+	event        ws.Event
+}
+
+func (h *sbHub) SendToSocket(user, socket string, event ws.Event) {
+	h.sockets = append(h.sockets, socketSound{user, socket, event})
+}
+
+func TestSoundboardCallPlayback(t *testing.T) {
+	for _, tc := range []struct {
+		name, user, app, sid, server string
+		perm                         models.Permission
+		allow                        bool
+	}{
+		{"caller", "caller", "app1", "a", "server-A", models.PermUseSoundboard, true},
+		{"admin receiver", "rcv", "app2", "b", "server-A", models.PermAdmin, true},
+		{"no permission", "caller", "app1", "a", "server-A", models.PermSpeak, false},
+		{"foreign sound", "caller", "app1", "a", "server-B", models.PermAdmin, false},
+		{"outside call", "third", "app1", "a", "server-A", models.PermAdmin, false},
+		{"other tab", "caller", "app2", "a", "server-A", models.PermAdmin, false},
+		{"other login", "caller", "app1", "b", "server-A", models.PermAdmin, false},
+		{"ringing", "caller", "app1", "a", "server-A", models.PermAdmin, false},
+		{"ended", "caller", "app1", "a", "server-A", models.PermAdmin, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, h := sbService(map[string]models.Permission{"chan-B": models.PermAdmin}, true)
+			calls, _ := mediaFixture()
+			s.calls = calls
+			s.repo = &sbRepo{sound: &models.SoundboardSound{ID: "snd", ServerID: "server-A", FileURL: "/clip.wav"}}
+			switch tc.name {
+			case "ringing":
+				calls.activeCalls["x"].Status = models.P2PCallStatusRinging
+			case "ended":
+				delete(calls.activeCalls, "x")
+			}
+			err := s.PlayInCall(t.Context(), CallSoundRequest{
+				ServerID: tc.server, SoundID: "snd", Permissions: tc.perm, UserID: tc.user,
+				CallID: "x", InstanceID: tc.app, AuthSessionID: tc.sid,
+			})
+			if h.plays() != 0 {
+				t.Fatal("call sound spilled into channel")
+			}
+			if !tc.allow {
+				if !errors.Is(err, pkg.ErrForbidden) || len(h.sockets) != 0 {
+					t.Fatalf("unexpected delivery: %v, %v", err, h.sockets)
+				}
+				return
+			}
+			if err != nil || len(h.sockets) != 2 {
+				t.Fatalf("delivery: %v, %v", err, h.sockets)
+			}
+			want := map[string]string{"caller": "caller-sess", "rcv": "rcv-sess"}
+			for _, sent := range h.sockets {
+				e, ok := sent.event.Data.(models.SoundboardPlayEvent)
+				if !ok || sent.event.Op != ws.OpSoundboardPlay || sent.socket == "" || sent.socket != want[sent.user] ||
+					e.SoundURL != "/clip.wav?sig=x" || e.CallID != "x" || e.ChannelID != "" || e.UserID != tc.user {
+					t.Fatalf("wrong call delivery %+v", sent)
+				}
+				delete(want, sent.user)
+			}
+		})
 	}
 }

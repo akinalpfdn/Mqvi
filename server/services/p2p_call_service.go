@@ -72,6 +72,7 @@ type CallLogger interface {
 
 type P2PCallService interface {
 	CallMediaService
+	CallSoundRouter
 	RunCallRoomSweep(ctx context.Context)
 	// InitiateCall takes the initiating connection's sessionID. The caller may be signed in on
 	// several devices and all of them see the outgoing call — but only this one negotiates it.

@@ -81,9 +81,9 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
         {call?.call_type === "video" && <DirectCameraControl />}
         <ScreenShareControl variant="room" onToggleScreenShare={toggleScreenShare} showOptions={!isMobile} />
         {call && <DirectChatControl />}
-        {!call && !isMobile && <SoundboardControl variant="room" />}
+        {!isMobile && <SoundboardControl variant="room" />}
         {chat && <ChatControl variant="room" unread={unread} isOpen={chat.isOpen} onToggle={chat.onToggle} />}
-        {isMobile && <MoreControl variant="room" allowSoundboard={!call} />}
+        {isMobile && <MoreControl variant="room" />}
         <EndCallControl variant="room" onDisconnect={call ? () => useP2PCallStore.getState().endCall() : leaveVoice} />
       </div>
     </div>

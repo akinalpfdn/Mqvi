@@ -1328,3 +1328,27 @@ func (h *Hub) CallAuthSession(userID, socketID string) string {
 	}
 	return ""
 }
+
+// SendToSocket targets one connection. Ephemeral call sounds must not be
+// replayed to other devices or a replacement connection after a disconnect.
+func (h *Hub) SendToSocket(userID, socketID string, event Event) {
+	if socketID == "" {
+		return
+	}
+	event.Seq = h.seq.Add(1)
+	data, err := json.Marshal(event)
+	if err != nil {
+		log.Printf("[ws] failed to marshal socket event: %v", err)
+		return
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients[userID] {
+		if c.sessionID == socketID {
+			if !c.trySend(data) {
+				go func() { h.unregister <- c }()
+			}
+			return
+		}
+	}
+}

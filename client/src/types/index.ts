@@ -1081,6 +1081,7 @@ export type LinkPreview = {
 // ──────────────────────────────────
 
 export type SoundboardSound = {
+  can_use_in_call?: boolean;
   id: string;
   server_id: string;
   name: string;
@@ -1094,14 +1095,16 @@ export type SoundboardSound = {
   uploader_display_name?: string;
 };
 
-export type SoundboardPlayEvent = {
+export type SoundboardPlayEvent = (
+  | { channel_id: string; call_id?: never }
+  | { call_id: string; channel_id?: never }
+) & {
   sound_id: string;
   sound_name: string;
   sound_url: string;
   user_id: string;
   username: string;
   server_id: string;
-  channel_id: string;
 };
 
 /**

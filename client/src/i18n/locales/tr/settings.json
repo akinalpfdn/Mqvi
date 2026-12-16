@@ -112,7 +112,7 @@
   "permApproveMembers": "Üyeleri Onayla",
   "permApproveMembersDesc": "Onay gerektiren bir sunucuya katılma isteklerini inceleyip onaylama veya reddetme",
   "permUseSoundboard": "Ses Paneli Kullan",
-  "permUseSoundboardDesc": "Ses kanallarında ses panelinden ses çalma",
+  "permUseSoundboardDesc": "Ses kanallarında ve DM görüşmelerinde ses panelinden ses çalma",
   "permManageSoundboard": "Ses Panelini Yönet",
   "permManageSoundboardDesc": "Ses paneline ses ekleme, düzenleme ve silme",
   "inviteExpiry": "Geçerlilik Süresi",
