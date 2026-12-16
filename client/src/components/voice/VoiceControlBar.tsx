@@ -8,6 +8,7 @@
  * On a phone the row has no room for the option arrows and the soundboard: they move behind ⋯.
  */
 
+import { getCapacitorPlatform } from "../../utils/constants";
 import { DirectCallContext } from "./directCall";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import CameraControl from "./controls/CameraControl";
@@ -47,6 +48,7 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
   const [barEl, setBarEl] = useState<HTMLDivElement | null>(null);
   const [hasOpenPopup, setHasOpenPopup] = useState(false);
   const call = useContext(DirectCallContext);
+  const androidCall = !!call && getCapacitorPlatform() === "android";
   const channel = useVoiceStore((s) => s.currentVoiceChannelId);
   const unread = useVoiceUnread(channel);
   const isVisible = useIdleVisibility(floats, isHovered || hasOpenPopup, IDLE_FADE_MS, unread);
@@ -80,11 +82,11 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
         <MicControl variant="room" locked={serverMuted} onToggleMute={toggleMute} showOptions={!isMobile} />
         <DeafenControl variant="room" locked={serverDeafened} onToggleDeafen={toggleDeafen} showOptions={!isMobile} />
         <CameraControl variant="room" showOptions={!isMobile} />
-        <ScreenShareControl variant="room" onToggleScreenShare={toggleScreenShare} showOptions={!isMobile} />
+        {!androidCall && <ScreenShareControl variant="room" onToggleScreenShare={toggleScreenShare} showOptions={!isMobile} />}
         {call && <DirectChatControl />}
         {!isMobile && <SoundboardControl variant="room" />}
         {chat && <ChatControl variant="room" unread={unread} isOpen={chat.isOpen} onToggle={chat.onToggle} />}
-        {isMobile && <MoreControl variant="room" />}
+        {isMobile && <MoreControl variant="room" nativeCall={androidCall} />}
         <EndCallControl variant="room" onDisconnect={call ? () => useP2PCallStore.getState().endCall() : leaveVoice} />
       </div>
     </div>

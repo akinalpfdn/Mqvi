@@ -5,7 +5,8 @@
 
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
-import { getCapacitorPlatform } from "../utils/constants";
+import { NativeVoice } from "../utils/nativePlugins";
+import { getCapacitorPlatform, SERVER_URL } from "../utils/constants";
 
 export type NativeIceCandidate = {
   candidate: string;
@@ -143,14 +144,9 @@ export type AdoptableCall = {
 
 export const NativeP2PCall = registerPlugin<NativeP2PCallPlugin>("NativeP2PCall");
 
-/**
- * Whether DM call media runs natively (the mobile apps). iOS: WKWebView gets no microphone while
- * CallKit owns the audio session. Android: the WebView freezes the page with the screen off, and
- * the call with it (measured for channel voice, 2026-12-07).
- */
+/** Only iOS still uses NativeP2PCall. Android media belongs to NativeVoice. */
 export function usesNativeCallMedia(): boolean {
-  const platform = getCapacitorPlatform();
-  return platform === "ios" || platform === "android";
+  return getCapacitorPlatform() === "ios";
 }
 
 /**
@@ -165,9 +161,10 @@ export function claimsNativeMediaSocket(): boolean {
 
 /** A call the old page left running whose media is still alive, or null. Mobile apps only. */
 export async function findAdoptableNativeCall(): Promise<AdoptableCall | null> {
-  if (!usesNativeCallMedia()) return null;
+  const android = getCapacitorPlatform() === "android";
+  if (!android && !usesNativeCallMedia()) return null;
   try {
-    const call = await NativeP2PCall.adoptableCall();
+    const call = android ? await NativeVoice.adoptableCall({ server: SERVER_URL }) : await NativeP2PCall.adoptableCall();
     return call.callId ? (call as AdoptableCall) : null;
   } catch (err) {
     console.error("[p2p] checking for a call to take over failed:", err);

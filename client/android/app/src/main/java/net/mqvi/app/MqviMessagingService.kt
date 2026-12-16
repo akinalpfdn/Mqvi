@@ -37,8 +37,7 @@ class MqviMessagingService : MessagingService() {
         if (remoteMessage.data["type"] == "call_cancel") {
             // Caller hung up, call timed out, or it was answered on another of the user's
             // devices — stop the incoming-call ring.
-            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                .cancel(CALL_NOTIFICATION_ID)
+            P2PCallPlugin.cancelCallNotification(this, remoteMessage.data["call_id"])
             return
         }
         if (remoteMessage.data["type"] == "dm_read") {
@@ -92,6 +91,18 @@ class MqviMessagingService : MessagingService() {
             .setOngoing(true)
             .setAutoCancel(true)
             .setContentIntent(pi)
+            .addExtras(android.os.Bundle().apply { putString("call_id", callId) })
+            .apply {
+                val app = this@MqviMessagingService
+                val ring = net.mqvi.app.voice.RingAction.read(app, callId, data["registration_id"], data["ring_key"])
+                if (ring != null) {
+                    if (app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        addAction(0, app.getString(R.string.answer_call), ring.intent(app, true))
+                    }
+                    addAction(0, app.getString(R.string.decline_call), ring.intent(app, false))
+                }
+            }
             // Auto-stop the ring around the server's 60s ring window.
             .setTimeoutAfter(50_000L)
             .build()

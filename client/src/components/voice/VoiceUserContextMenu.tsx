@@ -7,7 +7,7 @@ import { useEffect, useRef, useCallback, useState, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useRoomCameraStore } from "../../stores/roomCameraStore";
-import { usesNativeVoice } from "../../utils/nativePlugins";
+import { getCapacitorPlatform } from "../../utils/constants";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useActiveMembers } from "../../stores/memberStore";
@@ -261,7 +261,7 @@ function VoiceUserContextMenu({
           {isLocallyMuted ? t("localUnmute") : t("localMute")}
         </button>
 
-        {!isSelf && hasCamera && !usesNativeVoice() && (
+        {!isSelf && hasCamera && getCapacitorPlatform() !== "ios" && (
           <button className="voice-ctx-item" onClick={() => {
             useRoomCameraStore.getState().toggleHidden(userId);
             onClose();

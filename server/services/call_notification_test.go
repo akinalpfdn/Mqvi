@@ -1,0 +1,129 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/akinalp/mqvi/models"
+)
+
+type ringSessionStub struct{ session *models.Session }
+
+func (r ringSessionStub) GetByID(context.Context, string) (*models.Session, error) {
+	return r.session, nil
+}
+
+func notificationFixture(t *testing.T) (*p2pCallService, string, *fakeTokenRepo) {
+	s, _ := mediaFixture()
+	s.graceWindow = time.Minute
+	s.userGetter = fakeUserGetter{}
+	s.urlSigner = fakeURLSigner{}
+	s.activeCalls["x"].Status = models.P2PCallStatusRinging
+	device, sid := "phone", "b"
+	token := models.PushToken{ID: "push", UserID: "rcv", Token: "token", Platform: "android", TokenType: "fcm", DeviceID: &device, SessionID: &sid}
+	repo := &fakeTokenRepo{tokens: []models.PushToken{token}}
+	s.actions = NewRingActions(repo, ringSessionStub{&models.Session{UserID: "rcv", ExpiresAt: time.Now().Add(time.Hour)}})
+	t.Cleanup(func() { s.mu.Lock(); defer s.mu.Unlock(); s.stopGraceTimer("x", "rcv") })
+	return s, s.actions.key("x", token), repo
+}
+
+func TestNotificationAnswer(t *testing.T) {
+	s, key, repo := notificationFixture(t)
+	ctx := t.Context()
+	if _, err := s.RespondToRing(ctx, "x", s.actions.key("another", repo.tokens[0]), true); err == nil {
+		t.Fatal("wrong ring")
+	}
+	answer, err := s.RespondToRing(ctx, "x", key, true)
+	if err != nil || answer.Token == "" || answer.EndKey == "" || answer.KeepAliveMs == "" {
+		t.Fatalf("missing grant: %v", err)
+	}
+	if err := s.KeepCallAlive("x", answer.EndKey); err != nil {
+		t.Fatal(err)
+	}
+	if s.graceTimers[graceKey("x", "rcv")] == nil {
+		t.Fatal("no bounded native grace")
+	}
+	for _, accept := range []bool{true, false} {
+		if _, err := s.RespondToRing(ctx, "x", key, accept); err == nil {
+			t.Fatal("replay accepted")
+		}
+	}
+	if err := s.AdoptCall("rcv", "new", "page", "phone", "x", answer.InstanceID); err != nil {
+		t.Fatal(err)
+	}
+	if s.graceTimers[graceKey("x", "rcv")] != nil {
+		t.Fatal("adopt left a timer")
+	}
+	if _, err := s.TokenForCall(ctx, "rcv", "x", "page", "b"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNotificationRevokedAndDeclined(t *testing.T) {
+	s, key, r := notificationFixture(t)
+	original := r.tokens[0]
+	other := "changed"
+	r.tokens[0].SessionID = &other
+	if _, err := s.RespondToRing(t.Context(), "x", key, true); err == nil {
+		t.Fatal("session replaced")
+	}
+	r.tokens = nil
+	if _, err := s.RespondToRing(t.Context(), "x", key, false); err == nil {
+		t.Fatal("registration gone")
+	}
+	r.tokens = []models.PushToken{original}
+	if _, err := s.RespondToRing(t.Context(), "x", key, false); err != nil || callExists(s, "x") {
+		t.Fatalf("decline: %v", err)
+	}
+}
+
+func TestNotificationGrantFailureEndsCall(t *testing.T) {
+	s, key, _ := notificationFixture(t)
+	s.rooms = &testCallRooms{create: func(string) error { return errors.New("offline") }}
+	if _, err := s.RespondToRing(t.Context(), "x", key, true); err == nil || callExists(s, "x") {
+		t.Fatal("failed admission kept the call")
+	}
+}
+
+func TestNotificationEachInstallationGetsOnlyItsOwnAction(t *testing.T) {
+	s, key, r := notificationFixture(t)
+	other := r.tokens[0]
+	device := "tablet"
+	other.ID, other.Token, other.DeviceID = "other", "other-token", &device
+	r.tokens = append(r.tokens, other)
+	sink := &recordingFCM{sent: make(chan struct{}, 2)}
+	p := NewPushService(sink, nil, r, fakeUsers{}, nil, nil, testPushConfig(0), s.actions)
+	p.NotifyCall("rcv", "Caller", models.P2PCallTypeVoice, "x", "caller", nil)
+	for range 2 {
+		select {
+		case <-sink.sent:
+		case <-time.After(time.Second):
+			t.Fatal("missing push")
+		}
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if len(sink.data) != 2 {
+		t.Fatal("expected individual deliveries")
+	}
+	first, second := sink.data[0].Data, sink.data[1].Data
+	if first["ring_key"] != key || second["ring_key"] == key || second["ring_key"] != s.actions.key("x", other) ||
+		first["registration_id"] != "push" || second["registration_id"] != "other" {
+		t.Fatal("registration and action must match")
+	}
+}
+
+func TestNotificationCannotUseExpiredSession(t *testing.T) {
+	s, key, _ := notificationFixture(t)
+	s.actions.sessions = ringSessionStub{&models.Session{UserID: "rcv", ExpiresAt: time.Now().Add(-time.Second)}}
+	for _, answer := range []bool{false, true} {
+		if _, err := s.RespondToRing(t.Context(), "x", key, answer); err == nil {
+			t.Fatal("expired session changed the call")
+		}
+	}
+	if s.activeCalls["x"].Status != models.P2PCallStatusRinging {
+		t.Fatal("ring lost")
+	}
+}

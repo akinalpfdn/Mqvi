@@ -17,7 +17,7 @@ public class VoiceCallPlugin extends Plugin {
     @PluginMethod()
     public void start(PluginCall call) {
         Intent intent = new Intent(getContext(), VoiceCallService.class);
-        getContext().startForegroundService(intent);
+        androidx.core.content.ContextCompat.startForegroundService(getContext(), intent);
         call.resolve();
     }
 
@@ -28,8 +28,7 @@ public class VoiceCallPlugin extends Plugin {
     }
 
     /**
-     * The activity going away ends every call with it (NativeVoicePlugin and NativeP2PCallPlugin
-     * tear theirs down in handleOnDestroy), and the page that would stop this service is gone.
+     * A DM can outlive the activity and is released by VoiceHost instead.
      */
     @Override
     protected void handleOnDestroy() {
@@ -38,6 +37,7 @@ public class VoiceCallPlugin extends Plugin {
     }
 
     private void stopService() {
+        if (net.mqvi.app.voice.VoiceHost.Companion.get(getContext()).getOngoingId() != null) return;
         getContext().stopService(new Intent(getContext(), VoiceCallService.class));
     }
 }

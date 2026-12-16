@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { cameraGeometry } from "./cameraGeometry";
 import { VideoTrack, type TrackReference } from "@livekit/components-react";
 import { useTranslation } from "react-i18next";
 
@@ -14,10 +15,23 @@ export default function CameraVideo({ camera, local, focused, onFocusCamera }: C
   const pendingClick = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(pendingClick.current), []);
 
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [ratio, setRatio] = useState<number>();
+  useLayoutEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const measure = () => {
+      if (video.videoWidth && video.videoHeight) setRatio(video.videoWidth / video.videoHeight);
+    };
+    measure();
+    video.addEventListener("resize", measure);
+    return () => video.removeEventListener("resize", measure);
+  }, []);
+
   const label = t(focused ? "exitCameraFocus" : "focusCamera");
   return (
     <button type="button" className="voice-camera-button" title={label} aria-label={label}
-      aria-pressed={focused}
+      aria-pressed={focused} style={cameraGeometry(ratio)}
       onClick={(event) => {
         // Keep the video under the pointer until a possible double click has completed.
         window.clearTimeout(pendingClick.current);
@@ -36,7 +50,7 @@ export default function CameraVideo({ camera, local, focused, onFocusCamera }: C
           onFocusCamera();
         }
       }}>
-      <VideoTrack trackRef={camera} manageSubscription muted className={local ? "call-camera local" : "call-camera"} />
+      <VideoTrack ref={videoRef} trackRef={camera} manageSubscription muted className={local ? "call-camera local" : "call-camera"} />
     </button>
   );
 }

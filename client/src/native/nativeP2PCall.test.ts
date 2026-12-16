@@ -13,13 +13,11 @@ describe("native call media", () => {
     platform.value = "web";
   });
 
-  it("should run call media natively on both mobile apps", () => {
-    for (const p of ["ios", "android"]) {
+  it("reserves the legacy P2P bridge for iOS", () => {
+    expect(["ios", "android", "web"].map((p) => {
       platform.value = p;
-      expect(usesNativeCallMedia()).toBe(true);
-    }
-    platform.value = "web";
-    expect(usesNativeCallMedia()).toBe(false);
+      return usesNativeCallMedia();
+    })).toEqual([true, false, false]);
   });
 
   it("should claim native media on the socket only on iOS, where a VoIP token backs it", () => {

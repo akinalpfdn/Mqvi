@@ -71,6 +71,7 @@ type CallLogger interface {
 }
 
 type P2PCallService interface {
+	RespondToRing(context.Context, string, string, bool) (*NotificationAnswer, error)
 	CallMediaService
 	CallSoundRouter
 	RunCallRoomSweep(ctx context.Context)
@@ -117,6 +118,7 @@ type P2PCallService interface {
 }
 
 type p2pCallService struct {
+	actions       *RingActions
 	rooms         CallRooms
 	sessions      CallSessionReader
 	voice         DMCallVoice
@@ -203,9 +205,14 @@ func NewP2PCallService(
 	graceWindow time.Duration,
 	rooms CallRooms,
 	sessions CallSessionReader,
-	voice DMCallVoice,
+	voice DMCallVoice, actions ...*RingActions,
 ) P2PCallService {
+	var rings *RingActions
+	if len(actions) > 0 {
+		rings = actions[0]
+	}
 	return &p2pCallService{
+		actions:       rings,
 		rooms:         rooms,
 		sessions:      sessions,
 		voice:         voice,
@@ -484,7 +491,11 @@ func (s *p2pCallService) InitiateCall(callerID, sessionID, instanceID, deviceID,
 }
 
 func (s *p2pCallService) AcceptCall(userID, sessionID, instanceID, deviceID, callID string) error {
-	sid := s.authSession(userID, sessionID)
+	return s.acceptCall(userID, sessionID, instanceID, deviceID, callID, s.authSession(userID, sessionID), false)
+}
+
+func (s *p2pCallService) acceptCall(userID, sessionID, instanceID, deviceID, callID, sid string, notification bool) error {
+
 	s.mu.Lock()
 	call, exists := s.activeCalls[callID]
 	if !exists {
@@ -559,6 +570,9 @@ func (s *p2pCallService) AcceptCall(userID, sessionID, instanceID, deviceID, cal
 	receiverKey := call.ReceiverEndKey
 	s.userCalls[userID] = callID
 	s.stopRingTimer(callID)
+	if notification {
+		s.graceTimers[graceKey(callID, userID)] = time.AfterFunc(s.graceWindow, func() { s.endCallAfterGrace(userID, sessionID, callID) })
+	}
 	s.mu.Unlock()
 
 	log.Printf("[p2p] call accepted: %s accepted call %s", userID, callID)

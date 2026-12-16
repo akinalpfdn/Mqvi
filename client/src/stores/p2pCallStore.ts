@@ -1,5 +1,4 @@
-/** DM signalling and lifetime. Web and Electron use the shared LiveKit room.
- * Capacitor retains its existing engine during the native migration. */
+/** DM signalling and lifetime. Only iOS still uses the legacy engine. */
 import { usesCallRoom } from "../utils/constants";
 import { claimCallRoom, refreshCallRoom, releaseCallRoom } from "./shared/callRoom";
 import { callClock } from "./shared/callClock";
@@ -11,7 +10,7 @@ import { WebCallEngine } from "../call/WebCallEngine";
 import { dismissIncomingCallUI } from "../native/p2pCall";
 import { usesNativeCallMedia, type AdoptableCall } from "../native/nativeP2PCall";
 import { INSTANCE_ID, getDeviceId } from "../utils/deviceId";
-import { startVoiceCallService, stopVoiceCallService } from "../utils/nativePlugins";
+import { NativeVoice, startVoiceCallService, stopVoiceCallService } from "../utils/nativePlugins";
 import type { P2PCall, P2PCallType, P2PSignalPayload } from "../types";
 import { useAuthStore } from "./authStore";
 import { useToastStore } from "./toastStore";
@@ -112,7 +111,7 @@ export type P2PCallStore = {
   _adoptCandidate: AdoptableCall | null;
   _adoptTimer: ReturnType<typeof setTimeout> | null;
   /** The adopted call, for useCallKit: it cannot know the call was on the system screen. */
-  _adopted: { callId: string; inCallKit: boolean } | null;
+  _adopted: { callId: string; inCallKit: boolean; instanceId?: string } | null;
   /**
    * Settles once boot has asked the native side about a call the previous page left running. The
    * socket waits for it: connecting first would let the server release a call this page takes over.
@@ -583,6 +582,11 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
 
   cleanup: () => {
     const call = get().activeCall;
+    const adoption = get()._adopted;
+    if (call && adoption?.instanceId && adoption.callId === call.id) {
+      // If the page lost admission, retire only the original native owner.
+      void NativeVoice.discardOrphanedCall({ callId: call.id, instanceId: adoption.instanceId }).catch(() => {});
+    }
     if (call && usesCallRoom()) releaseCallRoom(call.id);
     const { engine, _durationInterval } = get();
 
@@ -601,6 +605,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
 
     set({
       activeCall: null,
+      _adopted: null,
       incomingCall: null,
       localStream: null,
       remoteStream: null,
@@ -663,6 +668,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     const { activeCall, _sessionId, _adoptCandidate } = get();
     // The take-over was refused: another app holds the call.
     if (_adoptCandidate?.callId === data.call_id) {
+      if (usesCallRoom() && data.accepted_by_instance === _adoptCandidate.instanceId) return;
       get().abandonAdoption();
       return;
     }

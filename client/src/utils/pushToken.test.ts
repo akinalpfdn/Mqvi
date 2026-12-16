@@ -1,8 +1,10 @@
 /** Token registration retries, and never records a registration that did not happen. */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const { registerPushToken } = vi.hoisted(() => ({
-  registerPushToken: vi.fn(async () => ({ success: true }) as { success: boolean; error?: string }),
+const { registerPushToken, bindRing, platform } = vi.hoisted(() => ({
+  bindRing: vi.fn(async () => {}),
+  platform: { current: "ios" },
+  registerPushToken: vi.fn(async () => ({ success: true }) as { success: boolean; error?: string; data?: { id: string } }),
 }));
 
 let account = "alice";
@@ -19,10 +21,12 @@ vi.mock("./constants", () => ({
   get SERVER_URL() {
     return server;
   },
-  getCapacitorPlatform: () => "ios",
+  getCapacitorPlatform: () => platform.current,
 }));
 
-import { syncVoipToken, clearCachedPushToken, reassertPushTokens } from "./pushToken";
+vi.mock("../native/p2pCall", () => ({ P2PCall: { bindRing } }));
+
+import { syncPushToken, syncVoipToken, clearCachedPushToken, reassertPushTokens } from "./pushToken";
 
 /** Runs the call to completion, stepping past the retry backoff without waiting for it. */
 async function run(token: string): Promise<void> {
@@ -147,4 +151,17 @@ describe("reassertPushTokens", () => {
 
     expect(registerPushToken).not.toHaveBeenCalled();
   });
+});
+
+it("binds Android notification actions to the accepted registration and clears it on sign-out", async () => {
+  platform.current = "android";
+  try {
+    registerPushToken.mockResolvedValueOnce({ success: true, data: { id: "registration" } });
+    await syncPushToken("device");
+    expect(bindRing).toHaveBeenCalledWith({ server, registration: "registration" });
+    clearCachedPushToken();
+    expect(bindRing).toHaveBeenLastCalledWith({ server: undefined, registration: undefined });
+  } finally {
+    platform.current = "ios";
+  }
 });

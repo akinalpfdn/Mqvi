@@ -3,6 +3,7 @@
  * re-asserted later, since one failed request used to leave a server unable to reach the device.
  */
 
+import { P2PCall } from "../native/p2pCall";
 import { getAccessToken } from "../api/client";
 import { sessionClaims } from "./sessionClaims";
 import { registerPushToken, unregisterPushToken } from "../api/push";
@@ -19,7 +20,15 @@ const BACKOFF_MS = 2_000;
 const REASSERT_MS = 30 * 60 * 1000;
 
 type TokenType = "fcm" | "apns" | "apns_voip";
-type Registration = { server: string; owner: string; token: string; at: number };
+function bindRing(server?: string, registration?: string) {
+  if (getCapacitorPlatform() === "android") {
+    void P2PCall.bindRing({ server, registration }).catch(() => {
+      // Old shells can still open the app from the notification.
+    });
+  }
+}
+
+type Registration = { registration?: string; server: string; owner: string; token: string; at: number };
 
 function registrationOwner() {
   const claims = sessionClaims(getAccessToken());
@@ -72,13 +81,20 @@ async function syncToken(type: TokenType, token: string, platform: "ios" | "andr
   const key = type === "apns_voip" ? VOIP_TOKEN_KEY : PUSH_TOKEN_KEY;
   const current = () => server === SERVER_URL && registrationOwner() === owner && localStorage.getItem(key) === token;
   const register = async () => {
-    if (!current() || !getAccessToken() || (owner && alreadyRegistered(type, token, owner))) return;
+    if (!current() || !getAccessToken()) return;
+    if (owner && alreadyRegistered(type, token, owner)) {
+      const id = readRegistrations()[type]?.registration;
+      if (platform !== "android") return;
+      if (id) return bindRing(server, id);
+    }
     for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
       if (!current()) return;
       const res = await registerPushToken({ token, platform, token_type: type }, current);
       if (!current()) return;
       if (res.success) {
-        if (owner) writeRegistration(type, { server, owner, token, at: Date.now() });
+        const registration = res.data?.id;
+        if (owner) writeRegistration(type, { server, owner, token, at: Date.now(), registration });
+        if (platform === "android" && registration) bindRing(server, registration);
         return;
       }
       if (attempt < ATTEMPTS) await sleep(BACKOFF_MS * attempt);
@@ -115,6 +131,7 @@ export async function syncVoipToken(token: string): Promise<void> {
 
 /** Removes this device's push tokens (FCM + VoIP) from the backend. Called on logout. */
 export async function unregisterCurrentPushToken(): Promise<void> {
+  bindRing();
   const fcm = localStorage.getItem(PUSH_TOKEN_KEY);
   const voip = localStorage.getItem(VOIP_TOKEN_KEY);
   try {
@@ -146,6 +163,7 @@ export async function reassertPushTokens(): Promise<void> {
  * ON DELETE CASCADE).
  */
 export function clearCachedPushToken(): void {
+  bindRing();
   localStorage.removeItem(PUSH_TOKEN_KEY);
   localStorage.removeItem(VOIP_TOKEN_KEY);
   localStorage.removeItem(REGISTERED_KEY);

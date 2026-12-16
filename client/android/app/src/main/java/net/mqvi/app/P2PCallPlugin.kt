@@ -24,10 +24,23 @@ class P2PCallPlugin : Plugin() {
         call.resolve()
     }
 
+    @PluginMethod
+    fun bindRing(call: PluginCall) {
+        try {
+            net.mqvi.app.voice.RingAction.bind(context, call.getString("server"), call.getString("registration"))
+            call.resolve()
+        } catch (_: Exception) {
+            call.reject("Invalid registration")
+        }
+    }
+
     companion object {
-        fun cancelCallNotification(context: Context) {
-            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                .cancel(MqviMessagingService.CALL_NOTIFICATION_ID)
+        fun cancelCallNotification(context: Context, id: String? = null) {
+            val notifications = context.getSystemService(NotificationManager::class.java)
+            val tag = MqviMessagingService.CALL_NOTIFICATION_ID
+            if (id == null || notifications.activeNotifications.any {
+                    it.id == tag && it.notification.extras.getString("call_id") == id
+                }) notifications.cancel(tag)
         }
     }
 }

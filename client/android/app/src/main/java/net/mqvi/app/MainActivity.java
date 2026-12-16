@@ -12,7 +12,6 @@ import androidx.core.view.WindowInsetsAnimationCompat;
 import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
-import net.mqvi.app.call.NativeP2PCallPlugin;
 import net.mqvi.app.voice.NativeVoicePlugin;
 import java.util.List;
 import java.util.Locale;
@@ -39,7 +38,6 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NativeVoicePlugin.class);
         registerPlugin(ScreenSharePlugin.class);
         registerPlugin(P2PCallPlugin.class);
-        registerPlugin(NativeP2PCallPlugin.class);
         registerPlugin(OrientationPlugin.class);
         registerPlugin(MediaPosterPlugin.class);
         registerPlugin(AttachmentSaverPlugin.class);

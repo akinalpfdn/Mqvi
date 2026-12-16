@@ -17,6 +17,7 @@ internal object CallKeyRequest {
         return try {
             val connection = URL("$serverUrl/api/calls/$callId/$action").openConnection() as HttpURLConnection
             try {
+                connection.instanceFollowRedirects = false
                 connection.requestMethod = "POST"
                 connection.connectTimeout = timeoutMs
                 connection.readTimeout = timeoutMs

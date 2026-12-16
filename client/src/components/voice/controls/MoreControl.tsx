@@ -4,6 +4,7 @@
  * to the list. Pages, not popups: a popup anchored to a button at the screen's edge ran off it.
  */
 
+import { useRoomCameraStore } from "../../../stores/roomCameraStore";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import MobileBottomSheet from "../../shared/MobileBottomSheet";
@@ -25,6 +26,7 @@ function MoreControl({ variant, nativeCall = false }: MoreControlProps) {
   const { t: tc } = useTranslation("common");
   const [sheet, setSheet] = useState<SheetView | null>(null);
   const [isDeviceListOpen, setIsDeviceListOpen] = useState(false);
+  const camera = useRoomCameraStore((s) => s.native ? s.controls : null);
   const classes = VOICE_CONTROL_CLASSES[variant];
 
   const closeSheet = () => setSheet(null);
@@ -84,6 +86,17 @@ function MoreControl({ variant, nativeCall = false }: MoreControlProps) {
           </div>
         ) : (
           <div className="mobile-bs-actions-list">
+            {camera?.on && (
+              <button type="button" className="mobile-bs-action" disabled={camera.busy}
+                onClick={() => { closeSheet(); camera.select(camera.deviceId === "front" ? "back" : "front"); }}>
+                <span className="mobile-bs-action-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                    <path d="M21 4v6h-6M3 20v-6h6M4 9a9 9 0 0 1 16-2l1 3M20 15a9 9 0 0 1-16 2l-1-3"/>
+                  </svg>
+                </span>
+                {tc("switchCamera")}
+              </button>
+            )}
             {!nativeCall && (
               <>
                 <button type="button" className="mobile-bs-action" onClick={() => openPage("input")}>

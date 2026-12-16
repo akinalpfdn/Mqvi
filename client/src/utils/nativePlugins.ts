@@ -176,9 +176,34 @@ export async function onNativeScreenShareStartedBySystem(handler: () => void): P
 
 // ─── Native Voice Plugin (iOS and Android) ───
 
+export type NativeCameraState = {
+  generation: number;
+  localId: string;
+  allowed: boolean;
+  front: boolean;
+  cameras: string[];
+  ratios?: Record<string, number>;
+  muted: string[];
+  reconnecting: boolean;
+};
+
 interface NativeVoicePluginInterface {
+  adoptableCall(opts: { server: string }): Promise<import("../native/nativeP2PCall").AdoptableCall | { callId?: undefined }>;
+  discardOrphanedCall(opts: { callId: string; instanceId?: string }): Promise<void>;
+  getCameraState(): Promise<NativeCameraState | { generation?: undefined }>;
+  changeCamera(opts: { generation: number; enabled: boolean; flip?: boolean }): Promise<void>;
+  setHiddenCameras(opts: { generation: number; userIds: string[] }): Promise<void>;
+  setCameraLayout(opts: NativeScreenShareLayout): Promise<void>;
+  hideCameras(): Promise<void>;
+  addListener(event: "nativeCameraState", handler: (state: NativeCameraState | { generation?: undefined }) => void): Promise<{ remove: () => void }>;
+  addListener(event: "nativeDirectCall", handler: (data: {
+    kind: "adopt" | "ended" | "dropped"; callId: string;
+  }) => void): Promise<{ remove: () => void }>;
   /** e2eePassphrase decrypts the tracks published encrypted (the desktop's smooth shares). */
-  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean; e2eePassphrase?: string; moveKey?: string }): Promise<{ connected: boolean }>;
+  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean; e2eePassphrase?: string; moveKey?: string;
+    callId?: string; instanceId?: string; serverUrl?: string; isCaller?: boolean;
+    endKey?: string; keepAliveMs?: number; adoptFrom?: string;
+  }): Promise<{ connected: boolean }>;
   disconnect(): Promise<{ disconnected: boolean }>;
   setMicEnabled(opts: { enabled: boolean }): Promise<{ micEnabled: boolean }>;
   setDeafened(opts: { deafened: boolean }): Promise<{ deafened: boolean }>;
@@ -245,7 +270,7 @@ export type NativeReceiverStats = {
   decoderImplementation?: string;
 };
 
-const NativeVoice = registerPlugin<NativeVoicePluginInterface>("NativeVoice");
+export const NativeVoice = registerPlugin<NativeVoicePluginInterface>("NativeVoice");
 
 /**
  * Whether channel voice runs in the native room (the mobile apps). In the WebView it stops with the

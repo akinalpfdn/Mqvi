@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import { RemoteParticipant, RemoteTrackPublication, Track } from "livekit-client";
 import { expect, it, vi } from "vitest";
 import CameraVideo from "./CameraVideo";
@@ -15,8 +15,21 @@ it("releases the remote LiveKit subscription on hide, not when switching focus",
   const video = (focused: boolean) => (
     <CameraVideo camera={camera} local={false} focused={focused} onFocusCamera={vi.fn()} />
   );
-  const { rerender, unmount } = render(video(false));
+  const { container, rerender, unmount } = render(video(false));
+  const element = container.querySelector("video");
+  if (!element) throw new Error("LiveKit did not mount the camera");
+  const rotate = (width: number, height: number) => {
+    Object.defineProperties(element, {
+      videoWidth: { configurable: true, value: width },
+      videoHeight: { configurable: true, value: height },
+    });
+    fireEvent(element, new Event("resize"));
+    expect(container.querySelector("button")?.style.getPropertyValue("--camera-ratio")).toBe(String(width / height));
+  };
+  rotate(720, 1280);
   rerender(video(true));
+  rotate(1280, 720);
+  expect(container.querySelector("video")).toBe(element);
   expect(setSubscribed).not.toHaveBeenCalledWith(false);
   unmount();
   expect(setSubscribed).toHaveBeenCalledWith(false);

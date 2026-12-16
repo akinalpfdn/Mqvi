@@ -1,6 +1,12 @@
 package net.mqvi.app;
 
 import android.app.Notification;
+import android.net.Uri;
+import androidx.core.app.NotificationCompat;
+import net.mqvi.app.voice.RingAction;
+import net.mqvi.app.voice.VoiceActionReceiver;
+import net.mqvi.app.voice.VoiceHost;
+import net.mqvi.app.voice.RoomCameras;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -22,27 +28,62 @@ public class VoiceCallService extends Service {
     private static final String CHANNEL_ID = "mqvi_voice_call";
     private static final int NOTIFICATION_ID = 1;
 
+    private static VoiceCallService current;
+    private VoiceHost host;
+    private String shownId;
+    private boolean showingCamera;
+
+    public static void refresh() {
+        if (current != null) current.update(false);
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
-        createNotificationChannel();
+        host = VoiceHost.Companion.get(this);
+        if (Build.VERSION.SDK_INT >= 26) createNotificationChannel();
+        current = this;
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        Notification notification = buildNotification();
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            // Android 14+ requires explicit foreground service type
-            startForeground(NOTIFICATION_ID, notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
+        boolean answer = intent != null && RingAction.ANSWER.equals(intent.getAction());
+        if (!update(true)) {
+            stopSelf(startId);
+        } else if (answer) {
+            RingAction ring = RingAction.Companion.read(this, intent);
+            if (ring != null && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == 0) {
+                P2PCallPlugin.Companion.cancelCallNotification(this, ring.getId());
+                host.answer(ring);
+            } else if (host.getOngoingId() == null && !host.getEngine().getHasRoom()) {
+                stopSelf(startId);
+            }
         }
-
         // The call lives in this process and dies with it: a restarted service would only show a
         // notification for a call that no longer exists (measured after a crash, 2026-12-08).
         return START_NOT_STICKY;
+    }
+
+    private boolean update(boolean force) {
+        String id = host.getOngoingId();
+        RoomCameras.State state = host.getEngine().getCameras().getState();
+        boolean camera = state != null && state.getCameras().contains(state.getLocalId());
+        if (!force && camera == showingCamera && java.util.Objects.equals(id, shownId)) return true;
+        Notification notification = buildNotification(id);
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+                if (camera) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+                startForeground(NOTIFICATION_ID, notification, type);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+            shownId = id;
+            showingCamera = camera;
+            return true;
+        } catch (SecurityException denied) {
+            return false;
+        }
     }
 
     @Override
@@ -52,6 +93,7 @@ public class VoiceCallService extends Service {
 
     @Override
     public void onDestroy() {
+        current = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }
@@ -71,19 +113,25 @@ public class VoiceCallService extends Service {
         }
     }
 
-    private Notification buildNotification() {
+    private Notification buildNotification(String id) {
         Intent launchIntent = new Intent(this, MainActivity.class);
         launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pendingIntent = PendingIntent.getActivity(
             this, 0, launchIntent, PendingIntent.FLAG_IMMUTABLE
         );
 
-        return new Notification.Builder(this, CHANNEL_ID)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("mqvi")
-            .setContentText("Voice call in progress")
+            .setContentText(getString(R.string.active_call))
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pendingIntent)
-            .setOngoing(true)
-            .build();
+            .setOngoing(true);
+        if (id != null) {
+            Intent end = new Intent(this, VoiceActionReceiver.class)
+                .setAction(RingAction.END).setData(Uri.fromParts("mqvi-call", id, null));
+            builder.addAction(0, getString(R.string.end_call),
+                PendingIntent.getBroadcast(this, 0, end, PendingIntent.FLAG_IMMUTABLE));
+        }
+        return builder.build();
     }
 }

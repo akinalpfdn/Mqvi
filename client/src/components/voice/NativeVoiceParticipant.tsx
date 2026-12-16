@@ -1,21 +1,37 @@
-/**
- * NativeVoiceParticipant — a participant of the native iOS room. The page holds no LiveKit
- * participant for it (its JS room never connects there), so speaking comes from the speakers the
- * native room reports into voiceStore.activeSpeakers.
- */
-
+import { useCallback } from "react";
+import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
+import { cameraGeometry } from "./cameraGeometry";
 import VoiceParticipantTile from "./VoiceParticipantTile";
 
-type NativeVoiceParticipantProps = {
+type Props = {
   userId: string;
-  /** Compact mode for screen share strip */
-  compact?: boolean;
+  compact: boolean;
+  direct: boolean;
+  muted: boolean;
+  camera: boolean;
+  ratio?: number;
+  hidden: boolean;
+  focused: boolean;
+  onFocus: () => void;
+  register: (id: string, el: HTMLElement | null) => void;
 };
 
-function NativeVoiceParticipant({ userId, compact = false }: NativeVoiceParticipantProps) {
+export default function NativeVoiceParticipant({
+  userId, compact, direct, muted, camera, ratio, hidden, focused, onFocus, register,
+}: Props) {
+  const { t } = useTranslation("voice");
   const rawSpeaking = useVoiceStore((s) => s.activeSpeakers[userId] ?? false);
-  return <VoiceParticipantTile userId={userId} rawSpeaking={rawSpeaking} compact={compact} />;
+  const streaming = useVoiceStore((s) => direct && s.nativeScreenShares.some((share) => share.userId === userId));
+  const ref = useCallback((el: HTMLButtonElement | null) => register(userId, el), [register, userId]);
+  return (
+    <VoiceParticipantTile userId={userId} rawSpeaking={rawSpeaking} compact={compact}
+      callMedia={direct ? { muted, streaming } : undefined} cameraAvailable={camera}
+      camera={camera && !hidden && (
+        <button ref={ref} type="button" className="voice-camera-button" aria-pressed={focused} style={cameraGeometry(ratio)}
+          aria-label={t(focused ? "exitCameraFocus" : "focusCamera")} onClick={onFocus}>
+          <span className="call-camera native" />
+        </button>
+      )} />
+  );
 }
-
-export default NativeVoiceParticipant;

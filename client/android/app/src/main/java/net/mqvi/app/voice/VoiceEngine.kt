@@ -35,7 +35,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * Channel voice in a native LiveKit room.
+ * Channel and direct-call media in a native LiveKit room.
  *
  * In the WebView the call stopped with the screen off: with no audio flowing, the WebView froze the
  * page about a minute after it was hidden, and nothing played until the screen came back (measured,
@@ -45,7 +45,7 @@ import kotlinx.coroutines.launch
  * same engine. Main thread only; `scope` (main dispatcher) carries each room's event collection, which
  * lives as long as the room. Mirrors iOS NativeVoicePlugin.swift.
  */
-class VoiceEngine(
+internal class VoiceEngine(
     context: Context,
     private val listener: Listener,
     private val scope: CoroutineScope,
@@ -53,6 +53,8 @@ class VoiceEngine(
 
     interface Listener {
         /** Everyone speaking now, this device included, sent whole on every change. */
+        fun onCameraVideo(userId: String, track: VideoTrack?)
+        fun onCameraState(state: RoomCameras.State?)
         fun onActiveSpeakers(identities: List<String>)
 
         /** The room dropped by itself: the SDK's reconnects ran out or the server removed us. */
@@ -84,6 +86,9 @@ class VoiceEngine(
     // Join, subscription and move traces name users: debug builds only.
     private val traces = appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
+    val cameras = RoomCameras(listener)
+    val micEnabled get() = mic.wanted
+    val deafened get() = isDeafened
     private val micProcessor = MicProcessor()
     private var room: Room? = null
     private var roomEvents: Job? = null
@@ -128,6 +133,7 @@ class VoiceEngine(
     // the server writes. Read from the room, so it holds while the page sleeps.
     private var serverDeafened = false
 
+    val hasRoom: Boolean get() = room != null
     val isConnected: Boolean
         get() = room?.state == Room.State.CONNECTED
 
@@ -158,6 +164,7 @@ class VoiceEngine(
             ),
         )
         room = newRoom
+        cameras.attach(newRoom)
         roomPassphrase = e2eePassphrase
         this.isDeafened = isDeafened
         // Recorded until the room is in: a mute pressed while connecting must hold.
@@ -178,6 +185,7 @@ class VoiceEngine(
             applyMicSubscriptions(newRoom)
             applyShareSubscriptions(newRoom)
             publishScreenShares(newRoom)
+            cameras.refresh(newRoom, subscribe = true)
         } catch (e: Exception) {
             val replaced = room !== newRoom
             // Cancelled by a newer move or the page, the half-joined room goes too.
@@ -303,6 +311,7 @@ class VoiceEngine(
         mic.detach()
         roomEvents?.cancel()
         roomEvents = null
+        cameras.detach()
         forgetScreenShares()
         dropDecryptors()
         old.disconnect()
@@ -323,6 +332,14 @@ class VoiceEngine(
 
     private fun onRoomEvent(eventRoom: Room, event: RoomEvent) {
         if (eventRoom !== room) return
+        when (event) {
+            is RoomEvent.Connected, is RoomEvent.Reconnected, is RoomEvent.ParticipantConnected,
+            is RoomEvent.TrackPublished -> cameras.refresh(eventRoom, subscribe = true)
+            is RoomEvent.TrackSubscribed, is RoomEvent.TrackUnsubscribed, is RoomEvent.TrackUnpublished,
+            is RoomEvent.TrackMuted, is RoomEvent.TrackUnmuted, is RoomEvent.ParticipantDisconnected,
+            is RoomEvent.ParticipantPermissionsChanged, is RoomEvent.Reconnecting -> cameras.refresh(eventRoom)
+            else -> Unit
+        }
         when (event) {
             is RoomEvent.ActiveSpeakersChanged ->
                 listener.onActiveSpeakers(event.speakers.mapNotNull { it.identity?.value })
@@ -393,9 +410,10 @@ class VoiceEngine(
                 // room until the plugin goes. Cancelling it from inside stops it at its next suspension.
                 val events = roomEvents
                 roomEvents = null
+                cameras.detach()
                 forgetScreenShares()
                 dropDecryptors()
-                listener.onDisconnected(event.error?.message ?: event.reason.name)
+                listener.onDisconnected(event.reason.name)
                 // Not from inside this room's own event collection.
                 scope.launch { eventRoom.release() }
                 events?.cancel()

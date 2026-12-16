@@ -9,7 +9,7 @@ const { platform, built } = vi.hoisted(() => ({
 vi.mock("../utils/constants", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils/constants")>()),
   getCapacitorPlatform: () => platform.current,
-  usesCallRoom: () => platform.current === "web",
+  usesCallRoom: () => platform.current !== "ios",
 }));
 vi.mock("./WebCallEngine", () => ({
   WebCallEngine: class {
@@ -87,8 +87,12 @@ describe("engine selection", () => {
   });
 
   // In the page the call stopped with the screen off: the WebView froze it.
-  it("should run an Android call natively", async () => {
-    expect(await engineFor("android", "voice")).toBe("native");
+  it.each(["voice", "video"] as const)("routes Android %s through the shared native room", async (kind) => {
+    await engineFor("android", kind);
+    expect(built).toEqual([]);
+    expect(useVoiceStore.getState().voiceTarget).toEqual({ kind: "call", callId: "c1" });
+    expect(useVoiceStore.getState().livekitToken).toBe("room");
+    expect(useP2PCallStore.getState().isVideoOn).toBe(kind === "video");
   });
 
   it("should connect the browser through the room without constructing a P2P engine", async () => {

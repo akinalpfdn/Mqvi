@@ -41,7 +41,8 @@ export function useP2PCall() {
 
       if (
         state.activeCall?.status === "active" &&
-        prev.activeCall?.status === "ringing"
+        prev.activeCall?.status === "ringing" &&
+        !state._adopted?.instanceId
       ) {
         // startWebRTC leaves channel voice itself: the audio session cannot be shared.
         state.startWebRTC(state.activeCall.caller_id === userId);

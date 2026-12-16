@@ -13,7 +13,9 @@
  * Observe camera publications once per grid. Screen shares stay watch-on-demand.
  */
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { DirectCallContext } from "./directCall";
+import { useNativeCameraLayout } from "../../hooks/useNativeCameraLayout";
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Track } from "livekit-client";
 import { useParticipants, useTracks } from "@livekit/components-react";
 import { useTranslation } from "react-i18next";
@@ -63,7 +65,7 @@ function ParticipantLayout({ count, focused, renderTiles }: ParticipantLayoutPro
 
   // Full grid. Past eight people it fills from the top and scrolls: five columns of four rows on desktop,
   // two columns on phones (.voice-room-grid.crowded).
-  return <div className={`voice-room-grid${count > 8 ? " crowded" : ""}`}>{renderTiles(false)}</div>;
+  return <div data-count={count} className={`voice-room-grid${count > 8 ? " crowded" : ""}`}>{renderTiles(false)}</div>;
 }
 
 function RoomParticipants() {
@@ -111,12 +113,27 @@ function NativeParticipants() {
     s.currentVoiceChannelId ? s.voiceStates[s.currentVoiceChannelId] ?? NO_STATES : NO_STATES
   );
 
+  const call = useContext(DirectCallContext);
+  const ids = call ? [call.caller_id, call.receiver_id] : states.map((state) => state.user_id);
+  const [focused, setFocused] = useState<string | null>(null);
+  const hidden = useRoomCameraStore((s) => s.hidden);
+  const native = useRoomCameraStore((s) => s.native);
+  const register = useNativeCameraLayout(native?.front);
+  if (focused && (!ids.includes(focused) || !native?.cameras.includes(focused) || hidden.has(focused))) {
+    setFocused(null);
+  }
+
   return (
     <ParticipantLayout
-      count={states.length}
+      count={ids.length}
+      focused={focused}
       renderTiles={(compact) =>
-        states.map((state) => (
-          <NativeVoiceParticipant key={state.user_id} userId={state.user_id} compact={compact} />
+        ids.map((id) => (
+          <NativeVoiceParticipant key={id} userId={id} compact={compact && focused !== id}
+            focused={focused === id} register={register}
+            onFocus={() => setFocused(focused === id ? null : id)}
+            ratio={native?.ratios?.[id]} hidden={hidden.has(id)} camera={native?.cameras.includes(id) ?? false}
+            direct={!!call} muted={native?.muted.includes(id) ?? false} />
         ))
       }
     />

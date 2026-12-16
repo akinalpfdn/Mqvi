@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -102,6 +103,7 @@ type PushStatsProvider interface {
 }
 
 type pushService struct {
+	actions   *RingActions
 	fcm       push.Sender
 	apns      apns.Sender
 	tokenRepo repository.PushTokenRepository
@@ -155,8 +157,12 @@ func NewPushService(
 	users pushUserLookup,
 	presence pushPresence,
 	reads pushReadState,
-	cfg config.PushConfig,
+	cfg config.PushConfig, actions ...*RingActions,
 ) PushNotifier {
+	var rings *RingActions
+	if len(actions) > 0 {
+		rings = actions[0]
+	}
 	maxConcurrent := cfg.MaxConcurrent
 	if maxConcurrent <= 0 {
 		maxConcurrent = 16
@@ -165,7 +171,8 @@ func NewPushService(
 		log.Printf("[push] disabled: no FCM credentials and no APNs key configured")
 	}
 	return &pushService{
-		fcm: fcm, apns: apnsSender, tokenRepo: tokenRepo, users: users,
+		actions: rings,
+		fcm:     fcm, apns: apnsSender, tokenRepo: tokenRepo, users: users,
 		presence: presence, reads: reads,
 		dmDelay:        cfg.DMDelay,
 		readRetraction: cfg.ReadRetraction,
@@ -723,29 +730,47 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 			}
 			// No collapse key: every incoming call is a distinct event and must never replace
 			// another one. High priority because it has to wake a dozing phone and ring it.
-			invalid, err := s.fcm.SendData(ctx, androidFCM, push.DataMessage{
-				Data:         callData,
-				HighPriority: true,
-			})
-			s.fcmBreaker.Record(err == nil)
-			if err != nil {
-				s.failed.Add(1)
-				log.Printf("[push] call FCM to %s: %v", receiverID, err)
+			send := func(group []string, data map[string]string) {
+				invalid, err := s.fcm.SendData(ctx, group, push.DataMessage{
+					Data:         data,
+					HighPriority: true,
+				})
+				s.fcmBreaker.Record(err == nil)
+				if err != nil {
+					s.failed.Add(1)
+					log.Printf("[push] call FCM to %s: %v", receiverID, err)
+				} else {
+					s.sent.Add(1)
+					gone := make(map[string]bool, len(invalid))
+					for _, t := range invalid {
+						gone[t] = true
+					}
+					for _, t := range group {
+						if !gone[t] {
+							rang = append(rang, byToken[t])
+						}
+					}
+					if len(invalid) > 0 {
+						if delErr := s.tokenRepo.DeleteTokens(ctx, invalid); delErr != nil {
+							log.Printf("[push] prune fcm tokens: %v", delErr)
+						}
+					}
+				}
+			}
+			if s.actions == nil {
+				send(androidFCM, callData)
 			} else {
-				s.sent.Add(1)
-				gone := make(map[string]bool, len(invalid))
-				for _, t := range invalid {
-					gone[t] = true
-				}
-				for _, t := range androidFCM {
-					if !gone[t] {
-						rang = append(rang, byToken[t])
+				for _, token := range androidFCM {
+					if ctx.Err() != nil || s.ringCancelled(callID) {
+						return
 					}
-				}
-				if len(invalid) > 0 {
-					if delErr := s.tokenRepo.DeleteTokens(ctx, invalid); delErr != nil {
-						log.Printf("[push] prune fcm tokens: %v", delErr)
+					registration := byToken[token]
+					data := maps.Clone(callData)
+					if key := s.actions.key(callID, registration); key != "" {
+						data["ring_key"] = key
+						data["registration_id"] = registration.ID
 					}
+					send([]string{token}, data)
 				}
 			}
 		}

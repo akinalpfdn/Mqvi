@@ -2809,21 +2809,27 @@ dialog.desktop-update {
 .voice-room-grid .voice-participant:has(.call-camera) { min-width:0;max-width:100%; }
 /* Keep the same video nodes mounted as participants move into and out of focus. */
 .voice-participant-id { display:contents; }
-.voice-camera-button { display:block;max-width:100%;padding:0;border:0;border-radius:inherit;background:transparent;cursor:default; }
+/* Size the clip to the visible video, including height-constrained portrait feeds. */
+.voice-camera-button {
+  position:relative;display:block;max-width:100%;aspect-ratio:var(--camera-ratio);
+  width:min(var(--camera-width,min(42vw,640px)),calc(var(--camera-height,55vh) * var(--camera-ratio)));
+  padding:0;border:0;border-radius:inherit;background:transparent;cursor:default;
+}
 .voice-camera-button:focus-visible { outline:2px solid var(--primary);outline-offset:3px; }
 .voice-camera-focus { flex:1;min-height:0;display:flex;flex-wrap:wrap;align-content:flex-start;justify-content:center;gap:12px 16px;overflow-y:auto;scrollbar-width:thin; }
 .voice-camera-focus > .voice-participant { order:-1;flex:0 0 100%;min-width:0;height:calc(100% - 88px);min-height:160px;justify-content:center; }
 .voice-camera-focus > .voice-participant:only-child { height:100%; }
-.voice-camera-focus > .voice-participant .voice-camera-frame { flex:1;min-height:0;width:100%; }
-.voice-camera-button[aria-pressed="true"] { width:100%;height:100%; }
-.voice-camera-button[aria-pressed="true"] .call-camera { width:100%;height:100%;max-height:none; }
+.voice-camera-focus > .voice-participant .voice-camera-frame {
+  flex:1;min-height:0;width:100%;container-type:size;display:grid;place-items:center;
+  --camera-width:100cqw;--camera-height:100cqh;
+}
 .voice-camera-frame { position:relative;max-width:100%;border-radius:16px; }
-.voice-camera-frame.speaking { box-shadow:0 0 0 2px var(--green); }
+.voice-camera-frame.speaking .voice-camera-button { box-shadow:0 0 0 2px var(--green); }
 .voice-participant-compact .voice-camera-frame { border-radius:8px; }
-.voice-room-grid.crowded .call-camera:not(:fullscreen) { max-height:max(32px,calc(100cqh - 48px)); }
-.call-camera { display:block;max-width:100%;width:min(42vw,640px);max-height:55vh;object-fit:contain;border-radius:16px; }
+.voice-room-grid.crowded { --camera-height:max(32px,calc(100cqh - 48px)); }
+.call-camera { position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;border-radius:inherit; }
 .call-camera.local { transform:scaleX(-1); }
-.voice-participant-compact .call-camera { width:72px;height:40px;border-radius:8px; }
+.voice-participant-compact { --camera-width:72px;--camera-height:40px; }
 .call-camera:fullscreen { width:100%;max-height:none;border-radius:0; }
 .voice-participant { display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px; }
 .voice-participant-avatar { width:128px;height:128px;border-radius:999px;background:linear-gradient(135deg,var(--primary),var(--secondary));display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:700;color:#fff;transition:box-shadow .15s;position:relative; }
@@ -4395,6 +4401,19 @@ dialog.desktop-update {
   .voice-room-grid.crowded .voice-participant { container-type: normal; padding: 6px; }
   .voice-room-grid.crowded .voice-participant-avatar { width: 90px; height: 90px; }
   .voice-room-grid .voice-participant { width: calc(50% - 4px); min-width: 0; padding: 6px; gap: 6px; }
+  .voice-room-grid:has(.call-camera) { container-type: size; }
+  .voice-room-grid.crowded { --camera-height: 28vh; }
+  .voice-room-grid[data-count="1"] .voice-participant:has(.call-camera) {
+    width: 100%; --camera-width: calc(100cqw - 12px); --camera-height: max(80px, calc(100cqh - 44px));
+  }
+  @media (orientation: portrait) {
+    .voice-room-grid[data-count="2"] .voice-participant:has(.call-camera) {
+      width: 100%; --camera-width: calc(100cqw - 12px); --camera-height: max(80px, calc(50cqh - 48px));
+    }
+    .voice-room-grid[data-count="2"]:has(.voice-participant-avatar) .voice-participant:has(.call-camera) {
+      --camera-height: max(80px, calc(100cqh - 188px));
+    }
+  }
   .voice-room-grid .voice-participant-avatar { width: 90px; height: 90px; font-size: 28px; }
   .voice-room-grid .voice-participant-name { font-size: 15px; max-width: 100%; }
 

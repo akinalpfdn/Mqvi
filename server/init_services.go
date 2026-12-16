@@ -172,9 +172,13 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	if cfg.LiveKit.ExplicitRooms {
 		callRooms = services.NewCallRooms(repos.LiveKit, encryptionKey)
 	}
+	var ringActions *services.RingActions
+	if callRooms != nil && cfg.CallGraceWindow > 0 {
+		ringActions = services.NewRingActions(repos.PushToken, repos.Session)
+	}
 	p2pCallService := services.NewP2PCallService(
 		repos.Friendship, repos.User, hub, urlSigner, cfg.CallGraceWindow,
-		callRooms, hub, voiceService,
+		callRooms, hub, voiceService, ringActions,
 	)
 
 	// ICE server provider for P2P calls (STUN + TURN relay fallback).
@@ -283,7 +287,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	} else if apnsSender.Enabled() {
 		log.Println("[main] APNs VoIP enabled (iOS CallKit)")
 	}
-	pushService := services.NewPushService(pushSender, apnsSender, repos.PushToken, repos.User, hub, repos.DM, cfg.Push)
+	pushService := services.NewPushService(pushSender, apnsSender, repos.PushToken, repos.User, hub, repos.DM, cfg.Push, ringActions)
 	dmService.SetPushNotifier(pushService)
 	p2pCallService.SetPushNotifier(pushService)
 	dmUploadService := services.NewDMUploadService(repos.DM, uploadPipeline, cfg.Upload.MaxSize)

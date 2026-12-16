@@ -59,7 +59,7 @@ function ScreenShareView() {
         if (!(watchingScreenShares[share.userId] ?? false) || seen.has(share.userId)) return [];
         // One box per sharer: native draws by user.
         seen.add(share.userId);
-        const state = channelVoiceStates?.find((v) => v.user_id === share.userId);
+        const state = call ? callIdentity(call, share.userId) : channelVoiceStates?.find((v) => v.user_id === share.userId);
         return [{
           kind: "native" as const,
           key: share.userId,

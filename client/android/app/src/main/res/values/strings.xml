@@ -4,4 +4,8 @@
     <string name="title_activity_main">mqvi</string>
     <string name="package_name">net.mqvi.app</string>
     <string name="custom_url_scheme">net.mqvi.app</string>
+    <string name="answer_call">Answer</string>
+    <string name="decline_call">Decline</string>
+    <string name="end_call">Hang up</string>
+    <string name="active_call">Voice call in progress</string>
 </resources>

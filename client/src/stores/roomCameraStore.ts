@@ -11,12 +11,14 @@ export type RoomCameraControls = {
 };
 
 export const useRoomCameraStore = create<{
+  native: import("../utils/nativePlugins").NativeCameraState | null;
   controls: RoomCameraControls | null;
   denied: boolean;
   publishingIn: string | null;
   hidden: ReadonlySet<string>;
   toggleHidden: (userId: string) => void;
 }>((set) => ({
+  native: null,
   controls: null,
   denied: false,
   publishingIn: null,

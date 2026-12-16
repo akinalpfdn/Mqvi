@@ -247,6 +247,7 @@ func initRoutes(
 	mux.Handle("GET /api/friends", auth(h.Friendship.ListFriends))
 	mux.Handle("DELETE /api/friends/{userId}", auth(h.Friendship.RemoveFriend))
 
+	mux.HandleFunc("POST /api/calls/{id}/notification/{action}", h.CallNotification.Respond)
 	mux.Handle("GET /api/calls/{id}/token", auth(h.CallMedia.Token))
 
 	// P2P Calls — ICE servers (STUN + TURN relay fallback). Fetched per call so

@@ -28,6 +28,7 @@ vi.mock("../../stores/voiceStore", async () => {
     useVoiceStore: create(() => ({
       currentVoiceChannelId: null as string | null,
       voiceStates: {},
+      nativeScreenShares: [],
       activeSpeakers: {},
       watchingScreenShares: {},
     })),
@@ -216,8 +217,28 @@ describe("the tile's mute mark", () => {
 });
 
 
-it("shows the DM identity and offers an unsubscribed screen without channel presence", () => {
-  nativeVoice.current = false;
+it("sizes a native camera using rotation-corrected frames and follows orientation changes", () => {
+  nativeVoice.current = true;
+  const camera = {
+    generation: 1, localId: "alice", front: true, allowed: true, cameras: ["alice"],
+    muted: [], reconnecting: false, ratios: { alice: 9 / 16 },
+  };
+  useVoiceStore.setState({ currentVoiceChannelId: "ch", voiceStates: { ch: [state("alice", "Alice")] } });
+  useRoomCameraStore.setState({ native: camera });
+  try {
+    const { container } = render(<VoiceParticipantGrid />);
+    const button = container.querySelector<HTMLButtonElement>(".voice-camera-button");
+    expect(button?.style.getPropertyValue("--camera-ratio")).toBe(String(9 / 16));
+    act(() => useRoomCameraStore.setState({ native: { ...camera, ratios: { alice: 16 / 9 } } }));
+    expect(button?.style.getPropertyValue("--camera-ratio")).toBe(String(16 / 9));
+  } finally {
+    act(() => useRoomCameraStore.setState({ native: null }));
+  }
+});
+
+it.each([true, false])("shows the DM identity and offers an unsubscribed screen without channel presence (native=%s)", (native) => {
+  nativeVoice.current = native;
+  useVoiceStore.setState({ nativeScreenShares: [{ userId: "peer", identity: "peer", trackName: "stream" }] });
   roomParticipants.current = [{ identity: "me" }, { identity: "peer" }];
   const toggle = vi.fn();
   useVoiceStore.setState({
