@@ -2,6 +2,8 @@ package net.mqvi.app.voice
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.view.ViewGroup
+import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -14,8 +16,10 @@ import net.mqvi.app.video.NativeVideoSurface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.mqvi.app.voice.dsp.NoiseReduction
 import org.json.JSONObject
@@ -41,6 +45,8 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
 
     private lateinit var host: VoiceHost
     private lateinit var cameraSurface: NativeVideoSurface
+    private var answerCover: CallLoadingView? = null
+    private var coverTimeout: Job? = null
 
     override fun load() {
         host = VoiceHost.get(context)
@@ -50,6 +56,37 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         cameraSurface.onVideoSize = { _, _, _ -> onCameraState(engine.cameras.state) }
         shareSurface = NativeVideoSurface(bridge.webView)
         host.attach(this)
+    }
+
+    /** Cover restored tabs and boot UI until React has committed the adopted call. */
+    fun onCallOwner(owner: VoiceHost.Owner?) {
+        val previous = answerCover
+        if (owner?.fromRing == true) {
+            previous?.let(::removeCover)
+            val cover = CallLoadingView(context) { host.end(owner.callId) }
+            answerCover = cover
+            activity.addContentView(cover, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            // A failed page load must never leave the app blocked.
+            coverTimeout = scope.launch {
+                delay(15_000)
+                removeCover(cover)
+            }
+        } else if (previous != null) {
+            if (owner == null) return removeCover(previous)
+            // The adoption connect runs in a React effect after the room token is rendered.
+            bridge.webView.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) = removeCover(previous)
+            })
+        }
+    }
+
+    private fun removeCover(cover: CallLoadingView) {
+        if (answerCover !== cover) return
+        coverTimeout?.cancel()
+        coverTimeout = null
+        answerCover = null
+        cover.dismiss()
     }
 
     @PluginMethod
@@ -324,6 +361,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     }
 
     override fun handleOnDestroy() {
+        answerCover?.let(::removeCover)
         host.detach(this)
         cameraSurface.onVideoSize = null
         cameraSurface.teardown()
@@ -345,6 +383,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     @PluginMethod
     fun adoptableCall(call: PluginCall) {
         scope.launch {
+            host.awaitRingJoin()
             val dm = host.owner
             val state = engine.cameras.state
             if (dm == null || host.startingCamera || !engine.hasRoom || call.getString("server") != dm.server) {

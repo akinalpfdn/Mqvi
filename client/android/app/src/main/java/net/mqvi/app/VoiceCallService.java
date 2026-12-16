@@ -1,8 +1,12 @@
 package net.mqvi.app;
 
 import android.app.Notification;
+import android.app.Activity;
+import android.os.ResultReceiver;
 import android.net.Uri;
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.IntentCompat;
+import net.mqvi.app.voice.AnswerCallActivity;
 import net.mqvi.app.voice.RingAction;
 import net.mqvi.app.voice.VoiceActionReceiver;
 import net.mqvi.app.voice.VoiceHost;
@@ -50,15 +54,21 @@ public class VoiceCallService extends Service {
         String action = intent == null ? null : intent.getAction();
         boolean video = RingAction.ANSWER_VIDEO.equals(action);
         boolean answer = video || RingAction.ANSWER.equals(action);
+        ResultReceiver result = answer ? IntentCompat.getParcelableExtra(
+            intent, AnswerCallActivity.EXTRA_RESULT, ResultReceiver.class) : null;
         if (!update(true)) {
+            if (result != null) result.send(Activity.RESULT_CANCELED, null);
             stopSelf(startId);
         } else if (answer) {
             RingAction ring = RingAction.Companion.read(this, intent);
             if (ring != null && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == 0) {
                 P2PCallPlugin.Companion.cancelCallNotification(this, ring.getId());
-                host.answer(ring, video);
-            } else if (host.getOngoingId() == null && !host.getEngine().getHasRoom()) {
-                stopSelf(startId);
+                host.answer(ring, video, approved -> {
+                    if (result != null) result.send(approved ? Activity.RESULT_OK : Activity.RESULT_CANCELED, null);
+                });
+            } else {
+                if (result != null) result.send(Activity.RESULT_CANCELED, null);
+                if (host.getOngoingId() == null && !host.getEngine().getHasRoom()) stopSelf(startId);
             }
         }
         // The call lives in this process and dies with it: a restarted service would only show a

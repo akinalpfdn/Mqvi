@@ -7,12 +7,14 @@ import android.content.pm.PackageManager
 import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import net.mqvi.app.MainActivity
 import net.mqvi.app.VoiceCallService
 import net.mqvi.app.call.CallKeepAlive
 import net.mqvi.app.call.PendingHangups
+import java.util.function.Consumer
 
 /** One engine per process. A notification can own it before a WebView exists. Main thread only. */
 internal class VoiceHost private constructor(private val app: Context) : VoiceEngine.Listener {
@@ -37,12 +39,15 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     var owner: Owner? = null
         private set
     private var answering: RingAction? = null
+    private var ringJoin: Job? = null
+    suspend fun awaitRingJoin() { ringJoin?.join() }
     val pending get() = answering != null
     var startingCamera = false
         private set
 
     fun attach(plugin: NativeVoicePlugin) {
         page = plugin
+        plugin.onCallOwner(owner)
         hangups.deliverPending()
         for ((id,track) in feeds) plugin.onCameraVideo(id,track)
         for ((id,track) in shares) plugin.onScreenShareVideo(id,track)
@@ -60,6 +65,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         if (next == null || next.callId != answering?.id) startingCamera = false
         answering = null
         owner = next
+        page?.onCallOwner(next)
         val key = next?.endKey
         val ms = next?.interval
         if (next != null && !key.isNullOrBlank() && ms != null && ms >= 1000L) {
@@ -98,8 +104,8 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     private fun hasCameraPermission() =
         app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
-    fun answer(ring: RingAction, video: Boolean) {
-        if (pending || owner != null) return
+    fun answer(ring: RingAction, video: Boolean, complete: Consumer<Boolean>) {
+        if (pending || owner != null) return complete.accept(false)
         // A channel stays up until the server approves the switch. Remember a muted
         // channel even if the server removes this participant before the HTTP reply.
         val muted = engine.hasRoom && !engine.micEnabled
@@ -111,7 +117,8 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
             startingCamera = false
             VoiceCallService.refresh()
         }
-        scope.launch {
+        var approved = false
+        val job = scope.launch {
             val result = ring.respond(app, true)
             if (answering !== ring) {
                 result?.let { report(it.owner) }
@@ -123,6 +130,10 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
             }
             val accepted = result.owner
             claim(accepted)
+            // Start the page alongside LiveKit. Adoption still waits for the actual room
+            // and the final camera state, including an audio-only fallback.
+            approved = true
+            complete.accept(true)
             try {
                 engine.moveKey = null
                 engine.setWatchedScreenShares(emptySet())
@@ -140,6 +151,11 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
             } catch (_: Exception) {
                 if (owner === accepted) end(accepted.callId)
             }
+        }
+        ringJoin = job
+        job.invokeOnCompletion {
+            if (ringJoin === job) ringJoin = null
+            if (!approved) complete.accept(false)
         }
     }
 

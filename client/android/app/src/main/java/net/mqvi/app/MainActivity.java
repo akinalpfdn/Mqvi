@@ -270,17 +270,18 @@ public class MainActivity extends BridgeActivity {
     // over the lock screen and turn the screen on. The actual answer/decline is handled
     // by the in-app overlay, which the server's WS connect-replay raises.
     private void handleCallLaunch(Intent intent) {
-        if (intent == null || !intent.getBooleanExtra(EXTRA_INCOMING_CALL, false)) {
-            return;
-        }
+        boolean incoming = intent != null && intent.getBooleanExtra(EXTRA_INCOMING_CALL, false);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true);
-            setTurnScreenOn(true);
-        } else {
+            setShowWhenLocked(incoming);
+            setTurnScreenOn(incoming);
+        } else if (incoming) {
             getWindow().addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                     | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             );
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
     }
 

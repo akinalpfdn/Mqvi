@@ -6,7 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import net.mqvi.app.VoiceCallService
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
@@ -18,7 +17,7 @@ internal class RingAction private constructor(val id: String, private val regist
     data class Answer(val owner: VoiceHost.Owner, val url: String, val token: String)
 
     fun intent(context: Context, answer: Boolean, video: Boolean = false): PendingIntent {
-        val target = if (answer) VoiceCallService::class.java else VoiceActionReceiver::class.java
+        val target = if (answer) AnswerCallActivity::class.java else VoiceActionReceiver::class.java
         val command = Intent(context, target).apply {
             action = when {
                 !answer -> DECLINE
@@ -30,10 +29,12 @@ internal class RingAction private constructor(val id: String, private val regist
             putExtra("key",key)
         }
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        return if (answer && android.os.Build.VERSION.SDK_INT >= 26)
-            PendingIntent.getForegroundService(context, 0, command, flags)
-        else if (answer) PendingIntent.getService(context, 0, command, flags)
-        else PendingIntent.getBroadcast(context,0,command,flags)
+        // Android requires the notification tap itself to launch the UI.
+        if (answer) {
+            command.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return PendingIntent.getActivity(context, 0, command, flags)
+        }
+        return PendingIntent.getBroadcast(context, 0, command, flags)
     }
 
     suspend fun respond(context: Context, answer: Boolean): Answer? = withContext(Dispatchers.IO) {

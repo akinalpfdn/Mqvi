@@ -42,6 +42,14 @@
 
         </activity>
 
+        <!-- Keep the one-use answer command out of the launcher task and Recents. -->
+        <activity
+            android:name=".voice.AnswerCallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/AppTheme.AnswerCall" />
+
         <!-- Foreground service for background voice calls (mic and camera; screen share
              runs its own MediaProjection service inside the LiveKit SDK) -->
         <service
