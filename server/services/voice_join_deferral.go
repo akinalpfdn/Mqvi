@@ -68,6 +68,10 @@ const (
 func (s *voiceService) deferJoin(req voiceJoinRequest, attempt int, cause error) error {
 	if attempt < len(s.joinRetryDelays) {
 		s.mu.Lock()
+		if !s.markPendingJoinLocked(req.channelID, req.userID, false, nil) {
+			s.mu.Unlock()
+			return ErrVoiceJoinRefused
+		}
 		s.deferredJoinGen++
 		gen := s.deferredJoinGen
 		s.deferredJoins[req.userID] = deferredJoin{
@@ -75,7 +79,6 @@ func (s *voiceService) deferJoin(req voiceJoinRequest, attempt int, cause error)
 			isMuted: req.isMuted, isDeafened: req.isDeafened,
 		}
 		s.mu.Unlock()
-		s.markPendingJoin(req.channelID, req.userID, false, nil)
 
 		log.Printf("[voice] join deferred user=%s channel=%s try=%d: %v", req.userID, req.channelID, attempt+1, cause)
 		time.AfterFunc(s.joinRetryDelays[attempt], func() { s.retryDeferredJoin(req, attempt+1, gen) })

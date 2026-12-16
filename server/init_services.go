@@ -88,8 +88,9 @@ type RateLimiters struct {
 	ResetPwd  *ratelimit.LoginRateLimiter
 	Feedback  *ratelimit.MessageRateLimiter
 	// User + server reports: each one emails every platform admin.
-	Report *ratelimit.MessageRateLimiter
-	ICE    *ratelimit.MessageRateLimiter
+	Report    *ratelimit.MessageRateLimiter
+	CallMedia *ratelimit.MessageRateLimiter
+	ICE       *ratelimit.MessageRateLimiter
 	// Keyed call hang-ups, per IP: the route has no session to limit by.
 	Hangup *ratelimit.MessageRateLimiter
 	// Anonymous native upgrade checks have their own IP budget.
@@ -132,10 +133,15 @@ type RateLimiters struct {
 	ClientErrorDaily  *ratelimit.MessageRateLimiter
 }
 
+type serviceHub interface {
+	ws.EventPublisher
+	services.CallSessionReader
+}
+
 // initServices creates all services. Order matters:
 // channelPermService -> voiceService/messageService (dependency)
 // voiceService/p2pCallService -> before Hub callbacks (closure scoping)
-func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *config.Config, encryptionKey []byte, urlSigner services.FileURLSigner, locator geoip.Locator) (*Services, *RateLimiters, services.MetricsCollector) {
+func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.Config, encryptionKey []byte, urlSigner services.FileURLSigner, locator geoip.Locator) (*Services, *RateLimiters, services.MetricsCollector) {
 	// File locator: single source of truth for upload paths and URLs.
 	fileLocator := files.NewLocator(cfg.Upload.Dir, cfg.Upload.PublicURL)
 
@@ -156,9 +162,18 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 	)
 	voiceService := services.NewVoiceService(
 		repos.Channel, repos.LiveKit, repos.LiveKit, channelPermService, hub, hub, channelPermService, hub, repos.Server, encryptionKey, urlSigner,
-		repos.Server, repos.LiveKit,
+		repos.Server, repos.LiveKit, services.WithExplicitPlatformRooms(),
 	)
-	p2pCallService := services.NewP2PCallService(repos.Friendship, repos.User, hub, urlSigner, cfg.CallGraceWindow)
+	// Provision channel rooms before the operator disables automatic creation.
+	// Long-lived DM grants stay unavailable until the entire fleet is ready.
+	var callRooms services.CallRooms
+	if cfg.LiveKit.ExplicitRooms {
+		callRooms = services.NewCallRooms(repos.LiveKit, encryptionKey)
+	}
+	p2pCallService := services.NewP2PCallService(
+		repos.Friendship, repos.User, hub, urlSigner, cfg.CallGraceWindow,
+		callRooms, hub, voiceService,
+	)
 
 	// ICE server provider for P2P calls (STUN + TURN relay fallback).
 	turnService := services.NewTURNService(
@@ -438,6 +453,7 @@ func initServices(db *sql.DB, repos *Repositories, hub ws.EventPublisher, cfg *c
 		ResetPwd:        resetPwdLimiter,
 		Feedback:        feedbackLimiter,
 		Report:          reportLimiter,
+		CallMedia:       ratelimit.NewMessageRateLimiter(30, time.Minute, 30*time.Second),
 		ICE:             iceLimiter,
 		Hangup:          hangupLimiter,
 		SessionProof:    ratelimit.NewLoginRateLimiter(120, time.Minute),

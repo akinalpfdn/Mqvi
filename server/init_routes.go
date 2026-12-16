@@ -247,6 +247,8 @@ func initRoutes(
 	mux.Handle("GET /api/friends", auth(h.Friendship.ListFriends))
 	mux.Handle("DELETE /api/friends/{userId}", auth(h.Friendship.RemoveFriend))
 
+	mux.Handle("GET /api/calls/{id}/token", auth(h.CallMedia.Token))
+
 	// P2P Calls — ICE servers (STUN + TURN relay fallback). Fetched per call so
 	// the short-lived HMAC TURN credential is always fresh.
 	mux.Handle("GET /api/calls/ice-servers", auth(h.ICEServer.GetICEServers))

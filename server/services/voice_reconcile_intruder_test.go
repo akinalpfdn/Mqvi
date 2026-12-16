@@ -68,6 +68,16 @@ func newRosterSFU(t *testing.T, roster ...string) *rosterSFU {
 			sfu.removed = append(sfu.removed, req.GetIdentity())
 			sfu.mu.Unlock()
 			msg = &livekit.RemoveParticipantResponse{}
+		case strings.HasSuffix(r.URL.Path, "/CreateRoom"):
+			req := &livekit.CreateRoomRequest{}
+			body, err := io.ReadAll(r.Body)
+			if err != nil || proto.Unmarshal(body, req) != nil {
+				t.Error("invalid CreateRoom request")
+			}
+			sfu.mu.Lock()
+			sfu.calls = append(sfu.calls, "CreateRoom "+req.GetName())
+			sfu.mu.Unlock()
+			msg = &livekit.Room{Name: req.GetName()}
 		case strings.HasSuffix(r.URL.Path, "/DeleteRoom"):
 			req := &livekit.DeleteRoomRequest{}
 			sfu.record(t, r, "DeleteRoom", req)

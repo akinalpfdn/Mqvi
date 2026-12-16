@@ -1,0 +1,212 @@
+package services
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/akinalp/mqvi/models"
+	"github.com/akinalp/mqvi/pkg"
+	"github.com/livekit/protocol/auth"
+	"github.com/livekit/protocol/livekit"
+)
+
+type CallMediaService interface {
+	TokenForCall(ctx context.Context, userID, callID, instanceID, authSessionID string) (*models.CallMediaToken, error)
+}
+
+// A connection ID is ephemeral. Bind media to its authenticated login as well as
+// its app instance, since other devices see instance IDs on call events.
+type CallSessionReader interface {
+	CallAuthSession(userID, socketID string) string
+}
+
+type callRoom struct {
+	instanceID string
+	name       string
+}
+
+type CallRooms interface {
+	ensure(ctx context.Context, creds *roomCredentials, name string) error
+	resolve(ctx context.Context, instanceID string) (*roomCredentials, error)
+	delete(ctx context.Context, room callRoom) error
+	list(ctx context.Context) ([]callRoom, error)
+}
+
+func (s *p2pCallService) authSession(userID, socketID string) string {
+	if s.sessions == nil {
+		return ""
+	}
+	return s.sessions.CallAuthSession(userID, socketID)
+}
+
+// The caller holds s.mu. Legacy sockets without a signed session retain
+// signalling but can never authorize a LiveKit admission.
+func (s *p2pCallService) mediaOwnerLocked(userID, callID, app, sid string) *models.P2PCall {
+	c := s.activeCalls[callID]
+	if c == nil || c.Status != models.P2PCallStatusActive || sid == "" {
+		return nil
+	}
+	if userID == c.CallerID && sameInstance(c.CallerInstanceID, app) && c.CallerAuthSessionID == sid {
+		return c
+	}
+	if userID == c.ReceiverID && sameInstance(c.ReceiverInstanceID, app) && c.ReceiverAuthSessionID == sid {
+		return c
+	}
+	return nil
+}
+
+func (s *p2pCallService) TokenForCall(ctx context.Context, userID, callID, app, sid string) (*models.CallMediaToken, error) {
+	// Keep the old signalling path available during a staged SFU upgrade.
+	if s.rooms == nil {
+		return nil, pkg.ErrForbidden
+	}
+	creds, err := s.bindCallRoom(ctx, userID, callID, app, sid)
+	if err != nil {
+		return nil, err
+	}
+	name := callRoomNameFor(callID)
+	// Idempotent even on refetch. An empty room may have expired during a reconnect.
+	createErr := s.rooms.ensure(ctx, creds, name)
+	s.mu.RLock()
+	live := s.activeCalls[callID] != nil
+	owner := s.mediaOwnerLocked(userID, callID, app, sid) != nil
+	s.mu.RUnlock()
+	if !live {
+		// End may have deleted the room before the CreateRoom RPC reached the SFU.
+		s.closeCallRoom(context.Background(), callRoom{instanceID: creds.InstanceID, name: name})
+	}
+	if !owner {
+		return nil, pkg.ErrForbidden
+	}
+	if createErr != nil {
+		return nil, fmt.Errorf("prepare call room: %w", createErr)
+	}
+	token, err := signCallToken(creds, name, userID)
+	if err != nil {
+		return nil, fmt.Errorf("sign call token: %w", err)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.mediaOwnerLocked(userID, callID, app, sid) == nil {
+		return nil, pkg.ErrForbidden
+	}
+	return &models.CallMediaToken{URL: creds.URL, Token: token, E2EEEnabled: false}, nil
+}
+
+// Pin before creating anything. A simultaneous lookup from another region
+// follows the winner, so neither a split call nor an untracked room is possible.
+func (s *p2pCallService) bindCallRoom(ctx context.Context, userID, callID, app, sid string) (*roomCredentials, error) {
+	s.mu.RLock()
+	call := s.mediaOwnerLocked(userID, callID, app, sid)
+	if call == nil {
+		s.mu.RUnlock()
+		return nil, pkg.ErrForbidden
+	}
+	pinned := call.MediaInstanceID
+	s.mu.RUnlock()
+	for {
+		creds, err := s.rooms.resolve(ctx, pinned)
+		if err != nil {
+			return nil, fmt.Errorf("resolve call room: %w", err)
+		}
+		s.mu.Lock()
+		if s.mediaOwnerLocked(userID, callID, app, sid) != call {
+			s.mu.Unlock()
+			return nil, pkg.ErrForbidden
+		}
+		if call.MediaInstanceID == "" {
+			call.MediaInstanceID = creds.InstanceID
+		}
+		winner := call.MediaInstanceID
+		s.mu.Unlock()
+		if winner == creds.InstanceID {
+			return creds, nil
+		}
+		if pinned != "" {
+			return nil, fmt.Errorf("call room instance changed")
+		}
+		pinned = winner
+	}
+}
+
+func signCallToken(room *roomCredentials, roomName, userID string) (string, error) {
+	yes, no := true, false
+	grant := &auth.VideoGrant{
+		RoomJoin:       true,
+		Room:           roomName,
+		CanPublish:     &yes,
+		CanSubscribe:   &yes,
+		CanPublishData: &no,
+	}
+	grant.SetCanPublishSources([]livekit.TrackSource{
+		livekit.TrackSource_MICROPHONE, livekit.TrackSource_CAMERA,
+		livekit.TrackSource_SCREEN_SHARE, livekit.TrackSource_SCREEN_SHARE_AUDIO,
+	})
+	// This limits initial admission only. LiveKit refreshes connected clients.
+	return auth.NewAccessToken(room.APIKey, room.APISecret).AddGrant(grant).SetIdentity(userID).SetValidFor(24 * time.Hour).ToJWT()
+}
+
+// Called after detaching the call and releasing s.mu. Only a pinned call can have a room.
+func (s *p2pCallService) closeCallRoom(ctx context.Context, room callRoom) {
+	if room.instanceID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := s.rooms.delete(ctx, room); err != nil {
+		log.Printf("[calls] DeleteRoom failed instance=%s room=%s; retry on sweep", room.instanceID, room.name)
+	}
+}
+
+// The single backend owning the platform fleet also owns all DM calls. A
+// process restart loses that registry. The sweep also covers failed deletes
+// and CreateRoom requests whose outcome was unknown at hangup.
+func (s *p2pCallService) RunCallRoomSweep(ctx context.Context) {
+	if s.rooms == nil {
+		return
+	}
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		s.sweepCallRooms(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *p2pCallService) sweepCallRooms(ctx context.Context) {
+	rooms, err := s.rooms.list(ctx)
+	if err != nil && ctx.Err() == nil {
+		log.Print("[calls] incomplete platform room sweep; retry next tick")
+	}
+	for _, room := range rooms {
+		if ctx.Err() != nil {
+			return
+		}
+		id, ok := callIDFromRoomName(room.name)
+		if !ok {
+			continue
+		}
+		s.mu.RLock()
+		c := s.activeCalls[id]
+		live := c != nil && c.Status == models.P2PCallStatusActive && c.MediaInstanceID == room.instanceID
+		s.mu.RUnlock()
+		if !live {
+			s.closeCallRoom(ctx, room)
+		}
+	}
+}
+
+// Preserve legacy signalling for sockets without a session binding.
+func sameCallLogin(c *models.P2PCall, userID, sid string) bool {
+	bound := c.ReceiverAuthSessionID
+	if userID == c.CallerID {
+		bound = c.CallerAuthSessionID
+	}
+	return bound == "" || bound == sid
+}

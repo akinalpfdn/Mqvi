@@ -1316,3 +1316,15 @@ func clientHasServer(client *Client, serverID string) bool {
 func (h *Hub) OnSessionDisconnect(cb SessionDisconnectCallback) {
 	h.onSessionDisconnect = cb
 }
+
+// CallAuthSession snapshots the signed login bound to the acting socket.
+func (h *Hub) CallAuthSession(userID, socketID string) string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients[userID] {
+		if c.sessionID == socketID {
+			return c.authSessionID
+		}
+	}
+	return ""
+}

@@ -33,6 +33,11 @@ type P2PCall struct {
 	CallerSessionID   string `json:"-"`
 	ReceiverSessionID string `json:"-"`
 
+	// Captured from the acting socket, never from a request body.
+	CallerAuthSessionID   string `json:"-"`
+	ReceiverAuthSessionID string `json:"-"`
+	MediaInstanceID       string `json:"-"`
+
 	// The running app behind each side (per page load); only it may take its call back.
 	CallerInstanceID   string `json:"-"`
 	ReceiverInstanceID string `json:"-"`
@@ -56,7 +61,7 @@ type P2PCallBroadcast struct {
 	CallerDisplayName   *string       `json:"caller_display_name"`
 	CallerAvatarURL     *string       `json:"caller_avatar"`
 	ReceiverID          string        `json:"receiver_id"`
-	ReceiverUsername     string        `json:"receiver_username"`
+	ReceiverUsername    string        `json:"receiver_username"`
 	ReceiverDisplayName *string       `json:"receiver_display_name"`
 	ReceiverAvatarURL   *string       `json:"receiver_avatar"`
 	CallType            P2PCallType   `json:"call_type"`
@@ -84,7 +89,14 @@ type P2PCallBroadcast struct {
 // P2PSignalPayload — WebRTC signaling data (SDP offer/answer or ICE candidate).
 type P2PSignalPayload struct {
 	CallID    string `json:"call_id"`
-	Type      string `json:"type"`              // "offer", "answer", "ice-candidate"
+	Type      string `json:"type"` // "offer", "answer", "ice-candidate"
 	SDP       string `json:"sdp,omitempty"`
 	Candidate any    `json:"candidate,omitempty"` // RTCIceCandidateInit
+}
+
+// CallMediaToken contains no channel passphrase or channel move capability.
+type CallMediaToken struct {
+	URL         string `json:"url"`
+	Token       string `json:"token"`
+	E2EEEnabled bool   `json:"e2ee_enabled"`
 }

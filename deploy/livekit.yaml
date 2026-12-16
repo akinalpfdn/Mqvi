@@ -3,6 +3,9 @@
 
 port: 7880
 
+room:
+  auto_create: false
+
 rtc:
   # UDP port range — these ports must be opened on the firewall
   port_range_start: 50000

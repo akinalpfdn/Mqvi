@@ -304,6 +304,9 @@ if [ ! -f "${INSTALL_DIR}/livekit.yaml" ]; then
     cat > "${INSTALL_DIR}/livekit.yaml" <<EOF
 port: 7880
 
+room:
+  auto_create: false
+
 rtc:
   port_range_start: 50000
   port_range_end: 50200
@@ -384,6 +387,7 @@ EOF
 
 # Auto-seed a LiveKit instance on first start so voice works out of the box.
 LIVEKIT_URL=ws://127.0.0.1:7880
+MQVI_LIVEKIT_EXPLICIT_ROOMS=true
 LIVEKIT_API_KEY=${LK_API_KEY}
 LIVEKIT_API_SECRET=${LK_API_SECRET}
 EOF

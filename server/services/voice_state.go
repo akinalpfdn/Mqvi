@@ -155,6 +155,10 @@ func (s *voiceService) join(req voiceJoinRequest, attempt int) (string, error) {
 		existing, inVoice = s.states[userID]
 		sameChannel = inVoice && existing.ChannelID == channelID
 	}
+	if s.dmCalls[userID] != "" {
+		s.mu.Unlock()
+		return serverID, ErrVoiceJoinRefused
+	}
 	// A join is judged by its join id before its intent: one naming a call another app took over, or
 	// a re-assert of a call held by another app, takes nothing back.
 	takenOver := req.joinID != "" && !(inVoice && existing.JoinID == req.joinID) && s.calls.wasReplaced(userID, req.joinID, time.Now())

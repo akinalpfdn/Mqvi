@@ -71,6 +71,8 @@ type CallLogger interface {
 }
 
 type P2PCallService interface {
+	CallMediaService
+	RunCallRoomSweep(ctx context.Context)
 	// InitiateCall takes the initiating connection's sessionID. The caller may be signed in on
 	// several devices and all of them see the outgoing call — but only this one negotiates it.
 	InitiateCall(callerID, sessionID, instanceID, deviceID, receiverID string, callType models.P2PCallType) error
@@ -114,6 +116,9 @@ type P2PCallService interface {
 }
 
 type p2pCallService struct {
+	rooms         CallRooms
+	sessions      CallSessionReader
+	voice         DMCallVoice
 	friendChecker FriendChecker
 	userGetter    UserInfoGetter
 	hub           ws.BroadcastAndOnline
@@ -195,8 +200,14 @@ func NewP2PCallService(
 	hub ws.BroadcastAndOnline,
 	urlSigner FileURLSigner,
 	graceWindow time.Duration,
+	rooms CallRooms,
+	sessions CallSessionReader,
+	voice DMCallVoice,
 ) P2PCallService {
 	return &p2pCallService{
+		rooms:         rooms,
+		sessions:      sessions,
+		voice:         voice,
 		friendChecker: friendChecker,
 		userGetter:    userGetter,
 		hub:           hub,
@@ -259,11 +270,7 @@ func (s *p2pCallService) timeoutRinging(callID string) {
 		s.mu.Unlock()
 		return
 	}
-	delete(s.activeCalls, callID)
-	s.removeUserMapping(call.CallerID, callID)
-	s.removeUserMapping(call.ReceiverID, callID)
-	delete(s.ringTimers, callID)
-	s.stopGraceTimers(call)
+	s.detachCallLocked(call)
 	s.mu.Unlock()
 
 	log.Printf("[p2p] ringing call timed out: %s", callID)
@@ -347,16 +354,17 @@ func (s *p2pCallService) InitiateCall(callerID, sessionID, instanceID, deviceID,
 	}
 
 	call := &models.P2PCall{
-		ID:               uuid.New().String(),
-		CallerID:         callerID,
-		CallerSessionID:  sessionID,
-		CallerInstanceID: instanceID,
-		CallerDeviceID:   deviceID,
-		CallerEndKey:     newEndKey(),
-		ReceiverID:       receiverID,
-		CallType:         callType,
-		Status:           models.P2PCallStatusRinging,
-		CreatedAt:        time.Now().UTC(),
+		ID:                  uuid.New().String(),
+		CallerID:            callerID,
+		CallerSessionID:     sessionID,
+		CallerAuthSessionID: s.authSession(callerID, sessionID),
+		CallerInstanceID:    instanceID,
+		CallerDeviceID:      deviceID,
+		CallerEndKey:        newEndKey(),
+		ReceiverID:          receiverID,
+		CallType:            callType,
+		Status:              models.P2PCallStatusRinging,
+		CreatedAt:           time.Now().UTC(),
 	}
 
 	// Atomic busy-check + reservation under a single write lock. Checking under
@@ -475,6 +483,7 @@ func (s *p2pCallService) InitiateCall(callerID, sessionID, instanceID, deviceID,
 }
 
 func (s *p2pCallService) AcceptCall(userID, sessionID, instanceID, deviceID, callID string) error {
+	sid := s.authSession(userID, sessionID)
 	s.mu.Lock()
 	call, exists := s.activeCalls[callID]
 	if !exists {
@@ -494,6 +503,10 @@ func (s *p2pCallService) AcceptCall(userID, sessionID, instanceID, deviceID, cal
 	// locked mid-answer). Rejecting it would strand the call with nobody able to reach it. Any
 	// other tab or device is rejected below: the call already has a live owner.
 	if call.Status == models.P2PCallStatusActive && sameInstance(call.ReceiverInstanceID, instanceID) {
+		if !sameCallLogin(call, userID, sid) {
+			s.mu.Unlock()
+			return pkg.ErrForbidden
+		}
 		if call.ReceiverSessionID == sessionID {
 			s.mu.Unlock()
 			return nil
@@ -530,6 +543,10 @@ func (s *p2pCallService) AcceptCall(userID, sessionID, instanceID, deviceID, cal
 		return fmt.Errorf("%w: already in a call", pkg.ErrBadRequest)
 	}
 
+	if s.voice != nil {
+		s.voice.BeginDMCall(call.ID, call.CallerID, call.ReceiverID)
+	}
+	call.ReceiverAuthSessionID = sid
 	call.Status = models.P2PCallStatusActive
 	call.AcceptedAt = time.Now().UTC()
 	// The call now belongs to this connection. Its death — not the user's last disconnect —
@@ -606,11 +623,7 @@ func (s *p2pCallService) DeclineCall(userID, instanceID, deviceID, callID string
 		return fmt.Errorf("%w: call is not ringing", pkg.ErrBadRequest)
 	}
 
-	delete(s.activeCalls, callID)
-	s.removeUserMapping(call.CallerID, callID)
-	s.removeUserMapping(call.ReceiverID, callID)
-	s.stopRingTimer(callID)
-	s.stopGraceTimers(call)
+	s.detachCallLocked(call)
 	s.mu.Unlock()
 
 	log.Printf("[p2p] call declined: %s declined call %s", userID, callID)
@@ -690,12 +703,9 @@ func (s *p2pCallService) endCall(userID, instanceID, deviceID, wantCallID string
 		return fmt.Errorf("%w: this app is not in the call", pkg.ErrForbidden)
 	}
 
-	delete(s.activeCalls, callID)
-	s.removeUserMapping(call.CallerID, callID)
-	s.removeUserMapping(call.ReceiverID, callID)
-	s.stopRingTimer(callID)
-	s.stopGraceTimers(call)
+	room := s.detachCallLocked(call)
 	s.mu.Unlock()
+	defer s.closeCallRoom(context.Background(), room)
 
 	log.Printf("[p2p] call ended: %s ended call %s", userID, callID)
 
@@ -905,6 +915,7 @@ func (s *p2pCallService) ReleaseReplacedApp(userID, instanceID, deviceID, heldCa
 // process can be killed in the background while the call's native media runs on; the new page is
 // a new app instance on the same device. Anything else is told where the call stands.
 func (s *p2pCallService) AdoptCall(userID, sessionID, instanceID, deviceID, callID, previousInstanceID string) error {
+	sid := s.authSession(userID, sessionID)
 	s.mu.Lock()
 	call, exists := s.activeCalls[callID]
 	if !exists {
@@ -923,7 +934,7 @@ func (s *p2pCallService) AdoptCall(userID, sessionID, instanceID, deviceID, call
 	}
 	// A repeat from the page that already adopted it is answered again, in case the answer was lost.
 	adoptable := owner == previousInstanceID || owner == instanceID
-	if call.Status != models.P2PCallStatusActive || instanceID == "" || !adoptable || ownerDevice != deviceID {
+	if call.Status != models.P2PCallStatusActive || instanceID == "" || !adoptable || ownerDevice != deviceID || !sameCallLogin(call, userID, sid) {
 		state := *call
 		s.mu.Unlock()
 		s.sendCallState(userID, callID, &state)
@@ -984,12 +995,9 @@ func (s *p2pCallService) endCallAfterGrace(userID, deadSessionID, callID string)
 
 // teardownLocked ends the call and releases the lock. Caller holds it.
 func (s *p2pCallService) teardownLocked(userID, callID string, call *models.P2PCall) {
-	delete(s.activeCalls, callID)
-	s.removeUserMapping(call.CallerID, callID)
-	s.removeUserMapping(call.ReceiverID, callID)
-	s.stopRingTimer(callID)
-	s.stopGraceTimers(call)
+	room := s.detachCallLocked(call)
 	s.mu.Unlock()
+	defer s.closeCallRoom(context.Background(), room)
 
 	log.Printf("[p2p] call ended due to disconnect: user=%s, call=%s", userID, callID)
 	s.logError(&userID, "P2P call ended due to WS disconnect", map[string]string{
@@ -1031,6 +1039,7 @@ func (s *p2pCallService) teardownLocked(userID, callID string, call *models.P2PC
 // caller's nor the receiver's, and the session id changes on every reconnect. Without it the ICE
 // restart that recovers the media after a blip would be refused.
 func (s *p2pCallService) ResumeCall(userID, sessionID, instanceID, callID string) error {
+	sid := s.authSession(userID, sessionID)
 	s.mu.Lock()
 	call, exists := s.activeCalls[callID]
 	if !exists {
@@ -1056,7 +1065,7 @@ func (s *p2pCallService) ResumeCall(userID, sessionID, instanceID, callID string
 	}
 	// Another tab or device of this user is not in the call. An owner that predates instance ids
 	// cannot be told apart, and keeps the old behaviour.
-	isOwner := owner == "" || owner == instanceID
+	isOwner := (owner == "" || owner == instanceID) && sameCallLogin(call, userID, sid)
 	if isOwner {
 		if call.CallerID == userID {
 			call.CallerSessionID = sessionID
@@ -1242,18 +1251,28 @@ func (s *p2pCallService) HasActiveCall(userID string) bool {
 // cleanupCall removes call state on error.
 func (s *p2pCallService) cleanupCall(callID string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	call, exists := s.activeCalls[callID]
-	if !exists {
+	call := s.activeCalls[callID]
+	if call == nil {
+		s.mu.Unlock()
 		return
 	}
+	room := s.detachCallLocked(call)
+	s.mu.Unlock()
+	s.closeCallRoom(context.Background(), room)
+}
 
+// All terminal transitions retire the same reservation. Never perform SFU I/O under s.mu.
+func (s *p2pCallService) detachCallLocked(call *models.P2PCall) callRoom {
+	callID := call.ID
 	delete(s.activeCalls, callID)
 	s.removeUserMapping(call.CallerID, callID)
 	s.removeUserMapping(call.ReceiverID, callID)
 	s.stopRingTimer(callID)
 	s.stopGraceTimers(call)
+	if call.Status == models.P2PCallStatusActive && s.voice != nil {
+		s.voice.EndDMCall(callID, call.CallerID, call.ReceiverID)
+	}
+	return callRoom{instanceID: call.MediaInstanceID, name: callRoomNameFor(callID)}
 }
 
 // PendingIncomingCall re-delivers a ringing incoming call to a receiver who

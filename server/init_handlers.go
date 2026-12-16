@@ -53,6 +53,7 @@ type Handlers struct {
 	Storage           *handlers.StorageHandler
 	LiveKitWebhook    *handlers.LiveKitWebhookHandler
 	VoiceMessage      *handlers.VoiceMessageHandler
+	CallMedia         *handlers.CallMediaHandler
 	ICEServer         *handlers.ICEServerHandler
 	P2PHangup         *handlers.P2PHangupHandler
 	P2PAlive          *handlers.P2PAliveHandler
@@ -113,6 +114,7 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		Storage:           handlers.NewStorageHandler(svcs.Storage),
 		LiveKitWebhook:    handlers.NewLiveKitWebhookHandler(repos.LiveKit, encryptionKey, svcs.AppLog, svcs.Voice, svcs.Voice),
 		VoiceMessage:      handlers.NewVoiceMessageHandler(svcs.VoiceMessage, svcs.UploadPipeline, limiters.Message, cfg.Upload.MaxSize),
+		CallMedia:         handlers.NewCallMediaHandler(svcs.P2PCall, limiters.CallMedia),
 		ICEServer:         handlers.NewICEServerHandler(svcs.TURN, svcs.P2PCall, limiters.ICE),
 		P2PHangup:         handlers.NewP2PHangupHandler(svcs.P2PCall, limiters.Hangup),
 		P2PAlive:          handlers.NewP2PAliveHandler(svcs.P2PCall, limiters.AliveIP),

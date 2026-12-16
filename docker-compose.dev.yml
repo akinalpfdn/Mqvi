@@ -23,6 +23,7 @@ services:
       - JWT_REFRESH_EXPIRY_DAYS=90
       - JWT_FILE_EXPIRY_HOURS=24
       - LIVEKIT_URL=ws://livekit:7880
+      - MQVI_LIVEKIT_EXPLICIT_ROOMS=true
       - LIVEKIT_API_KEY=${LIVEKIT_API_KEY:-devkey}
       - LIVEKIT_API_SECRET=${LIVEKIT_API_SECRET:-devsecret}
       - UPLOAD_DIR=/data/uploads
