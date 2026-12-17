@@ -197,9 +197,5 @@ func (s *sender) post(ctx context.Context, deviceToken string, payload map[strin
 		return nil
 	}
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-	// 410 Gone (Unregistered) or a BadDeviceToken reason => permanently invalid.
-	if resp.StatusCode == http.StatusGone || bytes.Contains(respBody, []byte("BadDeviceToken")) {
-		return ErrTokenUnregistered
-	}
-	return fmt.Errorf("apns: %s failed: status %d: %s", kind, resp.StatusCode, respBody)
+	return rejection(kind, resp.StatusCode, respBody)
 }

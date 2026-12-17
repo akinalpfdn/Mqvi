@@ -43,6 +43,7 @@ vi.mock("../utils/constants", async (importOriginal) => ({
 }));
 
 import { useCallKit } from "./useCallKit";
+import { syncVoipToken } from "../utils/pushToken";
 import { useP2PCallStore } from "../stores/p2pCallStore";
 import { useAuthStore } from "../stores/authStore";
 import type { P2PCall as P2PCallType } from "../types";
@@ -293,6 +294,18 @@ describe("useCallKit — dismissing the system call screen", () => {
 });
 
 describe("useCallKit — coming back from the background", () => {
+  it("receives the system ring during a pending token read and ignores an overtaken snapshot", async () => {
+    let resolve!: (value: { token: string }) => void;
+    getVoipToken.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    renderHook(() => useCallKit());
+    nativeListeners.callReported({ call_id: CALL_ID });
+    expect(useP2PCallStore.getState().systemRingingCallId).toBe(CALL_ID);
+    nativeListeners.voipToken({ token: "new" } as never);
+    resolve({ token: "old" });
+    await Promise.resolve();
+    expect(syncVoipToken).toHaveBeenCalledExactlyOnceWith("new");
+  });
+
   // The page was suspended; the native call may have ended meanwhile, with no reconnect to notice.
   it("should check the call with the server when the app returns", async () => {
     const send = vi.fn();

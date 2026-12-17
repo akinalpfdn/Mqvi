@@ -10,7 +10,7 @@ import { PREVIEW_CONCURRENCY } from "../utils/constants";
 import type { DMChannelWithUser, DMMessage, MessageReference } from "../types";
 import { withoutPreviewBody } from "./shared/dmPreview";
 import { sortChannelsByActivity } from "./shared/dmSort";
-import { useUIStore } from "./uiStore";
+import { getOpenConversations, useUIStore } from "./uiStore";
 import { useToastStore } from "./toastStore";
 import { useE2EEStore, canEncrypt } from "./e2eeStore";
 import { useAuthStore } from "./authStore";
@@ -56,8 +56,10 @@ import {
  */
 let cacheGeneration = 0;
 
-/** DMs showing what the device cache held, not yet checked against the server — see messageStore. */
+/** Disk snapshots and in-memory histories that may have missed socket events. */
 const staleChannels = new Set<string>();
+const staleReads = new Map<string, Promise<string[] | undefined>>();
+let connectionGeneration = 0;
 
 /** A legacy list gives us only second-resolution timestamps. Do not match those
  * against a restored page until its contents have been checked. */
@@ -260,7 +262,6 @@ function referenceFor(messages: DMMessage[] | undefined, replyToId: string | und
 
 
 function retireConversation(channelId: string) {
-  staleChannels.delete(channelId);
   forgetConversation("dm", channelId);
   const dm = useDMStore.getState();
   dm.invalidateMessages(channelId);
@@ -287,6 +288,14 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   typingUsers: {},
 
   fetchChannels: async (source) => {
+    if (source === "ready") {
+      // No replay on reconnect. A newer live message can hide a gap even when
+      // the preview matches. Only open tabs pay for an immediate resync.
+      connectionGeneration++;
+      staleReads.clear();
+      for (const id of Object.keys(get().messagesByChannel)) staleChannels.add(id);
+      for (const id of Object.keys(get().loadingByChannel)) staleChannels.add(id);
+    }
     set({ isLoading: true, policyPending: source === "ready" || get().policyPending });
     const owner = useAuthStore.getState().user?.id;
     const before = new Map(get().channels.map((ch) => [ch.id, ch]));
@@ -335,6 +344,17 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       return [snapshot];
     });
     for (const ch of current.values()) if (!before.has(ch.id)) channels.push(ch);
+    // An inbox refresh can also discover a missing message without a reconnect.
+    // Compare revisions, since creation timestamps only resolve whole seconds.
+    const missed = new Set<string>();
+    for (const { id, last_message: summary } of channels) {
+      const held = get().messagesByChannel[id];
+      if (!held || !summary || staleChannels.has(id)) continue;
+      const tail = held.at(-1);
+      if (tail?.id === summary.id && tail.edited_at === summary.edited_at) continue;
+      staleChannels.add(id);
+      missed.add(id);
+    }
     // A failed list says nothing about access. Only a successful refresh can
     // retire conversations that were present in the previous (possibly cached) list.
     const visible = new Set(channels.map((ch) => ch.id));
@@ -347,6 +367,15 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       selectedDMId: selected && before.has(selected) && !visible.has(selected) ? null : selected,
     });
     get().applyServerUnread(serverKnows ? counts : null, gen);
+    if (missed.size) {
+      for (const open of getOpenConversations()) {
+        if (open.type === "dm" && missed.has(open.channelId)) {
+          void get().resyncIfStale(open.channelId).catch(() => {
+            // Keep the snapshot stale for the next open.
+          });
+        }
+      }
+    }
     // The list is how a freshly connected app learns of messages it has not downloaded: they
     // reached it, so their senders get the double tick now rather than when each is opened.
     void reportDMsDeliveredLatest(
@@ -377,7 +406,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
 
   fetchMessages: async (channelId) => {
     if (staleChannels.has(channelId)) {
-      await get().resyncChannel(channelId);
+      await get().resyncIfStale(channelId);
       return;
     }
     // In flight counts too: two mounts racing each fetched and the slower one overwrote the other.
@@ -422,13 +451,16 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   },
 
   resyncChannel: async (channelId) => {
+    const connection = connectionGeneration;
     const owner = useAuthStore.getState().user?.id;
     const generation = cacheGeneration;
     const held = get().messagesByChannel[channelId]?.length ?? 0;
     const read = dmPages.begin(channelId);
+    const current = () => read.pending() && generation === cacheGeneration &&
+      connection === connectionGeneration && owner === useAuthStore.getState().user?.id;
     try {
       const res = await dmApi.getDMMessages(channelId, undefined, resyncLimit(held));
-      if (!read.pending() || generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
+      if (!current()) return;
       if (!res.success || !res.data) {
         if (res.httpStatus === 403 || res.httpStatus === 404) retireConversation(channelId);
         return;
@@ -450,7 +482,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
 
       // Keys changed mid-flight — the page would win on id and undo the refill. Same guard as
       // messageStore.resyncChannel.
-      if (!read.pending() || generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
+      if (!current()) return;
       const { messages, replaced, confirmed } = dmPages.latest(
         read, get().messagesByChannel[channelId] ?? [], decrypted, data.has_more === false,
       );
@@ -708,6 +740,8 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   },
 
   invalidateMessages: (channelId) => {
+    staleChannels.delete(channelId);
+    staleReads.delete(channelId);
     dmPages.cancel(channelId);
     set((state) => {
       const rest = { ...state.messagesByChannel };
@@ -721,6 +755,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   invalidateFetchCache: () => {
     cacheGeneration++;
     staleChannels.clear();
+    staleReads.clear();
     set((state) => ({
       channels: state.channels.map((ch) => ch.last_message?.decrypted ? withoutPreviewBody(ch) : ch),
       messagesByChannel: {},
@@ -738,6 +773,19 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   },
 
   resyncIfStale: async (channelId) => {
-    if (staleChannels.has(channelId)) await get().resyncChannel(channelId);
+    if (!staleChannels.has(channelId)) return;
+    // A sidebar click and the mounted list both request the same page.
+    const pending = staleReads.get(channelId);
+    if (pending) {
+      await pending;
+      return;
+    }
+    const request = get().resyncChannel(channelId);
+    staleReads.set(channelId, request);
+    try {
+      await request;
+    } finally {
+      if (staleReads.get(channelId) === request) staleReads.delete(channelId);
+    }
   },
 }));

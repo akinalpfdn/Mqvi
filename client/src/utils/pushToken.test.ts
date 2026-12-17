@@ -36,6 +36,17 @@ async function run(token: string): Promise<void> {
 }
 
 describe("syncVoipToken", () => {
+  it("removes an invalidated PushKit token without disturbing the message token", async () => {
+    await syncPushToken("message");
+    await syncVoipToken("voice");
+    await syncVoipToken("");
+    expect(localStorage.getItem("mqvi_voip_token")).toBeNull();
+    expect(localStorage.getItem("mqvi_push_token")).toBe("message");
+    registerPushToken.mockClear();
+    await syncVoipToken("voice");
+    expect(registerPushToken).toHaveBeenCalledOnce();
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
     localStorage.clear();

@@ -13,6 +13,7 @@ public class P2PCallPlugin: CAPPlugin, CAPBridgedPlugin, CallManagerListener {
     public let identifier = "P2PCallPlugin"
     public let jsName = "P2PCall"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "takeMediaReports", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "bindRing", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getVoipToken", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "endCall", returnType: CAPPluginReturnPromise),
@@ -35,10 +36,26 @@ public class P2PCallPlugin: CAPPlugin, CAPBridgedPlugin, CallManagerListener {
         }
         Task { @MainActor in
             let reset = binding?.replaces(CallTransport.binding) ?? true
+            if reset { PendingMediaReports().clear() }
             CallTransport.binding = binding
             if reset { await NativeVoicePlugin.shared.endDirectSession() }
             call.resolve()
         }
+    }
+
+    @objc func takeMediaReports(_ call: CAPPluginCall) {
+        guard let account = call.getString("account"), let server = call.getString("server") else {
+            return call.resolve(["reports": []])
+        }
+        let scope = Data(SHA256.hash(data: Data(account.utf8))).base64EncodedString()
+        DispatchQueue.main.async {
+            let rows = PendingMediaReports().take(binding: CallTransport.binding, server: server, scope: scope)
+            call.resolve(["reports": rows])
+        }
+    }
+
+    func onMediaReportsReady(_ data: [String: Any]) {
+        notifyListeners("mediaReportsReady", data: data)
     }
 
     @objc func getVoipToken(_ call: CAPPluginCall) {

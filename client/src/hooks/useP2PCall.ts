@@ -6,6 +6,7 @@ import { useP2PCallStore } from "../stores/p2pCallStore";
 import { useAuthStore } from "../stores/authStore";
 import { useToastStore } from "../stores/toastStore";
 import { useUIStore } from "../stores/uiStore";
+import { startRingback } from "../utils/sounds";
 import type { P2PCall } from "../types";
 
 const OUTGOING_CALL_TIMEOUT = 30_000;
@@ -22,6 +23,26 @@ export function callTabOpens(call: Pick<P2PCall, "caller_id" | "status">, userId
 export function useP2PCall() {
   const outgoingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevActiveCallRef = useRef<string | null>(null);
+
+  // Stop synchronously on an answer, cancellation or replacement, even if
+  // React batches both call transitions into the same render.
+  useEffect(() => {
+    let ringing: string | undefined;
+    let stop: (() => void) | undefined;
+    function sync() {
+      const call = useP2PCallStore.getState().activeCall;
+      const id = call?.status === "ringing" && call.caller_id === useAuthStore.getState().user?.id
+        ? call.id : undefined;
+      if (ringing === id) return;
+      ringing = id;
+      stop?.();
+      stop = id ? startRingback() : undefined;
+    }
+    const calls = useP2PCallStore.subscribe(sync);
+    const account = useAuthStore.subscribe(sync);
+    sync();
+    return () => { calls(); account(); stop?.(); };
+  }, []);
 
   // Join the room when a ringing call becomes active.
   useEffect(() => {

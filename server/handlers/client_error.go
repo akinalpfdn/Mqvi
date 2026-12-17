@@ -29,7 +29,7 @@ type ClientErrorHandler struct {
 	// A render crash comes alone (the client sends it at once, as the app reloads over it) and has
 	// its own per-IP budget, so earlier ordinary reports cannot use up the slot it needs.
 	renderLimiter *ratelimit.MessageRateLimiter
-	// Every request, per IP per day: without it one address could fill the service's daily cap
+	// Every class, per IP per day: without it one address could fill the service's daily cap
 	// in about an hour and silence reporting for everyone until it resets.
 	dailyLimiter *ratelimit.MessageRateLimiter
 }
@@ -49,31 +49,65 @@ func (h *ClientErrorHandler) Report(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limiter := h.limiter
-	if len(body.Errors) == 1 && body.Errors[0].Kind == "render" {
-		limiter = h.renderLimiter
-	} else {
-		// A render crash only gets its budget alone; inside a batch it counts as ordinary.
-		for i := range body.Errors {
-			if body.Errors[i].Kind == "render" {
-				body.Errors[i].Kind = "error"
-			}
-		}
-	}
-	ip := clientip.LimitKey(r)
-	if limiter != nil && !limiter.Allow(ip) {
-		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many requests")
-		return
-	}
-	if h.dailyLimiter != nil && !h.dailyLimiter.Allow(ip) {
-		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many requests")
-		return
-	}
-
 	var userID *string
 	if user, ok := r.Context().Value(ctxkeys.User).(*models.User); ok && user != nil {
 		userID = &user.ID
 	}
-	h.recorder.Record(body.Errors, userID)
+	if len(body.Errors) > services.MaxClientErrorsPerBatch {
+		body.Errors = body.Errors[:services.MaxClientErrorsPerBatch]
+	}
+
+	// Older clients can mix diagnostics and errors. Charge only the corresponding
+	// class for each part, and keep ordinary reports even when media is throttled.
+	var ordinary, media []services.ClientErrorReport
+	for _, report := range body.Errors {
+		if report.Event != "" {
+			media = append(media, report)
+			continue
+		}
+		if len(body.Errors) > 1 && report.Kind == "render" {
+			report.Kind = "error"
+		}
+		ordinary = append(ordinary, report)
+	}
+	ip := clientip.LimitKey(r)
+	class, limiter := "error", h.limiter
+	if len(ordinary) == 1 && ordinary[0].Kind == "render" {
+		class, limiter = "render", h.renderLimiter
+	}
+	var admitted []services.ClientErrorReport
+	var retry string
+	if len(ordinary) != 0 {
+		retry = h.retryAfter(class+":"+ip, limiter)
+		if retry == "" {
+			admitted = ordinary
+		}
+	}
+	if len(media) != 0 {
+		wait := h.retryAfter("media:"+ip, h.limiter)
+		if wait == "" {
+			admitted = append(admitted, media...)
+		} else if retry == "" {
+			retry = wait
+		}
+	}
+	if len(admitted) == 0 {
+		// Native WebViews call this endpoint across origins.
+		w.Header().Add("Access-Control-Expose-Headers", "Retry-After")
+		w.Header().Set("Retry-After", retry)
+		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many requests")
+		return
+	}
+	h.recorder.Record(admitted, userID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *ClientErrorHandler) retryAfter(key string, limiter *ratelimit.MessageRateLimiter) string {
+	if limiter != nil && !limiter.Allow(key) {
+		return "60"
+	}
+	if h.dailyLimiter != nil && !h.dailyLimiter.Allow(key) {
+		return "86400"
+	}
+	return ""
 }

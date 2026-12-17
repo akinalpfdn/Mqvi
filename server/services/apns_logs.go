@@ -1,0 +1,90 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/akinalp/mqvi/models"
+	"github.com/akinalp/mqvi/pkg/apns"
+)
+
+// Keep provisioning and routing warnings out of the transport failure budget.
+type apnsLogs struct {
+	logger             ClientErrorLogger
+	production         bool
+	mu                 sync.Mutex
+	warnings, failures logBudget
+}
+
+func (s *pushService) pruneAPNs(ctx context.Context, user, kind string, dead []string) {
+	if len(dead) == 0 {
+		return
+	}
+	if err := s.tokenRepo.DeleteTokens(ctx, dead); err != nil {
+		s.apnsLogs.write(user, kind, models.LogLevelError, "prune_failed", "storage_error", 0)
+	}
+}
+
+func (s *pushService) apnsAvailable(user, kind string) bool {
+	if s.apnsUp() {
+		return true
+	}
+	reason := "circuit_open"
+	if !s.apns.Enabled() {
+		reason = "disabled"
+	}
+	s.apnsLogs.skip(user, kind, reason)
+	return false
+}
+
+func (a *apnsLogs) skip(user, kind, reason string) {
+	a.write(user, kind, models.LogLevelWarn, "skipped", reason, 0)
+}
+
+func (a *apnsLogs) result(user, kind string, err error) {
+	if err == nil {
+		return
+	}
+	status := apns.StatusCode(err)
+	outcome, level := "failed", models.LogLevelError
+	if status != 0 || errors.Is(err, apns.ErrTokenUnregistered) {
+		outcome = "rejected"
+	}
+	if errors.Is(err, apns.ErrTokenUnregistered) {
+		level = models.LogLevelWarn
+	}
+	a.write(user, kind, level, outcome, apns.FailureReason(err), status)
+}
+
+func (a *apnsLogs) write(user, kind string, level models.LogLevel, outcome, reason string, status int) {
+	if a.logger == nil {
+		return
+	}
+	budget, minute, day := &a.failures, 30, 1000
+	if outcome == "skipped" {
+		budget, minute, day = &a.warnings, 5, 100
+	}
+	a.mu.Lock()
+	ok, _ := budget.take(time.Now(), minute, day)
+	a.mu.Unlock()
+	if !ok {
+		return
+	}
+	env := "sandbox"
+	if a.production {
+		env = "production"
+	}
+	metadata := map[string]string{"environment": env, "push_type": kind, "outcome": outcome}
+	if status != 0 {
+		metadata["http_status"] = strconv.Itoa(status)
+	}
+	message := "APNs " + kind + " " + outcome
+	if reason != "" {
+		metadata["reason"] = reason
+		message += " (" + reason + ")"
+	}
+	a.logger.Log(level, models.LogCategoryAPNs, &user, nil, message, metadata)
+}

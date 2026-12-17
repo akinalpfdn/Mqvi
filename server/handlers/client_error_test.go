@@ -104,8 +104,11 @@ func TestClientErrorHandler(t *testing.T) {
 		rec := &fakeClientErrorRecorder{}
 		h := NewClientErrorHandler(rec, nil, nil, ratelimit.NewMessageRateLimiter(2, 24*time.Hour, 24*time.Hour))
 		postClientErrors(h, `{"errors":[{"message":"a"}]}`)
-		postClientErrors(h, `{"errors":[{"kind":"render","message":"b"}]}`)
-		if res := postClientErrors(h, `{"errors":[{"kind":"render","message":"c"}]}`); res.Code != http.StatusTooManyRequests {
+		postClientErrors(h, `{"errors":[{"message":"b"}]}`)
+		if res := postClientErrors(h, `{"errors":[{"kind":"render","message":"crash"}]}`); res.Code != http.StatusNoContent {
+			t.Fatalf("ordinary requests spent render quota: %d", res.Code)
+		}
+		if res := postClientErrors(h, `{"errors":[{"message":"c"}]}`); res.Code != http.StatusTooManyRequests || res.Header().Get("Retry-After") != "86400" {
 			t.Fatalf("third request of the day: status %d, want 429", res.Code)
 		}
 	})
@@ -123,4 +126,23 @@ func TestClientErrorHandler(t *testing.T) {
 			t.Fatalf("recorded %d, want 2", len(rec.got))
 		}
 	})
+}
+
+func TestReportBudgetsByClass(t *testing.T) {
+	rec := &fakeClientErrorRecorder{}
+	minute := ratelimit.NewMessageRateLimiter(1, time.Minute, time.Minute)
+	daily := ratelimit.NewMessageRateLimiter(1, 24*time.Hour, 24*time.Hour)
+	defer minute.Stop()
+	defer daily.Stop()
+	h := NewClientErrorHandler(rec, minute, minute, daily)
+	media := `{"errors":[{"event":"video.camera.failed","kind":"render"}]}`
+	postClientErrors(h, media)
+	if r := postClientErrors(h, media); r.Code != 429 || r.Header().Get("Retry-After") != "60" || r.Header().Get("Access-Control-Expose-Headers") != "Retry-After" {
+		t.Fatalf("expected media cooldown: %v", r)
+	}
+	postClientErrors(h, `{"errors":[{"event":"video.camera.failed"},{"message":"ordinary"}]}`)
+	postClientErrors(h, `{"errors":[{"kind":"render","message":"crash"}]}`)
+	if len(rec.got) != 3 || rec.got[1].Message != "ordinary" || rec.got[2].Kind != "render" {
+		t.Fatalf("media interfered with errors: %+v", rec.got)
+	}
 }

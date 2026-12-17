@@ -15,6 +15,14 @@
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
+		A693273B8E7711CC00AA0002 /* RoomCameras.swift in Sources */ = {isa = PBXBuildFile; fileRef = A693273B8E7711CC00AA0001 /* RoomCameras.swift */; };
+		A69CC601012FEC13D8007B44CC /* CallAdmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69CC601022FEC13D8007B44CC /* CallAdmission.swift */; };
+		A69CC6028E7711CC00AA0002 /* CallTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69CC6028E7711CC00AA0001 /* CallTransport.swift */; };
+		AE93273B8E7711CC00AA0012 /* CallPicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE93273B8E7711CC00AA0011 /* CallPicture.swift */; };
+		AE93273B8E7711CC00AA0022 /* CallPictureController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE93273B8E7711CC00AA0021 /* CallPictureController.swift */; };
+		AE93273B8E7711CC00AA0032 /* PendingMediaReports.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE93273B8E7711CC00AA0031 /* PendingMediaReports.swift */; };
+		B27AF0312FF0A00100AA0001 /* RememberedLoginPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27AF0302FF0A00100AA0001 /* RememberedLoginPlugin.swift */; };
+		B27AF0412FF0A00100AA0001 /* PasswordManagerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27AF0402FF0A00100AA0001 /* PasswordManagerPlugin.swift */; };
 		F424E5D82F785A5F0001B5DF /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = F424E5D72F785A5F0001B5DF /* LiveKit */; };
 		F424E5E02F785B3D0001B5DF /* ReplayKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F424E5DF2F785B3D0001B5DF /* ReplayKit.framework */; };
 		F424E5EA2F785B3D0001B5DF /* ReplayKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F424E5DF2F785B3D0001B5DF /* ReplayKit.framework */; };
@@ -27,16 +35,11 @@
 		F424E60E2F78618B0001B5DF /* VoiceCallPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F424E60C2F78618B0001B5DF /* VoiceCallPlugin.swift */; };
 		F4AB01012FF0A00100AA0001 /* MediaPosterPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB01002FF0A00100AA0001 /* MediaPosterPlugin.swift */; };
 		F4AB02012FF0A00100AA0001 /* AttachmentSaverPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB02002FF0A00100AA0001 /* AttachmentSaverPlugin.swift */; };
-		B27AF0312FF0A00100AA0001 /* RememberedLoginPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27AF0302FF0A00100AA0001 /* RememberedLoginPlugin.swift */; };
-		B27AF0412FF0A00100AA0001 /* PasswordManagerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27AF0402FF0A00100AA0001 /* PasswordManagerPlugin.swift */; };
 		F4BE564F2F830F7A001A1477 /* NativeVoicePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4BE564E2F830F7A001A1477 /* NativeVoicePlugin.swift */; };
-		A693273B8E7711CC00AA0002 /* RoomCameras.swift in Sources */ = {isa = PBXBuildFile; fileRef = A693273B8E7711CC00AA0001 /* RoomCameras.swift */; };
-		A69CC6028E7711CC00AA0002 /* CallTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69CC6028E7711CC00AA0001 /* CallTransport.swift */; };
+		F4CAAA04012FEC13D8007B44CC /* PendingCallHangups.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA04022FEC13D8007B44CC /* PendingCallHangups.swift */; };
 		F4CAAA06012FEC13D8007B44CC /* NativeShareVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA06022FEC13D8007B44CC /* NativeShareVideo.swift */; };
 		F4CAAA07012FEC13D8007B44CC /* VoiceMoveQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA07022FEC13D8007B44CC /* VoiceMoveQueue.swift */; };
 		F4CAAA08012FEC13D8007B44CC /* SerialMic.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA08022FEC13D8007B44CC /* SerialMic.swift */; };
-		A69CC601012FEC13D8007B44CC /* CallAdmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69CC601022FEC13D8007B44CC /* CallAdmission.swift */; };
-		F4CAAA04012FEC13D8007B44CC /* PendingCallHangups.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA04022FEC13D8007B44CC /* PendingCallHangups.swift */; };
 		F4FC1F6D2FEC13D8007B44CC /* CallManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4FC1F6B2FEC13D8007B44CC /* CallManager.swift */; };
 		F4FC1F6E2FEC13D8007B44CC /* P2PCallPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4FC1F6C2FEC13D8007B44CC /* P2PCallPlugin.swift */; };
 /* End PBXBuildFile section */
@@ -84,6 +87,14 @@
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
+		A693273B8E7711CC00AA0001 /* RoomCameras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCameras.swift; sourceTree = "<group>"; };
+		A69CC601022FEC13D8007B44CC /* CallAdmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallAdmission.swift; path = ../CallSupport/Sources/CallSupport/CallAdmission.swift; sourceTree = SOURCE_ROOT; };
+		A69CC6028E7711CC00AA0001 /* CallTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallTransport.swift; sourceTree = "<group>"; };
+		AE93273B8E7711CC00AA0011 /* CallPicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallPicture.swift; path = ../CallSupport/Sources/CallSupport/CallPicture.swift; sourceTree = SOURCE_ROOT; };
+		AE93273B8E7711CC00AA0021 /* CallPictureController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPictureController.swift; sourceTree = "<group>"; };
+		AE93273B8E7711CC00AA0031 /* PendingMediaReports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PendingMediaReports.swift; path = ../CallSupport/Sources/CallSupport/PendingMediaReports.swift; sourceTree = SOURCE_ROOT; };
+		B27AF0302FF0A00100AA0001 /* RememberedLoginPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RememberedLoginPlugin.swift; sourceTree = "<group>"; };
+		B27AF0402FF0A00100AA0001 /* PasswordManagerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordManagerPlugin.swift; sourceTree = "<group>"; };
 		F424E5DD2F785B3D0001B5DF /* MqviBroadcast.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MqviBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F424E5DF2F785B3D0001B5DF /* ReplayKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ReplayKit.framework; path = System/Library/Frameworks/ReplayKit.framework; sourceTree = SDKROOT; };
 		F424E5E92F785B3D0001B5DF /* MqviBroadcastSetupUI.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MqviBroadcastSetupUI.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -94,17 +105,12 @@
 		F424E60C2F78618B0001B5DF /* VoiceCallPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceCallPlugin.swift; sourceTree = "<group>"; };
 		F4AB01002FF0A00100AA0001 /* MediaPosterPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaPosterPlugin.swift; sourceTree = "<group>"; };
 		F4AB02002FF0A00100AA0001 /* AttachmentSaverPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentSaverPlugin.swift; sourceTree = "<group>"; };
-		B27AF0302FF0A00100AA0001 /* RememberedLoginPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RememberedLoginPlugin.swift; sourceTree = "<group>"; };
-		B27AF0402FF0A00100AA0001 /* PasswordManagerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordManagerPlugin.swift; sourceTree = "<group>"; };
 		F4BE564D2F830C76001A1477 /* App-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "App-Bridging-Header.h"; sourceTree = "<group>"; };
 		F4BE564E2F830F7A001A1477 /* NativeVoicePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeVoicePlugin.swift; sourceTree = "<group>"; };
-		A693273B8E7711CC00AA0001 /* RoomCameras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCameras.swift; sourceTree = "<group>"; };
-		A69CC6028E7711CC00AA0001 /* CallTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallTransport.swift; sourceTree = "<group>"; };
-		F4CAAA06022FEC13D8007B44CC /* NativeShareVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeShareVideo.swift; sourceTree = "<group>"; };
 		F4CAAA04022FEC13D8007B44CC /* PendingCallHangups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PendingCallHangups.swift; path = ../CallSupport/Sources/CallSupport/PendingCallHangups.swift; sourceTree = SOURCE_ROOT; };
+		F4CAAA06022FEC13D8007B44CC /* NativeShareVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeShareVideo.swift; sourceTree = "<group>"; };
 		F4CAAA07022FEC13D8007B44CC /* VoiceMoveQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceMoveQueue.swift; path = ../CallSupport/Sources/CallSupport/VoiceMoveQueue.swift; sourceTree = SOURCE_ROOT; };
 		F4CAAA08022FEC13D8007B44CC /* SerialMic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SerialMic.swift; path = ../CallSupport/Sources/CallSupport/SerialMic.swift; sourceTree = SOURCE_ROOT; };
-		A69CC601022FEC13D8007B44CC /* CallAdmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallAdmission.swift; path = ../CallSupport/Sources/CallSupport/CallAdmission.swift; sourceTree = SOURCE_ROOT; };
 		F4FC1F6B2FEC13D8007B44CC /* CallManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallManager.swift; sourceTree = "<group>"; };
 		F4FC1F6C2FEC13D8007B44CC /* P2PCallPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = P2PCallPlugin.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -196,6 +202,9 @@
 				F4FC1F6C2FEC13D8007B44CC /* P2PCallPlugin.swift */,
 				F4BE564E2F830F7A001A1477 /* NativeVoicePlugin.swift */,
 				A693273B8E7711CC00AA0001 /* RoomCameras.swift */,
+				AE93273B8E7711CC00AA0011 /* CallPicture.swift */,
+				AE93273B8E7711CC00AA0031 /* PendingMediaReports.swift */,
+				AE93273B8E7711CC00AA0021 /* CallPictureController.swift */,
 				A69CC6028E7711CC00AA0001 /* CallTransport.swift */,
 				F424E60B2F78618B0001B5DF /* MqviViewController.swift */,
 				F424E60C2F78618B0001B5DF /* VoiceCallPlugin.swift */,
@@ -386,6 +395,9 @@
 				F424E60D2F78618B0001B5DF /* MqviViewController.swift in Sources */,
 				F4BE564F2F830F7A001A1477 /* NativeVoicePlugin.swift in Sources */,
 				A693273B8E7711CC00AA0002 /* RoomCameras.swift in Sources */,
+				AE93273B8E7711CC00AA0012 /* CallPicture.swift in Sources */,
+				AE93273B8E7711CC00AA0032 /* PendingMediaReports.swift in Sources */,
+				AE93273B8E7711CC00AA0022 /* CallPictureController.swift in Sources */,
 				A69CC6028E7711CC00AA0002 /* CallTransport.swift in Sources */,
 				F4FC1F6D2FEC13D8007B44CC /* CallManager.swift in Sources */,
 				F4CAAA04012FEC13D8007B44CC /* PendingCallHangups.swift in Sources */,
@@ -568,7 +580,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = WQ54PPL5VQ;
 				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = mqvi;
@@ -578,7 +590,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 2.0.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = net.mqvi.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -597,7 +609,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = WQ54PPL5VQ;
 				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = mqvi;
@@ -607,7 +619,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 2.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = net.mqvi.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
@@ -629,7 +641,7 @@
 				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
 				CODE_SIGN_ENTITLEMENTS = MqviBroadcast/MqviBroadcast.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = WQ54PPL5VQ;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -644,7 +656,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 2.0.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = net.mqvi.app.MqviBroadcast;
@@ -673,7 +685,7 @@
 				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
 				CODE_SIGN_ENTITLEMENTS = MqviBroadcast/MqviBroadcast.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = WQ54PPL5VQ;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -688,7 +700,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 2.0.0;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = net.mqvi.app.MqviBroadcast;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -712,7 +724,7 @@
 				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
 				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = WQ54PPL5VQ;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -727,7 +739,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 2.0.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = net.mqvi.app.MqviBroadcastSetupUI;
@@ -753,7 +765,7 @@
 				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
 				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = WQ54PPL5VQ;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -768,7 +780,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 2.0.0;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = net.mqvi.app.MqviBroadcastSetupUI;
 				PRODUCT_NAME = "$(TARGET_NAME)";

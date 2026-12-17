@@ -73,8 +73,8 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
   const localDeafened = useVoiceStore((s) => !!call && userId === currentUserId && s.isDeafened);
   const isMuted = callMedia ? (userId === currentUserId ? localMuted : callMedia.muted) : voiceState?.is_muted;
   const isDeafened = callMedia ? localDeafened : voiceState?.is_deafened;
-  const isServerMuted = voiceState?.is_server_muted ?? false;
-  const isServerDeafened = voiceState?.is_server_deafened ?? false;
+  const isServerMuted = !call && !!voiceState?.is_server_muted;
+  const isServerDeafened = !call && !!voiceState?.is_server_deafened;
   const isStreaming = callMedia?.streaming ?? voiceState?.is_streaming ?? false;
 
   const isLocalUser = userId === currentUserId;

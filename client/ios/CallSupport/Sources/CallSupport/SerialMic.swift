@@ -1,5 +1,10 @@
 import Foundation
 
+/// A silent join has no publication. Never infer the peer's mute from local subscription.
+func remoteMicMuted(_ publicationMuted: Bool?) -> Bool {
+    publicationMuted ?? true
+}
+
 /// A room's microphone, as SerialMic switches it.
 @MainActor
 protocol MicTarget: AnyObject {

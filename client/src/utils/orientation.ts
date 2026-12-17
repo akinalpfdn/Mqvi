@@ -1,7 +1,7 @@
 /**
  * Turning the phone sideways to watch a stream.
  *
- * The app is portrait-locked on a phone (OrientationPlugin.applyDefault): its layout is a single
+ * The app is portrait-locked on a phone (OrientationPlugin): its layout is a single
  * column, and a landscape phone is wide enough to trip the desktop breakpoint, which then lays
  * three columns out on a 400px-tall screen. Someone's desktop stream is the one thing worth
  * turning the phone for, so it is the one thing that turns it.

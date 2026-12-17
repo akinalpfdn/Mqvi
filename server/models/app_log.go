@@ -21,15 +21,19 @@ const (
 	LogCategoryNoiseReduction LogCategory = "noise_reduction"
 	// LogCategoryMic covers a microphone that should be sending and is not — reported by the client,
 	// because a dead mic is silent on every server-side signal.
-	LogCategoryMic         LogCategory = "mic"
-	LogCategoryWS          LogCategory = "ws"
-	LogCategoryAuth        LogCategory = "auth"
-	LogCategoryGeneral     LogCategory = "general"
-	LogCategoryFeedback    LogCategory = "feedback"
-	LogCategoryLiveKit     LogCategory = "livekit"
-	LogCategoryCleaner     LogCategory = "cleaner"
+	LogCategoryMic      LogCategory = "mic"
+	LogCategoryWS       LogCategory = "ws"
+	LogCategoryAuth     LogCategory = "auth"
+	LogCategoryGeneral  LogCategory = "general"
+	LogCategoryFeedback LogCategory = "feedback"
+	LogCategoryLiveKit  LogCategory = "livekit"
+	LogCategoryCleaner  LogCategory = "cleaner"
 	// LogCategoryClient is an unhandled error a client reported (POST /api/client-errors).
-	LogCategoryClient LogCategory = "client"
+	LogCategoryClient     LogCategory = "client"
+	LogCategoryAPNs       LogCategory = "apns"
+	LogCategoryCallKit    LogCategory = "callkit"
+	LogCategoryPiP        LogCategory = "pip"
+	LogCategorySoundboard LogCategory = "soundboard"
 )
 
 // AppLog represents a structured log entry stored in SQLite.

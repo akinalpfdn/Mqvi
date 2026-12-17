@@ -23,6 +23,17 @@ const config: CapacitorConfig = {
 
   android: {
     allowMixedContent: true,
+    // Android uses Capacitor's built-in SystemBars. The separate StatusBar plugin
+    // changes legacy window flags at startup even if JS never invokes it. Keep it on iOS.
+    includePlugins: [
+      "@capacitor/app",
+      "@capacitor/device",
+      "@capacitor/keyboard",
+      "@capacitor/push-notifications",
+      "@capawesome/capacitor-app-review",
+      "@capawesome/capacitor-app-update",
+      "@capawesome/capacitor-file-picker",
+    ],
   },
 
   plugins: {

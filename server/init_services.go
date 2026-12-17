@@ -270,7 +270,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	} else if apnsSender.Enabled() {
 		log.Println("[main] APNs VoIP enabled (iOS CallKit)")
 	}
-	pushService := services.NewPushService(pushSender, apnsSender, repos.PushToken, repos.User, hub, repos.DM, cfg.Push, ringActions)
+	pushService := services.NewPushService(pushSender, apnsSender, repos.PushToken, repos.User, hub, repos.DM, cfg.Push, ringActions, appLogService)
 	dmService.SetPushNotifier(pushService)
 	p2pCallService.SetPushNotifier(pushService)
 	dmUploadService := services.NewDMUploadService(repos.DM, uploadPipeline, cfg.Upload.MaxSize)
@@ -457,14 +457,13 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		SessionRevoke:   ratelimit.NewLoginRateLimiter(10, time.Minute),
 		// A real failure reports once per login attempt; a handful an hour is plenty.
 		CredentialStore: ratelimit.NewMessageRateLimiter(5, time.Hour, time.Hour),
-		// Two batches (up to ten reports) a minute per IP: under the service's global cap of 20, so
+		// Two batches (up to ten reports) a minute per IP per class (ordinary or media): under the service's global cap of 20, so
 		// one client cannot spend everyone's budget, yet a session with a second batch is not cut off.
 		ClientError: ratelimit.NewMessageRateLimiter(2, time.Minute, time.Minute),
 		// Five single-report render crashes a minute per IP: the error boundary reloads up to three
 		// times on a deterministic crash, and users behind one NAT share the bucket.
 		ClientRenderCrash: ratelimit.NewMessageRateLimiter(5, time.Minute, time.Minute),
-		// Thirty requests a day per IP (at most 150 reports): a real client sends a few, and four
-		// addresses would be needed to fill the service's daily cap of 1000.
+		// Thirty requests a day per IP per class. Media and ordinary failures cannot use crash slots.
 		ClientErrorDaily: ratelimit.NewMessageRateLimiter(30, 24*time.Hour, 24*time.Hour),
 	}
 

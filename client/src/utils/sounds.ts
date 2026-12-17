@@ -17,6 +17,7 @@
  * Volume tied to voiceStore.masterVolume. All sounds use GainNode for volume control.
  */
 
+import { reportMedia } from "../errorReporting";
 import { useVoiceStore } from "../stores/voiceStore";
 import { useAuthStore } from "../stores/authStore";
 
@@ -52,13 +53,16 @@ function playTone(
   endFreq: number,
   duration: number,
   volume: number,
-  waveType: OscillatorType = "sine"
-): void {
+  waveType: OscillatorType = "sine",
+  ringback = false
+): (() => void) | undefined {
   try {
     const ctx = getAudioContext();
 
     if (ctx.state !== "running") {
-      ctx.resume().catch(() => {});
+      void ctx.resume().catch(() => {
+        if (ringback && ctx.state !== "closed") reportMedia("voice.ringback.suspended", { scope: "dm" });
+      });
     }
 
     const now = ctx.currentTime;
@@ -83,9 +87,29 @@ function playTone(
       osc.disconnect();
       gain.disconnect();
     };
+    return () => {
+      gain.disconnect();
+      osc.stop();
+    };
   } catch {
-    // AudioContext not supported or error — silently continue
+    if (ringback) reportMedia("voice.ringback.failed", { scope: "dm" });
   }
+}
+
+/** Owned by the outgoing call, independent of the visible tab. */
+export function startRingback(): () => void {
+  let silence: (() => void) | undefined;
+  function ring() {
+    silence?.();
+    const volume = sfxVolume("app");
+    silence = volume ? playTone(425, 425, 1.2, volume * 0.5, "sine", true) : undefined;
+  }
+  ring();
+  const timer = setInterval(ring, 3_000);
+  return () => {
+    clearInterval(timer);
+    silence?.();
+  };
 }
 
 /** Returns the final 0..1 volume for a sound category (master × category), or null when sounds are off. */

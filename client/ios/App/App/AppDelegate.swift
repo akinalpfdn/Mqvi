@@ -7,8 +7,6 @@ import LiveKitWebRTC
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
-    var window: UIWindow?
-
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // Category only, never setActive: a session the app activated itself left CallKit calls
         // silent. Calls and channel voice activate it through WebRTC when they need it.
@@ -61,41 +59,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         }
     }
 
-    func applicationWillResignActive(_ application: UIApplication) {
-        // Sent when the application is about to move from active to inactive state. This can occur for certain types of temporary interruptions (such as an incoming phone call or SMS message) or when the user quits the application and it begins the transition to the background state.
-        // Use this method to pause ongoing tasks, disable timers, and invalidate graphics rendering callbacks. Games should use this method to pause the game.
-    }
-
-    func applicationDidEnterBackground(_ application: UIApplication) {
-        // Use this method to release shared resources, save user data, invalidate timers, and store enough application state information to restore your application to its current state in case it is terminated later.
-        // If your application supports background execution, this method is called instead of applicationWillTerminate: when the user quits.
-    }
-
-    func applicationWillEnterForeground(_ application: UIApplication) {
-        // Called as part of the transition from the background to the active state; here you can undo many of the changes made on entering the background.
-    }
-
-    func applicationDidBecomeActive(_ application: UIApplication) {
-        // Restart any tasks that were paused (or not yet started) while the application was inactive. If the application was previously in the background, optionally refresh the user interface.
-    }
-
-    func applicationWillTerminate(_ application: UIApplication) {
-        // Called when the application is about to terminate. Save data if appropriate. See also applicationDidEnterBackground:.
-    }
-
-    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        // Called when the app was launched with a url. Feel free to add additional processing here,
-        // but if you want the App API to support tracking app url opens, make sure to keep this call
-        return ApplicationDelegateProxy.shared.application(app, open: url, options: options)
-    }
-
-    func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
-        // Called when the app was launched with an activity, including Universal Links.
-        // Feel free to add additional processing here, but if you want the App API to support
-        // tracking app url opens, make sure to keep this call
-        return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
-    }
-
     // Forward APNs registration to Capacitor so @capacitor/push-notifications emits the
     // device token to JS (its "registration" event). Without this the plugin never fires,
     // so the iOS APNs message token is never registered and DM pushes never arrive. (VoIP
@@ -127,5 +90,41 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["dm:" + channelID])
         completionHandler(.newData)
     }
+}
 
+// UIKit creates the window and MqviViewController from the scene's Main storyboard.
+// PushKit and CallKit stay in AppDelegate so they also start without a connected scene.
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        // On a cold launch the link arrives here instead of the running-scene callbacks.
+        for activity in connectionOptions.userActivities {
+            self.scene(scene, continue: activity)
+        }
+        self.scene(scene, openURLContexts: connectionOptions.urlContexts)
+
+        // Capacitor installs its notification router when the storyboard loads the view.
+        // A tap that created this scene can predate that registration.
+        if let response = connectionOptions.notificationResponse,
+           let controller = window?.rootViewController as? MqviViewController {
+            controller.loadViewIfNeeded()
+            controller.bridge?.notificationRouter.userNotificationCenter(
+                .current(), didReceive: response, withCompletionHandler: {})
+        }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        for context in contexts {
+            var options: [UIApplication.OpenURLOptionsKey: Any] = [.openInPlace: context.options.openInPlace]
+            options[.sourceApplication] = context.options.sourceApplication
+            options[.annotation] = context.options.annotation
+            _ = ApplicationDelegateProxy.shared.application(.shared, open: context.url, options: options)
+        }
+    }
+
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        _ = ApplicationDelegateProxy.shared.application(.shared, continue: userActivity, restorationHandler: { _ in })
+    }
 }

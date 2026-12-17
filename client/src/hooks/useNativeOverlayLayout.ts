@@ -288,7 +288,7 @@ export function useNativeOverlayLayout(options: {
     // Rects move and get covered without events, so this polls: every frame while something is
     // happening, a few times a second otherwise — a long call would keep the thread busy for nothing.
     const tick = (now: number) => {
-      if (now < busyUntil || now - lastRun >= IDLE_INTERVAL_MS) {
+      if (first || now < busyUntil || now - lastRun >= IDLE_INTERVAL_MS) {
         lastRun = now;
         publishIfChanged(now);
       }
@@ -299,6 +299,13 @@ export function useNativeOverlayLayout(options: {
     const wake = () => {
       busyUntil = performance.now() + BUSY_MS;
       occlusionDirty = true;
+    };
+    // Returning from chat or dismissing the iOS keyboard can restore exactly
+    // the old DOM bounds while the native renderer or its mask is still hidden.
+    const restore = () => {
+      first = true;
+      lastOcclusion = -Infinity;
+      wake();
     };
     // Text clocks and video-internal updates do not invalidate unrelated overlays. Structural
     // changes and CSS attributes can expose a portal without any user input.
@@ -344,7 +351,10 @@ export function useNativeOverlayLayout(options: {
     const motionEvents = ["animationstart", "animationend", "animationcancel", "transitionrun", "transitionend", "transitioncancel"];
     for (const type of motionEvents) window.addEventListener(type, motion, true);
     for (const type of WAKE_EVENTS) window.addEventListener(type, wake, { capture: true, passive: true });
-    window.visualViewport?.addEventListener("resize", wake);
+    window.visualViewport?.addEventListener("resize", restore);
+    window.visualViewport?.addEventListener("scroll", wake);
+    window.addEventListener("pageshow", restore);
+    document.addEventListener("visibilitychange", restore);
 
     return () => {
       cancelAnimationFrame(frame);
@@ -352,7 +362,10 @@ export function useNativeOverlayLayout(options: {
       resize.disconnect();
       for (const type of motionEvents) window.removeEventListener(type, motion, true);
       for (const type of WAKE_EVENTS) window.removeEventListener(type, wake, { capture: true });
-      window.visualViewport?.removeEventListener("resize", wake);
+      window.visualViewport?.removeEventListener("resize", restore);
+      window.visualViewport?.removeEventListener("scroll", wake);
+      window.removeEventListener("pageshow", restore);
+      document.removeEventListener("visibilitychange", restore);
     };
   }, [active, clipEl, boxes, publish]);
 }

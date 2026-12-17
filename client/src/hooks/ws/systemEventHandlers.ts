@@ -194,10 +194,11 @@ export async function handleSystemEvent(
       if (data.pref_status) useAuthStore.getState().setManualStatus(data.pref_status as UserStatus);
 
       useMemberStore.getState().handleReady(data.online_user_ids);
+      // Mark cached DMs stale before any tab begins its new connection's read.
+      void useDMStore.getState().fetchChannels("ready");
       void resyncOpenTabs();
       // Text that failed while the connection was down goes out again under the nonce it had, so
       // one that did land the first time is not stored twice. Files wait for the user to retry.
-      void useDMStore.getState().fetchChannels("ready");
       resumePendingSends(Array.isArray(data.servers));
       useReadStateStore.getState().fetchAllUnreadCounts();
       useDMStore.getState().fetchDMSettings();

@@ -7,3 +7,4 @@
 import { installErrorReporting } from "./utils/errorReporter";
 
 export const errorReporting = installErrorReporting();
+export const reportMedia = errorReporting.reportMedia;

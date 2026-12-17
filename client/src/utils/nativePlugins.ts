@@ -195,6 +195,7 @@ interface NativeVoicePluginInterface {
   setHiddenCameras(opts: { generation: number; userIds: string[] }): Promise<void>;
   setCameraLayout(opts: NativeScreenShareLayout): Promise<void>;
   hideCameras(): Promise<void>;
+  addListener(event: "nativeMediaReport", handler: (data: { event: string }) => void): Promise<{ remove: () => void }>;
   addListener(event: "nativeCameraState", handler: (state: NativeCameraState | { generation?: undefined }) => void): Promise<{ remove: () => void }>;
   addListener(event: "nativeDirectCall", handler: (data: {
     kind: "adopt" | "ended" | "dropped"; callId: string;

@@ -13,6 +13,8 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import io.livekit.android.room.track.VideoTrack
 import net.mqvi.app.video.NativeVideoSurface
+import net.mqvi.app.video.PictureSource
+import net.mqvi.app.video.VideoPictureInPicture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,15 +49,41 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     private lateinit var cameraSurface: NativeVideoSurface
     private var answerCover: CallLoadingView? = null
     private var coverTimeout: Job? = null
+    private var picture: VideoPictureInPicture? = null
 
     override fun load() {
         host = VoiceHost.get(context)
         engine = host.engine
         cameraSurface = NativeVideoSurface(bridge.webView)
+        cameraSurface.onRenderFailure = { onMediaReport("video.renderer.$it") }
         // NativeVideoSurface reports the frame after applying WebRTC rotation.
-        cameraSurface.onVideoSize = { _, _, _ -> onCameraState(engine.cameras.state) }
+        cameraSurface.onVideoSize = { key, width, height ->
+            picture?.videoSize(cameraSurface.feed(key), width, height)
+            onCameraState(engine.cameras.state)
+        }
         shareSurface = NativeVideoSurface(bridge.webView)
+        shareSurface.onRenderFailure = { onMediaReport("screen_share.renderer.$it") }
+        shareSurface.onVideoSize = { key, width, height ->
+            picture?.videoSize(shareSurface.feed(key), width, height)
+        }
+        picture = VideoPictureInPicture.create(activity, ::selectPicture, ::available, ::onMediaReport) { foreground, share ->
+            if (host.page === this) engine.setInForeground(foreground, share?.id as? VideoTrack)
+        }
         host.attach(this)
+    }
+
+    private fun selectPicture(): PictureSource? {
+        val state = engine.cameras.state ?: return null
+        if (!engine.isConnected || state.reconnecting) return null
+        return PictureSource.choose(shareSurface.pictures(true) + cameraSurface.pictures(false),
+            state.localId, engine::isWatching)
+    }
+
+    private fun available(source: PictureSource): Boolean {
+        if (host.page !== this || host.pending || answerCover != null || !engine.hasRoom) return false
+        val state = engine.cameras.state ?: return false
+        val surface = if (source.share) shareSurface else cameraSurface
+        return source.matches(state.localId, surface.feed(source.key), engine.isWatching(source.key))
     }
 
     /** Cover restored tabs and boot UI until React has committed the adopted call. */
@@ -65,6 +93,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             previous?.let(::removeCover)
             val cover = CallLoadingView(context) { host.end(owner.callId) }
             answerCover = cover
+            picture?.refresh()
             activity.addContentView(cover, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             // A failed page load must never leave the app blocked.
@@ -87,6 +116,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         coverTimeout = null
         answerCover = null
         cover.dismiss()
+        picture?.refresh()
     }
 
     @PluginMethod
@@ -237,6 +267,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         }
         scope.launch {
             engine.setWatchedScreenShares(userIds)
+            picture?.refresh()
             call.resolve()
         }
     }
@@ -266,6 +297,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
                 shares[state.localId]?.let { shares[state.localId] = it.copy(mirrored = true) }
             }
             surface.layout(clip, shares, holes)
+            picture?.refresh()
             call.resolve()
         }
     }
@@ -274,6 +306,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     fun hideScreenShares(call: PluginCall) {
         scope.launch {
             shareSurface.hide()
+            picture?.refresh()
             call.resolve()
         }
     }
@@ -347,23 +380,37 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
                 )
             },
         )
+        picture?.refresh()
+    }
+
+    override fun handleOnStart() {
+        super.handleOnStart()
+        picture?.start()
     }
 
     override fun handleOnResume() {
         super.handleOnResume()
-        engine.setInForeground(true)
+        picture?.resume() ?: engine.setInForeground(true)
         if (host.owner?.fromRing == true) offerCall()
     }
 
     override fun handleOnPause() {
         super.handleOnPause()
-        engine.setInForeground(false)
+        picture?.pause() ?: engine.setInForeground(false)
+    }
+
+    override fun handleOnStop() {
+        picture?.stop()
+        super.handleOnStop()
     }
 
     override fun handleOnDestroy() {
+        picture?.destroy()
+        picture = null
         answerCover?.let(::removeCover)
         host.detach(this)
         cameraSurface.onVideoSize = null
+        shareSurface.onVideoSize = null
         cameraSurface.teardown()
         shareSurface.teardown()
         scope.cancel()
@@ -417,7 +464,12 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             }))
             .put("reconnecting", state.reconnecting)
 
+    override fun onMediaReport(event: String) {
+        if (host.page === this) notifyListeners("nativeMediaReport", JSObject().put("event", event))
+    }
+
     override fun onCameraState(state: RoomCameras.State?) {
+        picture?.refresh()
         notifyListeners("nativeCameraState", cameraJson(state))
     }
 
@@ -428,7 +480,11 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
 
     @PluginMethod
     fun hideCameras(call: PluginCall) {
-        scope.launch { cameraSurface.hide(); call.resolve() }
+        scope.launch {
+            cameraSurface.hide()
+            picture?.refresh()
+            call.resolve()
+        }
     }
 
     @PluginMethod

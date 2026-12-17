@@ -35,7 +35,7 @@
         android:contentDescription="@string/decline_call"
         android:padding="4dp"
         android:scaleType="fitCenter"
-        android:src="@drawable/ic_call_decline" />
+        android:src="@drawable/mqvi_ic_call_decline" />
     <ImageButton
         android:id="@+id/incoming_answer"
         android:layout_width="48dp"
@@ -45,5 +45,5 @@
         android:contentDescription="@string/answer_call"
         android:padding="4dp"
         android:scaleType="fitCenter"
-        android:src="@drawable/ic_call_answer" />
+        android:src="@drawable/mqvi_ic_call_answer" />
 </LinearLayout>

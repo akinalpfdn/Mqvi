@@ -5,13 +5,18 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -28,84 +33,142 @@ import javax.crypto.spec.GCMParameterSpec
  * a key that never leaves the Android Keystore, as iOS keeps it in the Keychain
  * (CallSupport/PendingCallHangups.swift). Same TTL and retries as iOS.
  */
-class PendingHangups(context: Context, private val scope: CoroutineScope) {
+internal class PendingHangups(
+    private val scope: CoroutineScope,
+    private val store: Store,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val post: (Hangup) -> Int = {
+        CallKeyRequest.post(it.serverUrl, it.callId, "hangup", it.key, TIMEOUT_MS)
+    },
+    private val warn: (String) -> Unit = { Log.w("PendingHangups", it) },
+) {
+    constructor(context: Context, scope: CoroutineScope) : this(scope, EncryptedStore(context.applicationContext))
 
     data class Hangup(val callId: String, val key: String, val serverUrl: String, val since: Long)
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val lock = Any()
-
-    /**
-     * Stores it, then tries to deliver it now and a couple of times after. Stored on the calling
-     * thread: the caller may be going away (an activity's destroy cancels [scope] next), and what
-     * is on disk is retried at the next launch.
-     */
-    fun report(hangup: Hangup) {
-        synchronized(lock) { write(read().filterNot { it.callId == hangup.callId && it.serverUrl == hangup.serverUrl } + hangup) }
-        scope.launch(Dispatchers.IO) { deliver(hangup, retries = RETRY_DELAYS_MS) }
+    interface Store {
+        fun read(): List<Hangup>
+        fun write(list: List<Hangup>): Boolean
     }
 
-    /** Hang-ups no network would take when they happened; the app is up now, so try again. */
+    // VoiceHost owns this queue across page changes. Only this serial IO dispatcher touches
+    // the records. Network waits yield it so another call can be recorded immediately.
+    private val serial = io.limitedParallelism(1)
+    private val pending = mutableListOf<Hangup>()
+    private val sending = mutableSetOf<Hangup>()
+    private var loaded = false
+    private var dirty = false
+
+    // The returned job covers the initial disk attempt only, never the HTTP timeout.
+    fun report(hangup: Hangup) = scope.launch(serial) {
+        pending.removeAll { it.serverUrl == hangup.serverUrl && it.callId == hangup.callId }
+        pending.add(hangup)
+        dirty = true
+        flush()
+        if (hangup in pending) send(hangup, RETRY_DELAYS_MS)
+    }
+
     fun deliverPending() {
-        scope.launch(Dispatchers.IO) {
-            val pending = synchronized(lock) { read() }
-            for (hangup in pending) deliver(hangup, retries = emptyList())
+        scope.launch(serial) {
+            flush()
+            pending.toList().forEach { send(it, emptyList()) }
         }
     }
 
-    private suspend fun deliver(hangup: Hangup, retries: List<Long>) {
-        var remaining = retries
-        while (true) {
-            if (System.currentTimeMillis() - hangup.since >= TTL_MS) {
-                forget(hangup)
-                return
+    private fun flush() {
+        val now = System.currentTimeMillis()
+        if (pending.removeAll { now - it.since >= TTL_MS }) dirty = true
+        try {
+            // A temporarily locked Keystore is not an empty queue. Merge once we can
+            // read it, keeping any newer reports made during the outage.
+            if (!loaded) {
+                for (saved in store.read()) {
+                    if (now - saved.since >= TTL_MS) {
+                        dirty = true
+                    } else if (pending.none { it.serverUrl == saved.serverUrl && it.callId == saved.callId }) {
+                        pending.add(saved)
+                    }
+                }
+                loaded = true
             }
-            val status = CallKeyRequest.post(hangup.serverUrl, hangup.callId, "hangup", hangup.key, TIMEOUT_MS)
-            // The server answers a call it no longer has the same way, so 2xx means done.
-            if (status in 200..299) {
-                forget(hangup)
-                return
+            if (dirty) {
+                dirty = !store.write(pending.toList())
+                if (dirty) warn("Pending hang-up commit failed")
             }
-            Log.w(TAG, "hang-up not accepted (status $status)")
-            val wait = remaining.firstOrNull() ?: return // left on disk for the next launch
-            remaining = remaining.drop(1)
-            delay(wait)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // Keep the in-memory copy for delivery and retry persistence on the next pass.
+            warn("Pending hang-up storage unavailable: ${error.javaClass.simpleName}")
         }
     }
 
-    private fun forget(hangup: Hangup) {
-        // An old completion must not remove a replacement record for the same call.
-        synchronized(lock) { write(read().filterNot { it == hangup }) }
+    private fun send(hangup: Hangup, retries: List<Long>) {
+        if (!sending.add(hangup)) return
+        scope.launch(serial) {
+            try {
+                var attempt = 0
+                while (hangup in pending) {
+                    if (System.currentTimeMillis() - hangup.since >= TTL_MS) {
+                        flush()
+                        return@launch
+                    }
+                    val status = withContext(io) { post(hangup) }
+                    // An earlier response must never erase a replacement for the same call.
+                    if (hangup !in pending) return@launch
+                    if (status in 200..299) {
+                        pending.remove(hangup)
+                        dirty = true
+                        flush()
+                        return@launch
+                    }
+                    warn("Hang-up not accepted (status $status)")
+                    flush()
+                    val wait = retries.getOrNull(attempt++) ?: return@launch
+                    delay(wait)
+                }
+            } finally {
+                sending.remove(hangup)
+            }
+        }
     }
 
-    /** Caller holds [lock]. An unreadable queue (key lost with a restore) starts over empty. */
-    private fun read(): List<Hangup> {
+    private companion object {
+        const val TTL_MS = 4 * 60 * 60 * 1000L
+        val RETRY_DELAYS_MS = listOf(2_000L, 5_000L)
+        const val TIMEOUT_MS = 15_000
+    }
+}
+
+private class EncryptedStore(private val app: Context) : PendingHangups.Store {
+    private val prefs by lazy { app.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+
+    override fun read(): List<PendingHangups.Hangup> {
         val stored = prefs.getString(QUEUE, null) ?: return emptyList()
         return try {
             val array = JSONArray(decrypt(stored))
             (0 until array.length()).map {
                 val o = array.getJSONObject(it)
-                Hangup(o.getString("callId"), o.getString("key"), o.getString("serverUrl"), o.getLong("since"))
-            }.filter { System.currentTimeMillis() - it.since < TTL_MS }
-        } catch (e: Exception) {
-            Log.w(TAG, "pending hang-ups unreadable, dropped: ${e.javaClass.simpleName}")
-            prefs.edit().remove(QUEUE).commit()
+                PendingHangups.Hangup(o.getString("callId"), o.getString("key"), o.getString("serverUrl"), o.getLong("since"))
+            }
+        } catch (_: AEADBadTagException) {
+            // Restored ciphertext cannot be opened with a new device's key.
+            Log.w(TAG, "Pending hang-up authentication failed")
+            emptyList()
+        } catch (_: JSONException) {
+            Log.w(TAG, "Invalid pending hang-up payload")
             emptyList()
         }
     }
 
-    /** Caller holds [lock]. */
-    private fun write(list: List<Hangup>) {
-        // commit, not apply: a process that dies right after must not lose the record.
-        if (list.isEmpty()) {
-            prefs.edit().remove(QUEUE).commit()
-            return
-        }
+    override fun write(list: List<PendingHangups.Hangup>): Boolean {
+        // Await persistence on the IO worker so a failed write can be retried.
+        if (list.isEmpty()) return prefs.edit().remove(QUEUE).commit()
         val array = JSONArray()
         for (h in list) {
             array.put(JSONObject().put("callId", h.callId).put("key", h.key).put("serverUrl", h.serverUrl).put("since", h.since))
         }
-        prefs.edit().putString(QUEUE, encrypt(array.toString())).commit()
+        return prefs.edit().putString(QUEUE, encrypt(array.toString())).commit()
     }
 
     private fun secretKey(): SecretKey {
@@ -130,10 +193,17 @@ class PendingHangups(context: Context, private val scope: CoroutineScope) {
     }
 
     private fun decrypt(stored: String): String {
-        val (iv, body) = stored.split(":", limit = 2)
+        val parts = stored.split(":", limit = 2)
+        if (parts.size != 2) throw JSONException("Invalid encrypted queue")
+        val (iv, body) = try {
+            parts.map { Base64.decode(it, Base64.NO_WRAP) }
+        } catch (_: IllegalArgumentException) {
+            throw JSONException("Invalid queue encoding")
+        }
+        if (iv.size != 12 || body.size < GCM_TAG_BITS / 8) throw JSONException("Invalid queue size")
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(GCM_TAG_BITS, Base64.decode(iv, Base64.NO_WRAP)))
-        return String(cipher.doFinal(Base64.decode(body, Base64.NO_WRAP)))
+        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        return String(cipher.doFinal(body))
     }
 
     private companion object {
@@ -144,10 +214,5 @@ class PendingHangups(context: Context, private val scope: CoroutineScope) {
         const val KEY_ALIAS = "mqvi.p2p.pendingHangups"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val GCM_TAG_BITS = 128
-
-        /** Past this the server has given the call up on its own. */
-        const val TTL_MS = 4 * 60 * 60 * 1000L
-        val RETRY_DELAYS_MS = listOf(2_000L, 5_000L)
-        const val TIMEOUT_MS = 15_000
     }
 }

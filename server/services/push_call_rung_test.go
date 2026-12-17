@@ -39,7 +39,7 @@ func TestNotifyCall_ReportsTheDevicesWhoseCallKitRang(t *testing.T) {
 		{Token: "voip-old", TokenType: models.PushTokenTypeAPNsVoIP, Platform: "ios"},
 	}}
 	sink := &capturingAPNs{sent: make(chan string, 4)}
-	s := NewPushService(disabledFCM{}, sink, repo, fakeUsers{}, nil, nil, testPushConfig(0), nil)
+	s := NewPushService(disabledFCM{}, sink, repo, fakeUsers{}, nil, nil, testPushConfig(0), nil, nil)
 	rung := make(chan []string, 1)
 
 	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call1", "alice", func(devices []string) { rung <- devices })
@@ -56,7 +56,7 @@ func TestNotifyCall_ReportsNoCallKitWhenTheRingIsWithheld(t *testing.T) {
 		{Token: "voip-phone", TokenType: models.PushTokenTypeAPNsVoIP, Platform: "ios", DeviceID: &phone},
 	}}
 	sink := &capturingAPNs{sent: make(chan string, 4)}
-	s := NewPushService(disabledFCM{}, sink, repo, dndUsers{}, nil, nil, testPushConfig(0), nil)
+	s := NewPushService(disabledFCM{}, sink, repo, dndUsers{}, nil, nil, testPushConfig(0), nil, nil)
 	rung := make(chan []string, 1)
 
 	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call1", "alice", func(devices []string) { rung <- devices })
@@ -67,12 +67,16 @@ func TestNotifyCall_ReportsNoCallKitWhenTheRingIsWithheld(t *testing.T) {
 }
 
 func TestNotifyCall_ReportsNoCallKitWithoutPushConfigured(t *testing.T) {
-	s := NewPushService(disabledFCM{}, disabledAPNs{}, &fakeTokenRepo{}, fakeUsers{}, nil, nil, testPushConfig(0), nil)
+	logger := &fakeClientErrorLogger{}
+	s := NewPushService(disabledFCM{}, disabledAPNs{}, &fakeTokenRepo{}, fakeUsers{}, nil, nil, testPushConfig(0), nil, logger)
 	rung := make(chan []string, 1)
 
 	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call1", "alice", func(devices []string) { rung <- devices })
 
 	if got := awaitRung(t, rung); len(got) != 0 {
 		t.Fatalf("reported %v with no push configured", got)
+	}
+	if len(logger.logs) != 1 || logger.logs[0].metadata["reason"] != "disabled" {
+		t.Fatalf("missing disabled result: %v", logger.logs)
 	}
 }

@@ -103,6 +103,7 @@ type PushStatsProvider interface {
 }
 
 type pushService struct {
+	apnsLogs  apnsLogs
 	actions   *RingActions
 	fcm       push.Sender
 	apns      apns.Sender
@@ -159,6 +160,7 @@ func NewPushService(
 	reads pushReadState,
 	cfg config.PushConfig,
 	actions *RingActions,
+	logger ClientErrorLogger,
 ) PushNotifier {
 	maxConcurrent := cfg.MaxConcurrent
 	if maxConcurrent <= 0 {
@@ -168,8 +170,9 @@ func NewPushService(
 		log.Printf("[push] disabled: no FCM credentials and no APNs key configured")
 	}
 	return &pushService{
-		actions: actions,
-		fcm:     fcm, apns: apnsSender, tokenRepo: tokenRepo, users: users,
+		apnsLogs: apnsLogs{logger: logger, production: cfg.APNs.Production},
+		actions:  actions,
+		fcm:      fcm, apns: apnsSender, tokenRepo: tokenRepo, users: users,
 		presence: presence, reads: reads,
 		dmDelay:        cfg.DMDelay,
 		readRetraction: cfg.ReadRetraction,
@@ -566,6 +569,7 @@ func (s *pushService) NotifyDMRead(userID, dmChannelID string) {
 func (s *pushService) sendAPNsAlert(ctx context.Context, userID, collapseID, title, body string, data map[string]string) (delivered, hadTokens bool) {
 	tokens, err := s.tokenRepo.ListByUser(ctx, userID)
 	if err != nil {
+		s.apnsLogs.skip(userID, "alert", "token_lookup_failed")
 		s.failed.Add(1)
 		log.Printf("[push] list tokens for %s: %v", userID, err)
 		return false, false
@@ -587,6 +591,7 @@ func (s *pushService) sendAPNsAlert(ctx context.Context, userID, collapseID, tit
 		}
 		hadTokens = true
 		err := s.apns.SendAlert(ctx, t.Token, collapseID, payload)
+		s.apnsLogs.result(userID, "alert", err)
 		if err == nil {
 			s.apnsBreaker.Record(true)
 			s.sent.Add(1)
@@ -599,13 +604,9 @@ func (s *pushService) sendAPNsAlert(ctx context.Context, userID, collapseID, tit
 		}
 		s.apnsBreaker.Record(false)
 		s.failed.Add(1)
-		log.Printf("[push] apns alert to %s: %v", userID, err)
+		log.Printf("[push] apns alert to %s: %s", userID, apns.FailureReason(err))
 	}
-	if len(dead) > 0 {
-		if delErr := s.tokenRepo.DeleteTokens(ctx, dead); delErr != nil {
-			log.Printf("[push] prune apns tokens: %v", delErr)
-		}
-	}
+	s.pruneAPNs(ctx, userID, "alert", dead)
 	return delivered, hadTokens
 }
 
@@ -616,6 +617,7 @@ func (s *pushService) sendAPNsAlert(ctx context.Context, userID, collapseID, tit
 func (s *pushService) sendAPNsBackground(ctx context.Context, userID string, data map[string]string) bool {
 	tokens, err := s.tokenRepo.ListByUser(ctx, userID)
 	if err != nil {
+		s.apnsLogs.skip(userID, "background", "token_lookup_failed")
 		s.failed.Add(1)
 		log.Printf("[push] list tokens for %s: %v", userID, err)
 		return false
@@ -633,6 +635,7 @@ func (s *pushService) sendAPNsBackground(ctx context.Context, userID string, dat
 			continue
 		}
 		err := s.apns.SendBackground(ctx, t.Token, payload)
+		s.apnsLogs.result(userID, "background", err)
 		if err == nil {
 			s.apnsBreaker.Record(true)
 			s.sent.Add(1)
@@ -645,13 +648,9 @@ func (s *pushService) sendAPNsBackground(ctx context.Context, userID string, dat
 		s.apnsBreaker.Record(false)
 		s.failed.Add(1)
 		ok = false
-		log.Printf("[push] apns background to %s: %v", userID, err)
+		log.Printf("[push] apns background to %s: %s", userID, apns.FailureReason(err))
 	}
-	if len(dead) > 0 {
-		if delErr := s.tokenRepo.DeleteTokens(ctx, dead); delErr != nil {
-			log.Printf("[push] prune apns tokens: %v", delErr)
-		}
-	}
+	s.pruneAPNs(ctx, userID, "background", dead)
 	return ok
 }
 
@@ -662,6 +661,7 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 		}
 	}
 	if !s.configured() {
+		s.apnsLogs.skip(receiverID, "voip", "disabled")
 		// The caller may hold its own lock: the answer goes out from a goroutine, as a sent ring's does.
 		go rung(nil)
 		return
@@ -682,14 +682,17 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 
 		tokens, err := s.tokenRepo.ListByUser(ctx, receiverID)
 		if err != nil {
+			s.apnsLogs.skip(receiverID, "voip", "token_lookup_failed")
 			s.failed.Add(1)
 			log.Printf("[push] list tokens for %s: %v", receiverID, err)
 			return
 		}
 
 		var androidFCM, voip []string
+		hasIOS := false
 		byToken := make(map[string]models.PushToken, len(tokens))
 		for _, t := range tokens {
+			hasIOS = hasIOS || t.Platform == "ios"
 			if t.TokenType == models.PushTokenTypeAPNsVoIP {
 				voip = append(voip, t.Token)
 			} else if t.Platform == "android" {
@@ -773,7 +776,11 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 		}
 
 		// iOS — APNs VoIP (CallKit). caller_name carried for the native call UI.
-		if len(voip) > 0 && s.apnsUp() {
+		if len(voip) == 0 {
+			if hasIOS {
+				s.apnsLogs.skip(receiverID, "voip", "no_voip_token")
+			}
+		} else if s.apnsAvailable(receiverID, "voip") {
 			payload := map[string]any{
 				"call_id":     callID,
 				"caller_id":   callerID,
@@ -858,7 +865,7 @@ func (s *pushService) NotifyCallCancel(receiverID, callID, excludeDeviceID strin
 			}
 
 			// iOS — a VoIP push carrying "cancel" so CallManager dismisses the CallKit call.
-			if len(voip) > 0 && s.apnsUp() {
+			if len(voip) > 0 && s.apnsAvailable(receiverID, "voip_cancel") {
 				s.sendVoIP(ctx, receiverID, voip, map[string]any{"call_id": callID, "cancel": true})
 			}
 		})
@@ -880,9 +887,14 @@ func (s *pushService) NotifyCallCancel(receiverID, callID, excludeDeviceID strin
 // sendVoIP delivers a VoIP payload to each of the user's PushKit tokens, pruning the ones APNs
 // reports permanently dead, and returns the ones APNs accepted.
 func (s *pushService) sendVoIP(ctx context.Context, userID string, tokens []string, payload map[string]any) []string {
+	kind := "voip"
+	if payload["cancel"] == true {
+		kind = "voip_cancel"
+	}
 	var dead, delivered []string
 	for _, vt := range tokens {
 		err := s.apns.SendVoIP(ctx, vt, payload)
+		s.apnsLogs.result(userID, kind, err)
 		if err == nil {
 			s.apnsBreaker.Record(true)
 			s.sent.Add(1)
@@ -897,13 +909,9 @@ func (s *pushService) sendVoIP(ctx context.Context, userID string, tokens []stri
 		}
 		s.apnsBreaker.Record(false)
 		s.failed.Add(1)
-		log.Printf("[push] voip to %s: %v", userID, err)
+		log.Printf("[push] voip to %s: %s", userID, apns.FailureReason(err))
 	}
-	if len(dead) > 0 {
-		if delErr := s.tokenRepo.DeleteTokens(ctx, dead); delErr != nil {
-			log.Printf("[push] prune voip tokens: %v", delErr)
-		}
-	}
+	s.pruneAPNs(ctx, userID, kind, dead)
 	return delivered
 }
 

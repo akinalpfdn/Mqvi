@@ -23,7 +23,7 @@ internal class CallLoadingView(context: Context, endCall: (() -> Unit)? = null) 
         if (endCall != null) {
             val buttonSize = (52 * metrics.density).toInt()
             addView(ImageView(context).apply {
-                setImageResource(R.drawable.ic_call_decline)
+                setImageResource(R.drawable.mqvi_ic_call_decline)
                 contentDescription = context.getString(R.string.end_call)
                 isFocusable = true
                 setOnClickListener { endCall() }
