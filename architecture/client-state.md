@@ -125,12 +125,20 @@ Token families: `--bg-0..5` (surface layers), `--t0..3` (text), `--f-ui` / `--f-
 Source Code Pro), `--input-*`, `--mobile-*`, `--overlay-backdrop*`, `--panel-bg`, `--picker-bg`,
 `--keyboard-inset`.
 
-**Themes.** `client/src/styles/themes.ts` exposes seven dark and seven light choices.
-The registry also accepts five older IDs for local and account preferences.
-`applyTheme(id)` sets the root palette tokens and `data-scheme` for shared surfaces and wallpapers.
-`settingsStore` seeds a fresh Capacitor install from the system appearance once
-(`porcelain` or `midnight`). Web and Electron start with `midnight`. Only an explicit choice
-syncs to the account. A saved account theme takes precedence when preferences load.
+**Themes.** `client/src/styles/themes.ts` exposes seven dark presets, seven light presets
+and one `custom` slot. `applyTheme(id, custom)` sets the root palette and `data-scheme`.
+A fresh Capacitor install uses the system appearance once (`porcelain` or `midnight`).
+Web and Electron start with `midnight`. The device caches the selection and palette in
+`mqvi_theme` and `mqvi_custom_theme`. Account preferences use `theme` and `custom_theme`
+(source preset, scheme and five validated colors). The five retired IDs still render their
+original palettes. They seed the custom slot without a startup write. The first switch to
+a preset preserves those colors in the account.
+
+Selecting a preset or reapplying saved colors updates the device immediately and schedules
+a debounced PATCH. New colors stay in the editor until the server acknowledges the save.
+Preference writes run in order with a 10-second timeout per request. Reads started before
+or during a local theme change cannot overwrite it. On logout the client attempts to flush
+unsent automatic changes together and drops queued explicit saves.
 
 **No inline colours, fonts or arbitrary pixel values in components.** New value → add a token, then
 a class.

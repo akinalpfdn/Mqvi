@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { useAuthStore } from "../stores/authStore";
-import { useSettingsStore } from "../stores/settingsStore";
-import { themeScheme } from "../styles/themes";
+import { selectThemeScheme, useSettingsStore } from "../stores/settingsStore";
 import { wallpaperIntensity } from "../utils/wallpaperBlur";
 import { resolveWallpaper, wallpaperSource } from "../utils/wallpaperCache";
 
@@ -11,7 +10,7 @@ export function useWallpaper() {
   const path = useAuthStore((s) => s.user?.wallpaper_url);
   const enabled = useSettingsStore((s) => s.wallpaperEnabled);
   const preview = useSettingsStore((s) => s.pendingWallpaperPreviewUrl);
-  const scheme = useSettingsStore((s) => themeScheme(s.themeId));
+  const scheme = useSettingsStore(selectThemeScheme);
   const effects = useSettingsStore((s) => s.wallpaperEffects);
   const custom = !!(path || preview);
   const intensity = wallpaperIntensity(effects, custom, scheme);

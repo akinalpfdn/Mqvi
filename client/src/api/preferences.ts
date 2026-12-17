@@ -18,9 +18,11 @@ export async function getPreferences() {
 }
 
 /** Merge partial preferences into existing ones (top-level key merge). */
-export async function updatePreferences(data: Record<string, unknown>) {
+export async function updatePreferences(data: Record<string, unknown>, signal: AbortSignal) {
   return apiClient<UserPreferencesResponse>("/users/me/preferences", {
     method: "PATCH",
     body: { data },
+    signal,
+    canRetry: () => !signal.aborted,
   });
 }
