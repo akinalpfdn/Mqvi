@@ -23,9 +23,9 @@ export function isCapacitor(): boolean {
   return Capacitor.isNativePlatform();
 }
 
-/** iOS still uses the CallKit P2P engine. */
+/** All shipped platforms use the shared room path. Legacy engines retire at cutover. */
 export function usesCallRoom(): boolean {
-  return !isCapacitor() || getCapacitorPlatform() === "android";
+  return !isCapacitor() || ["android", "ios"].includes(getCapacitorPlatform());
 }
 
 /**

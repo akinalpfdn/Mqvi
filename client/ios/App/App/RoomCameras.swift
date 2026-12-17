@@ -91,7 +91,7 @@ final class RoomCameras: NSObject, TrackDelegate {
         var visible = [String: VideoTrack]()
         var ratios = [String: Double]()
         var participants: [Participant] = [local]
-        participants.append(contentsOf: room.remoteParticipants.values)
+        for remote in room.remoteParticipants.values { participants.append(remote) }
         for participant in participants {
             guard let id = participant.identity?.stringValue else { continue }
             if !participant.isMicrophoneEnabled() { muted.append(id) }

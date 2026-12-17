@@ -21,6 +21,10 @@ vi.mock("../../utils/constants", async (importOriginal) => ({
   isCapacitor: () => h.capacitor,
 }));
 vi.mock("../../utils/nativePlugins", () => ({
+  NativeVoice: {
+    addListener: vi.fn(async () => ({ remove: vi.fn() })),
+    getCameraState: vi.fn(async () => ({})),
+  },
   usesNativeVoice: () => h.nativeVoice,
   nativeVoiceConnect: vi.fn(async () => undefined),
   onNativeVoiceActiveSpeakers: vi.fn(async () => () => {}),

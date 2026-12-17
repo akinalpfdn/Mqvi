@@ -36,6 +36,10 @@ vi.mock("./NativeVoiceStateSync", () => ({ default: () => null }));
 vi.mock("./PhoneScreenShareSync", () => ({ default: () => null }));
 vi.mock("../../utils/nativePlugins", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/nativePlugins")>()),
+  NativeVoice: {
+    addListener: vi.fn(async () => ({ remove: vi.fn() })),
+    getCameraState: vi.fn(async () => ({})),
+  },
   usesNativeVoice: () => h.nativeVoice,
   nativeVoiceConnect: h.nativeVoiceConnect,
   onNativeVoiceActiveSpeakers: vi.fn(async () => () => {}),

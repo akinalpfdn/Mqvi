@@ -93,13 +93,14 @@ describe("useCallKit — dismissing the system call screen", () => {
     expect(endCall).not.toHaveBeenCalled();
   });
 
-  it("should dismiss the call screen when the call is answered inside the app", () => {
+  it("keeps CallKit for an in-app answer until the call ends", () => {
     renderHook(() => useCallKit());
 
     useP2PCallStore.getState().handleCallInitiate(ringingCall());
     useP2PCallStore.getState().handleCallAccept({ call_id: CALL_ID, accepted_by: "session-1" });
 
-    expect(endCall).toHaveBeenCalledWith({ call_id: CALL_ID, reason: "answeredElsewhere" });
+    expect(endCall).not.toHaveBeenCalled();
+    useP2PCallStore.getState().endCall();
     expect(endCall).toHaveBeenCalledTimes(1);
   });
 

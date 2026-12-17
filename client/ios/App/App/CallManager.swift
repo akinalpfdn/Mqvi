@@ -24,6 +24,23 @@ protocol CallManagerListener: AnyObject {
 final class CallManager: NSObject {
     static let shared = CallManager()
 
+    // PushKit, CXProvider and the native room owner all run on the main queue.
+    var onDirectAnswer: ((RingAction) -> Void)?
+    var onDirectAudio: ((String, Bool) -> Void)?
+    private var rings: [UUID: RingAction] = [:]
+    private(set) var directId: String?
+    private(set) var directAudioId: String?
+    private var outgoingId: String?
+    private(set) var awaitingPage: String?
+
+    func adopted(_ id: String) {
+        if awaitingPage == id { awaitingPage = nil }
+    }
+
+    func muted(_ id: String) -> Bool? {
+        UUID(uuidString: id).flatMap { mutedState[$0] }
+    }
+
     /// A call ended on the system call screen, for the native media to stop without the page.
     var onEndedBySystem: ((String) -> Void)?
     /// A provider reset also ends native calls not represented by an incoming CallKit entry.
@@ -131,6 +148,15 @@ final class CallManager: NSObject {
         }
     }
 
+    /// Logout dismisses only this device's calls, never declines a ringing call for the other devices.
+    func dismissDirectCalls() {
+        for uuid in Array(calls.keys) { report(uuid, endedWith: .remoteEnded) }
+        bufferedAnswered.removeAll()
+        bufferedEnded.removeAll()
+        bufferedMuted.removeAll()
+        bufferedReported.removeAll()
+    }
+
     private func report(_ uuid: UUID, endedWith reason: CXCallEndedReason) {
         provider.reportCall(with: uuid, endedAt: Date(), reason: reason)
         forgetCall(uuid)
@@ -139,7 +165,13 @@ final class CallManager: NSObject {
     private func forgetCall(_ uuid: UUID) {
         let callId = calls.removeValue(forKey: uuid)
         mutedState.removeValue(forKey: uuid)
-        if let callId { CallAudioSession.callKitCallEnded(callId: callId) }
+        rings.removeValue(forKey: uuid)
+        if let callId {
+            adopted(callId)
+            if directId == callId { directId = nil }
+            if outgoingId == callId { outgoingId = nil }
+            if directAudioId == callId { directAudioId = nil }
+        }
     }
 
     private static func endedReason(_ reason: String) -> CXCallEndedReason {
@@ -169,6 +201,55 @@ final class CallManager: NSObject {
                 DispatchQueue.main.async { self?.ownMuteActions.remove(action.uuid) }
                 print("[callkit] set muted failed: \(error.localizedDescription)")
             }
+        }
+    }
+
+    /// Calls answered by the system already have a UUID and an audio session.
+    func startDirectCall(_ id: String, name: String, video: Bool, muted: Bool) throws {
+        guard let uuid = UUID(uuidString: id), directId == nil || directId == id else {
+            throw CancellationError()
+        }
+        if directId == id { return }
+        directId = id
+        configureAudioSessionForCall()
+        if calls[uuid] == id {
+            // The page accepted before the system UI. Consume the system answer locally.
+            rings.removeValue(forKey: uuid)
+            callController.request(CXTransaction(action: CXAnswerCallAction(call: uuid))) { [weak self] error in
+                if error != nil { DispatchQueue.main.async { self?.startFailed(id, uuid) } }
+            }
+            return
+        }
+        calls[uuid] = id
+        outgoingId = id
+        let start = CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: name))
+        start.isVideo = video
+        callController.request(CXTransaction(action: start)) { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self, self.directId == id else { return }
+                if error != nil { self.startFailed(id, uuid); return }
+                let update = CXCallUpdate()
+                update.localizedCallerName = name
+                update.hasVideo = video
+                update.supportsHolding = false
+                update.supportsGrouping = false
+                update.supportsUngrouping = false
+                update.supportsDTMF = false
+                self.provider.reportCall(with: uuid, updated: update)
+                self.setMuted(callId: id, muted: muted)
+            }
+        }
+    }
+
+    private func startFailed(_ id: String, _ uuid: UUID) {
+        guard directId == id else { return }
+        report(uuid, endedWith: .failed)
+        onEndedBySystem?(id)
+    }
+
+    func directConnected(_ id: String) {
+        if outgoingId == id, let uuid = UUID(uuidString: id) {
+            provider.reportOutgoingCall(with: uuid, connectedAt: Date())
         }
     }
 
@@ -322,6 +403,9 @@ extension CallManager: PKPushRegistryDelegate {
             return
         }
 
+        if let uuid = UUID(uuidString: callId), calls[uuid] == nil {
+            rings[uuid] = RingAction(payload: dict, binding: MainActor.assumeIsolated { CallTransport.binding })
+        }
         let callerName = dict["caller_name"] as? String ?? "Incoming call"
         let hasVideo = (dict["call_type"] as? String) == "video"
         // iOS 13+: must report to CallKit before completion() returns, or the app is
@@ -340,6 +424,7 @@ extension CallManager: PKPushRegistryDelegate {
     private func cancelIncomingCall(callId: String, completion: @escaping () -> Void) {
         let uuid = UUID(uuidString: callId) ?? UUID()
         if calls[uuid] != nil {
+            if directId == callId { onEndedBySystem?(callId) }
             provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
             forgetCall(uuid)
             completion()
@@ -367,6 +452,11 @@ extension CallManager: CXProviderDelegate {
     func providerDidReset(_ provider: CXProvider) {
         let ended = Set(calls.values)
         calls.removeAll()
+        rings.removeAll()
+        directId = nil
+        directAudioId = nil
+        outgoingId = nil
+        awaitingPage = nil
         mutedState.removeAll()
         endingInApp.removeAll()
         ownMuteActions.removeAll()
@@ -382,7 +472,6 @@ extension CallManager: CXProviderDelegate {
         channelAudioCall = nil
         for callId in ended {
             onEndedBySystem?(callId)
-            CallAudioSession.callKitCallEnded(callId: callId)
             if let listener {
                 listener.onCallEnded(callId: callId)
             } else {
@@ -392,19 +481,27 @@ extension CallManager: CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
-        // Only the channel call is started through CallKit; the category is set, the system activates.
-        if action.callUUID == channelCall { configureAudioSessionForCall() }
+        if action.callUUID != channelCall {
+            guard let id = calls[action.callUUID], id == outgoingId else { action.fail(); return }
+            provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: Date())
+        }
+        configureAudioSessionForCall()
         action.fulfill()
     }
 
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
-        if let callId = calls[action.callUUID] {
-            CallAudioSession.expectCallKit(callId: callId)
-            if let listener = listener {
-                listener.onCallAnswered(callId: callId)
-            } else {
-                bufferedAnswered.append(callId)
-            }
+        guard let callId = calls[action.callUUID] else { action.fail(); return }
+        if directId == callId { action.fulfill(); return }
+        configureAudioSessionForCall()
+        directId = callId
+        if let ring = rings.removeValue(forKey: action.callUUID), let onDirectAnswer {
+            // The WS accept may reach the page before the notification response.
+            awaitingPage = callId
+            onDirectAnswer(ring)
+        } else if let listener {
+            listener.onCallAnswered(callId: callId)
+        } else {
+            bufferedAnswered.append(callId)
         }
         action.fulfill()
     }
@@ -419,6 +516,9 @@ extension CallManager: CXProviderDelegate {
         } else if endingInApp.remove(action.callUUID) != nil {
             forgetCall(action.callUUID)
         } else if let callId = calls[action.callUUID] {
+            if let ring = rings.removeValue(forKey: action.callUUID) {
+                MainActor.assumeIsolated { CallTransport.decline(ring) }
+            }
             onEndedBySystem?(callId)
             if let listener = listener {
                 listener.onCallEnded(callId: callId)
@@ -459,12 +559,15 @@ extension CallManager: CXProviderDelegate {
         #if DEBUG
         print("[callkit] session activated: channelCall=\(channelCall != nil) dmCalls=\(calls.count)")
         #endif
-        if let channelCall, calls.isEmpty {
+        if let directId {
+            directAudioId = directId
+            channelAudioCall = nil
+            onDirectAudio?(directId, true)
+        } else if let channelCall {
             channelAudioCall = channelCall
             onChannelCallAudio?(true)
             return
         }
-        CallAudioSession.callKitDidActivate(audioSession)
     }
 
     // The deactivation of an ended channel call's session reaches no engine: the app gave it back when the
@@ -479,6 +582,9 @@ extension CallManager: CXProviderDelegate {
             if ended == channelCall { onChannelCallAudio?(false) }
             return
         }
-        CallAudioSession.callKitDidDeactivate(audioSession)
+        if let id = directAudioId {
+            directAudioId = nil
+            if id == directId { onDirectAudio?(id, false) }
+        }
     }
 }

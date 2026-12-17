@@ -127,3 +127,51 @@ func TestNotificationCannotUseExpiredSession(t *testing.T) {
 		t.Fatal("ring lost")
 	}
 }
+
+type ringAPNs struct {
+	disabledAPNs
+	payloads map[string]map[string]any
+}
+
+func (a *ringAPNs) Enabled() bool { return true }
+func (a *ringAPNs) SendVoIP(_ context.Context, token string, payload map[string]any) error {
+	a.payloads[token] = payload
+	return nil
+}
+
+func TestNotificationVoIPRegistrationAndAdoption(t *testing.T) {
+	s, _, r := notificationFixture(t)
+	phone := r.tokens[0]
+	phone.Platform, phone.TokenType = "ios", models.PushTokenTypeAPNsVoIP
+	tablet, legacy, alert := phone, phone, phone
+	device := "ipad"
+	tablet.ID, tablet.Token, tablet.DeviceID = "tablet", "tablet-token", &device
+	legacy.ID, legacy.Token, legacy.SessionID = "legacy", "old-token", nil
+	alert.TokenType = models.PushTokenTypeFCM
+	r.tokens = []models.PushToken{phone, tablet, legacy}
+	sink := &ringAPNs{payloads: make(map[string]map[string]any)}
+	p := NewPushService(disabledFCM{}, sink, r, fakeUsers{}, nil, nil, testPushConfig(0), s.actions)
+	rung := make(chan []string, 1)
+	p.NotifyCall("rcv", "Caller", models.P2PCallTypeVideo, "x", "caller", func(devices []string) { rung <- devices })
+	awaitRung(t, rung)
+	for _, reg := range []models.PushToken{phone, tablet} {
+		data := sink.payloads[reg.Token]
+		if data["registration_id"] != reg.ID || data["ring_key"] != s.actions.key("x", reg) || data["call_type"] != "video" {
+			t.Fatal("wrong VoIP action or recipient")
+		}
+	}
+	if len(sink.payloads) != 3 || sink.payloads[legacy.Token]["ring_key"] != nil || s.actions.key("x", alert) != "" {
+		t.Fatal("unbound or non-VoIP iOS registration received an action")
+	}
+	key := sink.payloads[phone.Token]["ring_key"].(string)
+	answer, err := s.RespondToRing(t.Context(), "x", key, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RespondToRing(t.Context(), "x", s.actions.key("x", tablet), false); err == nil {
+		t.Fatal("late decline undid the accepted call")
+	}
+	if err := s.AdoptCall("rcv", "new", "page", "phone", "x", answer.InstanceID); err != nil {
+		t.Fatal(err)
+	}
+}

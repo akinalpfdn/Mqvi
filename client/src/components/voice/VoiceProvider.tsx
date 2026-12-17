@@ -65,8 +65,15 @@ function sendReassert(channelId: string) {
 }
 
 /** The system call screen's mute: the app's switch follows it, and the server is told, as a tap on the mic would. */
-function followSystemMute(muted: boolean) {
+function followSystemMute(muted: boolean, callId?: string) {
   const store = useVoiceStore.getState();
+  if (callId) {
+    if (store.voiceTarget?.kind !== "call" || store.voiceTarget.callId !== callId) return;
+    // Native media has already applied this change, possibly before the page woke up.
+    useVoiceStore.setState(muted ? { isMuted: true } : { isMuted: false, isDeafened: false });
+    return;
+  }
+  if (!store.currentVoiceChannelId) return;
   if (store.isMuted === muted) return;
   store.toggleMute();
   const { isMuted, isDeafened, _wsSend } = useVoiceStore.getState();

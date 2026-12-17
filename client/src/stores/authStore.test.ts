@@ -29,7 +29,7 @@ vi.mock("./settingsStore", () => ({
   useSettingsStore: { getState: () => ({ closeSettings: vi.fn() }) },
 }));
 vi.mock("../utils/pushToken", () => ({
-  unregisterCurrentPushToken: vi.fn(),
+  unregisterCurrentPushToken: vi.fn().mockResolvedValue(undefined),
   clearCachedPushToken: vi.fn(),
   reassertPushTokens: vi.fn(),
 }));

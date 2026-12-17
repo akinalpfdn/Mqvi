@@ -13,11 +13,11 @@ describe("native call media", () => {
     platform.value = "web";
   });
 
-  it("reserves the legacy P2P bridge for iOS", () => {
+  it("uses room media instead of the legacy P2P bridge on all platforms", () => {
     expect(["ios", "android", "web"].map((p) => {
       platform.value = p;
       return usesNativeCallMedia();
-    })).toEqual([true, false, false]);
+    })).toEqual([false, false, false]);
   });
 
   it("should claim native media on the socket only on iOS, where a VoIP token backs it", () => {

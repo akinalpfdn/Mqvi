@@ -122,11 +122,11 @@ public class NativeP2PCallPlugin: CAPPlugin, CAPBridgedPlugin {
             self.endIfServing(callId)
             self.notifyListeners("connectionState", data: ["callId": callId, "state": "closed"])
         }
-        Self.deliverPendingHangups()
+        CallTransport.deliverPendingHangups()
         NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { _ in
-            Self.deliverPendingHangups()
+            CallTransport.deliverPendingHangups()
         }
         Task { @MainActor in
             NativeCallVideo.shared.onVideoSize = { [weak self] source, size in
@@ -843,82 +843,7 @@ public class NativeP2PCallPlugin: CAPPlugin, CAPBridgedPlugin {
     /// both users would stay "in a call". This side's key lets the native layer say it directly.
     private func reportHangup(_ owner: CallOwner) {
         guard let key = owner.endKey, let serverUrl = owner.serverUrl else { return }
-        let pending = PendingCallHangup(callId: owner.callId, key: key, serverUrl: serverUrl, since: Date())
-        // Teardown can remove our background audio entitlement. Keep time for secure storage
-        // before deliver() acquires its own background task for the HTTP request.
-        var storageTask = UIBackgroundTaskIdentifier.invalid
-        let finishStorage = {
-            guard storageTask != .invalid else { return }
-            UIApplication.shared.endBackgroundTask(storageTask)
-            storageTask = .invalid
-        }
-        storageTask = UIApplication.shared.beginBackgroundTask(withName: "p2p-hangup-storage", expirationHandler: finishStorage)
-        Self.hangupStorageQueue.async {
-            Self.pendingHangups.remember(pending)
-            Self.deliver(pending, attempt: 0)
-            DispatchQueue.main.async(execute: finishStorage)
-        }
-    }
-
-    /// A hang-up the server has not acknowledged yet. Kept on disk: the request often goes out
-    /// exactly when there is no network (the connection died), and nothing else frees the call
-    /// until the page wakes — which may be hours.
-    private static let hangupStorageQueue = DispatchQueue(label: "net.mqvi.hangup-storage")
-    private static let pendingHangups = PendingCallHangups()
-    private static let hangupRetryDelays: [TimeInterval] = [2, 5]
-
-    /// Retries the call's own hang-up a few times, then leaves it on disk for the next launch.
-    private static func deliver(_ hangup: PendingCallHangup, attempt: Int) {
-        guard Date().timeIntervalSince(hangup.since) < PendingCallHangup.ttl else {
-            hangupStorageQueue.async { pendingHangups.forget(hangup) }
-            return
-        }
-        guard let url = URL(string: "\(hangup.serverUrl)/api/calls/\(hangup.callId)/hangup"),
-              let body = try? JSONSerialization.data(withJSONObject: ["key": hangup.key]) // a [String: String] always encodes
-        else { return }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = body
-
-        DispatchQueue.main.async {
-            // Hanging up lets the app be suspended; ask for the moment the request needs.
-            var task = UIBackgroundTaskIdentifier.invalid
-            let finish = {
-                guard task != .invalid else { return }
-                UIApplication.shared.endBackgroundTask(task)
-                task = .invalid
-            }
-            task = UIApplication.shared.beginBackgroundTask(withName: "p2p-hangup", expirationHandler: finish)
-            URLSession.shared.dataTask(with: request) { _, response, error in
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                // The server answers a call it no longer has the same way, so 2xx means done.
-                if (200...299).contains(status) {
-                    hangupStorageQueue.async { pendingHangups.forget(hangup) }
-                    DispatchQueue.main.async(execute: finish)
-                    return
-                }
-                print("[p2p-native] hang-up not accepted (status \(status)): \(error?.localizedDescription ?? "-")")
-                guard attempt < hangupRetryDelays.count else {
-                    // Left on disk; retried when the app is opened again.
-                    DispatchQueue.main.async(execute: finish)
-                    return
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + hangupRetryDelays[attempt]) {
-                    finish()
-                    deliver(hangup, attempt: attempt + 1)
-                }
-            }.resume()
-        }
-    }
-
-    /// Hang-ups no network would take when they happened; the app is up now, so try again.
-    private static func deliverPendingHangups() {
-        hangupStorageQueue.async {
-            for hangup in pendingHangups.snapshot() {
-                deliver(hangup, attempt: hangupRetryDelays.count) // no backoff loop: the app is awake
-            }
-        }
+        CallTransport.hangup(id: owner.callId, key: key, server: serverUrl)
     }
 
     /// In the background the page is suspended, so nothing in JS can recover or end a call whose

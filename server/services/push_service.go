@@ -783,9 +783,21 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 				"caller_name": callerName,
 				"call_type":   string(callType),
 			}
-			for _, t := range s.sendVoIP(ctx, receiverID, voip, payload) {
-				rang = append(rang, byToken[t])
-				if id := byToken[t].DeviceID; id != nil && *id != "" {
+			for _, token := range voip {
+				if ctx.Err() != nil || s.ringCancelled(callID) {
+					return
+				}
+				registration := byToken[token]
+				data := maps.Clone(payload)
+				if key := s.actions.key(callID, registration); key != "" {
+					data["ring_key"] = key
+					data["registration_id"] = registration.ID
+				}
+				if len(s.sendVoIP(ctx, receiverID, []string{token}, data)) == 0 {
+					continue
+				}
+				rang = append(rang, registration)
+				if id := registration.DeviceID; id != nil && *id != "" {
 					callKitDevices = append(callKitDevices, *id)
 				}
 			}

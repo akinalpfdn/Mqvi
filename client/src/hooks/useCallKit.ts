@@ -170,14 +170,10 @@ export function useCallKit(): void {
         useP2PCallStore.setState({ systemRingingCallId: null });
       }
 
-      // Answered inside the app: CallKit is still showing this call and nothing else will take
-      // it down. The status is what says "answered" — handleCallInitiate puts a RINGING call in
-      // activeCall as well as incomingCall, so the presence of an active call means nothing.
-      // A call answered from the CallKit screen is left alone: there it is genuinely the
-      // system's active call until it ends.
-      if (active && active.status === "active" && reportedCalls.has(active.id) && !callKitCalls.has(active.id)) {
-        reportedCalls.delete(active.id);
-        void P2PCall.endCall({ call_id: active.id, reason: "answeredElsewhere" });
+      // An in-app answer also uses CallKit. NativeVoice completes the pending
+      // system answer, or starts a new system call when no push was delivered.
+      if (active?.status === "active" && reportedCalls.has(active.id)) {
+        callKitCalls.add(active.id);
       }
 
       // Cleared in-app (declined, ended, timed out): take down whatever CallKit still holds.

@@ -598,7 +598,8 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
   _teardownSession: (extra) => {
     clearVoiceRecoveryMark();
-    stopNativeVoiceSession();
+    const target = get().voiceTarget;
+    stopNativeVoiceSession(target?.kind === "call" ? target.callId : undefined);
 
     const { currentVoiceChannelId, voiceStates } = get();
 
@@ -670,18 +671,19 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   toggleMute: () => {
-    const { isMuted, isDeafened } = get();
+    const { isMuted, isDeafened, voiceTarget } = get();
+    const callId = voiceTarget?.kind === "call" ? voiceTarget.callId : undefined;
 
     if (isDeafened) {
       set({ isDeafened: false, isMuted: !isMuted });
       if (usesNativeVoice()) {
-        nativeVoiceSetDeafened(false);
-        nativeVoiceSetMic(isMuted); // was muted, now toggling
+        nativeVoiceSetDeafened(false, callId);
+        nativeVoiceSetMic(isMuted, callId); // was muted, now toggling
       }
     } else {
       set({ isMuted: !isMuted });
       if (usesNativeVoice()) {
-        nativeVoiceSetMic(isMuted); // was muted → enable, was unmuted → disable
+        nativeVoiceSetMic(isMuted, callId); // was muted → enable, was unmuted → disable
       }
     }
     saveMuteState({ isMuted: get().isMuted, isDeafened: get().isDeafened });
@@ -690,21 +692,22 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   toggleDeafen: () => {
-    const { isDeafened } = get();
+    const { isDeafened, voiceTarget } = get();
+    const callId = voiceTarget?.kind === "call" ? voiceTarget.callId : undefined;
 
     if (!isDeafened) {
       // Deafen on -> mute also on (Discord behavior)
       set({ isDeafened: true, isMuted: true });
       if (usesNativeVoice()) {
-        nativeVoiceSetDeafened(true);
-        nativeVoiceSetMic(false);
+        nativeVoiceSetDeafened(true, callId);
+        nativeVoiceSetMic(false, callId);
       }
     } else {
       // Deafen off -> unmute too (Discord behavior)
       set({ isDeafened: false, isMuted: false });
       if (usesNativeVoice()) {
-        nativeVoiceSetDeafened(false);
-        nativeVoiceSetMic(true);
+        nativeVoiceSetDeafened(false, callId);
+        nativeVoiceSetMic(true, callId);
       }
     }
     saveMuteState({ isMuted: get().isMuted, isDeafened: get().isDeafened });

@@ -5,8 +5,9 @@
 
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
+import { INSTANCE_ID } from "../utils/deviceId";
 import { NativeVoice } from "../utils/nativePlugins";
-import { getCapacitorPlatform, SERVER_URL } from "../utils/constants";
+import { getCapacitorPlatform, SERVER_URL, usesCallRoom } from "../utils/constants";
 
 export type NativeIceCandidate = {
   candidate: string;
@@ -144,9 +145,9 @@ export type AdoptableCall = {
 
 export const NativeP2PCall = registerPlugin<NativeP2PCallPlugin>("NativeP2PCall");
 
-/** Only iOS still uses NativeP2PCall. Android media belongs to NativeVoice. */
+/** Legacy bridge for builds without room routing. */
 export function usesNativeCallMedia(): boolean {
-  return getCapacitorPlatform() === "ios";
+  return !usesCallRoom() && getCapacitorPlatform() === "ios";
 }
 
 /**
@@ -161,10 +162,10 @@ export function claimsNativeMediaSocket(): boolean {
 
 /** A call the old page left running whose media is still alive, or null. Mobile apps only. */
 export async function findAdoptableNativeCall(): Promise<AdoptableCall | null> {
-  const android = getCapacitorPlatform() === "android";
-  if (!android && !usesNativeCallMedia()) return null;
+  const room = ["android", "ios"].includes(getCapacitorPlatform()) && usesCallRoom();
+  if (!room && !usesNativeCallMedia()) return null;
   try {
-    const call = android ? await NativeVoice.adoptableCall({ server: SERVER_URL }) : await NativeP2PCall.adoptableCall();
+    const call = room ? await NativeVoice.adoptableCall({ server: SERVER_URL, instanceId: INSTANCE_ID }) : await NativeP2PCall.adoptableCall();
     return call.callId ? (call as AdoptableCall) : null;
   } catch (err) {
     console.error("[p2p] checking for a call to take over failed:", err);

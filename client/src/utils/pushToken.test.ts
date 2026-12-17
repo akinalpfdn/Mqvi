@@ -41,11 +41,38 @@ describe("syncVoipToken", () => {
     localStorage.clear();
     server = "https://live.example";
     registerPushToken.mockReset();
-    registerPushToken.mockResolvedValue({ success: true });
+    registerPushToken.mockResolvedValue({ success: true, data: { id: "voip-id" } });
   });
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("binds only VoIP, restores a cached binding and clears it on logout", async () => {
+    bindRing.mockClear();
+    await run("voip");
+    await syncPushToken("alert");
+    expect(bindRing).toHaveBeenCalledExactlyOnceWith({ server, registration: "voip-id", account: "alice" });
+    await run("voip");
+    expect(bindRing).toHaveBeenCalledTimes(2);
+    clearCachedPushToken();
+    expect(bindRing).toHaveBeenLastCalledWith({ server: undefined, registration: undefined });
+  });
+
+  it("does not rebind a late success after invalidation even when the device token returns", async () => {
+    bindRing.mockClear();
+    const first = syncVoipToken("same");
+    clearCachedPushToken();
+    const second = syncVoipToken("same");
+    await Promise.all([first, second]);
+    expect(registerPushToken).toHaveBeenCalledTimes(2);
+    expect(bindRing.mock.calls).toEqual([
+      [{ server: undefined, registration: undefined }],
+      [{ server, registration: "voip-id", account: "alice" }],
+    ]);
+    account = "bob";
+    await syncVoipToken("same");
+    expect(bindRing).toHaveBeenLastCalledWith({ server, registration: "voip-id", account: "bob" });
   });
 
   it("should register once and skip a repeat for the same server", async () => {
@@ -92,7 +119,7 @@ describe("syncVoipToken", () => {
     await run("tok-1");
     expect(registerPushToken).toHaveBeenCalledTimes(3);
 
-    registerPushToken.mockResolvedValue({ success: true });
+    registerPushToken.mockResolvedValue({ success: true, data: { id: "voip-id" } });
     await run("tok-1");
     expect(registerPushToken).toHaveBeenCalledTimes(4);
   });
@@ -124,7 +151,7 @@ describe("reassertPushTokens", () => {
     localStorage.clear();
     server = "https://live.example";
     registerPushToken.mockReset();
-    registerPushToken.mockResolvedValue({ success: true });
+    registerPushToken.mockResolvedValue({ success: true, data: { id: "voip-id" } });
   });
 
   afterEach(() => {

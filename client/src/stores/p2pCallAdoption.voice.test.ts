@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdoptableCall } from "../native/nativeP2PCall";
 
-const android = vi.hoisted(() => ({ current: false, discard: vi.fn(async () => {}) }));
+const room = vi.hoisted(() => ({ platform: "legacy", discard: vi.fn(async () => {}) }));
 vi.mock("../utils/constants", async (original) => ({
   ...await original<typeof import("../utils/constants")>(),
-  getCapacitorPlatform: () => android.current ? "android" : "ios",
-  usesCallRoom: () => android.current,
+  getCapacitorPlatform: () => room.platform === "legacy" ? "ios" : room.platform,
+  usesCallRoom: () => room.platform !== "legacy",
 }));
 const { discard, connect } = vi.hoisted(() => ({ discard: vi.fn(), connect: vi.fn(async () => true) }));
 vi.mock("../native/nativeP2PCall", () => ({ NativeP2PCall: { discardOrphanedCall: discard } }));
@@ -16,7 +16,7 @@ vi.mock("../api/voice", () => ({
 vi.mock("../api/client", () => ({ ensureFreshToken: vi.fn(async () => true) }));
 vi.mock("../utils/devicePermissions", () => ({ ensureMicPermission: vi.fn(async () => true) }));
 vi.mock("../utils/nativePlugins", () => ({
-  NativeVoice: { discardOrphanedCall: android.discard },
+  NativeVoice: { discardOrphanedCall: room.discard },
   usesNativeVoice: () => true, nativeVoiceConnect: connect, stopNativeVoiceSession: vi.fn(),
   startVoiceCallService: vi.fn(), stopVoiceCallService: vi.fn(),
 }));
@@ -44,7 +44,7 @@ beforeEach(() => {
     _adoptTimer: null, _sendWS: send, _previousPageCallChecked: Promise.resolve() });
   useVoiceStore.setState({ currentVoiceChannelId: null, currentVoiceServerId: null, _joinGeneration: 0 });
 });
-afterEach(() => { android.current = false; vi.useRealTimers(); });
+afterEach(() => { room.platform = "legacy"; vi.useRealTimers(); });
 
 describe("channel voice during native call adoption", () => {
   it("waits for native teardown, ignores late adoption and does not repeat teardown at the old deadline", async () => {
@@ -100,24 +100,25 @@ describe("channel voice during native call adoption", () => {
   });
 });
 
-it("adopts a notification on an already connected socket without creating another media engine", async () => {
-  android.current = true;
+it.each(["android", "ios"])("adopts a %s notification on an open socket without a second engine", async (platform) => {
+  room.platform = platform;
   const store = useP2PCallStore.getState;
   useP2PCallStore.setState({ _sessionId: "open" });
   useVoiceStore.setState({ currentVoiceChannelId: null, voiceTarget: null });
-  const native = { ...candidate, inCallKit: false };
+  const native = { ...candidate, inCallKit: platform === "ios" };
   store().holdAdoptableCall(native);
   store().holdAdoptableCall(native);
   expect(send).toHaveBeenCalledExactlyOnceWith("p2p_call_adopt", { call_id: candidate.callId, instance_id: "old-page" });
   store().handleCallAccept({ call_id: candidate.callId, accepted_by_instance: "old-page" });
-  expect(android.discard).not.toHaveBeenCalled();
+  expect(room.discard).not.toHaveBeenCalled();
   store().handleCallAdopted(adopted);
   await vi.advanceTimersByTimeAsync(0);
   expect(useVoiceStore.getState().voiceTarget).toEqual({ kind: "call", callId: candidate.callId });
   expect(useVoiceStore.getState().livekitToken).toBe("call");
   expect(store().engine).toBeNull();
+  expect(store()._adopted?.inCallKit).toBe(platform === "ios");
   expect(store()._adopted?.instanceId).toBe("old-page");
   store().cleanup();
-  expect(android.discard).toHaveBeenCalledWith({ callId: candidate.callId, instanceId: "old-page" });
+  expect(room.discard).toHaveBeenCalledWith({ callId: candidate.callId, instanceId: "old-page" });
   expect(discard).not.toHaveBeenCalled();
 });

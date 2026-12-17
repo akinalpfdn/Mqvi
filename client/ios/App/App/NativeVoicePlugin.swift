@@ -13,6 +13,10 @@ import UIKit
 /// natively too (NativeShareVideo), since the page's room never connects.
 @objc(NativeVoicePlugin)
 public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
+    @MainActor static let shared = NativeVoicePlugin()
+    @MainActor private let direct = DirectCallCoordinator()
+    @MainActor private var joinGeneration = 0
+
     public let identifier = "NativeVoicePlugin"
     public let jsName = "NativeVoice"
     public let pluginMethods: [CAPPluginMethod] = [
@@ -21,9 +25,12 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         CAPPluginMethod(name: "setHiddenCameras", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setCameraLayout", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hideCameras", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "adoptableCall", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "discardOrphanedCall", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "connect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "disconnect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setMicEnabled", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setCallPreferences", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setDeafened", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setRemoteVolumes", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "isConnected", returnType: CAPPluginReturnPromise),
@@ -47,16 +54,12 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     }()
     private var room: Room?
 
-    /// Playout gain per user, computed by the page (utils/remoteAudioGain.ts). Main actor only.
-    /// Kept across rooms: they are the user's settings, and a track that arrives later picks them up.
-    private var microphoneGains: [String: Double] = [:]
-    private var screenShareGains: [String: Double] = [:]
-    private var fallbackGain: Double = 1
+    @MainActor private var playback = RoomPlayback()
     /// Main actor only. The server keeps this user deafened (their participant's `mqvi.server_deafened`
     /// attribute, which only the server writes). Read from the room, so it holds while the page sleeps.
     private var serverDeafened = false
 
-    /// Main actor only. Kept across rooms like the gains: the page's watch list, by user id.
+    /// Main actor only. Local deafen is independent of moderator state.
     private var isDeafened = false
     /// The page's mic switch. A server mute takes the publish permission away; when it comes back the
     /// mic is turned on again from it, as the web does on ParticipantPermissionsChanged.
@@ -86,7 +89,6 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     private var moveKey: String?
     /// Main actor only. Gives the engine back to the SDK if CallKit never activates the session.
     private var callKitFallback: Task<Void, Never>?
-    private var watchedShares: Set<String> = []
     /// Main actor only. The shares last sent to the page, and the watched shares' video by user.
     private var screenShares: [[String: String]] = []
     private var shareVideos: [String: VideoTrack] = [:]
@@ -94,8 +96,16 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// With the app in the background nobody sees a share: its video is paused at the server.
     private var isInForeground = true
 
-    override public func load() {
+    // Installed before PushKit starts, including on a background launch without a page.
+    @MainActor func prepareCalls() {
         wireChannelCall()
+        wireDirectCall()
+        CallTransport.deliverPendingHangups()
+    }
+
+    override public func load() {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers.removeAll()
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.setInForeground(true) }
@@ -127,6 +137,14 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 
         Task { @MainActor [weak self] in
             guard let self else { return }
+            if let id = call.getString("callId") {
+                await self.connectDirect(call, id: id, url: url, token: token, muted: isMuted, deafened: isDeafened)
+                return
+            }
+            guard !self.direct.occupied else {
+                call.reject("Direct call in progress", Self.replacedCode)
+                return
+            }
             self.moveKey = moveKey
             // The page's connect is the call now: a move still being followed is dropped.
             self.moves.clear()
@@ -145,7 +163,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Makes this room the call, replacing the one before: the page's connect, and a move the server
     /// handed over. Throws CancellationError when replaced or left while joining.
     @MainActor
-    private func join(url: String, token: String, isMuted: Bool, isDeafened: Bool, e2eePassphrase: String?) async throws {
+    private func join(url: String, token: String, isMuted: Bool, isDeafened: Bool, e2eePassphrase: String?,
+                      directID: String? = nil) async throws {
+        guard directID == direct.owner?.id else { throw CancellationError() }
+        joinGeneration += 1
+        let generation = joinGeneration
         // Drop ownership before disconnecting so the old room's
         // didDisconnect callback is not reported as an unexpected drop.
         if let existing = room {
@@ -155,13 +177,20 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             await existing.disconnect()
         }
 
-        startChannelCall(muted: isMuted)
+        guard generation == joinGeneration, directID == direct.owner?.id else { throw CancellationError() }
+        if directID == nil { startChannelCall(muted: isMuted) }
         let room = Room(delegate: self)
         self.room = room
         roomPassphrase = e2eePassphrase
-        self.isDeafened = isDeafened
-        // Recorded until the room is in: a mute pressed while connecting must hold.
-        mic.set(!isMuted)
+        // Re-read CallKit after disconnecting the previous room. The user can mute during the wait.
+        let switches = CallAudioPreferences(muted: isMuted, deafened: isDeafened)
+            .applying(systemMute: directID.flatMap { CallManager.shared.muted($0) })
+        self.isDeafened = switches.deafened
+        mic.set(!switches.muted)
+        if let directID, direct.owner?.awaitingPage == true {
+            switches.save()
+            CallManager.shared.setMuted(callId: directID, muted: switches.muted)
+        }
         do {
             // Subscriptions are explicit, as on the web: microphones unless deafened, screen
             // shares only while watched.
@@ -188,7 +217,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 mic.detach()
                 forgetScreenShares()
                 // Cancelled for a newer move, the call goes on there: CallKit keeps it.
-                if !Task.isCancelled { endChannelCall() }
+                if directID == nil && !Task.isCancelled { endChannelCall() }
             }
             // A room that connected and then failed must not stay connected with nobody owning it.
             await room.disconnect()
@@ -200,6 +229,18 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Disconnect from the LiveKit room.
     @objc func disconnect(_ call: CAPPluginCall) {
         Task { @MainActor in
+            if let id = call.getString("callId") {
+                // The page owns signalling. Cleanup may also mean another instance
+                // took over, in which case a key hang-up would end its call.
+                if self.direct.owner?.awaitingPage == false {
+                    await self.finishDirect(id, reason: "local", report: false)
+                }
+                call.resolve(["disconnected": true])
+                return
+            }
+            // A delayed channel release from End & Accept cannot dispose the new DM.
+            guard self.direct.owner == nil else { call.resolve(["disconnected": true]); return }
+            self.joinGeneration += 1
             self.moves.clear()
             self.endChannelCall()
             if let room = self.room {
@@ -237,7 +278,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         let calls = CallManager.shared
         calls.onChannelCallAudio = { [weak self] active in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.direct.owner == nil else { return }
                 if active {
                     // Only the session coming cancels the fallback; one going belongs to no join waiting.
                     self.callKitFallback?.cancel()
@@ -254,11 +295,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             }
         }
         calls.onChannelCallRefused = { [weak self] in
-            Task { @MainActor [weak self] in self?.giveEngineBackToSDK() }
+            Task { @MainActor [weak self] in if self?.direct.owner == nil { self?.giveEngineBackToSDK() } }
         }
         calls.onChannelCallEndedBySystem = { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.direct.owner == nil else { return }
                 // The page may be asleep: the call ends here, and the page leaves the channel when it can.
                 self.giveEngineBackToSDK()
                 self.moves.clear()
@@ -273,7 +314,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
         calls.onChannelCallMutedBySystem = { [weak self] muted in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.direct.owner == nil else { return }
                 // An unmute while this engine may not publish the mic is not the user's: CallKit follows
                 // the voice-processing input's mute, which resets when the mic permission goes (a move's
                 // hand-over, a server mute), and iOS reports that as an unmute (measured 2026-12-12). The
@@ -286,6 +327,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                     return
                 }
                 self.mic.set(!muted)
+                CallAudioPreferences(muted: muted, deafened: self.isDeafened).save()
                 self.notifyListeners("nativeVoiceMutedBySystem", data: ["muted": muted])
             }
         }
@@ -333,6 +375,19 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 
     // MARK: - Mic / Deafen
 
+    /// Sync even when there is no room. This never switches a live microphone.
+    @objc func setCallPreferences(_ call: CAPPluginCall) {
+        guard let muted = call.getBool("muted"), let deafened = call.getBool("deafened") else {
+            return call.reject("Missing call preferences")
+        }
+        Task { @MainActor in
+            if self.direct.owner?.awaitingPage != true {
+                CallAudioPreferences(muted: muted, deafened: deafened).save()
+            }
+            call.resolve()
+        }
+    }
+
     /// Enable or disable the microphone.
     /// Expects: { enabled: boolean }
     @objc func setMicEnabled(_ call: CAPPluginCall) {
@@ -342,11 +397,16 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
 
         Task { @MainActor in
+            guard self.direct.owner?.id == call.getString("callId") else { return call.resolve() }
             guard self.room != nil else {
                 call.reject("Not connected")
                 return
             }
-            CallManager.shared.setChannelCallMuted(!enabled)
+            if let id = self.direct.owner?.id {
+                CallManager.shared.setMuted(callId: id, muted: !enabled)
+            } else {
+                CallManager.shared.setChannelCallMuted(!enabled)
+            }
             // While joining it is only recorded; otherwise this resolves once the switch is done.
             self.mic.set(enabled)
             await self.mic.settled()
@@ -363,14 +423,20 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
 
         Task { @MainActor in
-            self.isDeafened = deafened
-            if let room = self.room { self.applySubscriptions(in: room, sources: [.microphone]) }
+            guard self.direct.owner?.id == call.getString("callId") else { return call.resolve() }
+            self.changeLocalDeafen(deafened)
             call.resolve(["deafened": deafened])
         }
     }
 
-    /// Everyone's volume as the page sets it: per-user volume times master, zero while deafened by
-    /// yourself or a moderator. Local mute is a volume of zero.
+    @MainActor private func changeLocalDeafen(_ deafened: Bool) {
+        isDeafened = deafened
+        guard let room else { return }
+        applySubscriptions(in: room, sources: [.microphone])
+        room.remoteParticipants.values.forEach { applyGains(to: $0) }
+    }
+
+    /// Keep unmasked preferences so a CallKit unmute can restore audio without the page.
     /// Expects: { microphone: { [userId]: gain }, screenShare: { [userId]: gain }, fallback: gain }
     @objc func setRemoteVolumes(_ call: CAPPluginCall) {
         let microphone = Self.gains(from: call.getObject("microphone"))
@@ -378,9 +444,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         let fallback = call.getDouble("fallback") ?? 1
 
         Task { @MainActor in
-            self.microphoneGains = microphone
-            self.screenShareGains = screenShare
-            self.fallbackGain = fallback
+            self.playback.microphone = microphone
+            self.playback.screenShare = screenShare
+            self.playback.fallback = fallback
             if let room = self.room {
                 for participant in room.remoteParticipants.values {
                     self.applyGains(to: participant)
@@ -454,8 +520,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             return
         }
         Task { @MainActor in
-            self.watchedShares = Set(userIds)
-            if let room = self.room { self.applySubscriptions(in: room, sources: [.screenShareVideo, .screenShareAudio]) }
+            guard let room = self.room,
+                  self.playback.watch(userIds, callID: call.getString("callId"), ownerID: self.direct.owner?.id)
+            else { return call.resolve() }
+            self.applySubscriptions(in: room, sources: [.screenShareVideo, .screenShareAudio])
             call.resolve()
         }
     }
@@ -571,7 +639,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         case .microphone:
             wanted = !isDeafened
         case .screenShareVideo, .screenShareAudio:
-            wanted = Self.userId(of: participant).map { watchedShares.contains($0) } ?? false
+            wanted = Self.userId(of: participant).map { playback.watched.contains($0) } ?? false
         default:
             return
         }
@@ -606,6 +674,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// The room is going: no share is published or drawn any more.
     @MainActor
     private func forgetScreenShares() {
+        playback.leaveRoom()
         cameras.detach()
         shareVideos.removeAll()
         NativeShareVideo.shared.teardown()
@@ -618,6 +687,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     @MainActor
     private func setInForeground(_ foreground: Bool) {
         isInForeground = foreground
+        if foreground {
+            CallTransport.deliverPendingHangups()
+            offerDirectCall()
+        }
         guard let room else { return }
         for participant in room.remoteParticipants.values {
             for case let publication as RemoteTrackPublication in participant.trackPublications.values
@@ -654,7 +727,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// The participant's microphone and screen-share audio, at the gain the page asked for.
     @MainActor
     private func applyGains(to participant: RemoteParticipant) {
-        guard let userId = participant.identity?.stringValue else { return }
+        guard let userId = Self.userId(of: participant) else { return }
         for publication in participant.trackPublications.values {
             applyGain(to: publication, of: userId)
         }
@@ -667,9 +740,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         guard let track = publication.track as? RemoteAudioTrack else { return }
         switch publication.source {
         case .microphone:
-            track.volume = serverDeafened ? 0 : microphoneGains[userId] ?? fallbackGain
+            track.volume = playback.gain(for: userId, share: false, deafened: isDeafened || serverDeafened)
         case .screenShareAudio:
-            track.volume = serverDeafened ? 0 : screenShareGains[userId] ?? fallbackGain
+            track.volume = playback.gain(for: userId, share: true, deafened: isDeafened || serverDeafened)
         default:
             break
         }
@@ -714,7 +787,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     @objc(room:participant:didSubscribeTrack:)
     public func room(_ room: Room, participant: RemoteParticipant, didSubscribeTrack publication: RemoteTrackPublication) {
         Task { @MainActor in
-            guard room === self.room, let identity = participant.identity?.stringValue else { return }
+            guard room === self.room, let identity = Self.userId(of: participant) else { return }
             #if DEBUG
             print("[NativeVoice] subscribed \(identity) \(publication.source): engineRunning=\(AudioManager.shared.isEngineRunning) availability=\(AudioManager.shared.engineAvailability)")
             #endif
@@ -760,6 +833,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             self.applySubscriptions(in: room, sources: [.microphone, .camera, .screenShareVideo, .screenShareAudio])
             room.remoteParticipants.values.forEach { self.applyGains(to: $0) }
             self.publishScreenShares(of: room)
+            self.offerDirectCall()
         }
     }
 
@@ -859,11 +933,22 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Fires after the SDK's own reconnects are exhausted or the server removed us.
     /// Intentional disconnects drop ownership first, so `room` no longer matches.
     public func room(_ room: Room, didDisconnectWithError error: LiveKitError?) {
-        Task { @MainActor in
-            guard room === self.room else { return }
+        Task { @MainActor [weak self] in
+            guard let self, room === self.room else { return }
             self.room = nil
             self.mic.detach()
             self.forgetScreenShares()
+            if let owner = self.direct.owner {
+                if owner.awaitingPage || UIApplication.shared.applicationState != .active {
+                    await self.finishDirect(owner.id, reason: "failed")
+                } else {
+                    self.direct.awaitRejoin { [weak self] id in
+                        await self?.finishDirect(id, reason: "failed")
+                    }
+                    self.directEvent("dropped", owner.id)
+                }
+                return
+            }
             self.notifyListeners("nativeVoiceDisconnected", data: [
                 "error": error?.localizedDescription ?? ""
             ])
@@ -981,3 +1066,201 @@ func moveBytes(fromHex hex: String) -> Data? {
 }
 
 // MARK: - move-seal end
+
+// MARK: - Direct calls
+
+@MainActor
+private extension NativeVoicePlugin {
+    func wireDirectCall() {
+        let calls = CallManager.shared
+        calls.onDirectAnswer = { [weak self] ring in
+            MainActor.assumeIsolated {
+                guard let self, self.direct.begin(ring.callId) else {
+                    calls.endCall(callId: ring.callId, reason: "failed")
+                    return
+                }
+                let attempt = self.direct.generation
+                Task { await self.answer(ring, attempt: attempt) }
+            }
+        }
+        calls.onDirectAudio = { [weak self] id, active in
+            MainActor.assumeIsolated {
+                guard self?.direct.owner?.id == id else { return }
+                do {
+                    try AudioManager.shared.setEngineAvailability(active ? .default : .none)
+                } catch {
+                    Task { await self?.finishDirect(id, reason: "failed") }
+                }
+            }
+        }
+        calls.onMutedBySystem = { [weak self] id, muted in
+            MainActor.assumeIsolated {
+                guard let self, self.direct.owner?.id == id else { return }
+                if !muted && self.isDeafened {
+                    self.changeLocalDeafen(false)
+                }
+                self.mic.set(!muted)
+                CallAudioPreferences(muted: muted, deafened: self.isDeafened).save()
+                self.notifyListeners("nativeVoiceMutedBySystem", data: ["muted": muted, "callId": id])
+            }
+        }
+        calls.onEndedBySystem = { [weak self] id in
+            Task { @MainActor in await self?.finishDirect(id, reason: nil) }
+        }
+    }
+
+    var adoptableOwner: DirectOwner? {
+        let state = room?.connectionState
+        return direct.adoptable(live: state == .connected || state == .reconnecting,
+                                foreground: UIApplication.shared.applicationState == .active)
+    }
+
+    func offerDirectCall() {
+        if let owner = adoptableOwner, owner.awaitingPage { directEvent("adopt", owner.id) }
+    }
+
+    func directEvent(_ kind: String, _ id: String) {
+        notifyListeners("nativeDirectCall", data: ["kind": kind, "callId": id])
+    }
+
+    func answer(_ ring: RingAction, attempt: Int) async {
+        let id = ring.callId
+        var generation = attempt
+        do {
+            guard direct.generation == attempt, direct.pending == id else { return }
+            let session = AVAudioSession.sharedInstance()
+            if session.recordPermission == .undetermined && UIApplication.shared.applicationState != .background {
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                    session.requestRecordPermission { _ in done.resume() }
+                }
+            }
+            guard direct.generation == attempt, direct.pending == id else { return }
+            guard session.recordPermission == .granted else {
+                CallTransport.decline(ring)
+                throw CancellationError()
+            }
+            let (owner, url, token) = try await CallTransport.answer(ring)
+            // Never cancel an answer request in flight. Release an already accepted call
+            // if the user hung up or the provider reset before the response arrived.
+            guard direct.generation == attempt, CallManager.shared.directId == id, direct.claim(owner) else {
+                if let key = owner.endKey { CallTransport.hangup(id: id, key: key, server: owner.server) }
+                throw CancellationError()
+            }
+            generation = direct.generation
+            direct.startHeartbeat(video: ring.video, pulse: CallTransport.keepAlive)
+            let preferences = CallAudioPreferences()
+            try await joinDirect(owner, url: url, token: token, muted: preferences.muted, deafened: preferences.deafened)
+            if direct.generation == generation { offerDirectCall() }
+        } catch {
+            if direct.generation == generation { await finishDirect(id, reason: "failed") }
+        }
+    }
+
+    func connectDirect(_ call: CAPPluginCall, id: String, url: String, token: String, muted: Bool, deafened: Bool) async {
+        guard let server = call.getString("serverUrl"), let instance = call.getString("instanceId") else {
+            return call.reject("Missing call owner")
+        }
+        if let from = call.getString("adoptFrom") {
+            // Foreground gates the initial offer. A page already authorized by the
+            // server can finish adopting even if the screen has just locked again.
+            guard let room, room.connectionState == .connected || room.connectionState == .reconnecting,
+                  direct.adopt(id: id, server: server, from: from, instance: instance) else {
+                return call.reject("Call no longer available")
+            }
+            CallManager.shared.adopted(id)
+            call.resolve(["connected": true])
+            return
+        }
+        let previous = direct.owner
+        guard let owner = DirectOwner(id: id, server: server, instance: instance, caller: call.getBool("isCaller") ?? false,
+                                      endKey: call.getString("endKey") ?? previous?.endKey,
+                                      interval: call.getInt("keepAliveMs") ?? previous?.interval),
+              direct.claim(owner) else { return call.reject("Call owner changed") }
+        let generation = direct.generation
+        do {
+            try CallManager.shared.startDirectCall(id, name: call.getString("peerName") ?? "mqvi",
+                                                   video: call.getBool("video") ?? false, muted: muted)
+            try await joinDirect(owner, url: url, token: token, muted: muted, deafened: deafened)
+            if previous == nil { CallManager.shared.directConnected(id) }
+            call.resolve(["connected": true])
+        } catch {
+            if direct.generation == generation && direct.owner?.id == id && room?.connectionState != .connected {
+                await finishDirect(id, reason: "failed")
+            }
+            call.reject("Call connection failed")
+        }
+    }
+
+    func joinDirect(_ owner: DirectOwner, url: String, token: String, muted: Bool, deafened: Bool) async throws {
+        playback.leaveRoom()
+        moves.clear()
+        moveKey = nil
+        callKitFallback?.cancel()
+        callKitFallback = nil
+        AudioManager.shared.audioSession.isAutomaticConfigurationEnabled = false
+        // Activation can precede the HTTP grant. Gate the engine, never activate the session ourselves.
+        try AudioManager.shared.setEngineAvailability(CallManager.shared.directAudioId == owner.id ? .default : .none)
+        try await join(url: url, token: token, isMuted: muted, isDeafened: deafened,
+                       e2eePassphrase: nil, directID: owner.id)
+    }
+
+    func finishDirect(_ id: String, reason: String?, report: Bool = true) async {
+        guard direct.pending == id || direct.owner?.id == id else { return }
+        let owner = direct.end(id)
+        if let reason, CallManager.shared.holds(callId: id) {
+            CallManager.shared.endCall(callId: id, reason: reason)
+        }
+        directEvent("ended", id)
+        guard let owner else { return }
+        if report, let key = owner.endKey { CallTransport.hangup(id: id, key: key, server: owner.server) }
+        joinGeneration += 1
+        let old = room
+        room = nil
+        mic.detach()
+        forgetScreenShares()
+        giveEngineBackToSDK()
+        await old?.disconnect()
+    }
+}
+
+extension NativeVoicePlugin {
+    @MainActor func endDirectSession() async {
+        playback = RoomPlayback()
+        CallManager.shared.dismissDirectCalls()
+        if let id = direct.callID { await finishDirect(id, reason: nil) }
+    }
+
+    @objc func adoptableCall(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard let server = call.getString("server") else { return call.resolve([:]) }
+            if let instance = call.getString("instanceId"),
+               let orphan = self.direct.orphanedDrop(server: server, instance: instance) {
+                await self.finishDirect(orphan, reason: "failed")
+                return call.resolve([:])
+            }
+            guard let owner = self.adoptableOwner, server == owner.server, let room = self.room
+            else { return call.resolve([:]) }
+            // On the lock screen only audio starts. The foreground camera controller
+            // consumes the requested video state and checks permission before capture.
+            call.resolve([
+                "callId": owner.id, "instanceId": owner.instance, "isCaller": owner.caller,
+                "state": room.connectionState == .connected ? "connected" : "reconnecting",
+                "micEnabled": self.mic.wanted, "deafened": self.isDeafened, "volume": 100,
+                "videoEnabled": self.direct.pendingVideo || room.localParticipant.isCameraEnabled(),
+                "facing": self.cameras.state["front"] as? Bool == false ? "back" : "front",
+                "remoteVideo": room.remoteParticipants.values.contains { $0.isCameraEnabled() },
+                "inCallKit": CallManager.shared.holds(callId: owner.id)
+            ])
+        }
+    }
+
+    @objc func discardOrphanedCall(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            if let owner = self.direct.owner, owner.id == call.getString("callId"),
+               owner.instance == call.getString("instanceId") {
+                await self.finishDirect(owner.id, reason: "local")
+            }
+            call.resolve()
+        }
+    }
+}

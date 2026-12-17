@@ -36,7 +36,9 @@ func NewRingActions(tokens ringRegistrations, sessions ringSessions) *RingAction
 }
 
 func (a *RingActions) key(id string, t models.PushToken) string {
-	if a == nil || t.Platform != "android" || t.TokenType != models.PushTokenTypeFCM || t.ID == "" ||
+	supported := (t.Platform == "android" && t.TokenType == models.PushTokenTypeFCM) ||
+		(t.Platform == "ios" && t.TokenType == models.PushTokenTypeAPNsVoIP)
+	if a == nil || !supported || t.ID == "" ||
 		t.DeviceID == nil || *t.DeviceID == "" || t.SessionID == nil || *t.SessionID == "" {
 		return ""
 	}

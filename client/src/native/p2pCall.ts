@@ -26,7 +26,7 @@ export type CallKitEndReason =
   | "failed";
 
 export interface P2PCallPlugin {
-  bindRing(options: { server?: string; registration?: string }): Promise<void>;
+  bindRing(options: { server?: string; registration?: string; account?: string }): Promise<void>;
   /** iOS. Current VoIP (PushKit) token, "" if not yet available. */
   getVoipToken(): Promise<{ token: string }>;
   /** iOS. Dismiss the CallKit UI when the call ends/declines in-app. */

@@ -18,6 +18,7 @@ import {
   nativeVoiceSetWatchedScreenShares,
   onNativeVoiceScreenShares,
 } from "../../utils/nativePlugins";
+import { getCapacitorPlatform } from "../../utils/constants";
 import { remoteAudioGains } from "../../utils/remoteAudioGain";
 import { useNativeVoiceRtt } from "../../hooks/useNativeVoiceRtt";
 import { useShareWatchGrace } from "../../hooks/useShareWatchGrace";
@@ -30,6 +31,7 @@ function NativeVoiceStateSync() {
   const noiseReductionMode = useVoiceStore((s) => s.noiseReductionMode);
   const micSensitivity = useVoiceStore((s) => s.micSensitivity);
   const inputVolume = useVoiceStore((s) => s.inputVolume);
+  const callId = useVoiceStore((s) => s.voiceTarget?.kind === "call" ? s.voiceTarget.callId : undefined);
   const watchingScreenShares = useVoiceStore((s) => s.watchingScreenShares);
   const shareWatchGrace = useShareWatchGrace();
   useNativeVoiceRtt();
@@ -54,6 +56,8 @@ function NativeVoiceStateSync() {
   }, [noiseReductionMode, micSensitivity, inputVolume]);
 
   useEffect(() => {
+    // iOS also needs gains between rooms for a locked-screen answer (NativeDirectCall).
+    if (getCapacitorPlatform() === "ios") return;
     const gains = remoteAudioGains({ userVolumes, screenShareVolumes, masterVolume, isDeafened, isServerDeafened: false });
     nativeVoiceSetRemoteVolumes(gains).catch((err: unknown) => {
       console.error("[NativeVoiceStateSync] setRemoteVolumes failed:", err);
@@ -61,10 +65,12 @@ function NativeVoiceStateSync() {
   }, [userVolumes, screenShareVolumes, masterVolume, isDeafened]);
 
   useEffect(() => {
-    nativeVoiceSetWatchedScreenShares(Object.keys(watchingScreenShares)).catch((err: unknown) => {
+    const users = Object.keys(watchingScreenShares);
+    const sync = callId ? nativeVoiceSetWatchedScreenShares(users, callId) : nativeVoiceSetWatchedScreenShares(users);
+    sync.catch((err: unknown) => {
       console.error("[NativeVoiceStateSync] setWatchedScreenShares failed:", err);
     });
-  }, [watchingScreenShares]);
+  }, [watchingScreenShares, callId]);
 
   // A share that goes away while watched is kept for a restart's grace, as on the web path.
   useEffect(() => {
