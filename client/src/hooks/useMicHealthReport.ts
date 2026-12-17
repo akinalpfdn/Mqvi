@@ -103,7 +103,7 @@ export function readMicProbe(
 
 /**
  * The reporting platform, or null where this code is not what carries voice: the mobile apps run
- * channel voice and calls in native engines (NativeVoice, NativeP2PCall), so the page holds no mic.
+ * channel voice and calls in NativeVoice, so the page holds no mic.
  */
 export function micPlatform(): MicPlatform | null {
   if (isElectron()) {

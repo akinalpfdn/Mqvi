@@ -51,47 +51,6 @@ type fakeURLSigner struct{}
 func (fakeURLSigner) SignURL(s string) string      { return s }
 func (fakeURLSigner) SignURLPtr(p *string) *string { return p }
 
-// TestHasActiveCall verifies the TURN credential gate boundary: only an
-// accepted (active) call qualifies — ringing, stale, or absent must not.
-// Constructs the struct directly (same package) and populates the two state
-// maps HasActiveCall reads, so no hub/repo fakes are needed.
-func TestHasActiveCall(t *testing.T) {
-	svc := &p2pCallService{
-		activeCalls: map[string]*models.P2PCall{
-			"ring": {ID: "ring", CallerID: "caller", ReceiverID: "rcv", Status: models.P2PCallStatusRinging},
-			"act":  {ID: "act", CallerID: "c2", ReceiverID: "r2", Status: models.P2PCallStatusActive},
-		},
-		userCalls: map[string]string{
-			"caller": "ring", // caller of a still-ringing call
-			"rcv":    "ring", // callee who hasn't accepted yet
-			"c2":     "act",  // both parties of an accepted call
-			"r2":     "act",
-			"stale":  "ghost", // points at a call no longer in activeCalls
-		},
-	}
-
-	cases := []struct {
-		name string
-		user string
-		want bool
-	}{
-		{"no call at all", "nobody", false},
-		{"ringing caller is not enough", "caller", false},
-		{"ringing callee is not enough", "rcv", false},
-		{"active caller allowed", "c2", true},
-		{"active callee allowed", "r2", true},
-		{"stale pointer is not active", "stale", false},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := svc.HasActiveCall(tc.user); got != tc.want {
-				t.Errorf("HasActiveCall(%q) = %v, want %v", tc.user, got, tc.want)
-			}
-		})
-	}
-}
-
 // TestInitiateCallRejectsDuplicateCaller verifies the busy guard: a caller
 // already in a call cannot start another. The reject path returns before any
 // broadcast, so no hub fake is needed.
@@ -152,21 +111,6 @@ func TestInitiateCallRejectsInvalidType(t *testing.T) {
 	err := svc.InitiateCall("caller", "caller-sess", "", "", "receiver", models.P2PCallType("screenshare"))
 	if !errors.Is(err, pkg.ErrBadRequest) {
 		t.Fatalf("expected ErrBadRequest for invalid call type, got %v", err)
-	}
-}
-
-// TestRelaySignalRejectsNonActive verifies signals are not relayed during
-// ringing (reject path returns before any broadcast).
-func TestRelaySignalRejectsNonActive(t *testing.T) {
-	svc := &p2pCallService{
-		activeCalls: map[string]*models.P2PCall{
-			"r": {ID: "r", CallerID: "caller", CallerSessionID: "caller-sess",
-				ReceiverID: "rcv", Status: models.P2PCallStatusRinging},
-		},
-	}
-	err := svc.RelaySignal("caller", "caller-sess", "r", ws.P2PSignalData{})
-	if !errors.Is(err, pkg.ErrBadRequest) {
-		t.Fatalf("expected ErrBadRequest relaying during ringing, got %v", err)
 	}
 }
 
@@ -508,7 +452,7 @@ func TestAcceptCallStopsSiblingDevices(t *testing.T) {
 	}
 
 	// The receiver's own sessions must be told, and told WHICH of them accepted — the
-	// others have to drop the call rather than negotiate WebRTC alongside the winner.
+	// Only the winning receiver may join the room.
 	own := hub.eventsFor("rcv", ws.OpP2PCallAccept)
 	if len(own) != 1 {
 		t.Fatalf("receiver's own sessions got %d accept events, want 1", len(own))
@@ -549,10 +493,6 @@ func TestAcceptFromTheAnsweringAppOnANewConnectionReclaimsTheCall(t *testing.T) 
 	own := hub.eventsFor("rcv", ws.OpP2PCallAccept)
 	if data, _ := own[len(own)-1].Data.(map[string]string); data["accepted_by"] != "new-sess" || data["accepted_by_instance"] != "app-1" {
 		t.Errorf("new connection not told it holds the call, got %v", own[len(own)-1].Data)
-	}
-	signals := hub.eventsFor("caller", ws.OpP2PSignal)
-	if len(signals) != 1 || signals[0].Data.(ws.P2PSignalData).Type != "ice-restart" {
-		t.Errorf("caller not asked to resend its offer, got %v", signals)
 	}
 }
 
@@ -597,7 +537,7 @@ func TestResumeFromAnotherAppIsRejected(t *testing.T) {
 
 // Two devices of the same receiver pressing accept at once: exactly one wins, and the
 // broadcast names it. Without a server-assigned winner both devices would believe they
-// accepted and both would answer the caller's offer.
+// accepted and both would try to join the room.
 // The real thing: the user's phone, desktop and tablet all ring, and two of them are tapped in
 // the same instant. Exactly one may win. The old version of this test called AcceptCall twice
 // SEQUENTIALLY, which would pass with the mutex deleted — it proved nothing about the race it
@@ -805,9 +745,7 @@ func TestDeclineCannotKillAnAnsweredCall(t *testing.T) {
 	}
 }
 
-// The caller's OTHER devices see the outgoing call too. They must be able to tell it is not
-// theirs, or they flip to active on accept, open a microphone, and send a second SDP offer for
-// the same call — the receiver gets two offers and the media session is clobbered.
+// The caller’s other devices must ignore the outgoing call and leave their microphones closed.
 func TestInitiateNamesTheCallingSession(t *testing.T) {
 	hub := &recordingHub{}
 	svc := &p2pCallService{
@@ -846,28 +784,6 @@ func TestInitiateNamesTheCallingSession(t *testing.T) {
 	rbc := theirs[0].Data.(models.P2PCallBroadcast)
 	if rbc.InitiatedBy != "" || rbc.InitiatedByInstance != "" {
 		t.Errorf("the receiver's copy leaked who dialled: %q / %q", rbc.InitiatedBy, rbc.InitiatedByInstance)
-	}
-}
-
-// Signalling is relayed by USER, so a sibling device of either party could inject SDP into a
-// call it is not in — the far end takes it as a renegotiation and answers against the wrong
-// peer, clobbering the live media session.
-func TestRelaySignalRejectsASessionNotInTheCall(t *testing.T) {
-	svc, _, _ := ringingCallService()
-	if err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "x"); err != nil {
-		t.Fatal(err)
-	}
-	svc.activeCalls["x"].CallerSessionID = "caller-sess"
-
-	// The caller's OTHER device tries to signal.
-	err := svc.RelaySignal("caller", "callers-idle-phone", "x", ws.P2PSignalData{Type: "offer"})
-	if !errors.Is(err, pkg.ErrForbidden) {
-		t.Fatalf("a sibling session must not be able to signal the call, got %v", err)
-	}
-
-	// The session that actually owns it may.
-	if err := svc.RelaySignal("caller", "caller-sess", "x", ws.P2PSignalData{Type: "offer"}); err != nil {
-		t.Fatalf("the owning session must be able to signal: %v", err)
 	}
 }
 

@@ -9,7 +9,7 @@ import App from "./App";
 import ErrorBoundary from "./components/shared/ErrorBoundary";
 import { isNativeApp } from "./utils/constants";
 import { configureMobileUI, initAppLifecycle } from "./utils/nativePlugins";
-import { discardOrphanedNativeCall, findAdoptableNativeCall } from "./native/nativeP2PCall";
+import { findAdoptableNativeCall } from "./native/callRoom";
 import { useP2PCallStore } from "./stores/p2pCallStore";
 import { initAppFocus } from "./utils/appFocus";
 
@@ -23,18 +23,12 @@ configureMobileUI();
 // Initialize app lifecycle listeners (background/foreground, back button) — no-op on web/Electron
 initAppLifecycle();
 
-// Mobile apps: a reload leaves the native call plugin running whatever call the old page had —
-// no-op elsewhere. A call whose media is still alive (the page died, not the call) is taken over;
-// anything else is hung up.
 useP2PCallStore.setState({
   _previousPageCallChecked: (async () => {
     const adoptable = await findAdoptableNativeCall();
     if (adoptable) {
       useP2PCallStore.getState().holdAdoptableCall(adoptable);
-      return;
     }
-    const orphan = await discardOrphanedNativeCall();
-    if (orphan) useP2PCallStore.getState().endOrphanedCall(orphan.callId, orphan.instanceId);
   })(),
 });
 

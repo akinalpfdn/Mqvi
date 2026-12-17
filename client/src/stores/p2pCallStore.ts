@@ -1,25 +1,18 @@
-/** DM signalling and lifetime. Only iOS still uses the legacy engine. */
-import { usesCallRoom } from "../utils/constants";
+/** DM call lifecycle. VoiceProvider owns media. */
 import { claimCallRoom, refreshCallRoom, releaseCallRoom } from "./shared/callRoom";
 import { callClock } from "./shared/callClock";
 import { create } from "zustand";
 import i18n from "../i18n";
-import type { CallEngineEvents, CallMediaEngine, CameraFacing } from "../call/CallMediaEngine";
-import { NativeCallEngine } from "../call/NativeCallEngine";
-import { WebCallEngine } from "../call/WebCallEngine";
-import { dismissIncomingCallUI } from "../native/p2pCall";
-import { usesNativeCallMedia, type AdoptableCall } from "../native/nativeP2PCall";
+import { dismissIncomingCallUI } from "../native/callNotifications";
+import type { AdoptableCall } from "../native/callRoom";
 import { INSTANCE_ID, getDeviceId } from "../utils/deviceId";
-import { NativeVoice, startVoiceCallService, stopVoiceCallService } from "../utils/nativePlugins";
-import type { P2PCall, P2PCallType, P2PSignalPayload } from "../types";
+import { NativeVoice, stopVoiceCallService } from "../utils/nativePlugins";
+import type { P2PCall, P2PCallType } from "../types";
 import { useAuthStore } from "./authStore";
 import { useToastStore } from "./toastStore";
-import { useVoiceStore } from "./voiceStore";
 import { registerP2PCallControl, trackCallEnd, confirmCallEnd } from "./shared/p2pCallControl";
 import { leaveVoiceForCall } from "./shared/voiceControl";
-import { remoteVideo } from "./shared/p2pRemoteVideo";
 import { createAdoptionSlice } from "./p2pCallAdoption";
-import { watchSilentCapture } from "../audio/silentCaptureMonitor";
 
 // ─── Types ───
 
@@ -51,46 +44,14 @@ export type P2PCallStore = {
   /** The server's word on a ring (`p2p_call_rung`): whether CallKit rings this device for the call. */
   ringDecision: { callId: string; callKitHere: boolean } | null;
 
-  /** Local media stream (mic + optional camera) */
-  localStream: MediaStream | null;
-
-  /** Remote media stream (received via WebRTC ontrack) */
-  remoteStream: MediaStream | null;
-
-  /** Media engine for the current call — owns the connection, the mic and the camera. */
-  engine: CallMediaEngine | null;
-  /** The engine draws the video outside the page (iOS); the call screen leaves it a hole. */
-  isNativeVideo: boolean;
-  /** A picture from the peer to show; a remote track's `enabled` cannot say. Derived from below. */
-  hasRemoteVideo: boolean;
-  /** The engine sees a live, flowing remote video track. */
-  remoteTrackVideo: boolean;
-  /** The peer said it stopped putting a picture on that track. Stays false for a peer that
-   * never says — an older client — so its track alone decides, as before. */
-  peerVideoOff: boolean;
-  /** Creates and wires the engine for this call if there is none yet. */
-  _ensureEngine: () => CallMediaEngine | null;
-
   isMuted: boolean;
   /** Deafened for the call: the peer silenced and the microphone off, as channel voice deafens. */
   isDeafened: boolean;
   isVideoOn: boolean;
-  /** Which camera is publishing. Drives the mirror on your own preview. */
-  cameraFacing: CameraFacing;
-  /** A camera or screen change is in flight. One at a time: two in parallel raced each other. */
-  _mediaChanging: boolean;
-  /** What we last told the peer about our picture; null means tell it again. */
-  _videoAnnounced: boolean | null;
-  /** The call this device sent an accept for; only it may answer the caller's offer. */
+  /** Retry this accept after a socket reconnect. */
   _acceptSentFor: string | null;
   /** How this device itself last ended a call; read by useCallKit once the call is gone. */
   _localEnd: LocalEnd | null;
-  isScreenSharing: boolean;
-
-  /** Remote audio output volume, 0–200 (100 = normal). Above 100 amplifies via Web Audio. */
-  remoteVolume: number;
-  setRemoteVolume: (volume: number) => void;
-
   /** Active call duration in seconds — incremented by timer */
   callDuration: number;
   _durationInterval: ReturnType<typeof setInterval> | null;
@@ -121,8 +82,6 @@ export type P2PCallStore = {
   handleCallAdopted: (data: P2PCall) => void;
   /** The take-over failed or the call is gone: stop the native media and hang up. */
   abandonAdoption: () => Promise<boolean>;
-  /** The peer said goodbye over the call's own channel. */
-  handlePeerHungUp: (callId: string) => void;
 
   // ─── WS Send ───
 
@@ -143,11 +102,8 @@ export type P2PCallStore = {
   endCall: (how?: LocalEnd["how"]) => void;
   toggleMute: () => void;
   toggleDeafen: () => void;
-  toggleVideo: () => void;
-  switchCamera: () => void;
-  toggleScreenShare: () => void;
   refreshRoom: () => Promise<void>;
-  startWebRTC: (isCaller: boolean) => Promise<void>;
+  joinCallRoom: () => Promise<void>;
   cleanup: () => void;
 
   // ─── WS Event Handlers ───
@@ -167,16 +123,7 @@ export type P2PCallStore = {
   handleCallBusy: (data: { receiver_id: string }) => void;
   /** This connection's call was refused. Nothing was set up for it, so there is nothing to undo. */
   handleCallError: (data: { receiver_id: string; reason: string }) => void;
-  handleSignal: (data: P2PSignalPayload) => void;
 };
-
-/** Legacy Capacitor engines, including the in-page fallback. */
-function createEngine(events: CallEngineEvents): CallMediaEngine {
-  if (usesNativeCallMedia()) {
-    return new NativeCallEngine(events);
-  }
-  return new WebCallEngine(events, { inputDevice: () => useVoiceStore.getState().inputDevice });
-}
 
 // ─── Store ───
 
@@ -210,37 +157,17 @@ function namesAnotherApp(session: string | undefined, instance: string | undefin
   return session !== undefined && session !== mySession;
 }
 
-/** Media that fails to start ends the call on the server too, or the peer sits in a silent call. */
-function endCallThatFailedToStart(callId: string, err: unknown): void {
-  console.error("[p2p] WebRTC start error:", err);
-  const store = useP2PCallStore.getState();
-  if (store.activeCall?.id === callId) store.endCall("failed");
-}
-
-
-export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
+export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
   activeCall: null,
   incomingCall: null,
   systemRingingCallId: null,
   ringDecision: null,
-  localStream: null,
-  remoteStream: null,
-  engine: null,
   mediaStatus: null,
-  isNativeVideo: false,
-  hasRemoteVideo: false,
-  remoteTrackVideo: false,
-  peerVideoOff: false,
   isMuted: false,
   isDeafened: false,
   isVideoOn: false,
-  cameraFacing: "front",
-  _mediaChanging: false,
-  _videoAnnounced: null,
   _acceptSentFor: null,
   _localEnd: null,
-  isScreenSharing: false,
-  remoteVolume: 100,
   callDuration: 0,
   _durationInterval: null,
   _sessionId: null,
@@ -262,28 +189,12 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     for (const end of pending) fn("p2p_call_end", end);
   },
 
-  handlePeerHungUp: (callId) => {
-    if (get().activeCall?.id !== callId) return;
-    // The server may not know yet (the peer's page can be suspended); ending it here is safe,
-    // an end that names the call can only end that call.
-    get()._sendWS?.("p2p_call_end", { call_id: callId });
-    set({ _endedHere: rememberEnded(get()._endedHere, callId, "p2p_call_end") });
-    dismissIncomingCallUI(callId, "remoteEnded");
-    get().cleanup();
-  },
-
   endOrphanedCall: (callId, instanceId) => {
     const { _sendWS, _endedHere, _orphanedEnds } = get();
     const end: OrphanedEnd = instanceId ? { call_id: callId, instance_id: instanceId } : { call_id: callId };
     set({ _endedHere: rememberEnded(_endedHere, callId, "p2p_call_end") });
     if (_sendWS) _sendWS("p2p_call_end", end);
     else set({ _orphanedEnds: [..._orphanedEnds, end] });
-  },
-
-  setRemoteVolume: (volume) => {
-    const remoteVolume = Math.max(0, Math.min(200, volume));
-    set({ remoteVolume });
-    get().engine?.setRemoteVolume(remoteVolume);
   },
 
   // ─── Actions ───
@@ -298,10 +209,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     }) !== false;
   },
 
-  // The socket carrying the call died and this one replaced it. Media is peer-to-peer and never
-  // stopped — but the server scheduled a teardown when the old socket closed, and it identifies
-  // the call by SESSION, which just changed. Claim it back, or it is hung up under us and the
-  // ICE restart that would have recovered the media is rejected as coming from a stranger.
+  // Reclaim call control independently of the LiveKit connection.
   resumeCallAfterReconnect: () => {
     const { _sendWS, activeCall, incomingCall, _acceptSentFor, _adoptCandidate } = get();
     if (!_sendWS) return;
@@ -322,18 +230,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     }
 
     _sendWS("p2p_call_resume", { call_id: activeCall.id });
-    if (usesCallRoom()) {
-      if (activeCall.status === "active") void get().refreshRoom();
-      return;
-    }
-    if (activeCall.status !== "active") return;
-
-    // Video announcements are not queued while the socket is down: ours may have been dropped on
-    // the way out, and the peer's on the way in. Re-send ours and ask for theirs.
-    _sendWS("p2p_signal", { call_id: activeCall.id, type: "video-query" });
-    set({ _videoAnnounced: null });
-    // Signals are not queued either: an offer or answer lost on the way leaves nobody negotiating.
-    get().engine?.resync();
+    if (activeCall.status === "active") void get().refreshRoom();
   },
 
   acceptCall: (callId) => {
@@ -381,166 +278,17 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
   },
 
   toggleMute: () => {
-    const { engine, isMuted, isDeafened } = get();
-    const next = !isMuted;
-    // Unmuting while deafened undeafens too, as channel voice does.
-    if (isDeafened) engine?.setDeafened(false);
-    engine?.setMicEnabled(!next);
-    set({ isMuted: next, isDeafened: false });
+    set({ isMuted: !get().isMuted, isDeafened: false });
   },
 
   toggleDeafen: () => {
-    const { engine, isDeafened } = get();
-    const next = !isDeafened;
-    // Deafening mutes the microphone and undeafening unmutes it, as channel voice does.
-    engine?.setDeafened(next);
-    engine?.setMicEnabled(!next);
+    const next = !get().isDeafened;
     set({ isDeafened: next, isMuted: next });
-  },
-
-  toggleVideo: () => {
-    const { engine, isVideoOn, _mediaChanging } = get();
-    if (!engine || _mediaChanging) return;
-    set({ _mediaChanging: true });
-    // The engine reports the state it reached, so a denied camera cannot leave the button lit.
-    void engine
-      .setVideoEnabled(!isVideoOn)
-      .catch(() => isVideoOn)
-      .then((enabled) => {
-        // A call that ended meanwhile has been reset; this result is not the next call's.
-        if (get().engine !== engine) return;
-        set({ _mediaChanging: false, isVideoOn: enabled });
-      });
-  },
-
-  switchCamera: () => {
-    const { engine, isVideoOn, _mediaChanging } = get();
-    if (!engine || !isVideoOn || _mediaChanging) return;
-    set({ _mediaChanging: true });
-    // The engine reports where it landed; a phone with one camera stays where it was.
-    void engine.switchCamera().catch(() => null).then((facing) => {
-      // A call that ended meanwhile has been reset; nothing of this switch belongs to it.
-      if (get().engine !== engine) return;
-      set({ _mediaChanging: false, ...(facing ? { cameraFacing: facing } : {}) });
-    });
-  },
-
-  toggleScreenShare: () => {
-    const { engine, isScreenSharing, _mediaChanging } = get();
-    if (!engine) return;
-    // Stopping is immediate and always safe, so it is never held back.
-    if (isScreenSharing) {
-      engine.stopScreenShare();
-      set({ isScreenSharing: false });
-      return;
-    }
-    if (_mediaChanging) return;
-    set({ _mediaChanging: true });
-    void engine
-      .startScreenShare()
-      .catch(() => false)
-      .then((started) => {
-        if (get().engine !== engine) return;
-        set({ _mediaChanging: false, isScreenSharing: started });
-      });
-  },
-
-  _ensureEngine: () => {
-    if (usesCallRoom()) return null;
-    const existing = get().engine;
-    if (existing) return existing;
-
-    const activeCall = get().activeCall;
-    if (!activeCall) return null;
-    const callId = activeCall.id;
-
-    // Every callback re-checks the call: a late event from an engine whose call has ended
-    // must not signal into, or mutate, the call that replaced it.
-    const isCurrentCall = () => get().activeCall?.id === callId;
-    const signal = (payload: Record<string, unknown>) => {
-      if (!isCurrentCall()) return;
-      get()._sendWS?.("p2p_signal", { call_id: callId, ...payload });
-    };
-
-    let connectedOnce = false;
-    const engine = createEngine({
-      onConnectionState: (state) => {
-        if (!isCurrentCall()) return;
-        if (state === "connected") connectedOnce = true;
-        set({ mediaStatus: state === "connected" ? "connected" : connectedOnce ? "reconnecting" : "connecting" });
-      },
-      onLocalDescription: (desc) => signal({ type: desc.type, sdp: desc.sdp }),
-      onIceCandidate: (candidate) => signal({ type: "ice-candidate", candidate }),
-      onIceRestartNeeded: () => signal({ type: "ice-restart" }),
-      onLocalStream: (stream) => {
-        if (!isCurrentCall()) return;
-        set({ localStream: stream });
-        // Android 14+ refuses a microphone foreground service unless the mic is already in
-        // use, so this waits for the stream instead of firing on accept.
-        if (stream) startVoiceCallService("p2p");
-      },
-      // A native engine's microphone is open now; the page never sees its stream.
-      onMediaStarted: () => {
-        if (isCurrentCall()) startVoiceCallService("p2p");
-      },
-      onRemoteStream: (stream) => {
-        if (isCurrentCall()) set({ remoteStream: stream });
-      },
-      onRemoteVideo: (available) => {
-        if (isCurrentCall()) set(remoteVideo(get(), { remoteTrackVideo: available }));
-      },
-      onLocalVideo: (available) => {
-        if (isCurrentCall()) set({ isVideoOn: available });
-      },
-      onScreenShareEnded: () => {
-        if (isCurrentCall()) set({ isScreenSharing: false });
-      },
-      onConnectionLost: () => {
-        if (isCurrentCall()) get().endCall("failed");
-      },
-      onPeerHungUp: () => {
-        if (isCurrentCall()) get().handlePeerHungUp(callId);
-      },
-      onMicrophoneLost: () => {
-        if (isCurrentCall()) useToastStore.getState().addToast("error", i18n.t("common:callMicrophoneLost"), 8_000);
-      },
-    });
-
-    set({ engine, mediaStatus: "connecting", isNativeVideo: engine.rendersVideoNatively });
-
-    // The call can be muted before it has an engine — from the CallKit screen, before the
-    // accept has come back. That mute lives only in isMuted until now.
-    if (get().isMuted) engine.setMicEnabled(false);
-    if (get().isDeafened) engine.setDeafened(true);
-
-    // The call's mic follows the one chosen in voice settings, and a mic that stays silent is
-    // reopened, then reported — as in a voice channel. Both live as long as this engine.
-    const stopMicWatch = engine.watchedMicrophone ? watchSilentCapture(engine.watchedMicrophone()) : () => {};
-    const stopFollowingInput = useVoiceStore.subscribe((state, prev) => {
-      if (state.inputDevice !== prev.inputDevice) engine.followInputDevice?.();
-    });
-
-    // Tell the peer whenever our picture starts or stops, from the state rather than each
-    // toggle. Lives as long as this engine; clearing _videoAnnounced makes it say it again.
-    const unsubscribe = api.subscribe((state) => {
-      if (!isCurrentCall() || state.engine !== engine) {
-        unsubscribe();
-        stopMicWatch();
-        stopFollowingInput();
-        return;
-      }
-      const sending = state.isVideoOn || state.isScreenSharing;
-      if (sending === state._videoAnnounced) return;
-      set({ _videoAnnounced: sending });
-      signal({ type: sending ? "video-on" : "video-off" });
-    });
-
-    return engine;
   },
 
   refreshRoom: async () => {
     const call = get().activeCall;
-    if (call?.status !== "active" || !usesCallRoom()) return;
+    if (call?.status !== "active") return;
     await refreshCallRoom(call.id, () => {
       if (get().activeCall?.id !== call.id) return;
       useToastStore.getState().addToast("error", i18n.t("voice:livekitConnectionError"));
@@ -548,36 +296,13 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     });
   },
 
-  startWebRTC: async (isCaller) => {
-    const { activeCall, _sendWS } = get();
-    if (!activeCall || !_sendWS) return;
-    const callId = activeCall.id;
-
-    // Channel voice and a call cannot share the audio session, and the native engine waits for
-    // voice to let go of it — so the leaving has to start before the engine does.
-    if (usesCallRoom()) {
-      if (activeCall.status !== "active") return;
-      leaveVoiceForCall();
-      claimCallRoom(callId);
-      set({ mediaStatus: "connecting", isVideoOn: activeCall.call_type === "video" });
-      return get().refreshRoom();
-    }
+  joinCallRoom: async () => {
+    const { activeCall } = get();
+    if (activeCall?.status !== "active") return;
     leaveVoiceForCall();
-
-    const engine = get()._ensureEngine();
-    if (!engine) return;
-
-    try {
-      await engine.start({
-        callId,
-        callType: activeCall.call_type,
-        isCaller,
-        endKey: activeCall.end_key,
-        keepAliveMs: keepAliveMsOf(activeCall.keep_alive_ms),
-      });
-    } catch (err) {
-      endCallThatFailedToStart(callId, err);
-    }
+    claimCallRoom(activeCall.id);
+    set({ mediaStatus: "connecting", isVideoOn: activeCall.call_type === "video" });
+    return get().refreshRoom();
   },
 
   cleanup: () => {
@@ -587,17 +312,13 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
       // If the page lost admission, retire only the original native owner.
       void NativeVoice.discardOrphanedCall({ callId: call.id, instanceId: adoption.instanceId }).catch(() => {});
     }
-    if (call && usesCallRoom()) releaseCallRoom(call.id);
-    const { engine, _durationInterval } = get();
+    if (call) releaseCallRoom(call.id);
+    const { _durationInterval } = get();
 
     // Release the mic foreground service this call may have started. The "p2p" holder is
     // idempotent, so a ringing/declined call that never started it is a no-op, and an overlapping
     // channel-voice call keeps its own "voice" hold.
     stopVoiceCallService("p2p");
-
-    // The engine owns the connection and every track it opened, including a screen-share
-    // track that never belonged to the local stream.
-    engine?.close();
 
     if (_durationInterval) {
       clearInterval(_durationInterval);
@@ -607,23 +328,11 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
       activeCall: null,
       _adopted: null,
       incomingCall: null,
-      localStream: null,
-      remoteStream: null,
-      engine: null,
       mediaStatus: null,
-      isNativeVideo: false,
-      hasRemoteVideo: false,
-      remoteTrackVideo: false,
-      peerVideoOff: false,
       isMuted: false,
       isDeafened: false,
       isVideoOn: false,
-      cameraFacing: "front",
-      _mediaChanging: false,
-      _videoAnnounced: null,
       _acceptSentFor: null,
-      isScreenSharing: false,
-      remoteVolume: 100,
       callDuration: 0,
       _durationInterval: null,
     });
@@ -645,9 +354,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
       return;
     }
 
-    // The caller's OTHER devices see the outgoing call too. It is not theirs: taking it would
-    // flip them to active on accept, open a microphone, and send a second SDP offer for the
-    // same call. The server names the session that dialled.
+    // Only the originating device should join the room when the receiver answers.
     const userId = useAuthStore.getState().user?.id;
     const isCaller = data.caller_id === userId;
     if (isCaller && namesAnotherApp(data.initiated_by, data.initiated_by_instance, _sessionId)) {
@@ -668,14 +375,14 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     const { activeCall, _sessionId, _adoptCandidate } = get();
     // The take-over was refused: another app holds the call.
     if (_adoptCandidate?.callId === data.call_id) {
-      if (usesCallRoom() && data.accepted_by_instance === _adoptCandidate.instanceId) return;
+      if (data.accepted_by_instance === _adoptCandidate.instanceId) return;
       get().abandonAdoption();
       return;
     }
     if (!activeCall || activeCall.id !== data.call_id) return;
     // A resumed call can now belong to another app. Retire our room without
     // sending a hangup to its new owner.
-    if (usesCallRoom() && activeCall.status === "active" &&
+    if (activeCall.status === "active" &&
         activeCall.receiver_id === useAuthStore.getState().user?.id &&
         data.accepted_by_instance && data.accepted_by_instance !== INSTANCE_ID) {
       get().cleanup();
@@ -686,7 +393,6 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
       // Only the key can be new: a state reply after a lost confirmation carries it.
       if (data.end_key && !activeCall.end_key) {
         set({ activeCall: { ...activeCall, end_key: data.end_key, keep_alive_ms: data.keep_alive_ms } });
-        get().engine?.setEndKey(data.end_key, keepAliveMsOf(data.keep_alive_ms));
       }
       return;
     }
@@ -694,10 +400,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
     const userId = useAuthStore.getState().user?.id;
     const isCaller = activeCall.caller_id === userId;
 
-    // The server broadcasts the accept to every one of the receiver's sessions and names
-    // the one that took the call. On the others, drop it: falling through would flip them
-    // to "active" and start WebRTC, and since signalling is user-wide too they would
-    // answer the caller's offer alongside the device that really answered.
+    // Only the winning receiver may open its microphone.
     if (!isCaller && namesAnotherApp(data.accepted_by, data.accepted_by_instance, _sessionId)) {
       dismissIncomingCallUI(data.call_id, "answeredElsewhere");
       get().cleanup();
@@ -714,12 +417,6 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
       },
       incomingCall: null,
     });
-    // An offer that beat this accept already started the engine, without the key.
-    if (data.end_key) get().engine?.setEndKey(data.end_key, keepAliveMsOf(data.keep_alive_ms));
-
-    // handleCallAccept fires on both sides.
-    // Caller starts WebRTC via startWebRTC(true), receiver via startWebRTC(false).
-    // Role determination happens at the component level (userId comparison).
   },
 
   handleCallDecline: (data) => {
@@ -777,76 +474,6 @@ export const useP2PCallStore = create<P2PCallStore>((set, get, api) => ({
   handleCallError: (data) => {
     const key = CALL_REFUSAL_KEYS.get(data.reason);
     useToastStore.getState().addToast(key ? "warning" : "error", i18n.t(key ?? "common:callFailed"));
-  },
-
-  handleSignal: async (data) => {
-    if (usesCallRoom()) return;
-    const { activeCall } = get();
-
-    // Ignore signals that do not belong to the current call — a delayed offer, answer or
-    // candidate from a previous call must not drive negotiation for the one in progress.
-    if (!activeCall || data.call_id !== activeCall.id) return;
-    const callId = activeCall.id;
-
-    // The dispatcher does not await this handler, so a rejection from the engine would be an
-    // unhandled rejection — contain it here.
-    try {
-      switch (data.type) {
-        case "offer": {
-          if (!data.sdp) break;
-          let engine = get().engine;
-          if (!engine) {
-            // A sibling device that missed the accept is still ringing and must not answer: it
-            // would open its microphone for a call another device took.
-            if (activeCall.status !== "active" && get()._acceptSentFor !== callId) break;
-            // The offer beat the accept handler. Only the receiver can be here; the caller
-            // offers from startWebRTC.
-            engine = get()._ensureEngine();
-            if (!engine) break;
-            try {
-              await engine.start({ callId, callType: activeCall.call_type, isCaller: false });
-            } catch (err) {
-              endCallThatFailedToStart(callId, err);
-              break;
-            }
-            if (get().activeCall?.id !== callId) break;
-          }
-          await engine.acceptRemoteOffer(data.sdp);
-          break;
-        }
-
-        case "answer": {
-          if (!data.sdp) break;
-          await get().engine?.acceptRemoteAnswer(data.sdp);
-          break;
-        }
-
-        case "ice-candidate": {
-          if (!data.candidate) break;
-          await get().engine?.addIceCandidate(data.candidate);
-          break;
-        }
-
-        case "ice-restart": {
-          // The peer asked for an ICE restart; our bounded recovery handles it on either side.
-          get().engine?.restartIce();
-          break;
-        }
-
-        case "video-on":
-        case "video-off": {
-          set(remoteVideo(get(), { peerVideoOff: data.type === "video-off" }));
-          break;
-        }
-
-        case "video-query": {
-          set({ _videoAnnounced: null });
-          break;
-        }
-      }
-    } catch (err) {
-      console.error("[p2p] handleSignal error:", err);
-    }
   },
 }));
 

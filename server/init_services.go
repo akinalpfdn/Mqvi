@@ -3,12 +3,10 @@ package main
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"log"
 	"time"
 
 	"github.com/akinalp/mqvi/config"
-	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg/antivirus"
 	"github.com/akinalp/mqvi/pkg/apns"
 	"github.com/akinalp/mqvi/pkg/email"
@@ -45,7 +43,6 @@ type Services struct {
 	Friendship         services.FriendshipService
 	LiveKitAdmin       services.LiveKitAdminService
 	P2PCall            services.P2PCallService
-	TURN               services.ICEServerProvider
 	MetricsHistory     services.MetricsHistoryService
 	ServerMute         services.ServerMuteService
 	VoiceModeration    services.VoiceModerationService
@@ -91,7 +88,6 @@ type RateLimiters struct {
 	Report    *ratelimit.MessageRateLimiter
 	CallMedia *ratelimit.MessageRateLimiter
 	CallSound *ratelimit.MessageRateLimiter
-	ICE       *ratelimit.MessageRateLimiter
 	// Keyed call hang-ups, per IP: the route has no session to limit by.
 	Hangup *ratelimit.MessageRateLimiter
 	// Anonymous native upgrade checks have their own IP budget.
@@ -180,24 +176,6 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		repos.Friendship, repos.User, hub, urlSigner, cfg.CallGraceWindow,
 		callRooms, hub, voiceService, ringActions,
 	)
-
-	// ICE server provider for P2P calls (STUN + TURN relay fallback).
-	turnService := services.NewTURNService(
-		cfg.TURN.Secret, cfg.TURN.URLs, cfg.TURN.STUNURLs,
-		time.Duration(cfg.TURN.CredentialTTLSeconds)*time.Second,
-	)
-	// Surface TURN status through the in-app log (viewable in the admin panel),
-	// not just stdout — a silent STUN-only degrade should be discoverable.
-	// "configured" not "enabled": this only confirms secret+URLs are present, not
-	// that coturn is reachable or the secret matches (a reachability/health check
-	// would be needed for that).
-	if cfg.TURN.Secret != "" && len(cfg.TURN.URLs) > 0 {
-		appLogService.Log(models.LogLevelInfo, models.LogCategoryVoice, nil, nil,
-			fmt.Sprintf("TURN relay configured: %d server(s), credential TTL %ds", len(cfg.TURN.URLs), cfg.TURN.CredentialTTLSeconds), nil)
-	} else {
-		appLogService.Log(models.LogLevelInfo, models.LogCategoryVoice, nil, nil,
-			"TURN relay not configured — P2P calls use STUN only (no relay fallback)", nil)
-	}
 
 	// Email service (optional)
 	var emailSender email.EmailSender
@@ -358,7 +336,6 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	forgotPwdLimiter := ratelimit.NewLoginRateLimiter(5, 2*time.Minute)
 	resetPwdLimiter := ratelimit.NewLoginRateLimiter(5, 5*time.Minute)                   // 5 reset attempts per 5 min per IP
 	feedbackLimiter := ratelimit.NewMessageRateLimiter(2, 1*time.Minute, 30*time.Second) // 2 feedback per min, 30s cooldown
-	iceLimiter := ratelimit.NewMessageRateLimiter(20, 1*time.Minute, 30*time.Second)     // 20 ICE-server fetches per min, 30s cooldown
 	hangupLimiter := ratelimit.NewMessageRateLimiter(30, 1*time.Minute, 30*time.Second)  // 30 keyed hang-ups per min per IP
 	// Keyed keep-alives (POST /api/calls/{id}/alive). Each side of an Android DM call sends one per
 	// keep-alive interval (services.KeepAliveIntervalFor: a quarter of the grace window, 5 s by
@@ -372,7 +349,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	// Reports: 5 per 10 min per user. Cooldown equals the window on purpose — Allow restarts the
 	// window when a cooldown ends, so a shorter cooldown would make the real rate 5 per cooldown.
 	reportLimiter := ratelimit.NewMessageRateLimiter(5, 10*time.Minute, 10*time.Minute)
-	// Same shape as ICE: an authenticated, user-initiated credential mint. Generous on purpose —
+	// An authenticated, user-initiated credential mint. Generous on purpose —
 	// a share that fails makes people retry, and those are the users we least want to lock out.
 	screenShareLimiter := ratelimit.NewMessageRateLimiter(20, 1*time.Minute, 30*time.Second)
 	// Tighter than the screen-share bucket: a client with a real problem reports once per attach,
@@ -416,7 +393,6 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		Friendship:         friendshipService,
 		LiveKitAdmin:       livekitAdminService,
 		P2PCall:            p2pCallService,
-		TURN:               turnService,
 		MetricsHistory:     metricsHistoryService,
 		ServerMute:         serverMuteService,
 		VoiceModeration:    voiceModerationService,
@@ -461,7 +437,6 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		Report:          reportLimiter,
 		CallSound:       ratelimit.NewMessageRateLimiter(5, 5*time.Second, 5*time.Second),
 		CallMedia:       ratelimit.NewMessageRateLimiter(30, time.Minute, 30*time.Second),
-		ICE:             iceLimiter,
 		Hangup:          hangupLimiter,
 		SessionProof:    ratelimit.NewLoginRateLimiter(120, time.Minute),
 		AliveIP:         aliveIPLimiter,

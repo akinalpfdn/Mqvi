@@ -29,11 +29,10 @@ would force a disconnect.
 |---|---|---|
 | `writeWait` | 10s | |
 | `pongWait` | **90s** | read deadline = 3 missed client heartbeats (30s × 3) |
-| `maxMessageSize` | 32 KB | raised for WebRTC SDP + E2EE base64 overhead |
+| `maxMessageSize` | 32 KB | includes E2EE base64 overhead |
 | `sendBufferSize` | 256 | outbound |
 | `eventQueueSize` | 256 | a full queue means a wedged handler → drop the connection rather than block `ReadPump` |
 | `eventBurst` / `eventRefillPerSec` | 20 / 10-per-sec | typing, presence, voice-state, calls |
-| `signalBurst` / `signalRefillPerSec` | 100 / 50-per-sec | `p2p_signal` — trickle-ICE arrives in bursts |
 | `MQVI_WS_MAX_CONNECTIONS_PER_USER` | default **10** | config refuses 0; an unwired hub gets 0 = unlimited |
 | `MQVI_WS_CONNECTS_PER_MINUTE` | default **60** | handshake rate per account |
 
@@ -69,7 +68,7 @@ In `removeClient` (`hub.go`, around 380–430):
 3. If connections remain → `partialDisconnect`, recompute the aggregate status.
 4. If none remain → `fullyDisconnected`, log `user fully disconnected (all tabs closed)`.
 5. **`onSessionDisconnect` fires on every connection close, not just the last.** Its comment states
-   the principle: *a call belongs to a CONNECTION*. P2P calls use this. Voice channels do not, and
+   the principle: *a call belongs to a CONNECTION*. DM calls use this. Voice channels do not, and
    that asymmetry is the subject of the VP phase series.
 
 Voice state is deliberately **not** torn down here — see the comment in `init_callbacks.go` and
@@ -105,7 +104,7 @@ exists so replay *could* be written later.
 
 Inbound ops from the client are a small subset: `heartbeat`, `typing`, `presence_update`,
 `voice_join`, `voice_leave`, `voice_state_update`, `voice_admin_state_update`, `voice_move_user`,
-`voice_disconnect_user`, `screen_share_watch`, `voice_activity`, and the `p2p_*` signalling ops.
+`voice_disconnect_user`, `screen_share_watch`, `voice_activity`, and DM call lifecycle events. The socket handles ringing and ownership. LiveKit carries the media.
 
 **`voice_join` has no authorization check.** No membership, no `PermConnectVoice`, no channel-type
 check — those live in `GenerateToken`. Pre-existing and true on `main`.

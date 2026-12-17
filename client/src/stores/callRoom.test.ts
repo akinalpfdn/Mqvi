@@ -12,14 +12,13 @@ import type { P2PCall, User } from "../types";
 import { INSTANCE_ID } from "../utils/deviceId";
 
 const h = vi.hoisted(() => ({
-  callToken: vi.fn(), channelToken: vi.fn(), ws: vi.fn(), leave: vi.fn(), legacy: vi.fn(),
+  callToken: vi.fn(), channelToken: vi.fn(), ws: vi.fn(), leave: vi.fn(),
 }));
 vi.mock("../api/voice", () => ({ getCallToken: h.callToken, getVoiceToken: h.channelToken }));
 vi.mock("../api/client", async (actual) => ({
   ...await actual<typeof import("../api/client")>(), ensureFreshToken: async () => true,
 }));
 vi.mock("../utils/devicePermissions", () => ({ ensureMicPermission: async () => true }));
-vi.mock("../call/WebCallEngine", () => ({ WebCallEngine: h.legacy }));
 vi.mock("../i18n", () => ({ default: { t: (key: string) => key } }));
 vi.mock("./uiStore", () => ({
   useUIStore: { getState: () => ({ panels: {}, openTab: vi.fn() }) },
@@ -57,7 +56,7 @@ afterEach(() => {
 
 async function start() {
   useP2PCallStore.setState({ activeCall: { ...call, status: "active" } });
-  await calls().startWebRTC(true);
+  await calls().joinCallRoom();
 }
 
 describe("web and Electron DM room", () => {
@@ -68,14 +67,12 @@ describe("web and Electron DM room", () => {
       e2eePassphrase: "channel-only", isServerMuted: true, watchingScreenShares: { someone: true },
     });
     const hook = renderHook(useP2PCall);
-    calls().handleSignal({ call_id: call.id, type: "offer", sdp: "ignored" });
     expect(h.callToken).not.toHaveBeenCalled();
     expect(voice().currentVoiceChannelId).toBe("old");
     act(() => calls().handleCallAccept({ call_id: call.id }));
     await waitFor(() => expect(voice().livekitToken).toBe("dm-token"));
     expect(h.leave).toHaveBeenCalledBefore(h.callToken);
     expect(h.callToken).toHaveBeenCalledWith(call.id, INSTANCE_ID, expect.any(AbortSignal));
-    expect(h.legacy).not.toHaveBeenCalled();
     expect(voice()).toMatchObject({
       voiceTarget: { kind: "call", callId: call.id }, currentVoiceChannelId: null, currentVoiceServerId: null,
       isServerMuted: false, e2eePassphrase: null, watchingScreenShares: {},
@@ -90,7 +87,7 @@ describe("web and Electron DM room", () => {
     hook.unmount();
   });
 
-  it("resumes without P2P signalling or replacing a working connection", async () => {
+  it("resumes without replacing a working connection", async () => {
     await start();
     h.callToken.mockResolvedValueOnce({ ...grant, data: { ...grant.data, token: "renewed" } });
     calls().resumeCallAfterReconnect();
@@ -129,7 +126,6 @@ describe("web and Electron DM room", () => {
       await start();
       expect(calls().activeCall).toBeNull();
       expect(voice().voiceTarget).toBeNull();
-      expect(h.legacy).not.toHaveBeenCalled();
       expect(h.ws).toHaveBeenCalledWith("p2p_call_end", { call_id: call.id });
     }
   );

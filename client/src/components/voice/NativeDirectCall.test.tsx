@@ -33,8 +33,8 @@ vi.mock("../../utils/nativePlugins", async (original) => ({
     changeCamera: h.camera,
   },
 }));
-vi.mock("../../native/nativeP2PCall", async (original) => ({
-  ...await original<typeof import("../../native/nativeP2PCall")>(),
+vi.mock("../../native/callRoom", async (original) => ({
+  ...await original<typeof import("../../native/callRoom")>(),
   findAdoptableNativeCall: async () => null,
 }));
 

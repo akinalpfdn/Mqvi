@@ -52,8 +52,7 @@ Started **2026-02-11**. 767 commits on `main` as of 2026-08-27, 41 merged PRs.
 | Native | Rust (`native/game-capture`), Swift (iOS plugins), C++/MF (Windows encode) |
 
 Largest files, useful as "where the mass is": `repository/sqlite_user.go` (1159), `ws/hub.go` (1157),
-`services/server_service.go` (1020), `repository/sqlite_dm.go` (1003), `services/p2p_call_service.go`
-(861), `client/components/voice/VoiceStateManager.tsx` (1021), `client/stores/p2pCallStore.ts` (966).
+`services/server_service.go` (1020), `repository/sqlite_dm.go` (1003), and `client/components/voice/VoiceStateManager.tsx` (1021).
 
 ## History arc — what shape the codebase is in and why
 
@@ -67,7 +66,7 @@ Largest files, useful as "where the mass is": `repository/sqlite_user.go` (1159)
 - **Apr–May 2026** — files and uploads become a real subsystem: per-type dirs, path validation,
   signed URLs, per-user quota, ClamAV, soft-delete with a daily cleanup worker, JWT hardening
   (aud-separated tokens, `tv` revocation).
-- **Jun 2026** — P2P calls get TURN relay and ICE restart. Help center. Soundboard. Voice messages.
+- **Jun 2026** — DM call recovery. Help center. Soundboard. Voice messages.
   Mobile push (FCM) begins; Android and iOS native call wake (full-screen intent / CallKit).
 - **Jul 2026** — the busiest month. Security hardening (IDOR sweeps), join approval, server
   discovery, multi-device notification correctness, **native game capture** (Rust + Media

@@ -7,7 +7,7 @@ Verified against `main` at 2026-08-27. React + TypeScript + Vite, **Zustand** fo
 `client/src/stores/` — ~30 stores plus `slices/` and `shared/`. Slice pattern, never one monolith.
 
 Domain stores: `authStore`, `channelStore`, `messageStore`, `dmStore`, `memberStore`, `friendStore`,
-`serverStore`, `voiceStore`, `p2pCallStore` (966 lines), `e2eeStore`, `channelPermissionStore`,
+`serverStore`, `voiceStore`, the DM call store, `e2eeStore`, `channelPermissionStore`,
 `joinRequestStore`, `blockStore`, `badgeStore`, `pinStore`, `inviteStore`, `soundboardStore`,
 `voiceMessageStore`, `preferencesStore`.
 
@@ -98,7 +98,7 @@ Mobile panels are solid `--bg-1` as a deliberate visual downgrade for framerate.
 - **`document.hasFocus()` and `visibilityState` are not reliable on mobile** either
   (`fix(dm): stop the read loop trusting document.hasFocus() on mobile`,
   `fix(dm): trust the native app state alone on mobile, not the WebView's visibilityState`).
-- iOS PushKit/CallKit is bridged through the `P2PCall` plugin, wired by `hooks/useCallKit.ts`.
+- DM calls and voice channels share LiveKit media. The DM call store handles ringing, ownership and reconnects. On iOS, `hooks/useCallKit.ts` connects PushKit and CallKit to this lifecycle.
 
 ## Read state and notifications
 

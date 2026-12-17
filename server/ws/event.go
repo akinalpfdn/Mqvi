@@ -23,8 +23,8 @@ const (
 
 // Server -> Client
 const (
-	OpReady         = "ready"
-	OpHeartbeatAck  = "heartbeat_ack"
+	OpReady        = "ready"
+	OpHeartbeatAck = "heartbeat_ack"
 	// OpServerShutdown is sent to every connection just before a graceful shutdown closes the
 	// socket, so the client reconnects deliberately (after a small random delay) instead of
 	// discovering the drop on its own backoff. Turns a restart the user would feel into one they
@@ -33,9 +33,9 @@ const (
 	// OpSessionRevoked tells a connection its device was signed out from elsewhere (devices
 	// screen, password change). The client signs out locally; the socket closes right after.
 	OpSessionRevoked = "session_revoked"
-	OpMessageCreate = "message_create"
-	OpMessageUpdate = "message_update"
-	OpMessageDelete = "message_delete"
+	OpMessageCreate  = "message_create"
+	OpMessageUpdate  = "message_update"
+	OpMessageDelete  = "message_delete"
 	OpChannelCreate  = "channel_create"
 	OpChannelUpdate  = "channel_update"
 	OpChannelDelete  = "channel_delete"
@@ -43,18 +43,18 @@ const (
 	OpCategoryUpdate = "category_update"
 	OpCategoryDelete = "category_delete"
 	OpTypingStart    = "typing_start"
-	OpPresence      = "presence_update"
-	OpMemberJoin    = "member_join"
-	OpMemberLeave   = "member_leave"
-	OpMemberUpdate  = "member_update"
-	OpRoleCreate    = "role_create"
-	OpRoleUpdate    = "role_update"
-	OpRoleDelete    = "role_delete"
-	OpRolesReorder  = "roles_reorder"
-	OpServerUpdate  = "server_update"
-	OpServerCreate  = "server_create"
-	OpServerDelete  = "server_delete"
-	OpServerRestore = "server_restore"
+	OpPresence       = "presence_update"
+	OpMemberJoin     = "member_join"
+	OpMemberLeave    = "member_leave"
+	OpMemberUpdate   = "member_update"
+	OpRoleCreate     = "role_create"
+	OpRoleUpdate     = "role_update"
+	OpRoleDelete     = "role_delete"
+	OpRolesReorder   = "roles_reorder"
+	OpServerUpdate   = "server_update"
+	OpServerCreate   = "server_create"
+	OpServerDelete   = "server_delete"
+	OpServerRestore  = "server_restore"
 
 	// OpJoinRequestUpdate signals that a server's pending join-request count changed.
 	// Broadcast to all server members; only PermApproveMembers holders render it.
@@ -80,12 +80,12 @@ const (
 	OpDMTypingStart    = "dm_typing_start"
 	OpDMMessagePin     = "dm_message_pin"
 	OpDMMessageUnpin   = "dm_message_unpin"
-	OpDMRead            = "dm_read"
+	OpDMRead           = "dm_read"
 	// OpDMDelivered tells a DM's sender how far the other participant has received it.
-	OpDMDelivered       = "dm_delivered"
-	OpDMSettingsUpdate  = "dm_settings_update"
-	OpDMRequestAccept      = "dm_request_accept"
-	OpDMRequestDecline     = "dm_request_decline"
+	OpDMDelivered           = "dm_delivered"
+	OpDMSettingsUpdate      = "dm_settings_update"
+	OpDMRequestAccept       = "dm_request_accept"
+	OpDMRequestDecline      = "dm_request_decline"
 	OpDMChannelStatusChange = "dm_channel_status_change"
 
 	// Block operations
@@ -93,16 +93,16 @@ const (
 	OpUserUnblock = "user_unblock"
 
 	// Voice operations
-	OpVoiceStateUpdate            = "voice_state_update"
-	OpVoiceStatesSync             = "voice_states_sync"
-	OpVoiceServerStatesSync       = "voice_server_states_sync"  // replaces one server's voice states (visibility changed)
-	OpVoiceChannelTimerStart      = "voice_channel_timer_start" // first user joined → call started
-	OpVoiceChannelTimerStop       = "voice_channel_timer_stop"  // last user left → call ended
-	OpVoiceMessageCreate          = "voice_message_create"      // ephemeral voice chat message sent
-	OpVoiceReactionUpdate         = "voice_reaction_update"
-	OpVoiceMessageUpdate          = "voice_message_update"      // ephemeral voice chat message edited
-	OpVoiceMessageDelete          = "voice_message_delete"      // ephemeral voice chat message deleted
-	OpScreenShareViewerUpdate     = "screen_share_viewer_update"
+	OpVoiceStateUpdate        = "voice_state_update"
+	OpVoiceStatesSync         = "voice_states_sync"
+	OpVoiceServerStatesSync   = "voice_server_states_sync"  // replaces one server's voice states (visibility changed)
+	OpVoiceChannelTimerStart  = "voice_channel_timer_start" // first user joined → call started
+	OpVoiceChannelTimerStop   = "voice_channel_timer_stop"  // last user left → call ended
+	OpVoiceMessageCreate      = "voice_message_create"      // ephemeral voice chat message sent
+	OpVoiceReactionUpdate     = "voice_reaction_update"
+	OpVoiceMessageUpdate      = "voice_message_update" // ephemeral voice chat message edited
+	OpVoiceMessageDelete      = "voice_message_delete" // ephemeral voice chat message deleted
+	OpScreenShareViewerUpdate = "screen_share_viewer_update"
 
 	// Friend operations
 	OpFriendRequestCreate  = "friend_request_create"
@@ -117,10 +117,10 @@ const (
 	OpVoiceLeave            = "voice_leave"
 	OpVoiceStateUpdateReq   = "voice_state_update_request"
 	OpVoiceAdminStateUpdate = "voice_admin_state_update"
-	OpVoiceMoveUser        = "voice_move_user"
-	OpVoiceDisconnectUser  = "voice_disconnect_user"
-	OpScreenShareWatch     = "screen_share_watch"
-	OpVoiceActivity        = "voice_activity" // client reports mouse/keyboard/VAD/screen share activity
+	OpVoiceMoveUser         = "voice_move_user"
+	OpVoiceDisconnectUser   = "voice_disconnect_user"
+	OpScreenShareWatch      = "screen_share_watch"
+	OpVoiceActivity         = "voice_activity" // client reports mouse/keyboard/VAD/screen share activity
 )
 
 // Server -> Client voice moderation
@@ -135,20 +135,18 @@ const (
 	OpVoiceJoined = "voice_joined"
 )
 
-// P2P Call signaling flow:
+// Direct call lifecycle. The existing wire names are stable across media transports.
 // 1. Caller: p2p_call_initiate -> Server validate -> Receiver: p2p_call_initiate
 // 2. Receiver: p2p_call_accept -> Server update -> Caller: p2p_call_accept
-// 3. WebRTC negotiation: p2p_signal relay (SDP offer/answer/ICE candidates)
+// 3. Both owners request a LiveKit room grant via HTTP.
 // 4. Either: p2p_call_end -> Server cleanup -> Other: p2p_call_end
 const (
 	OpP2PCallInitiate = "p2p_call_initiate"
 	OpP2PCallAccept   = "p2p_call_accept"
 	OpP2PCallDecline  = "p2p_call_decline"
 	OpP2PCallEnd      = "p2p_call_end"
-	OpP2PSignal       = "p2p_signal"
 	OpP2PCallBusy     = "p2p_call_busy"
-	// OpP2PCallResume — the client reconnected and is still in the call. Media is peer-to-peer, so
-	// the socket dying was a blip, not a hang-up. Rebinds the call to the new connection.
+	// OpP2PCallResume rebinds call control when the LiveKit room survives a socket loss.
 	OpP2PCallResume = "p2p_call_resume"
 	// OpP2PCallAdopt — a reloaded iOS page takes over the call the page before it ran, whose
 	// native media never stopped; OpP2PCallAdopted hands it the call when it may.
@@ -202,15 +200,15 @@ const (
 type ReadyData struct {
 	// SessionID identifies THIS connection among the user's other devices. Echoed back in
 	// events that only one device may act on (see p2p_call_accept's accepted_by).
-	SessionID       string            `json:"session_id"`
-	OnlineUserIDs   []string          `json:"online_user_ids"`
+	SessionID     string   `json:"session_id"`
+	OnlineUserIDs []string `json:"online_user_ids"`
 	// The sidebar list verbatim. It used to be a parallel ReadyServerItem struct carrying only
 	// id/name/icon_url, which silently dropped `verified` and `e2ee_enabled` — and ready is the only
 	// path that populates this list on the client, so both were always missing.
 	Servers         []models.ServerListItem `json:"servers"`
-	MutedServerIDs  []string          `json:"muted_server_ids"`
-	MutedChannelIDs []string          `json:"muted_channel_ids"`
-	PrefStatus      string            `json:"pref_status"`
+	MutedServerIDs  []string                `json:"muted_server_ids"`
+	MutedChannelIDs []string                `json:"muted_channel_ids"`
+	PrefStatus      string                  `json:"pref_status"`
 	// VoiceOwnership: this server binds a call to the app that joined it (voice_join intent, scoped
 	// and replayable leaves, /api/voice/self). A client only relies on those when this is set.
 	VoiceOwnership bool `json:"voice_ownership"`
@@ -285,8 +283,8 @@ type VoiceJoinedData struct {
 
 // VoiceStateUpdateRequestData — nil pointer = no change (partial update).
 type VoiceStateUpdateRequestData struct {
-	IsMuted    *bool `json:"is_muted,omitempty"`
-	IsDeafened *bool `json:"is_deafened,omitempty"`
+	IsMuted     *bool `json:"is_muted,omitempty"`
+	IsDeafened  *bool `json:"is_deafened,omitempty"`
 	IsStreaming *bool `json:"is_streaming,omitempty"`
 	// Camera presence is scoped to the owning app's current channel join.
 	IsCameraOn *bool  `json:"is_camera_on,omitempty"`
@@ -423,7 +421,7 @@ type ScreenShareViewerUpdateData struct {
 	ChannelID      string `json:"channel_id"`
 	ViewerCount    int    `json:"viewer_count"`
 	ViewerUserID   string `json:"viewer_user_id"` // who joined/left
-	Action         string `json:"action"`          // "join" or "leave"
+	Action         string `json:"action"`         // "join" or "leave"
 }
 
 // VoiceAFKKickData — sent to user before AFK disconnect.
@@ -470,14 +468,6 @@ type P2PCallAdoptData struct {
 type P2PCallErrorData struct {
 	ReceiverID string `json:"receiver_id"`
 	Reason     string `json:"reason"`
-}
-
-// P2PSignalData carries WebRTC SDP/ICE data. Server relays without inspecting.
-type P2PSignalData struct {
-	CallID    string `json:"call_id"`
-	Type      string `json:"type"`                // "offer", "answer", "ice-candidate", "ice-restart", "video-on", "video-off", "video-query"
-	SDP       string `json:"sdp,omitempty"`
-	Candidate any    `json:"candidate,omitempty"`
 }
 
 // P2PCallEndData — hang-up. CallID is optional: an old client sends none, and the server then

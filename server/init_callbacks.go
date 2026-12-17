@@ -242,11 +242,6 @@ func registerHubCallbacks(
 			log.Printf("[p2p] adopt error user=%s call=%s: %v", userID, data.CallID, err)
 		}
 	})
-	hub.OnP2PSignal(func(senderID, senderSessionID string, data ws.P2PSignalData) {
-		if err := p2pCallService.RelaySignal(senderID, senderSessionID, data.CallID, data); err != nil {
-			log.Printf("[p2p] signal relay error sender=%s call=%s: %v", senderID, data.CallID, err)
-		}
-	})
 
 	// ─── Channel Typing Callback ───
 	// Only from someone who can post in the channel; to its online readers (ViewChannel +

@@ -38,9 +38,7 @@ func callExists(s *p2pCallService, callID string) bool {
 	return ok
 }
 
-// The regression this phase exists for. WebRTC media is peer-to-peer and never stopped; the
-// WebSocket only carries signalling. Tearing the call down the instant that socket blips hangs up
-// a call whose audio is still flowing.
+// Losing the control socket must not hang up a healthy LiveKit room.
 func TestActiveCall_SurvivesAReconnectWithinTheGraceWindow(t *testing.T) {
 	svc, hub := activeCallService(time.Hour)
 
@@ -130,28 +128,6 @@ func TestGraceTimer_AStaleFiringDoesNotEndAReclaimedCall(t *testing.T) {
 	}
 	if n := len(hub.eventsFor("caller", ws.OpP2PCallEnd)); n != 0 {
 		t.Errorf("the stale timer told the other party the call ended (%d events)", n)
-	}
-}
-
-// The rebind is not bookkeeping: RelaySignal rejects a sender session that owns nothing, and the
-// session id changes on every reconnect. Without it the ICE restart that recovers the media after
-// the blip is refused as coming from a stranger.
-func TestResume_LetsTheNewSessionSignalAgain(t *testing.T) {
-	svc, _ := activeCallService(time.Hour)
-
-	svc.HandleSessionDisconnect("rcv", "rcv-sess", false)
-
-	err := svc.RelaySignal("rcv", "rcv-sess-2", "x", ws.P2PSignalData{Type: "ice-restart"})
-	if !errors.Is(err, pkg.ErrForbidden) && !errors.Is(err, pkg.ErrBadRequest) {
-		t.Fatalf("a signal from an unclaimed session was accepted (err=%v)", err)
-	}
-
-	if err := svc.ResumeCall("rcv", "rcv-sess-2", "", "x"); err != nil {
-		t.Fatalf("ResumeCall: %v", err)
-	}
-
-	if err := svc.RelaySignal("rcv", "rcv-sess-2", "x", ws.P2PSignalData{Type: "ice-restart"}); err != nil {
-		t.Errorf("the reconnected session still cannot signal: %v — the ICE restart would be refused", err)
 	}
 }
 
@@ -261,7 +237,7 @@ func TestGrace_BothDropAndBothReturn(t *testing.T) {
 }
 
 // The caller's phone moves from Wi-Fi to cellular while the call rings. The old socket is not
-// noticed dead yet when the receiver answers, so the caller's offer arrives on the new one.
+// still alive when the receiver answers. Ownership must stay on the replacement socket.
 func TestRingingCaller_ReclaimsTheCallOnANewConnection(t *testing.T) {
 	svc, _ := activeCallService(time.Hour)
 	svc.activeCalls["x"].Status = models.P2PCallStatusRinging
@@ -276,9 +252,8 @@ func TestRingingCaller_ReclaimsTheCallOnANewConnection(t *testing.T) {
 	if err := svc.AcceptCall("rcv", "rcv-sess", "", "rcv-dev", "x"); err != nil {
 		t.Fatalf("AcceptCall: %v", err)
 	}
-	offer := ws.P2PSignalData{CallID: "x", Type: "offer", SDP: "o"}
-	if err := svc.RelaySignal("caller", "caller-sess-2", "x", offer); err != nil {
-		t.Errorf("the caller's offer from its new connection was refused: %v", err)
+	if got := svc.activeCalls["x"].CallerSessionID; got != "caller-sess-2" {
+		t.Fatalf("accept changed caller ownership to %q", got)
 	}
 }
 
@@ -535,7 +510,7 @@ func TestReplayedTeardownOfAnEndedCallIsSettled(t *testing.T) {
 }
 
 // The caller cancelled in the instant the answer landed. Refusing the decline left the call up
-// with the caller gone and the receiver waiting on an offer for a minute.
+// with the caller gone and the receiver waiting alone in the room.
 func TestCallerCancellingAnAnsweredCallHangsUp(t *testing.T) {
 	svc, hub := activeCallService(time.Hour)
 

@@ -1,25 +1,24 @@
 /**
  * A call belongs to two CONNECTIONS, not two users. The user's phone, desktop and tablet all
  * hold a socket and all receive every event for the call — so every handler has to work out
- * whether the event is about THIS device or a sibling. Getting that wrong is not cosmetic: the
- * losing device opens a microphone and answers the caller's offer alongside the one that really
- * answered. None of this had a test.
+ * whether the event belongs to THIS device before opening its microphone.
  */
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 
-vi.mock("../native/nativeP2PCall", () => ({
-  NativeP2PCall: { discardOrphanedCall: vi.fn(async () => ({ discarded: true })) },
-  // The browser: calls run in the page.
-  usesNativeCallMedia: () => false,
+vi.mock("../utils/nativePlugins", async (original) => ({
+  ...await original<typeof import("../utils/nativePlugins")>(),
+  NativeVoice: { discardOrphanedCall: vi.fn(async () => {}) },
 }));
-vi.mock("../api/calls", () => ({ fetchIceServers: vi.fn(), fetchIceServersForRecovery: vi.fn() }));
+vi.mock("../api/voice", () => ({
+  getCallToken: vi.fn(async () => ({ success: true, data: { token: "call", url: "wss://example.invalid" } })),
+}));
 vi.mock("../i18n", () => ({ default: { t: (k: string) => k } }));
 
 const addToast = vi.fn();
 vi.mock("./toastStore", () => ({ useToastStore: { getState: () => ({ addToast }) } }));
 
 const dismissIncomingCallUI = vi.fn();
-vi.mock("../native/p2pCall", () => ({
+vi.mock("../native/callNotifications", () => ({
   dismissIncomingCallUI: (id: string, reason?: string) => dismissIncomingCallUI(id, reason),
   presentIncomingCallUI: vi.fn(),
 }));
@@ -58,9 +57,6 @@ function reset(sessionId: string | null = THIS_DEVICE) {
   useP2PCallStore.setState({
     activeCall: null,
     incomingCall: null,
-    localStream: null,
-    remoteStream: null,
-    engine: null,
     _durationInterval: null,
     _acceptSentFor: null,
     _localEnd: null,
@@ -84,8 +80,7 @@ describe("handleCallAccept — exactly one device may answer", () => {
     expect(useP2PCallStore.getState().incomingCall).toBeNull();
   });
 
-  // The bug this exists for: the sibling fell through, flipped to active, opened a microphone,
-  // and answered the caller's offer alongside the device the user actually picked up on.
+  // Sibling devices must stay out of the room and keep their microphones closed.
   it("tears down the sibling devices that did not answer", () => {
     useP2PCallStore.setState({ activeCall: call(), incomingCall: call() });
 
@@ -183,9 +178,7 @@ describe("handleCallDecline — declining on one device is not a rejection to yo
   });
 });
 
-// REVIEW-02 #5: the socket carrying the call died and this one replaced it. Media is peer-to-peer
-// and never stopped — but the server scheduled a teardown when the old socket closed, and it
-// identifies the call by SESSION, which just changed. Claim it back, or it is hung up under us.
+// Media can survive a lost control socket. Reclaim the call before the grace period expires.
 describe("resumeCallAfterReconnect", () => {
   const sent: { op: string; data?: unknown }[] = [];
 
@@ -471,11 +464,8 @@ describe("taking over a call a previous page ran", () => {
     expect(s.isMuted).toBe(true);
     expect(s.isDeafened).toBe(true);
     expect(s.isVideoOn).toBe(true);
-    expect(s.cameraFacing).toBe("back");
-    expect(s.remoteVolume).toBe(150);
     expect(s.callDuration).toBeGreaterThanOrEqual(89);
-    expect(s._adopted).toEqual({ callId: "call-1", inCallKit: true });
-    expect(sent).toContainEqual({ op: "p2p_signal", data: { call_id: "call-1", type: "video-query" } });
+    expect(s._adopted).toEqual({ callId: "call-1", inCallKit: true, instanceId: "old-page" });
   });
 
   it.each([
@@ -507,14 +497,13 @@ describe("taking over a call a previous page ran", () => {
     expect(sent).toContainEqual({ op: "p2p_call_end", data: { call_id: "call-1", instance_id: "old-page" } });
   });
 
-  // This page connected before it knew about the call, so the server has already released it.
-  it("gives the call up at once when the page connected without claiming it", () => {
+  it("claims a native call even when the page has already connected", () => {
     useP2PCallStore.setState({ _sessionId: "already-connected" });
 
     useP2PCallStore.getState().holdAdoptableCall(candidate);
 
-    expect(useP2PCallStore.getState()._adoptCandidate).toBeNull();
-    expect(sent).toContainEqual({ op: "p2p_call_end", data: { call_id: "call-1", instance_id: "old-page" } });
+    expect(useP2PCallStore.getState()._adoptCandidate).toEqual(candidate);
+    expect(sent).toContainEqual({ op: "p2p_call_adopt", data: { call_id: "call-1", instance_id: "old-page" } });
   });
 });
 

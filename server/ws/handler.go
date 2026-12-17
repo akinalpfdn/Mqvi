@@ -385,7 +385,6 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 		done:          make(chan struct{}),
 		prefStatus:    prefStatus,
 		eventLimiter:  ratelimit.NewTokenBucket(eventBurst, eventRefillPerSec),
-		signalLimiter: ratelimit.NewTokenBucket(signalBurst, signalRefillPerSec),
 	}
 	h.hub.SetUserInfo(claims.UserID, username, displayName, avatarURL)
 

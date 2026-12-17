@@ -75,3 +75,25 @@ func TestParseTrustedProxies_RefusesAnEntryItCannotParse(t *testing.T) {
 		}
 	}
 }
+
+func TestCallGraceDuration(t *testing.T) {
+	for _, tt := range []struct {
+		name, current, previous string
+		want                    time.Duration
+		wantErr                 bool
+	}{
+		{"default", "", "", 20 * time.Second, false},
+		{"existing installation", "", "8s", 8 * time.Second, false},
+		{"explicit zero overrides previous setting", "0", "8s", 0, false},
+		{"reject invalid override", "invalid", "8s", 0, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MQVI_CALL_GRACE", tt.current)
+			t.Setenv("MQVI_P2P_CALL_GRACE", tt.previous)
+			got, err := callGraceDuration()
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Fatalf("got %v, %v, want %v, error %t", got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}

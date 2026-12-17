@@ -17,7 +17,7 @@ import { App } from "@capacitor/app";
 
 import { getCapacitorPlatform } from "../utils/constants";
 import { syncVoipToken } from "../utils/pushToken";
-import { P2PCall } from "../native/p2pCall";
+import { P2PCall } from "../native/callNotifications";
 import { useP2PCallStore } from "../stores/p2pCallStore";
 import { useAuthStore } from "../stores/authStore";
 
@@ -76,10 +76,9 @@ export function useCallKit(): void {
         await App.addListener("appStateChange", ({ isActive }) => {
           if (!isActive) return;
           void P2PCall.getVoipToken().then(({ token: t }) => void syncVoipToken(t));
-          // The page was suspended; the native side may have ended the call meanwhile, and a
-          // short absence brings no reconnect to resync on.
-          const { activeCall, engine } = useP2PCallStore.getState();
-          if (activeCall?.status === "active") engine?.resync();
+          // A native hangup can outlive a suspended page without a socket reconnect.
+          const { activeCall, _sendWS } = useP2PCallStore.getState();
+          if (activeCall?.status === "active") _sendWS?.("p2p_call_resume", { call_id: activeCall.id });
         }),
       );
       handles.push(

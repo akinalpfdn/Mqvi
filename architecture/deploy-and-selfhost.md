@@ -33,7 +33,7 @@ Flags: `--domain`, `--port` (default 9090), `--no-tls`, `--existing-caddy`, `-y/
 7. Installs/configures **Caddy** for automatic Let's Encrypt; falls back to **sslip.io** when no
    domain is given; detects an existing Caddy and prints a snippet instead.
 8. Opens firewall ports (UFW / firewalld).
-9. Optionally fetches `coturn-setup.sh` for the P2P TURN relay.
+9. Configures explicit room creation for LiveKit voice channels and DM calls on fresh installs.
 
 **Re-running is safe** — an existing `.env` and `livekit.yaml` are preserved, and only missing
 antivirus keys are back-filled via `ensure_env_value`.

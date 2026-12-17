@@ -490,14 +490,14 @@ export type FriendRequestsResponse = {
 };
 
 // ──────────────────────────────────
-// P2P Call (WebRTC)
+// DM call lifecycle (wire names retained for compatibility)
 // ──────────────────────────────────
 
 export type P2PCallType = "voice" | "video";
 
 export type P2PCallStatus = "ringing" | "active" | "ended";
 
-/** P2P call with both caller and receiver info. */
+/** DM call with both caller and receiver info. */
 export type P2PCall = {
   id: string;
   caller_id: string;
@@ -527,25 +527,6 @@ export type P2PCall = {
   accepted_at?: string;
 };
 
-/**
- * WebRTC signaling data (SDP offer/answer or ICE candidate).
- * Server relays this directly to the peer without inspecting contents.
- */
-export type P2PSignalPayload = {
-  call_id: string;
-  /** video-on/off: the sender's picture state, which its track cannot convey. Relayed opaquely. */
-  type:
-    | "offer"
-    | "answer"
-    | "ice-candidate"
-    | "ice-restart"
-    | "video-on"
-    | "video-off"
-    /** Asks the peer to announce its picture again, after an outage that may have lost it. */
-    | "video-query";
-  sdp?: string;
-  candidate?: RTCIceCandidateInit;
-};
 
 // ──────────────────────────────────
 // Platform Admin

@@ -186,7 +186,7 @@ it("minimizes and restores only the current call, returning to the same chat aft
   const endCall = vi.fn();
   useUIStore.setState({ ...useUIStore.getInitialState(), singleConversation: true });
   useUIStore.getState().openTab("d", "dm", "Friend");
-  useP2PCallStore.setState({ activeCall: null, mediaStatus: null, startWebRTC: start, endCall });
+  useP2PCallStore.setState({ activeCall: null, mediaStatus: null, joinCallRoom: start, endCall });
   const panel = () => {
     const ui = useUIStore.getState();
     return ui.panels[ui.activePanelId];

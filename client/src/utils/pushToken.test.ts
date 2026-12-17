@@ -24,7 +24,7 @@ vi.mock("./constants", () => ({
   getCapacitorPlatform: () => platform.current,
 }));
 
-vi.mock("../native/p2pCall", () => ({ P2PCall: { bindRing } }));
+vi.mock("../native/callNotifications", () => ({ P2PCall: { bindRing } }));
 
 import { syncPushToken, syncVoipToken, clearCachedPushToken, reassertPushTokens } from "./pushToken";
 

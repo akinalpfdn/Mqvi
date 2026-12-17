@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { findAdoptableNativeCall } from "../../native/nativeP2PCall";
+import { findAdoptableNativeCall } from "../../native/callRoom";
 import { useAuthStore } from "../../stores/authStore";
 import { keepAliveMsOf, useP2PCallStore } from "../../stores/p2pCallStore";
 import { useVoiceStore } from "../../stores/voiceStore";

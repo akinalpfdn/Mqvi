@@ -3033,10 +3033,8 @@ dialog.desktop-update {
    is gone and it cannot be entered without a user gesture. A fixed, full-viewport box does the
    same job. The rotation is the part that needs native help (OrientationPlugin).
    No safe-area padding: the picture is meant to reach the edges — that is the whole point. */
-.screen-share-panel.cinema,
-.p2p-media-area.cinema { position:fixed;inset:0;z-index:200;width:100vw;height:100vh;max-width:none;max-height:none;border:none;border-radius:0;background:#000; }
-.screen-share-panel.cinema video,
-.p2p-media-area.cinema video { width:100%;height:100%;object-fit:contain; }
+.screen-share-panel.cinema { position:fixed;inset:0;z-index:200;width:100vw;height:100vh;max-width:none;max-height:none;border:none;border-radius:0;background:#000; }
+.screen-share-panel.cinema video { width:100%;height:100%;object-fit:contain; }
 
 .cinema-btn { width:40px;height:40px;border:none;border-radius:8px;background:rgba(0,0,0,0.55);color:var(--on-media);display:flex;align-items:center;justify-content:center;cursor:pointer;pointer-events:auto;flex-shrink:0;transition:background .15s; }
 .cinema-btn:active { background:rgba(0,0,0,0.8); }
@@ -3045,20 +3043,13 @@ dialog.desktop-update {
    calculated. Offsetting one by the other's height would hold only until a button changed
    size — or until a device we do not own measured it differently. */
 .media-controls { position:absolute;display:flex;flex-direction:column;gap:8px;pointer-events:auto;z-index:12; }
-/* In a call the fullscreen button is top-right, so cinema goes UNDER it. On a shared screen it
-   sits in the bottom corner, where "under" is off the panel — column-reverse keeps fullscreen
-   nearest the corner and puts cinema above it. */
-.p2p-media-area .media-controls { top:8px;right:8px; }
 .screen-share-panel .media-controls { bottom:8px;right:8px;flex-direction:column-reverse; }
 /* In cinema this button is the way back out, and the overlay it lives in is opened by hover.
    Leaving that to a hover would strand the phone sideways with nothing to press. */
-.p2p-media-area.cinema .p2p-stream-overlay,
 .screen-share-panel.cinema .screen-share-panel-overlay { opacity:1; }
-.p2p-media-area.cinema .media-controls,
 .screen-share-panel.cinema .media-controls { top:calc(12px + var(--safe-area-inset-top));right:calc(12px + var(--safe-area-inset-right));bottom:auto;flex-direction:column; }
 /* Touch has no hover, so the stream controls (fullscreen + rotate) must stay visible. */
 @media (pointer: coarse) {
-  .p2p-stream-overlay,
   .screen-share-panel-overlay { opacity:1; }
 }
 .screen-share-panel video { width:100%;height:100%;object-fit:contain; }
@@ -3670,30 +3661,7 @@ dialog.desktop-update {
 .p2p-ring-anim { position:absolute;inset:-12px;border-radius:50%;border:2px solid var(--primary);animation:ring 2s ease-in-out infinite; }
 .p2p-status-text { font-size:16px;color:var(--t1); }
 
-/* Active state — media area */
-.p2p-active { gap:12px; }
-.p2p-media-area { position:relative;flex:1;width:100%;min-height:0;display:flex;align-items:center;justify-content:center;border-radius:12px;overflow:hidden; }
 .p2p-avatar-large { display:flex;align-items:center;justify-content:center; }
-.p2p-remote-video { width:100%;height:100%;object-fit:contain;background:var(--bg-0); }
-.p2p-native-surface { position:absolute;inset:0;background:var(--bg-0); }
-.p2p-stream-overlay { position:absolute;inset:0;opacity:0;transition:opacity .2s;pointer-events:none;z-index:2; }
-.p2p-media-area:hover .p2p-stream-overlay { opacity:1; }
-/* Positioned by .media-controls, not by itself — see the flex stack. */
-.p2p-stream-btn { width:32px;height:32px;border:none;border-radius:6px;background:rgba(0,0,0,0.6);color:var(--on-media);cursor:pointer;display:flex;align-items:center;justify-content:center;pointer-events:auto;transition:background .15s,color .15s; }
-.p2p-stream-btn:hover { background:var(--bg-h);color:var(--t0); }
-.p2p-stream-btn svg { width:16px;height:16px; }
-.p2p-local-video-wrap { position:absolute;right:12px;bottom:12px;z-index:3;cursor:grab;touch-action:none;user-select:none;transition:box-shadow .15s; }
-.p2p-local-video-wrap.dragging { cursor:grabbing;box-shadow:0 4px 20px rgba(0,0,0,.4); }
-.p2p-local-video-wrap.swappable { cursor:pointer; }
-.p2p-local-video-wrap.swappable.dragging { cursor:grabbing; }
-/* --pip-aspect is set from the feed's own shape when the picture is drawn natively, where this
-   element carries no source to be measured. With a stream it stays auto: the video sizes itself. */
-.p2p-local-video-wrap video { display:block;width:auto;height:120px;max-width:45vw;aspect-ratio:var(--pip-aspect,auto);object-fit:contain;background:var(--bg-0);border-radius:8px;border:2px solid var(--b2); }
-@media (orientation:portrait) { .p2p-local-video-wrap video { height:160px; } }
-
-/* Duration */
-.p2p-duration { font-size:14px;font-weight:600;color:var(--t1);font-family:var(--f-m);letter-spacing:0.05em; }
-
 /* Controls bar */
 .p2p-controls { display:flex;align-items:center;gap:12px;padding:8px 0; }
 .p2p-ctrl-btn { width:44px;height:44px;border-radius:50%;border:none;background:var(--bg-4);color:var(--t0);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s,color .15s,transform .1s; }

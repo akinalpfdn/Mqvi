@@ -28,7 +28,7 @@ const VoiceCallService = registerPlugin<VoiceCallServicePlugin>("VoiceCallServic
  * - Android: starts a foreground service with persistent notification.
  * - Web/Electron: no-op.
  */
-// Channel voice and P2P calls share the one mic foreground service. Track which subsystems hold
+// Channel voice and DM calls share the one mic foreground service. Track which subsystems hold
 // it by name rather than a count: Set add/delete are idempotent, so a duplicate start, or a stop
 // from a subsystem that never started it (channel voice's leave runs unconditionally), is a
 // harmless no-op — it can't leak the service or tear it out from under the other subsystem.
@@ -50,7 +50,7 @@ export async function startVoiceCallService(holder: VoiceServiceHolder = "voice"
 
 /**
  * Stop background voice call mode.
- * Called when the user leaves a voice channel or a P2P call ends.
+ * Called when the user leaves a voice channel or a DM call ends.
  */
 export async function stopVoiceCallService(holder: VoiceServiceHolder = "voice"): Promise<void> {
   if (!isCapacitor()) return;
@@ -188,7 +188,7 @@ export type NativeCameraState = {
 };
 
 interface NativeVoicePluginInterface {
-  adoptableCall(opts: { server: string; instanceId: string }): Promise<import("../native/nativeP2PCall").AdoptableCall | { callId?: undefined }>;
+  adoptableCall(opts: { server: string; instanceId: string }): Promise<import("../native/callRoom").AdoptableCall | { callId?: undefined }>;
   discardOrphanedCall(opts: { callId: string; instanceId?: string }): Promise<void>;
   getCameraState(): Promise<NativeCameraState | { generation?: undefined }>;
   changeCamera(opts: { generation: number; enabled: boolean; flip?: boolean }): Promise<void>;

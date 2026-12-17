@@ -70,7 +70,7 @@ type P2PCallBroadcast struct {
 
 	// InitiatedBy names the caller's connection that placed the call. Sent ONLY to the caller's
 	// own sessions: the others must recognise the outgoing call as not theirs and ignore it,
-	// instead of opening a microphone and negotiating a second, competing WebRTC session.
+	// instead of opening a microphone and trying to join the room too.
 	// Empty on the receiver's copy, and on any event from a server that predates this.
 	InitiatedBy string `json:"initiated_by,omitempty"`
 	// InitiatedByInstance names the running app that dialled. Unlike the session it survives a
@@ -84,14 +84,6 @@ type P2PCallBroadcast struct {
 	// fields) a native call engine posts /alive while its page may be frozen. Empty when the
 	// server ends a call at once on a dead socket.
 	KeepAliveMs string `json:"keep_alive_ms,omitempty"`
-}
-
-// P2PSignalPayload — WebRTC signaling data (SDP offer/answer or ICE candidate).
-type P2PSignalPayload struct {
-	CallID    string `json:"call_id"`
-	Type      string `json:"type"` // "offer", "answer", "ice-candidate"
-	SDP       string `json:"sdp,omitempty"`
-	Candidate any    `json:"candidate,omitempty"` // RTCIceCandidateInit
 }
 
 // CallMediaToken contains no channel passphrase or channel move capability.

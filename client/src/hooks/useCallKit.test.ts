@@ -20,7 +20,7 @@ const { endCall, setMuted, getVoipToken, addListener, nativeListeners } = vi.hoi
   };
 });
 
-vi.mock("../native/p2pCall", () => ({
+vi.mock("../native/callNotifications", () => ({
   P2PCall: { endCall, setMuted, getVoipToken, addListener },
   dismissIncomingCallUI: vi.fn(),
 }));
@@ -294,16 +294,16 @@ describe("useCallKit — dismissing the system call screen", () => {
 
 describe("useCallKit — coming back from the background", () => {
   // The page was suspended; the native call may have ended meanwhile, with no reconnect to notice.
-  it("should have the engine check the call when the app returns", async () => {
-    const resync = vi.fn();
+  it("should check the call with the server when the app returns", async () => {
+    const send = vi.fn();
     renderHook(() => useCallKit());
     await waitFor(() => expect(appListeners.appStateChange).toBeDefined());
-    useP2PCallStore.setState({ activeCall: { ...ringingCall(), status: "active" }, engine: { resync } as never });
+    useP2PCallStore.setState({ activeCall: { ...ringingCall(), status: "active" }, _sendWS: send });
 
     appListeners.appStateChange({ isActive: true });
 
-    expect(resync).toHaveBeenCalledTimes(1);
-    useP2PCallStore.setState({ engine: null });
+    expect(send).toHaveBeenCalledWith("p2p_call_resume", { call_id: CALL_ID });
+    useP2PCallStore.setState({ _sendWS: null });
   });
 });
 

@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
-import { silenceAndroidCallRing } from "../../native/p2pCall";
+import { silenceAndroidCallRing } from "../../native/callNotifications";
 import { getCapacitorPlatform } from "../../utils/constants";
 import Avatar from "../shared/Avatar";
 import { OWN_SCREEN_WAIT_MS, showsOwnIncomingScreen } from "./ownIncomingScreen";

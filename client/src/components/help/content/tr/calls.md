@@ -1,6 +1,6 @@
 # Sesli & görüntülü aramalar
 
-Bir arkadaşını doğrudan ara — sunucuya ya da kanala gerek yok.
+Ses kanalına katılmadan arkadaşını ara.
 
 ## Arama başlat
 
@@ -22,4 +22,4 @@ Bir **DM**'den ya da bir arkadaşın **profilinden** **sesli arama** veya **gör
 
 ## Perde arkasında
 
-Aramalar en iyi kalite için **doğrudan seninle arkadaşın arasında** (eşler arası) bağlanır. Doğrudan bağlantı mümkün değilse, arama yine de gerçekleşsin diye bir aktarıcıya geri düşerler — ve kısa bir ağ kesintisinin ardından kendiliğinden toparlanırlar.
+DM aramalarında ses, görüntü ve ekran paylaşımı **LiveKit** üzerinden iletilir. Bağlantın kısa süreliğine kesilirse uygulama otomatik olarak yeniden bağlanmayı dener.

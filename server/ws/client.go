@@ -14,12 +14,12 @@ import (
 const (
 	writeWait      = 10 * time.Second
 	pongWait       = 90 * time.Second // 3 missed heartbeats (30s × 3)
-	maxMessageSize = 32768            // 32KB — WebRTC SDP + E2EE base64 overhead
+	maxMessageSize = 32768            // 32KB — includes E2EE base64 overhead
 	sendBufferSize = 256
 
 	// eventQueueSize buffers inbound events for the per-connection ordered worker
 	// (eventPump). Sized like sendBufferSize and well above the inbound rate-limit
-	// burst (eventBurst + signalBurst), so under legitimate load it never fills; a
+	// burst (eventBurst), so under legitimate load it never fills; a
 	// full queue means the worker is wedged (a stuck handler) and the connection is
 	// dropped rather than blocking ReadPump.
 	eventQueueSize = 256
@@ -29,10 +29,8 @@ const (
 	// socket is a DB-amplification DoS. Limits are far above legitimate use (a human
 	// can't type/toggle 10×/sec), so they only bite floods. Heartbeat is exempt
 	// (throttling it would force disconnects).
-	eventBurst         = 20  // typing, presence, voice-state, calls: burst
-	eventRefillPerSec  = 10  // ...sustained
-	signalBurst        = 100 // p2p_signal: trickle-ICE bursts during call setup
-	signalRefillPerSec = 50  // ...sustained
+	eventBurst        = 20 // typing, presence, voice-state, calls: burst
+	eventRefillPerSec = 10 // ...sustained
 )
 
 // Client represents a single WebSocket connection.
@@ -93,10 +91,8 @@ type Client struct {
 	done      chan struct{}
 	closeOnce sync.Once
 
-	// Per-connection inbound rate limiters (see eventBurst/signalBurst). Signaling gets
-	// its own generous bucket so ICE bursts never starve, or get starved by, chat events.
-	eventLimiter  *ratelimit.TokenBucket
-	signalLimiter *ratelimit.TokenBucket
+	// Per-connection inbound rate limiter. Heartbeats stay exempt.
+	eventLimiter *ratelimit.TokenBucket
 
 	// serverIDs: servers this user belongs to. Populated from DB at connect,
 	// updated on join/leave. Used by BroadcastToServer for filtering.
@@ -182,7 +178,6 @@ func init() {
 		OpP2PCallEnd:            (*Client).handleP2PCallEnd,
 		OpP2PCallResume:         (*Client).handleP2PCallResume,
 		OpP2PCallAdopt:          (*Client).handleP2PCallAdopt,
-		OpP2PSignal:             (*Client).handleP2PSignal,
 	}
 }
 
@@ -255,14 +250,11 @@ func (c *Client) eventPump() {
 	}
 }
 
-// allowEvent applies the inbound rate limit for an op. Heartbeat is always allowed;
-// p2p_signal uses the generous signaling bucket; everything else uses the general bucket.
+// allowEvent applies the inbound rate limit to every op except heartbeat.
 func (c *Client) allowEvent(op string) bool {
 	switch op {
 	case OpHeartbeat:
 		return true
-	case OpP2PSignal:
-		return c.signalLimiter == nil || c.signalLimiter.Allow()
 	default:
 		return c.eventLimiter == nil || c.eventLimiter.Allow()
 	}
@@ -665,28 +657,6 @@ func (c *Client) handleP2PCallResume(event Event) {
 	}
 	if c.hub.onP2PCallResume != nil {
 		c.hub.onP2PCallResume(c.userID, c.sessionID, c.instanceID, data.CallID)
-	}
-}
-
-// handleP2PSignal relays WebRTC SDP/ICE data to the other peer.
-func (c *Client) handleP2PSignal(event Event) {
-	dataBytes, err := json.Marshal(event.Data)
-	if err != nil {
-		return
-	}
-
-	var data P2PSignalData
-	if err := json.Unmarshal(dataBytes, &data); err != nil {
-		return
-	}
-
-	if data.CallID == "" || data.Type == "" {
-		log.Printf("[ws] p2p_signal missing fields from user %s", c.userID)
-		return
-	}
-
-	if c.hub.onP2PSignal != nil {
-		c.hub.onP2PSignal(c.userID, c.sessionID, data)
 	}
 }
 

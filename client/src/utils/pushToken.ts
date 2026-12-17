@@ -3,7 +3,7 @@
  * re-asserted later, since one failed request used to leave a server unable to reach the device.
  */
 
-import { P2PCall } from "../native/p2pCall";
+import { P2PCall } from "../native/callNotifications";
 import { getAccessToken } from "../api/client";
 import { sessionClaims } from "./sessionClaims";
 import { registerPushToken, unregisterPushToken } from "../api/push";

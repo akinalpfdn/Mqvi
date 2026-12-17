@@ -23,11 +23,6 @@ export function isCapacitor(): boolean {
   return Capacitor.isNativePlatform();
 }
 
-/** All shipped platforms use the shared room path. Legacy engines retire at cutover. */
-export function usesCallRoom(): boolean {
-  return !isCapacitor() || ["android", "ios"].includes(getCapacitorPlatform());
-}
-
 /**
  * Returns the Capacitor platform: "ios", "android", or "web".
  */

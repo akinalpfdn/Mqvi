@@ -3,7 +3,7 @@ import UIKit
 
 /// Watched screen shares in native voice, drawn in the LiveKit SDK's views over the web view at the
 /// boxes the page lays out (client/src/hooks/useNativeScreenShareLayout.ts). Same layering as
-/// NativeCallVideo: over the page, with holes where the page draws over a share.
+/// the camera renderer: over the page, with holes where the page draws over a share.
 @MainActor
 final class NativeShareVideo {
     static let shared = NativeShareVideo()
