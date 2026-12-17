@@ -145,6 +145,22 @@ it("returns from a channel editor before leaving settings and keeps a rejected r
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("returns from custom colors to Appearance, with confirmation only for edits", async () => {
+  render(<><SettingsModal /><ConfirmDialog /></>);
+  open("appearance");
+  const edit = () => fireEvent.click(screen.getByRole("button", { name: /Custom theme/ }));
+  edit();
+  back();
+  expect(screen.getByText("Dark themes")).toBeInTheDocument();
+  edit();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "#A1" } });
+  back();
+  await act(async () => { fireEvent.click(screen.getByText("Discard")); });
+  expect(screen.getByText("Dark themes")).toBeInTheDocument();
+  back();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 it("updates language after saving and applies the selected theme in place", async () => {
   vi.spyOn(profileApi, "updateProfile").mockResolvedValue({ success: true, data: member });
   usePreferencesStore.setState({ set: vi.fn() });

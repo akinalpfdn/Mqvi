@@ -4,8 +4,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { isElectron, isCapacitor } from "../../utils/constants";
+import CustomThemeEditor from "./CustomThemeEditor";
 import WallpaperSettings from "./WallpaperSettings";
-import { DARK_THEMES, LIGHT_THEMES, THEMES, applySwatches } from "../../styles/themes";
+import { DARK_THEMES, LIGHT_THEMES, THEMES, applySwatches, customPalette, themeFromPreset, isLegacyTheme, DEFAULT_THEME } from "../../styles/themes";
 
 const themeGroups = [
   { label: "themeGroupDark", ids: DARK_THEMES },
@@ -22,7 +23,12 @@ function AppearanceSettings() {
   const setTransparentBackground = useSettingsStore((s) => s.setTransparentBackground);
   // Track initial value to detect change — restart needed in either direction
   const [initialTransparent] = useState(transparentBackground);
-  const legacy = !themeGroups.some(({ ids }) => ids.some((id) => id === themeId));
+  const [editing, setEditing] = useState(false);
+  const saved = useSettingsStore((s) => s.customTheme);
+  const active = themeId === "custom" || isLegacyTheme(themeId);
+  const canApply = saved && !active;
+  const start = saved ?? themeFromPreset(themeId === "custom" ? DEFAULT_THEME : themeId);
+  const preview = customPalette(start);
 
   return (
     <div>
@@ -73,8 +79,31 @@ function AppearanceSettings() {
       <h2 className="settings-section-title" style={{ marginTop: 24 }}>{t("themeTitle")}</h2>
       <p className="theme-section-desc">{t("themeDescription")}</p>
 
-      {legacy && <p className="theme-section-desc">{t("themeLegacy", { name: t(THEMES[themeId].nameKey) })}</p>}
-      {themeGroups.map(({ label, ids }) => (
+      {editing ? (
+        <CustomThemeEditor initial={start} onClose={() => setEditing(false)} />
+      ) : (
+        <div className="custom-theme-row">
+          <button type="button" className={`theme-card custom-theme-card${active ? " theme-card-active" : ""}`}
+            aria-pressed={active} onClick={() => canApply ? setTheme("custom") : setEditing(true)}>
+            <span className="theme-swatches" aria-hidden="true" ref={(node) => applySwatches(node, preview)}>
+              {preview.swatches.map((_, i) => <span key={i} className="theme-swatch" />)}
+            </span>
+            <span className="theme-card-name">{t("themeCustom")}</span>
+            <span className="theme-card-desc">
+              {isLegacyTheme(start.source) && preview === THEMES[start.source]
+                ? t("themeLegacy", { name: t(preview.nameKey) })
+                : t(canApply ? "themeCustomApply" : saved ? "themeCustomEdit" : "themeCustomCreate")}
+            </span>
+            {active ? <span className="theme-card-check" aria-hidden="true">&#10003;</span> : canApply ? null :
+              <span className="custom-theme-arrow" aria-hidden="true">›</span>}
+          </button>
+          {canApply && (
+            <button type="button" className="settings-btn settings-btn-secondary"
+              onClick={() => setEditing(true)}>{t("common:edit")}</button>
+          )}
+        </div>
+      )}
+      {!editing && themeGroups.map(({ label, ids }) => (
         <section key={label} aria-labelledby={label}>
           <h3 id={label} className="theme-group-title">{t(label)}</h3>
           <div className="theme-grid">

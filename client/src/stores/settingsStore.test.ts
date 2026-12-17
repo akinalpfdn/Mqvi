@@ -39,6 +39,7 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.restoreAllMocks();
   localStorage.removeItem("mqvi_theme");
+  localStorage.removeItem("mqvi_custom_theme");
   localStorage.removeItem("mqvi_wallpaper_enabled");
 });
 
@@ -85,4 +86,28 @@ it("uses Midnight Ink for a dark phone and tolerates unavailable storage", async
   expect(store.getState().themeId).toBe("midnight");
   store.getState().setTheme("lemonGrove");
   expect(store.getState().themeId).toBe("lemonGrove");
+});
+
+it.each(["android", "ios"])("restores synced custom colors and system chrome on %s after restart", async (platform) => {
+  const store = await boot(platform, false);
+  const { themeFromPreset } = await import("../styles/themes");
+  const custom = { ...themeFromPreset("mintLeaf"), primary: "#244CA1" };
+  store.getState().applyFromServer("custom", custom);
+  expect(device.status).toHaveBeenLastCalledWith({ style: "LIGHT" });
+  expect((await boot(platform, false)).getState().customTheme).toEqual(custom);
+  expect(document.documentElement.style.getPropertyValue("--primary")).toBe("#244CA1");
+  expect(device.sync).not.toHaveBeenCalled();
+  store.getState().applyFromServer("custom", { ...custom, base: "red" });
+  expect(store.getState().customTheme).toEqual(custom);
+  store.getState().applyFromServer("pineCoral", custom);
+  expect((await boot(platform, false)).getState().customTheme).toEqual(custom);
+  expect(document.documentElement.dataset.scheme).toBe("dark");
+});
+
+it("falls back on corrupt custom data without rendering an empty palette", async () => {
+  localStorage.setItem("mqvi_theme", "custom");
+  localStorage.setItem("mqvi_custom_theme", "{");
+  const store = await boot("ios", true);
+  expect(store.getState().themeId).toBe("porcelain");
+  expect(store.getState().customTheme).toBeNull();
 });

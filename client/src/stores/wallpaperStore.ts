@@ -1,11 +1,10 @@
 import { create } from "zustand";
 import { deleteWallpaper, uploadWallpaper } from "../api/profile";
 import i18n from "../i18n";
-import { themeScheme } from "../styles/themes";
 import { blurWallpaper, type WallpaperEffects } from "../utils/wallpaperBlur";
 import { cacheUploadedWallpaper, clearWallpaperCache, resolveWallpaper, wallpaperSource } from "../utils/wallpaperCache";
 import { useAuthStore } from "./authStore";
-import { useSettingsStore } from "./settingsStore";
+import { selectThemeScheme, useSettingsStore } from "./settingsStore";
 import { useToastStore } from "./toastStore";
 
 type Change = { type: "save"; file: File | null; effects: WallpaperEffects } | { type: "remove" };
@@ -47,7 +46,8 @@ export const useWallpaperStore = create<WallpaperState>((set, get) => ({
       }
 
       const { file, effects } = change;
-      const { wallpaperEffects: saved, themeId } = useSettingsStore.getState();
+      const settings = useSettingsStore.getState();
+      const saved = settings.wallpaperEffects;
       if (file) {
         // Prepare before uploading so a decode error cannot replace the original.
         const filtered = effects.blur ? await blurWallpaper(file, effects.blur) : null;
@@ -67,7 +67,7 @@ export const useWallpaperStore = create<WallpaperState>((set, get) => ({
         if (!settings.wallpaperEnabled) settings.setWallpaperEnabled(true);
       } else if (effects.blur && effects.blur !== saved.blur) {
         const photo = user.wallpaper_url ? wallpaperSource(user.id, user.wallpaper_url) : null;
-        await resolveWallpaper(photo, themeScheme(themeId), effects.blur);
+        await resolveWallpaper(photo, selectThemeScheme(settings), effects.blur);
         if (!current) return;
       }
       const changed = effects.blur !== saved.blur || effects.intensity !== saved.intensity;

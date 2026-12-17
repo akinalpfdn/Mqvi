@@ -4,7 +4,7 @@
 
 ## Temalar
 
-Bir dizi renk teması arasından seç — **Midnight**, **Velvet Night**, **Obsidian Rose**, **Deep Teal**, **Ocean**, **Ember** ve **Nordic Frost** gibi koyu seçenekler, bunların yanında bir de **Crisp Light** teması ve daha fazlası. Tüm uygulama anında yeniden renklenir.
+Açık veya koyu bir tema seç. Kendi renklerini belirlemek için **Özel tema** bölümünde bir başlangıç paleti seç. Renklerden birine dokunup renk seçiciyi kullan veya HEX kodu gir. Örnek sohbette sonucu gördükten sonra **Kaydet**’e dokun. Başka bir temaya geçtikten sonra kayıtlı renklerine dönmek için **Özel tema** kartına dokun. Bunu çevrimdışıyken de yapabilirsin. Renkleri değiştirmek için **Düzenle**’ye dokun.
 
 ![birkaç temayla birlikte tema seçici](assets/themes-appearance-1.png)
 

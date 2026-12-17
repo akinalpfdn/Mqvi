@@ -13,13 +13,22 @@ export const LIGHT_THEMES = [
 ] as const;
 
 // Old installations and synced accounts can still use their original palette.
-type LegacyThemeId = "ocean" | "ember" | "deepTeal" | "sageTerminal" | "slateOcean";
+const LEGACY_THEMES = ["ocean", "ember", "deepTeal", "sageTerminal", "slateOcean"] as const;
+type LegacyThemeId = typeof LEGACY_THEMES[number];
 export type ThemeId = typeof DARK_THEMES[number] | typeof LIGHT_THEMES[number] | LegacyThemeId;
 export type ThemeScheme = "dark" | "light";
 export const DEFAULT_THEME = DARK_THEMES[0];
 export const DEFAULT_LIGHT_THEME = LIGHT_THEMES[0];
 
-export function themeScheme(id: ThemeId): ThemeScheme {
+export type ThemeSelection = ThemeId | "custom";
+export type CustomTheme = PaletteSeed & { source: ThemeId; scheme: ThemeScheme };
+
+export function isLegacyTheme(id: ThemeSelection): id is LegacyThemeId {
+  return LEGACY_THEMES.some((old) => old === id);
+}
+
+export function themeScheme(id: ThemeSelection, custom?: CustomTheme | null): ThemeScheme {
+  if (id === "custom" && custom) return custom.scheme;
   return LIGHT_THEMES.some((light) => light === id) ? "light" : "dark";
 }
 
@@ -477,27 +486,35 @@ function rgb(hex: string) {
   return [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
 }
 
-// Keep the hover swatch measurable as well as the base swatch (82% primary, 18% text).
-function primaryHover(primary: string, text: string) {
-  const target = rgb(text);
-  return "#" + rgb(primary).map((value, i) =>
-    Math.round(value * 0.82 + target[i] * 0.18).toString(16).padStart(2, "0"),
+// Use the same sRGB swatch for rendering and contrast checks.
+function mixHex(a: string, b: string, percent: number) {
+  const target = rgb(b);
+  return "#" + rgb(a).map((value, i) =>
+    Math.round((value * percent + target[i] * (100 - percent)) / 100).toString(16).padStart(2, "0"),
   ).join("");
 }
 
-function foregroundOn(hex: string) {
+function mutedText(text: string, base: string) {
+  return mixHex(text, base, 74);
+}
+
+function luminance(hex: string) {
   const [r, g, b] = rgb(hex).map((value) => {
     const c = value / 255;
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   });
-  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  const blackContrast = (luminance + 0.05) / 0.05;
-  const whiteContrast = 1.05 / (luminance + 0.05);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function foregroundOn(hex: string) {
+  const value = luminance(hex);
+  const blackContrast = (value + 0.05) / 0.05;
+  const whiteContrast = 1.05 / (value + 0.05);
   return blackContrast >= whiteContrast ? "#000000" : "#ffffff";
 }
 
-function palette(id: ThemeId, { base, bubble, text, primary, secondary }: PaletteSeed): ThemePalette {
-  const light = themeScheme(id) === "light";
+function palette(id: ThemeId, { base, bubble, text, primary, secondary }: PaletteSeed, scheme = themeScheme(id)): ThemePalette {
+  const light = scheme === "light";
   const nameKey = "theme" + id.charAt(0).toUpperCase() + id.slice(1);
   const mix = (a: string, b: string, percent: number) =>
     `color-mix(in srgb, ${a} ${percent}%, ${b})`;
@@ -521,12 +538,12 @@ function palette(id: ThemeId, { base, bubble, text, primary, secondary }: Palett
       "--b2": text + "26",
       "--t0": text,
       "--t1": mix(text, base, 87),
-      "--t2": mix(text, base, 74),
+      "--t2": mutedText(text, base),
       "--t3": mix(text, base, 77),
       "--primary": primary,
       "--primary-s": primary + "1A",
       "--primary-m": primary + "33",
-      "--primary-h": primaryHover(primary, text),
+      "--primary-h": mixHex(primary, text, 82),
       "--green": green,
       "--green-s": green + "1A",
       "--red": red,
@@ -574,6 +591,62 @@ export function isThemeId(value: string | null): value is ThemeId {
   return value !== null && Object.hasOwn(THEMES, value);
 }
 
+export const CUSTOM_COLORS = ["base", "bubble", "text", "primary", "secondary"] as const;
+
+export function themeFromPreset(source: ThemeId): CustomTheme {
+  const { colors } = THEMES[source];
+  return {
+    source, scheme: themeScheme(source),
+    base: colors["--bg-0"], bubble: colors["--bg-2"], text: colors["--t0"],
+    primary: colors["--primary"], secondary: colors["--secondary"],
+  };
+}
+
+export function isHex(value: unknown): value is string {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+}
+
+export function themeIssue(theme: CustomTheme) {
+  if (!CUSTOM_COLORS.every((key) => isHex(theme[key]))) return "themeInvalidHex";
+  // Check the weakest label as well as the main text on both chat surfaces.
+  const text = luminance(theme.text) + 0.05;
+  const muted = luminance(mutedText(theme.text, theme.base)) + 0.05;
+  for (const color of [theme.base, theme.bubble]) {
+    const surface = luminance(color) + 0.05;
+    const contrast = theme.scheme === "light"
+      ? surface / Math.max(text, muted)
+      : Math.min(text, muted) / surface;
+    if (contrast < 4.5) return "themeLowContrast";
+  }
+  const primary = luminance(theme.primary) + 0.05;
+  const base = luminance(theme.base) + 0.05;
+  if (Math.max(primary / base, base / primary) < 3) return "themeAccentContrast";
+  return null;
+}
+
+// Never assign CSS from an unchecked local or synced preference.
+export function readCustomTheme(value: unknown): CustomTheme | null {
+  if (!value || typeof value !== "object") return null;
+  const { source, scheme, base, bubble, text, primary, secondary } = value as Record<string, unknown>;
+  if (typeof source !== "string" || !isThemeId(source) || (scheme !== "light" && scheme !== "dark") ||
+      !isHex(base) || !isHex(bubble) || !isHex(text) || !isHex(primary) || !isHex(secondary)) return null;
+  const theme: CustomTheme = { source, scheme, base, bubble, text, primary, secondary };
+  return themeIssue(theme) ? null : theme;
+}
+
+export function sameCustomTheme(a: CustomTheme, b: CustomTheme) {
+  return a.source === b.source && a.scheme === b.scheme &&
+    CUSTOM_COLORS.every((k) => a[k].toLowerCase() === b[k].toLowerCase());
+}
+
+export function customPalette(theme: CustomTheme): ThemePalette {
+  // Hand-tuned palettes contain more shades than the five editable colors.
+  if (sameCustomTheme(themeFromPreset(theme.source), theme)) {
+    return THEMES[theme.source];
+  }
+  return palette(theme.source, theme, theme.scheme);
+}
+
 export function applySwatches(node: HTMLElement | null, theme: ThemePalette): void {
   if (!node) return;
   const [base, primary, accent] = theme.swatches;
@@ -588,8 +661,8 @@ let transitionTimer: ReturnType<typeof setTimeout> | undefined;
  * Applies theme CSS variables to :root. Uses a temporary "theme-transitioning"
  * class for smooth 400ms transition, removed after to avoid affecting hover/focus.
  */
-export function applyTheme(id: ThemeId): void {
-  const theme = THEMES[id];
+export function applyTheme(id: ThemeSelection, custom?: CustomTheme | null): void {
+  const theme = id === "custom" ? custom && customPalette(custom) : THEMES[id];
   if (!theme) return;
 
   const root = document.documentElement;
@@ -600,8 +673,12 @@ export function applyTheme(id: ThemeId): void {
     transitionTimer = setTimeout(() => root.classList.remove("theme-transitioning"), 400);
   }
   root.dataset.theme = id;
-  root.dataset.scheme = themeScheme(id);
+  root.dataset.scheme = themeScheme(id, custom);
+  root.toggleAttribute("data-custom-colors", id === "custom" && theme !== THEMES[theme.id]);
+  applyPalette(root, theme);
+}
 
+export function applyPalette(root: HTMLElement, theme: ThemePalette) {
   root.style.setProperty("--t-on-primary", foregroundOn(theme.colors["--primary"]));
   root.style.setProperty("--t-on-primary-h", foregroundOn(theme.colors["--primary-h"]));
   for (const [key, value] of Object.entries(theme.colors)) {

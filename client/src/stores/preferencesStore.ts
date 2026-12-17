@@ -14,6 +14,7 @@
  */
 
 import { create } from "zustand";
+import type { CustomTheme } from "../styles/themes";
 import * as preferencesApi from "../api/preferences";
 
 type PreferencesData = Record<string, unknown>;
@@ -28,6 +29,8 @@ type PreferencesState = {
   fetchAndApply: () => Promise<void>;
   /** Set one or more preference keys and sync to server (debounced) */
   set: (partial: PreferencesData) => void;
+  /** Explicit saves wait for acknowledgement before changing the displayed palette. */
+  saveCustomTheme: (custom: CustomTheme) => Promise<boolean>;
   /** Get a preference value by key */
   get: <T = unknown>(key: string) => T | undefined;
   /** Reset store on logout */
@@ -39,18 +42,91 @@ const DEBOUNCE_MS = 1000;
 
 /** Pending patch buffer — accumulates changes during debounce window */
 let pendingPatch: PreferencesData = {};
+let session = 0;
+let themeRevision = 0;
+let syncingTheme = false;
+let writing: Promise<boolean> | undefined;
+const queuedAutosaves = new Set<PreferencesData>();
+const WRITE_TIMEOUT_MS = 10_000;
+
+// Abort the request and release the queue even if a shared token refresh is still pending.
+async function sendPatch(patch: PreferencesData): Promise<boolean> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<false>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(false);
+      controller.abort();
+    }, WRITE_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([
+      preferencesApi.updatePreferences(patch, controller.signal).then((res) => res.success),
+      timeout,
+    ]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Serialize partial updates. Keep unsent autosaves available for the logout flush.
+function write(patch: PreferencesData, automatic: boolean): Promise<boolean> {
+  const owner = session;
+  const revision = themeRevision;
+  if (automatic) queuedAutosaves.add(patch);
+  const send = async () => {
+    queuedAutosaves.delete(patch);
+    if (owner !== session) return false;
+    const saved = await sendPatch(patch);
+    if (automatic && "theme" in patch && revision === themeRevision) syncingTheme = false;
+    return owner === session && saved;
+  };
+  const request = writing ? writing.then(send) : send();
+  writing = request;
+  void request.then(() => {
+    if (writing !== request) return;
+    writing = undefined;
+    if (!debounceTimer) flushPending();
+  });
+  return request;
+}
+
+function flushPending(beforeSave = false) {
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = null;
+  // Coalesce background changes while busy. An explicit save freezes the preceding batch.
+  if (writing && !beforeSave) return;
+  const patch = pendingPatch;
+  pendingPatch = {};
+  if (Object.keys(patch).length) void write(patch, true);
+}
 
 export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   data: {},
   isLoaded: false,
 
   fetchAndApply: async () => {
+    const owner = session;
+    // A read started before acknowledgement may already contain the old palette.
+    const revision = syncingTheme ? null : themeRevision;
     try {
       const res = await preferencesApi.getPreferences();
+      if (owner !== session) return;
+      if (!res.success) {
+        set({ isLoaded: true });
+        return;
+      }
       // res.data is UserPreferencesResponse { user_id, data, updated_at }
       // The actual preferences blob is nested inside .data
       const prefs = res.data?.data;
       const data = (prefs && typeof prefs === "object" ? prefs : {}) as PreferencesData;
+      if (revision !== themeRevision) {
+        const current = get().data;
+        data.theme = current.theme;
+        data.custom_theme = current.custom_theme;
+      }
       set({ data, isLoaded: true });
 
       // Apply to dependent stores (lazy imports to avoid circular deps)
@@ -58,9 +134,10 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
       const { useSidebarStore } = await import("./sidebarStore");
       const { useVoiceStore } = await import("./voiceStore");
 
-      // Theme
-      if (typeof data.theme === "string") {
-        useSettingsStore.getState().applyFromServer(data.theme);
+      if (owner !== session) return;
+
+      if (revision === themeRevision) {
+        useSettingsStore.getState().applyFromServer(data.theme, data.custom_theme);
       }
 
       // Sidebar sections + expanded state
@@ -81,12 +158,16 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
         );
       }
     } catch {
-      // First login — no preferences yet, use defaults
+      if (owner !== session) return;
       set({ isLoaded: true });
     }
   },
 
   set: (partial) => {
+    if ("theme" in partial) {
+      themeRevision++;
+      syncingTheme = true;
+    }
     // 1. Immediately update local state
     set((state) => ({
       data: { ...state.data, ...partial },
@@ -97,16 +178,21 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
 
     // 3. Debounce the server call
     if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(async () => {
-      const patch = { ...pendingPatch };
-      pendingPatch = {};
-      try {
-        await preferencesApi.updatePreferences(patch);
-      } catch {
-        // Silent fail — local state is still correct.
-        // Next page load will re-fetch from server.
-      }
-    }, DEBOUNCE_MS);
+    debounceTimer = setTimeout(flushPending, DEBOUNCE_MS);
+  },
+
+  saveCustomTheme: async (custom) => {
+    flushPending(true);
+    const revision = ++themeRevision;
+    syncingTheme = true;
+    const patch = { theme: "custom", custom_theme: custom };
+    const saved = await write(patch, false);
+    if (revision !== themeRevision) return false;
+    syncingTheme = false;
+    if (!saved) return false;
+    themeRevision++;
+    set((state) => ({ data: { ...state.data, ...patch } }));
+    return true;
   },
 
   get: <T = unknown>(key: string): T | undefined => {
@@ -114,17 +200,19 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   },
 
   reset: () => {
-    // Flush any pending changes to server before resetting
+    session++;
+    themeRevision++;
+    writing = undefined;
+    syncingTheme = false;
+    // Flush only unsent automatic changes, newest value per key, before credentials change.
     if (debounceTimer) {
       clearTimeout(debounceTimer);
       debounceTimer = null;
     }
-    if (Object.keys(pendingPatch).length > 0) {
-      const patch = { ...pendingPatch };
-      pendingPatch = {};
-      // Fire-and-forget — best effort save before logout
-      preferencesApi.updatePreferences(patch).catch(() => {});
-    }
+    const patch = Object.assign({}, ...queuedAutosaves, pendingPatch);
+    queuedAutosaves.clear();
+    pendingPatch = {};
+    if (Object.keys(patch).length) void sendPatch(patch);
     set({ data: {}, isLoaded: false });
   },
 }));

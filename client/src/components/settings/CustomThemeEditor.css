@@ -1,0 +1,111 @@
+.custom-theme-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 660px;
+}
+.custom-theme-row .custom-theme-card { min-width: 0; }
+.phone-settings .custom-theme-row .settings-btn { min-height: var(--mobile-touch-target); }
+.theme-card.custom-theme-card {
+  width: 100%;
+  max-width: 660px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 16px;
+}
+.custom-theme-card .theme-swatches { grid-row: 1 / 3; }
+.custom-theme-card .theme-card-desc { grid-column: 2; }
+.custom-theme-card :is(.theme-card-check, .custom-theme-arrow) {
+  grid-column: 3;
+  grid-row: 1 / 3;
+  position: static;
+}
+.custom-theme-arrow { font-size: 24px; color: var(--t2); }
+.custom-theme {
+  max-width: 660px;
+  padding: clamp(12px, 3%, 20px);
+  background: var(--input-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--panel-radius);
+  color: var(--t0);
+  font-size: 14px;
+  container-type: inline-size;
+}
+.custom-theme :is(fieldset, h3, p) { margin: 0; border: 0; padding: 0; min-width: 0; }
+.custom-theme :is(fieldset, .custom-theme-controls) { display: grid; gap: 12px; }
+.custom-theme fieldset:disabled { pointer-events: none; }
+.custom-theme :is(h3, label) { font-weight: 600; }
+.custom-theme :is(.custom-theme-head, label, .custom-theme-actions, .custom-theme-colors) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.custom-theme-head { margin-bottom: 16px; }
+.custom-theme-scheme { display: flex; background: var(--input-bg); padding: 3px; border-radius: var(--action-pill-radius); }
+.custom-theme-scheme button, .custom-theme-colors button {
+  background: transparent;
+  color: var(--t1);
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: var(--action-pill-radius);
+  border: none;
+  cursor: pointer;
+  padding: 0 14px;
+  min-height: 36px;
+}
+.custom-theme-scheme [aria-pressed="true"] { background: var(--primary); color: var(--t-on-primary); }
+.custom-theme-source .settings-select { flex: 1 1 140px; min-width: 0; appearance: auto; }
+.custom-theme-body { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.custom-theme-sample {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 16px;
+  gap: 10px;
+  background: var(--bg-0);
+  border-radius: var(--panel-radius);
+  color: var(--t0);
+}
+.custom-theme-sample span {
+  max-width: 92%;
+  overflow-wrap: anywhere;
+  background: var(--bg-2);
+  border-radius: 16px 16px 16px 4px;
+  padding: 9px 13px;
+}
+.custom-theme-incoming strong { display: block; margin-bottom: 3px; color: var(--secondary); }
+.custom-theme-sample .custom-theme-outgoing {
+  align-self: flex-end;
+  background: var(--primary);
+  color: var(--t-on-primary);
+  border-radius: 16px 16px 4px 16px;
+}
+.custom-theme .custom-theme-colors { gap: 0; flex-wrap: nowrap; }
+.custom-theme-colors button { padding: 4px; width: 44px; height: 44px; }
+.custom-theme-colors span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--b2);
+  border-radius: inherit;
+  background: var(--sample-color);
+}
+.custom-theme-colors [aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--primary); }
+.custom-theme-hex .settings-input { width: 112px; font-family: var(--f-m); }
+.custom-theme .react-colorful { width: auto; margin: 0 12px; height: 154px; }
+.custom-theme .react-colorful__hue { height: 24px; }
+.custom-theme .react-colorful__pointer { width: 22px; height: 22px; }
+.custom-theme [role="alert"] { color: var(--danger); margin-top: 12px; }
+.custom-theme .custom-theme-actions { margin-top: 16px; justify-content: flex-end; }
+.custom-theme-actions .wallpaper-reset { margin-right: auto; }
+.custom-theme :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.phone-settings .custom-theme button { min-height: var(--mobile-touch-target); }
+@container (max-width: 500px) {
+  .custom-theme-body { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .custom-theme-sample { padding: 12px; gap: 6px; }
+  .custom-theme .settings-btn { padding: 0 14px; }
+}

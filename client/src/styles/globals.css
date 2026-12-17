@@ -99,6 +99,10 @@
   --yellow-s:color-mix(in srgb,var(--yellow) 12%,transparent);
 }
 
+/* A personalized canvas replaces the default solid background when wallpaper is off. */
+:root.native-mobile[data-custom-colors],
+:root[data-scheme="light"][data-custom-colors] { --app-canvas:var(--bg-0); }
+
 /* Blur on: translucent gradient + backdrop-filter */
 body.blur-enabled {
   --panel-bg:var(--glass-bg);

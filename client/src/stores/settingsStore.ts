@@ -7,22 +7,34 @@
  */
 
 import { create } from "zustand";
-import { type ThemeId, DEFAULT_THEME, DEFAULT_LIGHT_THEME, isThemeId, applyTheme, themeScheme } from "../styles/themes";
+import {
+  type CustomTheme, type ThemeSelection, DEFAULT_THEME, DEFAULT_LIGHT_THEME,
+  isThemeId, isLegacyTheme, applyTheme, themeScheme, readCustomTheme, sameCustomTheme, themeFromPreset,
+} from "../styles/themes";
 import { DEFAULT_EFFECTS, type WallpaperEffects } from "../utils/wallpaperBlur";
 import { applyMobileScheme } from "../utils/systemBars";
 import { usePreferencesStore } from "./preferencesStore";
 import { isCapacitor } from "../utils/constants";
 
 const THEME_STORAGE_KEY = "mqvi_theme";
+const CUSTOM_THEME_KEY = "mqvi_custom_theme";
 const BLUR_STORAGE_KEY = "mqvi_blur_enabled";
 const WALLPAPER_ENABLED_KEY = "mqvi_wallpaper_enabled";
 const WALLPAPER_EFFECTS_KEY = "mqvi_wallpaper_effects";
 const TRANSPARENT_KEY = "mqvi_transparent_bg";
 
-function loadPersistedTheme(): ThemeId {
+function loadCustomTheme() {
+  try {
+    return readCustomTheme(JSON.parse(localStorage.getItem(CUSTOM_THEME_KEY) ?? "null"));
+  } catch {
+    return null;
+  }
+}
+
+function loadPersistedTheme(custom: CustomTheme | null): ThemeSelection {
   try {
     const stored = localStorage.getItem(THEME_STORAGE_KEY);
-    if (isThemeId(stored)) return stored;
+    if (isThemeId(stored) || (stored === "custom" && custom)) return stored;
   } catch {
     /* localStorage access error */
   }
@@ -32,10 +44,16 @@ function loadPersistedTheme(): ThemeId {
     : DEFAULT_THEME;
 }
 
-function applyDeviceTheme(id: ThemeId) {
-  applyTheme(id);
-  applyMobileScheme(themeScheme(id));
+export function selectThemeScheme(state: Pick<SettingsState, "themeId" | "customTheme">) {
+  return themeScheme(state.themeId, state.customTheme);
+}
+
+function applyDeviceTheme(id: ThemeSelection, custom: CustomTheme | null) {
+  applyTheme(id, custom);
+  applyMobileScheme(themeScheme(id, custom));
   try {
+    if (custom) localStorage.setItem(CUSTOM_THEME_KEY, JSON.stringify(custom));
+    else localStorage.removeItem(CUSTOM_THEME_KEY);
     localStorage.setItem(THEME_STORAGE_KEY, id);
   } catch {
     // The current session still works when storage is unavailable.
@@ -128,7 +146,9 @@ type SettingsState = {
   activeTab: SettingsTab;
   /** False when settings was opened to browse rather than to reach a specific section. */
   openedAtTab: boolean;
-  themeId: ThemeId;
+  themeId: ThemeSelection;
+  customTheme: CustomTheme | null;
+  saveCustomTheme: (theme: CustomTheme) => Promise<boolean>;
   blurEnabled: boolean;
   wallpaperEnabled: boolean;
   wallpaperEffects: WallpaperEffects;
@@ -141,27 +161,30 @@ type SettingsState = {
   openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
   setActiveTab: (tab: SettingsTab) => void;
-  setTheme: (id: ThemeId) => void;
+  setTheme: (id: ThemeSelection) => void;
   setBlurEnabled: (enabled: boolean) => void;
   setWallpaperEnabled: (enabled: boolean) => void;
   setTransparentBackground: (enabled: boolean) => void;
   setPendingWallpaperPreviewUrl: (url: string | null) => void;
   /** Apply theme from server preferences (no re-sync to server) */
-  applyFromServer: (themeId: string) => void;
+  applyFromServer: (themeId: unknown, custom?: unknown) => void;
 };
 
 export type { SettingsTab };
 
-const initialTheme = loadPersistedTheme();
+const storedCustom = loadCustomTheme();
+const initialTheme = loadPersistedTheme(storedCustom);
+const initialCustom = isLegacyTheme(initialTheme) ? themeFromPreset(initialTheme) : storedCustom;
 const initialBlur = loadPersistedBlur();
 const initialWallpaperEnabled = loadPersistedWallpaperEnabled();
 const initialTransparent = loadPersistedTransparent();
 
-export const useSettingsStore = create<SettingsState>((set) => ({
+export const useSettingsStore = create<SettingsState>((set, get) => ({
   isOpen: false,
   activeTab: "profile",
   openedAtTab: false,
   themeId: initialTheme,
+  customTheme: initialCustom,
   blurEnabled: initialBlur,
   wallpaperEnabled: initialWallpaperEnabled,
   wallpaperEffects: loadWallpaperEffects(),
@@ -183,10 +206,29 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setActiveTab: (tab) => set({ activeTab: tab }),
 
   setTheme: (id) => {
-    applyDeviceTheme(id);
+    const { themeId, customTheme } = get();
+    if (id === "custom" && !customTheme) return;
+    applyDeviceTheme(id, customTheme);
     set({ themeId: id });
-    // Sync to server
-    usePreferencesStore.getState().set({ theme: id });
+    // Keep a retired palette available on other devices after the first preset switch.
+    usePreferencesStore.getState().set(isLegacyTheme(themeId) || id === "custom"
+      ? { theme: id, custom_theme: customTheme }
+      : { theme: id });
+  },
+
+  saveCustomTheme: async (draft) => {
+    const custom = readCustomTheme(draft);
+    if (!custom) return false;
+    const { themeId, customTheme } = get();
+    if (customTheme && sameCustomTheme(custom, customTheme)) {
+      if (themeId !== "custom" && !isLegacyTheme(themeId)) get().setTheme("custom");
+      return true;
+    }
+    const saved = await usePreferencesStore.getState().saveCustomTheme(custom);
+    if (!saved) return false;
+    applyDeviceTheme("custom", custom);
+    set({ themeId: "custom", customTheme: custom });
+    return true;
   },
 
   setBlurEnabled: (enabled) => {
@@ -230,12 +272,21 @@ export const useSettingsStore = create<SettingsState>((set) => ({
 
   setPendingWallpaperPreviewUrl: (url) => set({ pendingWallpaperPreviewUrl: url }),
 
-  applyFromServer: (themeId) => {
-    if (!isThemeId(themeId)) return;
-    applyDeviceTheme(themeId);
-    set({ themeId });
+  applyFromServer: (themeId, value) => {
+    // A new account without preferences must not inherit another account's saved slot.
+    if (themeId == null && get().customTheme && !isLegacyTheme(get().themeId)) {
+      const id = get().themeId === "custom" ? DEFAULT_THEME : get().themeId;
+      applyDeviceTheme(id, null);
+      set({ themeId: id, customTheme: null });
+      return;
+    }
+    if (typeof themeId !== "string" || (!isThemeId(themeId) && themeId !== "custom")) return;
+    const customTheme = isLegacyTheme(themeId) ? themeFromPreset(themeId) : readCustomTheme(value);
+    if (themeId === "custom" && !customTheme) return;
+    applyDeviceTheme(themeId, customTheme);
+    set({ themeId, customTheme });
   },
 }));
 
 // Apply persisted theme on module load
-applyDeviceTheme(initialTheme);
+applyDeviceTheme(initialTheme, initialCustom);
