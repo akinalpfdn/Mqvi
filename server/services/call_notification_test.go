@@ -199,3 +199,61 @@ func TestNotificationRotationDuringVerification(t *testing.T) {
 		}
 	}
 }
+
+func TestCallRevokedWithoutSocket(t *testing.T) {
+	s, key, _ := notificationFixture(t)
+	answer, err := s.RespondToRing(t.Context(), "x", key, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.RevokeCallSessions("rcv", func(sid string) bool { return sid == "sibling" })
+	if err := s.KeepCallAlive("x", answer.EndKey); err != nil {
+		t.Fatal(err)
+	}
+	s.RevokeCallSessions("rcv", func(sid string) bool { return sid == "b" })
+	if callExists(s, "x") || len(s.userCalls) != 0 || len(s.graceTimers) != 0 || len(s.roomDeletes) != 1 {
+		t.Fatal("revoked native call retained state")
+	}
+	if err := s.KeepCallAlive("x", answer.EndKey); err == nil {
+		t.Fatal("heartbeat revived revoked call")
+	}
+}
+
+type revokeOnLookup struct {
+	fakeUserGetter
+	calls *P2PCallService
+	sid   string
+}
+
+func (g revokeOnLookup) GetByID(ctx context.Context, id string) (*models.User, error) {
+	g.calls.RevokeCallSessions(id, func(sid string) bool { return sid == g.sid })
+	return g.fakeUserGetter.GetByID(ctx, id)
+}
+func TestRingRevocationDuringVerification(t *testing.T) {
+	for _, accept := range []bool{true, false} {
+		s, key, _ := notificationFixture(t)
+		s.userGetter = revokeOnLookup{calls: s, sid: "b"}
+		if _, err := s.RespondToRing(t.Context(), "x", key, accept); !errors.Is(err, pkg.ErrForbidden) {
+			t.Fatalf("revoked push accepted: %v", err)
+		}
+		if s.activeCalls["x"].Status != models.P2PCallStatusRinging {
+			t.Fatal("consumed sibling ring")
+		}
+		s.userGetter = revokeOnLookup{calls: s, sid: "other"}
+		if _, err := s.RespondToRing(t.Context(), "x", key, accept); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+func TestCallRevocationDuringRing(t *testing.T) {
+	s, _, _ := notificationFixture(t)
+	s.RetagCallSession("caller", "a", "new")
+	s.RevokeCallSessions("caller", func(sid string) bool { return sid != "new" })
+	if !callExists(s, "x") {
+		t.Fatal("retagged owner lost call")
+	}
+	s.RevokeCallSessions("caller", func(sid string) bool { return sid == "new" })
+	if callExists(s, "x") || len(s.userCalls) > 0 {
+		t.Fatal("still ringing")
+	}
+}

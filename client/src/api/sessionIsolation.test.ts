@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { apiClient, getAccessToken, getRefreshToken, getFileToken, setTokens } from "./client";
+import { getCallToken } from "./voice";
+import { apiClient, beginPasswordChange, abortSessionRequests, getAccessToken, getRefreshToken, getFileToken, setTokens } from "./client";
 
 const connection = vi.hoisted(() => ({ url: "https://live.example" }));
 vi.mock("../utils/constants", async (load) => ({
@@ -86,5 +87,40 @@ it.each(["/auth/register", "/auth/restore", "/auth/reset-password", "/users/me/p
   "prevents redirecting credentials on %s", async (endpoint) => {
     await apiClient(endpoint, { method: "POST", body: { password: "fixture" } });
     expect(request.mock.calls[0][1].redirect).toBe("error");
+  },
+);
+
+it.each([401, 403])("retries only the call grant when password replacement finishes after HTTP %i", async (status) => {
+  setTokens(accessFor("first"), "first.old", "old");
+  const finish = beginPasswordChange();
+  request.mockResolvedValueOnce(Response.json({}, { status }))
+    .mockResolvedValueOnce(Response.json({ success: true, data: { token: "grant" } }));
+  const result = getCallToken("call", "app", new AbortController().signal);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(request).toHaveBeenCalledOnce();
+  const next = accessFor("next");
+  setTokens(next, "next.new", "file");
+  finish(next);
+  expect((await result).data?.token).toBe("grant");
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request.mock.calls[1][0]).toBe(request.mock.calls[0][0]);
+  expect(request.mock.calls[1][1].headers.Authorization).toBe("Bearer " + next);
+});
+
+it.each(["replaced", "failed", "logout", "cancelled", "other account", "other login", "ordinary request"])(
+  "bounds admission retries for %s", async (scenario) => {
+    const controller = new AbortController();
+    setTokens(accessFor("before"), "before.old", "old");
+    request.mockImplementation(() => Response.json({ success: false }, { status: 403 }));
+    const result = scenario === "ordinary request" ? apiClient("/dms") : getCallToken("call", "app", controller.signal);
+    const finish = beginPasswordChange();
+    const next = accessFor("after", scenario === "other account" ? "other" : "me");
+    if (scenario === "logout") abortSessionRequests();
+    if (scenario === "cancelled") controller.abort();
+    setTokens(next, "after.new", "file");
+    finish(scenario === "failed" ? undefined : next);
+    if (scenario === "other login") setTokens(accessFor("other"), "other.new", "file");
+    expect((await result).success).toBe(false);
+    expect(request).toHaveBeenCalledTimes(scenario === "replaced" ? 2 : 1);
   },
 );

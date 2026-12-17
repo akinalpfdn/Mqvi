@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useToastStore } from "../../stores/toastStore";
 import { useAuthStore } from "../../stores/authStore";
+import { beginPasswordChange } from "../../api/client";
 import * as authApi from "../../api/auth";
 import * as serversApi from "../../api/servers";
 import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_BYTES, passwordByteLength } from "../../utils/constants";
@@ -152,11 +153,14 @@ function SecuritySettings() {
     }
 
     setIsSaving(true);
+    const finishChange = beginPasswordChange();
+    let installedAccess: string | undefined;
     try {
       const res = await authApi.changePassword(currentPassword, newPassword);
       if (res.success && res.data) {
         if (useAuthStore.getState().user?.id !== user?.id) return;
         replaceTokens(res.data.access_token, res.data.refresh_token, res.data.file_token);
+        installedAccess = res.data.access_token;
         if (user) {
           void finishPasswordLogin({ username: user.username, password: newPassword }, "manual").catch(() => {
             addToast("error", i18n.t("auth:changePasswordManagerFailed"));
@@ -184,6 +188,7 @@ function SecuritySettings() {
         }
       }
     } finally {
+      finishChange(installedAccess);
       setIsSaving(false);
     }
   }

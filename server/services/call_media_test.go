@@ -628,3 +628,31 @@ func TestCallRoomDeleteOverflowFallsBackToSweep(t *testing.T) {
 		t.Fatal("sweep did not recover overflow")
 	}
 }
+
+func TestCallRejectsMissingOwnerBeforeVoice(t *testing.T) {
+	for _, tc := range []struct{ socket, app string }{{"lost", "app"}, {"connected", ""}} {
+		t.Run(tc.socket, func(t *testing.T) {
+			hub := &recordingHub{}
+			s := NewP2PCallService(fakeFriendChecker{}, fakeUserGetter{}, hub, fakeURLSigner{}, time.Hour,
+				&testCallRooms{}, testCallSessions{"connected": "a", "answer": "b"}, nil, nil)
+			err := s.InitiateCall("caller", tc.socket, tc.app, "device", "rcv", models.P2PCallTypeVoice)
+			if err == nil || len(s.userCalls) != 0 || len(s.activeCalls) != 0 || len(s.ringTimers) != 0 {
+				t.Fatal("unbound caller reserved a call")
+			}
+			if err := s.InitiateCall("caller", "connected", "app", "device", "rcv", models.P2PCallTypeVoice); err != nil {
+				t.Fatal(err)
+			}
+			id := s.userCalls["caller"]
+			defer s.cleanupCall(id)
+			v, _ := bindingHarness(t)
+			s.voice = v
+			err = s.AcceptCall("rcv", tc.socket, tc.app, "device", id)
+			if err == nil || s.activeCalls[id].Status != models.P2PCallStatusRinging || len(v.dmCalls) != 0 {
+				t.Fatal("unbound receiver took voice ownership")
+			}
+			if err := s.AcceptCall("rcv", "answer", "other-app", "other-device", id); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

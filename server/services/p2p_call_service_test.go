@@ -57,13 +57,14 @@ func (fakeURLSigner) SignURLPtr(p *string) *string { return p }
 func TestInitiateCallRejectsDuplicateCaller(t *testing.T) {
 	svc := &P2PCallService{
 		rooms:         &testCallRooms{},
+		sessions:      fixtureLogins{},
 		friendChecker: fakeFriendChecker{},
 		userGetter:    fakeUserGetter{},
 		activeCalls:   map[string]*models.P2PCall{"existing": {ID: "existing", CallerID: "caller", ReceiverID: "other", Status: models.P2PCallStatusActive}},
 		userCalls:     map[string]string{"caller": "existing"},
 	}
 
-	err := svc.InitiateCall("caller", "caller-sess", "", "", "receiver", models.P2PCallTypeVoice)
+	err := svc.InitiateCall("caller", "caller-sess", "caller-app", "", "receiver", models.P2PCallTypeVoice)
 	if !errors.Is(err, pkg.ErrBadRequest) {
 		t.Fatalf("expected ErrBadRequest when caller already in a call, got %v", err)
 	}
@@ -75,6 +76,7 @@ func TestInitiateCallRejectsDuplicateCaller(t *testing.T) {
 func TestInitiateCallRejectsBusyReceiver(t *testing.T) {
 	svc := &P2PCallService{
 		rooms:         &testCallRooms{},
+		sessions:      fixtureLogins{},
 		friendChecker: fakeFriendChecker{},
 		userGetter:    fakeUserGetter{},
 		hub:           fakeHub{},
@@ -83,7 +85,7 @@ func TestInitiateCallRejectsBusyReceiver(t *testing.T) {
 		ringTimers:    map[string]*time.Timer{},
 	}
 
-	err := svc.InitiateCall("callerB", "callerB-sess", "", "", "receiver", models.P2PCallTypeVoice)
+	err := svc.InitiateCall("callerB", "callerB-sess", "caller-app", "", "receiver", models.P2PCallTypeVoice)
 	if !errors.Is(err, pkg.ErrBadRequest) {
 		t.Fatalf("expected busy error when receiver is already reserved, got %v", err)
 	}
@@ -100,7 +102,7 @@ func TestAcceptCallRejectsBusyReceiver(t *testing.T) {
 		userCalls: map[string]string{"c1": "A", "rcv": "A", "c2": "B"},
 	}
 
-	err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "B") // already in active call A
+	err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "B") // already in active call A
 	if !errors.Is(err, pkg.ErrBadRequest) {
 		t.Fatalf("expected ErrBadRequest when receiver already in a call, got %v", err)
 	}
@@ -110,7 +112,7 @@ func TestAcceptCallRejectsBusyReceiver(t *testing.T) {
 // before any dependency call, so no fakes needed).
 func TestInitiateCallRejectsInvalidType(t *testing.T) {
 	svc := &P2PCallService{}
-	err := svc.InitiateCall("caller", "caller-sess", "", "", "receiver", models.P2PCallType("screenshare"))
+	err := svc.InitiateCall("caller", "caller-sess", "caller-app", "", "receiver", models.P2PCallType("screenshare"))
 	if !errors.Is(err, pkg.ErrBadRequest) {
 		t.Fatalf("expected ErrBadRequest for invalid call type, got %v", err)
 	}
@@ -419,14 +421,26 @@ func (p *recordingPush) cancels() ([]string, []string) {
 	return append([]string(nil), p.cancelled...), append([]string(nil), p.excluded...)
 }
 
+// Sockets for the same fixture user share one login. Tests for different
+// logins use testCallSessions instead.
+type fixtureLogins struct{}
+
+func (fixtureLogins) CallAuthSession(userID, socket string) string {
+	if socket == "" {
+		return ""
+	}
+	return userID + "-login"
+}
+
 func ringingCallService() (*P2PCallService, *recordingHub, *recordingPush) {
 	hub := &recordingHub{}
 	push := &recordingPush{}
 	svc := &P2PCallService{
 		hub:          hub,
+		sessions:     fixtureLogins{},
 		pushNotifier: push,
 		// RingPushed as InitiateCall leaves a ringing call once its push has gone out.
-		activeCalls: map[string]*models.P2PCall{"x": {ID: "x", CallerID: "caller", ReceiverID: "rcv", Status: models.P2PCallStatusRinging, RingPushed: true}},
+		activeCalls: map[string]*models.P2PCall{"x": {ID: "x", CallerID: "caller", ReceiverID: "rcv", Status: models.P2PCallStatusRinging, CallerAuthSessionID: "caller-login", RingPushed: true}},
 		userCalls:   map[string]string{"caller": "x", "rcv": "x"},
 		ringTimers:  map[string]*time.Timer{"x": time.AfterFunc(time.Hour, func() {})},
 	}
@@ -449,7 +463,7 @@ func TestEndingACallWhoseRingNeverWentOutSendsNoCancelPush(t *testing.T) {
 func TestAcceptCallStopsSiblingDevices(t *testing.T) {
 	svc, hub, push := ringingCallService()
 
-	if err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "x"); err != nil {
+	if err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "x"); err != nil {
 		t.Fatalf("AcceptCall: %v", err)
 	}
 
@@ -558,7 +572,7 @@ func TestConcurrentAcceptHasOneWinner(t *testing.T) {
 		go func(i int) {
 			defer done.Done()
 			start.Wait() // every goroutine is parked here until the gun goes off
-			errs[i] = svc.AcceptCall("rcv", fmt.Sprintf("sess-%d", i), "", fmt.Sprintf("dev-%d", i), "x")
+			errs[i] = svc.AcceptCall("rcv", fmt.Sprintf("sess-%d", i), fmt.Sprintf("app-%d", i), fmt.Sprintf("dev-%d", i), "x")
 		}(i)
 	}
 	start.Done()
@@ -677,7 +691,7 @@ func TestEndingAnActiveCallSendsNoCancelPush(t *testing.T) {
 func TestAcceptCallExemptsTheAnsweringDevice(t *testing.T) {
 	svc, _, push := ringingCallService()
 
-	if err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "x"); err != nil {
+	if err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "x"); err != nil {
 		t.Fatalf("AcceptCall: %v", err)
 	}
 
@@ -731,7 +745,7 @@ func TestCancelPushExemptsOnlyTheActingReceiverDevice(t *testing.T) {
 func TestDeclineCannotKillAnAnsweredCall(t *testing.T) {
 	svc, hub, _ := ringingCallService()
 
-	if err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "x"); err != nil {
+	if err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "x"); err != nil {
 		t.Fatalf("AcceptCall: %v", err)
 	}
 
@@ -752,6 +766,7 @@ func TestInitiateNamesTheCallingSession(t *testing.T) {
 	hub := &recordingHub{}
 	svc := &P2PCallService{
 		rooms:         &testCallRooms{},
+		sessions:      fixtureLogins{},
 		friendChecker: fakeFriendChecker{}, userGetter: fakeUserGetter{},
 		hub: hub, urlSigner: fakeURLSigner{},
 		activeCalls: map[string]*models.P2PCall{},
@@ -798,7 +813,7 @@ func TestCallEndsWhenTheSessionCarryingItDies(t *testing.T) {
 	t.Run("the session in the call drops", func(t *testing.T) {
 		svc, _, _ := ringingCallService()
 		svc.activeCalls["x"].CallerSessionID = "caller-desktop"
-		if err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "x"); err != nil {
+		if err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "x"); err != nil {
 			t.Fatal(err)
 		}
 
@@ -815,7 +830,7 @@ func TestCallEndsWhenTheSessionCarryingItDies(t *testing.T) {
 	t.Run("a sibling device drops", func(t *testing.T) {
 		svc, _, _ := ringingCallService()
 		svc.activeCalls["x"].CallerSessionID = "caller-desktop"
-		if err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "x"); err != nil {
+		if err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "x"); err != nil {
 			t.Fatal(err)
 		}
 
@@ -842,6 +857,7 @@ func TestInitiateCall_TellsTheReceiverWhichDevicesCallKitRang(t *testing.T) {
 			push := &recordingPush{callKit: tc.callKit}
 			svc := &P2PCallService{
 				rooms:         &testCallRooms{},
+				sessions:      fixtureLogins{},
 				friendChecker: fakeFriendChecker{},
 				userGetter:    fakeUserGetter{},
 				hub:           hub,
@@ -852,7 +868,7 @@ func TestInitiateCall_TellsTheReceiverWhichDevicesCallKitRang(t *testing.T) {
 				ringTimers:    map[string]*time.Timer{},
 			}
 
-			if err := svc.InitiateCall("caller", "caller-sess", "", "", "receiver", models.P2PCallTypeVoice); err != nil {
+			if err := svc.InitiateCall("caller", "caller-sess", "caller-app", "", "receiver", models.P2PCallTypeVoice); err != nil {
 				t.Fatalf("initiate: %v", err)
 			}
 

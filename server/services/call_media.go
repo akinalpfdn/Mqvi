@@ -54,12 +54,33 @@ func (s *P2PCallService) RetagCallSession(userID, from, to string) {
 		}
 	case c.ReceiverID:
 		if c.Status == models.P2PCallStatusRinging {
-			// Password changes revoke all prior push registrations.
-			c.RingRevision++
+			s.invalidateRingChecksLocked(userID, func(sid string) bool { return sid == from })
 		} else if c.ReceiverAuthSessionID == from {
 			c.ReceiverAuthSessionID = to
 		}
 	}
+}
+
+func (s *P2PCallService) invalidateRingChecksLocked(userID string, revoked func(string) bool) {
+	for check := range s.ringChecks {
+		if check.user == userID && revoked(check.sid) {
+			check.revoked = true
+		}
+	}
+}
+
+// A session revocation is terminal even when the page is asleep or a native
+// answer has no socket. An unanswered receiver has no owner to tear down.
+func (s *P2PCallService) RevokeCallSessions(userID string, revoked func(string) bool) {
+	s.mu.Lock()
+	s.invalidateRingChecksLocked(userID, revoked)
+	c := s.activeCalls[s.userCalls[userID]]
+	if c != nil && ((c.CallerID == userID && revoked(c.CallerAuthSessionID)) ||
+		(c.ReceiverID == userID && c.Status == models.P2PCallStatusActive && revoked(c.ReceiverAuthSessionID))) {
+		s.finishCallLocked(c, userID, "", true)
+		return
+	}
+	s.mu.Unlock()
 }
 
 // Read under s.mu so a rotation cannot complete between lookup and binding.
@@ -70,8 +91,7 @@ func (s *P2PCallService) authSession(userID, socketID string) string {
 	return s.sessions.CallAuthSession(userID, socketID)
 }
 
-// The caller holds s.mu. Legacy sockets without a signed session retain
-// signalling but can never authorize a LiveKit admission.
+// The caller holds s.mu. Both login and app ID must match.
 func (s *P2PCallService) mediaOwnerLocked(userID, callID, app, sid string) *models.P2PCall {
 	c := s.activeCalls[callID]
 	if c == nil || c.Status != models.P2PCallStatusActive || sid == "" {
@@ -264,11 +284,10 @@ func (s *P2PCallService) sweepCallRooms(ctx context.Context) {
 	}
 }
 
-// Preserve legacy signalling for sockets without a session binding.
 func sameCallLogin(c *models.P2PCall, userID, sid string) bool {
 	bound := c.ReceiverAuthSessionID
 	if userID == c.CallerID {
 		bound = c.CallerAuthSessionID
 	}
-	return bound == "" || bound == sid
+	return bound != "" && bound == sid
 }

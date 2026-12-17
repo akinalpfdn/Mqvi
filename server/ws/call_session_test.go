@@ -42,3 +42,32 @@ func TestCallRetagAfterSocketUpdate(t *testing.T) {
 		t.Fatal("call rotation must finish before the password response")
 	}
 }
+
+func TestCallRevocationWithoutSocket(t *testing.T) {
+	h := NewHub()
+	var signals int
+	h.OnAuthSessionsRevoked(func(user string, revoked func(string) bool) {
+		signals++
+		if user != "owner" || !revoked("old") || revoked("kept") {
+			t.Fatal("wrong session filter")
+		}
+	})
+	h.RevokeAuthSessions("owner", []string{"old"})
+	h.RevokeAuthSessionsExcept("owner", "kept")
+	if signals != 2 {
+		t.Fatal("socketless owner was skipped")
+	}
+}
+
+func TestCallRevocationClosesAdmissionBeforeSocketFlush(t *testing.T) {
+	h := NewHub()
+	c := revocableClient(h, "owner", "old")
+	c.sessionID = "socket"
+	h.OnAuthSessionsRevoked(func(user string, revoked func(string) bool) {
+		if h.CallAuthSession(user, "socket") != "" {
+			t.Error("revoked socket still authorized")
+		}
+	})
+	h.RevokeAuthSessions("owner", []string{"old"})
+	unregistered(h, 1)
+}

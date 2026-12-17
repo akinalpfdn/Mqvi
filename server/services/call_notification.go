@@ -48,7 +48,7 @@ func (a *RingActions) key(id string, t models.PushToken) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func (a *RingActions) verify(ctx context.Context, user, id, key string) (*models.PushToken, error) {
+func (a *RingActions) registration(ctx context.Context, user, id, key string) (*models.PushToken, error) {
 	if a == nil || len(key) != 64 {
 		return nil, pkg.ErrForbidden
 	}
@@ -60,18 +60,14 @@ func (a *RingActions) verify(ctx context.Context, user, id, key string) (*models
 		if t.UserID != user || !hmac.Equal([]byte(a.key(id, t)), []byte(key)) {
 			continue
 		}
-		session, err := a.sessions.GetByID(ctx, *t.SessionID)
-		if err != nil || session == nil || session.UserID != user || !session.ExpiresAt.After(time.Now()) {
-			return nil, pkg.ErrForbidden
-		}
 		return &t, nil
 	}
 	return nil, pkg.ErrForbidden
 }
 
 type ringAuthorization struct {
-	sid      string
-	revision uint64
+	user, sid string
+	revoked   bool // protected by the call registry lock
 }
 
 type NotificationAnswer struct {
@@ -88,17 +84,34 @@ func (s *P2PCallService) RespondToRing(ctx context.Context, id, key string, acce
 		s.mu.RUnlock()
 		return nil, pkg.ErrForbidden
 	}
-	user, revision := call.ReceiverID, call.RingRevision
+	user := call.ReceiverID
 	s.mu.RUnlock()
-	t, err := s.actions.verify(ctx, user, id, key)
+	t, err := s.actions.registration(ctx, user, id, key)
 	if err != nil {
 		return nil, err
+	}
+	// Register before reading the session. Earlier revocations are visible in
+	// the database. Later ones invalidate only this login under the commit lock.
+	proof := &ringAuthorization{user: user, sid: *t.SessionID}
+	s.mu.Lock()
+	if s.ringChecks == nil {
+		s.ringChecks = make(map[*ringAuthorization]struct{})
+	}
+	s.ringChecks[proof] = struct{}{}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.ringChecks, proof)
+		s.mu.Unlock()
+	}()
+	session, err := s.actions.sessions.GetByID(ctx, proof.sid)
+	if err != nil || session == nil || session.UserID != user || !session.ExpiresAt.After(time.Now()) {
+		return nil, pkg.ErrForbidden
 	}
 	receiver, err := s.userGetter.GetByID(ctx, user)
 	if err != nil || receiver == nil || receiver.IsPlatformBanned {
 		return nil, pkg.ErrForbidden
 	}
-	proof := &ringAuthorization{sid: *t.SessionID, revision: revision}
 	if !accept {
 		return nil, s.declineCall(user, "", *t.DeviceID, id, proof)
 	}

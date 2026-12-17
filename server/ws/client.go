@@ -54,6 +54,7 @@ type Client struct {
 	// Empty for tokens issued before sessions were named in them. Guarded by hub.mu: a password
 	// change retags it in place.
 	authSessionID string
+	authRevoked   bool // hub.mu: block call admission during the final socket flush
 
 	// deviceID identifies the INSTALLATION behind this connection, and is the same id the
 	// device's push token is registered under. It is what lets the server skip the device that

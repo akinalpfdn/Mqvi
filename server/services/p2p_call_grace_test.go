@@ -16,9 +16,11 @@ func activeCallService(grace time.Duration) (*P2PCallService, *recordingHub) {
 	svc := &P2PCallService{
 		hub:          hub,
 		pushNotifier: &recordingPush{},
+		sessions:     fixtureLogins{},
 		activeCalls: map[string]*models.P2PCall{"x": {
 			ID: "x", CallerID: "caller", ReceiverID: "rcv",
-			Status:            models.P2PCallStatusActive,
+			Status:              models.P2PCallStatusActive,
+			CallerAuthSessionID: "caller-login", ReceiverAuthSessionID: "rcv-login",
 			CallerSessionID:   "caller-sess",
 			ReceiverSessionID: "rcv-sess",
 		}},
@@ -249,7 +251,7 @@ func TestRingingCaller_ReclaimsTheCallOnANewConnection(t *testing.T) {
 	if got := svc.activeCalls["x"].CallerSessionID; got != "caller-sess-2" {
 		t.Fatalf("call still bound to %q", got)
 	}
-	if err := svc.AcceptCall("rcv", "rcv-sess", "", "rcv-dev", "x"); err != nil {
+	if err := svc.AcceptCall("rcv", "rcv-sess", "rcv-app", "rcv-dev", "x"); err != nil {
 		t.Fatalf("AcceptCall: %v", err)
 	}
 	if got := svc.activeCalls["x"].CallerSessionID; got != "caller-sess-2" {

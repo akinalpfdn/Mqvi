@@ -355,7 +355,7 @@ func (s *authService) RefreshToken(ctx context.Context, refreshToken string, cli
 	}
 
 	if time.Now().After(session.ExpiresAt) {
-		if delErr := s.sessionRepo.DeleteByID(ctx, session.ID); delErr != nil {
+		if delErr := s.deleteSession(ctx, session); delErr != nil {
 			return nil, fmt.Errorf("failed to delete expired session: %w", delErr)
 		}
 		return nil, fmt.Errorf("%w: refresh token expired", pkg.ErrUnauthorized)
@@ -405,7 +405,7 @@ func (s *authService) RefreshToken(ctx context.Context, refreshToken string, cli
 		default:
 			// Older than the previous token: someone kept a copy. Ending the session locks out
 			// whichever side is not the owner; the owner signs in again.
-			if delErr := s.sessionRepo.DeleteByID(ctx, session.ID); delErr != nil {
+			if delErr := s.deleteSession(ctx, session); delErr != nil {
 				return nil, fmt.Errorf("failed to revoke session after token reuse: %w", delErr)
 			}
 			s.logWarn(&user.ID, "Refresh token reuse detected: session revoked", map[string]string{
@@ -448,7 +448,18 @@ func (s *authService) Logout(ctx context.Context, refreshToken string) error {
 		return fmt.Errorf("failed to update status: %w", err)
 	}
 
-	return s.sessionRepo.DeleteByID(ctx, session.ID)
+	return s.deleteSession(ctx, session)
+}
+
+// Notify only after the deletion succeeds, including for a socketless call owner.
+func (s *authService) deleteSession(ctx context.Context, session *models.Session) error {
+	if err := s.sessionRepo.DeleteByID(ctx, session.ID); err != nil {
+		return err
+	}
+	if s.hub != nil {
+		s.hub.RevokeAuthSessions(session.UserID, []string{session.ID})
+	}
+	return nil
 }
 
 // findSession resolves a refresh token to its session: by the embedded session ID, or for a
@@ -583,6 +594,10 @@ func (s *authService) ChangePassword(ctx context.Context, userID, currentSession
 	user.PasswordHash = string(newHash)
 	tokens, err := s.generateTokens(ctx, user, client)
 	if err != nil {
+		// The password transaction already invalidated all previous logins.
+		if s.hub != nil {
+			s.hub.RevokeAuthSessionsExcept(userID)
+		}
 		return nil, err
 	}
 	// UpdatePassword deleted every session; the devices still connected must hear it now, not

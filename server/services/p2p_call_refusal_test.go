@@ -76,6 +76,7 @@ func TestInitiateCall_TellsTheCallerWhyNoCallStarted(t *testing.T) {
 			}
 			svc := &P2PCallService{
 				rooms:         &testCallRooms{},
+				sessions:      fixtureLogins{},
 				friendChecker: &scriptedFriends{answers: c.friends},
 				userGetter:    receiverLookup{err: c.receiver},
 				hub:           fakeHub{},
@@ -84,7 +85,7 @@ func TestInitiateCall_TellsTheCallerWhyNoCallStarted(t *testing.T) {
 				ringTimers:    map[string]*time.Timer{},
 			}
 
-			err := svc.InitiateCall("caller", "caller-sess", "", "", "receiver", models.P2PCallTypeVoice)
+			err := svc.InitiateCall("caller", "caller-sess", "caller-app", "", "receiver", models.P2PCallTypeVoice)
 			if err == nil {
 				t.Fatal("a call started")
 			}
@@ -120,6 +121,7 @@ func TestInitiateCall_ShouldNotAnswerAFailedCallerLookupAsForbidden(t *testing.T
 	initiate := func(lookupErr error) error {
 		svc := &P2PCallService{
 			rooms:         &testCallRooms{},
+			sessions:      fixtureLogins{},
 			friendChecker: &scriptedFriends{answers: []friendAnswer{{f: &models.Friendship{Status: models.FriendshipStatusAccepted}}}},
 			userGetter:    callerLookup{err: lookupErr},
 			hub:           fakeHub{},
@@ -127,7 +129,7 @@ func TestInitiateCall_ShouldNotAnswerAFailedCallerLookupAsForbidden(t *testing.T
 			userCalls:     map[string]string{},
 			ringTimers:    map[string]*time.Timer{},
 		}
-		return svc.InitiateCall("caller", "caller-sess", "", "", "receiver", models.P2PCallTypeVoice)
+		return svc.InitiateCall("caller", "caller-sess", "caller-app", "", "receiver", models.P2PCallTypeVoice)
 	}
 
 	if err := initiate(dbDown); errors.Is(err, pkg.ErrForbidden) || !errors.Is(err, dbDown) {

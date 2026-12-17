@@ -258,6 +258,7 @@ type Hub struct {
 	onUserFullyDisconnected UserDisconnectCallback
 	onSessionDisconnect     SessionDisconnectCallback
 	onAuthSessionRetag      func(userID, from, to string)
+	onAuthSessionsRevoked   func(string, func(string) bool)
 
 	// Voice callbacks — set in main.go
 	onVoiceJoin             VoiceJoinCallback
@@ -1085,14 +1086,18 @@ func (h *Hub) OnScreenShareWatch(cb ScreenShareWatchCallback) {
 
 // DisconnectUser forcefully closes all WS connections for a user (e.g. after ban).
 func (h *Hub) DisconnectUser(userID string) {
-	h.mu.RLock()
+	h.mu.Lock()
 	clients := make([]*Client, 0)
 	if userClients, ok := h.clients[userID]; ok {
 		for client := range userClients {
+			client.authRevoked = true
 			clients = append(clients, client)
 		}
 	}
-	h.mu.RUnlock()
+	h.mu.Unlock()
+	if h.onAuthSessionsRevoked != nil {
+		h.onAuthSessionsRevoked(userID, func(string) bool { return true })
+	}
 
 	for _, client := range clients {
 		h.unregister <- client
@@ -1104,7 +1109,7 @@ func (h *Hub) RevokeAuthSessions(userID string, authSessionIDs []string) {
 	for _, id := range authSessionIDs {
 		revoked[id] = true
 	}
-	h.revokeConnections(userID, func(c *Client) bool { return c.authSessionID != "" && revoked[c.authSessionID] })
+	h.revokeConnections(userID, func(sid string) bool { return sid != "" && revoked[sid] })
 }
 
 // OnAuthSessionRetag is wired before the hub starts.
@@ -1128,7 +1133,13 @@ func (h *Hub) RetagAuthSession(userID, from, to string) {
 }
 
 func (h *Hub) RevokeAuthSessionsExcept(userID string, keep ...string) {
-	h.revokeConnections(userID, func(c *Client) bool { return !slices.Contains(keep, c.authSessionID) })
+	h.revokeConnections(userID, func(sid string) bool { return !slices.Contains(keep, sid) })
+}
+
+// OnAuthSessionsRevoked is wired at startup. The predicate applies even to
+// sessions with no socket, including calls answered from a notification.
+func (h *Hub) OnAuthSessionsRevoked(cb func(string, func(string) bool)) {
+	h.onAuthSessionsRevoked = cb
 }
 
 // revokeConnections closes the matching connections, after OpSessionRevoked has had time to flush
@@ -1136,19 +1147,23 @@ func (h *Hub) RevokeAuthSessionsExcept(userID string, keep ...string) {
 // a token from before sessions were named, and it stays unnamed for its lifetime) may belong to the
 // very device asking, so it is closed silently — its reconnect presents a current token, and a
 // revoked one is refused there. The close is deferred, not waited for: the caller is an HTTP request.
-func (h *Hub) revokeConnections(userID string, match func(*Client) bool) {
+func (h *Hub) revokeConnections(userID string, match func(string) bool) {
 	// authSessionID is guarded by h.mu (RetagAuthSession writes it), so who gets told is decided here.
-	h.mu.RLock()
+	h.mu.Lock()
 	var targets, told []*Client
 	for client := range h.clients[userID] {
-		if match(client) {
+		if match(client.authSessionID) {
+			client.authRevoked = true
 			targets = append(targets, client)
 			if client.authSessionID != "" {
 				told = append(told, client)
 			}
 		}
 	}
-	h.mu.RUnlock()
+	h.mu.Unlock()
+	if h.onAuthSessionsRevoked != nil {
+		h.onAuthSessionsRevoked(userID, match)
+	}
 	if len(targets) == 0 {
 		return
 	}
@@ -1325,7 +1340,7 @@ func (h *Hub) CallAuthSession(userID, socketID string) string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for c := range h.clients[userID] {
-		if c.sessionID == socketID {
+		if c.sessionID == socketID && !c.authRevoked {
 			return c.authSessionID
 		}
 	}

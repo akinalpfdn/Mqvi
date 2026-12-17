@@ -76,6 +76,7 @@ type CallLogger interface {
 // P2PCallService owns DM call state. Consumers define their own call interfaces.
 type P2PCallService struct {
 	actions       *RingActions
+	ringChecks    map[*ringAuthorization]struct{} // in-flight notification checks under mu
 	rooms         CallRooms
 	roomDeletes   chan callRoom
 	sessions      CallSessionReader
@@ -354,7 +355,13 @@ func (s *P2PCallService) InitiateCall(callerID, sessionID, instanceID, deviceID,
 		})
 		return errCallReceiverBusy
 	}
+	// A disconnect can win while the account/friendship reads are in flight.
+	// A socket that has already left the hub will never deliver another close.
 	call.CallerAuthSessionID = s.authSession(callerID, sessionID)
+	if call.CallerAuthSessionID == "" || instanceID == "" {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: missing caller identity", pkg.ErrForbidden)
+	}
 	s.activeCalls[call.ID] = call
 	// Reserve BOTH parties immediately. Reserving only the caller let two callers
 	// ring the same idle receiver concurrently; the single-call frontend can't
@@ -471,7 +478,7 @@ func (s *P2PCallService) acceptCall(userID, sessionID, instanceID, deviceID, cal
 
 	var sid string
 	if notification != nil {
-		if call.RingRevision != notification.revision || call.Status != models.P2PCallStatusRinging {
+		if notification.revoked || call.Status != models.P2PCallStatusRinging {
 			s.mu.Unlock()
 			return pkg.ErrForbidden
 		}
@@ -519,6 +526,12 @@ func (s *P2PCallService) acceptCall(userID, sessionID, instanceID, deviceID, cal
 		return fmt.Errorf("%w: already in a call", pkg.ErrBadRequest)
 	}
 
+	// The notification path supplies a verified login and a fresh app ID.
+	// A late accept from a disconnected socket must leave the ring available.
+	if sid == "" || instanceID == "" {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: missing receiver identity", pkg.ErrForbidden)
+	}
 	if s.voice != nil {
 		s.voice.BeginDMCall(call.ID, call.CallerID, call.ReceiverID)
 	}
@@ -587,7 +600,7 @@ func (s *P2PCallService) declineCall(userID, instanceID, deviceID, callID string
 		return fmt.Errorf("%w: not part of this call", pkg.ErrForbidden)
 	}
 
-	if notification != nil && call.RingRevision != notification.revision {
+	if notification != nil && notification.revoked {
 		s.mu.Unlock()
 		return pkg.ErrForbidden
 	}
@@ -687,6 +700,13 @@ func (s *P2PCallService) endCall(userID, instanceID, deviceID, wantCallID string
 		return fmt.Errorf("%w: this app is not in the call", pkg.ErrForbidden)
 	}
 
+	s.finishCallLocked(call, userID, deviceID, writeLog)
+	return nil
+}
+
+// finishCallLocked consumes s.mu. Check ownership and detach in the same critical section.
+func (s *P2PCallService) finishCallLocked(call *models.P2PCall, userID, deviceID string, writeLog bool) {
+	callID := call.ID
 	room := s.detachCallLocked(call)
 	s.mu.Unlock()
 	defer s.scheduleRoomDelete(room)
@@ -713,15 +733,13 @@ func (s *P2PCallService) endCall(userID, instanceID, deviceID, wantCallID string
 	}
 
 	if !writeLog {
-		return nil
+		return
 	}
 	if call.Status == models.P2PCallStatusActive {
 		s.logCall(call.CallerID, call.ReceiverID, call.CallType, models.CallOutcomeCompleted, callDurationSec(call.AcceptedAt))
 	} else {
 		s.logCall(call.CallerID, call.ReceiverID, call.CallType, models.CallOutcomeMissed, 0)
 	}
-
-	return nil
 }
 
 // EndCallBetween ends userID's call with otherID as if userID hung up. P2P media would outlast a block.

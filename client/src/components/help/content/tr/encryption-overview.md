@@ -1,12 +1,13 @@
 # Şifreleme nasıl çalışır
 
-Bazı sunucular ve DM'ler **uçtan uca şifreleme (E2EE)** kullanır: mesajlar, dosyalar ve ses senin cihazında karıştırılır ve yalnızca konuştuğun kişiler için çözülür. Sunucu — kendi barındırdığın bir tane olsa bile — **bunları okuyamaz**.
+**Uçtan uca şifreleme (E2EE)** açıkken cihazın mesajları ve dosyaları göndermeden önce şifreler. İçerikleri yalnızca alıcıların cihazları çözebilir. Sunucu bu içerikleri okuyamaz.
 
 ## Neler kapsanıyor
 
 - **Mesajlar** — şifreli DM'lerdeki ve kanallardaki metin
 - **Dosyalar** — ekler, cihazından ayrılmadan önce şifrelenir
-- **Sesli ve görüntülü** — şifreli kanallardaki aramalar
+
+Sesli ve görüntülü görüşmeler ile ekran paylaşımları LiveKit üzerinden iletilir. Sohbet için E2EE’yi açsan bile bu yayınlar uçtan uca şifrelenmez.
 
 ## Açma
 
