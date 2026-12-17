@@ -49,7 +49,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 
     @MainActor private lazy var cameras: RoomCameras = {
         let controller = RoomCameras()
-        controller.onChange = { [weak self] state in self?.notifyListeners("nativeCameraState", data: state) }
+        controller.onChange = { [weak self] state in
+            self?.notifyListeners("nativeCameraState", data: state)
+            self?.updatePicture()
+        }
         return controller
     }()
     private var room: Room?
@@ -64,6 +67,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// The page's mic switch. A server mute takes the publish permission away; when it comes back the
     /// mic is turned on again from it, as the web does on ParticipantPermissionsChanged.
     @MainActor private lazy var mic = SerialMic { error in
+        if !(error is CancellationError) { CallManager.record("mic.switch.failed", code: (error as NSError).code) }
         print("[NativeVoice] mic switch failed: \(error.localizedDescription)")
     }
     /// The server's moves, one at a time, the newest winning (CallSupport/VoiceMoveQueue.swift).
@@ -93,8 +97,23 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     private var screenShares: [[String: String]] = []
     private var shareVideos: [String: VideoTrack] = [:]
     private var observers: [NSObjectProtocol] = []
-    /// With the app in the background nobody sees a share: its video is paused at the server.
+    /// In the background only a share pinned in PiP needs video.
     private var isInForeground = true
+    @MainActor private var visibilityTask: Task<Void, Never>?
+    @MainActor private var visibilityChanged = false
+    @MainActor private lazy var picture: CallPictureController = {
+        let controller = CallPictureController()
+        controller.onChange = { [weak self] in
+            self?.updatePicture()
+            self?.updateShareVisibility()
+        }
+        return controller
+    }()
+
+    @MainActor private func updatePicture() {
+        guard let local = room?.localParticipant.identity?.stringValue else { return picture.clear() }
+        picture.update(local: local, watched: playback.watched, foreground: isInForeground)
+    }
 
     // Installed before PushKit starts, including on a background launch without a page.
     @MainActor func prepareCalls() {
@@ -287,6 +306,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 do {
                     try AudioManager.shared.setEngineAvailability(active ? .default : .none)
                 } catch {
+                    CallManager.record("callkit.audio.failed", code: (error as NSError).code)
                     print("[NativeVoice] engine availability not changed: \(error.localizedDescription)")
                 }
                 #if DEBUG
@@ -341,6 +361,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             do {
                 try AudioManager.shared.setEngineAvailability(.none)
             } catch {
+                CallManager.record("callkit.audio.failed", code: (error as NSError).code)
                 print("[NativeVoice] engine not held for CallKit: \(error.localizedDescription)")
             }
             callKitFallback?.cancel()
@@ -369,6 +390,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         do {
             try AudioManager.shared.setEngineAvailability(.default)
         } catch {
+            CallManager.record("callkit.audio.failed", code: (error as NSError).code)
             print("[NativeVoice] engine availability not restored: \(error.localizedDescription)")
         }
     }
@@ -496,8 +518,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     }
 
     @objc func hideCameras(_ call: CAPPluginCall) {
-        Task { @MainActor in
+        DispatchQueue.main.async {
             NativeShareVideo.cameras.hide()
+            self.updatePicture()
             call.resolve()
         }
     }
@@ -524,6 +547,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                   self.playback.watch(userIds, callID: call.getString("callId"), ownerID: self.direct.owner?.id)
             else { return call.resolve() }
             self.applySubscriptions(in: room, sources: [.screenShareVideo, .screenShareAudio])
+            self.updatePicture()
             call.resolve()
         }
     }
@@ -542,17 +566,20 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
         let holes = (call.getArray("holes") ?? []).compactMap { Self.rect(from: $0 as? JSObject) }
         let radius = CGFloat(call.getDouble("cornerRadius") ?? 0)
-        Task { @MainActor in
+        // Preserve bridge order across a tab's hide and its replacement's first layout.
+        DispatchQueue.main.async {
             let surface = camera ? NativeShareVideo.cameras : NativeShareVideo.shared
             if let webView = self.webView { surface.attach(to: webView) }
             surface.layout(clip: clip, rects: rects, holes: holes, cornerRadius: radius)
+            self.updatePicture()
             call.resolve()
         }
     }
 
     @objc func hideScreenShares(_ call: CAPPluginCall) {
-        Task { @MainActor in
+        DispatchQueue.main.async {
             NativeShareVideo.shared.hide()
+            self.updatePicture()
             call.resolve()
         }
     }
@@ -656,9 +683,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     @MainActor
     private func publishScreenShares(of room: Room) {
         var shares: [[String: String]] = []
+        var published = Set<String>()
         for participant in room.remoteParticipants.values {
             guard let userId = Self.userId(of: participant) else { continue }
             for publication in participant.trackPublications.values where publication.source == .screenShareVideo {
+                published.insert(userId)
                 shares.append([
                     "userId": userId,
                     "identity": participant.identity?.stringValue ?? userId,
@@ -666,6 +695,13 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 ])
             }
         }
+        // Unpublish/disconnect can precede the unsubscribe callback. Do not
+        // leave a departed participant's last frame pinned outside the app.
+        for id in Set(shareVideos.keys).subtracting(published) {
+            shareVideos.removeValue(forKey: id)
+            NativeShareVideo.shared.setTrack(nil, for: id)
+        }
+        updatePicture()
         guard shares != screenShares else { return }
         screenShares = shares
         notifyListeners("nativeVoiceScreenShares", data: ["shares": shares])
@@ -674,6 +710,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// The room is going: no share is published or drawn any more.
     @MainActor
     private func forgetScreenShares() {
+        visibilityTask?.cancel()
+        visibilityTask = nil
+        visibilityChanged = false
+        picture.clear()
         playback.leaveRoom()
         cameras.detach()
         shareVideos.removeAll()
@@ -691,21 +731,32 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             CallTransport.deliverPendingHangups()
             offerDirectCall()
         }
-        guard let room else { return }
-        for participant in room.remoteParticipants.values {
-            for case let publication as RemoteTrackPublication in participant.trackPublications.values
-            where publication.source == .screenShareVideo && publication.isSubscribed {
-                setVideoEnabled(foreground, publication)
-            }
-        }
+        updatePicture()
+        updateShareVisibility()
     }
 
-    private func setVideoEnabled(_ enabled: Bool, _ publication: RemoteTrackPublication) {
-        Task {
-            do {
-                try await publication.set(enabled: enabled)
-            } catch {
-                print("[NativeVoice] share video \(enabled ? "resume" : "pause") failed: \(error.localizedDescription)")
+    @MainActor private func updateShareVisibility() {
+        // LiveKit rejects overlapping track-setting writes. PiP start and
+        // backgrounding can arrive in either order, so drain the latest state.
+        guard let room else { return }
+        visibilityChanged = true
+        guard visibilityTask == nil else { return }
+        visibilityTask = Task { @MainActor in
+            defer { if !Task.isCancelled { self.visibilityTask = nil } }
+            while self.visibilityChanged && !Task.isCancelled && self.room === room {
+                self.visibilityChanged = false
+                for participant in room.remoteParticipants.values {
+                    for case let publication as RemoteTrackPublication in participant.trackPublications.values
+                    where publication.source == .screenShareVideo && publication.isSubscribed {
+                        guard !Task.isCancelled, self.room === room else { return }
+                        let enabled = self.isInForeground || self.picture.keepsPlaying(publication.track)
+                        do {
+                            try await publication.set(enabled: enabled)
+                        } catch {
+                            if !Task.isCancelled { print("[NativeVoice] share visibility change failed") }
+                        }
+                    }
+                }
             }
         }
     }
@@ -796,13 +847,14 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             guard publication.source == .screenShareVideo,
                   let track = publication.track as? VideoTrack,
                   let userId = Self.userId(of: participant) else { return }
-            if !self.isInForeground { self.setVideoEnabled(false, publication) }
+            if !self.isInForeground { self.updateShareVisibility() }
             // Read by the stats overlay; sampled by the SDK once a second while on.
             await track.set(reportStatistics: true)
             // Unsubscribed during the await (watching stopped): the dead track must not come back.
             guard room === self.room, publication.isSubscribed, publication.track === track else { return }
             self.shareVideos[userId] = track
             NativeShareVideo.shared.setTrack(track, for: userId)
+            self.updatePicture()
         }
     }
 
@@ -816,6 +868,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             if let current = self.shareVideos[userId], let gone = publication.track, current !== gone { return }
             self.shareVideos[userId] = nil
             NativeShareVideo.shared.setTrack(nil, for: userId)
+            self.updatePicture()
         }
     }
 
@@ -1136,6 +1189,7 @@ private extension NativeVoicePlugin {
             }
             guard direct.generation == attempt, direct.pending == id else { return }
             guard session.recordPermission == .granted else {
+                CallManager.record("callkit.answer.permission_denied")
                 CallTransport.decline(ring)
                 throw CancellationError()
             }
@@ -1152,7 +1206,12 @@ private extension NativeVoicePlugin {
             try await joinDirect(owner, url: url, token: token, muted: preferences.muted, deafened: preferences.deafened)
             if direct.generation == generation { offerDirectCall() }
         } catch {
-            if direct.generation == generation { await finishDirect(id, reason: "failed") }
+            if direct.generation == generation {
+                if !(error is CancellationError) {
+                    CallManager.record("callkit.answer.failed", code: (error as NSError).code)
+                }
+                await finishDirect(id, reason: "failed")
+            }
         }
     }
 

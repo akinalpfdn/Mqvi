@@ -1,4 +1,6 @@
-import { useCallback } from "react";
+import { reportMedia } from "../../errorReporting";
+import { useAuthStore } from "../../stores/authStore";
+import { useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { cameraGeometry } from "./cameraGeometry";
@@ -23,6 +25,12 @@ export default function NativeVoiceParticipant({
 }: Props) {
   const { t } = useTranslation("voice");
   const rawSpeaking = useVoiceStore((s) => s.activeSpeakers[userId] ?? false);
+  // Active speaker and publication updates arrive separately. Ignore short overlaps.
+  useEffect(() => {
+    if (!direct || !muted || !rawSpeaking || useAuthStore.getState().user?.id === userId) return;
+    const timer = setTimeout(() => reportMedia("mic.remote.speaking_while_muted", { scope: "dm" }), 2000);
+    return () => clearTimeout(timer);
+  }, [direct, muted, rawSpeaking, userId]);
   const streaming = useVoiceStore((s) => direct && s.nativeScreenShares.some((share) => share.userId === userId));
   const ref = useCallback((el: HTMLButtonElement | null) => register(userId, el), [register, userId]);
   const preview = useCameraPreview(userId, onFocus);

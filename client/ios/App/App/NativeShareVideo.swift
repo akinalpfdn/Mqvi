@@ -12,6 +12,10 @@ final class NativeShareVideo {
     private let container = UIView()
     private var shares: [String: ShareView] = [:]
     private weak var hostView: UIView?
+    private var layoutTiles: [CallPicture] = []
+    var tiles: [CallPicture] { layoutTiles.filter { shares[$0.id]?.track != nil } }
+    func track(for id: String) -> VideoTrack? { shares[id]?.track }
+    func box(for id: String) -> UIView? { shares[id]?.box }
 
     private init() {
         container.isUserInteractionEnabled = false
@@ -43,6 +47,9 @@ final class NativeShareVideo {
         }
         let origin = hostView?.frame.origin ?? .zero
         container.frame = clip.offsetBy(dx: origin.x, dy: origin.y)
+        layoutTiles = rects.map { id, rect in
+            CallPicture(id: id, share: self === Self.shared, frame: rect, clip: clip, holes: holes)
+        }
 
         if holes.isEmpty {
             container.layer.mask = nil
@@ -60,17 +67,33 @@ final class NativeShareVideo {
         for userId in rects.keys where shares[userId] == nil {
             _ = makeShare(userId)
         }
+        // Video views are siblings over the web view. Match the floating preview's
+        // stacking order even when the other participant published last.
+        var preview: ShareView?
         for (userId, share) in shares {
             let rect = rects[userId].flatMap { $0.width > 1 && $0.height > 1 ? $0 : nil }
             share.place(rect?.offsetBy(dx: -clip.minX, dy: -clip.minY), cornerRadius: cornerRadius)
+            if let rect, rects.count == 2, rects.values.contains(where: {
+                $0.intersects(rect) && $0.width * $0.height > rect.width * rect.height
+            }) {
+                preview = share
+            }
             dropIfUnused(userId)
         }
+        if let preview { container.bringSubviewToFront(preview.box) }
         container.isHidden = false
     }
 
-    /// Hides the views but keeps the videos, so coming back needs no new subscription.
+    /// A new tab can reuse the same coordinates. Keep the subscription, but detach
+    /// the offscreen renderer and never expose a previous tab's last frame.
     func hide() {
+        layoutTiles.removeAll()
         container.isHidden = true
+        container.layer.mask = nil
+        for (id, share) in shares {
+            share.place(nil, cornerRadius: 0)
+            dropIfUnused(id)
+        }
     }
 
     /// Lets go of every view; the next layout starts fresh.
@@ -84,7 +107,7 @@ final class NativeShareVideo {
     }
 
     private func makeShare(_ userId: String) -> ShareView {
-        let share = ShareView()
+        let share = ShareView(isCamera: self === Self.cameras)
         shares[userId] = share
         container.addSubview(share.box)
         return share
@@ -99,12 +122,15 @@ final class NativeShareVideo {
     @MainActor
     private final class ShareView {
         let box = UIView()
+        private(set) var track: VideoTrack?
         private var view: VideoView?
         private var hasBox = false
 
-        var isUnused: Bool { view == nil && !hasBox }
+        var isUnused: Bool { track == nil && !hasBox }
 
-        init() {
+        private let isCamera: Bool
+        init(isCamera: Bool) {
+            self.isCamera = isCamera
             box.isUserInteractionEnabled = false
             box.backgroundColor = .clear
             box.clipsToBounds = true
@@ -113,11 +139,17 @@ final class NativeShareVideo {
 
         /// A fresh view per track: a view keeps its last frame, which the next share would show.
         func bind(_ track: VideoTrack?) {
-            if let view, view.track === track { return }
+            self.track = track
+            updateRenderer()
+        }
+
+        private func updateRenderer() {
+            let target = hasBox ? track : nil
+            if let target, view?.track === target { return }
             view?.track = nil
             view?.removeFromSuperview()
             view = nil
-            guard let track else { return }
+            guard let target else { return }
             let fresh = VideoView()
             // Fit, like the web's `object-fit: contain`.
             fresh.layoutMode = .fit
@@ -125,13 +157,19 @@ final class NativeShareVideo {
             fresh.backgroundColor = .clear
             fresh.frame = box.bounds
             fresh.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            fresh.track = track
             box.addSubview(fresh)
+            fresh.track = target
             view = fresh
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak fresh] in
+                guard let self, let fresh, self.view === fresh, self.hasBox, fresh.window != nil,
+                      UIApplication.shared.applicationState == .active, !fresh.didRenderFirstFrame else { return }
+                CallManager.record(self.isCamera ? "video.renderer.no_frames" : "screen_share.renderer.no_frames")
+            }
         }
 
         func place(_ rect: CGRect?, cornerRadius: CGFloat) {
             hasBox = rect != nil
+            defer { updateRenderer() }
             guard let rect else {
                 box.isHidden = true
                 return

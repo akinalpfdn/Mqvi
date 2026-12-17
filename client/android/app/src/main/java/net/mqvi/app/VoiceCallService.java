@@ -16,6 +16,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
@@ -33,12 +34,35 @@ public class VoiceCallService extends Service {
     private static final int NOTIFICATION_ID = 1;
 
     private static VoiceCallService current;
+    private static volatile Runnable pendingStop;
+    private int lastStartId;
     private VoiceHost host;
     private String shownId;
     private boolean showingCamera;
 
     public static boolean refresh() {
         return current != null && current.update(false);
+    }
+
+    public static boolean isStopPending() {
+        return pendingStop != null;
+    }
+
+    /** Keep this service start alive for the disk attempt, even if the page detaches. */
+    public static Runnable captureStop() {
+        VoiceCallService service = current;
+        if (service == null) return null;
+        int startId = service.lastStartId;
+        pendingStop = new Runnable() {
+            @Override public void run() {
+                if (pendingStop != this) return;
+                pendingStop = null;
+                if (service.host.getOngoingId() == null && !service.host.getEngine().getHasRoom()) {
+                    service.stopSelfResult(startId);
+                }
+            }
+        };
+        return pendingStop;
     }
 
     @Override
@@ -51,6 +75,8 @@ public class VoiceCallService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        pendingStop = null;
+        lastStartId = startId;
         String action = intent == null ? null : intent.getAction();
         boolean video = RingAction.ANSWER_VIDEO.equals(action);
         boolean answer = video || RingAction.ANSWER.equals(action);
@@ -61,7 +87,7 @@ public class VoiceCallService extends Service {
             stopSelf(startId);
         } else if (answer) {
             RingAction ring = RingAction.Companion.read(this, intent);
-            if (ring != null && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == 0) {
+            if (ring != null && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 P2PCallPlugin.Companion.cancelCallNotification(this, ring.getId());
                 host.answer(ring, video, approved -> {
                     if (result != null) result.send(approved ? Activity.RESULT_OK : Activity.RESULT_CANCELED, null);
@@ -106,11 +132,13 @@ public class VoiceCallService extends Service {
 
     @Override
     public void onDestroy() {
+        pendingStop = null;
         current = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }
 
+    @androidx.annotation.RequiresApi(26)
     private void createNotificationChannel() {
         NotificationChannel channel = new NotificationChannel(
             CHANNEL_ID,

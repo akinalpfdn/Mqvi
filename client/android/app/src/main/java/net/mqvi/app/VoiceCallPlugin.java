@@ -38,6 +38,7 @@ public class VoiceCallPlugin extends Plugin {
 
     private void stopService() {
         if (net.mqvi.app.voice.VoiceHost.Companion.get(getContext()).getOngoingId() != null) return;
+        if (VoiceCallService.isStopPending()) return;
         getContext().stopService(new Intent(getContext(), VoiceCallService.class));
     }
 }

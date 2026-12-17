@@ -18,6 +18,9 @@
 		A693273B8E7711CC00AA0002 /* RoomCameras.swift in Sources */ = {isa = PBXBuildFile; fileRef = A693273B8E7711CC00AA0001 /* RoomCameras.swift */; };
 		A69CC601012FEC13D8007B44CC /* CallAdmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69CC601022FEC13D8007B44CC /* CallAdmission.swift */; };
 		A69CC6028E7711CC00AA0002 /* CallTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69CC6028E7711CC00AA0001 /* CallTransport.swift */; };
+		AE93273B8E7711CC00AA0012 /* CallPicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE93273B8E7711CC00AA0011 /* CallPicture.swift */; };
+		AE93273B8E7711CC00AA0022 /* CallPictureController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE93273B8E7711CC00AA0021 /* CallPictureController.swift */; };
+		AE93273B8E7711CC00AA0032 /* PendingMediaReports.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE93273B8E7711CC00AA0031 /* PendingMediaReports.swift */; };
 		B27AF0312FF0A00100AA0001 /* RememberedLoginPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27AF0302FF0A00100AA0001 /* RememberedLoginPlugin.swift */; };
 		B27AF0412FF0A00100AA0001 /* PasswordManagerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27AF0402FF0A00100AA0001 /* PasswordManagerPlugin.swift */; };
 		F424E5D82F785A5F0001B5DF /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = F424E5D72F785A5F0001B5DF /* LiveKit */; };
@@ -87,6 +90,9 @@
 		A693273B8E7711CC00AA0001 /* RoomCameras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCameras.swift; sourceTree = "<group>"; };
 		A69CC601022FEC13D8007B44CC /* CallAdmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallAdmission.swift; path = ../CallSupport/Sources/CallSupport/CallAdmission.swift; sourceTree = SOURCE_ROOT; };
 		A69CC6028E7711CC00AA0001 /* CallTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallTransport.swift; sourceTree = "<group>"; };
+		AE93273B8E7711CC00AA0011 /* CallPicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallPicture.swift; path = ../CallSupport/Sources/CallSupport/CallPicture.swift; sourceTree = SOURCE_ROOT; };
+		AE93273B8E7711CC00AA0021 /* CallPictureController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPictureController.swift; sourceTree = "<group>"; };
+		AE93273B8E7711CC00AA0031 /* PendingMediaReports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PendingMediaReports.swift; path = ../CallSupport/Sources/CallSupport/PendingMediaReports.swift; sourceTree = SOURCE_ROOT; };
 		B27AF0302FF0A00100AA0001 /* RememberedLoginPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RememberedLoginPlugin.swift; sourceTree = "<group>"; };
 		B27AF0402FF0A00100AA0001 /* PasswordManagerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordManagerPlugin.swift; sourceTree = "<group>"; };
 		F424E5DD2F785B3D0001B5DF /* MqviBroadcast.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MqviBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -196,6 +202,9 @@
 				F4FC1F6C2FEC13D8007B44CC /* P2PCallPlugin.swift */,
 				F4BE564E2F830F7A001A1477 /* NativeVoicePlugin.swift */,
 				A693273B8E7711CC00AA0001 /* RoomCameras.swift */,
+				AE93273B8E7711CC00AA0011 /* CallPicture.swift */,
+				AE93273B8E7711CC00AA0031 /* PendingMediaReports.swift */,
+				AE93273B8E7711CC00AA0021 /* CallPictureController.swift */,
 				A69CC6028E7711CC00AA0001 /* CallTransport.swift */,
 				F424E60B2F78618B0001B5DF /* MqviViewController.swift */,
 				F424E60C2F78618B0001B5DF /* VoiceCallPlugin.swift */,
@@ -386,6 +395,9 @@
 				F424E60D2F78618B0001B5DF /* MqviViewController.swift in Sources */,
 				F4BE564F2F830F7A001A1477 /* NativeVoicePlugin.swift in Sources */,
 				A693273B8E7711CC00AA0002 /* RoomCameras.swift in Sources */,
+				AE93273B8E7711CC00AA0012 /* CallPicture.swift in Sources */,
+				AE93273B8E7711CC00AA0032 /* PendingMediaReports.swift in Sources */,
+				AE93273B8E7711CC00AA0022 /* CallPictureController.swift in Sources */,
 				A69CC6028E7711CC00AA0002 /* CallTransport.swift in Sources */,
 				F4FC1F6D2FEC13D8007B44CC /* CallManager.swift in Sources */,
 				F4CAAA04012FEC13D8007B44CC /* PendingCallHangups.swift in Sources */,
@@ -568,7 +580,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = WQ54PPL5VQ;
 				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = mqvi;
@@ -597,7 +609,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = WQ54PPL5VQ;
 				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = mqvi;

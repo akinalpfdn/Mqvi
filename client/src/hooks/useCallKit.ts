@@ -10,6 +10,7 @@
  * A TTL keeps a call that never arrives from leaving it stuck.
  */
 
+import { reportMedia } from "../errorReporting";
 import { useEffect } from "react";
 import type { PluginListenerHandle } from "@capacitor/core";
 
@@ -63,69 +64,90 @@ export function useCallKit(): void {
       }, PENDING_ACCEPT_TTL);
     }
 
-    async function setup(): Promise<void> {
-      // Fetch the current token in case its event fired before this listener attached.
-      const { token } = await P2PCall.getVoipToken();
-      void syncVoipToken(token);
-
-      handles.push(
-        await P2PCall.addListener("voipToken", ({ token: t }) => void syncVoipToken(t)),
-      );
-      // Foregrounding repairs a registration that failed while away; a recent one is skipped.
-      handles.push(
-        await App.addListener("appStateChange", ({ isActive }) => {
-          if (!isActive) return;
-          void P2PCall.getVoipToken().then(({ token: t }) => void syncVoipToken(t));
-          // A native hangup can outlive a suspended page without a socket reconnect.
-          const { activeCall, _sendWS } = useP2PCallStore.getState();
-          if (activeCall?.status === "active") _sendWS?.("p2p_call_resume", { call_id: activeCall.id });
-        }),
-      );
-      handles.push(
-        await P2PCall.addListener("callAnswered", ({ call_id }) => {
-          callKitCalls.add(call_id);
-          setPending(call_id);
-          const store = useP2PCallStore.getState();
-          if (store.incomingCall?.id === call_id) store.acceptCall(call_id);
-        }),
-      );
-      handles.push(
-        await P2PCall.addListener("callReported", ({ call_id }) => {
-          // CallKit is ringing this one; the in-app overlay must not ring on top of it.
-          reportedCalls.add(call_id);
-          useP2PCallStore.setState({ systemRingingCallId: call_id });
-        }),
-      );
-      handles.push(
-        await P2PCall.addListener("callMuted", ({ call_id, muted }) => {
-          const store = useP2PCallStore.getState();
-          if (store.activeCall?.id !== call_id) {
-            pendingMutes.set(call_id, muted);
-            return;
-          }
-          if (store.isMuted !== muted) store.toggleMute();
-        }),
-      );
-      handles.push(
-        await P2PCall.addListener("callEnded", ({ call_id }) => {
-          // CallKit already ended it natively — nothing left to dismiss.
-          callKitCalls.delete(call_id);
-          reportedCalls.delete(call_id);
-          pendingMutes.delete(call_id);
-          if (pendingAccept === call_id) clearPending();
-          const store = useP2PCallStore.getState();
-          if (store.systemRingingCallId === call_id) {
-            useP2PCallStore.setState({ systemRingingCallId: null });
-          }
-          if (store.incomingCall?.id === call_id) store.declineCall(call_id);
-          else if (store.activeCall?.id === call_id) store.endCall();
-          else if (store._adoptCandidate?.callId === call_id) store.abandonAdoption();
-          else store.declineUnseenCall(call_id); // app launched by the push, call not here yet
-        }),
-      );
+    let disposed = false;
+    let tokenVersion = 0;
+    let tokenDeadline: ReturnType<typeof setTimeout> | undefined;
+    function listen(pending: Promise<PluginListenerHandle>) {
+      void pending.then((handle) => {
+        if (disposed) return handle.remove();
+        handles.push(handle);
+      }).catch(() => reportMedia("callkit.listener.failed"));
     }
 
-    void setup().catch((err) => console.error("[callkit] setup failed:", err));
+    // Never gate answer/end listeners on a token read. A later PushKit rotation
+    // supersedes an in-flight snapshot, even on a cold start.
+    function register(token: string) {
+      if (disposed) return;
+      void syncVoipToken(token).catch(() => reportMedia("callkit.voip.registration_failed"));
+    }
+    function refreshToken() {
+      const version = ++tokenVersion;
+      clearTimeout(tokenDeadline);
+      // An empty snapshot on launch is normal while PushKit obtains the token.
+      tokenDeadline = setTimeout(() => {
+        if (!disposed && version === tokenVersion && !document.hidden) reportMedia("callkit.token.missing");
+      }, 30_000);
+      void P2PCall.getVoipToken().then(({ token }) => {
+        if (!token || disposed || version !== tokenVersion) return;
+        clearTimeout(tokenDeadline);
+        register(token);
+      }).catch(() => {
+        if (disposed || version !== tokenVersion) return;
+        clearTimeout(tokenDeadline);
+        reportMedia("callkit.token.read_failed");
+      });
+    }
+    listen(P2PCall.addListener("voipToken", ({ token }) => {
+      clearTimeout(tokenDeadline);
+      tokenVersion++;
+      register(token);
+    }));
+    refreshToken();
+    listen(App.addListener("appStateChange", ({ isActive }) => {
+      if (disposed || !isActive) return;
+      refreshToken();
+      // A native hangup can outlive a suspended page without a socket reconnect.
+      const { activeCall, _sendWS } = useP2PCallStore.getState();
+      if (activeCall?.status === "active") _sendWS?.("p2p_call_resume", { call_id: activeCall.id });
+    }));
+    listen(P2PCall.addListener("callAnswered", ({ call_id }) => {
+      if (disposed) return;
+      callKitCalls.add(call_id);
+      setPending(call_id);
+      const store = useP2PCallStore.getState();
+      if (store.incomingCall?.id === call_id) store.acceptCall(call_id);
+    }));
+    listen(P2PCall.addListener("callReported", ({ call_id }) => {
+      if (disposed) return;
+      // CallKit is ringing this one; the in-app overlay must not ring on top of it.
+      reportedCalls.add(call_id);
+      useP2PCallStore.setState({ systemRingingCallId: call_id });
+    }));
+    listen(P2PCall.addListener("callMuted", ({ call_id, muted }) => {
+      if (disposed) return;
+      const store = useP2PCallStore.getState();
+      if (store.activeCall?.id !== call_id) {
+        pendingMutes.set(call_id, muted);
+        return;
+      }
+      if (store.isMuted !== muted) store.toggleMute();
+    }));
+    listen(P2PCall.addListener("callEnded", ({ call_id }) => {
+      if (disposed) return;
+      // CallKit already ended it natively — nothing left to dismiss.
+      callKitCalls.delete(call_id);
+      reportedCalls.delete(call_id);
+      pendingMutes.delete(call_id);
+      if (pendingAccept === call_id) clearPending();
+      const store = useP2PCallStore.getState();
+      if (store.systemRingingCallId === call_id) {
+        useP2PCallStore.setState({ systemRingingCallId: null });
+      }
+      if (store.incomingCall?.id === call_id) store.declineCall(call_id);
+      else if (store.activeCall?.id === call_id) store.endCall();
+      else if (store._adoptCandidate?.callId === call_id) store.abandonAdoption();
+      else store.declineUnseenCall(call_id); // app launched by the push, call not here yet
+    }));
 
     const unsubscribe = useP2PCallStore.subscribe((state, prev) => {
       const incomingId = state.incomingCall?.id ?? null;
@@ -183,7 +205,7 @@ export function useCallKit(): void {
         // Ends from the peer or another device already went out with their own reason.
         const how = state._localEnd?.callId === id ? state._localEnd.how : null;
         const reason = how === "failed" ? "failed" : how ? "local" : "remoteEnded";
-        void P2PCall.endCall({ call_id: id, reason });
+        void P2PCall.endCall({ call_id: id, reason }).catch(() => reportMedia("callkit.end.failed"));
       }
       lastCallId = currentId;
     });
@@ -191,12 +213,14 @@ export function useCallKit(): void {
     // Mirror in-app mutes to the CallKit screen; native skips a call it is not showing and repeats.
     const unsubscribeMute = useP2PCallStore.subscribe((state, prev) => {
       if (state.isMuted === prev.isMuted || !state.activeCall) return;
-      void P2PCall.setMuted({ call_id: state.activeCall.id, muted: state.isMuted }).catch((err) =>
-        console.error("[callkit] setMuted failed:", err),
+      void P2PCall.setMuted({ call_id: state.activeCall.id, muted: state.isMuted }).catch(() =>
+        reportMedia("callkit.mute.failed"),
       );
     });
 
     return () => {
+      disposed = true;
+      clearTimeout(tokenDeadline);
       clearPending();
       pendingMutes.clear();
       handles.forEach((h) => void h.remove());

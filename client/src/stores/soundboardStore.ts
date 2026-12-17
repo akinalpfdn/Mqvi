@@ -3,6 +3,7 @@
  * Volume and muted state persisted to localStorage.
  */
 
+import { reportMedia } from "../errorReporting";
 import { create } from "zustand";
 import type { SoundboardSound, SoundboardPlayEvent, MutationResult } from "../types";
 import * as soundboardApi from "../api/soundboard";
@@ -11,6 +12,7 @@ import { useVoiceStore, type VoiceStore } from "./voiceStore";
 import { useP2PCallStore, type P2PCallStore } from "./p2pCallStore";
 import { INSTANCE_ID } from "../utils/deviceId";
 import { SERVER_URL } from "../utils/constants";
+import { playClip, type SoundboardPlayer } from "../utils/soundboardPlayer";
 
 export function activeSoundCall(state: Pick<P2PCallStore, "activeCall">): string | null {
   return state.activeCall?.status === "active" ? state.activeCall.id : null;
@@ -47,16 +49,13 @@ const initial = loadSettings();
 // The currently-playing soundboard audio, kept at module scope (not store state)
 // so it can be stopped imperatively. Without a handle there is no way to stop a
 // sound — a long/spammed clip would play to the end, unstoppable.
-let currentAudio: HTMLAudioElement | null = null;
+let currentAudio: SoundboardPlayer | null = null;
 // Monotonic play token — identifies the latest play so a previous play's
 // timeout/ended can't clear a newer play's "now playing" indicator.
 let playSeq = 0;
 function stopCurrentAudio() {
-  if (currentAudio) {
-    currentAudio.pause();
-    currentAudio.src = "";
-    currentAudio = null;
-  }
+  currentAudio?.stop();
+  currentAudio = null;
 }
 
 type SoundboardState = {
@@ -132,6 +131,9 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
       ? await soundboardApi.playCallSound(sound.server_id, soundId, callId, INSTANCE_ID)
       : await soundboardApi.playSound(sound.server_id, soundId);
     if (res.success || callId !== activeSoundCall(useP2PCallStore.getState())) return;
+    if (res.httpStatus !== 429) reportMedia("soundboard.request.failed", {
+      scope: callId ? "dm" : "channel", code: res.httpStatus,
+    });
     if (callId && res.httpStatus === 403) void get().fetchSounds();
     return res.httpStatus === 429 ? "rateLimited" : "playFailed";
   },
@@ -147,14 +149,14 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
 
   setVolume: (v) => {
     set({ volume: v });
-    if (currentAudio) currentAudio.volume = v; // apply live to the playing clip
+    if (currentAudio) currentAudio.volume = get().muted ? 0 : v;
     saveSettings(v, get().muted);
   },
 
   toggleMuted: () => {
     const next = !get().muted;
     set({ muted: next });
-    if (currentAudio) currentAudio.volume = next ? 0 : get().volume; // live mute/unmute
+    if (currentAudio) currentAudio.volume = next ? 0 : get().volume;
     saveSettings(get().volume, next);
   },
 
@@ -237,17 +239,11 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
 
     const { muted, volume } = get();
     if (!muted && volume > 0) {
-      const audio = new Audio(`${SERVER_URL}${data.sound_url}`);
-      audio.volume = volume;
-      currentAudio = audio;
-      audio.addEventListener("ended", () => {
-        if (currentAudio === audio) currentAudio = null;
-        if (playSeq === seq) set({ playingSound: null });
-      });
-      audio.play().catch(() => {
-        // Play never started → no 'ended' will fire; drop the stale handle.
-        if (currentAudio === audio) currentAudio = null;
-      });
+      currentAudio = playClip(`${SERVER_URL}${data.sound_url}`, volume, () => {
+        if (playSeq !== seq) return;
+        currentAudio = null;
+        set({ playingSound: null });
+      }, callId ? "dm" : "channel");
     }
 
     // Fallback clear of the indicator (e.g. when muted, no 'ended' fires).

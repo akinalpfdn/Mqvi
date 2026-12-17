@@ -1,3 +1,4 @@
+import { reportMedia } from "../errorReporting";
 import { useCallback, useState } from "react";
 import { isCapacitor } from "../utils/constants";
 import { NativeVoice } from "../utils/nativePlugins";
@@ -19,7 +20,7 @@ export function useNativeCameraLayout(front?: boolean) {
   const clipEl = boxes[0]?.el.closest<HTMLElement>(".voice-room-grid, .voice-grid-strip, .voice-camera-focus") ?? null;
   const publish = useCallback(({ clip, rects, holes }: OverlayLayout) => {
     if (front === undefined) return;
-    void NativeVoice.setCameraLayout({ clip, shares: rects, holes, cornerRadius: 16 }).catch(() => {});
+    void NativeVoice.setCameraLayout({ clip, shares: rects, holes, cornerRadius: 16 }).catch(() => reportMedia("video.layout.failed"));
   }, [front]);
   useNativeOverlayLayout({ active: !!clipEl, clipEl, boxes, publish, hide });
   return register;

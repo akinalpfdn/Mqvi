@@ -27,6 +27,10 @@ export type CallKitEndReason =
 
 export interface P2PCallPlugin {
   bindRing(options: { server?: string; registration?: string; account?: string }): Promise<void>;
+  takeMediaReports(options: { account: string; server: string }): Promise<{
+    reports: { event: string; code: number; occurred_at: number }[];
+  }>;
+  addListener(eventName: "mediaReportsReady", listener: (data: { event?: string; code?: number }) => void): Promise<PluginListenerHandle>;
   /** iOS. Current VoIP (PushKit) token, "" if not yet available. */
   getVoipToken(): Promise<{ token: string }>;
   /** iOS. Dismiss the CallKit UI when the call ends/declines in-app. */

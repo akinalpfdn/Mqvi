@@ -790,6 +790,10 @@ export type AppLogCategory =
   | "feedback"
   | "livekit"
   | "cleaner"
+  | "callkit"
+  | "apns"
+  | "pip"
+  | "soundboard"
   | "client";
 
 export type AppLog = {

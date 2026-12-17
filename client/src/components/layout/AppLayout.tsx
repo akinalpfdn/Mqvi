@@ -35,6 +35,7 @@ import { useKeyboardShortcuts } from "../../hooks/useKeyboardShortcuts";
 import { useStreamFocus } from "../../hooks/useStreamFocus";
 import { useP2PCall } from "../../hooks/useP2PCall";
 import { usePushNotifications } from "../../hooks/usePushNotifications";
+import { useMediaReports } from "../../hooks/useMediaReports";
 import { useCallKit } from "../../hooks/useCallKit";
 import { useE2EE } from "../../hooks/useE2EE";
 import { useConversationCache } from "../../hooks/useConversationCache";
@@ -72,6 +73,7 @@ function AppLayout() {
   usePushNotifications();
   // iOS VoIP/CallKit bridge (no-op on other platforms).
   useCallKit();
+  useMediaReports();
 
   // Idle detection — auto-set "idle" after 5min inactivity
   useIdleDetection({ sendPresenceUpdate });

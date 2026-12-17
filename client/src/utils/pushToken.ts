@@ -3,6 +3,7 @@
  * re-asserted later, since one failed request used to leave a server unable to reach the device.
  */
 
+import { reportMedia } from "../errorReporting";
 import { P2PCall } from "../native/callNotifications";
 import { getAccessToken } from "../api/client";
 import { sessionClaims } from "./sessionClaims";
@@ -22,13 +23,15 @@ const REASSERT_MS = 30 * 60 * 1000;
 type TokenType = "fcm" | "apns" | "apns_voip";
 // A late registration result must not recreate a native answer capability after logout.
 let registrationEpoch = 0;
+let voipEpoch = 0;
+let verifiedVoip: string | null = null;
 let signingOut: string | null = null;
 
 async function bindRing(server?: string, registration?: string) {
   if (["android", "ios"].includes(getCapacitorPlatform())) {
     const account = server && getCapacitorPlatform() === "ios" ? sessionClaims(getAccessToken())?.user_id : null;
     await P2PCall.bindRing({ server, registration, ...(account && { account }) }).catch(() => {
-      // Old shells can still open the app from the notification.
+      if (server && registration) reportMedia(account ? "callkit.voip.bind_failed" : "voice.push.bind_failed");
     });
   }
 }
@@ -86,11 +89,15 @@ async function syncToken(type: TokenType, token: string, platform: "ios" | "andr
   const callPush = type === "apns_voip" || platform === "android";
   const key = type === "apns_voip" ? VOIP_TOKEN_KEY : PUSH_TOKEN_KEY;
   const epoch = registrationEpoch;
+  const voip = voipEpoch;
   const current = () => epoch === registrationEpoch && (!owner || owner !== signingOut) &&
+    (type !== "apns_voip" || voip === voipEpoch) &&
     server === SERVER_URL && registrationOwner() === owner && localStorage.getItem(key) === token;
   const register = async () => {
     if (!current() || !getAccessToken()) return;
-    if (owner && alreadyRegistered(type, token, owner)) {
+    // A previous process may have registered before APNs invalidated its row.
+    // Reconfirm once per launch, then coalesce the snapshot and token event.
+    if (owner && (type !== "apns_voip" || verifiedVoip === token) && alreadyRegistered(type, token, owner)) {
       const id = readRegistrations()[type]?.registration;
       if (!callPush) return;
       if (id) return bindRing(server, id);
@@ -101,12 +108,14 @@ async function syncToken(type: TokenType, token: string, platform: "ios" | "andr
       if (!current()) return;
       if (res.success) {
         const registration = res.data?.id;
+        if (type === "apns_voip") verifiedVoip = token;
         if (owner) writeRegistration(type, { server, owner, token, at: Date.now(), registration });
         if (callPush && registration) await bindRing(server, registration);
         return;
       }
       if (attempt < ATTEMPTS) await sleep(BACKOFF_MS * attempt);
     }
+    reportMedia(type === "apns_voip" ? "callkit.voip.retries_exhausted" : "voice.push.registration_failed");
     writeRegistration(type, null);
     console.error(`[push] ${type} token registration failed after ${ATTEMPTS} attempts`);
   };
@@ -132,7 +141,14 @@ export async function syncPushToken(value: string): Promise<void> {
 
 /** Calls reach iOS through this token alone; message pushes use the other one. */
 export async function syncVoipToken(token: string): Promise<void> {
-  if (!token) return;
+  if (!token) {
+    // Only a PushKit invalidation event passes an empty token here.
+    voipEpoch++;
+    verifiedVoip = null;
+    localStorage.removeItem(VOIP_TOKEN_KEY);
+    writeRegistration("apns_voip", null);
+    return;
+  }
   localStorage.setItem(VOIP_TOKEN_KEY, token);
   await syncToken("apns_voip", token, "ios");
 }

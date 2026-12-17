@@ -11,6 +11,40 @@ describe("installErrorReporting in a production build", () => {
     vi.unstubAllGlobals();
   });
 
+  it("batches approved media fields by scope and discards stale account reports", () => {
+    vi.useFakeTimers();
+    vi.stubEnv("DEV", false);
+    const send = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", send);
+    const reporting = installErrorReporting();
+    const owner = (user_id: string) => localStorage.setItem("access_token", "a." + btoa(JSON.stringify({ user_id })) + ".c");
+    owner("one");
+    const details = { code: 403, scope: "channel" as const, url: "secret", token: "secret" };
+    reporting.reportMedia("soundboard.download.failed", details);
+    reporting.reportMedia("soundboard.download.failed", details);
+    reporting.reportMedia("soundboard.download.failed", { scope: "dm", code: 403 });
+    vi.advanceTimersByTime(FLUSH_DELAY_MS);
+    reporting.reportMedia("video.camera.failed");
+    owner("two");
+    reporting.reportMedia("soundboard.download.failed", details);
+    reporting.reportMedia("apns.voip.accepted" as never);
+    vi.advanceTimersByTime(FLUSH_DELAY_MS);
+    localStorage.removeItem("access_token");
+    reporting.reportMedia("pip.start.failed");
+    vi.advanceTimersByTime(FLUSH_DELAY_MS);
+    vi.useRealTimers();
+    expect(send).toHaveBeenCalledTimes(2);
+    const batches = (send.mock.calls as unknown as [string, RequestInit][]).map(([, init]) => JSON.parse(String(init.body)).errors);
+    expect(batches.map((batch) => batch.length)).toEqual([2, 1]);
+    expect(batches[1][0].event).toBe("soundboard.download.failed");
+    const [, init] = send.mock.calls[0] as unknown as [string, RequestInit];
+    expect(String(init.body)).not.toContain("secret");
+    expect(JSON.parse(String(init.body)).errors[0]).toMatchObject({
+      event: "soundboard.download.failed", scope: "channel", code: 403, stack: "", route: "",
+    });
+    reporting.dispose();
+  });
+
   it("sends ordinary reports without keepalive", () => {
     vi.useFakeTimers();
     vi.stubEnv("DEV", false);

@@ -74,9 +74,9 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         VoiceCallService.refresh()
     }
 
-    private fun report(ended: Owner) {
-        val key = ended.endKey ?: return
-        hangups.report(PendingHangups.Hangup(ended.callId, key, ended.server, System.currentTimeMillis()))
+    private fun report(ended: Owner): Job? {
+        val key = ended.endKey ?: return null
+        return hangups.report(PendingHangups.Hangup(ended.callId, key, ended.server, System.currentTimeMillis()))
     }
 
     fun end(callId: String) {
@@ -87,10 +87,15 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
             return
         }
         val current = owner?.takeIf { it.callId == callId } ?: return
+        val stop = current.endKey?.let { VoiceCallService.captureStop() }
         claim(null)
         engine.disconnect()
-        report(current)
-        stopService()
+        val recording = report(current)
+        if (recording == null || stop == null) stopService()
+        else scope.launch {
+            recording.join()
+            stop.run()
+        }
         page?.callEnded(callId)
     }
 
@@ -164,6 +169,8 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     private fun stopService() {
         app.stopService(Intent(app, VoiceCallService::class.java))
     }
+
+    override fun onMediaReport(event: String) { page?.onMediaReport(event) }
 
     override fun onCameraState(state: RoomCameras.State?) {
         page?.onCameraState(state)

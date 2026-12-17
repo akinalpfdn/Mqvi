@@ -1,11 +1,14 @@
 package net.mqvi.app;
 
 import android.content.Intent;
+import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.WebView;
+import androidx.activity.EdgeToEdge;
+import androidx.activity.SystemBarStyle;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsAnimationCompat;
@@ -44,14 +47,19 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(RememberedLoginPlugin.class);
         registerPlugin(PasswordManagerPlugin.class);
         super.onCreate(savedInstanceState);
+        // Android 8–9 can change icon color but AndroidX chooses its navigation scrim
+        // from the OS theme. Our page can use the opposite palette. Android 7 still
+        // needs the default dark scrim because it only has white navigation icons.
+        if (Build.VERSION.SDK_INT >= 26 && Build.VERSION.SDK_INT < 29) {
+            SystemBarStyle transparent = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT);
+            EdgeToEdge.enable(this, transparent, transparent);
+        } else {
+            EdgeToEdge.enable(this);
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getBridge().getWebView().setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
         }
         handleCallLaunch(getIntent());
-
-        // Portrait on a phone, free on a tablet. The JS side turns this to landscape while a
-        // stream is being watched full-screen, and puts it back on the way out.
-        OrientationPlugin.applyDefault(this);
 
         installInsetHandling();
         installKeyboardInsetTracking();

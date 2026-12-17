@@ -94,7 +94,10 @@ final class RoomCameras: NSObject, TrackDelegate {
         for remote in room.remoteParticipants.values { participants.append(remote) }
         for participant in participants {
             guard let id = participant.identity?.stringValue else { continue }
-            if !participant.isMicrophoneEnabled() { muted.append(id) }
+            if participant !== local,
+               participant.trackPublications.values.first(where: { $0.source == .microphone })?.isMuted == true {
+                muted.append(id)
+            }
             guard participant.isCameraEnabled(), participant !== local || permitted else { continue }
             cameras.append(id)
             guard !hidden.contains(id),

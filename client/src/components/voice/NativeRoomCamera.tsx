@@ -1,3 +1,4 @@
+import { reportMedia } from "../../errorReporting";
 import { useEffect } from "react";
 import i18n from "../../i18n";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
@@ -35,7 +36,10 @@ export default function NativeRoomCamera() {
       try {
         await NativeVoice.changeCamera({ generation: state.generation, enabled, flip });
       } catch {
-        if (current()) useToastStore.getState().addToast("error", i18n.t("common:callCameraFailed"));
+        if (current()) {
+          reportMedia("video.camera.failed", { scope: target?.kind === "call" ? "dm" : "channel" });
+          useToastStore.getState().addToast("error", i18n.t("common:callCameraFailed"));
+        }
       } finally {
         busy = false;
         sync();
@@ -77,11 +81,13 @@ export default function NativeRoomCamera() {
     void listener.then(async () => {
       const snapshot = await NativeVoice.getCameraState();
       if (!received) receive(snapshot);
-    }).catch(() => {});
+    }).catch(() => {
+      if (!received && current()) reportMedia("video.state.failed");
+    });
     return () => {
       disposed = true;
       unsubscribe();
-      void listener.then((handle) => handle.remove());
+      void listener.then((handle) => handle.remove()).catch(() => {});
       useRoomCameraStore.setState({ native: null, controls: null, denied: false, publishingIn: null, hidden: new Set() });
     };
   }, [target]);

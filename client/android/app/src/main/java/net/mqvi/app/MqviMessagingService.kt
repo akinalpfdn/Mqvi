@@ -124,7 +124,7 @@ class MqviMessagingService : MessagingService() {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED) {
             if (isVideo) {
-                view.setImageViewResource(R.id.incoming_answer, R.drawable.ic_call_answer_video)
+                view.setImageViewResource(R.id.incoming_answer, R.drawable.mqvi_ic_call_answer_video)
                 view.setContentDescription(R.id.incoming_answer, getString(R.string.answer_video_call))
             }
             view.setOnClickPendingIntent(R.id.incoming_answer, ring.intent(this, answer = true, video = isVideo))

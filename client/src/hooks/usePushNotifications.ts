@@ -6,6 +6,7 @@
  * while authenticated.
  */
 
+import { reportMedia } from "../errorReporting";
 import { useEffect } from "react";
 import { PushNotifications } from "@capacitor/push-notifications";
 import type { PluginListenerHandle } from "@capacitor/core";
@@ -89,10 +90,12 @@ export function usePushNotifications(): void {
         })),
         listen(PushNotifications.addListener("pushNotificationReceived", () => {})),
         listen(PushNotifications.addListener("registration", (token) => {
-          if (current()) void syncPushToken(token.value);
+          if (current()) void syncPushToken(token.value).catch(() => {
+            if (current()) reportMedia("voice.push.registration_failed");
+          });
         })),
-        listen(PushNotifications.addListener("registrationError", (err) => {
-          if (current()) console.error("[push] registration error:", err.error);
+        listen(PushNotifications.addListener("registrationError", () => {
+          if (current()) reportMedia("voice.push.registration_failed");
         })),
       ]);
       if (!current()) return;
@@ -102,7 +105,7 @@ export function usePushNotifications(): void {
       if (current()) await PushNotifications.register();
     }
 
-    void setup().catch((err) => console.error("[push] setup failed:", err));
+    void setup().catch(() => { if (current()) reportMedia("voice.push.setup_failed"); });
 
     return () => {
       cancelled = true;

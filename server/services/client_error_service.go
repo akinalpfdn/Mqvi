@@ -15,12 +15,19 @@ import (
 // nobody needs to debug it: tokens, email addresses, URL query strings, ids, home-folder names.
 // Who hit it is attached separately, from the session, when the client is signed in.
 type ClientErrorReport struct {
-	Kind       string `json:"kind"`
-	Message    string `json:"message"`
-	Stack      string `json:"stack"`
-	Route      string `json:"route"`
-	Platform   string `json:"platform"`
-	AppVersion string `json:"app_version"`
+	Kind        string `json:"kind"`
+	Message     string `json:"message"`
+	Stack       string `json:"stack"`
+	Route       string `json:"route"`
+	Platform    string `json:"platform"`
+	AppVersion  string `json:"app_version"`
+	Event       string `json:"event,omitempty"`
+	Code        int    `json:"code,omitempty"`
+	Scope       string `json:"scope,omitempty"`
+	DeviceModel string `json:"device_model,omitempty"`
+	OSVersion   string `json:"os_version,omitempty"`
+	AppBuild    string `json:"app_build,omitempty"`
+	OccurredAt  int64  `json:"occurred_at,omitempty"`
 }
 
 // MaxClientErrorsPerBatch bounds one request; the rest of an oversized batch is dropped.
@@ -123,8 +130,12 @@ func (s *ClientErrorService) Record(reports []ClientErrorReport, userID *string)
 		reports = reports[:MaxClientErrorsPerBatch]
 	}
 	for _, report := range reports {
+		if report.Event != "" {
+			s.recordMedia(report, userID)
+			continue
+		}
 		r := sanitizeClientError(report)
-		if r.Message == "" || !s.admit(r) {
+		if r.Message == "" || !s.admit(r, "") {
 			continue
 		}
 		s.logger.Log(models.LogLevelError, models.LogCategoryClient, userID, nil, "client error: "+r.Message, map[string]string{
@@ -138,7 +149,7 @@ func (s *ClientErrorService) Record(reports []ClientErrorReport, userID *string)
 }
 
 // admit decides, in one critical section, whether a report is new and fits this minute's budget.
-func (s *ClientErrorService) admit(r ClientErrorReport) bool {
+func (s *ClientErrorService) admit(r ClientErrorReport, scope string) bool {
 	now := s.now()
 	// The first frame, not the whole stack: the same bug reached by different paths is one bug.
 	firstFrame := ""
@@ -146,7 +157,7 @@ func (s *ClientErrorService) admit(r ClientErrorReport) bool {
 		firstFrame = lines[1]
 	}
 	// Hashed: the raw text can run to kilobytes, and the map holds up to maxClientErrorKeys of them.
-	key := sha256.Sum256([]byte(r.Platform + "\x00" + r.AppVersion + "\x00" + r.Message + "\x00" + firstFrame))
+	key := sha256.Sum256([]byte(scope + r.Platform + "\x00" + r.AppVersion + "\x00" + r.Message + "\x00" + firstFrame))
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

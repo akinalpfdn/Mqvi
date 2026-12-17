@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.ResultReceiver
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -31,6 +32,7 @@ class AnswerCallActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         if (RingAction.read(this, intent) == null || (savedInstanceState != null && !attempt.started)) {
             finish()
             return

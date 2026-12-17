@@ -4,6 +4,8 @@ const device = vi.hoisted(() => ({
   platform: "web",
   status: vi.fn(async () => {}),
   bars: vi.fn(async () => {}),
+  hide: vi.fn(async () => {}),
+  show: vi.fn(async () => {}),
   keyboard: vi.fn(async () => {}),
   sync: vi.fn(),
 }));
@@ -16,7 +18,9 @@ vi.mock("@capacitor/status-bar", () => ({
   StatusBar: { setStyle: device.status }, Style: { Light: "LIGHT", Dark: "DARK" },
 }));
 vi.mock("@capacitor/core", () => ({
-  SystemBars: { setStyle: device.bars }, SystemBarsStyle: { Light: "LIGHT", Dark: "DARK" },
+  SystemBars: { setStyle: device.bars, hide: device.hide, show: device.show },
+  SystemBarsStyle: { Light: "LIGHT", Dark: "DARK" },
+  SystemBarType: { StatusBar: "StatusBar" },
 }));
 vi.mock("@capacitor/keyboard", () => ({
   Keyboard: { setStyle: device.keyboard }, KeyboardStyle: { Light: "LIGHT", Dark: "DARK" },
@@ -46,15 +50,25 @@ afterEach(() => {
 it.each(["android", "ios"])("seeds %s once, then keeps the device choice until explicitly changed", async (os) => {
   const store = await boot(os, true);
   expect(store.getState().themeId).toBe("porcelain");
-  expect(device.status).toHaveBeenCalledWith({ style: "LIGHT" });
+  if (os === "android") expect(device.status).not.toHaveBeenCalled();
+  else expect(device.status).toHaveBeenCalledWith({ style: "LIGHT" });
   expect(os === "ios" ? device.keyboard : device.bars).toHaveBeenCalledWith({ style: "LIGHT" });
   const restarted = await boot(os, false);
   expect(restarted.getState().themeId).toBe("porcelain");
   expect(device.sync).not.toHaveBeenCalled();
   restarted.getState().setTheme("obsidianRose");
-  expect(device.status).toHaveBeenLastCalledWith({ style: "DARK" });
+  expect(os === "android" ? device.bars : device.status).toHaveBeenLastCalledWith({ style: "DARK" });
   expect(device.sync).toHaveBeenCalledWith({ theme: "obsidianRose" });
   expect((await boot(os, true)).getState().themeId).toBe("obsidianRose");
+});
+
+it("uses the Android system plugin for cinema without hiding the navigation bar", async () => {
+  await boot("android", false);
+  const { hideStatusBar, showStatusBar } = await import("../utils/systemBars");
+  await hideStatusBar();
+  await showStatusBar();
+  expect(device.hide).toHaveBeenCalledWith({ bar: "StatusBar" });
+  expect(device.show).toHaveBeenCalledWith({ bar: "StatusBar" });
 });
 
 it.each(["web", "electron"])("defaults to Midnight Ink on %s even on a light OS", async (platform) => {
@@ -93,7 +107,7 @@ it.each(["android", "ios"])("restores synced custom colors and system chrome on 
   const { themeFromPreset } = await import("../styles/themes");
   const custom = { ...themeFromPreset("mintLeaf"), primary: "#244CA1" };
   store.getState().applyFromServer("custom", custom);
-  expect(device.status).toHaveBeenLastCalledWith({ style: "LIGHT" });
+  expect(platform === "android" ? device.bars : device.status).toHaveBeenLastCalledWith({ style: "LIGHT" });
   expect((await boot(platform, false)).getState().customTheme).toEqual(custom);
   expect(document.documentElement.style.getPropertyValue("--primary")).toBe("#244CA1");
   expect(device.sync).not.toHaveBeenCalled();

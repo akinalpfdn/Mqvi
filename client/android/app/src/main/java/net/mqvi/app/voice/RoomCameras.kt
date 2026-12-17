@@ -104,7 +104,9 @@ internal class RoomCameras(private val listener: VoiceEngine.Listener) {
         }
         for (participant in current.remoteParticipants.values) {
             val id = participant.identity?.value ?: continue
-            if (!participant.isMicrophoneEnabled) muted.add(id)
+            // Subscription and the derived isMicrophoneEnabled flow can lag the room
+            // event. Only the publisher's explicit mute belongs on the peer's badge.
+            if (participant.getTrackPublication(Track.Source.MICROPHONE)?.muted == true) muted.add(id)
             val camera = participant.getTrackPublication(Track.Source.CAMERA) as? RemoteTrackPublication ?: continue
             if (subscribe) camera.setSubscribed(id !in hidden)
             if (camera.muted) continue

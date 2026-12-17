@@ -95,7 +95,7 @@ func TestNotificationEachInstallationGetsOnlyItsOwnAction(t *testing.T) {
 	other.ID, other.Token, other.DeviceID = "other", "other-token", &device
 	r.tokens = append(r.tokens, other)
 	sink := &recordingFCM{sent: make(chan struct{}, 2)}
-	p := NewPushService(sink, nil, r, fakeUsers{}, nil, nil, testPushConfig(0), s.actions)
+	p := NewPushService(sink, nil, r, fakeUsers{}, nil, nil, testPushConfig(0), s.actions, nil)
 	p.NotifyCall("rcv", "Caller", models.P2PCallTypeVoice, "x", "caller", nil)
 	for range 2 {
 		select {
@@ -151,7 +151,7 @@ func TestNotificationVoIPRegistrationAndAdoption(t *testing.T) {
 	alert.TokenType = models.PushTokenTypeFCM
 	r.tokens = []models.PushToken{phone, tablet, legacy}
 	sink := &ringAPNs{payloads: make(map[string]map[string]any)}
-	p := NewPushService(disabledFCM{}, sink, r, fakeUsers{}, nil, nil, testPushConfig(0), s.actions)
+	p := NewPushService(disabledFCM{}, sink, r, fakeUsers{}, nil, nil, testPushConfig(0), s.actions, nil)
 	rung := make(chan []string, 1)
 	p.NotifyCall("rcv", "Caller", models.P2PCallTypeVideo, "x", "caller", func(devices []string) { rung <- devices })
 	awaitRung(t, rung)

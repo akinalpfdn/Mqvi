@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
 import android.view.ViewGroup
@@ -47,6 +48,8 @@ class NativeVideoSurface(private val webView: View) {
     /** A feed's frame size, so the page can shape a box it has no element to measure. */
     var onVideoSize: ((key: String, width: Int, height: Int) -> Unit)? = null
 
+    var onRenderFailure: ((String) -> Unit)? = null
+
     private val context: Context = webView.context
     private val clipView = HoleClipLayout(context)
     private val views = HashMap<String, FeedView>()
@@ -58,6 +61,26 @@ class NativeVideoSurface(private val webView: View) {
 
     val keys: Set<String>
         get() = views.filterValues { it.hasFeed }.keys
+
+    internal fun feed(key: String): Feed? = views[key]?.feed
+
+    /** Only a rendered, on-screen tile can be offered to Android. The page's merged
+     * overlay holes are not reflected in getGlobalVisibleRect. */
+    internal fun pictures(share: Boolean): List<PictureSource> {
+        if (!clipView.isShown) return emptyList()
+        val origin = IntArray(2)
+        clipView.getLocationInWindow(origin)
+        return views.mapNotNull { (key, view) ->
+            val feed = view.feed ?: return@mapNotNull null
+            val size = view.frameSize ?: return@mapNotNull null
+            val bounds = Rect()
+            if (!view.isPlaced || view.renderer?.getGlobalVisibleRect(bounds) != true) return@mapNotNull null
+            val local = RectF(bounds).apply { offset(-origin[0].toFloat(), -origin[1].toFloat()) }
+            val visible = clipView.visibleArea(local)
+            if (visible <= 0 || visible < local.width() * local.height() / 2) return@mapNotNull null
+            PictureSource(key, share, feed, size.first, size.second, visible, bounds)
+        }
+    }
 
     /** A feed for [key], or null when it went away. Its renderer is released at once. */
     fun setFeed(key: String, feed: Feed?) {
@@ -140,8 +163,10 @@ class NativeVideoSurface(private val webView: View) {
             visibility = View.GONE
             passThrough()
         }
-        private var feed: Feed? = null
-        private var renderer: FittedRenderer? = null
+        var feed: Feed? = null
+            private set
+        var renderer: FittedRenderer? = null
+            private set
         private var radius = 0f
         private var mirrored = false
         var isPlaced = false
@@ -176,23 +201,47 @@ class NativeVideoSurface(private val webView: View) {
             renderer = null
             feed = null
             if (next == null) return
-            val view = FittedRenderer(context) { width, height ->
+            val view = FittedRenderer(context) { sender, width, height ->
+                // The render thread may have posted this before a track replacement.
+                if (sender !== renderer) return@FittedRenderer
                 fit()
                 onVideoSize?.invoke(key, width, height)
             }
             val prepared = next.prepare(view)
-            if (!prepared) return
+            if (!prepared) {
+                onRenderFailure?.invoke("unavailable")
+                return
+            }
             view.passThrough()
             view.setMirror(mirrored)
             box.addView(view, FrameLayout.LayoutParams(0, 0))
             renderer = view
             feed = next
             next.attach(view)
+            if (isPlaced) checkFirstFrame(view)
             fit()
         }
 
+        private var visibilityGeneration = 0
+
+        private fun checkFirstFrame(view: FittedRenderer) {
+            val generation = visibilityGeneration
+            if (view.frameWidth > 0) return
+            box.postDelayed({
+                if (generation == visibilityGeneration && renderer === view && isPlaced &&
+                    box.isShown && box.hasWindowFocus() && view.frameWidth == 0) {
+                    onRenderFailure?.invoke("no_frames")
+                }
+            }, 8_000L)
+        }
+
         fun place(rect: RectF?, cornerRadius: Float, mirror: Boolean) {
+            val wasPlaced = isPlaced
             isPlaced = rect != null
+            if (wasPlaced != isPlaced) {
+                visibilityGeneration++
+                if (isPlaced) renderer?.let(::checkFirstFrame)
+            }
             if (rect == null) {
                 box.visibility = View.GONE
                 return
@@ -265,6 +314,15 @@ class NativeVideoSurface(private val webView: View) {
             invalidate()
         }
 
+        fun visibleArea(bounds: RectF): Float {
+            var area = bounds.width() * bounds.height()
+            for (hole in holes) {
+                val overlap = RectF(bounds)
+                if (overlap.intersect(hole)) area -= overlap.width() * overlap.height()
+            }
+            return area
+        }
+
         override fun dispatchDraw(canvas: Canvas) {
             if (holes.isEmpty()) {
                 super.dispatchDraw(canvas)
@@ -282,7 +340,7 @@ class NativeVideoSurface(private val webView: View) {
     }
 
     /** Remembers the frame size, so the box can be fitted to it. */
-    private class FittedRenderer(context: Context, private val onSize: (Int, Int) -> Unit) : TextureViewRenderer(context) {
+    private class FittedRenderer(context: Context, private val onSize: (FittedRenderer, Int, Int) -> Unit) : TextureViewRenderer(context) {
         var frameWidth = 0
             private set
         var frameHeight = 0
@@ -298,7 +356,7 @@ class NativeVideoSurface(private val webView: View) {
                 if (width == frameWidth && height == frameHeight) return@post
                 frameWidth = width
                 frameHeight = height
-                onSize(width, height)
+                onSize(this, width, height)
             }
         }
     }
@@ -306,9 +364,8 @@ class NativeVideoSurface(private val webView: View) {
 }
 
 /**
- * The app theme sets fitsSystemWindows (values/styles.xml), and views built in code inherit it: they
- * padded themselves by the status bar and pushed the video down by its height, cutting its bottom
- * (measured, 2026-12-08). The page already places these views over the system bars itself.
+ * The page already accounts for system bars. Inheriting fitsSystemWindows from a theme
+ * would push video down by the status bar height and clip the bottom.
  */
 private fun View.ignoreSystemBars() {
     fitsSystemWindows = false

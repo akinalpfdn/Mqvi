@@ -52,6 +52,7 @@ internal class VoiceEngine(
 ) {
 
     interface Listener {
+        fun onMediaReport(event: String)
         /** Everyone speaking now, this device included, sent whole on every change. */
         fun onCameraVideo(userId: String, track: VideoTrack?)
         fun onCameraState(state: RoomCameras.State?)
@@ -95,7 +96,10 @@ internal class VoiceEngine(
     private var isDeafened = false
     // The page's mic switch. A server mute takes the publish permission away; when it comes back the
     // mic is turned on again from it, as the web does on ParticipantPermissionsChanged.
-    private val mic = SerialMic(scope) { e -> Log.w(TAG, "mic switch failed: ${e.javaClass.simpleName}") }
+    private val mic = SerialMic(scope) { e ->
+        listener.onMediaReport("mic.switch.failed")
+        Log.w(TAG, "mic switch failed: ${e.javaClass.simpleName}")
+    }
     private val moves = MoveQueue(
         scope,
         // The switches as they are now, not when the move arrived.
@@ -121,8 +125,9 @@ internal class VoiceEngine(
     private var watchedShares: Set<String> = emptySet()
     private var screenShares: List<ScreenShare> = emptyList()
     private val shareVideos = HashMap<String, VideoTrack>()
-    // With the app in the background nobody sees a share: its video is paused at the server, its audio plays on.
+    // While the page is paused, only the exact share in the system PiP window needs frames.
     private var isInForeground = true
+    private var pictureTrack: VideoTrack? = null
 
     // Playout gain per identity, computed by the page (utils/remoteAudioGain.ts). Kept across rooms:
     // they are the user's settings, and a track that arrives later picks them up.
@@ -235,12 +240,19 @@ internal class VoiceEngine(
         room?.let { applyShareSubscriptions(it) }
     }
 
+    fun isWatching(userId: String) = userId in watchedShares
+
     /** Screen-share video is sent only while the app is on screen; share audio is not affected. */
-    fun setInForeground(foreground: Boolean) {
+    fun setInForeground(foreground: Boolean, picture: VideoTrack? = null) {
+        if (foreground == isInForeground && picture === pictureTrack) return
         isInForeground = foreground
+        pictureTrack = picture
         room?.remoteParticipants?.values?.forEach { participant ->
             participant.trackPublications.values.forEach { publication ->
-                if (publication.source == Track.Source.SCREEN_SHARE) (publication as? RemoteTrackPublication)?.setEnabled(foreground)
+                if (publication.source == Track.Source.SCREEN_SHARE) {
+                    (publication as? RemoteTrackPublication)?.setEnabled(
+                        foreground || (picture != null && publication.track === picture))
+                }
             }
         }
     }
@@ -320,6 +332,7 @@ internal class VoiceEngine(
 
     /** Before the room goes: its renderers' GL context goes with it. */
     private fun forgetScreenShares() {
+        pictureTrack = null
         shareVideos.keys.toList().forEach { userId ->
             shareVideos.remove(userId)
             listener.onScreenShareVideo(userId, null)
@@ -352,7 +365,7 @@ internal class VoiceEngine(
                 applyGain(event.publication, event.participant)
                 val video = event.track as? VideoTrack
                 if (video != null && event.publication.source == Track.Source.SCREEN_SHARE) {
-                    if (!isInForeground) (event.publication as? RemoteTrackPublication)?.setEnabled(false)
+                    if (!isInForeground) (event.publication as? RemoteTrackPublication)?.setEnabled(video === pictureTrack)
                     val userId = userIdOf(event.participant) ?: return
                     shareVideos[userId] = video
                     listener.onScreenShareVideo(userId, video)

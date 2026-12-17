@@ -2,6 +2,7 @@ import Foundation
 import PushKit
 import CallKit
 import AVFoundation
+import OSLog
 
 /// Bridges PushKit VoIP pushes + CallKit to the JS layer. Owned as a singleton and
 /// started from AppDelegate.didFinishLaunching so the VoIP delegate is ready for a
@@ -12,6 +13,7 @@ import AVFoundation
 /// plugin attaches as the listener — on a cold launch the push/token arrive before
 /// the WebView and JS load.
 protocol CallManagerListener: AnyObject {
+    func onMediaReportsReady(_ data: [String: Any])
     func onVoipToken(_ token: String)
     func onCallAnswered(callId: String)
     func onCallEnded(callId: String)
@@ -23,6 +25,15 @@ protocol CallManagerListener: AnyObject {
 
 final class CallManager: NSObject {
     static let shared = CallManager()
+
+    @MainActor static func record(_ event: String, code: Int = 0) {
+        guard CallTransport.binding?.accountScope != nil else {
+            shared.listener?.onMediaReportsReady(["event": event, "code": code])
+            return
+        }
+        PendingMediaReports().append(event: event, code: code)
+        shared.listener?.onMediaReportsReady([:])
+    }
 
     // PushKit, CXProvider and the native room owner all run on the main queue.
     var onDirectAnswer: ((RingAction) -> Void)?
@@ -71,6 +82,7 @@ final class CallManager: NSObject {
     }
 
     private var voipRegistry: PKPushRegistry?
+    private let pushLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "mqvi", category: "CallKit")
     private let provider: CXProvider
     private let callController = CXCallController()
     private var calls: [UUID: String] = [:] // CallKit UUID -> our call_id
@@ -113,6 +125,7 @@ final class CallManager: NSObject {
             )
             try session.setPreferredIOBufferDuration(0.005)
         } catch {
+            DispatchQueue.main.async { Self.record("callkit.audio.failed", code: (error as NSError).code) }
             print("[callkit] audio session configuration failed: \(error.localizedDescription)")
         }
     }
@@ -125,7 +138,9 @@ final class CallManager: NSObject {
         voipRegistry = registry
     }
 
-    func currentVoipToken() -> String? { bufferedToken }
+    func currentVoipToken() -> String? {
+        voipRegistry?.pushToken(for: .voIP)?.map { String(format: "%02x", $0) }.joined() ?? bufferedToken
+    }
 
     /// Dismiss the CallKit call from the app side. "local" is this user hanging up or declining
     /// in the app, which the call history records as theirs; anything else is reported with its reason.
@@ -143,6 +158,7 @@ final class CallManager: NSObject {
             print("[callkit] end call failed: \(error.localizedDescription)")
             DispatchQueue.main.async {
                 guard self.endingInApp.remove(uuid) != nil else { return }
+                Self.record("callkit.end.failed", code: (error as NSError).code)
                 self.report(uuid, endedWith: .remoteEnded)
             }
         }
@@ -198,7 +214,10 @@ final class CallManager: NSObject {
         ownMuteActions.insert(action.uuid)
         callController.request(CXTransaction(action: action)) { [weak self] error in
             if let error {
-                DispatchQueue.main.async { self?.ownMuteActions.remove(action.uuid) }
+                DispatchQueue.main.async {
+                    guard self?.ownMuteActions.remove(action.uuid) != nil else { return }
+                    Self.record("callkit.mute.failed", code: (error as NSError).code)
+                }
                 print("[callkit] set muted failed: \(error.localizedDescription)")
             }
         }
@@ -216,7 +235,13 @@ final class CallManager: NSObject {
             // The page accepted before the system UI. Consume the system answer locally.
             rings.removeValue(forKey: uuid)
             callController.request(CXTransaction(action: CXAnswerCallAction(call: uuid))) { [weak self] error in
-                if error != nil { DispatchQueue.main.async { self?.startFailed(id, uuid) } }
+                if let error {
+                    DispatchQueue.main.async {
+                        guard let self, self.directId == id else { return }
+                        Self.record("callkit.answer.failed", code: (error as NSError).code)
+                        self.startFailed(id, uuid)
+                    }
+                }
             }
             return
         }
@@ -227,7 +252,11 @@ final class CallManager: NSObject {
         callController.request(CXTransaction(action: start)) { [weak self] error in
             DispatchQueue.main.async {
                 guard let self, self.directId == id else { return }
-                if error != nil { self.startFailed(id, uuid); return }
+                if let error {
+                    Self.record("callkit.start.failed", code: (error as NSError).code)
+                    self.startFailed(id, uuid)
+                    return
+                }
                 let update = CXCallUpdate()
                 update.localizedCallerName = name
                 update.hasVideo = video
@@ -279,6 +308,7 @@ final class CallManager: NSObject {
                 guard let self, self.channelCall == uuid else { return }
                 if let error {
                     print("[callkit] channel call not started: \(error.localizedDescription)")
+                    Self.record("callkit.channel_start.failed", code: (error as NSError).code)
                     self.channelCall = nil
                     self.onChannelCallRefused?()
                     return
@@ -310,6 +340,7 @@ final class CallManager: NSObject {
             print("[callkit] channel call end failed: \(error.localizedDescription)")
             DispatchQueue.main.async {
                 guard let self, self.endingInApp.remove(uuid) != nil else { return }
+                Self.record("callkit.channel_end.failed", code: (error as NSError).code)
                 self.provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
             }
         }
@@ -323,7 +354,10 @@ final class CallManager: NSObject {
         ownMuteActions.insert(action.uuid)
         callController.request(CXTransaction(action: action)) { [weak self] error in
             if let error {
-                DispatchQueue.main.async { self?.ownMuteActions.remove(action.uuid) }
+                DispatchQueue.main.async {
+                    guard self?.ownMuteActions.remove(action.uuid) != nil else { return }
+                    Self.record("callkit.channel_mute.failed", code: (error as NSError).code)
+                }
                 print("[callkit] channel call mute failed: \(error.localizedDescription)")
             }
         }
@@ -349,14 +383,17 @@ final class CallManager: NSObject {
                 // The provider may have reset while reporting. Do not resurrect its JS state.
                 guard let self, self.calls[uuid] == callId else { return }
                 if let error {
-                    print("[callkit] reportNewIncomingCall failed: \(error.localizedDescription)")
+                    self.pushLog.error("Incoming call refused, code \((error as NSError).code, privacy: .public)")
                     // Filtered (Focus, block list) or refused: nothing rings, so the call is forgotten. A
                     // second report of a call already ringing leaves that call alone.
                     if (error as? CXErrorCodeIncomingCallError)?.code != .callUUIDAlreadyExists {
+                        Self.record("callkit.incoming.refused", code: (error as NSError).code)
                         self.forgetCall(uuid)
                     }
                 } else {
+                    self.pushLog.notice("Incoming call accepted by CallKit")
                     self.notifyReported(callId: callId)
+                    Self.record("callkit.incoming.accepted")
                 }
             }
         }
@@ -386,12 +423,15 @@ final class CallManager: NSObject {
 
 extension CallManager: PKPushRegistryDelegate {
     func pushRegistry(_ registry: PKPushRegistry, didUpdate pushCredentials: PKPushCredentials, for type: PKPushType) {
+        guard type == .voIP else { return }
+        pushLog.notice("VoIP token received")
         let token = pushCredentials.token.map { String(format: "%02x", $0) }.joined()
         bufferedToken = token
         listener?.onVoipToken(token)
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload, for type: PKPushType, completion: @escaping () -> Void) {
+        pushLog.notice("VoIP push received")
         let dict = payload.dictionaryPayload
         let callId = dict["call_id"] as? String ?? UUID().uuidString
 
@@ -433,10 +473,13 @@ extension CallManager: PKPushRegistryDelegate {
         calls[uuid] = callId
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: "")
-        provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] _ in
+        provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
             DispatchQueue.main.async {
                 defer { completion() }
                 guard let self, self.calls[uuid] == callId else { return }
+                if let error, (error as? CXErrorCodeIncomingCallError)?.code != .callUUIDAlreadyExists {
+                    Self.record("callkit.cancel.refused", code: (error as NSError).code)
+                }
                 self.provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
                 self.forgetCall(uuid)
             }
@@ -444,7 +487,11 @@ extension CallManager: PKPushRegistryDelegate {
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
+        guard type == .voIP else { return }
+        pushLog.warning("VoIP token invalidated")
+        DispatchQueue.main.async { Self.record("callkit.token.invalidated") }
         bufferedToken = nil
+        listener?.onVoipToken("")
     }
 }
 

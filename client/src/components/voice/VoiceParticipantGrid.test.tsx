@@ -45,6 +45,8 @@ vi.mock("../../stores/soundboardStore", async () => {
 });
 vi.mock("./VoiceUserContextMenu", () => ({ default: () => null }));
 
+vi.mock("../../errorReporting", () => ({ reportMedia: vi.fn() }));
+import { reportMedia } from "../../errorReporting";
 import { DirectCallContext } from "./directCall";
 import VoiceParticipantGrid from "./VoiceParticipantGrid";
 import { useRoomCameraStore } from "../../stores/roomCameraStore";
@@ -91,6 +93,46 @@ const privateCall: P2PCall = {
   caller_id: "peer", caller_username: "peer", caller_display_name: "Peer", caller_avatar: null,
   receiver_id: "me", receiver_username: "me", receiver_display_name: "Me", receiver_avatar: null,
 };
+
+it("reports a persistent remote mute mismatch, ignoring local and brief overlaps", () => {
+  vi.useFakeTimers();
+  try {
+    const room = { generation: 1, localId: "me", front: true, allowed: true, cameras: [], reconnecting: false };
+    useVoiceStore.setState({ activeSpeakers: { me: true, peer: true } });
+    useRoomCameraStore.setState({ native: { ...room, muted: ["me", "peer"] } });
+    render(<DirectCallContext.Provider value={{ ...privateCall, layout: "one-to-one" }}>
+      <VoiceParticipantGrid />
+    </DirectCallContext.Provider>);
+    act(() => { vi.advanceTimersByTime(1000); });
+    act(() => useRoomCameraStore.setState({ native: { ...room, muted: ["me"] } }));
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(reportMedia).not.toHaveBeenCalled();
+    act(() => useRoomCameraStore.setState({ native: { ...room, muted: ["me", "peer"] } }));
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(reportMedia).toHaveBeenCalledExactlyOnceWith("mic.remote.speaking_while_muted", { scope: "dm" });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("shows only the peer's reported DM mute, independent of channel moderation and local audio", () => {
+  useVoiceStore.setState({
+    voiceStates: { ch: [{ ...state("peer", "Peer"), is_server_muted: true, is_server_deafened: true }] },
+    isMuted: false, isDeafened: false,
+  });
+  const room = { generation: 2, localId: "me", front: true, allowed: true, cameras: [], reconnecting: false };
+  useRoomCameraStore.setState({ native: { ...room, muted: [] } });
+  render(<DirectCallContext.Provider value={{ ...privateCall, layout: "one-to-one" }}>
+    <VoiceParticipantGrid />
+  </DirectCallContext.Provider>);
+  const badge = (name: string) => screen.getByRole("group", { name }).querySelector(".voice-participant-overlay");
+  expect(badge("Peer")).toBeNull();
+  act(() => useRoomCameraStore.setState({ native: { ...room, muted: ["peer"] } }));
+  expect(badge("Peer")).not.toBeNull();
+  expect(badge("Me")).toBeNull();
+  act(() => useRoomCameraStore.setState({ native: { ...room, muted: [] } }));
+  expect(badge("Peer")).toBeNull();
+});
 
 it.each([false, true])("keeps the peer large in a private call and swaps only on tap (native=%s)", (native) => {
   nativeVoice.current = native;
