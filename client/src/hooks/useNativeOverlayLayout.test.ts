@@ -29,6 +29,11 @@ it("restores the same two native boxes after keyboard and visibility changes and
   frame(1000);
   frame(1300);
   expect(publish).toHaveBeenCalledOnce();
+  viewport.dispatchEvent(new Event("scroll"));
+  frame(1320);
+  viewport.dispatchEvent(new Event("scroll"));
+  frame(1340);
+  expect(publish).toHaveBeenCalledOnce();
   viewport.dispatchEvent(new Event("resize"));
   frame(1400);
   document.dispatchEvent(new Event("visibilitychange"));

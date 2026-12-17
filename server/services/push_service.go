@@ -676,7 +676,6 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 		defer decided()
 		lang, suppress := s.recipientPush(ctx, receiverID)
 		if suppress {
-			s.apnsLogs.skip(receiverID, "voip", reasonDND)
 			s.suppressed(receiverID, "call", reasonDND)
 			return
 		}
@@ -690,8 +689,10 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 		}
 
 		var androidFCM, voip []string
+		hasIOS := false
 		byToken := make(map[string]models.PushToken, len(tokens))
 		for _, t := range tokens {
+			hasIOS = hasIOS || t.Platform == "ios"
 			if t.TokenType == models.PushTokenTypeAPNsVoIP {
 				voip = append(voip, t.Token)
 			} else if t.Platform == "android" {
@@ -706,7 +707,6 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 
 		// Cancelled while waiting (pool, lookups): withhold, or iOS shows a call that does not exist.
 		if s.ringCancelled(callID) {
-			s.apnsLogs.skip(receiverID, "voip", reasonCancelledFirst)
 			s.suppressed(receiverID, "call", reasonCancelledFirst)
 			return
 		}
@@ -777,7 +777,7 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 
 		// iOS — APNs VoIP (CallKit). caller_name carried for the native call UI.
 		if len(voip) == 0 {
-			if len(androidFCM) != len(tokens) || len(tokens) == 0 {
+			if hasIOS {
 				s.apnsLogs.skip(receiverID, "voip", "no_voip_token")
 			}
 		} else if s.apnsAvailable(receiverID, "voip") {
@@ -789,7 +789,6 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 			}
 			for _, token := range voip {
 				if ctx.Err() != nil || s.ringCancelled(callID) {
-					s.apnsLogs.skip(receiverID, "voip", "expired_or_cancelled")
 					return
 				}
 				registration := byToken[token]

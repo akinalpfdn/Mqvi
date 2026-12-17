@@ -393,7 +393,6 @@ final class CallManager: NSObject {
                 } else {
                     self.pushLog.notice("Incoming call accepted by CallKit")
                     self.notifyReported(callId: callId)
-                    Self.record("callkit.incoming.accepted")
                 }
             }
         }

@@ -29,6 +29,7 @@ func rejection(kind string, status int, body []byte) error {
 	switch result.Reason {
 	case "BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic", "BadTopic", "TopicDisallowed", "MissingTopic",
 		"BadCertificate", "BadCertificateEnvironment", "ExpiredProviderToken", "InvalidProviderToken", "MissingProviderToken",
+		"BadEnvironmentKeyIdInToken", "UnrelatedKeyIdInToken",
 		"Forbidden", "TooManyProviderTokenUpdates", "TooManyRequests", "BadCollapseId", "BadExpirationDate", "BadMessageId",
 		"BadPriority", "BadPushType", "DuplicateHeaders", "IdleTimeout", "MissingDeviceToken", "PayloadEmpty", "PayloadTooLarge",
 		"BadPath", "MethodNotAllowed", "InternalServerError", "ServiceUnavailable", "Shutdown", "InvalidPushType":

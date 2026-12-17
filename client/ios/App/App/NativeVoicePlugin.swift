@@ -909,6 +909,12 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
     }
 
+    @objc(room:participantDidConnect:)
+    public func room(_ room: Room, participantDidConnect participant: RemoteParticipant) {
+        // A silent participant may never produce a track event.
+        Task { @MainActor in self.cameras.refresh(room) }
+    }
+
     @objc(room:participantDidDisconnect:)
     public func room(_ room: Room, participantDidDisconnect participant: RemoteParticipant) {
         Task { @MainActor in

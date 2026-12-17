@@ -11,12 +11,12 @@ import (
 	"github.com/akinalp/mqvi/pkg/apns"
 )
 
-// Bound ordinary notification traffic independently of call diagnostics and failures.
+// Keep provisioning and routing warnings out of the transport failure budget.
 type apnsLogs struct {
-	logger                    ClientErrorLogger
-	production                bool
-	mu                        sync.Mutex
-	calls, messages, failures window
+	logger             ClientErrorLogger
+	production         bool
+	mu                 sync.Mutex
+	warnings, failures logBudget
 }
 
 func (s *pushService) pruneAPNs(ctx context.Context, user, kind string, dead []string) {
@@ -25,9 +25,7 @@ func (s *pushService) pruneAPNs(ctx context.Context, user, kind string, dead []s
 	}
 	if err := s.tokenRepo.DeleteTokens(ctx, dead); err != nil {
 		s.apnsLogs.write(user, kind, models.LogLevelError, "prune_failed", "storage_error", 0)
-		return
 	}
-	s.apnsLogs.write(user, kind, models.LogLevelInfo, "pruned", "invalid_token", 0)
 }
 
 func (s *pushService) apnsAvailable(user, kind string) bool {
@@ -43,19 +41,14 @@ func (s *pushService) apnsAvailable(user, kind string) bool {
 }
 
 func (a *apnsLogs) skip(user, kind, reason string) {
-	level := models.LogLevelWarn
-	if reason == reasonDND || reason == reasonCancelledFirst || reason == "expired_or_cancelled" {
-		level = models.LogLevelInfo
-	}
-	a.write(user, kind, level, "skipped", reason, 0)
+	a.write(user, kind, models.LogLevelWarn, "skipped", reason, 0)
 }
 
 func (a *apnsLogs) result(user, kind string, err error) {
-	status := apns.StatusCode(err)
 	if err == nil {
-		a.write(user, kind, models.LogLevelInfo, "accepted", "", status)
 		return
 	}
+	status := apns.StatusCode(err)
 	outcome, level := "failed", models.LogLevelError
 	if status != 0 || errors.Is(err, apns.ErrTokenUnregistered) {
 		outcome = "rejected"
@@ -70,20 +63,14 @@ func (a *apnsLogs) write(user, kind string, level models.LogLevel, outcome, reas
 	if a.logger == nil {
 		return
 	}
-	budget := &a.failures
-	if level == models.LogLevelInfo {
-		budget = &a.messages
-		if kind == "voip" || kind == "voip_cancel" {
-			budget = &a.calls
-		}
+	budget, minute, day := &a.failures, 30, 1000
+	if outcome == "skipped" {
+		budget, minute, day = &a.warnings, 5, 100
 	}
 	a.mu.Lock()
-	ok, first := budget.take(time.Now(), time.Minute, 30)
+	ok, _ := budget.take(time.Now(), minute, day)
 	a.mu.Unlock()
 	if !ok {
-		if first {
-			a.logger.Log(models.LogLevelWarn, models.LogCategoryAPNs, nil, nil, "APNs log limit reached for this minute", map[string]string{"push_type": kind, "outcome": "rate_limited"})
-		}
 		return
 	}
 	env := "sandbox"

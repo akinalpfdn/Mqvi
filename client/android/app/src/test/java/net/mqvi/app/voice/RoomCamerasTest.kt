@@ -5,6 +5,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class RoomCamerasTest {
+    @Test
+    fun remoteMicBadgeFollowsPublicationFromSilentJoinToUnpublish() {
+        assertEquals(listOf(true, false, true, false, true),
+            listOf(null, false, true, false, null).map { RoomCameras.remoteMicMuted(it) })
+    }
+
     private val room = RoomCameras.State(7, "me", true, true, listOf("peer"), emptyList(), false)
 
     @Test

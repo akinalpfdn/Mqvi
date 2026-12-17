@@ -44,9 +44,11 @@ const (
 	// The per-day cap is what bounds the table: at most 30 days of it are ever kept.
 	ClientErrorsPerMinute = 20
 	ClientErrorsPerDay    = 1000
-	// Render crashes have their own minute budget: they are the reports that matter most, and a
-	// flood of ordinary ones must not crowd them out. The day cap is shared.
+	// Each class has independent windows so diagnostics cannot silence crashes.
 	RenderCrashesPerMinute = 10
+	RenderCrashesPerDay    = 500
+	MediaReportsPerMinute  = 20
+	MediaReportsPerDay     = 1000
 	// The same error (message, first stack line, platform, version) is stored once per window.
 	clientErrorDedupeWindow = time.Hour
 	// Bounds the dedupe memory; reaching it starts the window over.
@@ -81,16 +83,30 @@ type ClientErrorLogger interface {
 
 // ClientErrorService stores client error reports as app logs (category "client"), which the
 // platform admin panel lists and the log service purges after 30 days. Repeats are dropped and
-// the total is capped per minute and per day, bounding the table at 30 × ClientErrorsPerDay rows.
+// each class is capped per minute and per day.
 type ClientErrorService struct {
 	logger ClientErrorLogger
 	now    func() time.Time
 
-	mu           sync.Mutex
-	seen         map[[sha256.Size]byte]time.Time
-	minute       window
-	renderMinute window
-	day          window
+	mu                      sync.Mutex
+	seen                    map[[sha256.Size]byte]time.Time
+	ordinary, render, media logBudget
+}
+
+// The owner holds its mutex across both checks. Rejections consume neither window.
+type logBudget struct {
+	minute, day window
+}
+
+func (b *logBudget) take(now time.Time, perMinute, perDay int) (ok, first bool) {
+	if ok, first = b.day.take(now, 24*time.Hour, perDay); !ok {
+		return false, first
+	}
+	if ok, first = b.minute.take(now, time.Minute, perMinute); !ok {
+		b.day.count--
+		return false, first
+	}
+	return true, false
 }
 
 // window counts admissions in a fixed period and remembers whether its cap was reported.
@@ -165,21 +181,15 @@ func (s *ClientErrorService) admit(r ClientErrorReport, scope string) bool {
 	if at, ok := s.seen[key]; ok && now.Sub(at) < clientErrorDedupeWindow {
 		return false
 	}
-	// The day is checked first so a refused report does not spend the minute's budget.
-	if ok, first := s.day.take(now, 24*time.Hour, ClientErrorsPerDay); !ok {
-		if first {
-			log.Printf("[client_errors] daily cap of %d reached; dropping reports until the window resets", ClientErrorsPerDay)
-		}
-		return false
+	budget, minute, day := &s.ordinary, ClientErrorsPerMinute, ClientErrorsPerDay
+	if r.Event != "" {
+		budget, minute, day = &s.media, MediaReportsPerMinute, MediaReportsPerDay
+	} else if r.Kind == "render" {
+		budget, minute, day = &s.render, RenderCrashesPerMinute, RenderCrashesPerDay
 	}
-	minute, limit := &s.minute, ClientErrorsPerMinute
-	if r.Kind == "render" {
-		minute, limit = &s.renderMinute, RenderCrashesPerMinute
-	}
-	if ok, first := minute.take(now, time.Minute, limit); !ok {
-		s.day.count-- // not stored after all
+	if ok, first := budget.take(now, minute, day); !ok {
 		if first {
-			log.Printf("[client_errors] per-minute cap of %d %s reports reached; dropping them", limit, r.Kind)
+			log.Printf("[client_errors] report limit reached (kind=%s media=%t)", r.Kind, r.Event != "")
 		}
 		return false
 	}

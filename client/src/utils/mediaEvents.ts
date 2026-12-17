@@ -7,7 +7,6 @@ const events = [
   "video.state.failed",
   "voice.push.setup_failed",
   "callkit.incoming.refused",
-  "callkit.incoming.accepted",
   "callkit.cancel.refused",
   "callkit.token.invalidated",
   "callkit.token.read_failed",

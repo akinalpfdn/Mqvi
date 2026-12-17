@@ -5,6 +5,11 @@ import XCTest
 /// The microphone switched outside the join, one switch at a time (a refused publish holds, measured 2026-12-13).
 @MainActor
 final class SerialMicTests: XCTestCase {
+    func testRemoteMicBadgeFromSilentJoinToUnpublish() {
+        let publication: [Bool?] = [nil, false, true, false, nil]
+        XCTAssertEqual(publication.map(remoteMicMuted), [true, false, true, false, true])
+    }
+
 
     private final class FakeMic: MicTarget {
         var mayPublish: Bool

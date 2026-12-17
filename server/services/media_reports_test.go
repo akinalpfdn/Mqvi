@@ -36,7 +36,7 @@ func TestIncomingReportsKeepSeparateCalls(t *testing.T) {
 	s := NewClientErrorService(logger)
 	user := "account"
 	now := time.Now()
-	r := ClientErrorReport{Event: "callkit.incoming.accepted", OccurredAt: now.Add(-time.Minute).UnixMilli()}
+	r := ClientErrorReport{Event: "callkit.incoming.refused", OccurredAt: now.Add(-time.Minute).UnixMilli()}
 	s.Record([]ClientErrorReport{r, r}, &user)
 	r.OccurredAt = now.UnixMilli()
 	s.Record([]ClientErrorReport{r}, &user)
@@ -57,13 +57,71 @@ func TestAPNsDiagnostics(t *testing.T) {
 	a.result("user", "alert", errors.New("https://secret"))
 	a.result("user", "voip_cancel", apns.ErrTokenUnregistered)
 	a.skip("user", "voip", "no_voip_token")
-	if len(logger.logs) != 4 || strings.Contains(fmt.Sprint(logger.logs), "secret") {
+	if len(logger.logs) != 3 || strings.Contains(fmt.Sprint(logger.logs), "secret") {
 		t.Fatalf("unexpected logs %v", logger.logs)
 	}
-	for i, result := range []string{"accepted", "failed", "rejected", "skipped"} {
+	for i, result := range []string{"failed", "rejected", "skipped"} {
 		row := logger.logs[i]
 		if row.category != models.LogCategoryAPNs || *row.userID != "user" || row.metadata["environment"] != "production" || row.metadata["outcome"] != result {
 			t.Errorf("unexpected row %v", row)
 		}
+	}
+}
+
+func TestMediaBudgetDoesNotConsumeErrorOrCrashCapacity(t *testing.T) {
+	logger := &fakeClientErrorLogger{}
+	now := time.Now()
+	s := newClientErrorService(logger, func() time.Time { return now })
+	user := "one"
+	s.Record([]ClientErrorReport{{Event: "callkit.incoming.accepted"}}, &user)
+	if len(logger.logs) != 0 {
+		t.Fatal("old clients must not create successful CallKit rows")
+	}
+	code := 0
+	for minute := 0; minute <= MediaReportsPerDay/MediaReportsPerMinute; minute++ {
+		for i := 0; i <= MediaReportsPerMinute; i++ {
+			code++
+			s.Record([]ClientErrorReport{{Event: "video.camera.failed", Code: code}}, &user)
+		}
+		if minute == 0 && len(logger.logs) != MediaReportsPerMinute {
+			t.Fatalf("first minute: %d", len(logger.logs))
+		}
+		now = now.Add(time.Minute)
+	}
+	if len(logger.logs) != MediaReportsPerDay {
+		t.Fatalf("media rows: %d", len(logger.logs))
+	}
+	s.Record([]ClientErrorReport{{Message: "ordinary"}, {Kind: "render", Message: "crash"}}, &user)
+	if len(logger.logs) != MediaReportsPerDay+2 {
+		t.Fatal("media used the error or crash budget")
+	}
+}
+
+func TestAPNsIgnoresSuccessAndReservesTransportFailures(t *testing.T) {
+	logger := &fakeClientErrorLogger{}
+	a := apnsLogs{logger: logger}
+	for _, kind := range []string{"voip", "alert", "background", "voip_cancel"} {
+		a.result("user", kind, nil)
+	}
+	if len(logger.logs) != 0 {
+		t.Fatal("successful delivery logged")
+	}
+	for i := 0; i < 100; i++ {
+		a.skip("user", "voip", "no_voip_token")
+	}
+	a.result("user", "alert", apns.ErrTokenUnregistered)
+	if len(logger.logs) != 6 || logger.logs[5].metadata["outcome"] != "rejected" {
+		t.Fatalf("unexpected rows: %v", logger.logs)
+	}
+}
+
+func TestAPNsNoRegistrationDoesNotWarn(t *testing.T) {
+	logger := &fakeClientErrorLogger{}
+	s := NewPushService(disabledFCM{}, &capturingAPNs{sent: make(chan string, 1)}, &fakeTokenRepo{}, fakeUsers{}, nil, nil, testPushConfig(0), nil, logger)
+	rung := make(chan []string, 1)
+	s.NotifyCall("user", "name", models.P2PCallTypeVoice, "call", "caller", func(d []string) { rung <- d })
+	awaitRung(t, rung)
+	if len(logger.logs) != 0 {
+		t.Fatalf("unexpected APNs diagnostic: %v", logger.logs)
 	}
 }

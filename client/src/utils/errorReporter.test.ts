@@ -7,6 +7,7 @@ import { FLUSH_DELAY_MS, createErrorReporter, errorEventDetails, installErrorRep
 
 describe("installErrorReporting in a production build", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
@@ -43,6 +44,47 @@ describe("installErrorReporting in a production build", () => {
       event: "soundboard.download.failed", scope: "channel", code: 403, stack: "", route: "",
     });
     reporting.dispose();
+  });
+
+  it("isolates media and retries a throttled error only once", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("DEV", false);
+    localStorage.setItem("access_token", "a." + btoa(JSON.stringify({ user_id: "one" })) + ".c");
+    const send = vi.fn(async (_url: string, init: RequestInit) =>
+      new Response(null, { status: String(init.body).includes("video.camera") ? 204 : 429,
+        headers: { "Retry-After": "3" } }));
+    vi.stubGlobal("fetch", send);
+    const reporting = installErrorReporting();
+    reporting.reportMedia("video.camera.failed");
+    reporting.reportFailure("oops", "");
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls.map(([, init]) => JSON.parse(String(init.body)).errors.length)).toEqual([1, 1]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(send).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send.mock.calls[2][1].body).toContain("oops");
+    reporting.dispose();
+    localStorage.removeItem("access_token");
+  });
+
+  it.each(["logout", "dispose", "daily"])("drops delayed retries on %s", async (reason) => {
+    vi.useFakeTimers();
+    vi.stubEnv("DEV", false);
+    localStorage.setItem("access_token", "a." + btoa(JSON.stringify({ user_id: "one" })) + ".c");
+    const send = vi.fn(async () => new Response(null, { status: 429,
+      headers: { "Retry-After": reason === "daily" ? "86400" : "60" } }));
+    vi.stubGlobal("fetch", send);
+    const reporting = installErrorReporting();
+    reporting.reportMedia("video.camera.failed");
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+    if (reason === "logout") localStorage.removeItem("access_token");
+    if (reason === "dispose") reporting.dispose();
+    await vi.runAllTimersAsync();
+    expect(send).toHaveBeenCalledOnce();
+    reporting.dispose();
+    localStorage.removeItem("access_token");
   });
 
   it("sends ordinary reports without keepalive", () => {

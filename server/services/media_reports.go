@@ -19,7 +19,6 @@ var mediaEvents = map[string]models.LogCategory{
 	"video.state.failed":                models.LogCategoryVideo,
 	"voice.push.setup_failed":           models.LogCategoryVoice,
 	"callkit.incoming.refused":          models.LogCategoryCallKit,
-	"callkit.incoming.accepted":         models.LogCategoryCallKit,
 	"callkit.cancel.refused":            models.LogCategoryCallKit,
 	"callkit.token.invalidated":         models.LogCategoryCallKit,
 	"callkit.token.read_failed":         models.LogCategoryCallKit,
@@ -67,6 +66,7 @@ func (s *ClientErrorService) recordMedia(report ClientErrorReport, userID *strin
 	}
 	r := sanitizeClientError(ClientErrorReport{Kind: "error", Platform: report.Platform, AppVersion: report.AppVersion})
 	parts := strings.Split(report.Event, ".")
+	r.Event = report.Event
 	r.Message = report.Event
 	meta := map[string]string{"source": "client", "operation": parts[1], "outcome": parts[2], "platform": r.Platform, "app_version": r.AppVersion}
 	if report.Scope == "dm" || report.Scope == "channel" {
@@ -99,9 +99,6 @@ func (s *ClientErrorService) recordMedia(report ClientErrorReport, userID *strin
 		return
 	}
 	level := models.LogLevelError
-	if report.Event == "callkit.incoming.accepted" {
-		level = models.LogLevelInfo
-	}
 	if report.Event == "mic.remote.speaking_while_muted" || report.Event == "callkit.token.invalidated" {
 		level = models.LogLevelWarn
 	}

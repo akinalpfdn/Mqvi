@@ -352,7 +352,7 @@ export function useNativeOverlayLayout(options: {
     for (const type of motionEvents) window.addEventListener(type, motion, true);
     for (const type of WAKE_EVENTS) window.addEventListener(type, wake, { capture: true, passive: true });
     window.visualViewport?.addEventListener("resize", restore);
-    window.visualViewport?.addEventListener("scroll", restore);
+    window.visualViewport?.addEventListener("scroll", wake);
     window.addEventListener("pageshow", restore);
     document.addEventListener("visibilitychange", restore);
 
@@ -363,7 +363,7 @@ export function useNativeOverlayLayout(options: {
       for (const type of motionEvents) window.removeEventListener(type, motion, true);
       for (const type of WAKE_EVENTS) window.removeEventListener(type, wake, { capture: true });
       window.visualViewport?.removeEventListener("resize", restore);
-      window.visualViewport?.removeEventListener("scroll", restore);
+      window.visualViewport?.removeEventListener("scroll", wake);
       window.removeEventListener("pageshow", restore);
       document.removeEventListener("visibilitychange", restore);
     };
