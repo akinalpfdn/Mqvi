@@ -28,6 +28,7 @@ const ENDED_HERE_TTL = 60_000;
 /** Server refusal reasons (ws.P2PCallRefused*). Any other reason is shown as a failure. */
 const CALL_REFUSAL_KEYS = new Map<string, string>([
   ["not_friends", "common:callNotFriends"],
+  ["calls_unavailable", "common:callsUnavailable"],
   ["unavailable", "common:callUnavailable"],
   ["already_in_call", "common:callAlreadyInCall"],
 ]);

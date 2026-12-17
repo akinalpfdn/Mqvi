@@ -257,6 +257,7 @@ type Hub struct {
 	onUserFirstConnect      UserConnectionCallback
 	onUserFullyDisconnected UserDisconnectCallback
 	onSessionDisconnect     SessionDisconnectCallback
+	onAuthSessionRetag      func(userID, from, to string)
 
 	// Voice callbacks — set in main.go
 	onVoiceJoin             VoiceJoinCallback
@@ -1106,13 +1107,23 @@ func (h *Hub) RevokeAuthSessions(userID string, authSessionIDs []string) {
 	h.revokeConnections(userID, func(c *Client) bool { return c.authSessionID != "" && revoked[c.authSessionID] })
 }
 
+// OnAuthSessionRetag is wired before the hub starts.
+func (h *Hub) OnAuthSessionRetag(cb func(userID, from, to string)) {
+	h.onAuthSessionRetag = cb
+}
+
 func (h *Hub) RetagAuthSession(userID, from, to string) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	for client := range h.clients[userID] {
 		if client.authSessionID == from {
 			client.authSessionID = to
 		}
+	}
+	h.mu.Unlock()
+	// The call registry reads socket logins under its own lock. Never hold the
+	// hub lock here. Finish the transfer even if the owner is reconnecting.
+	if h.onAuthSessionRetag != nil {
+		h.onAuthSessionRetag(userID, from, to)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/akinalp/mqvi/models"
+	"github.com/akinalp/mqvi/pkg"
 )
 
 type ringSessionStub struct{ session *models.Session }
@@ -15,7 +16,7 @@ func (r ringSessionStub) GetByID(context.Context, string) (*models.Session, erro
 	return r.session, nil
 }
 
-func notificationFixture(t *testing.T) (*p2pCallService, string, *fakeTokenRepo) {
+func notificationFixture(t *testing.T) (*P2PCallService, string, *fakeTokenRepo) {
 	s, _ := mediaFixture()
 	s.graceWindow = time.Minute
 	s.userGetter = fakeUserGetter{}
@@ -173,5 +174,28 @@ func TestNotificationVoIPRegistrationAndAdoption(t *testing.T) {
 	}
 	if err := s.AdoptCall("rcv", "new", "page", "phone", "x", answer.InstanceID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type rotateOnLookup struct {
+	fakeUserGetter
+	calls *P2PCallService
+}
+
+func (g rotateOnLookup) GetByID(ctx context.Context, id string) (*models.User, error) {
+	g.calls.RetagCallSession(id, "b", "new")
+	return g.fakeUserGetter.GetByID(ctx, id)
+}
+
+func TestNotificationRotationDuringVerification(t *testing.T) {
+	for _, accept := range []bool{true, false} {
+		s, key, _ := notificationFixture(t)
+		s.userGetter = rotateOnLookup{calls: s}
+		if _, err := s.RespondToRing(t.Context(), "x", key, accept); !errors.Is(err, pkg.ErrForbidden) {
+			t.Fatalf("stale action (accept=%v) got %v", accept, err)
+		}
+		if c := s.activeCalls["x"]; c == nil || c.Status != models.P2PCallStatusRinging {
+			t.Fatal("ring consumed by stale action")
+		}
 	}
 }

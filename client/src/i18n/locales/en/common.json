@@ -115,6 +115,7 @@
   "callDeclined": "Call Declined",
   "userBusy": "User is busy",
   "callNotFriends": "You can only call your friends",
+  "callsUnavailable": "DM calls are currently unavailable.",
   "callUnavailable": "This user is no longer available",
   "callAlreadyInCall": "You are already in a call",
   "callFailed": "The call could not be started",

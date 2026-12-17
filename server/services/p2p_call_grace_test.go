@@ -11,9 +11,9 @@ import (
 )
 
 // A call in progress, owned by a specific connection on each side.
-func activeCallService(grace time.Duration) (*p2pCallService, *recordingHub) {
+func activeCallService(grace time.Duration) (*P2PCallService, *recordingHub) {
 	hub := &recordingHub{}
-	svc := &p2pCallService{
+	svc := &P2PCallService{
 		hub:          hub,
 		pushNotifier: &recordingPush{},
 		activeCalls: map[string]*models.P2PCall{"x": {
@@ -31,7 +31,7 @@ func activeCallService(grace time.Duration) (*p2pCallService, *recordingHub) {
 	return svc, hub
 }
 
-func callExists(s *p2pCallService, callID string) bool {
+func callExists(s *P2PCallService, callID string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	_, ok := s.activeCalls[callID]
@@ -299,9 +299,9 @@ func TestResume_OfAReceiversRingingCallChangesNothing(t *testing.T) {
 // The call ended while this app was cut off and the end went to the dead socket. Asking about it
 // must bring the end back, or a ringing receiver shows it forever.
 func TestResumeAndAccept_OfACallThatEndedSendTheEndAgain(t *testing.T) {
-	for _, ask := range []func(*p2pCallService) error{
-		func(s *p2pCallService) error { return s.ResumeCall("rcv", "rcv-sess-2", "", "gone") },
-		func(s *p2pCallService) error { return s.AcceptCall("rcv", "rcv-sess-2", "", "rcv-dev", "gone") },
+	for _, ask := range []func(*P2PCallService) error{
+		func(s *P2PCallService) error { return s.ResumeCall("rcv", "rcv-sess-2", "", "gone") },
+		func(s *P2PCallService) error { return s.AcceptCall("rcv", "rcv-sess-2", "", "rcv-dev", "gone") },
 	} {
 		svc, hub := activeCallService(time.Hour)
 		if err := ask(svc); !errors.Is(err, pkg.ErrNotFound) {
@@ -316,11 +316,11 @@ func TestResumeAndAccept_OfACallThatEndedSendTheEndAgain(t *testing.T) {
 
 // Every way a call ends stops both windows, so no timer outlives the call it was counting for.
 func TestEveryEndStopsBothGraceWindows(t *testing.T) {
-	ends := map[string]func(*p2pCallService){
+	ends := map[string]func(*P2PCallService){
 		// Errors ignored: the call exists, and only the timers are under test.
-		"end":     func(s *p2pCallService) { _ = s.EndCall("caller", "", "", "x") },
-		"decline": func(s *p2pCallService) { _ = s.DeclineCall("rcv", "", "", "x") },
-		"timeout": func(s *p2pCallService) { s.timeoutRinging("x") },
+		"end":     func(s *P2PCallService) { _ = s.EndCall("caller", "", "", "x") },
+		"decline": func(s *P2PCallService) { _ = s.DeclineCall("rcv", "", "", "x") },
+		"timeout": func(s *P2PCallService) { s.timeoutRinging("x") },
 	}
 	for name, end := range ends {
 		svc, _ := activeCallService(time.Hour)
@@ -491,9 +491,9 @@ func TestReleaseReplacedApp(t *testing.T) {
 // A page back from suspension replays hang-ups it may have written into a dead socket. For a
 // call already over the server answers with its end, so the app can stop replaying.
 func TestReplayedTeardownOfAnEndedCallIsSettled(t *testing.T) {
-	for name, replay := range map[string]func(*p2pCallService) error{
-		"end":     func(s *p2pCallService) error { return s.EndCall("rcv", "", "rcv-dev", "gone") },
-		"decline": func(s *p2pCallService) error { return s.DeclineCall("rcv", "", "rcv-dev", "gone") },
+	for name, replay := range map[string]func(*P2PCallService) error{
+		"end":     func(s *P2PCallService) error { return s.EndCall("rcv", "", "rcv-dev", "gone") },
+		"decline": func(s *P2PCallService) error { return s.DeclineCall("rcv", "", "rcv-dev", "gone") },
 	} {
 		svc, hub := activeCallService(time.Hour)
 		if err := replay(svc); err == nil {
@@ -540,7 +540,7 @@ func TestReleaseReplacedApp_LeavesACallTheNewPageStillHolds(t *testing.T) {
 	}
 }
 
-func adoptableCall(t *testing.T) (*p2pCallService, *recordingHub) {
+func adoptableCall(t *testing.T) (*P2PCallService, *recordingHub) {
 	t.Helper()
 	svc, hub := activeCallService(time.Hour)
 	svc.userGetter = fakeUserGetter{}

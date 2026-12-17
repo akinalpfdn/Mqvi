@@ -157,12 +157,9 @@ func NewPushService(
 	users pushUserLookup,
 	presence pushPresence,
 	reads pushReadState,
-	cfg config.PushConfig, actions ...*RingActions,
+	cfg config.PushConfig,
+	actions *RingActions,
 ) PushNotifier {
-	var rings *RingActions
-	if len(actions) > 0 {
-		rings = actions[0]
-	}
 	maxConcurrent := cfg.MaxConcurrent
 	if maxConcurrent <= 0 {
 		maxConcurrent = 16
@@ -171,7 +168,7 @@ func NewPushService(
 		log.Printf("[push] disabled: no FCM credentials and no APNs key configured")
 	}
 	return &pushService{
-		actions: rings,
+		actions: actions,
 		fcm:     fcm, apns: apnsSender, tokenRepo: tokenRepo, users: users,
 		presence: presence, reads: reads,
 		dmDelay:        cfg.DMDelay,

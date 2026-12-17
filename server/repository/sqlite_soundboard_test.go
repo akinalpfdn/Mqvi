@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/testutil/dbtest"
- "github.com/akinalp/mqvi/models"
 
 	_ "modernc.org/sqlite"
 )
@@ -38,8 +38,8 @@ func TestSoundboard_ListForUser(t *testing.T) {
 	sound("a2", "s-a", "zebra")
 	sound("a1", "s-a", "airhorn")
 	sound("b1", "s-b", "bruh")
-	sound("c1", "s-c", "not mine")   // a server the user is not in
-	sound("d1", "s-d", "gone")       // a server that was deleted
+	sound("c1", "s-c", "not mine") // a server the user is not in
+	sound("d1", "s-d", "gone")     // a server that was deleted
 
 	exec(`INSERT INTO roles (id, server_id, name, permissions) VALUES ('play','s-a','play',?),('admin','s-b','admin',?)`, models.PermUseSoundboard, models.PermAdmin)
 	exec(`INSERT INTO user_roles (user_id, role_id, server_id) VALUES ('u1','play','s-a'),('u2','admin','s-b')`)
@@ -50,7 +50,9 @@ func TestSoundboard_ListForUser(t *testing.T) {
 
 	var ids []string
 	for _, s := range got {
-		if s.CanUseInCall != (s.ServerID == "s-a") { t.Fatalf("incorrect call permission for %s",s.ID) }
+		if s.CanUseInCall != (s.ServerID == "s-a") {
+			t.Fatalf("incorrect call permission for %s", s.ID)
+		}
 		ids = append(ids, s.ID)
 	}
 

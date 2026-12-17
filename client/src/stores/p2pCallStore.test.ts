@@ -75,6 +75,11 @@ describe("handleCallBusy — stale-busy protection", () => {
 });
 
 describe("handleCallError — a refused call says why", () => {
+  it("distinguishes a disabled call service from an unavailable friend", () => {
+    useP2PCallStore.getState().handleCallError({ receiver_id: "X", reason: "calls_unavailable" });
+    expect(addToast).toHaveBeenCalledWith("warning", "common:callsUnavailable");
+  });
+
   it("names the reason the server gave", () => {
     useP2PCallStore.getState().handleCallError({ receiver_id: "X", reason: "not_friends" });
     expect(addToast).toHaveBeenCalledWith("warning", "common:callNotFriends");

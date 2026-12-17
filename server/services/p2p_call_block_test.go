@@ -13,9 +13,9 @@ import (
 
 // Blocking ends a call already ringing or running: P2P media would outlast the block.
 func TestEndCallBetween(t *testing.T) {
-	newSvc := func(status models.P2PCallStatus) (*p2pCallService, *recordingHub) {
+	newSvc := func(status models.P2PCallStatus) (*P2PCallService, *recordingHub) {
 		hub := &recordingHub{}
-		return &p2pCallService{
+		return &P2PCallService{
 			hub:         hub,
 			activeCalls: map[string]*models.P2PCall{"x": {ID: "x", CallerID: "alice", ReceiverID: "bob", Status: status}},
 			userCalls:   map[string]string{"alice": "x", "bob": "x"},
@@ -82,7 +82,8 @@ func (b *blockedMidway) GetByPair(_ context.Context, _, _ string) (*models.Frien
 // The recheck after registration drops the call before anyone is rung.
 func TestInitiateCall_DropsACallBlockedBeforeItWasRegistered(t *testing.T) {
 	hub := &recordingHub{}
-	svc := &p2pCallService{
+	svc := &P2PCallService{
+		rooms:         &testCallRooms{},
 		friendChecker: &blockedMidway{},
 		userGetter:    fakeUserGetter{},
 		hub:           hub,
@@ -107,7 +108,7 @@ func TestInitiateCall_DropsACallBlockedBeforeItWasRegistered(t *testing.T) {
 }
 
 // endsCallOnLookup blocks alice while bob is looked up: registered, not yet announced.
-type endsCallOnLookup struct{ svc *p2pCallService }
+type endsCallOnLookup struct{ svc *P2PCallService }
 
 func (g *endsCallOnLookup) GetByID(_ context.Context, id string) (*models.User, error) {
 	if id == "bob" {
@@ -124,7 +125,8 @@ func (g *endsCallOnLookup) GetActiveByID(_ context.Context, id string) (*models.
 func TestInitiateCall_RepeatsAnEndThatBeatItsAnnouncement(t *testing.T) {
 	hub := &recordingHub{}
 	push := &recordingPush{}
-	svc := &p2pCallService{
+	svc := &P2PCallService{
+		rooms:         &testCallRooms{},
 		friendChecker: fakeFriendChecker{},
 		hub:           hub,
 		pushNotifier:  push,
@@ -164,7 +166,7 @@ func TestInitiateCall_RepeatsAnEndThatBeatItsAnnouncement(t *testing.T) {
 // A block-ended call writes no call log: that would post into the conversation just blocked.
 func TestEndCallBetween_WritesNoCallLog(t *testing.T) {
 	logs := &recordingCallLogger{ch: make(chan models.CallMeta, 4)}
-	svc := &p2pCallService{
+	svc := &P2PCallService{
 		hub:         &recordingHub{},
 		callLogger:  logs,
 		activeCalls: map[string]*models.P2PCall{"x": {ID: "x", CallerID: "alice", ReceiverID: "bob", Status: models.P2PCallStatusActive}},

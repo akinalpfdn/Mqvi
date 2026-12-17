@@ -115,6 +115,7 @@
   "callDeclined": "Arama Reddedildi",
   "userBusy": "Kullanıcı meşgul",
   "callNotFriends": "Yalnızca arkadaşlarını arayabilirsin",
+  "callsUnavailable": "Şu anda DM araması yapılamıyor.",
   "callUnavailable": "Bu kullanıcı artık mevcut değil",
   "callAlreadyInCall": "Zaten bir aramadasın",
   "callFailed": "Arama başlatılamadı",

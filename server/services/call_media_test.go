@@ -57,10 +57,11 @@ type testCallSessions map[string]string
 
 func (m testCallSessions) CallAuthSession(userID, socket string) string { return m[socket] }
 
-func mediaFixture() (*p2pCallService, *testCallRooms) {
+func mediaFixture() (*P2PCallService, *testCallRooms) {
 	s, _ := activeCallService(0)
 	rooms := &testCallRooms{}
 	s.rooms = rooms
+	s.roomDeletes = make(chan callRoom, roomDeleteQueueSize)
 	s.sessions = testCallSessions{"rcv-sess": "b", "caller-sess": "a", "new": "b", "other": "c"}
 	c := s.activeCalls["x"]
 	c.CallerInstanceID, c.ReceiverInstanceID = "app1", "app2"
@@ -118,13 +119,13 @@ func TestCallMediaAccess(t *testing.T) {
 }
 
 func TestCallMediaEndPaths(t *testing.T) {
-	for name, end := range map[string]func(*p2pCallService){
-		"end":                 func(s *p2pCallService) { s.EndCall("rcv", "app2", "", "x") },
-		"cancel after answer": func(s *p2pCallService) { s.DeclineCall("caller", "app1", "", "x") },
-		"block":               func(s *p2pCallService) { s.EndCallBetween("caller", "rcv") },
-		"native":              func(s *p2pCallService) { s.EndCallWithKey("x", "key") },
-		"disconnect":          func(s *p2pCallService) { s.HandleSessionDisconnect("caller", "caller-sess", false) },
-		"keepalive expiry": func(s *p2pCallService) {
+	for name, end := range map[string]func(*P2PCallService){
+		"end":                 func(s *P2PCallService) { s.EndCall("rcv", "app2", "", "x") },
+		"cancel after answer": func(s *P2PCallService) { s.DeclineCall("caller", "app1", "", "x") },
+		"block":               func(s *P2PCallService) { s.EndCallBetween("caller", "rcv") },
+		"native":              func(s *P2PCallService) { s.EndCallWithKey("x", "key") },
+		"disconnect":          func(s *P2PCallService) { s.HandleSessionDisconnect("caller", "caller-sess", false) },
+		"keepalive expiry": func(s *P2PCallService) {
 			s.graceWindow = time.Hour
 			s.HandleSessionDisconnect("caller", "caller-sess", false)
 			if err := s.KeepCallAlive("x", "key"); err != nil {
@@ -132,11 +133,11 @@ func TestCallMediaEndPaths(t *testing.T) {
 			}
 			s.endCallAfterGrace("caller", "caller-sess", "x")
 		},
-		"replacement": func(s *p2pCallService) {
+		"replacement": func(s *P2PCallService) {
 			s.HandleSessionDisconnect("caller", "caller-sess", true)
 			s.ReleaseReplacedApp("caller", "app3", "device", "")
 		},
-		"rollback": func(s *p2pCallService) { s.cleanupCall("x") },
+		"rollback": func(s *P2PCallService) { s.cleanupCall("x") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, r := mediaFixture()
@@ -144,6 +145,7 @@ func TestCallMediaEndPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			end(s)
+			drainRoomDeletes(t, s)
 			if len(r.deleted) != 1 || r.deleted[0] != (callRoom{instanceID: "west", name: "dmcall_x"}) {
 				t.Fatalf("deleted %v", r.deleted)
 			}
@@ -235,7 +237,7 @@ func TestCallMediaBusy(t *testing.T) {
 func TestCallMediaRealLifecycle(t *testing.T) {
 	rooms := &testCallRooms{}
 	sessions := testCallSessions{"start": "a", "answer": "b", "new": "b", "other": "c"}
-	s := NewP2PCallService(fakeFriendChecker{}, fakeUserGetter{}, &recordingHub{}, fakeURLSigner{}, time.Hour, rooms, sessions, nil).(*p2pCallService)
+	s := NewP2PCallService(fakeFriendChecker{}, fakeUserGetter{}, &recordingHub{}, fakeURLSigner{}, time.Hour, rooms, sessions, nil, nil)
 	if err := s.InitiateCall("caller", "start", "app1", "dev1", "rcv", models.P2PCallTypeVoice); err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +249,7 @@ func TestCallMediaRealLifecycle(t *testing.T) {
 	if _, err := s.TokenForCall(t.Context(), "caller", id, "app1", "a"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeclineCall("rcv", "other", "dev3", id); err == nil || len(rooms.deleted) != 0 {
+	if err := s.DeclineCall("rcv", "other", "dev3", id); err == nil || len(s.roomDeletes) != 0 || len(rooms.deleted) != 0 {
 		t.Fatal("stale decline ended call")
 	}
 	if err := s.AcceptCall("rcv", "other", "app2", "dev2", id); err == nil {
@@ -292,6 +294,7 @@ func TestCallMediaSweep(t *testing.T) {
 	if err := s.EndCall("caller", "app1", "device", id); err != nil {
 		t.Fatal(err)
 	}
+	drainRoomDeletes(t, s)
 	if len(r.deleted) != 1 || r.deleted[0] != room {
 		t.Fatal("missing immediate delete")
 	}
@@ -327,6 +330,7 @@ func TestCallMediaAcceptEndRace(t *testing.T) {
 		if callExists(s, "x") || len(v.dmCalls) != 0 || len(s.userCalls) != 0 {
 			t.Fatal("call or reservation survived end")
 		}
+		drainRoomDeletes(t, s)
 		// One end deletion, plus a compensating deletion only for a racing create.
 		if len(r.deleted) == 2 && r.deleted[0] != r.deleted[1] {
 			t.Fatal("cleanup targeted different rooms")
@@ -387,6 +391,7 @@ func TestCallMediaRoomServiceDeletesGrantedName(t *testing.T) {
 	if err := s.EndCall("caller", "app1", "device", "x"); err != nil {
 		t.Fatal(err)
 	}
+	drainRoomDeletes(t, s)
 	log := sfu.callLog()
 	name := tokenRoom(t, got.Token)
 	if len(log) != 2 || log[0] != "CreateRoom "+name || log[1] != "DeleteRoom "+name {
@@ -429,6 +434,7 @@ func TestCallMediaProvisioning(t *testing.T) {
 			if err := s.EndCall("caller", "app1", "device", "x"); err != nil {
 				t.Fatal(err)
 			}
+			drainRoomDeletes(t, s)
 			if len(r.deleted) != 1 {
 				t.Fatal("hangup did not delete immediately")
 			}
@@ -437,6 +443,7 @@ func TestCallMediaProvisioning(t *testing.T) {
 		if got, err := s.TokenForCall(t.Context(), "caller", "x", "app1", "a"); got != nil || !errors.Is(err, pkg.ErrForbidden) {
 			t.Fatal("issued grant after hangup")
 		}
+		drainRoomDeletes(t, s)
 		if len(r.deleted) != 2 || r.deleted[0] != r.deleted[1] {
 			t.Fatal("orphaned late creation")
 		}
@@ -477,5 +484,147 @@ func TestCallMediaChannelProvisionFailureAndSelfHosting(t *testing.T) {
 	got, err := other.GenerateToken(t.Context(), "member", "member", "", "vc")
 	if err != nil || got.URL != "wss://lk-self-hosted.test" {
 		t.Fatalf("customer instance failed: %v", err)
+	}
+}
+
+func TestCallLoginRotation(t *testing.T) {
+	for _, side := range []struct{ user, app, sid string }{{"caller", "app1", "a"}, {"rcv", "app2", "b"}} {
+		t.Run(side.user, func(t *testing.T) {
+			s, _ := mediaFixture()
+			s.sessions = testCallSessions{"new-socket": "replacement", "old-socket": side.sid}
+			s.RetagCallSession(side.user, "sibling", "replacement")
+			s.RetagCallSession("stranger", side.sid, "replacement")
+			if _, err := s.CallListeners(side.user, "x", side.app, side.sid); err != nil {
+				t.Fatal("wrong session transferred")
+			}
+			s.RetagCallSession(side.user, side.sid, "replacement")
+			s.RetagCallSession(side.user, side.sid, "stale")
+			if _, err := s.TokenForCall(t.Context(), side.user, "x", side.app, side.sid); !errors.Is(err, pkg.ErrForbidden) {
+				t.Fatal("old login kept media access")
+			}
+			if _, err := s.CallListeners(side.user, "x", side.app, side.sid); !errors.Is(err, pkg.ErrForbidden) {
+				t.Fatal("old login kept sound access")
+			}
+			if err := s.ResumeCall(side.user, "old-socket", side.app, "x"); err == nil {
+				t.Fatal("old login resumed")
+			}
+			if err := s.ResumeCall(side.user, "new-socket", side.app, "x"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.CallListeners(side.user, "x", side.app, "replacement"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.TokenForCall(t.Context(), side.user, "x", side.app, "replacement"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCallLoginRotationDuringRing(t *testing.T) {
+	s, _ := mediaFixture()
+	c := s.activeCalls["x"]
+	c.Status, c.ReceiverAuthSessionID = models.P2PCallStatusRinging, ""
+	s.RetagCallSession("caller", "a", "current")
+	s.RetagCallSession("rcv", "b", "other")
+	if c.ReceiverAuthSessionID != "" {
+		t.Fatal("rotation accepted an unanswered call")
+	}
+	if err := s.AcceptCall("rcv", "rcv-sess", "app2", "dev", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TokenForCall(t.Context(), "caller", "x", "app1", "current"); err != nil {
+		t.Fatal(err)
+	}
+	s.cleanupCall("x")
+	s.RetagCallSession("caller", "current", "next")
+	if len(s.activeCalls) != 0 {
+		t.Fatal("ended call restored")
+	}
+}
+
+// These unit tests run without the background sweep. Execute pending RPCs
+// synchronously to check exactly which rooms a lifecycle transition queued.
+func drainRoomDeletes(t *testing.T, s *P2PCallService) {
+	t.Helper()
+	for len(s.roomDeletes) > 0 {
+		s.closeCallRoom(t.Context(), <-s.roomDeletes)
+	}
+}
+
+type stalledCallRooms struct {
+	*testCallRooms
+	started chan callRoom
+}
+
+func (r stalledCallRooms) delete(ctx context.Context, room callRoom) error {
+	select {
+	case r.started <- room:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestCallRoomDeleteDoesNotBlockHangup(t *testing.T) {
+	s, r := mediaFixture()
+	started := make(chan callRoom, 1)
+	s.rooms = stalledCallRooms{r, started}
+	if _, err := s.TokenForCall(t.Context(), "caller", "x", "app1", "a"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.RunCallRoomSweep(ctx)
+	}()
+	ended := make(chan error, 1)
+	go func() { ended <- s.EndCall("caller", "app1", "device", "x") }()
+	select {
+	case err := <-ended:
+		if err != nil || callExists(s, "x") {
+			t.Fatalf("hangup failed: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("hangup waited on LiveKit")
+	}
+	select {
+	case room := <-started:
+		if room.name != "dmcall_x" || room.instanceID != "west" {
+			t.Fatalf("unexpected room: %v", room)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("delete did not start")
+	}
+	stop()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("shutdown did not cancel in-flight deletion")
+	}
+}
+
+func TestCallRoomDeleteOverflowFallsBackToSweep(t *testing.T) {
+	s, r := mediaFixture()
+	s.roomDeletes = make(chan callRoom, 1)
+	s.scheduleRoomDelete(callRoom{instanceID: "west", name: "dmcall_busy"})
+	orphan := callRoom{instanceID: "west", name: callRoomNameFor(uuid.NewString())}
+	r.listed = []callRoom{orphan}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.scheduleRoomDelete(orphan)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("full queue blocked hangup")
+	}
+	s.sweepCallRooms(t.Context())
+	if len(r.deleted) != 1 || r.deleted[0] != orphan {
+		t.Fatal("sweep did not recover overflow")
 	}
 }

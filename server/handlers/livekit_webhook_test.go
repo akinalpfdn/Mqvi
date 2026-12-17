@@ -208,12 +208,12 @@ func TestLogEvent_MalformedRoomIsRecordedNotGuessed(t *testing.T) {
 	log := &capturingLog{}
 	h := NewLiveKitWebhookHandler(nil, nil, log, presence, nil)
 
-	for _, room := range []string{"garbage", "", "a:b:c:d", ":c1"} {
+	for _, room := range []string{"garbage", "", "a:b:c:d", ":c1", "dmcall_invalid"} {
 		h.logEvent(leftEvent(room, "u1", livekit.DisconnectReason_CLIENT_INITIATED))
 	}
 
-	if len(log.entries) != 4 {
-		t.Fatalf("want 4 entries, got %d", len(log.entries))
+	if len(log.entries) != 5 {
+		t.Fatalf("want 5 entries, got %d", len(log.entries))
 	}
 	for _, e := range log.entries {
 		if e.metadata["room_malformed"] != "true" || e.level != models.LogLevelWarn {
@@ -367,5 +367,33 @@ func TestCheckConnection_ShouldIgnoreLeavesAndRoomsNotOurs(t *testing.T) {
 
 	if len(checker.joins) != 0 {
 		t.Fatalf("checked %+v, want nothing", checker.joins)
+	}
+}
+
+func TestLogEventDMCall(t *testing.T) {
+	const room = "dmcall_12345678-1234-4567-89ab-123456789abc"
+	for _, tt := range []struct {
+		event  string
+		reason livekit.DisconnectReason
+		level  models.LogLevel
+	}{
+		{webhook.EventParticipantJoined, livekit.DisconnectReason_UNKNOWN_REASON, models.LogLevelInfo},
+		{webhook.EventParticipantLeft, livekit.DisconnectReason_CLIENT_INITIATED, models.LogLevelInfo},
+		{webhook.EventParticipantLeft, livekit.DisconnectReason_UNKNOWN_REASON, models.LogLevelWarn},
+	} {
+		log := &capturingLog{}
+		h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "ch"), nil)
+		event := leftEvent(room, "u1", tt.reason)
+		event.Event = tt.event
+		h.logEvent(event)
+		entry := single(t, log)
+		if entry.level != tt.level || entry.metadata["room_kind"] != "dm_call" {
+			t.Errorf("unexpected DM classification: %+v", entry)
+		}
+		for _, key := range []string{"room_malformed", "server_view", "mismatch", "channel_id", "server_id"} {
+			if _, ok := entry.metadata[key]; ok {
+				t.Errorf("DM call must not have %s", key)
+			}
+		}
 	}
 }

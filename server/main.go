@@ -137,7 +137,7 @@ func main() {
 	svcs, limiters, metricsCollector := initServices(db.Conn, repos, hub, cfg, encryptionKey, urlSigner, geoReader)
 	defer limiters.SessionProof.Stop()
 	defer limiters.CallMedia.Stop()
- defer limiters.CallSound.Stop()
+	defer limiters.CallSound.Stop()
 
 	// 10b. Wire structured app logger into Hub and services
 	hub.SetAppLogger(svcs.AppLog)

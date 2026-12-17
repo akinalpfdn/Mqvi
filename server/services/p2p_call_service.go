@@ -21,6 +21,7 @@ import (
 
 // Why InitiateCall refused. Each wraps the pkg error it always returned, so callers and logs are unchanged.
 var (
+	errCallsDisabled     = errors.New("DM call rooms disabled")
 	errCallNotFriends    = fmt.Errorf("%w: not friends", pkg.ErrForbidden)
 	errCallUnavailable   = fmt.Errorf("%w: receiver is no longer available", pkg.ErrNotFound)
 	errCallAlreadyInCall = fmt.Errorf("%w: already in a call", pkg.ErrBadRequest)
@@ -33,6 +34,8 @@ func CallRefusal(err error) string {
 	switch {
 	case err == nil, errors.Is(err, errCallReceiverBusy):
 		return ""
+	case errors.Is(err, errCallsDisabled):
+		return ws.P2PCallRefusedDisabled
 	case errors.Is(err, errCallNotFriends):
 		return ws.P2PCallRefusedNotFriends
 	case errors.Is(err, errCallUnavailable):
@@ -65,53 +68,16 @@ type P2PAppLogger interface {
 }
 
 // CallLogger records a finished call as a DM message. ISP — satisfied by dmService.
-// Injected via SetCallLogger (dmService is built after p2pCallService).
+// Injected via SetCallLogger (dmService is built after P2PCallService).
 type CallLogger interface {
 	CreateCallLog(ctx context.Context, callerID, receiverID string, meta models.CallMeta) error
 }
 
-type P2PCallService interface {
-	RespondToRing(context.Context, string, string, bool) (*NotificationAnswer, error)
-	CallMediaService
-	CallSoundRouter
-	RunCallRoomSweep(ctx context.Context)
-	// InitiateCall takes the initiating connection's sessionID. The caller may be signed in on
-	// several devices and all of them see the outgoing call — but only this one negotiates it.
-	InitiateCall(callerID, sessionID, instanceID, deviceID, receiverID string, callType models.P2PCallType) error
-	// AcceptCall/DeclineCall/EndCall take the acting connection's identity: the sessionID says
-	// which of the user's SOCKETS wins the call, and the deviceID says which INSTALLATION acted
-	// so it can be excluded from the "stop ringing" push. Telling the device that just answered
-	// to stop ringing is what breaks iOS (see PushNotifier.NotifyCallCancel). The instanceID says
-	// which running app it is, so that app alone can take its answered call back after a reconnect.
-	AcceptCall(userID, sessionID, instanceID, deviceID, callID string) error
-	DeclineCall(userID, instanceID, deviceID, callID string) error
-	// EndCallWithKey hangs up for the side whose end key this is; see P2PCall.CallerEndKey.
-	EndCallWithKey(callID, key string) error
-	// KeepCallAlive restarts the grace window of the side whose end key this is.
-	KeepCallAlive(callID, key string) error
-	EndCall(userID, instanceID, deviceID, wantCallID string) error
-	// HandleSessionDisconnect ends the call when the CONNECTION carrying it dies — not when the
-	// user's last device goes offline. See the implementation.
-	HandleSessionDisconnect(userID, sessionID string, nativeMedia bool)
-	// ReleaseReplacedApp ends a call held by an app this device has since restarted.
-	ReleaseReplacedApp(userID, instanceID, deviceID, heldCallID string)
-	// AdoptCall hands a reloaded page the call its predecessor ran, whose media never stopped.
-	AdoptCall(userID, sessionID, instanceID, deviceID, callID, previousInstanceID string) error
-	// ResumeCall rebinds call control after reconnect and cancels the pending teardown.
-	ResumeCall(userID, sessionID, instanceID, callID string) error
-	// EndCallBetween ends userID's call if it is with otherID, as though userID hung up.
-	EndCallBetween(userID, otherID string)
-	// PendingIncomingCall returns the broadcast for a user's active RINGING incoming
-	// call (they are the receiver), or nil — used to re-deliver it on (re)connect.
-	PendingIncomingCall(userID string) *models.P2PCallBroadcast
-	SetAppLogger(logger P2PAppLogger)
-	SetCallLogger(logger CallLogger)
-	SetPushNotifier(n PushNotifier)
-}
-
-type p2pCallService struct {
+// P2PCallService owns DM call state. Consumers define their own call interfaces.
+type P2PCallService struct {
 	actions       *RingActions
 	rooms         CallRooms
+	roomDeletes   chan callRoom
 	sessions      CallSessionReader
 	voice         DMCallVoice
 	friendChecker FriendChecker
@@ -144,17 +110,17 @@ const nativeMediaAbsenceCeiling = 4 * time.Hour
 // is a server-side backstop against a client that never sends decline/end.
 const ringingTimeout = 35 * time.Second
 
-func (s *p2pCallService) SetAppLogger(logger P2PAppLogger) {
+func (s *P2PCallService) SetAppLogger(logger P2PAppLogger) {
 	s.appLogger = logger
 }
 
-func (s *p2pCallService) SetCallLogger(logger CallLogger) {
+func (s *P2PCallService) SetCallLogger(logger CallLogger) {
 	s.callLogger = logger
 }
 
 // logCall writes a call-log DM message (best-effort, async — never blocks call
 // teardown). Caller MUST NOT hold s.mu (does DB I/O).
-func (s *p2pCallService) logCall(callerID, receiverID string, callType models.P2PCallType, outcome string, durationSec int) {
+func (s *P2PCallService) logCall(callerID, receiverID string, callType models.P2PCallType, outcome string, durationSec int) {
 	if s.callLogger == nil {
 		return
 	}
@@ -183,7 +149,7 @@ func callDurationSec(acceptedAt time.Time) int {
 	return d
 }
 
-func (s *p2pCallService) logError(userID *string, message string, metadata map[string]string) {
+func (s *P2PCallService) logError(userID *string, message string, metadata map[string]string) {
 	if s.appLogger != nil {
 		s.appLogger.Log(models.LogLevelError, models.LogCategoryVoice, userID, nil, message, metadata)
 	}
@@ -197,15 +163,13 @@ func NewP2PCallService(
 	graceWindow time.Duration,
 	rooms CallRooms,
 	sessions CallSessionReader,
-	voice DMCallVoice, actions ...*RingActions,
-) P2PCallService {
-	var rings *RingActions
-	if len(actions) > 0 {
-		rings = actions[0]
-	}
-	return &p2pCallService{
-		actions:       rings,
+	voice DMCallVoice,
+	actions *RingActions,
+) *P2PCallService {
+	return &P2PCallService{
+		actions:       actions,
 		rooms:         rooms,
+		roomDeletes:   make(chan callRoom, roomDeleteQueueSize),
 		sessions:      sessions,
 		voice:         voice,
 		friendChecker: friendChecker,
@@ -224,7 +188,7 @@ func NewP2PCallService(
 func graceKey(callID, userID string) string { return callID + "|" + userID }
 
 // stopGraceTimer cancels the teardown pending for ONE participant. Caller holds the lock.
-func (s *p2pCallService) stopGraceTimer(callID, userID string) {
+func (s *P2PCallService) stopGraceTimer(callID, userID string) {
 	key := graceKey(callID, userID)
 	if t, ok := s.graceTimers[key]; ok {
 		t.Stop()
@@ -235,7 +199,7 @@ func (s *p2pCallService) stopGraceTimer(callID, userID string) {
 
 // stopGraceTimers stops both parties' windows when a call ends. Both, not one: the other party
 // may be in grace too — one dropped router takes them both out. Caller MUST hold s.mu.
-func (s *p2pCallService) stopGraceTimers(call *models.P2PCall) {
+func (s *P2PCallService) stopGraceTimers(call *models.P2PCall) {
 	s.stopGraceTimer(call.ID, call.CallerID)
 	s.stopGraceTimer(call.ID, call.ReceiverID)
 }
@@ -244,7 +208,7 @@ func (s *p2pCallService) stopGraceTimers(call *models.P2PCall) {
 // callID — prevents a stale cleanup from clobbering a mapping that has since
 // moved to a newer call (defends the one-call-per-user invariant). Caller MUST
 // hold s.mu.
-func (s *p2pCallService) removeUserMapping(userID, callID string) {
+func (s *P2PCallService) removeUserMapping(userID, callID string) {
 	if s.userCalls[userID] == callID {
 		delete(s.userCalls, userID)
 	}
@@ -252,7 +216,7 @@ func (s *p2pCallService) removeUserMapping(userID, callID string) {
 
 // stopRingTimer cancels and drops the ringing-timeout timer for a call.
 // Caller MUST hold s.mu.
-func (s *p2pCallService) stopRingTimer(callID string) {
+func (s *P2PCallService) stopRingTimer(callID string) {
 	if t, ok := s.ringTimers[callID]; ok {
 		t.Stop()
 		delete(s.ringTimers, callID)
@@ -262,7 +226,7 @@ func (s *p2pCallService) stopRingTimer(callID string) {
 // timeoutRinging fires when a call has been ringing too long. It cleans up only
 // if the call is still ringing (accepted/ended calls already cleared their
 // timer) and notifies both parties of the missed call.
-func (s *p2pCallService) timeoutRinging(callID string) {
+func (s *P2PCallService) timeoutRinging(callID string) {
 	s.mu.Lock()
 	call, exists := s.activeCalls[callID]
 	if !exists || call.Status != models.P2PCallStatusRinging {
@@ -288,7 +252,7 @@ func (s *p2pCallService) timeoutRinging(callID string) {
 
 // SetPushNotifier wires the (optional) push notifier. InitiateCall guards on nil,
 // so push stays disabled when never set.
-func (s *p2pCallService) SetPushNotifier(n PushNotifier) {
+func (s *P2PCallService) SetPushNotifier(n PushNotifier) {
 	s.pushNotifier = n
 }
 
@@ -307,19 +271,25 @@ func actingReceiverDevice(actorID, actorDeviceID, receiverID string) string {
 // timeout — the WS OpP2PCallEnd can't reach a device that only has the push.
 // cancelReceiverPush stops the receiver's push ring, if one was ever sent. Callers read the call
 // after the locked section that removed it or moved it out of ringing, so RingPushed is final.
-func (s *p2pCallService) cancelReceiverPush(call *models.P2PCall, excludeDeviceID string) {
+func (s *P2PCallService) cancelReceiverPush(call *models.P2PCall, excludeDeviceID string) {
 	if s.pushNotifier != nil && call.RingPushed {
 		s.pushNotifier.NotifyCallCancel(call.ReceiverID, call.ID, excludeDeviceID)
 	}
 }
 
-func (s *p2pCallService) InitiateCall(callerID, sessionID, instanceID, deviceID, receiverID string, callType models.P2PCallType) error {
+func (s *P2PCallService) InitiateCall(callerID, sessionID, instanceID, deviceID, receiverID string, callType models.P2PCallType) error {
 	if callerID == receiverID {
 		return fmt.Errorf("%w: cannot call yourself", pkg.ErrBadRequest)
 	}
 
 	if callType != models.P2PCallTypeVoice && callType != models.P2PCallTypeVideo {
 		return fmt.Errorf("%w: invalid call type", pkg.ErrBadRequest)
+	}
+
+	// Capability is fixed at startup. Never ring or reserve either user's voice
+	// when this server cannot grant a DM room.
+	if s.rooms == nil {
+		return errCallsDisabled
 	}
 
 	ctx := context.Background()
@@ -354,17 +324,16 @@ func (s *p2pCallService) InitiateCall(callerID, sessionID, instanceID, deviceID,
 	}
 
 	call := &models.P2PCall{
-		ID:                  uuid.New().String(),
-		CallerID:            callerID,
-		CallerSessionID:     sessionID,
-		CallerAuthSessionID: s.authSession(callerID, sessionID),
-		CallerInstanceID:    instanceID,
-		CallerDeviceID:      deviceID,
-		CallerEndKey:        newEndKey(),
-		ReceiverID:          receiverID,
-		CallType:            callType,
-		Status:              models.P2PCallStatusRinging,
-		CreatedAt:           time.Now().UTC(),
+		ID:               uuid.New().String(),
+		CallerID:         callerID,
+		CallerSessionID:  sessionID,
+		CallerInstanceID: instanceID,
+		CallerDeviceID:   deviceID,
+		CallerEndKey:     newEndKey(),
+		ReceiverID:       receiverID,
+		CallType:         callType,
+		Status:           models.P2PCallStatusRinging,
+		CreatedAt:        time.Now().UTC(),
 	}
 
 	// Atomic busy-check + reservation under a single write lock. Checking under
@@ -385,6 +354,7 @@ func (s *p2pCallService) InitiateCall(callerID, sessionID, instanceID, deviceID,
 		})
 		return errCallReceiverBusy
 	}
+	call.CallerAuthSessionID = s.authSession(callerID, sessionID)
 	s.activeCalls[call.ID] = call
 	// Reserve BOTH parties immediately. Reserving only the caller let two callers
 	// ring the same idle receiver concurrently; the single-call frontend can't
@@ -479,12 +449,11 @@ func (s *p2pCallService) InitiateCall(callerID, sessionID, instanceID, deviceID,
 	return nil
 }
 
-func (s *p2pCallService) AcceptCall(userID, sessionID, instanceID, deviceID, callID string) error {
-	return s.acceptCall(userID, sessionID, instanceID, deviceID, callID, s.authSession(userID, sessionID), false)
+func (s *P2PCallService) AcceptCall(userID, sessionID, instanceID, deviceID, callID string) error {
+	return s.acceptCall(userID, sessionID, instanceID, deviceID, callID, nil)
 }
 
-func (s *p2pCallService) acceptCall(userID, sessionID, instanceID, deviceID, callID, sid string, notification bool) error {
-
+func (s *P2PCallService) acceptCall(userID, sessionID, instanceID, deviceID, callID string, notification *ringAuthorization) error {
 	s.mu.Lock()
 	call, exists := s.activeCalls[callID]
 	if !exists {
@@ -498,6 +467,17 @@ func (s *p2pCallService) acceptCall(userID, sessionID, instanceID, deviceID, cal
 	if call.ReceiverID != userID {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: only receiver can accept", pkg.ErrForbidden)
+	}
+
+	var sid string
+	if notification != nil {
+		if call.RingRevision != notification.revision || call.Status != models.P2PCallStatusRinging {
+			s.mu.Unlock()
+			return pkg.ErrForbidden
+		}
+		sid = notification.sid
+	} else {
+		sid = s.authSession(userID, sessionID)
 	}
 
 	// The app that answered, back on a new connection before its accept was confirmed (a phone
@@ -554,7 +534,7 @@ func (s *p2pCallService) acceptCall(userID, sessionID, instanceID, deviceID, cal
 	receiverKey := call.ReceiverEndKey
 	s.userCalls[userID] = callID
 	s.stopRingTimer(callID)
-	if notification {
+	if notification != nil {
 		s.graceTimers[graceKey(callID, userID)] = time.AfterFunc(s.graceWindow, func() { s.endCallAfterGrace(userID, sessionID, callID) })
 	}
 	s.mu.Unlock()
@@ -588,7 +568,11 @@ func (s *p2pCallService) acceptCall(userID, sessionID, instanceID, deviceID, cal
 func sameInstance(owner, asking string) bool { return owner != "" && owner == asking }
 
 // DeclineCall declines an incoming call or cancels an outgoing one.
-func (s *p2pCallService) DeclineCall(userID, instanceID, deviceID, callID string) error {
+func (s *P2PCallService) DeclineCall(userID, instanceID, deviceID, callID string) error {
+	return s.declineCall(userID, instanceID, deviceID, callID, nil)
+}
+
+func (s *P2PCallService) declineCall(userID, instanceID, deviceID, callID string, notification *ringAuthorization) error {
 	s.mu.Lock()
 	call, exists := s.activeCalls[callID]
 	if !exists {
@@ -601,6 +585,11 @@ func (s *p2pCallService) DeclineCall(userID, instanceID, deviceID, callID string
 	if call.CallerID != userID && call.ReceiverID != userID {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: not part of this call", pkg.ErrForbidden)
+	}
+
+	if notification != nil && call.RingRevision != notification.revision {
+		s.mu.Unlock()
+		return pkg.ErrForbidden
 	}
 
 	// A decline only ever means "do not connect this". Once the call is ANSWERED, hanging up is
@@ -657,13 +646,13 @@ func (s *p2pCallService) DeclineCall(userID, instanceID, deviceID, callID string
 // EndCall hangs up. wantCallID may be empty (an old client sends no id); when set it must match
 // the call the user is actually in — a late "end" from a sibling device, or from the 30s outgoing
 // timeout, would otherwise kill whatever call the user has started since.
-func (s *p2pCallService) EndCall(userID, instanceID, deviceID, wantCallID string) error {
+func (s *P2PCallService) EndCall(userID, instanceID, deviceID, wantCallID string) error {
 	return s.endCall(userID, instanceID, deviceID, wantCallID, true)
 }
 
 // endCall is EndCall with the call log optional: a call ended by a block must not write a
 // record into the conversation with the person just blocked.
-func (s *p2pCallService) endCall(userID, instanceID, deviceID, wantCallID string, writeLog bool) error {
+func (s *P2PCallService) endCall(userID, instanceID, deviceID, wantCallID string, writeLog bool) error {
 	s.mu.Lock()
 	callID, exists := s.userCalls[userID]
 	if !exists || (wantCallID != "" && wantCallID != callID) {
@@ -700,7 +689,7 @@ func (s *p2pCallService) endCall(userID, instanceID, deviceID, wantCallID string
 
 	room := s.detachCallLocked(call)
 	s.mu.Unlock()
-	defer s.closeCallRoom(context.Background(), room)
+	defer s.scheduleRoomDelete(room)
 
 	log.Printf("[p2p] call ended: %s ended call %s", userID, callID)
 
@@ -736,7 +725,7 @@ func (s *p2pCallService) endCall(userID, instanceID, deviceID, wantCallID string
 }
 
 // EndCallBetween ends userID's call with otherID as if userID hung up. P2P media would outlast a block.
-func (s *p2pCallService) EndCallBetween(userID, otherID string) {
+func (s *P2PCallService) EndCallBetween(userID, otherID string) {
 	s.mu.RLock()
 	callID, inCall := s.userCalls[userID]
 	withOther := false
@@ -764,7 +753,7 @@ func (s *p2pCallService) EndCallBetween(userID, otherID string) {
 // ring timer, so it stayed Active forever and both parties were permanently "already in a call".
 // A sibling device dropping is not the call dropping, and only the session that owns the call
 // can end it by dying.
-func (s *p2pCallService) HandleSessionDisconnect(userID, sessionID string, nativeMedia bool) {
+func (s *P2PCallService) HandleSessionDisconnect(userID, sessionID string, nativeMedia bool) {
 	s.mu.Lock()
 	callID, exists := s.userCalls[userID]
 	if !exists {
@@ -829,7 +818,7 @@ func (s *p2pCallService) HandleSessionDisconnect(userID, sessionID string, nativ
 // same device whose native-media socket is already gone, that app was killed or restarted and
 // cannot hold the call's media any more. Only a native-media owner qualifies: iOS runs one app
 // per device, while two windows of one desktop install share the device and can both be alive.
-func (s *p2pCallService) ReleaseReplacedApp(userID, instanceID, deviceID, heldCallID string) {
+func (s *P2PCallService) ReleaseReplacedApp(userID, instanceID, deviceID, heldCallID string) {
 	if instanceID == "" || deviceID == "" {
 		return
 	}
@@ -857,9 +846,9 @@ func (s *p2pCallService) ReleaseReplacedApp(userID, instanceID, deviceID, heldCa
 // AdoptCall hands a reloaded iOS page the answered call its predecessor ran. WKWebView's page
 // process can be killed in the background while the call's native media runs on; the new page is
 // a new app instance on the same device. Anything else is told where the call stands.
-func (s *p2pCallService) AdoptCall(userID, sessionID, instanceID, deviceID, callID, previousInstanceID string) error {
-	sid := s.authSession(userID, sessionID)
+func (s *P2PCallService) AdoptCall(userID, sessionID, instanceID, deviceID, callID, previousInstanceID string) error {
 	s.mu.Lock()
+	sid := s.authSession(userID, sessionID)
 	call, exists := s.activeCalls[callID]
 	if !exists {
 		s.mu.Unlock()
@@ -913,7 +902,7 @@ func (s *p2pCallService) AdoptCall(userID, sessionID, instanceID, deviceID, call
 // endCallAfterGrace fires when this participant never came back. It re-verifies everything under
 // the lock: while it was pending the other party may have hung up (the call is gone), or this one
 // may have reconnected and taken it over (a different session owns it now).
-func (s *p2pCallService) endCallAfterGrace(userID, deadSessionID, callID string) {
+func (s *P2PCallService) endCallAfterGrace(userID, deadSessionID, callID string) {
 	s.mu.Lock()
 	delete(s.graceTimers, graceKey(callID, userID))
 
@@ -937,10 +926,10 @@ func (s *p2pCallService) endCallAfterGrace(userID, deadSessionID, callID string)
 }
 
 // teardownLocked ends the call and releases the lock. Caller holds it.
-func (s *p2pCallService) teardownLocked(userID, callID string, call *models.P2PCall) {
+func (s *P2PCallService) teardownLocked(userID, callID string, call *models.P2PCall) {
 	room := s.detachCallLocked(call)
 	s.mu.Unlock()
-	defer s.closeCallRoom(context.Background(), room)
+	defer s.scheduleRoomDelete(room)
 
 	log.Printf("[p2p] call ended due to disconnect: user=%s, call=%s", userID, callID)
 	s.logError(&userID, "P2P call ended due to WS disconnect", map[string]string{
@@ -979,9 +968,9 @@ func (s *p2pCallService) teardownLocked(userID, callID string, call *models.P2PC
 // the teardown that its death scheduled.
 //
 // The new socket must own call controls and soundboard delivery.
-func (s *p2pCallService) ResumeCall(userID, sessionID, instanceID, callID string) error {
-	sid := s.authSession(userID, sessionID)
+func (s *P2PCallService) ResumeCall(userID, sessionID, instanceID, callID string) error {
 	s.mu.Lock()
+	sid := s.authSession(userID, sessionID)
 	call, exists := s.activeCalls[callID]
 	if !exists {
 		s.mu.Unlock()
@@ -1032,7 +1021,7 @@ func (s *p2pCallService) ResumeCall(userID, sessionID, instanceID, callID string
 // sendCallState tells a user's apps where a call stands, for one that may have missed events on a
 // dead socket: gone is an end, answered is the accept naming who holds it, ringing needs nothing.
 // Every app already handles a repeat of either. Called without s.mu; call is a snapshot or nil.
-func (s *p2pCallService) sendCallState(userID, callID string, call *models.P2PCall) {
+func (s *P2PCallService) sendCallState(userID, callID string, call *models.P2PCall) {
 	switch {
 	case call == nil:
 		s.hub.BroadcastToUser(userID, ws.Event{
@@ -1072,7 +1061,7 @@ func newEndKey() string {
 // EndCallWithKey is the hang-up of an app whose page is suspended (iOS in the background): its
 // native layer has no socket, only the key this side was given. It ends the call as that side's
 // owning app would, so another user's call can never be touched.
-func (s *p2pCallService) EndCallWithKey(callID, key string) error {
+func (s *P2PCallService) EndCallWithKey(callID, key string) error {
 	if key == "" {
 		return fmt.Errorf("%w: no key", pkg.ErrUnauthorized)
 	}
@@ -1097,7 +1086,7 @@ func (s *p2pCallService) EndCallWithKey(callID, key string) error {
 // keepAliveInterval is how often a native call engine posts /alive: a quarter of the grace window,
 // so two lost requests in a row still leave a live one inside the window. "" when there is no
 // window (a dead socket ends the call at once), and then no keep-alive is sent.
-func (s *p2pCallService) keepAliveInterval() string {
+func (s *P2PCallService) keepAliveInterval() string {
 	interval := KeepAliveIntervalFor(s.graceWindow)
 	if interval <= 0 {
 		return ""
@@ -1120,7 +1109,7 @@ func KeepAliveIntervalFor(grace time.Duration) time.Duration {
 }
 
 // withKeepAlive adds the keep-alive interval to an event that carries an end key.
-func (s *p2pCallService) withKeepAlive(data map[string]string) map[string]string {
+func (s *P2PCallService) withKeepAlive(data map[string]string) map[string]string {
 	if interval := s.keepAliveInterval(); interval != "" {
 		data["keep_alive_ms"] = interval
 	}
@@ -1135,7 +1124,7 @@ const minKeepAliveInterval = time.Second
 // key restarts that side's grace window, so the call lasts as long as these keep coming and ends
 // one window after they stop. It cannot open a window, shorten a native-media ceiling, or reach a
 // side or a call whose key it is not.
-func (s *p2pCallService) KeepCallAlive(callID, key string) error {
+func (s *P2PCallService) KeepCallAlive(callID, key string) error {
 	if key == "" {
 		return fmt.Errorf("%w: no key", pkg.ErrUnauthorized)
 	}
@@ -1174,7 +1163,7 @@ func (s *p2pCallService) KeepCallAlive(callID, key string) error {
 }
 
 // cleanupCall removes call state on error.
-func (s *p2pCallService) cleanupCall(callID string) {
+func (s *P2PCallService) cleanupCall(callID string) {
 	s.mu.Lock()
 	call := s.activeCalls[callID]
 	if call == nil {
@@ -1183,11 +1172,11 @@ func (s *p2pCallService) cleanupCall(callID string) {
 	}
 	room := s.detachCallLocked(call)
 	s.mu.Unlock()
-	s.closeCallRoom(context.Background(), room)
+	s.scheduleRoomDelete(room)
 }
 
 // All terminal transitions retire the same reservation. Never perform SFU I/O under s.mu.
-func (s *p2pCallService) detachCallLocked(call *models.P2PCall) callRoom {
+func (s *P2PCallService) detachCallLocked(call *models.P2PCall) callRoom {
 	callID := call.ID
 	delete(s.activeCalls, callID)
 	s.removeUserMapping(call.CallerID, callID)
@@ -1203,7 +1192,7 @@ func (s *p2pCallService) detachCallLocked(call *models.P2PCall) callRoom {
 // PendingIncomingCall re-delivers a ringing incoming call to a receiver who
 // connects after missing the live event (was offline, or tapped a push). Returns
 // nil unless the user is the receiver of a still-ringing call.
-func (s *p2pCallService) PendingIncomingCall(userID string) *models.P2PCallBroadcast {
+func (s *P2PCallService) PendingIncomingCall(userID string) *models.P2PCallBroadcast {
 	// Snapshot the call under the lock — the live pointer can be mutated concurrently.
 	s.mu.RLock()
 	var call *models.P2PCall
@@ -1232,7 +1221,7 @@ func (s *p2pCallService) PendingIncomingCall(userID string) *models.P2PCallBroad
 	return &bc
 }
 
-func (s *p2pCallService) buildBroadcast(call *models.P2PCall, caller, receiver *models.User) models.P2PCallBroadcast {
+func (s *P2PCallService) buildBroadcast(call *models.P2PCall, caller, receiver *models.User) models.P2PCallBroadcast {
 	return models.P2PCallBroadcast{
 		ID:                  call.ID,
 		CallerID:            call.CallerID,

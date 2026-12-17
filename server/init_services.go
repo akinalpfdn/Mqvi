@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/akinalp/mqvi/config"
+	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg/antivirus"
 	"github.com/akinalp/mqvi/pkg/apns"
 	"github.com/akinalp/mqvi/pkg/email"
@@ -42,7 +43,7 @@ type Services struct {
 	ChannelPermission  services.ChannelPermissionService
 	Friendship         services.FriendshipService
 	LiveKitAdmin       services.LiveKitAdminService
-	P2PCall            services.P2PCallService
+	P2PCall            *services.P2PCallService
 	MetricsHistory     services.MetricsHistoryService
 	ServerMute         services.ServerMuteService
 	VoiceModeration    services.VoiceModerationService
@@ -167,6 +168,10 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	var callRooms services.CallRooms
 	if cfg.LiveKit.ExplicitRooms {
 		callRooms = services.NewCallRooms(repos.LiveKit, encryptionKey)
+	} else {
+		const warning = "DM calls disabled: MQVI_LIVEKIT_EXPLICIT_ROOMS is false. Verify room.auto_create=false on all platform instances before enabling."
+		log.Printf("[main] WARN %s", warning)
+		appLogService.Log(models.LogLevelWarn, models.LogCategoryLiveKit, nil, nil, warning, nil)
 	}
 	var ringActions *services.RingActions
 	if callRooms != nil && cfg.CallGraceWindow > 0 {

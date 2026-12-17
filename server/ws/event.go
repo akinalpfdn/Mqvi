@@ -168,6 +168,7 @@ const OpVoiceModerationUpdate = "voice_moderation_update"
 
 // P2PCallErrorData.Reason values. A client that does not know one shows the generic failure.
 const (
+	P2PCallRefusedDisabled    = "calls_unavailable"
 	P2PCallRefusedNotFriends  = "not_friends"
 	P2PCallRefusedUnavailable = "unavailable"
 	P2PCallRefusedInCall      = "already_in_call"

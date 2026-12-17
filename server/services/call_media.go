@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/akinalp/mqvi/models"
@@ -34,7 +35,35 @@ type CallRooms interface {
 	list(ctx context.Context) ([]callRoom, error)
 }
 
-func (s *p2pCallService) authSession(userID, socketID string) string {
+// RetagCallSession follows a verified password change, including during the
+// reconnect grace period. The app, device and socket ownership stay unchanged.
+func (s *P2PCallService) RetagCallSession(userID, from, to string) {
+	if from == "" || to == "" || from == to {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.activeCalls[s.userCalls[userID]]
+	if c == nil {
+		return
+	}
+	switch userID {
+	case c.CallerID:
+		if c.CallerAuthSessionID == from {
+			c.CallerAuthSessionID = to
+		}
+	case c.ReceiverID:
+		if c.Status == models.P2PCallStatusRinging {
+			// Password changes revoke all prior push registrations.
+			c.RingRevision++
+		} else if c.ReceiverAuthSessionID == from {
+			c.ReceiverAuthSessionID = to
+		}
+	}
+}
+
+// Read under s.mu so a rotation cannot complete between lookup and binding.
+func (s *P2PCallService) authSession(userID, socketID string) string {
 	if s.sessions == nil {
 		return ""
 	}
@@ -43,7 +72,7 @@ func (s *p2pCallService) authSession(userID, socketID string) string {
 
 // The caller holds s.mu. Legacy sockets without a signed session retain
 // signalling but can never authorize a LiveKit admission.
-func (s *p2pCallService) mediaOwnerLocked(userID, callID, app, sid string) *models.P2PCall {
+func (s *P2PCallService) mediaOwnerLocked(userID, callID, app, sid string) *models.P2PCall {
 	c := s.activeCalls[callID]
 	if c == nil || c.Status != models.P2PCallStatusActive || sid == "" {
 		return nil
@@ -57,8 +86,8 @@ func (s *p2pCallService) mediaOwnerLocked(userID, callID, app, sid string) *mode
 	return nil
 }
 
-func (s *p2pCallService) TokenForCall(ctx context.Context, userID, callID, app, sid string) (*models.CallMediaToken, error) {
-	// Keep the old signalling path available during a staged SFU upgrade.
+func (s *P2PCallService) TokenForCall(ctx context.Context, userID, callID, app, sid string) (*models.CallMediaToken, error) {
+	// Deny direct token requests even when the caller bypasses call setup.
 	if s.rooms == nil {
 		return nil, pkg.ErrForbidden
 	}
@@ -75,7 +104,7 @@ func (s *p2pCallService) TokenForCall(ctx context.Context, userID, callID, app, 
 	s.mu.RUnlock()
 	if !live {
 		// End may have deleted the room before the CreateRoom RPC reached the SFU.
-		s.closeCallRoom(context.Background(), callRoom{instanceID: creds.InstanceID, name: name})
+		s.scheduleRoomDelete(callRoom{instanceID: creds.InstanceID, name: name})
 	}
 	if !owner {
 		return nil, pkg.ErrForbidden
@@ -97,7 +126,7 @@ func (s *p2pCallService) TokenForCall(ctx context.Context, userID, callID, app, 
 
 // Pin before creating anything. A simultaneous lookup from another region
 // follows the winner, so neither a split call nor an untracked room is possible.
-func (s *p2pCallService) bindCallRoom(ctx context.Context, userID, callID, app, sid string) (*roomCredentials, error) {
+func (s *P2PCallService) bindCallRoom(ctx context.Context, userID, callID, app, sid string) (*roomCredentials, error) {
 	s.mu.RLock()
 	call := s.mediaOwnerLocked(userID, callID, app, sid)
 	if call == nil {
@@ -148,8 +177,36 @@ func signCallToken(room *roomCredentials, roomName, userID string) (string, erro
 	return auth.NewAccessToken(room.APIKey, room.APISecret).AddGrant(grant).SetIdentity(userID).SetValidFor(24 * time.Hour).ToJWT()
 }
 
-// Called after detaching the call and releasing s.mu. Only a pinned call can have a room.
-func (s *p2pCallService) closeCallRoom(ctx context.Context, room callRoom) {
+const (
+	roomDeleteWorkers   = 4
+	roomDeleteQueueSize = 64
+)
+
+// Hangup runs on the socket event pump. Never wait for a LiveKit RPC or a
+// worker slot there. A saturated queue leaves the orphan to the regular sweep.
+func (s *P2PCallService) scheduleRoomDelete(room callRoom) {
+	if room.instanceID == "" {
+		return
+	}
+	select {
+	case s.roomDeletes <- room:
+	default:
+		log.Printf("[calls] DeleteRoom queue full; retry on sweep")
+	}
+}
+
+func (s *P2PCallService) deleteRooms(ctx context.Context) {
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case room := <-s.roomDeletes:
+			s.closeCallRoom(ctx, room)
+		}
+	}
+}
+
+func (s *P2PCallService) closeCallRoom(ctx context.Context, room callRoom) {
 	if room.instanceID == "" {
 		return
 	}
@@ -163,10 +220,15 @@ func (s *p2pCallService) closeCallRoom(ctx context.Context, room callRoom) {
 // The single backend owning the platform fleet also owns all DM calls. A
 // process restart loses that registry. The sweep also covers failed deletes
 // and CreateRoom requests whose outcome was unknown at hangup.
-func (s *p2pCallService) RunCallRoomSweep(ctx context.Context) {
+func (s *P2PCallService) RunCallRoomSweep(ctx context.Context) {
 	if s.rooms == nil {
 		return
 	}
+	var workers sync.WaitGroup
+	for range roomDeleteWorkers {
+		workers.Go(func() { s.deleteRooms(ctx) })
+	}
+	defer workers.Wait()
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -179,7 +241,7 @@ func (s *p2pCallService) RunCallRoomSweep(ctx context.Context) {
 	}
 }
 
-func (s *p2pCallService) sweepCallRooms(ctx context.Context) {
+func (s *P2PCallService) sweepCallRooms(ctx context.Context) {
 	rooms, err := s.rooms.list(ctx)
 	if err != nil && ctx.Err() == nil {
 		log.Print("[calls] incomplete platform room sweep; retry next tick")
@@ -188,7 +250,7 @@ func (s *p2pCallService) sweepCallRooms(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		id, ok := callIDFromRoomName(room.name)
+		id, ok := CallIDFromRoomName(room.name)
 		if !ok {
 			continue
 		}

@@ -40,7 +40,7 @@
   "f2_title": "Screen Sharing",
   "f2_desc": "Share your screen in voice channels. Perfect for presentations, pair coding, or watching content together.",
   "f3_title": "End-to-End Encryption",
-  "f3_desc": "Messages, files, and calls are encrypted so only you and your recipients can read them. Not even the server has access.",
+  "f3_desc": "When you enable end-to-end encryption in a direct message conversation, it protects the messages and files you send there.",
   "f4_title": "No Sign-Up Hassle",
   "f4_desc": "No email, phone number, or ID verification required. Pick a username and you're in.",
   "f5_title": "Roles & Permissions",
@@ -48,7 +48,7 @@
   "f6_title": "Self-Host Ready",
   "f6_desc": "Run your own server with a single command. Your data stays on your hardware. No Docker required.",
   "f7_title": "Direct Messages",
-  "f7_desc": "Private conversations with friends. Add friends, send DMs, and make private calls — all encrypted.",
+  "f7_desc": "Add friends, send direct messages, and start one-on-one voice and video calls.",
   "f8_title": "Open Source",
   "f8_desc": "Every line of code is public. Audit it, contribute to it, or fork it. Full transparency.",
   "f9_title": "Lightweight",
@@ -125,7 +125,7 @@
   "faq_a2": "An open-source communication platform built with privacy in mind. Messaging, voice & video calls, screen sharing — all in one place.",
 
   "faq_q3": "Is my data safe?",
-  "faq_a3": "End-to-end encryption for messages and calls, no analytics or trackers, and the source code is fully open for anyone to audit.",
+  "faq_a3": "You can enable end-to-end encryption for messages and files in DMs. Voice and video calls go through LiveKit and are not end-to-end encrypted. Mqvi uses no analytics or trackers, and anyone can audit the source code.",
 
   "faq_q4": "What platforms does it run on?",
   "faq_a4": "Web, Windows, macOS, and Linux. Mobile apps are currently in development.",

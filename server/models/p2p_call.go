@@ -36,7 +36,9 @@ type P2PCall struct {
 	// Captured from the acting socket, never from a request body.
 	CallerAuthSessionID   string `json:"-"`
 	ReceiverAuthSessionID string `json:"-"`
-	MediaInstanceID       string `json:"-"`
+	// A password change invalidates in-flight notification checks on this ring.
+	RingRevision    uint64 `json:"-"`
+	MediaInstanceID string `json:"-"`
 
 	// The running app behind each side (per page load); only it may take its call back.
 	CallerInstanceID   string `json:"-"`

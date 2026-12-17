@@ -26,3 +26,19 @@ func TestSendToSocket(t *testing.T) {
 		t.Fatalf("owner=%d, stale=%d", len(owner.send), len(old.send))
 	}
 }
+
+func TestCallRetagAfterSocketUpdate(t *testing.T) {
+	c := &Client{sessionID: "socket", authSessionID: "old"}
+	h := &Hub{clients: map[string]map[*Client]bool{"user": {c: true}}}
+	var retags int
+	h.OnAuthSessionRetag(func(user, from, to string) {
+		if user != "user" || from != "old" || to != "new" || h.CallAuthSession(user, "socket") != to {
+			t.Fatal("call owner notified before socket rotation")
+		}
+		retags++
+	})
+	h.RetagAuthSession("user", "old", "new")
+	if retags != 1 {
+		t.Fatal("call rotation must finish before the password response")
+	}
+}

@@ -88,7 +88,8 @@ const callRoomPrefix = "dmcall_"
 
 func callRoomNameFor(callID string) string { return callRoomPrefix + callID }
 
-func callIDFromRoomName(name string) (string, bool) {
+// CallIDFromRoomName recognizes only canonical server-generated DM room names.
+func CallIDFromRoomName(name string) (string, bool) {
 	id, ok := strings.CutPrefix(name, callRoomPrefix)
 	if !ok {
 		return "", false

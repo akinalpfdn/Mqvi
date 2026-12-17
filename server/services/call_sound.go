@@ -20,22 +20,23 @@ type CallSoundRequest struct {
 	CallID, InstanceID, AuthSessionID string
 }
 
-type callListener struct{ userID, socketID string }
+// CallListener identifies the exact connection receiving an in-call sound.
+type CallListener struct{ UserID, SocketID string }
 
 type CallSoundRouter interface {
-	callListeners(userID, callID, app, sid string) ([2]callListener, error)
+	CallListeners(userID, callID, app, sid string) ([2]CallListener, error)
 }
 
 // Snapshot both owners after database work. A reconnect may change the socket
 // without changing the app, but must never widen delivery to the whole account.
-func (s *p2pCallService) callListeners(userID, callID, app, sid string) ([2]callListener, error) {
+func (s *P2PCallService) CallListeners(userID, callID, app, sid string) ([2]CallListener, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	c := s.mediaOwnerLocked(userID, callID, app, sid)
 	if c == nil || c.CallerSessionID == "" || c.ReceiverSessionID == "" {
-		return [2]callListener{}, pkg.ErrForbidden
+		return [2]CallListener{}, pkg.ErrForbidden
 	}
-	return [2]callListener{{c.CallerID, c.CallerSessionID}, {c.ReceiverID, c.ReceiverSessionID}}, nil
+	return [2]CallListener{{c.CallerID, c.CallerSessionID}, {c.ReceiverID, c.ReceiverSessionID}}, nil
 }
 
 func (s *soundboardService) PlayInCall(ctx context.Context, req CallSoundRequest) error {
@@ -51,12 +52,12 @@ func (s *soundboardService) PlayInCall(ctx context.Context, req CallSoundRequest
 	if sound.ServerID != req.ServerID {
 		return pkg.ErrForbidden
 	}
-	listeners, err := s.calls.callListeners(req.UserID, req.CallID, req.InstanceID, req.AuthSessionID)
+	listeners, err := s.calls.CallListeners(req.UserID, req.CallID, req.InstanceID, req.AuthSessionID)
 	if err != nil {
 		return err
 	}
 	for _, listener := range listeners {
-		s.hub.SendToSocket(listener.userID, listener.socketID, ws.Event{
+		s.hub.SendToSocket(listener.UserID, listener.SocketID, ws.Event{
 			Op: ws.OpSoundboardPlay,
 			Data: models.SoundboardPlayEvent{
 				CallID: req.CallID, SoundID: sound.ID, SoundName: sound.Name,

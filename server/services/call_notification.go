@@ -69,6 +69,11 @@ func (a *RingActions) verify(ctx context.Context, user, id, key string) (*models
 	return nil, pkg.ErrForbidden
 }
 
+type ringAuthorization struct {
+	sid      string
+	revision uint64
+}
+
 type NotificationAnswer struct {
 	*models.CallMediaToken
 	InstanceID  string `json:"instance_id"`
@@ -76,14 +81,14 @@ type NotificationAnswer struct {
 	KeepAliveMs string `json:"keep_alive_ms"`
 }
 
-func (s *p2pCallService) RespondToRing(ctx context.Context, id, key string, accept bool) (*NotificationAnswer, error) {
+func (s *P2PCallService) RespondToRing(ctx context.Context, id, key string, accept bool) (*NotificationAnswer, error) {
 	s.mu.RLock()
 	call := s.activeCalls[id]
 	if call == nil || call.Status != models.P2PCallStatusRinging || s.rooms == nil || s.graceWindow <= 0 {
 		s.mu.RUnlock()
 		return nil, pkg.ErrForbidden
 	}
-	user := call.ReceiverID
+	user, revision := call.ReceiverID, call.RingRevision
 	s.mu.RUnlock()
 	t, err := s.actions.verify(ctx, user, id, key)
 	if err != nil {
@@ -93,13 +98,14 @@ func (s *p2pCallService) RespondToRing(ctx context.Context, id, key string, acce
 	if err != nil || receiver == nil || receiver.IsPlatformBanned {
 		return nil, pkg.ErrForbidden
 	}
+	proof := &ringAuthorization{sid: *t.SessionID, revision: revision}
 	if !accept {
-		return nil, s.DeclineCall(user, "", *t.DeviceID, id)
+		return nil, s.declineCall(user, "", *t.DeviceID, id, proof)
 	}
 	app := uuid.NewString()
 	// A native answer has no socket. Start its bounded grace timer atomically
 	// with acceptance. Native /alive extends it until the page adopts the call.
-	if err := s.acceptCall(user, "notification:"+app, app, *t.DeviceID, id, *t.SessionID, true); err != nil {
+	if err := s.acceptCall(user, "notification:"+app, app, *t.DeviceID, id, proof); err != nil {
 		return nil, err
 	}
 	s.mu.RLock()
