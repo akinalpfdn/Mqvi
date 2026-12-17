@@ -27,7 +27,7 @@ func TestClient_EventPump_JoinBeforeUpdate(t *testing.T) {
 		mu.Unlock()
 		return false
 	}
-	h.onVoiceStateUpdate = func(_, _ string, _, _, _ *bool, _ *string) {
+	h.onVoiceStateUpdate = func(_, _ string, _ VoiceStateUpdateRequestData) {
 		mu.Lock()
 		order = append(order, "update")
 		mu.Unlock()

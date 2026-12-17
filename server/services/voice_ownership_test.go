@@ -147,7 +147,7 @@ func TestOwnership_AJoinFromAnotherAppTakesTheCallOverInPlace(t *testing.T) {
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
 	h.join("member", openCh)
 	muted, streaming, quality := true, true, "1080p"
-	if err := h.svc.UpdateStateFrom("insider", appPhone, &muted, nil, &streaming, &quality); err != nil {
+	if err := h.svc.UpdateStateFrom("insider", appPhone, ws.VoiceStateUpdateRequestData{IsMuted: &muted, IsStreaming: &streaming, ShareQuality: &quality}); err != nil {
 		t.Fatal(err)
 	}
 	h.svc.applyVoiceModeration(context.Background(), audServer, "insider", models.VoiceModeration{ServerDeafened: true})
@@ -338,13 +338,13 @@ func TestOwnership_AStaleAppsStateUpdateIsIgnored(t *testing.T) {
 	h.joinFrom("insider", openCh, appPhone, ws.VoiceIntentJoin)
 	h.joinFrom("insider", openCh, appPC, ws.VoiceIntentJoin)
 	streaming := true
-	if err := h.svc.UpdateStateFrom("insider", appPC, nil, nil, &streaming, nil); err != nil {
+	if err := h.svc.UpdateStateFrom("insider", appPC, ws.VoiceStateUpdateRequestData{IsStreaming: &streaming}); err != nil {
 		t.Fatal(err)
 	}
 	h.log.reset()
 
 	stopped := false
-	if err := h.svc.UpdateStateFrom("insider", appPhone, nil, nil, &stopped, nil); err != nil {
+	if err := h.svc.UpdateStateFrom("insider", appPhone, ws.VoiceStateUpdateRequestData{IsStreaming: &stopped}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1214,5 +1214,41 @@ func TestOwnership_ARecoveryFollowingAMoveKeepsItsCallItsOwn(t *testing.T) {
 
 	if got := h.svc.VoiceSelf("wanderer", "page-2", "j1"); got.Owner != models.VoiceOwnerNone || got.Ended != models.VoiceEndReaped {
 		t.Fatalf("self = %+v, want none, reaped", got)
+	}
+}
+
+func TestCameraPresenceFollowsOnlyTheCurrentChannelJoin(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "one")
+	report := func(app, channel, join string, on bool) {
+		t.Helper()
+		if err := h.svc.UpdateStateFrom("insider", app, ws.VoiceStateUpdateRequestData{
+			ChannelID: channel, JoinID: join, IsCameraOn: &on,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.log.reset()
+	report(appPC, openCh, "one", true)
+	report(appPC, openCh, "one", true)
+	report(appPhone, openCh, "one", false)
+	report("", openCh, "one", false)
+	report(appPC, "old", "one", false)
+	report(appPC, openCh, "old", false)
+	if !h.svc.GetUserVoiceState("insider").IsCameraOn {
+		t.Fatal("stale report cleared the current camera")
+	}
+	events := h.log.to("member")
+	if len(events) != 1 || !events[0].Data.(ws.VoiceStateUpdateBroadcast).IsCameraOn {
+		t.Fatalf("expected a single camera update, got %v", events)
+	}
+	report(appPC, openCh, "one", false)
+	if h.svc.GetUserVoiceState("insider").IsCameraOn {
+		t.Fatal("camera stayed on")
+	}
+	report(appPC, openCh, "one", true)
+	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentJoin, "two")
+	if h.svc.GetUserVoiceState("insider").IsCameraOn {
+		t.Fatal("camera followed a takeover")
 	}
 }

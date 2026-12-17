@@ -6,13 +6,18 @@
 
 import { callClock } from "./shared/callClock";
 import type { StoreApi } from "zustand";
-
-import { NativeP2PCall } from "../native/nativeP2PCall";
-import { remoteVideo } from "./shared/p2pRemoteVideo";
+import { NativeVoice } from "../utils/nativePlugins";
+import { leaveVoiceForCall } from "./shared/voiceControl";
+import { useVoiceStore } from "./voiceStore";
+import type { AdoptableCall } from "../native/callRoom";
 import type { P2PCallStore } from "./p2pCallStore";
 
 /** How long a reloaded page waits for the server to hand it the call its predecessor ran. */
 const ADOPT_WAIT_MS = 30_000;
+
+function discard({ callId, instanceId }: AdoptableCall) {
+  return NativeVoice.discardOrphanedCall({ callId, instanceId });
+}
 
 type AdoptionSlice = Pick<
   P2PCallStore,
@@ -31,17 +36,17 @@ export function createAdoptionSlice(
     _adopted: null,
 
     holdAdoptableCall: (call) => {
+      if (get()._adoptCandidate || get().activeCall?.status === "active") return;
       abandoning = false;
-      // Without the old page's instance the server cannot hand the call over; and once this page
-      // has connected without claiming it, the server has already released it.
-      if (!call.instanceId || get()._sessionId) {
-        void NativeP2PCall.discardOrphanedCall().catch(() => {});
+      if (!call.instanceId) {
+        void discard(call).catch(() => {});
         get().endOrphanedCall(call.callId, call.instanceId);
         return;
       }
       // Counted from now, not from the connection: with no connection at all the call would run on
       // with no screen to end it from.
       set({ _adoptCandidate: call, _adoptTimer: setTimeout(() => get().abandonAdoption(), ADOPT_WAIT_MS) });
+      if (get()._sessionId) get().resumeCallAfterReconnect();
     },
 
     handleCallAdopted: (data) => {
@@ -52,26 +57,24 @@ export function createAdoptionSlice(
       set({
         _adoptCandidate: null,
         _adoptTimer: null,
-        _adopted: { callId: data.id, inCallKit: candidate.inCallKit },
+        _adopted: { callId: data.id, inCallKit: candidate.inCallKit, instanceId: candidate.instanceId },
         activeCall: { ...data, status: "active" },
         incomingCall: null,
         isMuted: !candidate.micEnabled,
         isDeafened: candidate.deafened,
         isVideoOn: candidate.videoEnabled,
-        cameraFacing: candidate.facing,
-        remoteVolume: candidate.volume,
         ...callClock(set, data.id, acceptedAt),
       });
-      set(remoteVideo(get(), { remoteTrackVideo: candidate.remoteVideo }));
-
-      const engine = get()._ensureEngine();
-      void engine?.takeOver(candidate).then((running) => {
-        if (running) engine.resync();
-        else if (get().activeCall?.id === data.id) get().endCall("failed");
-      });
-      // What the peer's camera is doing was lost with the old page; ask, and say ours again.
-      get()._sendWS?.("p2p_signal", { call_id: data.id, type: "video-query" });
-      set({ _videoAnnounced: null });
+      if (useVoiceStore.getState().currentVoiceChannelId) leaveVoiceForCall();
+      // The native room already owns the microphone. A normal join tears it down.
+      useVoiceStore.setState((voice) => ({
+        voiceTarget: { kind: "call", callId: data.id },
+        _joinGeneration: voice._joinGeneration + 1,
+        isMuted: !candidate.micEnabled, isDeafened: candidate.deafened,
+        livekitToken: null, livekitUrl: null,
+      }));
+      set({ mediaStatus: "connecting" });
+      void get().refreshRoom();
     },
 
     abandonAdoption: () => {
@@ -84,7 +87,7 @@ export function createAdoptionSlice(
       // adoption replies immediately; a failed bridge call must block channel voice and be retryable.
       abandoning = true;
       get().endOrphanedCall(candidate.callId, candidate.instanceId);
-      release = NativeP2PCall.discardOrphanedCall()
+      release = discard(candidate)
         .then(() => {
           if (get()._adoptCandidate === candidate) set({ _adoptCandidate: null });
           return true;

@@ -18,7 +18,7 @@ type ChannelPermissionOverride struct {
 // ChannelOverridablePerms — only in-channel activity permissions can be overridden.
 // Server management perms (ManageChannels, ManageRoles, KickMembers, etc.) stay global.
 const ChannelOverridablePerms Permission = PermSendMessages | PermReadMessages |
-	PermManageMessages | PermConnectVoice | PermSpeak | PermStream | PermViewChannel |
+	PermManageMessages | PermConnectVoice | PermSpeak | PermVideo | PermStream | PermViewChannel |
 	PermMoveMembers | PermMuteMembers | PermDeafenMembers
 
 type SetOverrideRequest struct {

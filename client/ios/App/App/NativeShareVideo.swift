@@ -3,14 +3,14 @@ import UIKit
 
 /// Watched screen shares in native voice, drawn in the LiveKit SDK's views over the web view at the
 /// boxes the page lays out (client/src/hooks/useNativeScreenShareLayout.ts). Same layering as
-/// NativeCallVideo: over the page, with holes where the page draws over a share.
+/// the camera renderer: over the page, with holes where the page draws over a share.
 @MainActor
 final class NativeShareVideo {
     static let shared = NativeShareVideo()
+    static let cameras = NativeShareVideo()
 
     private let container = UIView()
     private var shares: [String: ShareView] = [:]
-    private var attached = false
     private weak var hostView: UIView?
 
     private init() {
@@ -23,9 +23,8 @@ final class NativeShareVideo {
     /// Puts the container over the web view, without taking touches from it.
     func attach(to webView: UIView) {
         hostView = webView
-        guard !attached, let parent = webView.superview else { return }
+        guard let parent = webView.superview, container.superview !== parent else { return }
         parent.insertSubview(container, aboveSubview: webView)
-        attached = true
     }
 
     /// A watched share's video, or nil when it went away.

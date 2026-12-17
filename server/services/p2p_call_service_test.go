@@ -51,59 +51,20 @@ type fakeURLSigner struct{}
 func (fakeURLSigner) SignURL(s string) string      { return s }
 func (fakeURLSigner) SignURLPtr(p *string) *string { return p }
 
-// TestHasActiveCall verifies the TURN credential gate boundary: only an
-// accepted (active) call qualifies — ringing, stale, or absent must not.
-// Constructs the struct directly (same package) and populates the two state
-// maps HasActiveCall reads, so no hub/repo fakes are needed.
-func TestHasActiveCall(t *testing.T) {
-	svc := &p2pCallService{
-		activeCalls: map[string]*models.P2PCall{
-			"ring": {ID: "ring", CallerID: "caller", ReceiverID: "rcv", Status: models.P2PCallStatusRinging},
-			"act":  {ID: "act", CallerID: "c2", ReceiverID: "r2", Status: models.P2PCallStatusActive},
-		},
-		userCalls: map[string]string{
-			"caller": "ring", // caller of a still-ringing call
-			"rcv":    "ring", // callee who hasn't accepted yet
-			"c2":     "act",  // both parties of an accepted call
-			"r2":     "act",
-			"stale":  "ghost", // points at a call no longer in activeCalls
-		},
-	}
-
-	cases := []struct {
-		name string
-		user string
-		want bool
-	}{
-		{"no call at all", "nobody", false},
-		{"ringing caller is not enough", "caller", false},
-		{"ringing callee is not enough", "rcv", false},
-		{"active caller allowed", "c2", true},
-		{"active callee allowed", "r2", true},
-		{"stale pointer is not active", "stale", false},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := svc.HasActiveCall(tc.user); got != tc.want {
-				t.Errorf("HasActiveCall(%q) = %v, want %v", tc.user, got, tc.want)
-			}
-		})
-	}
-}
-
 // TestInitiateCallRejectsDuplicateCaller verifies the busy guard: a caller
 // already in a call cannot start another. The reject path returns before any
 // broadcast, so no hub fake is needed.
 func TestInitiateCallRejectsDuplicateCaller(t *testing.T) {
-	svc := &p2pCallService{
+	svc := &P2PCallService{
+		rooms:         &testCallRooms{},
+		sessions:      fixtureLogins{},
 		friendChecker: fakeFriendChecker{},
 		userGetter:    fakeUserGetter{},
 		activeCalls:   map[string]*models.P2PCall{"existing": {ID: "existing", CallerID: "caller", ReceiverID: "other", Status: models.P2PCallStatusActive}},
 		userCalls:     map[string]string{"caller": "existing"},
 	}
 
-	err := svc.InitiateCall("caller", "caller-sess", "", "", "receiver", models.P2PCallTypeVoice)
+	err := svc.InitiateCall("caller", "caller-sess", "caller-app", "", "receiver", models.P2PCallTypeVoice)
 	if !errors.Is(err, pkg.ErrBadRequest) {
 		t.Fatalf("expected ErrBadRequest when caller already in a call, got %v", err)
 	}
@@ -113,7 +74,9 @@ func TestInitiateCallRejectsDuplicateCaller(t *testing.T) {
 // (ringing or active), a second caller to them gets "busy" — preventing two
 // concurrent ringing calls the single-call frontend can't model.
 func TestInitiateCallRejectsBusyReceiver(t *testing.T) {
-	svc := &p2pCallService{
+	svc := &P2PCallService{
+		rooms:         &testCallRooms{},
+		sessions:      fixtureLogins{},
 		friendChecker: fakeFriendChecker{},
 		userGetter:    fakeUserGetter{},
 		hub:           fakeHub{},
@@ -122,7 +85,7 @@ func TestInitiateCallRejectsBusyReceiver(t *testing.T) {
 		ringTimers:    map[string]*time.Timer{},
 	}
 
-	err := svc.InitiateCall("callerB", "callerB-sess", "", "", "receiver", models.P2PCallTypeVoice)
+	err := svc.InitiateCall("callerB", "callerB-sess", "caller-app", "", "receiver", models.P2PCallTypeVoice)
 	if !errors.Is(err, pkg.ErrBadRequest) {
 		t.Fatalf("expected busy error when receiver is already reserved, got %v", err)
 	}
@@ -131,7 +94,7 @@ func TestInitiateCallRejectsBusyReceiver(t *testing.T) {
 // TestAcceptCallRejectsBusyReceiver verifies a receiver already in a call cannot
 // accept a second ringing call. Reject path returns before any broadcast.
 func TestAcceptCallRejectsBusyReceiver(t *testing.T) {
-	svc := &p2pCallService{
+	svc := &P2PCallService{
 		activeCalls: map[string]*models.P2PCall{
 			"A": {ID: "A", CallerID: "c1", ReceiverID: "rcv", Status: models.P2PCallStatusActive},
 			"B": {ID: "B", CallerID: "c2", ReceiverID: "rcv", Status: models.P2PCallStatusRinging},
@@ -139,7 +102,7 @@ func TestAcceptCallRejectsBusyReceiver(t *testing.T) {
 		userCalls: map[string]string{"c1": "A", "rcv": "A", "c2": "B"},
 	}
 
-	err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "B") // already in active call A
+	err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "B") // already in active call A
 	if !errors.Is(err, pkg.ErrBadRequest) {
 		t.Fatalf("expected ErrBadRequest when receiver already in a call, got %v", err)
 	}
@@ -148,25 +111,10 @@ func TestAcceptCallRejectsBusyReceiver(t *testing.T) {
 // TestInitiateCallRejectsInvalidType verifies call-type validation (rejects
 // before any dependency call, so no fakes needed).
 func TestInitiateCallRejectsInvalidType(t *testing.T) {
-	svc := &p2pCallService{}
-	err := svc.InitiateCall("caller", "caller-sess", "", "", "receiver", models.P2PCallType("screenshare"))
+	svc := &P2PCallService{}
+	err := svc.InitiateCall("caller", "caller-sess", "caller-app", "", "receiver", models.P2PCallType("screenshare"))
 	if !errors.Is(err, pkg.ErrBadRequest) {
 		t.Fatalf("expected ErrBadRequest for invalid call type, got %v", err)
-	}
-}
-
-// TestRelaySignalRejectsNonActive verifies signals are not relayed during
-// ringing (reject path returns before any broadcast).
-func TestRelaySignalRejectsNonActive(t *testing.T) {
-	svc := &p2pCallService{
-		activeCalls: map[string]*models.P2PCall{
-			"r": {ID: "r", CallerID: "caller", CallerSessionID: "caller-sess",
-				ReceiverID: "rcv", Status: models.P2PCallStatusRinging},
-		},
-	}
-	err := svc.RelaySignal("caller", "caller-sess", "r", ws.P2PSignalData{})
-	if !errors.Is(err, pkg.ErrBadRequest) {
-		t.Fatalf("expected ErrBadRequest relaying during ringing, got %v", err)
 	}
 }
 
@@ -195,8 +143,8 @@ func waitCallLog(t *testing.T, ch chan models.CallMeta) models.CallMeta {
 // TestCallLogging verifies each call-end path writes a call-log entry with the
 // correct outcome (and duration for completed calls).
 func TestCallLogging(t *testing.T) {
-	newSvc := func(logger CallLogger, calls map[string]*models.P2PCall, userCalls map[string]string) *p2pCallService {
-		return &p2pCallService{
+	newSvc := func(logger CallLogger, calls map[string]*models.P2PCall, userCalls map[string]string) *P2PCallService {
+		return &P2PCallService{
 			hub:         fakeHub{},
 			callLogger:  logger,
 			activeCalls: calls,
@@ -271,7 +219,7 @@ func TestCallLogging(t *testing.T) {
 // already-accepted call is left intact (timer fired after accept).
 func TestTimeoutRinging(t *testing.T) {
 	t.Run("cleans up a still-ringing call", func(t *testing.T) {
-		svc := &p2pCallService{
+		svc := &P2PCallService{
 			hub:         fakeHub{},
 			activeCalls: map[string]*models.P2PCall{"r": {ID: "r", CallerID: "caller", ReceiverID: "rcv", Status: models.P2PCallStatusRinging}},
 			userCalls:   map[string]string{"caller": "r"},
@@ -290,7 +238,7 @@ func TestTimeoutRinging(t *testing.T) {
 	})
 
 	t.Run("leaves an accepted call intact", func(t *testing.T) {
-		svc := &p2pCallService{
+		svc := &P2PCallService{
 			hub:         fakeHub{},
 			activeCalls: map[string]*models.P2PCall{"a": {ID: "a", CallerID: "caller", ReceiverID: "rcv", Status: models.P2PCallStatusActive}},
 			userCalls:   map[string]string{"caller": "a", "rcv": "a"},
@@ -307,7 +255,7 @@ func TestTimeoutRinging(t *testing.T) {
 // RECEIVER of a still-RINGING call gets re-delivered the incoming call. Caller,
 // active calls, and users with no call must get nil.
 func TestPendingIncomingCall(t *testing.T) {
-	svc := &p2pCallService{
+	svc := &P2PCallService{
 		userGetter: fakeUserGetter{},
 		urlSigner:  fakeURLSigner{},
 		activeCalls: map[string]*models.P2PCall{
@@ -348,7 +296,7 @@ func TestPendingIncomingCall(t *testing.T) {
 // to answer from its push), while a caller drop or an active call still tears down.
 func TestHandleDisconnectRingingReceiver(t *testing.T) {
 	t.Run("receiver disconnect during ringing keeps the call", func(t *testing.T) {
-		svc := &p2pCallService{
+		svc := &P2PCallService{
 			hub:         fakeHub{},
 			activeCalls: map[string]*models.P2PCall{"x": {ID: "x", CallerID: "caller", ReceiverID: "rcv", Status: models.P2PCallStatusRinging}},
 			userCalls:   map[string]string{"caller": "x", "rcv": "x"},
@@ -367,7 +315,7 @@ func TestHandleDisconnectRingingReceiver(t *testing.T) {
 	})
 
 	t.Run("caller disconnect during ringing tears down", func(t *testing.T) {
-		svc := &p2pCallService{
+		svc := &P2PCallService{
 			hub:         fakeHub{},
 			activeCalls: map[string]*models.P2PCall{"x": {ID: "x", CallerID: "caller", ReceiverID: "rcv", Status: models.P2PCallStatusRinging}},
 			userCalls:   map[string]string{"caller": "x", "rcv": "x"},
@@ -380,7 +328,7 @@ func TestHandleDisconnectRingingReceiver(t *testing.T) {
 	})
 
 	t.Run("active-call disconnect tears down", func(t *testing.T) {
-		svc := &p2pCallService{
+		svc := &P2PCallService{
 			hub:         fakeHub{},
 			activeCalls: map[string]*models.P2PCall{"x": {ID: "x", CallerID: "caller", ReceiverID: "rcv", Status: models.P2PCallStatusActive, AcceptedAt: time.Now().Add(-time.Second)}},
 			userCalls:   map[string]string{"caller": "x", "rcv": "x"},
@@ -473,14 +421,26 @@ func (p *recordingPush) cancels() ([]string, []string) {
 	return append([]string(nil), p.cancelled...), append([]string(nil), p.excluded...)
 }
 
-func ringingCallService() (*p2pCallService, *recordingHub, *recordingPush) {
+// Sockets for the same fixture user share one login. Tests for different
+// logins use testCallSessions instead.
+type fixtureLogins struct{}
+
+func (fixtureLogins) CallAuthSession(userID, socket string) string {
+	if socket == "" {
+		return ""
+	}
+	return userID + "-login"
+}
+
+func ringingCallService() (*P2PCallService, *recordingHub, *recordingPush) {
 	hub := &recordingHub{}
 	push := &recordingPush{}
-	svc := &p2pCallService{
+	svc := &P2PCallService{
 		hub:          hub,
+		sessions:     fixtureLogins{},
 		pushNotifier: push,
 		// RingPushed as InitiateCall leaves a ringing call once its push has gone out.
-		activeCalls: map[string]*models.P2PCall{"x": {ID: "x", CallerID: "caller", ReceiverID: "rcv", Status: models.P2PCallStatusRinging, RingPushed: true}},
+		activeCalls: map[string]*models.P2PCall{"x": {ID: "x", CallerID: "caller", ReceiverID: "rcv", Status: models.P2PCallStatusRinging, CallerAuthSessionID: "caller-login", RingPushed: true}},
 		userCalls:   map[string]string{"caller": "x", "rcv": "x"},
 		ringTimers:  map[string]*time.Timer{"x": time.AfterFunc(time.Hour, func() {})},
 	}
@@ -503,12 +463,12 @@ func TestEndingACallWhoseRingNeverWentOutSendsNoCancelPush(t *testing.T) {
 func TestAcceptCallStopsSiblingDevices(t *testing.T) {
 	svc, hub, push := ringingCallService()
 
-	if err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "x"); err != nil {
+	if err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "x"); err != nil {
 		t.Fatalf("AcceptCall: %v", err)
 	}
 
 	// The receiver's own sessions must be told, and told WHICH of them accepted — the
-	// others have to drop the call rather than negotiate WebRTC alongside the winner.
+	// Only the winning receiver may join the room.
 	own := hub.eventsFor("rcv", ws.OpP2PCallAccept)
 	if len(own) != 1 {
 		t.Fatalf("receiver's own sessions got %d accept events, want 1", len(own))
@@ -549,10 +509,6 @@ func TestAcceptFromTheAnsweringAppOnANewConnectionReclaimsTheCall(t *testing.T) 
 	own := hub.eventsFor("rcv", ws.OpP2PCallAccept)
 	if data, _ := own[len(own)-1].Data.(map[string]string); data["accepted_by"] != "new-sess" || data["accepted_by_instance"] != "app-1" {
 		t.Errorf("new connection not told it holds the call, got %v", own[len(own)-1].Data)
-	}
-	signals := hub.eventsFor("caller", ws.OpP2PSignal)
-	if len(signals) != 1 || signals[0].Data.(ws.P2PSignalData).Type != "ice-restart" {
-		t.Errorf("caller not asked to resend its offer, got %v", signals)
 	}
 }
 
@@ -597,7 +553,7 @@ func TestResumeFromAnotherAppIsRejected(t *testing.T) {
 
 // Two devices of the same receiver pressing accept at once: exactly one wins, and the
 // broadcast names it. Without a server-assigned winner both devices would believe they
-// accepted and both would answer the caller's offer.
+// accepted and both would try to join the room.
 // The real thing: the user's phone, desktop and tablet all ring, and two of them are tapped in
 // the same instant. Exactly one may win. The old version of this test called AcceptCall twice
 // SEQUENTIALLY, which would pass with the mutex deleted — it proved nothing about the race it
@@ -616,7 +572,7 @@ func TestConcurrentAcceptHasOneWinner(t *testing.T) {
 		go func(i int) {
 			defer done.Done()
 			start.Wait() // every goroutine is parked here until the gun goes off
-			errs[i] = svc.AcceptCall("rcv", fmt.Sprintf("sess-%d", i), "", fmt.Sprintf("dev-%d", i), "x")
+			errs[i] = svc.AcceptCall("rcv", fmt.Sprintf("sess-%d", i), fmt.Sprintf("app-%d", i), fmt.Sprintf("dev-%d", i), "x")
 		}(i)
 	}
 	start.Done()
@@ -709,7 +665,7 @@ func TestCallerCancelStopsOwnOtherDevices(t *testing.T) {
 func TestEndingAnActiveCallSendsNoCancelPush(t *testing.T) {
 	hub := &recordingHub{}
 	push := &recordingPush{}
-	svc := &p2pCallService{
+	svc := &P2PCallService{
 		hub:          hub,
 		pushNotifier: push,
 		activeCalls:  map[string]*models.P2PCall{"x": {ID: "x", CallerID: "caller", ReceiverID: "rcv", Status: models.P2PCallStatusActive, AcceptedAt: time.Now().Add(-time.Second)}},
@@ -735,7 +691,7 @@ func TestEndingAnActiveCallSendsNoCancelPush(t *testing.T) {
 func TestAcceptCallExemptsTheAnsweringDevice(t *testing.T) {
 	svc, _, push := ringingCallService()
 
-	if err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "x"); err != nil {
+	if err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "x"); err != nil {
 		t.Fatalf("AcceptCall: %v", err)
 	}
 
@@ -789,7 +745,7 @@ func TestCancelPushExemptsOnlyTheActingReceiverDevice(t *testing.T) {
 func TestDeclineCannotKillAnAnsweredCall(t *testing.T) {
 	svc, hub, _ := ringingCallService()
 
-	if err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "x"); err != nil {
+	if err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "x"); err != nil {
 		t.Fatalf("AcceptCall: %v", err)
 	}
 
@@ -805,12 +761,12 @@ func TestDeclineCannotKillAnAnsweredCall(t *testing.T) {
 	}
 }
 
-// The caller's OTHER devices see the outgoing call too. They must be able to tell it is not
-// theirs, or they flip to active on accept, open a microphone, and send a second SDP offer for
-// the same call — the receiver gets two offers and the media session is clobbered.
+// The caller’s other devices must ignore the outgoing call and leave their microphones closed.
 func TestInitiateNamesTheCallingSession(t *testing.T) {
 	hub := &recordingHub{}
-	svc := &p2pCallService{
+	svc := &P2PCallService{
+		rooms:         &testCallRooms{},
+		sessions:      fixtureLogins{},
 		friendChecker: fakeFriendChecker{}, userGetter: fakeUserGetter{},
 		hub: hub, urlSigner: fakeURLSigner{},
 		activeCalls: map[string]*models.P2PCall{},
@@ -849,28 +805,6 @@ func TestInitiateNamesTheCallingSession(t *testing.T) {
 	}
 }
 
-// Signalling is relayed by USER, so a sibling device of either party could inject SDP into a
-// call it is not in — the far end takes it as a renegotiation and answers against the wrong
-// peer, clobbering the live media session.
-func TestRelaySignalRejectsASessionNotInTheCall(t *testing.T) {
-	svc, _, _ := ringingCallService()
-	if err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "x"); err != nil {
-		t.Fatal(err)
-	}
-	svc.activeCalls["x"].CallerSessionID = "caller-sess"
-
-	// The caller's OTHER device tries to signal.
-	err := svc.RelaySignal("caller", "callers-idle-phone", "x", ws.P2PSignalData{Type: "offer"})
-	if !errors.Is(err, pkg.ErrForbidden) {
-		t.Fatalf("a sibling session must not be able to signal the call, got %v", err)
-	}
-
-	// The session that actually owns it may.
-	if err := svc.RelaySignal("caller", "caller-sess", "x", ws.P2PSignalData{Type: "offer"}); err != nil {
-		t.Fatalf("the owning session must be able to signal: %v", err)
-	}
-}
-
 // The regression this branch introduced: teardown used to key on the user's LAST disconnect, so
 // a call-carrying socket dying while another device stayed signed in tore down nothing. An
 // accepted call has no ring timer, so it stayed Active forever and BOTH parties were permanently
@@ -879,7 +813,7 @@ func TestCallEndsWhenTheSessionCarryingItDies(t *testing.T) {
 	t.Run("the session in the call drops", func(t *testing.T) {
 		svc, _, _ := ringingCallService()
 		svc.activeCalls["x"].CallerSessionID = "caller-desktop"
-		if err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "x"); err != nil {
+		if err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "x"); err != nil {
 			t.Fatal(err)
 		}
 
@@ -896,7 +830,7 @@ func TestCallEndsWhenTheSessionCarryingItDies(t *testing.T) {
 	t.Run("a sibling device drops", func(t *testing.T) {
 		svc, _, _ := ringingCallService()
 		svc.activeCalls["x"].CallerSessionID = "caller-desktop"
-		if err := svc.AcceptCall("rcv", "phone-sess", "", "phone-dev", "x"); err != nil {
+		if err := svc.AcceptCall("rcv", "phone-sess", "phone-app", "phone-dev", "x"); err != nil {
 			t.Fatal(err)
 		}
 
@@ -921,7 +855,9 @@ func TestInitiateCall_TellsTheReceiverWhichDevicesCallKitRang(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			hub := &recordingHub{}
 			push := &recordingPush{callKit: tc.callKit}
-			svc := &p2pCallService{
+			svc := &P2PCallService{
+				rooms:         &testCallRooms{},
+				sessions:      fixtureLogins{},
 				friendChecker: fakeFriendChecker{},
 				userGetter:    fakeUserGetter{},
 				hub:           hub,
@@ -932,7 +868,7 @@ func TestInitiateCall_TellsTheReceiverWhichDevicesCallKitRang(t *testing.T) {
 				ringTimers:    map[string]*time.Timer{},
 			}
 
-			if err := svc.InitiateCall("caller", "caller-sess", "", "", "receiver", models.P2PCallTypeVoice); err != nil {
+			if err := svc.InitiateCall("caller", "caller-sess", "caller-app", "", "receiver", models.P2PCallTypeVoice); err != nil {
 				t.Fatalf("initiate: %v", err)
 			}
 

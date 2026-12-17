@@ -15,6 +15,7 @@ type VoiceState struct {
 	IsMuted     bool   `json:"is_muted"`
 	IsDeafened  bool   `json:"is_deafened"`
 	IsStreaming bool   `json:"is_streaming"`
+	IsCameraOn  bool   `json:"is_camera_on"`
 	// ShareQuality is the ceiling the sharer picked ("720p"/"1080p"), not what is being sent —
 	// the stream follows the shared window's own size under it. Empty when not sharing.
 	ShareQuality     string    `json:"share_quality,omitempty"`

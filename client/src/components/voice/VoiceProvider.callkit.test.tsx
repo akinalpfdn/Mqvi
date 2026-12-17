@@ -8,7 +8,7 @@ import { act, render } from "@testing-library/react";
 
 const h = vi.hoisted(() => ({
   ended: null as null | (() => void),
-  muted: null as null | ((muted: boolean) => void),
+  muted: null as null | ((muted: boolean, callId?: string) => void),
   announceVoiceLeave: vi.fn(),
 }));
 
@@ -17,12 +17,17 @@ vi.mock("@livekit/components-react", () => ({
   RoomAudioRenderer: () => null,
 }));
 vi.mock("./VoiceStateManager", () => ({ default: () => null }));
+vi.mock("./RoomMedia", () => ({ default: () => null }));
 vi.mock("./VoiceRoomControlBridge", () => ({ default: () => null }));
 vi.mock("./NativeVoiceStateSync", () => ({ default: () => null }));
 vi.mock("./PhoneScreenShareSync", () => ({ default: () => null }));
 vi.mock("../../stores/shared/voiceLeaveOutbox", () => ({ announceVoiceLeave: h.announceVoiceLeave }));
 vi.mock("../../utils/nativePlugins", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/nativePlugins")>()),
+  NativeVoice: {
+    addListener: vi.fn(async () => ({ remove: vi.fn() })),
+    getCameraState: vi.fn(async () => ({})),
+  },
   usesNativeVoice: () => true,
   nativeVoiceConnect: vi.fn(async () => true),
   nativeVoiceSetMic: vi.fn(async () => {}),
@@ -35,7 +40,7 @@ vi.mock("../../utils/nativePlugins", async (importOriginal) => ({
     h.ended = handler;
     return () => {};
   }),
-  onNativeVoiceMutedBySystem: vi.fn(async (handler: (muted: boolean) => void) => {
+  onNativeVoiceMutedBySystem: vi.fn(async (handler: (muted: boolean, callId?: string) => void) => {
     h.muted = handler;
     return () => {};
   }),
@@ -58,6 +63,7 @@ beforeEach(async () => {
   h.announceVoiceLeave.mockReset();
   wsSend.mockReset();
   useVoiceStore.setState({
+    voiceTarget: { kind: "channel", channelId: "vc", serverId: "srv" },
     currentVoiceChannelId: "vc",
     currentVoiceServerId: "srv",
     livekitUrl: "wss://lk.test",
@@ -83,6 +89,16 @@ describe("the system call screen", () => {
 
     expect(useVoiceStore.getState().isMuted).toBe(true);
     expect(wsSend).toHaveBeenCalledWith("voice_state_update_request", { is_muted: true, is_deafened: false });
+  });
+
+  it("applies only the current DM mute and never announces it to a channel", () => {
+    act(() => useVoiceStore.setState({ currentVoiceChannelId: null, voiceTarget: { kind: "call", callId: "dm" } }));
+    act(() => h.muted?.(true, "previous"));
+    act(() => h.muted?.(true));
+    expect(useVoiceStore.getState().isMuted).toBe(false);
+    act(() => h.muted?.(true, "dm"));
+    expect(useVoiceStore.getState().isMuted).toBe(true);
+    expect(wsSend).not.toHaveBeenCalled();
   });
 
   it("should do nothing when the app is already as the screen says", () => {

@@ -1,5 +1,6 @@
 import Foundation
 import Capacitor
+import CryptoKit
 
 /// JS bridge for VoIP/CallKit. CallManager (started in AppDelegate) owns PushKit +
 /// CallKit; this plugin forwards its events to JS and exposes the VoIP token + a way
@@ -12,6 +13,7 @@ public class P2PCallPlugin: CAPPlugin, CAPBridgedPlugin, CallManagerListener {
     public let identifier = "P2PCallPlugin"
     public let jsName = "P2PCall"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "bindRing", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getVoipToken", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "endCall", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setMuted", returnType: CAPPluginReturnPromise)
@@ -21,8 +23,24 @@ public class P2PCallPlugin: CAPPlugin, CAPBridgedPlugin, CallManagerListener {
         CallManager.shared.listener = self
     }
 
-    /// Returns the current VoIP token (JS calls this on mount in case the token event
-    /// fired before the listener was added).
+    /// Empty options are an explicit sign-out. A malformed update must not revoke a live call.
+    @objc func bindRing(_ call: CAPPluginCall) {
+        let server = call.getString("server")
+        let registration = call.getString("registration")
+        let account = call.getString("account")
+        let scope = account.map { Data(SHA256.hash(data: Data($0.utf8))).base64EncodedString() }
+        let binding = RingBinding(server: server ?? "", registration: registration ?? "", accountScope: scope)
+        guard binding != nil || (server == nil && registration == nil && account == nil) else {
+            return call.reject("Invalid VoIP registration")
+        }
+        Task { @MainActor in
+            let reset = binding?.replaces(CallTransport.binding) ?? true
+            CallTransport.binding = binding
+            if reset { await NativeVoicePlugin.shared.endDirectSession() }
+            call.resolve()
+        }
+    }
+
     @objc func getVoipToken(_ call: CAPPluginCall) {
         // CallManager's state is main-queue only; plugin calls arrive on the bridge queue.
         DispatchQueue.main.async {
@@ -38,7 +56,10 @@ public class P2PCallPlugin: CAPPlugin, CAPBridgedPlugin, CallManagerListener {
         }
         let reason = call.getString("reason") ?? "remoteEnded"
         DispatchQueue.main.async {
-            CallManager.shared.endCall(callId: callId, reason: reason)
+            // A native answer can look like another instance until the page adopts it.
+            if CallManager.shared.awaitingPage != callId {
+                CallManager.shared.endCall(callId: callId, reason: reason)
+            }
             call.resolve()
         }
     }

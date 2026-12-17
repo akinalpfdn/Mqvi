@@ -1,7 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
-// Module-level imports of p2pCallStore — stub them so the store loads in isolation.
-vi.mock("../api/calls", () => ({ fetchIceServers: vi.fn(), fetchIceServersForRecovery: vi.fn() }));
 vi.mock("../i18n", () => ({ default: { t: (k: string) => k } }));
 const { addToast } = vi.hoisted(() => ({ addToast: vi.fn() }));
 vi.mock("./toastStore", () => ({
@@ -34,9 +32,6 @@ beforeEach(() => {
   useP2PCallStore.setState({
     activeCall: null,
     incomingCall: null,
-    localStream: null,
-    remoteStream: null,
-    engine: null,
     _durationInterval: null,
   });
 });
@@ -80,6 +75,11 @@ describe("handleCallBusy — stale-busy protection", () => {
 });
 
 describe("handleCallError — a refused call says why", () => {
+  it("distinguishes a disabled call service from an unavailable friend", () => {
+    useP2PCallStore.getState().handleCallError({ receiver_id: "X", reason: "calls_unavailable" });
+    expect(addToast).toHaveBeenCalledWith("warning", "common:callsUnavailable");
+  });
+
   it("names the reason the server gave", () => {
     useP2PCallStore.getState().handleCallError({ receiver_id: "X", reason: "not_friends" });
     expect(addToast).toHaveBeenCalledWith("warning", "common:callNotFriends");
@@ -95,31 +95,5 @@ describe("handleCallError — a refused call says why", () => {
     useP2PCallStore.getState().handleCallError({ receiver_id: "X", reason: "already_in_call" });
     expect(useP2PCallStore.getState().activeCall?.id).toBe("B");
     expect(addToast).toHaveBeenCalledWith("warning", "common:callAlreadyInCall");
-  });
-});
-
-describe("handleSignal — ice-restart dispatch", () => {
-  function engineWithRestart() {
-    const restartIce = vi.fn();
-    return { restartIce, engine: { restartIce } as never };
-  }
-
-  it("asks the engine to restart ICE when the call id matches", () => {
-    const { restartIce, engine } = engineWithRestart();
-    useP2PCallStore.setState({ activeCall: makeCall({ id: "A", status: "active" }), engine });
-    void useP2PCallStore.getState().handleSignal({ call_id: "A", type: "ice-restart" });
-    expect(restartIce).toHaveBeenCalledTimes(1);
-  });
-
-  it("ignores an ice-restart for a different call", () => {
-    const { restartIce, engine } = engineWithRestart();
-    useP2PCallStore.setState({ activeCall: makeCall({ id: "A", status: "active" }), engine });
-    void useP2PCallStore.getState().handleSignal({ call_id: "B", type: "ice-restart" });
-    expect(restartIce).not.toHaveBeenCalled();
-  });
-
-  it("is a no-op when there is no engine yet", () => {
-    useP2PCallStore.setState({ activeCall: makeCall({ id: "A", status: "active" }), engine: null });
-    expect(() => void useP2PCallStore.getState().handleSignal({ call_id: "A", type: "ice-restart" })).not.toThrow();
   });
 });

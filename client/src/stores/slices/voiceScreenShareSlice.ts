@@ -55,7 +55,7 @@ export const createVoiceScreenShareSlice: StateCreator<
       playJoinSound();
     }
 
-    if (_wsSend) {
+    if (_wsSend && get().voiceTarget?.kind !== "call") {
       _wsSend("screen_share_watch", {
         streamer_user_id: userId,
         watching: !isWatching,
@@ -75,10 +75,12 @@ export const createVoiceScreenShareSlice: StateCreator<
     const { watchingScreenShares, _wsSend } = get();
     if (!watchingScreenShares[userId]) return;
     get().removeWatchScreenShare(userId);
+    if (get().voiceTarget?.kind === "call") return;
     _wsSend?.("screen_share_watch", { streamer_user_id: userId, watching: false });
   },
 
   pruneWatchesToLiveShares: () => {
+    if (get().voiceTarget?.kind === "call") return;
     const { watchingScreenShares, voiceStates, currentVoiceChannelId } = get();
     const sharing = new Set(
       (currentVoiceChannelId ? voiceStates[currentVoiceChannelId] ?? [] : [])
@@ -96,7 +98,7 @@ export const createVoiceScreenShareSlice: StateCreator<
 
     if (watchingIds.length === 1 && watchingScreenShares[userId]) return;
 
-    if (_wsSend) {
+    if (_wsSend && get().voiceTarget?.kind !== "call") {
       for (const id of watchingIds) {
         if (id !== userId) {
           _wsSend("screen_share_watch", { streamer_user_id: id, watching: false });

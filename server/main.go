@@ -136,6 +136,8 @@ func main() {
 
 	svcs, limiters, metricsCollector := initServices(db.Conn, repos, hub, cfg, encryptionKey, urlSigner, geoReader)
 	defer limiters.SessionProof.Stop()
+	defer limiters.CallMedia.Stop()
+	defer limiters.CallSound.Stop()
 
 	// 10b. Wire structured app logger into Hub and services
 	hub.SetAppLogger(svcs.AppLog)
@@ -148,6 +150,10 @@ func main() {
 		services.NewChannelTypingRouter(repos.Channel, hub, svcs.ChannelPermission))
 
 	go hub.Run()
+
+	sweepCtx, stopCallSweep := context.WithCancel(context.Background())
+	callSweepDone := make(chan struct{})
+	go func() { defer close(callSweepDone); svcs.P2PCall.RunCallRoomSweep(sweepCtx) }()
 
 	// Voice orphan cleanup — periodic sweep for stale voice states (30s interval)
 	svcs.Voice.StartOrphanCleanup()
@@ -296,6 +302,8 @@ func main() {
 	<-done
 	log.Println("[main] shutting down...")
 
+	stopCallSweep()
+	<-callSweepDone
 	svcs.Cleanup.Stop()
 	svcs.Voice.Stop()
 	geoUpdater.Stop()

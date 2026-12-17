@@ -8,9 +8,8 @@ class MqviViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(VoiceCallPlugin())
         bridge?.registerPluginInstance(ScreenSharePlugin())
-        bridge?.registerPluginInstance(NativeVoicePlugin())
+        bridge?.registerPluginInstance(NativeVoicePlugin.shared)
         bridge?.registerPluginInstance(P2PCallPlugin())
-        bridge?.registerPluginInstance(NativeP2PCallPlugin())
         bridge?.registerPluginInstance(MediaPosterPlugin())
         bridge?.registerPluginInstance(AttachmentSaverPlugin())
         bridge?.registerPluginInstance(RememberedLoginPlugin())

@@ -28,7 +28,7 @@ const VoiceCallService = registerPlugin<VoiceCallServicePlugin>("VoiceCallServic
  * - Android: starts a foreground service with persistent notification.
  * - Web/Electron: no-op.
  */
-// Channel voice and P2P calls share the one mic foreground service. Track which subsystems hold
+// Channel voice and DM calls share the one mic foreground service. Track which subsystems hold
 // it by name rather than a count: Set add/delete are idempotent, so a duplicate start, or a stop
 // from a subsystem that never started it (channel voice's leave runs unconditionally), is a
 // harmless no-op — it can't leak the service or tear it out from under the other subsystem.
@@ -50,7 +50,7 @@ export async function startVoiceCallService(holder: VoiceServiceHolder = "voice"
 
 /**
  * Stop background voice call mode.
- * Called when the user leaves a voice channel or a P2P call ends.
+ * Called when the user leaves a voice channel or a DM call ends.
  */
 export async function stopVoiceCallService(holder: VoiceServiceHolder = "voice"): Promise<void> {
   if (!isCapacitor()) return;
@@ -176,12 +176,38 @@ export async function onNativeScreenShareStartedBySystem(handler: () => void): P
 
 // ─── Native Voice Plugin (iOS and Android) ───
 
+export type NativeCameraState = {
+  generation: number;
+  localId: string;
+  allowed: boolean;
+  front: boolean;
+  cameras: string[];
+  ratios?: Record<string, number>;
+  muted: string[];
+  reconnecting: boolean;
+};
+
 interface NativeVoicePluginInterface {
+  adoptableCall(opts: { server: string; instanceId: string }): Promise<import("../native/callRoom").AdoptableCall | { callId?: undefined }>;
+  discardOrphanedCall(opts: { callId: string; instanceId?: string }): Promise<void>;
+  getCameraState(): Promise<NativeCameraState | { generation?: undefined }>;
+  changeCamera(opts: { generation: number; enabled: boolean; flip?: boolean }): Promise<void>;
+  setHiddenCameras(opts: { generation: number; userIds: string[] }): Promise<void>;
+  setCameraLayout(opts: NativeScreenShareLayout): Promise<void>;
+  hideCameras(): Promise<void>;
+  addListener(event: "nativeCameraState", handler: (state: NativeCameraState | { generation?: undefined }) => void): Promise<{ remove: () => void }>;
+  addListener(event: "nativeDirectCall", handler: (data: {
+    kind: "adopt" | "ended" | "dropped"; callId: string;
+  }) => void): Promise<{ remove: () => void }>;
   /** e2eePassphrase decrypts the tracks published encrypted (the desktop's smooth shares). */
-  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean; e2eePassphrase?: string; moveKey?: string }): Promise<{ connected: boolean }>;
-  disconnect(): Promise<{ disconnected: boolean }>;
-  setMicEnabled(opts: { enabled: boolean }): Promise<{ micEnabled: boolean }>;
-  setDeafened(opts: { deafened: boolean }): Promise<{ deafened: boolean }>;
+  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean; e2eePassphrase?: string; moveKey?: string;
+    callId?: string; instanceId?: string; serverUrl?: string; isCaller?: boolean; video?: boolean; peerName?: string;
+    endKey?: string; keepAliveMs?: number; adoptFrom?: string;
+  }): Promise<{ connected: boolean }>;
+  disconnect(opts?: { callId: string }): Promise<{ disconnected: boolean }>;
+  setCallPreferences(opts: { muted: boolean; deafened: boolean }): Promise<void>;
+  setMicEnabled(opts: { enabled: boolean; callId?: string }): Promise<{ micEnabled: boolean }>;
+  setDeafened(opts: { deafened: boolean; callId?: string }): Promise<{ deafened: boolean }>;
   setRemoteVolumes(opts: RemoteAudioGains): Promise<void>;
   isConnected(): Promise<{ connected: boolean }>;
   /** Android only so far; the mic chain (voice/dsp/MicProcessor.kt) takes the page's voice settings. */
@@ -189,7 +215,7 @@ interface NativeVoicePluginInterface {
   /** Android only so far; the round trip to the media server in ms, absent until there is one. */
   getRtt(): Promise<{ rtt?: number | null }>;
   /** Receive these users' screen shares (video and audio) and no others. */
-  setWatchedScreenShares(opts: { userIds: string[] }): Promise<void>;
+  setWatchedScreenShares(opts: { userIds: string[]; callId?: string }): Promise<void>;
   /** Where to draw each watched share over the web view, in CSS px of the page. */
   setScreenShareLayout(opts: NativeScreenShareLayout): Promise<void>;
   hideScreenShares(): Promise<void>;
@@ -207,7 +233,7 @@ interface NativeVoicePluginInterface {
   /** iOS: the call was ended on the system call screen; the engine has left the room. */
   addListener(event: "nativeVoiceEndedBySystem", handler: () => void): Promise<{ remove: () => void }>;
   /** iOS: muted or unmuted on the system call screen; the engine's microphone already follows. */
-  addListener(event: "nativeVoiceMutedBySystem", handler: (data: { muted: boolean }) => void): Promise<{ remove: () => void }>;
+  addListener(event: "nativeVoiceMutedBySystem", handler: (data: { muted: boolean; callId?: string }) => void): Promise<{ remove: () => void }>;
   /** The server moved this call and the engine followed it by itself: it is in the target's room now. */
   addListener(event: "nativeVoiceMoved", handler: (data: NativeVoiceMoved) => void): Promise<{ remove: () => void }>;
   /** The server moved this call and the engine could not join the target: the call is down. */
@@ -245,7 +271,7 @@ export type NativeReceiverStats = {
   decoderImplementation?: string;
 };
 
-const NativeVoice = registerPlugin<NativeVoicePluginInterface>("NativeVoice");
+export const NativeVoice = registerPlugin<NativeVoicePluginInterface>("NativeVoice");
 
 /**
  * Whether channel voice runs in the native room (the mobile apps). In the WebView it stops with the
@@ -289,9 +315,9 @@ export function isNativeVoiceReplaced(err: unknown): boolean {
 let voiceReleased: Promise<void> = Promise.resolve();
 
 /** Disconnect native voice. */
-export async function nativeVoiceDisconnect(): Promise<void> {
+export async function nativeVoiceDisconnect(callId?: string): Promise<void> {
   if (!usesNativeVoice()) return;
-  const done = NativeVoice.disconnect();
+  const done = callId ? NativeVoice.disconnect({ callId }) : NativeVoice.disconnect();
   voiceReleased = done.then(
     () => undefined,
     () => undefined,
@@ -305,9 +331,9 @@ export function nativeVoiceReleased(): Promise<void> {
 }
 
 /** Set mic enabled/disabled on native voice. */
-export async function nativeVoiceSetMic(enabled: boolean): Promise<void> {
+export async function nativeVoiceSetMic(enabled: boolean, callId?: string): Promise<void> {
   if (!usesNativeVoice()) return;
-  await NativeVoice.setMicEnabled({ enabled });
+  await NativeVoice.setMicEnabled({ enabled, callId });
 }
 
 /** Everyone's playout volume in the native room: the numbers VoiceStateManager gives the page's room. */
@@ -339,9 +365,9 @@ export async function nativeVoiceRtt(): Promise<number | null> {
 }
 
 /** Set deafened state on native voice. */
-export async function nativeVoiceSetDeafened(deafened: boolean): Promise<void> {
+export async function nativeVoiceSetDeafened(deafened: boolean, callId?: string): Promise<void> {
   if (!usesNativeVoice()) return;
-  await NativeVoice.setDeafened({ deafened });
+  await NativeVoice.setDeafened({ deafened, callId });
 }
 
 /** Listen for who is speaking in the native room: the page has no LiveKit room of its own on iOS. */
@@ -372,9 +398,9 @@ export async function onNativeVoiceEndedBySystem(handler: () => void): Promise<(
 }
 
 /** iOS: muted or unmuted on the system call screen. */
-export async function onNativeVoiceMutedBySystem(handler: (muted: boolean) => void): Promise<() => void> {
+export async function onNativeVoiceMutedBySystem(handler: (muted: boolean, callId?: string) => void): Promise<() => void> {
   if (!usesNativeVoice()) return () => {};
-  const listener = await NativeVoice.addListener("nativeVoiceMutedBySystem", (data) => handler(data.muted));
+  const listener = await NativeVoice.addListener("nativeVoiceMutedBySystem", (data) => handler(data.muted, data.callId));
   return () => listener.remove();
 }
 
@@ -396,9 +422,9 @@ export async function onNativeVoiceMoveFailed(handler: (move: NativeVoiceMove) =
 }
 
 /** Tells the native room which users' screen shares to receive. */
-export async function nativeVoiceSetWatchedScreenShares(userIds: string[]): Promise<void> {
+export async function nativeVoiceSetWatchedScreenShares(userIds: string[], callId?: string): Promise<void> {
   if (!usesNativeVoice()) return;
-  await NativeVoice.setWatchedScreenShares({ userIds });
+  await NativeVoice.setWatchedScreenShares({ userIds, callId });
 }
 
 export async function nativeVoiceSetScreenShareLayout(layout: NativeScreenShareLayout): Promise<void> {
@@ -444,8 +470,8 @@ export async function onNativeVoiceScreenShares(handler: (shares: NativeScreenSh
  * mobile foreground service. Web tears its room down via connect=false; every
  * path that clears voice state (leave, kick, AFK, replaced) must call this.
  */
-export function stopNativeVoiceSession(): void {
-  if (usesNativeVoice()) void nativeVoiceDisconnect();
+export function stopNativeVoiceSession(callId?: string): void {
+  if (usesNativeVoice()) void nativeVoiceDisconnect(callId);
   void stopVoiceCallService();
 }
 

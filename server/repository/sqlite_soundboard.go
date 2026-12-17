@@ -92,12 +92,17 @@ func (r *sqliteSoundboardRepo) ListByServer(ctx context.Context, serverID string
 func (r *sqliteSoundboardRepo) ListForUser(ctx context.Context, userID string) ([]models.SoundboardSound, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT s.id, s.server_id, s.name, s.emoji, s.file_url, s.file_size, s.duration_ms, s.uploaded_by, s.created_at,
-		        u.username, COALESCE(u.display_name, u.username)
+		        u.username, COALESCE(u.display_name, u.username),
+		        EXISTS (
+		            SELECT 1 FROM user_roles ur
+		            JOIN roles r ON r.id = ur.role_id AND r.server_id = ur.server_id
+		            WHERE ur.user_id = sm.user_id AND ur.server_id = sm.server_id AND (r.permissions & ?) != 0
+		        )
 		 FROM soundboard_sounds s
 		 JOIN users u ON u.id = s.uploaded_by
 		 JOIN server_members sm ON sm.server_id = s.server_id AND sm.user_id = ?
 		 JOIN servers srv ON srv.id = s.server_id AND srv.deleted_at IS NULL
-		 ORDER BY s.server_id ASC, s.name ASC`, userID)
+		 ORDER BY s.server_id ASC, s.name ASC`, models.PermUseSoundboard|models.PermAdmin, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +113,7 @@ func (r *sqliteSoundboardRepo) ListForUser(ctx context.Context, userID string) (
 		var s models.SoundboardSound
 		var createdAt string
 		if err := rows.Scan(&s.ID, &s.ServerID, &s.Name, &s.Emoji, &s.FileURL, &s.FileSize,
-			&s.DurationMs, &s.UploadedBy, &createdAt, &s.UploaderUsername, &s.UploaderDisplayName); err != nil {
+			&s.DurationMs, &s.UploadedBy, &createdAt, &s.UploaderUsername, &s.UploaderDisplayName, &s.CanUseInCall); err != nil {
 			return nil, err
 		}
 		s.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)

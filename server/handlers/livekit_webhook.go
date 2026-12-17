@@ -219,6 +219,8 @@ func (h *LiveKitWebhookHandler) logEvent(event *livekit.WebhookEvent) {
 	if roomOK {
 		metadata["server_id"] = serverID
 		metadata["channel_id"] = channelID
+	} else if _, ok := services.CallIDFromRoomName(roomName); ok {
+		metadata["room_kind"] = "dm_call"
 	} else {
 		// Not one of ours, or the wire format changed. Recorded loudly, acted on never.
 		metadata["room_malformed"] = "true"

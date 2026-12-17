@@ -1,0 +1,199 @@
+package net.mqvi.app.voice
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import io.livekit.android.room.track.VideoTrack
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import net.mqvi.app.MainActivity
+import net.mqvi.app.VoiceCallService
+import net.mqvi.app.call.CallKeepAlive
+import net.mqvi.app.call.PendingHangups
+import java.util.function.Consumer
+
+/** One engine per process. A notification can own it before a WebView exists. Main thread only. */
+internal class VoiceHost private constructor(private val app: Context) : VoiceEngine.Listener {
+    data class Owner(
+        val callId: String, val instance: String, val server: String, val caller: Boolean,
+        val endKey: String?, val interval: Long?, val fromRing: Boolean = false,
+    )
+
+    companion object {
+        private var singleton: VoiceHost? = null
+        fun get(context: Context) = singleton ?: VoiceHost(context.applicationContext).also { singleton = it }
+    }
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    val engine = VoiceEngine(app, this, scope)
+    private val keepAlive = CallKeepAlive(scope)
+    private val hangups = PendingHangups(app, scope)
+    private val feeds = mutableMapOf<String, VideoTrack>()
+    private val shares = mutableMapOf<String, VideoTrack>()
+    var page: NativeVoicePlugin? = null
+        private set
+    var owner: Owner? = null
+        private set
+    private var answering: RingAction? = null
+    private var ringJoin: Job? = null
+    suspend fun awaitRingJoin() { ringJoin?.join() }
+    val pending get() = answering != null
+    var startingCamera = false
+        private set
+
+    fun attach(plugin: NativeVoicePlugin) {
+        page = plugin
+        plugin.onCallOwner(owner)
+        hangups.deliverPending()
+        for ((id,track) in feeds) plugin.onCameraVideo(id,track)
+        for ((id,track) in shares) plugin.onScreenShareVideo(id,track)
+    }
+
+    fun detach(plugin: NativeVoicePlugin) {
+        if (page !== plugin) return
+        page = null
+        val dm = owner
+        if (dm == null && !pending) engine.disconnect()
+        if (dm != null && !engine.hasRoom) end(dm.callId)
+    }
+
+    fun claim(next: Owner?) {
+        if (next == null || next.callId != answering?.id) startingCamera = false
+        answering = null
+        owner = next
+        page?.onCallOwner(next)
+        val key = next?.endKey
+        val ms = next?.interval
+        if (next != null && !key.isNullOrBlank() && ms != null && ms >= 1000L) {
+            keepAlive.start(CallKeepAlive.Target(next.callId, key, next.server), ms)
+        } else keepAlive.stop()
+        VoiceCallService.refresh()
+    }
+
+    private fun report(ended: Owner) {
+        val key = ended.endKey ?: return
+        hangups.report(PendingHangups.Hangup(ended.callId, key, ended.server, System.currentTimeMillis()))
+    }
+
+    fun end(callId: String) {
+        if (answering?.id == callId) {
+            answering = null
+            startingCamera = false
+            if (engine.hasRoom) VoiceCallService.refresh() else stopService()
+            return
+        }
+        val current = owner?.takeIf { it.callId == callId } ?: return
+        claim(null)
+        engine.disconnect()
+        report(current)
+        stopService()
+        page?.callEnded(callId)
+    }
+
+    fun disconnect() {
+        val dm = owner
+        claim(null)
+        engine.disconnect()
+        if (dm != null) stopService()
+    }
+
+    private fun hasCameraPermission() =
+        app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    fun answer(ring: RingAction, video: Boolean, complete: Consumer<Boolean>) {
+        if (pending || owner != null) return complete.accept(false)
+        // A channel stays up until the server approves the switch. Remember a muted
+        // channel even if the server removes this participant before the HTTP reply.
+        val muted = engine.hasRoom && !engine.micEnabled
+        val deafened = engine.hasRoom && engine.deafened
+        answering = ring
+        // Request the camera service type during the notification tap, before the network wait.
+        startingCamera = video && hasCameraPermission()
+        if (!VoiceCallService.refresh() && startingCamera) {
+            startingCamera = false
+            VoiceCallService.refresh()
+        }
+        var approved = false
+        val job = scope.launch {
+            val result = ring.respond(app, true)
+            if (answering !== ring) {
+                result?.let { report(it.owner) }
+                return@launch
+            }
+            if (result == null) {
+                end(ring.id)
+                return@launch
+            }
+            val accepted = result.owner
+            claim(accepted)
+            // Start the page alongside LiveKit. Adoption still waits for the actual room
+            // and the final camera state, including an audio-only fallback.
+            approved = true
+            complete.accept(true)
+            try {
+                engine.moveKey = null
+                engine.setWatchedScreenShares(emptySet())
+                engine.connect(result.url, result.token, muted || deafened, deafened, null)
+                if (owner === accepted && startingCamera) {
+                    RoomCameras.startForAnswer(engine.cameras.state, hasCameraPermission()) { generation ->
+                        engine.cameras.change(generation, enabled = true, flip = false)
+                    }
+                    if (owner === accepted) {
+                        startingCamera = false
+                        VoiceCallService.refresh()
+                    }
+                }
+                if (owner === accepted) page?.offerCall()
+            } catch (_: Exception) {
+                if (owner === accepted) end(accepted.callId)
+            }
+        }
+        ringJoin = job
+        job.invokeOnCompletion {
+            if (ringJoin === job) ringJoin = null
+            if (!approved) complete.accept(false)
+        }
+    }
+
+    val ongoingId get() = answering?.id ?: owner?.callId
+
+    private fun stopService() {
+        app.stopService(Intent(app, VoiceCallService::class.java))
+    }
+
+    override fun onCameraState(state: RoomCameras.State?) {
+        page?.onCameraState(state)
+        VoiceCallService.refresh()
+    }
+
+    override fun onCameraVideo(userId: String, track: VideoTrack?) {
+        if (track == null) feeds.remove(userId) else feeds[userId] = track
+        page?.onCameraVideo(userId,track)
+    }
+
+    override fun onScreenShareVideo(userId: String, track: VideoTrack?) {
+        if (track == null) shares.remove(userId) else shares[userId] = track
+        page?.onScreenShareVideo(userId,track)
+    }
+
+    override fun onDisconnected(error: String) {
+        val dm = owner
+        if (dm == null) page?.onDisconnected(error)
+        else if (!MainActivity.isAppForeground || page == null || dm.fromRing ||
+            error == "ROOM_DELETED" || error == "PARTICIPANT_REMOVED") end(dm.callId)
+        else {
+            // Keep the end capability through the page's bounded rejoin. An
+            // adopted page never received that secret through the socket.
+            page?.callDropped(dm.callId)
+        }
+    }
+
+    override fun onActiveSpeakers(identities: List<String>) { page?.onActiveSpeakers(identities) }
+    override fun onScreenShares(shares: List<VoiceEngine.ScreenShare>) { page?.onScreenShares(shares) }
+    override fun onMoved(move: VoiceMove) { page?.onMoved(move) }
+    override fun onMoveFailed(move: VoiceMove, error: String) { page?.onMoveFailed(move,error) }
+}

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/akinalp/mqvi/pkg"
+	"github.com/google/uuid"
 )
 
 // roomNameFor is the one answer to "what is this channel's LiveKit room called". Every server path
@@ -78,4 +79,21 @@ func ParseRoomName(room string) (serverID, channelID string, ok bool) {
 		}
 	}
 	return parts[0], parts[1], true
+}
+
+// A DM call has a fresh server-generated UUID and no channel binding or rotation.
+// Both admission and teardown must use this name. A colon would route its
+// webhooks to the channel voice state machine.
+const callRoomPrefix = "dmcall_"
+
+func callRoomNameFor(callID string) string { return callRoomPrefix + callID }
+
+// CallIDFromRoomName recognizes only canonical server-generated DM room names.
+func CallIDFromRoomName(name string) (string, bool) {
+	id, ok := strings.CutPrefix(name, callRoomPrefix)
+	if !ok {
+		return "", false
+	}
+	parsed, err := uuid.Parse(id)
+	return id, err == nil && parsed.String() == id
 }

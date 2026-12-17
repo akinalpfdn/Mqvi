@@ -74,7 +74,9 @@ func TestInitiateCall_TellsTheCallerWhyNoCallStarted(t *testing.T) {
 			if userCalls == nil {
 				userCalls = map[string]string{}
 			}
-			svc := &p2pCallService{
+			svc := &P2PCallService{
+				rooms:         &testCallRooms{},
+				sessions:      fixtureLogins{},
 				friendChecker: &scriptedFriends{answers: c.friends},
 				userGetter:    receiverLookup{err: c.receiver},
 				hub:           fakeHub{},
@@ -83,7 +85,7 @@ func TestInitiateCall_TellsTheCallerWhyNoCallStarted(t *testing.T) {
 				ringTimers:    map[string]*time.Timer{},
 			}
 
-			err := svc.InitiateCall("caller", "caller-sess", "", "", "receiver", models.P2PCallTypeVoice)
+			err := svc.InitiateCall("caller", "caller-sess", "caller-app", "", "receiver", models.P2PCallTypeVoice)
 			if err == nil {
 				t.Fatal("a call started")
 			}
@@ -117,7 +119,9 @@ func (g callerLookup) GetActiveByID(_ context.Context, id string) (*models.User,
 func TestInitiateCall_ShouldNotAnswerAFailedCallerLookupAsForbidden(t *testing.T) {
 	dbDown := errors.New("database is locked")
 	initiate := func(lookupErr error) error {
-		svc := &p2pCallService{
+		svc := &P2PCallService{
+			rooms:         &testCallRooms{},
+			sessions:      fixtureLogins{},
 			friendChecker: &scriptedFriends{answers: []friendAnswer{{f: &models.Friendship{Status: models.FriendshipStatusAccepted}}}},
 			userGetter:    callerLookup{err: lookupErr},
 			hub:           fakeHub{},
@@ -125,7 +129,7 @@ func TestInitiateCall_ShouldNotAnswerAFailedCallerLookupAsForbidden(t *testing.T
 			userCalls:     map[string]string{},
 			ringTimers:    map[string]*time.Timer{},
 		}
-		return svc.InitiateCall("caller", "caller-sess", "", "", "receiver", models.P2PCallTypeVoice)
+		return svc.InitiateCall("caller", "caller-sess", "caller-app", "", "receiver", models.P2PCallTypeVoice)
 	}
 
 	if err := initiate(dbDown); errors.Is(err, pkg.ErrForbidden) || !errors.Is(err, dbDown) {
@@ -133,5 +137,15 @@ func TestInitiateCall_ShouldNotAnswerAFailedCallerLookupAsForbidden(t *testing.T
 	}
 	if err := initiate(pkg.ErrNotFound); !errors.Is(err, pkg.ErrForbidden) {
 		t.Fatalf("deleted caller answered as %v, want forbidden", err)
+	}
+}
+
+func TestCallRoomsDisabledRefusesBeforeRinging(t *testing.T) {
+	hub := &recordingHub{}
+	s := NewP2PCallService(fakeFriendChecker{}, fakeUserGetter{}, hub, fakeURLSigner{}, time.Hour, nil, nil, nil, nil)
+	err := s.InitiateCall("caller", "socket", "app", "dev", "receiver", models.P2PCallTypeVideo)
+	if CallRefusal(err) != "calls_unavailable" || len(s.activeCalls) != 0 || len(s.userCalls) != 0 ||
+		len(s.ringTimers) != 0 || len(hub.eventsFor("receiver", ws.OpP2PCallInitiate)) != 0 {
+		t.Fatalf("disabled DM calls must not ring or reserve voice: %v", err)
 	}
 }

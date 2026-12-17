@@ -2,6 +2,8 @@ package net.mqvi.app.voice
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.view.ViewGroup
+import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -14,8 +16,10 @@ import net.mqvi.app.video.NativeVideoSurface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.mqvi.app.voice.dsp.NoiseReduction
 import org.json.JSONObject
@@ -30,16 +34,59 @@ private const val REPLACED_CODE = "replaced"
  * Capacitor calls these on its own plugin thread; the engine and the share views are main-thread
  * only, so every call hops to `scope` (main dispatcher) first.
  */
-@CapacitorPlugin(name = "NativeVoice")
-class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
+@CapacitorPlugin(name = "NativeVoice", permissions = [
+    com.getcapacitor.annotation.Permission(strings = [Manifest.permission.CAMERA], alias = "camera"),
+])
+internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var engine: VoiceEngine
     private lateinit var shareSurface: NativeVideoSurface
 
+    private lateinit var host: VoiceHost
+    private lateinit var cameraSurface: NativeVideoSurface
+    private var answerCover: CallLoadingView? = null
+    private var coverTimeout: Job? = null
+
     override fun load() {
-        engine = VoiceEngine(context, this, scope)
+        host = VoiceHost.get(context)
+        engine = host.engine
+        cameraSurface = NativeVideoSurface(bridge.webView)
+        // NativeVideoSurface reports the frame after applying WebRTC rotation.
+        cameraSurface.onVideoSize = { _, _, _ -> onCameraState(engine.cameras.state) }
         shareSurface = NativeVideoSurface(bridge.webView)
+        host.attach(this)
+    }
+
+    /** Cover restored tabs and boot UI until React has committed the adopted call. */
+    fun onCallOwner(owner: VoiceHost.Owner?) {
+        val previous = answerCover
+        if (owner?.fromRing == true) {
+            previous?.let(::removeCover)
+            val cover = CallLoadingView(context) { host.end(owner.callId) }
+            answerCover = cover
+            activity.addContentView(cover, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            // A failed page load must never leave the app blocked.
+            coverTimeout = scope.launch {
+                delay(15_000)
+                removeCover(cover)
+            }
+        } else if (previous != null) {
+            if (owner == null) return removeCover(previous)
+            // The adoption connect runs in a React effect after the room token is rendered.
+            bridge.webView.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) = removeCover(previous)
+            })
+        }
+    }
+
+    private fun removeCover(cover: CallLoadingView) {
+        if (answerCover !== cover) return
+        coverTimeout?.cancel()
+        coverTimeout = null
+        answerCover = null
+        cover.dismiss()
     }
 
     @PluginMethod
@@ -56,11 +103,37 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         val moveKey = call.getString("moveKey")?.takeIf { it.isNotEmpty() }
         // The page asks for the mic before it joins (devicePermissions.ts); a mic it cannot open
         // must fail here rather than leave the call claiming to be live.
-        if (!isMuted && !hasMicPermission()) {
+        if (call.getString("adoptFrom") == null && !isMuted && !hasMicPermission()) {
             call.reject("Microphone permission not granted")
             return
         }
         scope.launch {
+            val callId = call.getString("callId")
+            val previous = host.owner
+            val from = call.getString("adoptFrom")
+            val instance = call.getString("instanceId")
+            val server = call.getString("serverUrl")
+            if (host.pending || host.page !== this@NativeVoicePlugin ||
+                (previous != null && (callId != previous.callId || previous.server != server ||
+                    previous.instance != (from ?: instance)))) {
+                call.reject("Another room owns the microphone", REPLACED_CODE)
+                return@launch
+            }
+            if (from != null) {
+                if (previous == null || instance == null || !engine.hasRoom) {
+                    call.reject("Call already ended")
+                    return@launch
+                }
+                host.claim(previous.copy(instance = instance, fromRing = false))
+                call.resolve(JSObject().put("connected", true))
+                return@launch
+            }
+            val owner = if (callId != null && instance != null && server != null) {
+                VoiceHost.Owner(callId, instance, server, call.getBoolean("isCaller") == true,
+                    call.getString("endKey") ?: previous?.endKey,
+                    call.getDouble("keepAliveMs")?.toLong() ?: previous?.interval)
+            } else null
+            host.claim(owner)
             try {
                 engine.moveKey = moveKey
                 engine.connect(url, token, isMuted, isDeafened, e2eePassphrase)
@@ -69,7 +142,8 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
                 // A newer connect or a server move is the call now; the page must not end it.
                 call.reject("Replaced while connecting", REPLACED_CODE)
             } catch (e: Exception) {
-                call.reject("Failed to connect: ${e.message}")
+                if (owner != null && host.owner === owner) host.end(owner.callId)
+                call.reject("Failed to connect")
             }
         }
     }
@@ -77,7 +151,9 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     @PluginMethod
     fun disconnect(call: PluginCall) {
         scope.launch {
-            engine.disconnect()
+            if (!host.pending && host.owner?.fromRing != true && host.page === this@NativeVoicePlugin) {
+                host.disconnect()
+            }
             call.resolve(JSObject().put("disconnected", true))
         }
     }
@@ -167,7 +243,12 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
 
     /** Expects { clip, shares: { [userId]: rect | null }, holes: rect[], cornerRadius }, rects in CSS px. */
     @PluginMethod
-    fun setScreenShareLayout(call: PluginCall) {
+    fun setScreenShareLayout(call: PluginCall) = layout(call, shareSurface)
+
+    @PluginMethod
+    fun setCameraLayout(call: PluginCall) = layout(call, cameraSurface)
+
+    private fun layout(call: PluginCall, surface: NativeVideoSurface) {
         val clip = rect(call.getObject("clip"))
         val sharesObj = call.getObject("shares") ?: JSObject()
         val cornerRadius = (call.getDouble("cornerRadius") ?: 0.0).toFloat()
@@ -180,7 +261,11 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         val holesArray = call.getArray("holes")
         val holes = (0 until (holesArray?.length() ?: 0)).mapNotNull { rect(holesArray?.optJSONObject(it)) }
         scope.launch {
-            shareSurface.layout(clip, shares, holes)
+            val state = engine.cameras.state
+            if (surface === cameraSurface && state != null && state.front) {
+                shares[state.localId]?.let { shares[state.localId] = it.copy(mirrored = true) }
+            }
+            surface.layout(clip, shares, holes)
             call.resolve()
         }
     }
@@ -243,7 +328,15 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         .put("seq", move.seq)
 
     override fun onScreenShareVideo(userId: String, track: VideoTrack?) {
-        shareSurface.setFeed(
+        setFeed(shareSurface, userId, track)
+    }
+
+    override fun onCameraVideo(userId: String, track: VideoTrack?) {
+        setFeed(cameraSurface, userId, track)
+    }
+
+    private fun setFeed(surface: NativeVideoSurface, userId: String, track: VideoTrack?) {
+        surface.setFeed(
             userId,
             track?.let {
                 NativeVideoSurface.Feed(
@@ -259,6 +352,7 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     override fun handleOnResume() {
         super.handleOnResume()
         engine.setInForeground(true)
+        if (host.owner?.fromRing == true) offerCall()
     }
 
     override fun handleOnPause() {
@@ -267,10 +361,114 @@ class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     }
 
     override fun handleOnDestroy() {
-        engine.close()
+        answerCover?.let(::removeCover)
+        host.detach(this)
+        cameraSurface.onVideoSize = null
+        cameraSurface.teardown()
         shareSurface.teardown()
         scope.cancel()
         super.handleOnDestroy()
+    }
+
+    private fun direct(kind: String, id: String) {
+        notifyListeners("nativeDirectCall", JSObject().put("kind", kind).put("callId", id))
+    }
+
+    fun callEnded(id: String) = direct("ended", id)
+    fun callDropped(id: String) = direct("dropped", id)
+    fun offerCall() {
+        host.owner?.let { direct("adopt", it.callId) }
+    }
+
+    @PluginMethod
+    fun adoptableCall(call: PluginCall) {
+        scope.launch {
+            host.awaitRingJoin()
+            val dm = host.owner
+            val state = engine.cameras.state
+            if (dm == null || host.startingCamera || !engine.hasRoom || call.getString("server") != dm.server) {
+                call.resolve(JSObject())
+                return@launch
+            }
+            call.resolve(JSObject().put("callId", dm.callId).put("instanceId", dm.instance)
+                .put("isCaller", dm.caller).put("state", "connected").put("micEnabled", engine.micEnabled)
+                .put("deafened", engine.deafened).put("volume", 100).put("inCallKit", false)
+                .put("videoEnabled", state != null && state.localId in state.cameras)
+                .put("remoteVideo", state != null && state.cameras.any { it != state.localId })
+                .put("facing", if (state?.front == false) "back" else "front"))
+        }
+    }
+
+    @PluginMethod
+    fun discardOrphanedCall(call: PluginCall) {
+        scope.launch {
+            host.owner?.takeIf { it.callId == call.getString("callId") &&
+                it.instance == call.getString("instanceId") }?.let { host.end(it.callId) }
+            call.resolve()
+        }
+    }
+
+    private fun cameraJson(state: RoomCameras.State?) = if (state == null) JSObject() else
+        JSObject().put("generation", state.generation).put("allowed", state.allowed)
+            .put("localId", state.localId).put("front", state.front)
+            .put("cameras", JSArray(state.cameras)).put("muted", JSArray(state.muted))
+            .put("ratios", JSONObject(cameraSurface.sizes.mapValues { (_, size) ->
+                size.first.toDouble() / size.second
+            }))
+            .put("reconnecting", state.reconnecting)
+
+    override fun onCameraState(state: RoomCameras.State?) {
+        notifyListeners("nativeCameraState", cameraJson(state))
+    }
+
+    @PluginMethod
+    fun getCameraState(call: PluginCall) {
+        scope.launch { call.resolve(cameraJson(engine.cameras.state)) }
+    }
+
+    @PluginMethod
+    fun hideCameras(call: PluginCall) {
+        scope.launch { cameraSurface.hide(); call.resolve() }
+    }
+
+    @PluginMethod
+    fun setHiddenCameras(call: PluginCall) {
+        scope.launch {
+            try {
+                val ids = requireNotNull(call.getArray("userIds")).toList<Any>().filterIsInstance<String>()
+                engine.cameras.setHidden(requireNotNull(call.getInt("generation")), ids.toSet())
+                call.resolve()
+            } catch (_: Exception) {
+                call.reject("Room changed")
+            }
+        }
+    }
+
+    @PluginMethod
+    fun changeCamera(call: PluginCall) {
+        if (call.getBoolean("enabled") == true && !hasCameraPermission()) {
+            requestPermissionForAlias("camera", call, "cameraPermissionResult")
+        } else cameraPermissionResult(call)
+    }
+
+    private fun hasCameraPermission() =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    @com.getcapacitor.annotation.PermissionCallback
+    private fun cameraPermissionResult(call: PluginCall) {
+        val enabled = call.getBoolean("enabled") == true
+        if (enabled && !hasCameraPermission()) {
+            call.reject("Camera permission denied")
+            return
+        }
+        scope.launch {
+            try {
+                engine.cameras.change(requireNotNull(call.getInt("generation")), enabled, call.getBoolean("flip") == true)
+                call.resolve()
+            } catch (_: Exception) {
+                call.reject("Camera unavailable")
+            }
+        }
     }
 
     private fun hasMicPermission(): Boolean =

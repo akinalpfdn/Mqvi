@@ -11,14 +11,16 @@ import (
 )
 
 // A call in progress, owned by a specific connection on each side.
-func activeCallService(grace time.Duration) (*p2pCallService, *recordingHub) {
+func activeCallService(grace time.Duration) (*P2PCallService, *recordingHub) {
 	hub := &recordingHub{}
-	svc := &p2pCallService{
+	svc := &P2PCallService{
 		hub:          hub,
 		pushNotifier: &recordingPush{},
+		sessions:     fixtureLogins{},
 		activeCalls: map[string]*models.P2PCall{"x": {
 			ID: "x", CallerID: "caller", ReceiverID: "rcv",
-			Status:            models.P2PCallStatusActive,
+			Status:              models.P2PCallStatusActive,
+			CallerAuthSessionID: "caller-login", ReceiverAuthSessionID: "rcv-login",
 			CallerSessionID:   "caller-sess",
 			ReceiverSessionID: "rcv-sess",
 		}},
@@ -31,16 +33,14 @@ func activeCallService(grace time.Duration) (*p2pCallService, *recordingHub) {
 	return svc, hub
 }
 
-func callExists(s *p2pCallService, callID string) bool {
+func callExists(s *P2PCallService, callID string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	_, ok := s.activeCalls[callID]
 	return ok
 }
 
-// The regression this phase exists for. WebRTC media is peer-to-peer and never stopped; the
-// WebSocket only carries signalling. Tearing the call down the instant that socket blips hangs up
-// a call whose audio is still flowing.
+// Losing the control socket must not hang up a healthy LiveKit room.
 func TestActiveCall_SurvivesAReconnectWithinTheGraceWindow(t *testing.T) {
 	svc, hub := activeCallService(time.Hour)
 
@@ -130,28 +130,6 @@ func TestGraceTimer_AStaleFiringDoesNotEndAReclaimedCall(t *testing.T) {
 	}
 	if n := len(hub.eventsFor("caller", ws.OpP2PCallEnd)); n != 0 {
 		t.Errorf("the stale timer told the other party the call ended (%d events)", n)
-	}
-}
-
-// The rebind is not bookkeeping: RelaySignal rejects a sender session that owns nothing, and the
-// session id changes on every reconnect. Without it the ICE restart that recovers the media after
-// the blip is refused as coming from a stranger.
-func TestResume_LetsTheNewSessionSignalAgain(t *testing.T) {
-	svc, _ := activeCallService(time.Hour)
-
-	svc.HandleSessionDisconnect("rcv", "rcv-sess", false)
-
-	err := svc.RelaySignal("rcv", "rcv-sess-2", "x", ws.P2PSignalData{Type: "ice-restart"})
-	if !errors.Is(err, pkg.ErrForbidden) && !errors.Is(err, pkg.ErrBadRequest) {
-		t.Fatalf("a signal from an unclaimed session was accepted (err=%v)", err)
-	}
-
-	if err := svc.ResumeCall("rcv", "rcv-sess-2", "", "x"); err != nil {
-		t.Fatalf("ResumeCall: %v", err)
-	}
-
-	if err := svc.RelaySignal("rcv", "rcv-sess-2", "x", ws.P2PSignalData{Type: "ice-restart"}); err != nil {
-		t.Errorf("the reconnected session still cannot signal: %v — the ICE restart would be refused", err)
 	}
 }
 
@@ -261,7 +239,7 @@ func TestGrace_BothDropAndBothReturn(t *testing.T) {
 }
 
 // The caller's phone moves from Wi-Fi to cellular while the call rings. The old socket is not
-// noticed dead yet when the receiver answers, so the caller's offer arrives on the new one.
+// still alive when the receiver answers. Ownership must stay on the replacement socket.
 func TestRingingCaller_ReclaimsTheCallOnANewConnection(t *testing.T) {
 	svc, _ := activeCallService(time.Hour)
 	svc.activeCalls["x"].Status = models.P2PCallStatusRinging
@@ -273,12 +251,11 @@ func TestRingingCaller_ReclaimsTheCallOnANewConnection(t *testing.T) {
 	if got := svc.activeCalls["x"].CallerSessionID; got != "caller-sess-2" {
 		t.Fatalf("call still bound to %q", got)
 	}
-	if err := svc.AcceptCall("rcv", "rcv-sess", "", "rcv-dev", "x"); err != nil {
+	if err := svc.AcceptCall("rcv", "rcv-sess", "rcv-app", "rcv-dev", "x"); err != nil {
 		t.Fatalf("AcceptCall: %v", err)
 	}
-	offer := ws.P2PSignalData{CallID: "x", Type: "offer", SDP: "o"}
-	if err := svc.RelaySignal("caller", "caller-sess-2", "x", offer); err != nil {
-		t.Errorf("the caller's offer from its new connection was refused: %v", err)
+	if got := svc.activeCalls["x"].CallerSessionID; got != "caller-sess-2" {
+		t.Fatalf("accept changed caller ownership to %q", got)
 	}
 }
 
@@ -324,9 +301,9 @@ func TestResume_OfAReceiversRingingCallChangesNothing(t *testing.T) {
 // The call ended while this app was cut off and the end went to the dead socket. Asking about it
 // must bring the end back, or a ringing receiver shows it forever.
 func TestResumeAndAccept_OfACallThatEndedSendTheEndAgain(t *testing.T) {
-	for _, ask := range []func(*p2pCallService) error{
-		func(s *p2pCallService) error { return s.ResumeCall("rcv", "rcv-sess-2", "", "gone") },
-		func(s *p2pCallService) error { return s.AcceptCall("rcv", "rcv-sess-2", "", "rcv-dev", "gone") },
+	for _, ask := range []func(*P2PCallService) error{
+		func(s *P2PCallService) error { return s.ResumeCall("rcv", "rcv-sess-2", "", "gone") },
+		func(s *P2PCallService) error { return s.AcceptCall("rcv", "rcv-sess-2", "", "rcv-dev", "gone") },
 	} {
 		svc, hub := activeCallService(time.Hour)
 		if err := ask(svc); !errors.Is(err, pkg.ErrNotFound) {
@@ -341,11 +318,11 @@ func TestResumeAndAccept_OfACallThatEndedSendTheEndAgain(t *testing.T) {
 
 // Every way a call ends stops both windows, so no timer outlives the call it was counting for.
 func TestEveryEndStopsBothGraceWindows(t *testing.T) {
-	ends := map[string]func(*p2pCallService){
+	ends := map[string]func(*P2PCallService){
 		// Errors ignored: the call exists, and only the timers are under test.
-		"end":     func(s *p2pCallService) { _ = s.EndCall("caller", "", "", "x") },
-		"decline": func(s *p2pCallService) { _ = s.DeclineCall("rcv", "", "", "x") },
-		"timeout": func(s *p2pCallService) { s.timeoutRinging("x") },
+		"end":     func(s *P2PCallService) { _ = s.EndCall("caller", "", "", "x") },
+		"decline": func(s *P2PCallService) { _ = s.DeclineCall("rcv", "", "", "x") },
+		"timeout": func(s *P2PCallService) { s.timeoutRinging("x") },
 	}
 	for name, end := range ends {
 		svc, _ := activeCallService(time.Hour)
@@ -516,9 +493,9 @@ func TestReleaseReplacedApp(t *testing.T) {
 // A page back from suspension replays hang-ups it may have written into a dead socket. For a
 // call already over the server answers with its end, so the app can stop replaying.
 func TestReplayedTeardownOfAnEndedCallIsSettled(t *testing.T) {
-	for name, replay := range map[string]func(*p2pCallService) error{
-		"end":     func(s *p2pCallService) error { return s.EndCall("rcv", "", "rcv-dev", "gone") },
-		"decline": func(s *p2pCallService) error { return s.DeclineCall("rcv", "", "rcv-dev", "gone") },
+	for name, replay := range map[string]func(*P2PCallService) error{
+		"end":     func(s *P2PCallService) error { return s.EndCall("rcv", "", "rcv-dev", "gone") },
+		"decline": func(s *P2PCallService) error { return s.DeclineCall("rcv", "", "rcv-dev", "gone") },
 	} {
 		svc, hub := activeCallService(time.Hour)
 		if err := replay(svc); err == nil {
@@ -535,7 +512,7 @@ func TestReplayedTeardownOfAnEndedCallIsSettled(t *testing.T) {
 }
 
 // The caller cancelled in the instant the answer landed. Refusing the decline left the call up
-// with the caller gone and the receiver waiting on an offer for a minute.
+// with the caller gone and the receiver waiting alone in the room.
 func TestCallerCancellingAnAnsweredCallHangsUp(t *testing.T) {
 	svc, hub := activeCallService(time.Hour)
 
@@ -565,7 +542,7 @@ func TestReleaseReplacedApp_LeavesACallTheNewPageStillHolds(t *testing.T) {
 	}
 }
 
-func adoptableCall(t *testing.T) (*p2pCallService, *recordingHub) {
+func adoptableCall(t *testing.T) (*P2PCallService, *recordingHub) {
 	t.Helper()
 	svc, hub := activeCallService(time.Hour)
 	svc.userGetter = fakeUserGetter{}

@@ -151,10 +151,10 @@ type VoiceJoinCallback func(join VoiceJoin) (refused bool)
 // and leaveID this leave; all are empty for clients before ownership.
 type VoiceLeaveCallback func(userID, app, channelID, leaveID, joinID string)
 
-// VoiceStateUpdateCallback — user toggled mute/deafen/stream.
+// VoiceStateUpdateCallback — user changed local media state.
 // Nil pointers mean "no change" (partial update).
 // app is the sending app (Client.voiceApp): only the app holding the call may change it.
-type VoiceStateUpdateCallback func(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string)
+type VoiceStateUpdateCallback func(userID, app string, data VoiceStateUpdateRequestData)
 
 // PresenceManualUpdateCallback — user's visible presence changed (a pick, an auto-idle flip, or a
 // connection coming or going). status is what others see; prefStatus is the user's own pick, which only
@@ -186,9 +186,6 @@ type P2PCallDeclineCallback func(userID, instanceID, deviceID string, data P2PCa
 type P2PCallEndCallback func(userID, instanceID, deviceID, callID string)
 type P2PCallResumeCallback func(userID, sessionID, instanceID, callID string)
 type P2PCallAdoptCallback func(userID, sessionID, instanceID, deviceID string, data P2PCallAdoptData)
-
-// P2PSignalCallback — WebRTC signaling data relayed to the other peer.
-type P2PSignalCallback func(senderID, senderSessionID string, data P2PSignalData)
 
 // ChannelTypingCallback — typing indicator in a server channel.
 // Wired in main.go: only from someone who can post in the channel, to its online readers.
@@ -260,6 +257,8 @@ type Hub struct {
 	onUserFirstConnect      UserConnectionCallback
 	onUserFullyDisconnected UserDisconnectCallback
 	onSessionDisconnect     SessionDisconnectCallback
+	onAuthSessionRetag      func(userID, from, to string)
+	onAuthSessionsRevoked   func(string, func(string) bool)
 
 	// Voice callbacks — set in main.go
 	onVoiceJoin             VoiceJoinCallback
@@ -279,7 +278,6 @@ type Hub struct {
 	onP2PCallEnd      P2PCallEndCallback
 	onP2PCallResume   P2PCallResumeCallback
 	onP2PCallAdopt    P2PCallAdoptCallback
-	onP2PSignal       P2PSignalCallback
 
 	// Channel typing callback — set in main.go
 	onChannelTyping ChannelTypingCallback
@@ -1070,10 +1068,6 @@ func (h *Hub) OnP2PCallAdopt(cb P2PCallAdoptCallback) {
 	h.onP2PCallAdopt = cb
 }
 
-func (h *Hub) OnP2PSignal(cb P2PSignalCallback) {
-	h.onP2PSignal = cb
-}
-
 func (h *Hub) OnVoiceTyping(cb ChannelTypingCallback) {
 	h.onVoiceTyping = cb
 }
@@ -1092,14 +1086,18 @@ func (h *Hub) OnScreenShareWatch(cb ScreenShareWatchCallback) {
 
 // DisconnectUser forcefully closes all WS connections for a user (e.g. after ban).
 func (h *Hub) DisconnectUser(userID string) {
-	h.mu.RLock()
+	h.mu.Lock()
 	clients := make([]*Client, 0)
 	if userClients, ok := h.clients[userID]; ok {
 		for client := range userClients {
+			client.authRevoked = true
 			clients = append(clients, client)
 		}
 	}
-	h.mu.RUnlock()
+	h.mu.Unlock()
+	if h.onAuthSessionsRevoked != nil {
+		h.onAuthSessionsRevoked(userID, func(string) bool { return true })
+	}
 
 	for _, client := range clients {
 		h.unregister <- client
@@ -1111,21 +1109,37 @@ func (h *Hub) RevokeAuthSessions(userID string, authSessionIDs []string) {
 	for _, id := range authSessionIDs {
 		revoked[id] = true
 	}
-	h.revokeConnections(userID, func(c *Client) bool { return c.authSessionID != "" && revoked[c.authSessionID] })
+	h.revokeConnections(userID, func(sid string) bool { return sid != "" && revoked[sid] })
+}
+
+// OnAuthSessionRetag is wired before the hub starts.
+func (h *Hub) OnAuthSessionRetag(cb func(userID, from, to string)) {
+	h.onAuthSessionRetag = cb
 }
 
 func (h *Hub) RetagAuthSession(userID, from, to string) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	for client := range h.clients[userID] {
 		if client.authSessionID == from {
 			client.authSessionID = to
 		}
 	}
+	h.mu.Unlock()
+	// The call registry reads socket logins under its own lock. Never hold the
+	// hub lock here. Finish the transfer even if the owner is reconnecting.
+	if h.onAuthSessionRetag != nil {
+		h.onAuthSessionRetag(userID, from, to)
+	}
 }
 
 func (h *Hub) RevokeAuthSessionsExcept(userID string, keep ...string) {
-	h.revokeConnections(userID, func(c *Client) bool { return !slices.Contains(keep, c.authSessionID) })
+	h.revokeConnections(userID, func(sid string) bool { return !slices.Contains(keep, sid) })
+}
+
+// OnAuthSessionsRevoked is wired at startup. The predicate applies even to
+// sessions with no socket, including calls answered from a notification.
+func (h *Hub) OnAuthSessionsRevoked(cb func(string, func(string) bool)) {
+	h.onAuthSessionsRevoked = cb
 }
 
 // revokeConnections closes the matching connections, after OpSessionRevoked has had time to flush
@@ -1133,19 +1147,23 @@ func (h *Hub) RevokeAuthSessionsExcept(userID string, keep ...string) {
 // a token from before sessions were named, and it stays unnamed for its lifetime) may belong to the
 // very device asking, so it is closed silently — its reconnect presents a current token, and a
 // revoked one is refused there. The close is deferred, not waited for: the caller is an HTTP request.
-func (h *Hub) revokeConnections(userID string, match func(*Client) bool) {
+func (h *Hub) revokeConnections(userID string, match func(string) bool) {
 	// authSessionID is guarded by h.mu (RetagAuthSession writes it), so who gets told is decided here.
-	h.mu.RLock()
+	h.mu.Lock()
 	var targets, told []*Client
 	for client := range h.clients[userID] {
-		if match(client) {
+		if match(client.authSessionID) {
+			client.authRevoked = true
 			targets = append(targets, client)
 			if client.authSessionID != "" {
 				told = append(told, client)
 			}
 		}
 	}
-	h.mu.RUnlock()
+	h.mu.Unlock()
+	if h.onAuthSessionsRevoked != nil {
+		h.onAuthSessionsRevoked(userID, match)
+	}
 	if len(targets) == 0 {
 		return
 	}
@@ -1315,4 +1333,40 @@ func clientHasServer(client *Client, serverID string) bool {
 // OnSessionDisconnect sets the callback fired on every connection close.
 func (h *Hub) OnSessionDisconnect(cb SessionDisconnectCallback) {
 	h.onSessionDisconnect = cb
+}
+
+// CallAuthSession snapshots the signed login bound to the acting socket.
+func (h *Hub) CallAuthSession(userID, socketID string) string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients[userID] {
+		if c.sessionID == socketID && !c.authRevoked {
+			return c.authSessionID
+		}
+	}
+	return ""
+}
+
+// SendToSocket targets one connection. Ephemeral call sounds must not be
+// replayed to other devices or a replacement connection after a disconnect.
+func (h *Hub) SendToSocket(userID, socketID string, event Event) {
+	if socketID == "" {
+		return
+	}
+	event.Seq = h.seq.Add(1)
+	data, err := json.Marshal(event)
+	if err != nil {
+		log.Printf("[ws] failed to marshal socket event: %v", err)
+		return
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients[userID] {
+		if c.sessionID == socketID {
+			if !c.trySend(data) {
+				go func() { h.unregister <- c }()
+			}
+			return
+		}
+	}
 }

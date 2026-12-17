@@ -4,6 +4,7 @@
  * to the list. Pages, not popups: a popup anchored to a button at the screen's edge ran off it.
  */
 
+import { useRoomCameraStore } from "../../../stores/roomCameraStore";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import MobileBottomSheet from "../../shared/MobileBottomSheet";
@@ -14,16 +15,18 @@ import { VOICE_CONTROL_CLASSES, controlClass, type VoiceControlVariant } from ".
 
 type MoreControlProps = {
   variant: VoiceControlVariant;
+  nativeCall?: boolean;
 };
 
 type SheetView = "menu" | "input" | "output" | "quality" | "soundboard";
 
-function MoreControl({ variant }: MoreControlProps) {
+function MoreControl({ variant, nativeCall = false }: MoreControlProps) {
   const { t } = useTranslation("voice");
   const { t: tSb } = useTranslation("soundboard");
   const { t: tc } = useTranslation("common");
   const [sheet, setSheet] = useState<SheetView | null>(null);
   const [isDeviceListOpen, setIsDeviceListOpen] = useState(false);
+  const camera = useRoomCameraStore((s) => s.native ? s.controls : null);
   const classes = VOICE_CONTROL_CLASSES[variant];
 
   const closeSheet = () => setSheet(null);
@@ -83,30 +86,45 @@ function MoreControl({ variant }: MoreControlProps) {
           </div>
         ) : (
           <div className="mobile-bs-actions-list">
-            <button type="button" className="mobile-bs-action" onClick={() => openPage("input")}>
-              <span className="mobile-bs-action-icon">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 1a4 4 0 0 0-4 4v6a4 4 0 0 0 8 0V5a4 4 0 0 0-4-4zM6 10a1 1 0 0 0-2 0 8 8 0 0 0 7 7.9V21H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-3.1A8 8 0 0 0 20 10a1 1 0 1 0-2 0 6 6 0 0 1-12 0z" />
-                </svg>
-              </span>
-              {t("micOptions")}
-            </button>
-            <button type="button" className="mobile-bs-action" onClick={() => openPage("output")}>
-              <span className="mobile-bs-action-icon">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M3 12a9 9 0 0 1 18 0v5a4 4 0 0 1-4 4h-1a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h3v-1a7 7 0 0 0-14 0v1h3a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H7a4 4 0 0 1-4-4v-5z" />
-                </svg>
-              </span>
-              {t("outputOptions")}
-            </button>
-            <button type="button" className="mobile-bs-action" onClick={() => openPage("quality")}>
-              <span className="mobile-bs-action-icon">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M3 4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h6v2H7a1 1 0 1 0 0 2h10a1 1 0 1 0 0-2h-2v-2h6a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H3z" />
-                </svg>
-              </span>
-              {t("screenShareOptions")}
-            </button>
+            {camera?.on && (
+              <button type="button" className="mobile-bs-action" disabled={camera.busy}
+                onClick={() => { closeSheet(); camera.select(camera.deviceId === "front" ? "back" : "front"); }}>
+                <span className="mobile-bs-action-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                    <path d="M21 4v6h-6M3 20v-6h6M4 9a9 9 0 0 1 16-2l1 3M20 15a9 9 0 0 1-16 2l-1-3"/>
+                  </svg>
+                </span>
+                {tc("switchCamera")}
+              </button>
+            )}
+            {!nativeCall && (
+              <>
+                <button type="button" className="mobile-bs-action" onClick={() => openPage("input")}>
+                  <span className="mobile-bs-action-icon">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M12 1a4 4 0 0 0-4 4v6a4 4 0 0 0 8 0V5a4 4 0 0 0-4-4zM6 10a1 1 0 0 0-2 0 8 8 0 0 0 7 7.9V21H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-3.1A8 8 0 0 0 20 10a1 1 0 1 0-2 0 6 6 0 0 1-12 0z" />
+                    </svg>
+                  </span>
+                  {t("micOptions")}
+                </button>
+                <button type="button" className="mobile-bs-action" onClick={() => openPage("output")}>
+                  <span className="mobile-bs-action-icon">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M3 12a9 9 0 0 1 18 0v5a4 4 0 0 1-4 4h-1a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h3v-1a7 7 0 0 0-14 0v1h3a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H7a4 4 0 0 1-4-4v-5z" />
+                    </svg>
+                  </span>
+                  {t("outputOptions")}
+                </button>
+                <button type="button" className="mobile-bs-action" onClick={() => openPage("quality")}>
+                  <span className="mobile-bs-action-icon">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M3 4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h6v2H7a1 1 0 1 0 0 2h10a1 1 0 1 0 0-2h-2v-2h6a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H3z" />
+                    </svg>
+                  </span>
+                  {t("screenShareOptions")}
+                </button>
+              </>
+            )}
             <button type="button" className="mobile-bs-action" onClick={() => openPage("soundboard")}>
               <span className="mobile-bs-action-icon">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">

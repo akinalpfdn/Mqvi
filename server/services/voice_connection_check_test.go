@@ -28,12 +28,16 @@ func setSessionFlags(svc *voiceService, muted, deafened bool) {
 
 var (
 	tokenMicAllowed  = &livekit.ParticipantPermission{CanSubscribe: true, CanPublish: true}
-	tokenMicWithheld = &livekit.ParticipantPermission{CanSubscribe: true, CanPublish: true, CanPublishSources: serverMuteAllowedSources()}
+	tokenMicWithheld = &livekit.ParticipantPermission{CanSubscribe: true, CanPublish: true, CanPublishSources: channelPublishPermission(true, models.PermAll).CanPublishSources}
 )
 
 // knowSpeak puts userID's Speak in channelID in the ledger, as a fresh read would.
 func knowSpeak(svc *voiceService, userID, channelID string, canSpeak bool) {
-	svc.speaks.record("srv1", channelID, userID, canSpeak, svc.speaks.stamp("srv1", channelID, userID))
+	var perms models.Permission
+	if canSpeak {
+		perms = models.PermAll
+	}
+	svc.speaks.record("srv1", channelID, userID, perms, svc.speaks.stamp("srv1", channelID, userID))
 }
 
 func micAllowedBy(p *livekit.ParticipantPermission) bool {
@@ -504,7 +508,7 @@ func TestEnforce_ShouldNotLetAnOlderSpeakReadLandAfterANewerWrite(t *testing.T) 
 	svc := moveSvc(t, sfu)
 	roomA := fixedRoomName("srv1", "ch-a")
 	sfu.hold(roomA, "moved", nil, tokenMicAllowed)
-	older := speakBasis("srv1", true, svc.speaks.stamp("srv1", "ch-a", "moved")) // the server-wide loop's read
+	older := speakBasis("srv1", models.PermAll, svc.speaks.stamp("srv1", "ch-a", "moved")) // the server-wide loop's read
 
 	noSpeak(svc)
 	svc.EnforceChannelVoicePermissions("ch-a") // the channel's change, written at once
@@ -512,5 +516,22 @@ func TestEnforce_ShouldNotLetAnOlderSpeakReadLandAfterANewerWrite(t *testing.T) 
 
 	if p := sfu.heldBy(roomA, "moved").GetPermission(); p.GetCanPublish() {
 		t.Fatalf("permission %v: the older read gave the speaking right back", p)
+	}
+}
+
+func TestChannelVideoRevocationPreservesOtherSources(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	room := fixedRoomName("srv1", "ch-a")
+	sfu.hold(room, "moved", nil, tokenMicAllowed)
+	old := speakBasis("srv1", models.PermAll, svc.speaks.stamp("srv1", "ch-a", "moved"))
+	svc.permResolver.(*testutil.MockChannelPermResolver).ResolveChannelPermissionsFn = func(context.Context, string, string) (models.Permission, error) {
+		return models.PermViewChannel | models.PermConnectVoice | models.PermSpeak, nil
+	}
+	svc.EnforceChannelVoicePermissions("ch-a")
+	svc.participants.SyncAllWait(t.Context(), []participantRef{{serverID: "srv1", channelID: "ch-a", identity: "moved", basis: &old}})
+	p := sfu.heldBy(room, "moved").GetPermission()
+	if !micAllowedBy(p) || !allowsSource(p, livekit.TrackSource_SCREEN_SHARE) || allowsSource(p, livekit.TrackSource_CAMERA) {
+		t.Fatalf("unexpected sources after revocation: %v", p)
 	}
 }

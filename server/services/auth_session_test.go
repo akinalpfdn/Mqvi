@@ -16,6 +16,7 @@ import (
 	"github.com/akinalp/mqvi/repository"
 	"github.com/akinalp/mqvi/testutil"
 	"github.com/akinalp/mqvi/testutil/dbtest"
+	"github.com/akinalp/mqvi/ws"
 )
 
 // Rotation is decided by what the sessions row holds, so these run against the real schema and
@@ -326,5 +327,45 @@ func TestLogout_ShouldSucceedWhenTheTokenIsUnknown(t *testing.T) {
 
 	if err := h.svc.Logout(context.Background(), "nope.nope"); err != nil {
 		t.Fatalf("logout: %v", err)
+	}
+}
+
+func TestSessionDeletionRetiresOnlyTheOwningCall(t *testing.T) {
+	for _, action := range []string{"logout", "revoke", "revoke others"} {
+		t.Run(action, func(t *testing.T) {
+			h := newSessionHarness(t)
+			owner, current, other := h.signIn(), h.signIn(), h.signIn()
+			ownerID, _ := sessionIDOf(owner.RefreshToken)
+			currentID, _ := sessionIDOf(current.RefreshToken)
+			otherID, _ := sessionIDOf(other.RefreshToken)
+			hub := ws.NewHub()
+			h.svc.(*authService).hub = hub
+			devices := NewSessionService(repository.NewSQLiteSessionRepo(h.db), hub)
+			s, _ := mediaFixture()
+			c := s.activeCalls["x"]
+			delete(s.userCalls, c.CallerID)
+			c.CallerID, c.CallerAuthSessionID = h.uid, ownerID
+			s.userCalls[h.uid] = c.ID
+			hub.OnAuthSessionsRevoked(s.RevokeCallSessions)
+			ctx := t.Context()
+			if err := devices.Revoke(ctx, h.uid, currentID, otherID); err != nil {
+				t.Fatal(err)
+			}
+			if !callExists(s, c.ID) {
+				t.Fatal("sibling logout ended call")
+			}
+			var err error
+			switch action {
+			case "logout":
+				err = h.svc.Logout(ctx, owner.RefreshToken)
+			case "revoke":
+				err = devices.Revoke(ctx, h.uid, currentID, ownerID)
+			case "revoke others":
+				_, err = devices.RevokeOthers(ctx, h.uid, currentID)
+			}
+			if err != nil || callExists(s, c.ID) || h.sessionCount() != 1 {
+				t.Fatalf("socketless owner was not retired: %v", err)
+			}
+		})
 	}
 }

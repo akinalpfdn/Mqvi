@@ -27,7 +27,7 @@ import {
   WS_HEARTBEAT_MAX_MISS,
   WS_MAX_RECONNECT_ATTEMPTS,
 } from "../utils/constants";
-import { claimsNativeMediaSocket } from "../native/nativeP2PCall";
+import { claimsNativeMediaSocket } from "../native/callRoom";
 import type { WSMessage, UserStatus, VoiceJoinIntent } from "../types";
 import { sendVoiceJoin as sendVoiceJoinVia, sendVoiceSwitchLeave } from "../stores/shared/voiceJoin";
 import { handleChannelEvent } from "./ws/channelEventHandlers";

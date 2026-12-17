@@ -33,7 +33,7 @@ type UsePushToTalkParams = {
 export function usePushToTalk({ setMicEnabled }: UsePushToTalkParams): void {
   const inputMode = useVoiceStore(effectiveInputMode);
   const pttKey = useVoiceStore((s) => s.pttKey);
-  const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
+  const room = useVoiceStore((s) => s.voiceTarget ?? s.currentVoiceChannelId);
 
   // Ref — no re-render needed, side-effect only
   const isPressedRef = useRef(false);
@@ -41,7 +41,7 @@ export function usePushToTalk({ setMicEnabled }: UsePushToTalkParams): void {
   // ─── Electron: global PTT via uIOhook IPC ───
   useEffect(() => {
     if (!isElectron()) return;
-    if (inputMode !== "push_to_talk" || !currentVoiceChannelId) return;
+    if (inputMode !== "push_to_talk" || !room) return;
 
     const api = window.electronAPI!;
 
@@ -80,13 +80,13 @@ export function usePushToTalk({ setMicEnabled }: UsePushToTalkParams): void {
         setMicEnabled(false);
       }
     };
-  }, [inputMode, pttKey, currentVoiceChannelId, setMicEnabled]);
+  }, [inputMode, pttKey, room, setMicEnabled]);
 
   // ─── Document-level keydown/keyup (focus required) ───
   // Runs in Electron too: covers the focused case the native hook misses.
   // Mouse bindings are handled solely by the native path above.
   useEffect(() => {
-    if (inputMode !== "push_to_talk" || !currentVoiceChannelId) return;
+    if (inputMode !== "push_to_talk" || !room) return;
     if (isMouseBinding(pttKey)) return;
 
     function isTextInput(el: Element | null): boolean {
@@ -140,5 +140,5 @@ export function usePushToTalk({ setMicEnabled }: UsePushToTalkParams): void {
         setMicEnabled(false);
       }
     };
-  }, [inputMode, pttKey, currentVoiceChannelId, setMicEnabled]);
+  }, [inputMode, pttKey, room, setMicEnabled]);
 }

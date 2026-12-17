@@ -24,7 +24,8 @@ type Draft = {
 export type MobileRoot = "chats" | "servers" | "friends" | "settings";
 
 type MobileState = {
-  root: MobileRoot;
+  /** Unset until the phone layout restores the preference or a link selects a destination. */
+  root: MobileRoot | null;
   /** In-memory only. Reset with the rest of the account on sign-out. */
   drafts: Record<string, Draft>;
   updateDraft: (key: string, change: (current: Draft) => Draft) => void;
@@ -42,7 +43,7 @@ type MobileState = {
 };
 
 export const useMobileStore = create<MobileState>((set) => ({
-  root: "chats",
+  root: null,
   drafts: {},
   updateDraft: (key, change) => set((state) => {
     const next = change(state.drafts[key] ?? { identity: Symbol(), text: "", reply: null, mentions: [] });

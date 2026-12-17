@@ -1,0 +1,110 @@
+package net.mqvi.app.voice
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.util.UUID
+
+/** The push never chooses the host. Only a successful local registration binds the server. */
+internal class RingAction private constructor(val id: String, private val registration: String, private val key: String) {
+    data class Answer(val owner: VoiceHost.Owner, val url: String, val token: String)
+
+    fun intent(context: Context, answer: Boolean, video: Boolean = false): PendingIntent {
+        val target = if (answer) AnswerCallActivity::class.java else VoiceActionReceiver::class.java
+        val command = Intent(context, target).apply {
+            action = when {
+                !answer -> DECLINE
+                video -> ANSWER_VIDEO
+                else -> ANSWER
+            }
+            data = Uri.fromParts("mqvi-call", id, null)
+            putExtra("registration",registration)
+            putExtra("key",key)
+        }
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        // Android requires the notification tap itself to launch the UI.
+        if (answer) {
+            command.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return PendingIntent.getActivity(context, 0, command, flags)
+        }
+        return PendingIntent.getBroadcast(context, 0, command, flags)
+    }
+
+    suspend fun respond(context: Context, answer: Boolean): Answer? = withContext(Dispatchers.IO) {
+        val server = server(context,registration) ?: return@withContext null
+        val operation = if (answer) "answer" else "decline"
+        try {
+            val request = URL("$server/api/calls/$id/notification/$operation").openConnection() as HttpURLConnection
+            try {
+                request.instanceFollowRedirects = false
+                request.connectTimeout = 3000
+                request.readTimeout = if (answer) 12000 else 4500
+                request.requestMethod = "POST"
+                request.doOutput = true
+                request.setRequestProperty("Content-Type","application/json")
+                request.outputStream.use { it.write(JSONObject().put("key",key).toString().toByteArray()) }
+                if (request.responseCode != 200 || !answer) return@withContext null
+                val body = request.inputStream.bufferedReader().use { JSONObject(it.readText()).getJSONObject("data") }
+                val grant = Answer(VoiceHost.Owner(id,body.getString("instance_id"),server,false,
+                    body.getString("end_key"),body.getLong("keep_alive_ms"),true),body.getString("url"),body.getString("token"))
+                if (body.getBoolean("e2ee_enabled") || server(context,registration) != server) {
+                    net.mqvi.app.call.CallKeyRequest.post(server,id,"hangup",grant.owner.endKey!!,3000)
+                    return@withContext null
+                }
+                grant
+            } finally {
+                request.disconnect()
+            }
+        } catch (_: Exception) { null }
+    }
+
+    companion object {
+        const val ANSWER = "net.mqvi.app.ANSWER"
+        const val ANSWER_VIDEO = "net.mqvi.app.ANSWER_VIDEO"
+        const val DECLINE = "net.mqvi.app.DECLINE"
+        const val END = "net.mqvi.app.END"
+        private const val PREFS = "voice-rings"
+
+        // Keep the original server string for exact owner checks when the page adopts a call.
+        fun isValidServer(server: String): Boolean {
+            val uri = runCatching { URI(server) }.getOrNull() ?: return false
+            return uri.scheme.equals("https", ignoreCase = true) && uri.host != null && uri.rawUserInfo == null &&
+                uri.query == null && uri.fragment == null
+        }
+
+        fun bind(context: Context, server: String?, id: String?) {
+            val edit = context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().clear()
+            if (!server.isNullOrBlank() && !id.isNullOrBlank()) {
+                require(isValidServer(server))
+                edit.putString("id",id).putString("server",server.trimEnd('/'))
+            }
+            edit.apply()
+        }
+
+        private fun server(context: Context, id: String): String? {
+            val prefs = context.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
+            return prefs.getString("server",null)?.takeIf { prefs.getString("id",null) == id }
+        }
+
+        fun matches(id: String, registration: String, key: String, server: String?): Boolean =
+            server != null && registration.isNotBlank() && key.length == 64 &&
+                key.all { it in 'a'..'f' || it in '0'..'9' } &&
+                runCatching { UUID.fromString(id).toString() }.getOrNull() == id
+
+        fun read(context: Context, id: String?, registration: String?, key: String?): RingAction? {
+            if (id == null || registration.isNullOrBlank() || key == null ||
+                !matches(id, registration, key, server(context, registration))) return null
+            return RingAction(id, registration, key)
+        }
+
+        fun read(context: Context, intent: Intent) = read(context,intent.data?.schemeSpecificPart,
+            intent.getStringExtra("registration"),intent.getStringExtra("key"))
+    }
+}

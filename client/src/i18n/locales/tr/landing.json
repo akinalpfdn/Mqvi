@@ -40,7 +40,7 @@
   "f2_title": "Ekran Paylaşımı",
   "f2_desc": "Sesli kanallarda ekranını paylaş. Sunumlar, birlikte kodlama veya içerik izleme için ideal.",
   "f3_title": "Uçtan Uca Şifreleme",
-  "f3_desc": "Mesajlar, dosyalar ve aramalar şifrelenir — sadece sen ve alıcın okuyabilir. Sunucu bile erişemez.",
+  "f3_desc": "Özel sohbette uçtan uca şifrelemeyi açtığında o sohbette gönderdiğin mesajlar ve dosyalar korunur.",
   "f4_title": "Kayıt Derdi Yok",
   "f4_desc": "E-posta, telefon veya kimlik doğrulama gerekmiyor. Kullanıcı adı seç ve başla.",
   "f5_title": "Roller & İzinler",
@@ -48,7 +48,7 @@
   "f6_title": "Self-Host Hazır",
   "f6_desc": "Tek komutla kendi sunucunu kur. Verin kendi donanımında kalır. Docker gerekmiyor.",
   "f7_title": "Direkt Mesajlar",
-  "f7_desc": "Arkadaşlarınla özel sohbetler. Arkadaş ekle, DM gönder, özel arama yap — hepsi şifreli.",
+  "f7_desc": "Arkadaş ekle, özel mesaj gönder, bire bir sesli ve görüntülü görüşmeler yap.",
   "f8_title": "Açık Kaynak",
   "f8_desc": "Her satır kod herkesin görebileceği şekilde açık. Denetle, katkıda bulun veya forkla. Tam şeffaflık.",
   "f9_title": "Hafif",
@@ -125,7 +125,7 @@
   "faq_a2": "Gizliliğe öncelik veren açık kaynaklı bir iletişim platformu. Mesajlaşma, sesli ve görüntülü aramalar, ekran paylaşımı — hepsi tek yerde.",
 
   "faq_q3": "Verilerim güvende mi?",
-  "faq_a3": "Mesajlar ve aramalar için uçtan uca şifreleme, analitik veya takipçi yok, kaynak kodu tamamen açık ve herkes tarafından denetlenebilir.",
+  "faq_a3": "Özel sohbetlerde mesajlar ve dosyalar için uçtan uca şifrelemeyi açabilirsin. Sesli ve görüntülü görüşmeler LiveKit üzerinden iletilir ve uçtan uca şifrelenmez. Mqvi analiz veya takip araçları kullanmaz. Kaynak kodunu herkes inceleyebilir.",
 
   "faq_q4": "Hangi platformlarda çalışıyor?",
   "faq_a4": "Web, Windows, macOS ve Linux. Mobil uygulamalar şu anda geliştirme aşamasında.",

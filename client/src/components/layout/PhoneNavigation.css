@@ -282,7 +282,6 @@
   min-height: var(--mobile-touch-target);
 }
 .phone-layout .vcb-floating .vcb-inner { padding-inline: 6px; }
-.phone-layout .p2p-duration { font-variant-numeric: tabular-nums; color: var(--t1); }
 @media (prefers-reduced-motion: reduce) {
   .phone-layout .vr-mobile-chat { animation: none; }
 }

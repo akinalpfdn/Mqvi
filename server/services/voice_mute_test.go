@@ -3,6 +3,8 @@ package services
 import (
 	"testing"
 
+	"github.com/akinalp/mqvi/models"
+
 	livekit "github.com/livekit/protocol/livekit"
 )
 
@@ -16,10 +18,10 @@ func containsSource(sources []livekit.TrackSource, target livekit.TrackSource) b
 }
 
 // S4 (Phase 45): server-mute is enforced at the SFU by revoking only the microphone
-// publish source. buildServerMutePermission is the pure core of that enforcement.
+// publish source. channelPublishPermission is the pure core of that enforcement.
 func TestBuildServerMutePermission(t *testing.T) {
 	// Muted speaker: mic excluded, other sources still publishable, subscribe stays on.
-	p := buildServerMutePermission(true, true)
+	p := channelPublishPermission(true, models.PermAll)
 	if !p.CanSubscribe {
 		t.Error("subscribe must stay enabled (server-deafen is client-side, not SFU-enforced)")
 	}
@@ -36,10 +38,10 @@ func TestBuildServerMutePermission(t *testing.T) {
 		t.Error("screen share must stay publishable while server-muted (audio-only mute)")
 	}
 
-	// Unmuted speaker: source restriction cleared → all sources allowed again.
-	p = buildServerMutePermission(false, true)
-	if len(p.CanPublishSources) != 0 {
-		t.Error("unmute must clear the source allow-list")
+	// Unmuted speaker: restore microphone without changing other grants.
+	p = channelPublishPermission(false, models.PermAll)
+	if !micAllowedBy(p) || !allowsSource(p, livekit.TrackSource_CAMERA) {
+		t.Error("unmute must restore the microphone and preserve video")
 	}
 	if !p.CanPublish {
 		t.Error("an unmuted speaker can publish")
@@ -47,7 +49,7 @@ func TestBuildServerMutePermission(t *testing.T) {
 
 	// Muted non-speaker: no publish at all, and NO source allow-list (which would
 	// otherwise supersede CanPublish and grant camera/screen share — an escalation).
-	p = buildServerMutePermission(true, false)
+	p = channelPublishPermission(true, 0)
 	if p.CanPublish {
 		t.Error("a non-speaker must not be granted publish")
 	}
@@ -56,7 +58,7 @@ func TestBuildServerMutePermission(t *testing.T) {
 	}
 
 	// Unmuted non-speaker: still cannot publish.
-	p = buildServerMutePermission(false, false)
+	p = channelPublishPermission(false, 0)
 	if p.CanPublish {
 		t.Error("a non-speaker must not be granted publish on unmute")
 	}

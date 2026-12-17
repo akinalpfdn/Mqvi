@@ -1,6 +1,6 @@
 # Voice & video calls
 
-Call a friend directly — no server or channel needed.
+Call a friend without joining a voice channel.
 
 ## Start a call
 
@@ -22,4 +22,4 @@ When you both have your camera on, **tap the small floating self-view** to swap 
 
 ## Behind the scenes
 
-Calls connect **directly between you and your friend** (peer-to-peer) for the best quality. If a direct connection isn't possible, they fall back to a relay so the call still goes through — and recover on their own after a brief network blip.
+DM calls use **LiveKit** for audio, video and screen sharing. If your network briefly drops, the app tries to reconnect automatically.

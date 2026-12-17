@@ -53,7 +53,8 @@ type Handlers struct {
 	Storage           *handlers.StorageHandler
 	LiveKitWebhook    *handlers.LiveKitWebhookHandler
 	VoiceMessage      *handlers.VoiceMessageHandler
-	ICEServer         *handlers.ICEServerHandler
+	CallMedia         *handlers.CallMediaHandler
+	CallNotification  *handlers.CallNotificationHandler
 	P2PHangup         *handlers.P2PHangupHandler
 	P2PAlive          *handlers.P2PAliveHandler
 	PushToken         *handlers.PushTokenHandler
@@ -109,11 +110,12 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		DownloadPrompt:    handlers.NewDownloadPromptHandler(repos.User),
 		Guide:             handlers.NewGuideHandler(svcs.Guide),
 		Feedback:          handlers.NewFeedbackHandler(svcs.Feedback, svcs.FeedbackUpload, svcs.Storage, svcs.SettingsBadge, cfg.Upload.MaxSize, limiters.Feedback, svcs.AppLog, urlSigner),
-		Soundboard:        handlers.NewSoundboardHandler(svcs.Soundboard, svcs.Storage, cfg.Upload.MaxSize, urlSigner),
+		Soundboard:        handlers.NewSoundboardHandler(svcs.Soundboard, svcs.Storage, cfg.Upload.MaxSize, urlSigner, limiters.CallSound),
 		Storage:           handlers.NewStorageHandler(svcs.Storage),
 		LiveKitWebhook:    handlers.NewLiveKitWebhookHandler(repos.LiveKit, encryptionKey, svcs.AppLog, svcs.Voice, svcs.Voice),
 		VoiceMessage:      handlers.NewVoiceMessageHandler(svcs.VoiceMessage, svcs.UploadPipeline, limiters.Message, cfg.Upload.MaxSize),
-		ICEServer:         handlers.NewICEServerHandler(svcs.TURN, svcs.P2PCall, limiters.ICE),
+		CallNotification:  handlers.NewCallNotificationHandler(svcs.P2PCall, limiters.AliveIP),
+		CallMedia:         handlers.NewCallMediaHandler(svcs.P2PCall, limiters.CallMedia),
 		P2PHangup:         handlers.NewP2PHangupHandler(svcs.P2PCall, limiters.Hangup),
 		P2PAlive:          handlers.NewP2PAliveHandler(svcs.P2PCall, limiters.AliveIP),
 		PushToken:         handlers.NewPushTokenHandler(svcs.PushToken),

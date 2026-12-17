@@ -110,34 +110,26 @@ func (s *voiceService) publishVoiceModeration(ctx context.Context, serverID, cha
 	s.emitStateUpdateLocked(state)
 }
 
-// buildServerMutePermission returns the LiveKit participant permission for a server-mute
-// state change. Server-mute revokes only the MICROPHONE publish source — camera and screen
-// share stay publishable (Discord-style: mute is audio-only). Gated on canSpeak so muting
-// never grants publish to a user who couldn't publish. Subscribe stays enabled; server-
-// deafen is client-side, not SFU-enforced.
-// serverMuteAllowedSources is every publishable source EXCEPT microphone — the allow-list
-// applied to a server-muted user (audio-only mute; camera + screen share stay publishable).
-// Shared by the live SFU enforcement (buildServerMutePermission) and the token baking in
-// GenerateToken so both stay in lockstep.
-func serverMuteAllowedSources() []livekit.TrackSource {
-	return []livekit.TrackSource{
-		livekit.TrackSource_CAMERA,
-		livekit.TrackSource_SCREEN_SHARE,
-		livekit.TrackSource_SCREEN_SHARE_AUDIO,
+// channelPublishPermission is shared by token minting and live updates.
+// Speak still gates screen sharing. Video is independent and server mute
+// only suppresses the microphone. An empty source list with CanPublish=true
+// would accidentally grant all sources. Only the server may send channel
+// data, as a move handover can redirect a native participant to another room.
+func channelPublishPermission(muted bool, perms models.Permission) *livekit.ParticipantPermission {
+	var sources []livekit.TrackSource
+	if perms.Has(models.PermSpeak) {
+		if !muted {
+			sources = append(sources, livekit.TrackSource_MICROPHONE)
+		}
+		sources = append(sources, screenShareSources()...)
 	}
-}
-
-func buildServerMutePermission(muted, canSpeak bool) *livekit.ParticipantPermission {
-	perm := &livekit.ParticipantPermission{
-		CanSubscribe:   true,
-		CanPublish:     canSpeak,
-		CanPublishData: false, // as the channel token: only the server sends data (move hand-over)
+	if perms.Has(models.PermVideo) {
+		sources = append(sources, livekit.TrackSource_CAMERA)
 	}
-	// CanPublishSources supersedes CanPublish: allow every source EXCEPT microphone.
-	if muted && canSpeak {
-		perm.CanPublishSources = serverMuteAllowedSources()
+	return &livekit.ParticipantPermission{
+		CanSubscribe: true, CanPublish: len(sources) > 0,
+		CanPublishSources: sources, CanPublishData: false,
 	}
-	return perm
 }
 
 // serverDeafenedAttribute marks a participant the server keeps deafened (voice_moderation). Only the server
@@ -255,6 +247,7 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 	// re-assert that changes nothing: a share carried over would stay "live" with no track.
 	s.leaveSharesLocked(state, sourceServerID, sourceChannelID)
 	state.IsStreaming = false
+	state.IsCameraOn = false
 	state.ShareQuality = ""
 
 	state.ChannelID = targetChannelID
@@ -300,6 +293,7 @@ func (s *voiceService) MoveUser(ctx context.Context, moverUserID, targetUserID, 
 			IsMuted:          state.IsMuted,
 			IsDeafened:       state.IsDeafened,
 			IsStreaming:      state.IsStreaming,
+			IsCameraOn:       state.IsCameraOn,
 			ShareQuality:     state.ShareQuality,
 			IsServerMuted:    state.IsServerMuted,
 			IsServerDeafened: state.IsServerDeafened,

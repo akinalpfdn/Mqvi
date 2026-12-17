@@ -1,14 +1,4 @@
-/**
- * useP2PCall — P2P call lifecycle management hook.
- *
- * Singleton — must be mounted in AppLayout (like useWebSocket).
- * Responsibilities:
- * 1. Start WebRTC when call is accepted
- * 2. Manage voice channel conflict (leave voice when P2P starts)
- * 3. Open/close P2P UI tab
- * 4. Incoming call timeout (30s auto-decline)
- * 5. Caller/receiver role routing
- */
+/** Manage the DM call tab, room admission and ring timeout once per app. */
 
 import { useEffect, useRef } from "react";
 import i18n from "i18next";
@@ -33,7 +23,7 @@ export function useP2PCall() {
   const outgoingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevActiveCallRef = useRef<string | null>(null);
 
-  // ─── Effect: Start WebRTC when call transitions to active ───
+  // Join the room when a ringing call becomes active.
   useEffect(() => {
     const unsubscribe = useP2PCallStore.subscribe((state, prev) => {
       const userId = useAuthStore.getState().user?.id;
@@ -41,10 +31,10 @@ export function useP2PCall() {
 
       if (
         state.activeCall?.status === "active" &&
-        prev.activeCall?.status === "ringing"
+        prev.activeCall?.status === "ringing" &&
+        !state._adopted?.instanceId
       ) {
-        // startWebRTC leaves channel voice itself: the audio session cannot be shared.
-        state.startWebRTC(state.activeCall.caller_id === userId);
+        void state.joinCallRoom();
       }
     });
 

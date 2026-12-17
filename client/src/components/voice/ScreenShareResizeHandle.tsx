@@ -1,5 +1,5 @@
 /**
- * ScreenShareResizeHandle — Draggable divider between two screen share panels.
+ * Draggable divider between two shares or cameras.
  *
  * Uses Pointer Events API with pointer capture so fast drags don't lose the handle.
  * Reports pixel deltas to parent which converts them to percentages.
@@ -11,17 +11,19 @@ type ScreenShareResizeHandleProps = {
   direction: "vertical" | "horizontal";
   /** Called during drag with pixel delta */
   onResize: (delta: number) => void;
+  onReset?: () => void;
 };
 
-function ScreenShareResizeHandle({ direction, onResize }: ScreenShareResizeHandleProps) {
+function ScreenShareResizeHandle({ direction, onResize, onReset }: ScreenShareResizeHandleProps) {
   // Refs instead of state to avoid re-renders on every mouse move
   const lastPosRef = useRef(0);
-  const isDraggingRef = useRef(false);
+  const pointer = useRef<number | null>(null);
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || pointer.current !== null) return;
       e.currentTarget.setPointerCapture(e.pointerId);
-      isDraggingRef.current = true;
+      pointer.current = e.pointerId;
       lastPosRef.current = direction === "vertical" ? e.clientY : e.clientX;
       e.preventDefault();
     },
@@ -30,7 +32,7 @@ function ScreenShareResizeHandle({ direction, onResize }: ScreenShareResizeHandl
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!isDraggingRef.current) return;
+      if (pointer.current !== e.pointerId) return;
 
       const currentPos = direction === "vertical" ? e.clientY : e.clientX;
       const delta = currentPos - lastPosRef.current;
@@ -45,8 +47,7 @@ function ScreenShareResizeHandle({ direction, onResize }: ScreenShareResizeHandl
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      isDraggingRef.current = false;
-      e.currentTarget.releasePointerCapture(e.pointerId);
+      if (pointer.current === e.pointerId) pointer.current = null;
     },
     []
   );
@@ -59,6 +60,9 @@ function ScreenShareResizeHandle({ direction, onResize }: ScreenShareResizeHandl
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onLostPointerCapture={handlePointerUp}
+      onDoubleClick={onReset}
       style={{ touchAction: "none" }}
     >
       <div className="screen-share-resize-line" />

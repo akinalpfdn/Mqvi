@@ -9,7 +9,9 @@ export function useShareWatchGrace(): ReturnType<typeof createShareWatchGrace> {
   const [grace] = useState(() =>
     createShareWatchGrace({
       isStillSharing: (userId) => {
-        const { currentVoiceChannelId, voiceStates } = useVoiceStore.getState();
+        const { currentVoiceChannelId, voiceStates, voiceTarget } = useVoiceStore.getState();
+        // Calls have no channel presence. Allow a brief republish at a new quality.
+        if (voiceTarget?.kind === "call") return true;
         if (!currentVoiceChannelId) return false;
         return (voiceStates[currentVoiceChannelId] ?? []).some((s) => s.user_id === userId && s.is_streaming);
       },

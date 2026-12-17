@@ -18,5 +18,5 @@ func leaveWithoutApp(svc VoiceService, userID string) error {
 }
 
 func updateWithoutApp(svc VoiceService, userID string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) error {
-	return svc.UpdateStateFrom(userID, "", isMuted, isDeafened, isStreaming, shareQuality)
+	return svc.UpdateStateFrom(userID, "", ws.VoiceStateUpdateRequestData{IsMuted: isMuted, IsDeafened: isDeafened, IsStreaming: isStreaming, ShareQuality: shareQuality})
 }

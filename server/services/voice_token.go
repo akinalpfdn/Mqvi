@@ -84,6 +84,10 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 	// Before the token is handed out, so before the connect it is for: a running move courier must not
 	// mistake the user's own new call for its engine (voice_move_courier.go).
 	s.mu.Lock()
+	if s.dmCalls[userID] != "" {
+		s.mu.Unlock()
+		return nil, ErrVoiceJoinRefused
+	}
 	s.noteOwnJoinLocked(userID)
 	s.mu.Unlock()
 	return resp, nil
@@ -98,7 +102,7 @@ func (s *voiceService) resolveTokenPermissions(ctx context.Context, serverID, us
 	if err != nil {
 		return 0, permissionStamp{}, fmt.Errorf("resolve %s in %s: %w", userID, channelID, err)
 	}
-	s.speaks.record(serverID, channelID, userID, perms.Has(models.PermSpeak), stamp)
+	s.speaks.record(serverID, channelID, userID, perms, stamp)
 	return perms, stamp, nil
 }
 
@@ -133,7 +137,9 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 	// runs every five seconds; a tick landing in between saw a channel with no participants and
 	// nobody connecting, and released a binding whose token had already gone out. Reaching here
 	// without voice access means the user was moved here (a force-move grant or a move hand-over).
-	s.markPendingJoin(channelID, userID, !mayEnterVoice(effectivePerms), &joinToken{moderation: moderation, stamp: stamp})
+	if !s.markPendingJoin(channelID, userID, !mayEnterVoice(effectivePerms), &joinToken{moderation: moderation, stamp: stamp}) {
+		return nil, ErrVoiceJoinRefused
+	}
 
 	// Only now. Resolving claims the channel's LiveKit instance on first use — an actual write, to
 	// memory and to channel_voice_bindings — and it used to run before any of the checks above. A
@@ -148,28 +154,23 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 		return nil, err
 	}
 
-	canPublish := effectivePerms.Has(models.PermSpeak)
-	canSubscribe := true
-	// Only the server sends data in a channel room (the move hand-over); a member able to send one could
-	// point a moved user's native engine at a room of its choosing.
-	canPublishData := false
+	publish := channelPublishPermission(moderation.ServerMuted, effectivePerms)
 
+	if s.explicitPlatformRooms && room.platformManaged {
+		if err := createPlatformRoom(ctx, room, roomName); err != nil {
+			return nil, err
+		}
+	}
 	at := auth.NewAccessToken(room.APIKey, room.APISecret)
 
 	grant := &auth.VideoGrant{
 		RoomJoin:       true,
 		Room:           roomName,
-		CanPublish:     &canPublish,
-		CanSubscribe:   &canSubscribe,
-		CanPublishData: &canPublishData,
+		CanPublish:     &publish.CanPublish,
+		CanSubscribe:   &publish.CanSubscribe,
+		CanPublishData: &publish.CanPublishData,
 	}
-
-	// A server-muted member's token leaves out the microphone (same allow-list as the live SFU
-	// enforcement in applyVoiceModeration). The flag is the member's in this server, stored until a
-	// moderator lifts it, so the session and every client show the same mute in any of its channels.
-	if canPublish && moderation.ServerMuted {
-		grant.SetCanPublishSources(serverMuteAllowedSources())
-	}
+	grant.SetCanPublishSources(publish.CanPublishSources)
 
 	participantName := username
 	if displayName != "" {
@@ -212,6 +213,12 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 		return nil, err
 	}
 
+	s.mu.RLock()
+	busy := s.dmCalls[userID] != ""
+	s.mu.RUnlock()
+	if busy {
+		return nil, ErrVoiceJoinRefused
+	}
 	return &models.VoiceTokenResponse{
 		Token:          token,
 		URL:            room.URL,
@@ -348,7 +355,7 @@ func (s *voiceService) GenerateScreenShareToken(ctx context.Context, userID, use
 		return nil, fmt.Errorf("%w: must be in the voice channel to screen share", pkg.ErrBadRequest)
 	}
 
-	// Same publish gate as the main voice token (canPublish = Speak). Stream is not checked: the
+	// Same screen-share gate as the main voice token (Speak). Stream is not checked: the
 	// everyone role does not carry it and the browser share path does not enforce it either.
 	perms, err := s.permResolver.ResolveChannelPermissions(ctx, userID, channelID)
 	if err != nil {
@@ -428,6 +435,12 @@ func (s *voiceService) GenerateScreenShareToken(ctx context.Context, userID, use
 		return nil, fmt.Errorf("failed to create E2EE passphrase: %w", err)
 	}
 
+	s.mu.RLock()
+	busy := s.dmCalls[userID] != ""
+	s.mu.RUnlock()
+	if busy {
+		return nil, ErrVoiceJoinRefused
+	}
 	return &models.VoiceTokenResponse{
 		Token:          token,
 		URL:            room.URL,

@@ -43,7 +43,7 @@ func (r *sqlitePushTokenRepo) Upsert(ctx context.Context, t *models.PushToken) e
 
 func (r *sqlitePushTokenRepo) ListByUser(ctx context.Context, userID string) ([]models.PushToken, error) {
 	query := `
-		SELECT id, user_id, token, platform, token_type, device_label, device_id, created_at, last_seen_at
+		SELECT id, user_id, token, platform, token_type, device_label, device_id, session_id, created_at, last_seen_at
 		FROM push_tokens
 		WHERE user_id = ?
 		ORDER BY last_seen_at DESC`
@@ -57,7 +57,7 @@ func (r *sqlitePushTokenRepo) ListByUser(ctx context.Context, userID string) ([]
 	var tokens []models.PushToken
 	for rows.Next() {
 		var t models.PushToken
-		if err := rows.Scan(&t.ID, &t.UserID, &t.Token, &t.Platform, &t.TokenType, &t.DeviceLabel, &t.DeviceID, &t.CreatedAt, &t.LastSeenAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.UserID, &t.Token, &t.Platform, &t.TokenType, &t.DeviceLabel, &t.DeviceID, &t.SessionID, &t.CreatedAt, &t.LastSeenAt); err != nil {
 			return nil, fmt.Errorf("failed to scan push token: %w", err)
 		}
 		tokens = append(tokens, t)

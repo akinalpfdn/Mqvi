@@ -17,7 +17,7 @@ import { App } from "@capacitor/app";
 
 import { getCapacitorPlatform } from "../utils/constants";
 import { syncVoipToken } from "../utils/pushToken";
-import { P2PCall } from "../native/p2pCall";
+import { P2PCall } from "../native/callNotifications";
 import { useP2PCallStore } from "../stores/p2pCallStore";
 import { useAuthStore } from "../stores/authStore";
 
@@ -76,10 +76,9 @@ export function useCallKit(): void {
         await App.addListener("appStateChange", ({ isActive }) => {
           if (!isActive) return;
           void P2PCall.getVoipToken().then(({ token: t }) => void syncVoipToken(t));
-          // The page was suspended; the native side may have ended the call meanwhile, and a
-          // short absence brings no reconnect to resync on.
-          const { activeCall, engine } = useP2PCallStore.getState();
-          if (activeCall?.status === "active") engine?.resync();
+          // A native hangup can outlive a suspended page without a socket reconnect.
+          const { activeCall, _sendWS } = useP2PCallStore.getState();
+          if (activeCall?.status === "active") _sendWS?.("p2p_call_resume", { call_id: activeCall.id });
         }),
       );
       handles.push(
@@ -170,14 +169,10 @@ export function useCallKit(): void {
         useP2PCallStore.setState({ systemRingingCallId: null });
       }
 
-      // Answered inside the app: CallKit is still showing this call and nothing else will take
-      // it down. The status is what says "answered" — handleCallInitiate puts a RINGING call in
-      // activeCall as well as incomingCall, so the presence of an active call means nothing.
-      // A call answered from the CallKit screen is left alone: there it is genuinely the
-      // system's active call until it ends.
-      if (active && active.status === "active" && reportedCalls.has(active.id) && !callKitCalls.has(active.id)) {
-        reportedCalls.delete(active.id);
-        void P2PCall.endCall({ call_id: active.id, reason: "answeredElsewhere" });
+      // An in-app answer also uses CallKit. NativeVoice completes the pending
+      // system answer, or starts a new system call when no push was delivered.
+      if (active?.status === "active" && reportedCalls.has(active.id)) {
+        callKitCalls.add(active.id);
       }
 
       // Cleared in-app (declined, ended, timed out): take down whatever CallKit still holds.

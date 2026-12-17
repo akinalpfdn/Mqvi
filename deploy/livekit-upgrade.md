@@ -78,7 +78,7 @@ them are checked here first:
 - [ ] Electron (Windows or macOS): the same, plus the smooth (E2EE) share
 - [ ] Android app from the store: join, speak, screen off for a minute, watch a share
 - [ ] iOS app from the store: join and speak
-- [ ] DM call between two accounts (P2P today, should be untouched)
+- [ ] LiveKit DM call between two updated accounts, including video, reconnect and hangup
 - [ ] Server log: no webhook errors or timeouts (`journalctl -u mqvi-server -n 200 --no-pager | grep -i webhook`)
 
 ### Rollback
@@ -101,3 +101,41 @@ systemctl start mqvi-livekit
 Runs on its own host, with `livekit-server` on the PATH. Before upgrading production, record how it
 is installed (`which livekit-server`, its systemd unit, the config path); then repeat steps 1–3 with
 those paths, at a quiet hour, right before the first client release that needs the new server.
+
+## Moving DM calls to LiveKit
+
+DM calls now need LiveKit even when neither person has joined a voice channel.
+Both participants need compatible clients. Schedule a maintenance window for the
+switch. If clients still need the old call transport, stage explicit room support
+on a compatible backend first. Installing the cutover backend removes that transport.
+
+1. Back up the backend configuration and each LiveKit configuration. Start the
+   backend with `MQVI_LIVEKIT_EXPLICIT_ROOMS=false`. Check that joining an empty
+   voice channel creates its room through the backend. DM room grants remain off.
+2. On **every** platform LiveKit instance, set `auto_create: false` under the
+   existing `room:` section in `livekit.yaml`. Preserve other options. Restart each
+   instance and verify a join-only token cannot create a missing room.
+3. Set `MQVI_LIVEKIT_EXPLICIT_ROOMS=true` and restart the backend. This setting
+   confirms the operator completed step 2. The backend cannot detect it.
+4. Check channel entry and a two-account DM call. Reconnect, hang up, confirm the
+   room was deleted and verify the same unexpired token cannot reopen it.
+   Keep tokens out of logs and tickets.
+5. Coordinate the web, Electron and mobile releases. Once the compatible builds
+   are available to all supported users, set `MIN_APP_VERSION_ANDROID` and
+   `MIN_APP_VERSION_IOS` to the respective first compatible **version names**.
+   Restart the backend and check `GET /api/client-policy` for both minimums.
+   Confirm an older build prompts for an update and a current one can call.
+   Test notification actions on Android and locked-screen CallKit on iOS.
+6. After validation, remove the retired standalone relay credentials and discovery
+   URLs from the application environment. Stop the old relay only if nothing else
+   uses it. Preserve all LiveKit networking and relay settings.
+
+For rollback, restore a matching backend and client set. Disable DM room grants
+before restoring any configuration that permits automatic room creation. Keep
+automatic creation disabled while issued DM tokens are still valid.
+
+### Release note
+
+**Update required for calls.** Voice and video calls in direct messages now use
+LiveKit. Both people need the latest app to call each other. Update on mobile,
+restart the desktop app or reload the web app before calling.

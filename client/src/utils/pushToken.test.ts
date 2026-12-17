@@ -1,8 +1,10 @@
 /** Token registration retries, and never records a registration that did not happen. */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const { registerPushToken } = vi.hoisted(() => ({
-  registerPushToken: vi.fn(async () => ({ success: true }) as { success: boolean; error?: string }),
+const { registerPushToken, bindRing, platform } = vi.hoisted(() => ({
+  bindRing: vi.fn(async () => {}),
+  platform: { current: "ios" },
+  registerPushToken: vi.fn(async () => ({ success: true }) as { success: boolean; error?: string; data?: { id: string } }),
 }));
 
 let account = "alice";
@@ -19,10 +21,12 @@ vi.mock("./constants", () => ({
   get SERVER_URL() {
     return server;
   },
-  getCapacitorPlatform: () => "ios",
+  getCapacitorPlatform: () => platform.current,
 }));
 
-import { syncVoipToken, clearCachedPushToken, reassertPushTokens } from "./pushToken";
+vi.mock("../native/callNotifications", () => ({ P2PCall: { bindRing } }));
+
+import { syncPushToken, syncVoipToken, clearCachedPushToken, reassertPushTokens } from "./pushToken";
 
 /** Runs the call to completion, stepping past the retry backoff without waiting for it. */
 async function run(token: string): Promise<void> {
@@ -37,11 +41,38 @@ describe("syncVoipToken", () => {
     localStorage.clear();
     server = "https://live.example";
     registerPushToken.mockReset();
-    registerPushToken.mockResolvedValue({ success: true });
+    registerPushToken.mockResolvedValue({ success: true, data: { id: "voip-id" } });
   });
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("binds only VoIP, restores a cached binding and clears it on logout", async () => {
+    bindRing.mockClear();
+    await run("voip");
+    await syncPushToken("alert");
+    expect(bindRing).toHaveBeenCalledExactlyOnceWith({ server, registration: "voip-id", account: "alice" });
+    await run("voip");
+    expect(bindRing).toHaveBeenCalledTimes(2);
+    clearCachedPushToken();
+    expect(bindRing).toHaveBeenLastCalledWith({ server: undefined, registration: undefined });
+  });
+
+  it("does not rebind a late success after invalidation even when the device token returns", async () => {
+    bindRing.mockClear();
+    const first = syncVoipToken("same");
+    clearCachedPushToken();
+    const second = syncVoipToken("same");
+    await Promise.all([first, second]);
+    expect(registerPushToken).toHaveBeenCalledTimes(2);
+    expect(bindRing.mock.calls).toEqual([
+      [{ server: undefined, registration: undefined }],
+      [{ server, registration: "voip-id", account: "alice" }],
+    ]);
+    account = "bob";
+    await syncVoipToken("same");
+    expect(bindRing).toHaveBeenLastCalledWith({ server, registration: "voip-id", account: "bob" });
   });
 
   it("should register once and skip a repeat for the same server", async () => {
@@ -88,7 +119,7 @@ describe("syncVoipToken", () => {
     await run("tok-1");
     expect(registerPushToken).toHaveBeenCalledTimes(3);
 
-    registerPushToken.mockResolvedValue({ success: true });
+    registerPushToken.mockResolvedValue({ success: true, data: { id: "voip-id" } });
     await run("tok-1");
     expect(registerPushToken).toHaveBeenCalledTimes(4);
   });
@@ -120,7 +151,7 @@ describe("reassertPushTokens", () => {
     localStorage.clear();
     server = "https://live.example";
     registerPushToken.mockReset();
-    registerPushToken.mockResolvedValue({ success: true });
+    registerPushToken.mockResolvedValue({ success: true, data: { id: "voip-id" } });
   });
 
   afterEach(() => {
@@ -147,4 +178,17 @@ describe("reassertPushTokens", () => {
 
     expect(registerPushToken).not.toHaveBeenCalled();
   });
+});
+
+it("binds Android notification actions to the accepted registration and clears it on sign-out", async () => {
+  platform.current = "android";
+  try {
+    registerPushToken.mockResolvedValueOnce({ success: true, data: { id: "registration" } });
+    await syncPushToken("device");
+    expect(bindRing).toHaveBeenCalledWith({ server, registration: "registration" });
+    clearCachedPushToken();
+    expect(bindRing).toHaveBeenLastCalledWith({ server: undefined, registration: undefined });
+  } finally {
+    platform.current = "ios";
+  }
 });

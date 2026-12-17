@@ -69,6 +69,19 @@ func announcePresence(ctx context.Context, hub presenceAnnouncer, users presence
 	log.Printf("[presence] user %s is now %s (%s)", userID, status, source)
 }
 
+// callLifecycle is the signaling surface used by the WebSocket hub.
+type callLifecycle interface {
+	RetagCallSession(userID, from, to string)
+	RevokeCallSessions(userID string, revoked func(string) bool)
+	InitiateCall(callerID, sessionID, instanceID, deviceID, receiverID string, callType models.P2PCallType) error
+	AcceptCall(userID, sessionID, instanceID, deviceID, callID string) error
+	DeclineCall(userID, instanceID, deviceID, callID string) error
+	EndCall(userID, instanceID, deviceID, wantCallID string) error
+	HandleSessionDisconnect(userID, sessionID string, nativeMedia bool)
+	AdoptCall(userID, sessionID, instanceID, deviceID, callID, previousInstanceID string) error
+	ResumeCall(userID, sessionID, instanceID, callID string) error
+}
+
 // registerHubCallbacks wires Hub events to service layer logic.
 // Callbacks run in separate goroutines (launched by Hub) to avoid mutex deadlock.
 func registerHubCallbacks(
@@ -77,7 +90,7 @@ func registerHubCallbacks(
 	dmTyping dmTypingRouter,
 	voiceService services.VoiceService,
 	voiceModeration services.VoiceModerationService,
-	p2pCallService services.P2PCallService,
+	p2pCallService callLifecycle,
 	serverRepo repository.ServerRepository,
 	channelTyping channelTypingRouter,
 ) {
@@ -179,8 +192,8 @@ func registerHubCallbacks(
 	hub.OnVoiceLeave(func(userID, app, channelID, leaveID, joinID string) {
 		voiceService.LeaveVoice(userID, app, channelID, leaveID, joinID)
 	})
-	hub.OnVoiceStateUpdate(func(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) {
-		if err := voiceService.UpdateStateFrom(userID, app, isMuted, isDeafened, isStreaming, shareQuality); err != nil {
+	hub.OnVoiceStateUpdate(func(userID, app string, data ws.VoiceStateUpdateRequestData) {
+		if err := voiceService.UpdateStateFrom(userID, app, data); err != nil {
 			log.Printf("[voice] state update error user=%s: %v", userID, err)
 		}
 	})
@@ -209,6 +222,8 @@ func registerHubCallbacks(
 
 	// ─── P2P Call Callbacks ───
 
+	hub.OnAuthSessionRetag(p2pCallService.RetagCallSession)
+	hub.OnAuthSessionsRevoked(p2pCallService.RevokeCallSessions)
 	hub.OnP2PCallInitiate(func(callerID, sessionID, instanceID, deviceID string, data ws.P2PCallInitiateData) string {
 		callType := models.P2PCallType(data.CallType)
 		err := p2pCallService.InitiateCall(callerID, sessionID, instanceID, deviceID, data.ReceiverID, callType)
@@ -240,11 +255,6 @@ func registerHubCallbacks(
 	hub.OnP2PCallAdopt(func(userID, sessionID, instanceID, deviceID string, data ws.P2PCallAdoptData) {
 		if err := p2pCallService.AdoptCall(userID, sessionID, instanceID, deviceID, data.CallID, data.InstanceID); err != nil {
 			log.Printf("[p2p] adopt error user=%s call=%s: %v", userID, data.CallID, err)
-		}
-	})
-	hub.OnP2PSignal(func(senderID, senderSessionID string, data ws.P2PSignalData) {
-		if err := p2pCallService.RelaySignal(senderID, senderSessionID, data.CallID, data); err != nil {
-			log.Printf("[p2p] signal relay error sender=%s call=%s: %v", senderID, data.CallID, err)
 		}
 	})
 

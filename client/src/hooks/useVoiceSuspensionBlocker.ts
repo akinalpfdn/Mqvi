@@ -17,7 +17,7 @@ export function useVoiceSuspensionBlocker(): void {
   // Keyed on the boolean, not the channel id: moving between channels is not a change in whether a
   // call is in progress, and keying on the id stopped and restarted the blocker on every hop.
   // Same derivation as UserBar, so there is one answer to "is this user in voice" rather than two.
-  const isInVoice = useVoiceStore((s) => s.currentVoiceChannelId !== null);
+  const isInVoice = useVoiceStore((s) => !!s.voiceTarget || s.currentVoiceChannelId !== null);
 
   useEffect(() => {
     const setVoiceActive = window.electronAPI?.setVoiceActive;

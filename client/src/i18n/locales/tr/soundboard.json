@@ -1,4 +1,9 @@
 {
+  "noCallSounds": "Görüşmede yalnızca ses paneli iznin olan sunuculardaki sesleri kullanabilirsin.",
+  "loadFailed": "Sesler yüklenemedi.",
+  "retry": "Tekrar dene",
+  "playFailed": "Ses çalınamadı.",
+  "rateLimited": "Yeni bir ses çalmak için birkaç saniye bekle.",
   "startTime": "Başlangıç (sn)",
   "endTime": "Bitiş (sn)",
   "soundboard": "Ses Paneli",

@@ -9,29 +9,30 @@ import "time"
 type Permission int64
 
 const (
-	PermManageChannels Permission = 1 << iota // 1
-	PermManageRoles                            // 2
-	PermKickMembers                            // 4
-	PermBanMembers                             // 8
-	PermManageMessages                         // 16
-	PermSendMessages                           // 32
-	PermConnectVoice                           // 64
-	PermSpeak                                  // 128
-	PermStream                                 // 256
-	PermAdmin                                  // 512
-	PermManageInvites                          // 1024
-	PermReadMessages                           // 2048
-	PermViewChannel                            // 4096
-	PermMoveMembers                            // 8192
-	PermMuteMembers                            // 16384
-	PermDeafenMembers                          // 32768
-	PermUseSoundboard                          // 65536
-	PermManageSoundboard                       // 131072
-	PermApproveMembers                         // 262144
+	PermManageChannels   Permission = 1 << iota // 1
+	PermManageRoles                             // 2
+	PermKickMembers                             // 4
+	PermBanMembers                              // 8
+	PermManageMessages                          // 16
+	PermSendMessages                            // 32
+	PermConnectVoice                            // 64
+	PermSpeak                                   // 128
+	PermStream                                  // 256
+	PermAdmin                                   // 512
+	PermManageInvites                           // 1024
+	PermReadMessages                            // 2048
+	PermViewChannel                             // 4096
+	PermMoveMembers                             // 8192
+	PermMuteMembers                             // 16384
+	PermDeafenMembers                           // 32768
+	PermUseSoundboard                           // 65536
+	PermManageSoundboard                        // 131072
+	PermApproveMembers                          // 262144
+	PermVideo                                   // 524288
 )
 
 // PermAll is the sum of all permissions. Update when adding new perms: (1 << N) - 1
-const PermAll Permission = (1 << 19) - 1
+const PermAll Permission = (1 << 20) - 1
 
 // Has checks if a permission is set. Admin bypasses all checks.
 func (p Permission) Has(perm Permission) bool {

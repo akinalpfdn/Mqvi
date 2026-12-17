@@ -17,10 +17,11 @@ import (
 // roomCredentials — where a voice channel's LiveKit room lives, and how to sign for it.
 // Credentials are decrypted; they must never be logged or returned to a client.
 type roomCredentials struct {
-	InstanceID string
-	URL        string
-	APIKey     string
-	APISecret  string
+	platformManaged bool
+	InstanceID      string
+	URL             string
+	APIKey          string
+	APISecret       string
 }
 
 // resolveRoomInstance is the single answer to "which LiveKit instance serves this channel's room".
@@ -193,10 +194,11 @@ func credentialsFrom(inst *models.LiveKitInstance, encryptionKey []byte) (*roomC
 		return nil, fmt.Errorf("livekit api secret decrypt (instance %s): %w", inst.ID, err)
 	}
 	return &roomCredentials{
-		InstanceID: inst.ID,
-		URL:        inst.URL,
-		APIKey:     apiKey,
-		APISecret:  apiSecret,
+		platformManaged: inst.IsPlatformManaged,
+		InstanceID:      inst.ID,
+		URL:             inst.URL,
+		APIKey:          apiKey,
+		APISecret:       apiSecret,
 	}, nil
 }
 
@@ -363,9 +365,16 @@ type joinToken struct {
 //
 // The binding is claimed here, at token time, but everything that ends its life keys off s.states,
 // which only exists once the websocket join arrives. That gap is what this closes.
-func (s *voiceService) markPendingJoin(channelID, userID string, viaMove bool, token *joinToken) {
+func (s *voiceService) markPendingJoin(channelID, userID string, viaMove bool, token *joinToken) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.markPendingJoinLocked(channelID, userID, viaMove, token)
+}
+
+func (s *voiceService) markPendingJoinLocked(channelID, userID string, viaMove bool, token *joinToken) bool {
+	if s.dmCalls[userID] != "" {
+		return false
+	}
 	if s.pendingJoins == nil {
 		s.pendingJoins = make(map[string]map[string]pendingJoin)
 	}
@@ -378,6 +387,7 @@ func (s *voiceService) markPendingJoin(channelID, userID string, viaMove bool, t
 		}
 	}
 	s.pendingJoins[channelID][userID] = pendingJoin{deadline: time.Now().Add(pendingJoinTTL), viaMove: viaMove, token: token}
+	return true
 }
 
 // joinPendingLocked reports whether userID holds a token for channelID, not joined or expired, minted to go

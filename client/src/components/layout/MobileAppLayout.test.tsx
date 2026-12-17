@@ -43,6 +43,7 @@ const sidebarProps = {
 };
 
 beforeEach(() => {
+  localStorage.clear();
   useAuthStore.setState({ user: null });
   touch.value = true;
   touch.tablet = false;
@@ -98,7 +99,7 @@ describe("the phone layout's tab mode", () => {
 
 describe("phone navigation", () => {
   function mount() {
-    render(<MobileAppLayout sidebarProps={sidebarProps} sendTyping={() => {}} sendDMTyping={() => {}} />);
+    return render(<MobileAppLayout sidebarProps={sidebarProps} sendTyping={() => {}} sendDMTyping={() => {}} />);
   }
 
   function go(name: string) {
@@ -119,6 +120,22 @@ describe("phone navigation", () => {
     fireEvent.touchMove(target, { touches: [point] });
     fireEvent.touchEnd(target, { changedTouches: [point] });
   }
+
+  it("restores a committed swipe without overriding or remembering a notification destination", () => {
+    useAuthStore.setState({ user: { id: "me", username: "Me" } as User });
+    const first = mount();
+    swipe(-150);
+    expect(screen.getByRole("heading", { name: "Servers" })).toBeInTheDocument();
+    first.unmount();
+    useMobileStore.setState(useMobileStore.getInitialState());
+    useMobileStore.getState().showRoot("chats");
+    const notification = mount();
+    expect(screen.getByRole("heading", { name: "Chats" })).toBeInTheDocument();
+    notification.unmount();
+    useMobileStore.setState(useMobileStore.getInitialState());
+    mount();
+    expect(screen.getByRole("heading", { name: "Servers" })).toBeInTheDocument();
+  });
 
   it("retargets the pill and bounces only the newly selected icon, even as badges change", () => {
     useSettingsBadgeStore.setState({ refreshMyFeedback: async () => {} });

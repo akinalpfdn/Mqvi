@@ -5,12 +5,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { handleBack } from "../../utils/backStack";
+import { DirectCallContext } from "./directCall";
 import VoiceControlBar from "./VoiceControlBar";
 import { useControlBarFloats } from "../../hooks/useControlBarFloats";
 import UserBar from "../layout/UserBar";
 import VoiceActionsProvider from "./VoiceActionsProvider";
 import type { VoiceActions } from "../../hooks/useVoiceActions";
 import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
+import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -78,6 +80,7 @@ beforeEach(() => {
   useAuthStore.setState({ user: { id: "alice", username: "alice" } as User });
   useVoiceStore.setState({
     currentVoiceChannelId: "vc",
+    voiceTarget: { kind: "channel", channelId: "vc", serverId: "s" },
     isServerMuted: false,
     isServerDeafened: false,
     isMuted: false,
@@ -92,11 +95,33 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  act(() => useRoomCameraStore.setState({ controls: null }));
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("the voice room control bar", () => {
+  it("keeps both camera buttons in place while connecting and shares their state", () => {
+    renderRoomAndSidebar();
+    const buttons = () => screen.getAllByRole("button", { name: "Toggle Camera" });
+    const initial = buttons();
+    expect(initial).toHaveLength(2);
+    expect(initial[0].closest(".ub-voice-btns")).not.toBeNull();
+    expect(bar().contains(initial[1])).toBe(true);
+    initial.forEach((button) => expect(button).toBeDisabled());
+    const toggle = vi.fn();
+    const controls = { on: false, busy: false, deviceId: "", devices: [], toggle, select: vi.fn() };
+    act(() => useRoomCameraStore.setState({ controls }));
+    buttons().forEach((button, i) => {
+      expect(button).toBe(initial[i]);
+      expect(button).toBeEnabled();
+    });
+    fireEvent.click(initial[0]);
+    expect(toggle).toHaveBeenCalledOnce();
+    act(() => useRoomCameraStore.setState({ controls: { ...controls, on: true } }));
+    initial.forEach((button) => expect(button).toHaveAttribute("aria-pressed", "true"));
+  });
+
   it("should mute from the room and show it in both places", () => {
     renderRoomAndSidebar();
 
@@ -120,6 +145,24 @@ describe("the voice room control bar", () => {
     renderRoomAndSidebar();
 
     expect(screen.getAllByRole("button", { name: "Unmute" })).toHaveLength(2);
+  });
+
+  it("offers the soundboard in the LiveKit DM row and the ongoing call bar", () => {
+    const call = { id: "c", status: "active", call_type: "voice" } as P2PCall;
+    useP2PCallStore.setState({ activeCall: call });
+    useVoiceStore.setState({ voiceTarget: { kind: "call", callId: call.id }, currentVoiceChannelId: null });
+    const actions = voiceActions();
+    render(
+      <VoiceActionsProvider value={actions}>
+        <UserBar onToggleMute={actions.toggleMute} onToggleDeafen={actions.toggleDeafen}
+          onToggleScreenShare={actions.toggleScreenShare} onDisconnect={actions.leaveVoice} />
+        <DirectCallContext.Provider value={call}><RoomBar /></DirectCallContext.Provider>
+      </VoiceActionsProvider>
+    );
+    expect(screen.getAllByRole("button", { name: "Toggle Camera" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Soundboard" })).toHaveLength(2);
+    fireEvent.click(within(bar()).getByRole("button", { name: "Soundboard" }));
+    expect(screen.getByTestId("soundboard-panel")).toBeInTheDocument();
   });
 
   it("should leave the channel from the room", () => {

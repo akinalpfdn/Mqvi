@@ -8,6 +8,7 @@ import * as voiceApi from "../api/voice";
 
 /** Presence: viewers can watch, and the sidebar shows the share, only while this says it is live. */
 export function announceShare(isLive: boolean): void {
+  if (useVoiceStore.getState().voiceTarget?.kind === "call") return;
   const { _wsSend, screenShareQuality } = useVoiceStore.getState();
   _wsSend?.("voice_state_update_request", {
     is_streaming: isLive,

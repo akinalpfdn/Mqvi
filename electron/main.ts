@@ -934,7 +934,17 @@ function createWindow(): void {
 /** Auto-grant media permissions (mic, camera, screen capture). */
 function setupPermissions(): void {
   session.defaultSession.setPermissionRequestHandler(
-    (_webContents, permission, callback) => {
+    (webContents, permission, callback, details) => {
+      if (permission === "media" && "mediaTypes" in details && details.mediaTypes?.includes("video")) {
+        if (webContents !== mainWindow?.webContents || !details.isMainFrame) {
+          callback(false);
+          return;
+        }
+        if (process.platform === "darwin") {
+          void systemPreferences.askForMediaAccess("camera").then(callback, () => callback(false));
+          return;
+        }
+      }
       const allowed = ["media", "display-capture", "mediaKeySystem", "fullscreen"];
       callback(allowed.includes(permission));
     }

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "../../i18n";
+import * as directory from "../../api/discovery";
 import { useAuthStore } from "../../stores/authStore";
 import { useChannelStore } from "../../stores/channelStore";
 import { useDMStore } from "../../stores/dmStore";
@@ -16,6 +17,7 @@ import type { DMChannelWithUser, FriendshipWithUser, Server, User } from "../../
 import { Permissions } from "../../utils/permissions";
 import Sidebar from "./Sidebar";
 import PanelTabBar from "./PanelTabBar";
+import PanelView from "./PanelView";
 import MemberList from "./MemberList";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 
@@ -32,6 +34,7 @@ const tab = (name: string) => screen.getByRole("tab", { name });
 const panel = () => screen.getByRole("tabpanel");
 
 beforeEach(() => {
+  localStorage.clear();
   viewport.mobile = false;
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   useUIStore.setState(useUIStore.getInitialState());
@@ -57,6 +60,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("restores the chosen list independently of the active DM and account", () => {
+  useUIStore.getState().openTab("d", "dm", "alice");
+  const first = mount();
+  fireEvent.click(tab("Servers"));
+  first.unmount();
+  const restored = mount();
+  expect(panel()).toHaveAccessibleName("Servers");
+  restored.unmount();
+  useAuthStore.setState({ user: { id: "other" } as User });
+  mount();
+  expect(panel()).toHaveAccessibleName("Chats");
+});
+
+it("keeps the workspace fallback and keyboard navigation when storage is blocked", () => {
+  useUIStore.getState().openTab("c", "text", "General");
+  const blocked = () => { throw new Error("Storage blocked"); };
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+  mount();
+  expect(panel()).toHaveAccessibleName("Servers");
+  fireEvent.keyDown(tab("Servers"), { key: "End" });
+  expect(panel()).toHaveAccessibleName("Friends");
+});
+
 it("switches just the list, keeping the workspace, dock and server subscription intact", () => {
   useUIStore.getState().openTab("c", "text", "General");
   const workspace = useUIStore.getState().panels;
@@ -79,6 +106,59 @@ it("switches just the list, keeping the workspace, dock and server subscription 
   expect(useJoinRequestStore.getState().fetchCount).toHaveBeenCalledTimes(1);
   expect(useUIStore.getState().panels).toBe(workspace);
   expect(screen.getByTestId("dock")).toBe(dock);
+});
+
+it("opens a single discovery tab inside the workspace and closes it from the tab bar", async () => {
+  vi.spyOn(directory, "listPublicServers").mockResolvedValue({ success: true, data: { items: [], total: 0 } });
+  mount();
+  fireEvent.click(tab("Servers"));
+  const discover = within(panel()).getByRole("button", { name: "Discover Servers" });
+  fireEvent.click(discover);
+  const panelId = useUIStore.getState().activePanelId;
+  const workspace = render(<PanelView panelId={panelId} sendTyping={vi.fn()} sendDMTyping={vi.fn()} />);
+  const view = within(workspace.container);
+  expect(await view.findByText("No servers found.")).toBeInTheDocument();
+  const search = view.getByRole("textbox", { name: "Search servers" });
+  fireEvent.change(search, { target: { value: "music" } });
+  fireEvent.click(discover);
+  expect(view.getByRole("textbox")).toHaveValue("music");
+  expect(useUIStore.getState().discoveryOpen).toBe(false);
+  fireEvent.click(view.getByTitle("Close Tab"));
+  expect(view.queryByRole("textbox")).toBeNull();
+  expect(useUIStore.getState().panels[panelId].tabs).toHaveLength(0);
+});
+
+it("keeps the focused split when a join finishes in the other pane", async () => {
+  const server = {
+    id: "public", name: "Public", icon_url: null, banner_url: null, description: "Open",
+    category: "music", online_count: 2, member_count: 5, verified: false, featured: false,
+    approval_required: false, is_member: false,
+    owner_id: "other", is_public: true, e2ee_enabled: false, livekit_instance_id: null,
+    afk_timeout_minutes: 0, created_at: "",
+  };
+  vi.spyOn(directory, "listPublicServers").mockImplementation(async ({ featured }) => ({
+    success: true, data: { items: featured ? [] : [server], total: featured ? 0 : 1 },
+  }));
+  let finishJoin!: () => void;
+  const delay = new Promise<void>((resolve) => { finishJoin = resolve; });
+  vi.spyOn(directory, "joinPublicServer").mockImplementation(async () => {
+    await delay;
+    return { success: true, data: { pending: false, server } };
+  });
+  const ui = useUIStore.getState();
+  ui.openTab("d", "dm", "alice");
+  ui.openTab("discovery", "discovery", "Discover Servers");
+  const original = useUIStore.getState().panels[ui.activePanelId];
+  ui.splitPanel(original.id, "vertical", original.tabs[1].id);
+  const other = useUIStore.getState().activePanelId;
+  render(<PanelView panelId={other} sendTyping={vi.fn()} sendDMTyping={vi.fn()} />);
+  fireEvent.click(await screen.findByText("Join"));
+  act(() => ui.setActivePanel(original.id));
+  await act(async () => { finishJoin(); });
+  expect(screen.getByText("Joined")).toBeDisabled();
+  expect(useUIStore.getState().activePanelId).toBe(original.id);
+  expect(useServerStore.getState().activeServerId).toBe("s");
+  expect(useServerStore.getState().servers.some((s) => s.id === server.id)).toBe(true);
 });
 
 it("retains independent offsets through keyboard navigation and focus collapse", () => {

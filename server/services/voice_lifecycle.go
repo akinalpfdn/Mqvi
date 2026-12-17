@@ -843,6 +843,10 @@ type roomParticipant struct {
 func (s *voiceService) mayBeInRoom(serverID, userID, channelID string, movedIn bool) bool {
 	s.mu.RLock()
 	st, inVoice := s.states[userID]
+	if s.dmCalls[userID] != "" {
+		s.mu.RUnlock()
+		return false
+	}
 	held := inVoice && st.ChannelID == channelID
 	moved := !held && (movedIn || s.movedJoinPendingLocked(channelID, userID))
 	s.mu.RUnlock()

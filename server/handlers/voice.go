@@ -102,7 +102,7 @@ func (h *VoiceHandler) ScreenShareToken(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Gated BEFORE the service call, unlike the ICE handler which gates first and limits after.
+	// Rate-limit before calling the service.
 	// Every outcome here costs something: a success mints a 4-hour JWT and may create the room's
 	// E2EE passphrase, and a refusal writes an app_logs row. Limiting only the successes would
 	// leave a member able to fill the screen_share log with refusals at request rate.

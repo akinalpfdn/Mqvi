@@ -17,7 +17,7 @@ func joinMuted(h *deferralHarness, muted bool) error {
 
 func (h *deferralHarness) setMuted(t *testing.T, muted bool) {
 	t.Helper()
-	if err := h.svc.UpdateStateFrom("u1", "", &muted, nil, nil, nil); err != nil {
+	if err := h.svc.UpdateStateFrom("u1", "", ws.VoiceStateUpdateRequestData{IsMuted: &muted}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -66,7 +66,7 @@ func TestDeferredJoin_ShouldNotTakeAnotherAppsMute(t *testing.T) {
 	}
 
 	unmuted := false
-	if err := h.svc.UpdateStateFrom("u1", appPC, &unmuted, nil, nil, nil); err != nil {
+	if err := h.svc.UpdateStateFrom("u1", appPC, ws.VoiceStateUpdateRequestData{IsMuted: &unmuted}); err != nil {
 		t.Fatal(err)
 	}
 	h.perms.set(false, grants{"u1:vc": connect})

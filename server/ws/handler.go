@@ -385,7 +385,6 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 		done:          make(chan struct{}),
 		prefStatus:    prefStatus,
 		eventLimiter:  ratelimit.NewTokenBucket(eventBurst, eventRefillPerSec),
-		signalLimiter: ratelimit.NewTokenBucket(signalBurst, signalRefillPerSec),
 	}
 	h.hub.SetUserInfo(claims.UserID, username, displayName, avatarURL)
 
@@ -492,6 +491,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 				IsMuted:          s.IsMuted,
 				IsDeafened:       s.IsDeafened,
 				IsStreaming:      s.IsStreaming,
+				IsCameraOn:       s.IsCameraOn,
 				ShareQuality:     s.ShareQuality,
 				IsServerMuted:    s.IsServerMuted,
 				IsServerDeafened: s.IsServerDeafened,

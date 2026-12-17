@@ -83,6 +83,7 @@ type ServerMembershipChecker interface {
 // ─── VoiceService Interface ───
 
 type VoiceService interface {
+	DMCallVoice
 	GenerateToken(ctx context.Context, userID, username, displayName, channelID string) (*models.VoiceTokenResponse, error)
 	GenerateScreenShareToken(ctx context.Context, userID, username, displayName, channelID string) (*models.VoiceTokenResponse, error)
 	// RecordScreenShareFallback logs a client-side drop from the native capture path to the
@@ -108,7 +109,7 @@ type VoiceService interface {
 	DisconnectUserFromChannel(userID, channelID string) bool
 	// UpdateStateFrom applies an app's mute, deafen and share to the user's call, only if it is that
 	// app's. An empty app is a client that binds no call to an app.
-	UpdateStateFrom(userID, app string, isMuted, isDeafened, isStreaming *bool, shareQuality *string) error
+	UpdateStateFrom(userID, app string, data ws.VoiceStateUpdateRequestData) error
 	UpdateUserProfile(userID, username, displayName, avatarURL string)
 	GetChannelParticipants(channelID string) []models.VoiceState
 	VoiceChatSession(channelID string) (int64, []string)
@@ -192,24 +193,26 @@ type forceMoveGrant struct {
 const maxScreenShares = 0
 
 type voiceService struct {
-	states             map[string]*models.VoiceState // userID -> VoiceState
-	roomPassphrases    map[string]string             // roomName -> E2EE SFrame passphrase
-	clientRegions      map[string]string             // userID -> edge region of their last voice token request (one entry per user)
-	screenShareViewers map[string]map[string]bool    // streamerUserID -> set of viewerUserIDs
-	forceMoveGrants    map[string]forceMoveGrant     // userID -> one-time bypass (consumed on token gen)
-	moveSeq            uint64                        // last move number, seeded with the start time so it grows across restarts; under mu
-	couriers           map[string]*moveCourier       // userID -> the courier handing their engine a move (voice_move_courier.go); under mu
-	courierTiming      courierTiming                 // the courier's pace (defaultCourierTiming)
-	stopped            chan struct{}                 // closed by Stop: background goroutines return
-	stopOnce           sync.Once                     // closes stopped once
-	startedAt          time.Time                     // this process's start: the moved-in mark speaks only for sessions before it
-	moderation         voiceModerationReader         // members' stored server mute / deafen (voice_moderation)
-	moderationMu       sync.Mutex                    // one SyncVoiceModeration at a time: each reads the row, then applies it
-	offlineSince       map[string]time.Time          // userID -> first seen offline (grace period tracking)
-	livekitAbsentSince map[string]time.Time          // userID -> first seen absent from the LiveKit room (reconcile grace)
-	sfuPresentAt       map[string]time.Time          // userID -> when the SFU last confirmed a websocket-less user present (orphan sweep re-check throttle)
-	channelStartedAt   map[string]time.Time          // channelID -> moment the channel went from 0→1 participant
-	channelInstances   map[string]string             // channelID -> LiveKit instance id, claimed by the first token request
+	explicitPlatformRooms bool
+	dmCalls               map[string]string             // user -> accepted DM call, guarded by mu
+	states                map[string]*models.VoiceState // userID -> VoiceState
+	roomPassphrases       map[string]string             // roomName -> E2EE SFrame passphrase
+	clientRegions         map[string]string             // userID -> edge region of their last voice token request (one entry per user)
+	screenShareViewers    map[string]map[string]bool    // streamerUserID -> set of viewerUserIDs
+	forceMoveGrants       map[string]forceMoveGrant     // userID -> one-time bypass (consumed on token gen)
+	moveSeq               uint64                        // last move number, seeded with the start time so it grows across restarts; under mu
+	couriers              map[string]*moveCourier       // userID -> the courier handing their engine a move (voice_move_courier.go); under mu
+	courierTiming         courierTiming                 // the courier's pace (defaultCourierTiming)
+	stopped               chan struct{}                 // closed by Stop: background goroutines return
+	stopOnce              sync.Once                     // closes stopped once
+	startedAt             time.Time                     // this process's start: the moved-in mark speaks only for sessions before it
+	moderation            voiceModerationReader         // members' stored server mute / deafen (voice_moderation)
+	moderationMu          sync.Mutex                    // one SyncVoiceModeration at a time: each reads the row, then applies it
+	offlineSince          map[string]time.Time          // userID -> first seen offline (grace period tracking)
+	livekitAbsentSince    map[string]time.Time          // userID -> first seen absent from the LiveKit room (reconcile grace)
+	sfuPresentAt          map[string]time.Time          // userID -> when the SFU last confirmed a websocket-less user present (orphan sweep re-check throttle)
+	channelStartedAt      map[string]time.Time          // channelID -> moment the channel went from 0→1 participant
+	channelInstances      map[string]string             // channelID -> LiveKit instance id, claimed by the first token request
 	// channelID -> userID. A token has been minted but the websocket join has not arrived yet.
 	// Without this the channel looks empty during the LiveKit handshake, which both leaks bindings
 	// (a token nobody uses pins the channel forever) and lets the last person leaving release a
@@ -259,6 +262,14 @@ type voiceService struct {
 	webhooks *webhookWatch
 }
 
+type VoiceOption func(*voiceService)
+
+// WithExplicitPlatformRooms is installed before turning off automatic room
+// creation on the SFU. Customer-managed instances retain their own policy.
+func WithExplicitPlatformRooms() VoiceOption {
+	return func(s *voiceService) { s.explicitPlatformRooms = true }
+}
+
 func NewVoiceService(
 	channelGetter ChannelGetter,
 	livekitGetter LiveKitInstanceGetter,
@@ -273,6 +284,7 @@ func NewVoiceService(
 	urlSigner FileURLSigner,
 	membership ServerMembershipChecker,
 	roomNameStore ChannelRoomNameStore,
+	options ...VoiceOption,
 ) VoiceService {
 	s := &voiceService{
 		states:             make(map[string]*models.VoiceState),
@@ -311,6 +323,9 @@ func NewVoiceService(
 		speaks:             newSpeakLedger(),
 		writtenConnections: make(map[string]bool),
 		webhooks:           newWebhookWatch(),
+	}
+	for _, opt := range options {
+		opt(s)
 	}
 	s.egress = newVoiceEgress(hub, serverOnline, visibility, urlSigner, func(message string, metadata map[string]string) {
 		s.logWarn(models.LogCategoryVoice, nil, message, metadata)

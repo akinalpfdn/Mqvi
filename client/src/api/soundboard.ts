@@ -9,8 +9,7 @@ export async function getSounds(serverId: string) {
   return apiClient<SoundboardSound[]>(`/servers/${serverId}/soundboard/sounds`);
 }
 
-/** Every server the user is in, grouped by server. What may be PLAYED is decided per voice
- *  channel at play time, so this list is not filtered by permission. */
+/** Shared catalog. Channel permissions are independent of the per-server DM hint. */
 export async function getAllSounds() {
   return apiClient<SoundboardSound[]>(`/soundboard/sounds`);
 }
@@ -51,6 +50,13 @@ export async function deleteSound(serverId: string, soundId: string) {
   return apiClient<void>(
     `/servers/${serverId}/soundboard/sounds/${soundId}`,
     { method: "DELETE" }
+  );
+}
+
+export function playCallSound(serverId: string, soundId: string, callId: string, instanceId: string) {
+  return apiClient<void>(
+    `/servers/${serverId}/soundboard/sounds/${soundId}/calls/${encodeURIComponent(callId)}?instance_id=${encodeURIComponent(instanceId)}`,
+    { method: "POST" }
   );
 }
 

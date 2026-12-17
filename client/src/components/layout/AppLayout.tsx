@@ -41,9 +41,7 @@ import { useConversationCache } from "../../hooks/useConversationCache";
 import { useE2EEStore } from "../../stores/e2eeStore";
 import RecoveryPasswordPrompt from "../shared/RecoveryPasswordPrompt";
 import IncomingCallOverlay from "../p2p/IncomingCallOverlay";
-import P2PAudioSink from "../p2p/P2PAudioSink";
 import QuickSwitcher from "../shared/QuickSwitcher";
-import DiscoveryOverlay from "../discovery/DiscoveryOverlay";
 import ScreenPicker from "../voice/ScreenPicker";
 import AFKKickPopup from "../voice/AFKKickPopup";
 import ConnectionBanner from "../shared/ConnectionBanner";
@@ -105,7 +103,6 @@ function AppLayout() {
   const categories = useChannelStore((s) => s.categories);
   const layout = useUIStore((s) => s.layout);
   const openTab = useUIStore((s) => s.openTab);
-  const discoveryOpen = useUIStore((s) => s.discoveryOpen && !s.singleConversation);
 
   // Prevents duplicate auto-tab-open; reset on server switch
   const autoOpenedRef = useRef(false);
@@ -288,14 +285,9 @@ function AppLayout() {
       {/* Quick Switcher (Ctrl+K) */}
       <QuickSwitcher />
 
-      {/* Public server discovery (mounts only while open) */}
-      {discoveryOpen && <DiscoveryOverlay />}
-
       {/* P2P incoming call overlay */}
       <IncomingCallOverlay />
 
-      {/* P2P remote audio — app-level so it survives tab switches (P2PCallScreen unmounts) */}
-      <P2PAudioSink />
 
       {/* Electron screen picker */}
       <ScreenPicker />

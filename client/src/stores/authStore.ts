@@ -290,6 +290,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
+    // CallKit may already have answered without a page. Revoke before the first await.
+    const unregistered = unregisterCurrentPushToken().catch(() => {
+      console.error("[authStore] push cleanup failed");
+    });
     // End any call: its screen goes with the session, and nothing else would stop the
     // microphone it holds. Isolated so a failing teardown cannot stop the logout itself.
     try {
@@ -322,8 +326,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // wipe that fails is redone at the next launch.
     void wipeConversationCache();
 
-    // Unregister this device's push token while the access token is still valid.
-    await unregisterCurrentPushToken();
+    await unregistered;
 
     const refreshToken = getRefreshToken();
     if (refreshToken) {
@@ -354,6 +357,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     resetOutbox(); // same: an unsent message must not survive into the next account's session
     void wipeConversationCache(); // never throws; a failed wipe is redone at the next launch
 
+    try {
+      clearCachedPushToken();
+    } catch {
+      console.error("[authStore] local push cleanup failed");
+    }
     // Best-effort local cleanup, each isolated so one failure can't skip the rest.
     try {
       endP2PCallForLogout();
@@ -381,7 +389,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       usePreferencesStore.getState().reset();
       useGuideStore.getState().reset();
       closeGuideSurfaces();
-      clearCachedPushToken();
       useSettingsStore.getState().closeSettings();
       useSessionStore.getState().reset();
     } catch (err) {
@@ -415,6 +422,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       const token = getAccessToken();
       if (!token) {
+        clearCachedPushToken();
         if (SERVER_URL) void window.electronAPI?.clearFileAuthToken();
         set({ isInitialized: true, isServerUnreachable: false });
         return;
@@ -429,6 +437,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (get().user?.id !== owner) return;
       if (res.success && res.data) {
         if (owner && owner !== res.data.id) {
+          clearCachedPushToken();
           // Drop the old shell through the same synchronous sign-out boundary
           // before exposing the confirmed account. Never replay its outbox.
           suspendConversationCache();

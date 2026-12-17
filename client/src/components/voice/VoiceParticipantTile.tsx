@@ -17,7 +17,9 @@
  * user's avatar in the app does.
  */
 
-import { useState, useCallback } from "react";
+import { DirectCallContext, callIdentity } from "./directCall";
+import { PrivateViewContext } from "./privateView";
+import { useState, useCallback, useContext, type ReactNode } from "react";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
@@ -36,11 +38,14 @@ type VoiceParticipantTileProps = {
   rawSpeaking: boolean;
   /** Shown when the server has no voice state for the user yet. */
   fallbackName?: string;
+  callMedia?: { muted: boolean; streaming: boolean };
+  camera?: ReactNode;
+  cameraAvailable?: boolean;
   /** Compact mode for screen share strip */
   compact?: boolean;
 };
 
-function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = false }: VoiceParticipantTileProps) {
+function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, camera, cameraAvailable, compact = false }: VoiceParticipantTileProps) {
   const isSpeaking = useSpeakingHold(rawSpeaking);
 
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
@@ -58,15 +63,19 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = fal
     (s) => s.user_id === userId
   );
 
-  const displayName =
-    voiceState?.display_name || voiceState?.username || fallbackName || userId;
+  const call = useContext(DirectCallContext);
+  const privateView = useContext(PrivateViewContext);
+  const identity = call ? callIdentity(call, userId) : voiceState;
+  const displayName = identity?.display_name || identity?.username || fallbackName || userId;
   const firstLetter = displayName.charAt(0).toUpperCase();
-  const avatarUrl = voiceState?.avatar_url || "";
-  const isMuted = voiceState?.is_muted ?? false;
-  const isDeafened = voiceState?.is_deafened ?? false;
+  const avatarUrl = identity?.avatar_url || "";
+  const localMuted = useVoiceStore((s) => !!call && userId === currentUserId && s.isMuted);
+  const localDeafened = useVoiceStore((s) => !!call && userId === currentUserId && s.isDeafened);
+  const isMuted = callMedia ? (userId === currentUserId ? localMuted : callMedia.muted) : voiceState?.is_muted;
+  const isDeafened = callMedia ? localDeafened : voiceState?.is_deafened;
   const isServerMuted = voiceState?.is_server_muted ?? false;
   const isServerDeafened = voiceState?.is_server_deafened ?? false;
-  const isStreaming = voiceState?.is_streaming ?? false;
+  const isStreaming = callMedia?.streaming ?? voiceState?.is_streaming ?? false;
 
   const isLocalUser = userId === currentUserId;
   const playingSound = useSoundboardStore((s) => s.playingSound);
@@ -116,18 +125,25 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = fal
     </div>
   );
   // Before the server reports the user there is no identity to show a card for.
-  const avatarSlot = voiceState ? (
-    <UserAvatarButton user={identityToUser(voiceState)} label={displayName}>
+  const avatarSlot = camera ? (
+    <div className={`voice-camera-frame${isSpeaking || isPlayingSound ? " speaking" : ""}`}>
+      {camera}
+      {overlay}
+    </div>
+  ) : (identity ? (
+    <UserAvatarButton user={identityToUser(identity)} label={displayName}>
       {avatar}
     </UserAvatarButton>
   ) : (
     avatar
-  );
+  ));
 
   const contextMenu = ctxMenu ? (
     <VoiceUserContextMenu
       userId={userId}
-      username={voiceState?.username ?? fallbackName ?? userId}
+      allowModeration={!call}
+      cameraAvailable={cameraAvailable}
+      username={identity?.username ?? fallbackName ?? userId}
       displayName={displayName}
       avatarUrl={avatarUrl}
       position={ctxMenu}
@@ -135,34 +151,20 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, compact = fal
     />
   ) : null;
 
-  if (compact) {
-    return (
-      <>
-        <div
-          className="voice-participant-compact"
-          onContextMenu={handleContextMenu}
-          {...longPressMenu}
-        >
-          <div className="voice-participant-compact-id">
-            {avatarSlot}
-            <span className="voice-participant-name">{displayName}</span>
-          </div>
-          {live}
-        </div>
-        {contextMenu}
-      </>
-    );
-  }
-
   return (
     <>
       <div
-        className="voice-participant"
+        className={compact ? "voice-participant-compact" : "voice-participant"}
+        data-preview={privateView?.preview === userId || undefined}
+        aria-label={privateView ? displayName : undefined}
+        role={privateView ? "group" : undefined}
         onContextMenu={handleContextMenu}
         {...longPressMenu}
       >
-        {avatarSlot}
-        <span className="voice-participant-name">{displayName}</span>
+        <div className={compact ? "voice-participant-compact-id" : "voice-participant-id"}>
+          {avatarSlot}
+          {!privateView && <span className="voice-participant-name">{displayName}</span>}
+        </div>
         {live}
       </div>
       {contextMenu}

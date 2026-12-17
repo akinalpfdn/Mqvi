@@ -176,3 +176,11 @@ export async function reportMicHealth(serverId: string, body: MicHealthBody) {
 export async function getVoiceStates(serverId: string) {
   return apiClient<VoiceState[]>(`/servers/${serverId}/voice/states`);
 }
+
+/** DM rooms are authorized per app and never carry a channel passphrase. */
+export function getCallToken(callId: string, instanceId: string, signal: AbortSignal) {
+  return apiClient<{ url: string; token: string; e2ee_enabled: boolean }>(
+    `/calls/${encodeURIComponent(callId)}/token?instance_id=${encodeURIComponent(instanceId)}`,
+    { signal, callAdmission: true }
+  );
+}

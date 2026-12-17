@@ -35,7 +35,6 @@ import type {
   UserStatus,
   FriendshipWithUser,
   P2PCall,
-  P2PSignalPayload,
   SoundboardSound,
   SoundboardPlayEvent,
   VoiceModerationUpdateData,
@@ -420,9 +419,6 @@ export async function handleSystemEvent(
       return true;
     case "p2p_call_error":
       useP2PCallStore.getState().handleCallError(msg.d as { receiver_id: string; reason: string });
-      return true;
-    case "p2p_signal":
-      useP2PCallStore.getState().handleSignal(msg.d as P2PSignalPayload);
       return true;
 
     // ─── E2EE ───

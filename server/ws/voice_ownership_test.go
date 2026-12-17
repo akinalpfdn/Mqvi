@@ -89,7 +89,7 @@ func TestVoiceLeave_SaysWhichAppAndCall(t *testing.T) {
 func TestVoiceStateUpdate_SaysWhichAppSentIt(t *testing.T) {
 	h := newHub()
 	var app string
-	h.onVoiceStateUpdate = func(_, a string, _, _, _ *bool, _ *string) { app = a }
+	h.onVoiceStateUpdate = func(_, a string, _ VoiceStateUpdateRequestData) { app = a }
 	c := join(h, "u1", nil, nil)
 	c.hub, c.instanceID, c.voiceApp = h, "phone", "phone"
 	on := true
@@ -109,7 +109,7 @@ func TestVoiceMessages_FromAClientThatBindsNoCall_NameNoApp(t *testing.T) {
 	var joinApp, leaveApp, updateApp = "-", "-", "-"
 	h.onVoiceJoin = func(j VoiceJoin) bool { joinApp = j.App; return false }
 	h.onVoiceLeave = func(_, app, _, _, _ string) { leaveApp = app }
-	h.onVoiceStateUpdate = func(_, app string, _, _, _ *bool, _ *string) { updateApp = app }
+	h.onVoiceStateUpdate = func(_, app string, _ VoiceStateUpdateRequestData) { updateApp = app }
 	c := join(h, "u1", nil, nil)
 	c.hub, c.instanceID = h, "page-2"
 	on := true

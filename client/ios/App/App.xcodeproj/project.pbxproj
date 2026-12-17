@@ -30,14 +30,13 @@
 		B27AF0312FF0A00100AA0001 /* RememberedLoginPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27AF0302FF0A00100AA0001 /* RememberedLoginPlugin.swift */; };
 		B27AF0412FF0A00100AA0001 /* PasswordManagerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27AF0402FF0A00100AA0001 /* PasswordManagerPlugin.swift */; };
 		F4BE564F2F830F7A001A1477 /* NativeVoicePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4BE564E2F830F7A001A1477 /* NativeVoicePlugin.swift */; };
-		F4CAAA01012FEC13D8007B44CC /* NativeP2PCallPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA01022FEC13D8007B44CC /* NativeP2PCallPlugin.swift */; };
-		F4CAAA02012FEC13D8007B44CC /* CallAudioSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA02022FEC13D8007B44CC /* CallAudioSession.swift */; };
-		F4CAAA03012FEC13D8007B44CC /* NativeCallVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA03022FEC13D8007B44CC /* NativeCallVideo.swift */; };
+		A693273B8E7711CC00AA0002 /* RoomCameras.swift in Sources */ = {isa = PBXBuildFile; fileRef = A693273B8E7711CC00AA0001 /* RoomCameras.swift */; };
+		A69CC6028E7711CC00AA0002 /* CallTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69CC6028E7711CC00AA0001 /* CallTransport.swift */; };
 		F4CAAA06012FEC13D8007B44CC /* NativeShareVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA06022FEC13D8007B44CC /* NativeShareVideo.swift */; };
 		F4CAAA07012FEC13D8007B44CC /* VoiceMoveQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA07022FEC13D8007B44CC /* VoiceMoveQueue.swift */; };
 		F4CAAA08012FEC13D8007B44CC /* SerialMic.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA08022FEC13D8007B44CC /* SerialMic.swift */; };
+		A69CC601012FEC13D8007B44CC /* CallAdmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69CC601022FEC13D8007B44CC /* CallAdmission.swift */; };
 		F4CAAA04012FEC13D8007B44CC /* PendingCallHangups.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA04022FEC13D8007B44CC /* PendingCallHangups.swift */; };
-		F4CAAA05012FEC13D8007B44CC /* CallAudioOwnership.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA05022FEC13D8007B44CC /* CallAudioOwnership.swift */; };
 		F4FC1F6D2FEC13D8007B44CC /* CallManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4FC1F6B2FEC13D8007B44CC /* CallManager.swift */; };
 		F4FC1F6E2FEC13D8007B44CC /* P2PCallPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4FC1F6C2FEC13D8007B44CC /* P2PCallPlugin.swift */; };
 /* End PBXBuildFile section */
@@ -99,14 +98,13 @@
 		B27AF0402FF0A00100AA0001 /* PasswordManagerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordManagerPlugin.swift; sourceTree = "<group>"; };
 		F4BE564D2F830C76001A1477 /* App-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "App-Bridging-Header.h"; sourceTree = "<group>"; };
 		F4BE564E2F830F7A001A1477 /* NativeVoicePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeVoicePlugin.swift; sourceTree = "<group>"; };
-		F4CAAA01022FEC13D8007B44CC /* NativeP2PCallPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeP2PCallPlugin.swift; sourceTree = "<group>"; };
-		F4CAAA02022FEC13D8007B44CC /* CallAudioSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallAudioSession.swift; sourceTree = "<group>"; };
-		F4CAAA03022FEC13D8007B44CC /* NativeCallVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCallVideo.swift; sourceTree = "<group>"; };
+		A693273B8E7711CC00AA0001 /* RoomCameras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCameras.swift; sourceTree = "<group>"; };
+		A69CC6028E7711CC00AA0001 /* CallTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallTransport.swift; sourceTree = "<group>"; };
 		F4CAAA06022FEC13D8007B44CC /* NativeShareVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeShareVideo.swift; sourceTree = "<group>"; };
 		F4CAAA04022FEC13D8007B44CC /* PendingCallHangups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PendingCallHangups.swift; path = ../CallSupport/Sources/CallSupport/PendingCallHangups.swift; sourceTree = SOURCE_ROOT; };
-		F4CAAA05022FEC13D8007B44CC /* CallAudioOwnership.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallAudioOwnership.swift; path = ../CallSupport/Sources/CallSupport/CallAudioOwnership.swift; sourceTree = SOURCE_ROOT; };
 		F4CAAA07022FEC13D8007B44CC /* VoiceMoveQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceMoveQueue.swift; path = ../CallSupport/Sources/CallSupport/VoiceMoveQueue.swift; sourceTree = SOURCE_ROOT; };
 		F4CAAA08022FEC13D8007B44CC /* SerialMic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SerialMic.swift; path = ../CallSupport/Sources/CallSupport/SerialMic.swift; sourceTree = SOURCE_ROOT; };
+		A69CC601022FEC13D8007B44CC /* CallAdmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallAdmission.swift; path = ../CallSupport/Sources/CallSupport/CallAdmission.swift; sourceTree = SOURCE_ROOT; };
 		F4FC1F6B2FEC13D8007B44CC /* CallManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallManager.swift; sourceTree = "<group>"; };
 		F4FC1F6C2FEC13D8007B44CC /* P2PCallPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = P2PCallPlugin.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -190,16 +188,15 @@
 			isa = PBXGroup;
 			children = (
 				F4FC1F6B2FEC13D8007B44CC /* CallManager.swift */,
-				F4CAAA01022FEC13D8007B44CC /* NativeP2PCallPlugin.swift */,
 				F4CAAA04022FEC13D8007B44CC /* PendingCallHangups.swift */,
-				F4CAAA05022FEC13D8007B44CC /* CallAudioOwnership.swift */,
 				F4CAAA07022FEC13D8007B44CC /* VoiceMoveQueue.swift */,
 				F4CAAA08022FEC13D8007B44CC /* SerialMic.swift */,
-				F4CAAA03022FEC13D8007B44CC /* NativeCallVideo.swift */,
+				A69CC601022FEC13D8007B44CC /* CallAdmission.swift */,
 				F4CAAA06022FEC13D8007B44CC /* NativeShareVideo.swift */,
-				F4CAAA02022FEC13D8007B44CC /* CallAudioSession.swift */,
 				F4FC1F6C2FEC13D8007B44CC /* P2PCallPlugin.swift */,
 				F4BE564E2F830F7A001A1477 /* NativeVoicePlugin.swift */,
+				A693273B8E7711CC00AA0001 /* RoomCameras.swift */,
+				A69CC6028E7711CC00AA0001 /* CallTransport.swift */,
 				F424E60B2F78618B0001B5DF /* MqviViewController.swift */,
 				F424E60C2F78618B0001B5DF /* VoiceCallPlugin.swift */,
 				F424E6082F785E920001B5DF /* ScreenSharePlugin.swift */,
@@ -388,15 +385,14 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				F424E60D2F78618B0001B5DF /* MqviViewController.swift in Sources */,
 				F4BE564F2F830F7A001A1477 /* NativeVoicePlugin.swift in Sources */,
+				A693273B8E7711CC00AA0002 /* RoomCameras.swift in Sources */,
+				A69CC6028E7711CC00AA0002 /* CallTransport.swift in Sources */,
 				F4FC1F6D2FEC13D8007B44CC /* CallManager.swift in Sources */,
-				F4CAAA01012FEC13D8007B44CC /* NativeP2PCallPlugin.swift in Sources */,
 				F4CAAA04012FEC13D8007B44CC /* PendingCallHangups.swift in Sources */,
-				F4CAAA05012FEC13D8007B44CC /* CallAudioOwnership.swift in Sources */,
 				F4CAAA07012FEC13D8007B44CC /* VoiceMoveQueue.swift in Sources */,
 				F4CAAA08012FEC13D8007B44CC /* SerialMic.swift in Sources */,
-				F4CAAA03012FEC13D8007B44CC /* NativeCallVideo.swift in Sources */,
+				A69CC601012FEC13D8007B44CC /* CallAdmission.swift in Sources */,
 				F4CAAA06012FEC13D8007B44CC /* NativeShareVideo.swift in Sources */,
-				F4CAAA02012FEC13D8007B44CC /* CallAudioSession.swift in Sources */,
 				F4FC1F6E2FEC13D8007B44CC /* P2PCallPlugin.swift in Sources */,
 				F424E60E2F78618B0001B5DF /* VoiceCallPlugin.swift in Sources */,
 				F4AB01012FF0A00100AA0001 /* MediaPosterPlugin.swift in Sources */,

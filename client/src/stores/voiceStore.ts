@@ -38,7 +38,7 @@ import {
   playDeafenOffSound,
 } from "../utils/sounds";
 import { markVoiceActive, clearVoiceRecoveryMark } from "./shared/voiceRecovery";
-import { endP2PCallForVoice } from "./shared/p2pCallControl";
+import { endP2PCallForVoice, releaseCallReservation } from "./shared/p2pCallControl";
 import { randomId } from "../utils/randomId";
 import {
   createVoiceSettingsSlice,
@@ -133,7 +133,13 @@ export type NativeCaptureFailure =
 
 export type NativeCaptureResult = { ok: true } | NativeCaptureFailure;
 
+export type VoiceTarget =
+  | { kind: "channel"; channelId: string; serverId: string | null }
+  | { kind: "call"; callId: string };
+
 type VoiceCoreState = {
+  /** Channel IDs below are projections for channel-only state and events. */
+  voiceTarget: VoiceTarget | null;
   /** channelId -> VoiceState[] mapping */
   voiceStates: Record<string, VoiceState[]>;
   currentVoiceChannelId: string | null;
@@ -316,6 +322,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
   // ─── Core State ───
   voiceStates: {},
+  voiceTarget: null,
   currentVoiceChannelId: null,
   currentVoiceServerId: null,
   isMuted: initialMuteState.isMuted,
@@ -362,6 +369,9 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
       if (!serverId) return null;
 
+      const previousTarget = get().voiceTarget;
+      const gen = get()._joinGeneration + 1;
+      set({ _joinGeneration: gen });
       // On mobile, ensure microphone permission before proceeding
       const micGranted = await ensureMicPermission();
       if (!micGranted) {
@@ -369,10 +379,13 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         return null;
       }
 
-      const gen = get()._joinGeneration + 1;
-      set({ _joinGeneration: gen });
-
+      if (get()._joinGeneration !== gen || get().voiceTarget !== previousTarget) return null;
+      // Accepted calls reserve both participants on the server. A ringing
+      // call, however, is only retired once a channel token is available.
+      await releaseCallReservation();
+      if (get()._joinGeneration !== gen) return null;
       await ensureFreshToken();
+      if (get()._joinGeneration !== gen) return null;
       let response = await voiceApi.getVoiceToken(serverId, channelId);
 
       // Retry once on auth failure — token may have expired mid-request
@@ -404,6 +417,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       const initialDeafened = get().isDeafened;
 
       set({
+        voiceTarget: { kind: "channel", channelId, serverId },
         currentVoiceChannelId: channelId,
         currentVoiceServerId: serverId,
         livekitUrl: response.data.url,
@@ -510,6 +524,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     }
 
     set({
+      voiceTarget: { kind: "channel", channelId: move.channelId, serverId: move.serverId },
       currentVoiceChannelId: move.channelId,
       currentVoiceServerId: move.serverId,
       livekitUrl: move.url,
@@ -550,6 +565,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
             channel_name: move.channelName ?? own.channel_name,
             server_id: move.serverId ?? own.server_id,
             is_streaming: false,
+            is_camera_on: false,
             is_server_muted: flags.isServerMuted,
             is_server_deafened: flags.isServerDeafened,
           },
@@ -568,6 +584,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   leaveVoiceChannel: () => {
+    if (get().voiceTarget?.kind === "call") return;
     // Send unwatch WS events for all active screen share watches before clearing
     const { watchingScreenShares, _wsSend } = get();
     if (_wsSend) {
@@ -581,7 +598,8 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
   _teardownSession: (extra) => {
     clearVoiceRecoveryMark();
-    stopNativeVoiceSession();
+    const target = get().voiceTarget;
+    stopNativeVoiceSession(target?.kind === "call" ? target.callId : undefined);
 
     const { currentVoiceChannelId, voiceStates } = get();
 
@@ -619,6 +637,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
     set({
       voiceStates: newVoiceStates,
+      voiceTarget: null,
       currentVoiceChannelId: null,
       currentVoiceServerId: null,
       livekitUrl: null,
@@ -652,18 +671,19 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   toggleMute: () => {
-    const { isMuted, isDeafened } = get();
+    const { isMuted, isDeafened, voiceTarget } = get();
+    const callId = voiceTarget?.kind === "call" ? voiceTarget.callId : undefined;
 
     if (isDeafened) {
       set({ isDeafened: false, isMuted: !isMuted });
       if (usesNativeVoice()) {
-        nativeVoiceSetDeafened(false);
-        nativeVoiceSetMic(isMuted); // was muted, now toggling
+        nativeVoiceSetDeafened(false, callId);
+        nativeVoiceSetMic(isMuted, callId); // was muted, now toggling
       }
     } else {
       set({ isMuted: !isMuted });
       if (usesNativeVoice()) {
-        nativeVoiceSetMic(isMuted); // was muted → enable, was unmuted → disable
+        nativeVoiceSetMic(isMuted, callId); // was muted → enable, was unmuted → disable
       }
     }
     saveMuteState({ isMuted: get().isMuted, isDeafened: get().isDeafened });
@@ -672,21 +692,22 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   toggleDeafen: () => {
-    const { isDeafened } = get();
+    const { isDeafened, voiceTarget } = get();
+    const callId = voiceTarget?.kind === "call" ? voiceTarget.callId : undefined;
 
     if (!isDeafened) {
       // Deafen on -> mute also on (Discord behavior)
       set({ isDeafened: true, isMuted: true });
       if (usesNativeVoice()) {
-        nativeVoiceSetDeafened(true);
-        nativeVoiceSetMic(false);
+        nativeVoiceSetDeafened(true, callId);
+        nativeVoiceSetMic(false, callId);
       }
     } else {
       // Deafen off -> unmute too (Discord behavior)
       set({ isDeafened: false, isMuted: false });
       if (usesNativeVoice()) {
-        nativeVoiceSetDeafened(false);
-        nativeVoiceSetMic(true);
+        nativeVoiceSetDeafened(false, callId);
+        nativeVoiceSetMic(true, callId);
       }
     }
     saveMuteState({ isMuted: get().isMuted, isDeafened: get().isDeafened });

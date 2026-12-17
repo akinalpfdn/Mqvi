@@ -11,10 +11,11 @@
  * room (nativeScreenShares), which also draws them, into the boxes laid out here.
  */
 
-import { useState, useRef, useCallback, useMemo } from "react";
+import { DirectCallContext, callIdentity } from "./directCall";
+import { useState, useRef, useCallback, useMemo, useContext } from "react";
 import { isTrackReference, useTracks } from "@livekit/components-react";
 import { Track } from "livekit-client";
-import { useTranslation } from "react-i18next";
+import SplitLayoutButton from "./SplitLayoutButton";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { resolveUserId, shareEngine } from "../../utils/constants";
 import { usesNativeVoice } from "../../utils/nativePlugins";
@@ -32,7 +33,7 @@ const DEFAULT_RATIO = 50;
 const SHARE_CORNER_RADIUS = 8;
 
 function ScreenShareView() {
-  const { t } = useTranslation("voice");
+  const call = useContext(DirectCallContext);
 
   const watchingScreenShares = useVoiceStore((s) => s.watchingScreenShares);
   const isNative = usesNativeVoice();
@@ -57,7 +58,7 @@ function ScreenShareView() {
         if (!(watchingScreenShares[share.userId] ?? false) || seen.has(share.userId)) return [];
         // One box per sharer: native draws by user.
         seen.add(share.userId);
-        const state = channelVoiceStates?.find((v) => v.user_id === share.userId);
+        const state = call ? callIdentity(call, share.userId) : channelVoiceStates?.find((v) => v.user_id === share.userId);
         return [{
           kind: "native" as const,
           key: share.userId,
@@ -72,7 +73,7 @@ function ScreenShareView() {
       .filter((t) => watchingScreenShares[resolveUserId(t.participant.identity)] ?? false)
       .map((t) => {
         const userId = resolveUserId(t.participant.identity);
-        const state = channelVoiceStates?.find((v) => v.user_id === userId);
+        const state = call ? callIdentity(call, userId) : channelVoiceStates?.find((v) => v.user_id === userId);
         return {
           kind: "web" as const,
           key: t.participant.identity,
@@ -84,7 +85,7 @@ function ScreenShareView() {
           trackRef: t,
         };
       });
-  }, [isNative, nativeShares, channelVoiceStates, allScreenShareTracks, watchingScreenShares]);
+  }, [call, isNative, nativeShares, channelVoiceStates, allScreenShareTracks, watchingScreenShares]);
 
   // Native voice: the boxes the native room draws into, and the panel in cinema mode if any.
   const [viewEl, setViewEl] = useState<HTMLDivElement | null>(null);
@@ -171,40 +172,7 @@ function ScreenShareView() {
 
     return (
       <div ref={setViewEl} className="screen-share-view">
-        {/* Layout toggle — shows icon for the mode it will switch TO */}
-        <button
-          onClick={handleToggleLayout}
-          className="screen-share-toggle"
-          title={t("toggleLayout")}
-        >
-          {isVertical ? (
-            <svg
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={1.5}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M12 3v18M3.75 3h16.5a.75.75 0 01.75.75v16.5a.75.75 0 01-.75.75H3.75a.75.75 0 01-.75-.75V3.75A.75.75 0 013.75 3z"
-              />
-            </svg>
-          ) : (
-            <svg
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={1.5}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M3 12h18M3.75 3h16.5a.75.75 0 01.75.75v16.5a.75.75 0 01-.75.75H3.75a.75.75 0 01-.75-.75V3.75A.75.75 0 013.75 3z"
-              />
-            </svg>
-          )}
-        </button>
+        <SplitLayoutButton vertical={isVertical} onClick={handleToggleLayout} />
 
         {/* Split container — flex ratio determines panel sizes */}
         <div ref={containerRef} className={splitClass}>

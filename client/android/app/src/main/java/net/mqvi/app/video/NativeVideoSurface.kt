@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
 /**
  * Video drawn in views over the web view, at the boxes the page lays out
  * (client/src/hooks/useNativeOverlayLayout.ts): watched screen shares in native voice, and the two
- * feeds of a DM call. Over, not under, as iOS's NativeCallVideo: under would need every page layer
+ * feeds of a DM call. Over, not under, as on iOS: under would need every page layer
  * above the video to be transparent. What the page draws over a box is cut out of these views, so
  * it shows through.
  *

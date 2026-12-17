@@ -247,9 +247,9 @@ func initRoutes(
 	mux.Handle("GET /api/friends", auth(h.Friendship.ListFriends))
 	mux.Handle("DELETE /api/friends/{userId}", auth(h.Friendship.RemoveFriend))
 
-	// P2P Calls — ICE servers (STUN + TURN relay fallback). Fetched per call so
-	// the short-lived HMAC TURN credential is always fresh.
-	mux.Handle("GET /api/calls/ice-servers", auth(h.ICEServer.GetICEServers))
+	mux.HandleFunc("POST /api/calls/{id}/notification/{action}", h.CallNotification.Respond)
+	mux.Handle("GET /api/calls/{id}/token", auth(h.CallMedia.Token))
+
 	// No session: sent by the iOS native layer while the page is suspended; the per-call key
 	// authorizes it (see P2PCall.CallerEndKey).
 	mux.HandleFunc("POST /api/calls/{id}/hangup", h.P2PHangup.Hangup)
@@ -456,6 +456,8 @@ func initRoutes(
 	// check. PermUseSoundboard belongs to the voice channel the sound will be PLAYED into —
 	// which routinely belongs to a different server — so the service resolves it there.
 	mux.Handle("POST /api/servers/{serverId}/soundboard/sounds/{soundId}/play", authServer(h.Soundboard.Play))
+	// Keep the call target explicit, even on a rolling upgrade to a server that only knows /play.
+	mux.Handle("POST /api/servers/{serverId}/soundboard/sounds/{soundId}/calls/{callId}", authServerPermLoad(h.Soundboard.PlayInCall))
 
 	// WebSocket
 	mux.HandleFunc("GET /ws", h.WS.HandleConnection)

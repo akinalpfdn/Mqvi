@@ -14,7 +14,7 @@ import { isAppInForeground } from "./appFocusStore";
 // ──────────────────────────────────
 
 export type FriendsTab = "online" | "all" | "pending" | "add";
-export type TabType = "text" | "voice" | "screen" | "dm" | "friends" | "p2p" | "guide";
+export type TabType = "text" | "voice" | "screen" | "dm" | "friends" | "p2p" | "guide" | "discovery";
 
 /** Server info for multi-server tab disambiguation. Not needed for DM/friends/p2p. */
 export type TabServerInfo = {

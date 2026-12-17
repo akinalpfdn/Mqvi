@@ -3,17 +3,24 @@
  * room showed one nameless icon. There the grid lists the server's voice states instead.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { ResizeObserverStub } from "../../test/resizeObserverStub";
 
-const { nativeVoice, roomParticipants } = vi.hoisted(() => ({
+const { nativeVoice, roomParticipants, cameras } = vi.hoisted(() => ({
   nativeVoice: { current: true },
-  roomParticipants: { current: [] as { identity: string; name?: string }[] },
+  cameras: { current: [] as { participant: { identity: string }; publication: { isMuted: boolean } }[] },
+  roomParticipants: { current: [] as { identity: string; name?: string; isLocal?: boolean }[] },
 }));
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("@livekit/components-react", () => ({
   useParticipants: () => roomParticipants.current,
   useIsSpeaking: () => false,
+  useTracks: () => cameras.current,
+  VideoTrack: ({ className, manageSubscription }: { className: string; manageSubscription: boolean }) =>
+    <video className={className} data-managed={manageSubscription} />,
+  useParticipantTracks: (_sources: unknown, id: string) => id === "peer"
+    ? [{ source: "screen_share", publication: { isMuted: false } }] : [],
 }));
 vi.mock("../../utils/nativePlugins", () => ({ usesNativeVoice: () => nativeVoice.current }));
 vi.mock("../../stores/voiceStore", async () => {
@@ -22,6 +29,7 @@ vi.mock("../../stores/voiceStore", async () => {
     useVoiceStore: create(() => ({
       currentVoiceChannelId: null as string | null,
       voiceStates: {},
+      nativeScreenShares: [],
       activeSpeakers: {},
       watchingScreenShares: {},
     })),
@@ -37,9 +45,11 @@ vi.mock("../../stores/soundboardStore", async () => {
 });
 vi.mock("./VoiceUserContextMenu", () => ({ default: () => null }));
 
+import { DirectCallContext } from "./directCall";
 import VoiceParticipantGrid from "./VoiceParticipantGrid";
+import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useVoiceStore } from "../../stores/voiceStore";
-import type { VoiceState } from "../../types";
+import type { P2PCall, VoiceState } from "../../types";
 
 function state(userId: string, displayName: string): VoiceState {
   return {
@@ -62,6 +72,8 @@ function tileOf(name: string): HTMLElement {
 
 beforeEach(() => {
   nativeVoice.current = true;
+  cameras.current = [];
+  useRoomCameraStore.setState({ hidden: new Set(), native: null });
   // What the unconnected JS room reports on iOS: the lone local participant, with no name.
   roomParticipants.current = [{ identity: "" }];
   useVoiceStore.setState({
@@ -69,10 +81,126 @@ beforeEach(() => {
     voiceStates: { ch: [state("alice", "Alice"), state("bob", "Bob")] },
     activeSpeakers: {},
     watchingScreenShares: {},
+    screenShareViewers: {},
+    nativeScreenShares: [],
   });
 });
 
+const privateCall: P2PCall = {
+  id: "dm", status: "active", call_type: "video", created_at: "",
+  caller_id: "peer", caller_username: "peer", caller_display_name: "Peer", caller_avatar: null,
+  receiver_id: "me", receiver_username: "me", receiver_display_name: "Me", receiver_avatar: null,
+};
+
+it.each([false, true])("keeps the peer large in a private call and swaps only on tap (native=%s)", (native) => {
+  nativeVoice.current = native;
+  roomParticipants.current = [{ identity: "peer" }, { identity: "me", isLocal: true }];
+  cameras.current = roomParticipants.current.map((participant) => ({ participant, publication: { isMuted: false } }));
+  useRoomCameraStore.setState({ native: {
+    generation: 1, localId: "me", front: true, allowed: true, cameras: ["me", "peer"],
+    muted: [], reconnecting: false, ratios: { me: 9 / 16, peer: 16 / 9 },
+  } });
+  const { container } = render(
+    <DirectCallContext.Provider value={{ ...privateCall, layout: "one-to-one" }}>
+      <VoiceParticipantGrid />
+    </DirectCallContext.Provider>
+  );
+  const grid = container.querySelector(".voice-room-grid")!;
+  const self = screen.getByRole("group", { name: "Me" });
+  const peer = screen.getByRole("group", { name: "Peer" });
+  expect(grid.querySelector(".voice-participant-name")).toBeNull();
+  expect(screen.queryByTitle("toggleLayout")).toBeNull();
+  expect(self).toHaveAttribute("data-preview");
+  expect(peer).not.toHaveAttribute("data-preview");
+  const selfFeed = self.querySelector(".call-camera");
+  const peerFeed = peer.querySelector(".call-camera");
+  const preview = within(self).getByRole("button", { name: "swapCameras" });
+  preview.setPointerCapture = vi.fn();
+  fireEvent.pointerDown(preview, { pointerId: 1, button: 0, clientX: 100, clientY: 100 });
+  fireEvent.pointerMove(preview, { pointerId: 1, clientX: 130, clientY: 140 });
+  fireEvent.lostPointerCapture(preview, { pointerId: 1 });
+  fireEvent.click(preview, { detail: 1 });
+  expect(self).toHaveAttribute("data-preview");
+  expect(grid).toHaveStyle("--pip-x: 30px");
+  fireEvent.pointerDown(preview, { pointerId: 2, button: 0 });
+  fireEvent.click(preview, { detail: 1 });
+  expect(peer).toHaveAttribute("data-preview");
+  expect(self).not.toHaveAttribute("data-preview");
+  expect(self.querySelector(".call-camera")).toBe(selfFeed);
+  expect(peer.querySelector(".call-camera")).toBe(peerFeed);
+  act(() => useVoiceStore.setState({ watchingScreenShares: { peer: true } }));
+  expect(container.querySelector(".voice-grid-strip [data-preview]")).toBeNull();
+  act(() => useVoiceStore.setState({ watchingScreenShares: {} }));
+  expect(peer).toHaveAttribute("data-preview");
+  act(() => useRoomCameraStore.getState().toggleHidden("peer"));
+  expect(screen.queryByTitle("swapCameras")).toBeNull();
+  act(() => useRoomCameraStore.getState().toggleHidden("peer"));
+  expect(self).toHaveAttribute("data-preview");
+});
+
+it("requires explicit 1:1 layout and matching identities even when only two cameras are visible", () => {
+  nativeVoice.current = false;
+  roomParticipants.current = [{ identity: "me", isLocal: true }, { identity: "peer" }];
+  cameras.current = roomParticipants.current.map((participant) => ({ participant, publication: { isMuted: false } }));
+  const { container, rerender } = render(
+    <DirectCallContext.Provider value={privateCall}><VoiceParticipantGrid /></DirectCallContext.Provider>
+  );
+  expect(screen.getByTitle("toggleLayout")).toBeTruthy();
+  rerender(
+    <DirectCallContext.Provider value={{ ...privateCall, layout: "one-to-one", caller_id: "other" }}>
+      <VoiceParticipantGrid />
+    </DirectCallContext.Provider>
+  );
+  expect(container.querySelector("[data-private]")).toBeNull();
+  expect(screen.getByTitle("toggleLayout")).toBeTruthy();
+});
+
 describe("the voice room grid", () => {
+  it.each([false, true])("adjusts two cameras locally without replacing their feeds (native=%s)", (native) => {
+    nativeVoice.current = native;
+    roomParticipants.current = [{ identity: "alice" }, { identity: "bob" }];
+    cameras.current = roomParticipants.current.map((participant) => ({ participant, publication: { isMuted: false } }));
+    useRoomCameraStore.setState({ native: native ? {
+      generation: 1, localId: "alice", front: true, allowed: true, cameras: ["alice", "bob"],
+      muted: [], reconnecting: false, ratios: { alice: 16 / 9, bob: 9 / 16 },
+    } : null });
+    const { container } = render(<VoiceParticipantGrid />);
+    const grid = container.querySelector<HTMLElement>(".voice-room-grid")!;
+    const original = grid.querySelector(".call-camera");
+    Object.defineProperties(grid, { clientWidth: { value: 360 }, clientHeight: { value: 540 } });
+    act(() => ResizeObserverStub.flush());
+    expect(grid.dataset.split).toBe("vertical");
+    fireEvent.click(screen.getByRole("button", { name: "toggleLayout" }));
+    fireEvent.click(screen.getByRole("button", { name: "swapCameras" }));
+    expect(grid.dataset.split).toBe("horizontal");
+    expect(grid.dataset.reversed).toBe("true");
+    const divider = grid.querySelector<HTMLElement>(".screen-share-resize")!;
+    divider.setPointerCapture = vi.fn();
+    Object.defineProperty(tileOf("Alice"), "offsetWidth", { value: 300 });
+    Object.defineProperty(tileOf("Bob"), "offsetWidth", { value: 100 });
+    fireEvent.pointerDown(divider, { pointerId: 1, button: 0, clientX: 100 });
+    fireEvent.pointerMove(divider, { pointerId: 1, clientX: 120 });
+    expect(grid.style.getPropertyValue("--camera-first")).toBe("0.3");
+    fireEvent.pointerCancel(divider, { pointerId: 1 });
+    fireEvent.pointerMove(divider, { pointerId: 1, clientX: 400 });
+    expect(grid.style.getPropertyValue("--camera-first")).toBe("0.3");
+    fireEvent.click(screen.getAllByLabelText("focusCamera")[0]);
+    expect(screen.queryByTitle("toggleLayout")).toBeNull();
+    fireEvent.click(screen.getByLabelText("exitCameraFocus"));
+    expect(grid.querySelector(".call-camera")).toBe(original);
+    expect(grid.dataset.reversed).toBe("true");
+    fireEvent.doubleClick(grid.querySelector(".screen-share-resize")!);
+    expect(grid.dataset.split).toBe("vertical");
+    expect(grid.dataset.reversed).toBeUndefined();
+    act(() => useVoiceStore.setState({ watchingScreenShares: { bob: true } }));
+    expect(screen.queryByTitle("toggleLayout")).toBeNull();
+    act(() => useVoiceStore.setState({ watchingScreenShares: {} }));
+    act(() => useRoomCameraStore.getState().toggleHidden("bob"));
+    expect(grid.querySelectorAll(".call-camera")).toHaveLength(1);
+    expect(screen.queryByTitle("toggleLayout")).toBeNull();
+    act(() => useRoomCameraStore.setState({ native: null, hidden: new Set() }));
+  });
+
   // Phones show two columns, centred up to eight people; past that the grid starts at the top and scrolls.
   it("should start at the top past eight people, and stay centred up to eight", () => {
     const people = (n: number) => Array.from({ length: n }, (_, i) => state(`u${i}`, `User ${i}`));
@@ -104,6 +232,78 @@ describe("the voice room grid", () => {
     expect(speaking("Alice")).toBe(false);
   });
 
+  it("focuses and switches cameras without remounting the videos, then returns to the share strip", () => {
+    nativeVoice.current = false;
+    roomParticipants.current = [{ identity: "alice" }, { identity: "bob" }];
+    cameras.current = roomParticipants.current.map((participant) => ({ participant, publication: { isMuted: false } }));
+    useVoiceStore.setState({ watchingScreenShares: { bob: true } });
+    const { container } = render(<VoiceParticipantGrid />);
+    const [alice, bob] = container.querySelectorAll("video");
+    fireEvent.click(alice);
+    expect(tileOf("Alice")).toContainElement(alice);
+    expect(bob.closest(".voice-participant-compact")).toBeTruthy();
+    fireEvent.click(bob);
+    expect(tileOf("Bob")).toContainElement(bob);
+    fireEvent.keyDown(bob, { key: "Escape" });
+    expect(container.querySelector(".voice-grid-strip")).toContainElement(alice);
+    expect(container.querySelector(".voice-grid-strip")).toContainElement(bob);
+  });
+
+  it("releases the managed video when hidden and clears focus on hide or mute", () => {
+    nativeVoice.current = false;
+    roomParticipants.current = [{ identity: "alice" }];
+    cameras.current = [{ participant: roomParticipants.current[0], publication: { isMuted: false } }];
+    const { container, rerender } = render(<VoiceParticipantGrid />);
+    const toggle = () => act(() => useRoomCameraStore.getState().toggleHidden("alice"));
+    fireEvent.click(screen.getByLabelText("focusCamera"));
+    expect(screen.getByLabelText("exitCameraFocus")).toBeTruthy();
+    toggle();
+    expect(container.querySelector("video")).toBeNull();
+    expect(container.querySelector(".voice-room-grid")).toContainElement(tileOf("Alice"));
+    toggle();
+    expect(container.querySelector("video[data-managed=true]")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("focusCamera"));
+    cameras.current = [{ participant: roomParticipants.current[0], publication: { isMuted: true } }];
+    rerender(<VoiceParticipantGrid />);
+    expect(container.querySelector(".voice-camera-focus")).toBeNull();
+  });
+
+  it("keeps double click reserved for fullscreen", () => {
+    nativeVoice.current = false;
+    roomParticipants.current = [{ identity: "alice" }];
+    cameras.current = [{ participant: roomParticipants.current[0], publication: { isMuted: false } }];
+    const { container } = render(<VoiceParticipantGrid />);
+    const video = container.querySelector("video")!;
+    video.requestFullscreen = vi.fn(async () => {});
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(video, { detail: 1 });
+      fireEvent.doubleClick(video);
+      act(() => vi.advanceTimersByTime(300));
+      expect(video.requestFullscreen).toHaveBeenCalledOnce();
+      expect(container.querySelector(".voice-camera-focus")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders visible cameras alongside shares, mirrors only self and keeps the server mute indicator", () => {
+    nativeVoice.current = false;
+    roomParticipants.current = [{ identity: "alice", isLocal: true }, { identity: "bob" }];
+    cameras.current = roomParticipants.current.map((participant) => ({ participant, publication: { isMuted: false } }));
+    useVoiceStore.setState({
+      voiceStates: { ch: [state("alice", "Alice"), { ...state("bob", "Bob"), is_server_muted: true }] },
+      watchingScreenShares: { bob: true },
+    });
+    const { container, rerender } = render(<VoiceParticipantGrid />);
+    expect(container.querySelectorAll(".voice-grid-strip video[data-managed=true]")).toHaveLength(2);
+    expect(container.querySelectorAll("video.local")).toHaveLength(1);
+    expect(container.querySelector(".voice-camera-frame .by-server")).not.toBeNull();
+    cameras.current = [{ participant: { identity: "alice" }, publication: { isMuted: true } }];
+    rerender(<VoiceParticipantGrid />);
+    expect(container.querySelector("video")).toBeNull();
+  });
+
   it("still lists the page's LiveKit room elsewhere", () => {
     nativeVoice.current = false;
     roomParticipants.current = [{ identity: "alice", name: "alice" }];
@@ -131,4 +331,46 @@ describe("the tile's mute mark", () => {
     expect(mark).not.toBeNull();
     expect(mark?.classList.contains("by-server")).toBe(byServer);
   });
+});
+
+
+it("sizes a native camera using rotation-corrected frames and follows orientation changes", () => {
+  nativeVoice.current = true;
+  const camera = {
+    generation: 1, localId: "alice", front: true, allowed: true, cameras: ["alice"],
+    muted: [], reconnecting: false, ratios: { alice: 9 / 16 },
+  };
+  useVoiceStore.setState({ currentVoiceChannelId: "ch", voiceStates: { ch: [state("alice", "Alice")] } });
+  useRoomCameraStore.setState({ native: camera });
+  try {
+    const { container } = render(<VoiceParticipantGrid />);
+    const button = container.querySelector<HTMLButtonElement>(".voice-camera-button");
+    expect(button?.style.getPropertyValue("--camera-ratio")).toBe(String(9 / 16));
+    act(() => useRoomCameraStore.setState({ native: { ...camera, ratios: { alice: 16 / 9 } } }));
+    expect(button?.style.getPropertyValue("--camera-ratio")).toBe(String(16 / 9));
+  } finally {
+    act(() => useRoomCameraStore.setState({ native: null }));
+  }
+});
+
+it.each([true, false])("shows the DM identity and offers an unsubscribed screen without channel presence (native=%s)", (native) => {
+  nativeVoice.current = native;
+  useVoiceStore.setState({ nativeScreenShares: [{ userId: "peer", identity: "peer", trackName: "stream" }] });
+  roomParticipants.current = [{ identity: "me" }, { identity: "peer" }];
+  const toggle = vi.fn();
+  useVoiceStore.setState({
+    currentVoiceChannelId: null, voiceStates: {}, screenShareViewers: {}, toggleWatchScreenShare: toggle,
+  });
+  render(
+    <DirectCallContext.Provider value={{
+      id: "dm", status: "active", call_type: "voice", created_at: "",
+      caller_id: "me", caller_username: "me", caller_display_name: null, caller_avatar: null,
+      receiver_id: "peer", receiver_username: "other", receiver_display_name: "Peer", receiver_avatar: null,
+    }}>
+      <VoiceParticipantGrid />
+    </DirectCallContext.Provider>
+  );
+  expect(toggle).not.toHaveBeenCalled();
+  fireEvent.click(within(tileOf("Peer")).getByRole("button", { name: "watchScreenShare" }));
+  expect(toggle).toHaveBeenCalledWith("peer");
 });

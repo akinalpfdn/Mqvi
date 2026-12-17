@@ -36,6 +36,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
         // Register for VoIP pushes + CallKit at launch so a cold-launch incoming-call
         // push is reported to CallKit before the WebView loads.
+        NativeVoicePlugin.shared.prepareCalls()
         CallManager.shared.start()
 
         return true

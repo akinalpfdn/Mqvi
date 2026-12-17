@@ -84,7 +84,7 @@ key. Linux needs extra apt deps for AppImage.
 | `native/audio-capture` | C++/WASAPI | process-exclusive audio capture so screen-share audio has no echo |
 | `native/game-probe` | C++ | reports which process drives the GPU 3D engine, plus its window |
 | `native/game-capture` | **Rust** | WGC capture → Media Foundation hardware encode → publish to LiveKit |
-| iOS plugins | Swift | PushKit/CallKit (`P2PCall`), native attachment picking, HEVC poster extraction, broadcast extension |
+| iOS plugins | Swift | PushKit/CallKit and LiveKit DM calls, native attachment picking, HEVC poster extraction, broadcast extension |
 
 All Windows-only except the Swift ones. `gameDetect.ts` is Windows-only by construction — it shells
 out to `game-probe.exe`.

@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   nativeVoice: false,
   nativeDropped: null as ((error: string) => void) | null,
   nativeVoiceConnect: vi.fn(),
+  getCallToken: vi.fn(),
   getVoiceStates: vi.fn(),
   getVoiceSelf: vi.fn(),
   leaveVoiceSession: vi.fn(),
@@ -28,12 +29,17 @@ vi.mock("@livekit/components-react", () => ({
   },
   RoomAudioRenderer: () => null,
 }));
+vi.mock("./RoomMedia", () => ({ default: () => null }));
 vi.mock("./VoiceStateManager", () => ({ default: () => null }));
 vi.mock("./VoiceRoomControlBridge", () => ({ default: () => null }));
 vi.mock("./NativeVoiceStateSync", () => ({ default: () => null }));
 vi.mock("./PhoneScreenShareSync", () => ({ default: () => null }));
 vi.mock("../../utils/nativePlugins", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/nativePlugins")>()),
+  NativeVoice: {
+    addListener: vi.fn(async () => ({ remove: vi.fn() })),
+    getCameraState: vi.fn(async () => ({})),
+  },
   usesNativeVoice: () => h.nativeVoice,
   nativeVoiceConnect: h.nativeVoiceConnect,
   onNativeVoiceActiveSpeakers: vi.fn(async () => () => {}),
@@ -44,6 +50,7 @@ vi.mock("../../utils/nativePlugins", async (importOriginal) => ({
 }));
 vi.mock("../../api/voice", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/voice")>()),
+  getCallToken: h.getCallToken,
   getVoiceStates: h.getVoiceStates,
   getVoiceSelf: h.getVoiceSelf,
   leaveVoiceSession: h.leaveVoiceSession,
@@ -61,7 +68,8 @@ vi.mock("../../i18n", () => ({ default: { t: (k: string) => k } }));
 import VoiceProvider from "./VoiceProvider";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAuthStore } from "../../stores/authStore";
-import type { User } from "../../types";
+import { useP2PCallStore } from "../../stores/p2pCallStore";
+import type { User, P2PCall } from "../../types";
 
 const ME = "me";
 const wsSend = vi.fn();
@@ -71,6 +79,7 @@ const handleForceDisconnect = vi.fn();
 const fetchVoiceToken = vi.fn();
 
 beforeEach(() => {
+  useVoiceStore.setState({ voiceTarget: null });
   h.nativeVoice = false;
   h.nativeDropped = null;
   h.nativeVoiceConnect.mockReset().mockResolvedValue(true);
@@ -394,5 +403,33 @@ describe("a drop against a server that says whose the call is", () => {
     await vi.waitFor(() =>
       expect(h.leaveVoiceSession).toHaveBeenCalledWith("vc", expect.any(String), leavesSent()[0][1].leave_id, "j1")
     );
+  });
+});
+
+describe("direct call drops", () => {
+  it("rejoins with call credentials and ignores callbacks from a retired attempt", async () => {
+    useP2PCallStore.setState({ activeCall: { id: "dm", status: "active" } as P2PCall });
+    useVoiceStore.setState({
+      voiceTarget: { kind: "call", callId: "dm" },
+      currentVoiceChannelId: null, currentVoiceServerId: null,
+      isStreaming: true, watchingScreenShares: { peer: true },
+    });
+    h.getCallToken.mockResolvedValue({ success: true, data: {
+      token: "renewed", url: "wss://lk", e2ee_enabled: false,
+    } });
+    const view = render(<VoiceProvider>{null}</VoiceProvider>);
+    const previousDrop = h.room.onDisconnected;
+    await act(async () => { previousDrop?.(DisconnectReason.SIGNAL_CLOSE); });
+    expect(h.getCallToken).toHaveBeenCalledOnce();
+    expect(fetchVoiceToken).not.toHaveBeenCalled();
+    expect(wsSend).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState()).toMatchObject({
+      livekitToken: "renewed", isStreaming: false, watchingScreenShares: {},
+    });
+    act(() => { h.room.onConnected?.(); previousDrop?.(DisconnectReason.ROOM_DELETED); });
+    expect(useP2PCallStore.getState().mediaStatus).toBe("connected");
+    expect(useVoiceStore.getState().livekitToken).toBe("renewed");
+    view.unmount();
+    useP2PCallStore.getState().cleanup();
   });
 });

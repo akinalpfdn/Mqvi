@@ -12,7 +12,7 @@ import SidebarTabs from "./SidebarTabs";
 import { useSwipePager } from "../../hooks/useSwipePager";
 import { usePanelSpring } from "./usePanelSpring";
 import { navigationSlide } from "./useNavigationMotion";
-import { sidebarRoots, type SidebarRoot } from "./sidebarNavigation";
+import { navigationPreference, sidebarRoots, type SidebarRoot } from "./sidebarNavigation";
 import SidebarHeader from "./SidebarHeader";
 import ChannelTree from "./ChannelTree";
 import CollapsedSidebar from "./CollapsedSidebar";
@@ -37,7 +37,7 @@ function initialSection(): SidebarRoot {
   const panel = panels[activePanelId];
   const type = panel?.tabs.find((tab) => tab.id === panel.activeTabId)?.type;
   if (type === "friends") return "friends";
-  if (type === "text" || type === "voice" || type === "screen") return "servers";
+  if (type === "text" || type === "voice" || type === "screen" || type === "discovery") return "servers";
   return "chats";
 }
 
@@ -59,14 +59,19 @@ function Sidebar({
   });
 
   const { panel: surfaceRef, compact: compactRef, playing, start } = usePanelSpring<HTMLDivElement>("sidebar", isExpanded, !isMobile && !isDragging);
-  const [section, setSection] = useState(initialSection);
+  const [preference] = useState(() => navigationPreference("desktop", sidebarRoots));
+  const [section, setSection] = useState(() => preference.initial ?? initialSection());
+  function chooseSection(next: SidebarRoot) {
+    setSection(next);
+    preference.remember(next);
+  }
   const prefix = useId();
   const panel = useRef<HTMLDivElement>(null);
   const scrollPositions = useRef<Record<SidebarRoot, number>>({ chats: 0, servers: 0, friends: 0 });
 
   const index = sidebarRoots.findIndex(({ id }) => id === section);
   const { track, neighbor, select } = useSwipePager(
-    index, sidebarRoots.length, isExpanded && !isMobile, (next) => setSection(sidebarRoots[next].id),
+    index, sidebarRoots.length, isExpanded && !isMobile, (next) => chooseSection(sidebarRoots[next].id),
   );
 
   // Keep offsets outside the panel so they survive focus mode and manual collapse.
@@ -128,7 +133,7 @@ function Sidebar({
       {(isExpanded || playing) && expanded}
       {(!isExpanded || playing) && (
         <CollapsedSidebar railRef={compactRef} inert={isExpanded} onExpand={start}
-          onShowServer={() => setSection("servers")} />
+          onShowServer={() => chooseSection("servers")} />
       )}
     </div>
   );

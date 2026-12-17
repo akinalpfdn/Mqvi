@@ -24,6 +24,7 @@ type MessageRateLimiter struct {
 	window      time.Duration
 	cooldown    time.Duration
 	stopCleanup chan struct{}
+	stopOnce    sync.Once
 }
 
 func NewMessageRateLimiter(maxMessages int, window, cooldown time.Duration) *MessageRateLimiter {
@@ -113,6 +114,11 @@ func (rl *MessageRateLimiter) CooldownSeconds(userID string) int {
 	}
 
 	return int(remaining.Seconds()) + 1
+}
+
+// Stop releases the background bucket cleanup worker.
+func (rl *MessageRateLimiter) Stop() {
+	rl.stopOnce.Do(func() { close(rl.stopCleanup) })
 }
 
 func (rl *MessageRateLimiter) cleanupLoop() {

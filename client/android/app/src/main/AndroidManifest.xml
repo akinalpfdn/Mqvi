@@ -42,12 +42,21 @@
 
         </activity>
 
-        <!-- Foreground service for background voice calls (mic only; screen share
+        <!-- Keep the one-use answer command out of the launcher task and Recents. -->
+        <activity
+            android:name=".voice.AnswerCallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/AppTheme.AnswerCall" />
+
+        <!-- Foreground service for background voice calls (mic and camera; screen share
              runs its own MediaProjection service inside the LiveKit SDK) -->
         <service
             android:name=".VoiceCallService"
             android:exported="false"
-            android:foregroundServiceType="microphone" />
+            android:foregroundServiceType="microphone|camera" />
+        <receiver android:name=".voice.VoiceActionReceiver" android:exported="false" />
 
 
         <!-- Incoming-call push: replace the Capacitor FCM service with our subclass so
@@ -86,6 +95,7 @@
     <!-- Background audio — keep the voice call alive when app is backgrounded -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Screen share via MediaProjection (Android 14+ requires foreground service type) -->

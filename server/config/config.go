@@ -16,20 +16,17 @@ import (
 )
 
 type Config struct {
-	Server          ServerConfig
-	Database        DatabaseConfig
-	JWT             JWTConfig
-	LiveKit         LiveKitConfig
-	Upload          UploadConfig
-	Antivirus       AntivirusConfig
-	FileRateLimit   FileRateLimitConfig
-	WSLimits        WSLimitsConfig
-	Email           EmailConfig
-	Klipy           KlipyConfig
-	TURN            TURNConfig
-	// CallGraceWindow is how long a live call survives the death of the socket carrying it. Media
-	// is peer-to-peer, so a WebSocket blip is not a hang-up — the owner gets this long to
-	// reconnect and reclaim it before the call is torn down.
+	Server        ServerConfig
+	Database      DatabaseConfig
+	JWT           JWTConfig
+	LiveKit       LiveKitConfig
+	Upload        UploadConfig
+	Antivirus     AntivirusConfig
+	FileRateLimit FileRateLimitConfig
+	WSLimits      WSLimitsConfig
+	Email         EmailConfig
+	Klipy         KlipyConfig
+	// CallGraceWindow lets the app reclaim call control while LiveKit media continues.
 	CallGraceWindow time.Duration
 	Push            PushConfig
 	AppLinks        AppLinksConfig
@@ -115,26 +112,6 @@ func parseClientVersion(key string) (string, error) {
 	return v, nil
 }
 
-// TURNConfig holds the STUN/TURN servers handed to P2P call clients.
-// P2P 1-on-1 calls are central and friendship-scoped, so a single TURN
-// surface serves every call.
-type TURNConfig struct {
-	// Secret is the shared HMAC secret matching coturn's use-auth-secret.
-	// Empty => TURN disabled, clients get STUN-only (P2P still works on
-	// non-restrictive networks, just no relay fallback).
-	Secret string
-	// URLs are the TURN server URLs given to clients,
-	// e.g. "turn:turn.mqvi.app:3478?transport=udp".
-	URLs []string
-	// STUNURLs are STUN-only servers (no credentials).
-	STUNURLs []string
-	// CredentialTTLSeconds is how long a minted TURN credential stays valid.
-	CredentialTTLSeconds int
-}
-
-// defaultSTUNURLs — public Google STUN, used when STUN_URLS is unset.
-const defaultSTUNURLs = "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302"
-
 // EmailConfig — optional. If RESEND_API_KEY is empty, password reset is disabled.
 type EmailConfig struct {
 	ResendAPIKey string
@@ -172,9 +149,11 @@ type JWTConfig struct {
 }
 
 type LiveKitConfig struct {
-	URL       string
-	APIKey    string
-	APISecret string
+	// Confirm only after every platform SFU runs with room.auto_create=false.
+	ExplicitRooms bool
+	URL           string
+	APIKey        string
+	APISecret     string
 }
 
 type UploadConfig struct {
@@ -305,6 +284,11 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("invalid MQVI_FILE_RATE_IP_PER_MIN: %w", err)
 	}
 
+	explicitRooms, err := strconv.ParseBool(getEnv("MQVI_LIVEKIT_EXPLICIT_ROOMS", "false"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid MQVI_LIVEKIT_EXPLICIT_ROOMS: %w", err)
+	}
+
 	avEnabled, err := strconv.ParseBool(getEnv("MQVI_ANTIVIRUS_ENABLED", "true"))
 	if err != nil {
 		return nil, fmt.Errorf("invalid MQVI_ANTIVIRUS_ENABLED: %w", err)
@@ -371,25 +355,6 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("ENCRYPTION_KEY environment variable is required (64 hex chars = 32 byte AES-256 key)")
 	}
 
-	// Default 24h: a TURN credential must outlast any single call, otherwise a
-	// relayed call drops when coturn rejects the next allocation refresh.
-	turnTTL, err := strconv.Atoi(getEnv("TURN_CREDENTIAL_TTL_SECONDS", "86400"))
-	if err != nil {
-		return nil, fmt.Errorf("invalid TURN_CREDENTIAL_TTL_SECONDS: %w", err)
-	}
-	// Fail fast on an invalid TTL — single source of truth, no silent fallback.
-	// Upper bound (7 days) also prevents int64 nanosecond overflow downstream.
-	if turnTTL <= 0 || turnTTL > 604800 {
-		return nil, fmt.Errorf("TURN_CREDENTIAL_TTL_SECONDS must be between 1 and 604800 (7 days), got %d", turnTTL)
-	}
-
-	turnSecret := strings.TrimSpace(getEnv("TURN_SECRET", ""))
-	turnURLs := splitCSV(getEnv("TURN_URLS", ""))
-	stunURLs := splitCSV(getEnv("STUN_URLS", defaultSTUNURLs))
-	if err := validateICEServers(turnSecret, turnURLs, stunURLs); err != nil {
-		return nil, err
-	}
-
 	// Optional iOS VoIP push flag — invalid value defaults to sandbox (push is optional).
 	apnsProduction, _ := strconv.ParseBool(getEnv("APNS_PRODUCTION", "false"))
 	pushReadRetraction, err := strconv.ParseBool(getEnv("MQVI_PUSH_DM_READ_RETRACTION", "true"))
@@ -416,7 +381,7 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	callGraceWindow, err := getEnvDuration("MQVI_P2P_CALL_GRACE", 20*time.Second)
+	callGraceWindow, err := callGraceDuration()
 	if err != nil {
 		return nil, err
 	}
@@ -457,9 +422,10 @@ func Load() (*Config, error) {
 			FileTokenExpiry:    fileExpiry,
 		},
 		LiveKit: LiveKitConfig{
-			URL:       getEnv("LIVEKIT_URL", "ws://localhost:7880"),
-			APIKey:    getEnv("LIVEKIT_API_KEY", ""),
-			APISecret: getEnv("LIVEKIT_API_SECRET", ""),
+			ExplicitRooms: explicitRooms,
+			URL:           getEnv("LIVEKIT_URL", "ws://localhost:7880"),
+			APIKey:        getEnv("LIVEKIT_API_KEY", ""),
+			APISecret:     getEnv("LIVEKIT_API_SECRET", ""),
 		},
 		Upload: UploadConfig{
 			Dir:                 getEnv("UPLOAD_DIR", "./data/uploads"),
@@ -497,12 +463,6 @@ func Load() (*Config, error) {
 		},
 		Klipy: KlipyConfig{
 			APIKey: getEnv("KLIPY_API_KEY", ""),
-		},
-		TURN: TURNConfig{
-			Secret:               turnSecret,
-			URLs:                 turnURLs,
-			STUNURLs:             stunURLs,
-			CredentialTTLSeconds: turnTTL,
 		},
 		Push: PushConfig{
 			CredentialsFile:         getEnv("FCM_CREDENTIALS_FILE", "./firebase-service-account.json"),
@@ -575,33 +535,6 @@ func getEnv(key, fallback string) string {
 	return fallback
 }
 
-// validateICEServers fails fast on misconfigured STUN/TURN values so a bad
-// config surfaces at startup, not on the first restrictive-NAT call (where it
-// would silently degrade to STUN-only and break the relay).
-func validateICEServers(turnSecret string, turnURLs, stunURLs []string) error {
-	for _, u := range stunURLs {
-		if !strings.HasPrefix(u, "stun:") && !strings.HasPrefix(u, "stuns:") {
-			return fmt.Errorf("invalid STUN URL %q: must start with stun: or stuns:", u)
-		}
-	}
-	// TURN is "enabled" only when URLs are present; then it needs a strong shared
-	// secret and valid turn:/turns: schemes (the dangerous misconfig: relay
-	// advertised but broken). A leftover secret without URLs is harmless — it just
-	// means no relay (STUN-only), so it's ignored rather than failed (avoids a
-	// deploy footgun where the setup script writes the secret before the URLs).
-	if len(turnURLs) > 0 {
-		if len(turnSecret) < 16 {
-			return fmt.Errorf("TURN_SECRET must be at least 16 chars when TURN_URLS is set")
-		}
-		for _, u := range turnURLs {
-			if !strings.HasPrefix(u, "turn:") && !strings.HasPrefix(u, "turns:") {
-				return fmt.Errorf("invalid TURN URL %q: must start with turn: or turns:", u)
-			}
-		}
-	}
-	return nil
-}
-
 // certFingerprintPattern — SHA-256 as keytool and Play Console print it: 32 hex bytes
 // separated by colons.
 var certFingerprintPattern = regexp.MustCompile(`^[0-9A-F]{2}(:[0-9A-F]{2}){31}$`)
@@ -633,6 +566,15 @@ func splitCSV(s string) []string {
 		}
 	}
 	return out
+}
+
+func callGraceDuration() (time.Duration, error) {
+	key := "MQVI_CALL_GRACE"
+	if os.Getenv(key) == "" {
+		// Preserve the reconnect window configured on existing installations.
+		key = "MQVI_P2P_CALL_GRACE"
+	}
+	return getEnvDuration(key, 20*time.Second)
 }
 
 // getEnvInt and getEnvDuration REFUSE a value they cannot parse rather than quietly falling back

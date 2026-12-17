@@ -161,12 +161,43 @@ async function doRefresh(owner: Credentials): Promise<string | null> {
   }
 }
 
+// Only an explicit password change can carry an active call across login IDs.
+// Keep identities in memory, never the password or the replacement credentials.
+type PasswordChange = { user: string; from: string; result: Promise<string | null> };
+let passwordChange: PasswordChange | null = null;
+
+export function beginPasswordChange(): (installedAccess?: string) => void {
+  const before = sessionClaims(getAccessToken());
+  if (!before || typeof before.sid !== "string" || !before.sid) return () => {};
+  let complete!: (sid: string | null) => void;
+  const result = new Promise<string | null>((resolve) => { complete = resolve; });
+  passwordChange = { user: before.user_id, from: before.sid, result };
+  return (installedAccess) => {
+    const after = sessionClaims(installedAccess ?? null);
+    complete(after?.user_id === before.user_id && typeof after.sid === "string" &&
+      after.sid !== before.sid && installedAccess === getAccessToken() ? after.sid : null);
+  };
+}
+
+async function waitForReplacement(change: PasswordChange, signal: AbortSignal) {
+  if (signal.aborted) return null;
+  let cancel!: () => void;
+  const aborted = new Promise<null>((resolve) => { cancel = () => resolve(null); });
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    return await Promise.race([change.result, aborted]);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 type RequestOptions = {
   method?: string;
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
   canRetry?: () => boolean;
+  callAdmission?: boolean;
 };
 
 /**
@@ -184,10 +215,30 @@ type RequestOptions = {
 async function withTokenRefresh<T>(
   send: (token: string | null) => Promise<XhrResult<T>>,
   canRetry?: () => boolean,
+  admissionSignal?: AbortSignal,
 ): Promise<APIResponse<T>> {
   const session = sessionController.signal;
   const token = getAccessToken();
   const first = await send(token);
+  // A grant can fail during room creation (403) or before admission (401).
+  // Do not refresh the retired login while the password response is in flight.
+  if (admissionSignal && passwordChange && !session.aborted && (first.status === 401 || first.status === 403)) {
+    const change = passwordChange;
+    const before = sessionClaims(token);
+    if (before?.user_id === change.user && before.sid === change.from) {
+      const joined = joinSession(admissionSignal);
+      const sid = await waitForReplacement(change, joined.signal).finally(joined.release);
+      if (session.aborted || admissionSignal.aborted) return withStatus(first);
+      if (sid) {
+        const next = getAccessToken();
+        const after = sessionClaims(next);
+        if (after?.user_id !== change.user || after.sid !== sid || !getRefreshToken()?.startsWith(sid + ".")) {
+          return withStatus(first);
+        }
+        return withStatus(await send(next));
+      }
+    }
+  }
   if (first.status !== 401) return withStatus(first);
 
   if (!getRefreshToken() || session.aborted) return withStatus(first);
@@ -221,6 +272,7 @@ function withStatus<T>(result: XhrResult<T>): APIResponse<T> {
 let sessionController = new AbortController();
 
 export function abortSessionRequests(): void {
+  passwordChange = null;
   sessionController.abort();
   sessionController = new AbortController();
 }
@@ -319,6 +371,7 @@ export async function apiClient<T>(
   return withTokenRefresh<T>(
     (token) => sendFetch<T>(endpoint, method, body, extraHeaders, signal, token),
     options.canRetry,
+    options.callAdmission && method === "GET" ? signal : undefined,
   );
 }
 

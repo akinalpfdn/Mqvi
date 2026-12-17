@@ -64,7 +64,7 @@ func TestNotifyCallCancel_SkipsTheDeviceThatActed(t *testing.T) {
 	}}
 	sink := &capturingAPNs{sent: make(chan string, 4)}
 
-	s := NewPushService(disabledFCM{}, sink, repo, fakeUsers{}, nil, nil, testPushConfig(0))
+	s := NewPushService(disabledFCM{}, sink, repo, fakeUsers{}, nil, nil, testPushConfig(0), nil)
 	ring(t, s, sink, "call1", 2)
 	s.NotifyCallCancel("rcv", "call1", phone)
 
@@ -90,7 +90,7 @@ func TestNotifyCallCancel_StillReachesTokensWithNoDeviceID(t *testing.T) {
 	}}
 	sink := &capturingAPNs{sent: make(chan string, 4)}
 
-	s := NewPushService(disabledFCM{}, sink, repo, fakeUsers{}, nil, nil, testPushConfig(0))
+	s := NewPushService(disabledFCM{}, sink, repo, fakeUsers{}, nil, nil, testPushConfig(0), nil)
 	ring(t, s, sink, "call1", 2)
 	s.NotifyCallCancel("rcv", "call1", phone)
 
@@ -121,7 +121,7 @@ func TestNotifyCallCancel_OnlyReachesTheTokensTheRingReached(t *testing.T) {
 		{Token: "voip-tablet", TokenType: models.PushTokenTypeAPNsVoIP, Platform: "ios"},
 	}}
 	sink := &capturingAPNs{sent: make(chan string, 4)}
-	s := NewPushService(disabledFCM{}, sink, repo, fakeUsers{}, nil, nil, testPushConfig(0))
+	s := NewPushService(disabledFCM{}, sink, repo, fakeUsers{}, nil, nil, testPushConfig(0), nil)
 	ring(t, s, sink, "call5", 1)
 
 	repo.tokens = append(repo.tokens, models.PushToken{Token: "voip-new", TokenType: models.PushTokenTypeAPNsVoIP, Platform: "ios"})
@@ -190,7 +190,7 @@ func dmPushService(t *testing.T, online, alreadyRead bool, delay time.Duration) 
 		{Token: "android-1", TokenType: models.PushTokenTypeFCM, Platform: "android"},
 	}}
 	s := NewPushService(fcm, disabledAPNs{}, repo, &fakeUsers{},
-		fakePresence{online: online}, reads, testPushConfig(delay))
+		fakePresence{online: online}, reads, testPushConfig(delay), nil)
 	return s, fcm, reads
 }
 
@@ -352,7 +352,7 @@ func opsPushService(cfg config.PushConfig) (PushNotifier, *recordingFCM, *counti
 		{Token: "android-1", TokenType: models.PushTokenTypeFCM, Platform: "android"},
 	}}}
 	s := NewPushService(fcm, disabledAPNs{}, repo, &fakeUsers{},
-		fakePresence{online: false}, &fakeReads{asked: make(chan struct{}, 4)}, cfg)
+		fakePresence{online: false}, &fakeReads{asked: make(chan struct{}, 4)}, cfg, nil)
 	return s, fcm, repo
 }
 
@@ -462,7 +462,7 @@ func TestNotifyDM_BreakerStopsTouchingTheDatabaseOnceFCMIsDown(t *testing.T) {
 // unconditional retraction — the FCM queue overflow the map exists to prevent, made permanent.
 func TestOutstanding_DrainsWhenFull(t *testing.T) {
 	s := NewPushService(&recordingFCM{sent: make(chan struct{}, 1)}, disabledAPNs{},
-		&fakeTokenRepo{}, &fakeUsers{}, fakePresence{}, &fakeReads{}, testPushConfig(0)).(*pushService)
+		&fakeTokenRepo{}, &fakeUsers{}, fakePresence{}, &fakeReads{}, testPushConfig(0), nil).(*pushService)
 
 	for i := 0; i < maxTrackedNotifications; i++ {
 		s.markOutstanding("u", fmt.Sprintf("c%d", i))
@@ -493,7 +493,7 @@ func TestOutstanding_DrainsWhenFull(t *testing.T) {
 // server forgetting about it means no later read will ever retry.
 func TestNotifyDMRead_ShedRetractionKeepsTheRecord(t *testing.T) {
 	s := NewPushService(&recordingFCM{sent: make(chan struct{}, 1)}, disabledAPNs{},
-		&fakeTokenRepo{}, &fakeUsers{}, fakePresence{}, &fakeReads{}, testPushConfig(0)).(*pushService)
+		&fakeTokenRepo{}, &fakeUsers{}, fakePresence{}, &fakeReads{}, testPushConfig(0), nil).(*pushService)
 
 	s.markOutstanding("u", "c1")
 	s.queued.Store(maxQueuedDMPushes) // the dispatch queue is full: this retraction will be shed
@@ -513,7 +513,7 @@ func TestNotifyDMRead_FailedSendPutsTheRecordBack(t *testing.T) {
 		{Token: "android-1", TokenType: models.PushTokenTypeFCM, Platform: "android"},
 	}}
 	s := NewPushService(fcm, disabledAPNs{}, repo, &fakeUsers{},
-		fakePresence{}, &fakeReads{}, testPushConfig(0)).(*pushService)
+		fakePresence{}, &fakeReads{}, testPushConfig(0), nil).(*pushService)
 
 	s.markOutstanding("u", "c1")
 	s.NotifyDMRead("u", "c1")
@@ -608,7 +608,7 @@ func TestNotifyDM_DoesNotClaimNoTokensWhenAPNsDelivered(t *testing.T) {
 	logs := captureLog(t)
 	apnsSink := &countingAPNs{}
 	s := NewPushService(&recordingFCM{sent: make(chan struct{}, 4)}, apnsSink, newAPNsOnlyRepo(),
-		&fakeUsers{}, fakePresence{}, &fakeReads{}, testPushConfig(0))
+		&fakeUsers{}, fakePresence{}, &fakeReads{}, testPushConfig(0), nil)
 
 	s.NotifyDM("rcv", "Alice", "hi", false, "c1", "alice", "")
 
@@ -628,7 +628,7 @@ func TestNotifyDM_DoesNotClaimNoTokensWhenAPNsDelivered(t *testing.T) {
 func TestNotifyDM_ReportsNoTokensWhenNeitherTransportHasAny(t *testing.T) {
 	logs := captureLog(t)
 	s := NewPushService(&recordingFCM{sent: make(chan struct{}, 4)}, &countingAPNs{}, &fakeTokenRepo{},
-		&fakeUsers{}, fakePresence{}, &fakeReads{}, testPushConfig(0))
+		&fakeUsers{}, fakePresence{}, &fakeReads{}, testPushConfig(0), nil)
 
 	s.NotifyDM("rcv", "Alice", "hi", false, "c1", "alice", "")
 
@@ -646,7 +646,7 @@ func TestNotifyDM_ReportsNoTokensWhenNeitherTransportHasAny(t *testing.T) {
 func TestNotifyDM_SilentWhenPushWasNeverConfigured(t *testing.T) {
 	logs := captureLog(t)
 	s := NewPushService(disabledFCM{}, disabledAPNs{}, &fakeTokenRepo{}, &fakeUsers{},
-		fakePresence{}, &fakeReads{}, testPushConfig(0))
+		fakePresence{}, &fakeReads{}, testPushConfig(0), nil)
 	logs.Reset() // the one-off "push disabled" line at construction is fine; the per-message one is not
 
 	for i := 0; i < 5; i++ {
@@ -676,7 +676,7 @@ func TestNotifyCallCancel_SilentWhenTheRingPushWasSuppressed(t *testing.T) {
 		{Token: "voip-tablet", TokenType: models.PushTokenTypeAPNsVoIP, Platform: "ios"},
 	}}
 	sink := &capturingAPNs{sent: make(chan string, 4)}
-	s := NewPushService(disabledFCM{}, sink, repo, invisibleUsers{}, nil, nil, testPushConfig(0))
+	s := NewPushService(disabledFCM{}, sink, repo, invisibleUsers{}, nil, nil, testPushConfig(0), nil)
 
 	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call1", "alice", nil)
 	select {
@@ -707,7 +707,7 @@ func TestNotifyCall_RingsAndCancelsForAnOnlineReceiver(t *testing.T) {
 		{Token: "voip-tablet", TokenType: models.PushTokenTypeAPNsVoIP, Platform: "ios"},
 	}}
 	sink := &capturingAPNs{sent: make(chan string, 4)}
-	s := NewPushService(disabledFCM{}, sink, repo, fakeUsers{}, nil, nil, testPushConfig(0))
+	s := NewPushService(disabledFCM{}, sink, repo, fakeUsers{}, nil, nil, testPushConfig(0), nil)
 
 	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call2", "alice", nil)
 	if got := <-sink.sent; got != "voip-tablet" {
@@ -760,7 +760,7 @@ func TestNotifyCallCancel_WaitsForAWithheldRingStillBeingDecided(t *testing.T) {
 	}}
 	users := heldUsers{release: make(chan struct{}), status: models.UserStatusOffline}
 	sink := &orderedAPNs{sent: make(chan string, 4)}
-	s := NewPushService(disabledFCM{}, sink, repo, users, nil, nil, testPushConfig(0))
+	s := NewPushService(disabledFCM{}, sink, repo, users, nil, nil, testPushConfig(0), nil)
 
 	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call3", "alice", nil)
 	s.NotifyCallCancel("rcv", "call3", "")
@@ -786,7 +786,7 @@ func TestNotifyCallCancel_StopsARingStillBeingDecided(t *testing.T) {
 	}}
 	users := heldUsers{release: make(chan struct{}), status: models.UserStatusOnline}
 	sink := &orderedAPNs{sent: make(chan string, 4)}
-	s := NewPushService(disabledFCM{}, sink, repo, users, nil, nil, testPushConfig(0))
+	s := NewPushService(disabledFCM{}, sink, repo, users, nil, nil, testPushConfig(0), nil)
 
 	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call4", "alice", nil)
 	s.NotifyCallCancel("rcv", "call4", "")
@@ -822,7 +822,7 @@ func TestNotifyCall_ARingCancelledWhileQueuedSendsNothing(t *testing.T) {
 	users := heldUsers{release: make(chan struct{}), status: models.UserStatusOnline}
 	sink := &callAPNs{sent: make(chan string, 16)}
 	cfg := testPushConfig(0)
-	s := NewPushService(disabledFCM{}, sink, repo, users, nil, nil, cfg)
+	s := NewPushService(disabledFCM{}, sink, repo, users, nil, nil, cfg, nil)
 
 	// Fill every slot with rings stuck on their lookups.
 	for i := 0; i < cfg.MaxConcurrent; i++ {

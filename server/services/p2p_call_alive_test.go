@@ -8,7 +8,7 @@ import (
 	"github.com/akinalp/mqvi/ws"
 )
 
-func keyedCallService(grace time.Duration) (*p2pCallService, *recordingHub) {
+func keyedCallService(grace time.Duration) (*P2PCallService, *recordingHub) {
 	svc, hub := activeCallService(grace)
 	svc.activeCalls["x"].CallerEndKey = "caller-key"
 	svc.activeCalls["x"].ReceiverEndKey = "rcv-key"

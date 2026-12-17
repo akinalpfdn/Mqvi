@@ -9,9 +9,12 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.view.View
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import com.capacitorjs.plugins.pushnotifications.MessagingService
 import com.google.firebase.messaging.RemoteMessage
+import net.mqvi.app.voice.RingAction
 
 /**
  * Intercepts incoming-call data messages to show a ringing notification, and delegates
@@ -37,8 +40,7 @@ class MqviMessagingService : MessagingService() {
         if (remoteMessage.data["type"] == "call_cancel") {
             // Caller hung up, call timed out, or it was answered on another of the user's
             // devices — stop the incoming-call ring.
-            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                .cancel(CALL_NOTIFICATION_ID)
+            P2PCallPlugin.cancelCallNotification(this, remoteMessage.data["call_id"])
             return
         }
         if (remoteMessage.data["type"] == "dm_read") {
@@ -68,6 +70,7 @@ class MqviMessagingService : MessagingService() {
         ensureCallChannel()
 
         val callId = data["call_id"].orEmpty()
+        val isVideo = data["call_type"] == "video"
         val title = data["title"] ?: getString(R.string.app_name)
         val body = data["body"].orEmpty()
 
@@ -83,8 +86,9 @@ class MqviMessagingService : MessagingService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val ring = RingAction.read(this, callId, data["registration_id"], data["ring_key"])
         val notification = NotificationCompat.Builder(this, CALLS_CHANNEL)
-            .setSmallIcon(android.R.drawable.sym_call_incoming)
+            .setSmallIcon(if (isVideo) R.drawable.ic_call_video else android.R.drawable.sym_call_incoming)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -92,6 +96,16 @@ class MqviMessagingService : MessagingService() {
             .setOngoing(true)
             .setAutoCancel(true)
             .setContentIntent(pi)
+            .addExtras(android.os.Bundle().apply { putString("call_id", callId) })
+            .apply {
+                if (ring != null) {
+                    val content = incomingCallView(title, body, ring, isVideo)
+                    setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                    setCustomContentView(content)
+                    setCustomHeadsUpContentView(content)
+                    setCustomBigContentView(content)
+                }
+            }
             // Auto-stop the ring around the server's 60s ring window.
             .setTimeoutAfter(50_000L)
             .build()
@@ -100,6 +114,24 @@ class MqviMessagingService : MessagingService() {
 
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             .notify(CALL_NOTIFICATION_ID, notification)
+    }
+
+    private fun incomingCallView(title: String, body: String, ring: RingAction, isVideo: Boolean): RemoteViews {
+        val view = RemoteViews(packageName, R.layout.notification_incoming_call)
+        view.setTextViewText(R.id.incoming_caller, title)
+        view.setTextViewText(R.id.incoming_call_type, body)
+        view.setOnClickPendingIntent(R.id.incoming_decline, ring.intent(this, false))
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            if (isVideo) {
+                view.setImageViewResource(R.id.incoming_answer, R.drawable.ic_call_answer_video)
+                view.setContentDescription(R.id.incoming_answer, getString(R.string.answer_video_call))
+            }
+            view.setOnClickPendingIntent(R.id.incoming_answer, ring.intent(this, answer = true, video = isVideo))
+        } else {
+            view.setViewVisibility(R.id.incoming_answer, View.GONE)
+        }
+        return view
     }
 
     // Fresh channel id (a prior build created "incoming_call" silent, and channel

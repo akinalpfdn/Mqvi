@@ -159,7 +159,7 @@ func (f *handoverSFU) serve(t *testing.T) func(http.ResponseWriter, *http.Reques
 			_ = proto.Unmarshal(raw, in)
 			for identity := range f.present[in.Room] {
 				// With nothing held, what an unmuted member's channel token gives (LiveKit always lists one).
-				info := &livekit.ParticipantInfo{Identity: identity, Sid: "PA_" + in.Room + "_" + identity, Permission: buildServerMutePermission(false, true)}
+				info := &livekit.ParticipantInfo{Identity: identity, Sid: "PA_" + in.Room + "_" + identity, Permission: channelPublishPermission(false, models.PermAll)}
 				if h := f.held[roomIdentity{in.Room, identity}]; h != nil {
 					info.Attributes, info.Permission = h.Attributes, h.Permission
 				}
@@ -704,7 +704,7 @@ func TestCourier_GivesTheSpeakingRightBackOnAMoveBack(t *testing.T) {
 
 	waitFor(t, "the courier done", func() bool { return !courierRunning(svc, "moved") })
 	got := sfu.updatesIn(fixedRoomName("srv1", "ch-a"), "moved")
-	if last := got[len(got)-1]; !proto.Equal(last, buildServerMutePermission(false, true)) {
+	if last := got[len(got)-1]; !proto.Equal(last, channelPublishPermission(false, models.PermAll)) {
 		t.Fatalf("A's last permission for the user is %v, want speaking", last)
 	}
 	if !sfu.isIn("ch-a", "moved") {
@@ -933,8 +933,8 @@ func TestMoveHandover_NoMemberMaySendDataInAChannelRoom(t *testing.T) {
 	}
 
 	for _, muted := range []bool{true, false} {
-		for _, canSpeak := range []bool{true, false} {
-			if buildServerMutePermission(muted, canSpeak).CanPublishData {
+		for _, canSpeak := range []models.Permission{models.PermAll, models.PermSpeak, models.PermVideo, 0} {
+			if channelPublishPermission(muted, canSpeak).CanPublishData {
 				t.Errorf("server mute update (muted %v, speak %v) gives data back", muted, canSpeak)
 			}
 		}
