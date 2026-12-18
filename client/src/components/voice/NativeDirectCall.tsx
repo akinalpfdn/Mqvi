@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { findAdoptableNativeCall } from "../../native/callRoom";
 import { useAuthStore } from "../../stores/authStore";
+import { useNativeAudioRouteStore } from "../../stores/nativeAudioRouteStore";
 import { keepAliveMsOf, useP2PCallStore } from "../../stores/p2pCallStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { getCapacitorPlatform, SERVER_URL } from "../../utils/constants";
@@ -85,7 +86,10 @@ export default function NativeDirectCall({ connected, dropped }: { connected: ()
         endKey: call.end_key, keepAliveMs: keepAliveMsOf(call.keep_alive_ms), adoptFrom,
       });
       if (!current()) return;
-      if (adoptFrom) useP2PCallStore.setState({ _adopted: null });
+      if (adoptFrom) {
+        useP2PCallStore.setState({ _adopted: null });
+        void useNativeAudioRouteStore.getState().refresh();
+      }
       connected();
     };
     void join().catch(() => {

@@ -676,6 +676,12 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .adp-submenu-item:disabled:hover { background:transparent; }
 .adp-note { font-size:13px;color:var(--t2);margin-bottom:6px; }
 .adp-submenu-label { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0; }
+.adp-routes .adp-submenu-item { min-height:44px; }
+.adp-routes .adp-submenu-label { white-space:normal;overflow-wrap:anywhere; }
+/* The transformed popup anchors this list. Its own fixed box also cuts a separate hole in native video. */
+.adp-routes:not(.inline) { position:fixed;max-height:100%; }
+.vs-section .adp-routes.inline { margin-inline:0; }
+.vs-section .adp-section { padding-inline:0; }
 .adp-submenu-check {
   width:10px;height:10px;border-radius:50%;
   background:var(--primary);flex-shrink:0;margin-left:8px;

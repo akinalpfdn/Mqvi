@@ -8,6 +8,8 @@ import { useRoomCameraStore } from "../../../stores/roomCameraStore";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import MobileBottomSheet from "../../shared/MobileBottomSheet";
+import NativeAudioDevices from "../../layout/NativeAudioDevices";
+import { usesNativeVoice } from "../../../utils/nativePlugins";
 import AudioDeviceOptions from "../../layout/AudioDeviceOptions";
 import ScreenShareQualityOptions from "../../layout/ScreenShareQualityOptions";
 import SoundboardPanel from "../../soundboard/SoundboardPanel";
@@ -18,10 +20,11 @@ type MoreControlProps = {
   nativeCall?: boolean;
 };
 
-type SheetView = "menu" | "input" | "output" | "quality" | "soundboard";
+type SheetView = "menu" | "route" | "input" | "output" | "quality" | "soundboard";
 
 function MoreControl({ variant, nativeCall = false }: MoreControlProps) {
   const { t } = useTranslation("voice");
+  const { t: ts } = useTranslation("settings");
   const { t: tSb } = useTranslation("soundboard");
   const { t: tc } = useTranslation("common");
   const [sheet, setSheet] = useState<SheetView | null>(null);
@@ -38,6 +41,7 @@ function MoreControl({ variant, nativeCall = false }: MoreControlProps) {
   const goBack = () => (sheet === "menu" ? closeSheet() : openPage("menu"));
 
   const pageTitle: Record<Exclude<SheetView, "menu">, string> = {
+    route: ts("audioRoute.title"),
     input: t("micOptions"),
     output: t("outputOptions"),
     quality: t("screenShareOptions"),
@@ -72,6 +76,7 @@ function MoreControl({ variant, nativeCall = false }: MoreControlProps) {
               </button>
               <span className="more-sheet-title">{pageTitle[sheet]}</span>
             </div>
+            {sheet === "route" && <NativeAudioDevices hideTitle />}
             {sheet === "soundboard" && <SoundboardPanel />}
             {(sheet === "input" || sheet === "output") && (
               <AudioDeviceOptions
@@ -95,6 +100,17 @@ function MoreControl({ variant, nativeCall = false }: MoreControlProps) {
                   </svg>
                 </span>
                 {tc("switchCamera")}
+              </button>
+            )}
+            {usesNativeVoice() && (
+              <button type="button" className="mobile-bs-action" onClick={() => openPage("route")}>
+                <span className="mobile-bs-action-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M11 5 6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12" />
+                  </svg>
+                </span>
+                {pageTitle.route}
               </button>
             )}
             {!nativeCall && (

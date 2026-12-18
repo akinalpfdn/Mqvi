@@ -53,6 +53,7 @@ import { errorReporting } from "../../errorReporting";
 import RoomMedia from "./RoomMedia";
 import VoiceStateManager from "./VoiceStateManager";
 import NativeVoiceStateSync from "./NativeVoiceStateSync";
+import { startNativeAudioRoutes } from "../../stores/nativeAudioRouteStore";
 import VoiceRoomControlBridge from "./VoiceRoomControlBridge";
 import PhoneScreenShareSync from "./PhoneScreenShareSync";
 import NativeDirectCall from "./NativeDirectCall";
@@ -140,6 +141,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
   // JS LiveKitRoom stays mounted (for context) but with connect=false.
   const isNativeVoice = usesNativeVoice();
   const isConnected = isInVoice && !isNativeVoice;
+  useEffect(startNativeAudioRoutes, []);
 
   // ─── E2EE Key Provider ───
 

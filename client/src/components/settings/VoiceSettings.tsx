@@ -12,6 +12,8 @@ import {
   DOM_BUTTON_TO_MOUSE_TOKEN,
   type ShortcutBinding,
 } from "../../stores/slices/voiceSettingsSlice";
+import NativeAudioDevices from "../layout/NativeAudioDevices";
+import { usesNativeVoice } from "../../utils/nativePlugins";
 import { isElectron } from "../../utils/constants";
 import { micDeviceConstraint } from "../../utils/savedAudioDevice";
 import { RnnoiseWorkletNode, loadRnnoise, GtcrnWorkletNode, loadGtcrn } from "@sapphi-red/web-noise-suppressor";
@@ -95,6 +97,7 @@ function VoiceSettings() {
   const { t: tVoice } = useTranslation("voice");
 
   // ─── Store state ───
+  const nativeAudio = usesNativeVoice();
   const hotkeys = supportsVoiceHotkeys();
   const inputMode = useVoiceStore(effectiveInputMode);
   const pttKey = useVoiceStore((s) => s.pttKey);
@@ -349,8 +352,8 @@ function VoiceSettings() {
   // ─── Device enumeration ───
   // Read from the app's list; during a call, opening settings lists nothing.
   useEffect(() => {
-    void useAudioDeviceStore.getState().ensureListed(true);
-  }, []);
+    if (!nativeAudio) void useAudioDeviceStore.getState().ensureListed(true);
+  }, [nativeAudio]);
 
   // ─── Mute / Deafen shortcut rebind ───
   useEffect(() => {
@@ -529,21 +532,25 @@ function VoiceSettings() {
       )}
 
       {/* ─── Input Device ─── */}
-      <div className="vs-section">
-        <div className="vs-label">{t("inputDevice")}</div>
-        <select
-          className="vs-select"
-          value={inputDevice}
-          onChange={(e) => setInputDevice(e.target.value)}
-        >
-          <option value="">{t("defaultDevice")}</option>
-          {audioInputs.map((d) => (
-            <option key={d.deviceId} value={d.deviceId}>
-              {d.label}
-            </option>
-          ))}
-        </select>
-      </div>
+      {nativeAudio ? (
+        <div className="vs-section"><NativeAudioDevices /></div>
+      ) : (
+        <div className="vs-section">
+          <div className="vs-label">{t("inputDevice")}</div>
+          <select
+            className="vs-select"
+            value={inputDevice}
+            onChange={(e) => setInputDevice(e.target.value)}
+          >
+            <option value="">{t("defaultDevice")}</option>
+            {audioInputs.map((d) => (
+              <option key={d.deviceId} value={d.deviceId}>
+                {d.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* ─── Input Volume ─── */}
       <div className="vs-section">
@@ -586,21 +593,23 @@ function VoiceSettings() {
       </div>
 
       {/* ─── Output Device ─── */}
-      <div className="vs-section">
-        <div className="vs-label">{t("outputDevice")}</div>
-        <select
-          className="vs-select"
-          value={outputDevice}
-          onChange={(e) => setOutputDevice(e.target.value)}
-        >
-          <option value="">{t("defaultDevice")}</option>
-          {audioOutputs.map((d) => (
-            <option key={d.deviceId} value={d.deviceId}>
-              {d.label}
-            </option>
-          ))}
-        </select>
-      </div>
+      {!nativeAudio && (
+        <div className="vs-section">
+          <div className="vs-label">{t("outputDevice")}</div>
+          <select
+            className="vs-select"
+            value={outputDevice}
+            onChange={(e) => setOutputDevice(e.target.value)}
+          >
+            <option value="">{t("defaultDevice")}</option>
+            {audioOutputs.map((d) => (
+              <option key={d.deviceId} value={d.deviceId}>
+                {d.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* ─── Master Volume ─── */}
       <div className="vs-section">
