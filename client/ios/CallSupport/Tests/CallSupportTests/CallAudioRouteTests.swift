@@ -64,6 +64,18 @@ final class CallAudioRouteTests: XCTestCase {
         XCTAssertEqual(route.state.currentId, route.state.preferredId)
     }
 
+    func testRoomProtectsAudioDuringCallKitRefusalAndInterruptionUntilDetach() async {
+        XCTAssertFalse(route.ownsSession)
+        route.attach(active: false)
+        XCTAssertTrue(route.ownsSession)
+        route.setActive(true) // The SDK took over after CallKit refused the channel.
+        XCTAssertTrue(route.ownsSession)
+        session.event?(.interrupted)
+        XCTAssertTrue(route.ownsSession)
+        route.detach()
+        XCTAssertFalse(route.ownsSession)
+    }
+
     func testAutomaticAndUnsupportedReceiver() async {
         CallDevice.earpiece.save(defaults)
         session.ports = [.speaker]
@@ -126,6 +138,40 @@ final class CallAudioRouteTests: XCTestCase {
         XCTAssertEqual(session.calls.last, buds)
     }
 
+    func testForegroundReadsBeforeSystemNotificationKeepThePreviousOutput() async {
+        session.ports.append(buds)
+        route.attach(active: true)
+        now += 2
+        session.current = buds
+        route.refresh()
+        route.refresh()
+        XCTAssertEqual(CallDevice.load(defaults), .automatic)
+        session.event?(.possibleSelection(previous: .speaker))
+        XCTAssertEqual(CallDevice.load(defaults), buds)
+        XCTAssertEqual(route.state.currentId, route.state.preferredId)
+        XCTAssertEqual(session.calls, [.automatic])
+    }
+
+    func testForegroundReadCannotTurnHotplugOrOldTransitionIntoPreference() async {
+        route.attach(active: true)
+        now += 2
+        session.ports.append(buds)
+        session.current = buds
+        route.refresh()
+        session.event?(.possibleSelection(previous: .speaker))
+        XCTAssertEqual(CallDevice.load(defaults), .automatic)
+        session.current = .speaker
+        route.refresh()
+        session.event?(.hardware)
+        session.event?(.possibleSelection(previous: buds))
+        XCTAssertEqual(CallDevice.load(defaults), .automatic)
+        session.current = .earpiece
+        route.refresh()
+        now += 10
+        session.event?(.possibleSelection(previous: .speaker))
+        XCTAssertEqual(CallDevice.load(defaults), .automatic)
+    }
+
     func testAutomaticHardwareAndUnknownChangesDoNotOverwriteIntent() async {
         route.attach(active: true)
         now += 2
@@ -165,9 +211,50 @@ final class CallAudioRouteTests: XCTestCase {
         session.event?(.possibleSelection(previous: .speaker))
         XCTAssertEqual(results, ["superseded"])
         XCTAssertEqual(CallDevice.load(defaults), .earpiece)
+        session.deferred = false
         session.current = buds
         session.event?(.possibleSelection(previous: .earpiece))
         XCTAssertEqual(CallDevice.load(defaults), .earpiece)
+        XCTAssertEqual(session.current, .earpiece)
+        XCTAssertEqual(route.state.currentId, route.state.preferredId)
+        XCTAssertEqual(session.calls, [.automatic, buds, .earpiece])
+        XCTAssertEqual(results, ["superseded"])
+    }
+
+    func testLateTargetAfterSystemChoiceIsCorrectedOnlyOnceEvenAfterForegroundRead() async {
+        session.ports.append(buds)
+        route.attach(active: true)
+        session.deferred = true
+        pick("bluetooth")
+        now += 2
+        session.current = .earpiece
+        session.event?(.possibleSelection(previous: .speaker))
+        session.current = buds
+        route.refresh()
+        session.event?(.possibleSelection(previous: .earpiece))
+        XCTAssertEqual(session.calls.last, .earpiece)
+        let count = session.calls.count
+        route.refresh()
+        session.event?(.possibleSelection(previous: .earpiece))
+        XCTAssertEqual(session.calls.count, count)
+        XCTAssertEqual(CallDevice.load(defaults), .earpiece)
+    }
+
+    func testAnotherSystemChoiceRetiresTheLateWriteGuard() async {
+        session.ports.append(buds)
+        route.attach(active: true)
+        session.deferred = true
+        pick("bluetooth")
+        now += 2
+        session.current = .earpiece
+        session.event?(.possibleSelection(previous: .speaker))
+        session.current = .speaker
+        session.event?(.possibleSelection(previous: .earpiece))
+        session.current = buds
+        session.event?(.possibleSelection(previous: .speaker))
+        XCTAssertEqual(CallDevice.load(defaults), buds)
+        XCTAssertEqual(session.calls, [.automatic, buds])
+        XCTAssertEqual(results, ["superseded"])
     }
 
     func testInterruptionRejectsPendingAndDoesNotRestoreUntilActivation() async {

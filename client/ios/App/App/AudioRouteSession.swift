@@ -101,7 +101,7 @@ final class AudioRouteSession: CallRouteSession {
                     change(.hardware)
                 case .override, .routeConfigurationChange:
                     change(.possibleSelection(previous: previous.flatMap(self.current)))
-                default: change(.refresh)
+                default: change(.sessionChanged)
                 }
             }
         })

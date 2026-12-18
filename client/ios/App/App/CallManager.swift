@@ -73,6 +73,8 @@ final class CallManager: NSObject {
     var onChannelCallAudio: ((Bool) -> Void)?
     /// The start was refused: the call runs without CallKit, as before.
     var onChannelCallRefused: (() -> Void)?
+    /// LiveKit can still own channel audio after CallKit refused its UUID.
+    var roomOwnsAudio: (() -> Bool)?
     private var channelCallMuted = false
     /// The channel call whose audio session the system activated; its deactivation may come after it ended.
     private var channelAudioCall: UUID?
@@ -364,7 +366,9 @@ final class CallManager: NSObject {
         let uuid = UUID(uuidString: callId) ?? UUID()
         calls[uuid] = callId
         // Ringing alone must not reset an active call's receiver or headset.
-        if channelCall == nil && directId == nil { configureAudioSessionForCall() }
+        if channelCall == nil && directId == nil && roomOwnsAudio?() != true {
+            configureAudioSessionForCall()
+        }
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: callerName)
         update.localizedCallerName = callerName

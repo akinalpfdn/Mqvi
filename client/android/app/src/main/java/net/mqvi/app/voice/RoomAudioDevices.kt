@@ -44,19 +44,24 @@ internal class RoomAudioDevices(
         stopObserving = null
     }
 
-    override fun prefer(kind: Kind?) {
-        // LiveKit 2.32's AudioSwitch holds one endpoint per class. selectDevice(null) leaves the
-        // selected device null until a later rescan. Reordering recalculates immediately
-        // and preserves the SDK default order for every other available class.
-        handler.preferredDeviceList = kind?.let { first ->
-            Kind.entries.sortedBy { it != first }.map {
-                when (it) {
-                    Kind.BLUETOOTH -> AudioDevice.BluetoothHeadset::class.java
-                    Kind.WIRED -> AudioDevice.WiredHeadset::class.java
-                    Kind.SPEAKER -> AudioDevice.Speakerphone::class.java
-                    Kind.EARPIECE -> AudioDevice.Earpiece::class.java
-                }
+    override fun prefer(kind: Kind?, retry: Boolean) {
+        val order = Kind.entries.sortedBy { it != kind }.map {
+            when (it) {
+                Kind.BLUETOOTH -> AudioDevice.BluetoothHeadset::class.java
+                Kind.WIRED -> AudioDevice.WiredHeadset::class.java
+                Kind.SPEAKER -> AudioDevice.Speakerphone::class.java
+                Kind.EARPIECE -> AudioDevice.Earpiece::class.java
             }
+        }
+        if (retry) {
+            // AudioSwitch 039a35ae caches the selected class even if Android
+            // rejected it. Clear it and rescan on the same handler. The SDK
+            // compares lists BEFORE appending omitted classes, so omitting
+            // only the last class forces a rescan with the exact same order.
+            handler.selectDevice(null)
+            handler.preferredDeviceList = order.dropLast(1)
+        } else {
+            handler.preferredDeviceList = if (kind == null) null else order
         }
     }
 

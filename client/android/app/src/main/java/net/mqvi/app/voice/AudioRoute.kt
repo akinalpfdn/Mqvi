@@ -25,7 +25,7 @@ internal class AudioRoute(
     interface Port {
         fun start(refresh: () -> Unit)
         fun read(): Reading
-        fun prefer(kind: Kind?)
+        fun prefer(kind: Kind?, retry: Boolean)
         fun stop()
     }
 
@@ -41,8 +41,9 @@ internal class AudioRoute(
         Kind.entries.any { it != Kind.BLUETOOTH && it.wire == value } ||
             value.matches(Regex("bluetooth:[a-f0-9]{64}"))
     }
-    // An unidentified headset may be picked for this connection, never restored by name.
-    private var temporaryId: String? = null
+    // A masked headset overrides the durable choice only for this room. After it
+    // leaves, follow the system until the next explicit choice or room.
+    private var roomOverride: String? = null
     private var port: Port? = null
     private var generation = 0
     private var nextId = 0
@@ -50,7 +51,7 @@ internal class AudioRoute(
     private var currentId: String? = null
     private var pending: Request? = null
     private var timeout: Job? = null
-    private var applied: Kind? = null
+    private var requestedPriority: Kind? = null
     var state = snapshot(0)
         private set
 
@@ -71,14 +72,14 @@ internal class AudioRoute(
         generation++
         old.stop()
         devices = emptyMap()
-        temporaryId = null
+        roomOverride = null
         currentId = null
-        applied = null
+        requestedPriority = null
         finish("superseded")
     }
 
     private fun preferredId(): String? = when {
-        temporaryId != null -> temporaryId
+        roomOverride != null -> roomOverride
         preferred == null -> "automatic"
         else -> devices.entries.singleOrNull { it.value.preference == preferred }?.key
     }
@@ -91,9 +92,9 @@ internal class AudioRoute(
         }
         val options = if (status == "active") listOf(Option("automatic", "automatic")) +
             devices.map { (id, d) -> Option(id, d.kind.wire, d.name) } else emptyList()
-        return State(generation, revision, status, options, currentId,
-            if (temporaryId != null) "bluetooth" else preferred?.substringBefore(':') ?: "automatic",
-            preferredId(), pending?.id)
+        val kind = roomOverride?.let { devices[it]?.kind?.wire ?: "automatic" }
+            ?: preferred?.substringBefore(':') ?: "automatic"
+        return State(generation, revision, status, options, currentId, kind, preferredId(), pending?.id)
     }
 
     private fun publish() {
@@ -103,11 +104,11 @@ internal class AudioRoute(
         changed(state)
     }
 
-    private fun apply(kind: Kind?): Boolean {
-        if (kind == applied) return true
+    private fun apply(kind: Kind?, retry: Boolean = false): Boolean {
+        if (!retry && kind == requestedPriority) return true
         return try {
-            port?.prefer(kind)
-            applied = kind
+            port?.prefer(kind, retry)
+            requestedPriority = kind
             true
         } catch (_: RuntimeException) {
             // A failed restore must never abort the join or strand a pending bridge call.
@@ -123,7 +124,7 @@ internal class AudioRoute(
         currentId = devices.entries.singleOrNull { (_, device) ->
             device.kind == reading.current && (device.key == null || device.key == reading.currentBluetoothKey)
         }?.key
-        if (temporaryId !in devices) temporaryId = null
+        if (roomOverride != null && roomOverride !in devices) roomOverride = "automatic"
 
         val request = pending
         if (request == null) {
@@ -137,13 +138,17 @@ internal class AudioRoute(
         val expected = if (target == null) devices.keys.firstOrNull() else request.id
         if (expected == null || currentId != expected) return publish()
         val choice = target?.preference
+        if (target != null && choice == null) {
+            roomOverride = request.id
+            return finish(null)
+        }
         try {
             save(choice)
         } catch (_: RuntimeException) {
             return finish("failed")
         }
         preferred = choice
-        temporaryId = request.id.takeIf { target != null && choice == null }
+        roomOverride = null
         finish(null)
     }
 
@@ -156,7 +161,11 @@ internal class AudioRoute(
         val request = Request(id, complete)
         pending = request
         publish()
-        if (!apply(devices[id]?.kind)) return finish("failed")
+        // A posted priority is not confirmation. Only a deliberate tap can
+        // force a retry, never a stream of device notifications.
+        val target = devices[id]?.kind
+        val expected = if (target == null) devices.keys.firstOrNull() else id
+        if (!apply(target, retry = currentId != expected)) return finish("failed")
         // AudioSwitch posts to its own thread. No callback is required for an already active device.
         timeout = scope.launch {
             delay(4000)

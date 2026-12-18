@@ -60,7 +60,7 @@ protocol CallRouteSession: AnyObject {
 @MainActor
 final class CallAudioRoute {
     enum Event {
-        case refresh, hardware, interrupted, resumed
+        case refresh, hardware, sessionChanged, interrupted, resumed
         case possibleSelection(previous: CallDevice?)
     }
 
@@ -93,6 +93,9 @@ final class CallAudioRoute {
     // A category change, preferred input and output override can each produce a delayed
     // notification. Only infer a system menu choice once our own writes have settled.
     private var settlingUntil: TimeInterval = 0
+    // A foreground read can see a change before its queued notification. Only
+    // the matching notification on unchanged hardware can establish intent.
+    private var observed: (from: CallDevice, to: CallDevice, expires: TimeInterval)?
     private var abandoned: (target: CallDevice, expires: TimeInterval)?
     private var saved: CallDevice
     private var ids: [CallDevice: String] = [:]
@@ -103,6 +106,7 @@ final class CallAudioRoute {
     private var request: Request?
     private var timeout: Task<Void, Never>?
     private(set) var state = State()
+    var ownsSession: Bool { state.status != "idle" }
 
     init(session: CallRouteSession, defaults: UserDefaults = .standard,
          timeoutNS: UInt64 = 4_000_000_000,
@@ -151,7 +155,11 @@ final class CallAudioRoute {
     }
 
     private func publish(_ status: String) {
-        if status != "active" { last = CallRouteReading() }
+        if status != "active" {
+            last = CallRouteReading()
+            observed = nil
+            abandoned = nil
+        }
         var options = last.ports
         if status == "active" {
             options.insert(.init(device: .automatic), at: 0)
@@ -180,6 +188,7 @@ final class CallAudioRoute {
 
     /// Keep the preference through a missing headset. A failed restore must never end the call.
     private func restore() {
+        observed = nil
         let reading = session.read()
         let target: CallDevice = reading.available.contains(saved) ? saved : .automatic
         settlingUntil = uptime() + 0.75
@@ -190,6 +199,32 @@ final class CallAudioRoute {
         }
         last = session.read()
         publish("active")
+    }
+
+    private func selection(_ event: Event, before: CallRouteReading, now: TimeInterval)
+        -> (from: CallDevice, to: CallDevice)? {
+        if before.available != last.available {
+            observed = nil
+            abandoned = nil
+            return nil
+        }
+        if case .refresh = event {
+            guard before.current != last.current else { return nil }
+            observed = nil
+            if let from = before.current, let to = last.current, now >= settlingUntil {
+                observed = (from, to, now + 0.75)
+            }
+            return nil
+        }
+        if case .hardware = event { abandoned = nil }
+        defer { observed = nil }
+        guard case .possibleSelection(let previous) = event,
+              let previous, let current = last.current, previous != current,
+              last.available.contains(current), current != request?.target else { return nil }
+        if previous == before.current { return (previous, current) }
+        guard let observed, observed.from == previous, observed.to == current,
+              now < observed.expires else { return nil }
+        return (previous, current)
     }
 
     func refresh(_ event: Event = .refresh) {
@@ -208,14 +243,15 @@ final class CallAudioRoute {
         let before = last
         last = session.read()
         let topologyChanged = before.available != last.available
-        if case .possibleSelection(let previous) = event, !topologyChanged,
-           let previous, previous == before.current, let current = last.current,
-           current != previous, last.available.contains(current),
-           current != request?.target, uptime() >= settlingUntil {
-            if let abandoned, current == abandoned.target, uptime() < abandoned.expires {
+        let now = uptime()
+        if let change = selection(event, before: before, now: now) {
+            if let abandoned, change.to == abandoned.target, now < abandoned.expires {
+                // Correct a late switch only if it displaced the confirmed choice.
                 self.abandoned = nil
-            } else {
-                remember(current)
+                if request == nil, change.from == saved { return restore() }
+            } else if now >= settlingUntil {
+                abandoned = nil
+                remember(change.to)
                 return finish("superseded")
             }
         }
@@ -245,6 +281,7 @@ final class CallAudioRoute {
         abandoned = request.map { ($0.target, uptime() + 4) }
         request?.complete("superseded")
         request = Request(target: device, complete: complete)
+        observed = nil
         publish("active")
         settlingUntil = uptime() + 0.75
         do {
@@ -272,6 +309,7 @@ final class CallAudioRoute {
         timeout?.cancel()
         timeout = nil
         let previous = request
+        observed = nil
         if error != nil, let previous { abandoned = (previous.target, uptime() + 4) }
         request = nil
         if rollback { restore() } else { publish(status) }

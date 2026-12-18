@@ -20,8 +20,10 @@ class AudioRouteTest {
         var refuse = false
         override fun start(refresh: () -> Unit) { notify = refresh }
         override fun read() = reading
-        override fun prefer(kind: Kind?) {
+        var retries = 0
+        override fun prefer(kind: Kind?, retry: Boolean) {
             check(!stopped && !refuse)
+            if (retry) retries++
             writes += kind
         }
         override fun stop() { stopped = true }
@@ -108,11 +110,48 @@ class AudioRouteTest {
         routes.attach(room)
         routes.pick("bluetooth")
         assertEquals("bluetooth", routes.state.preferredKind)
-        assertNull(saved.single())
+        assertTrue(saved.isEmpty())
         room.update(speaker, speaker)
         room.update(anonymous, anonymous, speaker)
         assertEquals("automatic", routes.state.preferredKind)
         assertNull(room.writes.last())
+        routes.detach()
+        assertEquals("speaker", routes.state.preferredKind)
+        val next = Room(anonymous, speaker)
+        routes.attach(next)
+        assertEquals(Kind.SPEAKER, next.writes.last())
+        assertTrue(saved.isEmpty())
+    }
+
+    @Test fun onlyExplicitAutomaticClearsDurablePreferenceAfterTemporaryChoice() = runTest {
+        val anonymous = buds.copy(key = null)
+        val room = Room(anonymous, speaker)
+        val routes = AudioRoute(this, "speaker", saved::add, events::add)
+        routes.attach(room)
+        routes.pick("bluetooth")
+        routes.pick("automatic")
+        assertNull(saved.single())
+        routes.detach()
+        assertEquals("automatic", routes.state.preferredKind)
+    }
+
+    @Test fun retriesWhenPriorityWasAlreadySetButPhysicalOutputNeverFollowed() = runTest {
+        val room = Room(speaker, receiver)
+        val routes = AudioRoute(this, "earpiece", saved::add, events::add)
+        routes.attach(room)
+        routes.pick("earpiece")
+        testScheduler.advanceUntilIdle()
+        assertEquals("failed", results.single())
+        assertTrue(saved.isEmpty())
+        val attempts = room.writes.size
+        routes.pick("earpiece")
+        assertEquals(attempts + 1, room.writes.size)
+        assertEquals(2, room.retries)
+        room.update(receiver, speaker, receiver)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("failed", null), results)
+        assertEquals("earpiece", saved.single())
+        assertEquals(attempts + 1, room.writes.size)
     }
 
     @Test fun explicitChoiceWhileUnpluggedCancelsWiredRestore() = runTest {

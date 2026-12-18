@@ -302,6 +302,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// and its engine waits for the session CallKit activates (LiveKit Docs/audio.md).
     private func wireChannelCall() {
         let calls = CallManager.shared
+        calls.roomOwnsAudio = { [weak self] in
+            MainActor.assumeIsolated { self?.routes.ownsSession ?? false }
+        }
         calls.onChannelCallAudio = { [weak self] active in
             MainActor.assumeIsolated {
                 guard let self, self.direct.owner == nil else { return }
