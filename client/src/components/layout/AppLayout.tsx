@@ -21,6 +21,7 @@ import MobileAppLayout from "./MobileAppLayout";
 import MemberList from "./MemberList";
 import Sidebar from "./Sidebar";
 import DownloadPromptModal from "../shared/DownloadPromptModal";
+import { FullScreenCallPrompt } from "../p2p/FullScreenCalls";
 import GuideBootstrap from "../guide/GuideBootstrap";
 import GuideSpotlight from "../guide/GuideSpotlight";
 import SettingsModal from "../settings/SettingsModal";
@@ -70,7 +71,7 @@ function AppLayout() {
     useWebSocket();
 
   // Register for push notifications (mobile only; no-op on web/Electron).
-  usePushNotifications();
+  const androidNotificationsGranted = usePushNotifications();
   // iOS VoIP/CallKit bridge (no-op on other platforms).
   useCallKit();
   useMediaReports();
@@ -289,6 +290,7 @@ function AppLayout() {
 
       {/* P2P incoming call overlay */}
       <IncomingCallOverlay />
+      {androidNotificationsGranted && <FullScreenCallPrompt />}
 
 
       {/* Electron screen picker */}

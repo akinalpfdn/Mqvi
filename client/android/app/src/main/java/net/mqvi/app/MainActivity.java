@@ -5,7 +5,6 @@ import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
-import android.view.WindowManager;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.SystemBarStyle;
@@ -21,8 +20,6 @@ import java.util.Locale;
 
 public class MainActivity extends BridgeActivity {
 
-    public static final String EXTRA_INCOMING_CALL = "incoming_call";
-    public static final String EXTRA_CALL_ID = "call_id";
     // Toggled by onResume/onPause so MqviMessagingService rings natively only when the
     // app isn't in the foreground (foreground = the in-app overlay handles the ring).
     public static volatile boolean isAppForeground = false;
@@ -59,7 +56,6 @@ public class MainActivity extends BridgeActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getBridge().getWebView().setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
         }
-        handleCallLaunch(getIntent());
 
         installInsetHandling();
         installKeyboardInsetTracking();
@@ -271,26 +267,6 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handleCallLaunch(intent);
-    }
-
-    // When launched/resumed for an incoming call (via the full-screen intent), show
-    // over the lock screen and turn the screen on. The actual answer/decline is handled
-    // by the in-app overlay, which the server's WS connect-replay raises.
-    private void handleCallLaunch(Intent intent) {
-        boolean incoming = intent != null && intent.getBooleanExtra(EXTRA_INCOMING_CALL, false);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(incoming);
-            setTurnScreenOn(incoming);
-        } else if (incoming) {
-            getWindow().addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            );
-        } else {
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
-        }
     }
 
     @Override

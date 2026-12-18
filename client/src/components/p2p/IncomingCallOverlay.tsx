@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
+import { useAppFocusStore } from "../../stores/appFocusStore";
 import { silenceAndroidCallRing } from "../../native/callNotifications";
 import { getCapacitorPlatform } from "../../utils/constants";
 import Avatar from "../shared/Avatar";
@@ -98,14 +99,15 @@ function IncomingCallOverlay() {
       waitedOut: waitedOutCallId === incomingCall.id,
     });
 
-  // Start/stop ringtone. Cancelled flag prevents stale promise from writing after unmount.
-  useEffect(() => {
-    let cancelled = false;
+  const receiverCallId = visible && currentUserId && incomingCall?.caller_id !== currentUserId
+    ? incomingCallId : null;
 
-    if (incomingCall && visible) {
-      // This overlay is the ring now. Silence the Android notification that was posted while
-      // the app was backgrounded, or the two ring over each other until its 50s timeout.
-      silenceAndroidCallRing();
+  useEffect(() => {
+    if (!receiverCallId) return;
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    function ring(id: string) {
+      silenceAndroidCallRing(id);
       // Shown on iOS only when CallKit does not ring this call here, so this is the only ring.
       playRingtone().then((stop) => {
         if (cancelled) {
@@ -116,14 +118,27 @@ function IncomingCallOverlay() {
       });
     }
 
+    // A socket can deliver the overlay behind the lock screen. Let the notification
+    // own the ring until the page really comes forward, then hand off exactly once.
+    if (getCapacitorPlatform() === "android" && !useAppFocusStore.getState().isForeground) {
+      unsubscribe = useAppFocusStore.subscribe(({ isForeground }) => {
+        if (!isForeground) return;
+        unsubscribe?.();
+        ring(receiverCallId);
+      });
+    } else {
+      ring(receiverCallId);
+    }
+
     return () => {
+      unsubscribe?.();
       cancelled = true;
       if (stopRingtoneRef.current) {
         stopRingtoneRef.current();
         stopRingtoneRef.current = null;
       }
     };
-  }, [incomingCall, visible]);
+  }, [receiverCallId]);
 
   if (!incomingCall || !currentUserId || !visible) return null;
 

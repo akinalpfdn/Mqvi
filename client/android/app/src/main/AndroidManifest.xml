@@ -28,7 +28,7 @@
 
     <!-- Notifications for foreground service and calls -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Full-screen incoming-call notification (auto-granted for CATEGORY_CALL on Android 14+) -->
+    <!-- Android may restrict full-screen alerts to heads-up notifications. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <application
@@ -78,7 +78,14 @@
 
         </activity>
 
-        <!-- Keep the one-use answer command out of the launcher task and Recents. -->
+        <!-- Only the private call windows may appear over the keyguard. -->
+        <activity
+            android:name=".voice.IncomingCallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/AppTheme.AnswerCall" />
+
         <activity
             android:name=".voice.AnswerCallActivity"
             android:exported="false"

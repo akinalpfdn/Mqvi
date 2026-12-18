@@ -16,25 +16,36 @@ import java.util.UUID
 internal class RingAction private constructor(val id: String, private val registration: String, private val key: String) {
     data class Answer(val owner: VoiceHost.Owner, val url: String, val token: String)
 
-    fun intent(context: Context, answer: Boolean, video: Boolean = false): PendingIntent {
-        val target = if (answer) AnswerCallActivity::class.java else VoiceActionReceiver::class.java
-        val command = Intent(context, target).apply {
-            action = when {
-                !answer -> DECLINE
-                video -> ANSWER_VIDEO
-                else -> ANSWER
-            }
+    private fun command(context: Context, target: Class<*>) =
+        Intent(context, target).apply {
             data = Uri.fromParts("mqvi-call", id, null)
             putExtra("registration",registration)
             putExtra("key",key)
         }
+
+    fun incoming(context: Context, name: String, video: Boolean, deadline: Long): PendingIntent {
+        val show = command(context, IncomingCallActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("caller", name)
+            .putExtra("video", video)
+            .putExtra("deadline", deadline)
+        return PendingIntent.getActivity(context, 0, show,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    fun answer(context: Context, video: Boolean) = command(context, AnswerCallActivity::class.java)
+        .setAction(if (video) ANSWER_VIDEO else ANSWER)
+
+    fun decline(context: Context) = command(context, VoiceActionReceiver::class.java).setAction(DECLINE)
+
+    fun intent(context: Context, answer: Boolean, video: Boolean = false): PendingIntent {
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         // Android requires the notification tap itself to launch the UI.
         if (answer) {
-            command.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val command = answer(context, video).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             return PendingIntent.getActivity(context, 0, command, flags)
         }
-        return PendingIntent.getBroadcast(context, 0, command, flags)
+        return PendingIntent.getBroadcast(context, 0, decline(context), flags)
     }
 
     suspend fun respond(context: Context, answer: Boolean): Answer? = withContext(Dispatchers.IO) {

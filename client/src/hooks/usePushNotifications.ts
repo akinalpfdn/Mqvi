@@ -7,7 +7,7 @@
  */
 
 import { reportMedia } from "../errorReporting";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { PushNotifications } from "@capacitor/push-notifications";
 import type { PluginListenerHandle } from "@capacitor/core";
 
@@ -34,7 +34,9 @@ async function ensureChannels(): Promise<void> {
   });
 }
 
-export function usePushNotifications(): void {
+/** Returns true when the signed-in Android user can receive notifications. */
+export function usePushNotifications(): boolean {
+  const [grantedFor, setGrantedFor] = useState<string>();
   // The plugin retains the launch action until a listener attaches. Wait for /me
   // so an offline shell cannot authorize a notification for a previous account.
   const owner = useAuthStore((s) => s.isSessionConfirmed ? s.user?.id : undefined);
@@ -101,6 +103,7 @@ export function usePushNotifications(): void {
       if (!current()) return;
       const perm = await PushNotifications.requestPermissions();
       if (!current() || perm.receive !== "granted") return;
+      if (getCapacitorPlatform() === "android") setGrantedFor(owner);
       await ensureChannels();
       if (current()) await PushNotifications.register();
     }
@@ -109,8 +112,10 @@ export function usePushNotifications(): void {
 
     return () => {
       cancelled = true;
+      setGrantedFor(undefined);
       stopWaiting?.();
       handles.forEach((h) => void h.remove());
     };
   }, [owner]);
+  return !!owner && owner === grantedFor;
 }
