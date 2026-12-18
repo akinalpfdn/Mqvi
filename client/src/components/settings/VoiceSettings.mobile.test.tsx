@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "../../i18n";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useAudioDeviceStore } from "../../stores/audioDeviceStore";
+import { useNativeAudioRouteStore } from "../../stores/nativeAudioRouteStore";
 import { effectiveInputMode } from "../../audio/voiceInputMode";
 import VoiceSettings from "./VoiceSettings";
 
@@ -20,9 +21,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("uses voice activity on native mobile without changing the synced desktop mode", () => {
+it.each(["ios", "android"])("shows one idle route on %s and keeps the synced desktop mode", (platform) => {
   vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+  vi.spyOn(Capacitor, "getPlatform").mockReturnValue(platform);
+  useNativeAudioRouteStore.setState({ route: {
+    generation: 0, revision: 0, status: "idle", currentId: null, pendingId: null,
+    preferred: { kind: "bluetooth", id: null }, devices: [],
+  } });
   render(<VoiceSettings />);
+  expect(screen.getByText("Audio device")).toBeInTheDocument();
+  expect(screen.getByText("Saved · Bluetooth headset")).toBeInTheDocument();
+  expect(screen.getByText("Choose a device during a call.")).toBeInTheDocument();
+  expect(screen.queryByText("Input Device")).toBeNull();
+  expect(screen.queryByText("Output Device")).toBeNull();
+  expect(useAudioDeviceStore.getState().ensureListed).not.toHaveBeenCalled();
   expect(screen.queryByText("Input Mode")).toBeNull();
   expect(screen.queryByText("Push to Talk")).toBeNull();
   expect(screen.queryByText("Keyboard Shortcuts")).toBeNull();
@@ -34,6 +46,9 @@ it("uses voice activity on native mobile without changing the synced desktop mod
 it("keeps the desktop input mode and key bindings", () => {
   vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
   render(<VoiceSettings />);
+  expect(screen.getByText("Input Device")).toBeInTheDocument();
+  expect(screen.getByText("Output Device")).toBeInTheDocument();
+  expect(useAudioDeviceStore.getState().ensureListed).toHaveBeenCalledWith(true);
   expect(screen.getByText("Input Mode")).toBeInTheDocument();
   expect(screen.getByText("Push to Talk")).toBeInTheDocument();
   expect(screen.getByText("Keyboard Shortcuts")).toBeInTheDocument();

@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useAudioDeviceStore } from "../../stores/audioDeviceStore";
+import NativeAudioDevices from "./NativeAudioDevices";
 import { usesNativeVoice } from "../../utils/nativePlugins";
 
 type DeviceOption = {
@@ -45,8 +46,6 @@ function AudioDeviceOptions({ kind, isDeviceListOpen, onToggleDeviceList, listSi
   const setMicSensitivity = useVoiceStore((s) => s.setMicSensitivity);
   const openSettings = useSettingsStore((s) => s.openSettings);
 
-  // The mobile apps' voice and calls run in native engines that do not take the page's device
-  // choice; listing devices here would offer a switch that changes nothing.
   const devicesHandledNatively = usesNativeVoice();
 
   const selectedDevice = kind === "input" ? inputDevice : outputDevice;
@@ -112,7 +111,9 @@ function AudioDeviceOptions({ kind, isDeviceListOpen, onToggleDeviceList, listSi
 
   return (
     <>
-      {/* Device header — click to expand the device list */}
+      {devicesHandledNatively && (
+        <NativeAudioDevices popup={{ open: isDeviceListOpen, toggle: onToggleDeviceList, side: listSide }} />
+      )}
       {!devicesHandledNatively && (
       <button
         className="adp-device-header"
@@ -159,7 +160,7 @@ function AudioDeviceOptions({ kind, isDeviceListOpen, onToggleDeviceList, listSi
         </div>
       )}
 
-      {!devicesHandledNatively && <div className="adp-divider" />}
+      <div className="adp-divider" />
 
       {/* Volume slider */}
       <div className="adp-section">

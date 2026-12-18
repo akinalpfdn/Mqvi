@@ -390,6 +390,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
 
     override fun handleOnResume() {
         super.handleOnResume()
+        if (host.page === this) host.routes.refresh()
         picture?.resume() ?: engine.setInForeground(true)
         if (host.owner?.fromRing == true) offerCall()
     }
@@ -454,6 +455,48 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             call.resolve()
         }
     }
+
+    fun onAudioRouteChanged(state: AudioRoute.State) {
+        notifyListeners("nativeVoiceAudioRouteChanged", routeJson(state))
+    }
+
+    @PluginMethod
+    fun getAudioRouteState(call: PluginCall) {
+        scope.launch {
+            if (host.page !== this@NativeVoicePlugin) return@launch call.reject("Page replaced", "stale")
+            host.routes.refresh()
+            call.resolve(routeJson(host.routes.state))
+        }
+    }
+
+    @PluginMethod
+    fun selectAudioRoute(call: PluginCall) {
+        val id = call.getString("id")
+        val generation = call.getInt("generation")
+        val revision = call.getInt("revision")
+        if (id.isNullOrBlank() || generation == null || revision == null) {
+            call.reject("id, generation and revision are required", "unavailable")
+            return
+        }
+        scope.launch {
+            if (host.page !== this@NativeVoicePlugin) return@launch call.reject("Page replaced", "stale")
+            host.routes.select(id, generation, revision) { error ->
+                if (error != null) call.reject("Audio device change failed", error)
+                else call.resolve(routeJson(host.routes.state))
+            }
+        }
+    }
+
+    private fun routeJson(state: AudioRoute.State) = JSObject()
+        .put("generation", state.generation).put("revision", state.revision)
+        .put("status", state.status).put("currentId", state.currentId ?: JSONObject.NULL)
+        .put("pendingId", state.pendingId ?: JSONObject.NULL)
+        .put("preferred", JSObject().put("kind", state.preferredKind).put("id", state.preferredId ?: JSONObject.NULL))
+        .put("devices", JSArray(state.devices.map { device ->
+            JSObject().put("id", device.id).put("kind", device.kind).put("selectable", true).apply {
+                device.name?.let { put("name", it) }
+            }
+        }))
 
     private fun cameraJson(state: RoomCameras.State?) = if (state == null) JSObject() else
         JSObject().put("generation", state.generation).put("allowed", state.allowed)

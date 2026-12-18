@@ -4,6 +4,7 @@ import NativeDirectCall from "./NativeDirectCall";
 import NativeRoomCamera from "./NativeRoomCamera";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useVoiceStore } from "../../stores/voiceStore";
+import { useNativeAudioRouteStore } from "../../stores/nativeAudioRouteStore";
 import { INSTANCE_ID } from "../../utils/deviceId";
 
 const h = vi.hoisted(() => ({
@@ -84,6 +85,8 @@ it("joins with the end capability and publishes only an explicitly requested cam
 });
 
 it("adopts a notification without a second permission request or opening the camera on a video call", async () => {
+  const refresh = vi.fn(async () => {});
+  useNativeAudioRouteStore.setState({ refresh });
   useP2PCallStore.setState({ _adopted: { callId: "dm", instanceId: "notification", inCallKit: false } });
   const connected = vi.fn();
   render(<><NativeDirectCall connected={connected} dropped={vi.fn()} /><NativeRoomCamera /></>);
@@ -92,6 +95,7 @@ it("adopts a notification without a second permission request or opening the cam
   expect(h.mic).not.toHaveBeenCalled();
   expect(h.camera).not.toHaveBeenCalled();
   expect(useP2PCallStore.getState()._adopted).toBeNull();
+  expect(refresh).toHaveBeenCalledOnce();
 });
 
 it("adopts CallKit video with the existing microphone and starts the requested camera once", async () => {

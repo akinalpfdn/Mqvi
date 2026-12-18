@@ -187,7 +187,23 @@ export type NativeCameraState = {
   reconnecting: boolean;
 };
 
+type AudioRouteKind = "automatic" | "bluetooth" | "wired" | "earpiece" | "speaker" | "other";
+
+/** Device IDs are opaque handles for the current native room, never browser device IDs. */
+export type NativeAudioRoute = {
+  generation: number;
+  revision: number;
+  status: "idle" | "waiting" | "active";
+  devices: { id: string; kind: AudioRouteKind; name?: string; selectable: boolean }[];
+  currentId: string | null;
+  preferred: { kind: AudioRouteKind; id: string | null };
+  pendingId: string | null;
+};
+
 interface NativeVoicePluginInterface {
+  getAudioRouteState(): Promise<NativeAudioRoute>;
+  selectAudioRoute(opts: { id: string; generation: number; revision: number }): Promise<NativeAudioRoute>;
+  addListener(event: "nativeVoiceAudioRouteChanged", handler: (state: NativeAudioRoute) => void): Promise<{ remove: () => void }>;
   adoptableCall(opts: { server: string; instanceId: string }): Promise<import("../native/callRoom").AdoptableCall | { callId?: undefined }>;
   discardOrphanedCall(opts: { callId: string; instanceId?: string }): Promise<void>;
   getCameraState(): Promise<NativeCameraState | { generation?: undefined }>;

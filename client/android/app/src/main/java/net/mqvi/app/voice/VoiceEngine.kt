@@ -11,6 +11,7 @@ import io.livekit.android.RoomOptions
 import io.livekit.android.e2ee.BaseKeyProvider
 import io.livekit.android.e2ee.E2EEOptions
 import io.livekit.android.audio.AudioProcessorOptions
+import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
@@ -49,6 +50,7 @@ internal class VoiceEngine(
     context: Context,
     private val listener: Listener,
     private val scope: CoroutineScope,
+    private val routes: AudioRoute,
 ) {
 
     interface Listener {
@@ -176,6 +178,9 @@ internal class VoiceEngine(
         mic.set(!isMuted)
         roomEvents = scope.launch { newRoom.events.collect { event -> onRoomEvent(newRoom, event) } }
         try {
+            (newRoom.audioHandler as? AudioSwitchHandler)?.let {
+                routes.attach(RoomAudioDevices(appContext, it, scope))
+            }
             // With 2.32's single connection, subscribing to a Smooth share after joining can
             // leave video inactive after audio negotiates. Keep the separate subscriber connection.
             newRoom.connect(url, token, ConnectOptions(autoSubscribe = false, singlePeerConnection = false))
@@ -320,6 +325,7 @@ internal class VoiceEngine(
     private fun releaseRoom() {
         val old = room ?: return
         room = null
+        routes.detach()
         mic.detach()
         roomEvents?.cancel()
         roomEvents = null
@@ -397,6 +403,7 @@ internal class VoiceEngine(
             // A deafen written while the link was down arrives in the rejoin's participant info while the room
             // is still RECONNECTING, and its attribute change is dropped (Room.emitWhenConnected): read again.
             is RoomEvent.Connected, is RoomEvent.Reconnected -> {
+                routes.refresh()
                 syncServerDeafen(eventRoom)
                 applyMicSubscriptions(eventRoom)
                 applyShareSubscriptions(eventRoom)
@@ -418,6 +425,7 @@ internal class VoiceEngine(
             is RoomEvent.DataReceived -> if (event.topic == VoiceMove.TOPIC) onMoveMessage(event)
             is RoomEvent.Disconnected -> {
                 room = null
+                routes.detach()
                 mic.detach()
                 // Room.events never completes: left running, this collector would hold the old
                 // room until the plugin goes. Cancelling it from inside stops it at its next suspension.

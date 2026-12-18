@@ -12,11 +12,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // silent. Calls and channel voice activate it through WebRTC when they need it.
         let audioSession = AVAudioSession.sharedInstance()
         do {
-            try audioSession.setCategory(
-                .playAndRecord,
-                mode: .voiceChat,
-                options: [.allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker]
-            )
+            try VoiceAudioConfiguration.configure(audioSession)
             // Minimize audio latency — 5ms buffer instead of the ~23ms default.
             try audioSession.setPreferredIOBufferDuration(0.005)
         } catch {

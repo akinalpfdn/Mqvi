@@ -29,7 +29,12 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    val engine = VoiceEngine(app, this, scope)
+    private val routePrefs = app.getSharedPreferences("call_audio", Context.MODE_PRIVATE)
+    val routes = AudioRoute(scope, routePrefs.getString("route_v1", null),
+        save = { routePrefs.edit().putString("route_v1", it).apply() },
+        changed = { page?.onAudioRouteChanged(it) },
+    )
+    val engine = VoiceEngine(app, this, scope, routes)
     private val keepAlive = CallKeepAlive(scope)
     private val hangups = PendingHangups(app, scope)
     private val feeds = mutableMapOf<String, VideoTrack>()

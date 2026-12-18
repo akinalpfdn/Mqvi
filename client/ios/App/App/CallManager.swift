@@ -73,9 +73,12 @@ final class CallManager: NSObject {
     var onChannelCallAudio: ((Bool) -> Void)?
     /// The start was refused: the call runs without CallKit, as before.
     var onChannelCallRefused: (() -> Void)?
+    /// LiveKit can still own channel audio after CallKit refused its UUID.
+    var roomOwnsAudio: (() -> Bool)?
     private var channelCallMuted = false
     /// The channel call whose audio session the system activated; its deactivation may come after it ended.
     private var channelAudioCall: UUID?
+    var channelAudioActive: Bool { channelCall != nil && channelAudioCall == channelCall }
 
     weak var listener: CallManagerListener? {
         didSet { flushBuffer() }
@@ -118,11 +121,7 @@ final class CallManager: NSObject {
     func configureAudioSessionForCall() {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(
-                .playAndRecord,
-                mode: .voiceChat,
-                options: [.allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker]
-            )
+            try VoiceAudioConfiguration.configure(session)
             try session.setPreferredIOBufferDuration(0.005)
         } catch {
             DispatchQueue.main.async { Self.record("callkit.audio.failed", code: (error as NSError).code) }
@@ -366,7 +365,10 @@ final class CallManager: NSObject {
     private func reportIncomingCall(callId: String, callerName: String, hasVideo: Bool, completion: @escaping () -> Void) {
         let uuid = UUID(uuidString: callId) ?? UUID()
         calls[uuid] = callId
-        configureAudioSessionForCall()
+        // Ringing alone must not reset an active call's receiver or headset.
+        if channelCall == nil && directId == nil && roomOwnsAudio?() != true {
+            configureAudioSessionForCall()
+        }
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: callerName)
         update.localizedCallerName = callerName

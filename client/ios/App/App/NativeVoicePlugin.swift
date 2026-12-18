@@ -20,6 +20,8 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     public let identifier = "NativeVoicePlugin"
     public let jsName = "NativeVoice"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "getAudioRouteState", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "selectAudioRoute", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getCameraState", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "changeCamera", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setHiddenCameras", returnType: CAPPluginReturnPromise),
@@ -47,6 +49,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// The participant attribute the server writes while it keeps the user deafened: Go's serverDeafenedAttribute.
     private static let serverDeafenedAttribute = "mqvi.server_deafened"
 
+    @MainActor private lazy var routes = CallAudioRoute(session: AudioRouteSession()) { [weak self] state in
+        self?.notifyListeners("nativeVoiceAudioRouteChanged", data: Self.routeData(state))
+    }
     @MainActor private lazy var cameras: RoomCameras = {
         let controller = RoomCameras()
         controller.onChange = { [weak self] state in
@@ -191,8 +196,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         // didDisconnect callback is not reported as an unexpected drop.
         if let existing = room {
             room = nil
-            mic.detach()
-            forgetScreenShares()
+            detachRoomMedia()
             await existing.disconnect()
         }
 
@@ -200,6 +204,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         if directID == nil { startChannelCall(muted: isMuted) }
         let room = Room(delegate: self)
         self.room = room
+        let calls = CallManager.shared
+        let audioActive = directID.map { calls.directAudioId == $0 }
+            ?? (calls.channelAudioActive || AudioManager.shared.audioSession.isAutomaticConfigurationEnabled)
+        routes.attach(active: audioActive)
         roomPassphrase = e2eePassphrase
         // Re-read CallKit after disconnecting the previous room. The user can mute during the wait.
         let switches = CallAudioPreferences(muted: isMuted, deafened: isDeafened)
@@ -222,6 +230,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             // Left or replaced while connecting: this room is no longer the call.
             guard room === self.room else { throw CancellationError() }
 
+            routes.refresh()
             serverDeafened = Self.isServerDeafened(room.localParticipant)
             // Not awaited: a refused publish holds for the SDK's add-track deadline, and the join is done now.
             mic.attach(RoomMic(room))
@@ -233,8 +242,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             let replaced = room !== self.room
             if !replaced {
                 self.room = nil
-                mic.detach()
-                forgetScreenShares()
+                detachRoomMedia()
                 // Cancelled for a newer move, the call goes on there: CallKit keeps it.
                 if directID == nil && !Task.isCancelled { endChannelCall() }
             }
@@ -264,8 +272,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             self.endChannelCall()
             if let room = self.room {
                 self.room = nil
-                self.mic.detach()
-                self.forgetScreenShares()
+                self.detachRoomMedia()
                 await room.disconnect()
             }
             call.resolve(["disconnected": true])
@@ -295,8 +302,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// and its engine waits for the session CallKit activates (LiveKit Docs/audio.md).
     private func wireChannelCall() {
         let calls = CallManager.shared
+        calls.roomOwnsAudio = { [weak self] in
+            MainActor.assumeIsolated { self?.routes.ownsSession ?? false }
+        }
         calls.onChannelCallAudio = { [weak self] active in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self, self.direct.owner == nil else { return }
                 if active {
                     // Only the session coming cancels the fallback; one going belongs to no join waiting.
@@ -305,6 +315,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 }
                 do {
                     try AudioManager.shared.setEngineAvailability(active ? .default : .none)
+                    self.routes.setActive(active)
                 } catch {
                     CallManager.record("callkit.audio.failed", code: (error as NSError).code)
                     print("[NativeVoice] engine availability not changed: \(error.localizedDescription)")
@@ -315,18 +326,21 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             }
         }
         calls.onChannelCallRefused = { [weak self] in
-            Task { @MainActor [weak self] in if self?.direct.owner == nil { self?.giveEngineBackToSDK() } }
+            MainActor.assumeIsolated {
+                guard let self, self.direct.owner == nil else { return }
+                self.giveEngineBackToSDK()
+                self.routes.setActive(true)
+            }
         }
         calls.onChannelCallEndedBySystem = { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, self.direct.owner == nil else { return }
+                guard let self, self.direct.owner == nil, CallManager.shared.channelCall == nil else { return }
                 // The page may be asleep: the call ends here, and the page leaves the channel when it can.
                 self.giveEngineBackToSDK()
                 self.moves.clear()
                 if let room = self.room {
                     self.room = nil
-                    self.mic.detach()
-                    self.forgetScreenShares()
+                    self.detachRoomMedia()
                     await room.disconnect()
                 }
                 self.notifyListeners("nativeVoiceEndedBySystem", data: [:])
@@ -370,6 +384,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                 guard let self, !Task.isCancelled else { return }
                 print("[NativeVoice] CallKit did not activate the session; the SDK runs the audio")
                 self.giveEngineBackToSDK()
+                self.routes.setActive(true)
             }
         }
         CallManager.shared.startOrRenameChannelCall(name: callName, muted: muted)
@@ -482,6 +497,40 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     @objc func isConnected(_ call: CAPPluginCall) {
         let connected = room?.connectionState == .connected
         call.resolve(["connected": connected])
+    }
+
+    private static func routeData(_ state: CallAudioRoute.State) -> [String: Any] {
+        func nullable(_ id: String?) -> Any { id as Any? ?? NSNull() }
+        let devices = state.devices.map { device -> [String: Any] in
+            var row: [String: Any] = ["id": device.id, "kind": device.kind, "selectable": device.kind != "other"]
+            row["name"] = device.name
+            return row
+        }
+        return [
+            "generation": state.generation, "revision": state.revision, "status": state.status,
+            "devices": devices, "currentId": nullable(state.currentId), "pendingId": nullable(state.pendingId),
+            "preferred": ["kind": state.preferredKind, "id": nullable(state.preferredId)]
+        ]
+    }
+
+    @objc func getAudioRouteState(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            self.routes.refresh()
+            call.resolve(Self.routeData(self.routes.state))
+        }
+    }
+
+    @objc func selectAudioRoute(_ call: CAPPluginCall) {
+        guard let id = call.getString("id"), let generation = call.getInt("generation"),
+              let revision = call.getInt("revision") else {
+            return call.reject("id, generation and revision are required", "unavailable")
+        }
+        Task { @MainActor in
+            self.routes.select(id: id, generation: generation, revision: revision) { error in
+                if let error { call.reject("Audio device change failed", error) }
+                else { call.resolve(Self.routeData(self.routes.state)) }
+            }
+        }
     }
 
     @objc func getCameraState(_ call: CAPPluginCall) {
@@ -707,9 +756,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         notifyListeners("nativeVoiceScreenShares", data: ["shares": shares])
     }
 
-    /// The room is going: no share is published or drawn any more.
+    /// Retire the room's media and observers before awaiting disconnect.
     @MainActor
-    private func forgetScreenShares() {
+    private func detachRoomMedia() {
+        routes.detach()
+        mic.detach()
         visibilityTask?.cancel()
         visibilityTask = nil
         visibilityChanged = false
@@ -728,6 +779,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     private func setInForeground(_ foreground: Bool) {
         isInForeground = foreground
         if foreground {
+            routes.refresh()
             CallTransport.deliverPendingHangups()
             offerDirectCall()
         }
@@ -881,6 +933,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     public func room(_ room: Room, didCompleteReconnectWithMode reconnectMode: ReconnectMode) {
         Task { @MainActor in
             guard room === self.room else { return }
+            self.routes.refresh()
             self.cameras.refresh(room)
             self.serverDeafened = Self.isServerDeafened(room.localParticipant)
             self.applySubscriptions(in: room, sources: [.microphone, .camera, .screenShareVideo, .screenShareAudio])
@@ -995,8 +1048,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         Task { @MainActor [weak self] in
             guard let self, room === self.room else { return }
             self.room = nil
-            self.mic.detach()
-            self.forgetScreenShares()
+            self.detachRoomMedia()
             if let owner = self.direct.owner {
                 if owner.awaitingPage || UIApplication.shared.applicationState != .active {
                     await self.finishDirect(owner.id, reason: "failed")
@@ -1147,6 +1199,7 @@ private extension NativeVoicePlugin {
                 guard self?.direct.owner?.id == id else { return }
                 do {
                     try AudioManager.shared.setEngineAvailability(active ? .default : .none)
+                    self?.routes.setActive(active)
                 } catch {
                     Task { await self?.finishDirect(id, reason: "failed") }
                 }
@@ -1281,8 +1334,7 @@ private extension NativeVoicePlugin {
         joinGeneration += 1
         let old = room
         room = nil
-        mic.detach()
-        forgetScreenShares()
+        detachRoomMedia()
         giveEngineBackToSDK()
         await old?.disconnect()
     }
