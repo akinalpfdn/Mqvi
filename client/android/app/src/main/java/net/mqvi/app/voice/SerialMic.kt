@@ -23,6 +23,14 @@ internal class SerialMic(private val scope: CoroutineScope, private val onError:
     /** The page's mic switch; kept across rooms. */
     var wanted = false
         private set
+    private var blocked = false
+
+    /** A system hold or mute cannot change the user's own mute preference. */
+    fun block(value: Boolean) {
+        if (blocked == value) return
+        blocked = value
+        sync()
+    }
 
     private var target: Target? = null
     private var job: Job? = null
@@ -63,7 +71,7 @@ internal class SerialMic(private val scope: CoroutineScope, private val onError:
         job = scope.launch {
             while (dirty && target === current) {
                 dirty = false
-                val want = wanted
+                val want = wanted && !blocked
                 // Without the permission a publish is refused; ParticipantPermissionsChanged brings it back.
                 if (current.isEnabled == want || (want && !current.mayPublish)) continue
                 try {

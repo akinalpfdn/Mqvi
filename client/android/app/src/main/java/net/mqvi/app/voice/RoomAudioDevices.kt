@@ -68,7 +68,7 @@ internal class RoomAudioDevices(
     override fun read(): AudioRoute.Reading {
         val devices = handler.availableAudioDevices.mapNotNull { device ->
             val kind = device.kind() ?: return@mapNotNull null
-            if (kind == Kind.BLUETOOTH) bluetooth(device.name) else AudioRoute.Device(kind)
+            if (kind == Kind.BLUETOOTH) bluetooth(manager, device.name) else AudioRoute.Device(kind)
         }
         if (Build.VERSION.SDK_INT >= 31) {
             val current = runCatching { manager.communicationDevice }.getOrNull()
@@ -83,22 +83,6 @@ internal class RoomAudioDevices(
         return AudioRoute.Reading(devices, selected, key)
     }
 
-    private fun bluetooth(label: String): AudioRoute.Device {
-        val key = if (Build.VERSION.SDK_INT >= 28) runCatching {
-            val outputs = if (Build.VERSION.SDK_INT >= 31) manager.availableCommunicationDevices
-                else manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
-            // Android 12+ AudioSwitch resolves the endpoint by productName. Ambiguous
-            // or masked identities can be used for this connection only.
-            val matches = outputs.filter {
-                if (Build.VERSION.SDK_INT >= 31) it.kind() == Kind.BLUETOOTH && it.productName.toString() == label
-                else it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-            }
-            matches.singleOrNull()?.address?.let(::bluetoothKey)
-        }.getOrNull() else null
-        val name = label.trim().take(100).takeIf { it.isNotEmpty() && !address.matches(it) }
-        return AudioRoute.Device(Kind.BLUETOOTH, name, key)
-    }
-
     private fun AudioDevice.kind(): Kind? = when (this) {
         is AudioDevice.BluetoothHeadset -> Kind.BLUETOOTH
         is AudioDevice.WiredHeadset -> Kind.WIRED
@@ -107,17 +91,33 @@ internal class RoomAudioDevices(
         else -> null
     }
 
-    private fun AudioDeviceInfo.kind(): Kind? = when (type) {
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> Kind.BLUETOOTH
-        AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-        AudioDeviceInfo.TYPE_USB_HEADSET -> Kind.WIRED
-        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> Kind.EARPIECE
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> Kind.SPEAKER
-        else -> null
-    }
-
     companion object {
+        fun bluetooth(manager: AudioManager, label: String): AudioRoute.Device {
+            val key = if (Build.VERSION.SDK_INT >= 28) runCatching {
+                val outputs = if (Build.VERSION.SDK_INT >= 31) manager.availableCommunicationDevices
+                    else manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+                // Android 12+ AudioSwitch resolves the endpoint by productName. Ambiguous
+                // or masked identities can be used for this connection only.
+                val matches = outputs.filter {
+                    if (Build.VERSION.SDK_INT >= 31) it.kind() == Kind.BLUETOOTH && it.productName.toString() == label
+                    else it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                }
+                matches.singleOrNull()?.address?.let(::bluetoothKey)
+            }.getOrNull() else null
+            val name = label.trim().take(100).takeIf { it.isNotEmpty() && !address.matches(it) }
+            return AudioRoute.Device(Kind.BLUETOOTH, name, key)
+        }
+
+        private fun AudioDeviceInfo.kind(): Kind? = when (type) {
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> Kind.BLUETOOTH
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET -> Kind.WIRED
+            AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> Kind.EARPIECE
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> Kind.SPEAKER
+            else -> null
+        }
+
         private val address = Regex("([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
 
         fun bluetoothKey(value: String): String? {

@@ -166,7 +166,9 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             host.claim(owner)
             try {
                 engine.moveKey = moveKey
-                engine.connect(url, token, isMuted, isDeafened, e2eePassphrase)
+                if (owner == null) engine.connect(url, token, isMuted, isDeafened, e2eePassphrase)
+                else host.connectDirect(owner, url, token, isMuted, isDeafened,
+                    call.getBoolean("video") == true, call.getString("peerName").orEmpty(), e2eePassphrase)
                 call.resolve(JSObject().put("connected", true))
             } catch (e: CancellationException) {
                 // A newer connect or a server move is the call now; the page must not end it.
@@ -181,7 +183,9 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     @PluginMethod
     fun disconnect(call: PluginCall) {
         scope.launch {
-            if (!host.pending && host.owner?.fromRing != true && host.page === this@NativeVoicePlugin) {
+            val id = call.getString("callId")
+            if (!host.pending && host.owner?.fromRing != true && host.page === this@NativeVoicePlugin &&
+                id == host.owner?.callId) {
                 host.disconnect()
             }
             call.resolve(JSObject().put("disconnected", true))
@@ -200,6 +204,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             return
         }
         scope.launch {
+            if (!ownsAudio(call)) return@launch call.reject("Audio session replaced", REPLACED_CODE)
             try {
                 engine.setMicEnabled(enabled)
                 call.resolve(JSObject().put("micEnabled", enabled))
@@ -217,10 +222,15 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             return
         }
         scope.launch {
+            if (!ownsAudio(call)) return@launch call.reject("Audio session replaced", REPLACED_CODE)
             engine.setDeafened(deafened)
             call.resolve(JSObject().put("deafened", deafened))
         }
     }
+
+    private fun ownsAudio(call: PluginCall): Boolean =
+        host.page === this && call.getString("callId") == host.owner?.callId &&
+            (engine.hasRoom || host.owner != null)
 
     /** Expects { microphone: { [identity]: gain }, screenShare: { [identity]: gain }, fallback: gain }. */
     @PluginMethod

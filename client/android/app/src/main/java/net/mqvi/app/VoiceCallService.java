@@ -170,8 +170,16 @@ public class VoiceCallService extends Service {
         if (id != null) {
             Intent end = new Intent(this, VoiceActionReceiver.class)
                 .setAction(RingAction.END).setData(Uri.fromParts("mqvi-call", id, null));
-            builder.addAction(0, getString(R.string.end_call),
-                PendingIntent.getBroadcast(this, 0, end, PendingIntent.FLAG_IMMUTABLE));
+            PendingIntent hangup = PendingIntent.getBroadcast(this, 0, end, PendingIntent.FLAG_IMMUTABLE);
+            if (Build.VERSION.SDK_INT >= 26) {
+                androidx.core.app.Person person = new androidx.core.app.Person.Builder()
+                    .setName(getString(R.string.app_name)).build();
+                builder.setStyle(NotificationCompat.CallStyle.forOngoingCall(person, hangup))
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE);
+            } else {
+                builder.addAction(0, getString(R.string.end_call), hangup);
+            }
         }
         return builder.build();
     }

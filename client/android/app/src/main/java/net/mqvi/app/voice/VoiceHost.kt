@@ -4,8 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +37,11 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         changed = { page?.onAudioRouteChanged(it) },
     )
     val engine = VoiceEngine(app, this, scope, routes)
+    private val calls = if (Build.VERSION.SDK_INT >= 26) {
+        DirectCalls(scope, AndroidTelecom(app), ::end) { id, held, muted ->
+            if (owner?.callId == id) engine.systemAudio(held, muted)
+        }
+    } else null
     private val keepAlive = CallKeepAlive(scope)
     private val hangups = PendingHangups(app, scope)
     private val feeds = mutableMapOf<String, VideoTrack>()
@@ -63,10 +70,13 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         page = null
         val dm = owner
         if (dm == null && !pending) engine.disconnect()
-        if (dm != null && !engine.hasRoom) end(dm.callId)
+        // The notification's join runs in the host and survives a WebView reload
+        // while Telecom is registering, before LiveKit has a room.
+        if (dm != null && !engine.hasRoom && !dm.fromRing) end(dm.callId)
     }
 
     fun claim(next: Owner?) {
+        owner?.takeIf { it.callId != next?.callId }?.let { calls?.end(it.callId) }
         if (next == null || next.callId != answering?.id) startingCamera = false
         answering = null
         owner = next
@@ -77,6 +87,19 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
             keepAlive.start(CallKeepAlive.Target(next.callId, key, next.server), ms)
         } else keepAlive.stop()
         VoiceCallService.refresh()
+    }
+
+    /** Both a page join and a notification answer arrive here after server approval.
+     * Drop the previous room's audio handler before handing routing to Telecom. */
+    suspend fun connectDirect(dm: Owner, url: String, token: String, muted: Boolean, deafened: Boolean,
+                              video: Boolean, name: String, passphrase: String? = null) {
+        if (owner !== dm) throw CancellationException("Call replaced")
+        engine.disconnect()
+        engine.setMicEnabled(!muted)
+        engine.setDeafened(deafened)
+        val port = calls?.connect(DirectCalls.Call(dm.callId, dm.caller, video, name))
+        if (owner !== dm) throw CancellationException("Call replaced while registering")
+        engine.connect(url, token, !engine.micEnabled || engine.deafened, engine.deafened, passphrase, port)
     }
 
     private fun report(ended: Owner): Job? {
@@ -95,6 +118,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         val stop = current.endKey?.let { VoiceCallService.captureStop() }
         claim(null)
         engine.disconnect()
+        engine.systemAudio(held = false, muted = false)
         val recording = report(current)
         if (recording == null || stop == null) stopService()
         else scope.launch {
@@ -108,6 +132,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         val dm = owner
         claim(null)
         engine.disconnect()
+        engine.systemAudio(held = false, muted = false)
         if (dm != null) stopService()
     }
 
@@ -147,7 +172,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
             try {
                 engine.moveKey = null
                 engine.setWatchedScreenShares(emptySet())
-                engine.connect(result.url, result.token, muted || deafened, deafened, null)
+                connectDirect(accepted, result.url, result.token, muted || deafened, deafened, video, "")
                 if (owner === accepted && startingCamera) {
                     RoomCameras.startForAnswer(engine.cameras.state, hasCameraPermission()) { generation ->
                         engine.cameras.change(generation, enabled = true, flip = false)
