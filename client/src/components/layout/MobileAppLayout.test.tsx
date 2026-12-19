@@ -344,6 +344,10 @@ describe("phone navigation", () => {
     list.scrollTop = 42;
     await act(async () => { fireEvent.click(screen.getByText("İpek")); });
     expect(useDMStore.getState().selectedDMId).toBe("d1");
+    const avatar = document.querySelector(".panel-tab-title .user-avatar-btn");
+    expect(avatar).toHaveAttribute("aria-description", "Online");
+    act(() => useFriendStore.getState().handlePresenceUpdate(friend.user_id, "idle"));
+    expect(avatar).toHaveAttribute("aria-description", "Idle");
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(filter).toHaveAttribute("aria-selected", "true");
     expect(search).toHaveValue("İp");

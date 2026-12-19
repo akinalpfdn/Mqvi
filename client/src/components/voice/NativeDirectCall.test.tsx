@@ -1,13 +1,20 @@
-import { act, render, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import "../../i18n";
+import SystemCallStatus from "./SystemCallStatus";
+import MicControl from "./controls/MicControl";
 import { beforeEach, expect, it, vi } from "vitest";
 import NativeDirectCall from "./NativeDirectCall";
 import NativeRoomCamera from "./NativeRoomCamera";
+import * as voiceApi from "../../api/voice";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { useAuthStore } from "../../stores/authStore";
+import { friendToUser } from "../../utils/friendUser";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useNativeAudioRouteStore } from "../../stores/nativeAudioRouteStore";
 import { INSTANCE_ID } from "../../utils/deviceId";
 
 const h = vi.hoisted(() => ({
+  audio: (() => {}) as (event: { kind: "audio"; muted: boolean; callId: string }) => void,
   ios: false,
   volumes: vi.fn(async () => {}),
   preferences: vi.fn(async () => {}),
@@ -19,7 +26,7 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("../../utils/constants", async (original) => ({
   ...await original<typeof import("../../utils/constants")>(),
-  getCapacitorPlatform: () => h.ios ? "ios" : "web",
+  getCapacitorPlatform: () => h.ios ? "ios" : "android",
 }));
 vi.mock("../../utils/devicePermissions", () => ({ ensureMicPermission: h.mic }));
 vi.mock("../../utils/nativePlugins", async (original) => ({
@@ -28,7 +35,10 @@ vi.mock("../../utils/nativePlugins", async (original) => ({
   NativeVoice: {
     setCallPreferences: h.preferences,
     setRemoteVolumes: h.volumes,
-    addListener: async () => ({ remove: vi.fn() }),
+    addListener: async (name: string, listener: typeof h.audio) => {
+      if (name === "nativeDirectCall") h.audio = listener;
+      return { remove: vi.fn() };
+    },
     getCameraState: h.snapshot,
     connect: h.connect,
     changeCamera: h.camera,
@@ -42,12 +52,14 @@ vi.mock("../../native/callRoom", async (original) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   h.ios = false;
+  useAuthStore.setState({ user: friendToUser({ id: "f", user_id: "me", username: "me", status: "accepted",
+    display_name: null, avatar_url: null, user_status: "online", user_custom_status: null, created_at: "" }) });
   useVoiceStore.setState({
     voiceTarget: { kind: "call", callId: "dm" }, livekitUrl: "wss://example.invalid",
     livekitToken: "room", isMuted: false, isDeafened: false,
   });
   useP2PCallStore.setState({
-    _adopted: null, isVideoOn: false,
+    _adopted: null, isVideoOn: false, systemMuted: false,
     activeCall: {
       id: "dm", status: "active", call_type: "video", created_at: "",
       caller_id: "peer", caller_username: "peer", caller_display_name: null, caller_avatar: null,
@@ -57,6 +69,32 @@ beforeEach(() => {
   });
   h.snapshot.mockResolvedValue({ generation: 2, localId: "me", front: true, allowed: true,
     cameras: [], muted: [], reconnecting: false });
+});
+
+it("shows only the current system mute and retains a deliberate mute", async () => {
+  const event = (muted: boolean, callId = "dm") =>
+    act(() => h.audio({ kind: "audio", muted, callId }));
+  const { unmount } = render(<>
+    <NativeDirectCall connected={vi.fn()} dropped={vi.fn()} />
+    <SystemCallStatus callId="dm" />
+    <MicControl variant="room" showOptions={false} onToggleMute={vi.fn()} />
+  </>);
+  const mic = screen.getByRole("button");
+  event(true, "old");
+  expect(screen.queryByRole("status")).toBeNull();
+  event(true);
+  expect(mic).toHaveAttribute("aria-pressed", "true");
+  expect(mic).toBeDisabled();
+  expect(screen.getByRole("status")).toBeInTheDocument();
+  expect(useP2PCallStore.getState().systemMuted).toBe(true);
+  expect(useVoiceStore.getState().isMuted).toBe(false);
+  expect(mic).toBeDisabled();
+  act(() => useVoiceStore.setState({ isMuted: true }));
+  event(false);
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(mic).toBeEnabled();
+  expect(mic).toHaveAttribute("aria-pressed", "true");
+  unmount();
 });
 
 it("keeps CallKit switches current outside a room and stops syncing on unmount", () => {
@@ -80,8 +118,65 @@ it("joins with the end capability and publishes only an explicitly requested cam
   await waitFor(() => expect(connected).toHaveBeenCalledOnce());
   expect(h.connect).toHaveBeenCalledWith(expect.objectContaining({
     callId: "dm", instanceId: INSTANCE_ID, token: "room", endKey: "end", keepAliveMs: 5000,
+    accountId: "me", peerId: "peer", video: true,
   }));
   expect(h.camera).toHaveBeenCalledExactlyOnceWith({ generation: 2, enabled: true, flip: false });
+});
+
+it("applies Android's mute replay on claim when the resume event preceded adoption", async () => {
+  const state = useP2PCallStore.getState();
+  const voice = useVoiceStore.getState();
+  const call = state.activeCall;
+  if (!call) throw new Error("Missing DM fixture");
+  const token = vi.spyOn(voiceApi, "getCallToken").mockResolvedValueOnce({
+    success: true, data: { token: "room", url: "wss://example.invalid", e2ee_enabled: false },
+  });
+  const refresh = vi.spyOn(useNativeAudioRouteStore.getState(), "refresh").mockResolvedValue(undefined);
+  useVoiceStore.setState({ voiceTarget: null, livekitToken: null });
+  useP2PCallStore.setState({ activeCall: null });
+  const mute = { kind: "audio" as const, callId: "dm", muted: true };
+  h.connect.mockImplementationOnce(async () => {
+    h.audio(mute);
+    return { connected: true };
+  });
+  const connected = vi.fn();
+  const view = render(<>
+    <NativeDirectCall connected={connected} dropped={vi.fn()} />
+    <SystemCallStatus callId="dm" />
+    <MicControl variant="room" showOptions={false} onToggleMute={vi.fn()} />
+  </>);
+  try {
+    act(() => state.holdAdoptableCall({
+      callId: "dm", instanceId: "notification", isCaller: false, state: "connected",
+      micEnabled: true, deafened: false, videoEnabled: false, remoteVideo: false,
+      volume: 100, facing: "front", inCallKit: false,
+    }));
+    act(() => h.audio(mute));
+    expect(useP2PCallStore.getState().systemMuted).toBe(false);
+    expect(h.connect).not.toHaveBeenCalled();
+
+    await act(async () => state.handleCallAdopted(call));
+    await waitFor(() => expect(connected).toHaveBeenCalledOnce());
+    expect(h.connect).toHaveBeenCalledWith(expect.objectContaining({ callId: "dm", adoptFrom: "notification" }));
+    const mic = screen.getByRole("button");
+    expect(mic).toBeDisabled();
+    expect(mic).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    act(() => h.audio({ ...mute, callId: "old", muted: false }));
+    expect(mic).toBeDisabled();
+    act(() => h.audio({ ...mute, muted: false }));
+    expect(mic).toBeEnabled();
+    expect(mic).toHaveAttribute("aria-pressed", "false");
+  } finally {
+    view.unmount();
+    const { _durationInterval, _adoptTimer } = useP2PCallStore.getState();
+    if (_durationInterval) clearInterval(_durationInterval);
+    if (_adoptTimer) clearTimeout(_adoptTimer);
+    useP2PCallStore.setState(state);
+    useVoiceStore.setState(voice);
+    refresh.mockRestore();
+    token.mockRestore();
+  }
 });
 
 it("adopts a notification without a second permission request or opening the camera on a video call", async () => {

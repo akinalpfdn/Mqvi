@@ -7,6 +7,7 @@ import MediaToggleIcon from "./MediaToggleIcon";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useActiveMicMuted } from "../../../hooks/useActiveAudio";
+import { useP2PCallStore } from "../../../stores/p2pCallStore";
 import AudioDevicePopup from "../../layout/AudioDevicePopup";
 import ControlChevron from "./ControlChevron";
 import { VOICE_CONTROL_CLASSES, controlClass, type VoiceControlVariant } from "./voiceControlClasses";
@@ -23,7 +24,9 @@ type MicControlProps = {
 function MicControl({ variant, onToggleMute, tourId, showOptions = true, locked = false }: MicControlProps) {
   const { t } = useTranslation("voice");
   const isMuted = useActiveMicMuted() || locked;
-  const label = locked ? t("serverMuted") : isMuted ? t("unmute") : t("mute");
+  const system = useP2PCallStore((s) => s.systemMuted);
+  const label = system ? t("systemMuted")
+    : locked ? t("serverMuted") : isMuted ? t("unmute") : t("mute");
   const classes = VOICE_CONTROL_CLASSES[variant];
   // State, not a ref: the popup anchors to this element and render may not read a ref.
   const [chevronEl, setChevronEl] = useState<HTMLButtonElement | null>(null);
@@ -35,7 +38,7 @@ function MicControl({ variant, onToggleMute, tourId, showOptions = true, locked 
         type="button"
         className={controlClass(classes.button, classes.off, isMuted)}
         onClick={onToggleMute}
-        disabled={locked}
+        disabled={locked || !!system}
         title={label}
         aria-label={label}
         aria-pressed={isMuted}

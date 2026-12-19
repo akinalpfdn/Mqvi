@@ -19,7 +19,8 @@ export function useActiveMicMuted(): boolean {
   const callHasAudio = useP2PCallStore(callOwnsAudio) && !roomCall;
   const callMuted = useP2PCallStore((s) => s.isMuted);
   const voiceMuted = useVoiceStore((s) => s.isMuted);
-  return callHasAudio ? callMuted : voiceMuted;
+  const blocked = useP2PCallStore((s) => s.systemMuted && callOwnsAudio(s));
+  return blocked || (callHasAudio ? callMuted : voiceMuted);
 }
 
 /** Whether the output the user bar shows is deafened. */
@@ -35,6 +36,7 @@ export function useActiveDeafened(): boolean {
 export function useToggleActiveMute(toggleVoiceMute: () => void): () => void {
   return useCallback(() => {
     const call = useP2PCallStore.getState();
+    if (callOwnsAudio(call) && call.systemMuted) return;
     if (callOwnsAudio(call) && useVoiceStore.getState().voiceTarget?.kind !== "call") call.toggleMute();
     else toggleVoiceMute();
   }, [toggleVoiceMute]);

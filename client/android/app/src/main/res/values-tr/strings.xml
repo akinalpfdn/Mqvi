@@ -1,5 +1,7 @@
 <resources>
     <string name="answer_call">Yanıtla</string>
+    <string name="incoming_voice_call">Gelen sesli arama</string>
+    <string name="incoming_video_call">Gelen görüntülü arama</string>
     <string name="answer_video_call">Görüntülü aramayı yanıtla</string>
     <string name="decline_call">Reddet</string>
     <string name="end_call">Sonlandır</string>

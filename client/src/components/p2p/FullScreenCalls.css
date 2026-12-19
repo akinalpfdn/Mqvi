@@ -1,0 +1,69 @@
+.mobile-bottom-sheet:has(> .call-access) {
+  --call-surface: color-mix(in srgb, var(--bg-0) 94%, var(--primary));
+  max-width: 460px;
+  margin-inline: auto;
+  border: 1px solid var(--panel-border);
+  border-bottom: 0;
+  border-radius: 26px 26px 0 0;
+  background: radial-gradient(ellipse 75% 54% at 50% 0%, var(--primary-s), transparent),
+    var(--glass-bg), var(--call-surface);
+  backdrop-filter: var(--panel-backdrop);
+  box-shadow: var(--panel-inset), var(--panel-shadow);
+}
+body.blur-enabled .mobile-bottom-sheet:has(> .call-access) {
+  --call-surface: color-mix(in srgb, var(--bg-0) 68%, transparent);
+}
+.mobile-bottom-sheet:has(> .call-access) .mobile-bottom-sheet-handle {
+  margin-top: 10px;
+  background: var(--b2);
+}
+.call-access {
+  padding: 10px clamp(20px, 6vw, 32px) 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.call-access-signal {
+  display: block;
+  width: min(100%, 230px);
+  margin: 0 auto 14px;
+  color: color-mix(in srgb, var(--primary) 80%, var(--t0));
+}
+.call-access h2 {
+  color: var(--t0);
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+}
+.call-access p {
+  max-width: 35ch;
+  margin: 9px auto 22px;
+  color: var(--t1);
+  font-size: 15px;
+  line-height: 1.5;
+  text-wrap: balance;
+}
+.call-access-actions {
+  display: grid;
+  gap: 4px;
+}
+.call-access-actions button {
+  min-height: var(--mobile-touch-target);
+  height: auto;
+  padding: 10px 16px;
+  border-radius: var(--action-pill-radius);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+}
+.call-access-actions .settings-btn { min-height: 48px; }
+.call-access-later { color: var(--t1); background: none; border: 0; }
+.call-access-later:active { background: var(--input-bg); }
+@media (max-height: 470px) {
+  .call-access { padding-block: 8px; }
+  .call-access-signal { display: none; }
+  .call-access p { margin-block: 6px 12px; max-width: none; }
+  .call-access-actions { grid-template-columns: 1fr 1fr; }
+  .call-access-later { grid-area: 1 / 1; }
+}

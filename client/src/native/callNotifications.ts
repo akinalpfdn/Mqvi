@@ -2,7 +2,7 @@
  * P2PCall — native incoming-call bridge.
  *
  * iOS (ios/App/App/P2PCallPlugin.swift): PushKit VoIP token + CallKit.
- * Android (android/.../P2PCallPlugin.kt): dismisses the ringing call notification.
+ * Android (android/.../P2PCallPlugin.kt): ringing notifications and Telecom callbacks.
  *
  * The two platforms expose different methods; call them through the helpers below,
  * which route by platform and no-op on web/Electron.
@@ -26,6 +26,12 @@ export type CallKitEndReason =
   | "failed";
 
 export interface P2PCallPlugin {
+  addListener(eventName: "redial", listener: () => void): Promise<PluginListenerHandle>;
+  takeRedial(options: { account: string; server: string }): Promise<
+    { status?: "unavailable" | "microphone" } | { status: "ready"; peer: string; video: boolean }
+  >;
+  microphoneAccess(options?: { request: boolean }): Promise<{ status: "granted" | "prompt" | "denied" }>;
+  openMicrophoneSettings(): Promise<void>;
   bindRing(options: { server?: string; registration?: string; account?: string }): Promise<void>;
   takeMediaReports(options: { account: string; server: string }): Promise<{
     reports: { event: string; code: number; occurred_at: number }[];
@@ -38,7 +44,10 @@ export interface P2PCallPlugin {
   /** iOS. Mirror an in-app mute onto the system call screen. */
   setMuted(options: { call_id: string; muted: boolean }): Promise<void>;
   /** Android. Cancel the ringing incoming-call notification. */
-  cancelIncomingCall(): Promise<void>;
+  cancelIncomingCall(options: { call_id: string; overlay?: boolean; answering?: boolean }): Promise<void>;
+  /** Android 14+ special access. Opening settings does not imply a grant. */
+  fullScreenAccess(): Promise<{ supported: boolean; allowed: boolean }>;
+  openFullScreenSettings(): Promise<void>;
 
   addListener(
     eventName: "voipToken",
@@ -66,6 +75,15 @@ export interface P2PCallPlugin {
 
 export const P2PCall = registerPlugin<P2PCallPlugin>("P2PCall");
 
+/** A local socket answer also gets a cancel push. Keep its Telecom registration
+ * until the authenticated room attaches, without consuming the notification grant. */
+export function decideAndroidRing(callId: string, answering: boolean): void {
+  if (getCapacitorPlatform() !== "android") return;
+  void P2PCall.cancelIncomingCall({ call_id: callId, answering }).catch((err) =>
+    console.error("[p2p] failed to update the ringing call:", err),
+  );
+}
+
 /**
  * Stop the OS-level ring for a call this device is no longer taking — it was answered,
  * declined or ended on another of the user's devices. Called alongside the in-app
@@ -78,7 +96,7 @@ export function dismissIncomingCallUI(callId: string, reason: CallKitEndReason =
       console.error("[p2p] failed to dismiss CallKit:", err),
     );
   } else if (platform === "android") {
-    void P2PCall.cancelIncomingCall().catch((err) =>
+    void P2PCall.cancelIncomingCall({ call_id: callId }).catch((err) =>
       console.error("[p2p] failed to cancel the call notification:", err),
     );
   }
@@ -93,9 +111,9 @@ export function dismissIncomingCallUI(callId: string, reason: CallKitEndReason =
  * on a cold start, long before the WebView and the socket are up, and a call the user opened the
  * app from the launcher to answer would go silent with nothing on screen.
  */
-export function silenceAndroidCallRing(): void {
+export function silenceAndroidCallRing(callId: string): void {
   if (getCapacitorPlatform() !== "android") return;
-  void P2PCall.cancelIncomingCall().catch((err) =>
+  void P2PCall.cancelIncomingCall({ call_id: callId, overlay: true }).catch((err) =>
     console.error("[p2p] failed to cancel the call notification:", err),
   );
 }

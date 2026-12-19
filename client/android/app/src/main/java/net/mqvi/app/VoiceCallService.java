@@ -16,10 +16,13 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.util.Log;
+import java.util.function.IntConsumer;
 
 /**
  * Foreground service that keeps voice/video calls alive when the app is backgrounded.
@@ -29,6 +32,7 @@ import android.os.IBinder;
  * stopped when user leaves.
  */
 public class VoiceCallService extends Service {
+    public static final String SYSTEM_ANSWER = "net.mqvi.app.SYSTEM_ANSWER";
 
     private static final String CHANNEL_ID = "mqvi_voice_call";
     private static final int NOTIFICATION_ID = 1;
@@ -38,7 +42,15 @@ public class VoiceCallService extends Service {
     private int lastStartId;
     private VoiceHost host;
     private String shownId;
+    private String systemId;
     private boolean showingCamera;
+    private String delegatedId;
+
+    private void trace(String step) {
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            Log.d("MqviTelecom", step);
+        }
+    }
 
     public static boolean refresh() {
         return current != null && current.update(false);
@@ -78,17 +90,33 @@ public class VoiceCallService extends Service {
         pendingStop = null;
         lastStartId = startId;
         String action = intent == null ? null : intent.getAction();
+        String system = intent == null ? null : intent.getStringExtra(SYSTEM_ANSWER);
+        if (system != null && system.equals(host.getOngoingId())) {
+            systemId = system;
+            trace("system answer received");
+        }
         boolean video = RingAction.ANSWER_VIDEO.equals(action);
         boolean answer = video || RingAction.ANSWER.equals(action);
         ResultReceiver result = answer ? IntentCompat.getParcelableExtra(
             intent, AnswerCallActivity.EXTRA_RESULT, ResultReceiver.class) : null;
         if (!update(true)) {
+            if (system != null && system.equals(systemId)) host.end(system);
             if (result != null) result.send(Activity.RESULT_CANCELED, null);
             stopSelf(startId);
+        } else if (system != null) {
+            if (system.equals(systemId)) {
+                if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    host.answerFromSystem(system);
+                } else {
+                    host.end(system);
+                }
+            }
+            if (host.getOngoingId() == null && !host.getEngine().getHasRoom()) stopSelf(startId);
         } else if (answer) {
             RingAction ring = RingAction.Companion.read(this, intent);
-            if (ring != null && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                P2PCallPlugin.Companion.cancelCallNotification(this, ring.getId());
+            if (ring != null && host.getOngoingId() == null &&
+                checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+                P2PCallPlugin.Companion.takeNotification(this, ring.getId())) {
                 host.answer(ring, video, approved -> {
                     if (result != null) result.send(approved ? Activity.RESULT_OK : Activity.RESULT_CANCELED, null);
                 });
@@ -102,6 +130,21 @@ public class VoiceCallService extends Service {
         return START_NOT_STICKY;
     }
 
+    // A Telecom answer may arrive while the screen is locked. A microphone FGS
+    // requires while-in-use eligibility even when Telecom already owns the call.
+    // Only that system call may use phoneCall alone. Never drop a camera request.
+    static int promote(int requested, boolean telecomAnswer, IntConsumer start) {
+        try {
+            start.accept(requested);
+            return requested;
+        } catch (SecurityException denied) {
+            if (!telecomAnswer || requested != (ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL |
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)) throw denied;
+            start.accept(ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL);
+            return ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL;
+        }
+    }
+
     private boolean update(boolean force) {
         String id = host.getOngoingId();
         RoomCameras.State state = host.getEngine().getCameras().getState();
@@ -111,16 +154,26 @@ public class VoiceCallService extends Service {
         Notification notification = buildNotification(id);
         try {
             if (Build.VERSION.SDK_INT >= 30) {
-                int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+                boolean telecom = id != null && id.equals(systemId);
+                int type = telecom ? ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL : 0;
+                if (!telecom || !id.equals(delegatedId) || MainActivity.isAppForeground) {
+                    type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+                }
                 if (camera) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
-                startForeground(NOTIFICATION_ID, notification, type);
+                boolean allowDelegation = telecom && Build.VERSION.SDK_INT >= 34 &&
+                    checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+                int used = promote(type, allowDelegation, requested ->
+                    startForeground(NOTIFICATION_ID, notification, requested));
+                if (used != type) trace("microphone service denied, phoneCall started");
+                delegatedId = (used & ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0 ? id : null;
             } else {
                 startForeground(NOTIFICATION_ID, notification);
             }
             shownId = id;
             showingCamera = camera;
             return true;
-        } catch (SecurityException denied) {
+        } catch (SecurityException | IllegalStateException denied) {
+            trace("foreground failed: " + denied.getClass().getSimpleName());
             return false;
         }
     }
@@ -162,7 +215,7 @@ public class VoiceCallService extends Service {
         );
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("mqvi")
+            .setContentTitle(id == null ? getString(R.string.app_name) : host.getPeerName())
             .setContentText(getString(R.string.active_call))
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pendingIntent)
@@ -170,8 +223,16 @@ public class VoiceCallService extends Service {
         if (id != null) {
             Intent end = new Intent(this, VoiceActionReceiver.class)
                 .setAction(RingAction.END).setData(Uri.fromParts("mqvi-call", id, null));
-            builder.addAction(0, getString(R.string.end_call),
-                PendingIntent.getBroadcast(this, 0, end, PendingIntent.FLAG_IMMUTABLE));
+            PendingIntent hangup = PendingIntent.getBroadcast(this, 0, end, PendingIntent.FLAG_IMMUTABLE);
+            if (Build.VERSION.SDK_INT >= 26) {
+                androidx.core.app.Person person = new androidx.core.app.Person.Builder()
+                    .setName(host.getPeerName()).build();
+                builder.setStyle(NotificationCompat.CallStyle.forOngoingCall(person, hangup))
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE);
+            } else {
+                builder.addAction(0, getString(R.string.end_call), hangup);
+            }
         }
         return builder.build();
     }

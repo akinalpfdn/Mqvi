@@ -10,7 +10,7 @@ import { useDMStore } from "../../stores/dmStore";
 import { useE2EEStore } from "../../stores/e2eeStore";
 import { isAppInForeground, useAppFocusStore } from "../../stores/appFocusStore";
 import { whenChatVisible } from "../../stores/shared/chatEntrance";
-import { authorDisplayName, authorAvatarURL, isAuthorDeleted } from "../../utils/deletedUser";
+import { authorDisplayName, isAuthorDeleted } from "../../utils/deletedUser";
 import { useToastStore } from "../../stores/toastStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useChatContext } from "../../hooks/useChatContext";
@@ -27,8 +27,7 @@ import DMPinnedMessages from "./DMPinnedMessages";
 import DMSearchPanel from "./DMSearchPanel";
 import DMCallButtons from "./DMCallButtons";
 import FileDropOverlay from "../shared/FileDropOverlay";
-import Avatar from "../shared/Avatar";
-import UserAvatarButton from "../shared/UserAvatarButton";
+import FriendAvatar from "../shared/FriendAvatar";
 import BlockConfirmDialog from "../shared/BlockConfirmDialog";
 import ReportModal from "../shared/ReportModal";
 import * as e2eeApi from "../../api/e2ee";
@@ -268,13 +267,8 @@ function DMChatContent({
       )}
       {!isMobile && (
       <PanelHeaderActions>
-          <UserAvatarButton user={otherUser} label={channelName} className="panel-tab-action-avatar">
-            <Avatar
-              name={channelName}
-              avatarUrl={authorAvatarURL(otherUser)}
-              size={24}
-            />
-          </UserAvatarButton>
+          <FriendAvatar user={otherUser} label={channelName} className="panel-tab-action-avatar"
+            size={24} showStatus={dmChannel?.status === "accepted"} />
           {/* E2EE toggle — hidden when recipient is deleted (no negotiation possible). */}
           {!otherUserDeleted && !isNarrow && (
             <button

@@ -3,12 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DMChannelWithUser, User } from "../types";
 
 const push = vi.hoisted(() => ({
-  addListener: vi.fn(), requestPermissions: vi.fn(), register: vi.fn(), createChannel: vi.fn(),
+  ios: false, addListener: vi.fn(), requestPermissions: vi.fn(), register: vi.fn(), createChannel: vi.fn(),
 }));
 vi.mock("@capacitor/push-notifications", () => ({ PushNotifications: push }));
 vi.mock("../utils/constants", async (load) => ({
   ...await load<typeof import("../utils/constants")>(),
-  isCapacitor: () => true, getCapacitorPlatform: () => "android",
+  isCapacitor: () => true, getCapacitorPlatform: () => push.ios ? "ios" : "android",
 }));
 vi.mock("../utils/pushToken", () => ({ syncPushToken: vi.fn() }));
 
@@ -32,6 +32,7 @@ function active() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  push.ios = false;
   push.addListener.mockResolvedValue({ remove: vi.fn() });
   push.requestPermissions.mockResolvedValue({ receive: "granted" });
   useAuthStore.setState({ user: { id: "alice" } as User, isSessionConfirmed: true });
@@ -42,6 +43,21 @@ beforeEach(() => {
 });
 
 describe("notification navigation", () => {
+  it("only enables the Android call prompt after permission for the confirmed account", async () => {
+    let grant!: () => void;
+    push.requestPermissions.mockReturnValueOnce(new Promise((resolve) => {
+      grant = () => resolve({ receive: "granted" });
+    })).mockResolvedValue({ receive: "denied" });
+    const { result } = renderHook(usePushNotifications);
+    await waitFor(() => expect(push.requestPermissions).toHaveBeenCalledOnce());
+    expect(result.current).toBe(false);
+    await act(async () => grant());
+    expect(result.current).toBe(true);
+    act(() => useAuthStore.setState({ user: { id: "other" } as User }));
+    await waitFor(() => expect(push.requestPermissions).toHaveBeenCalledTimes(2));
+    expect(result.current).toBe(false);
+  });
+
   it("waits for a confirmed launch and the first DM list, then returns to Chats", async () => {
     useAuthStore.setState({ isSessionConfirmed: false });
     renderHook(usePushNotifications);
@@ -57,7 +73,7 @@ describe("notification navigation", () => {
     await waitFor(() => expect(push.register).toHaveBeenCalledOnce());
   });
 
-  it("leaves a call in place for receipt, call replay and an obsolete DM tap", () => {
+  it("leaves a call in place for receipt, call replay and an obsolete DM tap", async () => {
     useUIStore.getState().openTab("voice", "voice", "Call");
     useDMStore.setState({ channels: [dm], isLoading: true });
     renderHook(usePushNotifications);
@@ -70,9 +86,10 @@ describe("notification navigation", () => {
     listener()(notification("new"));
     expect(active()?.channelId).toBe("new");
     expect(Object.values(useUIStore.getState().panels).flatMap((p) => p.tabs).some((t) => t.type === "voice")).toBe(true);
+    await waitFor(() => expect(push.register).toHaveBeenCalledOnce());
   });
 
-  it("cancels an old account's pending lookup and late listener", () => {
+  it("cancels an old account's pending lookup and late listener", async () => {
     renderHook(usePushNotifications);
     const tap = listener();
     tap(notification("new"));
@@ -81,6 +98,7 @@ describe("notification navigation", () => {
     tap(notification("new"));
     expect(active()).toBeUndefined();
     expect(useDMStore.getState().selectedDMId).toBeNull();
+    await waitFor(() => expect(push.register).toHaveBeenCalledOnce());
   });
 
   it("removes listeners resolving after unmount and never asks for permission", async () => {
@@ -102,4 +120,12 @@ describe("notification navigation", () => {
     await waitFor(() => expect(push.requestPermissions).toHaveBeenCalledOnce());
     expect(push.register).not.toHaveBeenCalled();
   });
+});
+
+it("allows CallKit preparation after iOS alert permission is denied", async () => {
+  push.ios = true;
+  push.requestPermissions.mockResolvedValue({ receive: "denied" });
+  const { result } = renderHook(usePushNotifications);
+  await waitFor(() => expect(result.current).toBe(true));
+  expect(push.register).not.toHaveBeenCalled();
 });

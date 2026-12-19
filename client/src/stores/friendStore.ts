@@ -41,6 +41,20 @@ type FriendState = {
   handlePresenceUpdate: (userId: string, status: UserStatus) => void;
 };
 
+// Index each immutable list once. A presence event should only redraw the affected DM avatars.
+const presenceByList = new WeakMap<FriendshipWithUser[], Map<string, UserStatus>>();
+export function friendStatus({ friends }: FriendState, userId: string): UserStatus | undefined {
+  let index = presenceByList.get(friends);
+  if (!index) {
+    index = new Map();
+    for (const friend of friends) {
+      if (friend.status === "accepted") index.set(friend.user_id, friend.user_status);
+    }
+    presenceByList.set(friends, index);
+  }
+  return index.get(userId);
+}
+
 const reads = snapshots<FriendState>();
 function live(change: (state: FriendState) => Partial<FriendState>) {
   reads.record("friends", (state) => ({ ...state, ...change(state) }));

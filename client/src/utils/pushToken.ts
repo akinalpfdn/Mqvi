@@ -29,9 +29,9 @@ let signingOut: string | null = null;
 
 async function bindRing(server?: string, registration?: string) {
   if (["android", "ios"].includes(getCapacitorPlatform())) {
-    const account = server && getCapacitorPlatform() === "ios" ? sessionClaims(getAccessToken())?.user_id : null;
+    const account = server ? sessionClaims(getAccessToken())?.user_id : null;
     await P2PCall.bindRing({ server, registration, ...(account && { account }) }).catch(() => {
-      if (server && registration) reportMedia(account ? "callkit.voip.bind_failed" : "voice.push.bind_failed");
+      if (server && registration) reportMedia(getCapacitorPlatform() === "ios" ? "callkit.voip.bind_failed" : "voice.push.bind_failed");
     });
   }
 }

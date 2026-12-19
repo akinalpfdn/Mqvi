@@ -21,7 +21,19 @@ import kotlinx.coroutines.withTimeoutOrNull
 import net.mqvi.app.MainActivity
 import net.mqvi.app.VoiceCallService
 
-/** Only this neutral window may cover the lock screen while the native service joins. */
+/** Only private call activities may cover the lock screen. Never unlock the device. */
+internal fun Activity.showCallWhenLocked() {
+    if (Build.VERSION.SDK_INT >= 27) {
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+    } else {
+        @Suppress("DEPRECATION")
+        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+            WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+    }
+}
+
+/** Neutral window while the native service joins. */
 class AnswerCallActivity : ComponentActivity() {
     companion object {
         const val EXTRA_RESULT = "net.mqvi.app.ANSWER_RESULT"
@@ -37,14 +49,7 @@ class AnswerCallActivity : ComponentActivity() {
             finish()
             return
         }
-        if (Build.VERSION.SDK_INT >= 27) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
-        }
+        showCallWhenLocked()
         if (!attempt.started) CallLoadingView.restart()
         setContentView(CallLoadingView(this))
     }

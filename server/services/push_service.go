@@ -731,9 +731,11 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 			// No collapse key: every incoming call is a distinct event and must never replace
 			// another one. High priority because it has to wake a dozing phone and ring it.
 			send := func(group []string, data map[string]string) {
+				ttl := ringingTimeout
 				invalid, err := s.fcm.SendData(ctx, group, push.DataMessage{
 					Data:         data,
 					HighPriority: true,
+					TTL:          &ttl,
 				})
 				s.fcmBreaker.Record(err == nil)
 				if err != nil {

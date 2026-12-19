@@ -18,7 +18,9 @@ const addToast = vi.fn();
 vi.mock("./toastStore", () => ({ useToastStore: { getState: () => ({ addToast }) } }));
 
 const dismissIncomingCallUI = vi.fn();
+const decideAndroidRing = vi.fn();
 vi.mock("../native/callNotifications", () => ({
+  decideAndroidRing: (id: string, answering: boolean) => decideAndroidRing(id, answering),
   dismissIncomingCallUI: (id: string, reason?: string) => dismissIncomingCallUI(id, reason),
   presentIncomingCallUI: vi.fn(),
 }));
@@ -260,6 +262,15 @@ describe("declineCall — after answering, it is a hang-up", () => {
     useP2PCallStore.getState().declineCall("call-1");
 
     expect(sent).toEqual([{ op: "p2p_call_decline", data: { call_id: "call-1" } }]);
+  });
+
+  it("retires the page answer even when hangup beats media admission", () => {
+    const store = useP2PCallStore.getState();
+    store.acceptCall("call-1");
+    store.handleCallAccept({ call_id: "call-1", accepted_by: THIS_DEVICE });
+    store.endCall();
+    store.cleanup();
+    expect(decideAndroidRing).toHaveBeenCalledExactlyOnceWith("call-1", false);
   });
 });
 

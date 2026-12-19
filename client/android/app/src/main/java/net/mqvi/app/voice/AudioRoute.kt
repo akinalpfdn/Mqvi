@@ -29,12 +29,21 @@ internal class AudioRoute(
         fun stop()
     }
 
+    /** Reused across LiveKit rejoins, but never across different system calls. */
+    interface CallPort : Port {
+        var followSystem: Boolean
+    }
+
     data class Option(val id: String, val kind: String, val name: String? = null)
     data class State(
         val generation: Int, val revision: Int, val status: String,
         val devices: List<Option>, val currentId: String?,
         val preferredKind: String, val preferredId: String?, val pendingId: String?,
-    )
+    ) {
+        // A preference or a pending switch is not a confirmed output.
+        val usesEarpiece: Boolean
+            get() = status == "active" && devices.any { it.id == currentId && it.kind == Kind.EARPIECE.wire }
+    }
 
     private data class Request(val id: String, val complete: (String?) -> Unit)
     private var preferred = stored?.takeIf { value ->
@@ -59,10 +68,11 @@ internal class AudioRoute(
         detach()
         generation++
         port = next
+        if (next is CallPort && next.followSystem) roomOverride = "automatic"
         next.start { if (port === next) refresh() }
         // Set the room priority before LiveKit starts audio, including on a lock-screen answer.
         val saved = Kind.entries.find { it.wire == preferred }
-        if (saved != null) apply(saved)
+        if (saved != null && roomOverride == null) apply(saved)
         refresh()
     }
 
@@ -148,6 +158,7 @@ internal class AudioRoute(
             return finish("failed")
         }
         preferred = choice
+        (port as? CallPort)?.followSystem = false
         roomOverride = null
         finish(null)
     }

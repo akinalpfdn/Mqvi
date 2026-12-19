@@ -10,8 +10,7 @@ import { useBlockStore } from "../../stores/blockStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
-import Avatar from "../shared/Avatar";
-import UserAvatarButton from "../shared/UserAvatarButton";
+import FriendAvatar from "../shared/FriendAvatar";
 import { friendToUser } from "../../utils/friendUser";
 import { IconFriends } from "../shared/Icons";
 import ContextMenu from "../shared/ContextMenu";
@@ -136,24 +135,7 @@ function FriendsSection({ tabbed = false, preview = false, onShowUserCard }: Fri
         onContextMenu={(e) => handleFriendContextMenu(e, friend)}
         {...longPressMenu}
       >
-        <span className="member-av-wrap">
-          <UserAvatarButton user={friendToUser(friend)} label={friend.display_name ?? friend.username}>
-            <Avatar
-              name={friend.display_name ?? friend.username}
-              avatarUrl={friend.avatar_url ?? undefined}
-              size={24}
-            />
-          </UserAvatarButton>
-          <span className={`member-status ${
-            friend.user_status === "online"
-              ? "status-on"
-              : friend.user_status === "idle"
-                ? "status-idle"
-                : friend.user_status === "dnd"
-                  ? "status-dnd"
-                  : "status-off"
-          }`} />
-        </span>
+        <FriendAvatar user={friendToUser(friend)} label={friend.display_name ?? friend.username} size={24} showStatus />
         <span className="ch-tree-label">
           {friend.display_name ?? friend.username}
         </span>

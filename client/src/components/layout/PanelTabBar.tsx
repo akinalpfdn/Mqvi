@@ -23,9 +23,7 @@ import { useMobileStore } from "../../stores/mobileStore";
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import { resolveAssetUrl } from "../../utils/constants";
 import { useDMStore } from "../../stores/dmStore";
-import { authorAvatarURL } from "../../utils/deletedUser";
-import Avatar from "../shared/Avatar";
-import UserAvatarButton from "../shared/UserAvatarButton";
+import FriendAvatar from "../shared/FriendAvatar";
 
 type PanelTabBarProps = {
   panelId: string;
@@ -233,8 +231,8 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
 
 /** The phone header's title: the active conversation, a DM's with the other party's avatar. */
 function MobileTitle({ tab }: { tab: Tab | undefined }) {
-  const otherUser = useDMStore((s) =>
-    tab?.type === "dm" ? s.channels.find((c) => c.id === tab.channelId)?.other_user : undefined
+  const dm = useDMStore((s) =>
+    tab?.type === "dm" ? s.channels.find((c) => c.id === tab.channelId) : undefined
   );
   const phone = useUIStore((s) => s.singleConversation);
   if (!tab) return <span className="panel-tab-title" />;
@@ -248,10 +246,8 @@ function MobileTitle({ tab }: { tab: Tab | undefined }) {
   }
   return (
     <span className="panel-tab-title">
-      {otherUser ? (
-        <UserAvatarButton user={otherUser} label={tab.label}>
-          <Avatar name={tab.label} avatarUrl={authorAvatarURL(otherUser)} size={28} />
-        </UserAvatarButton>
+      {dm?.other_user ? (
+        <FriendAvatar user={dm.other_user} label={tab.label} size={28} showStatus={dm.status === "accepted"} />
       ) : (
         <span className="tab-icon">
           {tab.type === "text" && "#"}

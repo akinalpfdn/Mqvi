@@ -13,8 +13,9 @@ import {
   type ShortcutBinding,
 } from "../../stores/slices/voiceSettingsSlice";
 import NativeAudioDevices from "../layout/NativeAudioDevices";
+import { CallAccessSetting } from "../p2p/CallAccessSetting";
 import { usesNativeVoice } from "../../utils/nativePlugins";
-import { isElectron } from "../../utils/constants";
+import { getCapacitorPlatform, isElectron } from "../../utils/constants";
 import { micDeviceConstraint } from "../../utils/savedAudioDevice";
 import { RnnoiseWorkletNode, loadRnnoise, GtcrnWorkletNode, loadGtcrn } from "@sapphi-red/web-noise-suppressor";
 import rnnoiseWorkletPath from "@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url";
@@ -627,6 +628,8 @@ function VoiceSettings() {
           <span className="vs-slider-value">{masterVolume}%</span>
         </div>
       </div>
+
+      {(getCapacitorPlatform() === "android" || getCapacitorPlatform() === "ios") && <CallAccessSetting />}
 
       {/* ─── Notification Volume ─── */}
       <div className="vs-section">

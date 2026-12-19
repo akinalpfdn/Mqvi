@@ -13,10 +13,14 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <!-- Use Telecom's available endpoints without requesting nearby device access. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" tools:node="remove" />
 
     <!-- Background audio — keep the voice call alive when app is backgrounded -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -25,7 +29,7 @@
 
     <!-- Notifications for foreground service and calls -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Full-screen incoming-call notification (auto-granted for CATEGORY_CALL on Android 14+) -->
+    <!-- Android may restrict full-screen alerts to heads-up notifications. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <application
@@ -56,6 +60,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Telecom unified call history (36.1+). Do not claim tel: or general SIP intents. -->
+            <intent-filter>
+                <action android:name="android.telecom.action.CALL_BACK" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+
             <!-- App Links: only the paths the app can actually render are claimed. The landing
                  page, login and the Play-policy pages (/privacy, /delete-account) must stay in
                  the browser — that is where someone without the app has to land.
@@ -75,7 +85,14 @@
 
         </activity>
 
-        <!-- Keep the one-use answer command out of the launcher task and Recents. -->
+        <!-- Only the private call windows may appear over the keyguard. -->
+        <activity
+            android:name=".voice.IncomingCallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/AppTheme.AnswerCall" />
+
         <activity
             android:name=".voice.AnswerCallActivity"
             android:exported="false"
@@ -88,7 +105,7 @@
         <service
             android:name=".VoiceCallService"
             android:exported="false"
-            android:foregroundServiceType="microphone|camera" />
+            android:foregroundServiceType="microphone|camera|phoneCall" />
         <receiver android:name=".voice.VoiceActionReceiver" android:exported="false" />
 
 

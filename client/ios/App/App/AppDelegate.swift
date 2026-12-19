@@ -2,6 +2,7 @@ import UIKit
 import AVFoundation
 import UserNotifications
 import Capacitor
+import Intents
 import LiveKitWebRTC
 
 @UIApplicationMain
@@ -121,6 +122,34 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        if let intent = userActivity.interaction?.intent {
+            let contacts: [INPerson]?
+            let video: Bool?
+            switch intent {
+            case let call as INStartCallIntent:
+                contacts = call.contacts?.isEmpty == false ? call.contacts : call.callRecordToCallBack?.participants
+                switch call.callCapability {
+                case .videoCall: video = true
+                case .audioCall: video = false
+                default: video = nil
+                }
+            case let call as INStartAudioCallIntent:
+                contacts = call.contacts
+                video = false
+            case let call as INStartVideoCallIntent:
+                contacts = call.contacts
+                video = true
+            default:
+                return forward(userActivity)
+            }
+            guard let contacts, contacts.count == 1, let handle = contacts.first?.personHandle?.value else { return }
+            CallManager.shared.requestRedial(handle: handle, video: video)
+            return
+        }
+        forward(userActivity)
+    }
+
+    private func forward(_ userActivity: NSUserActivity) {
         _ = ApplicationDelegateProxy.shared.application(.shared, continue: userActivity, restorationHandler: { _ in })
     }
 }

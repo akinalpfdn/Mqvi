@@ -10,13 +10,12 @@ import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useOpenDirectChat } from "../../hooks/useOpenDirectChat";
 import { resolvePreview } from "../../stores/shared/dmPreview";
 import { friendToUser } from "../../utils/friendUser";
-import { authorAvatarURL, authorDisplayName } from "../../utils/deletedUser";
+import { authorDisplayName } from "../../utils/deletedUser";
 import type { DMChannelWithUser, DMPreview } from "../../types";
 import DeliveryMark from "../chat/DeliveryMark";
 import GuideSidebarRow from "../guide/GuideSidebarRow";
-import Avatar from "../shared/Avatar";
+import FriendAvatar from "../shared/FriendAvatar";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
-import UserAvatarButton from "../shared/UserAvatarButton";
 import "./MobileInbox.css";
 
 type InboxActions = {
@@ -105,9 +104,7 @@ function InboxRow({ channel, time, onOpen, onMenu }: InboxActions & { channel: D
   return (
     <div className="inbox-row" data-unread={important}
       onContextMenu={(event) => onMenu(event, channel)} {...longPress}>
-      <UserAvatarButton user={user} label={name}>
-        <Avatar name={name} avatarUrl={authorAvatarURL(user)} size={48} isCircle />
-      </UserAvatarButton>
+      <FriendAvatar user={user} label={name} size={48} showStatus={known && channel.status === "accepted"} />
       <button className="inbox-cell" type="button" onClick={() => onOpen(id, name)}>
         <span className="inbox-line">
           <strong dir="auto">{name}</strong>
@@ -232,9 +229,7 @@ function NewChatPicker({ close }: { close: () => void }) {
       {failed && <p role="alert">{t("openFailed")}</p>}
       {matches.map((friend) => (
         <div className="inbox-row" key={friend.user_id}>
-          <UserAvatarButton user={friendToUser(friend)} label={friend.display_name ?? friend.username}>
-            <Avatar name={friend.display_name ?? friend.username} avatarUrl={friend.avatar_url} size={44} />
-          </UserAvatarButton>
+          <FriendAvatar user={friendToUser(friend)} label={friend.display_name ?? friend.username} size={44} showStatus />
           <button className="inbox-cell" type="button" disabled={opening}
             onClick={() => void open(friend.user_id, friend.display_name ?? friend.username, close)}>
             <strong>{friend.display_name ?? friend.username}</strong>

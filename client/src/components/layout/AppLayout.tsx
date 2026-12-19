@@ -21,6 +21,7 @@ import MobileAppLayout from "./MobileAppLayout";
 import MemberList from "./MemberList";
 import Sidebar from "./Sidebar";
 import DownloadPromptModal from "../shared/DownloadPromptModal";
+import { CallAccessPrompt } from "../p2p/CallAccessPrompt";
 import GuideBootstrap from "../guide/GuideBootstrap";
 import GuideSpotlight from "../guide/GuideSpotlight";
 import SettingsModal from "../settings/SettingsModal";
@@ -37,6 +38,7 @@ import { useP2PCall } from "../../hooks/useP2PCall";
 import { usePushNotifications } from "../../hooks/usePushNotifications";
 import { useMediaReports } from "../../hooks/useMediaReports";
 import { useCallKit } from "../../hooks/useCallKit";
+import { useCallRedial } from "../../hooks/useCallRedial";
 import { useE2EE } from "../../hooks/useE2EE";
 import { useConversationCache } from "../../hooks/useConversationCache";
 import { useE2EEStore } from "../../stores/e2eeStore";
@@ -70,9 +72,10 @@ function AppLayout() {
     useWebSocket();
 
   // Register for push notifications (mobile only; no-op on web/Electron).
-  usePushNotifications();
+  const callAccessReady = usePushNotifications();
   // iOS VoIP/CallKit bridge (no-op on other platforms).
   useCallKit();
+  useCallRedial(connectionStatus === "connected");
   useMediaReports();
 
   // Idle detection — auto-set "idle" after 5min inactivity
@@ -289,6 +292,7 @@ function AppLayout() {
 
       {/* P2P incoming call overlay */}
       <IncomingCallOverlay />
+      {callAccessReady && <CallAccessPrompt />}
 
 
       {/* Electron screen picker */}

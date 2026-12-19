@@ -47,12 +47,16 @@ export default function NativeDirectCall({ connected, dropped }: { connected: ()
         useP2PCallStore.getState().holdAdoptableCall(candidate);
       }
     };
-    const listener = NativeVoice.addListener("nativeDirectCall", ({ kind, callId }) => {
+    const listener = NativeVoice.addListener("nativeDirectCall", (event) => {
       if (disposed) return;
+      const { kind, callId } = event;
       const store = useP2PCallStore.getState();
       if (kind === "adopt") void adopt();
       if (kind === "ended" && store._adoptCandidate?.callId === callId) void store.abandonAdoption();
       if (store.activeCall?.id !== callId) return;
+      if (event.kind === "audio" && store.activeCall.status === "active") {
+        useP2PCallStore.setState({ systemMuted: event.muted });
+      }
       if (kind === "ended") store.endCall();
       if (kind === "dropped") onDrop.current();
     });
@@ -77,11 +81,15 @@ export default function NativeDirectCall({ connected, dropped }: { connected: ()
       const { livekitUrl, isMuted, isDeafened } = useVoiceStore.getState();
       const call = useP2PCallStore.getState().activeCall;
       if (!livekitUrl || !call || !token) return;
-      const isCaller = call.caller_id === useAuthStore.getState().user?.id;
+      const accountId = useAuthStore.getState().user?.id;
+      const isCaller = call.caller_id === accountId;
       await NativeVoice.connect({
         url: livekitUrl, token, isMuted: isMuted || isDeafened, isDeafened,
         callId: call.id, instanceId: INSTANCE_ID, serverUrl: SERVER_URL,
         isCaller, video: call.call_type === "video",
+        ...(accountId && (isCaller || accountId === call.receiver_id) && {
+          accountId, peerId: isCaller ? call.receiver_id : call.caller_id,
+        }),
         peerName: isCaller ? call.receiver_display_name || call.receiver_username : call.caller_display_name || call.caller_username,
         endKey: call.end_key, keepAliveMs: keepAliveMsOf(call.keep_alive_ms), adoptFrom,
       });

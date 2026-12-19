@@ -12,6 +12,7 @@ import io.livekit.android.e2ee.BaseKeyProvider
 import io.livekit.android.e2ee.E2EEOptions
 import io.livekit.android.audio.AudioProcessorOptions
 import io.livekit.android.audio.AudioSwitchHandler
+import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
@@ -96,6 +97,9 @@ internal class VoiceEngine(
     private var room: Room? = null
     private var roomEvents: Job? = null
     private var isDeafened = false
+
+    fun setSystemMuted(muted: Boolean) = mic.block(muted)
+
     // The page's mic switch. A server mute takes the publish permission away; when it comes back the
     // mic is turned on again from it, as the web does on ParticipantPermissionsChanged.
     private val mic = SerialMic(scope) { e ->
@@ -148,15 +152,18 @@ internal class VoiceEngine(
      * The page's connect: it is the call now, so a move still being followed is dropped.
      * [e2eePassphrase]: the room's key, to decrypt what is published encrypted (see [decryptOnly]).
      */
-    suspend fun connect(url: String, token: String, isMuted: Boolean, isDeafened: Boolean, e2eePassphrase: String?) {
+    suspend fun connect(url: String, token: String, isMuted: Boolean, isDeafened: Boolean,
+                        e2eePassphrase: String?, telecom: AudioRoute.Port? = null) {
         moves.clear()
-        join(url, token, isMuted, isDeafened, e2eePassphrase)
+        join(url, token, isMuted, isDeafened, e2eePassphrase, telecom)
     }
 
     /** Throws CancellationException when left, replaced or cancelled before it is in. */
-    private suspend fun join(url: String, token: String, isMuted: Boolean, isDeafened: Boolean, e2eePassphrase: String?) {
+    private suspend fun join(url: String, token: String, isMuted: Boolean, isDeafened: Boolean,
+                             e2eePassphrase: String?, telecom: AudioRoute.Port? = null) {
         // Ownership is dropped first, so the old room's disconnect is not reported as a drop.
         releaseRoom()
+        if (telecom == null) setSystemMuted(false)
         // The mic chain (input volume, noise reduction, sensitivity gate) runs after WebRTC's own
         // processing, in every room this engine makes.
         // The key provider is native WebRTC: the library must be loaded before it is built.
@@ -166,6 +173,8 @@ internal class VoiceEngine(
             options = RoomOptions(e2eeOptions = e2eePassphrase?.let(::decryptOnlyOptions)),
             overrides = LiveKitOverrides(
                 audioOptions = AudioOptions(
+                    audioHandler = if (telecom != null) NoAudioHandler() else null,
+                    disableCommunicationModeWorkaround = telecom != null,
                     audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = micProcessor),
                 ),
             ),
@@ -178,7 +187,8 @@ internal class VoiceEngine(
         mic.set(!isMuted)
         roomEvents = scope.launch { newRoom.events.collect { event -> onRoomEvent(newRoom, event) } }
         try {
-            (newRoom.audioHandler as? AudioSwitchHandler)?.let {
+            if (telecom != null) routes.attach(telecom)
+            else (newRoom.audioHandler as? AudioSwitchHandler)?.let {
                 routes.attach(RoomAudioDevices(appContext, it, scope))
             }
             // With 2.32's single connection, subscribing to a Smooth share after joining can
@@ -227,7 +237,6 @@ internal class VoiceEngine(
 
     /** Resolves once the switch is done; while joining it is only recorded. */
     suspend fun setMicEnabled(enabled: Boolean): Boolean {
-        if (room == null) throw IllegalStateException("Not connected")
         mic.set(enabled)
         mic.settled()
         return enabled

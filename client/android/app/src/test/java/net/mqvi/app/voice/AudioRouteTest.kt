@@ -12,13 +12,14 @@ class AudioRouteTest {
     private val receiver = Device(Kind.EARPIECE)
     private val buds = Device(Kind.BLUETOOTH, "Buds", "a".repeat(64))
 
-    private class Room(vararg initial: Device) : AudioRoute.Port {
+    private class Room(vararg initial: Device) : AudioRoute.CallPort {
+        override var followSystem = false
         var reading = AudioRoute.Reading(initial.toList(), initial.firstOrNull()?.kind, initial.firstOrNull()?.key)
         lateinit var notify: () -> Unit
         val writes = mutableListOf<Kind?>()
         var stopped = false
         var refuse = false
-        override fun start(refresh: () -> Unit) { notify = refresh }
+        override fun start(refresh: () -> Unit) { stopped = false; notify = refresh }
         override fun read() = reading
         var retries = 0
         override fun prefer(kind: Kind?, retry: Boolean) {
@@ -40,6 +41,80 @@ class AudioRouteTest {
     private fun AudioRoute.pick(kind: String) {
         val option = state.devices.single { it.kind == kind }
         select(option.id, state.generation, state.revision) { results += it }
+    }
+
+    @Test fun proximityFollowsConfirmedOutputWhileSwitchingAndOnHeadsetReturn() = runTest {
+        val routes = AudioRoute(this, "earpiece", saved::add, events::add)
+        val room = Room(speaker, receiver, buds)
+        routes.attach(room)
+        assertFalse(events.last().usesEarpiece)
+        routes.pick("earpiece")
+        assertFalse(events.last().usesEarpiece)
+        room.update(receiver, speaker, receiver, buds)
+        assertTrue(events.last().usesEarpiece)
+        routes.pick("bluetooth")
+        assertTrue(events.last().usesEarpiece)
+        room.update(buds, speaker, receiver, buds)
+        assertFalse(events.last().usesEarpiece)
+        room.update(receiver, speaker, receiver)
+        assertTrue(events.last().usesEarpiece)
+        room.update(buds, speaker, receiver, buds)
+        assertFalse(events.last().usesEarpiece)
+        room.update(wired, speaker, receiver, wired)
+        assertFalse(events.last().usesEarpiece)
+    }
+
+    @Test fun proximityReleasesOnUnknownOutputReplacementAndDetach() = runTest {
+        val routes = AudioRoute(this, null, saved::add, events::add)
+        val room = Room(receiver, speaker)
+        routes.attach(room)
+        assertTrue(events.last().usesEarpiece)
+        room.update(null, speaker, receiver)
+        assertFalse(events.last().usesEarpiece)
+        room.update(receiver, receiver, speaker)
+        assertTrue(events.last().usesEarpiece)
+        val next = Room().apply { followSystem = true }
+        routes.attach(next)
+        room.notify()
+        assertFalse(events.last().usesEarpiece)
+        next.update(receiver, receiver, speaker)
+        assertTrue(events.last().usesEarpiece)
+        routes.detach()
+        next.notify()
+        assertFalse(events.last().usesEarpiece)
+    }
+
+    @Test fun headsetAnswerIgnoresSavedSpeakerThroughHotplugAndRejoinForThisCallOnly() = runTest {
+        val routes = AudioRoute(this, "speaker", saved::add, events::add)
+        val port = Room().apply { followSystem = true }
+        routes.attach(port)
+        port.update(buds, buds, speaker)
+        port.update(receiver, receiver, speaker)
+        port.update(buds, buds, speaker)
+        routes.attach(port)
+        assertTrue(port.writes.isEmpty())
+        assertEquals("automatic", routes.state.preferredKind)
+        assertTrue(saved.isEmpty())
+        val next = Room(buds, speaker)
+        routes.attach(next)
+        assertEquals(listOf(Kind.SPEAKER), next.writes)
+    }
+
+    @Test fun onlyConfirmedManualChoiceOverridesHeadsetAnswer() = runTest {
+        val routes = AudioRoute(this, "speaker", saved::add, events::add)
+        val port = Room(buds, speaker, receiver).apply { followSystem = true }
+        routes.attach(port)
+        port.refuse = true
+        routes.pick("speaker")
+        assertTrue(port.followSystem)
+        assertTrue(saved.isEmpty())
+        port.refuse = false
+        routes.pick("earpiece")
+        port.update(receiver, buds, speaker, receiver)
+        assertFalse(port.followSystem)
+        assertEquals(listOf("earpiece"), saved)
+        routes.attach(port)
+        assertEquals(Kind.EARPIECE, port.writes.last())
     }
 
     @Test fun automaticStartsWithoutWritesAndTabletOmitsReceiver() = runTest {

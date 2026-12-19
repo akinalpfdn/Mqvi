@@ -43,6 +43,27 @@ class SerialMicTest {
     }
 
     @Test
+    fun `system mute gates a rejoin and never undoes a local mute`() = runTest {
+        val mic = SerialMic(this) {}
+        val room = FakeMic()
+        mic.set(true)
+        mic.block(true)
+        mic.attach(room.target)
+        advanceUntilIdle()
+        assertTrue(mic.wanted)
+        assertFalse(room.isEnabled)
+        mic.block(false)
+        advanceUntilIdle()
+        assertTrue(room.isEnabled)
+        mic.block(true)
+        mic.set(false)
+        mic.block(false)
+        advanceUntilIdle()
+        assertFalse(room.isEnabled)
+        assertFalse(mic.wanted)
+    }
+
+    @Test
     fun `should record a switch made while joining and apply it once the room is in`() = runTest {
         val mic = SerialMic(this) {}
         val room = FakeMic()

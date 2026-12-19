@@ -1,6 +1,8 @@
 import Foundation
 import Capacitor
 import CryptoKit
+import AVFoundation
+import UIKit
 
 /// JS bridge for VoIP/CallKit. CallManager (started in AppDelegate) owns PushKit +
 /// CallKit; this plugin forwards its events to JS and exposes the VoIP token + a way
@@ -13,6 +15,9 @@ public class P2PCallPlugin: CAPPlugin, CAPBridgedPlugin, CallManagerListener {
     public let identifier = "P2PCallPlugin"
     public let jsName = "P2PCall"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "takeRedial", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "microphoneAccess", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openMicrophoneSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "takeMediaReports", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "bindRing", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getVoipToken", returnType: CAPPluginReturnPromise),
@@ -24,19 +29,78 @@ public class P2PCallPlugin: CAPPlugin, CAPBridgedPlugin, CallManagerListener {
         CallManager.shared.listener = self
     }
 
+    // Use the same permission as a locked-screen PushKit answer without starting capture.
+    @objc func microphoneAccess(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let session = AVAudioSession.sharedInstance()
+            switch session.recordPermission {
+            case .granted: call.resolve(["status": "granted"])
+            case .denied: call.resolve(["status": "denied"])
+            case .undetermined:
+                guard call.getBool("request") == true, UIApplication.shared.applicationState == .active else {
+                    return call.resolve(["status": "prompt"])
+                }
+                session.requestRecordPermission { granted in
+                    call.resolve(["status": granted ? "granted" : "denied"])
+                }
+            @unknown default: call.reject("Unknown microphone permission")
+            }
+        }
+    }
+
+    @objc func openMicrophoneSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let url = URL(string: UIApplication.openSettingsURLString),
+                  UIApplication.shared.applicationState == .active else { return call.reject("Settings unavailable") }
+            UIApplication.shared.open(url) { opened in
+                if opened { call.resolve() } else { call.reject("Settings unavailable") }
+            }
+        }
+    }
+
+    static func accountScope(_ account: String) -> String {
+        Data(SHA256.hash(data: Data(account.utf8))).base64EncodedString()
+    }
+
+    func onRedial() {
+        notifyListeners("redial", data: [:])
+    }
+
+    @objc func takeRedial(_ call: CAPPluginCall) {
+        guard let account = call.getString("account"), !account.isEmpty, let server = call.getString("server") else {
+            return call.reject("Missing redial context")
+        }
+        DispatchQueue.main.async {
+            guard UIApplication.shared.applicationState == .active else { return call.resolve([:]) }
+            switch CallRecents.shared.take(server: server, scope: Self.accountScope(account),
+                                           now: ProcessInfo.processInfo.systemUptime) {
+            case nil: call.resolve([:])
+            case .unavailable: call.resolve(["status": "unavailable"])
+            case .dial(let peer, let video):
+                guard AVAudioSession.sharedInstance().recordPermission == .granted else {
+                    return call.resolve(["status": "microphone"])
+                }
+                call.resolve(["status": "ready", "peer": peer, "video": video])
+            }
+        }
+    }
+
     /// Empty options are an explicit sign-out. A malformed update must not revoke a live call.
     @objc func bindRing(_ call: CAPPluginCall) {
         let server = call.getString("server")
         let registration = call.getString("registration")
         let account = call.getString("account")
-        let scope = account.map { Data(SHA256.hash(data: Data($0.utf8))).base64EncodedString() }
+        let scope = account.map(Self.accountScope)
         let binding = RingBinding(server: server ?? "", registration: registration ?? "", accountScope: scope)
         guard binding != nil || (server == nil && registration == nil && account == nil) else {
             return call.reject("Invalid VoIP registration")
         }
         Task { @MainActor in
             let reset = binding?.replaces(CallTransport.binding) ?? true
-            if reset { PendingMediaReports().clear() }
+            if reset {
+                PendingMediaReports().clear()
+                CallRecents.shared.clear()
+            }
             CallTransport.binding = binding
             if reset { await NativeVoicePlugin.shared.endDirectSession() }
             call.resolve()
@@ -47,7 +111,7 @@ public class P2PCallPlugin: CAPPlugin, CAPBridgedPlugin, CallManagerListener {
         guard let account = call.getString("account"), let server = call.getString("server") else {
             return call.resolve(["reports": []])
         }
-        let scope = Data(SHA256.hash(data: Data(account.utf8))).base64EncodedString()
+        let scope = Self.accountScope(account)
         DispatchQueue.main.async {
             let rows = PendingMediaReports().take(binding: CallTransport.binding, server: server, scope: scope)
             call.resolve(["reports": rows])

@@ -1259,6 +1259,10 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .member-info { display:flex;flex-direction:column;min-width:0; }
 .member-av-wrap { position:relative;flex-shrink:0; }
 .member-status { position:absolute;bottom:-1px;right:-1px;width:9px;height:9px;border-radius:999px;border:2px solid var(--bg-1); }
+.user-avatar-btn.friend-avatar { position:relative; }
+.friend-avatar .member-status { pointer-events:none; }
+.inbox-row .friend-avatar .member-status { width:14px;height:14px;bottom:0;right:0; }
+.panel-tab-title .friend-avatar .member-status { width:11px;height:11px; }
 .status-on { background:var(--green); }
 .status-idle { background:var(--yellow); }
 .status-dnd { background:var(--red); }
@@ -3024,6 +3028,7 @@ dialog.desktop-update {
 .voice-connection-text.warning { color:var(--primary); }
 .voice-connection-text.error { color:var(--red); }
 .voice-connection-text.muted { color:var(--t2); }
+.system-call-status { flex-shrink:0;flex-wrap:wrap;background:var(--glass-bg);color:var(--t0);text-align:center; }
 
 /* ═══════════════════════════════════════
    SCREEN SHARE

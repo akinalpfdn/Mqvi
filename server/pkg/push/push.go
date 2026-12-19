@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	firebase "firebase.google.com/go/v4"
 	"firebase.google.com/go/v4/messaging"
@@ -44,6 +45,8 @@ type DataMessage struct {
 	// downranks senders whose high-priority messages produce no user-visible notification, and
 	// that downranking would land on calls.
 	HighPriority bool
+	// Nil retains the default delivery policy for non-expiring events.
+	TTL *time.Duration
 }
 
 // Sender delivers push notifications to device tokens.
@@ -133,6 +136,7 @@ func (s *fcmSender) SendData(ctx context.Context, tokens []string, m DataMessage
 		Android: &messaging.AndroidConfig{
 			Priority:    priority,
 			CollapseKey: m.CollapseKey,
+			TTL:         m.TTL,
 		},
 	}
 

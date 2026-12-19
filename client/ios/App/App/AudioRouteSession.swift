@@ -17,6 +17,20 @@ enum VoiceAudioConfiguration {
 final class AudioRouteSession: CallRouteSession {
     private let session = AVAudioSession.sharedInstance()
     private var observers: [NSObjectProtocol] = []
+    private var ownsProximity = false
+
+    func monitorProximity(_ enabled: Bool) {
+        let device = UIDevice.current
+        if enabled {
+            guard device.userInterfaceIdiom == .phone, !device.isProximityMonitoringEnabled else { return }
+            device.isProximityMonitoringEnabled = true
+            // On devices without a sensor the property stays false.
+            ownsProximity = device.isProximityMonitoringEnabled
+        } else if ownsProximity {
+            device.isProximityMonitoringEnabled = false
+            ownsProximity = false
+        }
+    }
 
     private func external(_ port: AVAudioSessionPortDescription) -> CallDevice? {
         guard !port.uid.isEmpty else { return nil }

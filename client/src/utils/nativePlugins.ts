@@ -213,12 +213,14 @@ interface NativeVoicePluginInterface {
   hideCameras(): Promise<void>;
   addListener(event: "nativeMediaReport", handler: (data: { event: string }) => void): Promise<{ remove: () => void }>;
   addListener(event: "nativeCameraState", handler: (state: NativeCameraState | { generation?: undefined }) => void): Promise<{ remove: () => void }>;
-  addListener(event: "nativeDirectCall", handler: (data: {
-    kind: "adopt" | "ended" | "dropped"; callId: string;
-  }) => void): Promise<{ remove: () => void }>;
+  addListener(event: "nativeDirectCall", handler: (data:
+    | { kind: "adopt" | "ended" | "dropped"; callId: string }
+    | { kind: "audio"; callId: string; muted: boolean }
+  ) => void): Promise<{ remove: () => void }>;
   /** e2eePassphrase decrypts the tracks published encrypted (the desktop's smooth shares). */
   connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean; e2eePassphrase?: string; moveKey?: string;
     callId?: string; instanceId?: string; serverUrl?: string; isCaller?: boolean; video?: boolean; peerName?: string;
+    accountId?: string; peerId?: string;
     endKey?: string; keepAliveMs?: number; adoptFrom?: string;
   }): Promise<{ connected: boolean }>;
   disconnect(opts?: { callId: string }): Promise<{ disconnected: boolean }>;

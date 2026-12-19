@@ -196,7 +196,7 @@ it("binds Android notification actions to the accepted registration and clears i
   try {
     registerPushToken.mockResolvedValueOnce({ success: true, data: { id: "registration" } });
     await syncPushToken("device");
-    expect(bindRing).toHaveBeenCalledWith({ server, registration: "registration" });
+    expect(bindRing).toHaveBeenCalledWith({ server, registration: "registration", account: "alice" });
     clearCachedPushToken();
     expect(bindRing).toHaveBeenLastCalledWith({ server: undefined, registration: undefined });
   } finally {

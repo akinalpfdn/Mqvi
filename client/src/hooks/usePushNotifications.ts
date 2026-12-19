@@ -7,7 +7,7 @@
  */
 
 import { reportMedia } from "../errorReporting";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { PushNotifications } from "@capacitor/push-notifications";
 import type { PluginListenerHandle } from "@capacitor/core";
 
@@ -34,7 +34,9 @@ async function ensureChannels(): Promise<void> {
   });
 }
 
-export function usePushNotifications(): void {
+/** Wait for the alert prompt to settle. PushKit calls are independent of alert permission. */
+export function usePushNotifications(): boolean {
+  const [readyFor, setReadyFor] = useState<string>();
   // The plugin retains the launch action until a listener attaches. Wait for /me
   // so an offline shell cannot authorize a notification for a previous account.
   const owner = useAuthStore((s) => s.isSessionConfirmed ? s.user?.id : undefined);
@@ -100,17 +102,25 @@ export function usePushNotifications(): void {
       ]);
       if (!current()) return;
       const perm = await PushNotifications.requestPermissions();
-      if (!current() || perm.receive !== "granted") return;
+      if (!current()) return;
+      if (getCapacitorPlatform() === "ios" || perm.receive === "granted") setReadyFor(owner);
+      if (perm.receive !== "granted") return;
       await ensureChannels();
       if (current()) await PushNotifications.register();
     }
 
-    void setup().catch(() => { if (current()) reportMedia("voice.push.setup_failed"); });
+    void setup().catch(() => {
+      if (!current()) return;
+      if (getCapacitorPlatform() === "ios") setReadyFor(owner);
+      reportMedia("voice.push.setup_failed");
+    });
 
     return () => {
       cancelled = true;
+      setReadyFor(undefined);
       stopWaiting?.();
       handles.forEach((h) => void h.remove());
     };
   }, [owner]);
+  return !!owner && owner === readyFor;
 }

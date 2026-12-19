@@ -19,6 +19,7 @@ import { channelNameIn, useChannelStore } from "../../stores/channelStore";
 import { useTranslation } from "react-i18next";
 import VoiceParticipantGrid from "./VoiceParticipantGrid";
 import VoiceConnectionStatus from "./VoiceConnectionStatus";
+import SystemCallStatus from "./SystemCallStatus";
 import VoiceControlBar from "./VoiceControlBar";
 import { useControlBarFloats } from "../../hooks/useControlBarFloats";
 import { useIsMobile } from "../../hooks/useMediaQuery";
@@ -63,6 +64,7 @@ function VoiceRoom() {
     <div className={`voice-room${chatVisible ? " split" : ""}${mobileChatOpen ? " mobile-chat-open" : ""}`}>
       <div className="voice-room-content">
         <VoiceConnectionStatus />
+        {call && <SystemCallStatus key={call.id} callId={call.id} />}
         <ScreenShareView />
         {/* Floating: anchored to the stream's bottom edge, so the strip below stays uncovered. */}
         {controlBarFloats && (

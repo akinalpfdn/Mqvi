@@ -11,6 +11,8 @@ final class CallAudioRouteTests: XCTestCase {
         var event: (@MainActor (CallAudioRoute.Event) -> Void)?
         var reject: CallDevice?
         var deferred = false
+        var proximity = false
+        func monitorProximity(_ enabled: Bool) { proximity = enabled }
         func observe(_ change: @escaping @MainActor (CallAudioRoute.Event) -> Void) { event = change }
         func stop() { event = nil }
         func read() -> CallRouteReading {
@@ -46,6 +48,52 @@ final class CallAudioRouteTests: XCTestCase {
         route.select(id: id, generation: state.generation, revision: state.revision) { [weak self] in
             self?.results.append($0)
         }
+    }
+
+    func testProximityFollowsActualReceiverDuringPendingSwitchesAndHardwareChanges() async {
+        CallDevice.earpiece.save(defaults)
+        session.ports += [buds, wired]
+        session.deferred = true
+        route.attach(active: true)
+        XCTAssertFalse(session.proximity)
+        session.current = .earpiece
+        route.refresh()
+        XCTAssertTrue(session.proximity)
+        pick("bluetooth")
+        XCTAssertTrue(session.proximity)
+        session.current = buds
+        session.event?(.hardware)
+        XCTAssertFalse(session.proximity)
+        session.ports.removeAll { $0 == buds }
+        session.current = .earpiece
+        session.event?(.hardware)
+        XCTAssertTrue(session.proximity)
+        for output: CallDevice? in [wired, .speaker, .other, nil] {
+            session.current = output
+            route.refresh()
+            XCTAssertFalse(session.proximity)
+        }
+    }
+
+    func testProximityWaitsForCallKitAndReleasesOnInterruptionOrTeardown() async {
+        CallDevice.earpiece.save(defaults)
+        route.attach(active: false)
+        XCTAssertFalse(session.proximity)
+        route.setActive(true)
+        XCTAssertTrue(session.proximity)
+        session.event?(.interrupted)
+        XCTAssertFalse(session.proximity)
+        session.event?(.resumed)
+        XCTAssertTrue(session.proximity)
+        route.setActive(false)
+        XCTAssertFalse(session.proximity)
+        route.setActive(true)
+        let old = session.event
+        route.detach()
+        XCTAssertFalse(session.proximity)
+        route.attach(active: false)
+        old?(.resumed)
+        XCTAssertFalse(session.proximity)
     }
 
     func testColdAnswerAndRejoinWaitForActivation() async {

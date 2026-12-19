@@ -9,7 +9,9 @@ export function DirectCallStatus() {
   const ringing = useP2PCallStore((s) => s.activeCall?.status === "ringing");
   const media = useP2PCallStore((s) => s.mediaStatus);
   const seconds = useP2PCallStore((s) => s.callDuration);
+  const system = useP2PCallStore((s) => s.systemMuted);
   if (ringing) return t("dialing");
+  if (system) return t("systemMuted");
   if (media === "reconnecting") return t("voiceReconnecting");
   if (media === "connecting") return t("connectingToVoice");
   return <span className="ocb-time">{formatCallDuration(seconds)}</span>;
