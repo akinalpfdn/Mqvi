@@ -89,6 +89,36 @@ class DirectCallsTest {
         assertEquals(listOf(dm.id), ends)
     }
 
+    @Test fun notificationAnswerReplaysOnlyTheCurrentSystemMuteToTheAdoptingPage() = runTest {
+        val calls = calls(this)
+        calls.ring(dm, 5000, { true }, { fail() })
+        runCurrent()
+        val s = platform.sessions.single()
+        s.events.ready(s)
+        assertTrue(s.events.answer())
+        s.events.mute(true)
+        assertTrue(audio.isEmpty())
+        val joined = async { calls.connect(dm) }
+        runCurrent()
+        s.activation.complete(true)
+        assertSame(s.routes, joined.await())
+
+        // The resume replay can precede adoption. The page needs the state again on claim.
+        calls.replayMute(dm.id)
+        audio.clear()
+        calls.replayMute(next.id)
+        assertTrue(audio.isEmpty())
+        calls.replayMute(dm.id)
+        assertEquals(listOf(dm.id to true), audio)
+        s.events.mute(false)
+        audio.clear()
+        calls.replayMute(dm.id)
+        assertEquals(listOf(dm.id to false), audio)
+        calls.end(dm.id)
+        calls.replayMute(dm.id)
+        assertEquals(1, audio.size)
+    }
+
     @Test fun pageAnswerBeforeReadyDoesNotSpendNotificationGrant() = runTest {
         val calls = calls(this)
         calls.ring(dm, 1000, { error("second answer") }, { fail() })

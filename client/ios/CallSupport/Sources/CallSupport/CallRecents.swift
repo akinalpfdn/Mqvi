@@ -58,6 +58,9 @@ final class CallRecents {
     // A suspended WebView can miss the wake-up event. Take only after a confirmed login
     // and a ready socket. Never replay the request on subsequent reconnects.
     func enqueue(handle: String, video: Bool?, now: TimeInterval) -> Bool {
+        // CallKit can also return channel names and legacy display names.
+        // Only a known DM may wake the page or replace a pending callback.
+        guard entries.contains(where: { $0.handle == handle }) else { return false }
         if let pending, pending.handle == handle, now - pending.time <= 30 { return false }
         if let last, last.handle == handle && now - last.time < 2 { return false }
         pending = (handle, video, now)

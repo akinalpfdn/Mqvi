@@ -35,10 +35,23 @@ final class CallRecentsTests: XCTestCase {
         XCTAssertEqual(history.take(server: server, scope: "me", now: 3), .dial(peer: "two", video: false))
     }
 
-    func testWrongAccountServerExpiredAndLegacyHandlesAreConsumed() {
+    func testChannelAndLegacyRecordsNeitherWakeThePageNorReplaceAPendingDM() {
+        let handle = history.handle(peer: "one", server: server, scope: "me", video: true)
+        let cold = CallRecents(defaults: defaults)
+        let unknown = ["General Voice 2", "old display name", "mqvi-channel", "mqvi-" + UUID().uuidString.lowercased()]
+        for id in unknown {
+            XCTAssertFalse(cold.enqueue(handle: id, video: false, now: 1))
+            XCTAssertNil(cold.take(server: server, scope: "me", now: 2))
+        }
+        XCTAssertTrue(cold.enqueue(handle: handle, video: nil, now: 3))
+        XCTAssertFalse(cold.enqueue(handle: "General Voice 2", video: false, now: 4))
+        XCTAssertEqual(cold.take(server: server, scope: "me", now: 5), .dial(peer: "one", video: true))
+    }
+
+    func testWrongAccountServerAndExpiredRequestsAreConsumed() {
         let handle = history.handle(peer: "one", server: server, scope: "me", video: false)
         for (id, url, scope, age) in [(handle, server, "other", 1.0), (handle, "https://mqvi.net", "me", 1),
-                                      (handle, server, "me", 31), ("old display name", server, "me", 1)] {
+                                      (handle, server, "me", 31)] {
             let cold = CallRecents(defaults: defaults)
             XCTAssertTrue(cold.enqueue(handle: id, video: nil, now: 1))
             XCTAssertEqual(cold.take(server: url, scope: scope, now: 1 + age), .unavailable)
@@ -54,8 +67,8 @@ final class CallRecentsTests: XCTestCase {
         let unbound = history.handle(peer: "one", server: server, scope: nil, video: true)
         for id in [handle, unbound] {
             let cold = CallRecents(defaults: defaults)
-            XCTAssertTrue(cold.enqueue(handle: id, video: true, now: 3))
-            XCTAssertEqual(cold.take(server: server, scope: "me", now: 4), .unavailable)
+            XCTAssertFalse(cold.enqueue(handle: id, video: true, now: 3))
+            XCTAssertNil(cold.take(server: server, scope: "me", now: 4))
         }
     }
 }
