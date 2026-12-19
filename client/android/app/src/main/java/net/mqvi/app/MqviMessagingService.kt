@@ -9,6 +9,8 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
@@ -18,6 +20,7 @@ import com.capacitorjs.plugins.pushnotifications.MessagingService
 import com.google.firebase.messaging.RemoteMessage
 import net.mqvi.app.voice.RingAction
 import net.mqvi.app.voice.RingWindow
+import net.mqvi.app.voice.VoiceHost
 
 /**
  * Intercepts incoming-call data messages to show a ringing notification, and delegates
@@ -34,10 +37,7 @@ class MqviMessagingService : MessagingService() {
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         if (remoteMessage.data["type"] == "call") {
-            // Foreground: the in-app overlay rings; don't double up.
-            if (!MainActivity.isAppForeground) {
-                showIncomingCall(remoteMessage.data, remoteMessage.sentTime)
-            }
+            showIncomingCall(remoteMessage.data, remoteMessage.sentTime)
             return // handled natively — don't let Capacitor fire pushNotificationReceived
         }
         if (remoteMessage.data["type"] == "call_cancel") {
@@ -73,17 +73,30 @@ class MqviMessagingService : MessagingService() {
         val timeout = RingWindow.remaining(sentAt, System.currentTimeMillis())
         if (timeout == 0L) return
         val callId = data["call_id"].orEmpty()
-        P2PCallPlugin.rings(this).post(callId) {
-            val notification = buildIncomingCall(data, callId, timeout)
+        val ring = RingAction.read(this, callId, data["registration_id"], data["ring_key"])
+        val eligible = ring != null && Build.VERSION.SDK_INT >= 26 &&
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val silent = MainActivity.isAppForeground
+        if (silent && !eligible) return
+        val title = data["title"]?.trim()?.take(100)?.takeIf { it.isNotEmpty() } ?: getString(R.string.app_name)
+        val video = data["call_type"] == "video"
+        val deadline = SystemClock.elapsedRealtime() + timeout
+        val window = P2PCallPlugin.rings(this)
+        window.post(callId, silent) {
+            val notification = buildIncomingCall(callId, title, data["body"].orEmpty(), video, timeout, ring, eligible, silent)
             getSystemService(NotificationManager::class.java).notify(CALL_NOTIFICATION_ID, notification)
+            if (eligible && ring != null) {
+                val app = applicationContext
+                Handler(Looper.getMainLooper()).post {
+                    if (window.current.value == callId) VoiceHost.get(app).ring(ring, title, video, deadline)
+                }
+            }
         }
     }
 
-    private fun buildIncomingCall(data: Map<String, String>, callId: String, timeout: Long): Notification {
+    private fun buildIncomingCall(callId: String, title: String, body: String, isVideo: Boolean,
+                                  timeout: Long, ring: RingAction?, eligible: Boolean, silent: Boolean): Notification {
         ensureCallChannel()
-        val isVideo = data["call_type"] == "video"
-        val title = data["title"]?.trim()?.take(100)?.takeIf { it.isNotEmpty() } ?: getString(R.string.app_name)
-        val body = data["body"].orEmpty()
 
         val open = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -95,7 +108,6 @@ class MqviMessagingService : MessagingService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val ring = RingAction.read(this, callId, data["registration_id"], data["ring_key"])
         val notification = NotificationCompat.Builder(this, CALLS_CHANNEL)
             .setSmallIcon(if (isVideo) R.drawable.ic_call_video else android.R.drawable.sym_call_incoming)
             .setContentTitle(title)
@@ -107,9 +119,7 @@ class MqviMessagingService : MessagingService() {
             .setContentIntent(pi)
             .addExtras(android.os.Bundle().apply { putString("call_id", callId) })
             .apply {
-                if (ring != null && Build.VERSION.SDK_INT >= 26 &&
-                    checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                if (ring != null && eligible) {
                     val caller = Person.Builder().setName(title).setImportant(true).build()
                     setStyle(NotificationCompat.CallStyle.forIncomingCall(
                         caller, ring.intent(this@MqviMessagingService, false),
@@ -118,7 +128,8 @@ class MqviMessagingService : MessagingService() {
                     addPerson(caller)
                     // Android chooses full screen or heads-up based on lock state and
                     // special access. This intent only displays the invitation.
-                    setFullScreenIntent(ring.incoming(this@MqviMessagingService, title, isVideo,
+                    if (silent) setSilent(true)
+                    else setFullScreenIntent(ring.incoming(this@MqviMessagingService, title, isVideo,
                         SystemClock.elapsedRealtime() + timeout), true)
                 } else if (ring != null) {
                     val content = incomingCallView(title, body, ring, isVideo)
@@ -132,7 +143,7 @@ class MqviMessagingService : MessagingService() {
             .setTimeoutAfter(timeout)
             .build()
         // Loop the ringtone until the user taps/dismisses (or the timeout cancels it).
-        notification.flags = notification.flags or Notification.FLAG_INSISTENT
+        if (!silent) notification.flags = notification.flags or Notification.FLAG_INSISTENT
 
         return notification
     }

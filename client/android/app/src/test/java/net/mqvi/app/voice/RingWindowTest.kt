@@ -4,6 +4,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RingWindowTest {
+    @Test fun takingOverTheRingtoneDoesNotConsumeTheHardwareAnswer() {
+        val rings = RingWindow()
+        rings.silence("a") { fail() }
+        rings.post("a", silent = true) {}
+        rings.silence("a") { fail("already silent") }
+        assertThrows(IllegalStateException::class.java) {
+            rings.take("a") { error("start denied") }
+        }
+        assertTrue(rings.take("a") {})
+        assertFalse(rings.take("a") { fail() })
+        rings.post("a") { fail("replay") }
+        assertNull(rings.current.value)
+    }
+
+    @Test fun overlaySilencesOnlyItsOwnRingAndCancellationInvalidatesTheGrant() {
+        val rings = RingWindow("a")
+        var silenced = 0
+        rings.silence("b") { fail() }
+        repeat(2) { rings.silence("a") { silenced++ } }
+        assertEquals(1, silenced)
+        assertEquals("a", rings.current.value)
+        rings.close("a") {}
+        assertFalse(rings.take("a") { fail() })
+    }
+
     @Test fun delayedCancelAndDuplicateCannotReplaceTheNewRing() {
         val rings = RingWindow()
         val events = mutableListOf<String>()

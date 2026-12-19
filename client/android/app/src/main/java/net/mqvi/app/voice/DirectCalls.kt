@@ -3,7 +3,9 @@ package net.mqvi.app.voice
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -30,21 +32,52 @@ internal class DirectCalls(
 
     interface Events {
         fun ready(control: Control)
-        fun disconnected()
+        fun answer(): Boolean
+        fun disconnected(reject: Boolean = true)
         fun audio(held: Boolean, muted: Boolean)
     }
 
+    private enum class Phase { RINGING, ANSWERING, JOINING }
+    private class Invitation(val answer: () -> Boolean, val decline: () -> Unit)
     private var current: Session? = null
+
+    /** Only an invitation with a device-bound grant can be answered without the page. */
+    fun ring(call: Call, remaining: Long, answer: () -> Boolean, decline: () -> Unit) {
+        if (call.caller || remaining <= 0) return
+        val old = current
+        if (old != null) {
+            if (old.call.id == call.id || old.phase != Phase.RINGING) return
+            end(old.call.id)
+        }
+        register(Session(call, Invitation(answer, decline))).expireAfter(remaining)
+    }
+
+    fun answering(id: String) {
+        current?.takeIf { it.call.id == id && it.phase == Phase.RINGING }?.beginAnswer()
+    }
+
+    fun cancelRing(id: String, pageOnly: Boolean = false) {
+        // A sibling device may win while the page is waiting for socket confirmation.
+        // Native answers instead learn the result from their own authorized HTTP request.
+        val phase = current?.phase
+        if (phase == Phase.RINGING || (pageOnly && phase == Phase.ANSWERING)) end(id)
+    }
 
     suspend fun connect(call: Call): AudioRoute.Port? {
         val old = current
-        if (old != null && old.call.id == call.id) return old.result.await()
+        if (old?.call?.id == call.id) {
+            old.join()
+            return old.result.await()
+        }
         if (old != null) end(old.call.id)
-        val session = Session(call)
+        return register(Session(call)).result.await()
+    }
+
+    private fun register(session: Session): Session {
         current = session
         scope.launch {
             try {
-                platform.register(call, session)
+                if (current === session) platform.register(session.call, session)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -53,12 +86,13 @@ internal class DirectCalls(
                 session.finished()
             }
         }
-        return session.result.await()
+        return session
     }
 
     fun end(id: String) {
         val session = current?.takeIf { it.call.id == id } ?: return
         current = null
+        session.clearInvitation()
         session.result.complete(null)
         session.control?.let { disconnect(it) }
     }
@@ -75,14 +109,68 @@ internal class DirectCalls(
         }
     }
 
-    private inner class Session(val call: Call) : Events {
+    private inner class Session(val call: Call, private var invitation: Invitation? = null) : Events {
         val result = CompletableDeferred<AudioRoute.Port?>()
         var control: Control? = null
+        var phase = if (invitation == null) Phase.JOINING else Phase.RINGING
+        private var expiry: Job? = null
+        private var held = false
+        private var muted = false
         private var fallback = false
+
+        fun expireAfter(ms: Long) {
+            expiry?.cancel()
+            expiry = scope.launch {
+                delay(ms)
+                if (current === this@Session) {
+                    val pending = phase == Phase.ANSWERING
+                    end(call.id)
+                    if (pending) onEnd(call.id)
+                }
+            }
+        }
+
+        fun clearInvitation() {
+            invitation = null
+            expiry?.cancel()
+            expiry = null
+        }
+
+        fun beginAnswer() {
+            phase = Phase.ANSWERING
+            invitation = null
+            // A lost page or a service that never starts must not strand a system call.
+            expireAfter(30_000L)
+        }
+
+        override fun answer(): Boolean {
+            if (current !== this || fallback) return false
+            if (phase != Phase.RINGING) return true
+            val action = invitation ?: return false
+            if (!action.answer()) {
+                // The ordinary notification can still answer if Android refused the service.
+                end(call.id)
+                return false
+            }
+            beginAnswer()
+            return true
+        }
+
+        fun join() {
+            if (phase == Phase.JOINING) return
+            clearInvitation()
+            phase = Phase.JOINING
+            if (!fallback) onAudio(call.id, held, muted)
+            control?.let(::activate)
+        }
 
         override fun ready(control: Control) {
             if (current !== this || fallback) return disconnect(control)
             this.control = control
+            if (phase == Phase.JOINING) activate(control)
+        }
+
+        private fun activate(control: Control) {
             scope.launch {
                 if (current !== this@Session) return@launch
                 val ok = try {
@@ -103,21 +191,27 @@ internal class DirectCalls(
         }
 
         fun finished() {
-            if (control != null) return disconnected()
+            if (control != null) return disconnected(reject = false)
             // Never registered. Keep using the original voice SDK for this call.
             fallback = true
             result.complete(null)
         }
 
-        override fun disconnected() {
+        override fun disconnected(reject: Boolean) {
             if (current !== this || fallback) return
             current = null
-            onEnd(call.id)
+            val ring = invitation
+            clearInvitation()
+            if (phase != Phase.RINGING) onEnd(call.id)
+            else if (reject) ring?.decline?.invoke()
             result.complete(null)
         }
 
         override fun audio(held: Boolean, muted: Boolean) {
-            if (current === this && !fallback) onAudio(call.id, held, muted)
+            if (current !== this || fallback) return
+            this.held = held
+            this.muted = muted
+            if (phase == Phase.JOINING) onAudio(call.id, held, muted)
         }
     }
 }

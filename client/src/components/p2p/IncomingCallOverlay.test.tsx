@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import "../../i18n";
 import { useAppFocusStore } from "../../stores/appFocusStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -46,6 +46,22 @@ afterEach(() => {
 });
 
 describe("Android lock screen ring", () => {
+  it.each(["accept", "decline"] as const)("marks the local %s before sending the socket action", (action) => {
+    const original = useP2PCallStore.getState()[`${action}Call`];
+    const decide = vi.fn();
+    useP2PCallStore.setState({ [`${action}Call`]: decide });
+    try {
+      const cancel = showInBackground();
+      act(() => useAppFocusStore.setState({ isForeground: true }));
+      fireEvent.click(document.querySelector(`.ico-btn-${action}`)!);
+      expect(cancel).toHaveBeenLastCalledWith({ call_id: call.id, answering: action === "accept" });
+      expect(decide).toHaveBeenCalledWith(call.id);
+      expect(cancel.mock.invocationCallOrder.at(-1)).toBeLessThan(decide.mock.invocationCallOrder[0]);
+    } finally {
+      useP2PCallStore.setState({ [`${action}Call`]: original });
+    }
+  });
+
   it("hands off just once when the page reaches the foreground", () => {
     const cancel = showInBackground();
     expect(cancel).not.toHaveBeenCalled();

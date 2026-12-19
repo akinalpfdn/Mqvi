@@ -37,8 +37,13 @@ internal class AndroidTelecom(private val app: Context) : DirectCalls.Platform {
         val observers = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
         try {
             manager.addCall(attributes,
-                onAnswer = { answered = true },
-                onDisconnect = { events.disconnected() },
+                onAnswer = {
+                    check(events.answer()) { "Call no longer available" }
+                    answered = true
+                },
+                onDisconnect = { cause ->
+                    events.disconnected(cause.code == DisconnectCause.REJECTED || cause.code == DisconnectCause.LOCAL)
+                },
                 onSetActive = { held = false; events.audio(held, muted) },
                 onSetInactive = { held = true; events.audio(held, muted) },
             ) {

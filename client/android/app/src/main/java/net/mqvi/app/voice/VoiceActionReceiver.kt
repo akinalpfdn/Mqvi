@@ -13,7 +13,8 @@ class VoiceActionReceiver : BroadcastReceiver() {
             RingAction.END -> intent.data?.schemeSpecificPart?.let { host.end(it) }
             RingAction.DECLINE -> {
                 val ring = RingAction.read(context,intent) ?: return
-                P2PCallPlugin.cancelCallNotification(context,ring.id)
+                if (!P2PCallPlugin.takeNotification(context, ring.id)) return
+                VoiceHost.onRingCancelled(ring.id)
                 val done = goAsync()
                 val app = context.applicationContext
                 host.scope.launch {

@@ -2,11 +2,13 @@ package net.mqvi.app.voice
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class DirectCallsTest {
     private val dm = DirectCalls.Call("one", caller = false, video = true, name = "A")
     private val next = DirectCalls.Call("two", caller = true, video = false, name = "B")
@@ -50,6 +52,151 @@ class DirectCallsTest {
 
     private fun calls(scope: kotlinx.coroutines.CoroutineScope) = DirectCalls(scope, platform, ends::add) {
         id, held, muted -> audio += Triple(id, held, muted)
+    }
+
+    @Test fun headsetAnswerWaitsForApprovalAndReusesRingingControl() = runTest {
+        val calls = calls(this)
+        var answers = 0
+        calls.ring(dm, 5000, { answers++; true }, { fail() })
+        runCurrent()
+        val s = platform.sessions.single()
+        s.events.ready(s)
+        s.events.audio(false, true)
+        runCurrent()
+        assertTrue(s.events.answer())
+        assertTrue(s.events.answer())
+        calls.answering(dm.id)
+        calls.cancelRing(dm.id)
+        advanceTimeBy(6000)
+        assertEquals(1, answers)
+        assertTrue(audio.isEmpty())
+        assertEquals(0, s.activations)
+        val approved = async { calls.connect(dm.copy(video = false)) }
+        runCurrent()
+        assertEquals(1, s.activations)
+        assertEquals(listOf(Triple(dm.id, false, true)), audio)
+        s.activation.complete(true)
+        assertSame(s.routes, approved.await())
+        assertEquals(1, platform.sessions.size)
+        s.events.disconnected()
+        s.done.complete(Unit)
+        assertEquals(listOf(dm.id), ends)
+    }
+
+    @Test fun pageAnswerBeforeReadyDoesNotSpendNotificationGrant() = runTest {
+        val calls = calls(this)
+        calls.ring(dm, 1000, { error("second answer") }, { fail() })
+        calls.answering(dm.id)
+        val approved = async { calls.connect(dm) }
+        runCurrent()
+        val s = platform.sessions.single()
+        assertTrue(s.events.answer())
+        s.events.ready(s)
+        s.activation.complete(true)
+        assertSame(s.routes, approved.await())
+        advanceTimeBy(31000)
+        assertTrue(ends.isEmpty())
+        calls.end(dm.id)
+    }
+
+    @Test fun rejectionIsNotAHangupAndRemoteCancellationIsNotARejection() = runTest {
+        val calls = calls(this)
+        var declines = 0
+        calls.ring(dm, 5000, { false }, { declines++ })
+        runCurrent()
+        val first = platform.sessions.single()
+        first.events.disconnected()
+        first.events.disconnected()
+        first.done.complete(Unit)
+        calls.ring(dm.copy(id = "new"), 5000, { false }, { declines++ })
+        runCurrent()
+        val second = platform.sessions.last()
+        second.events.ready(second)
+        calls.cancelRing("new")
+        assertFalse(second.events.answer())
+        second.events.disconnected()
+        runCurrent()
+        assertEquals(1, declines)
+        assertEquals(1, second.disconnects)
+        assertTrue(ends.isEmpty())
+    }
+
+    @Test fun hangupWhileAnsweringCancelsThePendingJoin() = runTest {
+        val calls = calls(this)
+        calls.ring(dm, 5000, { true }, { fail() })
+        runCurrent()
+        val s = platform.sessions.single()
+        assertTrue(s.events.answer())
+        s.events.disconnected()
+        s.events.ready(s)
+        runCurrent()
+        assertEquals(0, s.activations)
+        assertEquals(1, s.disconnects)
+        assertEquals(listOf(dm.id), ends)
+    }
+
+    @Test fun otherDeviceWinningDuringPageAnswerReleasesTelecomWithoutHangingUp() = runTest {
+        val calls = calls(this)
+        calls.ring(dm, 5000, { true }, { fail() })
+        runCurrent()
+        val s = platform.sessions.single()
+        s.events.ready(s)
+        calls.answering(dm.id)
+        calls.cancelRing(dm.id, pageOnly = true)
+        advanceTimeBy(31000)
+        assertEquals(1, s.disconnects)
+        assertTrue(ends.isEmpty())
+    }
+
+    @Test fun expiredOrReplacedRingCannotAnswerOrEndTheNextCall() = runTest {
+        val calls = calls(this)
+        calls.ring(dm, 300, { error("late answer") }, { fail() })
+        runCurrent()
+        val first = platform.sessions.single()
+        calls.ring(dm.copy(id = "new"), 600, { error("expired") }, { fail() })
+        runCurrent()
+        val second = platform.sessions.last()
+        first.events.ready(first)
+        second.events.ready(second)
+        assertFalse(first.events.answer())
+        advanceTimeBy(400)
+        assertEquals(0, second.disconnects)
+        advanceTimeBy(300)
+        assertFalse(second.events.answer())
+        assertEquals(1, second.disconnects)
+        assertTrue(ends.isEmpty())
+    }
+
+    @Test fun failedBackgroundStartAllowsSubsequentOnScreenAnswer() = runTest {
+        val calls = calls(this)
+        calls.ring(dm, 1000, { false }, { fail() })
+        runCurrent()
+        val first = platform.sessions.single()
+        first.events.ready(first)
+        assertFalse(first.events.answer())
+        val approved = async { calls.connect(dm) }
+        runCurrent()
+        val second = platform.sessions.last()
+        second.events.ready(second)
+        second.activation.complete(true)
+        assertSame(second.routes, approved.await())
+        assertEquals(1, first.disconnects)
+        assertTrue(ends.isEmpty())
+        calls.end(dm.id)
+    }
+
+    @Test fun failedRegistrationStillAllowsNormalMediaJoin() = runTest {
+        val calls = calls(this)
+        platform.refuse = true
+        calls.ring(dm, 1000, { false }, { fail() })
+        runCurrent()
+        platform.refuse = false
+        calls.answering(dm.id)
+        assertNull(calls.connect(dm))
+        advanceTimeBy(31000)
+        assertTrue(ends.isEmpty())
+        assertTrue(platform.sessions.isEmpty())
+        calls.end(dm.id)
     }
 
     @Test fun replacementClosesDelayedRegistrationWithoutTouchingNewCall() = runTest {

@@ -3,8 +3,12 @@ package net.mqvi.app.voice
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.content.ContextCompat
 import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -13,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import net.mqvi.app.MainActivity
+import net.mqvi.app.P2PCallPlugin
 import net.mqvi.app.VoiceCallService
 import net.mqvi.app.call.CallKeepAlive
 import net.mqvi.app.call.PendingHangups
@@ -28,6 +33,11 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     companion object {
         private var singleton: VoiceHost? = null
         fun get(context: Context) = singleton ?: VoiceHost(context.applicationContext).also { singleton = it }
+        fun onAnswering(id: String) { singleton?.calls?.answering(id) }
+        fun onRingCancelled(id: String) {
+            val host = singleton ?: return
+            host.calls?.cancelRing(id, pageOnly = host.ongoingId != id)
+        }
     }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -38,7 +48,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     )
     val engine = VoiceEngine(app, this, scope, routes)
     private val calls = if (Build.VERSION.SDK_INT >= 26) {
-        DirectCalls(scope, AndroidTelecom(app), ::end) { id, held, muted ->
+        DirectCalls(scope, AndroidTelecom(app), ::systemEnded) { id, held, muted ->
             if (owner?.callId == id) engine.systemAudio(held, muted)
         }
     } else null
@@ -51,11 +61,65 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     var owner: Owner? = null
         private set
     private var answering: RingAction? = null
+    private var systemRing: RingAction? = null
+    private var systemDeadline = 0L
     private var ringJoin: Job? = null
     suspend fun awaitRingJoin() { ringJoin?.join() }
-    val pending get() = answering != null
+    val pending get() = answering != null || systemRing != null
     var startingCamera = false
         private set
+
+    fun ring(ring: RingAction, name: String, video: Boolean, deadline: Long) {
+        if (ongoingId != null) return
+        val window = P2PCallPlugin.rings(app)
+        calls?.ring(DirectCalls.Call(ring.id, false, video, name), deadline - SystemClock.elapsedRealtime(),
+            answer = { startSystemAnswer(ring, deadline) },
+            decline = {
+                if (window.current.value == ring.id && SystemClock.elapsedRealtime() < deadline) {
+                    app.sendBroadcast(ring.decline(app))
+                }
+            })
+    }
+
+    private fun startSystemAnswer(ring: RingAction, deadline: Long): Boolean {
+        if (ongoingId != null || SystemClock.elapsedRealtime() >= deadline ||
+            P2PCallPlugin.rings(app).current.value != ring.id) return false
+        // Keep the grant in memory and the notification usable until Android has
+        // actually allowed the foreground service to use the microphone.
+        val command = Intent(app, VoiceCallService::class.java)
+            .putExtra(VoiceCallService.SYSTEM_ANSWER, ring.id)
+        try {
+            ContextCompat.startForegroundService(app, command)
+        } catch (_: IllegalStateException) {
+            return false
+        } catch (_: SecurityException) {
+            return false
+        }
+        systemRing = ring
+        systemDeadline = deadline
+        return true
+    }
+
+    fun answerFromSystem(id: String) {
+        val ring = systemRing?.takeIf { it.id == id } ?: return
+        if (SystemClock.elapsedRealtime() >= systemDeadline || !P2PCallPlugin.takeNotification(app, id)) {
+            trace("stale invitation")
+            return end(id)
+        }
+        systemRing = null
+        answer(ring, video = false) { trace(if (it) "system answer approved" else "system answer failed") }
+    }
+
+    private fun trace(step: String) {
+        if (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) Log.d("MqviTelecom", step)
+    }
+
+    private fun systemEnded(id: String) {
+        if (ongoingId == id) {
+            if (systemRing?.id == id) P2PCallPlugin.cancelCallNotification(app, id)
+            end(id)
+        } else page?.callEnded(id) // Page answer waiting for the socket or room token.
+    }
 
     fun attach(plugin: NativeVoicePlugin) {
         page = plugin
@@ -108,7 +172,9 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     }
 
     fun end(callId: String) {
-        if (answering?.id == callId) {
+        if (answering?.id == callId || systemRing?.id == callId) {
+            calls?.end(callId)
+            systemRing = null
             answering = null
             startingCamera = false
             if (engine.hasRoom) VoiceCallService.refresh() else stopService()
@@ -141,6 +207,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
 
     fun answer(ring: RingAction, video: Boolean, complete: Consumer<Boolean>) {
         if (pending || owner != null) return complete.accept(false)
+        calls?.answering(ring.id)
         // A channel stays up until the server approves the switch. Remember a muted
         // channel even if the server removes this participant before the HTTP reply.
         val muted = engine.hasRoom && !engine.micEnabled
@@ -173,6 +240,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
                 engine.moveKey = null
                 engine.setWatchedScreenShares(emptySet())
                 connectDirect(accepted, result.url, result.token, muted || deafened, deafened, video, "")
+                trace("room connected")
                 if (owner === accepted && startingCamera) {
                     RoomCameras.startForAnswer(engine.cameras.state, hasCameraPermission()) { generation ->
                         engine.cameras.change(generation, enabled = true, flip = false)
@@ -183,7 +251,8 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
                     }
                 }
                 if (owner === accepted) page?.offerCall()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                trace("room failed: ${e.javaClass.simpleName}")
                 if (owner === accepted) end(accepted.callId)
             }
         }
@@ -194,7 +263,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         }
     }
 
-    val ongoingId get() = answering?.id ?: owner?.callId
+    val ongoingId get() = systemRing?.id ?: answering?.id ?: owner?.callId
 
     private fun stopService() {
         app.stopService(Intent(app, VoiceCallService::class.java))

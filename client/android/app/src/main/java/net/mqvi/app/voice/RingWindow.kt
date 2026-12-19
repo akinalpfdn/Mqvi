@@ -10,19 +10,38 @@ internal class RingWindow(restored: String? = null) {
     private val owner = MutableStateFlow(restored)
     val current = owner.asStateFlow()
     private val closed = linkedSetOf<String>()
+    private var silent = false
 
     @Synchronized
-    fun post(id: String, notify: () -> Unit) {
+    fun post(id: String, silent: Boolean = false, notify: () -> Unit) {
         if (id.isBlank() || id == owner.value || id in closed) return
         val previous = owner.value
         owner.value = id
         try {
             notify()
+            this.silent = silent
         } catch (e: RuntimeException) {
             owner.value = previous
             throw e
         }
         previous?.let(::remember)
+    }
+
+    @Synchronized
+    fun take(id: String, action: () -> Unit): Boolean {
+        if (owner.value != id) return false
+        action()
+        close(id) {}
+        return true
+    }
+
+    @Synchronized
+    fun silence(id: String, cancel: () -> Unit) {
+        // The page now plays the ringtone. A grant arriving later is still valid.
+        if (owner.value == id && !silent) {
+            cancel()
+            silent = true
+        }
     }
 
     @Synchronized

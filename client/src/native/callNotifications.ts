@@ -38,7 +38,7 @@ export interface P2PCallPlugin {
   /** iOS. Mirror an in-app mute onto the system call screen. */
   setMuted(options: { call_id: string; muted: boolean }): Promise<void>;
   /** Android. Cancel the ringing incoming-call notification. */
-  cancelIncomingCall(options: { call_id: string; overlay?: boolean }): Promise<void>;
+  cancelIncomingCall(options: { call_id: string; overlay?: boolean; answering?: boolean }): Promise<void>;
   /** Android 14+ special access. Opening settings does not imply a grant. */
   fullScreenAccess(): Promise<{ supported: boolean; allowed: boolean }>;
   openFullScreenSettings(): Promise<void>;
@@ -68,6 +68,15 @@ export interface P2PCallPlugin {
 }
 
 export const P2PCall = registerPlugin<P2PCallPlugin>("P2PCall");
+
+/** A local socket answer also gets a cancel push. Keep its Telecom registration
+ * until the authenticated room attaches, without consuming the notification grant. */
+export function decideAndroidRing(callId: string, answering: boolean): void {
+  if (getCapacitorPlatform() !== "android") return;
+  void P2PCall.cancelIncomingCall({ call_id: callId, answering }).catch((err) =>
+    console.error("[p2p] failed to update the ringing call:", err),
+  );
+}
 
 /**
  * Stop the OS-level ring for a call this device is no longer taking — it was answered,

@@ -6,6 +6,8 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
@@ -13,6 +15,7 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import net.mqvi.app.voice.RingWindow
+import net.mqvi.app.voice.VoiceHost
 
 /**
  * Lets the web layer cancel the ringing incoming-call notification. MqviMessagingService
@@ -55,8 +58,13 @@ class P2PCallPlugin : Plugin() {
 
     @PluginMethod
     fun cancelIncomingCall(call: PluginCall) {
-        if (call.getBoolean("overlay") != true || MainActivity.isAppForeground) {
-            cancelCallNotification(context, call.getString("call_id"))
+        val id = call.getString("call_id") ?: return call.reject("Missing call id")
+        if (call.getBoolean("overlay") == true) {
+            if (MainActivity.isAppForeground) rings(context).silence(id) { cancelAlert(context) }
+        } else if (call.getBoolean("answering") == true) {
+            answerNotification(context, id)
+        } else {
+            cancelCallNotification(context, id)
         }
         call.resolve()
     }
@@ -72,6 +80,7 @@ class P2PCallPlugin : Plugin() {
     }
 
     companion object {
+        private val main by lazy { Handler(Looper.getMainLooper()) }
         private var window: RingWindow? = null
 
         @Synchronized
@@ -82,11 +91,22 @@ class P2PCallPlugin : Plugin() {
             return RingWindow(posted?.notification?.extras?.getString("call_id")).also { window = it }
         }
 
+        private fun cancelAlert(context: Context) {
+            context.getSystemService(NotificationManager::class.java).cancel(MqviMessagingService.CALL_NOTIFICATION_ID)
+        }
+
+        fun takeNotification(context: Context, id: String): Boolean =
+            rings(context).take(id) { cancelAlert(context) }
+
+        fun answerNotification(context: Context, id: String) {
+            rings(context).close(id) { cancelAlert(context) }
+            main.post { VoiceHost.onAnswering(id) }
+        }
+
         fun cancelCallNotification(context: Context, id: String?) {
             if (id == null) return
-            rings(context).close(id) {
-                context.getSystemService(NotificationManager::class.java).cancel(MqviMessagingService.CALL_NOTIFICATION_ID)
-            }
+            rings(context).close(id) { cancelAlert(context) }
+            main.post { VoiceHost.onRingCancelled(id) }
         }
     }
 }
