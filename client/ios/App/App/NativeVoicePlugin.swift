@@ -102,8 +102,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     private var screenShares: [[String: String]] = []
     private var shareVideos: [String: VideoTrack] = [:]
     private var observers: [NSObjectProtocol] = []
-    /// In the background only a share pinned in PiP needs video.
+    /// Background capture requires a visible PiP window on an unlocked device.
     private var isInForeground = true
+    @MainActor private var protectedDataAvailable = true
     @MainActor private var visibilityTask: Task<Void, Never>?
     @MainActor private var visibilityChanged = false
     @MainActor private lazy var picture: CallPictureController = {
@@ -116,8 +117,13 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     }()
 
     @MainActor private func updatePicture() {
-        guard let local = room?.localParticipant.identity?.stringValue else { return picture.clear() }
-        picture.update(local: local, watched: playback.watched, foreground: isInForeground)
+        if let local = room?.localParticipant.identity?.stringValue {
+            picture.update(local: local, watched: playback.watched, foreground: isInForeground)
+        } else {
+            picture.clear()
+        }
+        cameras.updateVisibility(foreground: isInForeground, picture: picture.isVisible,
+                                 unlocked: protectedDataAvailable && UIApplication.shared.isProtectedDataAvailable)
     }
 
     // Installed before PushKit starts, including on a background launch without a page.
@@ -131,11 +137,25 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers.removeAll()
         let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
+                                            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.protectedDataAvailable = false
+                self?.updatePicture()
+            }
+        })
+        observers.append(center.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+                                            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.protectedDataAvailable = true
+                self?.updatePicture()
+            }
+        })
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.setInForeground(true) }
+            MainActor.assumeIsolated { self?.setInForeground(true) }
         })
         observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.setInForeground(false) }
+            MainActor.assumeIsolated { self?.setInForeground(false) }
         })
     }
 
@@ -675,10 +695,12 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// encrypts the data this client sends; it sends none, and data that arrives unencrypted (the
     /// server's move hand-over) is delivered as before.
     private static func roomOptions(e2eePassphrase: String?) -> RoomOptions {
-        guard let e2eePassphrase else { return RoomOptions() }
+        // RoomCameras pauses and resumes only the publication it owns, including PiP.
+        guard let e2eePassphrase else { return RoomOptions(suspendLocalVideoTracksInBackground: false) }
         // A shared key with LiveKit's default salt, as the web's ExternalE2EEKeyProvider and the helper.
         let keys = BaseKeyProvider(isSharedKey: true, sharedKey: e2eePassphrase)
-        return RoomOptions(encryptionOptions: EncryptionOptions(keyProvider: keys, encryptionType: .none))
+        return RoomOptions(suspendLocalVideoTracksInBackground: false,
+                           encryptionOptions: EncryptionOptions(keyProvider: keys, encryptionType: .none))
     }
 
     private static func rect(from object: JSObject?) -> CGRect? {

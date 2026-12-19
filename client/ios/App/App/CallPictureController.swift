@@ -13,6 +13,9 @@ final class CallPictureController {
     private var selection: CallPicture?
     private weak var source: UIView?
     private var pinned = false
+    private var started = false
+    private var suspension: NSKeyValueObservation?
+    var isVisible: Bool { started && controller?.isPictureInPictureSuspended == false }
     var onChange: (() -> Void)?
 
     func keepsPlaying(_ video: Track?) -> Bool {
@@ -51,13 +54,26 @@ final class CallPictureController {
                                                                       contentViewController: content)
         let pip = AVPictureInPictureController(contentSource: contentSource)
         controller = pip
-        let events = PictureEvents { [weak self] sender, starting, failure in
+        let events = PictureEvents { [weak self] sender, event in
             guard let self, self.events === sender else { return }
-            if let failure { CallManager.record("pip.start.failed", code: failure) }
-            if starting { self.start() } else { self.detach() }
+            switch event {
+            case .preparing: self.start()
+            case .started: self.started = self.pinned
+            case .stopping: self.started = false
+            case .stopped: self.detach()
+            case .failed(let code):
+                CallManager.record("pip.start.failed", code: code)
+                self.detach()
+            }
             self.onChange?()
         }
         self.events = events
+        suspension = pip.observe(\.isPictureInPictureSuspended, options: [.new]) { [weak self, weak events] _, _ in
+            DispatchQueue.main.async {
+                guard let self, let events, self.events === events else { return }
+                self.onChange?()
+            }
+        }
         pip.delegate = events
         pip.canStartPictureInPictureAutomaticallyFromInline = true
     }
@@ -71,6 +87,7 @@ final class CallPictureController {
     }
 
     func clear() {
+        suspension = nil
         controller?.delegate = nil
         events = nil
         controller?.canStartPictureInPictureAutomaticallyFromInline = false
@@ -85,6 +102,7 @@ final class CallPictureController {
     }
 
     private func detach() {
+        started = false
         renderer?.track = nil
         renderer?.removeFromSuperview()
         renderer = nil
@@ -109,28 +127,37 @@ final class CallPictureController {
 // without moving the AVKit controller between execution contexts.
 @MainActor
 private final class PictureEvents: NSObject, AVPictureInPictureControllerDelegate {
-    private let changed: (PictureEvents, Bool, Int?) -> Void
-    init(changed: @escaping (PictureEvents, Bool, Int?) -> Void) {
+    enum Event { case preparing, started, stopping, stopped, failed(Int) }
+    private let changed: (PictureEvents, Event) -> Void
+    init(changed: @escaping (PictureEvents, Event) -> Void) {
         self.changed = changed
     }
 
-    private nonisolated func deliver(_ starting: Bool, failure: Int? = nil) {
+    private nonisolated func deliver(_ event: Event) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.changed(self, starting, failure)
+            self.changed(self, event)
         }
     }
 
     nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ pip: AVPictureInPictureController) {
-        deliver(true)
+        deliver(.preparing)
+    }
+
+    nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ pip: AVPictureInPictureController) {
+        deliver(.started)
+    }
+
+    nonisolated func pictureInPictureControllerWillStopPictureInPicture(_ pip: AVPictureInPictureController) {
+        deliver(.stopping)
     }
 
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ pip: AVPictureInPictureController) {
-        deliver(false)
+        deliver(.stopped)
     }
 
     nonisolated func pictureInPictureController(_ pip: AVPictureInPictureController,
                                                 failedToStartPictureInPictureWithError error: Error) {
-        deliver(false, failure: (error as NSError).code)
+        deliver(.failed((error as NSError).code))
     }
 }

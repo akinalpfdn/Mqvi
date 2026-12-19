@@ -21,6 +21,7 @@
 		A69CC601012FEC13D8007B44CC /* CallAdmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69CC601022FEC13D8007B44CC /* CallAdmission.swift */; };
 		A69CC6028E7711CC00AA0002 /* CallTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69CC6028E7711CC00AA0001 /* CallTransport.swift */; };
 		AE93273B8E7711CC00AA0012 /* CallPicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE93273B8E7711CC00AA0011 /* CallPicture.swift */; };
+		AE93273B8E7711CC00AB0012 /* CameraVisibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE93273B8E7711CC00AB0011 /* CameraVisibility.swift */; };
 		B5CFF4E18B1249BB0ECA2022 /* CallAudioRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5CFF4E18B1249BB0ECA2021 /* CallAudioRoute.swift */; };
 		AE93273B8E7711CC00AA0022 /* CallPictureController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE93273B8E7711CC00AA0021 /* CallPictureController.swift */; };
 		AE93273B8E7711CC00AA0032 /* PendingMediaReports.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE93273B8E7711CC00AA0031 /* PendingMediaReports.swift */; };
@@ -96,6 +97,7 @@
 		A69CC601022FEC13D8007B44CC /* CallAdmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallAdmission.swift; path = ../CallSupport/Sources/CallSupport/CallAdmission.swift; sourceTree = SOURCE_ROOT; };
 		A69CC6028E7711CC00AA0001 /* CallTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallTransport.swift; sourceTree = "<group>"; };
 		AE93273B8E7711CC00AA0011 /* CallPicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallPicture.swift; path = ../CallSupport/Sources/CallSupport/CallPicture.swift; sourceTree = SOURCE_ROOT; };
+		AE93273B8E7711CC00AB0011 /* CameraVisibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CameraVisibility.swift; path = ../CallSupport/Sources/CallSupport/CameraVisibility.swift; sourceTree = SOURCE_ROOT; };
 		B5CFF4E18B1249BB0ECA2021 /* CallAudioRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallAudioRoute.swift; path = ../CallSupport/Sources/CallSupport/CallAudioRoute.swift; sourceTree = SOURCE_ROOT; };
 		AE93273B8E7711CC00AA0021 /* CallPictureController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPictureController.swift; sourceTree = "<group>"; };
 		AE93273B8E7711CC00AA0031 /* PendingMediaReports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PendingMediaReports.swift; path = ../CallSupport/Sources/CallSupport/PendingMediaReports.swift; sourceTree = SOURCE_ROOT; };
@@ -211,6 +213,7 @@
 				A693273B8E7711CC00AA0001 /* RoomCameras.swift */,
 				B5CFF4E18B1249BB0ECA2011 /* AudioRouteSession.swift */,
 				AE93273B8E7711CC00AA0011 /* CallPicture.swift */,
+				AE93273B8E7711CC00AB0011 /* CameraVisibility.swift */,
 				B5CFF4E18B1249BB0ECA2021 /* CallAudioRoute.swift */,
 				AE93273B8E7711CC00AA0031 /* PendingMediaReports.swift */,
 				AE93273B8E7711CC00AA0021 /* CallPictureController.swift */,
@@ -406,6 +409,7 @@
 				A693273B8E7711CC00AA0002 /* RoomCameras.swift in Sources */,
 				B5CFF4E18B1249BB0ECA2012 /* AudioRouteSession.swift in Sources */,
 				AE93273B8E7711CC00AA0012 /* CallPicture.swift in Sources */,
+				AE93273B8E7711CC00AB0012 /* CameraVisibility.swift in Sources */,
 				B5CFF4E18B1249BB0ECA2022 /* CallAudioRoute.swift in Sources */,
 				AE93273B8E7711CC00AA0032 /* PendingMediaReports.swift in Sources */,
 				AE93273B8E7711CC00AA0022 /* CallPictureController.swift in Sources */,

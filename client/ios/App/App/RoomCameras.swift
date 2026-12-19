@@ -9,6 +9,8 @@ final class RoomCameras: NSObject, TrackDelegate {
     private var generation = 0
     private var tracks: [String: VideoTrack] = [:]
     private var changing = false
+    private let visibility = CameraVisibility()
+    private var publishing: Task<Void, Error>?
     private(set) var hidden = Set<String>()
     private(set) var state: [String: Any] = [:]
     var onChange: (([String: Any]) -> Void)?
@@ -20,6 +22,9 @@ final class RoomCameras: NSObject, TrackDelegate {
     }
 
     func detach() {
+        publishing?.cancel()
+        publishing = nil
+        visibility.detach()
         room = nil
         changing = false
         hidden.removeAll()
@@ -43,9 +48,16 @@ final class RoomCameras: NSObject, TrackDelegate {
             permissions.canPublishSources.contains(Track.Source.camera.rawValue))
     }
 
-    private func capturer(_ local: LocalParticipant) -> CameraCapturer? {
-        let camera = local.trackPublications.values.first { $0.source == .camera }
-        return (camera?.track as? LocalVideoTrack)?.capturer as? CameraCapturer
+    private func publication(_ local: LocalParticipant) -> LocalTrackPublication? {
+        local.trackPublications.values.first { $0.source == .camera } as? LocalTrackPublication
+    }
+
+    func updateVisibility(foreground: Bool, picture: Bool, unlocked: Bool) {
+        guard let local = room?.localParticipant else { return }
+        // An initial publish can be awaiting the server and have no publication to mute yet.
+        if !unlocked || !allowed(local) || (!foreground && !picture) { publishing?.cancel() }
+        visibility.update(publication(local), permitted: allowed(local), foreground: foreground,
+                          picture: picture, unlocked: unlocked)
     }
 
     func change(generation: Int, enabled: Bool, flip: Bool) async throws {
@@ -55,9 +67,12 @@ final class RoomCameras: NSObject, TrackDelegate {
         defer {
             if self.room === room {
                 changing = false
+                visibility.endManualChange()
                 refresh(room)
             }
         }
+        await visibility.beginManualChange()
+        guard self.room === room else { throw CancellationError() }
         if enabled {
             guard allowed(local), UIApplication.shared.applicationState == .active,
                   await AVCaptureDevice.requestAccess(for: .video),
@@ -65,8 +80,35 @@ final class RoomCameras: NSObject, TrackDelegate {
             else { throw CancellationError() }
         }
         if flip {
-            guard enabled, local.isCameraEnabled(), let camera = capturer(local) else { throw CancellationError() }
+            guard enabled, local.isCameraEnabled(), let camera = publication(local)?.cameraCapture else { throw CancellationError() }
             try await camera.switchCameraPosition()
+        } else if enabled && publication(local) == nil {
+            // Configure before LiveKit starts the AVCaptureSession. Later toggles reuse this track.
+            let track = await LocalVideoTrack.createCameraTrack(options: CameraCaptureOptions())
+            guard self.room === room, allowed(local), UIApplication.shared.applicationState == .active,
+                  publication(local) == nil else { throw CancellationError() }
+            if let camera = track.capturer as? CameraCapturer, camera.isMultitaskingAccessSupported {
+                camera.isMultitaskingAccessEnabled = true
+            }
+            let publish = Task<Void, Error> {
+                try Task.checkCancellation()
+                let published = try await withTaskCancellationHandler {
+                    try await local.publish(videoTrack: track)
+                } onCancel: {
+                    Task {
+                        do { try await track.stop() }
+                        catch { print("[NativeVoice] could not stop cancelled camera") }
+                    }
+                }
+                // A server acknowledgement can race cancellation.
+                if Task.isCancelled {
+                    try await Task { try await published.mute() }.value
+                    throw CancellationError()
+                }
+            }
+            publishing = publish
+            defer { if self.room === room { publishing = nil } }
+            try await publish.value
         } else {
             try await local.setCamera(enabled: enabled)
         }
@@ -80,12 +122,6 @@ final class RoomCameras: NSObject, TrackDelegate {
         guard self.room === room, let localId = room.localParticipant.identity?.stringValue else { return }
         let local = room.localParticipant
         let permitted = allowed(local)
-        if !permitted && !changing && local.isCameraEnabled() {
-            Task { [weak self] in
-                guard let self, self.room === room, !self.allowed(local) else { return }
-                try? await self.change(generation: self.generation, enabled: false, flip: false)
-            }
-        }
         var cameras = [String]()
         var muted = [String]()
         var visible = [String: VideoTrack]()
@@ -118,7 +154,7 @@ final class RoomCameras: NSObject, TrackDelegate {
         }
         tracks = visible
         state = ["generation": generation, "localId": localId, "allowed": permitted,
-                 "front": capturer(local)?.position != .back, "ratios": ratios,
+                 "front": publication(local)?.cameraCapture?.position != .back, "ratios": ratios,
                  "cameras": cameras, "muted": muted, "reconnecting": room.connectionState == .reconnecting]
         onChange?(state)
     }
@@ -129,5 +165,18 @@ final class RoomCameras: NSObject, TrackDelegate {
             guard let self, let room = self.room, self.tracks.values.contains(where: { $0 === track }) else { return }
             self.refresh(room)
         }
+    }
+}
+
+extension LocalTrackPublication: CameraPublication {
+    fileprivate var cameraCapture: CameraCapturer? {
+        (track as? LocalVideoTrack)?.capturer as? CameraCapturer
+    }
+
+    var supportsPicture: Bool { cameraCapture?.isMultitaskingAccessEnabled == true }
+
+    func stopCapture() async {
+        do { try await track?.stop() }
+        catch { print("[NativeVoice] could not stop camera capture") }
     }
 }
