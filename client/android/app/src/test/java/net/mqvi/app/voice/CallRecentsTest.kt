@@ -1,5 +1,6 @@
 package net.mqvi.app.voice
 
+import android.telecom.CallAttributes
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -28,6 +29,55 @@ class CallRecentsTest {
         assertNull(next.take("owner", video.server, 115))
         assertTrue(next.enqueue(other, 120))
         assertEquals(video.copy(video = false), next.take("owner", video.server, 121))
+    }
+
+    @Test fun explicitMediaChoiceAppliesOnlyToThisCallback() {
+        for (original in listOf(video, video.copy(video = false))) {
+            val book = CallRecents(file)
+            book.remember(id, original)
+            assertTrue(book.enqueue(id, 0, CallAttributes.AUDIO_CALL))
+            assertEquals(video.copy(video = false), book.take("owner", video.server, 1))
+            assertNull(book.take("owner", video.server, 2))
+            assertTrue(book.enqueue(id, 3000, CallAttributes.VIDEO_CALL))
+            assertEquals(video, book.take("owner", video.server, 3001))
+            assertTrue(book.enqueue(id, 6000))
+            assertEquals(original, book.take("owner", video.server, 6001))
+        }
+    }
+
+    @Test fun aNewChoiceBeforeLoginDoesNotRestartTheDeadlineOrDialTwice() {
+        val book = CallRecents(file)
+        book.remember(id, video)
+        assertTrue(book.enqueue(id, 0, CallAttributes.VIDEO_CALL))
+        assertFalse(book.enqueue(id, 100, CallAttributes.AUDIO_CALL))
+        assertFalse(book.enqueue(id, 200))
+        assertEquals(video.copy(video = false), book.take("owner", video.server, 300))
+        assertFalse(book.enqueue(id, 400, CallAttributes.VIDEO_CALL))
+        assertNull(book.take("owner", video.server, 500))
+        assertTrue(book.enqueue(id, 3000))
+        assertFalse(book.enqueue(id, 32000, CallAttributes.AUDIO_CALL))
+        assertNull(book.take("owner", video.server, 33001))
+    }
+
+    @Test fun unsupportedOrMalformedChoicesCannotStartAnOldVideoCall() {
+        val book = CallRecents(file)
+        book.remember(id, video)
+        for (invalid in listOf(-1, 0, 3, Int.MAX_VALUE)) {
+            assertTrue(book.enqueue(id, 0))
+            assertFalse(book.enqueue(id, 1, invalid))
+            assertNull(book.take("owner", video.server, 2))
+        }
+    }
+
+    @Test fun requestedVideoCannotBypassOwnerOrHistoryValidation() {
+        val book = CallRecents(file)
+        book.remember(id, video.copy(video = false))
+        book.enqueue(id, 0, CallAttributes.VIDEO_CALL)
+        assertNull(book.take("other", video.server, 1))
+        book.enqueue(id, 3000, CallAttributes.VIDEO_CALL)
+        assertNull(book.take("owner", "https://mqvi.net", 3001))
+        book.enqueue(other, 6000, CallAttributes.VIDEO_CALL)
+        assertNull(book.take("owner", video.server, 6001))
     }
 
     @Test fun invalidOrMismatchedHistoryNeverDialsAfterAccountChange() {
@@ -72,10 +122,19 @@ class CallRecentsTest {
         assertEquals(video, book.take("owner", video.server, 16))
     }
 
+    @Test fun samsungWithoutCallbacksUsesANonDialableAppAddressOnApi36() {
+        val address = java.net.URI(CallRecents.address("SAMSUNG", 36, false))
+        assertEquals("mqvi", address.scheme)
+        assertEquals("Mqvi", address.schemeSpecificPart)
+        assertTrue(CallRecents.address("samsung", 36, true).startsWith("sip:"))
+        assertTrue(CallRecents.address("samsung", 35, false).startsWith("sip:"))
+        assertTrue(CallRecents.address("other", 36, false).startsWith("sip:"))
+    }
+
     @Test fun legacyDialersDoNotReceiveCallIdDigits() {
-        val address = CallRecents.address()
+        val address = CallRecents.address("other", 26, false)
         assertTrue(address.matches(Regex("sip:[a-p]{32}@mqvi[.]invalid")))
-        assertNotEquals(address, CallRecents.address())
+        assertNotEquals(address, CallRecents.address("other", 26, false))
     }
 
     @Test fun timedOutAlertDoesNotKeepBlockingRedial() {

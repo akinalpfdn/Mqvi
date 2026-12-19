@@ -38,10 +38,14 @@ class P2PCallPlugin : Plugin() {
         if (intent.action != TelecomRedial.ACTION || !TelecomRedial.supported ||
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val uuid = intent.getStringExtra(TelecomRedial.EXTRA_UUID) ?: return
+        // A malformed explicit choice must never fall back to a previous video call.
+        val callType = if (intent.hasExtra(TelecomRedial.EXTRA_CALL_TYPE)) {
+            intent.getIntExtra(TelecomRedial.EXTRA_CALL_TYPE, -1)
+        } else null
         intent.removeExtra(TelecomRedial.EXTRA_UUID)
         val now = SystemClock.elapsedRealtime()
         TelecomRedial.run(context) {
-            if (enqueue(uuid, now)) main.post { notifyListeners("redial", JSObject()) }
+            if (enqueue(uuid, now, callType)) main.post { notifyListeners("redial", JSObject()) }
         }
     }
 

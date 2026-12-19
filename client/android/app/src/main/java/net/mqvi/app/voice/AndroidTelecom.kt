@@ -3,6 +3,7 @@ package net.mqvi.app.voice
 import android.content.Context
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.telecom.DisconnectCause
 import androidx.annotation.RequiresApi
 import androidx.core.telecom.CallAttributesCompat
@@ -27,7 +28,7 @@ internal class AndroidTelecom(private val app: Context) : DirectCalls.Platform {
         val type = if (call.video) CallAttributesCompat.CALL_TYPE_VIDEO_CALL else CallAttributesCompat.CALL_TYPE_AUDIO_CALL
         val attributes = CallAttributesCompat(
             displayName = call.name.ifBlank { app.getString(net.mqvi.app.R.string.app_name) }.take(100),
-            address = Uri.parse(CallRecents.address()),
+            address = Uri.parse(CallRecents.address(Build.MANUFACTURER, Build.VERSION.SDK_INT, TelecomRedial.supported)),
             direction = if (call.caller) CallAttributesCompat.DIRECTION_OUTGOING else CallAttributesCompat.DIRECTION_INCOMING,
             callType = type,
             // Core-Telecom defaults to SUPPORTS_SET_INACTIVE. A second call should end this DM.

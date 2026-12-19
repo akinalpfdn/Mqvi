@@ -14,6 +14,8 @@ internal object TelecomRedial {
     // API 36.1 constants, while the app compiles against 36.0.
     const val ACTION = "android.telecom.action.CALL_BACK"
     const val EXTRA_UUID = "android.telecom.extra.UUID"
+    // TelecomManager.EXTRA_CALL_TYPE (API 37). Older dialers omit it.
+    const val EXTRA_CALL_TYPE = "android.telecom.extra.CALL_TYPE"
     val supported get() = Build.VERSION.SDK_INT >= 36 && Build.VERSION.SDK_INT_FULL > Build.VERSION_CODES_FULL.BAKLAVA
 
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))

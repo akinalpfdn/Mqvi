@@ -1,5 +1,6 @@
 package net.mqvi.app.voice
 
+import android.telecom.CallAttributes
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -11,7 +12,7 @@ import java.util.UUID
  * The keys are Telecom UUIDs, not Mqvi call IDs, notification grants or phone numbers. */
 internal class CallRecents(private val file: File) {
     data class Target(val server: String, val account: String, val peer: String, val video: Boolean)
-    private data class Tap(val uuid: String, val time: Long)
+    private data class Tap(val uuid: String, val time: Long, val requestedVideo: Boolean?)
     private var pending: Tap? = null
     private var last: Tap? = null
 
@@ -26,8 +27,13 @@ internal class CallRecents(private val file: File) {
             return Target(server.trimEnd('/'), account, peer, video)
         }
 
-        // Keep the SIP scheme used by Telecom but never give legacy dialers the digits of a call ID.
-        fun address(): String {
+        fun address(manufacturer: String, sdk: Int, supportsRedial: Boolean): String {
+            // One UI on 36.0 logs SIP addresses even without an actionable VoIP callback.
+            // Keep the display name on CallAttributes and give Telecom no dialable address.
+            if (sdk == 36 && !supportsRedial && manufacturer.equals("samsung", ignoreCase = true)) {
+                return "mqvi:Mqvi"
+            }
+            // Never give legacy dialers the digits of a call ID.
             val alias = UUID.randomUUID().toString().filterNot { it == '-' }
                 .map { 'a' + it.digitToInt(16) }.joinToString("")
             return "sip:$alias@mqvi.invalid"
@@ -65,13 +71,27 @@ internal class CallRecents(private val file: File) {
         if (file.exists() && !file.delete()) throw IOException("Cannot remove callback history")
     }
 
-    fun enqueue(id: String, now: Long): Boolean {
+    fun enqueue(id: String, now: Long, callType: Int? = null): Boolean {
         if (id.length != 36) return false
         val uuid = runCatching { UUID.fromString(id).toString() }.getOrNull() ?: return false
         if (!uuid.equals(id, ignoreCase = true)) return false
-        if (pending?.let { it.uuid == uuid && now - it.time <= TTL } == true ||
-            last?.let { it.uuid == uuid && now - it.time < 2000 } == true) return false
-        pending = Tap(uuid, now)
+        val requestedVideo = when (callType) {
+            null -> null
+            CallAttributes.AUDIO_CALL -> false
+            CallAttributes.VIDEO_CALL -> true
+            else -> {
+                if (pending?.uuid == uuid) pending = null
+                return false
+            }
+        }
+        if (last?.let { it.uuid == uuid && now - it.time < 2000 } == true) return false
+        val waiting = pending
+        if (waiting?.uuid == uuid && now - waiting.time <= TTL) {
+            // A second choice before login updates the same tap without extending its lifetime.
+            if (requestedVideo != null) pending = waiting.copy(requestedVideo = requestedVideo)
+            return false
+        }
+        pending = Tap(uuid, now, requestedVideo)
         return true
     }
 
@@ -85,7 +105,8 @@ internal class CallRecents(private val file: File) {
             val entry = entries.optJSONObject(i) ?: continue
             if (entry.optString("uuid") != tap.uuid) continue
             if (entry.optString("account") != account || entry.optString("server") != server.trimEnd('/')) return null
-            return target(server, account, entry.opt("peer") as? String, entry.opt("video") as? Boolean ?: return null)
+            val originalVideo = entry.opt("video") as? Boolean ?: return null
+            return target(server, account, entry.opt("peer") as? String, tap.requestedVideo ?: originalVideo)
         }
         return null
     }
