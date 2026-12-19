@@ -33,6 +33,17 @@ function show() {
   return render(<PhoneFriends preview={false} />);
 }
 
+it("uses the avatar for presence, preserves custom text and skips pending friends", () => {
+  useFriendStore.setState({ friends: [friend], outgoing: [sent] });
+  show();
+  expect(screen.getByRole("button", { name: "Azra" }).querySelector(".status-on")).toBeInTheDocument();
+  expect(screen.getByText("@azra")).toBeInTheDocument();
+  act(() => useFriendStore.setState({ friends: [{ ...friend, user_custom_status: "Playing music" }] }));
+  expect(screen.getByText("Playing music")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: /Requests/ }));
+  expect(screen.getByRole("button", { name: "Ali" }).querySelector(".member-status")).toBeNull();
+});
+
 it("separates profile, call and DM taps and ignores a late DM after leaving", async () => {
   const call = vi.fn();
   const create = vi.fn(async () => "d1");

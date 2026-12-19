@@ -8,9 +8,8 @@ import type { FriendshipWithUser } from "../../types";
 import { friendToUser } from "../../utils/friendUser";
 import { searchKey } from "../../utils/mobileSearch";
 import { InboxSearch, InboxSheetHeader } from "../layout/MobileInbox";
-import Avatar from "../shared/Avatar";
+import FriendAvatar from "../shared/FriendAvatar";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
-import UserAvatarButton from "../shared/UserAvatarButton";
 import FriendRequestForm from "./FriendRequestForm";
 import "./PhoneFriends.css";
 
@@ -96,12 +95,10 @@ export default function PhoneFriends({ preview }: { preview: boolean }) {
     const contact = group === "friends";
     const info = <>
       <strong>{name}</strong>
-      <span className="inbox-preview">{contact ? friend.user_custom_status || t(friend.user_status) : "@" + friend.username}</span>
+      <span className="inbox-preview">{(contact && friend.user_custom_status) || "@" + friend.username}</span>
     </>;
     return <div className="inbox-row phone-friend" key={friend.id}>
-      <UserAvatarButton user={friendToUser(friend)} label={name}>
-        <Avatar name={name} avatarUrl={friend.avatar_url} size={44} />
-      </UserAvatarButton>
+      <FriendAvatar user={friendToUser(friend)} label={name} size={44} showStatus={contact} />
       {contact ? <>
         <button className="inbox-cell" disabled={chat.opening} onClick={() => void chat.open(id, name)}>
           {info}

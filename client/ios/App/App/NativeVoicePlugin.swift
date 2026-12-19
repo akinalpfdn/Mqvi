@@ -337,6 +337,8 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
                     try AudioManager.shared.setEngineAvailability(active ? .default : .none)
                     self.routes.setActive(active)
                 } catch {
+                    // CallKit has already deactivated the session. Release proximity even if the engine failed.
+                    if !active { self.routes.setActive(false) }
                     CallManager.record("callkit.audio.failed", code: (error as NSError).code)
                     print("[NativeVoice] engine availability not changed: \(error.localizedDescription)")
                 }

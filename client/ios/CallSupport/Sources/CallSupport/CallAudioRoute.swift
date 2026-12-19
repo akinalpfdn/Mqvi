@@ -52,6 +52,7 @@ protocol CallRouteSession: AnyObject {
     func read() -> CallRouteReading
     func apply(_ device: CallDevice) throws
     func observe(_ change: @escaping @MainActor (CallAudioRoute.Event) -> Void)
+    func monitorProximity(_ enabled: Bool)
     func stop()
 }
 
@@ -183,6 +184,8 @@ final class CallAudioRoute {
         guard next != state else { return }
         next.revision += 1
         state = next
+        // Only the actual output counts. Waiting, interrupted and detached sessions clear last.
+        session.monitorProximity(last.current == .earpiece && next.currentId != nil)
         changed(next)
     }
 

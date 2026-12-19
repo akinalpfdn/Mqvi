@@ -14,9 +14,8 @@ import { useUIStore } from "../../stores/uiStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useToastStore } from "../../stores/toastStore";
 import { copyToClipboard } from "../../utils/constants";
-import Avatar from "../shared/Avatar";
-import UserAvatarButton from "../shared/UserAvatarButton";
-import { authorDisplayName, authorAvatarURL, isAuthorDeleted } from "../../utils/deletedUser";
+import FriendAvatar from "../shared/FriendAvatar";
+import { authorDisplayName, isAuthorDeleted } from "../../utils/deletedUser";
 import ContextMenu from "../shared/ContextMenu";
 import DMMuteDurationPicker from "../dm/DMMuteDurationPicker";
 import MobileDMActions from "./MobileDMActions";
@@ -56,7 +55,6 @@ function DMSection({ tabbed = false, onShowUserCard, standalone = false }: DMSec
   const unmuteDM = useDMStore((s) => s.unmuteDM);
   const setPendingSearchChannelId = useDMStore((s) => s.setPendingSearchChannelId);
 
-  const friends = useFriendStore((s) => s.friends);
   const incoming = useFriendStore((s) => s.incoming);
   const outgoing = useFriendStore((s) => s.outgoing);
   const sendFriendRequest = useFriendStore((s) => s.sendRequest);
@@ -192,7 +190,7 @@ function DMSection({ tabbed = false, onShowUserCard, standalone = false }: DMSec
     if (isAuthorDeleted(user)) return [...items, copyId];
 
     const blocked = isBlocked(user.id);
-    const isFriend = friends.some((f) => f.user_id === user.id);
+    const isFriend = useFriendStore.getState().friends.some((f) => f.user_id === user.id);
     const outReq = outgoing.find((r) => r.user_id === user.id);
     const inReq = incoming.find((r) => r.user_id === user.id);
     // Friend status actions
@@ -290,9 +288,7 @@ function DMSection({ tabbed = false, onShowUserCard, standalone = false }: DMSec
                       className={`ch-tree-item ch-tree-dm ch-tree-dm--pending${isActive ? " active" : ""}`}
                       onClick={(event) => handleDMClick(dm.id, name, event.currentTarget)}
                     >
-                      <UserAvatarButton user={dm.other_user} label={name}>
-                        <Avatar name={name} avatarUrl={authorAvatarURL(dm.other_user)} size={24} isCircle />
-                      </UserAvatarButton>
+                      <FriendAvatar user={dm.other_user} label={name} size={24} showStatus={false} />
                       <span className="ch-tree-label">{name}</span>
                     </button>
                   );
@@ -318,14 +314,7 @@ function DMSection({ tabbed = false, onShowUserCard, standalone = false }: DMSec
                     onContextMenu={(e) => handleDMContextMenu(e, dm)}
                     {...longPressMenu}
                   >
-                    <UserAvatarButton user={dm.other_user} label={name}>
-                      <Avatar
-                        name={name}
-                        avatarUrl={authorAvatarURL(dm.other_user)}
-                        size={24}
-                        isCircle
-                      />
-                    </UserAvatarButton>
+                    <FriendAvatar user={dm.other_user} label={name} size={24} showStatus={dm.status === "accepted"} />
                     <span className="ch-tree-label">{name}</span>
                     <span className="ch-tree-dm-indicators">
                       {dm.is_pinned && (

@@ -42,6 +42,7 @@ const mount = () => render(<MobileInbox onOpen={open} onMenu={vi.fn()} />);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useFriendStore.setState(useFriendStore.getInitialState());
   useDMStore.setState(useDMStore.getInitialState());
   useMobileStore.setState(useMobileStore.getInitialState());
   useUIStore.setState({ singleConversation: true });
@@ -53,6 +54,29 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   useDMStore.getState().invalidateFetchCache();
+});
+
+it.each([false, true])("shows live presence only while the DM peer is a friend (phone %s)", (phone) => {
+  useUIStore.setState({ singleConversation: phone });
+  render(<DMSection standalone={phone} onShowUserCard={vi.fn()} />);
+  const avatar = screen.getByRole("button", { name: "İpek" });
+  expect(avatar).not.toHaveAttribute("aria-description");
+  const store = useFriendStore.getState();
+  act(() => store.handleFriendRequestAccept({ id: "f", user_id: user.id, status: "accepted", user_status: "idle",
+    user_custom_status: null, created_at: time, avatar_url: null, username: user.username, display_name: user.display_name }));
+  expect(avatar.querySelector(".status-idle")).toBeInTheDocument();
+  act(() => store.handlePresenceUpdate(user.id, "dnd"));
+  expect(avatar).toHaveAttribute("aria-description", "Do Not Disturb");
+  expect(avatar.querySelector(".status-dnd")).toBeInTheDocument();
+  act(() => store.handlePresenceUpdate(user.id, "offline"));
+  expect(avatar.querySelector(".status-off")).toBeInTheDocument();
+  act(() => useBlockStore.setState({ blockedUserIds: [user.id] }));
+  expect(avatar.querySelector(".member-status")).toBeNull();
+  act(() => useBlockStore.setState({ blockedUserIds: [] }));
+  expect(avatar.querySelector(".status-off")).toBeInTheDocument();
+  act(() => store.handleFriendRemove({ user_id: user.id }));
+  expect(avatar.querySelector(".member-status")).toBeNull();
+  expect(avatar).not.toHaveAttribute("aria-description");
 });
 
 it.each([false, true])("offers a list retry even with cached DMs (phone %s)", async (phone) => {

@@ -43,6 +43,47 @@ class AudioRouteTest {
         select(option.id, state.generation, state.revision) { results += it }
     }
 
+    @Test fun proximityFollowsConfirmedOutputWhileSwitchingAndOnHeadsetReturn() = runTest {
+        val routes = AudioRoute(this, "earpiece", saved::add, events::add)
+        val room = Room(speaker, receiver, buds)
+        routes.attach(room)
+        assertFalse(events.last().usesEarpiece)
+        routes.pick("earpiece")
+        assertFalse(events.last().usesEarpiece)
+        room.update(receiver, speaker, receiver, buds)
+        assertTrue(events.last().usesEarpiece)
+        routes.pick("bluetooth")
+        assertTrue(events.last().usesEarpiece)
+        room.update(buds, speaker, receiver, buds)
+        assertFalse(events.last().usesEarpiece)
+        room.update(receiver, speaker, receiver)
+        assertTrue(events.last().usesEarpiece)
+        room.update(buds, speaker, receiver, buds)
+        assertFalse(events.last().usesEarpiece)
+        room.update(wired, speaker, receiver, wired)
+        assertFalse(events.last().usesEarpiece)
+    }
+
+    @Test fun proximityReleasesOnUnknownOutputReplacementAndDetach() = runTest {
+        val routes = AudioRoute(this, null, saved::add, events::add)
+        val room = Room(receiver, speaker)
+        routes.attach(room)
+        assertTrue(events.last().usesEarpiece)
+        room.update(null, speaker, receiver)
+        assertFalse(events.last().usesEarpiece)
+        room.update(receiver, receiver, speaker)
+        assertTrue(events.last().usesEarpiece)
+        val next = Room().apply { followSystem = true }
+        routes.attach(next)
+        room.notify()
+        assertFalse(events.last().usesEarpiece)
+        next.update(receiver, receiver, speaker)
+        assertTrue(events.last().usesEarpiece)
+        routes.detach()
+        next.notify()
+        assertFalse(events.last().usesEarpiece)
+    }
+
     @Test fun headsetAnswerIgnoresSavedSpeakerThroughHotplugAndRejoinForThisCallOnly() = runTest {
         val routes = AudioRoute(this, "speaker", saved::add, events::add)
         val port = Room().apply { followSystem = true }

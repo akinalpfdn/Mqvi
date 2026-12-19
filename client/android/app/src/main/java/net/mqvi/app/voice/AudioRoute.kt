@@ -39,7 +39,11 @@ internal class AudioRoute(
         val generation: Int, val revision: Int, val status: String,
         val devices: List<Option>, val currentId: String?,
         val preferredKind: String, val preferredId: String?, val pendingId: String?,
-    )
+    ) {
+        // A preference or a pending switch is not a confirmed output.
+        val usesEarpiece: Boolean
+            get() = status == "active" && devices.any { it.id == currentId && it.kind == Kind.EARPIECE.wire }
+    }
 
     private data class Request(val id: String, val complete: (String?) -> Unit)
     private var preferred = stored?.takeIf { value ->

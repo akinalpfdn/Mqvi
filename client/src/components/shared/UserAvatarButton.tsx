@@ -22,11 +22,12 @@ type UserAvatarButtonProps = {
   user: User | null | undefined;
   /** Accessible name; the user's display name. */
   label: string;
+  description?: string;
   className?: string;
   children: ReactNode;
 };
 
-function UserAvatarButton({ user, label, className, children }: UserAvatarButtonProps) {
+function UserAvatarButton({ user, label, description, className, children }: UserAvatarButtonProps) {
   const openCard = useProfileCardStore((s) => s.open);
 
   // deleted_at read directly: utils/deletedUser pulls in i18n, which this leaf does not need.
@@ -45,7 +46,8 @@ function UserAvatarButton({ user, label, className, children }: UserAvatarButton
       tabIndex={0}
       className={className ? `user-avatar-btn ${className}` : "user-avatar-btn"}
       aria-label={label}
-      title={label}
+      aria-description={description}
+      title={description ? `${label} · ${description}` : label}
       draggable
       onDragStart={(e) => {
         e.preventDefault();

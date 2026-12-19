@@ -1,11 +1,13 @@
 package net.mqvi.app.voice
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -47,11 +49,41 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var proximity: PowerManager.WakeLock? = null
     private val routePrefs = app.getSharedPreferences("call_audio", Context.MODE_PRIVATE)
     val routes = AudioRoute(scope, routePrefs.getString("route_v1", null),
         save = { routePrefs.edit().putString("route_v1", it).apply() },
-        changed = { page?.onAudioRouteChanged(it) },
+        changed = {
+            monitorProximity(it.usesEarpiece)
+            page?.onAudioRouteChanged(it)
+        },
     )
+
+    // The system blanks the display only while near. The route owns this lock across
+    // page reloads and releases it on output change or detach, including failed joins.
+    @SuppressLint("WakelockTimeout")
+    private fun monitorProximity(enabled: Boolean) {
+        if (!enabled && proximity == null) return
+        try {
+            if (!enabled) {
+                proximity?.takeIf { it.isHeld }?.release()
+                proximity = null
+                return
+            }
+            if (proximity?.isHeld == true) return
+            val power = app.getSystemService(PowerManager::class.java) ?: return
+            val level = PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK
+            if (!power.isWakeLockLevelSupported(level)) return
+            proximity = power.newWakeLock(level, "mqvi:earpiece").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (e: RuntimeException) {
+            // A missing or restricted proximity service must not interrupt call audio.
+            Log.w("MqviVoice", "Proximity change failed: ${e.javaClass.simpleName}")
+        }
+    }
+
     val engine = VoiceEngine(app, this, scope, routes)
     private val calls = if (Build.VERSION.SDK_INT >= 26) {
         DirectCalls(scope, AndroidTelecom(app), ::systemEnded) { id, muted ->
