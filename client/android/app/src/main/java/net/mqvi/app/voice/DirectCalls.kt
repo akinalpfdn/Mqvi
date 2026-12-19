@@ -18,7 +18,8 @@ internal class DirectCalls(
     private val onEnd: (id: String, local: Boolean) -> Unit,
     private val onMute: (String, Boolean) -> Unit,
 ) {
-    data class Call(val id: String, val caller: Boolean, val video: Boolean, val name: String)
+    data class Call(val id: String, val caller: Boolean, val video: Boolean, val name: String,
+                    val redial: CallRecents.Target? = null)
     interface Control {
         val routes: AudioRoute.CallPort
         suspend fun activate(): Boolean
@@ -31,7 +32,7 @@ internal class DirectCalls(
     }
 
     interface Events {
-        fun ready(control: Control)
+        fun ready(control: Control): Boolean
         fun answer(): Boolean
         fun disconnected(reject: Boolean = true)
         fun inactive()
@@ -174,10 +175,14 @@ internal class DirectCalls(
             control?.let(::activate)
         }
 
-        override fun ready(control: Control) {
-            if (current !== this || fallback) return disconnect(control)
+        override fun ready(control: Control): Boolean {
+            if (current !== this || fallback) {
+                disconnect(control)
+                return false
+            }
             this.control = control
             if (phase == Phase.JOINING) activate(control)
+            return true
         }
 
         private fun activate(control: Control) {

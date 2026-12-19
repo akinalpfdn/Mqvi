@@ -7,7 +7,8 @@ import { useP2PCallStore } from "../stores/p2pCallStore";
 import { useVoiceStore } from "../stores/voiceStore";
 import type { P2PCallPlugin } from "../native/callNotifications";
 
-const { takeRedial, addListener, remove } = vi.hoisted(() => ({
+const { takeRedial, addListener, remove, platform } = vi.hoisted(() => ({
+  platform: { current: "ios" },
   takeRedial: vi.fn<P2PCallPlugin["takeRedial"]>(),
   addListener: vi.fn(),
   remove: vi.fn(),
@@ -18,7 +19,7 @@ vi.mock("../native/callNotifications", async (load) => ({
 }));
 vi.mock("../utils/constants", async (load) => ({
   ...(await load<typeof import("../utils/constants")>()),
-  getCapacitorPlatform: () => "ios",
+  getCapacitorPlatform: () => platform.current,
   SERVER_URL: "https://test.mqvi.net",
 }));
 
@@ -34,7 +35,8 @@ beforeEach(() => {
   useP2PCallStore.setState({ _sendWS: send, activeCall: null, incomingCall: null, systemRingingCallId: null });
 });
 
-describe("iOS callback", () => {
+describe.each(["ios", "android"])("%s callback", (os) => {
+  beforeEach(() => { platform.current = os; });
   it("waits for login, foreground and socket before consuming the cold launch once", async () => {
     useAuthStore.setState({ isSessionConfirmed: false });
     useAppFocusStore.setState({ isForeground: false });

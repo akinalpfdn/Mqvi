@@ -163,7 +163,9 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
                     call.getString("endKey") ?: previous?.endKey,
                     call.getDouble("keepAliveMs")?.toLong() ?: previous?.interval,
                     peerName = call.getString("peerName").orEmpty().trim().take(100)
-                        .ifBlank { previous?.peerName.orEmpty() })
+                        .ifBlank { previous?.peerName.orEmpty() },
+                    redial = CallRecents.target(server, call.getString("accountId"), call.getString("peerId"),
+                        call.getBoolean("video") == true))
             } else null
             host.claim(owner)
             try {

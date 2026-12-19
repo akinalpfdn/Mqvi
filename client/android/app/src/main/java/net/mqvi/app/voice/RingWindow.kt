@@ -38,6 +38,9 @@ internal class RingWindow(restored: String? = null, private var deadline: Long =
     }
 
     @Synchronized
+    fun isRinging(now: Long) = owner.value != null && now < deadline
+
+    @Synchronized
     fun take(id: String, now: Long, action: () -> Unit): Boolean {
         if (owner.value != id) return false
         val live = now < deadline

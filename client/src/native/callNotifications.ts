@@ -2,7 +2,7 @@
  * P2PCall — native incoming-call bridge.
  *
  * iOS (ios/App/App/P2PCallPlugin.swift): PushKit VoIP token + CallKit.
- * Android (android/.../P2PCallPlugin.kt): dismisses the ringing call notification.
+ * Android (android/.../P2PCallPlugin.kt): ringing notifications and Telecom callbacks.
  *
  * The two platforms expose different methods; call them through the helpers below,
  * which route by platform and no-op on web/Electron.

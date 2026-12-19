@@ -60,6 +60,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Telecom unified call history (36.1+). Do not claim tel: or general SIP intents. -->
+            <intent-filter>
+                <action android:name="android.telecom.action.CALL_BACK" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+
             <!-- App Links: only the paths the app can actually render are claimed. The landing
                  page, login and the Play-policy pages (/privacy, /delete-account) must stay in
                  the browser — that is where someone without the app has to land.

@@ -6,6 +6,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import NativeDirectCall from "./NativeDirectCall";
 import NativeRoomCamera from "./NativeRoomCamera";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { useAuthStore } from "../../stores/authStore";
+import { friendToUser } from "../../utils/friendUser";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useNativeAudioRouteStore } from "../../stores/nativeAudioRouteStore";
 import { INSTANCE_ID } from "../../utils/deviceId";
@@ -23,7 +25,7 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("../../utils/constants", async (original) => ({
   ...await original<typeof import("../../utils/constants")>(),
-  getCapacitorPlatform: () => h.ios ? "ios" : "web",
+  getCapacitorPlatform: () => h.ios ? "ios" : "android",
 }));
 vi.mock("../../utils/devicePermissions", () => ({ ensureMicPermission: h.mic }));
 vi.mock("../../utils/nativePlugins", async (original) => ({
@@ -49,6 +51,8 @@ vi.mock("../../native/callRoom", async (original) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   h.ios = false;
+  useAuthStore.setState({ user: friendToUser({ id: "f", user_id: "me", username: "me", status: "accepted",
+    display_name: null, avatar_url: null, user_status: "online", user_custom_status: null, created_at: "" }) });
   useVoiceStore.setState({
     voiceTarget: { kind: "call", callId: "dm" }, livekitUrl: "wss://example.invalid",
     livekitToken: "room", isMuted: false, isDeafened: false,
@@ -113,6 +117,7 @@ it("joins with the end capability and publishes only an explicitly requested cam
   await waitFor(() => expect(connected).toHaveBeenCalledOnce());
   expect(h.connect).toHaveBeenCalledWith(expect.objectContaining({
     callId: "dm", instanceId: INSTANCE_ID, token: "room", endKey: "end", keepAliveMs: 5000,
+    accountId: "me", peerId: "peer", video: true,
   }));
   expect(h.camera).toHaveBeenCalledExactlyOnceWith({ generation: 2, enabled: true, flip: false });
 });

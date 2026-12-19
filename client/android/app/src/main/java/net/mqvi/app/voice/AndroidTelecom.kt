@@ -27,7 +27,7 @@ internal class AndroidTelecom(private val app: Context) : DirectCalls.Platform {
         val type = if (call.video) CallAttributesCompat.CALL_TYPE_VIDEO_CALL else CallAttributesCompat.CALL_TYPE_AUDIO_CALL
         val attributes = CallAttributesCompat(
             displayName = call.name.ifBlank { app.getString(net.mqvi.app.R.string.app_name) }.take(100),
-            address = Uri.fromParts("sip", call.id, null),
+            address = Uri.parse(CallRecents.address()),
             direction = if (call.caller) CallAttributesCompat.DIRECTION_OUTGOING else CallAttributesCompat.DIRECTION_INCOMING,
             callType = type,
             // Core-Telecom defaults to SUPPORTS_SET_INACTIVE. A second call should end this DM.
@@ -53,7 +53,7 @@ internal class AndroidTelecom(private val app: Context) : DirectCalls.Platform {
                 observers.launch {
                     control.isMuted.collect { events.mute(it) }
                 }
-                events.ready(object : DirectCalls.Control {
+                val registered = events.ready(object : DirectCalls.Control {
                     override val routes = port
                     override suspend fun activate(): Boolean {
                         if (answered) return true
@@ -67,6 +67,10 @@ internal class AndroidTelecom(private val app: Context) : DirectCalls.Platform {
                         control.disconnect(DisconnectCause(DisconnectCause.LOCAL))
                     }
                 })
+                if (registered && TelecomRedial.supported && call.redial != null) {
+                    val uuid = runCatching { control.getCallId().toString() }.getOrNull() ?: return@addCall
+                    TelecomRedial.run(app) { remember(uuid, call.redial) }
+                }
             }
         } finally {
             observers.cancel()

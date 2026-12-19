@@ -1,6 +1,8 @@
 package net.mqvi.app
 
+import android.Manifest
 import android.app.NotificationManager
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -17,6 +19,7 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import net.mqvi.app.voice.RingAction
 import net.mqvi.app.voice.RingWindow
+import net.mqvi.app.voice.TelecomRedial
 import net.mqvi.app.voice.VoiceHost
 
 /**
@@ -29,6 +32,42 @@ import net.mqvi.app.voice.VoiceHost
  */
 @CapacitorPlugin(name = "P2PCall")
 class P2PCallPlugin : Plugin() {
+
+    // BridgeActivity forwards both its initial launch and later singleTask intents here.
+    override fun handleOnNewIntent(intent: Intent) {
+        if (intent.action != TelecomRedial.ACTION || !TelecomRedial.supported ||
+            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val uuid = intent.getStringExtra(TelecomRedial.EXTRA_UUID) ?: return
+        intent.removeExtra(TelecomRedial.EXTRA_UUID)
+        val now = SystemClock.elapsedRealtime()
+        TelecomRedial.run(context) {
+            if (enqueue(uuid, now)) main.post { notifyListeners("redial", JSObject()) }
+        }
+    }
+
+    @PluginMethod
+    fun takeRedial(call: PluginCall) {
+        if (!TelecomRedial.supported) return call.resolve(JSObject())
+        val app = context.applicationContext
+        TelecomRedial.run(app, failed = { call.reject("Cannot read callback history") }) {
+            val target = take(call.getString("account"), call.getString("server"), SystemClock.elapsedRealtime())
+            if (target == null) {
+                call.resolve(JSObject())
+                return@run
+            }
+            main.post {
+                val response = JSObject()
+                when {
+                    !MainActivity.isAppForeground || VoiceHost.busy() || rings(app).isRinging(SystemClock.elapsedRealtime()) ->
+                        response.put("status", "unavailable")
+                    app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
+                        response.put("status", "microphone")
+                    else -> response.put("status", "ready").put("peer", target.peer).put("video", target.video)
+                }
+                call.resolve(response)
+            }
+        }
+    }
 
     @PluginMethod
     fun fullScreenAccess(call: PluginCall) {
@@ -76,11 +115,13 @@ class P2PCallPlugin : Plugin() {
         val app = context.applicationContext
         main.post {
             try {
+                val server = call.getString("server")
                 val changed = rings(app).rebind(
-                    update = { RingAction.bind(app, call.getString("server"), call.getString("registration")) },
+                    update = { RingAction.bind(app, server, call.getString("registration"), call.getString("account")) },
                     cancel = { cancelAlert(app) },
                 )
                 if (changed) VoiceHost.onBindingChanged()
+                if (server == null && TelecomRedial.supported) TelecomRedial.run(app) { clear() }
                 call.resolve()
             } catch (_: Exception) {
                 call.reject("Invalid registration")

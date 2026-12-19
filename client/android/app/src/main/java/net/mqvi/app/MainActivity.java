@@ -34,6 +34,10 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // BridgeActivity replays the launch intent during recreation, including after process death.
+        if (savedInstanceState != null && "android.telecom.action.CALL_BACK".equals(getIntent().getAction())) {
+            setIntent(new Intent(this, MainActivity.class));
+        }
         registerPlugin(VoiceCallPlugin.class);
         registerPlugin(NativeVoicePlugin.class);
         registerPlugin(ScreenSharePlugin.class);

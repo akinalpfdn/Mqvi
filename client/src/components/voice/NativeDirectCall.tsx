@@ -87,7 +87,7 @@ export default function NativeDirectCall({ connected, dropped }: { connected: ()
         url: livekitUrl, token, isMuted: isMuted || isDeafened, isDeafened,
         callId: call.id, instanceId: INSTANCE_ID, serverUrl: SERVER_URL,
         isCaller, video: call.call_type === "video",
-        ...(getCapacitorPlatform() === "ios" && accountId && (isCaller || accountId === call.receiver_id) && {
+        ...(accountId && (isCaller || accountId === call.receiver_id) && {
           accountId, peerId: isCaller ? call.receiver_id : call.caller_id,
         }),
         peerName: isCaller ? call.receiver_display_name || call.receiver_username : call.caller_display_name || call.caller_username,

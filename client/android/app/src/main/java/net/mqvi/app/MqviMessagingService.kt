@@ -74,12 +74,12 @@ class MqviMessagingService : MessagingService() {
         val callId = data["call_id"].orEmpty()
         val registration = data["registration_id"]
         val title = data["title"]?.trim()?.take(100)?.takeIf { it.isNotEmpty() } ?: getString(R.string.app_name)
-        val ring = RingAction.read(this, callId, registration, data["ring_key"], title)
+        val video = data["call_type"] == "video"
+        val ring = RingAction.read(this, callId, registration, data["ring_key"], title, data["caller_id"], video)
         val eligible = ring != null && Build.VERSION.SDK_INT >= 26 &&
             checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val silent = MainActivity.isAppForeground
         if (silent && !eligible) return
-        val video = data["call_type"] == "video"
         val window = P2PCallPlugin.rings(this)
         window.post(callId, silent, deadline, valid = {
             SystemClock.elapsedRealtime() < deadline && (registration.isNullOrBlank() || RingAction.isBound(this, registration))

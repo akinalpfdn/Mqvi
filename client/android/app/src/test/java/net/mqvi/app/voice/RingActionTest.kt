@@ -6,6 +6,18 @@ import org.junit.Test
 
 class RingActionTest {
     @Test
+    fun addingAccountToAnOlderRegistrationPreservesTheRingButChangingOwnerCancelsIt() {
+        val url = "https://test.mqvi.net"
+        val old = mapOf("server" to url, "id" to "device")
+        val current = old + ("account" to "me")
+        assertTrue(RingAction.sameOwner(old, url, "device", "me"))
+        assertTrue(RingAction.sameOwner(current, url, "device", "me"))
+        assertFalse(RingAction.sameOwner(current, url, "device", "other"))
+        assertFalse(RingAction.sameOwner(current, url, "new", "me"))
+        assertFalse(RingAction.sameOwner(current, "https://mqvi.net", "device", "me"))
+    }
+
+    @Test
     fun acceptsHttpsRegardlessOfSchemeCase() {
         for (scheme in listOf("https", "Https", "HTTPS", "hTtPs")) {
             assertTrue(scheme, RingAction.isValidServer("$scheme://example.invalid:8443/mqvi"))

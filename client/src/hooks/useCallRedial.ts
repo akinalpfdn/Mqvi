@@ -8,11 +8,12 @@ import { useToastStore } from "../stores/toastStore";
 import { useVoiceStore } from "../stores/voiceStore";
 import { getCapacitorPlatform, SERVER_URL } from "../utils/constants";
 
-/** A CallKit callback is a new outgoing DM. Wait for a confirmed session and a ready socket. */
+/** A CallKit or Telecom callback is a new outgoing DM. Wait for a confirmed session and a ready socket. */
 export function useCallRedial(connected: boolean) {
-  const ios = getCapacitorPlatform() === "ios";
-  const foreground = useAppFocusStore((s) => ios && s.isForeground);
-  const account = useAuthStore((s) => ios && s.isSessionConfirmed ? s.user?.id : undefined);
+  const platform = getCapacitorPlatform();
+  const native = platform === "ios" || platform === "android";
+  const foreground = useAppFocusStore((s) => native && s.isForeground);
+  const account = useAuthStore((s) => native && s.isSessionConfirmed ? s.user?.id : undefined);
 
   useEffect(() => {
     if (!connected || !foreground || !account) return;
@@ -35,9 +36,9 @@ export function useCallRedial(connected: boolean) {
       }
     };
     // Listen before draining the single native slot so launch and resume cannot lose a tap.
-    const drain = () => { void take().catch(() => console.error("[CallKit] Could not read callback")); };
+    const drain = () => { void take().catch(() => console.error("[Redial] Could not read callback")); };
     const listener = P2PCall.addListener("redial", drain);
-    void listener.then(drain).catch(() => console.error("[CallKit] Could not listen for callbacks"));
+    void listener.then(drain).catch(() => console.error("[Redial] Could not listen for callbacks"));
     return () => {
       disposed = true;
       void listener.then((handle) => handle.remove()).catch(() => {});

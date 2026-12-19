@@ -30,10 +30,12 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     data class Owner(
         val callId: String, val instance: String, val server: String, val caller: Boolean,
         val endKey: String?, val interval: Long?, val fromRing: Boolean = false, val peerName: String = "",
+        val redial: CallRecents.Target? = null,
     )
 
     companion object {
         private var singleton: VoiceHost? = null
+        fun busy() = singleton?.let { it.ongoingId != null || it.engine.hasRoom } == true
         fun get(context: Context) = singleton ?: VoiceHost(context.applicationContext).also { singleton = it }
         fun onAnswering(id: String) { singleton?.calls?.answering(id) }
         fun onRingCancelled(id: String) {
@@ -117,7 +119,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
 
     fun ring(ring: RingAction, name: String, video: Boolean, deadline: Long) {
         if (ongoingId != null) return
-        calls?.ring(DirectCalls.Call(ring.id, false, video, name), deadline - SystemClock.elapsedRealtime(),
+        calls?.ring(DirectCalls.Call(ring.id, false, video, name, ring.redial), deadline - SystemClock.elapsedRealtime(),
             answer = { startSystemAnswer(ring, deadline) },
             decline = { decline(ring) })
     }
@@ -213,7 +215,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         engine.disconnect()
         engine.setMicEnabled(!muted)
         engine.setDeafened(deafened)
-        val port = calls?.connect(DirectCalls.Call(dm.callId, dm.caller, video, dm.peerName))
+        val port = calls?.connect(DirectCalls.Call(dm.callId, dm.caller, video, dm.peerName, dm.redial))
         if (owner !== dm) throw CancellationException("Call replaced while registering")
         engine.connect(url, token, !engine.micEnabled || engine.deafened, engine.deafened, passphrase, port)
     }
