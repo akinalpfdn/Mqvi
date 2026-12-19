@@ -167,7 +167,7 @@ type VoiceService interface {
 	GetScreenShareViewerCount(streamerUserID string) int
 	GetScreenShareStats() (streamers int, viewers int)
 	CleanupViewersForStreamer(streamerUserID string)
-	UpdateActivity(userID string)
+	UpdateActivity(userID, app string)
 	StartOrphanCleanup()
 	StartAFKChecker()
 	StartLiveKitReconciliation()

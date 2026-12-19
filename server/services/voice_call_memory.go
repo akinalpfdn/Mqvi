@@ -24,6 +24,9 @@ type callFate struct {
 	joinID string
 	kind   string
 	at     time.Time
+	// A reap is recoverable only for the remainder of the original AFK interval.
+	serverID     string
+	lastActivity time.Time
 }
 
 // voiceCallMemory keeps the fate of a user's past calls and the leave ids seen, so a late or stale
@@ -43,15 +46,19 @@ func newVoiceCallMemory() voiceCallMemory {
 // recordFate remembers what became of call joinID. A call with no join id (a client before
 // ownership) cannot be named again, so there is nothing to keep.
 func (m *voiceCallMemory) recordFate(userID, joinID, kind string, now time.Time) {
-	if joinID == "" {
+	m.remember(userID, callFate{joinID: joinID, kind: kind, at: now})
+}
+
+func (m *voiceCallMemory) remember(userID string, f callFate) {
+	if f.joinID == "" {
 		return
 	}
-	m.forgetFate(userID, joinID)
+	m.forgetFate(userID, f.joinID)
 	kept := m.fates[userID]
 	if len(kept) >= maxCallFates {
 		kept = kept[len(kept)-maxCallFates+1:]
 	}
-	m.fates[userID] = append(kept, callFate{joinID: joinID, kind: kind, at: now})
+	m.fates[userID] = append(kept, f)
 }
 
 // forgetFate drops call joinID's fate: the call is live again.
@@ -70,28 +77,40 @@ func (m *voiceCallMemory) forgetFate(userID, joinID string) {
 }
 
 // fate is what became of call joinID, if remembered.
-func (m *voiceCallMemory) fate(userID, joinID string, now time.Time) (string, bool) {
+func (m *voiceCallMemory) fate(userID, joinID string, now time.Time) (callFate, bool) {
 	if joinID == "" {
-		return "", false
+		return callFate{}, false
 	}
 	for _, f := range m.fates[userID] {
 		if f.joinID == joinID && now.Sub(f.at) < callFateMemory {
-			return f.kind, true
+			return f, true
 		}
 	}
-	return "", false
-}
-
-// wasReplaced reports whether call joinID was taken over by another app.
-func (m *voiceCallMemory) wasReplaced(userID, joinID string, now time.Time) bool {
-	kind, ok := m.fate(userID, joinID, now)
-	return ok && kind == fateReplaced
+	return callFate{}, false
 }
 
 // endedOnPurpose reports whether call joinID ended by a leave or a removal (not a reap).
 func (m *voiceCallMemory) endedOnPurpose(userID, joinID string, now time.Time) bool {
-	kind, ok := m.fate(userID, joinID, now)
-	return ok && (kind == models.VoiceEndLeft || kind == models.VoiceEndRemoved)
+	f, ok := m.fate(userID, joinID, now)
+	return ok && (f.kind == models.VoiceEndLeft || f.kind == models.VoiceEndRemoved)
+}
+
+// startCall restores only this join's clock. A different call taking its place
+// must also retire the old recovery, even if its device wakes after the new call ends.
+func (m *voiceCallMemory) startCall(userID, joinID string, now time.Time) time.Time {
+	activity := now
+	for i, f := range m.fates[userID] {
+		if f.kind != models.VoiceEndReaped || now.Sub(f.at) >= callFateMemory {
+			continue
+		}
+		if f.joinID != joinID {
+			m.fates[userID][i].kind = fateReplaced
+		} else if !f.lastActivity.IsZero() {
+			activity = f.lastActivity
+		}
+	}
+	m.forgetFate(userID, joinID)
+	return activity
 }
 
 // firstSightOfLeave records leaveID and reports whether it is new. An empty id (a client before leave

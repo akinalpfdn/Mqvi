@@ -31,7 +31,8 @@ type UseVoiceActivityReporterParams = {
 
 function isLocalUserSpeaking(): boolean {
   const myId = useAuthStore.getState().user?.id;
-  return !!myId && useVoiceStore.getState().activeSpeakers[myId] === true;
+  const { activeSpeakers, isMuted, isServerMuted } = useVoiceStore.getState();
+  return !!myId && !isMuted && !isServerMuted && activeSpeakers[myId] === true;
 }
 
 /** Desktop only: true when there was input in any app within the last tick. */
@@ -86,16 +87,18 @@ export function useVoiceActivityReporter({ sendWS }: UseVoiceActivityReporterPar
 
       const isStreaming = store.isStreaming;
       const isWatchingAny = Object.keys(store.watchingScreenShares).length > 0;
+      const sampledAt = Date.now();
       const isActive = isStreaming || isWatchingAny || isLocalUserSpeaking() || (await hadSystemInputRecently());
       if (stopped || !isActive) return;
+      // An idle-time IPC response may arrive after sleep or after switching calls.
+      const current = useVoiceStore.getState();
+      if (current.voiceJoinId !== store.voiceJoinId || current.currentVoiceChannelId !== store.currentVoiceChannelId ||
+          Date.now() - sampledAt >= REPORT_INTERVAL) return;
 
       // Force report even if interval hasn't elapsed — these are strong signals
       lastReportRef.current = Date.now();
       sendWS("voice_activity");
     }, REPORT_INTERVAL);
-
-    // Report immediately on voice join
-    reportActivity();
 
     return () => {
       stopped = true;

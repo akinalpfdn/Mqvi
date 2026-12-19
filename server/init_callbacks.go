@@ -216,9 +216,7 @@ func registerHubCallbacks(
 	hub.OnScreenShareWatch(func(viewerUserID, streamerUserID string, watching bool) {
 		voiceService.WatchScreenShare(viewerUserID, streamerUserID, watching)
 	})
-	hub.OnVoiceActivity(func(userID string) {
-		voiceService.UpdateActivity(userID)
-	})
+	hub.OnVoiceActivity(voiceService.UpdateActivity)
 
 	// ─── P2P Call Callbacks ───
 

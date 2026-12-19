@@ -175,7 +175,7 @@ type VoiceDisconnectUserCallback func(disconnecterUserID, targetUserID string)
 type ScreenShareWatchCallback func(viewerUserID, streamerUserID string, watching bool)
 
 // VoiceActivityCallback — client reports activity (mouse/keyboard/VAD/screen share).
-type VoiceActivityCallback func(userID string)
+type VoiceActivityCallback func(userID, app string)
 
 // ─── P2P Call Callback Types ───
 

@@ -68,12 +68,42 @@ type afkEntry struct {
 	channelName string
 	serverID    string
 	serverName  string
+	idleSince   time.Time
+}
+
+// Both /voice/self and a direct WS retry must agree on a reaped call. Check
+// the current server policy only for that call, never on ordinary reconnects.
+// Called with mu held. Releases it for the read, so callers must read state afterwards.
+func (s *voiceService) expireReapedCallLocked(userID, joinID string) {
+	if s.states[userID] != nil || s.afkTimeoutGetter == nil {
+		return
+	}
+	f, ok := s.calls.fate(userID, joinID, time.Now())
+	if !ok || f.kind != models.VoiceEndReaped || f.lastActivity.IsZero() {
+		return
+	}
+
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	server, err := s.afkTimeoutGetter.GetByID(ctx, f.serverID)
+	cancel()
+	s.mu.Lock()
+	if err != nil || server.AFKTimeoutMinutes <= 0 {
+		return // A failed lookup cannot end a call. A later sweep checks it again.
+	}
+	now := time.Now()
+	if now.Sub(f.lastActivity) < time.Duration(server.AFKTimeoutMinutes)*time.Minute {
+		return
+	}
+	if current, ok := s.calls.fate(userID, joinID, now); ok && current == f && s.states[userID] == nil {
+		s.calls.recordFate(userID, joinID, models.VoiceEndRemoved, now)
+	}
 }
 
 // UpdateActivity resets the AFK timer for a user (called on mouse/keyboard/VAD/screen share activity).
-func (s *voiceService) UpdateActivity(userID string) {
+func (s *voiceService) UpdateActivity(userID, app string) {
 	s.mu.Lock()
-	if state, ok := s.states[userID]; ok {
+	if state, ok := s.states[userID]; ok && sameApp(state.OwnerApp, app) {
 		state.LastActivity = time.Now()
 	}
 	s.mu.Unlock()
@@ -394,7 +424,7 @@ func (s *voiceService) StartAFKChecker() {
 }
 
 // sweepAFKUsers finds and kicks users who exceeded their server's AFK timeout.
-// Two-phase: identify AFK users under read lock, then kick outside lock.
+// Snapshot, read policy without the lock, then recheck at the point of removal.
 func (s *voiceService) sweepAFKUsers() {
 	now := time.Now()
 
@@ -463,6 +493,7 @@ func (s *voiceService) sweepAFKUsers() {
 			info := channelInfo[c.channelID]
 			toKick = append(toKick, afkEntry{
 				userID:      c.userID,
+				idleSince:   c.idleSince,
 				channelID:   info.channelID,
 				channelName: info.channelName,
 				serverID:    info.serverID,
@@ -473,18 +504,21 @@ func (s *voiceService) sweepAFKUsers() {
 
 	// Phase 3: kick AFK users
 	for _, entry := range toKick {
-		log.Printf("[voice] AFK kick: user=%s channel=%s server=%s (idle too long)", entry.userID, entry.channelID, entry.serverID)
-
-		// Only from the channel that was idle: a user who moved since joined somewhere new, and that
-		// join reset their activity. The notice is queued just before the leave.
-		s.leaveWhere(entry.userID, models.VoiceEndRemoved, inVoiceChannel(entry.channelID), &ws.Event{
+		// The lookup may have overlapped a ping, a stream start or a new call
+		// in the very same channel. Check before queuing even the AFK notice.
+		stillIdle := func(st *models.VoiceState) bool {
+			return st.ChannelID == entry.channelID && !st.IsStreaming && st.LastActivity.Equal(entry.idleSince)
+		}
+		if s.leaveWhere(entry.userID, models.VoiceEndRemoved, stillIdle, &ws.Event{
 			Op: ws.OpVoiceAFKKick,
 			Data: ws.VoiceAFKKickData{
 				ChannelID:   entry.channelID,
 				ChannelName: entry.channelName,
 				ServerName:  entry.serverName,
 			},
-		}, nil)
+		}, nil) {
+			log.Printf("[voice] AFK kick: user=%s channel=%s server=%s (idle too long)", entry.userID, entry.channelID, entry.serverID)
+		}
 	}
 }
 

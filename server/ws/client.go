@@ -432,7 +432,7 @@ func (c *Client) handleVoiceLeave(event Event) {
 
 func (c *Client) handleVoiceActivity() {
 	if c.hub.onVoiceActivity != nil {
-		c.hub.onVoiceActivity(c.userID)
+		c.hub.onVoiceActivity(c.userID, c.voiceApp)
 	}
 }
 

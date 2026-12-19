@@ -57,6 +57,18 @@ func TestVoiceJoin_SaysWhichAppSentItAndWhy(t *testing.T) {
 	}
 }
 
+func TestVoiceActivity_UsesTheSocketsVoiceOwner(t *testing.T) {
+	h := newHub()
+	var user, app string
+	h.OnVoiceActivity(func(u, a string) { user, app = u, a })
+	c := join(h, "u1", nil, nil)
+	c.hub, c.voiceApp = h, "phone"
+	c.handleVoiceActivity()
+	if user != "u1" || app != "phone" {
+		t.Fatalf("activity reported by %q on %q", user, app)
+	}
+}
+
 func TestVoiceLeave_SaysWhichAppAndCall(t *testing.T) {
 	cases := []struct {
 		name        string
