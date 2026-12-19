@@ -21,6 +21,7 @@ const { endCall, setMuted, getVoipToken, addListener, nativeListeners } = vi.hoi
 });
 
 vi.mock("../native/callNotifications", () => ({
+  decideAndroidRing: vi.fn(),
   P2PCall: { endCall, setMuted, getVoipToken, addListener },
   dismissIncomingCallUI: vi.fn(),
 }));

@@ -29,15 +29,15 @@ import net.mqvi.app.voice.VoiceHost
  *
  * The call notification is posted directly (no foreground service — starting a FGS from
  * a background FCM throws on Android 12+ and dropped the notification entirely). The
- * ringtone loops via FLAG_INSISTENT until the user taps/dismisses it or it times out at
- * ~50s (the server's ring window is 60s). The channel uses the ringtone sound + a long
+ * ringtone loops via FLAG_INSISTENT until the user taps/dismisses it or the remaining
+ * ring window expires. The channel uses the ringtone sound + a long
  * vibration pattern so it rings like a call, not a one-shot message beep.
  */
 class MqviMessagingService : MessagingService() {
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         if (remoteMessage.data["type"] == "call") {
-            showIncomingCall(remoteMessage.data, remoteMessage.sentTime)
+            showIncomingCall(remoteMessage.data)
             return // handled natively — don't let Capacitor fire pushNotificationReceived
         }
         if (remoteMessage.data["type"] == "call_cancel") {
@@ -69,22 +69,26 @@ class MqviMessagingService : MessagingService() {
         }
     }
 
-    private fun showIncomingCall(data: Map<String, String>, sentAt: Long) {
-        val timeout = RingWindow.remaining(sentAt, System.currentTimeMillis())
-        if (timeout == 0L) return
+    private fun showIncomingCall(data: Map<String, String>) {
+        val deadline = RingWindow.deadline(SystemClock.elapsedRealtime())
         val callId = data["call_id"].orEmpty()
-        val ring = RingAction.read(this, callId, data["registration_id"], data["ring_key"])
+        val registration = data["registration_id"]
+        val title = data["title"]?.trim()?.take(100)?.takeIf { it.isNotEmpty() } ?: getString(R.string.app_name)
+        val ring = RingAction.read(this, callId, registration, data["ring_key"], title)
         val eligible = ring != null && Build.VERSION.SDK_INT >= 26 &&
             checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val silent = MainActivity.isAppForeground
         if (silent && !eligible) return
-        val title = data["title"]?.trim()?.take(100)?.takeIf { it.isNotEmpty() } ?: getString(R.string.app_name)
         val video = data["call_type"] == "video"
-        val deadline = SystemClock.elapsedRealtime() + timeout
         val window = P2PCallPlugin.rings(this)
-        window.post(callId, silent) {
-            val notification = buildIncomingCall(callId, title, data["body"].orEmpty(), video, timeout, ring, eligible, silent)
-            getSystemService(NotificationManager::class.java).notify(CALL_NOTIFICATION_ID, notification)
+        window.post(callId, silent, deadline, valid = {
+            SystemClock.elapsedRealtime() < deadline && (registration.isNullOrBlank() || RingAction.isBound(this, registration))
+        }) {
+            val posted = RingWindow.alert(eligible, silent) { callStyle ->
+                val notification = buildIncomingCall(callId, title, data["body"].orEmpty(), video, deadline, ring, callStyle, silent)
+                getSystemService(NotificationManager::class.java).notify(CALL_NOTIFICATION_ID, notification)
+            }
+            if (!posted) android.util.Log.w("MqviTelecom", "Incoming notification refused")
             if (eligible && ring != null) {
                 val app = applicationContext
                 Handler(Looper.getMainLooper()).post {
@@ -95,7 +99,7 @@ class MqviMessagingService : MessagingService() {
     }
 
     private fun buildIncomingCall(callId: String, title: String, body: String, isVideo: Boolean,
-                                  timeout: Long, ring: RingAction?, eligible: Boolean, silent: Boolean): Notification {
+                                  deadline: Long, ring: RingAction?, callStyle: Boolean, silent: Boolean): Notification {
         ensureCallChannel()
 
         val open = Intent(this, MainActivity::class.java).apply {
@@ -117,9 +121,13 @@ class MqviMessagingService : MessagingService() {
             .setOngoing(true)
             .setAutoCancel(true)
             .setContentIntent(pi)
-            .addExtras(android.os.Bundle().apply { putString("call_id", callId) })
+            .addExtras(android.os.Bundle().apply {
+                putString("call_id", callId)
+                putLong("deadline", deadline)
+            })
             .apply {
-                if (ring != null && eligible) {
+                if (silent) setSilent(true)
+                if (ring != null && callStyle) {
                     val caller = Person.Builder().setName(title).setImportant(true).build()
                     setStyle(NotificationCompat.CallStyle.forIncomingCall(
                         caller, ring.intent(this@MqviMessagingService, false),
@@ -128,9 +136,7 @@ class MqviMessagingService : MessagingService() {
                     addPerson(caller)
                     // Android chooses full screen or heads-up based on lock state and
                     // special access. This intent only displays the invitation.
-                    if (silent) setSilent(true)
-                    else setFullScreenIntent(ring.incoming(this@MqviMessagingService, title, isVideo,
-                        SystemClock.elapsedRealtime() + timeout), true)
+                    setFullScreenIntent(ring.incoming(this@MqviMessagingService, isVideo, deadline), true)
                 } else if (ring != null) {
                     val content = incomingCallView(title, body, ring, isVideo)
                     setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -139,8 +145,7 @@ class MqviMessagingService : MessagingService() {
                     setCustomBigContentView(content)
                 }
             }
-            // Auto-stop the ring around the server's 60s ring window.
-            .setTimeoutAfter(timeout)
+            .setTimeoutAfter((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
             .build()
         // Loop the ringtone until the user taps/dismisses (or the timeout cancels it).
         if (!silent) notification.flags = notification.flags or Notification.FLAG_INSISTENT

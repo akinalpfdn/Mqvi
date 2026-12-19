@@ -356,6 +356,31 @@ func opsPushService(cfg config.PushConfig) (PushNotifier, *recordingFCM, *counti
 	return s, fcm, repo
 }
 
+func TestNotifyCall_OnlyTheRingExpiresWithTheRingingWindow(t *testing.T) {
+	s, fcm, _ := opsPushService(testPushConfig(0))
+	s.NotifyCall("rcv", "Alice", models.P2PCallTypeVoice, "call1", "alice", nil)
+	for _, kind := range []string{"call", "call_cancel"} {
+		select {
+		case <-fcm.sent:
+		case <-time.After(time.Second):
+			t.Fatalf("missing %s", kind)
+		}
+		messages := fcm.dataMessages()
+		last := messages[len(messages)-1]
+		if last.Data["type"] != kind {
+			t.Fatalf("expected %s, got %s", kind, last.Data["type"])
+		}
+		if kind == "call" {
+			if last.TTL == nil || *last.TTL != ringingTimeout {
+				t.Fatalf("unexpected ring lifetime %v", last.TTL)
+			}
+			s.NotifyCallCancel("rcv", "call1", "")
+		} else if last.TTL != nil {
+			t.Error("late cancellations must still be delivered")
+		}
+	}
+}
+
 // A retraction for a conversation that was never notified is pure noise — and it is most of the
 // traffic, because most reads happen on a conversation the phone was never told about. That noise
 // is what overflows FCM's 100-message queue for an offline device and takes the queued CALL

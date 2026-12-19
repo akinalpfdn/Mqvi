@@ -3,12 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DMChannelWithUser, User } from "../types";
 
 const push = vi.hoisted(() => ({
-  addListener: vi.fn(), requestPermissions: vi.fn(), register: vi.fn(), createChannel: vi.fn(),
+  ios: false, addListener: vi.fn(), requestPermissions: vi.fn(), register: vi.fn(), createChannel: vi.fn(),
 }));
 vi.mock("@capacitor/push-notifications", () => ({ PushNotifications: push }));
 vi.mock("../utils/constants", async (load) => ({
   ...await load<typeof import("../utils/constants")>(),
-  isCapacitor: () => true, getCapacitorPlatform: () => "android",
+  isCapacitor: () => true, getCapacitorPlatform: () => push.ios ? "ios" : "android",
 }));
 vi.mock("../utils/pushToken", () => ({ syncPushToken: vi.fn() }));
 
@@ -32,6 +32,7 @@ function active() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  push.ios = false;
   push.addListener.mockResolvedValue({ remove: vi.fn() });
   push.requestPermissions.mockResolvedValue({ receive: "granted" });
   useAuthStore.setState({ user: { id: "alice" } as User, isSessionConfirmed: true });
@@ -119,4 +120,12 @@ describe("notification navigation", () => {
     await waitFor(() => expect(push.requestPermissions).toHaveBeenCalledOnce());
     expect(push.register).not.toHaveBeenCalled();
   });
+});
+
+it("allows CallKit preparation after iOS alert permission is denied", async () => {
+  push.ios = true;
+  push.requestPermissions.mockResolvedValue({ receive: "denied" });
+  const { result } = renderHook(usePushNotifications);
+  await waitFor(() => expect(result.current).toBe(true));
+  expect(push.register).not.toHaveBeenCalled();
 });

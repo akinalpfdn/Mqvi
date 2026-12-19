@@ -13,7 +13,7 @@ import {
   type ShortcutBinding,
 } from "../../stores/slices/voiceSettingsSlice";
 import NativeAudioDevices from "../layout/NativeAudioDevices";
-import { FullScreenCallSetting } from "../p2p/FullScreenCalls";
+import { CallAccessSetting } from "../p2p/CallAccessSetting";
 import { usesNativeVoice } from "../../utils/nativePlugins";
 import { getCapacitorPlatform, isElectron } from "../../utils/constants";
 import { micDeviceConstraint } from "../../utils/savedAudioDevice";
@@ -629,7 +629,7 @@ function VoiceSettings() {
         </div>
       </div>
 
-      {getCapacitorPlatform() === "android" && <FullScreenCallSetting />}
+      {(getCapacitorPlatform() === "android" || getCapacitorPlatform() === "ios") && <CallAccessSetting />}
 
       {/* ─── Notification Volume ─── */}
       <div className="vs-section">

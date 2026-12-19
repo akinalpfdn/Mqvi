@@ -34,9 +34,9 @@ async function ensureChannels(): Promise<void> {
   });
 }
 
-/** Returns true when the signed-in Android user can receive notifications. */
+/** Wait for the alert prompt to settle. PushKit calls are independent of alert permission. */
 export function usePushNotifications(): boolean {
-  const [grantedFor, setGrantedFor] = useState<string>();
+  const [readyFor, setReadyFor] = useState<string>();
   // The plugin retains the launch action until a listener attaches. Wait for /me
   // so an offline shell cannot authorize a notification for a previous account.
   const owner = useAuthStore((s) => s.isSessionConfirmed ? s.user?.id : undefined);
@@ -102,20 +102,25 @@ export function usePushNotifications(): boolean {
       ]);
       if (!current()) return;
       const perm = await PushNotifications.requestPermissions();
-      if (!current() || perm.receive !== "granted") return;
-      if (getCapacitorPlatform() === "android") setGrantedFor(owner);
+      if (!current()) return;
+      if (getCapacitorPlatform() === "ios" || perm.receive === "granted") setReadyFor(owner);
+      if (perm.receive !== "granted") return;
       await ensureChannels();
       if (current()) await PushNotifications.register();
     }
 
-    void setup().catch(() => { if (current()) reportMedia("voice.push.setup_failed"); });
+    void setup().catch(() => {
+      if (!current()) return;
+      if (getCapacitorPlatform() === "ios") setReadyFor(owner);
+      reportMedia("voice.push.setup_failed");
+    });
 
     return () => {
       cancelled = true;
-      setGrantedFor(undefined);
+      setReadyFor(undefined);
       stopWaiting?.();
       handles.forEach((h) => void h.remove());
     };
   }, [owner]);
-  return !!owner && owner === grantedFor;
+  return !!owner && owner === readyFor;
 }

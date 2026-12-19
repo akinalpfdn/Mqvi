@@ -8,12 +8,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import net.mqvi.app.voice.RingAction
 import net.mqvi.app.voice.RingWindow
 import net.mqvi.app.voice.VoiceHost
 
@@ -71,11 +73,18 @@ class P2PCallPlugin : Plugin() {
 
     @PluginMethod
     fun bindRing(call: PluginCall) {
-        try {
-            net.mqvi.app.voice.RingAction.bind(context, call.getString("server"), call.getString("registration"))
-            call.resolve()
-        } catch (_: Exception) {
-            call.reject("Invalid registration")
+        val app = context.applicationContext
+        main.post {
+            try {
+                val changed = rings(app).rebind(
+                    update = { RingAction.bind(app, call.getString("server"), call.getString("registration")) },
+                    cancel = { cancelAlert(app) },
+                )
+                if (changed) VoiceHost.onBindingChanged()
+                call.resolve()
+            } catch (_: Exception) {
+                call.reject("Invalid registration")
+            }
         }
     }
 
@@ -88,7 +97,8 @@ class P2PCallPlugin : Plugin() {
             window?.let { return it }
             val posted = context.getSystemService(NotificationManager::class.java)
                 .activeNotifications.firstOrNull { it.tag == null && it.id == MqviMessagingService.CALL_NOTIFICATION_ID }
-            return RingWindow(posted?.notification?.extras?.getString("call_id")).also { window = it }
+            val extras = posted?.notification?.extras
+            return RingWindow(extras?.getString("call_id"), extras?.getLong("deadline") ?: 0L).also { window = it }
         }
 
         private fun cancelAlert(context: Context) {
@@ -96,7 +106,10 @@ class P2PCallPlugin : Plugin() {
         }
 
         fun takeNotification(context: Context, id: String): Boolean =
-            rings(context).take(id) { cancelAlert(context) }
+            rings(context).take(id, SystemClock.elapsedRealtime()) { cancelAlert(context) }
+
+        fun declineNotification(context: Context, id: String): Boolean =
+            rings(context).decline(id) { cancelAlert(context) }
 
         fun answerNotification(context: Context, id: String) {
             rings(context).close(id) { cancelAlert(context) }

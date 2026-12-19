@@ -27,7 +27,7 @@ import java.util.function.Consumer
 internal class VoiceHost private constructor(private val app: Context) : VoiceEngine.Listener {
     data class Owner(
         val callId: String, val instance: String, val server: String, val caller: Boolean,
-        val endKey: String?, val interval: Long?, val fromRing: Boolean = false,
+        val endKey: String?, val interval: Long?, val fromRing: Boolean = false, val peerName: String = "",
     )
 
     companion object {
@@ -37,6 +37,12 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         fun onRingCancelled(id: String) {
             val host = singleton ?: return
             host.calls?.cancelRing(id, pageOnly = host.ongoingId != id)
+        }
+
+        fun onBindingChanged() {
+            val host = singleton ?: return
+            host.calls?.clearInvitation()
+            (host.systemRing ?: host.answering)?.let { host.end(it.id) }
         }
     }
 
@@ -48,11 +54,19 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     )
     val engine = VoiceEngine(app, this, scope, routes)
     private val calls = if (Build.VERSION.SDK_INT >= 26) {
-        DirectCalls(scope, AndroidTelecom(app), ::systemEnded) { id, held, muted ->
-            if (owner?.callId == id) engine.systemAudio(held, muted)
+        DirectCalls(scope, AndroidTelecom(app), ::systemEnded) { id, muted ->
+            if (owner?.callId == id) {
+                engine.setSystemMuted(muted)
+                page?.onSystemMute(id, muted)
+            }
         }
     } else null
     private val keepAlive = CallKeepAlive(scope)
+
+    fun replayMute() {
+        owner?.let { calls?.replayMute(it.callId) }
+    }
+
     private val hangups = PendingHangups(app, scope)
     private val feeds = mutableMapOf<String, VideoTrack>()
     private val shares = mutableMapOf<String, VideoTrack>()
@@ -71,14 +85,16 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
 
     fun ring(ring: RingAction, name: String, video: Boolean, deadline: Long) {
         if (ongoingId != null) return
-        val window = P2PCallPlugin.rings(app)
         calls?.ring(DirectCalls.Call(ring.id, false, video, name), deadline - SystemClock.elapsedRealtime(),
             answer = { startSystemAnswer(ring, deadline) },
-            decline = {
-                if (window.current.value == ring.id && SystemClock.elapsedRealtime() < deadline) {
-                    app.sendBroadcast(ring.decline(app))
-                }
-            })
+            decline = { decline(ring) })
+    }
+
+    private fun decline(ring: RingAction) {
+        // The receiver claims the notification once and keeps the process alive for HTTP.
+        if (P2PCallPlugin.rings(app).current.value == ring.id) {
+            app.sendBroadcast(ring.decline(app))
+        }
     }
 
     private fun startSystemAnswer(ring: RingAction, deadline: Long): Boolean {
@@ -114,9 +130,12 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         if (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) Log.d("MqviTelecom", step)
     }
 
-    private fun systemEnded(id: String) {
+    private fun systemEnded(id: String, local: Boolean) {
         if (ongoingId == id) {
-            if (systemRing?.id == id) P2PCallPlugin.cancelCallNotification(app, id)
+            // Until the service consumes the invitation, the server is still ringing.
+            systemRing?.takeIf { it.id == id }?.let {
+                if (local) decline(it) else P2PCallPlugin.cancelCallNotification(app, id)
+            }
             end(id)
         } else page?.callEnded(id) // Page answer waiting for the socket or room token.
     }
@@ -145,6 +164,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         answering = null
         owner = next
         page?.onCallOwner(next)
+        if (next != null) replayMute()
         val key = next?.endKey
         val ms = next?.interval
         if (next != null && !key.isNullOrBlank() && ms != null && ms >= 1000L) {
@@ -156,12 +176,12 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     /** Both a page join and a notification answer arrive here after server approval.
      * Drop the previous room's audio handler before handing routing to Telecom. */
     suspend fun connectDirect(dm: Owner, url: String, token: String, muted: Boolean, deafened: Boolean,
-                              video: Boolean, name: String, passphrase: String? = null) {
+                              video: Boolean, passphrase: String? = null) {
         if (owner !== dm) throw CancellationException("Call replaced")
         engine.disconnect()
         engine.setMicEnabled(!muted)
         engine.setDeafened(deafened)
-        val port = calls?.connect(DirectCalls.Call(dm.callId, dm.caller, video, name))
+        val port = calls?.connect(DirectCalls.Call(dm.callId, dm.caller, video, dm.peerName))
         if (owner !== dm) throw CancellationException("Call replaced while registering")
         engine.connect(url, token, !engine.micEnabled || engine.deafened, engine.deafened, passphrase, port)
     }
@@ -184,7 +204,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         val stop = current.endKey?.let { VoiceCallService.captureStop() }
         claim(null)
         engine.disconnect()
-        engine.systemAudio(held = false, muted = false)
+        engine.setSystemMuted(false)
         val recording = report(current)
         if (recording == null || stop == null) stopService()
         else scope.launch {
@@ -198,7 +218,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         val dm = owner
         claim(null)
         engine.disconnect()
-        engine.systemAudio(held = false, muted = false)
+        engine.setSystemMuted(false)
         if (dm != null) stopService()
     }
 
@@ -239,7 +259,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
             try {
                 engine.moveKey = null
                 engine.setWatchedScreenShares(emptySet())
-                connectDirect(accepted, result.url, result.token, muted || deafened, deafened, video, "")
+                connectDirect(accepted, result.url, result.token, muted || deafened, deafened, video)
                 trace("room connected")
                 if (owner === accepted && startingCamera) {
                     RoomCameras.startForAnswer(engine.cameras.state, hasCameraPermission()) { generation ->
@@ -264,6 +284,8 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     }
 
     val ongoingId get() = systemRing?.id ?: answering?.id ?: owner?.callId
+    val peerName get() = (systemRing?.peerName ?: answering?.peerName ?: owner?.peerName).orEmpty()
+        .ifBlank { app.getString(net.mqvi.app.R.string.app_name) }
 
     private fun stopService() {
         app.stopService(Intent(app, VoiceCallService::class.java))

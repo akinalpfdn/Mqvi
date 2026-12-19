@@ -1,4 +1,10 @@
 {
+  "callMicTitle": "Answer from your lock screen",
+  "callMicDescription": "Mqvi needs microphone access so the other person can hear you when you answer a call while your phone is locked.",
+  "callMicDenied": "To answer calls from your lock screen, turn on microphone access for Mqvi in Settings.",
+  "callMicSettings": "Open Settings",
+  "callMicContinue": "Continue",
+  "callMicError": "Check microphone access in Settings → Mqvi.",
   "appPreferences": "App preferences",
   "management": "Management",
   "supportHeading": "Support",

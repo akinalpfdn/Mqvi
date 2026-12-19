@@ -3024,6 +3024,7 @@ dialog.desktop-update {
 .voice-connection-text.warning { color:var(--primary); }
 .voice-connection-text.error { color:var(--red); }
 .voice-connection-text.muted { color:var(--t2); }
+.system-call-status { flex-shrink:0;flex-wrap:wrap;background:var(--glass-bg);color:var(--t0);text-align:center; }
 
 /* ═══════════════════════════════════════
    SCREEN SHARE

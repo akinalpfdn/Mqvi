@@ -97,14 +97,9 @@ internal class VoiceEngine(
     private var room: Room? = null
     private var roomEvents: Job? = null
     private var isDeafened = false
-    private var systemHeld = false
 
-    fun systemAudio(held: Boolean, muted: Boolean) {
-        mic.block(held || muted)
-        if (held == systemHeld) return
-        systemHeld = held
-        room?.remoteParticipants?.values?.forEach { applyGains(it) }
-    }
+    fun setSystemMuted(muted: Boolean) = mic.block(muted)
+
     // The page's mic switch. A server mute takes the publish permission away; when it comes back the
     // mic is turned on again from it, as the web does on ParticipantPermissionsChanged.
     private val mic = SerialMic(scope) { e ->
@@ -168,7 +163,7 @@ internal class VoiceEngine(
                              e2eePassphrase: String?, telecom: AudioRoute.Port? = null) {
         // Ownership is dropped first, so the old room's disconnect is not reported as a drop.
         releaseRoom()
-        if (telecom == null) systemAudio(held = false, muted = false)
+        if (telecom == null) setSystemMuted(false)
         // The mic chain (input volume, noise reduction, sensitivity gate) runs after WebRTC's own
         // processing, in every room this engine makes.
         // The key provider is native WebRTC: the library must be loaded before it is built.
@@ -612,7 +607,6 @@ internal class VoiceEngine(
     private fun applyGain(publication: TrackPublication, participant: RemoteParticipant) {
         val identity = participant.identity?.value ?: return
         val track = publication.track as? RemoteAudioTrack ?: return
-        if (systemHeld) return track.setVolume(0.0)
         when (publication.source) {
             Track.Source.MICROPHONE -> track.setVolume(if (serverDeafened) 0.0 else microphoneGains[identity] ?: fallbackGain)
             Track.Source.SCREEN_SHARE_AUDIO -> track.setVolume(if (serverDeafened) 0.0 else screenShareGains[identity] ?: fallbackGain)

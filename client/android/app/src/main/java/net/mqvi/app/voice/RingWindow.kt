@@ -6,20 +6,22 @@ import kotlinx.coroutines.flow.asStateFlow
 /** FCM, the foreground page and notification buttons share one notification slot.
  * Serialize the actual post/cancel with its owner. The system notification can
  * outlive the process, so recover its id on the first access. */
-internal class RingWindow(restored: String? = null) {
+internal class RingWindow(restored: String? = null, private var deadline: Long = Long.MAX_VALUE) {
     private val owner = MutableStateFlow(restored)
     val current = owner.asStateFlow()
     private val closed = linkedSetOf<String>()
     private var silent = false
 
     @Synchronized
-    fun post(id: String, silent: Boolean = false, notify: () -> Unit) {
-        if (id.isBlank() || id == owner.value || id in closed) return
+    fun post(id: String, silent: Boolean = false, deadline: Long = Long.MAX_VALUE,
+             valid: () -> Boolean = { true }, notify: () -> Unit) {
+        if (id.isBlank() || id == owner.value || id in closed || !valid()) return
         val previous = owner.value
         owner.value = id
         try {
             notify()
             this.silent = silent
+            this.deadline = deadline
         } catch (e: RuntimeException) {
             owner.value = previous
             throw e
@@ -27,11 +29,27 @@ internal class RingWindow(restored: String? = null) {
         previous?.let(::remember)
     }
 
+    /** Serialize revocation with FCM's last registration check and notification post. */
     @Synchronized
-    fun take(id: String, action: () -> Unit): Boolean {
+    fun rebind(update: () -> Boolean, cancel: () -> Unit): Boolean {
+        if (!update()) return false
+        owner.value?.let { close(it, cancel) }
+        return true
+    }
+
+    @Synchronized
+    fun take(id: String, now: Long, action: () -> Unit): Boolean {
         if (owner.value != id) return false
-        action()
-        close(id) {}
+        val live = now < deadline
+        close(id, action)
+        return live
+    }
+
+    // The server arbitrates a late decline. A different or consumed slot still cannot be used.
+    @Synchronized
+    fun decline(id: String, cancel: () -> Unit): Boolean {
+        if (owner.value != id) return false
+        close(id, cancel)
         return true
     }
 
@@ -60,9 +78,23 @@ internal class RingWindow(restored: String? = null) {
     }
 
     companion object {
-        const val TIMEOUT = 50_000L
+        // Keep in sync with ringingTimeout in server/services/p2p_call_service.go.
+        const val TIMEOUT = 35_000L
 
-        fun remaining(sentAt: Long, now: Long): Long =
-            if (sentAt <= 0) TIMEOUT else TIMEOUT - (now - sentAt).coerceIn(0L, TIMEOUT)
+        // FCM bounds delivery. Never compare its timestamp with the user's wall clock.
+        fun deadline(elapsed: Long) = elapsed + TIMEOUT
+
+        // Android rejects a CallStyle without a full-screen intent or a foreground service.
+        fun alert(eligible: Boolean, silent: Boolean, post: (Boolean) -> Unit): Boolean {
+            fun attempt(callStyle: Boolean) = try {
+                post(callStyle)
+                true
+            } catch (_: IllegalArgumentException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+            return (eligible && !silent && attempt(true)) || attempt(false)
+        }
     }
 }

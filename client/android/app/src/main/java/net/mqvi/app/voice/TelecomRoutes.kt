@@ -17,7 +17,8 @@ internal class TelecomRoutes(
     private val manager: AudioManager,
     private val control: CallControlScope,
     private val scope: CoroutineScope,
-) : AudioRoute.Port {
+) : AudioRoute.CallPort {
+    override var followSystem = false
     private var available = emptyList<CallEndpointCompat>()
     private var current: CallEndpointCompat? = null
     private var changed: (() -> Unit)? = null

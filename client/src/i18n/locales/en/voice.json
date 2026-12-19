@@ -81,6 +81,8 @@
   "serverUndeafen": "Server Undeafen",
   "localMuted": "Locally Muted",
   "serverMuted": "Server Muted",
+  "systemMuted": "Muted by Android",
+  "systemMuteHint": "Microphone muted. Unmute it from your device’s call controls.",
   "serverDeafened": "Server Deafened",
   "micVolume": "Input Volume",
   "noiseReduction": "Noise Reduction",

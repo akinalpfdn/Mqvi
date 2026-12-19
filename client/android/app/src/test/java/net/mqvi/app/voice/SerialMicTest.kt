@@ -43,7 +43,7 @@ class SerialMicTest {
     }
 
     @Test
-    fun `system hold gates a rejoin and never undoes a local mute`() = runTest {
+    fun `system mute gates a rejoin and never undoes a local mute`() = runTest {
         val mic = SerialMic(this) {}
         val room = FakeMic()
         mic.set(true)

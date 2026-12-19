@@ -26,6 +26,12 @@ export type CallKitEndReason =
   | "failed";
 
 export interface P2PCallPlugin {
+  addListener(eventName: "redial", listener: () => void): Promise<PluginListenerHandle>;
+  takeRedial(options: { account: string; server: string }): Promise<
+    { status?: "unavailable" | "microphone" } | { status: "ready"; peer: string; video: boolean }
+  >;
+  microphoneAccess(options?: { request: boolean }): Promise<{ status: "granted" | "prompt" | "denied" }>;
+  openMicrophoneSettings(): Promise<void>;
   bindRing(options: { server?: string; registration?: string; account?: string }): Promise<void>;
   takeMediaReports(options: { account: string; server: string }): Promise<{
     reports: { event: string; code: number; occurred_at: number }[];

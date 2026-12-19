@@ -13,7 +13,8 @@ class DirectCallsTest {
     private val dm = DirectCalls.Call("one", caller = false, video = true, name = "A")
     private val next = DirectCalls.Call("two", caller = true, video = false, name = "B")
     private val ends = mutableListOf<String>()
-    private val audio = mutableListOf<Triple<String, Boolean, Boolean>>()
+    private val localEnds = mutableListOf<String>()
+    private val audio = mutableListOf<Pair<String, Boolean>>()
     private val platform = Platform()
 
     private class Platform : DirectCalls.Platform {
@@ -32,7 +33,8 @@ class DirectCallsTest {
         val activation = CompletableDeferred<Boolean>()
         var activations = 0
         var disconnects = 0
-        override val routes = object : AudioRoute.Port {
+        override val routes = object : AudioRoute.CallPort {
+            override var followSystem = false
             override fun start(refresh: () -> Unit) {}
             override fun read() = AudioRoute.Reading(emptyList(), null)
             override fun prefer(kind: AudioRoute.Kind?, retry: Boolean) {}
@@ -50,8 +52,11 @@ class DirectCallsTest {
         }
     }
 
-    private fun calls(scope: kotlinx.coroutines.CoroutineScope) = DirectCalls(scope, platform, ends::add) {
-        id, held, muted -> audio += Triple(id, held, muted)
+    private fun calls(scope: kotlinx.coroutines.CoroutineScope) = DirectCalls(scope, platform, { id, local ->
+        ends += id
+        if (local) localEnds += id
+    }) {
+        id, muted -> audio += id to muted
     }
 
     @Test fun headsetAnswerWaitsForApprovalAndReusesRingingControl() = runTest {
@@ -61,7 +66,7 @@ class DirectCallsTest {
         runCurrent()
         val s = platform.sessions.single()
         s.events.ready(s)
-        s.events.audio(false, true)
+        s.events.mute(true)
         runCurrent()
         assertTrue(s.events.answer())
         assertTrue(s.events.answer())
@@ -74,9 +79,10 @@ class DirectCallsTest {
         val approved = async { calls.connect(dm.copy(video = false)) }
         runCurrent()
         assertEquals(1, s.activations)
-        assertEquals(listOf(Triple(dm.id, false, true)), audio)
+        assertEquals(listOf(dm.id to true), audio)
         s.activation.complete(true)
         assertSame(s.routes, approved.await())
+        assertTrue(s.routes.followSystem)
         assertEquals(1, platform.sessions.size)
         s.events.disconnected()
         s.done.complete(Unit)
@@ -94,6 +100,7 @@ class DirectCallsTest {
         s.events.ready(s)
         s.activation.complete(true)
         assertSame(s.routes, approved.await())
+        assertFalse(s.routes.followSystem)
         advanceTimeBy(31000)
         assertTrue(ends.isEmpty())
         calls.end(dm.id)
@@ -105,6 +112,8 @@ class DirectCallsTest {
         calls.ring(dm, 5000, { false }, { declines++ })
         runCurrent()
         val first = platform.sessions.single()
+        first.events.ready(first)
+        first.events.mute(true)
         first.events.disconnected()
         first.events.disconnected()
         first.done.complete(Unit)
@@ -112,12 +121,16 @@ class DirectCallsTest {
         runCurrent()
         val second = platform.sessions.last()
         second.events.ready(second)
+        second.events.mute(true)
         calls.cancelRing("new")
         assertFalse(second.events.answer())
         second.events.disconnected()
         runCurrent()
         assertEquals(1, declines)
         assertEquals(1, second.disconnects)
+        // A ringing DM cannot activate its audio or silence an existing channel.
+        assertEquals(0, first.activations + second.activations)
+        assertTrue(audio.isEmpty())
         assertTrue(ends.isEmpty())
     }
 
@@ -128,11 +141,53 @@ class DirectCallsTest {
         val s = platform.sessions.single()
         assertTrue(s.events.answer())
         s.events.disconnected()
+        s.events.disconnected()
         s.events.ready(s)
         runCurrent()
         assertEquals(0, s.activations)
         assertEquals(1, s.disconnects)
         assertEquals(listOf(dm.id), ends)
+        assertEquals(listOf(dm.id), localEnds)
+    }
+
+    @Test fun remoteDisconnectAndServiceTimeoutAreNotLocalHangups() = runTest {
+        val calls = calls(this)
+        for (id in listOf("remote", "timeout")) {
+            calls.ring(dm.copy(id = id), 5000, { true }, { fail() })
+            runCurrent()
+            val s = platform.sessions.last()
+            s.events.ready(s)
+            assertTrue(s.events.answer())
+            if (id == "remote") s.events.disconnected(reject = false)
+            advanceTimeBy(31000)
+            s.done.complete(Unit)
+        }
+        assertEquals(listOf("remote", "timeout"), ends)
+        assertTrue(localEnds.isEmpty())
+    }
+
+    @Test fun bindingRevocationRetiresInvitationsButPreservesAnApprovedRoom() = runTest {
+        val calls = calls(this)
+        for (id in listOf("ring", "answer")) {
+            calls.ring(dm.copy(id = id), 5000, { true }, { fail("declined on other devices") })
+            runCurrent()
+            val s = platform.sessions.last()
+            if (id == "answer") assertTrue(s.events.answer())
+            calls.clearInvitation()
+            assertFalse(s.events.answer())
+            s.events.ready(s)
+            runCurrent()
+            assertEquals(1, s.disconnects)
+        }
+        val approved = async { calls.connect(dm) }
+        runCurrent()
+        val s = platform.sessions.last()
+        calls.clearInvitation()
+        s.events.ready(s)
+        s.activation.complete(true)
+        assertSame(s.routes, approved.await())
+        assertTrue(ends.isEmpty())
+        calls.end(dm.id)
     }
 
     @Test fun otherDeviceWinningDuringPageAnswerReleasesTelecomWithoutHangingUp() = runTest {
@@ -142,7 +197,14 @@ class DirectCallsTest {
         val s = platform.sessions.single()
         s.events.ready(s)
         calls.answering(dm.id)
+        calls.cancelRing("stale", pageOnly = true)
+        assertTrue(s.events.answer())
         calls.cancelRing(dm.id, pageOnly = true)
+        calls.ring(dm.copy(id = "next"), 5000, { true }, { fail() })
+        runCurrent()
+        val replacement = platform.sessions.last()
+        assertEquals("next", replacement.call.id)
+        replacement.events.ready(replacement)
         advanceTimeBy(31000)
         assertEquals(1, s.disconnects)
         assertTrue(ends.isEmpty())
@@ -207,7 +269,7 @@ class DirectCallsTest {
         runCurrent()
         val (a, b) = platform.sessions
         a.events.ready(a)
-        a.events.audio(true, true)
+        a.events.mute(true)
         a.events.disconnected()
         b.events.ready(b)
         b.activation.complete(true)
@@ -225,6 +287,65 @@ class DirectCallsTest {
         assertEquals(1, b.disconnects)
     }
 
+    @Test fun unexpectedHoldEndsOnlyTheCurrentCallAndCannotResumeIt() = runTest {
+        val calls = calls(this)
+        val pending = async { calls.connect(dm) }
+        runCurrent()
+        val s = platform.sessions.single()
+        s.events.ready(s)
+        s.activation.complete(true)
+        assertSame(s.routes, pending.await())
+        s.events.mute(true)
+        calls.replayMute(dm.id)
+        assertEquals(listOf(dm.id to true, dm.id to true), audio)
+        assertTrue(ends.isEmpty())
+
+        s.events.inactive()
+        s.events.inactive()
+        s.events.disconnected()
+        runCurrent()
+        assertEquals(1, s.disconnects)
+        assertEquals(listOf(dm.id), ends)
+        assertTrue(localEnds.isEmpty())
+
+        val replacement = async { calls.connect(next) }
+        runCurrent()
+        val other = platform.sessions.last()
+        other.events.ready(other)
+        other.activation.complete(true)
+        assertSame(other.routes, replacement.await())
+        s.events.inactive()
+        s.events.mute(false)
+        assertEquals(2, audio.size)
+        assertEquals(0, other.disconnects)
+        assertEquals(listOf(dm.id), ends)
+        calls.end(next.id)
+    }
+
+    @Test fun inactiveDuringAnswerOrActivationRetiresOnlyThatSession() = runTest {
+        val calls = calls(this)
+        calls.ring(dm, 5000, { true }, { fail() })
+        runCurrent()
+        val first = platform.sessions.single()
+        first.events.ready(first)
+        first.events.inactive()
+        assertTrue(first.events.answer())
+        first.events.inactive()
+        val pending = async { calls.connect(next) }
+        runCurrent()
+        val second = platform.sessions.last()
+        second.events.ready(second)
+        runCurrent()
+        second.events.inactive()
+        second.activation.complete(true)
+        assertNull(pending.await())
+        runCurrent()
+        assertEquals(listOf(dm.id, next.id), ends)
+        assertTrue(localEnds.isEmpty())
+        assertEquals(1, first.disconnects)
+        assertEquals(1, second.disconnects)
+    }
+
     @Test fun rejoinUsesOneSystemCallAndRemoteDisconnectEndsItOnce() = runTest {
         val calls = calls(this)
         val first = async { calls.connect(dm) }
@@ -237,13 +358,13 @@ class DirectCallsTest {
         assertSame(s.routes, second.await())
         assertSame(s.routes, calls.connect(dm))
         assertEquals(1, s.activations)
-        s.events.audio(true, false)
-        s.events.audio(false, true)
+        s.events.mute(false)
+        s.events.mute(true)
         s.events.disconnected()
-        s.events.audio(false, false)
+        s.events.mute(false)
         s.done.complete(Unit)
         runCurrent()
-        assertEquals(listOf(Triple(dm.id, true, false), Triple(dm.id, false, true)), audio)
+        assertEquals(listOf(dm.id to false, dm.id to true), audio)
         assertEquals(listOf(dm.id), ends)
         assertEquals(0, s.disconnects)
     }
@@ -266,7 +387,8 @@ class DirectCallsTest {
         s.done.complete(Unit)
         assertNull(pending.await())
         s.events.ready(s)
-        s.events.audio(true, true)
+        s.events.mute(true)
+        s.events.inactive()
         s.events.disconnected()
         runCurrent()
         assertEquals(1, s.disconnects)

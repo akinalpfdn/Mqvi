@@ -15,12 +15,12 @@ import kotlinx.coroutines.launch
 internal class DirectCalls(
     private val scope: CoroutineScope,
     private val platform: Platform,
-    private val onEnd: (String) -> Unit,
-    private val onAudio: (String, Boolean, Boolean) -> Unit,
+    private val onEnd: (id: String, local: Boolean) -> Unit,
+    private val onMute: (String, Boolean) -> Unit,
 ) {
     data class Call(val id: String, val caller: Boolean, val video: Boolean, val name: String)
     interface Control {
-        val routes: AudioRoute.Port
+        val routes: AudioRoute.CallPort
         suspend fun activate(): Boolean
         suspend fun disconnect()
     }
@@ -34,7 +34,8 @@ internal class DirectCalls(
         fun ready(control: Control)
         fun answer(): Boolean
         fun disconnected(reject: Boolean = true)
-        fun audio(held: Boolean, muted: Boolean)
+        fun inactive()
+        fun mute(muted: Boolean)
     }
 
     private enum class Phase { RINGING, ANSWERING, JOINING }
@@ -61,6 +62,14 @@ internal class DirectCalls(
         // Native answers instead learn the result from their own authorized HTTP request.
         val phase = current?.phase
         if (phase == Phase.RINGING || (pageOnly && phase == Phase.ANSWERING)) end(id)
+    }
+
+    fun clearInvitation() {
+        current?.takeUnless { it.phase == Phase.JOINING }?.let { end(it.call.id) }
+    }
+
+    fun replayMute(id: String) {
+        current?.takeIf { it.call.id == id }?.publishMute()
     }
 
     suspend fun connect(call: Call): AudioRoute.Port? {
@@ -114,8 +123,8 @@ internal class DirectCalls(
         var control: Control? = null
         var phase = if (invitation == null) Phase.JOINING else Phase.RINGING
         private var expiry: Job? = null
-        private var held = false
         private var muted = false
+        private var answeredThroughSystem = false
         private var fallback = false
 
         fun expireAfter(ms: Long) {
@@ -125,7 +134,7 @@ internal class DirectCalls(
                 if (current === this@Session) {
                     val pending = phase == Phase.ANSWERING
                     end(call.id)
-                    if (pending) onEnd(call.id)
+                    if (pending) onEnd(call.id, false)
                 }
             }
         }
@@ -152,6 +161,7 @@ internal class DirectCalls(
                 end(call.id)
                 return false
             }
+            answeredThroughSystem = true
             beginAnswer()
             return true
         }
@@ -160,7 +170,7 @@ internal class DirectCalls(
             if (phase == Phase.JOINING) return
             clearInvitation()
             phase = Phase.JOINING
-            if (!fallback) onAudio(call.id, held, muted)
+            publishMute()
             control?.let(::activate)
         }
 
@@ -182,10 +192,11 @@ internal class DirectCalls(
                 }
                 if (current !== this@Session) return@launch
                 if (ok) {
+                    control.routes.followSystem = answeredThroughSystem
                     result.complete(control.routes)
                 } else {
                     end(call.id)
-                    onEnd(call.id)
+                    onEnd(call.id, false)
                 }
             }
         }
@@ -202,16 +213,26 @@ internal class DirectCalls(
             current = null
             val ring = invitation
             clearInvitation()
-            if (phase != Phase.RINGING) onEnd(call.id)
+            if (phase != Phase.RINGING) onEnd(call.id, reject)
             else if (reject) ring?.decline?.invoke()
             result.complete(null)
         }
 
-        override fun audio(held: Boolean, muted: Boolean) {
+        // Some devices can still ask to hold. Release both Telecom and media once.
+        override fun inactive() {
+            if (current !== this || fallback || phase == Phase.RINGING) return
+            end(call.id)
+            onEnd(call.id, false)
+        }
+
+        override fun mute(muted: Boolean) {
             if (current !== this || fallback) return
-            this.held = held
             this.muted = muted
-            if (phase == Phase.JOINING) onAudio(call.id, held, muted)
+            publishMute()
+        }
+
+        fun publishMute() {
+            if (!fallback && phase == Phase.JOINING) onMute(call.id, muted)
         }
     }
 }

@@ -23,6 +23,10 @@ vi.mock("@livekit/components-react", () => ({
     ? [{ source: "screen_share", publication: { isMuted: false } }] : [],
 }));
 vi.mock("../../utils/nativePlugins", () => ({ usesNativeVoice: () => nativeVoice.current }));
+vi.mock("../../stores/p2pCallStore", async () => {
+  const { create } = await import("zustand");
+  return { useP2PCallStore: create(() => ({ activeCall: null, systemMuted: false })) };
+});
 vi.mock("../../stores/voiceStore", async () => {
   const { create } = await import("zustand");
   return {

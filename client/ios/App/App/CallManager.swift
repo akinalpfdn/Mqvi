@@ -13,6 +13,7 @@ import OSLog
 /// plugin attaches as the listener — on a cold launch the push/token arrive before
 /// the WebView and JS load.
 protocol CallManagerListener: AnyObject {
+    func onRedial()
     func onMediaReportsReady(_ data: [String: Any])
     func onVoipToken(_ token: String)
     func onCallAnswered(callId: String)
@@ -112,6 +113,7 @@ final class CallManager: NSObject {
         // Declining leaves the channel call as it is; answering a DM ends channel voice anyway.
         config.maximumCallGroups = 1
         config.supportedHandleTypes = [.generic]
+        config.includesCallsInRecents = true
         provider = CXProvider(configuration: config)
         super.init()
         provider.setDelegate(self, queue: nil)
@@ -222,8 +224,16 @@ final class CallManager: NSObject {
         }
     }
 
+    @MainActor func requestRedial(handle: String, video: Bool?) {
+        guard calls.isEmpty, channelCall == nil, directId == nil else { return }
+        if CallRecents.shared.enqueue(handle: handle, video: video, now: ProcessInfo.processInfo.systemUptime) {
+            listener?.onRedial()
+        }
+    }
+
     /// Calls answered by the system already have a UUID and an audio session.
-    func startDirectCall(_ id: String, name: String, video: Bool, muted: Bool) throws {
+    @MainActor func startDirectCall(_ id: String, name: String, peer: String?, server: String,
+                                    scope: String?, video: Bool, muted: Bool) throws {
         guard let uuid = UUID(uuidString: id), directId == nil || directId == id else {
             throw CancellationError()
         }
@@ -246,7 +256,8 @@ final class CallManager: NSObject {
         }
         calls[uuid] = id
         outgoingId = id
-        let start = CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: name))
+        let handle = CallRecents.shared.handle(peer: peer, server: server, scope: scope, video: video)
+        let start = CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: handle))
         start.isVideo = video
         callController.request(CXTransaction(action: start)) { [weak self] error in
             DispatchQueue.main.async {
@@ -362,7 +373,8 @@ final class CallManager: NSObject {
         }
     }
 
-    private func reportIncomingCall(callId: String, callerName: String, hasVideo: Bool, completion: @escaping () -> Void) {
+    private func reportIncomingCall(callId: String, callerName: String, callerId: String?,
+                                    hasVideo: Bool, completion: @escaping () -> Void) {
         let uuid = UUID(uuidString: callId) ?? UUID()
         calls[uuid] = callId
         // Ringing alone must not reset an active call's receiver or headset.
@@ -370,7 +382,12 @@ final class CallManager: NSObject {
             configureAudioSessionForCall()
         }
         let update = CXCallUpdate()
-        update.remoteHandle = CXHandle(type: .generic, value: callerName)
+        let binding = rings[uuid]?.binding
+        let handle = MainActor.assumeIsolated {
+            CallRecents.shared.handle(peer: callerId, server: binding?.server ?? "",
+                                      scope: binding?.accountScope, video: hasVideo)
+        }
+        update.remoteHandle = CXHandle(type: .generic, value: handle)
         update.localizedCallerName = callerName
         update.hasVideo = hasVideo
         // Holding is not implemented: an unhandled hold action times out and CallKit may end the
@@ -451,7 +468,8 @@ extension CallManager: PKPushRegistryDelegate {
         let hasVideo = (dict["call_type"] as? String) == "video"
         // iOS 13+: must report to CallKit before completion() returns, or the app is
         // terminated and future VoIP pushes are throttled.
-        reportIncomingCall(callId: callId, callerName: callerName, hasVideo: hasVideo, completion: completion)
+        reportIncomingCall(callId: callId, callerName: callerName, callerId: dict["caller_id"] as? String,
+                           hasVideo: hasVideo, completion: completion)
     }
 
     /// Handle a "cancel" VoIP push: the call was answered, declined, or timed out elsewhere.

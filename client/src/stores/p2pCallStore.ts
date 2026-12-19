@@ -3,7 +3,7 @@ import { claimCallRoom, refreshCallRoom, releaseCallRoom } from "./shared/callRo
 import { callClock } from "./shared/callClock";
 import { create } from "zustand";
 import i18n from "../i18n";
-import { dismissIncomingCallUI } from "../native/callNotifications";
+import { decideAndroidRing, dismissIncomingCallUI } from "../native/callNotifications";
 import type { AdoptableCall } from "../native/callRoom";
 import { INSTANCE_ID, getDeviceId } from "../utils/deviceId";
 import { NativeVoice, stopVoiceCallService } from "../utils/nativePlugins";
@@ -46,6 +46,8 @@ export type P2PCallStore = {
   ringDecision: { callId: string; callKitHere: boolean } | null;
 
   isMuted: boolean;
+  /** Telecom can mute the microphone independently of the user's mic setting. */
+  systemMuted: boolean;
   /** Deafened for the call: the peer silenced and the microphone off, as channel voice deafens. */
   isDeafened: boolean;
   isVideoOn: boolean;
@@ -165,6 +167,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
   ringDecision: null,
   mediaStatus: null,
   isMuted: false,
+  systemMuted: false,
   isDeafened: false,
   isVideoOn: false,
   _acceptSentFor: null,
@@ -307,8 +310,9 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
   },
 
   cleanup: () => {
-    const call = get().activeCall;
-    const adoption = get()._adopted;
+    const { activeCall: call, _adopted: adoption, _acceptSentFor } = get();
+    // Telecom can be waiting for our socket answer before a native room exists.
+    if (call && _acceptSentFor === call.id) decideAndroidRing(call.id, false);
     if (call && adoption?.instanceId && adoption.callId === call.id) {
       // If the page lost admission, retire only the original native owner.
       void NativeVoice.discardOrphanedCall({ callId: call.id, instanceId: adoption.instanceId }).catch(() => {});
@@ -331,6 +335,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
       incomingCall: null,
       mediaStatus: null,
       isMuted: false,
+      systemMuted: false,
       isDeafened: false,
       isVideoOn: false,
       _acceptSentFor: null,

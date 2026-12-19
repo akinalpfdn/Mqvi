@@ -1297,6 +1297,8 @@ private extension NativeVoicePlugin {
         let generation = direct.generation
         do {
             try CallManager.shared.startDirectCall(id, name: call.getString("peerName") ?? "mqvi",
+                                                   peer: call.getString("peerId"), server: server,
+                                                   scope: call.getString("accountId").map(P2PCallPlugin.accountScope),
                                                    video: call.getBool("video") ?? false, muted: muted)
             try await joinDirect(owner, url: url, token: token, muted: muted, deafened: deafened)
             if previous == nil { CallManager.shared.directConnected(id) }

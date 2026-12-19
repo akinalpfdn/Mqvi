@@ -25,7 +25,7 @@ internal class SerialMic(private val scope: CoroutineScope, private val onError:
         private set
     private var blocked = false
 
-    /** A system hold or mute cannot change the user's own mute preference. */
+    /** A system mute cannot change the user's own mute preference. */
     fun block(value: Boolean) {
         if (blocked == value) return
         blocked = value

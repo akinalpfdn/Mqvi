@@ -215,7 +215,7 @@ public class VoiceCallService extends Service {
         );
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("mqvi")
+            .setContentTitle(id == null ? getString(R.string.app_name) : host.getPeerName())
             .setContentText(getString(R.string.active_call))
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pendingIntent)
@@ -226,7 +226,7 @@ public class VoiceCallService extends Service {
             PendingIntent hangup = PendingIntent.getBroadcast(this, 0, end, PendingIntent.FLAG_IMMUTABLE);
             if (Build.VERSION.SDK_INT >= 26) {
                 androidx.core.app.Person person = new androidx.core.app.Person.Builder()
-                    .setName(getString(R.string.app_name)).build();
+                    .setName(host.getPeerName()).build();
                 builder.setStyle(NotificationCompat.CallStyle.forOngoingCall(person, hangup))
                     .setCategory(NotificationCompat.CATEGORY_CALL)
                     .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE);

@@ -48,7 +48,10 @@ function OngoingCallBar({ onToggleMute, onDisconnect, onReturn, enteringRoom }: 
   const localMute = useActiveMicMuted();
   const restricted = useVoiceStore((s) => s.isServerMuted || s.isServerDeafened);
   const locked = !call && restricted;
+  const system = useP2PCallStore((s) => call && s.systemMuted);
   const isMuted = locked || localMute;
+  const muteLabel = system ? t("systemMuted")
+    : locked ? t("serverMuted") : isMuted ? t("unmute") : t("mute");
   const ringing = call?.status === "ringing";
 
   const matchCall = (tab: Tab): boolean =>
@@ -120,11 +123,11 @@ function OngoingCallBar({ onToggleMute, onDisconnect, onReturn, enteringRoom }: 
       <button
         type="button"
         className={`ocb-btn ocb-mute${isMuted ? " muted" : ""}`}
-        disabled={locked || ringing}
+        disabled={locked || ringing || !!system}
         onClick={() => { if (stillCurrent()) onToggleMute(); }}
         aria-pressed={isMuted}
-        aria-label={locked ? t("serverMuted") : isMuted ? t("unmute") : t("mute")}
-        title={locked ? t("serverMuted") : isMuted ? t("unmute") : t("mute")}
+        aria-label={muteLabel}
+        title={muteLabel}
       >
         <MediaToggleIcon kind="mic" off={isMuted} size={22} />
       </button>

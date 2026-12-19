@@ -1,4 +1,10 @@
 {
+  "callMicTitle": "Kilit ekranından yanıtla",
+  "callMicDescription": "Telefonun kilitliyken bir aramayı yanıtladığında sesinin karşı tarafa ulaşması için Mqvi’nin mikrofon iznine ihtiyacı var.",
+  "callMicDenied": "Kilit ekranından arama yanıtlamak için Ayarlar’da Mqvi’nin mikrofon erişimini aç.",
+  "callMicSettings": "Ayarları aç",
+  "callMicContinue": "Devam et",
+  "callMicError": "Mikrofon erişimini Ayarlar → Mqvi’den kontrol edebilirsin.",
   "appPreferences": "Uygulama",
   "management": "Yönetim",
   "supportHeading": "Destek",

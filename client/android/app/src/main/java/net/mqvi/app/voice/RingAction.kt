@@ -13,7 +13,8 @@ import java.net.URL
 import java.util.UUID
 
 /** The push never chooses the host. Only a successful local registration binds the server. */
-internal class RingAction private constructor(val id: String, private val registration: String, private val key: String) {
+internal class RingAction private constructor(val id: String, private val registration: String, private val key: String,
+                                            val peerName: String) {
     data class Answer(val owner: VoiceHost.Owner, val url: String, val token: String)
 
     private fun command(context: Context, target: Class<*>) =
@@ -21,12 +22,12 @@ internal class RingAction private constructor(val id: String, private val regist
             data = Uri.fromParts("mqvi-call", id, null)
             putExtra("registration",registration)
             putExtra("key",key)
+            putExtra("caller", peerName)
         }
 
-    fun incoming(context: Context, name: String, video: Boolean, deadline: Long): PendingIntent {
+    fun incoming(context: Context, video: Boolean, deadline: Long): PendingIntent {
         val show = command(context, IncomingCallActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            .putExtra("caller", name)
             .putExtra("video", video)
             .putExtra("deadline", deadline)
         return PendingIntent.getActivity(context, 0, show,
@@ -64,7 +65,7 @@ internal class RingAction private constructor(val id: String, private val regist
                 if (request.responseCode != 200 || !answer) return@withContext null
                 val body = request.inputStream.bufferedReader().use { JSONObject(it.readText()).getJSONObject("data") }
                 val grant = Answer(VoiceHost.Owner(id,body.getString("instance_id"),server,false,
-                    body.getString("end_key"),body.getLong("keep_alive_ms"),true),body.getString("url"),body.getString("token"))
+                    body.getString("end_key"),body.getLong("keep_alive_ms"),true, peerName),body.getString("url"),body.getString("token"))
                 if (body.getBoolean("e2ee_enabled") || server(context,registration) != server) {
                     net.mqvi.app.call.CallKeyRequest.post(server,id,"hangup",grant.owner.endKey!!,3000)
                     return@withContext null
@@ -90,18 +91,24 @@ internal class RingAction private constructor(val id: String, private val regist
                 uri.query == null && uri.fragment == null
         }
 
-        fun bind(context: Context, server: String?, id: String?) {
+        /** Re-confirming the same registration on resume must keep a live invitation. */
+        fun bind(context: Context, server: String?, id: String?): Boolean {
             val edit = context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().clear()
             if (!server.isNullOrBlank() && !id.isNullOrBlank()) {
                 require(isValidServer(server))
-                edit.putString("id",id).putString("server",server.trimEnd('/'))
+                val address = server.trimEnd('/')
+                if (this.server(context, id) == address) return false
+                edit.putString("id",id).putString("server",address)
             }
             edit.apply()
+            return true
         }
 
+        fun isBound(context: Context, registration: String) = server(context, registration) != null
+
         private fun server(context: Context, id: String): String? {
-            val prefs = context.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
-            return prefs.getString("server",null)?.takeIf { prefs.getString("id",null) == id }
+            val binding = context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).all
+            return if (binding["id"] == id) binding["server"] as? String else null
         }
 
         fun matches(id: String, registration: String, key: String, server: String?): Boolean =
@@ -109,13 +116,13 @@ internal class RingAction private constructor(val id: String, private val regist
                 key.all { it in 'a'..'f' || it in '0'..'9' } &&
                 runCatching { UUID.fromString(id).toString() }.getOrNull() == id
 
-        fun read(context: Context, id: String?, registration: String?, key: String?): RingAction? {
+        fun read(context: Context, id: String?, registration: String?, key: String?, name: String?): RingAction? {
             if (id == null || registration.isNullOrBlank() || key == null ||
                 !matches(id, registration, key, server(context, registration))) return null
-            return RingAction(id, registration, key)
+            return RingAction(id, registration, key, name.orEmpty().trim().take(100))
         }
 
         fun read(context: Context, intent: Intent) = read(context,intent.data?.schemeSpecificPart,
-            intent.getStringExtra("registration"),intent.getStringExtra("key"))
+            intent.getStringExtra("registration"),intent.getStringExtra("key"),intent.getStringExtra("caller"))
     }
 }

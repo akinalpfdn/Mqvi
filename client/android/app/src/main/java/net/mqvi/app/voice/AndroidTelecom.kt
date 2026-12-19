@@ -30,9 +30,9 @@ internal class AndroidTelecom(private val app: Context) : DirectCalls.Platform {
             address = Uri.fromParts("sip", call.id, null),
             direction = if (call.caller) CallAttributesCompat.DIRECTION_OUTGOING else CallAttributesCompat.DIRECTION_INCOMING,
             callType = type,
+            // Core-Telecom defaults to SUPPORTS_SET_INACTIVE. A second call should end this DM.
+            callCapabilities = 0,
         )
-        var held = false
-        var muted = false
         var answered = false
         val observers = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
         try {
@@ -44,17 +44,14 @@ internal class AndroidTelecom(private val app: Context) : DirectCalls.Platform {
                 onDisconnect = { cause ->
                     events.disconnected(cause.code == DisconnectCause.REJECTED || cause.code == DisconnectCause.LOCAL)
                 },
-                onSetActive = { held = false; events.audio(held, muted) },
-                onSetInactive = { held = true; events.audio(held, muted) },
+                onSetActive = {},
+                onSetInactive = { events.inactive() },
             ) {
                 val control = this
                 val port = TelecomRoutes(app.getSystemService(AudioManager::class.java), control, observers)
                 port.observe()
                 observers.launch {
-                    control.isMuted.collect {
-                        muted = it
-                        events.audio(held, muted)
-                    }
+                    control.isMuted.collect { events.mute(it) }
                 }
                 events.ready(object : DirectCalls.Control {
                     override val routes = port

@@ -21,6 +21,7 @@ import { DirectCallContext, callIdentity } from "./directCall";
 import { PrivateViewContext } from "./privateView";
 import { useState, useCallback, useContext, type ReactNode } from "react";
 import { useVoiceStore } from "../../stores/voiceStore";
+import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
 import { IconHeadphonesMuted, IconMicMuted } from "../shared/Icons";
@@ -71,7 +72,8 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
   const avatarUrl = identity?.avatar_url || "";
   const localMuted = useVoiceStore((s) => !!call && userId === currentUserId && s.isMuted);
   const localDeafened = useVoiceStore((s) => !!call && userId === currentUserId && s.isDeafened);
-  const isMuted = callMedia ? (userId === currentUserId ? localMuted : callMedia.muted) : voiceState?.is_muted;
+  const blocked = useP2PCallStore((s) => !!call && s.activeCall?.id === call.id && s.systemMuted && userId === currentUserId);
+  const isMuted = callMedia ? (userId === currentUserId ? localMuted || blocked : callMedia.muted) : voiceState?.is_muted;
   const isDeafened = callMedia ? localDeafened : voiceState?.is_deafened;
   const isServerMuted = !call && !!voiceState?.is_server_muted;
   const isServerDeafened = !call && !!voiceState?.is_server_deafened;

@@ -161,14 +161,16 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             val owner = if (callId != null && instance != null && server != null) {
                 VoiceHost.Owner(callId, instance, server, call.getBoolean("isCaller") == true,
                     call.getString("endKey") ?: previous?.endKey,
-                    call.getDouble("keepAliveMs")?.toLong() ?: previous?.interval)
+                    call.getDouble("keepAliveMs")?.toLong() ?: previous?.interval,
+                    peerName = call.getString("peerName").orEmpty().trim().take(100)
+                        .ifBlank { previous?.peerName.orEmpty() })
             } else null
             host.claim(owner)
             try {
                 engine.moveKey = moveKey
                 if (owner == null) engine.connect(url, token, isMuted, isDeafened, e2eePassphrase)
                 else host.connectDirect(owner, url, token, isMuted, isDeafened,
-                    call.getBoolean("video") == true, call.getString("peerName").orEmpty(), e2eePassphrase)
+                    call.getBoolean("video") == true, e2eePassphrase)
                 call.resolve(JSObject().put("connected", true))
             } catch (e: CancellationException) {
                 // A newer connect or a server move is the call now; the page must not end it.
@@ -400,7 +402,10 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
 
     override fun handleOnResume() {
         super.handleOnResume()
-        if (host.page === this) host.routes.refresh()
+        if (host.page === this) {
+            host.routes.refresh()
+            host.replayMute()
+        }
         picture?.resume() ?: engine.setInForeground(true)
         if (host.owner?.fromRing == true) offerCall()
     }
@@ -433,6 +438,10 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     }
 
     fun callEnded(id: String) = direct("ended", id)
+    fun onSystemMute(id: String, muted: Boolean) {
+        notifyListeners("nativeDirectCall", JSObject().put("kind", "audio").put("callId", id)
+            .put("muted", muted))
+    }
     fun callDropped(id: String) = direct("dropped", id)
     fun offerCall() {
         host.owner?.let { direct("adopt", it.callId) }

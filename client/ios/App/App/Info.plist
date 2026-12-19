@@ -31,6 +31,12 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>mqvi needs camera access for video calls.</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INStartCallIntent</string>
+		<string>INStartAudioCallIntent</string>
+		<string>INStartVideoCallIntent</string>
+	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>mqvi needs microphone access for voice calls and audio messages.</string>
 	<key>RTCAppGroupIdentifier</key>

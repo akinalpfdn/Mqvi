@@ -81,6 +81,8 @@
   "serverUndeafen": "Sunucu Sağırlaştırmayı Kapat",
   "localMuted": "Yerel Olarak Susturulmuş",
   "serverMuted": "Sunucu Tarafından Susturulmuş",
+  "systemMuted": "Android susturdu",
+  "systemMuteHint": "Mikrofon kapalı. Cihazının arama kontrollerinden açabilirsin.",
   "serverDeafened": "Sunucu Tarafından Sağırlaştırılmış",
   "micVolume": "Giriş Sesi",
   "noiseReduction": "Gürültü Azaltma",

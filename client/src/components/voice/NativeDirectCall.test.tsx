@@ -1,4 +1,7 @@
-import { act, render, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import "../../i18n";
+import SystemCallStatus from "./SystemCallStatus";
+import MicControl from "./controls/MicControl";
 import { beforeEach, expect, it, vi } from "vitest";
 import NativeDirectCall from "./NativeDirectCall";
 import NativeRoomCamera from "./NativeRoomCamera";
@@ -8,6 +11,7 @@ import { useNativeAudioRouteStore } from "../../stores/nativeAudioRouteStore";
 import { INSTANCE_ID } from "../../utils/deviceId";
 
 const h = vi.hoisted(() => ({
+  audio: (() => {}) as (event: { kind: "audio"; muted: boolean; callId: string }) => void,
   ios: false,
   volumes: vi.fn(async () => {}),
   preferences: vi.fn(async () => {}),
@@ -28,7 +32,10 @@ vi.mock("../../utils/nativePlugins", async (original) => ({
   NativeVoice: {
     setCallPreferences: h.preferences,
     setRemoteVolumes: h.volumes,
-    addListener: async () => ({ remove: vi.fn() }),
+    addListener: async (name: string, listener: typeof h.audio) => {
+      if (name === "nativeDirectCall") h.audio = listener;
+      return { remove: vi.fn() };
+    },
     getCameraState: h.snapshot,
     connect: h.connect,
     changeCamera: h.camera,
@@ -47,7 +54,7 @@ beforeEach(() => {
     livekitToken: "room", isMuted: false, isDeafened: false,
   });
   useP2PCallStore.setState({
-    _adopted: null, isVideoOn: false,
+    _adopted: null, isVideoOn: false, systemMuted: false,
     activeCall: {
       id: "dm", status: "active", call_type: "video", created_at: "",
       caller_id: "peer", caller_username: "peer", caller_display_name: null, caller_avatar: null,
@@ -57,6 +64,32 @@ beforeEach(() => {
   });
   h.snapshot.mockResolvedValue({ generation: 2, localId: "me", front: true, allowed: true,
     cameras: [], muted: [], reconnecting: false });
+});
+
+it("shows only the current system mute and retains a deliberate mute", async () => {
+  const event = (muted: boolean, callId = "dm") =>
+    act(() => h.audio({ kind: "audio", muted, callId }));
+  const { unmount } = render(<>
+    <NativeDirectCall connected={vi.fn()} dropped={vi.fn()} />
+    <SystemCallStatus callId="dm" />
+    <MicControl variant="room" showOptions={false} onToggleMute={vi.fn()} />
+  </>);
+  const mic = screen.getByRole("button");
+  event(true, "old");
+  expect(screen.queryByRole("status")).toBeNull();
+  event(true);
+  expect(mic).toHaveAttribute("aria-pressed", "true");
+  expect(mic).toBeDisabled();
+  expect(screen.getByRole("status")).toBeInTheDocument();
+  expect(useP2PCallStore.getState().systemMuted).toBe(true);
+  expect(useVoiceStore.getState().isMuted).toBe(false);
+  expect(mic).toBeDisabled();
+  act(() => useVoiceStore.setState({ isMuted: true }));
+  event(false);
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(mic).toBeEnabled();
+  expect(mic).toHaveAttribute("aria-pressed", "true");
+  unmount();
 });
 
 it("keeps CallKit switches current outside a room and stops syncing on unmount", () => {
