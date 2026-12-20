@@ -48,3 +48,27 @@ func TestGroupDMUpgradeKeepsPrivateHistory(t *testing.T) {
 		t.Fatalf("foreign key check: %v", err)
 	}
 }
+
+func TestGroupCallUpgradeRequiresExplicitSupport(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mqvi.db")
+	before, err := New(path, migrationsUpTo(t, "110_group_dm_messages.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := before.Conn.Exec(`INSERT INTO users(id,username,password_hash) VALUES('a','a','x');
+ INSERT INTO push_tokens(user_id,token,platform,group_dms) VALUES('a','old','ios',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := before.Close(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := New(path, migrationsUpTo(t, "111_group_call_push.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer after.Close()
+	var messages, calls bool
+	if err := after.Conn.QueryRow(`SELECT group_dms,group_calls FROM push_tokens WHERE token='old'`).Scan(&messages, &calls); err != nil || !messages || calls {
+		t.Fatalf("upgrade: %v %v %v", messages, calls, err)
+	}
+}

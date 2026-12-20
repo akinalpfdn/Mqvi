@@ -72,6 +72,7 @@ type ringAuthorization struct {
 
 type NotificationAnswer struct {
 	*models.CallMediaToken
+	GroupCallID string `json:"group_call_id,omitempty"`
 	InstanceID  string `json:"instance_id"`
 	EndKey      string `json:"end_key"`
 	KeepAliveMs string `json:"keep_alive_ms"`
@@ -80,11 +81,20 @@ type NotificationAnswer struct {
 func (s *P2PCallService) RespondToRing(ctx context.Context, id, key string, accept bool) (*NotificationAnswer, error) {
 	s.mu.RLock()
 	call := s.activeCalls[id]
-	if call == nil || call.Status != models.P2PCallStatusRinging || s.rooms == nil || s.graceWindow <= 0 {
+	var ring *GroupRing
+	if s.groups != nil {
+		ring = s.groups.rings[id]
+	}
+	if (ring == nil && (call == nil || call.Status != models.P2PCallStatusRinging)) || s.rooms == nil || s.graceWindow <= 0 {
 		s.mu.RUnlock()
 		return nil, pkg.ErrForbidden
 	}
-	user := call.ReceiverID
+	var user string
+	if ring != nil {
+		user = ring.User
+	} else {
+		user = call.ReceiverID
+	}
 	s.mu.RUnlock()
 	t, err := s.actions.registration(ctx, user, id, key)
 	if err != nil {
@@ -112,6 +122,12 @@ func (s *P2PCallService) RespondToRing(ctx context.Context, id, key string, acce
 	if err != nil || receiver == nil || receiver.IsPlatformBanned {
 		return nil, pkg.ErrForbidden
 	}
+	if ring != nil {
+		if !t.GroupCalls {
+			return nil, pkg.ErrForbidden
+		}
+		return s.groups.respond(ctx, ring, proof, *t.DeviceID, accept)
+	}
 	if !accept {
 		return nil, s.declineCall(user, "", *t.DeviceID, id, proof)
 	}
@@ -132,5 +148,5 @@ func (s *P2PCallService) RespondToRing(ctx context.Context, id, key string, acce
 		}
 		return nil, err
 	}
-	return &NotificationAnswer{grant, app, endKey, s.keepAliveInterval()}, nil
+	return &NotificationAnswer{CallMediaToken: grant, InstanceID: app, EndKey: endKey, KeepAliveMs: s.keepAliveInterval()}, nil
 }

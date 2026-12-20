@@ -36,3 +36,27 @@ func TestGroupDMSyncOnlyReachesCapableAudience(t *testing.T) {
 		t.Fatal("legacy client lost direct events")
 	}
 }
+
+func TestGroupCallSocketAndAudience(t *testing.T) {
+	h := newHub()
+	app := join(h, "user", nil, nil)
+	app.groupCalls, app.instanceID, app.deviceID, app.authSessionID, app.sessionID = true, "app", "phone", "login", "socket"
+	legacy := join(h, "user", nil, nil)
+	legacy.groupDMs = true
+	revoked := join(h, "user", nil, nil)
+	revoked.groupCalls, revoked.authRevoked = true, true
+	if got, device := h.GroupCallSocket("user", "socket", "login"); got != "app" || device != "phone" {
+		t.Fatal("wrong owner")
+	}
+	if got, _ := h.GroupCallSocket("user", "socket", "another"); got != "" {
+		t.Fatal("cross-login")
+	}
+	h.BroadcastToUsers([]string{"user"}, Event{Op: OpGroupCallChanged, Data: "group"})
+	if len(app.send) != 1 || len(legacy.send)+len(revoked.send) != 0 {
+		t.Fatal("wrong group call recipients")
+	}
+	app.authRevoked = true
+	if got, _ := h.GroupCallSocket("user", "", ""); got != "" {
+		t.Fatal("revoked socket eligible")
+	}
+}

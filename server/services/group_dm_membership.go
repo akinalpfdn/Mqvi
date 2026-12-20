@@ -19,9 +19,10 @@ import (
 // GroupDMMembership owns the transaction boundary for roster changes.
 // Actor IDs must come from the authenticated session.
 type GroupDMMembership struct {
-	db   *sql.DB
-	repo repository.GroupDMRepository
-	hub  GroupDMPublisher
+	calls *GroupCalls
+	db    *sql.DB
+	repo  repository.GroupDMRepository
+	hub   GroupDMPublisher
 }
 
 type GroupDMPublisher interface {
@@ -29,7 +30,7 @@ type GroupDMPublisher interface {
 }
 
 func NewGroupDMMembership(db *sql.DB, repo repository.GroupDMRepository, hub GroupDMPublisher) *GroupDMMembership {
-	return &GroupDMMembership{db, repo, hub}
+	return &GroupDMMembership{nil, db, repo, hub}
 }
 
 func (s *GroupDMMembership) List(ctx context.Context, actor, after string) (*models.GroupDMPage, error) {
@@ -237,7 +238,8 @@ func (s *GroupDMMembership) Transfer(ctx context.Context, actor string, version 
 }
 
 func (s *GroupDMMembership) Remove(ctx context.Context, actor string, version models.GroupDMVersion, target string) error {
-	return s.mutate(ctx, actor, version, rosterEffects{cancelFrom: target}, func(repo repository.GroupDMWriter, g *models.GroupDM, me models.GroupDMMember) error {
+	var removed string
+	err := s.mutate(ctx, actor, version, rosterEffects{cancelFrom: target}, func(repo repository.GroupDMWriter, g *models.GroupDM, me models.GroupDMMember) error {
 		if target == g.OwnerID || target == actor || (actor != g.OwnerID && !me.IsAdmin) {
 			return pkg.ErrForbidden
 		}
@@ -248,12 +250,17 @@ func (s *GroupDMMembership) Remove(ctx context.Context, actor string, version mo
 		if actor != g.OwnerID && member.IsAdmin {
 			return pkg.ErrForbidden
 		}
+		removed = member.ID
 		return repo.Remove(ctx, g.ID, member.ID)
 	})
+	if err == nil {
+		s.calls.membershipChanged(GroupActor{version.GroupID, target, removed}, true)
+	}
+	return err
 }
 
 func (s *GroupDMMembership) Leave(ctx context.Context, actor string, version models.GroupDMVersion) error {
-	return s.mutate(ctx, actor, version, rosterEffects{leaving: true, cancelFrom: actor}, func(repo repository.GroupDMWriter, g *models.GroupDM, me models.GroupDMMember) error {
+	err := s.mutate(ctx, actor, version, rosterEffects{leaving: true, cancelFrom: actor}, func(repo repository.GroupDMWriter, g *models.GroupDM, me models.GroupDMMember) error {
 		if g.OwnerID == actor && len(g.Members) > 1 {
 			return fmt.Errorf("%w: transfer ownership first", pkg.ErrConflict)
 		}
@@ -264,6 +271,10 @@ func (s *GroupDMMembership) Leave(ctx context.Context, actor string, version mod
 		}
 		return repo.Remove(ctx, g.ID, me.ID)
 	})
+	if err == nil {
+		s.calls.membershipChanged(GroupActor{version.GroupID, actor, version.MembershipID}, true)
+	}
+	return err
 }
 
 func (s *GroupDMMembership) UpdateInfo(ctx context.Context, actor string, version models.GroupDMVersion, name, description string) error {

@@ -40,6 +40,7 @@ func TestReadyPayload_CarriesEveryFieldTheClientReads(t *testing.T) {
 		"muted_channel_ids",
 		"pref_status",
 		"group_dms",
+		"group_calls",
 	} {
 		if _, present := envelope.D[key]; !present {
 			t.Errorf(

@@ -39,7 +39,9 @@ func TestGroupDMRoutes(t *testing.T) {
 	limiter := ratelimit.NewMessageRateLimiter(20, time.Minute, time.Minute)
 	defer limiter.Stop()
 	mux := http.NewServeMux()
-	initRoutes(mux, &Handlers{GroupDM: handlers.NewGroupDMHandler(service, limiter)}, groupAuthStub{}, repository.NewSQLiteUserRepo(f.DB), nil, nil,
+	groupHandler := handlers.NewGroupDMHandler(service, limiter)
+	calls := services.NewGroupCalls(f.DB, &services.P2PCallService{}, nil, nil)
+	initRoutes(mux, &Handlers{GroupDM: groupHandler, GroupCalls: handlers.NewGroupCallHandler(groupHandler, calls)}, groupAuthStub{}, repository.NewSQLiteUserRepo(f.DB), nil, nil,
 		signedurl.NewSigner([]byte("0123456789abcdef0123456789abcdef"), nil), fileacl.NewChecker(nil, nil, nil, nil, nil, nil, nil))
 	call := func(actor, method, path, body string, status int) json.RawMessage {
 		t.Helper()
@@ -74,6 +76,11 @@ func TestGroupDMRoutes(t *testing.T) {
 	path := "group-dms/" + g.ID
 	call("outsider", "GET", path, "", 404)
 	call("c", "GET", path, "", 200)
+	call("", "GET", "group-calls/current", "", 401)
+	call("a", "GET", "group-calls/current", "", 200)
+	call("a", "GET", path+"/call", "", 200)
+	call("a", "POST", path+"/call", `{"action":"start","user_id":"b"}`, 400)
+	call("a", "POST", path+"/call", `{"action":"start"}`, 403)
 	version := func(actor string, revision int, extra string) string {
 		m, _ := g.Member(actor)
 		return fmt.Sprintf(`{"membership_id":"%s","revision":%d%s}`, m.ID, revision, extra)

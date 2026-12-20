@@ -39,6 +39,7 @@ type Services struct {
 	Search             services.SearchService
 	ReadState          services.ReadStateService
 	DM                 services.DMService
+	GroupCalls         *services.GroupCalls
 	GroupChat          *services.GroupChat
 	GroupDM            *services.GroupDMMembership
 	Reaction           services.ReactionService
@@ -138,6 +139,7 @@ type RateLimiters struct {
 type serviceHub interface {
 	ws.EventPublisher
 	services.CallSessionReader
+	services.GroupCallSockets
 	services.SoundboardHub
 }
 
@@ -306,6 +308,9 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	feedbackService := services.NewFeedbackService(repos.Feedback, repos.User, fileLocator, storageService, emailSender)
 	settingsBadgeService := services.NewSettingsBadgeService(repos.User, repos.Feedback, repos.Report)
 	voiceMessageService := services.NewVoiceMessageService(repos.VoiceMessage, voiceService, hub, urlSigner, fileLocator, channelPermService)
+	groupDM := services.NewGroupDMMembership(db, repos.GroupDM, hub)
+	groupCalls := services.NewGroupCalls(db, p2pCallService, hub, pushService)
+	groupCalls.BindMembership(groupDM, groupChat)
 	reportModerationService := services.NewReportModerationService(repos.Report, messageService, dmService, voiceMessageService, groupChat)
 	// Wipe ephemeral voice chat when the last participant leaves the channel.
 	// 5-minute timeout so a hung DB call can't leak the goroutine indefinitely.
@@ -399,7 +404,8 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		ReadState:          readStateService,
 		DM:                 dmService,
 		GroupChat:          groupChat,
-		GroupDM:            services.NewGroupDMMembership(db, repos.GroupDM, hub),
+		GroupDM:            groupDM,
+		GroupCalls:         groupCalls,
 		Reaction:           reactionService,
 		ChannelPermission:  channelPermService,
 		Friendship:         friendshipService,

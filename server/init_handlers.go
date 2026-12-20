@@ -26,6 +26,7 @@ type Handlers struct {
 	Search            *handlers.SearchHandler
 	ReadState         *handlers.ReadStateHandler
 	DM                *handlers.DMHandler
+	GroupCalls        *handlers.GroupCallHandler
 	GroupChat         *handlers.GroupChatHandler
 	GroupDM           *handlers.GroupDMHandler
 	Reaction          *handlers.ReactionHandler
@@ -127,6 +128,10 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		WS:                ws.NewHandler(hub, svcs.Auth, nil, svcs.Voice, repos.User, repos.Server, svcs.ServerMute, svcs.ChannelMute, urlSigner),
 	}
 	// Re-deliver a ringing incoming call to a receiver on (re)connect (offline/push tap).
+	h.GroupCalls = handlers.NewGroupCallHandler(h.GroupDM, svcs.GroupCalls)
+	if svcs.GroupCalls.Enabled() {
+		h.WS.EnableGroupCalls()
+	}
 	h.WS.SetIncomingCallProvider(svcs.P2PCall)
 	// A connection claiming native call media is believed only if this device registered a VoIP token.
 	h.WS.SetNativeDeviceChecker(svcs.PushToken)

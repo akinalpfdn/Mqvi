@@ -7,6 +7,7 @@ import (
 
 // PushToken is a device's FCM registration token used to deliver push notifications.
 type PushToken struct {
+	GroupCalls  bool    `json:"-"`
 	GroupDMs    bool    `json:"-"`
 	ID          string  `json:"id"`
 	UserID      string  `json:"user_id"`
@@ -31,6 +32,7 @@ const (
 
 // RegisterPushTokenRequest is the payload a client sends to register/refresh its token.
 type RegisterPushTokenRequest struct {
+	GroupCalls  bool   `json:"group_calls,omitempty"`
 	GroupDMs    bool   `json:"group_dms,omitempty"`
 	Token       string `json:"token"`
 	Platform    string `json:"platform"`

@@ -19,6 +19,9 @@ func (s *voiceService) BeginDMCall(callID, caller, receiver string) {
 		s.dmCalls = make(map[string]string)
 	}
 	for _, id := range []string{caller, receiver} {
+		if id == "" {
+			continue
+		} // A group participant transitions individually.
 		s.dmCalls[id] = callID
 		s.interruptJoinLocked(id, "", "", ws.OpVoiceForceDisconnect)
 		delete(s.forceMoveGrants, id)
@@ -51,6 +54,9 @@ func (s *voiceService) EndDMCall(callID, caller, receiver string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, id := range []string{caller, receiver} {
+		if id == "" {
+			continue
+		} // A group participant transitions individually.
 		if s.dmCalls[id] == callID {
 			delete(s.dmCalls, id)
 		}

@@ -21,6 +21,7 @@ type GroupPush interface {
 }
 
 type GroupChat struct {
+	calls          *GroupCalls
 	db             *sql.DB
 	hub            GroupDMPublisher
 	push           GroupPush
@@ -29,7 +30,7 @@ type GroupChat struct {
 }
 
 func NewGroupChat(db *sql.DB, hub GroupDMPublisher, push GroupPush, uploads UploadPipeline, maxFile, quota int64) *GroupChat {
-	return &GroupChat{db, hub, push, uploads, maxFile, quota}
+	return &GroupChat{nil, db, hub, push, uploads, maxFile, quota}
 }
 
 // An operation queued before departure cannot act on a new membership.
@@ -271,6 +272,9 @@ func (s *GroupChat) Mute(ctx context.Context, a GroupActor, mute bool) error {
 	err := s.change(ctx, a, func(repo repository.GroupMessages, _ *models.GroupDM, me models.GroupDMMember) (bool, error) {
 		return false, repo.Mute(ctx, me.ID, mute)
 	})
+	if err == nil && mute {
+		s.calls.membershipChanged(a, false)
+	}
 	if err == nil {
 		s.hub.BroadcastToUsers([]string{a.User}, ws.Event{Op: ws.OpGroupDMChanged, Data: a.Group})
 	}

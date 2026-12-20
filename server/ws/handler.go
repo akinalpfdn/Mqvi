@@ -139,6 +139,7 @@ type Handler struct {
 	channelMuteChecker   ChannelMuteChecker
 	urlSigner            URLSigner
 	presencePeers        PresencePeerProvider
+	groupCalls           bool
 	incomingCallProvider IncomingCallProvider
 	nativeDevices        NativeDeviceChecker
 
@@ -173,6 +174,9 @@ func (h *Handler) SetConnectionLimits(maxConnections, connectsPerMinute int) {
 func (h *Handler) SetPresencePeerProvider(p PresencePeerProvider) {
 	h.presencePeers = p
 }
+
+// EnableGroupCalls advertises the independent call protocol only when media is available.
+func (h *Handler) EnableGroupCalls() { h.groupCalls = true }
 
 // SetIncomingCallProvider wires the (optional) provider used to re-deliver a ringing
 // incoming call on connect. Set post-construction to avoid a ws->services dependency.
@@ -377,6 +381,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 		authSessionID: claims.SessionID,
 		deviceID:      deviceID,
 		instanceID:    instanceID,
+		groupCalls:    h.groupCalls && instanceID != "" && r.URL.Query().Get("group_calls") == "1",
 		groupDMs:      r.URL.Query().Get("group_dms") == "1",
 		voiceApp:      voiceAppFor(r.URL.Query(), instanceID),
 		nativeMedia:   r.URL.Query().Get("native_media") == "1",
@@ -473,6 +478,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 			PrefStatus:      prefStatus,
 			VoiceOwnership:  true,
 			GroupDMs:        true,
+			GroupCalls:      h.groupCalls,
 		},
 	})
 

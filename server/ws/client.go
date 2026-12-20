@@ -71,8 +71,9 @@ type Client struct {
 	// voiceApp is instanceID when the client binds its voice call to the app (it says so with
 	// voice_ownership=1), empty otherwise. A client released before that sends an instance_id too,
 	// new on every page load, and bound by it a reload would leave its call to a page that is gone.
-	voiceApp string
-	groupDMs bool // Immutable capability, never used for authorization.
+	voiceApp   string
+	groupCalls bool
+	groupDMs   bool // Immutable capability, never used for authorization.
 
 	// The claim is immutable, but registration is checked at disconnect: VoIP token sync can
 	// finish after the handshake. Freezing the verdict there cuts off healthy background calls.

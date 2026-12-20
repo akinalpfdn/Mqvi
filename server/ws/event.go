@@ -71,8 +71,9 @@ const (
 	OpChannelReorder  = "channel_reorder"
 	OpCategoryReorder = "category_reorder"
 
-	OpGroupDMSync    = "group_dm_sync"
-	OpGroupDMChanged = "group_dm_changed"
+	OpGroupCallChanged = "group_call_changed"
+	OpGroupDMSync      = "group_dm_sync"
+	OpGroupDMChanged   = "group_dm_changed"
 
 	// DM operations
 	OpDMChannelCreate  = "dm_channel_create"
@@ -216,6 +217,7 @@ type ReadyData struct {
 	// VoiceOwnership: this server binds a call to the app that joined it (voice_join intent, scoped
 	// and replayable leaves, /api/voice/self). A client only relies on those when this is set.
 	VoiceOwnership bool `json:"voice_ownership"`
+	GroupCalls     bool `json:"group_calls"`
 	GroupDMs       bool `json:"group_dms"`
 }
 
