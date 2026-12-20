@@ -1,3 +1,4 @@
+import { syncGroupRingNames } from "../native/groupRingNames";
 import { create } from "zustand";
 import { listGroupDMs, type GroupDMEntry, type JoinedGroup } from "../api/groupDM";
 import type { GroupTarget } from "../api/groupChat";
@@ -101,6 +102,7 @@ export const useGroupDMStore = create<GroupDMState>((set, get) => {
     const previous = new Map(get().entries.filter(joined).map((g) => [groupTab(g), g]));
     reconcile(entries);
     set({ entries, synced: true, failed: false });
+    syncGroupRingNames(entries);
     if (open && useUIStore.getState().panels === open.panels) {
       const found = entries.find((e) => e.id === open.id);
       if (found && joined(found)) get().select(found);
@@ -140,7 +142,7 @@ export const useGroupDMStore = create<GroupDMState>((set, get) => {
       delay = 1000;
       set({ supported, entries: [], synced: false, failed: false });
       if (supported) void refresh();
-      else reconcile([]);
+      else { reconcile([]); syncGroupRingNames([]); }
     },
     invalidate: (openAfter) => {
       if (!get().supported) return;

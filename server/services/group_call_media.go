@@ -2,7 +2,9 @@ package services
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
+	"time"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
@@ -33,13 +35,57 @@ func (c *groupCall) owner(user, app, sid string) *groupPeer {
 	return p
 }
 
-func (g *GroupCalls) token(ctx context.Context, c *groupCall, user, app, sid string) (*models.CallMediaToken, error) {
+// CheckRoom combines a native heartbeat with a generation check. No SFU or
+// database calls on the steady path. Never disclose another room's name.
+func (g *GroupCalls) CheckRoom(id, key, name string) (current, authorized bool) {
+	g.calls.mu.Lock()
+	defer g.calls.mu.Unlock()
+	c := g.byID[id]
+	if c == nil || !c.active || key == "" {
+		return false, false
+	}
+	for _, p := range c.peers {
+		if subtle.ConstantTimeCompare([]byte(p.rejoinKey), []byte(key)) == 1 {
+			if p.grace != nil {
+				g.graceLocked(c, p)
+			}
+			return callRoomNameFor(c.roomID) == name, true
+		}
+	}
+	return false, false
+}
+
+// Rejoin lets a native call follow a room rotation while its web view is asleep.
+// An end key never grants media access. Limit successful lookups per peer, not per mobile IP.
+func (g *GroupCalls) Rejoin(ctx context.Context, id, key string) (*models.CallMediaToken, error) {
+	s := g.calls
+	s.mu.Lock()
+	c := g.byID[id]
+	if c != nil && c.active && key != "" {
+		for _, p := range c.peers {
+			if subtle.ConstantTimeCompare([]byte(p.rejoinKey), []byte(key)) == 1 {
+				if time.Since(p.lastRejoin) < 300*time.Millisecond {
+					s.mu.Unlock()
+					return nil, pkg.ErrConflict
+				}
+				p.lastRejoin = time.Now()
+				user, app, sid := p.user, p.app, p.sid
+				s.mu.Unlock()
+				return g.token(ctx, c, user, app, sid, p)
+			}
+		}
+	}
+	s.mu.Unlock()
+	return nil, pkg.ErrForbidden
+}
+
+func (g *GroupCalls) token(ctx context.Context, c *groupCall, user, app, sid string, expected *groupPeer) (*models.CallMediaToken, error) {
 	s := g.calls
 	s.mu.RLock()
 	p := c.owner(user, app, sid)
 	room, pinned := c.roomID, c.instance
 	s.mu.RUnlock()
-	if p == nil {
+	if p == nil || (expected != nil && expected != p) {
 		return nil, pkg.ErrForbidden
 	}
 	members, err := repository.GroupCallRoster(ctx, g.db, c.group, c.caller, user)
@@ -50,7 +96,15 @@ func (g *GroupCalls) token(ctx context.Context, c *groupCall, user, app, sid str
 		return nil, pkg.ErrForbidden
 	}
 	// Recheck the exact participant and generation across every SFU operation.
-	valid := func() bool { return g.byRoom[room] == c && c.owner(user, app, sid) == p }
+	validate := func() error {
+		if g.byID[c.id] != c || c.owner(user, app, sid) != p {
+			return pkg.ErrForbidden
+		}
+		if g.byRoom[room] != c {
+			return pkg.ErrConflict
+		}
+		return nil
+	}
 	var creds *roomCredentials
 	for {
 		creds, err = s.rooms.resolve(ctx, pinned)
@@ -58,9 +112,9 @@ func (g *GroupCalls) token(ctx context.Context, c *groupCall, user, app, sid str
 			return nil, fmt.Errorf("resolve group call room: %w", err)
 		}
 		s.mu.Lock()
-		if !valid() {
+		if changed := validate(); changed != nil {
 			s.mu.Unlock()
-			return nil, pkg.ErrForbidden
+			return nil, changed
 		}
 		if c.instance == "" {
 			c.instance = creds.InstanceID
@@ -87,8 +141,8 @@ func (g *GroupCalls) token(ctx context.Context, c *groupCall, user, app, sid str
 		// A late CreateRoom may have beaten the first deletion.
 		s.scheduleRoomDelete(callRoom{instanceID: creds.InstanceID, name: name})
 	}
-	if !valid() {
-		return nil, pkg.ErrForbidden
+	if changed := validate(); changed != nil {
+		return nil, changed
 	}
 	if err != nil {
 		return nil, fmt.Errorf("prepare group call media: %w", err)

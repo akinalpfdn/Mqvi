@@ -25,6 +25,7 @@ type GroupCallState struct {
 	RingID       string      `json:"ring_id,omitempty"`
 	RingUntil    *time.Time  `json:"ring_until,omitempty"`
 	RoomID       string      `json:"room_id,omitempty"`
+	RejoinKey    string      `json:"rejoin_key,omitempty"`
 	EndKey       string      `json:"end_key,omitempty"`
 	KeepAliveMs  string      `json:"keep_alive_ms,omitempty"`
 }

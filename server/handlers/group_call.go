@@ -36,3 +36,25 @@ func (h *GroupCallHandler) Command(w http.ResponseWriter, r *http.Request) {
 	state, err := h.calls.Command(r.Context(), user, sid, r.PathValue("groupId"), cmd)
 	groupResult(w, state, err)
 }
+
+func (h *GroupCallHandler) Rejoin(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	key, ok := decodeCallKey(w, r)
+	if !ok {
+		return
+	}
+	if name := r.Header.Get("X-Mqvi-Room"); name != "" {
+		current, authorized := h.calls.CheckRoom(r.PathValue("id"), key, name)
+		switch {
+		case !authorized:
+			w.WriteHeader(http.StatusForbidden)
+		case !current:
+			w.WriteHeader(http.StatusConflict)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+		return
+	}
+	grant, err := h.calls.Rejoin(r.Context(), r.PathValue("id"), key)
+	groupResult(w, grant, err)
+}

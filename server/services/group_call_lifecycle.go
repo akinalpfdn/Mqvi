@@ -18,7 +18,7 @@ func (g *GroupCalls) startLocked(group string, kind models.P2PCallType, p *group
 	s := g.calls
 	c := &groupCall{id: uuid.NewString(), group: group, caller: p.user, kind: kind, deadline: time.Now().Add(ringingTimeout),
 		peers: map[string]*groupPeer{p.user: p}, ringing: make(map[string]*GroupRing), audience: make(map[string]string)}
-	p.endKey = newEndKey()
+	p.endKey, p.rejoinKey = newEndKey(), newEndKey()
 	g.byGroup[group], g.byID[c.id] = c, c
 	s.userCalls[p.user] = c.id
 	for user, m := range members {
@@ -69,7 +69,7 @@ func (g *GroupCalls) stopRingLocked(c *groupCall, user, exceptDevice string) {
 	delete(g.rings, r.ID)
 	g.calls.removeUserMapping(user, c.id)
 	if r.pushed {
-		g.push.NotifyCallCancel(user, r.ID, exceptDevice)
+		g.push.NotifyGroupCallCancel(user, *r, exceptDevice)
 	}
 }
 

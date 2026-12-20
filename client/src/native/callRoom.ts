@@ -4,6 +4,7 @@ import { getCapacitorPlatform, SERVER_URL } from "../utils/constants";
 
 export type AdoptableCall = {
   callId: string;
+  groupId?: string;
   /** The page instance that ran it; the server hands the call over only in its name. */
   instanceId?: string;
   isCaller: boolean;

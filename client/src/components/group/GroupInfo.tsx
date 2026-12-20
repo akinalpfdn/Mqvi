@@ -10,9 +10,9 @@ import GroupDialog from "./GroupDialog";
 import GroupIcon from "./GroupIcon";
 import { groupUser } from "./groupMessages";
 
-type Props = { entry: JoinedGroup; group: GroupDM; me: string; close: () => void };
+type Props = { entry: JoinedGroup; group: GroupDM; me: string; openMessages?: (view: "pins" | "search") => void; close: () => void };
 
-export default function GroupInfo({ entry, group, me, close }: Props) {
+export default function GroupInfo({ entry, group, me, openMessages, close }: Props) {
   const { t } = useTranslation("dm");
   const [view, setView] = useState<"info" | "edit" | "add">("info");
   const [name, setName] = useState(group.name);
@@ -50,6 +50,10 @@ export default function GroupInfo({ entry, group, me, close }: Props) {
       <strong dir="auto">{group.name}</strong>
       {manage && <button className="group-action" onClick={() => setView("edit")}>{t("groupEdit")}</button>}
     </div>
+    {openMessages && <div className="group-split">
+      <button className="group-action" onClick={() => openMessages("pins")}>{t("chat:pinnedMessages")}</button>
+      <button className="group-action" onClick={() => openMessages("search")}>{t("searchInMessages")}</button>
+    </div>}
     {group.description && <p className="group-about" dir="auto">{group.description}</p>}
     <div className="group-split">
       <button className="group-action" disabled={busy} onClick={() => void run({ kind: "mute", entry })}>

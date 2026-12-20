@@ -352,3 +352,42 @@ func TestGroupCallStaleMembershipAndDevices(t *testing.T) {
 		t.Fatal("late removal affected new membership")
 	}
 }
+
+func TestGroupCallRejoinOnlyForLiveParticipant(t *testing.T) {
+	f := groupCallFixture(t)
+	ctx := t.Context()
+	start := f.do(t, "a", "start", "")
+	id := start.ID
+	b := f.do(t, "b", "accept", id)
+	f.do(t, "c", "accept", id)
+	f.do(t, "c", "leave", id)
+	state, err := f.State(ctx, "b", f.roster.ID)
+	if err != nil || state.RoomID == b.RoomID || state.RejoinKey != "" || b.RejoinKey == "" || b.RejoinKey == start.RejoinKey {
+		t.Fatal("credential scope or room rotation")
+	}
+	if current, allowed := f.CheckRoom(id, b.RejoinKey, callRoomNameFor(b.RoomID)); !allowed || current {
+		t.Fatal("stale room was not detected")
+	}
+	if current, allowed := f.CheckRoom(id, b.RejoinKey, callRoomNameFor(state.RoomID)); !allowed || !current {
+		t.Fatal("heartbeat rejected")
+	}
+	if _, allowed := f.CheckRoom(id, b.EndKey, callRoomNameFor(state.RoomID)); allowed {
+		t.Fatal("end key accepted as room key")
+	}
+	if grant, err := f.Rejoin(ctx, id, b.RejoinKey); err != nil || grant.Token == "" {
+		t.Fatalf("rejoin: %v", err)
+	}
+	for _, key := range []string{"", b.EndKey, "wrong"} {
+		if _, err := f.Rejoin(ctx, id, key); !errors.Is(err, pkg.ErrForbidden) {
+			t.Fatal("accepted non-media key")
+		}
+	}
+	if _, err := f.Rejoin(ctx, "another", b.RejoinKey); !errors.Is(err, pkg.ErrForbidden) {
+		t.Fatal("accepted wrong call")
+	}
+	f.do(t, "b", "leave", id)
+	f.do(t, "b", "join", id)
+	if _, err := f.Rejoin(ctx, id, b.RejoinKey); !errors.Is(err, pkg.ErrForbidden) {
+		t.Fatal("old participant could rejoin")
+	}
+}

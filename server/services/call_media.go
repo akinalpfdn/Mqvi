@@ -134,7 +134,7 @@ func (s *P2PCallService) TokenForCall(ctx context.Context, userID, callID, app, 
 		c := s.groups.byID[callID]
 		s.mu.RUnlock()
 		if c != nil {
-			return s.groups.token(ctx, c, userID, app, sid)
+			return s.groups.token(ctx, c, userID, app, sid, nil)
 		}
 	}
 	creds, err := s.bindCallRoom(ctx, userID, callID, app, sid)

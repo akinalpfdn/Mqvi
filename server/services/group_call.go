@@ -18,7 +18,7 @@ type GroupCallSockets interface {
 
 type GroupCallPush interface {
 	NotifyGroupCall(user string, ring GroupRing, eligible func(context.Context) bool)
-	NotifyCallCancel(user, ringID, exceptDevice string)
+	NotifyGroupCallCancel(user string, ring GroupRing, exceptDevice string)
 }
 
 // GroupCalls shares the pair registry's mutex and user reservation. Lock
@@ -53,8 +53,9 @@ type groupCall struct {
 }
 
 type groupPeer struct {
-	user, member, socket, app, device, sid, endKey string
-	grace                                          *time.Timer
+	user, member, socket, app, device, sid, endKey, rejoinKey string
+	lastRejoin                                                time.Time
+	grace                                                     *time.Timer
 }
 
 // Each recipient gets a distinct notification ID and cancellation gate.
@@ -142,6 +143,7 @@ func (g *GroupCalls) viewLocked(c *groupCall, user, member string, owner *groupP
 		out.RoomID = c.roomID
 		if p == owner {
 			out.EndKey = p.endKey
+			out.RejoinKey = p.rejoinKey
 			out.KeepAliveMs = g.calls.keepAliveInterval()
 		}
 	}
@@ -286,7 +288,7 @@ func (g *GroupCalls) act(ctx context.Context, group string, cmd models.GroupCall
 	} else {
 		s.voice.BeginDMCall(c.id, p.user, "")
 	}
-	p.endKey = newEndKey()
+	p.endKey, p.rejoinKey = newEndKey(), newEndKey()
 	c.peers[p.user] = p
 	c.audience[p.user] = p.member
 	s.userCalls[p.user] = c.id
@@ -321,5 +323,5 @@ func (g *GroupCalls) respond(ctx context.Context, r *GroupRing, proof *ringAutho
 		_ = g.calls.EndCallWithKey(r.Call, state.EndKey)
 		return nil, err
 	}
-	return &NotificationAnswer{CallMediaToken: grant, GroupCallID: r.Call, InstanceID: app, EndKey: state.EndKey, KeepAliveMs: state.KeepAliveMs}, nil
+	return &NotificationAnswer{CallMediaToken: grant, GroupCallID: r.Call, InstanceID: app, EndKey: state.EndKey, RejoinKey: state.RejoinKey, KeepAliveMs: state.KeepAliveMs}, nil
 }

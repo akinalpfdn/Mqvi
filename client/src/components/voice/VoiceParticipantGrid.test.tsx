@@ -420,3 +420,16 @@ it.each([true, false])("shows the DM identity and offers an unsubscribed screen 
   fireEvent.click(within(tileOf("Peer")).getByRole("button", { name: "watchScreenShare" }));
   expect(toggle).toHaveBeenCalledWith("peer");
 });
+
+it("keeps both group names after the original caller leaves, even with two cameras", () => {
+  const group = { id: "team", membership_id: "member", name: "Team",
+    participants: [state("me", "Me"), state("third", "Third")] };
+  useRoomCameraStore.setState({ native: { generation: 2, localId: "me", front: true, allowed: true,
+    cameras: ["me", "third"], muted: [], reconnecting: false } });
+  render(<DirectCallContext.Provider value={{ ...privateCall, group }}>
+    <VoiceParticipantGrid />
+  </DirectCallContext.Provider>);
+  expect(tileOf("Third")).toBeTruthy();
+  expect(tileOf("Me")).toBeTruthy();
+  expect(screen.queryByText("Peer")).toBeNull();
+});

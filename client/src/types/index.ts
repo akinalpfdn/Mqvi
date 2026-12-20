@@ -499,7 +499,17 @@ export type P2PCallType = "voice" | "video";
 export type P2PCallStatus = "ringing" | "active" | "ended";
 
 /** DM call with both caller and receiver info. */
+export type GroupCallInfo = {
+  id: string;
+  membership_id: string;
+  name: string;
+  roomId?: string;
+  rejoinKey?: string;
+  participants: { user_id: string; username: string; display_name: string | null; avatar_url: string | null }[];
+};
+
 export type P2PCall = {
+  group?: GroupCallInfo;
   id: string;
   caller_id: string;
   caller_username: string;

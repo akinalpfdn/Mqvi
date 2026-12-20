@@ -585,6 +585,7 @@ describe("useWebSocket voice messages", () => {
 
     expect(new URL(latest().url).searchParams.get("voice_ownership")).toBe("1");
     expect(new URL(latest().url).searchParams.get("group_dms")).toBe("1");
+    expect(new URL(latest().url).searchParams.get("group_calls")).toBe("1");
   });
 
   it("should name the call a channel switch leaves", async () => {

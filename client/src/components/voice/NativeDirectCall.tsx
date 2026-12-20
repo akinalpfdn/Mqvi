@@ -90,6 +90,10 @@ export default function NativeDirectCall({ connected, dropped }: { connected: ()
         ...(accountId && (isCaller || accountId === call.receiver_id) && {
           accountId, peerId: isCaller ? call.receiver_id : call.caller_id,
         }),
+        ...(call.group && {
+          groupId: call.group.id, rejoinKey: call.group.rejoinKey,
+          peerId: `group:${call.group.id}:${call.group.membership_id}`,
+        }),
         peerName: isCaller ? call.receiver_display_name || call.receiver_username : call.caller_display_name || call.caller_username,
         endKey: call.end_key, keepAliveMs: keepAliveMsOf(call.keep_alive_ms), adoptFrom,
       });

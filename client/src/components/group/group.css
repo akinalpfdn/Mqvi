@@ -102,3 +102,17 @@ label.group-person, .group-result { cursor: pointer; }
   .group-dialog :is(.group-more, .group-action, .group-options button, label.group-person):hover { background: var(--bg-h); }
   .group-primary:enabled:hover { background: var(--primary-h); color: var(--t-on-primary-h); }
 }
+
+.group-call-strip {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px var(--panel-gap);
+  background: var(--primary-s);
+  color: var(--t0);
+  font-size: 14px;
+}
+.group-call-strip button:disabled { opacity: .55; cursor: default; }

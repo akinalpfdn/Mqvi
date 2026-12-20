@@ -26,6 +26,19 @@ final class CallAdmissionTests: XCTestCase {
         }
     }
 
+    func testGroupNotificationHasSeparateActionAndCallIdentifiers() throws {
+        let binding = try XCTUnwrap(RingBinding(server: server, registration: "phone"))
+        let ring = UUID().uuidString.lowercased()
+        var payload = ["call_id": id, "registration_id": "phone", "ring_key": String(repeating: "f", count: 64),
+                       "type": "group_call", "group_id": "team", "membership_id": "member", "ring_id": ring]
+        let action = try XCTUnwrap(RingAction(payload: payload, binding: binding))
+        XCTAssertEqual(action.notificationId, ring)
+        XCTAssertEqual(action.callId, id)
+        XCTAssertEqual(action.groupPeer, "group:team:member")
+        payload["ring_id"] = "../other"
+        XCTAssertNil(RingAction(payload: payload, binding: binding))
+    }
+
     func testOnlyCurrentInstanceCanAdopt() throws {
         var owner = try XCTUnwrap(DirectOwner(id: id, server: server, instance: "native", caller: false,
                                               endKey: "key", interval: 5000, awaitingPage: true))

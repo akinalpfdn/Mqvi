@@ -164,6 +164,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
                     call.getDouble("keepAliveMs")?.toLong() ?: previous?.interval,
                     peerName = call.getString("peerName").orEmpty().trim().take(100)
                         .ifBlank { previous?.peerName.orEmpty() },
+                    groupId = call.getString("groupId"), rejoinKey = call.getString("rejoinKey"),
                     redial = CallRecents.target(server, call.getString("accountId"), call.getString("peerId"),
                         call.getBoolean("video") == true))
             } else null
@@ -349,7 +350,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         notifyListeners("nativeVoiceActiveSpeakers", JSObject().put("userIds", JSArray(identities)))
     }
 
-    override fun onDisconnected(error: String) {
+    override fun onDisconnected(error: String, camera: RoomCameras.State?) {
         notifyListeners("nativeVoiceDisconnected", JSObject().put("error", error))
     }
 
@@ -459,7 +460,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
                 call.resolve(JSObject())
                 return@launch
             }
-            call.resolve(JSObject().put("callId", dm.callId).put("instanceId", dm.instance)
+            call.resolve(JSObject().put("callId", dm.callId).put("instanceId", dm.instance).put("groupId", dm.groupId)
                 .put("isCaller", dm.caller).put("state", "connected").put("micEnabled", engine.micEnabled)
                 .put("deafened", engine.deafened).put("volume", 100).put("inCallKit", false)
                 .put("videoEnabled", state != null && state.localId in state.cameras)

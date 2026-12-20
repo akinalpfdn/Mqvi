@@ -64,11 +64,11 @@ func TestGroupCallPushAndNativeAnswer(t *testing.T) {
 		return nil
 	}
 	data := wait()
-	if data["type"] != "group_call" || data["membership_id"] != r.Membership || data["call_id"] != r.ID || data["group_call_id"] != c.id || data["ring_key"] != s.actions.key(r.ID, *ios) {
+	if data["type"] != "group_call" || data["membership_id"] != r.Membership || data["call_id"] != c.id || data["ring_id"] != r.ID || data["group_call_id"] != c.id || data["ring_key"] != s.actions.key(r.ID, *ios) {
 		t.Fatal("invalid iOS grant")
 	}
 	sent := sink.dataMessages()
-	if len(sent) != 1 || sent[0].Data["type"] != "group_call" || sent[0].Data["group_call_id"] != c.id || sent[0].Data["ring_key"] != s.actions.key(r.ID, *android) || sent[0].TTL == nil || *sent[0].TTL > ringingTimeout {
+	if len(sent) != 1 || sent[0].Data["call_id"] != c.id || sent[0].Data["ring_id"] != r.ID || sent[0].Data["type"] != "group_call" || sent[0].Data["group_call_id"] != c.id || sent[0].Data["ring_key"] != s.actions.key(r.ID, *android) || sent[0].TTL == nil || *sent[0].TTL > ringingTimeout {
 		t.Fatal("wrong Android recipients or grant")
 	}
 	key := sent[0].Data["ring_key"]
@@ -76,7 +76,7 @@ func TestGroupCallPushAndNativeAnswer(t *testing.T) {
 		t.Fatal("cross-recipient answer")
 	}
 	answer, err := s.RespondToRing(ctx, r.ID, key, true)
-	if err != nil || answer.GroupCallID != c.id || answer.Token == "" || answer.EndKey == "" {
+	if err != nil || answer.GroupCallID != c.id || answer.Token == "" || answer.EndKey == "" || answer.RejoinKey == "" {
 		t.Fatalf("native answer: %v", err)
 	}
 	if _, err := s.RespondToRing(ctx, r.ID, key, false); err == nil {
@@ -85,7 +85,7 @@ func TestGroupCallPushAndNativeAnswer(t *testing.T) {
 	if err := s.KeepCallAlive(c.id, answer.EndKey); err != nil {
 		t.Fatal(err)
 	}
-	if cancel := wait(); cancel["call_id"] != r.ID || cancel["cancel"] != true || len(sink.dataMessages()) != 1 {
+	if cancel := wait(); cancel["call_id"] != c.id || cancel["cancel"] != true || len(sink.dataMessages()) != 1 {
 		t.Fatal("cancel did not target only other device")
 	}
 	cmd := f.command("g", "adopt", c.id)

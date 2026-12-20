@@ -1,5 +1,6 @@
 /** DM call lifecycle. VoiceProvider owns media. */
 import { claimCallRoom, refreshCallRoom, releaseCallRoom } from "./shared/callRoom";
+import { answerGroup, leaveGroupCall, syncGroupCall } from "./groupCalls";
 import { callClock } from "./shared/callClock";
 import { create } from "zustand";
 import i18n from "../i18n";
@@ -217,6 +218,8 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
   resumeCallAfterReconnect: () => {
     const { _sendWS, activeCall, incomingCall, _acceptSentFor, _adoptCandidate } = get();
     if (!_sendWS) return;
+    if (_adoptCandidate?.groupId) return syncGroupCall("");
+    if (activeCall?.group) return;
     if (_adoptCandidate) {
       _sendWS("p2p_call_adopt", { call_id: _adoptCandidate.callId, instance_id: _adoptCandidate.instanceId });
     }
@@ -239,7 +242,9 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
 
   acceptCall: (callId) => {
     const { _sendWS, incomingCall } = get();
-    if (!_sendWS || !incomingCall) return;
+    if (!incomingCall || incomingCall.id !== callId) return;
+    if (incomingCall.group) return answerGroup(incomingCall);
+    if (!_sendWS) return;
 
     set({ _acceptSentFor: callId });
     _sendWS("p2p_call_accept", { call_id: callId });
@@ -247,6 +252,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
 
   declineCall: (callId) => {
     const { _sendWS, _acceptSentFor, activeCall, _endedHere } = get();
+    if (activeCall?.group && activeCall.id === callId) return get().endCall("declined");
     // Already answered: the server may hold the call as active, where a decline is refused and
     // the caller is left in a silent call. An end works on a ringing and an answered call alike.
     const op = _acceptSentFor === callId ? "p2p_call_end" : "p2p_call_decline";
@@ -268,6 +274,12 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
 
   endCall: (how = "hungUp") => {
     const { _sendWS, activeCall, _endedHere } = get();
+    if (activeCall?.group) {
+      set({ _localEnd: { callId: activeCall.id, how } });
+      leaveGroupCall(activeCall);
+      get().cleanup();
+      return;
+    }
     if (activeCall) {
       set({
         _localEnd: { callId: activeCall.id, how },

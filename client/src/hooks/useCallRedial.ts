@@ -3,6 +3,7 @@ import i18n from "../i18n";
 import { P2PCall } from "../native/callNotifications";
 import { isAppInForeground, useAppFocusStore } from "../stores/appFocusStore";
 import { useAuthStore } from "../stores/authStore";
+import { redialGroup } from "../stores/groupCalls";
 import { useP2PCallStore } from "../stores/p2pCallStore";
 import { useToastStore } from "../stores/toastStore";
 import { useVoiceStore } from "../stores/voiceStore";
@@ -30,8 +31,13 @@ export function useCallRedial(connected: boolean) {
       }
       if (request.status !== "ready" || !request.peer || request.peer === account ||
           calls.activeCall || calls.incomingCall || calls.systemRingingCallId || calls._adoptCandidate ||
-          useVoiceStore.getState().currentVoiceChannelId ||
-          !calls.initiateCall(request.peer, request.video ? "video" : "voice")) {
+          useVoiceStore.getState().currentVoiceChannelId) {
+        useToastStore.getState().addToast("error", i18n.t("common:callFailed"));
+        return;
+      }
+      const type = request.video ? "video" : "voice";
+      if (request.peer.startsWith("group:")) return redialGroup(request.peer, type);
+      if (!calls.initiateCall(request.peer, type)) {
         useToastStore.getState().addToast("error", i18n.t("common:callFailed"));
       }
     };

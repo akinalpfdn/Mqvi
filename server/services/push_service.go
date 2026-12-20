@@ -749,6 +749,8 @@ func (s *pushService) notifyCall(receiverID, callerName string, callType models.
 			}
 			if ring != nil {
 				callData["type"] = "group_call"
+				callData["call_id"] = ring.Call
+				callData["ring_id"] = ring.ID
 				callData["group_id"] = ring.Group
 				callData["group_call_id"] = ring.Call
 				callData["membership_id"] = ring.Membership
@@ -822,6 +824,8 @@ func (s *pushService) notifyCall(receiverID, callerName string, callType models.
 			}
 			if ring != nil {
 				payload["type"] = "group_call"
+				payload["call_id"] = ring.Call
+				payload["ring_id"] = ring.ID
 				payload["group_id"] = ring.Group
 				payload["group_call_id"] = ring.Call
 				payload["membership_id"] = ring.Membership
@@ -849,6 +853,14 @@ func (s *pushService) notifyCall(receiverID, callerName string, callType models.
 }
 
 func (s *pushService) NotifyCallCancel(receiverID, callID, excludeDeviceID string) {
+	s.notifyCallCancel(receiverID, callID, excludeDeviceID, callID)
+}
+
+func (s *pushService) NotifyGroupCallCancel(user string, ring GroupRing, exceptDevice string) {
+	s.notifyCallCancel(user, ring.Call, exceptDevice, ring.ID)
+}
+
+func (s *pushService) notifyCallCancel(receiverID, callID, excludeDeviceID, gateID string) {
 	if !s.fcm.Enabled() && !s.apns.Enabled() {
 		return
 	}
@@ -857,7 +869,7 @@ func (s *pushService) NotifyCallCancel(receiverID, callID, excludeDeviceID strin
 		s.dispatch(receiverID, "call_cancel", false, func(ctx context.Context) {
 			// Only the tokens the ring reached. Any other device never rang, and on iOS a cancel
 			// there makes CallKit report and instantly end a call the user never received.
-			rang := s.rungTokens(callID)
+			rang := s.rungTokens(gateID)
 			if len(rang) == 0 {
 				s.suppressed(receiverID, "call_cancel", reasonRingWithheld)
 				return
@@ -912,7 +924,7 @@ func (s *pushService) NotifyCallCancel(receiverID, callID, excludeDeviceID strin
 
 	// Wait for the ring's decision outside the pool, so waiting cancels cannot starve the rings.
 	// No deadline on purpose: every ring closes `decided`, and a timeout would let the cancel go first.
-	decided := s.cancelRing(callID)
+	decided := s.cancelRing(gateID)
 	if decided == nil {
 		send()
 		return

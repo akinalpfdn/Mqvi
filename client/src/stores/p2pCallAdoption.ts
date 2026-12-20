@@ -40,7 +40,7 @@ export function createAdoptionSlice(
       abandoning = false;
       if (!call.instanceId) {
         void discard(call).catch(() => {});
-        get().endOrphanedCall(call.callId, call.instanceId);
+        if (!call.groupId) get().endOrphanedCall(call.callId, call.instanceId);
         return;
       }
       // Counted from now, not from the connection: with no connection at all the call would run on
@@ -86,7 +86,7 @@ export function createAdoptionSlice(
       // Keep the candidate as an audio owner until native confirms release. Ignore late
       // adoption replies immediately; a failed bridge call must block channel voice and be retryable.
       abandoning = true;
-      get().endOrphanedCall(candidate.callId, candidate.instanceId);
+      if (!candidate.groupId) get().endOrphanedCall(candidate.callId, candidate.instanceId);
       release = discard(candidate)
         .then(() => {
           if (get()._adoptCandidate === candidate) set({ _adoptCandidate: null });

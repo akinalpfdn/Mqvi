@@ -72,6 +72,7 @@ type ringAuthorization struct {
 
 type NotificationAnswer struct {
 	*models.CallMediaToken
+	RejoinKey   string `json:"rejoin_key,omitempty"`
 	GroupCallID string `json:"group_call_id,omitempty"`
 	InstanceID  string `json:"instance_id"`
 	EndKey      string `json:"end_key"`

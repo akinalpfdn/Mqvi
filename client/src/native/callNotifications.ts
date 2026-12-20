@@ -32,6 +32,7 @@ export interface P2PCallPlugin {
   >;
   microphoneAccess(options?: { request: boolean }): Promise<{ status: "granted" | "prompt" | "denied" }>;
   openMicrophoneSettings(): Promise<void>;
+  groupNames(options: { account: string; server: string; names: Record<string, string> }): Promise<void>;
   bindRing(options: { server?: string; registration?: string; account?: string }): Promise<void>;
   takeMediaReports(options: { account: string; server: string }): Promise<{
     reports: { event: string; code: number; occurred_at: number }[];

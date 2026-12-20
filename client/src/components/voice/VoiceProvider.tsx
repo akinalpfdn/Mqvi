@@ -251,7 +251,8 @@ function VoiceProvider({ children }: VoiceProviderProps) {
         if (call.activeCall?.id !== callTarget.callId) return;
         roomConnectedRef.current = false;
         rejoinBudget.disconnected();
-        if (!rejoinBudget.take() || reason === DisconnectReason.ROOM_DELETED ||
+        const rotation = call.activeCall.group && reason === DisconnectReason.ROOM_DELETED;
+        if ((!rotation && !rejoinBudget.take()) || (!call.activeCall.group && reason === DisconnectReason.ROOM_DELETED) ||
             reason === DisconnectReason.PARTICIPANT_REMOVED) {
           call.endCall("failed");
           return;

@@ -3,6 +3,7 @@
  * re-asserted later, since one failed request used to leave a server unable to reach the device.
  */
 
+import { syncGroupRingNames } from "../native/groupRingNames";
 import { reportMedia } from "../errorReporting";
 import { P2PCall } from "../native/callNotifications";
 import { getAccessToken } from "../api/client";
@@ -33,10 +34,11 @@ async function bindRing(server?: string, registration?: string) {
     await P2PCall.bindRing({ server, registration, ...(account && { account }) }).catch(() => {
       if (server && registration) reportMedia(getCapacitorPlatform() === "ios" ? "callkit.voip.bind_failed" : "voice.push.bind_failed");
     });
+    if (account && registration) syncGroupRingNames();
   }
 }
 
-type Registration = { groupDMs?: boolean; registration?: string; server: string; owner: string; token: string; at: number };
+type Registration = { groupCalls?: boolean; groupDMs?: boolean; registration?: string; server: string; owner: string; token: string; at: number };
 
 function registrationOwner() {
   const claims = sessionClaims(getAccessToken());
@@ -75,7 +77,7 @@ function alreadyRegistered(type: TokenType, token: string, owner: string): boole
   return (
     !!entry &&
     entry.token === token && entry.owner === owner &&
-    entry.server === SERVER_URL && (type === "apns_voip" || entry.groupDMs === true) &&
+    entry.server === SERVER_URL && (type === "apns" || entry.groupCalls === true) && (type === "apns_voip" || entry.groupDMs === true) &&
     Date.now() - entry.at < REASSERT_MS
   );
 }
@@ -109,7 +111,7 @@ async function syncToken(type: TokenType, token: string, platform: "ios" | "andr
       if (res.success) {
         const registration = res.data?.id;
         if (type === "apns_voip") verifiedVoip = token;
-        if (owner) writeRegistration(type, { server, owner, token, at: Date.now(), registration, groupDMs: type !== "apns_voip" });
+        if (owner) writeRegistration(type, { server, owner, token, at: Date.now(), registration, groupCalls: callPush, groupDMs: type !== "apns_voip" });
         if (callPush && registration) await bindRing(server, registration);
         return;
       }
