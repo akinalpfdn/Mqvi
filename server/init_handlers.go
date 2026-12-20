@@ -26,6 +26,7 @@ type Handlers struct {
 	Search            *handlers.SearchHandler
 	ReadState         *handlers.ReadStateHandler
 	DM                *handlers.DMHandler
+	GroupDM           *handlers.GroupDMHandler
 	Reaction          *handlers.ReactionHandler
 	ChannelPermission *handlers.ChannelPermissionHandler
 	Friendship        *handlers.FriendshipHandler
@@ -84,6 +85,7 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		Pin:               handlers.NewPinHandler(svcs.Pin),
 		Search:            handlers.NewSearchHandler(svcs.Search),
 		ReadState:         handlers.NewReadStateHandler(svcs.ReadState, limiters.ChannelRead),
+		GroupDM:           handlers.NewGroupDMHandler(svcs.GroupDM, limiters.GroupDM),
 		DM:                handlers.NewDMHandler(svcs.DM, svcs.DMUpload, svcs.Storage, cfg.Upload.MaxSize, limiters.Message, limiters.DMRead, limiters.DMDelivery, urlSigner),
 		Reaction:          handlers.NewReactionHandler(svcs.Reaction),
 		ChannelPermission: handlers.NewChannelPermissionHandler(svcs.ChannelPermission),

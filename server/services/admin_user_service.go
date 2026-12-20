@@ -308,11 +308,13 @@ func (s *adminUserService) HardDeleteUser(ctx context.Context, adminUserID, targ
 	s.hub.DisconnectUser(targetUserID)
 
 	// Phase 2: DB delete (CASCADE removes user data, owned servers, etc.)
-	if err := s.userRepo.HardDeleteUser(ctx, targetUserID, true); err != nil {
+	peers, err := s.userRepo.HardDeleteUser(ctx, targetUserID, true)
+	if err != nil {
 		return fmt.Errorf("failed to delete user: %w", err)
 	}
 
 	// Phase 3: delete files from disk + release other users' quota
+	syncGroupDMs(s.hub, peers)
 	s.fileCleanup.Execute(plan)
 
 	return nil
@@ -361,10 +363,12 @@ func (s *adminUserService) ExpireSoftDeletedUser(ctx context.Context, targetUser
 	s.voiceKit.DisconnectUser(targetUserID)
 	s.hub.DisconnectUser(targetUserID)
 
-	if err := s.userRepo.HardDeleteUser(ctx, targetUserID, target.DeletedByAdmin); err != nil {
+	peers, err := s.userRepo.HardDeleteUser(ctx, targetUserID, target.DeletedByAdmin)
+	if err != nil {
 		return fmt.Errorf("tombstone user: %w", err)
 	}
 
+	syncGroupDMs(s.hub, peers)
 	s.fileCleanup.Execute(plan)
 	return nil
 }

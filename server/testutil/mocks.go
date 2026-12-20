@@ -158,11 +158,11 @@ func (m *MockUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID strin
 	}
 	return nil
 }
-func (m *MockUserRepo) HardDeleteUser(ctx context.Context, userID string, byAdmin bool) error {
+func (m *MockUserRepo) HardDeleteUser(ctx context.Context, userID string, byAdmin bool) ([]string, error) {
 	if m.HardDeleteUserFn != nil {
-		return m.HardDeleteUserFn(ctx, userID, byAdmin)
+		return nil, m.HardDeleteUserFn(ctx, userID, byAdmin)
 	}
-	return nil
+	return nil, nil
 }
 func (m *MockUserRepo) SoftDelete(ctx context.Context, userID string, byAdmin bool) error {
 	if m.SoftDeleteFn != nil {

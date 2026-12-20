@@ -106,6 +106,7 @@ func (r *sqliteGroupDMRepo) AddFriend(ctx context.Context, groupID, actorID, fri
         INSERT INTO group_dm_members(group_id,user_id)
         SELECT ?, u.id FROM users u
         WHERE u.id=? AND u.deleted_at IS NULL AND u.is_platform_banned=0
+          AND NOT EXISTS (SELECT 1 FROM group_dm_departures WHERE group_id=?1 AND user_id=u.id)
           AND EXISTS (SELECT 1 FROM friendships WHERE status='accepted'
              AND ((user_id=? AND friend_id=u.id) OR (friend_id=? AND user_id=u.id)))
           AND NOT EXISTS (SELECT 1 FROM friendships WHERE status='blocked'

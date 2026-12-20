@@ -11,19 +11,22 @@ const GroupDMMaxMembers = 32
 
 // GroupDM is a roster snapshot. OwnerID is the sole source of ownership.
 type GroupDM struct {
-	ID, Name, Description string
-	AvatarURL             *string
-	OwnerID               string
-	Revision              int64
-	CreatedAt             time.Time
-	Members               []GroupDMMember
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	AvatarURL   *string         `json:"avatar_url"`
+	OwnerID     string          `json:"owner_id"`
+	Revision    int64           `json:"revision"`
+	CreatedAt   time.Time       `json:"created_at"`
+	Members     []GroupDMMember `json:"members"`
 }
 
 // A new membership ID is issued on every rejoin. JoinedAt is not a history cutoff.
 type GroupDMMember struct {
-	ID, UserID string
-	IsAdmin    bool
-	JoinedAt   time.Time
+	ID       string    `json:"id"`
+	UserID   string    `json:"user_id"`
+	IsAdmin  bool      `json:"is_admin"`
+	JoinedAt time.Time `json:"joined_at"`
 }
 
 func (g *GroupDM) Member(userID string) (GroupDMMember, bool) {
@@ -36,9 +39,9 @@ func (g *GroupDM) Member(userID string) (GroupDMMember, bool) {
 }
 
 type CreateGroupDMRequest struct {
-	Name        string
-	ClientNonce string
-	FriendIDs   []string
+	Name        string   `json:"name"`
+	ClientNonce string   `json:"client_nonce"`
+	FriendIDs   []string `json:"friend_ids"`
 }
 
 func (r CreateGroupDMRequest) Validate() error {
@@ -57,6 +60,23 @@ func (r CreateGroupDMRequest) Validate() error {
 
 // GroupDMVersion binds a mutation to the caller's current membership and roster.
 type GroupDMVersion struct {
-	GroupID, MembershipID string
-	Revision              int64
+	GroupID      string `json:"-"`
+	MembershipID string `json:"membership_id"`
+	Revision     int64  `json:"revision"`
+}
+
+// The index exposes only the group name and sender to a returning invitee.
+// Membership details and history are available only after acceptance.
+type GroupDMIndexItem struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	MembershipID string `json:"membership_id,omitempty"`
+	Revision     int64  `json:"revision,omitempty"`
+	InvitationID string `json:"invitation_id,omitempty"`
+	InvitedBy    string `json:"invited_by,omitempty"`
+}
+
+type GroupDMPage struct {
+	Items []GroupDMIndexItem `json:"items"`
+	Next  string             `json:"next,omitempty"`
 }

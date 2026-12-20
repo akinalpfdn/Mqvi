@@ -74,7 +74,8 @@ type UserRepository interface {
 	// HardDeleteUser anonymizes the user (tombstone) — username renamed to deleted_<id>,
 	// personal data wiped, password cleared, all relationships removed. Messages preserved
 	// via tombstone semantics (user row stays so messages.user_id keeps referential integrity).
-	HardDeleteUser(ctx context.Context, userID string, byAdmin bool) error
+	// Return affected group peers for post-commit invalidation.
+	HardDeleteUser(ctx context.Context, userID string, byAdmin bool) ([]string, error)
 	// SoftDelete marks the user deleted_at = NOW. Recoverable via login flow.
 	SoftDelete(ctx context.Context, userID string, byAdmin bool) error
 	// Restore clears soft-delete fields. Caller verifies authorization (e.g., password).

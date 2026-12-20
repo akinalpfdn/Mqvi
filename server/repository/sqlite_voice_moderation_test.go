@@ -121,7 +121,7 @@ func TestVoiceModeration_ShouldBeRemovedWithTheAccount(t *testing.T) {
 		t.Fatalf("Set: %v", err)
 	}
 
-	if err := NewSQLiteUserRepo(f.DB).HardDeleteUser(ctx, member, false); err != nil {
+	if _, err := NewSQLiteUserRepo(f.DB).HardDeleteUser(ctx, member, false); err != nil {
 		t.Fatalf("HardDeleteUser: %v", err)
 	}
 
@@ -144,7 +144,7 @@ func TestVoiceModeration_ShouldKeepTheFlagsWhenTheModeratorsAccountIsDeleted(t *
 		t.Fatalf("Set: %v", err)
 	}
 
-	if err := NewSQLiteUserRepo(f.DB).HardDeleteUser(ctx, moderator, false); err != nil {
+	if _, err := NewSQLiteUserRepo(f.DB).HardDeleteUser(ctx, moderator, false); err != nil {
 		t.Fatalf("HardDeleteUser of the moderator: %v", err)
 	}
 

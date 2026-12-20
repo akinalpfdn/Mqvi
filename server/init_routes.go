@@ -149,6 +149,18 @@ func initRoutes(
 		json.NewEncoder(w).Encode(map[string]string{"url": signed})
 	}))
 
+	// Group DMs use separate membership and return consent.
+	mux.Handle("GET /api/group-dms", auth(h.GroupDM.List))
+	mux.Handle("POST /api/group-dms", auth(h.GroupDM.Create))
+	mux.Handle("GET /api/group-dms/{groupId}", auth(h.GroupDM.Get))
+	mux.Handle("PUT /api/group-dms/{groupId}", auth(h.GroupDM.UpdateInfo))
+	mux.Handle("POST /api/group-dms/{groupId}/members", auth(h.GroupDM.Add))
+	mux.Handle("PATCH /api/group-dms/{groupId}/members/{userId}", auth(h.GroupDM.SetAdmin))
+	mux.Handle("DELETE /api/group-dms/{groupId}/members/{userId}", auth(h.GroupDM.Remove))
+	mux.Handle("PUT /api/group-dms/{groupId}/owner/{userId}", auth(h.GroupDM.Transfer))
+	mux.Handle("POST /api/group-dms/{groupId}/leave", auth(h.GroupDM.Leave))
+	mux.Handle("POST /api/group-dm-invitations/{inviteId}/respond", auth(h.GroupDM.Respond))
+
 	// DMs — literal paths before parametric
 	mux.Handle("GET /api/dms/settings", auth(h.DMSettings.GetSettings))
 	mux.Handle("GET /api/dms", auth(h.DM.ListChannels))

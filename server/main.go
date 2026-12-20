@@ -136,6 +136,7 @@ func main() {
 
 	svcs, limiters, metricsCollector := initServices(db.Conn, repos, hub, cfg, encryptionKey, urlSigner, geoReader)
 	defer limiters.SessionProof.Stop()
+	defer limiters.GroupDM.Stop()
 	defer limiters.CallMedia.Stop()
 	defer limiters.CallSound.Stop()
 

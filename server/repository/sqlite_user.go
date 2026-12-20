@@ -787,10 +787,10 @@ func (r *sqliteUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID str
 //	reports, feedback_tickets, feedback_replies, user_dm_settings.
 //
 // platform_bans is NOT deleted — durable ban survives hard delete.
-func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAdmin bool) error {
+func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAdmin bool) ([]string, error) {
 	db, ok := r.db.(*sql.DB)
 	if !ok {
-		return fmt.Errorf("hard delete requires *sql.DB (got nested tx)")
+		return nil, fmt.Errorf("hard delete requires *sql.DB (got nested tx)")
 	}
 
 	byAdminInt := 0
@@ -798,7 +798,22 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 		byAdminInt = 1
 	}
 
-	return database.WithTx(ctx, db, func(tx *sql.Tx) error {
+	var audience []string
+	err := database.WithTx(ctx, db, func(tx *sql.Tx) error {
+		// Take the writer lock before reading peers. Both administrator and
+		// scheduled deletions invalidate every device after commit.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM group_dm_departures WHERE user_id=?`, userID); err != nil {
+			return fmt.Errorf("delete group departures: %w", err)
+		}
+		var err error
+		audience, err = groupDMUserIDs(ctx, tx, `
+            SELECT peer.user_id FROM group_dm_members me JOIN group_dm_members peer ON me.group_id=peer.group_id
+             WHERE me.user_id=?1 AND peer.user_id<>?1
+            UNION SELECT i.user_id FROM group_dm_members me JOIN group_dm_returns i ON i.sender_member_id=me.id
+             WHERE me.user_id=?1`, userID)
+		if err != nil {
+			return err
+		}
 		// ─── Manual cleanup of CASCADE-on-user tables (CASCADE won't fire — user row stays) ───
 		// Table names verified against migrations 001-060.
 		// device_one_time_prekeys cascades via user_devices composite FK; soundboard_attachments
@@ -939,6 +954,10 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return audience, nil
 }
 
 // allowedTombstoneUserRefs lists (table.column) FKs to users(id) that are INTENTIONALLY

@@ -585,6 +585,9 @@ func (h *Hub) BroadcastToUsers(userIDs []string, event Event) {
 		seen[userID] = true
 
 		for client := range h.clients[userID] {
+			if event.Op == OpGroupDMSync && (!client.groupDMs || client.authRevoked) {
+				continue
+			}
 			if !client.trySend(data) {
 				go func(c *Client) { h.unregister <- c }(client)
 			}

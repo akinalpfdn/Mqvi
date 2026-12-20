@@ -39,6 +39,7 @@ type Services struct {
 	Search             services.SearchService
 	ReadState          services.ReadStateService
 	DM                 services.DMService
+	GroupDM            *services.GroupDMMembership
 	Reaction           services.ReactionService
 	ChannelPermission  services.ChannelPermissionService
 	Friendship         services.FriendshipService
@@ -109,6 +110,7 @@ type RateLimiters struct {
 	// An app's own call over HTTP: a leave replayed after a half-open socket, and "whose call is
 	// this" after a drop. A few per drop at most; a loop is what this stops.
 	VoiceSession *ratelimit.MessageRateLimiter
+	GroupDM      *ratelimit.MessageRateLimiter
 	// Mark-read gets its own buckets, and DM and channel get one EACH. Not the message limiter:
 	// marking a conversation read must not spend the budget needed to send a message. And not one
 	// shared read bucket either — MessageRateLimiter keys on the user, so a busy channel would
@@ -393,6 +395,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		Search:             searchService,
 		ReadState:          readStateService,
 		DM:                 dmService,
+		GroupDM:            services.NewGroupDMMembership(db, repos.GroupDM, hub),
 		Reaction:           reactionService,
 		ChannelPermission:  channelPermService,
 		Friendship:         friendshipService,
@@ -452,6 +455,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		MicHealth:       micHealthLimiter,
 		VoiceSession:    ratelimit.NewMessageRateLimiter(30, 1*time.Minute, 30*time.Second),
 		DMRead:          dmReadLimiter,
+		GroupDM:         ratelimit.NewMessageRateLimiter(20, time.Minute, 15*time.Second),
 		ChannelRead:     channelReadLimiter,
 		DMDelivery:      dmDeliveryLimiter,
 		SessionRevoke:   ratelimit.NewLoginRateLimiter(10, time.Minute),

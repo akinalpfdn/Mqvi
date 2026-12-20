@@ -10,6 +10,7 @@ import (
 	"github.com/akinalp/mqvi/pkg"
 	"github.com/akinalp/mqvi/repository"
 	"github.com/akinalp/mqvi/services"
+	"github.com/akinalp/mqvi/testutil"
 	"github.com/akinalp/mqvi/testutil/dbtest"
 )
 
@@ -24,7 +25,7 @@ type groupFixture struct {
 
 func newGroupFixture(t *testing.T) *groupFixture {
 	f := dbtest.New(t)
-	x := &groupFixture{f, t, t.Context(), services.NewGroupDMMembership(f.DB), repository.NewSQLiteGroupDMRepo(f.DB), ""}
+	x := &groupFixture{f, t, t.Context(), services.NewGroupDMMembership(f.DB, repository.NewSQLiteGroupDMRepo(f.DB), &testutil.MockBroadcaster{}), repository.NewSQLiteGroupDMRepo(f.DB), ""}
 	for _, id := range []string{"a", "b", "c", "d", "e"} {
 		f.User(id)
 	}
@@ -33,6 +34,11 @@ func newGroupFixture(t *testing.T) *groupFixture {
 	x.friend("a", "d")
 	x.friend("b", "d")
 	return x
+}
+
+func (x *groupFixture) add(ctx context.Context, user string, v models.GroupDMVersion, targets []string) error {
+	_, err := x.service.Add(ctx, user, v, targets)
+	return err
 }
 
 func (x *groupFixture) exec(query string, args ...any) {
@@ -130,7 +136,7 @@ func TestGroupDMAddChecksActorFriendshipAndRollsBackWholeBatch(t *testing.T) {
 	x := newGroupFixture(t)
 	x.create()
 	v := x.version("a")
-	add := func(ids ...string) error { return x.service.Add(x.ctx, "a", v, ids) }
+	add := func(ids ...string) error { return x.add(x.ctx, "a", v, ids) }
 	x.check(add("d", "e"), pkg.ErrForbidden)
 	x.check(add("d", "d"), pkg.ErrBadRequest)
 	x.check(add("b"), pkg.ErrAlreadyExists)
@@ -162,7 +168,7 @@ func TestGroupDMRoleBoundariesAndMembershipReplacement(t *testing.T) {
 	x := newGroupFixture(t)
 	x.create()
 	s, ctx := x.service, x.ctx
-	x.check(s.Add(ctx, "b", x.version("b"), []string{"d"}), pkg.ErrForbidden)
+	x.check(x.add(ctx, "b", x.version("b"), []string{"d"}), pkg.ErrForbidden)
 	x.check(s.SetAdmin(ctx, "a", x.version("a"), "b", true), nil)
 	x.check(s.SetAdmin(ctx, "a", x.version("a"), "c", true), nil)
 	b := x.version("b")
@@ -170,11 +176,11 @@ func TestGroupDMRoleBoundariesAndMembershipReplacement(t *testing.T) {
 	x.check(s.Remove(ctx, "b", b, "c"), pkg.ErrForbidden)
 	x.check(s.SetAdmin(ctx, "b", b, "c", false), pkg.ErrForbidden)
 	x.check(s.Transfer(ctx, "b", b, "c"), pkg.ErrForbidden)
-	x.check(s.Add(ctx, "c", x.version("c"), []string{"d"}), pkg.ErrForbidden)
-	x.check(s.Add(ctx, "b", b, []string{"d"}), nil)
+	x.check(x.add(ctx, "c", x.version("c"), []string{"d"}), pkg.ErrForbidden)
+	x.check(x.add(ctx, "b", b, []string{"d"}), nil)
 	old := x.version("d")
 	x.check(s.Remove(ctx, "b", x.version("b"), "d"), nil)
-	x.check(s.Add(ctx, "a", x.version("a"), []string{"d"}), nil)
+	x.check(x.add(ctx, "a", x.version("a"), []string{"d"}), nil)
 	fresh := x.version("d")
 	if old.MembershipID == fresh.MembershipID {
 		t.Fatal("reused membership")
@@ -214,7 +220,7 @@ func TestGroupDMHardDeletionPromotesOldestAdminThenMember(t *testing.T) {
 	x := newGroupFixture(t)
 	x.create()
 	s, ctx := x.service, x.ctx
-	x.check(s.Add(ctx, "a", x.version("a"), []string{"d"}), nil)
+	x.check(x.add(ctx, "a", x.version("a"), []string{"d"}), nil)
 	for _, u := range []string{"d", "c"} {
 		x.check(s.SetAdmin(ctx, "a", x.version("a"), u, true), nil)
 	}
@@ -231,7 +237,8 @@ func TestGroupDMHardDeletionPromotesOldestAdminThenMember(t *testing.T) {
 		if g.OwnerID != user {
 			t.Fatalf("expected successor %s, got %s", user, g.OwnerID)
 		}
-		x.check(users.HardDeleteUser(ctx, user, false), nil)
+		_, err := users.HardDeleteUser(ctx, user, false)
+		x.check(err, nil)
 	}
 	var n int
 	x.check(x.DB.QueryRow(`SELECT (SELECT count(*) FROM group_dms)+(SELECT count(*) FROM group_dm_creations)+(SELECT count(*) FROM pragma_foreign_key_check)`).Scan(&n), nil)
@@ -250,13 +257,13 @@ func TestGroupDMConcurrentLastSlot(t *testing.T) {
 		x.friend("a", u)
 		friends = append(friends, u)
 	}
-	x.check(x.service.Add(x.ctx, "a", x.version("a"), friends), nil)
+	x.check(x.add(x.ctx, "a", x.version("a"), friends), nil)
 	x.friend("b", "e")
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	for actor, target := range map[string]string{"a": "d", "b": "e"} {
 		v := x.version(actor)
-		go func() { <-start; results <- x.service.Add(x.ctx, actor, v, []string{target}) }()
+		go func() { <-start; results <- x.add(x.ctx, actor, v, []string{target}) }()
 	}
 	close(start)
 	first, second := <-results, <-results
@@ -272,9 +279,9 @@ func TestGroupDMConcurrentLastSlot(t *testing.T) {
 		t.Fatalf("last seat: %+v", g)
 	}
 	if d {
-		x.check(x.service.Add(x.ctx, "b", x.version("b"), []string{"e"}), pkg.ErrConflict)
+		x.check(x.add(x.ctx, "b", x.version("b"), []string{"e"}), pkg.ErrConflict)
 	} else {
-		x.check(x.service.Add(x.ctx, "a", x.version("a"), []string{"d"}), pkg.ErrConflict)
+		x.check(x.add(x.ctx, "a", x.version("a"), []string{"d"}), pkg.ErrConflict)
 	}
 }
 
@@ -311,7 +318,7 @@ func TestGroupDMDemotionRacingWithAdd(t *testing.T) {
 	a, b := x.version("a"), x.version("b")
 	start := make(chan struct{})
 	added, demoted := make(chan error, 1), make(chan error, 1)
-	go func() { <-start; added <- s.Add(ctx, "b", b, []string{"d"}) }()
+	go func() { <-start; added <- x.add(ctx, "b", b, []string{"d"}) }()
 	go func() { <-start; demoted <- s.SetAdmin(ctx, "a", a, "b", false) }()
 	close(start)
 	addErr, demoteErr := <-added, <-demoted
@@ -326,8 +333,8 @@ func TestGroupDMDemotionRacingWithAdd(t *testing.T) {
 	if _, ok := g.Member("d"); ok != (addErr == nil) {
 		t.Fatal("lost race changed membership")
 	}
-	x.check(s.Add(ctx, "b", b, []string{"d"}), pkg.ErrConflict)
-	x.check(s.Add(ctx, "b", x.version("b"), []string{"d"}), pkg.ErrForbidden)
+	x.check(x.add(ctx, "b", b, []string{"d"}), pkg.ErrConflict)
+	x.check(x.add(ctx, "b", x.version("b"), []string{"d"}), pkg.ErrForbidden)
 }
 
 func TestGroupDMPhysicalDeletionAndTransferDoNotKeepAdminGrant(t *testing.T) {
@@ -341,7 +348,7 @@ func TestGroupDMPhysicalDeletionAndTransferDoNotKeepAdminGrant(t *testing.T) {
 		t.Fatalf("succession: %+v", g)
 	}
 	x.check(x.service.Transfer(x.ctx, "c", x.version("c"), "b"), nil)
-	x.check(x.service.Add(x.ctx, "c", x.version("c"), []string{"d"}), pkg.ErrForbidden)
+	x.check(x.add(x.ctx, "c", x.version("c"), []string{"d"}), pkg.ErrForbidden)
 	former, ok := x.roster("b").Member("c")
 	if !ok || former.IsAdmin {
 		t.Fatal("former owner retained admin")
@@ -353,7 +360,7 @@ func TestGroupDMClosureRollsBackWithFailedAccountCleanup(t *testing.T) {
 	g := x.create()
 	x.exec(`CREATE TRIGGER fail_tombstone BEFORE UPDATE OF is_hard_deleted ON users
         BEGIN SELECT RAISE(ABORT,'injected failure'); END`)
-	if err := repository.NewSQLiteUserRepo(x.DB).HardDeleteUser(x.ctx, "a", true); err == nil {
+	if _, err := repository.NewSQLiteUserRepo(x.DB).HardDeleteUser(x.ctx, "a", true); err == nil {
 		t.Fatal("tombstone should fail")
 	}
 	again, created, err := x.service.Create(x.ctx, "a", groupRequest())

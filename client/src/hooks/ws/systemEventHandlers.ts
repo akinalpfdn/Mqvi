@@ -13,6 +13,7 @@ import { useVoiceStore } from "../../stores/voiceStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useAuthStore } from "../../stores/authStore";
+import { useGroupDMStore } from "../../stores/groupDMStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useFriendStore } from "../../stores/friendStore";
 import { useBlockStore } from "../../stores/blockStore";
@@ -171,6 +172,10 @@ export async function handleSystemEvent(
       void useAuthStore.getState().forceLogout();
       return true;
 
+    case "group_dm_sync":
+      useGroupDMStore.getState().invalidate();
+      return true;
+
     case "ready": {
       const data = msg.d as {
         session_id: string;
@@ -180,6 +185,7 @@ export async function handleSystemEvent(
         muted_channel_ids: string[];
         pref_status: string;
         voice_ownership?: boolean;
+        group_dms?: boolean;
       };
 
       // Identifies this connection among the user's other devices — see handleCallAccept.
@@ -196,6 +202,7 @@ export async function handleSystemEvent(
       useMemberStore.getState().handleReady(data.online_user_ids);
       // Mark cached DMs stale before any tab begins its new connection's read.
       void useDMStore.getState().fetchChannels("ready");
+      useGroupDMStore.getState().ready(data.group_dms === true);
       void resyncOpenTabs();
       // Text that failed while the connection was down goes out again under the nonce it had, so
       // one that did land the first time is not stored twice. Files wait for the user to retry.

@@ -103,7 +103,7 @@ func TestSQLiteUserRepo_HardDeleteShouldRemoveThePushTokens(t *testing.T) {
 		t.Fatalf("insert push token: %v", err)
 	}
 
-	if err := repo.HardDeleteUser(ctx, "u1", false); err != nil {
+	if _, err := repo.HardDeleteUser(ctx, "u1", false); err != nil {
 		t.Fatalf("hard delete: %v", err)
 	}
 

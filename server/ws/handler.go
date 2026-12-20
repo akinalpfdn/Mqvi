@@ -377,6 +377,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 		authSessionID: claims.SessionID,
 		deviceID:      deviceID,
 		instanceID:    instanceID,
+		groupDMs:      r.URL.Query().Get("group_dms") == "1",
 		voiceApp:      voiceAppFor(r.URL.Query(), instanceID),
 		nativeMedia:   r.URL.Query().Get("native_media") == "1",
 		nativeDevices: h.nativeDevices,
@@ -471,6 +472,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 			MutedChannelIDs: mutedChannelIDs,
 			PrefStatus:      prefStatus,
 			VoiceOwnership:  true,
+			GroupDMs:        true,
 		},
 	})
 
