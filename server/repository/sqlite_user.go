@@ -810,6 +810,9 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 			`DELETE FROM message_mentions WHERE user_id = ?`,
 			`DELETE FROM reactions WHERE user_id = ?`,
 			`DELETE FROM dm_reactions WHERE user_id = ?`,
+			// Removing membership also transfers ownership or closes an empty group.
+			`DELETE FROM group_dm_members WHERE user_id = ?`,
+			`DELETE FROM group_dm_creations WHERE creator_id = ?`,
 			`DELETE FROM friendships WHERE user_id = ? OR friend_id = ?`,
 			`DELETE FROM server_members WHERE user_id = ?`,
 			`DELETE FROM password_reset_tokens WHERE user_id = ?`,
