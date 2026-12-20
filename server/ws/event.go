@@ -11,6 +11,7 @@ type Event struct {
 	ServerID string `json:"server_id,omitempty"`
 	// Optional hints on group_dm_changed. Older clients still refresh the full thread.
 	ReceiptsOnly bool `json:"receipts_only,omitempty"`
+	ThreadOnly   bool `json:"thread_only,omitempty"`
 	AppendOnly   bool `json:"append_only,omitempty"`
 }
 

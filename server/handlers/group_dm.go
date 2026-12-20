@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
@@ -23,6 +25,7 @@ func NewGroupDMHandler(service *services.GroupDMMembership, writes *ratelimit.Me
 }
 
 func (h *GroupDMHandler) signRoster(group *models.GroupDM) {
+	group.AvatarURL = services.SignedGroupPhoto(h.urlSigner, group.ID, group.AvatarURL)
 	for i := range group.Members {
 		member := &group.Members[i]
 		services.SignGroupAvatar(h.urlSigner, member.UserID, &member.GroupProfile)
@@ -64,6 +67,12 @@ func (h *GroupDMHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := h.service.List(r.Context(), actor, r.URL.Query().Get("after"))
+	if err == nil {
+		for i := range page.Items {
+			item := &page.Items[i]
+			item.AvatarURL = services.SignedGroupPhoto(h.urlSigner, item.ID, item.AvatarURL)
+		}
+	}
 	groupResult(w, page, err)
 }
 
@@ -103,17 +112,45 @@ func (h *GroupDMHandler) UpdateInfo(w http.ResponseWriter, r *http.Request) {
 		models.GroupDMVersion
 		Name        string  `json:"name"`
 		Description *string `json:"description"`
+		Remove      bool    `json:"remove_avatar"`
 	}
-	actor := h.actor(w, r, &req)
-	if actor == "" {
-		return
+	var actor string
+	var edit services.GroupInfoUpdate
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		actor = h.actor(w, r, nil)
+		if actor == "" || rateLimited(w, h.writes, actor) {
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, avatarMaxSize+multipartOverheadBytes)
+		if r.ParseMultipartForm(avatarMaxSize) != nil || len(r.MultipartForm.File) != 1 || len(r.MultipartForm.File["avatar"]) != 1 ||
+			!r.PostForm.Has("description") || r.PostForm.Has("remove_avatar") {
+			pkg.Error(w, pkg.ErrBadRequest)
+			return
+		}
+		req.MembershipID = r.PostForm.Get("membership_id")
+		revision, err := strconv.ParseInt(r.PostForm.Get("revision"), 10, 64)
+		if err != nil || revision < 1 || req.MembershipID == "" {
+			pkg.Error(w, pkg.ErrBadRequest)
+			return
+		}
+		req.Revision = revision
+		req.Name = r.PostForm.Get("name")
+		description := r.PostForm.Get("description")
+		req.Description = &description
+		edit.Avatar = r.MultipartForm.File["avatar"][0]
+	} else {
+		actor = h.actor(w, r, &req)
+		if actor == "" {
+			return
+		}
 	}
 	if req.Description == nil {
 		pkg.Error(w, pkg.ErrBadRequest)
 		return
 	}
 	req.GroupID = r.PathValue("groupId")
-	groupResult(w, nil, h.service.UpdateInfo(r.Context(), actor, req.GroupDMVersion, req.Name, *req.Description))
+	edit.Name, edit.Description, edit.RemoveAvatar = req.Name, *req.Description, req.Remove
+	groupResult(w, nil, h.service.UpdateInfo(r.Context(), actor, req.GroupDMVersion, edit))
 }
 
 func (h *GroupDMHandler) Add(w http.ResponseWriter, r *http.Request) {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/akinalp/mqvi/database"
 	"github.com/akinalp/mqvi/models"
@@ -19,18 +18,19 @@ import (
 // GroupDMMembership owns the transaction boundary for roster changes.
 // Actor IDs must come from the authenticated session.
 type GroupDMMembership struct {
-	calls *GroupCalls
-	db    *sql.DB
-	repo  repository.GroupDMRepository
-	hub   GroupDMPublisher
+	calls   *GroupCalls
+	db      *sql.DB
+	repo    repository.GroupDMRepository
+	hub     GroupDMPublisher
+	uploads UploadPipeline
 }
 
 type GroupDMPublisher interface {
 	BroadcastToUsers([]string, ws.Event)
 }
 
-func NewGroupDMMembership(db *sql.DB, repo repository.GroupDMRepository, hub GroupDMPublisher) *GroupDMMembership {
-	return &GroupDMMembership{nil, db, repo, hub}
+func NewGroupDMMembership(db *sql.DB, repo repository.GroupDMRepository, hub GroupDMPublisher, uploads UploadPipeline) *GroupDMMembership {
+	return &GroupDMMembership{nil, db, repo, hub, uploads}
 }
 
 func (s *GroupDMMembership) List(ctx context.Context, actor, after string) (*models.GroupDMPage, error) {
@@ -275,21 +275,6 @@ func (s *GroupDMMembership) Leave(ctx context.Context, actor string, version mod
 		s.calls.membershipChanged(GroupActor{version.GroupID, actor, version.MembershipID}, true)
 	}
 	return err
-}
-
-func (s *GroupDMMembership) UpdateInfo(ctx context.Context, actor string, version models.GroupDMVersion, name, description string) error {
-	name = strings.TrimSpace(name)
-	description = strings.TrimSpace(description)
-	if name == "" || utf8.RuneCountInString(name) > 100 || utf8.RuneCountInString(description) > 1000 ||
-		strings.ContainsRune(name, 0) || strings.ContainsRune(description, 0) || !utf8.ValidString(name) || !utf8.ValidString(description) {
-		return pkg.ErrBadRequest
-	}
-	return s.mutate(ctx, actor, version, rosterEffects{rename: true}, func(repo repository.GroupDMWriter, g *models.GroupDM, me models.GroupDMMember) error {
-		if actor != g.OwnerID && !me.IsAdmin {
-			return pkg.ErrForbidden
-		}
-		return repo.UpdateInfo(ctx, g.ID, name, description)
-	})
 }
 
 func (s *GroupDMMembership) Respond(ctx context.Context, actor, inviteID string, accept bool) error {

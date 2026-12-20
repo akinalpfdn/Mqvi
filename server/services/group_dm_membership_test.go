@@ -25,7 +25,7 @@ type groupFixture struct {
 
 func newGroupFixture(t *testing.T) *groupFixture {
 	f := dbtest.New(t)
-	x := &groupFixture{f, t, t.Context(), services.NewGroupDMMembership(f.DB, repository.NewSQLiteGroupDMRepo(f.DB), &testutil.MockBroadcaster{}), repository.NewSQLiteGroupDMRepo(f.DB), ""}
+	x := &groupFixture{f, t, t.Context(), services.NewGroupDMMembership(f.DB, repository.NewSQLiteGroupDMRepo(f.DB), &testutil.MockBroadcaster{}, nil), repository.NewSQLiteGroupDMRepo(f.DB), ""}
 	for _, id := range []string{"a", "b", "c", "d", "e"} {
 		f.User(id)
 	}

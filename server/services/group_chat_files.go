@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"math"
 	"mime/multipart"
 	"strings"
 
@@ -10,17 +11,26 @@ import (
 	"github.com/akinalp/mqvi/pkg/files"
 )
 
+func (s *GroupChat) groupFileBytes(headers []*multipart.FileHeader) (int64, error) {
+	if len(headers) > 10 {
+		return 0, pkg.ErrBadRequest
+	}
+	var total int64
+	for _, h := range headers {
+		if h == nil || h.Size <= 0 || h.Size > s.maxFile || h.Size > math.MaxInt64-total ||
+			len(h.Filename) > 255 || files.ValidateSegment(h.Filename) != nil {
+			return 0, pkg.ErrBadRequest
+		}
+		total += h.Size
+	}
+	return total, nil
+}
+
 // Always return the stored prefix. The caller owns rollback even if the
 // final file fails to scan or membership changes while scanning.
 func (s *GroupChat) storeGroupFiles(ctx context.Context, id string, headers []*multipart.FileHeader) ([]models.GroupAttachment, error) {
-	if len(headers) > 10 {
-		return nil, pkg.ErrBadRequest
-	}
 	var saved []models.GroupAttachment
 	for _, h := range headers {
-		if h == nil || h.Size <= 0 || h.Size > s.maxFile || len(h.Filename) > 255 || files.ValidateSegment(h.Filename) != nil {
-			return saved, pkg.ErrBadRequest
-		}
 		file, err := h.Open()
 		if err != nil {
 			return saved, err
@@ -35,6 +45,11 @@ func (s *GroupChat) storeGroupFiles(ctx context.Context, id string, headers []*m
 			mime = "application/octet-stream"
 		}
 		saved = append(saved, models.GroupAttachment{Filename: h.Filename, FileURL: stored.RelativeURL, FileSize: stored.Size, MimeType: mime})
+		// Multipart sizes come from the server parser. Never commit a
+		// different number of bytes than the reservation covers.
+		if stored.Size != h.Size {
+			return saved, pkg.ErrBadRequest
+		}
 	}
 	return saved, nil
 }

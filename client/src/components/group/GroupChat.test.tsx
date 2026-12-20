@@ -19,7 +19,7 @@ import NewGroupButton from "./NewGroupButton";
 
 vi.mock("../../hooks/useUserBadges", () => ({ useUserBadges: () => [] }));
 vi.mock("../../api/groupDM", () => ({
-  createGroupDM: vi.fn(), getGroupDM: vi.fn(), listGroupDMs: vi.fn(), answerGroupInvitation: vi.fn(),
+  createGroupDM: vi.fn(), updateGroupDM: vi.fn(), getGroupDM: vi.fn(), listGroupDMs: vi.fn(), answerGroupInvitation: vi.fn(),
 }));
 vi.mock("../../api/groupChat", () => ({
   groupHistory: vi.fn(), sendGroupMessage: vi.fn(), updateGroupMessage: vi.fn(),
@@ -101,6 +101,26 @@ it("offers search and pins to all members while keeping management tied to the c
   expect(openMessages).toHaveBeenCalledWith("search");
   fireEvent.click(screen.getByRole("button", { name: "Pinned Messages" }));
   expect(openMessages).toHaveBeenCalledWith("pins");
+});
+
+it("previews photo removal and commits it only with the group edit", async () => {
+  const close = vi.fn();
+  vi.mocked(api.updateGroupDM).mockResolvedValue({ success: true });
+  render(<GroupInfo entry={entry} group={{ ...group, avatar_url: "/api/files/avatars/group-g/photo.png" }}
+    me="me" openMessages={vi.fn()} close={close} />);
+  const edit = () => fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const remove = () => fireEvent.click(screen.getByRole("button", { name: "Remove photo" }));
+  edit();
+  remove();
+  expect(screen.getByRole("button", { name: "Add photo" })).toBeVisible();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(api.updateGroupDM).not.toHaveBeenCalled();
+  edit();
+  remove();
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Weekend trip" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  expect(api.updateGroupDM).toHaveBeenCalledWith("g", entry, "Weekend trip", "", null);
 });
 
 it("keeps a return invitation out of the chat until it has been accepted", async () => {

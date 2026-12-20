@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"mime/multipart"
+	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/akinalp/mqvi/database"
@@ -21,16 +24,17 @@ type GroupPush interface {
 }
 
 type GroupChat struct {
-	calls          *GroupCalls
-	db             *sql.DB
-	hub            GroupDMPublisher
-	push           GroupPush
-	uploads        UploadPipeline
-	maxFile, quota int64
+	calls   *GroupCalls
+	db      *sql.DB
+	hub     GroupDMPublisher
+	push    GroupPush
+	uploads UploadPipeline
+	maxFile int64
+	storage StorageService
 }
 
-func NewGroupChat(db *sql.DB, hub GroupDMPublisher, push GroupPush, uploads UploadPipeline, maxFile, quota int64) *GroupChat {
-	return &GroupChat{nil, db, hub, push, uploads, maxFile, quota}
+func NewGroupChat(db *sql.DB, hub GroupDMPublisher, push GroupPush, uploads UploadPipeline, maxFile int64, storage StorageService) *GroupChat {
+	return &GroupChat{nil, db, hub, push, uploads, maxFile, storage}
 }
 
 // An operation queued before departure cannot act on a new membership.
@@ -88,7 +92,16 @@ func (s *GroupChat) changeAndNotify(ctx context.Context, a GroupActor, event ws.
 		return err
 	})
 	if err == nil && len(notify) > 0 {
-		s.hub.BroadcastToUsers(notify, event)
+		// Only the reader's devices need the new unread count. Keep the
+		// original receipt hint for older clients and omit actor details.
+		if event.ReceiptsOnly && !event.ThreadOnly {
+			s.hub.BroadcastToUsers([]string{a.User}, event)
+			notify = slices.DeleteFunc(notify, func(id string) bool { return id == a.User })
+			event.ThreadOnly = true
+		}
+		if len(notify) != 0 {
+			s.hub.BroadcastToUsers(notify, event)
+		}
 	}
 	return err
 }
@@ -130,8 +143,20 @@ func (s *GroupChat) Send(ctx context.Context, user, group string, req models.Sen
 		if out.ID != "" {
 			return &out, false, nil
 		}
+		bytes, err := s.groupFileBytes(headers)
+		if err != nil {
+			return nil, false, err
+		}
+		if err := s.storage.Reserve(ctx, user, bytes); err != nil {
+			return nil, false, err
+		}
 		defer func() {
 			if !created {
+				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				if err := s.storage.Release(cleanup, user, bytes); err != nil {
+					log.Printf("[group-dm] failed to release %d bytes of storage quota for user %s: %v", bytes, user, err)
+				}
 				for _, f := range files {
 					s.uploads.DeleteFromURL(f.FileURL)
 				}
@@ -161,7 +186,7 @@ func (s *GroupChat) Send(ctx context.Context, user, group string, req models.Sen
 				return false, pkg.ErrBadRequest
 			}
 		}
-		if err := repo.Insert(ctx, group, user, id, req, files, s.quota); err != nil {
+		if err := repo.Insert(ctx, group, user, id, req, files); err != nil {
 			return false, err
 		}
 		out, err = repo.Get(ctx, group, id)
@@ -264,7 +289,7 @@ func (s *GroupChat) React(ctx context.Context, a GroupActor, id, emoji string, a
 }
 
 func (s *GroupChat) Acknowledge(ctx context.Context, a GroupActor, id string, read bool) error {
-	event := ws.Event{Op: ws.OpGroupDMChanged, Data: a.Group, ReceiptsOnly: true}
+	event := ws.Event{Op: ws.OpGroupDMChanged, Data: a.Group, ReceiptsOnly: true, ThreadOnly: !read}
 	return s.changeAndNotify(ctx, a, event, func(repo repository.GroupMessages, _ *models.GroupDM, me models.GroupDMMember) (bool, error) {
 		m, err := repo.Get(ctx, a.Group, id)
 		if err != nil {

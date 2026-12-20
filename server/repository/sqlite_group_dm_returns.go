@@ -19,7 +19,7 @@ func (r *sqliteGroupDMRepo) List(ctx context.Context, userID, after string) (*mo
                (SELECT count(*) FROM group_dm_messages x WHERE x.group_id=g.id AND x.deleted=0
                     AND x.kind='message' AND x.user_id<>me.user_id AND x.seq>max(me.start_seq,me.read_seq)),
                coalesce(last.seq,0),coalesce(last.user_id,''),coalesce(last.content,''),coalesce(last.kind,''),last.created_at,g.created_at,
-               iif(author.deleted_at IS NULL,coalesce(nullif(author.display_name,''),author.username,''),'')
+               iif(author.deleted_at IS NULL,coalesce(nullif(author.display_name,''),author.username,''),''),g.avatar_url
           FROM group_dm_members me JOIN group_dms g ON g.id=me.group_id
           JOIN users u ON u.id=me.user_id
           LEFT JOIN group_dm_messages last ON last.group_id=g.id AND last.seq=(
@@ -27,7 +27,7 @@ func (r *sqliteGroupDMRepo) List(ctx context.Context, userID, after string) (*mo
           LEFT JOIN users author ON author.id=last.user_id
          WHERE me.user_id=?1 AND me.group_id>?2 AND u.deleted_at IS NULL AND u.is_platform_banned=0
         UNION ALL
-        SELECT g.id,g.name,'',0,i.id,m.user_id,0,0,0,'','','',NULL,NULL,''
+        SELECT g.id,g.name,'',0,i.id,m.user_id,0,0,0,'','','',NULL,NULL,'',NULL
           FROM group_dm_returns i JOIN group_dms g ON g.id=i.group_id
           JOIN group_dm_members m ON m.id=i.sender_member_id AND m.group_id=g.id
           JOIN users u ON u.id=i.user_id
@@ -49,7 +49,7 @@ func (r *sqliteGroupDMRepo) List(ctx context.Context, userID, after string) (*mo
 		var preview models.GroupPreview
 		var created sql.NullTime
 		if err := rows.Scan(&item.ID, &item.Name, &item.MembershipID, &item.Revision, &item.InvitationID, &item.InvitedBy,
-			&item.Muted, &item.Unread, &preview.Seq, &preview.UserID, &preview.Content, &preview.Kind, &created, &item.CreatedAt, &preview.AuthorName); err != nil {
+			&item.Muted, &item.Unread, &preview.Seq, &preview.UserID, &preview.Content, &preview.Kind, &created, &item.CreatedAt, &preview.AuthorName, &item.AvatarURL); err != nil {
 			return nil, fmt.Errorf("scan group index: %w", err)
 		}
 		if created.Valid {
@@ -68,8 +68,8 @@ func (r *sqliteGroupDMRepo) List(ctx context.Context, userID, after string) (*mo
 	return page, nil
 }
 
-func (r *sqliteGroupDMRepo) UpdateInfo(ctx context.Context, groupID, name, description string) error {
-	return r.change(ctx, `UPDATE group_dms SET name=?,description=?,revision=revision+1 WHERE id=?`, name, description, groupID)
+func (r *sqliteGroupDMRepo) UpdateInfo(ctx context.Context, groupID, name, description string, avatar *string) error {
+	return r.change(ctx, `UPDATE group_dms SET name=?,description=?,avatar_url=?,revision=revision+1 WHERE id=?`, name, description, avatar, groupID)
 }
 
 func (r *sqliteGroupDMRepo) RememberDeparture(ctx context.Context, groupID, userID string) error {

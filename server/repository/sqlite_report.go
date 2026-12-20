@@ -5,12 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/akinalp/mqvi/database"
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 type sqliteReportRepo struct {
@@ -297,7 +298,10 @@ func (r *sqliteReportRepo) CreateGroupReport(ctx context.Context, report *models
 	if errors.Is(err, sql.ErrNoRows) {
 		return pkg.ErrNotFound
 	}
-	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: reports.reporter_id, reports.group_dm_message_id") {
+	// The pending group report is the unique index for this insert.
+	// A primary key collision on the generated ID is a separate error.
+	var dbErr *sqlite.Error
+	if errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
 		return pkg.ErrAlreadyExists
 	}
 	if err != nil {

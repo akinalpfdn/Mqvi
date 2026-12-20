@@ -31,6 +31,27 @@ describe("group DM reconciliation", () => {
   const target = { id: member.id, membership_id: member.membership_id };
   const snapshot: GroupHistory = { membership_id: "m1", messages: [], receipts: [], more: false };
 
+  it("ignores peer receipts without an open chat but syncs the reader's own devices", async () => {
+    list.mockResolvedValue(page);
+    state().ready(true);
+    await vi.advanceTimersByTimeAsync(0);
+    state().changed(member.id, "thread");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(list).toHaveBeenCalledTimes(1);
+    const refresh = vi.fn();
+    const stop = state().watch(target, refresh);
+    state().changed(member.id, "receipts");
+    state().changed(member.id, "thread");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledWith("receipts");
+    state().changed(member.id, "thread");
+    stop();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
   it("refreshes a burst of receipts once without reloading 1,000 messages, but keeps edits", async () => {
     const messages = Array.from({ length: 1000 }, (_, i) => ({
       seq: i + 1, content: "text", kind: "message" as const, user_id: "u", group_id: "a",
@@ -58,10 +79,11 @@ describe("group DM reconciliation", () => {
       expect(held).toHaveLength(1000);
       history.mockClear();
       read = 1000;
-      for (let i = 0; i < 62; i++) state().changed(member.id, "receipts");
+      for (let i = 0; i < 62; i++) state().changed(member.id, "thread");
       await vi.advanceTimersByTimeAsync(100);
       expect(thread.store.getState().history?.receipts[0].read_seq).toBe(read);
       expect(history).toHaveBeenCalledTimes(1);
+      expect(list).toHaveBeenCalledTimes(1);
       expect(thread.store.getState().history?.messages).toBe(held);
       const append = (count: number) => {
         for (let i = 0; i < count; i++) {

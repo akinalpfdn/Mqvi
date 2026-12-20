@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -15,6 +16,7 @@ import (
 	"github.com/akinalp/mqvi/config"
 	"github.com/akinalp/mqvi/handlers"
 	"github.com/akinalp/mqvi/models"
+	"github.com/akinalp/mqvi/pkg"
 	"github.com/akinalp/mqvi/pkg/fileacl"
 	"github.com/akinalp/mqvi/pkg/files"
 	"github.com/akinalp/mqvi/pkg/ratelimit"
@@ -24,6 +26,25 @@ import (
 	"github.com/akinalp/mqvi/testutil"
 	"github.com/akinalp/mqvi/testutil/dbtest"
 )
+
+type groupUploadProbe struct {
+	services.UploadPipeline
+	writes     int
+	failAt     int
+	afterStore func(string)
+}
+
+func (p *groupUploadProbe) Store(ctx context.Context, kind files.Kind, scope string, file multipart.File, header *multipart.FileHeader, max int64) (*services.StoredUpload, error) {
+	p.writes++
+	if p.writes == p.failAt {
+		return nil, pkg.ErrBadRequest
+	}
+	stored, err := p.UploadPipeline.Store(ctx, kind, scope, file, header, max)
+	if err == nil && p.afterStore != nil {
+		p.afterStore(stored.RelativeURL)
+	}
+	return stored, err
+}
 
 func TestGroupDMUploadAndRevocableFileAccess(t *testing.T) {
 	f := dbtest.New(t)
@@ -36,18 +57,18 @@ func TestGroupDMUploadAndRevocableFileAccess(t *testing.T) {
 	}
 	repo := repository.NewSQLiteGroupDMRepo(f.DB)
 	hub := &testutil.MockBroadcaster{}
-	service := services.NewGroupDMMembership(f.DB, repo, hub)
+	cfg := &config.Config{}
+	cfg.Upload.Dir = t.TempDir()
+	locator := files.NewLocator(cfg.Upload.Dir, "")
+	pipeline := &groupUploadProbe{UploadPipeline: services.NewUploadPipeline(locator, nil, nil, nil, cfg.Antivirus)}
+	service := services.NewGroupDMMembership(f.DB, repo, hub, pipeline)
 	ctx := t.Context()
 	g, _, err := service.Create(ctx, "a", models.CreateGroupDMRequest{Name: "Chat", FriendIDs: []string{"b", "c"}, ClientNonce: "create-0001"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	a, _ := g.Member("a")
-	cfg := &config.Config{}
-	cfg.Upload.Dir = t.TempDir()
-	locator := files.NewLocator(cfg.Upload.Dir, "")
-	pipeline := services.NewUploadPipeline(locator, nil, nil, nil, cfg.Antivirus)
-	chat := services.NewGroupChat(f.DB, hub, nil, pipeline, 1024, 5)
+	chat := services.NewGroupChat(f.DB, hub, nil, pipeline, 1024, services.NewStorageService(repository.NewSQLiteStorageRepo(f.DB), 5))
 	signer := signedurl.NewSigner([]byte("0123456789abcdef0123456789abcdef"), nil)
 	acl := fileacl.NewChecker(nil, nil, nil, nil, nil, nil, nil).WithGroupFiles(repo)
 	users := repository.NewSQLiteUserRepo(f.DB)
@@ -62,7 +83,7 @@ func TestGroupDMUploadAndRevocableFileAccess(t *testing.T) {
 		GroupDM:   handlers.NewGroupDMHandler(service, nil, urlSigner),
 		GroupChat: handlers.NewGroupChatHandler(chat, nil, nil, 1024, urlSigner),
 	}, auth, users, nil, nil, signer, acl)
-	limiter := ratelimit.NewFileRateLimiter(100, 100)
+	limiter := ratelimit.NewFileRateLimiter(0, 0)
 	defer limiter.Stop()
 	registerFileEndpoint(mux, cfg, signer, auth, users, acl, limiter)
 	path := "/api/group-dms/" + g.ID + "/messages"
@@ -128,6 +149,8 @@ func TestGroupDMUploadAndRevocableFileAccess(t *testing.T) {
 		r.Header.Set("Content-Type", form.FormDataContentType())
 		return run(r, "a", want)
 	}
+	pipeline.failAt = 1
+	upload("failed-000", 400)
 	var result struct{ Data models.GroupMessage }
 	if err := json.Unmarshal(upload("first-000", 201).Body.Bytes(), &result); err != nil || len(result.Data.Attachments) != 1 {
 		t.Fatalf("response %+v %v", result, err)
@@ -143,6 +166,9 @@ func TestGroupDMUploadAndRevocableFileAccess(t *testing.T) {
 	checkAvatar(history.Data.Messages[0].Reply.Author.AvatarURL)
 	upload("first-000", 200)
 	upload("second-000", 413)
+	if pipeline.writes != 2 {
+		t.Fatalf("expected only the failed upload and the first send to reach storage, got %d writes", pipeline.writes)
+	}
 	file := result.Data.Attachments[0].FileURL
 	signed := signer.Sign(file, time.Hour)
 	run(httptest.NewRequest("GET", signed, nil), "", 401)
@@ -167,6 +193,8 @@ func TestGroupDMUploadAndRevocableFileAccess(t *testing.T) {
 	if err := json.Unmarshal(upload("third-000", 201).Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
+	v.Revision++
+	checkGroupPhoto(t, g, v, service, pipeline, run)
 	if _, err := users.HardDeleteUser(ctx, "a", true); err != nil {
 		t.Fatal(err)
 	}
@@ -176,4 +204,100 @@ func TestGroupDMUploadAndRevocableFileAccess(t *testing.T) {
 	if _, err := service.Get(ctx, "c", g.ID); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func checkGroupPhoto(t *testing.T, g *models.GroupDM, v models.GroupDMVersion, service *services.GroupDMMembership, pipeline *groupUploadProbe, run func(*http.Request, string, int) *httptest.ResponseRecorder) {
+	t.Helper()
+	path := "/api/group-dms/" + g.ID
+	b, _ := g.Member("b")
+	const img = "\x89PNG\r\n\x1a\nphoto"
+	upload := func(actor, content string, want int) {
+		t.Helper()
+		member, _ := g.Member(actor)
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		for name, value := range map[string]string{"membership_id": member.ID, "revision": fmt.Sprint(v.Revision), "name": "New name", "description": "New description"} {
+			if err := form.WriteField(name, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		part, err := form.CreateFormFile("avatar", "bad.html")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprint(part, content); err != nil {
+			t.Fatal(err)
+		}
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("PUT", path, &body)
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		run(req, actor, want)
+	}
+	upload("b", img, 403)
+	upload("a", "invalid", 400)
+	upload("a", img, 200)
+	upload("a", img, 409)
+	v.Revision++
+	read := func() string {
+		t.Helper()
+		var result struct{ Data models.GroupDM }
+		if err := json.Unmarshal(run(httptest.NewRequest("GET", path, nil), "c", 200).Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Data.Revision != v.Revision || result.Data.Name != "New name" || result.Data.Description != "New description" {
+			t.Fatal("partial profile update")
+		}
+		if result.Data.AvatarURL == nil {
+			return ""
+		}
+		photo := *result.Data.AvatarURL
+		if !strings.Contains(photo, ".png?") || run(httptest.NewRequest("GET", photo, nil), "", 200).Body.String() != img {
+			t.Fatal("invalid signed group photo")
+		}
+		return photo
+	}
+	first := read()
+	var index struct{ Data models.GroupDMPage }
+	if err := json.Unmarshal(run(httptest.NewRequest("GET", "/api/group-dms", nil), "b", 200).Body.Bytes(), &index); err != nil || len(index.Data.Items) != 1 || index.Data.Items[0].AvatarURL == nil {
+		t.Fatal("missing photo in inbox")
+	}
+	run(httptest.NewRequest("GET", *index.Data.Items[0].AvatarURL, nil), "", 200)
+	if err := service.SetAdmin(t.Context(), "a", v, "b", true); err != nil {
+		t.Fatal(err)
+	}
+	v.Revision++
+	// Another admin commits after the preflight but before the file is published.
+	var discarded string
+	pipeline.afterStore = func(path string) {
+		discarded = path
+		if err := service.UpdateInfo(t.Context(), "a", v, services.GroupInfoUpdate{Name: "New name", Description: "New description"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upload("b", img, 409)
+	pipeline.afterStore = nil
+	if discarded == "" {
+		t.Fatal("upload did not reach the write race")
+	}
+	v.Revision++
+	if read() == "" {
+		t.Fatal("existing photo lost on revision conflict")
+	}
+	run(httptest.NewRequest("GET", discarded, nil), "b", 404)
+	upload("b", img, 200)
+	v.Revision++
+	second := read()
+	if first == "" || second == "" || second == first {
+		t.Fatal("missing replacement")
+	}
+	run(httptest.NewRequest("GET", first, nil), "", 404)
+	remove := fmt.Sprintf(`{"membership_id":"%s","revision":%d,"name":"New name","description":"New description","remove_avatar":true}`, b.ID, v.Revision)
+	run(httptest.NewRequest("PUT", path, strings.NewReader(remove)), "b", 200)
+	v.Revision++
+	if read() != "" {
+		t.Fatal("photo survived removal")
+	}
+	run(httptest.NewRequest("GET", second, nil), "", 404)
 }

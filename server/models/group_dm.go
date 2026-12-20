@@ -77,6 +77,7 @@ type GroupDMVersion struct {
 // The index exposes only the group name and sender to a returning invitee.
 // Membership details and history are available only after acceptance.
 type GroupDMIndexItem struct {
+	AvatarURL    *string       `json:"avatar_url,omitempty"`
 	CreatedAt    *time.Time    `json:"created_at,omitempty"`
 	ID           string        `json:"id"`
 	Name         string        `json:"name"`

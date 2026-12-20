@@ -42,7 +42,7 @@ func TestGroupDMRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := repository.NewSQLiteGroupDMRepo(f.DB)
-	service := services.NewGroupDMMembership(f.DB, repo, &testutil.MockBroadcaster{})
+	service := services.NewGroupDMMembership(f.DB, repo, &testutil.MockBroadcaster{}, nil)
 	limiter := ratelimit.NewMessageRateLimiter(20, time.Minute, time.Minute)
 	defer limiter.Stop()
 	mux := http.NewServeMux()

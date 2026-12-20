@@ -55,8 +55,8 @@ func groupWithFriends(t *testing.T, friends []string) *groupFixture {
 	voice := &voiceService{}
 	s.voice = voice
 	s.graceWindow = time.Minute
-	membership := NewGroupDMMembership(f.DB, repository.NewSQLiteGroupDMRepo(f.DB), s.hub)
-	chat := NewGroupChat(f.DB, s.hub, nil, nil, 0, 0)
+	membership := NewGroupDMMembership(f.DB, repository.NewSQLiteGroupDMRepo(f.DB), s.hub, nil)
+	chat := NewGroupChat(f.DB, s.hub, nil, nil, 0, nil)
 	g := NewGroupCalls(f.DB, s, groupSockets{"g": true}, nil)
 	g.BindMembership(membership, chat)
 	roster, _, err := membership.Create(t.Context(), "a", models.CreateGroupDMRequest{Name: "Group", ClientNonce: "group-123", FriendIDs: friends})

@@ -16,9 +16,13 @@ export function mergeGroupChange(held: GroupChange | undefined, next: GroupChang
   return held === "append" ? held : next;
 }
 
+// A thread hint never changes unread counts. Legacy receipt events
+// still need an index read because they can include our own reads.
+type IndexChange = GroupChange | "thread";
+
 type GroupDMState = {
   select: (group: GroupTarget) => void;
-  changed: (id: string, change?: GroupChange) => void;
+  changed: (id: string, change?: IndexChange) => void;
   supported: boolean;
   entries: GroupDMEntry[];
   synced: boolean;
@@ -53,7 +57,7 @@ export const useGroupDMStore = create<GroupDMState>((set, get) => {
   let current: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let delay = 1000;
-  let dirty = new Map<string, GroupChange>();
+  let dirty = new Map<string, IndexChange>();
   let scheduled = false;
   let pending: { id: string; panels: ReturnType<typeof useUIStore.getState>["panels"] } | undefined;
   const readers = new Map<string, (change: GroupChange) => void>();
@@ -83,6 +87,13 @@ export const useGroupDMStore = create<GroupDMState>((set, get) => {
     scheduled = false;
     const changes = dirty;
     dirty = new Map();
+    const { synced, failed, entries: heldEntries } = get();
+    if (synced && !failed && changes.size && [...changes.values()].every((v) => v === "thread")) {
+      for (const g of heldEntries) {
+        if (joined(g) && changes.has(g.id)) readers.get(groupTab(g))?.("receipts");
+      }
+      return;
+    }
     const request = new AbortController();
     current = request;
     const entries: GroupDMEntry[] = [];
@@ -120,7 +131,8 @@ export const useGroupDMStore = create<GroupDMState>((set, get) => {
       const held = previous.get(groupTab(g));
       const sameRevision = held?.revision === g.revision;
       const sameRange = sameRevision && held.last_message?.seq === g.last_message?.seq;
-      const change = changes.get(g.id);
+      const hint = changes.get(g.id);
+      const change = hint === "thread" ? "receipts" : hint;
       if (change || !sameRange) {
         const incremental = sameRevision && (change === "append" || (change === "receipts" && sameRange));
         readers.get(groupTab(g))?.(incremental ? change : "full");
@@ -144,7 +156,13 @@ export const useGroupDMStore = create<GroupDMState>((set, get) => {
     },
     changed: (id, change = "full") => {
       if (!get().supported) return;
-      dirty.set(id, mergeGroupChange(dirty.get(id), change));
+      const held = dirty.get(id);
+      if (change === "thread") {
+        if (held || !readers.size) return;
+        dirty.set(id, change);
+      } else {
+        dirty.set(id, mergeGroupChange(held === "thread" ? undefined : held, change));
+      }
       if (!current) schedule(100);
     },
     ready: (supported) => {

@@ -27,6 +27,8 @@ const (
 	antivirusPolicyReject       = "reject"
 )
 
+const MaxAvatarBytes = 8 << 20
+
 type StoredUpload struct {
 	OriginalFilename string
 	DiskFilename     string

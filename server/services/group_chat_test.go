@@ -38,7 +38,7 @@ func TestGroupDMHistoryReceiptsAndRejoin(t *testing.T) {
 	x.create()
 	ctx, g := x.ctx, x.groupID
 	gate := groupGate{}
-	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, gate, nil, 0, 0)
+	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, gate, nil, 0, nil)
 	a, b := x.actor("a"), x.actor("b")
 	m := x.post(chat, "a", "nonce-0001", "merhaba ekip", "")
 	roster, err := x.service.Get(ctx, "b", g)
@@ -137,21 +137,38 @@ func TestGroupDMReceiptRefreshHint(t *testing.T) {
 	x.create()
 	var events []ws.Event
 	hub := &testutil.MockBroadcaster{BroadcastToUsersFn: func(ids []string, event ws.Event) {
-		if len(ids) != 3 || event.Op != ws.OpGroupDMChanged || event.Data != x.groupID {
+		if event.Op != ws.OpGroupDMChanged || event.Data != x.groupID {
 			t.Fatal("group invalidation changed its audience or payload")
+		}
+		if event.ThreadOnly && !event.ReceiptsOnly {
+			t.Fatal("only receipt hints can skip the index")
+		}
+		switch len(events) {
+		case 2:
+			if !slices.Equal(ids, []string{"b"}) || event.ThreadOnly {
+				t.Fatalf("wrong reader audience %v", ids)
+			}
+		case 3:
+			if len(ids) != 2 || !event.ThreadOnly || slices.Contains(ids, "b") {
+				t.Fatalf("wrong peer audience %v", ids)
+			}
+		default:
+			if len(ids) != 3 {
+				t.Fatalf("wrong audience %v", ids)
+			}
 		}
 		events = append(events, event)
 	}}
-	chat := services.NewGroupChat(x.DB, hub, nil, nil, 0, 0)
+	chat := services.NewGroupChat(x.DB, hub, nil, nil, 0, nil)
 	msg := x.post(chat, "a", "receipt-001", "hello", "")
 	for _, read := range []bool{false, true, true} {
 		x.check(chat.Acknowledge(x.ctx, x.actor("b"), msg.ID, read), nil)
 	}
 	x.check(chat.Edit(x.ctx, x.actor("a"), msg.ID, "updated"), nil)
-	if len(events) != 4 || events[0].ReceiptsOnly || !events[1].ReceiptsOnly || !events[2].ReceiptsOnly || events[3].ReceiptsOnly {
+	if len(events) != 5 || events[0].ReceiptsOnly || !events[1].ThreadOnly || !events[2].ReceiptsOnly || !events[3].ReceiptsOnly || events[4].ReceiptsOnly {
 		t.Fatal("only changes to delivery and read markers may carry the receipts hint")
 	}
-	if !events[0].AppendOnly || events[1].AppendOnly || events[2].AppendOnly || events[3].AppendOnly {
+	if !events[0].AppendOnly || events[1].AppendOnly || events[2].AppendOnly || events[3].AppendOnly || events[4].AppendOnly {
 		t.Fatal("only new messages may carry the append hint")
 	}
 	page, err := chat.History(x.ctx, "a", x.groupID, models.GroupPageQuery{After: msg.Seq})
@@ -168,7 +185,7 @@ func TestGroupDMConcurrencyPaginationAndIsolation(t *testing.T) {
 	var mu sync.Mutex
 	events := 0
 	hub := &testutil.MockBroadcaster{BroadcastToUsersFn: func(ids []string, event ws.Event) { mu.Lock(); defer mu.Unlock(); events++ }}
-	chat := services.NewGroupChat(x.DB, hub, nil, nil, 0, 0)
+	chat := services.NewGroupChat(x.DB, hub, nil, nil, 0, nil)
 	a := x.actor("a")
 	req := models.SendGroupMessage{MembershipID: a.Membership, ClientNonce: "dup-0001", Content: "hello"}
 	results := make(chan error, 4)
@@ -225,7 +242,7 @@ func TestGroupDMConcurrencyPaginationAndIsolation(t *testing.T) {
 func TestGroupDMPlatformBanRefreshesCurrentPeers(t *testing.T) {
 	x := newGroupFixture(t)
 	x.create()
-	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, nil, nil, 0, 0)
+	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, nil, nil, 0, nil)
 	x.post(chat, "b", "nonce-0001", "remove me", "")
 	x.post(chat, "b", "nonce-0002", "also remove", "")
 	x.check(x.service.Leave(x.ctx, "b", x.version("b")), nil)
@@ -255,7 +272,7 @@ func TestGroupDMPlatformBanRollsBackFailedDeletion(t *testing.T) {
 	x := newGroupFixture(t)
 	x.create()
 	hub := &testutil.MockEventPublisher{}
-	chat := services.NewGroupChat(x.DB, hub, nil, nil, 0, 0)
+	chat := services.NewGroupChat(x.DB, hub, nil, nil, 0, nil)
 	x.post(chat, "b", "nonce-0001", "original", "")
 	_, err := x.DB.Exec(`CREATE TRIGGER reject_moderation BEFORE UPDATE OF deleted ON group_dm_messages
         BEGIN SELECT RAISE(ABORT,'failed deletion'); END`)
@@ -278,7 +295,7 @@ func TestGroupDMReportAndModeration(t *testing.T) {
 	x := newGroupFixture(t)
 	x.create()
 	ctx := x.ctx
-	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, nil, nil, 0, 0)
+	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, nil, nil, 0, nil)
 	m := x.post(chat, "a", "nonce-0001", "actual text", "")
 	repo := repository.NewSQLiteReportRepo(x.DB)
 	svc := services.NewReportService(repo, nil, repository.NewSQLiteUserRepo(x.DB), nil, nil, nil, nil, nil, nil, nil, nil)

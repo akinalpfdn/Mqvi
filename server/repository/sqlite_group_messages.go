@@ -143,20 +143,7 @@ func (r GroupMessages) RetryID(ctx context.Context, group, user, nonce string) (
 	return id, nil
 }
 
-func (r GroupMessages) Insert(ctx context.Context, group, user, id string, req models.SendGroupMessage, files []models.GroupAttachment, quota int64) error {
-	if len(files) > 0 {
-		var size int64
-		for _, f := range files {
-			size += f.FileSize
-		}
-		ok, err := NewSQLiteStorageRepo(r.tx).TryIncrement(ctx, user, size, quota)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return pkg.ErrQuotaExceeded
-		}
-	}
+func (r GroupMessages) Insert(ctx context.Context, group, user, id string, req models.SendGroupMessage, files []models.GroupAttachment) error {
 	_, err := r.tx.ExecContext(ctx, `INSERT INTO group_dm_messages(id,group_id,user_id,seq,content,client_nonce,reply_to)
  SELECT ?1,?2,?3,coalesce(max(seq),0)+1,?4,?5,nullif(?6,'') FROM group_dm_messages WHERE group_id=?2`,
 		id, group, user, req.Content, req.ClientNonce, req.ReplyTo)

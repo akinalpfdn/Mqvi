@@ -6,7 +6,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useUIStore } from "../../stores/uiStore";
 import { prepareTabFlight } from "../layout/useTabFlight";
-import GroupIcon from "./GroupIcon";
+import GroupPhoto from "./GroupPhoto";
 
 export default function GroupRow({ entry, time, tabbed }: { entry: JoinedGroup; time?: string; tabbed?: boolean }) {
   const { t } = useTranslation("dm");
@@ -28,7 +28,7 @@ export default function GroupRow({ entry, time, tabbed }: { entry: JoinedGroup; 
   if (time === undefined) return (
     <button className={`ch-tree-item ch-tree-dm group-row` + (active ? " active" : "") + (important ? " has-unread" : "") + (entry.muted ? " muted" : "")}
       onClick={(event) => { if (tabbed) prepareTabFlight(event.currentTarget, id); open(entry); }}>
-      <span className="group-avatar"><GroupIcon /></span>
+      <GroupPhoto url={entry.avatar_url} />
       <span className="ch-tree-label" dir="auto">{entry.name}</span>
       <span className="ch-tree-dm-indicators">{muted}{badge}</span>
     </button>
@@ -38,7 +38,7 @@ export default function GroupRow({ entry, time, tabbed }: { entry: JoinedGroup; 
     : last.kind === "message" ? [name, last.content.replace(/\s+/g, " ").trim() || t("previewFile")].join(" · ")
     : last.kind === "joined" ? t("groupJoined", { name }) : last.kind === "left" ? t("groupLeft", { name }) : t("groupRemoved", { name });
   return <button className="inbox-row group-row" data-unread={important} onClick={() => open(entry)}>
-    <span className="group-avatar"><GroupIcon /></span>
+    <GroupPhoto url={entry.avatar_url} />
     <span className="inbox-cell">
       <span className="inbox-line"><strong dir="auto">{entry.name}</strong><time>{time}</time></span>
       <span className="inbox-line"><span className="inbox-preview" dir="auto">

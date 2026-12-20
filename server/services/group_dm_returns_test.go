@@ -42,7 +42,7 @@ func TestGroupDMReturnConsentAndAudience(t *testing.T) {
 		}
 		audiences = append(audiences, ids)
 	}}
-	x.service = services.NewGroupDMMembership(x.DB, x.repo, hub)
+	x.service = services.NewGroupDMMembership(x.DB, x.repo, hub, nil)
 	s, ctx := x.service, x.ctx
 	x.create()
 	old := x.version("b")
@@ -117,8 +117,8 @@ func TestGroupDMBlockOnlyBetweenAddingFriends(t *testing.T) {
 	x.create()
 	x.exec(`INSERT INTO friendships(id,user_id,friend_id,status) VALUES('block','d','b','blocked')`)
 	x.check(x.add(x.ctx, "a", x.version("a"), []string{"d"}), nil)
-	x.check(x.service.UpdateInfo(x.ctx, "b", x.version("b"), "new", ""), pkg.ErrForbidden)
-	x.check(x.service.UpdateInfo(x.ctx, "a", x.version("a"), "new", "first\nsecond"), nil)
+	x.check(x.service.UpdateInfo(x.ctx, "b", x.version("b"), services.GroupInfoUpdate{Name: "new"}), pkg.ErrForbidden)
+	x.check(x.service.UpdateInfo(x.ctx, "a", x.version("a"), services.GroupInfoUpdate{Name: "new", Description: "first\nsecond"}), nil)
 	if g := x.roster("d"); g.Name != "new" || g.Description != "first\nsecond" || len(g.Members) != 4 {
 		t.Fatalf("group: %+v", g)
 	}

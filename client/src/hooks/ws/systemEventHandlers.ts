@@ -179,7 +179,8 @@ export async function handleSystemEvent(
 
     case "group_dm_changed":
       if (typeof msg.d === "string") {
-        const change = msg.append_only === true ? "append" : msg.receipts_only === true ? "receipts" : "full";
+        const change = msg.append_only === true ? "append"
+          : msg.receipts_only === true ? (msg.thread_only === true ? "thread" : "receipts") : "full";
         useGroupDMStore.getState().changed(msg.d, change);
       }
       return true;

@@ -2,7 +2,7 @@ import { apiClient } from "./client";
 
 export type GroupProfile = { username: string; display_name: string | null; avatar_url: string | null; deleted_at?: string };
 export type GroupDMEntry = { id: string; name: string } & (
-  | { membership_id: string; revision: number; created_at?: string; muted?: boolean; unread?: number;
+  | { membership_id: string; revision: number; avatar_url?: string | null; created_at?: string; muted?: boolean; unread?: number;
       last_message?: { author_name?: string; seq: number; user_id: string; kind: string; content: string; created_at: string } }
   | { invitation_id: string; invited_by: string }
 );
@@ -46,8 +46,17 @@ function version({ membership_id, revision }: Version) {
   return { membership_id, revision };
 }
 
-export function updateGroupDM(id: string, v: Version, name: string, description: string) {
-  return apiClient(path(id), { method: "PUT", body: { ...version(v), name, description } });
+// Omitted keeps the photo, null clears it, a file replaces it.
+export function updateGroupDM(id: string, v: Version, name: string, description: string, photo?: File | null) {
+  const fields = { ...version(v), name, description };
+  if (photo) {
+    const body = new FormData();
+    for (const [key, value] of Object.entries(fields)) body.append(key, String(value));
+    body.append("avatar", photo);
+    return apiClient(path(id), { method: "PUT", body, signal: AbortSignal.timeout(60000) });
+  }
+  return apiClient(path(id), { method: "PUT", body: { ...fields, remove_avatar: photo === null || undefined },
+    signal: AbortSignal.timeout(15000) });
 }
 
 export function addGroupFriends(id: string, v: Version, friends: string[]) {

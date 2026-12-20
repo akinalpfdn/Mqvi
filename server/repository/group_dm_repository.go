@@ -24,7 +24,7 @@ type GroupDMWriter interface {
 	SetAdmin(ctx context.Context, groupID, memberID string, admin bool) error
 	Transfer(ctx context.Context, groupID, ownerID string) error
 	Remove(ctx context.Context, groupID, memberID string) error
-	UpdateInfo(ctx context.Context, groupID, name, description string) error
+	UpdateInfo(ctx context.Context, groupID, name, description string, avatar *string) error
 	AllowReturn(ctx context.Context, groupID, userID string) error
 	RememberDeparture(ctx context.Context, groupID, userID string) error
 	InviteReturning(ctx context.Context, groupID, actorID, friendID string) (bool, error)

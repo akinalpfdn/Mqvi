@@ -8,6 +8,8 @@ import FriendAvatar from "../shared/FriendAvatar";
 import GroupPicker from "./GroupPicker";
 import GroupDialog from "./GroupDialog";
 import GroupIcon from "./GroupIcon";
+import GroupPhoto from "./GroupPhoto";
+import GroupInfoEdit from "./GroupInfoEdit";
 import { groupUser } from "./groupMessages";
 import "./groupInfo.css";
 
@@ -16,8 +18,6 @@ type Props = { entry: JoinedGroup; group: GroupDM; me: string; openMessages: (vi
 export default function GroupInfo({ entry, group, me, openMessages, close }: Props) {
   const { t } = useTranslation("dm");
   const [view, setView] = useState<"info" | "edit" | "add">("info");
-  const [name, setName] = useState(group.name);
-  const [description, setDescription] = useState(group.description);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState("");
   const confirm = useConfirm();
@@ -37,23 +37,16 @@ export default function GroupInfo({ entry, group, me, openMessages, close }: Pro
   if (view === "add") return <GroupDialog title={t("groupAdd")} close={back}>
     <GroupPicker existing={{ entry, group }} close={close} />
   </GroupDialog>;
-  if (view === "edit") return <GroupDialog title={t("groupEdit")} close={back}>
-    <form className="group-form" onSubmit={(e) => { e.preventDefault(); void run({ kind: "info", entry, name, description }); }}>
-      <label>{t("groupName")}<input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} /></label>
-      <label>{t("groupAbout")}<textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} maxLength={1000} /></label>
-      <button className="group-primary" disabled={!name.trim() || busy}>{t("common:save")}</button>
-    </form>
-  </GroupDialog>;
+  if (view === "edit" && manage) return <GroupInfoEdit key={group.revision} group={group} entry={entry} back={back} close={close} />;
 
   return <GroupDialog title={t("groupInfo")} close={close}>
     <div className="group-info">
       <div className="group-info-profile">
-        <div className="group-avatar">
-          <GroupIcon />
+        <GroupPhoto url={group.avatar_url}>
           {manage && <button className="group-info-edit" aria-label={t("groupEdit")} title={t("groupEdit")} onClick={() => setView("edit")}>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 16 16.5 3.5a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5ZM14 6l4 4" /></svg>
           </button>}
-        </div>
+        </GroupPhoto>
         <h3 dir="auto">{group.name}</h3>
         {group.description && <p dir="auto">{group.description}</p>}
       </div>
