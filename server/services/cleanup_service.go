@@ -533,6 +533,7 @@ var defaultReferenceSources = map[files.Kind][]string{
 		`SELECT file_url FROM attachments WHERE file_url IS NOT NULL AND file_url != ''`,
 		`SELECT thumb_url FROM attachments WHERE thumb_url IS NOT NULL AND thumb_url != ''`,
 	},
+	files.KindGroupDM: {`SELECT file_url FROM group_dm_attachments WHERE file_url != ''`},
 	files.KindDM: {
 		`SELECT file_url FROM dm_attachments WHERE file_url IS NOT NULL AND file_url != ''`,
 		`SELECT thumb_url FROM dm_attachments WHERE thumb_url IS NOT NULL AND thumb_url != ''`,

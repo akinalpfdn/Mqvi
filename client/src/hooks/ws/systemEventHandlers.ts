@@ -172,6 +172,10 @@ export async function handleSystemEvent(
       void useAuthStore.getState().forceLogout();
       return true;
 
+    case "group_dm_changed":
+      if (typeof msg.d === "string") useGroupDMStore.getState().changed(msg.d);
+      return true;
+
     case "group_dm_sync":
       useGroupDMStore.getState().invalidate();
       return true;

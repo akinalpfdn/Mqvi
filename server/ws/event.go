@@ -71,7 +71,8 @@ const (
 	OpChannelReorder  = "channel_reorder"
 	OpCategoryReorder = "category_reorder"
 
-	OpGroupDMSync = "group_dm_sync"
+	OpGroupDMSync    = "group_dm_sync"
+	OpGroupDMChanged = "group_dm_changed"
 
 	// DM operations
 	OpDMChannelCreate  = "dm_channel_create"

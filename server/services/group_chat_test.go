@@ -1,0 +1,218 @@
+package services_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+
+	"github.com/akinalp/mqvi/models"
+	"github.com/akinalp/mqvi/pkg"
+	"github.com/akinalp/mqvi/repository"
+	"github.com/akinalp/mqvi/services"
+	"github.com/akinalp/mqvi/testutil"
+	"github.com/akinalp/mqvi/ws"
+)
+
+type groupGate map[string]func(context.Context) (bool, error)
+
+func (p groupGate) NotifyGroup(user, _, _ string, gate func(context.Context) (bool, error)) {
+	p[user] = gate
+}
+func (x *groupFixture) actor(user string) services.GroupActor {
+	return services.GroupActor{Group: x.groupID, User: user, Membership: x.version(user).MembershipID}
+}
+func (x *groupFixture) post(chat *services.GroupChat, user, nonce, body, reply string) *models.GroupMessage {
+	x.t.Helper()
+	msg, created, err := chat.Send(x.ctx, user, x.groupID, models.SendGroupMessage{MembershipID: x.actor(user).Membership, ClientNonce: nonce, Content: body, ReplyTo: reply}, nil)
+	if err != nil || !created {
+		x.t.Fatalf("post: %v created=%t", err, created)
+	}
+	return msg
+}
+
+func TestGroupDMHistoryReceiptsAndRejoin(t *testing.T) {
+	x := newGroupFixture(t)
+	x.create()
+	ctx, g := x.ctx, x.groupID
+	gate := groupGate{}
+	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, gate, nil, 0, 0)
+	a, b := x.actor("a"), x.actor("b")
+	m := x.post(chat, "a", "nonce-0001", "merhaba ekip", "")
+	if m.Seq != 1 || len(gate) != 2 || gate["a"] != nil {
+		t.Fatal("unexpected initial messages or push audience")
+	}
+	checkGate := func(ok bool) {
+		t.Helper()
+		got, err := gate["b"](ctx)
+		if err != nil || got != ok {
+			t.Fatalf("eligible=%v want %v, %v", got, ok, err)
+		}
+	}
+	checkGate(true)
+	x.check(chat.Mute(ctx, b, true), nil)
+	checkGate(false)
+	x.check(chat.Mute(ctx, b, false), nil)
+	checkGate(true)
+	if i := x.index("b")[0]; i.Unread != 1 || i.LastMessage == nil || i.LastMessage.Content != "merhaba ekip" {
+		t.Fatalf("preview %+v", i)
+	}
+	x.check(chat.Acknowledge(ctx, b, m.ID, false), nil)
+	checkGate(true)
+	x.check(chat.Acknowledge(ctx, b, m.ID, true), nil)
+	checkGate(false)
+	x.check(chat.Pin(ctx, b, m.ID, true), pkg.ErrForbidden)
+	x.check(chat.Pin(ctx, a, m.ID, true), nil)
+	x.check(chat.React(ctx, b, m.ID, "👍", true), nil)
+	x.check(chat.Edit(ctx, b, m.ID, "other"), pkg.ErrForbidden)
+	x.check(chat.Delete(ctx, b, m.ID), pkg.ErrForbidden)
+	x.check(chat.Edit(ctx, a, m.ID, "updated text"), nil)
+	oldHits, err := chat.History(ctx, "c", g, models.GroupPageQuery{Search: "merhaba"})
+	x.check(err, nil)
+	if len(oldHits.Messages) != 0 {
+		t.Fatal("previous text still searchable")
+	}
+	reply := x.post(chat, "b", "nonce-0001", "reply", m.ID)
+	if reply.Reply == nil || reply.Reply.Content != "updated text" {
+		t.Fatalf("quote %+v", reply)
+	}
+	page, err := chat.History(ctx, "c", g, models.GroupPageQuery{Pinned: true, Search: "updated"})
+	x.check(err, nil)
+	if len(page.Messages) != 1 || len(page.Messages[0].Reactions) != 1 || page.Receipts[1].Read != 1 || page.Receipts[1].Delivered != 1 {
+		t.Fatalf("page %+v", page)
+	}
+	x.post(chat, "a", "queued-0001", "notification pending", "")
+	checkGate(true)
+	x.check(x.service.Leave(ctx, "b", x.version("b")), nil)
+	checkGate(false)
+	inv := x.invite("a", "b")
+	old := x.post(chat, "a", "nonce-0002", "while away", "")
+	if i := x.index("b")[0]; i.LastMessage != nil || i.Unread != 0 {
+		t.Fatal("invitation disclosed messages")
+	}
+	for _, user := range []string{"b", "e"} {
+		_, err := chat.History(ctx, user, g, models.GroupPageQuery{Search: "updated"})
+		x.check(err, pkg.ErrNotFound)
+	}
+	x.check(chat.React(ctx, b, m.ID, "👍", true), pkg.ErrNotFound)
+	x.check(x.service.Respond(ctx, "b", inv, true), nil)
+	x.check(chat.Acknowledge(ctx, b, m.ID, true), pkg.ErrConflict)
+	checkGate(false)
+	fresh := x.actor("b")
+	x.check(chat.Acknowledge(ctx, fresh, old.ID, true), nil)
+	if i := x.index("b")[0]; i.Unread != 0 || i.LastMessage.Kind != "joined" {
+		t.Fatalf("rejoin index %+v", i)
+	}
+	page, err = chat.History(ctx, "b", g, models.GroupPageQuery{})
+	x.check(err, nil)
+	mark := page.Receipts[2]
+	if len(page.Messages) != 6 || page.Messages[3].Kind != "left" || mark.StartSeq != old.Seq || mark.Read != 0 || mark.Delivered != 0 || len(page.Messages[0].Reactions) != 0 {
+		t.Fatalf("rejoin page %+v", page)
+	}
+	x.check(chat.Delete(ctx, a, m.ID), nil)
+	page, err = chat.History(ctx, "b", g, models.GroupPageQuery{})
+	x.check(err, nil)
+	if page.Messages[0].Reply == nil || !page.Messages[0].Reply.Deleted || page.Messages[0].Reply.Content != "" {
+		t.Fatal("deleted quote retained content")
+	}
+	page, err = chat.History(ctx, "b", g, models.GroupPageQuery{Search: "updated"})
+	x.check(err, nil)
+	if len(page.Messages) != 0 {
+		t.Fatal("deleted message still searchable")
+	}
+	_, _, err = chat.Send(ctx, "a", g, models.SendGroupMessage{MembershipID: a.Membership, ClientNonce: "nonce-0001", Content: "retry"}, nil)
+	x.check(err, pkg.ErrConflict)
+}
+
+func TestGroupDMConcurrencyPaginationAndIsolation(t *testing.T) {
+	x := newGroupFixture(t)
+	x.create()
+	ctx, g := x.ctx, x.groupID
+	var mu sync.Mutex
+	events := 0
+	hub := &testutil.MockBroadcaster{BroadcastToUsersFn: func(ids []string, event ws.Event) { mu.Lock(); defer mu.Unlock(); events++ }}
+	chat := services.NewGroupChat(x.DB, hub, nil, nil, 0, 0)
+	a := x.actor("a")
+	req := models.SendGroupMessage{MembershipID: a.Membership, ClientNonce: "dup-0001", Content: "hello"}
+	results := make(chan error, 4)
+	for range 4 {
+		go func() { _, _, err := chat.Send(ctx, "a", g, req, nil); results <- err }()
+	}
+	for range 4 {
+		x.check(<-results, nil)
+	}
+	first, created, err := chat.Send(ctx, "a", g, req, nil)
+	x.check(err, nil)
+	if created || first.Seq != 1 || events != 1 {
+		t.Fatalf("duplicate applied %d", events)
+	}
+	for i := 2; i <= 52; i++ {
+		x.post(chat, "a", fmt.Sprintf("nonce-%03d", i), "hello", "")
+	}
+	p, err := chat.History(ctx, "a", g, models.GroupPageQuery{})
+	x.check(err, nil)
+	if len(p.Messages) != 50 || !p.More || p.Messages[0].Seq != 3 || p.Messages[49].Seq != 52 {
+		t.Fatal("bad first page")
+	}
+	p, err = chat.History(ctx, "a", g, models.GroupPageQuery{Before: 3})
+	x.check(err, nil)
+	if len(p.Messages) != 2 || p.More {
+		t.Fatal("bad older page")
+	}
+	p, err = chat.History(ctx, "a", g, models.GroupPageQuery{After: 1})
+	x.check(err, nil)
+	if !p.More || p.Messages[0].Seq != 2 || p.Messages[49].Seq != 51 {
+		t.Fatal("bad catchup page")
+	}
+	next := groupRequest()
+	next.ClientNonce = "another-01"
+	other, _, err := x.service.Create(ctx, "a", next)
+	x.check(err, nil)
+	m, _ := other.Member("a")
+	req.MembershipID = m.ID
+	req.ReplyTo = first.ID
+	_, _, err = chat.Send(ctx, "a", other.ID, req, nil)
+	if !errors.Is(err, pkg.ErrNotFound) || events != 52 {
+		t.Fatalf("cross-group reply %v events=%d", err, events)
+	}
+	for _, u := range []string{"b", "c", "a"} {
+		x.check(x.service.Leave(ctx, u, x.version(u)), nil)
+	}
+	var n int
+	x.check(x.DB.QueryRow("SELECT count(*) FROM group_dm_fts WHERE group_dm_fts MATCH 'hello'").Scan(&n), nil)
+	if n != 0 {
+		t.Fatal("closed group retained search data")
+	}
+}
+
+func TestGroupDMReportAndModeration(t *testing.T) {
+	x := newGroupFixture(t)
+	x.create()
+	ctx := x.ctx
+	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, nil, nil, 0, 0)
+	m := x.post(chat, "a", "nonce-0001", "actual text", "")
+	repo := repository.NewSQLiteReportRepo(x.DB)
+	svc := services.NewReportService(repo, nil, repository.NewSQLiteUserRepo(x.DB), nil, nil, nil, nil, nil, nil, nil, nil)
+	req := &models.CreateReportRequest{GroupDMMessageID: m.ID, GroupMembershipID: x.actor("b").Membership, Reason: "spam", Description: "unwanted messages", MessageExcerpt: "forged"}
+	_, err := svc.CreateReport(ctx, "e", "a", req)
+	x.check(err, pkg.ErrNotFound)
+	_, err = svc.CreateReport(ctx, "b", "c", req)
+	x.check(err, pkg.ErrNotFound)
+	report, err := svc.CreateReport(ctx, "b", "a", req)
+	x.check(err, nil)
+	_, err = svc.CreateReport(ctx, "b", "a", req)
+	x.check(err, pkg.ErrAlreadyExists)
+	pending, n, err := repo.ListPending(ctx, 10, 0)
+	x.check(err, nil)
+	if n != 1 || *pending[0].GroupDMMessageID != m.ID || *pending[0].MessageExcerpt != "actual text" {
+		t.Fatalf("pending %+v", pending)
+	}
+	mod := services.NewReportModerationService(repo, nil, nil, nil, chat)
+	x.check(mod.DeleteReportedMessage(ctx, report.ID, "c"), nil)
+	p, err := chat.History(ctx, "a", x.groupID, models.GroupPageQuery{})
+	x.check(err, nil)
+	if len(p.Messages) != 0 {
+		t.Fatal("moderated message remained")
+	}
+}

@@ -78,7 +78,7 @@ func (s *GroupDMMembership) Create(ctx context.Context, actor string, req models
 			if err := repo.Create(ctx, id, actor, strings.TrimSpace(req.Name), req.ClientNonce); err != nil {
 				return err
 			}
-			if err := addGroupFriends(ctx, repo, id, actor, req.FriendIDs); err != nil {
+			if err := addGroupFriends(ctx, repo, id, actor, req.FriendIDs, true); err != nil {
 				return err
 			}
 			created = true
@@ -95,14 +95,14 @@ func (s *GroupDMMembership) Create(ctx context.Context, actor string, req models
 	return group, created, nil
 }
 
-func addGroupFriends(ctx context.Context, repo repository.GroupDMWriter, groupID, actor string, friends []string) error {
+func addGroupFriends(ctx context.Context, repo repository.GroupDMWriter, groupID, actor string, friends []string, initial bool) error {
 	seen := map[string]bool{actor: true}
 	for _, id := range friends {
 		if id == "" || seen[id] {
 			return fmt.Errorf("%w: expected distinct friends", pkg.ErrBadRequest)
 		}
 		seen[id] = true
-		if err := repo.AddFriend(ctx, groupID, actor, id); err != nil {
+		if err := repo.AddFriend(ctx, groupID, actor, id, initial); err != nil {
 			return err
 		}
 	}
@@ -191,7 +191,7 @@ func (s *GroupDMMembership) Add(ctx context.Context, actor string, version model
 		if len(g.Members)+len(direct) > models.GroupDMMaxMembers {
 			return fmt.Errorf("%w: group full", pkg.ErrConflict)
 		}
-		if err := addGroupFriends(ctx, repo, g.ID, actor, direct); err != nil {
+		if err := addGroupFriends(ctx, repo, g.ID, actor, direct, false); err != nil {
 			return err
 		}
 		return repo.AdvanceRevision(ctx, g.ID)
@@ -305,7 +305,7 @@ func (s *GroupDMMembership) Respond(ctx context.Context, actor, inviteID string,
 		if err := repo.AllowReturn(ctx, groupID, actor); err != nil {
 			return err
 		}
-		if err := repo.AddFriend(ctx, groupID, sender, actor); err != nil {
+		if err := repo.AddFriend(ctx, groupID, sender, actor, false); err != nil {
 			return err
 		}
 		recipients = append(recipients, rosterUsers(g)...)

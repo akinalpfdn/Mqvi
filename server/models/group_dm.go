@@ -68,12 +68,15 @@ type GroupDMVersion struct {
 // The index exposes only the group name and sender to a returning invitee.
 // Membership details and history are available only after acceptance.
 type GroupDMIndexItem struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	MembershipID string `json:"membership_id,omitempty"`
-	Revision     int64  `json:"revision,omitempty"`
-	InvitationID string `json:"invitation_id,omitempty"`
-	InvitedBy    string `json:"invited_by,omitempty"`
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	MembershipID string        `json:"membership_id,omitempty"`
+	Revision     int64         `json:"revision,omitempty"`
+	InvitationID string        `json:"invitation_id,omitempty"`
+	InvitedBy    string        `json:"invited_by,omitempty"`
+	LastMessage  *GroupPreview `json:"last_message,omitempty"`
+	Unread       int64         `json:"unread,omitempty"`
+	Muted        bool          `json:"muted,omitempty"`
 }
 
 type GroupDMPage struct {

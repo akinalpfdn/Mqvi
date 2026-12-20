@@ -137,6 +137,7 @@ func main() {
 	svcs, limiters, metricsCollector := initServices(db.Conn, repos, hub, cfg, encryptionKey, urlSigner, geoReader)
 	defer limiters.SessionProof.Stop()
 	defer limiters.GroupDM.Stop()
+	defer limiters.GroupActions.Stop()
 	defer limiters.CallMedia.Stop()
 	defer limiters.CallSound.Stop()
 
@@ -180,7 +181,7 @@ func main() {
 	// 13. HTTP router + routes
 	fileACL := fileacl.NewChecker(
 		svcs.ChannelPermission, repos.Server, repos.Message, repos.DM, repos.DM, repos.Feedback, repos.Report,
-	)
+	).WithGroupFiles(repos.GroupDM)
 	mux := http.NewServeMux()
 	initRoutes(mux, h, svcs.Auth, repos.User, repos.Role, repos.Server, fileSigner, fileACL)
 
@@ -510,7 +511,8 @@ func registerFileEndpoint(
 		sigOK := signer.Verify(signedPath, r.URL.Query().Get("exp"), r.URL.Query().Get("sig")) == nil
 		var userID string
 
-		if !sigOK {
+		groupFile := strings.HasPrefix(r.URL.Path, files.URLPathPrefix+"/"+string(files.KindGroupDM)+"/")
+		if !sigOK || groupFile {
 			user, err := authorizeByJWT(r, signedPath, authService, userRepo, fileACL)
 			if err != nil {
 				if errors.Is(err, errFileAuthRejected) {
@@ -548,7 +550,11 @@ func registerFileEndpoint(
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
 		w.Header().Set("Vary", "Authorization, Cookie")
-		w.Header().Set("Cache-Control", "private, max-age=3600")
+		if groupFile {
+			w.Header().Set("Cache-Control", "private, no-store")
+		} else {
+			w.Header().Set("Cache-Control", "private, max-age=3600")
+		}
 		if disposition != "" {
 			w.Header().Set("Content-Disposition", disposition)
 		}

@@ -161,7 +161,10 @@ func NewPushService(
 	cfg config.PushConfig,
 	actions *RingActions,
 	logger ClientErrorLogger,
-) PushNotifier {
+) interface {
+	PushNotifier
+	GroupPush
+} {
 	maxConcurrent := cfg.MaxConcurrent
 	if maxConcurrent <= 0 {
 		maxConcurrent = 16
@@ -575,6 +578,10 @@ func (s *pushService) sendAPNsAlert(ctx context.Context, userID, collapseID, tit
 		return false, false
 	}
 
+	return s.alertTokens(ctx, userID, collapseID, title, body, data, tokens)
+}
+
+func (s *pushService) alertTokens(ctx context.Context, userID, collapseID, title, body string, data map[string]string, tokens []models.PushToken) (delivered, hadTokens bool) {
 	aps := map[string]any{
 		"alert": map[string]any{"title": title, "body": body},
 		"sound": "default",
@@ -970,6 +977,10 @@ func (s *pushService) sendFCM(ctx context.Context, userID string, n push.Notific
 		return false, false
 	}
 
+	return s.notifyTokens(ctx, userID, n, tokens)
+}
+
+func (s *pushService) notifyTokens(ctx context.Context, userID string, n push.Notification, tokens []models.PushToken) (delivered, hadTokens bool) {
 	var values []string
 	for _, t := range tokens {
 		if t.TokenType == models.PushTokenTypeFCM {

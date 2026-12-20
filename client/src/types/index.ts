@@ -701,6 +701,7 @@ export type AdminReportListItem = {
   message_id: string | null;
   dm_message_id: string | null;
   voice_message_id: string | null;
+  group_dm_message_id?: string | null;
   message_excerpt: string | null;
   excerpt_source: "server" | "client" | null;
   attachments: ReportAttachment[];

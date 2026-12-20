@@ -200,6 +200,14 @@ func (s *fileCleanupService) CollectUserFiles(ctx context.Context, userID string
 	}
 	plan.refs = append(plan.refs, dmRefs...)
 
+	// The group attachment trigger credits storage in the delete transaction.
+	// Post-commit cleanup only owns the disk files.
+	groupURLs, err := s.queryStrings(ctx, `SELECT file_url FROM group_dm_attachments WHERE uploader=?`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("collect group message files: %w", err)
+	}
+	plan.urls = append(plan.urls, groupURLs...)
+
 	// ─── Soundboard files in servers user doesn't own ───
 	sbRefs, err := s.queryOwnedRefs(ctx, userID, false, `
 		SELECT file_url, COALESCE(file_size, 0)
@@ -292,6 +300,14 @@ func (s *fileCleanupService) CollectUserMessageFiles(ctx context.Context, userID
 		return nil, fmt.Errorf("collect user DM message files: %w", err)
 	}
 	plan.refs = append(plan.refs, dmRefs...)
+
+	// The group attachment trigger credits storage in the delete transaction.
+	// Post-commit cleanup only owns the disk files.
+	groupURLs, err := s.queryStrings(ctx, `SELECT file_url FROM group_dm_attachments WHERE uploader=?`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("collect group message files: %w", err)
+	}
+	plan.urls = append(plan.urls, groupURLs...)
 
 	return plan, nil
 }

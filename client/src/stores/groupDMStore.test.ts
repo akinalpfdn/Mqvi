@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listGroupDMs } from "../api/groupDM";
+import { groupHistory, type GroupHistory } from "../api/groupChat";
 import { useGroupDMStore } from "./groupDMStore";
 
+vi.mock("../api/groupChat", () => ({ groupHistory: vi.fn() }));
+const history = vi.mocked(groupHistory);
 vi.mock("../api/groupDM", () => ({ listGroupDMs: vi.fn() }));
 const list = vi.mocked(listGroupDMs);
 const state = useGroupDMStore.getState;
@@ -12,6 +15,7 @@ const page = { success: true, data: { items: [member] } };
 beforeEach(() => {
   vi.useFakeTimers();
   list.mockReset();
+  history.mockReset();
 });
 
 afterEach(() => {
@@ -20,6 +24,44 @@ afterEach(() => {
 });
 
 describe("group DM reconciliation", () => {
+  const target = { id: member.id, membership_id: member.membership_id };
+  const snapshot: GroupHistory = { membership_id: "m1", messages: [], receipts: [], more: false };
+
+  it("drops delayed history if the same account leaves and rejoins", async () => {
+    let finish!: (result: { success: true; data: GroupHistory }) => void;
+    history.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    list.mockResolvedValueOnce(page).mockResolvedValueOnce({
+      success: true, data: { items: [{ ...member, membership_id: "m2" }] },
+    });
+    state().ready(true);
+    await vi.advanceTimersByTimeAsync(0);
+    state().select(target);
+    state().invalidate();
+    await vi.advanceTimersByTimeAsync(80);
+    finish({ success: true, data: snapshot });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state().history).toBeUndefined();
+    expect(state().selected).toBeUndefined();
+    expect(history.mock.calls[0][2]?.aborted).toBe(true);
+  });
+
+  it("coalesces receipts and retries a failed index before refreshing the active chat", async () => {
+    list.mockResolvedValueOnce(page).mockResolvedValueOnce({ success: false, httpStatus: 503 }).mockResolvedValue(page);
+    history.mockResolvedValue({ success: true, data: snapshot });
+    state().ready(true);
+    await vi.advanceTimersByTimeAsync(0);
+    state().select(target);
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 32; i++) state().changed(member.id);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(state().history).toEqual(snapshot);
+    expect(list).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(history).toHaveBeenCalledTimes(2);
+    state().ready(false);
+    expect(state().history).toBeUndefined();
+  });
+
   it("does not query old servers or retain groups after a capability change", async () => {
     list.mockResolvedValue(page);
     state().ready(true);

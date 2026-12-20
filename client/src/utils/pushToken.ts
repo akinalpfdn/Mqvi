@@ -36,7 +36,7 @@ async function bindRing(server?: string, registration?: string) {
   }
 }
 
-type Registration = { registration?: string; server: string; owner: string; token: string; at: number };
+type Registration = { groupDMs?: boolean; registration?: string; server: string; owner: string; token: string; at: number };
 
 function registrationOwner() {
   const claims = sessionClaims(getAccessToken());
@@ -75,7 +75,7 @@ function alreadyRegistered(type: TokenType, token: string, owner: string): boole
   return (
     !!entry &&
     entry.token === token && entry.owner === owner &&
-    entry.server === SERVER_URL &&
+    entry.server === SERVER_URL && (type === "apns_voip" || entry.groupDMs === true) &&
     Date.now() - entry.at < REASSERT_MS
   );
 }
@@ -109,7 +109,7 @@ async function syncToken(type: TokenType, token: string, platform: "ios" | "andr
       if (res.success) {
         const registration = res.data?.id;
         if (type === "apns_voip") verifiedVoip = token;
-        if (owner) writeRegistration(type, { server, owner, token, at: Date.now(), registration });
+        if (owner) writeRegistration(type, { server, owner, token, at: Date.now(), registration, groupDMs: type !== "apns_voip" });
         if (callPush && registration) await bindRing(server, registration);
         return;
       }

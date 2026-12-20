@@ -15,12 +15,17 @@ const groupDMPageSize = 50
 
 func (r *sqliteGroupDMRepo) List(ctx context.Context, userID, after string) (*models.GroupDMPage, error) {
 	rows, err := r.db.QueryContext(ctx, `
-        SELECT g.id,g.name,me.id,g.revision,'',''
+        SELECT g.id,g.name,me.id,g.revision,'','',me.muted,
+               (SELECT count(*) FROM group_dm_messages x WHERE x.group_id=g.id AND x.deleted=0
+                    AND x.kind='message' AND x.user_id<>me.user_id AND x.seq>max(me.start_seq,me.read_seq)),
+               coalesce(last.seq,0),coalesce(last.user_id,''),coalesce(last.content,''),coalesce(last.kind,''),last.created_at
           FROM group_dm_members me JOIN group_dms g ON g.id=me.group_id
           JOIN users u ON u.id=me.user_id
+          LEFT JOIN group_dm_messages last ON last.group_id=g.id AND last.seq=(
+            SELECT max(seq) FROM group_dm_messages WHERE group_id=g.id AND deleted=0)
          WHERE me.user_id=?1 AND me.group_id>?2 AND u.deleted_at IS NULL AND u.is_platform_banned=0
         UNION ALL
-        SELECT g.id,g.name,'',0,i.id,m.user_id
+        SELECT g.id,g.name,'',0,i.id,m.user_id,0,0,0,'','','',NULL
           FROM group_dm_returns i JOIN group_dms g ON g.id=i.group_id
           JOIN group_dm_members m ON m.id=i.sender_member_id AND m.group_id=g.id
           JOIN users u ON u.id=i.user_id
@@ -39,8 +44,15 @@ func (r *sqliteGroupDMRepo) List(ctx context.Context, userID, after string) (*mo
 	page := &models.GroupDMPage{Items: []models.GroupDMIndexItem{}}
 	for rows.Next() {
 		var item models.GroupDMIndexItem
-		if err := rows.Scan(&item.ID, &item.Name, &item.MembershipID, &item.Revision, &item.InvitationID, &item.InvitedBy); err != nil {
+		var preview models.GroupPreview
+		var created sql.NullTime
+		if err := rows.Scan(&item.ID, &item.Name, &item.MembershipID, &item.Revision, &item.InvitationID, &item.InvitedBy,
+			&item.Muted, &item.Unread, &preview.Seq, &preview.UserID, &preview.Content, &preview.Kind, &created); err != nil {
 			return nil, fmt.Errorf("scan group index: %w", err)
+		}
+		if created.Valid {
+			preview.CreatedAt = created.Time
+			item.LastMessage = &preview
 		}
 		if len(page.Items) == groupDMPageSize {
 			page.Next = page.Items[groupDMPageSize-1].ID

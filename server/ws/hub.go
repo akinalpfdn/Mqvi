@@ -585,7 +585,7 @@ func (h *Hub) BroadcastToUsers(userIDs []string, event Event) {
 		seen[userID] = true
 
 		for client := range h.clients[userID] {
-			if event.Op == OpGroupDMSync && (!client.groupDMs || client.authRevoked) {
+			if (event.Op == OpGroupDMSync || event.Op == OpGroupDMChanged) && (!client.groupDMs || client.authRevoked) {
 				continue
 			}
 			if !client.trySend(data) {

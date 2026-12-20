@@ -1,6 +1,6 @@
 // Package fileacl provides centralized file access control: before /api/files/refresh re-signs a
 // URL, and when a file is served on a JWT instead of a signed URL. A request carrying a valid
-// signature is not checked here; the signature is its credential.
+// signature normally skips this check. Group files always require live membership.
 //
 // Check answers ErrAccessDenied when the user may not see the file, including when what the file
 // belongs to no longer exists. Any other error means the check could not be made (a lookup failed)
@@ -65,8 +65,13 @@ type ReportLookup interface {
 	GetByID(ctx context.Context, id string) (*models.Report, error)
 }
 
+type GroupFileLookup interface {
+	HasGroupFile(ctx context.Context, userID, path string) (bool, error)
+}
+
 // Checker performs file ACL checks based on file path type and scope.
 type Checker struct {
+	groupFiles   GroupFileLookup
 	channelPerms ChannelPermChecker
 	serverRepo   ServerMemberChecker
 	messageRepo  MessageLookup
@@ -97,6 +102,12 @@ func NewChecker(
 	}
 }
 
+// WithGroupFiles enables revocable group downloads. Fail closed without a lookup.
+func (c *Checker) WithGroupFiles(lookup GroupFileLookup) *Checker {
+	c.groupFiles = lookup
+	return c
+}
+
 // Check verifies that userID has permission to access the file at filePath.
 // filePath format: /api/files/<type>/<scopeID>/<filename>
 func (c *Checker) Check(ctx context.Context, user *models.User, filePath string) error {
@@ -122,6 +133,18 @@ func (c *Checker) Check(ctx context.Context, user *models.User, filePath string)
 		// scopeID = messageID → look up message → check channel read permission
 		return c.checkMessageFile(ctx, user.ID, scopeID)
 
+	case files.KindGroupDM:
+		if c.groupFiles == nil {
+			return ErrAccessDenied
+		}
+		ok, err := c.groupFiles.HasGroupFile(ctx, user.ID, filePath)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrAccessDenied
+		}
+		return nil
 	case files.KindDM:
 		// scopeID = dmMessageID → look up DM message → check channel participation
 		return c.checkDMFile(ctx, user.ID, scopeID)

@@ -150,6 +150,12 @@ func initRoutes(
 	}))
 
 	// Group DMs use separate membership and return consent.
+	mux.Handle("GET /api/group-dms/{groupId}/messages", auth(h.GroupChat.History))
+	mux.Handle("POST /api/group-dms/{groupId}/messages", auth(h.GroupChat.Send))
+	mux.Handle("PATCH /api/group-dms/{groupId}/messages/{messageId}", auth(h.GroupChat.Modify))
+	mux.Handle("DELETE /api/group-dms/{groupId}/messages/{messageId}", auth(h.GroupChat.Modify))
+	mux.Handle("PUT /api/group-dms/{groupId}/messages/{messageId}/{action}", auth(h.GroupChat.Modify))
+	mux.Handle("PUT /api/group-dms/{groupId}/mute", auth(h.GroupChat.Modify))
 	mux.Handle("GET /api/group-dms", auth(h.GroupDM.List))
 	mux.Handle("POST /api/group-dms", auth(h.GroupDM.Create))
 	mux.Handle("GET /api/group-dms/{groupId}", auth(h.GroupDM.Get))

@@ -99,7 +99,7 @@ func (r *sqliteGroupDMRepo) LockRoster(ctx context.Context, groupID string) erro
 	return nil
 }
 
-func (r *sqliteGroupDMRepo) AddFriend(ctx context.Context, groupID, actorID, friendID string) error {
+func (r *sqliteGroupDMRepo) AddFriend(ctx context.Context, groupID, actorID, friendID string, initial bool) error {
 	// A reverse-direction block takes precedence over an accepted row.
 	var id string
 	err := r.db.QueryRowContext(ctx, `
@@ -117,6 +117,10 @@ func (r *sqliteGroupDMRepo) AddFriend(ctx context.Context, groupID, actorID, fri
 	}
 	if err != nil {
 		return fmt.Errorf("add group friend: %w", err)
+	}
+	if !initial {
+		return r.change(ctx, `INSERT INTO group_dm_messages(group_id,seq,user_id,kind)
+			SELECT group_id,start_seq+1,user_id,'joined' FROM group_dm_members WHERE id=?`, id)
 	}
 	return nil
 }

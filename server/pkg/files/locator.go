@@ -45,6 +45,7 @@ type Kind string
 
 const (
 	KindMessage      Kind = "messages"
+	KindGroupDM      Kind = "group-dm"
 	KindDM           Kind = "dm"
 	KindAvatar       Kind = "avatars"
 	KindWallpaper    Kind = "wallpapers"
@@ -62,6 +63,7 @@ const (
 var validKinds = map[Kind]bool{
 	KindMessage:      true,
 	KindDM:           true,
+	KindGroupDM:      true,
 	KindAvatar:       true,
 	KindWallpaper:    true,
 	KindBadge:        true,

@@ -44,6 +44,7 @@ func (s *pushTokenService) RegisterToken(ctx context.Context, userID, sessionID 
 		Token:     req.Token,
 		Platform:  req.Platform,
 		TokenType: tokenType,
+		GroupDMs:  req.GroupDMs,
 	}
 	if req.DeviceLabel != "" {
 		t.DeviceLabel = &req.DeviceLabel

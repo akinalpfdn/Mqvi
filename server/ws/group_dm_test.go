@@ -27,6 +27,10 @@ func TestGroupDMSyncOnlyReachesCapableAudience(t *testing.T) {
 	if len(legacy.send)+len(stranger.send)+len(revoked.send) != 0 {
 		t.Fatal("sent sync outside supported audience")
 	}
+	h.BroadcastToUsers([]string{"a", "b"}, Event{Op: OpGroupDMChanged, Data: "group"})
+	if len(phone.send) != 1 || len(desktop.send) != 1 || len(legacy.send)+len(stranger.send)+len(revoked.send) != 0 {
+		t.Fatal("message update outside audience")
+	}
 	h.BroadcastToUsers([]string{"a"}, Event{Op: OpDMMessageCreate})
 	if len(legacy.send) != 1 {
 		t.Fatal("legacy client lost direct events")

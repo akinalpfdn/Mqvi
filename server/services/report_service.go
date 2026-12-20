@@ -175,6 +175,15 @@ func (s *reportService) CreateReport(ctx context.Context, reporterID, targetID s
 		return nil, fmt.Errorf("failed to look up user: %w", err)
 	}
 
+	if req.GroupDMMessageID != "" {
+		report := &models.Report{ID: uuid.NewString(), ReporterID: reporterID, ReportedUserID: targetID, Reason: models.ReportReason(req.Reason), Description: req.Description, Status: models.ReportStatusPending, GroupDMMessageID: &req.GroupDMMessageID}
+		if err := s.reportRepo.CreateGroupReport(ctx, report, req.GroupMembershipID); err != nil {
+			return nil, err
+		}
+		s.notifyAdmins(report)
+		return report, nil
+	}
+
 	excerptSource, err := s.resolveMessageContext(ctx, reporterID, targetID, req)
 	if err != nil {
 		return nil, err

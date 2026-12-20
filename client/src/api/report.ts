@@ -20,22 +20,27 @@ export type CreateReportRequest = {
   message_id?: string;
   dm_message_id?: string;
   voice_message_id?: string;
+  group_dm_message_id?: string;
+  group_membership_id?: string;
   /** Only used for E2EE messages; the server snapshots plaintext itself. */
   message_excerpt?: string;
 };
 
 /** Message being reported, as seen by the reporter's client. */
-export type ReportMessageContext = {
-  kind: "channel" | "dm" | "voice";
+export type ReportMessageContext = (
+  | { kind: "channel" | "dm" | "voice" }
+  | { kind: "group"; membershipId: string }
+) & {
   id: string;
   excerpt: string;
   encrypted: boolean;
 };
 
-const MESSAGE_ID_FIELD: Record<ReportMessageContext["kind"], "message_id" | "dm_message_id" | "voice_message_id"> = {
+const MESSAGE_ID_FIELD: Record<ReportMessageContext["kind"], "message_id" | "dm_message_id" | "voice_message_id" | "group_dm_message_id"> = {
   channel: "message_id",
   dm: "dm_message_id",
   voice: "voice_message_id",
+  group: "group_dm_message_id",
 };
 
 /** Max excerpt length accepted by the server (models.MaxReportExcerptLength). */
@@ -43,7 +48,8 @@ export const REPORT_EXCERPT_MAX = 500;
 
 export function messageContextToRequest(
   ctx: ReportMessageContext,
-): Pick<CreateReportRequest, "message_id" | "dm_message_id" | "voice_message_id" | "message_excerpt"> {
+): Pick<CreateReportRequest, "message_id" | "dm_message_id" | "voice_message_id" | "group_dm_message_id" | "message_excerpt" | "group_membership_id"> {
+  if (ctx.kind === "group") return { group_dm_message_id: ctx.id, group_membership_id: ctx.membershipId };
   return {
     [MESSAGE_ID_FIELD[ctx.kind]]: ctx.id,
     message_excerpt: ctx.excerpt.slice(0, REPORT_EXCERPT_MAX),
@@ -84,6 +90,8 @@ export function reportUser(
     formData.append("description", req.description);
     if (req.message_id) formData.append("message_id", req.message_id);
     if (req.dm_message_id) formData.append("dm_message_id", req.dm_message_id);
+    if (req.group_dm_message_id) formData.append("group_dm_message_id", req.group_dm_message_id);
+    if (req.group_membership_id) formData.append("group_membership_id", req.group_membership_id);
     if (req.voice_message_id) formData.append("voice_message_id", req.voice_message_id);
     if (req.message_excerpt) formData.append("message_excerpt", req.message_excerpt);
     for (const file of files) {

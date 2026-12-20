@@ -1,7 +1,8 @@
 import { apiClient } from "./client";
 
 export type GroupDMEntry = { id: string; name: string } & (
-  | { membership_id: string; revision: number }
+  | { membership_id: string; revision: number; muted?: boolean; unread?: number;
+      last_message?: { seq: number; user_id: string; kind: string; content: string; created_at: string } }
   | { invitation_id: string; invited_by: string }
 );
 

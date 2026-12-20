@@ -63,7 +63,7 @@ func TestDeleteReportedMessage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := &stubModerationReportRepo{report: tt.report}
 			msg, dm, voice := &deleterSpy{err: tt.deleteErr}, &deleterSpy{err: tt.deleteErr}, &deleterSpy{err: tt.deleteErr}
-			svc := NewReportModerationService(repo, msg, dm, voice)
+			svc := NewReportModerationService(repo, msg, dm, voice, nil)
 
 			err := svc.DeleteReportedMessage(context.Background(), "r1", "admin")
 

@@ -758,6 +758,10 @@ func (r *sqliteUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID str
 	if err != nil {
 		return fmt.Errorf("failed to delete user DM messages: %w", err)
 	}
+	if _, err := r.db.ExecContext(ctx, `UPDATE group_dm_messages SET deleted=1,content='',pinned=0,reply_to=NULL
+		WHERE user_id=? AND kind='message' AND deleted=0`, userID); err != nil {
+		return fmt.Errorf("delete group messages: %w", err)
+	}
 
 	return nil
 }
@@ -809,6 +813,8 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 		audience, err = groupDMUserIDs(ctx, tx, `
             SELECT peer.user_id FROM group_dm_members me JOIN group_dm_members peer ON me.group_id=peer.group_id
              WHERE me.user_id=?1 AND peer.user_id<>?1
+            UNION SELECT peer.user_id FROM group_dm_attachments a JOIN group_dm_messages m ON m.id=a.message_id
+              JOIN group_dm_members peer ON peer.group_id=m.group_id WHERE a.uploader=?1 AND peer.user_id<>?1
             UNION SELECT i.user_id FROM group_dm_members me JOIN group_dm_returns i ON i.sender_member_id=me.id
              WHERE me.user_id=?1`, userID)
 		if err != nil {
@@ -825,6 +831,11 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 			`DELETE FROM message_mentions WHERE user_id = ?`,
 			`DELETE FROM reactions WHERE user_id = ?`,
 			`DELETE FROM dm_reactions WHERE user_id = ?`,
+			// Preserve authored text under the tombstone. Unlink uploads before
+			// removing the storage ledger, including ones in former groups.
+			`UPDATE group_dm_messages SET deleted=1,pinned=0,reply_to=NULL
+			  WHERE user_id=? AND kind='message' AND content='' AND deleted=0`,
+			`DELETE FROM group_dm_attachments WHERE uploader=?`,
 			// Removing membership also transfers ownership or closes an empty group.
 			`DELETE FROM group_dm_members WHERE user_id = ?`,
 			`DELETE FROM group_dm_creations WHERE creator_id = ?`,
@@ -966,10 +977,11 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 // users(id) MUST be cleaned up inside the HardDeleteUser tx.
 var allowedTombstoneUserRefs = map[string]struct{}{
 	// Author tombstones — historical message visibility ("[deleted user]").
-	"messages.user_id":     {},
-	"dm_messages.user_id":  {},
-	"dm_channels.user1_id": {},
-	"dm_channels.user2_id": {},
+	"messages.user_id":          {},
+	"dm_messages.user_id":       {},
+	"group_dm_messages.user_id": {},
+	"dm_channels.user1_id":      {},
+	"dm_channels.user2_id":      {},
 	// Durable platform ban — survives hard delete by design (user_repository.go docstring).
 	// platform_bans currently has NO foreign keys (migration 060: user_id and banned_by are
 	// plain TEXT columns), so these entries are inert today. Listed as forward-looking

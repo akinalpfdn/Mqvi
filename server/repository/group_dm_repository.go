@@ -8,6 +8,7 @@ import (
 
 // GroupDMRepository reads one authorized roster in a single snapshot.
 type GroupDMRepository interface {
+	HasGroupFile(ctx context.Context, user, path string) (bool, error)
 	List(ctx context.Context, userID, after string) (*models.GroupDMPage, error)
 	ForMember(ctx context.Context, groupID, userID string) (*models.GroupDM, error)
 }
@@ -19,7 +20,7 @@ type GroupDMWriter interface {
 	ReserveCreation(ctx context.Context, creatorID, nonce string) (existingID string, err error)
 	Create(ctx context.Context, groupID, ownerID, name, nonce string) error
 	LockRoster(ctx context.Context, groupID string) error
-	AddFriend(ctx context.Context, groupID, actorID, friendID string) error
+	AddFriend(ctx context.Context, groupID, actorID, friendID string, initial bool) error
 	SetAdmin(ctx context.Context, groupID, memberID string, admin bool) error
 	Transfer(ctx context.Context, groupID, ownerID string) error
 	Remove(ctx context.Context, groupID, memberID string) error

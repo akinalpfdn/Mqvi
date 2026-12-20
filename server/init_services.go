@@ -39,6 +39,7 @@ type Services struct {
 	Search             services.SearchService
 	ReadState          services.ReadStateService
 	DM                 services.DMService
+	GroupChat          *services.GroupChat
 	GroupDM            *services.GroupDMMembership
 	Reaction           services.ReactionService
 	ChannelPermission  services.ChannelPermissionService
@@ -110,6 +111,7 @@ type RateLimiters struct {
 	// An app's own call over HTTP: a leave replayed after a half-open socket, and "whose call is
 	// this" after a drop. A few per drop at most; a loop is what this stops.
 	VoiceSession *ratelimit.MessageRateLimiter
+	GroupActions *ratelimit.MessageRateLimiter
 	GroupDM      *ratelimit.MessageRateLimiter
 	// Mark-read gets its own buckets, and DM and channel get one EACH. Not the message limiter:
 	// marking a conversation read must not spend the budget needed to send a message. And not one
@@ -282,6 +284,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	voiceService.SetVoiceModerationReader(repos.VoiceModeration)
 	voiceModerationService := services.NewVoiceModerationService(repos.VoiceModeration, repos.Role, repos.Server, voiceService, hub)
 	channelMuteService := services.NewChannelMuteService(repos.ChannelMute)
+	groupChat := services.NewGroupChat(db, hub, pushService, uploadPipeline, cfg.Upload.MaxSize, cfg.Upload.DefaultQuotaBytes)
 	reportService := services.NewReportService(repos.Report, repos.ServerReport, repos.User, repos.Server, repos.Message, repos.DM, repos.VoiceMessage, channelPermService, voiceService, urlSigner, emailSender)
 	reportUploadService := services.NewReportUploadService(repos.Report, uploadPipeline, cfg.Upload.MaxSize)
 	serverReportUploadService := services.NewServerReportUploadService(repos.ServerReport, uploadPipeline, cfg.Upload.MaxSize)
@@ -303,7 +306,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	feedbackService := services.NewFeedbackService(repos.Feedback, repos.User, fileLocator, storageService, emailSender)
 	settingsBadgeService := services.NewSettingsBadgeService(repos.User, repos.Feedback, repos.Report)
 	voiceMessageService := services.NewVoiceMessageService(repos.VoiceMessage, voiceService, hub, urlSigner, fileLocator, channelPermService)
-	reportModerationService := services.NewReportModerationService(repos.Report, messageService, dmService, voiceMessageService)
+	reportModerationService := services.NewReportModerationService(repos.Report, messageService, dmService, voiceMessageService, groupChat)
 	// Wipe ephemeral voice chat when the last participant leaves the channel.
 	// 5-minute timeout so a hung DB call can't leak the goroutine indefinitely.
 	voiceService.SetOnChannelEmpty(func(channelID string, session int64) {
@@ -395,6 +398,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		Search:             searchService,
 		ReadState:          readStateService,
 		DM:                 dmService,
+		GroupChat:          groupChat,
 		GroupDM:            services.NewGroupDMMembership(db, repos.GroupDM, hub),
 		Reaction:           reactionService,
 		ChannelPermission:  channelPermService,
@@ -455,6 +459,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		MicHealth:       micHealthLimiter,
 		VoiceSession:    ratelimit.NewMessageRateLimiter(30, 1*time.Minute, 30*time.Second),
 		DMRead:          dmReadLimiter,
+		GroupActions:    ratelimit.NewMessageRateLimiter(60, 10*time.Second, 3*time.Second),
 		GroupDM:         ratelimit.NewMessageRateLimiter(20, time.Minute, 15*time.Second),
 		ChannelRead:     channelReadLimiter,
 		DMDelivery:      dmDeliveryLimiter,
