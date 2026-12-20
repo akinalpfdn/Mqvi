@@ -4,7 +4,7 @@ import { groupHistory, sendGroupMessage, updateGroupMessage, type GroupTarget, t
 import type { UploadOptions } from "../api/client";
 import { randomId } from "../utils/randomId";
 import type { OlderPageResult } from "./shared/messagePages";
-import { joined, useGroupDMStore } from "./groupDMStore";
+import { joined, mergeGroupChange, useGroupDMStore, type GroupChange } from "./groupDMStore";
 
 type Thread = {
   group?: GroupDM;
@@ -22,11 +22,11 @@ export function groupThread(target: GroupTarget, owner: string) {
   const active = () => !!entry();
   let mounted = false;
   let current: AbortController | undefined;
-  let dirty = false;
+  let dirty: GroupChange | undefined;
   let queuedPage: ((result: OlderPageResult | PromiseLike<OlderPageResult>) => void) | undefined;
   let last: { text: string; files: File[]; reply?: string; nonce: string } | undefined;
 
-  async function load(older = false): Promise<OlderPageResult> {
+  async function load(older = false, change: GroupChange = "full"): Promise<OlderPageResult> {
     if (!mounted || !active()) return "skipped";
     if (current) {
       // A search jump can arrive during an ordinary refresh. "skipped" would
@@ -34,7 +34,7 @@ export function groupThread(target: GroupTarget, owner: string) {
       if (older && !store.getState().loadingMore && !queuedPage) {
         return new Promise<OlderPageResult>((resolve) => { queuedPage = resolve; });
       }
-      if (!older) dirty = true;
+      if (!older) dirty = mergeGroupChange(dirty, change);
       return "skipped";
     }
     const held = store.getState();
@@ -61,13 +61,18 @@ export function groupThread(target: GroupTarget, owner: string) {
         group = r.data;
       }
       const floor = held.history?.messages[0]?.seq;
+      const tail = held.history?.messages.at(-1)?.seq;
+      const expected = latest && joined(latest) ? latest.last_message?.seq : undefined;
+      let after = change !== "full" && !held.failed && group === held.group && tail && expected &&
+        (change === "append" ? expected >= tail : expected === tail) ? tail : undefined;
+      const added: GroupHistory["messages"] = [];
       let before = older ? floor : undefined;
       let history: GroupHistory | undefined;
       let overlap = false;
       // Edits and deletes can affect an older loaded page. Replace the visible
       // range together so a deleted row cannot survive a fresh last page.
-      do {
-        const r = await groupHistory(id, { before }, request.signal);
+      for (;;) {
+        const r = await groupHistory(id, after ? { after } : { before }, request.signal);
         if (!valid()) return "skipped";
         const page = r.data;
         if (!r.success || !page) {
@@ -78,12 +83,34 @@ export function groupThread(target: GroupTarget, owner: string) {
           index().invalidate();
           return "skipped";
         }
+        if (after && held.history && expected) {
+          // Publish the entire suffix together. A gap can be a concurrent
+          // deletion. Re-read the visible range rather than guessing.
+          const cursor = after;
+          const end = page.messages.at(-1)?.seq ?? cursor;
+          if ((change === "receipts" && page.messages.length) ||
+              page.messages.some((m, i) => m.seq !== cursor + i + 1) ||
+              (page.more ? end === cursor : end < expected)) {
+            after = undefined;
+            continue;
+          }
+          added.push(...page.messages);
+          if (page.more) {
+            after = end;
+            continue;
+          }
+          const messages = held.history.messages;
+          store.setState({ history: { ...held.history, receipts: page.receipts,
+            messages: added.length ? [...messages, ...added] : messages } });
+          return "loaded";
+        }
         const next = page.messages[0]?.seq;
         if (page.more && (!next || (before && next >= before))) return "failed";
         overlap = !!history;
         history = { ...page, messages: [...page.messages, ...(history?.messages ?? (older ? held.history?.messages : undefined) ?? [])] };
         before = next;
-      } while (!older && history.more && floor && before && before > floor);
+        if (older || !history.more || !floor || !before || before <= floor) break;
+      }
       // A full page straddling the old boundary must not silently extend
       // the loaded range with every new message.
       if (overlap && floor) {
@@ -106,8 +133,9 @@ export function groupThread(target: GroupTarget, owner: string) {
           next(load(true));
         }
         if (!current && dirty) {
-          dirty = false;
-          void load();
+          const pending = dirty;
+          dirty = undefined;
+          void load(false, pending);
         }
       }
     }
@@ -115,7 +143,7 @@ export function groupThread(target: GroupTarget, owner: string) {
 
   function mount() {
     mounted = true;
-    const release = index().watch(target, () => void load());
+    const release = index().watch(target, (change) => void load(false, change));
     void load();
     return () => {
       mounted = false;
@@ -124,7 +152,7 @@ export function groupThread(target: GroupTarget, owner: string) {
       queuedPage = undefined;
       current?.abort();
       current = undefined;
-      dirty = false;
+      dirty = undefined;
     };
   }
 
@@ -140,7 +168,7 @@ export function groupThread(target: GroupTarget, owner: string) {
       return false;
     }
     last = undefined;
-    if (active()) index().changed(id);
+    if (active()) index().changed(id, "append");
     return true;
   }
 

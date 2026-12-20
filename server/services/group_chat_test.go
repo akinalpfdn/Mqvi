@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 
@@ -131,6 +132,35 @@ func TestGroupDMHistoryReceiptsAndRejoin(t *testing.T) {
 	x.check(err, pkg.ErrConflict)
 }
 
+func TestGroupDMReceiptRefreshHint(t *testing.T) {
+	x := newGroupFixture(t)
+	x.create()
+	var events []ws.Event
+	hub := &testutil.MockBroadcaster{BroadcastToUsersFn: func(ids []string, event ws.Event) {
+		if len(ids) != 3 || event.Op != ws.OpGroupDMChanged || event.Data != x.groupID {
+			t.Fatal("group invalidation changed its audience or payload")
+		}
+		events = append(events, event)
+	}}
+	chat := services.NewGroupChat(x.DB, hub, nil, nil, 0, 0)
+	msg := x.post(chat, "a", "receipt-001", "hello", "")
+	for _, read := range []bool{false, true, true} {
+		x.check(chat.Acknowledge(x.ctx, x.actor("b"), msg.ID, read), nil)
+	}
+	x.check(chat.Edit(x.ctx, x.actor("a"), msg.ID, "updated"), nil)
+	if len(events) != 4 || events[0].ReceiptsOnly || !events[1].ReceiptsOnly || !events[2].ReceiptsOnly || events[3].ReceiptsOnly {
+		t.Fatal("only changes to delivery and read markers may carry the receipts hint")
+	}
+	if !events[0].AppendOnly || events[1].AppendOnly || events[2].AppendOnly || events[3].AppendOnly {
+		t.Fatal("only new messages may carry the append hint")
+	}
+	page, err := chat.History(x.ctx, "a", x.groupID, models.GroupPageQuery{After: msg.Seq})
+	x.check(err, nil)
+	if page.Messages == nil || len(page.Messages) != 0 || page.More || page.Receipts[1].Read != msg.Seq {
+		t.Fatal("an empty catch-up page must still carry the latest receipts")
+	}
+}
+
 func TestGroupDMConcurrencyPaginationAndIsolation(t *testing.T) {
 	x := newGroupFixture(t)
 	x.create()
@@ -189,6 +219,58 @@ func TestGroupDMConcurrencyPaginationAndIsolation(t *testing.T) {
 	x.check(x.DB.QueryRow("SELECT count(*) FROM group_dm_fts WHERE group_dm_fts MATCH 'hello'").Scan(&n), nil)
 	if n != 0 {
 		t.Fatal("closed group retained search data")
+	}
+}
+
+func TestGroupDMPlatformBanRefreshesCurrentPeers(t *testing.T) {
+	x := newGroupFixture(t)
+	x.create()
+	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, nil, nil, 0, 0)
+	x.post(chat, "b", "nonce-0001", "remove me", "")
+	x.post(chat, "b", "nonce-0002", "also remove", "")
+	x.check(x.service.Leave(x.ctx, "b", x.version("b")), nil)
+	var peers []string
+	hub := &testutil.MockEventPublisher{}
+	hub.BroadcastToUsersFn = func(users []string, event ws.Event) {
+		if event.Op != ws.OpGroupDMSync {
+			return
+		}
+		p, err := chat.History(x.ctx, "a", x.groupID, models.GroupPageQuery{})
+		x.check(err, nil)
+		if len(p.Messages) != 1 || p.Messages[0].Kind != "left" {
+			t.Fatal("group refreshed before bulk deletion committed")
+		}
+		peers = append(peers, users...)
+	}
+	admin := services.NewAdminUserService(x.DB, repository.NewSQLiteUserRepo(x.DB), nil, nil, hub, hub, nil,
+		services.NewFileCleanupService(x.DB, nil, nil, nil, nil))
+	x.check(admin.PlatformBanUser(x.ctx, "e", "b", "", true), nil)
+	slices.Sort(peers)
+	if !slices.Equal(peers, []string{"a", "c"}) {
+		t.Fatalf("wrong refresh audience: %v", peers)
+	}
+}
+
+func TestGroupDMPlatformBanRollsBackFailedDeletion(t *testing.T) {
+	x := newGroupFixture(t)
+	x.create()
+	hub := &testutil.MockEventPublisher{}
+	chat := services.NewGroupChat(x.DB, hub, nil, nil, 0, 0)
+	x.post(chat, "b", "nonce-0001", "original", "")
+	_, err := x.DB.Exec(`CREATE TRIGGER reject_moderation BEFORE UPDATE OF deleted ON group_dm_messages
+        BEGIN SELECT RAISE(ABORT,'failed deletion'); END`)
+	x.check(err, nil)
+	hub.BroadcastToUsersFn = func([]string, ws.Event) { t.Fatal("published rolled-back moderation") }
+	users := repository.NewSQLiteUserRepo(x.DB)
+	admin := services.NewAdminUserService(x.DB, users, nil, nil, hub, hub, nil,
+		services.NewFileCleanupService(x.DB, nil, nil, nil, nil))
+	if err := admin.PlatformBanUser(x.ctx, "e", "b", "", true); err == nil {
+		t.Fatal("failed deletion must surface to the admin")
+	}
+	user, err := users.GetByID(x.ctx, "b")
+	x.check(err, nil)
+	if user.IsPlatformBanned {
+		t.Fatal("a partial ban would prevent retrying the deletion")
 	}
 }
 

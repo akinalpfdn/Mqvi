@@ -45,13 +45,13 @@ export default function GroupContent({ group, entry, me, failed, retry }: {
     </PanelHeaderActions>
     {isDragging && <FileDropOverlay />}
     {dialog === "info" && <GroupInfo entry={{ ...entry, revision: group.revision }} group={group} me={me}
-      openMessages={compact ? setDialog : undefined} close={close} />}
+      openMessages={(view) => view === "search" ? search("") : setDialog("pins")} close={close} />}
     {(dialog === "pins" || dialog === "search") && <GroupSearch entry={entry} initial={dialog === "pins" ? "" : query}
       pins={dialog === "pins"} close={close} jump={setScrollToMessageId} />}
     {failed && <button className="group-action" onClick={retry}>{t("groupRetry")}</button>}
     <MessageList />
     {!!messages.length && !messages.some((m) => m.user_id === me && m.message_type === "text") &&
-      <div className="group-disclosure">{t("groupNotice")}</div>}
+      <div className="group-disclosure">{t("groupHistoryNotice")}</div>}
     <MessageInput openSearch={search} />
   </div>;
 }

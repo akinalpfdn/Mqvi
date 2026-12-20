@@ -33,7 +33,6 @@
   font-size: 13px;
   line-height: 1.5;
 }
-.group-about { white-space: pre-wrap; }
 .group-disclosure, .group-event { text-align: center; padding: 6px var(--panel-gap); }
 .group-event { width: 100%; overflow-wrap: anywhere; }
 .group-disclosure { background: var(--primary-s); color: var(--t1); }
@@ -42,7 +41,6 @@
   align-items: center;
   gap: 10px;
 }
-.group-title-field > strong { flex: 1; font-size: 18px; }
 .group-split { justify-content: space-between; flex-wrap: wrap; }
 .group-split > span { color: var(--t2); font-size: 13px; font-variant-numeric: tabular-nums; }
 .group-dialog input:not([type="checkbox"]), .group-dialog textarea {
@@ -75,8 +73,6 @@ label.group-person, .group-result { cursor: pointer; }
   font: inherit;
 }
 .group-person strong, .group-person small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group-person .group-role { color: var(--primary); font-weight: 700; }
-.group-options { display: grid; padding: 0 4px; gap: 2px; }
 .group-primary, .group-action, .group-more, .group-options button {
   display: inline-flex;
   justify-content: center;

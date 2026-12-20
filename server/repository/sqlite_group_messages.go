@@ -224,6 +224,15 @@ func (r *sqliteGroupDMRepo) HasGroupFile(ctx context.Context, user, path string)
 	return ok, err
 }
 
+// Read before deleting, under the ban transaction's writer lock. Authors
+// can have left a group that still displays their messages.
+func (r GroupMessages) ModerationPeers(ctx context.Context, author string) ([]string, error) {
+	return groupDMUserIDs(ctx, r.tx, `SELECT DISTINCT user_id FROM group_dm_members
+ WHERE user_id<>?1 AND group_id IN (
+   SELECT group_id FROM group_dm_messages WHERE user_id=?1 AND kind='message' AND deleted=0
+ )`, author)
+}
+
 func (r GroupMessages) Moderate(ctx context.Context, id string) ([]string, error) {
 	var group string
 	err := r.tx.QueryRowContext(ctx, `UPDATE group_dm_messages SET content='',deleted=1,pinned=0,reply_to=NULL

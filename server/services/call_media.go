@@ -33,6 +33,9 @@ type CallRooms interface {
 	resolve(ctx context.Context, instanceID string) (*roomCredentials, error)
 	delete(ctx context.Context, room callRoom) error
 	list(ctx context.Context) ([]callRoom, error)
+	exists(ctx context.Context, creds *roomCredentials, name string) (bool, error)
+	removeParticipant(ctx context.Context, room callRoom, user string) error
+	participants(ctx context.Context, room callRoom) ([]string, error)
 }
 
 // RetagCallSession follows a verified password change, including during the
@@ -86,7 +89,7 @@ func (s *P2PCallService) RevokeCallSessions(userID string, revoked func(string) 
 	if s.groups != nil {
 		if c := s.groups.byID[s.userCalls[userID]]; c != nil {
 			if p := c.peers[userID]; p != nil && revoked(p.sid) {
-				s.groups.leaveLocked(c, p)
+				s.groups.leaveLocked(c, p, accessRevoked)
 			}
 			s.mu.Unlock()
 			return
@@ -311,6 +314,8 @@ func (s *P2PCallService) sweepCallRooms(ctx context.Context) {
 		s.mu.RUnlock()
 		if !live {
 			s.closeCallRoom(ctx, room)
+		} else if s.groups != nil {
+			s.groups.checkDepartures(ctx, room, id)
 		}
 	}
 }

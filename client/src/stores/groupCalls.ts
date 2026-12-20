@@ -26,8 +26,43 @@ const watching = new Map<string, number>();
 let reading = false;
 const retries = new Map<string, { count: number; timer: ReturnType<typeof setTimeout> }>();
 let ringTimer: ReturnType<typeof setTimeout> | undefined;
-let uncertain: string | undefined;
-let sending: string | undefined;
+type Attempt = GroupTarget & { callId?: string; type?: P2PCallType };
+let uncertain: Attempt | undefined;
+let sending: Attempt | undefined;
+
+// Only one reservation per user. A fresh end key identifies a new visit
+// even when the group keeps the same call ID across multiple joins.
+type Leaving = { id: string; key: string; exhausted?: boolean; timer?: ReturnType<typeof setTimeout> };
+let leaving: Leaving | undefined;
+
+function finishLeaving() {
+  if (!leaving) return;
+  clearTimeout(leaving.timer);
+  confirmCallEnd(leaving.id);
+  leaving = undefined;
+}
+
+function release(id: string, key: string) {
+  if (leaving?.key === key && !leaving.exhausted) return;
+  finishLeaving();
+  const visit: Leaving = { id, key };
+  leaving = visit;
+  trackCallEnd(id);
+  async function send(attempt: number) {
+    const result = await hangupGroupCall(id, key).catch(() => null);
+    if (leaving !== visit) return;
+    if (result?.success) return finishLeaving();
+    // The server may have processed a lost reply. Check before retrying.
+    syncGroupCall("");
+    if (attempt >= 6) {
+      visit.exhausted = true;
+      fail();
+      return;
+    }
+    visit.timer = setTimeout(() => void send(attempt + 1), 1000 * 2 ** attempt);
+  }
+  void send(0);
+}
 
 export function readyGroupCalls(enabled: boolean, session = "") {
   ++epoch;
@@ -39,12 +74,14 @@ export function readyGroupCalls(enabled: boolean, session = "") {
   dirty.clear();
   clearTimeout(ringTimer);
   if (!socket) {
+    finishLeaving();
     uncertain = undefined;
     if (calls().activeCall?.group) calls().cleanup();
     useGroupCalls.setState({ supported: false, pending: false, rooms: {} });
     return;
   }
   useGroupCalls.setState({ supported: true, pending: false });
+  if (leaving?.exhausted) release(leaving.id, leaving.key);
   for (const id of watching.keys()) dirty.add(id);
   const current = calls().activeCall;
   if (current?.group) dirty.add(current.group.id);
@@ -142,14 +179,18 @@ async function apply(id: string, state: GroupCallState, version: number) {
   const same = local?.group && local.id === state.call_id && local.group.membership_id === state.membership_id;
   const owner = same && local.end_key && state.participants?.includes(me);
   const candidate = calls()._adoptCandidate;
-  if (!id && !state.call_id) uncertain = undefined;
+  if (!id && leaving && (leaving.id !== state.call_id || !state.participants?.includes(me))) finishLeaving();
+  if (!id && uncertain && (uncertain.id !== groupId || uncertain.membership_id !== state.membership_id ||
+      (uncertain.callId && uncertain.callId !== state.call_id) || !state.participants?.includes(me))) {
+    uncertain = undefined;
+  }
   if (state.call_id && state.membership_id && state.participants?.includes(me) &&
-      ((candidate?.callId === state.call_id && candidate.groupId === groupId) || (!id && (owner || uncertain === groupId)))) {
+      ((candidate?.callId === state.call_id && candidate.groupId === groupId) || (!id && (owner || uncertain)))) {
     const adopting = candidate?.callId === state.call_id;
     await request({ id: groupId, membership_id: state.membership_id }, {
       action: adopting ? "adopt" : "resume", call_id: state.call_id,
       previous_instance_id: adopting ? candidate.instanceId : undefined,
-    });
+    }, adopting ? undefined : uncertain?.type);
     return;
   }
   if (local?.group && (id === local.group.id || !id) && !owner && !(same && state.ring_id)) {
@@ -198,19 +239,21 @@ function publish(call: P2PCall) {
 
 type Action = Omit<GroupCommand, "membership_id" | "socket_id">;
 
-async function request(target: GroupTarget, command: Action) {
+async function request(target: GroupTarget, command: Action, recoveredType?: P2PCallType) {
   const me = useAuthStore.getState().user?.id;
   if (!me || !socket || useGroupCalls.getState().pending) return;
   const version = ++epoch;
   const socket_id = socket;
   useGroupCalls.setState({ pending: true });
   const { id, membership_id } = target;
-  sending = command.action === "decline" ? undefined : id;
+  const type = command.action === "join" ? command.call_type ?? "voice" : recoveredType ?? command.call_type;
+  sending = command.action === "decline" ? undefined : { id, membership_id, callId: command.call_id, type };
   let granted: GroupCallState | undefined;
   let refused = false;
   function releaseStale(state?: GroupCallState) {
-    if (state?.call_id && state.end_key && uncertain !== id && calls().activeCall?.id !== state.call_id) {
-      void hangupGroupCall(state.call_id, state.end_key).catch(() => {});
+    if (socket && useAuthStore.getState().user?.id === me && state?.call_id && state.end_key &&
+        uncertain?.id !== id && sending?.id !== id && !leaving && !calls().activeCall) {
+      release(state.call_id, state.end_key);
     }
   }
   try {
@@ -233,17 +276,22 @@ async function request(target: GroupTarget, command: Action) {
     const call = group.data && present(granted, group.data, me,
       calls().activeCall?.id === granted.call_id ? calls().activeCall : null);
     if (!call?.end_key || !granted.participants?.includes(me)) throw new Error("membership");
-    if (command.action === "join") call.call_type = command.call_type ?? "voice";
+    if (leaving?.key === call.end_key) {
+      release(call.id, call.end_key);
+      return fail();
+    }
+    finishLeaving();
+    if (type) call.call_type = type;
     clearTimeout(retries.get("")?.timer);
     retries.delete("");
     remember(id, granted);
     publish(call);
   } catch {
     if (version !== epoch) return;
-    if (!granted && sending && !refused) uncertain = id;
+    if (!granted && sending && !refused) uncertain = sending;
     if (granted?.call_id && granted.end_key) {
-      if (command.action === "resume" || command.action === "adopt") uncertain = id;
-      else void hangupGroupCall(granted.call_id, granted.end_key).catch(() => {});
+      if (command.action === "resume" || command.action === "adopt") uncertain = sending;
+      else release(granted.call_id, granted.end_key);
     }
     useP2PCallStore.setState({ _acceptSentFor: null });
     fail();
@@ -288,11 +336,7 @@ export function leaveGroupCall(call: P2PCall) {
   useGroupCalls.setState({ pending: false });
   uncertain = undefined;
   if (call.end_key) {
-    trackCallEnd(call.id);
-    void hangupGroupCall(call.id, call.end_key).then((r) => {
-      if (r.success) confirmCallEnd(call.id);
-      else fail();
-    }).catch(fail);
+    release(call.id, call.end_key);
   } else {
     void request(call.group, { action: "decline", call_id: call.id });
   }

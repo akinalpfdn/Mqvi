@@ -12,6 +12,20 @@ type FileURLSigner interface {
 	SignURLPtr(fileURL *string) *string
 }
 
+// SignGroupAvatar only signs the profile owner's upload. Group attachments
+// must still go through the membership check on every request.
+func SignGroupAvatar(signer FileURLSigner, userID string, profile *models.GroupProfile) {
+	if profile.AvatarURL == nil {
+		return
+	}
+	url, err := normalizeOwnAvatarURL(*profile.AvatarURL, userID)
+	if err != nil || url == "" || url != *profile.AvatarURL || profile.DeletedAt != nil {
+		profile.AvatarURL = nil
+		return
+	}
+	profile.AvatarURL = signer.SignURLPtr(profile.AvatarURL)
+}
+
 // SignAttachmentURLs signs every file URL an attachment carries on its way to the client.
 //
 // The file endpoint is signature gated, so an unsigned URL is a 401 on every cross-origin client.

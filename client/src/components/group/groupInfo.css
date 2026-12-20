@@ -1,0 +1,123 @@
+.group-info {
+  --group-accent: color-mix(in srgb, var(--primary) 65%, var(--t0));
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.group-info button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.group-info svg {
+  width: 21px;
+  height: 21px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.group-info-profile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 8px 0 20px;
+}
+.group-info-profile .group-avatar {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  box-shadow: var(--panel-inset), 0 0 0 6px var(--primary-s);
+}
+.group-info-profile .group-icon { width: 40px; height: 40px; }
+.group-info-profile h3 { margin: 16px 0 0; max-width: 100%; font-size: 22px; line-height: 1.25; }
+.group-info-profile p { margin: 5px 0 0; max-width: 100%; color: var(--t1); font-size: 14px; white-space: pre-wrap; }
+.group-info-edit {
+  position: absolute;
+  right: -13px;
+  bottom: -11px;
+  padding: 7px;
+  border: none;
+  border-radius: 50%;
+  color: var(--t-on-primary);
+  background: var(--primary) content-box;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.group-info-edit svg { width: 16px; height: 16px; stroke-width: 2; }
+.group-info-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.group-info-actions button, .group-roster {
+  background: var(--glass-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--panel-radius);
+  box-shadow: var(--panel-inset);
+}
+.group-info-actions button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 3px;
+  font: 600 13px/1.3 var(--f-ui);
+  color: var(--t0);
+  cursor: pointer;
+}
+.group-info-actions svg, .group-info-heading button { color: var(--group-accent); }
+.group-info-heading, .group-info-heading h4, .group-info-heading button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+}
+.group-info-heading { justify-content: space-between; min-height: 44px; margin: 14px 0 4px; }
+.group-info-heading h4 { font-size: 16px; }
+.group-info-heading h4 span {
+  padding: 1px 8px;
+  border-radius: var(--action-pill-radius);
+  background: var(--b1);
+  color: var(--t1);
+  font-size: 13px;
+}
+.group-info-heading button {
+  padding: 0 4px;
+  min-height: 44px;
+  background: transparent;
+  border: 0;
+  font: 700 14px var(--f-ui);
+  cursor: pointer;
+}
+.group-roster { list-style: none; padding: 0; margin: 0 0 12px; }
+.group-roster li + li::before { content: ""; display: block; margin: 0 14px 0 68px; border-top: 1px solid var(--b1); }
+.group-roster .group-person { padding: 10px 12px 10px 14px; }
+.group-person .group-role {
+  padding: 3px 9px;
+  border-radius: var(--action-pill-radius);
+  background: var(--primary-s);
+  color: var(--group-accent);
+  font-weight: 700;
+  flex: none;
+}
+.group-more { width: 44px; flex: none; margin: 0 -6px; padding: 0; border-radius: 50%; }
+.group-more[aria-expanded="true"] { background: var(--primary-s); color: var(--primary); }
+.group-options { display: grid; margin: 0 8px 8px; background: var(--b1); border-radius: var(--panel-radius); }
+.group-options button { justify-content: flex-start; text-align: start; }
+.group-info > .group-note { text-align: center; }
+.group-info > .group-danger { background: var(--red-s); margin-top: 14px; }
+@media (max-height: 500px) {
+  .group-info-profile { padding: 6px 0 12px; }
+  .group-info-profile .group-avatar { width: 52px; height: 52px; }
+  .group-info-profile .group-icon { width: 28px; height: 28px; }
+  .group-info-profile h3 { font-size: 18px; margin-top: 12px; }
+  .group-info-actions button { flex-direction: row; min-height: 44px; }
+}
+@media (hover: hover) {
+  .group-info-edit:hover { background-color: var(--primary-h); color: var(--t-on-primary-h); }
+  .group-info-actions button:enabled:hover { background: var(--primary-s); border-color: var(--primary-m); }
+  .group-info-heading button:hover { color: var(--primary-h); }
+}

@@ -9,6 +9,9 @@ type Event struct {
 	Data     any    `json:"d,omitempty"`
 	Seq      int64  `json:"seq,omitempty"`
 	ServerID string `json:"server_id,omitempty"`
+	// Optional hints on group_dm_changed. Older clients still refresh the full thread.
+	ReceiptsOnly bool `json:"receipts_only,omitempty"`
+	AppendOnly   bool `json:"append_only,omitempty"`
 }
 
 // ─── Operation Constants ───

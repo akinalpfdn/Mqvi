@@ -50,12 +50,16 @@ type groupCall struct {
 	ringing           map[string]*GroupRing
 	audience          map[string]string
 	roomID, instance  string
+	opened            bool
+	opening           chan struct{}
+	departures        map[string]*groupDeparture
 }
 
 type groupPeer struct {
 	user, member, socket, app, device, sid, endKey, rejoinKey string
 	lastRejoin                                                time.Time
 	grace                                                     *time.Timer
+	grantedRoom                                               string
 }
 
 // Each recipient gets a distinct notification ID and cancellation gate.
@@ -132,6 +136,12 @@ func (g *GroupCalls) viewLocked(c *groupCall, user, member string, owner *groupP
 	out := models.GroupCallState{ID: c.id, Group: c.group, Caller: c.caller, Type: c.kind, Active: c.active, Membership: member}
 	for id := range c.peers {
 		out.Participants = append(out.Participants, id)
+	}
+	// Do not hide a departing listener until the SFU confirms disconnection.
+	for id, d := range c.departures {
+		if d.pending && id != user && c.peers[id] == nil {
+			out.Participants = append(out.Participants, id)
+		}
 	}
 	sort.Strings(out.Participants)
 	if r := c.ringing[user]; r != nil && r.Membership == member {
@@ -247,7 +257,7 @@ func (g *GroupCalls) act(ctx context.Context, group string, cmd models.GroupCall
 		if !me.owns(p) || me.socket != p.socket {
 			return empty, pkg.ErrForbidden
 		}
-		g.leaveLocked(c, me)
+		g.leaveLocked(c, me, leftCall)
 		return empty, nil
 	case "resume", "adopt":
 		if cmd.Action == "adopt" && cmd.PreviousApp != "" && me != nil && me.app == cmd.PreviousApp && me.device != "" &&

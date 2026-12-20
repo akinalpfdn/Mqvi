@@ -8,16 +8,24 @@ import { useUIStore } from "./uiStore";
 export const groupTab = (g: GroupTarget) => "group:" + g.membership_id;
 export const joined = (e: GroupDMEntry): e is JoinedGroup => "membership_id" in e;
 
+export type GroupChange = "full" | "append" | "receipts";
+
+// Both the inbox and each open history can accumulate events during a read.
+export function mergeGroupChange(held: GroupChange | undefined, next: GroupChange): GroupChange {
+  if (held === "full" || next === "full") return "full";
+  return held === "append" ? held : next;
+}
+
 type GroupDMState = {
   select: (group: GroupTarget) => void;
-  changed: (id: string) => void;
+  changed: (id: string, change?: GroupChange) => void;
   supported: boolean;
   entries: GroupDMEntry[];
   synced: boolean;
   failed: boolean;
   ready: (supported: boolean) => void;
   invalidate: (openAfter?: string) => void;
-  watch: (target: GroupTarget, refresh: () => void) => () => void;
+  watch: (target: GroupTarget, refresh: (change: GroupChange) => void) => () => void;
 };
 
 function reconcile(entries: GroupDMEntry[]) {
@@ -45,10 +53,10 @@ export const useGroupDMStore = create<GroupDMState>((set, get) => {
   let current: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let delay = 1000;
-  let dirty = new Set<string>();
+  let dirty = new Map<string, GroupChange>();
   let scheduled = false;
   let pending: { id: string; panels: ReturnType<typeof useUIStore.getState>["panels"] } | undefined;
-  const readers = new Map<string, () => void>();
+  const readers = new Map<string, (change: GroupChange) => void>();
 
   function schedule(ms: number) {
     if (scheduled) return;
@@ -65,7 +73,7 @@ export const useGroupDMStore = create<GroupDMState>((set, get) => {
 
   function retry() {
     cancel();
-    for (const e of get().entries) if (joined(e) && readers.has(groupTab(e))) dirty.add(e.id);
+    for (const e of get().entries) if (joined(e) && readers.has(groupTab(e))) dirty.set(e.id, "full");
     set({ failed: true });
     schedule(delay);
     delay = Math.min(delay * 2, 30000);
@@ -74,7 +82,7 @@ export const useGroupDMStore = create<GroupDMState>((set, get) => {
   async function refresh() {
     scheduled = false;
     const changes = dirty;
-    dirty = new Set();
+    dirty = new Map();
     const request = new AbortController();
     current = request;
     const entries: GroupDMEntry[] = [];
@@ -110,8 +118,12 @@ export const useGroupDMStore = create<GroupDMState>((set, get) => {
     for (const g of entries) {
       if (!joined(g)) continue;
       const held = previous.get(groupTab(g));
-      if (changes.has(g.id) || held?.revision !== g.revision || held?.last_message?.seq !== g.last_message?.seq) {
-        readers.get(groupTab(g))?.();
+      const sameRevision = held?.revision === g.revision;
+      const sameRange = sameRevision && held.last_message?.seq === g.last_message?.seq;
+      const change = changes.get(g.id);
+      if (change || !sameRange) {
+        const incremental = sameRevision && (change === "append" || (change === "receipts" && sameRange));
+        readers.get(groupTab(g))?.(incremental ? change : "full");
       }
     }
     if (dirty.size && !current) schedule(100);
@@ -130,9 +142,9 @@ export const useGroupDMStore = create<GroupDMState>((set, get) => {
       readers.set(key, refresh);
       return () => { if (readers.get(key) === refresh) readers.delete(key); };
     },
-    changed: (id) => {
+    changed: (id, change = "full") => {
       if (!get().supported) return;
-      dirty.add(id);
+      dirty.set(id, mergeGroupChange(dirty.get(id), change));
       if (!current) schedule(100);
     },
     ready: (supported) => {

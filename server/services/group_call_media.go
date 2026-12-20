@@ -17,6 +17,8 @@ import (
 func (g *GroupCalls) newRoomLocked(c *groupCall) {
 	c.roomID = uuid.NewString()
 	g.byRoom[c.roomID] = c
+	c.opened, c.opening = false, nil
+	c.departures = make(map[string]*groupDeparture)
 }
 
 func (g *GroupCalls) retireRoomLocked(c *groupCall) {
@@ -24,6 +26,11 @@ func (g *GroupCalls) retireRoomLocked(c *groupCall) {
 		return
 	}
 	delete(g.byRoom, c.roomID)
+	for _, d := range c.departures {
+		if d.pending {
+			close(d.done)
+		}
+	}
 	g.calls.scheduleRoomDelete(callRoom{instanceID: c.instance, name: callRoomNameFor(c.roomID)})
 }
 
@@ -84,9 +91,17 @@ func (g *GroupCalls) token(ctx context.Context, c *groupCall, user, app, sid str
 	s.mu.RLock()
 	p := c.owner(user, app, sid)
 	room, pinned := c.roomID, c.instance
+	departure := c.departures[user]
 	s.mu.RUnlock()
 	if p == nil || (expected != nil && expected != p) {
 		return nil, pkg.ErrForbidden
+	}
+	if departure != nil {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-departure.done:
+		}
 	}
 	members, err := repository.GroupCallRoster(ctx, g.db, c.group, c.caller, user)
 	if err != nil {
@@ -130,22 +145,19 @@ func (g *GroupCalls) token(ctx context.Context, c *groupCall, user, app, sid str
 		pinned = winner
 	}
 	name := callRoomNameFor(room)
-	err = s.rooms.ensure(ctx, creds, name)
+	err = g.prepareRoom(ctx, c, creds, room)
 	var token string
 	if err == nil {
 		token, err = signCallToken(creds, name, user)
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if g.byRoom[room] != c {
-		// A late CreateRoom may have beaten the first deletion.
-		s.scheduleRoomDelete(callRoom{instanceID: creds.InstanceID, name: name})
-	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if changed := validate(); changed != nil {
 		return nil, changed
 	}
 	if err != nil {
 		return nil, fmt.Errorf("prepare group call media: %w", err)
 	}
+	p.grantedRoom = room
 	return &models.CallMediaToken{URL: creds.URL, Token: token}, nil
 }

@@ -18,10 +18,18 @@ type GroupChatHandler struct {
 	chat           *services.GroupChat
 	sends, actions *ratelimit.MessageRateLimiter
 	maxFile        int64
+	urlSigner      services.FileURLSigner
 }
 
-func NewGroupChatHandler(chat *services.GroupChat, sends, actions *ratelimit.MessageRateLimiter, maxFile int64) *GroupChatHandler {
-	return &GroupChatHandler{chat, sends, actions, maxFile}
+func NewGroupChatHandler(chat *services.GroupChat, sends, actions *ratelimit.MessageRateLimiter, maxFile int64, urlSigner services.FileURLSigner) *GroupChatHandler {
+	return &GroupChatHandler{chat: chat, sends: sends, actions: actions, maxFile: maxFile, urlSigner: urlSigner}
+}
+
+func (h *GroupChatHandler) signAuthors(msg *models.GroupMessage) {
+	services.SignGroupAvatar(h.urlSigner, msg.UserID, &msg.Author)
+	if reply := msg.Reply; reply != nil && !reply.Deleted {
+		services.SignGroupAvatar(h.urlSigner, reply.UserID, &reply.Author)
+	}
 }
 
 func groupUser(w http.ResponseWriter, r *http.Request) string {
@@ -54,6 +62,11 @@ func (h *GroupChatHandler) History(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := h.chat.History(r.Context(), user, r.PathValue("groupId"), models.GroupPageQuery{Before: before, After: after, Search: q.Get("q"), Pinned: q.Get("pinned") == "1"})
+	if err == nil {
+		for i := range out.Messages {
+			h.signAuthors(&out.Messages[i])
+		}
+	}
 	groupResult(w, out, err)
 }
 
@@ -97,11 +110,16 @@ func (h *GroupChatHandler) Send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg, created, err := h.chat.Send(r.Context(), user, r.PathValue("groupId"), req, headers)
-	if err == nil && created {
+	if err != nil {
+		pkg.Error(w, err)
+		return
+	}
+	h.signAuthors(msg)
+	if created {
 		pkg.JSON(w, http.StatusCreated, msg)
 		return
 	}
-	groupResult(w, msg, err)
+	pkg.JSON(w, http.StatusOK, msg)
 }
 
 func (h *GroupChatHandler) Modify(w http.ResponseWriter, r *http.Request) {

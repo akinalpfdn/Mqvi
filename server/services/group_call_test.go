@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -11,7 +12,9 @@ import (
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
 	"github.com/akinalp/mqvi/repository"
+	"github.com/akinalp/mqvi/testutil"
 	"github.com/akinalp/mqvi/testutil/dbtest"
+	"github.com/akinalp/mqvi/ws"
 	"github.com/livekit/protocol/auth"
 )
 
@@ -35,9 +38,13 @@ type groupFixture struct {
 
 func groupCallFixture(t *testing.T) *groupFixture {
 	t.Helper()
+	return groupWithFriends(t, []string{"b", "c", "d", "e", "f", "g"})
+}
+
+func groupWithFriends(t *testing.T, friends []string) *groupFixture {
+	t.Helper()
 	f := dbtest.New(t)
 	f.User("a")
-	friends := []string{"b", "c", "d", "e", "f", "g"}
 	for _, id := range friends {
 		f.User(id)
 		if _, err := f.DB.Exec(`INSERT INTO friendships(id,user_id,friend_id,status) VALUES(?,'a',?,'accepted')`, id, id); err != nil {
@@ -84,6 +91,48 @@ func (f *groupFixture) do(t *testing.T, user, action, id string) models.GroupCal
 	return out
 }
 
+func TestGroupCallRemovalInvalidatesFormerMemberOnce(t *testing.T) {
+	for _, stage := range []string{"ringing", "active", "caller"} {
+		t.Run(stage, func(t *testing.T) {
+			f := groupCallFixture(t)
+			if stage == "caller" {
+				f.do(t, "b", "start", "")
+			} else {
+				c := f.do(t, "a", "start", "")
+				if stage == "active" {
+					f.do(t, "b", "accept", c.ID)
+				}
+			}
+			var notices int
+			hub := &testutil.MockBroadcastAndOnline{}
+			hub.BroadcastToUsersFn = func(users []string, event ws.Event) {
+				if event.Op == ws.OpGroupCallChanged && event.Data == f.roster.ID && slices.Contains(users, "b") {
+					notices++
+				}
+			}
+			f.calls.hub = hub
+			v := models.GroupDMVersion{GroupID: f.roster.ID, MembershipID: f.actor("a").Membership, Revision: f.roster.Revision}
+			if err := f.membership.Remove(t.Context(), "a", v, "b"); err != nil {
+				t.Fatal(err)
+			}
+			if notices != 1 {
+				t.Fatalf("got %d final call invalidations for removed member", notices)
+			}
+			if state, err := f.State(t.Context(), "b", f.roster.ID); err != nil || state.ID != "" {
+				t.Fatalf("former member retained call: %v %v", state, err)
+			}
+			f.calls.mu.Lock()
+			if c := f.byGroup[f.roster.ID]; c != nil {
+				f.changedLocked(c)
+			}
+			f.calls.mu.Unlock()
+			if notices != 1 {
+				t.Fatal("former member received a subsequent update")
+			}
+		})
+	}
+}
+
 func TestGroupCallAudienceAndLifecycle(t *testing.T) {
 	f := groupCallFixture(t)
 	ctx := t.Context()
@@ -122,8 +171,8 @@ func TestGroupCallAudienceAndLifecycle(t *testing.T) {
 		t.Fatal("wrong audience")
 	}
 	f.do(t, "b", "leave", c.id)
-	if len(c.peers) != 2 || c.alone != nil || c.roomID == d.RoomID || f.voice.dmCalls["b"] != "" {
-		t.Fatal("caller departure ended the call or reused media")
+	if len(c.peers) != 2 || c.alone != nil || c.roomID != d.RoomID || f.voice.dmCalls["b"] != "" {
+		t.Fatal("caller departure interrupted the remaining peers")
 	}
 	f.do(t, "c", "leave", c.id)
 	if c.alone == nil || groupAloneTimeout != 30*time.Second {
@@ -235,19 +284,19 @@ func TestGroupCallRoomAndSessionRevocation(t *testing.T) {
 	if _, err := s.TokenForCall(ctx, "b", id, "app-b", "rotated"); err != nil {
 		t.Fatal(err)
 	}
-	f.rooms.create = func(name string) error {
+	f.rooms.onExists = func(name string) error {
 		return f.membership.Remove(ctx, "a", models.GroupDMVersion{GroupID: c.group, MembershipID: f.actor("a").Membership, Revision: f.roster.Revision}, "b")
 	}
 	if _, err := s.TokenForCall(ctx, "b", id, "app-b", "rotated"); !errors.Is(err, pkg.ErrForbidden) {
-		t.Fatalf("late create: %v", err)
+		t.Fatalf("late refresh: %v", err)
 	}
-	if len(s.roomDeletes) != 2 || f.byRoom[b.RoomID] != nil || c.roomID == b.RoomID || c.peers["b"] != nil {
+	if len(s.roomDeletes) != 1 || f.byRoom[b.RoomID] != nil || c.roomID == b.RoomID || c.peers["b"] != nil {
 		t.Fatal("revoked room not retired")
 	}
 	if _, err := f.run(ctx, "b", f.command("b", "join", id)); err == nil {
 		t.Fatal("former member rejoined")
 	}
-	f.rooms.create = nil
+	f.rooms.onExists = nil
 	verifyGroupGrant(t, f, "a", id, c.roomID)
 	s.RevokeCallSessions("a", func(sid string) bool { return sid == "sid-a" })
 	if f.byID[id] != nil {
@@ -360,7 +409,9 @@ func TestGroupCallRejoinOnlyForLiveParticipant(t *testing.T) {
 	id := start.ID
 	b := f.do(t, "b", "accept", id)
 	f.do(t, "c", "accept", id)
-	f.do(t, "c", "leave", id)
+	if err := f.membership.Remove(ctx, "a", models.GroupDMVersion{GroupID: f.roster.ID, MembershipID: f.actor("a").Membership, Revision: f.roster.Revision}, "c"); err != nil {
+		t.Fatal(err)
+	}
 	state, err := f.State(ctx, "b", f.roster.ID)
 	if err != nil || state.RoomID == b.RoomID || state.RejoinKey != "" || b.RejoinKey == "" || b.RejoinKey == start.RejoinKey {
 		t.Fatal("credential scope or room rotation")

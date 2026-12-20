@@ -13,6 +13,7 @@ import { useAppFocusStore } from "../../stores/appFocusStore";
 import { useMobileStore } from "../../stores/mobileStore";
 import { identityToUser } from "../../utils/identityUser";
 import GroupChat from "./GroupChat";
+import GroupInfo from "./GroupInfo";
 import GroupInviteRow from "./GroupInviteRow";
 import NewGroupButton from "./NewGroupButton";
 
@@ -79,6 +80,27 @@ it("creates with two friends, retrying the same request, and opens only the conf
   const calls = vi.mocked(api.createGroupDM).mock.calls;
   expect(calls[0]).toEqual(["Weekend", ["Deniz", "Can"], expect.any(String)]);
   expect(calls[1]).toEqual(calls[0]);
+});
+
+it("offers search and pins to all members while keeping management tied to the current role", () => {
+  const openMessages = vi.fn();
+  const props = { entry, me: "me", openMessages, close: vi.fn() };
+  const { rerender } = render(<GroupInfo {...props} group={group} />);
+  fireEvent.click(screen.getByRole("button", { name: "More actions · Deniz" }));
+  expect(screen.getByText("Transfer ownership")).toBeVisible();
+  expect(screen.getByText("Make admin")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByLabelText("Group name")).toHaveValue("Weekend");
+  fireEvent.keyDown(document, { key: "Escape" });
+  rerender(<GroupInfo {...props} group={{ ...group, owner_id: "Deniz" }} />);
+  expect(screen.queryByText("Transfer ownership")).toBeNull();
+  expect(screen.queryByText("Add friends")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(screen.getByText("Leave group")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Search in Messages" }));
+  expect(openMessages).toHaveBeenCalledWith("search");
+  fireEvent.click(screen.getByRole("button", { name: "Pinned Messages" }));
+  expect(openMessages).toHaveBeenCalledWith("pins");
 });
 
 it("keeps a return invitation out of the chat until it has been accepted", async () => {

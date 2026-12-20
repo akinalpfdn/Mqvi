@@ -12,6 +12,7 @@ import (
 	"github.com/akinalp/mqvi/handlers"
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg/fileacl"
+	"github.com/akinalp/mqvi/pkg/files"
 	"github.com/akinalp/mqvi/pkg/ratelimit"
 	"github.com/akinalp/mqvi/pkg/signedurl"
 	"github.com/akinalp/mqvi/repository"
@@ -31,6 +32,12 @@ func TestGroupDMRoutes(t *testing.T) {
 	for _, u := range []string{"a", "b", "c", "outsider"} {
 		f.User(u)
 	}
+	if _, err := f.DB.Exec(`UPDATE users SET avatar_url='/api/files/avatars/a/photo.png' WHERE id IN ('a','b')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.DB.Exec(`UPDATE users SET avatar_url='/api/files/avatars/c/photo.png?exp=0&sig=invalid' WHERE id='c'`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.DB.Exec(`INSERT INTO friendships(id,user_id,friend_id,status) VALUES('ab','a','b','accepted'),('ac','a','c','accepted')`); err != nil {
 		t.Fatal(err)
 	}
@@ -39,10 +46,11 @@ func TestGroupDMRoutes(t *testing.T) {
 	limiter := ratelimit.NewMessageRateLimiter(20, time.Minute, time.Minute)
 	defer limiter.Stop()
 	mux := http.NewServeMux()
-	groupHandler := handlers.NewGroupDMHandler(service, limiter)
+	signer := signedurl.NewSigner([]byte("0123456789abcdef0123456789abcdef"), nil)
+	groupHandler := handlers.NewGroupDMHandler(service, limiter, &fileSignerAdapter{signer: signer, prefix: files.URLPathPrefix, ttl: time.Hour})
 	calls := services.NewGroupCalls(f.DB, &services.P2PCallService{}, nil, nil)
 	initRoutes(mux, &Handlers{GroupDM: groupHandler, GroupCalls: handlers.NewGroupCallHandler(groupHandler, calls)}, groupAuthStub{}, repository.NewSQLiteUserRepo(f.DB), nil, nil,
-		signedurl.NewSigner([]byte("0123456789abcdef0123456789abcdef"), nil), fileacl.NewChecker(nil, nil, nil, nil, nil, nil, nil))
+		signer, fileacl.NewChecker(nil, nil, nil, nil, nil, nil, nil))
 	call := func(actor, method, path, body string, status int) json.RawMessage {
 		t.Helper()
 		req := httptest.NewRequest(method, "/api/"+path, strings.NewReader(body))
@@ -72,7 +80,18 @@ func TestGroupDMRoutes(t *testing.T) {
 	if err := json.Unmarshal(raw, &g); err != nil || len(g.Members) != 3 {
 		t.Fatalf("create: %s err=%v", raw, err)
 	}
-	call("a", "POST", "group-dms", req, 200)
+	for _, data := range []json.RawMessage{raw, call("a", "POST", "group-dms", req, 200)} {
+		var roster models.GroupDM
+		if err := json.Unmarshal(data, &roster); err != nil {
+			t.Fatal(err)
+		}
+		owner, _ := roster.Member("a")
+		other, _ := roster.Member("b")
+		invalid, _ := roster.Member("c")
+		if owner.AvatarURL == nil || signer.VerifyURL(*owner.AvatarURL) != nil || other.AvatarURL != nil || invalid.AvatarURL != nil {
+			t.Fatal("creation and retry must only sign the member's own avatar")
+		}
+	}
 	path := "group-dms/" + g.ID
 	call("outsider", "GET", path, "", 404)
 	call("c", "GET", path, "", 200)

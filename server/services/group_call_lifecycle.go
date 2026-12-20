@@ -118,7 +118,14 @@ func (g *GroupCalls) finishLocked(c *groupCall) {
 	g.changedLocked(c)
 }
 
-func (g *GroupCalls) leaveLocked(c *groupCall, p *groupPeer) {
+type groupDepartureReason int
+
+const (
+	leftCall groupDepartureReason = iota
+	accessRevoked
+)
+
+func (g *GroupCalls) leaveLocked(c *groupCall, p *groupPeer, reason groupDepartureReason) {
 	if g.byID[c.id] != c || c.peers[p.user] != p {
 		return
 	}
@@ -127,10 +134,13 @@ func (g *GroupCalls) leaveLocked(c *groupCall, p *groupPeer) {
 		return
 	}
 	g.releaseLocked(c, p)
-	// A departed peer may still hold a valid token. Survivors move to a
-	// different room even if deleting the old room is delayed.
-	g.retireRoomLocked(c)
-	g.newRoomLocked(c)
+	if reason == accessRevoked {
+		g.rotateLocked(c)
+	} else if prev := c.departures[p.user]; p.grantedRoom == c.roomID || (prev != nil && !prev.pending) {
+		// An earlier visit may still have a usable token even if this
+		// visit ended before requesting a new one.
+		g.removeDepartedLocked(c, p.user)
+	}
 	if len(c.peers) == 1 {
 		var timer *time.Timer
 		timer = time.AfterFunc(groupAloneTimeout, func() {
@@ -150,7 +160,7 @@ func (g *GroupCalls) graceLocked(c *groupCall, p *groupPeer) {
 		p.grace.Stop()
 	}
 	if g.calls.graceWindow <= 0 {
-		g.leaveLocked(c, p)
+		g.leaveLocked(c, p, leftCall)
 		return
 	}
 	var timer *time.Timer
@@ -158,7 +168,7 @@ func (g *GroupCalls) graceLocked(c *groupCall, p *groupPeer) {
 		g.calls.mu.Lock()
 		defer g.calls.mu.Unlock()
 		if p.grace == timer {
-			g.leaveLocked(c, p)
+			g.leaveLocked(c, p, leftCall)
 		}
 	})
 	p.grace = timer
@@ -179,7 +189,7 @@ func (g *GroupCalls) control(id, key string, end bool) (bool, error) {
 			continue
 		}
 		if end {
-			g.leaveLocked(c, p)
+			g.leaveLocked(c, p, leftCall)
 		} else if p.grace != nil {
 			g.graceLocked(c, p)
 		}
@@ -205,14 +215,20 @@ func (g *GroupCalls) membershipChanged(a GroupActor, removed bool) {
 		return
 	}
 	if removed {
-		delete(c.audience, a.User)
+		// Deliver the final invalidation while still holding the registry
+		// lock. A subsequent state read enforces the committed membership.
+		defer delete(c.audience, a.User)
 	}
 	if r := c.ringing[a.User]; r != nil && r.Membership == a.Membership {
 		g.stopRingLocked(c, a.User, "")
 		g.changedLocked(c)
 	}
 	if p := c.peers[a.User]; removed && p != nil && p.member == a.Membership {
-		g.leaveLocked(c, p)
+		g.leaveLocked(c, p, accessRevoked)
+	} else if removed && c.departures[a.User] != nil {
+		// The member left the call before leaving the group.
+		g.rotateLocked(c)
+		g.changedLocked(c)
 	}
 }
 

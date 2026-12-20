@@ -17,12 +17,16 @@ import (
 )
 
 type testCallRooms struct {
-	mu      sync.Mutex
-	lookup  func(string) string
-	create  func(string) error
-	listed  []callRoom
-	deleted []callRoom
-	fail    bool
+	mu        sync.Mutex
+	lookup    func(string) string
+	create    func(string) error
+	onExists  func(string) error
+	listed    []callRoom
+	deleted   []callRoom
+	fail      bool
+	removeFn  func(context.Context, callRoom, string) error
+	occupants []string
+	missing   bool
 }
 
 func (r *testCallRooms) resolve(_ context.Context, id string) (*roomCredentials, error) {
@@ -40,6 +44,22 @@ func (r *testCallRooms) ensure(_ context.Context, _ *roomCredentials, name strin
 		return r.create(name)
 	}
 	return nil
+}
+
+func (r *testCallRooms) removeParticipant(ctx context.Context, room callRoom, user string) error {
+	if r.removeFn != nil {
+		return r.removeFn(ctx, room, user)
+	}
+	return nil
+}
+func (r *testCallRooms) participants(context.Context, callRoom) ([]string, error) {
+	return r.occupants, nil
+}
+func (r *testCallRooms) exists(_ context.Context, _ *roomCredentials, name string) (bool, error) {
+	if r.onExists != nil {
+		return true, r.onExists(name)
+	}
+	return !r.missing, nil
 }
 
 func (r *testCallRooms) delete(_ context.Context, room callRoom) error {

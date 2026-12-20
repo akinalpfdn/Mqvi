@@ -49,8 +49,96 @@ beforeEach(() => {
 afterEach(() => {
   stop();
   readyGroupCalls(false);
+  vi.useRealTimers();
   useVoiceStore.setState({ voiceTarget: null });
   useP2PCallStore.setState({ _adoptCandidate: null });
+});
+
+it.each(["timeout", "reconnect"])("preserves a voice join to a video room after %s", async (loss) => {
+  vi.useFakeTimers();
+  await vi.advanceTimersByTimeAsync(0);
+  vi.mocked(sendGroupCall).mockImplementationOnce(async () => {
+    state = active;
+    if (loss === "reconnect") readyGroupCalls(true, "replacement");
+    throw new Error("response lost");
+  });
+  startGroupCall(target, "voice", active.call_id);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(join).toHaveBeenCalledOnce();
+  expect(calls().activeCall?.call_type).toBe("voice");
+});
+
+it("retries a failed group hangup while the socket stays connected", async () => {
+  vi.useFakeTimers();
+  startGroupCall(target, "voice", active.call_id);
+  await vi.advanceTimersByTimeAsync(0);
+  vi.mocked(hangupGroupCall).mockResolvedValueOnce({ success: false, httpStatus: 429 });
+  calls().endCall();
+  expect(calls().activeCall).toBeNull();
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(vi.mocked(hangupGroupCall).mock.calls).toEqual([["group-call", "end"], ["group-call", "end"]]);
+  expect(join).toHaveBeenCalledOnce();
+});
+
+it("does not use an uncertain join to resume a replacement membership or call", async () => {
+  vi.useFakeTimers();
+  await vi.advanceTimersByTimeAsync(0);
+  vi.mocked(sendGroupCall).mockImplementationOnce(async () => {
+    state = { ...active, membership_id: "new", call_id: "other-call" };
+    throw new Error("response lost");
+  });
+  startGroupCall(target, "voice", active.call_id);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(sendGroupCall).toHaveBeenCalledOnce();
+  expect(join).not.toHaveBeenCalled();
+});
+
+it("bounds failed hangups and retries on reconnect without resuming the call", async () => {
+  vi.useFakeTimers();
+  startGroupCall(target, "voice", active.call_id);
+  await vi.advanceTimersByTimeAsync(0);
+  vi.mocked(hangupGroupCall).mockResolvedValue({ success: false, httpStatus: 503 });
+  calls().endCall();
+  await vi.advanceTimersByTimeAsync(180_000);
+  expect(hangupGroupCall).toHaveBeenCalledTimes(7);
+  vi.mocked(hangupGroupCall).mockResolvedValue(ok(null));
+  readyGroupCalls(true, "replacement");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(hangupGroupCall).toHaveBeenCalledTimes(8);
+  expect(calls().activeCall).toBeNull();
+  expect(join).toHaveBeenCalledOnce();
+});
+
+it("stops retrying when the server already released the participant", async () => {
+  vi.useFakeTimers();
+  startGroupCall(target, "voice", active.call_id);
+  await vi.advanceTimersByTimeAsync(0);
+  vi.mocked(hangupGroupCall).mockImplementationOnce(async () => {
+    state = { active: false };
+    throw new Error("ack lost");
+  });
+  vi.mocked(readGroupCall).mockClear();
+  calls().endCall();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(readGroupCall).toHaveBeenCalledWith("", expect.anything());
+  expect(hangupGroupCall).toHaveBeenCalledOnce();
+});
+
+it.each(["logout", "rejoin"])("retires pending hangups on %s", async (action) => {
+  vi.useFakeTimers();
+  startGroupCall(target, "voice", active.call_id);
+  await vi.advanceTimersByTimeAsync(0);
+  vi.mocked(hangupGroupCall).mockResolvedValueOnce({ success: false, httpStatus: 503 });
+  calls().endCall();
+  await vi.advanceTimersByTimeAsync(0);
+  if (action === "logout") readyGroupCalls(false);
+  else {
+    vi.mocked(sendGroupCall).mockResolvedValueOnce(ok({ ...grant, end_key: "next" }));
+    startGroupCall(target, "voice", active.call_id);
+  }
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(hangupGroupCall).toHaveBeenCalledOnce();
+  if (action === "rejoin") expect(calls().activeCall?.end_key).toBe("next");
 });
 
 it("shows an ongoing call without ringing a muted member, joins with camera off and follows rotation", async () => {

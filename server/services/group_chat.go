@@ -60,6 +60,10 @@ func (s *GroupChat) History(ctx context.Context, user, group string, q models.Gr
 type chatChange func(repository.GroupMessages, *models.GroupDM, models.GroupDMMember) (bool, error)
 
 func (s *GroupChat) change(ctx context.Context, a GroupActor, fn chatChange) error {
+	return s.changeAndNotify(ctx, a, ws.Event{Op: ws.OpGroupDMChanged, Data: a.Group}, fn)
+}
+
+func (s *GroupChat) changeAndNotify(ctx context.Context, a GroupActor, event ws.Event, fn chatChange) error {
 	if a.User == "" || a.Group == "" || a.Membership == "" {
 		return pkg.ErrBadRequest
 	}
@@ -84,7 +88,7 @@ func (s *GroupChat) change(ctx context.Context, a GroupActor, fn chatChange) err
 		return err
 	})
 	if err == nil && len(notify) > 0 {
-		s.hub.BroadcastToUsers(notify, ws.Event{Op: ws.OpGroupDMChanged, Data: a.Group})
+		s.hub.BroadcastToUsers(notify, event)
 	}
 	return err
 }
@@ -138,7 +142,8 @@ func (s *GroupChat) Send(ctx context.Context, user, group string, req models.Sen
 			return nil, false, err
 		}
 	}
-	err := s.change(ctx, actor, func(repo repository.GroupMessages, g *models.GroupDM, _ models.GroupDMMember) (bool, error) {
+	event := ws.Event{Op: ws.OpGroupDMChanged, Data: group, AppendOnly: true}
+	err := s.changeAndNotify(ctx, actor, event, func(repo repository.GroupMessages, g *models.GroupDM, _ models.GroupDMMember) (bool, error) {
 		prev, err := repo.RetryID(ctx, group, user, req.ClientNonce)
 		if err != nil {
 			return false, err
@@ -259,7 +264,8 @@ func (s *GroupChat) React(ctx context.Context, a GroupActor, id, emoji string, a
 }
 
 func (s *GroupChat) Acknowledge(ctx context.Context, a GroupActor, id string, read bool) error {
-	return s.change(ctx, a, func(repo repository.GroupMessages, _ *models.GroupDM, me models.GroupDMMember) (bool, error) {
+	event := ws.Event{Op: ws.OpGroupDMChanged, Data: a.Group, ReceiptsOnly: true}
+	return s.changeAndNotify(ctx, a, event, func(repo repository.GroupMessages, _ *models.GroupDM, me models.GroupDMMember) (bool, error) {
 		m, err := repo.Get(ctx, a.Group, id)
 		if err != nil {
 			return false, err

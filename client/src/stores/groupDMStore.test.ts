@@ -31,6 +31,106 @@ describe("group DM reconciliation", () => {
   const target = { id: member.id, membership_id: member.membership_id };
   const snapshot: GroupHistory = { membership_id: "m1", messages: [], receipts: [], more: false };
 
+  it("refreshes a burst of receipts once without reloading 1,000 messages, but keeps edits", async () => {
+    const messages = Array.from({ length: 1000 }, (_, i) => ({
+      seq: i + 1, content: "text", kind: "message" as const, user_id: "u", group_id: "a",
+      author: { username: "user", display_name: null, avatar_url: null }, id: String(i + 1), created_at: "",
+      pinned: false, attachments: [], reactions: [],
+    }));
+    list.mockResolvedValue({ success: true, data: { items: [{ ...member, last_message: messages[999] }] } });
+    let read = 0;
+    history.mockImplementation(async (_, filter) => {
+      const end = filter?.after ? Math.min(messages.length, filter.after + 50) : (filter?.before ?? messages.length + 1) - 1;
+      const start = filter?.after ?? Math.max(0, end - 50);
+      return { success: true, data: {
+        ...snapshot, messages: messages.slice(start, end), more: filter?.after ? end < messages.length : start > 0,
+        receipts: [{ user_id: "other", start_seq: 0, read_seq: read, delivered_seq: read }],
+      } };
+    });
+    state().ready(true);
+    await vi.advanceTimersByTimeAsync(0);
+    const thread = groupThread(target, "u");
+    const unmount = thread.mount();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      for (let i = 1; i < 20; i++) await thread.load(true);
+      const held = thread.store.getState().history?.messages;
+      expect(held).toHaveLength(1000);
+      history.mockClear();
+      read = 1000;
+      for (let i = 0; i < 62; i++) state().changed(member.id, "receipts");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(thread.store.getState().history?.receipts[0].read_seq).toBe(read);
+      expect(history).toHaveBeenCalledTimes(1);
+      expect(thread.store.getState().history?.messages).toBe(held);
+      const append = (count: number) => {
+        for (let i = 0; i < count; i++) {
+          const seq = messages.length + 1;
+          messages.push({ ...messages[0], seq, id: String(seq) });
+        }
+        list.mockResolvedValue({ success: true, data: { items: [{ ...member, last_message: messages.at(-1) }] } });
+        state().changed(member.id, "append");
+      };
+      history.mockClear();
+      append(1);
+      state().changed(member.id, "receipts");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(history.mock.calls.map((call) => call[1])).toEqual([{ after: 1000 }]);
+      expect(thread.store.getState().history?.messages.at(-1)?.seq).toBe(1001);
+      history.mockClear();
+      append(51);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(history.mock.calls.map((call) => call[1])).toEqual([{ after: 1001 }, { after: 1051 }]);
+      expect(thread.store.getState().history?.messages).toHaveLength(1052);
+      expect(thread.store.getState().history?.more).toBe(false);
+      messages[0] = { ...messages[0], content: "edited" };
+      append(1);
+      state().changed(member.id);
+      state().changed(member.id, "receipts");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(thread.store.getState().history?.messages[0].content).toBe("edited");
+    } finally {
+      unmount();
+    }
+  });
+
+  it("never publishes a partial catch-up, and falls back on a sequence gap", async () => {
+    const message = (seq: number) => ({ seq, id: String(seq), content: "message", kind: "message" as const,
+      user_id: "u", group_id: "a", created_at: "", pinned: false, attachments: [], reactions: [],
+      author: { username: "user", display_name: null, avatar_url: null } });
+    const inbox = (seq: number) => list.mockResolvedValue({ success: true,
+      data: { items: [{ ...member, last_message: message(seq) }] } });
+    const range = (seqs: number[], more = false) => ({ success: true, data: {
+      ...snapshot, messages: seqs.map(message), more,
+    } });
+    inbox(1);
+    history.mockResolvedValueOnce(range([1]));
+    state().ready(true);
+    await vi.advanceTimersByTimeAsync(0);
+    const thread = groupThread(target, "u");
+    const unmount = thread.mount();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      inbox(3);
+      history.mockResolvedValueOnce(range([2], true)).mockResolvedValueOnce({ success: false, httpStatus: 503 });
+      state().changed("a", "append");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(thread.store.getState().failed).toBe(true);
+      expect(thread.store.getState().history?.messages.map((m) => m.seq)).toEqual([1]);
+      history.mockResolvedValueOnce(range([1, 2, 3]));
+      state().changed("a", "append");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(history.mock.calls.at(-1)?.[1]).toEqual({ before: undefined });
+      inbox(5);
+      history.mockResolvedValueOnce(range([5])).mockResolvedValueOnce(range([1, 3, 5]));
+      state().changed("a", "append");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(thread.store.getState().history?.messages.map((m) => m.seq)).toEqual([1, 3, 5]);
+    } finally {
+      unmount();
+    }
+  });
+
   it("drops delayed history if the same account leaves and rejoins", async () => {
     let finish!: (result: { success: true; data: GroupHistory }) => void;
     history.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
@@ -51,6 +151,30 @@ describe("group DM reconciliation", () => {
     expect(thread.store.getState().history).toBeUndefined();
     expect(Object.values(useUIStore.getState().panels).flatMap((p) => p.tabs).some((t) => t.type === "group")).toBe(false);
     expect(history.mock.calls[0][2]?.aborted).toBe(true);
+  });
+
+  it("refreshes the full range if a message arrives during a receipt check", async () => {
+    const first = { seq: 1, content: "first", kind: "message" as const, user_id: "u", group_id: "a",
+      author: { username: "user", display_name: null, avatar_url: null }, id: "1", created_at: "",
+      pinned: false, attachments: [], reactions: [] };
+    const second = { ...first, id: "2", seq: 2, content: "new" };
+    list.mockResolvedValue({ success: true, data: { items: [{ ...member, last_message: first }] } });
+    history.mockResolvedValueOnce({ success: true, data: { ...snapshot, messages: [first] } })
+      .mockResolvedValueOnce({ success: true, data: { ...snapshot, messages: [second] } })
+      .mockResolvedValueOnce({ success: true, data: { ...snapshot, messages: [first, second] } });
+    state().ready(true);
+    await vi.advanceTimersByTimeAsync(0);
+    const thread = groupThread(target, "u");
+    const unmount = thread.mount();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      state().changed(member.id, "receipts");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(history.mock.calls[1][1]).toEqual({ after: 1 });
+      expect(thread.store.getState().history?.messages).toEqual([first, second]);
+    } finally {
+      unmount();
+    }
   });
 
   it("preserves older navigation during a refresh and removes deleted rows on the next sync", async () => {

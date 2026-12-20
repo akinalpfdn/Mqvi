@@ -37,5 +37,7 @@ export function sendGroupCall(id: string, body: GroupCommand, signal: AbortSigna
 }
 
 export function hangupGroupCall(id: string, key: string) {
-  return apiClient<null>(`/calls/${encodeURIComponent(id)}/hangup`, { method: "POST", body: { key } });
+  return apiClient<null>(`/calls/${encodeURIComponent(id)}/hangup`, {
+    method: "POST", body: { key }, signal: AbortSignal.timeout(5000),
+  });
 }

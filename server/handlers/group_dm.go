@@ -13,12 +13,20 @@ import (
 )
 
 type GroupDMHandler struct {
-	service *services.GroupDMMembership
-	writes  *ratelimit.MessageRateLimiter
+	service   *services.GroupDMMembership
+	writes    *ratelimit.MessageRateLimiter
+	urlSigner services.FileURLSigner
 }
 
-func NewGroupDMHandler(service *services.GroupDMMembership, writes *ratelimit.MessageRateLimiter) *GroupDMHandler {
-	return &GroupDMHandler{service, writes}
+func NewGroupDMHandler(service *services.GroupDMMembership, writes *ratelimit.MessageRateLimiter, urlSigner services.FileURLSigner) *GroupDMHandler {
+	return &GroupDMHandler{service: service, writes: writes, urlSigner: urlSigner}
+}
+
+func (h *GroupDMHandler) signRoster(group *models.GroupDM) {
+	for i := range group.Members {
+		member := &group.Members[i]
+		services.SignGroupAvatar(h.urlSigner, member.UserID, &member.GroupProfile)
+	}
 }
 
 func (h *GroupDMHandler) actor(w http.ResponseWriter, r *http.Request, body any) string {
@@ -65,6 +73,9 @@ func (h *GroupDMHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	group, err := h.service.Get(r.Context(), actor, r.PathValue("groupId"))
+	if err == nil {
+		h.signRoster(group)
+	}
 	groupResult(w, group, err)
 }
 
@@ -75,11 +86,16 @@ func (h *GroupDMHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	group, created, err := h.service.Create(r.Context(), actor, req)
-	if err == nil && created {
+	if err != nil {
+		pkg.Error(w, err)
+		return
+	}
+	h.signRoster(group)
+	if created {
 		pkg.JSON(w, http.StatusCreated, group)
 		return
 	}
-	groupResult(w, group, err)
+	pkg.JSON(w, http.StatusOK, group)
 }
 
 func (h *GroupDMHandler) UpdateInfo(w http.ResponseWriter, r *http.Request) {

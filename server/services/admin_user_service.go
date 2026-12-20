@@ -104,7 +104,9 @@ func (s *adminUserService) PlatformBanUser(ctx context.Context, adminUserID, tar
 		}
 	}
 
-	// Atomic: user flag + durable ban record in one transaction
+	// Commit the requested deletions with the ban. A partially applied ban
+	// cannot be retried because the user is already marked as banned.
+	var peers []string
 	var banEmail string
 	if target.Email != nil {
 		banEmail = *target.Email
@@ -117,15 +119,23 @@ func (s *adminUserService) PlatformBanUser(ctx context.Context, adminUserID, tar
 		if err := txRepo.InsertPlatformBan(ctx, banEmail, target.Username, targetUserID, reason, adminUserID); err != nil {
 			return fmt.Errorf("failed to insert platform ban record: %w", err)
 		}
+		if deleteMessages {
+			audience, err := repository.NewGroupMessages(tx).ModerationPeers(ctx, targetUserID)
+			if err != nil {
+				return err
+			}
+			peers = audience
+			if err := txRepo.DeleteAllMessagesByUser(ctx, targetUserID); err != nil {
+				return fmt.Errorf("failed to delete user messages: %w", err)
+			}
+		}
 		return nil
 	}); err != nil {
 		return err
 	}
 
 	if deleteMessages {
-		if err := s.userRepo.DeleteAllMessagesByUser(ctx, targetUserID); err != nil {
-			return fmt.Errorf("failed to delete user messages: %w", err)
-		}
+		syncGroupDMs(s.hub, peers)
 		s.fileCleanup.Execute(msgPlan)
 	}
 

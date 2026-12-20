@@ -827,6 +827,8 @@ export type AppLog = {
 export type WSMessage = {
   op: string;
   d: unknown;
+  receipts_only?: boolean;
+  append_only?: boolean;
   /** Server ID — injected by BroadcastToServer for server-scoped events */
   server_id?: string;
 };

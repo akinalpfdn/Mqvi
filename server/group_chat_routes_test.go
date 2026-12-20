@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +57,11 @@ func TestGroupDMUploadAndRevocableFileAccess(t *testing.T) {
 	}
 	auth := groupAuthStub{fileTokenAuthStub{claims: &models.TokenClaims{UserID: "d", TokenVersion: user.TokenVersion}}}
 	mux := http.NewServeMux()
-	initRoutes(mux, &Handlers{GroupChat: handlers.NewGroupChatHandler(chat, nil, nil, 1024)}, auth, users, nil, nil, signer, acl)
+	urlSigner := &fileSignerAdapter{signer: signer, prefix: files.URLPathPrefix, ttl: time.Hour}
+	initRoutes(mux, &Handlers{
+		GroupDM:   handlers.NewGroupDMHandler(service, nil, urlSigner),
+		GroupChat: handlers.NewGroupChatHandler(chat, nil, nil, 1024, urlSigner),
+	}, auth, users, nil, nil, signer, acl)
 	limiter := ratelimit.NewFileRateLimiter(100, 100)
 	defer limiter.Stop()
 	registerFileEndpoint(mux, cfg, signer, auth, users, acl, limiter)
@@ -73,6 +78,30 @@ func TestGroupDMUploadAndRevocableFileAccess(t *testing.T) {
 		}
 		return w
 	}
+	// The web view loads avatars in <img> without a file cookie or an Authorization header.
+	avatar, err := locator.SaveFile(files.KindAvatar, "a", "profile.png", func(dst *os.File) error {
+		_, err := dst.WriteString("avatar")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.DB.Exec("UPDATE users SET avatar_url=? WHERE id='a'", avatar); err != nil {
+		t.Fatal(err)
+	}
+	checkAvatar := func(url *string) {
+		t.Helper()
+		if url == nil || run(httptest.NewRequest("GET", *url, nil), "", 200).Body.String() != "avatar" {
+			t.Fatal("missing group member avatar")
+		}
+	}
+	run(httptest.NewRequest("GET", avatar, nil), "", 401)
+	var roster struct{ Data models.GroupDM }
+	if err := json.Unmarshal(run(httptest.NewRequest("GET", "/api/group-dms/"+g.ID, nil), "b", 200).Body.Bytes(), &roster); err != nil {
+		t.Fatal(err)
+	}
+	member, _ := roster.Data.Member("a")
+	checkAvatar(member.AvatarURL)
 	run(httptest.NewRequest("GET", path, nil), "d", 404)
 	run(httptest.NewRequest("POST", path, strings.NewReader(`{"encryption_version":1,"content":"no downgrade"}`)), "a", 400)
 	upload := func(nonce string, want int) *httptest.ResponseRecorder {
@@ -103,6 +132,15 @@ func TestGroupDMUploadAndRevocableFileAccess(t *testing.T) {
 	if err := json.Unmarshal(upload("first-000", 201).Body.Bytes(), &result); err != nil || len(result.Data.Attachments) != 1 {
 		t.Fatalf("response %+v %v", result, err)
 	}
+	checkAvatar(result.Data.Author.AvatarURL)
+	reply := fmt.Sprintf(`{"membership_id":"%s","client_nonce":"reply-000","content":"yes","reply_to":"%s"}`, a.ID, result.Data.ID)
+	run(httptest.NewRequest("POST", path, strings.NewReader(reply)), "a", 201)
+	var history struct{ Data models.GroupHistory }
+	if err := json.Unmarshal(run(httptest.NewRequest("GET", path+"?q=yes", nil), "b", 200).Body.Bytes(), &history); err != nil || len(history.Data.Messages) != 1 || history.Data.Messages[0].Reply == nil {
+		t.Fatalf("missing reply: %v", err)
+	}
+	checkAvatar(history.Data.Messages[0].Author.AvatarURL)
+	checkAvatar(history.Data.Messages[0].Reply.Author.AvatarURL)
 	upload("first-000", 200)
 	upload("second-000", 413)
 	file := result.Data.Attachments[0].FileURL

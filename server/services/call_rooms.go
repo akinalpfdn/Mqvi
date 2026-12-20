@@ -130,3 +130,54 @@ func (r *platformCallRooms) list(ctx context.Context) ([]callRoom, error) {
 	}
 	return rooms, failed
 }
+
+func (r *platformCallRooms) exists(ctx context.Context, creds *roomCredentials, name string) (bool, error) {
+	rpc, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	client := lksdk.NewRoomServiceClient(creds.URL, creds.APIKey, creds.APISecret)
+	res, err := client.ListRooms(roomRPCContext(rpc), &livekit.ListRoomsRequest{Names: []string{name}})
+	if err != nil {
+		return false, err
+	}
+	for _, room := range res.Rooms {
+		if room.Name == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (r *platformCallRooms) participants(ctx context.Context, room callRoom) ([]string, error) {
+	creds, err := r.resolve(ctx, room.instanceID)
+	if err != nil {
+		return nil, err
+	}
+	client := lksdk.NewRoomServiceClient(creds.URL, creds.APIKey, creds.APISecret)
+	res, err := client.ListParticipants(roomRPCContext(ctx), &livekit.ListParticipantsRequest{Room: room.name})
+	if err != nil {
+		return nil, err
+	}
+	users := make([]string, 0, len(res.Participants))
+	for _, p := range res.Participants {
+		users = append(users, p.Identity)
+	}
+	return users, nil
+}
+
+// Remove only the departing media connection. A normal client can have
+// disconnected before the hangup reaches us. Old tokens remain valid, so
+// group calls also check subsequent joins against the active participants.
+func (r *platformCallRooms) removeParticipant(ctx context.Context, room callRoom, user string) error {
+	creds, err := r.resolve(ctx, room.instanceID)
+	if err != nil {
+		return err
+	}
+	client := lksdk.NewRoomServiceClient(creds.URL, creds.APIKey, creds.APISecret)
+	_, err = client.RemoveParticipant(roomRPCContext(ctx), &livekit.RoomParticipantIdentity{
+		Room: room.name, Identity: user,
+	})
+	if err != nil && !isLiveKitNotFound(err) {
+		return fmt.Errorf("remove group call participant: %w", err)
+	}
+	return nil
+}

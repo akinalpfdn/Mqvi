@@ -178,7 +178,10 @@ export async function handleSystemEvent(
       return true;
 
     case "group_dm_changed":
-      if (typeof msg.d === "string") useGroupDMStore.getState().changed(msg.d);
+      if (typeof msg.d === "string") {
+        const change = msg.append_only === true ? "append" : msg.receipts_only === true ? "receipts" : "full";
+        useGroupDMStore.getState().changed(msg.d, change);
+      }
       return true;
 
     case "group_dm_sync":
