@@ -161,7 +161,11 @@ func NewPushService(
 	cfg config.PushConfig,
 	actions *RingActions,
 	logger ClientErrorLogger,
-) PushNotifier {
+) interface {
+	PushNotifier
+	GroupPush
+	GroupCallPush
+} {
 	maxConcurrent := cfg.MaxConcurrent
 	if maxConcurrent <= 0 {
 		maxConcurrent = 16
@@ -575,6 +579,10 @@ func (s *pushService) sendAPNsAlert(ctx context.Context, userID, collapseID, tit
 		return false, false
 	}
 
+	return s.alertTokens(ctx, userID, collapseID, title, body, data, tokens)
+}
+
+func (s *pushService) alertTokens(ctx context.Context, userID, collapseID, title, body string, data map[string]string, tokens []models.PushToken) (delivered, hadTokens bool) {
 	aps := map[string]any{
 		"alert": map[string]any{"title": title, "body": body},
 		"sound": "default",
@@ -655,6 +663,14 @@ func (s *pushService) sendAPNsBackground(ctx context.Context, userID string, dat
 }
 
 func (s *pushService) NotifyCall(receiverID, callerName string, callType models.P2PCallType, callID, callerID string, onRung func(callKitDeviceIDs []string)) {
+	s.notifyCall(receiverID, callerName, callType, callID, callerID, onRung, nil, nil)
+}
+
+func (s *pushService) NotifyGroupCall(user string, ring GroupRing, eligible func(context.Context) bool) {
+	s.notifyCall(user, "Mqvi", ring.Type, ring.ID, ring.Caller, nil, &ring, eligible)
+}
+
+func (s *pushService) notifyCall(receiverID, callerName string, callType models.P2PCallType, callID, callerID string, onRung func([]string), ring *GroupRing, eligible func(context.Context) bool) {
 	rung := func(devices []string) {
 		if onRung != nil {
 			onRung(devices)
@@ -692,6 +708,9 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 		hasIOS := false
 		byToken := make(map[string]models.PushToken, len(tokens))
 		for _, t := range tokens {
+			if ring != nil && (!t.GroupCalls || t.UserID != receiverID || s.actions.key(callID, t) == "") {
+				continue
+			}
 			hasIOS = hasIOS || t.Platform == "ios"
 			if t.TokenType == models.PushTokenTypeAPNsVoIP {
 				voip = append(voip, t.Token)
@@ -706,7 +725,7 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 		defer func() { s.recordRing(callID, rang) }()
 
 		// Cancelled while waiting (pool, lookups): withhold, or iOS shows a call that does not exist.
-		if s.ringCancelled(callID) {
+		if s.ringCancelled(callID) || (ring != nil && !eligible(ctx)) {
 			s.suppressed(receiverID, "call", reasonCancelledFirst)
 			return
 		}
@@ -728,10 +747,24 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 				"title":     callerName,
 				"body":      loc.T(bodyKey),
 			}
+			if ring != nil {
+				callData["type"] = "group_call"
+				callData["call_id"] = ring.Call
+				callData["ring_id"] = ring.ID
+				callData["group_id"] = ring.Group
+				callData["group_call_id"] = ring.Call
+				callData["membership_id"] = ring.Membership
+			}
 			// No collapse key: every incoming call is a distinct event and must never replace
 			// another one. High priority because it has to wake a dozing phone and ring it.
 			send := func(group []string, data map[string]string) {
 				ttl := ringingTimeout
+				if ring != nil {
+					ttl = time.Until(ring.Deadline)
+					if ttl <= 0 {
+						return
+					}
+				}
 				invalid, err := s.fcm.SendData(ctx, group, push.DataMessage{
 					Data:         data,
 					HighPriority: true,
@@ -789,8 +822,16 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 				"caller_name": callerName,
 				"call_type":   string(callType),
 			}
+			if ring != nil {
+				payload["type"] = "group_call"
+				payload["call_id"] = ring.Call
+				payload["ring_id"] = ring.ID
+				payload["group_id"] = ring.Group
+				payload["group_call_id"] = ring.Call
+				payload["membership_id"] = ring.Membership
+			}
 			for _, token := range voip {
-				if ctx.Err() != nil || s.ringCancelled(callID) {
+				if ctx.Err() != nil || s.ringCancelled(callID) || (ring != nil && !time.Now().Before(ring.Deadline)) {
 					return
 				}
 				registration := byToken[token]
@@ -812,6 +853,14 @@ func (s *pushService) NotifyCall(receiverID, callerName string, callType models.
 }
 
 func (s *pushService) NotifyCallCancel(receiverID, callID, excludeDeviceID string) {
+	s.notifyCallCancel(receiverID, callID, excludeDeviceID, callID)
+}
+
+func (s *pushService) NotifyGroupCallCancel(user string, ring GroupRing, exceptDevice string) {
+	s.notifyCallCancel(user, ring.Call, exceptDevice, ring.ID)
+}
+
+func (s *pushService) notifyCallCancel(receiverID, callID, excludeDeviceID, gateID string) {
 	if !s.fcm.Enabled() && !s.apns.Enabled() {
 		return
 	}
@@ -820,7 +869,7 @@ func (s *pushService) NotifyCallCancel(receiverID, callID, excludeDeviceID strin
 		s.dispatch(receiverID, "call_cancel", false, func(ctx context.Context) {
 			// Only the tokens the ring reached. Any other device never rang, and on iOS a cancel
 			// there makes CallKit report and instantly end a call the user never received.
-			rang := s.rungTokens(callID)
+			rang := s.rungTokens(gateID)
 			if len(rang) == 0 {
 				s.suppressed(receiverID, "call_cancel", reasonRingWithheld)
 				return
@@ -875,7 +924,7 @@ func (s *pushService) NotifyCallCancel(receiverID, callID, excludeDeviceID strin
 
 	// Wait for the ring's decision outside the pool, so waiting cancels cannot starve the rings.
 	// No deadline on purpose: every ring closes `decided`, and a timeout would let the cancel go first.
-	decided := s.cancelRing(callID)
+	decided := s.cancelRing(gateID)
 	if decided == nil {
 		send()
 		return
@@ -970,6 +1019,10 @@ func (s *pushService) sendFCM(ctx context.Context, userID string, n push.Notific
 		return false, false
 	}
 
+	return s.notifyTokens(ctx, userID, n, tokens)
+}
+
+func (s *pushService) notifyTokens(ctx context.Context, userID string, n push.Notification, tokens []models.PushToken) (delivered, hadTokens bool) {
 	var values []string
 	for _, t := range tokens {
 		if t.TokenType == models.PushTokenTypeFCM {

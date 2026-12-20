@@ -24,19 +24,31 @@ type CallSoundRequest struct {
 type CallListener struct{ UserID, SocketID string }
 
 type CallSoundRouter interface {
-	CallListeners(userID, callID, app, sid string) ([2]CallListener, error)
+	CallListeners(userID, callID, app, sid string) ([]CallListener, error)
 }
 
-// Snapshot both owners after database work. A reconnect may change the socket
+// Snapshot active owners after database work. A reconnect may change the socket
 // without changing the app, but must never widen delivery to the whole account.
-func (s *P2PCallService) CallListeners(userID, callID, app, sid string) ([2]CallListener, error) {
+func (s *P2PCallService) CallListeners(userID, callID, app, sid string) ([]CallListener, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.groups != nil {
+		if c := s.groups.byID[callID]; c != nil {
+			if c.owner(userID, app, sid) == nil {
+				return nil, pkg.ErrForbidden
+			}
+			listeners := make([]CallListener, 0, len(c.peers))
+			for _, p := range c.peers {
+				listeners = append(listeners, CallListener{p.user, p.socket})
+			}
+			return listeners, nil
+		}
+	}
 	c := s.mediaOwnerLocked(userID, callID, app, sid)
 	if c == nil || c.CallerSessionID == "" || c.ReceiverSessionID == "" {
-		return [2]CallListener{}, pkg.ErrForbidden
+		return []CallListener{}, pkg.ErrForbidden
 	}
-	return [2]CallListener{{c.CallerID, c.CallerSessionID}, {c.ReceiverID, c.ReceiverSessionID}}, nil
+	return []CallListener{{c.CallerID, c.CallerSessionID}, {c.ReceiverID, c.ReceiverSessionID}}, nil
 }
 
 func (s *soundboardService) PlayInCall(ctx context.Context, req CallSoundRequest) error {

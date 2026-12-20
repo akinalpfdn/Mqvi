@@ -45,9 +45,10 @@ type Report struct {
 	ResolvedAt     *string      `json:"resolved_at"`
 	CreatedAt      string       `json:"created_at"`
 	// Message context — set for message-level reports, nil for profile reports.
-	MessageID      *string `json:"message_id"`
-	DMMessageID    *string `json:"dm_message_id"`
-	VoiceMessageID *string `json:"voice_message_id"`
+	MessageID        *string `json:"message_id"`
+	DMMessageID      *string `json:"dm_message_id"`
+	GroupDMMessageID *string `json:"group_dm_message_id,omitempty"`
+	VoiceMessageID   *string `json:"voice_message_id"`
 	// MessageExcerpt is a snapshot of the reported text that outlives the message.
 	// ExcerptSource says who took it: "server" (copied from stored plaintext) or
 	// "client" (reporter-supplied, E2EE content the server cannot read).
@@ -138,15 +139,17 @@ type CreateReportRequest struct {
 	Reason      string `json:"reason"`
 	Description string `json:"description"`
 	// Optional message context. At most one of the three ids.
-	MessageID      string `json:"message_id"`
-	DMMessageID    string `json:"dm_message_id"`
-	VoiceMessageID string `json:"voice_message_id"`
-	MessageExcerpt string `json:"message_excerpt"`
+	MessageID         string `json:"message_id"`
+	DMMessageID       string `json:"dm_message_id"`
+	GroupDMMessageID  string `json:"group_dm_message_id"`
+	GroupMembershipID string `json:"group_membership_id"`
+	VoiceMessageID    string `json:"voice_message_id"`
+	MessageExcerpt    string `json:"message_excerpt"`
 }
 
 // HasMessageContext reports whether this is a message-level report.
 func (r *CreateReportRequest) HasMessageContext() bool {
-	return r.MessageID != "" || r.DMMessageID != "" || r.VoiceMessageID != ""
+	return r.MessageID != "" || r.DMMessageID != "" || r.VoiceMessageID != "" || r.GroupDMMessageID != ""
 }
 
 func (r *CreateReportRequest) Validate() error {
@@ -170,10 +173,13 @@ func (r *CreateReportRequest) Validate() error {
 	r.VoiceMessageID = strings.TrimSpace(r.VoiceMessageID)
 	r.MessageExcerpt = strings.TrimSpace(r.MessageExcerpt)
 	refs := 0
-	for _, id := range []string{r.MessageID, r.DMMessageID, r.VoiceMessageID} {
+	for _, id := range []string{r.MessageID, r.DMMessageID, r.VoiceMessageID, r.GroupDMMessageID} {
 		if id != "" {
 			refs++
 		}
+	}
+	if (r.GroupDMMessageID != "") != (r.GroupMembershipID != "") {
+		return fmt.Errorf("group message and membership must be supplied together")
 	}
 	if refs > 1 {
 		return fmt.Errorf("report may reference only one message")

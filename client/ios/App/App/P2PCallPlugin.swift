@@ -19,6 +19,7 @@ public class P2PCallPlugin: CAPPlugin, CAPBridgedPlugin, CallManagerListener {
         CAPPluginMethod(name: "microphoneAccess", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openMicrophoneSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "takeMediaReports", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "groupNames", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "bindRing", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getVoipToken", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "endCall", returnType: CAPPluginReturnPromise),
@@ -86,6 +87,17 @@ public class P2PCallPlugin: CAPPlugin, CAPBridgedPlugin, CallManagerListener {
     }
 
     /// Empty options are an explicit sign-out. A malformed update must not revoke a live call.
+    @objc func groupNames(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            if let binding = CallTransport.binding, binding.server == call.getString("server"),
+               let account = call.getString("account"), binding.accountScope == Self.accountScope(account),
+               let names = call.getObject("names") as? [String: String] {
+                UserDefaults.standard.set(names, forKey: "mqvi.voip.groups")
+            }
+            call.resolve()
+        }
+    }
+
     @objc func bindRing(_ call: CAPPluginCall) {
         let server = call.getString("server")
         let registration = call.getString("registration")
@@ -98,6 +110,7 @@ public class P2PCallPlugin: CAPPlugin, CAPBridgedPlugin, CallManagerListener {
         Task { @MainActor in
             let reset = binding?.replaces(CallTransport.binding) ?? true
             if reset {
+                UserDefaults.standard.removeObject(forKey: "mqvi.voip.groups")
                 PendingMediaReports().clear()
                 CallRecents.shared.clear()
             }

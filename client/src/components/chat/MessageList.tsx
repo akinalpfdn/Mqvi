@@ -156,6 +156,8 @@ function ConversationRows({ visit }: { visit: string }) {
   const electron = isElectron();
   const phone = useUIStore((s) => s.singleConversation) && !electron;
   const bubbles = phone || electron;
+  // Group search and replies can point outside the loaded pages on every platform.
+  const pagedReading = phone || mode === "group";
   const actions = useMessageActions();
   const directory = useMessageDirectory(members, serverId);
   const mobile = useIsMobile() && !electron;
@@ -200,7 +202,7 @@ function ConversationRows({ visit }: { visit: string }) {
     [blockedUserIds, revealedIds],
   );
 
-  if (!phone && scrollToMessageId && blockedUserIds.length && !revealedIds.has(scrollToMessageId)) {
+  if (!pagedReading && scrollToMessageId && blockedUserIds.length && !revealedIds.has(scrollToMessageId)) {
     const target = messages.find((m) => m.id === scrollToMessageId);
     if (target && isHidden(target)) setRevealedIds(new Set([...revealedIds, target.id]));
   }
@@ -287,7 +289,7 @@ function ConversationRows({ visit }: { visit: string }) {
     return () => cancelAnimationFrame(frame);
   }, [range, staging, messages.length]);
   const { measure, incoming, controls, navigating } = usePhoneReading({
-    enabled: phone, list: scrollRef, sticky: stickToBottomRef, previousTop: prevScrollTopRef, loadOlder,
+    enabled: pagedReading, list: scrollRef, sticky: stickToBottomRef, previousTop: prevScrollTopRef, loadOlder,
   });
 
   // A nonce follows the same row through retry, REST confirmation and WS echo.
@@ -313,7 +315,7 @@ function ConversationRows({ visit }: { visit: string }) {
       const body = document.getElementById("msg-" + msg.id)?.querySelector<HTMLElement>(".msg-body");
       if (!body?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) continue;
       const own = msg.user_id === currentUser?.id;
-      if (own && (mode === "voice" || pendingByMessageId.has(msg.id)) && contentRef.current) {
+      if (own && (mode === "voice" || mode === "group" || pendingByMessageId.has(msg.id)) && contentRef.current) {
         stopFlight.current?.();
         stopFlight.current = animateBubbleSend(body, contentRef.current, () => { stopFlight.current = undefined; });
         if (stopFlight.current) continue;
@@ -488,7 +490,7 @@ function ConversationRows({ visit }: { visit: string }) {
   const clearHighlight = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => clearHighlight.current?.(), []);
   useEffect(() => {
-    if (phone || !scrollToMessageId) return;
+    if (pagedReading || !scrollToMessageId) return;
     const el = scrollRef.current?.querySelector<HTMLElement>(`#msg-${CSS.escape(scrollToMessageId)}`);
     if (!el) return;
     clearHighlight.current?.();
@@ -501,7 +503,7 @@ function ConversationRows({ visit }: { visit: string }) {
     const timer = setTimeout(clear, 2000);
     clearHighlight.current = () => { clearTimeout(timer); clear(); };
     setScrollToMessageId(null);
-  }, [phone, scrollToMessageId, setScrollToMessageId, messages, isHidden]);
+  }, [pagedReading, scrollToMessageId, setScrollToMessageId, messages, isHidden]);
 
   // A restored viewport can reach the real top while we are still filling
   // rows below it. Appending those rows won't fire another scroll event.
@@ -591,7 +593,9 @@ function ConversationRows({ visit }: { visit: string }) {
               <time dateTime={msg.created_at}>{heading}</time>
             </div>
           )}
-          {msg.message_type === "call" && msg.call_meta ? (
+          {msg.message_type === "group-event" ? (
+            <div className="group-event">{msg.content}</div>
+          ) : msg.message_type === "call" && msg.call_meta ? (
             <CallLogRow meta={msg.call_meta} createdAt={msg.created_at} />
           ) : (
             <Message actions={actions} directory={directory} message={msg} isCompact={compact}
@@ -616,7 +620,7 @@ function ConversationRows({ visit }: { visit: string }) {
 
       const previous = rows[index - 1];
       // A collapsed blocked message cannot lend its header to the next one.
-      if (isHidden(previous)) return false;
+      if (isHidden(previous) || current.message_type === "group-event" || previous.message_type === "group-event") return false;
 
       if (current.user_id !== previous.user_id) return false;
       if (bubbles && (isHidden(current) || previous.reply_to_id ||
@@ -709,14 +713,14 @@ function ConversationRows({ visit }: { visit: string }) {
               <span>{welcomeIcon}</span>
             </div>
             <h2>
-              {mode === "dm"
+              {mode === "group" ? channelName : mode === "dm"
                 ? t("welcomeDM", { user: channelName })
                 : mode === "voice"
                   ? t("welcomeVoice", { channel: channelName })
                   : t("welcomeChannel", { channel: channelName })}
             </h2>
             <p>
-              {mode === "dm"
+              {mode === "group" ? t("dm:groupNotice") : mode === "dm"
                 ? t("dmStart", { user: channelName })
                 : mode === "voice"
                   ? t("voiceStart")

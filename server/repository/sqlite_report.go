@@ -10,6 +10,8 @@ import (
 	"github.com/akinalp/mqvi/database"
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 type sqliteReportRepo struct {
@@ -43,7 +45,7 @@ func (r *sqliteReportRepo) GetByID(ctx context.Context, id string) (*models.Repo
 	query := `
 		SELECT id, reporter_id, reported_user_id, reason, description,
 		       status, resolved_by, resolved_at, created_at,
-		       message_id, dm_message_id, voice_message_id, message_excerpt, excerpt_source
+		       message_id, dm_message_id, voice_message_id, group_dm_message_id, message_excerpt, excerpt_source
 		FROM reports WHERE id = ?`
 
 	var report models.Report
@@ -54,7 +56,7 @@ func (r *sqliteReportRepo) GetByID(ctx context.Context, id string) (*models.Repo
 		&report.ID, &report.ReporterID, &report.ReportedUserID,
 		&report.Reason, &report.Description,
 		&report.Status, &resolvedBy, &resolvedAt, &report.CreatedAt,
-		&report.MessageID, &report.DMMessageID, &report.VoiceMessageID, &report.MessageExcerpt, &report.ExcerptSource,
+		&report.MessageID, &report.DMMessageID, &report.VoiceMessageID, &report.GroupDMMessageID, &report.MessageExcerpt, &report.ExcerptSource,
 	)
 
 	if err == sql.ErrNoRows {
@@ -112,7 +114,7 @@ func (r *sqliteReportRepo) listByStatus(ctx context.Context, status models.Repor
 	baseQuery := `
 		SELECT r.id, r.reporter_id, r.reported_user_id, r.reason, r.description,
 		       r.status, r.resolved_by, r.resolved_at, r.created_at,
-		       r.message_id, r.dm_message_id, r.voice_message_id, r.message_excerpt, r.excerpt_source,
+		       r.message_id, r.dm_message_id, r.voice_message_id, r.group_dm_message_id,r.message_excerpt, r.excerpt_source,
 		       reporter.username, reporter.display_name,
 		       reported.username, reported.display_name
 		FROM reports r
@@ -151,7 +153,7 @@ func (r *sqliteReportRepo) listByStatus(ctx context.Context, status models.Repor
 		if err := rows.Scan(
 			&rw.ID, &rw.ReporterID, &rw.ReportedUserID, &rw.Reason, &rw.Description,
 			&rw.Status, &resolvedBy, &resolvedAt, &rw.CreatedAt,
-			&rw.MessageID, &rw.DMMessageID, &rw.VoiceMessageID, &rw.MessageExcerpt, &rw.ExcerptSource,
+			&rw.MessageID, &rw.DMMessageID, &rw.VoiceMessageID, &rw.GroupDMMessageID, &rw.MessageExcerpt, &rw.ExcerptSource,
 			&rw.ReporterUsername, &reporterDisplay,
 			&rw.ReportedUsername, &reportedDisplay,
 		); err != nil {
@@ -213,7 +215,7 @@ func (r *sqliteReportRepo) HasPendingReport(ctx context.Context, reporterID, tar
 			SELECT 1 FROM reports
 			WHERE reporter_id = ? AND reported_user_id = ? AND status = 'pending'
 			  AND IFNULL(message_id, '') = ? AND IFNULL(dm_message_id, '') = ?
-			  AND IFNULL(voice_message_id, '') = ?
+			  AND IFNULL(voice_message_id, '') = ? AND group_dm_message_id IS NULL
 		)`
 
 	var exists bool
@@ -281,4 +283,29 @@ func (r *sqliteReportRepo) LatestCreatedAt(ctx context.Context) (*time.Time, err
 		return nil, fmt.Errorf("report latest created_at: %w", err)
 	}
 	return parseSQLiteTimestamp(s.String)
+}
+
+// Snapshot the actual content and check membership in the insert itself.
+// A fabricated excerpt, a deleted message or a previous membership cannot be used.
+func (r *sqliteReportRepo) CreateGroupReport(ctx context.Context, report *models.Report, member string) error {
+	err := r.db.QueryRowContext(ctx, `INSERT INTO reports(id,reporter_id,reported_user_id,reason,description,group_dm_message_id,message_excerpt,excerpt_source)
+ SELECT ?1,?2,?3,?4,?5,m.id,nullif(substr(m.content,1,?6),''),?7
+ FROM group_dm_messages m JOIN group_dm_members me ON me.group_id=m.group_id
+ JOIN users u ON u.id=me.user_id
+ WHERE me.user_id=?2 AND me.id=?8 AND m.user_id=?3 AND m.id=?9 AND m.kind='message'
+ AND m.deleted=0 AND u.deleted_at IS NULL AND u.is_platform_banned=0
+ RETURNING created_at,message_excerpt,excerpt_source`, report.ID, report.ReporterID, report.ReportedUserID, report.Reason, report.Description, models.MaxReportExcerptLength, models.ExcerptSourceServer, member, report.GroupDMMessageID).Scan(&report.CreatedAt, &report.MessageExcerpt, &report.ExcerptSource)
+	if errors.Is(err, sql.ErrNoRows) {
+		return pkg.ErrNotFound
+	}
+	// The pending group report is the unique index for this insert.
+	// A primary key collision on the generated ID is a separate error.
+	var dbErr *sqlite.Error
+	if errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+		return pkg.ErrAlreadyExists
+	}
+	if err != nil {
+		return fmt.Errorf("report group message: %w", err)
+	}
+	return nil
 }

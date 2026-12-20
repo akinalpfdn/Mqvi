@@ -128,7 +128,7 @@ const STATUS_KEY_MAP: Record<string, string> = {
 };
 
 function refersToMessage(report: AdminReportListItem): boolean {
-  return !!(report.message_id || report.dm_message_id || report.voice_message_id);
+  return !!(report.message_id || report.dm_message_id || report.voice_message_id || report.group_dm_message_id);
 }
 
 /** Who took the excerpt: the server from stored text, or the reporter for E2EE content. */

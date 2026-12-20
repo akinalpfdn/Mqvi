@@ -126,6 +126,23 @@ func TestOrphanWalk_DoesNotDeleteFilesTheDatabaseStillPointsAt(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "group DM avatar", kind: files.KindAvatar, scopeID: "group1",
+			link: func(t *testing.T, db *sql.DB, url string) {
+				t.Helper()
+				err := database.WithTx(t.Context(), db, func(tx *sql.Tx) error {
+					if _, err := tx.Exec(`INSERT INTO group_dms (id, name, owner_id, avatar_url)
+						VALUES ('group1', 'Friends', 'u1', ?)`, url); err != nil {
+						return err
+					}
+					_, err := tx.Exec(`INSERT INTO group_dm_members (group_id, user_id) VALUES ('group1', 'u1')`)
+					return err
+				})
+				if err != nil {
+					t.Fatalf("link group avatar: %v", err)
+				}
+			},
+		},
 		// Controls: these kinds are in the referenced set today and must stay there.
 		{
 			name: "user avatar", kind: files.KindAvatar, scopeID: "u1",

@@ -62,7 +62,7 @@ internal class VoiceEngine(
         fun onActiveSpeakers(identities: List<String>)
 
         /** The room dropped by itself: the SDK's reconnects ran out or the server removed us. */
-        fun onDisconnected(error: String)
+        fun onDisconnected(error: String, camera: RoomCameras.State? = null)
 
         /** Every screen share published in the room, watched or not, sent whole on every change. */
         fun onScreenShares(shares: List<ScreenShare>)
@@ -91,6 +91,7 @@ internal class VoiceEngine(
     private val traces = appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     val cameras = RoomCameras(listener)
+    val roomName get() = room?.name
     val micEnabled get() = mic.wanted
     val deafened get() = isDeafened
     private val micProcessor = MicProcessor()
@@ -440,10 +441,11 @@ internal class VoiceEngine(
                 // room until the plugin goes. Cancelling it from inside stops it at its next suspension.
                 val events = roomEvents
                 roomEvents = null
+                val lastCamera = cameras.state
                 cameras.detach()
                 forgetScreenShares()
                 dropDecryptors()
-                listener.onDisconnected(event.reason.name)
+                listener.onDisconnected(event.reason.name, lastCamera)
                 // Not from inside this room's own event collection.
                 scope.launch { eventRoom.release() }
                 events?.cancel()

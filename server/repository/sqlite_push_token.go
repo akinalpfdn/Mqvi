@@ -19,8 +19,8 @@ func NewSQLitePushTokenRepo(db database.TxQuerier) PushTokenRepository {
 
 func (r *sqlitePushTokenRepo) Upsert(ctx context.Context, t *models.PushToken) error {
 	query := `
-		INSERT INTO push_tokens (user_id, token, platform, token_type, device_label, device_id, session_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO push_tokens (user_id, token, platform, token_type, device_label, device_id, session_id, group_dms, group_calls)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(token)
 		DO UPDATE SET
 			user_id = excluded.user_id,
@@ -29,11 +29,13 @@ func (r *sqlitePushTokenRepo) Upsert(ctx context.Context, t *models.PushToken) e
 			device_label = excluded.device_label,
 			device_id = excluded.device_id,
 			session_id = excluded.session_id,
+			group_dms = excluded.group_dms,
+			group_calls = excluded.group_calls,
 			last_seen_at = CURRENT_TIMESTAMP
 		RETURNING id, created_at, last_seen_at`
 
 	err := r.db.QueryRowContext(ctx, query,
-		t.UserID, t.Token, t.Platform, t.TokenType, t.DeviceLabel, t.DeviceID, t.SessionID,
+		t.UserID, t.Token, t.Platform, t.TokenType, t.DeviceLabel, t.DeviceID, t.SessionID, t.GroupDMs, t.GroupCalls,
 	).Scan(&t.ID, &t.CreatedAt, &t.LastSeenAt)
 	if err != nil {
 		return fmt.Errorf("failed to upsert push token: %w", err)
@@ -43,7 +45,7 @@ func (r *sqlitePushTokenRepo) Upsert(ctx context.Context, t *models.PushToken) e
 
 func (r *sqlitePushTokenRepo) ListByUser(ctx context.Context, userID string) ([]models.PushToken, error) {
 	query := `
-		SELECT id, user_id, token, platform, token_type, device_label, device_id, session_id, created_at, last_seen_at
+		SELECT id, user_id, token, platform, token_type, device_label, device_id, session_id, group_dms, group_calls, created_at, last_seen_at
 		FROM push_tokens
 		WHERE user_id = ?
 		ORDER BY last_seen_at DESC`
@@ -57,7 +59,7 @@ func (r *sqlitePushTokenRepo) ListByUser(ctx context.Context, userID string) ([]
 	var tokens []models.PushToken
 	for rows.Next() {
 		var t models.PushToken
-		if err := rows.Scan(&t.ID, &t.UserID, &t.Token, &t.Platform, &t.TokenType, &t.DeviceLabel, &t.DeviceID, &t.SessionID, &t.CreatedAt, &t.LastSeenAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.UserID, &t.Token, &t.Platform, &t.TokenType, &t.DeviceLabel, &t.DeviceID, &t.SessionID, &t.GroupDMs, &t.GroupCalls, &t.CreatedAt, &t.LastSeenAt); err != nil {
 			return nil, fmt.Errorf("failed to scan push token: %w", err)
 		}
 		tokens = append(tokens, t)

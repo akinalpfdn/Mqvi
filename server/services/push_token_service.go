@@ -40,10 +40,12 @@ func (s *pushTokenService) RegisterToken(ctx context.Context, userID, sessionID 
 		tokenType = models.PushTokenTypeFCM
 	}
 	t := &models.PushToken{
-		UserID:    userID,
-		Token:     req.Token,
-		Platform:  req.Platform,
-		TokenType: tokenType,
+		UserID:     userID,
+		Token:      req.Token,
+		Platform:   req.Platform,
+		TokenType:  tokenType,
+		GroupDMs:   req.GroupDMs,
+		GroupCalls: req.GroupCalls && req.DeviceID != "" && sessionID != "",
 	}
 	if req.DeviceLabel != "" {
 		t.DeviceLabel = &req.DeviceLabel

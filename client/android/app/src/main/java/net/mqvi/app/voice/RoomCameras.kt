@@ -44,6 +44,14 @@ internal class RoomCameras(private val listener: VoiceEngine.Listener) {
         )
     }
 
+    fun restorePosition(useFront: Boolean) {
+        val current = room ?: return
+        front = useFront
+        current.videoTrackCaptureDefaults = current.videoTrackCaptureDefaults.copy(
+            position = if (useFront) CameraPosition.FRONT else CameraPosition.BACK,
+        )
+    }
+
     fun detach() {
         room = null
         feeds.keys.toList().forEach { listener.onCameraVideo(it, null) }

@@ -585,6 +585,12 @@ func (h *Hub) BroadcastToUsers(userIDs []string, event Event) {
 		seen[userID] = true
 
 		for client := range h.clients[userID] {
+			if event.Op == OpGroupCallChanged && (!client.groupCalls || client.authRevoked) {
+				continue
+			}
+			if (event.Op == OpGroupDMSync || event.Op == OpGroupDMChanged) && (!client.groupDMs || client.authRevoked) {
+				continue
+			}
 			if !client.trySend(data) {
 				go func(c *Client) { h.unregister <- c }(client)
 			}
@@ -1372,4 +1378,17 @@ func (h *Hub) SendToSocket(userID, socketID string, event Event) {
 			return
 		}
 	}
+}
+
+// GroupCallSocket resolves the app from the live connection rather than trusting
+// an app ID sent in a REST request. An empty socket probes client support only.
+func (h *Hub) GroupCallSocket(user, socket, sid string) (app, device string) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients[user] {
+		if c.groupCalls && !c.authRevoked && c.authSessionID != "" && (socket == "" || (c.sessionID == socket && c.authSessionID == sid)) {
+			return c.instanceID, c.deviceID
+		}
+	}
+	return "", ""
 }

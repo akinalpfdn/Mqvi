@@ -9,6 +9,7 @@ import (
 
 // ReportRepository defines data access for user reports.
 type ReportRepository interface {
+	CreateGroupReport(ctx context.Context, report *models.Report, member string) error
 	Create(ctx context.Context, report *models.Report) error
 	GetByID(ctx context.Context, id string) (*models.Report, error)
 	// ListPending returns pending reports with pagination. Also returns totalCount.

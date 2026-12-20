@@ -18,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import net.mqvi.app.call.CallKeyRequest
 import net.mqvi.app.MainActivity
 import net.mqvi.app.P2PCallPlugin
 import net.mqvi.app.VoiceCallService
@@ -31,6 +34,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         val callId: String, val instance: String, val server: String, val caller: Boolean,
         val endKey: String?, val interval: Long?, val fromRing: Boolean = false, val peerName: String = "",
         val redial: CallRecents.Target? = null,
+        val groupId: String? = null, val rejoinKey: String? = null,
     )
 
     companion object {
@@ -95,7 +99,26 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
             }
         }
     } else null
-    private val keepAlive = CallKeepAlive(scope)
+    private val keepAlive = CallKeepAlive(scope, roomChanged = ::onRoomChanged)
+
+    private fun onRoomChanged(target: CallKeepAlive.Target, status: Int) {
+        val dm = owner ?: return
+        if (dm.callId != target.callId || dm.rejoinKey != target.key || target.room != engine.roomName) return
+        if (status == 403) return end(dm.callId)
+        if (recovery != null) return
+        val camera = engine.cameras.state
+        engine.disconnect()
+        recoverGroup(dm, target.key, camera)
+    }
+
+    private fun heartbeat(dm: Owner, room: String?) {
+        val ms = dm.interval ?: return
+        if (room != null && dm.rejoinKey != null) {
+            keepAlive.start(CallKeepAlive.Target(dm.callId, dm.rejoinKey, dm.server, room), ms)
+        } else if (dm.endKey != null) {
+            keepAlive.start(CallKeepAlive.Target(dm.callId, dm.endKey, dm.server), ms)
+        }
+    }
 
     fun replayMute() {
         owner?.let { calls?.replayMute(it.callId) }
@@ -112,7 +135,8 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     private var systemRing: RingAction? = null
     private var systemDeadline = 0L
     private var ringJoin: Job? = null
-    suspend fun awaitRingJoin() { ringJoin?.join() }
+    private var recovery: Job? = null
+    suspend fun awaitRingJoin() { ringJoin?.join(); recovery?.join() }
     val pending get() = answering != null || systemRing != null
     var startingCamera = false
         private set
@@ -189,20 +213,24 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         if (dm == null && !pending) engine.disconnect()
         // The notification's join runs in the host and survives a WebView reload
         // while Telecom is registering, before LiveKit has a room.
-        if (dm != null && !engine.hasRoom && !dm.fromRing) end(dm.callId)
+        if (dm != null && !engine.hasRoom && !dm.fromRing && recovery == null) end(dm.callId)
     }
 
     fun claim(next: Owner?) {
         owner?.takeIf { it.callId != next?.callId }?.let { calls?.end(it.callId) }
         if (next == null || next.callId != answering?.id) startingCamera = false
         answering = null
+        if (owner !== next) {
+            recovery?.cancel()
+            recovery = null
+        }
         owner = next
         page?.onCallOwner(next)
         if (next != null) replayMute()
         val key = next?.endKey
         val ms = next?.interval
         if (next != null && !key.isNullOrBlank() && ms != null && ms >= 1000L) {
-            keepAlive.start(CallKeepAlive.Target(next.callId, key, next.server), ms)
+            heartbeat(next, if (next.groupId != null) engine.roomName?.takeIf { it.startsWith("dmcall_") } else null)
         } else keepAlive.stop()
         VoiceCallService.refresh()
     }
@@ -218,6 +246,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         val port = calls?.connect(DirectCalls.Call(dm.callId, dm.caller, video, dm.peerName, dm.redial))
         if (owner !== dm) throw CancellationException("Call replaced while registering")
         engine.connect(url, token, !engine.micEnabled || engine.deafened, engine.deafened, passphrase, port)
+        if (owner === dm && dm.groupId != null) heartbeat(dm, engine.roomName)
     }
 
     private fun report(ended: Owner): Job? {
@@ -342,9 +371,10 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         page?.onScreenShareVideo(userId,track)
     }
 
-    override fun onDisconnected(error: String) {
+    override fun onDisconnected(error: String, camera: RoomCameras.State?) {
         val dm = owner
         if (dm == null) page?.onDisconnected(error)
+        else if (dm.groupId != null && dm.rejoinKey != null) recoverGroup(dm, dm.rejoinKey, camera)
         else if (!MainActivity.isAppForeground || page == null || dm.fromRing ||
             error == "ROOM_DELETED" || error == "PARTICIPANT_REMOVED") end(dm.callId)
         else {
@@ -352,6 +382,51 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
             // adopted page never received that secret through the socket.
             page?.callDropped(dm.callId)
         }
+    }
+
+    // The web view may be suspended. Only the room changes, Telecom still owns the call.
+    private fun recoverGroup(dm: Owner, key: String, camera: RoomCameras.State?) {
+        recovery?.cancel()
+        heartbeat(dm, null)
+        val video = camera != null && camera.localId in camera.cameras
+        startingCamera = video
+        VoiceCallService.refresh()
+        val job = scope.launch {
+            for (wait in listOf(100L, 500L, 1500L)) {
+                delay(wait)
+                if (owner !== dm) return@launch
+                var grant: Pair<String, String>? = null
+                val status = withContext(Dispatchers.IO) {
+                    CallKeyRequest.post(dm.server, dm.callId, "group-rejoin", key, 5000) {
+                        if (!it.getBoolean("e2ee_enabled")) grant = it.getString("url") to it.getString("token")
+                    }
+                }
+                if (owner !== dm) return@launch
+                if (status == 403 || status == 404) break
+                val (url, token) = grant ?: continue
+                try {
+                    connectDirect(dm, url, token, !engine.micEnabled, engine.deafened, video)
+                    if (owner !== dm) return@launch
+                    if (video) engine.cameras.restorePosition(camera?.front != false)
+                    if (video) RoomCameras.startForAnswer(engine.cameras.state, hasCameraPermission()) { generation ->
+                        engine.cameras.change(generation, enabled = true, flip = false)
+                    }
+                    if (owner === dm) {
+                        startingCamera = false
+                        VoiceCallService.refresh()
+                        if (dm.fromRing) page?.offerCall()
+                    }
+                    return@launch
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // A second departure may have retired this room during the join.
+                }
+            }
+            if (owner === dm) end(dm.callId)
+        }
+        recovery = job
+        job.invokeOnCompletion { if (recovery === job) recovery = null }
     }
 
     override fun onActiveSpeakers(identities: List<String>) { page?.onActiveSpeakers(identities) }

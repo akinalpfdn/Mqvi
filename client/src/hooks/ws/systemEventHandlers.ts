@@ -13,6 +13,8 @@ import { useVoiceStore } from "../../stores/voiceStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useAuthStore } from "../../stores/authStore";
+import { readyGroupCalls, syncGroupCall } from "../../stores/groupCalls";
+import { useGroupDMStore } from "../../stores/groupDMStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useFriendStore } from "../../stores/friendStore";
 import { useBlockStore } from "../../stores/blockStore";
@@ -171,6 +173,22 @@ export async function handleSystemEvent(
       void useAuthStore.getState().forceLogout();
       return true;
 
+    case "group_call_changed":
+      if (typeof msg.d === "string") syncGroupCall(msg.d);
+      return true;
+
+    case "group_dm_changed":
+      if (typeof msg.d === "string") {
+        const change = msg.append_only === true ? "append"
+          : msg.receipts_only === true ? (msg.thread_only === true ? "thread" : "receipts") : "full";
+        useGroupDMStore.getState().changed(msg.d, change);
+      }
+      return true;
+
+    case "group_dm_sync":
+      useGroupDMStore.getState().invalidate();
+      return true;
+
     case "ready": {
       const data = msg.d as {
         session_id: string;
@@ -180,6 +198,8 @@ export async function handleSystemEvent(
         muted_channel_ids: string[];
         pref_status: string;
         voice_ownership?: boolean;
+        group_dms?: boolean;
+        group_calls?: boolean;
       };
 
       // Identifies this connection among the user's other devices — see handleCallAccept.
@@ -187,6 +207,7 @@ export async function handleSystemEvent(
       // A call we are still in outlived the socket that was carrying it. The server gave it a
       // grace window and is counting down; claim it back before it expires. Must run AFTER
       // setSessionId — the server binds the call to THIS connection.
+      readyGroupCalls(data.group_calls === true, data.session_id);
       useP2PCallStore.getState().resumeCallAfterReconnect();
       if (data.servers) useServerStore.getState().setServersFromReady(data.servers);
       if (data.muted_server_ids) useServerStore.getState().setMutedServersFromReady(data.muted_server_ids);
@@ -196,6 +217,7 @@ export async function handleSystemEvent(
       useMemberStore.getState().handleReady(data.online_user_ids);
       // Mark cached DMs stale before any tab begins its new connection's read.
       void useDMStore.getState().fetchChannels("ready");
+      useGroupDMStore.getState().ready(data.group_dms === true);
       void resyncOpenTabs();
       // Text that failed while the connection was down goes out again under the nonce it had, so
       // one that did land the first time is not stored twice. Files wait for the user to retry.

@@ -101,6 +101,7 @@ func (s *blockService) BlockUser(ctx context.Context, blockerID, targetID string
 		if err := s.friendRepo.Delete(ctx, f.ID); err != nil {
 			return err
 		}
+		syncGroupDMs(s.hub, []string{blockerID, targetID})
 		s.hub.BroadcastToUser(targetID, ws.Event{
 			Op: ws.OpFriendRemove,
 			Data: map[string]string{

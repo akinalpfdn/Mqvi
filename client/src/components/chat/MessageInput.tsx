@@ -52,7 +52,7 @@ function MessageInput(props: MessageInputProps) {
   const owner = useAuthStore((s) => s.user?.id);
   const phone = useUIStore((s) => s.singleConversation);
   const identity = draftKey(owner ?? "", mode, channelId ?? "");
-  const draftId = phone && channelId && owner ? identity : null;
+  const draftId = (phone || mode === "group") && channelId && owner ? identity : null;
   return <Composer key={identity} {...props} draftId={draftId} />;
 }
 
@@ -438,7 +438,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
       {mentionQuery !== null && mode !== "dm" && (
         <MentionAutocomplete
           query={mentionQuery}
-          participants={mode === "voice" ? members : undefined}
+          participants={mode === "voice" || mode === "group" ? members : undefined}
           serverId={serverId}
           onSelect={handleMentionSelect}
           onClose={handleMentionClose}

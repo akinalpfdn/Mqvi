@@ -60,7 +60,7 @@ final class RoomCameras: NSObject, TrackDelegate {
                           picture: picture, unlocked: unlocked)
     }
 
-    func change(generation: Int, enabled: Bool, flip: Bool) async throws {
+    func change(generation: Int, enabled: Bool, flip: Bool, front: Bool = true) async throws {
         guard let room, self.generation == generation, !changing else { throw CancellationError() }
         let local = room.localParticipant
         changing = true
@@ -84,7 +84,7 @@ final class RoomCameras: NSObject, TrackDelegate {
             try await camera.switchCameraPosition()
         } else if enabled && publication(local) == nil {
             // Configure before LiveKit starts the AVCaptureSession. Later toggles reuse this track.
-            let track = await LocalVideoTrack.createCameraTrack(options: CameraCaptureOptions())
+            let track = await LocalVideoTrack.createCameraTrack(options: CameraCaptureOptions(position: front ? .front : .back))
             guard self.room === room, allowed(local), UIApplication.shared.applicationState == .active,
                   publication(local) == nil else { throw CancellationError() }
             if let camera = track.capturer as? CameraCapturer, camera.isMultitaskingAccessSupported {

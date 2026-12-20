@@ -219,3 +219,14 @@ it("ignores a delayed microphone permission after the call ends", async () => {
   expect(h.service).not.toHaveBeenCalled();
   expect(h.connect).not.toHaveBeenCalled();
 });
+
+it("binds a group callback and recovery to the membership, not the caller's DM", async () => {
+  const call = useP2PCallStore.getState().activeCall!;
+  useP2PCallStore.setState({ activeCall: { ...call, group: {
+    id: "team", membership_id: "m1", name: "Team", participants: [], rejoinKey: "media",
+  } } });
+  render(<NativeDirectCall connected={vi.fn()} dropped={vi.fn()} />);
+  await waitFor(() => expect(h.connect).toHaveBeenCalledWith(expect.objectContaining({
+    accountId: "me", peerId: "group:team:m1", groupId: "team", rejoinKey: "media", endKey: "end",
+  })));
+});

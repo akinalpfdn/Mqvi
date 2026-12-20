@@ -5,9 +5,10 @@
 // backgrounded client being evicted is the SFU check in the orphan sweep (DECISIONS.md, 2026-09-07), and
 // what this handler records is how often the SFU and the server disagree.
 //
-// One action: a participant_joined has the voice service check the new connection's rights
+// A participant_joined has the voice service check the new connection's rights
 // (CheckJoinedParticipant), since a connection made on a token minted before a change holds that token's
 // rights (DECISIONS.md, 2026-12-13). The check reads memory and its write is asynchronous.
+// A late group call join triggers a roster check on the assigned platform SFU.
 //
 // Multi-instance: key/secret pairs are loaded from DB (all livekit_instances), decrypted with
 // AES-256-GCM, then used to build a multi-key HMAC verifier.
@@ -48,6 +49,10 @@ type VoicePresenceReader interface {
 // request path LiveKit is waiting on. Consumer-side per ISP; nil disables it.
 type VoiceConnectionChecker interface {
 	CheckJoinedParticipant(serverID, channelID, roomName string, participant *livekit.ParticipantInfo, createdAt int64)
+}
+
+type GroupConnectionChecker interface {
+	CheckGroupParticipant(roomID, userID string)
 }
 
 // disconnectClass is what a participant_left reason would mean for voice state if anything acted
@@ -105,15 +110,17 @@ type LiveKitWebhookHandler struct {
 	appLogger     services.AppLogService
 	presence      VoicePresenceReader
 	connections   VoiceConnectionChecker
+	groups        GroupConnectionChecker
 }
 
-func NewLiveKitWebhookHandler(keyLoader WebhookKeyLoader, encryptionKey []byte, appLogger services.AppLogService, presence VoicePresenceReader, connections VoiceConnectionChecker) *LiveKitWebhookHandler {
+func NewLiveKitWebhookHandler(keyLoader WebhookKeyLoader, encryptionKey []byte, appLogger services.AppLogService, presence VoicePresenceReader, connections VoiceConnectionChecker, groups GroupConnectionChecker) *LiveKitWebhookHandler {
 	return &LiveKitWebhookHandler{
 		keyLoader:     keyLoader,
 		encryptionKey: encryptionKey,
 		appLogger:     appLogger,
 		presence:      presence,
 		connections:   connections,
+		groups:        groups,
 	}
 }
 
@@ -145,12 +152,18 @@ func (h *LiveKitWebhookHandler) HandleWebhook(w http.ResponseWriter, r *http.Req
 
 // checkConnection hands a participant_joined in one of our rooms to the voice service's check.
 func (h *LiveKitWebhookHandler) checkConnection(event *livekit.WebhookEvent) {
-	if h.connections == nil || event.GetEvent() != webhook.EventParticipantJoined || event.GetParticipant() == nil {
+	if event.GetEvent() != webhook.EventParticipantJoined || event.GetParticipant() == nil {
 		return
 	}
 	roomName := event.GetRoom().GetName()
+	if id, ok := services.CallIDFromRoomName(roomName); ok {
+		if h.groups != nil {
+			h.groups.CheckGroupParticipant(id, event.GetParticipant().GetIdentity())
+		}
+		return
+	}
 	serverID, channelID, ok := services.ParseRoomName(roomName)
-	if !ok {
+	if !ok || h.connections == nil {
 		return
 	}
 	h.connections.CheckJoinedParticipant(serverID, channelID, roomName, event.GetParticipant(), event.GetCreatedAt())

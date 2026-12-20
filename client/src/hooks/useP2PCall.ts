@@ -52,7 +52,7 @@ export function useP2PCall() {
 
       if (
         state.activeCall?.status === "active" &&
-        prev.activeCall?.status === "ringing" &&
+        !state.activeCall.group && prev.activeCall?.status === "ringing" &&
         !state._adopted?.instanceId
       ) {
         void state.joinCallRoom();
@@ -136,7 +136,7 @@ export function useP2PCall() {
             useToastStore.getState().addToast("info", i18n.t("common:callNoAnswer"));
             current.endCall();
           }
-        }, OUTGOING_CALL_TIMEOUT);
+        }, state.activeCall.group ? 36_000 : OUTGOING_CALL_TIMEOUT);
       }
 
       // Clear timeout when call is no longer ringing (accepted, ended, or cleaned up)

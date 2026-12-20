@@ -94,6 +94,8 @@ func (h *ReportHandler) CreateReport(w http.ResponseWriter, r *http.Request) {
 		req.Reason = r.FormValue("reason")
 		req.Description = r.FormValue("description")
 		req.MessageID = r.FormValue("message_id")
+		req.GroupDMMessageID = r.FormValue("group_dm_message_id")
+		req.GroupMembershipID = r.FormValue("group_membership_id")
 		req.DMMessageID = r.FormValue("dm_message_id")
 		req.VoiceMessageID = r.FormValue("voice_message_id")
 		req.MessageExcerpt = r.FormValue("message_excerpt")

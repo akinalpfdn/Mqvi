@@ -18,7 +18,7 @@ import (
 	"github.com/akinalp/mqvi/services"
 )
 
-const avatarMaxSize = 8 << 20 // 8MB
+const avatarMaxSize = services.MaxAvatarBytes
 
 var allowedImageMimes = map[string]bool{
 	"image/jpeg": true,

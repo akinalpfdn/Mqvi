@@ -15,7 +15,7 @@ export default function P2PCallScreen() {
 
   if (call?.status === "active") {
     return (
-      <DirectCallContext.Provider value={{ ...call, layout: "one-to-one" }}>
+      <DirectCallContext.Provider value={{ ...call, layout: call.group ? undefined : "one-to-one" }}>
         <VoiceRoom />
       </DirectCallContext.Provider>
     );
@@ -41,9 +41,9 @@ export default function P2PCallScreen() {
   return (
     <div className="p2p-call-screen p2p-ringing">
       <div className="p2p-avatar-large">
-        <UserAvatarButton user={identityToUser(peer)} label={name}>
+        {call.group ? <Avatar name={call.group.name} size={120} isCircle /> : <UserAvatarButton user={identityToUser(peer)} label={name}>
           <Avatar name={name} avatarUrl={peer.avatar_url ?? undefined} size={120} isCircle />
-        </UserAvatarButton>
+        </UserAvatarButton>}
         <div className="p2p-ring-anim" />
       </div>
       <span className="p2p-status-text">

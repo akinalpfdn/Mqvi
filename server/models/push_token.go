@@ -7,12 +7,14 @@ import (
 
 // PushToken is a device's FCM registration token used to deliver push notifications.
 type PushToken struct {
-	ID          string    `json:"id"`
-	UserID      string    `json:"user_id"`
-	Token       string    `json:"token"`
-	Platform    string    `json:"platform"`
-	TokenType   string    `json:"token_type"` // "fcm" | "apns" | "apns_voip"
-	DeviceLabel *string   `json:"device_label,omitempty"`
+	GroupCalls  bool    `json:"-"`
+	GroupDMs    bool    `json:"-"`
+	ID          string  `json:"id"`
+	UserID      string  `json:"user_id"`
+	Token       string  `json:"token"`
+	Platform    string  `json:"platform"`
+	TokenType   string  `json:"token_type"` // "fcm" | "apns" | "apns_voip"
+	DeviceLabel *string `json:"device_label,omitempty"`
 	// DeviceID identifies the installation. Empty for clients that predate it — the server then
 	// falls back to addressing the whole user, which is the old behaviour.
 	DeviceID   *string   `json:"device_id,omitempty"`
@@ -30,6 +32,8 @@ const (
 
 // RegisterPushTokenRequest is the payload a client sends to register/refresh its token.
 type RegisterPushTokenRequest struct {
+	GroupCalls  bool   `json:"group_calls,omitempty"`
+	GroupDMs    bool   `json:"group_dms,omitempty"`
 	Token       string `json:"token"`
 	Platform    string `json:"platform"`
 	TokenType   string `json:"token_type,omitempty"` // defaults to "fcm"

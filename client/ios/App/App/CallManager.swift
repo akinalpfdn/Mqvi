@@ -464,11 +464,17 @@ extension CallManager: PKPushRegistryDelegate {
         if let uuid = UUID(uuidString: callId), calls[uuid] == nil {
             rings[uuid] = RingAction(payload: dict, binding: MainActor.assumeIsolated { CallTransport.binding })
         }
-        let callerName = dict["caller_name"] as? String ?? "Incoming call"
+        let groupName = UUID(uuidString: callId).flatMap { rings[$0]?.groupPeer }.flatMap {
+            UserDefaults.standard.dictionary(forKey: "mqvi.voip.groups")?[$0] as? String
+        }
+        let callerName = groupName ?? dict["caller_name"] as? String ?? "Incoming call"
         let hasVideo = (dict["call_type"] as? String) == "video"
         // iOS 13+: must report to CallKit before completion() returns, or the app is
         // terminated and future VoIP pushes are throttled.
-        reportIncomingCall(callId: callId, callerName: callerName, callerId: dict["caller_id"] as? String,
+        let peer = dict["type"] as? String == "group_call"
+            ? UUID(uuidString: callId).flatMap { rings[$0]?.groupPeer }
+            : dict["caller_id"] as? String
+        reportIncomingCall(callId: callId, callerName: callerName, callerId: peer,
                            hasVideo: hasVideo, completion: completion)
     }
 

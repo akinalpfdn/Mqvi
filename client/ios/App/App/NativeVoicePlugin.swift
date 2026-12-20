@@ -1071,9 +1071,15 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     public func room(_ room: Room, didDisconnectWithError error: LiveKitError?) {
         Task { @MainActor [weak self] in
             guard let self, room === self.room else { return }
+            let camera = self.cameras.state
+            let video = (camera["cameras"] as? [String])?.contains(camera["localId"] as? String ?? "") == true
             self.room = nil
             self.detachRoomMedia()
             if let owner = self.direct.owner {
+                if owner.groupId != nil && owner.rejoinKey != nil {
+                    await self.recoverGroup(owner, video: video, front: camera["front"] as? Bool ?? true)
+                    return
+                }
                 if owner.awaitingPage || UIApplication.shared.applicationState != .active {
                     await self.finishDirect(owner.id, reason: "failed")
                 } else {
@@ -1316,10 +1322,12 @@ private extension NativeVoicePlugin {
         let previous = direct.owner
         guard let owner = DirectOwner(id: id, server: server, instance: instance, caller: call.getBool("isCaller") ?? false,
                                       endKey: call.getString("endKey") ?? previous?.endKey,
-                                      interval: call.getInt("keepAliveMs") ?? previous?.interval),
+                                      interval: call.getInt("keepAliveMs") ?? previous?.interval,
+                                      groupId: call.getString("groupId"), rejoinKey: call.getString("rejoinKey")),
               direct.claim(owner) else { return call.reject("Call owner changed") }
         let generation = direct.generation
         do {
+            if owner.groupId != nil { direct.startHeartbeat(video: false, pulse: CallTransport.keepAlive) }
             try CallManager.shared.startDirectCall(id, name: call.getString("peerName") ?? "mqvi",
                                                    peer: call.getString("peerId"), server: server,
                                                    scope: call.getString("accountId").map(P2PCallPlugin.accountScope),
@@ -1333,6 +1341,30 @@ private extension NativeVoicePlugin {
             }
             call.reject("Call connection failed")
         }
+    }
+
+    // No new CallKit transaction. The same participant follows a replacement room
+    // even while the page and its socket are suspended.
+    func recoverGroup(_ owner: DirectOwner, video: Bool, front: Bool) async {
+        let generation = direct.generation
+        for delay in [100, 500, 1500] {
+            do {
+                try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)
+                guard direct.generation == generation, room == nil else { return }
+                let (url, token) = try await CallTransport.rejoin(owner)
+                guard direct.generation == generation, room == nil else { return }
+                try await joinDirect(owner, url: url, token: token, muted: !mic.wanted, deafened: isDeafened)
+                guard direct.generation == generation else { return }
+                if video, let camera = cameras.state["generation"] as? Int {
+                    try? await cameras.change(generation: camera, enabled: true, flip: false, front: front)
+                }
+                if direct.generation == generation && owner.awaitingPage { offerDirectCall() }
+                return
+            } catch {
+                if direct.generation != generation || Task.isCancelled { return }
+            }
+        }
+        if direct.generation == generation && room == nil { await finishDirect(owner.id, reason: "failed") }
     }
 
     func joinDirect(_ owner: DirectOwner, url: String, token: String, muted: Bool, deafened: Bool) async throws {
@@ -1367,6 +1399,25 @@ private extension NativeVoicePlugin {
 }
 
 extension NativeVoicePlugin {
+    @MainActor func groupRoom(_ owner: DirectOwner) -> String? {
+        guard let key = owner.rejoinKey, direct.owner?.rejoinKey == key, room?.connectionState == .connected
+        else { return nil }
+        return room?.name
+    }
+
+    @MainActor func groupRoomChanged(_ owner: DirectOwner, roomName: String, check: CallTransport.RoomCheck) async {
+        guard groupRoom(owner) == roomName, let old = room, let current = direct.owner else { return }
+        if check == .ended { return await finishDirect(owner.id, reason: "remoteEnded", report: false) }
+        let video = old.localParticipant.isCameraEnabled()
+        let front = cameras.state["front"] as? Bool ?? true
+        let generation = direct.generation
+        room = nil
+        detachRoomMedia()
+        await old.disconnect()
+        guard generation == direct.generation else { return }
+        await recoverGroup(current, video: video, front: front)
+    }
+
     @MainActor func endDirectSession() async {
         playback = RoomPlayback()
         CallManager.shared.dismissDirectCalls()
@@ -1387,6 +1438,7 @@ extension NativeVoicePlugin {
             // consumes the requested video state and checks permission before capture.
             call.resolve([
                 "callId": owner.id, "instanceId": owner.instance, "isCaller": owner.caller,
+                "groupId": owner.groupId ?? "",
                 "state": room.connectionState == .connected ? "connected" : "reconnecting",
                 "micEnabled": self.mic.wanted, "deafened": self.isDeafened, "volume": 100,
                 "videoEnabled": self.direct.pendingVideo || room.localParticipant.isCameraEnabled(),

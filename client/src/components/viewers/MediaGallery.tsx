@@ -5,6 +5,7 @@ import { useFileViewerStore } from "../../stores/fileViewerStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useChannelReadDenied } from "../../hooks/usePhoneChannelAccess";
 import { useServerStore } from "../../stores/serverStore";
+import { downloadGroupFile } from "../../api/groupChat";
 import { acquireDecryptedFile } from "../../crypto/decryptedFile";
 import { resolveAssetUrl } from "../../utils/constants";
 import { messageFiles, type SourceMessage } from "../chat/sharedItems";
@@ -15,7 +16,7 @@ type Props = {
   messages: SourceMessage[];
   confirmed?: Set<string>;
   onJump: (messageId: string) => void;
-  mode: "dm" | "channel" | "voice";
+  mode: "dm" | "channel" | "voice" | "group";
   channelId: string;
   serverId?: string;
 };
@@ -49,7 +50,7 @@ function ActiveGallery({ messages, confirmed, mode, channelId, serverId, onJump,
   const known = useBlockStore((s) => s.hasLoaded);
   const blocked = useBlockStore((s) => s.blockedUserIds);
   const activeServer = useServerStore((s) => s.activeServerId);
-  const denied = useChannelReadDenied(mode === "dm" ? undefined : channelId, serverId ?? activeServer ?? undefined);
+  const denied = useChannelReadDenied(mode === "dm" || mode === "group" ? undefined : channelId, serverId ?? activeServer ?? undefined);
   const peer = useDMStore((s) => mode === "dm" ? s.channels.find((ch) => ch.id === channelId)?.other_user : undefined);
   const entries = useMemo(() => {
     const rows: GalleryEntry[] = [];
@@ -92,10 +93,23 @@ function SelectedMedia({ entries, index, select, jump, close }: {
     [attachment.file_url, attachment.id, fileMeta, attempt]);
   const [result, setResult] = useState<{ request: typeof request; url: string | null }>();
   const valid = result?.request === request;
-  const src = !fileMeta ? request.source : valid ? result.url ?? "" : "";
+  const groupPath = attachment.file_url.startsWith("/api/files/group-dm/") ? attachment.file_url : "";
+  const src = !fileMeta && !groupPath ? request.source : valid ? result.url ?? "" : "";
 
   useEffect(() => {
     const { source, fileMeta } = request;
+    if (groupPath) {
+      const controller = new AbortController();
+      let url = "";
+      void downloadGroupFile(groupPath, controller.signal).then((blob) => {
+        if (controller.signal.aborted) return;
+        url = URL.createObjectURL(blob);
+        setResult({ request, url });
+      }, () => {
+        if (!controller.signal.aborted) setResult({ request, url: null });
+      });
+      return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
+    }
     if (!fileMeta) return;
     let active = true;
     const file = acquireDecryptedFile(source, fileMeta);
@@ -105,7 +119,7 @@ function SelectedMedia({ entries, index, select, jump, close }: {
       if (active) setResult({ request, url: null });
     });
     return () => { active = false; file.release(); };
-  }, [request]);
+  }, [request, groupPath]);
 
   return <OverlayShell onClose={close}
     item={{ src, filename: name, mime, size: fileMeta?.originalSize ?? attachment.file_size }}

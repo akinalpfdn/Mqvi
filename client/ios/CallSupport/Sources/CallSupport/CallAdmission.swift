@@ -30,6 +30,9 @@ struct RingBinding: Codable, Equatable {
 
 struct RingAction {
     let callId: String
+    let notificationId: String
+    let groupId: String?
+    let groupPeer: String?
     let key: String
     let binding: RingBinding
     let video: Bool
@@ -40,6 +43,18 @@ struct RingAction {
               let key = payload["ring_key"] as? String, key.utf8.count == 64,
               key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
         else { return nil }
+        if payload["type"] as? String == "group_call" {
+            guard let ring = payload["ring_id"] as? String, UUID(uuidString: ring)?.uuidString.lowercased() == ring,
+                  let group = payload["group_id"] as? String, !group.isEmpty,
+                  let member = payload["membership_id"] as? String, !member.isEmpty else { return nil }
+            notificationId = ring
+            groupId = group
+            groupPeer = "group:\(group):\(member)"
+        } else {
+            notificationId = id
+            groupId = nil
+            groupPeer = nil
+        }
         self.binding = binding
         callId = id
         self.key = key
@@ -54,11 +69,13 @@ struct DirectOwner {
     let caller: Bool
     let endKey: String?
     let interval: Int?
+    let groupId: String?
+    let rejoinKey: String?
     private(set) var instance: String
     private(set) var awaitingPage: Bool
 
     init?(id: String, server: String, instance: String, caller: Bool, endKey: String?,
-          interval: Int?, awaitingPage: Bool = false) {
+          interval: Int?, awaitingPage: Bool = false, groupId: String? = nil, rejoinKey: String? = nil) {
         guard UUID(uuidString: id)?.uuidString.lowercased() == id, !instance.isEmpty,
               RingBinding.validServer(server) else { return nil }
         self.id = id
@@ -67,6 +84,8 @@ struct DirectOwner {
         self.caller = caller
         self.endKey = endKey
         self.interval = interval
+        self.groupId = groupId
+        self.rejoinKey = rejoinKey
         self.awaitingPage = awaitingPage
     }
 
@@ -169,8 +188,8 @@ final class DirectCallCoordinator {
     var callID: String? { owner?.id ?? pending }
 
     func startHeartbeat(video: Bool, pulse: @escaping (DirectOwner) async -> Void) {
-        guard let owner, owner.awaitingPage else { return }
-        pendingVideo = video
+        guard let owner, owner.awaitingPage || owner.groupId != nil else { return }
+        pendingVideo = owner.awaitingPage && video
         heartbeat?.cancel()
         heartbeat = Task { await pulse(owner) }
     }
@@ -211,7 +230,8 @@ final class DirectCallCoordinator {
 
     func adopt(id: String, server: String, from: String, instance: String) -> Bool {
         guard recovery == nil, owner?.adopt(id: id, server: server, from: from, instance: instance) == true else { return false }
-        stopWaitingForPage()
+        if owner?.groupId == nil { stopWaitingForPage() }
+        pendingVideo = false
         return true
     }
 

@@ -222,6 +222,7 @@ interface NativeVoicePluginInterface {
     callId?: string; instanceId?: string; serverUrl?: string; isCaller?: boolean; video?: boolean; peerName?: string;
     accountId?: string; peerId?: string;
     endKey?: string; keepAliveMs?: number; adoptFrom?: string;
+    groupId?: string; rejoinKey?: string;
   }): Promise<{ connected: boolean }>;
   disconnect(opts?: { callId: string }): Promise<{ disconnected: boolean }>;
   setCallPreferences(opts: { muted: boolean; deafened: boolean }): Promise<void>;

@@ -3,12 +3,12 @@
 import { useTranslation } from "react-i18next";
 import type { DeliveryState } from "../../utils/deliveryState";
 
-function DeliveryMark({ state }: { state: DeliveryState }) {
+function DeliveryMark({ state, read }: { state: DeliveryState; read?: boolean }) {
   const { t } = useTranslation("chat");
-  const label = t(state === "pending" ? "messageSending" : state === "sent" ? "messageSent" : "messageDelivered");
+  const label = read ? t("dm:groupRead") : t(state === "pending" ? "messageSending" : state === "sent" ? "messageSent" : "messageDelivered");
 
   return (
-    <span className={`msg-delivery ${state}`} role="img" aria-label={label} title={label}>
+    <span className={`msg-delivery ${state}` + (read ? " group-read" : "")} role="img" aria-label={label} title={label}>
       {state === "pending" ? (
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
           <circle cx="8" cy="8" r="6" />

@@ -26,6 +26,9 @@ type Handlers struct {
 	Search            *handlers.SearchHandler
 	ReadState         *handlers.ReadStateHandler
 	DM                *handlers.DMHandler
+	GroupCalls        *handlers.GroupCallHandler
+	GroupChat         *handlers.GroupChatHandler
+	GroupDM           *handlers.GroupDMHandler
 	Reaction          *handlers.ReactionHandler
 	ChannelPermission *handlers.ChannelPermissionHandler
 	Friendship        *handlers.FriendshipHandler
@@ -84,6 +87,8 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		Pin:               handlers.NewPinHandler(svcs.Pin),
 		Search:            handlers.NewSearchHandler(svcs.Search),
 		ReadState:         handlers.NewReadStateHandler(svcs.ReadState, limiters.ChannelRead),
+		GroupChat:         handlers.NewGroupChatHandler(svcs.GroupChat, limiters.Message, limiters.GroupActions, cfg.Upload.MaxSize, urlSigner),
+		GroupDM:           handlers.NewGroupDMHandler(svcs.GroupDM, limiters.GroupDM, urlSigner),
 		DM:                handlers.NewDMHandler(svcs.DM, svcs.DMUpload, svcs.Storage, cfg.Upload.MaxSize, limiters.Message, limiters.DMRead, limiters.DMDelivery, urlSigner),
 		Reaction:          handlers.NewReactionHandler(svcs.Reaction),
 		ChannelPermission: handlers.NewChannelPermissionHandler(svcs.ChannelPermission),
@@ -112,7 +117,7 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		Feedback:          handlers.NewFeedbackHandler(svcs.Feedback, svcs.FeedbackUpload, svcs.Storage, svcs.SettingsBadge, cfg.Upload.MaxSize, limiters.Feedback, svcs.AppLog, urlSigner),
 		Soundboard:        handlers.NewSoundboardHandler(svcs.Soundboard, svcs.Storage, cfg.Upload.MaxSize, urlSigner, limiters.CallSound),
 		Storage:           handlers.NewStorageHandler(svcs.Storage),
-		LiveKitWebhook:    handlers.NewLiveKitWebhookHandler(repos.LiveKit, encryptionKey, svcs.AppLog, svcs.Voice, svcs.Voice),
+		LiveKitWebhook:    handlers.NewLiveKitWebhookHandler(repos.LiveKit, encryptionKey, svcs.AppLog, svcs.Voice, svcs.Voice, svcs.GroupCalls),
 		VoiceMessage:      handlers.NewVoiceMessageHandler(svcs.VoiceMessage, svcs.UploadPipeline, limiters.Message, cfg.Upload.MaxSize),
 		CallNotification:  handlers.NewCallNotificationHandler(svcs.P2PCall, limiters.AliveIP),
 		CallMedia:         handlers.NewCallMediaHandler(svcs.P2PCall, limiters.CallMedia),
@@ -123,6 +128,10 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		WS:                ws.NewHandler(hub, svcs.Auth, nil, svcs.Voice, repos.User, repos.Server, svcs.ServerMute, svcs.ChannelMute, urlSigner),
 	}
 	// Re-deliver a ringing incoming call to a receiver on (re)connect (offline/push tap).
+	h.GroupCalls = handlers.NewGroupCallHandler(h.GroupDM, svcs.GroupCalls)
+	if svcs.GroupCalls.Enabled() {
+		h.WS.EnableGroupCalls()
+	}
 	h.WS.SetIncomingCallProvider(svcs.P2PCall)
 	// A connection claiming native call media is believed only if this device registered a VoIP token.
 	h.WS.SetNativeDeviceChecker(svcs.PushToken)

@@ -12,6 +12,22 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallKeepAliveTest {
 
+    @Test
+    fun onlyTheCurrentGroupRoomTriggersRecovery() = runTest {
+        val changes = mutableListOf<Int>()
+        val ticker = CallKeepAlive(backgroundScope, StandardTestDispatcher(testScheduler),
+            roomChanged = { _, status -> changes += status }) { request, _ -> if (request.room == null) 204 else 409 }
+        ticker.start(target, 5000)
+        runCurrent()
+        assertTrue(changes.isEmpty())
+        ticker.start(target.copy(room = "dmcall_a"), 5000)
+        runCurrent()
+        assertEquals(listOf(409), changes)
+        ticker.stop()
+        advanceTimeBy(6000)
+        assertEquals(1, changes.size)
+    }
+
     private val target = CallKeepAlive.Target("c1", "key", "https://example.invalid")
 
     @Test

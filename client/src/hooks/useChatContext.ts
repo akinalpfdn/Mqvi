@@ -50,9 +50,11 @@ export type ChatMessage = {
   e2ee_file_keys?: EncryptedFileMeta[];
   /** This device's own send: the nonce it went out under. Keys its row from pending to stored. */
   client_nonce?: string;
-  /** DM-only, own messages: the other participant's app has received it. */
+  /** Own DM or group message delivered to all eligible recipients. */
   delivered?: boolean;
-  /** DM-only: "text" (default) or "call" — a system call-log entry. */
+  groupMembership?: string;
+  readByAll?: boolean;
+  /** Text by default, or a pair call log or group membership event. */
   message_type?: string;
   call_meta?: CallMeta | null;
 };
@@ -60,7 +62,7 @@ export type ChatMessage = {
 // ─── Context Value ───
 
 export type ChatContextValue = {
-  mode: "channel" | "dm" | "voice";
+  mode: "channel" | "dm" | "group" | "voice";
   channelId: string;
   channelName: string;
   /** Server ID this channel belongs to (undefined for DMs) */

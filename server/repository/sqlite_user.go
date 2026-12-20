@@ -758,6 +758,10 @@ func (r *sqliteUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID str
 	if err != nil {
 		return fmt.Errorf("failed to delete user DM messages: %w", err)
 	}
+	if _, err := r.db.ExecContext(ctx, `UPDATE group_dm_messages SET deleted=1,content='',pinned=0,reply_to=NULL
+		WHERE user_id=? AND kind='message' AND deleted=0`, userID); err != nil {
+		return fmt.Errorf("delete group messages: %w", err)
+	}
 
 	return nil
 }
@@ -787,10 +791,10 @@ func (r *sqliteUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID str
 //	reports, feedback_tickets, feedback_replies, user_dm_settings.
 //
 // platform_bans is NOT deleted — durable ban survives hard delete.
-func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAdmin bool) error {
+func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAdmin bool) ([]string, error) {
 	db, ok := r.db.(*sql.DB)
 	if !ok {
-		return fmt.Errorf("hard delete requires *sql.DB (got nested tx)")
+		return nil, fmt.Errorf("hard delete requires *sql.DB (got nested tx)")
 	}
 
 	byAdminInt := 0
@@ -798,7 +802,24 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 		byAdminInt = 1
 	}
 
-	return database.WithTx(ctx, db, func(tx *sql.Tx) error {
+	var audience []string
+	err := database.WithTx(ctx, db, func(tx *sql.Tx) error {
+		// Take the writer lock before reading peers. Both administrator and
+		// scheduled deletions invalidate every device after commit.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM group_dm_departures WHERE user_id=?`, userID); err != nil {
+			return fmt.Errorf("delete group departures: %w", err)
+		}
+		var err error
+		audience, err = groupDMUserIDs(ctx, tx, `
+            SELECT peer.user_id FROM group_dm_members me JOIN group_dm_members peer ON me.group_id=peer.group_id
+             WHERE me.user_id=?1 AND peer.user_id<>?1
+            UNION SELECT peer.user_id FROM group_dm_attachments a JOIN group_dm_messages m ON m.id=a.message_id
+              JOIN group_dm_members peer ON peer.group_id=m.group_id WHERE a.uploader=?1 AND peer.user_id<>?1
+            UNION SELECT i.user_id FROM group_dm_members me JOIN group_dm_returns i ON i.sender_member_id=me.id
+             WHERE me.user_id=?1`, userID)
+		if err != nil {
+			return err
+		}
 		// ─── Manual cleanup of CASCADE-on-user tables (CASCADE won't fire — user row stays) ───
 		// Table names verified against migrations 001-060.
 		// device_one_time_prekeys cascades via user_devices composite FK; soundboard_attachments
@@ -810,6 +831,14 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 			`DELETE FROM message_mentions WHERE user_id = ?`,
 			`DELETE FROM reactions WHERE user_id = ?`,
 			`DELETE FROM dm_reactions WHERE user_id = ?`,
+			// Preserve authored text under the tombstone. Unlink uploads before
+			// removing the storage ledger, including ones in former groups.
+			`UPDATE group_dm_messages SET deleted=1,pinned=0,reply_to=NULL
+			  WHERE user_id=? AND kind='message' AND content='' AND deleted=0`,
+			`DELETE FROM group_dm_attachments WHERE uploader=?`,
+			// Removing membership also transfers ownership or closes an empty group.
+			`DELETE FROM group_dm_members WHERE user_id = ?`,
+			`DELETE FROM group_dm_creations WHERE creator_id = ?`,
 			`DELETE FROM friendships WHERE user_id = ? OR friend_id = ?`,
 			`DELETE FROM server_members WHERE user_id = ?`,
 			`DELETE FROM password_reset_tokens WHERE user_id = ?`,
@@ -936,6 +965,10 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return audience, nil
 }
 
 // allowedTombstoneUserRefs lists (table.column) FKs to users(id) that are INTENTIONALLY
@@ -944,10 +977,11 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 // users(id) MUST be cleaned up inside the HardDeleteUser tx.
 var allowedTombstoneUserRefs = map[string]struct{}{
 	// Author tombstones — historical message visibility ("[deleted user]").
-	"messages.user_id":     {},
-	"dm_messages.user_id":  {},
-	"dm_channels.user1_id": {},
-	"dm_channels.user2_id": {},
+	"messages.user_id":          {},
+	"dm_messages.user_id":       {},
+	"group_dm_messages.user_id": {},
+	"dm_channels.user1_id":      {},
+	"dm_channels.user2_id":      {},
 	// Durable platform ban — survives hard delete by design (user_repository.go docstring).
 	// platform_bans currently has NO foreign keys (migration 060: user_id and banned_by are
 	// plain TEXT columns), so these entries are inert today. Listed as forward-looking

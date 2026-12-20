@@ -10,6 +10,8 @@
 
 import { useUIStore } from "../uiStore";
 import { useMessageStore } from "../messageStore";
+import { readyGroupCalls } from "../groupCalls";
+import { useGroupDMStore } from "../groupDMStore";
 import { useDMStore } from "../dmStore";
 import { useServerStore, forgetLastServer } from "../serverStore";
 import { useChannelStore } from "../channelStore";
@@ -44,6 +46,8 @@ function toInitial(store: Resettable): void {
 export function resetUserState(): void {
   // First: a request this account started must not answer into the stores after they are reset.
   abortSessionRequests();
+  readyGroupCalls(false);
+  useGroupDMStore.getState().ready(false);
 
   // Their module-level "already fetched" and "unverified" sets go first, or a fetch for the next
   // account would think its conversations are already loaded.

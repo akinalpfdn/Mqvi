@@ -533,6 +533,7 @@ var defaultReferenceSources = map[files.Kind][]string{
 		`SELECT file_url FROM attachments WHERE file_url IS NOT NULL AND file_url != ''`,
 		`SELECT thumb_url FROM attachments WHERE thumb_url IS NOT NULL AND thumb_url != ''`,
 	},
+	files.KindGroupDM: {`SELECT file_url FROM group_dm_attachments WHERE file_url != ''`},
 	files.KindDM: {
 		`SELECT file_url FROM dm_attachments WHERE file_url IS NOT NULL AND file_url != ''`,
 		`SELECT thumb_url FROM dm_attachments WHERE thumb_url IS NOT NULL AND thumb_url != ''`,
@@ -542,7 +543,10 @@ var defaultReferenceSources = map[files.Kind][]string{
 	files.KindReport:       {`SELECT file_url FROM report_attachments WHERE file_url IS NOT NULL AND file_url != ''`},
 	files.KindServerReport: {`SELECT file_url FROM server_report_attachments WHERE file_url IS NOT NULL AND file_url != ''`},
 	files.KindVoiceMsg:     {`SELECT file_url FROM voice_message_attachments WHERE file_url IS NOT NULL AND file_url != ''`},
-	files.KindAvatar:       {`SELECT avatar_url FROM users WHERE avatar_url IS NOT NULL AND avatar_url != ''`},
+	files.KindAvatar: {
+		`SELECT avatar_url FROM users WHERE avatar_url IS NOT NULL AND avatar_url != ''`,
+		`SELECT avatar_url FROM group_dms WHERE avatar_url IS NOT NULL AND avatar_url != ''`,
+	},
 	files.KindWallpaper:    {`SELECT wallpaper_url FROM users WHERE wallpaper_url IS NOT NULL AND wallpaper_url != ''`},
 	files.KindServerIcon:   {`SELECT icon_url FROM servers WHERE icon_url IS NOT NULL AND icon_url != ''`},
 	files.KindServerBanner: {`SELECT banner_url FROM servers WHERE banner_url IS NOT NULL AND banner_url != ''`},

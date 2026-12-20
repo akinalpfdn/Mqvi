@@ -499,7 +499,17 @@ export type P2PCallType = "voice" | "video";
 export type P2PCallStatus = "ringing" | "active" | "ended";
 
 /** DM call with both caller and receiver info. */
+export type GroupCallInfo = {
+  id: string;
+  membership_id: string;
+  name: string;
+  roomId?: string;
+  rejoinKey?: string;
+  participants: { user_id: string; username: string; display_name: string | null; avatar_url: string | null }[];
+};
+
 export type P2PCall = {
+  group?: GroupCallInfo;
   id: string;
   caller_id: string;
   caller_username: string;
@@ -701,6 +711,7 @@ export type AdminReportListItem = {
   message_id: string | null;
   dm_message_id: string | null;
   voice_message_id: string | null;
+  group_dm_message_id?: string | null;
   message_excerpt: string | null;
   excerpt_source: "server" | "client" | null;
   attachments: ReportAttachment[];
@@ -816,6 +827,9 @@ export type AppLog = {
 export type WSMessage = {
   op: string;
   d: unknown;
+  receipts_only?: boolean;
+  thread_only?: boolean;
+  append_only?: boolean;
   /** Server ID — injected by BroadcastToServer for server-scoped events */
   server_id?: string;
 };

@@ -333,6 +333,8 @@ func (s *friendshipService) RemoveFriend(ctx context.Context, userID, targetUser
 		return err
 	}
 
+	// Removing the friendship also cancels outstanding group returns.
+	syncGroupDMs(s.hub, []string{userID, targetUserID})
 	// The friendship was the only thing entitling them to each other's presence unless they also
 	// share a server; withdraw it now rather than at the next reconnect.
 	s.hub.RemovePresencePeer(userID, targetUserID)

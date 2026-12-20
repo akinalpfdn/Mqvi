@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { resolveMime } from "../../hooks/useAttachmentViewer";
 import { resolveAssetUrl } from "../../utils/constants";
 import { formatBytes } from "../../utils/formatBytes";
+import GroupAttachment from "../group/GroupAttachment";
 import EncryptedAttachment from "./EncryptedAttachment";
 import BubbleAudio from "./BubbleAudio";
 import PhotoThumbnail from "../viewers/PhotoThumbnail";
@@ -68,6 +69,7 @@ function MessageAttachments({ message, phone, stamp, openMedia, pending }: Messa
   return (
     <div className="msg-attachments" ref={group}>
       {attachments.map((attachment, idx) => {
+        if (message.groupMembership) return <GroupAttachment key={attachment.id} file={attachment} openMedia={openMedia} />;
         // E2EE encrypted file — decrypt via EncryptedAttachment
         const fileMeta = message.encryption_version === 1
           ? message.e2ee_file_keys?.[idx]

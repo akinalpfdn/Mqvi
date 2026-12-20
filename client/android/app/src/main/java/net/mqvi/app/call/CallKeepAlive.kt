@@ -23,13 +23,15 @@ import java.util.concurrent.atomic.AtomicInteger
 class CallKeepAlive(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val roomChanged: (Target, Int) -> Unit = { _, _ -> },
     /** Blocking request: the HTTP status, or 0 when it did not get through. */
     private val post: (Target, timeoutMs: Int) -> Int = { target, timeout ->
-        CallKeyRequest.post(target.serverUrl, target.callId, "alive", target.key, timeout)
+        val action = if (target.room == null) "alive" else "group-rejoin"
+        CallKeyRequest.post(target.serverUrl, target.callId, action, target.key, timeout, target.room)
     },
 ) {
 
-    data class Target(val callId: String, val key: String, val serverUrl: String)
+    data class Target(val callId: String, val key: String, val serverUrl: String, val room: String? = null)
 
     @Volatile private var ticker: Job? = null
     private var running: Pair<Target, Long>? = null
@@ -67,6 +69,12 @@ class CallKeepAlive(
                 inFlight.decrementAndGet()
             }
             if (status in 200..299) return@launch
+            if (target.room != null && (status == 409 || status == 403)) {
+                scope.launch {
+                    if (owner === ticker && owner?.isActive == true) roomChanged(target, status)
+                }
+                return@launch
+            }
             if (status != 0) Log.w(TAG, "keep-alive not accepted (status $status)")
             if (retryOnFailure && ticker === owner && owner?.isActive == true) {
                 delay(RETRY_DELAY_MS)

@@ -135,8 +135,8 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
   const showIdentity = !bubbleTime || (!isCompact && !isOwner && (mode !== "dm" || !!message.author?.deleted_at));
   const userBadges = useUserBadges(message.user_id, showIdentity);
 
-  const supportsPins = mode !== "voice" && !!(pinMessage && unpinMessage && (mode === "dm" || isMessagePinned));
-  const isPinned = mode === "dm" ? message.is_pinned : isMessagePinned?.(message.id) ?? false;
+  const supportsPins = mode !== "voice" && !!(pinMessage && unpinMessage && (mode === "dm" || mode === "group" || isMessagePinned));
+  const isPinned = mode === "dm" || mode === "group" ? message.is_pinned : isMessagePinned?.(message.id) ?? false;
   const delivery = deliveryState(isOwner, mode, pending, message.delivered);
 
   // Check if current user is mentioned (user mention or role mention)
@@ -226,7 +226,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
     onCopy: message.content ? () => copy(message.content ?? "") : undefined,
     onPinToggle: supportsPins && canManageMessages ? handlePinToggle : undefined,
     onEdit: isOwner ? startEdit : undefined,
-    onDelete: isOwner || canManageMessages ? deleteConfirmed : undefined,
+    onDelete: isOwner || (canManageMessages && mode !== "group") ? deleteConfirmed : undefined,
     onReport: canReport ? () => setReportOpen(true) : undefined,
   };
 
@@ -394,7 +394,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
     <span className="bubble-stamp">
       {message.edited_at && <span>{t("edited")}</span>}
       <time dateTime={message.created_at} title={formatFullDate(message.created_at)}>{bubbleTime}</time>
-      {delivery && <DeliveryMark state={delivery} />}
+      {delivery && <DeliveryMark state={delivery} read={message.readByAll} />}
     </span>
   );
   const msgClass = `msg${!isCompact ? " first-of-group" : " grouped"}${pickerSource ? " picker-open" : ""}${isMentioned ? " msg-mentioned" : ""}${isEditing ? " editing" : ""}`;
@@ -490,7 +490,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
                   {t("edited")}
                 </span>
               )}
-              {!bubbleTime && delivery && <DeliveryMark state={delivery} />}
+              {!bubbleTime && delivery && <DeliveryMark state={delivery} read={message.readByAll} />}
               {bubbleTime && !message.attachments?.length && stamp}
               {!bubbleTime && isCompact && (
                 <span className="msg-gtime" title={formatFullDate(message.created_at)}>
@@ -544,7 +544,8 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
           userId={message.user_id}
           username={message.author.username}
           message={{
-            kind: mode === "dm" ? "dm" : mode === "voice" ? "voice" : "channel",
+            ...(mode === "group" ? { kind: "group" as const, membershipId: message.groupMembership ?? "" }
+              : { kind: mode === "dm" ? "dm" as const : mode === "voice" ? "voice" as const : "channel" as const }),
             id: message.id,
             excerpt: (message.content ?? "").slice(0, REPORT_EXCERPT_MAX),
             encrypted: message.encryption_version === 1,

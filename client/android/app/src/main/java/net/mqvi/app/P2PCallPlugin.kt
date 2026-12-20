@@ -115,6 +115,14 @@ class P2PCallPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun groupNames(call: PluginCall) {
+        main.post {
+            RingAction.saveGroups(context, call.getString("server"), call.getString("account"), call.getObject("names"))
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
     fun bindRing(call: PluginCall) {
         val app = context.applicationContext
         main.post {

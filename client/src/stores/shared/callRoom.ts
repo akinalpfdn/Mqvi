@@ -38,7 +38,7 @@ async function admission(callId: string, controller: AbortController): Promise<T
   controller.signal.addEventListener("abort", cancel);
   try {
     const { success, data, httpStatus } = await getCallToken(callId, INSTANCE_ID, attempt.signal);
-    if (!success) return { failure: isTransientStatus(httpStatus) ? "transient" : "refused" };
+    if (!success) return { failure: (httpStatus === 409 || isTransientStatus(httpStatus)) ? "transient" : "refused" };
     // Never join an encrypted room without the negotiated DM key.
     if (!data?.token || !data.url || data.e2ee_enabled !== false) return { failure: "refused" };
     return { token: data };

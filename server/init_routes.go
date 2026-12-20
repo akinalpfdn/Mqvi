@@ -149,6 +149,27 @@ func initRoutes(
 		json.NewEncoder(w).Encode(map[string]string{"url": signed})
 	}))
 
+	// Group DMs use separate membership and return consent.
+	mux.Handle("GET /api/group-dms/{groupId}/messages", auth(h.GroupChat.History))
+	mux.Handle("POST /api/group-dms/{groupId}/messages", auth(h.GroupChat.Send))
+	mux.Handle("PATCH /api/group-dms/{groupId}/messages/{messageId}", auth(h.GroupChat.Modify))
+	mux.Handle("DELETE /api/group-dms/{groupId}/messages/{messageId}", auth(h.GroupChat.Modify))
+	mux.Handle("PUT /api/group-dms/{groupId}/messages/{messageId}/{action}", auth(h.GroupChat.Modify))
+	mux.Handle("PUT /api/group-dms/{groupId}/mute", auth(h.GroupChat.Modify))
+	mux.Handle("GET /api/group-calls/current", auth(h.GroupCalls.State))
+	mux.Handle("GET /api/group-dms/{groupId}/call", auth(h.GroupCalls.State))
+	mux.Handle("POST /api/group-dms/{groupId}/call", auth(h.GroupCalls.Command))
+	mux.Handle("GET /api/group-dms", auth(h.GroupDM.List))
+	mux.Handle("POST /api/group-dms", auth(h.GroupDM.Create))
+	mux.Handle("GET /api/group-dms/{groupId}", auth(h.GroupDM.Get))
+	mux.Handle("PUT /api/group-dms/{groupId}", auth(h.GroupDM.UpdateInfo))
+	mux.Handle("POST /api/group-dms/{groupId}/members", auth(h.GroupDM.Add))
+	mux.Handle("PATCH /api/group-dms/{groupId}/members/{userId}", auth(h.GroupDM.SetAdmin))
+	mux.Handle("DELETE /api/group-dms/{groupId}/members/{userId}", auth(h.GroupDM.Remove))
+	mux.Handle("PUT /api/group-dms/{groupId}/owner/{userId}", auth(h.GroupDM.Transfer))
+	mux.Handle("POST /api/group-dms/{groupId}/leave", auth(h.GroupDM.Leave))
+	mux.Handle("POST /api/group-dm-invitations/{inviteId}/respond", auth(h.GroupDM.Respond))
+
 	// DMs — literal paths before parametric
 	mux.Handle("GET /api/dms/settings", auth(h.DMSettings.GetSettings))
 	mux.Handle("GET /api/dms", auth(h.DM.ListChannels))
@@ -254,6 +275,7 @@ func initRoutes(
 	// authorizes it (see P2PCall.CallerEndKey).
 	mux.HandleFunc("POST /api/calls/{id}/hangup", h.P2PHangup.Hangup)
 	// No session: Android's native call engine while its page is frozen in the background.
+	mux.HandleFunc("POST /api/calls/{id}/group-rejoin", h.GroupCalls.Rejoin)
 	mux.HandleFunc("POST /api/calls/{id}/alive", h.P2PAlive.Alive)
 
 	// Platform Admin — LiveKit

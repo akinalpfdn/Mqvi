@@ -115,7 +115,8 @@ function NativeParticipants() {
   );
 
   const call = useContext(DirectCallContext);
-  const ids = call ? [call.caller_id, call.receiver_id] : states.map((state) => state.user_id);
+  const ids = call?.group?.participants.map((p) => p.user_id) ??
+    (call ? [call.caller_id, call.receiver_id] : states.map((state) => state.user_id));
   const [focused, setFocused] = useState<string | null>(null);
   const hidden = useRoomCameraStore((s) => s.hidden);
   const native = useRoomCameraStore((s) => s.native);

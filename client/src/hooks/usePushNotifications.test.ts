@@ -14,6 +14,7 @@ vi.mock("../utils/pushToken", () => ({ syncPushToken: vi.fn() }));
 
 import { usePushNotifications } from "./usePushNotifications";
 import { useAuthStore } from "../stores/authStore";
+import { useGroupDMStore } from "../stores/groupDMStore";
 import { useDMStore } from "../stores/dmStore";
 import { useMobileStore } from "../stores/mobileStore";
 import { useUIStore } from "../stores/uiStore";
@@ -43,6 +44,33 @@ beforeEach(() => {
 });
 
 describe("notification navigation", () => {
+  it("only opens a group notification after confirming the same membership", async () => {
+    const select = vi.fn();
+    const invalidate = vi.fn();
+    const entry = { id: "g", name: "Group", revision: 1, membership_id: "current" };
+    const group = useGroupDMStore;
+    group.setState({ select, invalidate, supported: true, synced: false });
+    const hook = renderHook(usePushNotifications);
+    try {
+      const tap = (membership: string) => listener()({
+        notification: { data: { type: "group_dm", group_id: "g", membership_id: membership } },
+      });
+      tap("old");
+      group.setState({ synced: true, entries: [entry] });
+      expect(select).not.toHaveBeenCalled();
+      tap("current");
+      expect(select).not.toHaveBeenCalled();
+      group.setState({ synced: true, entries: [entry] });
+      expect(select).toHaveBeenCalledExactlyOnceWith({ id: "g", membership_id: "current" });
+      expect(invalidate).toHaveBeenCalledTimes(2);
+      expect(useMobileStore.getState().root).toBe("chats");
+      await waitFor(() => expect(push.register).toHaveBeenCalledOnce());
+    } finally {
+      hook.unmount();
+      group.setState(group.getInitialState(), true);
+    }
+  });
+
   it("only enables the Android call prompt after permission for the confirmed account", async () => {
     let grant!: () => void;
     push.requestPermissions.mockReturnValueOnce(new Promise((resolve) => {

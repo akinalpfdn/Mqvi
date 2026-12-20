@@ -36,7 +36,7 @@ import net.mqvi.app.voice.VoiceHost
 class MqviMessagingService : MessagingService() {
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
-        if (remoteMessage.data["type"] == "call") {
+        if (remoteMessage.data["type"] in setOf("call", "group_call")) {
             showIncomingCall(remoteMessage.data)
             return // handled natively — don't let Capacitor fire pushNotificationReceived
         }
@@ -73,9 +73,15 @@ class MqviMessagingService : MessagingService() {
         val deadline = RingWindow.deadline(SystemClock.elapsedRealtime())
         val callId = data["call_id"].orEmpty()
         val registration = data["registration_id"]
-        val title = data["title"]?.trim()?.take(100)?.takeIf { it.isNotEmpty() } ?: getString(R.string.app_name)
+        val fallback = data["title"]?.trim()?.take(100)?.takeIf { it.isNotEmpty() } ?: getString(R.string.app_name)
         val video = data["call_type"] == "video"
-        val ring = RingAction.read(this, callId, registration, data["ring_key"], title, data["caller_id"], video)
+        val group = data["type"] == "group_call"
+        val groupId = if (group) data["group_id"] ?: return else null
+        val peer = if (group) "group:$groupId:${data["membership_id"] ?: return}" else data["caller_id"]
+        val title = if (group) RingAction.groupName(this, registration, peer) ?: fallback else fallback
+        val ring = RingAction.read(this, callId, registration, data["ring_key"], title, peer, video,
+            if (group) data["ring_id"] ?: return else null, groupId)
+        if (group && ring == null) return
         val eligible = ring != null && Build.VERSION.SDK_INT >= 26 &&
             checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val silent = MainActivity.isAppForeground

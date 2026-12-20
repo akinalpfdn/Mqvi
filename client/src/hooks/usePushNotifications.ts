@@ -15,6 +15,7 @@ import { isCapacitor, getCapacitorPlatform } from "../utils/constants";
 import { syncPushToken } from "../utils/pushToken";
 import { useAuthStore } from "../stores/authStore";
 import { authorDisplayName } from "../utils/deletedUser";
+import { useGroupDMStore } from "../stores/groupDMStore";
 import { useDMStore } from "../stores/dmStore";
 import { useUIStore } from "../stores/uiStore";
 import { useMobileStore } from "../stores/mobileStore";
@@ -56,6 +57,22 @@ export function usePushNotifications(): boolean {
       stopWaiting?.();
       // Calls are replayed by the socket. Receiving a DM without tapping it also
       // leaves the current screen alone.
+      if (data.type === "group_dm") {
+        const group = data.group_id;
+        const membership = data.membership_id;
+        if (typeof group !== "string" || typeof membership !== "string") return;
+        // A notification can outlive a membership. Wait for a fresh roster
+        // before opening anything, including after a cold start.
+        stopWaiting = useGroupDMStore.subscribe((state) => {
+          if (!state.synced) return;
+          stopWaiting?.();
+          if (!current() || !state.entries.some((e) => e.id === group && "membership_id" in e && e.membership_id === membership)) return;
+          useMobileStore.getState().showRoot("chats");
+          state.select({ id: group, membership_id: membership });
+        });
+        useGroupDMStore.getState().invalidate();
+        return;
+      }
       const id = data.dm_channel_id;
       if (data.type !== "dm" || typeof id !== "string" || !id) return;
 

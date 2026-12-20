@@ -14,7 +14,8 @@ import java.util.UUID
 
 /** The push never chooses the host. Only a successful local registration binds the server. */
 internal class RingAction private constructor(val id: String, private val registration: String, private val key: String,
-                                            val peerName: String, val redial: CallRecents.Target?) {
+                                            val peerName: String, val redial: CallRecents.Target?,
+                                            private val ringId: String?, private val groupId: String?) {
     data class Answer(val owner: VoiceHost.Owner, val url: String, val token: String)
 
     private fun command(context: Context, target: Class<*>) =
@@ -23,6 +24,8 @@ internal class RingAction private constructor(val id: String, private val regist
             putExtra("registration",registration)
             putExtra("key",key)
             putExtra("caller", peerName)
+            putExtra("ring_id", ringId)
+            putExtra("group_id", groupId)
             redial?.let {
                 putExtra("caller_id", it.peer)
                 putExtra("original_video", it.video)
@@ -57,7 +60,7 @@ internal class RingAction private constructor(val id: String, private val regist
         val server = server(context,registration) ?: return@withContext null
         val operation = if (answer) "answer" else "decline"
         try {
-            val request = URL("$server/api/calls/$id/notification/$operation").openConnection() as HttpURLConnection
+            val request = URL("$server/api/calls/${ringId ?: id}/notification/$operation").openConnection() as HttpURLConnection
             try {
                 request.instanceFollowRedirects = false
                 request.connectTimeout = 3000
@@ -69,8 +72,10 @@ internal class RingAction private constructor(val id: String, private val regist
                 if (request.responseCode != 200 || !answer) return@withContext null
                 val body = request.inputStream.bufferedReader().use { JSONObject(it.readText()).getJSONObject("data") }
                 val grant = Answer(VoiceHost.Owner(id,body.getString("instance_id"),server,false,
-                    body.getString("end_key"),body.getLong("keep_alive_ms"),true, peerName, redial),body.getString("url"),body.getString("token"))
-                if (body.getBoolean("e2ee_enabled") || server(context,registration) != server) {
+                    body.getString("end_key"),body.getLong("keep_alive_ms"),true, peerName, redial,
+                        groupId, body.optString("rejoin_key").takeIf { groupId != null && it.isNotEmpty() }),body.getString("url"),body.getString("token"))
+                if ((groupId != null && (body.optString("group_call_id") != id || grant.owner.rejoinKey == null)) ||
+                    body.getBoolean("e2ee_enabled") || server(context,registration) != server) {
                     net.mqvi.app.call.CallKeyRequest.post(server,id,"hangup",grant.owner.endKey!!,3000)
                     return@withContext null
                 }
@@ -116,6 +121,21 @@ internal class RingAction private constructor(val id: String, private val regist
             return true
         }
 
+        fun saveGroups(context: Context, server: String?, account: String?, names: JSONObject?) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val owner = prefs.all
+            if (server == null || account == null || names == null || owner["server"] != server.trimEnd('/') ||
+                owner["account"] != account) return
+            prefs.edit().putString("groups", names.toString()).apply()
+        }
+
+        fun groupName(context: Context, registration: String?, peer: String?): String? {
+            val owner = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
+            if (registration == null || owner["id"] != registration || peer == null) return null
+            val names = owner["groups"] as? String ?: return null
+            return runCatching { JSONObject(names).optString(peer).take(100).ifBlank { null } }.getOrNull()
+        }
+
         fun isBound(context: Context, registration: String) = server(context, registration) != null
 
         private fun server(context: Context, id: String): String? {
@@ -129,17 +149,20 @@ internal class RingAction private constructor(val id: String, private val regist
                 runCatching { UUID.fromString(id).toString() }.getOrNull() == id
 
         fun read(context: Context, id: String?, registration: String?, key: String?, name: String?,
-                 peer: String?, video: Boolean): RingAction? {
+                 peer: String?, video: Boolean, ringId: String? = null, groupId: String? = null): RingAction? {
             if (id == null || registration.isNullOrBlank() || key == null) return null
             val binding = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
             val server = binding["server"] as? String
             if (binding["id"] != registration || !matches(id, registration, key, server)) return null
+            if ((groupId == null) != (ringId == null) ||
+                (ringId != null && !matches(ringId, registration, key, server))) return null
             val redial = CallRecents.target(server, binding["account"] as? String, peer, video)
-            return RingAction(id, registration, key, name.orEmpty().trim().take(100), redial)
+            return RingAction(id, registration, key, name.orEmpty().trim().take(100), redial, ringId, groupId)
         }
 
         fun read(context: Context, intent: Intent) = read(context,intent.data?.schemeSpecificPart,
             intent.getStringExtra("registration"),intent.getStringExtra("key"),intent.getStringExtra("caller"),
-            intent.getStringExtra("caller_id"), intent.getBooleanExtra("original_video", false))
+            intent.getStringExtra("caller_id"), intent.getBooleanExtra("original_video", false),
+            intent.getStringExtra("ring_id"), intent.getStringExtra("group_id"))
     }
 }

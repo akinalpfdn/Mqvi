@@ -123,7 +123,7 @@ func TestClassifyDisconnect_PinsTheThreeThatMustNotRemove(t *testing.T) {
 
 func TestLogEvent_LeftForUserInChannel(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"), nil)
+	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"), nil, nil)
 
 	h.logEvent(leftEvent("s1:c1", "u1", livekit.DisconnectReason_CLIENT_INITIATED))
 
@@ -147,7 +147,7 @@ func TestLogEvent_LeftForUserInChannel(t *testing.T) {
 
 func TestLogEvent_LeftForUserTheServerDoesNotHave(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, &stubPresence{}, nil)
+	h := NewLiveKitWebhookHandler(nil, nil, log, &stubPresence{}, nil, nil)
 
 	h.logEvent(leftEvent("s1:c1", "u1", livekit.DisconnectReason_CONNECTION_TIMEOUT))
 
@@ -162,7 +162,7 @@ func TestLogEvent_LeftForUserTheServerDoesNotHave(t *testing.T) {
 
 func TestLogEvent_UserInAnotherChannel(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c9"), nil)
+	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c9"), nil, nil)
 
 	h.logEvent(leftEvent("s1:c1", "u1", livekit.DisconnectReason_CLIENT_INITIATED))
 
@@ -175,7 +175,7 @@ func TestLogEvent_UserInAnotherChannel(t *testing.T) {
 // A channel whose room was rotated is in "server:channel:x"; its events still map to the channel.
 func TestLogEvent_RotatedRoomMapsToItsChannel(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"), nil)
+	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"), nil, nil)
 
 	h.logEvent(leftEvent("s1:c1:k7q2", "u1", livekit.DisconnectReason_CLIENT_INITIATED))
 
@@ -187,7 +187,7 @@ func TestLogEvent_RotatedRoomMapsToItsChannel(t *testing.T) {
 
 func TestLogEvent_ScreenShareResolvesToItsOwner(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"), nil)
+	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"), nil, nil)
 
 	h.logEvent(leftEvent("s1:c1", "u1_ss", livekit.DisconnectReason_CLIENT_INITIATED))
 
@@ -206,7 +206,7 @@ func TestLogEvent_ScreenShareResolvesToItsOwner(t *testing.T) {
 func TestLogEvent_MalformedRoomIsRecordedNotGuessed(t *testing.T) {
 	presence := inChannel("u1", "c1")
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, presence, nil)
+	h := NewLiveKitWebhookHandler(nil, nil, log, presence, nil, nil)
 
 	for _, room := range []string{"garbage", "", "a:b:c:d", ":c1", "dmcall_invalid"} {
 		h.logEvent(leftEvent(room, "u1", livekit.DisconnectReason_CLIENT_INITIATED))
@@ -233,7 +233,7 @@ func TestLogEvent_MalformedRoomIsRecordedNotGuessed(t *testing.T) {
 
 func TestLogEvent_NilPresenceSkipsTheComparison(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, nil, nil)
+	h := NewLiveKitWebhookHandler(nil, nil, log, nil, nil, nil)
 
 	h.logEvent(leftEvent("s1:c1", "u1", livekit.DisconnectReason_CLIENT_INITIATED))
 
@@ -248,7 +248,7 @@ func TestLogEvent_NilPresenceSkipsTheComparison(t *testing.T) {
 
 func TestLogEvent_JoinedRecordsTheServerViewToo(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, &stubPresence{}, nil)
+	h := NewLiveKitWebhookHandler(nil, nil, log, &stubPresence{}, nil, nil)
 
 	h.logEvent(&livekit.WebhookEvent{
 		Event:       webhook.EventParticipantJoined,
@@ -267,7 +267,7 @@ func TestLogEvent_JoinedRecordsTheServerViewToo(t *testing.T) {
 
 func TestLogEvent_IgnoresEverythingButParticipantEvents(t *testing.T) {
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"), nil)
+	h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "c1"), nil, nil)
 
 	h.logEvent(&livekit.WebhookEvent{Event: webhook.EventRoomStarted, Room: &livekit.Room{Name: "s1:c1"}})
 	h.logEvent(&livekit.WebhookEvent{Event: webhook.EventParticipantLeft, Room: &livekit.Room{Name: "s1:c1"}}) // no participant
@@ -303,7 +303,7 @@ func TestHandleWebhook_VerifiesAgainstEveryInstanceKeyAndLogs(t *testing.T) {
 	}
 	loader := &stubKeyLoader{instances: []models.LiveKitInstance{{ID: "lk1", APIKey: encAPIKey, APISecret: encSecret}}}
 	log := &capturingLog{}
-	h := NewLiveKitWebhookHandler(loader, encKey, log, inChannel("u1", "c1"), nil)
+	h := NewLiveKitWebhookHandler(loader, encKey, log, inChannel("u1", "c1"), nil, nil)
 
 	body, err := protojson.Marshal(leftEvent("s1:c1", "u1", livekit.DisconnectReason_CLIENT_INITIATED))
 	if err != nil {
@@ -343,7 +343,7 @@ func (r *recordingChecker) CheckJoinedParticipant(serverID, channelID, roomName 
 
 func TestCheckConnection_ShouldHandAJoinInOurRoomToTheVoiceService(t *testing.T) {
 	checker := &recordingChecker{}
-	h := NewLiveKitWebhookHandler(nil, nil, &capturingLog{}, nil, checker)
+	h := NewLiveKitWebhookHandler(nil, nil, &capturingLog{}, nil, checker, nil)
 
 	h.checkConnection(&livekit.WebhookEvent{
 		Event: webhook.EventParticipantJoined, CreatedAt: 1700,
@@ -358,7 +358,7 @@ func TestCheckConnection_ShouldHandAJoinInOurRoomToTheVoiceService(t *testing.T)
 
 func TestCheckConnection_ShouldIgnoreLeavesAndRoomsNotOurs(t *testing.T) {
 	checker := &recordingChecker{}
-	h := NewLiveKitWebhookHandler(nil, nil, &capturingLog{}, nil, checker)
+	h := NewLiveKitWebhookHandler(nil, nil, &capturingLog{}, nil, checker, nil)
 
 	h.checkConnection(leftEvent("s1:c1", "u1", livekit.DisconnectReason_CLIENT_INITIATED))
 	h.checkConnection(&livekit.WebhookEvent{
@@ -382,7 +382,7 @@ func TestLogEventDMCall(t *testing.T) {
 		{webhook.EventParticipantLeft, livekit.DisconnectReason_UNKNOWN_REASON, models.LogLevelWarn},
 	} {
 		log := &capturingLog{}
-		h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "ch"), nil)
+		h := NewLiveKitWebhookHandler(nil, nil, log, inChannel("u1", "ch"), nil, nil)
 		event := leftEvent(room, "u1", tt.reason)
 		event.Event = tt.event
 		h.logEvent(event)
@@ -395,5 +395,26 @@ func TestLogEventDMCall(t *testing.T) {
 				t.Errorf("DM call must not have %s", key)
 			}
 		}
+	}
+}
+
+type groupJoinRecorder struct{ id, user string }
+
+func (r *groupJoinRecorder) CheckGroupParticipant(id, user string) { r.id, r.user = id, user }
+
+func TestCheckConnectionGroupCall(t *testing.T) {
+	const id = "12345678-1234-4567-89ab-123456789abc"
+	rec := &groupJoinRecorder{}
+	h := NewLiveKitWebhookHandler(nil, nil, nil, nil, nil, rec)
+	h.checkConnection(leftEvent("dmcall_"+id, "u", livekit.DisconnectReason_CLIENT_INITIATED))
+	if rec.id != "" {
+		t.Fatal("checked a departure")
+	}
+	h.checkConnection(&livekit.WebhookEvent{
+		Event: webhook.EventParticipantJoined, Room: &livekit.Room{Name: "dmcall_" + id},
+		Participant: &livekit.ParticipantInfo{Identity: "u"},
+	})
+	if rec.id != id || rec.user != "u" {
+		t.Fatal("late call join not routed")
 	}
 }

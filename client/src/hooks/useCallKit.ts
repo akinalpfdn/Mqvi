@@ -19,6 +19,7 @@ import { App } from "@capacitor/app";
 import { getCapacitorPlatform } from "../utils/constants";
 import { syncVoipToken } from "../utils/pushToken";
 import { P2PCall } from "../native/callNotifications";
+import { syncGroupCall } from "../stores/groupCalls";
 import { useP2PCallStore } from "../stores/p2pCallStore";
 import { useAuthStore } from "../stores/authStore";
 
@@ -108,7 +109,8 @@ export function useCallKit(): void {
       refreshToken();
       // A native hangup can outlive a suspended page without a socket reconnect.
       const { activeCall, _sendWS } = useP2PCallStore.getState();
-      if (activeCall?.status === "active") _sendWS?.("p2p_call_resume", { call_id: activeCall.id });
+      if (activeCall?.group) syncGroupCall("");
+      else if (activeCall?.status === "active") _sendWS?.("p2p_call_resume", { call_id: activeCall.id });
     }));
     listen(P2PCall.addListener("callAnswered", ({ call_id }) => {
       if (disposed) return;

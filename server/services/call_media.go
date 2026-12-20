@@ -33,6 +33,9 @@ type CallRooms interface {
 	resolve(ctx context.Context, instanceID string) (*roomCredentials, error)
 	delete(ctx context.Context, room callRoom) error
 	list(ctx context.Context) ([]callRoom, error)
+	exists(ctx context.Context, creds *roomCredentials, name string) (bool, error)
+	removeParticipant(ctx context.Context, room callRoom, user string) error
+	participants(ctx context.Context, room callRoom) ([]string, error)
 }
 
 // RetagCallSession follows a verified password change, including during the
@@ -43,6 +46,15 @@ func (s *P2PCallService) RetagCallSession(userID, from, to string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.groups != nil {
+		if c := s.groups.byID[s.userCalls[userID]]; c != nil {
+			s.invalidateRingChecksLocked(userID, func(sid string) bool { return sid == from })
+			if p := c.peers[userID]; p != nil && p.sid == from {
+				p.sid = to
+			}
+			return
+		}
+	}
 	c := s.activeCalls[s.userCalls[userID]]
 	if c == nil {
 		return
@@ -74,6 +86,15 @@ func (s *P2PCallService) invalidateRingChecksLocked(userID string, revoked func(
 func (s *P2PCallService) RevokeCallSessions(userID string, revoked func(string) bool) {
 	s.mu.Lock()
 	s.invalidateRingChecksLocked(userID, revoked)
+	if s.groups != nil {
+		if c := s.groups.byID[s.userCalls[userID]]; c != nil {
+			if p := c.peers[userID]; p != nil && revoked(p.sid) {
+				s.groups.leaveLocked(c, p, accessRevoked)
+			}
+			s.mu.Unlock()
+			return
+		}
+	}
 	c := s.activeCalls[s.userCalls[userID]]
 	if c != nil && ((c.CallerID == userID && revoked(c.CallerAuthSessionID)) ||
 		(c.ReceiverID == userID && c.Status == models.P2PCallStatusActive && revoked(c.ReceiverAuthSessionID))) {
@@ -110,6 +131,14 @@ func (s *P2PCallService) TokenForCall(ctx context.Context, userID, callID, app, 
 	// Deny direct token requests even when the caller bypasses call setup.
 	if s.rooms == nil {
 		return nil, pkg.ErrForbidden
+	}
+	if s.groups != nil {
+		s.mu.RLock()
+		c := s.groups.byID[callID]
+		s.mu.RUnlock()
+		if c != nil {
+			return s.groups.token(ctx, c, userID, app, sid, nil)
+		}
 	}
 	creds, err := s.bindCallRoom(ctx, userID, callID, app, sid)
 	if err != nil {
@@ -277,9 +306,16 @@ func (s *P2PCallService) sweepCallRooms(ctx context.Context) {
 		s.mu.RLock()
 		c := s.activeCalls[id]
 		live := c != nil && c.Status == models.P2PCallStatusActive && c.MediaInstanceID == room.instanceID
+		if s.groups != nil {
+			if gc := s.groups.byRoom[id]; gc != nil && gc.instance == room.instanceID {
+				live = true
+			}
+		}
 		s.mu.RUnlock()
 		if !live {
 			s.closeCallRoom(ctx, room)
+		} else if s.groups != nil {
+			s.groups.checkDepartures(ctx, room, id)
 		}
 	}
 }

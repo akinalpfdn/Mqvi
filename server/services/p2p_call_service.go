@@ -75,6 +75,7 @@ type CallLogger interface {
 
 // P2PCallService owns DM call state. Consumers define their own call interfaces.
 type P2PCallService struct {
+	groups        *GroupCalls // shares mu and userCalls, set once during composition
 	actions       *RingActions
 	ringChecks    map[*ringAuthorization]struct{} // in-flight notification checks under mu
 	rooms         CallRooms
@@ -744,7 +745,10 @@ func (s *P2PCallService) finishCallLocked(call *models.P2PCall, userID, deviceID
 
 // EndCallBetween ends userID's call with otherID as if userID hung up. P2P media would outlast a block.
 func (s *P2PCallService) EndCallBetween(userID, otherID string) {
-	s.mu.RLock()
+	s.mu.Lock()
+	if s.groups != nil {
+		s.groups.blockLocked(userID, otherID)
+	}
 	callID, inCall := s.userCalls[userID]
 	withOther := false
 	if inCall {
@@ -752,7 +756,7 @@ func (s *P2PCallService) EndCallBetween(userID, otherID string) {
 			withOther = call.CallerID == otherID || call.ReceiverID == otherID
 		}
 	}
-	s.mu.RUnlock()
+	s.mu.Unlock()
 	if !withOther {
 		return
 	}
@@ -773,6 +777,15 @@ func (s *P2PCallService) EndCallBetween(userID, otherID string) {
 // can end it by dying.
 func (s *P2PCallService) HandleSessionDisconnect(userID, sessionID string, nativeMedia bool) {
 	s.mu.Lock()
+	if s.groups != nil {
+		if c := s.groups.byID[s.userCalls[userID]]; c != nil {
+			if p := c.peers[userID]; p != nil && p.socket == sessionID {
+				s.groups.graceLocked(c, p)
+			}
+			s.mu.Unlock()
+			return
+		}
+	}
 	callID, exists := s.userCalls[userID]
 	if !exists {
 		s.mu.Unlock()
@@ -1083,6 +1096,9 @@ func (s *P2PCallService) EndCallWithKey(callID, key string) error {
 	if key == "" {
 		return fmt.Errorf("%w: no key", pkg.ErrUnauthorized)
 	}
+	if found, err := s.groups.control(callID, key, true); found {
+		return err
+	}
 	s.mu.RLock()
 	call, exists := s.activeCalls[callID]
 	var userID, instanceID string
@@ -1145,6 +1161,9 @@ const minKeepAliveInterval = time.Second
 func (s *P2PCallService) KeepCallAlive(callID, key string) error {
 	if key == "" {
 		return fmt.Errorf("%w: no key", pkg.ErrUnauthorized)
+	}
+	if found, err := s.groups.control(callID, key, false); found {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

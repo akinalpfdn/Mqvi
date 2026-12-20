@@ -5,6 +5,7 @@ import type { P2PCall } from "../../types";
 export const DirectCallContext = createContext<(P2PCall & { layout?: "one-to-one" }) | null>(null);
 
 export function callIdentity(call: P2PCall, userId: string) {
+  if (call.group) return call.group.participants.find((member) => member.user_id === userId) ?? null;
   if (userId === call.caller_id) {
     return { user_id: userId, username: call.caller_username, display_name: call.caller_display_name, avatar_url: call.caller_avatar };
   }
