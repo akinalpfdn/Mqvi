@@ -139,7 +139,7 @@ export default function MessageEditor({ message, actions, isTouch, onClose }: Pr
         <MentionAutocomplete
           query={editMentionQuery}
           serverId={serverId}
-          participants={mode === "voice" ? members : undefined}
+          participants={mode === "voice" || mode === "group" ? members : undefined}
           onSelect={handleEditMentionSelect}
           onClose={() => { setEditMentionQuery(null); editMentionStartRef.current = -1; }}
         />

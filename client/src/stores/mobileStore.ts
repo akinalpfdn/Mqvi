@@ -9,7 +9,7 @@ import { create } from "zustand";
 import type { ChatMessage } from "../hooks/useChatContext";
 import type { MentionSelection } from "../components/chat/MentionAutocomplete";
 
-export function draftKey(owner: string, mode: "channel" | "dm" | "voice", id: string) {
+export function draftKey(owner: string, mode: "channel" | "dm" | "group" | "voice", id: string) {
   return JSON.stringify([owner, mode, id]);
 }
 

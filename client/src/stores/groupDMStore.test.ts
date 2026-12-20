@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { listGroupDMs } from "../api/groupDM";
+import { useUIStore } from "./uiStore";
+import { groupThread } from "./groupThread";
+import { getGroupDM, listGroupDMs } from "../api/groupDM";
 import { groupHistory, type GroupHistory } from "../api/groupChat";
 import { useGroupDMStore } from "./groupDMStore";
 
 vi.mock("../api/groupChat", () => ({ groupHistory: vi.fn() }));
 const history = vi.mocked(groupHistory);
-vi.mock("../api/groupDM", () => ({ listGroupDMs: vi.fn() }));
+vi.mock("../api/groupDM", () => ({ listGroupDMs: vi.fn(), getGroupDM: vi.fn() }));
 const list = vi.mocked(listGroupDMs);
 const state = useGroupDMStore.getState;
 const member = { id: "a", name: "Ekip", membership_id: "m1", revision: 1 };
@@ -16,6 +18,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   list.mockReset();
   history.mockReset();
+  vi.mocked(getGroupDM).mockResolvedValue({ success: true, data: { id: "a", name: "Ekip", revision: 1, description: "", owner_id: "u", created_at: "", avatar_url: null,
+    members: [{ user_id: "u", id: "m1", username: "user", avatar_url: null, display_name: null, is_admin: false, joined_at: "" }] } });
 });
 
 afterEach(() => {
@@ -36,13 +40,45 @@ describe("group DM reconciliation", () => {
     state().ready(true);
     await vi.advanceTimersByTimeAsync(0);
     state().select(target);
+    const thread = groupThread(target, "u");
+    const unmount = thread.mount();
+    await vi.advanceTimersByTimeAsync(0);
     state().invalidate();
+    unmount();
     await vi.advanceTimersByTimeAsync(80);
     finish({ success: true, data: snapshot });
     await vi.advanceTimersByTimeAsync(0);
-    expect(state().history).toBeUndefined();
-    expect(state().selected).toBeUndefined();
+    expect(thread.store.getState().history).toBeUndefined();
+    expect(Object.values(useUIStore.getState().panels).flatMap((p) => p.tabs).some((t) => t.type === "group")).toBe(false);
     expect(history.mock.calls[0][2]?.aborted).toBe(true);
+  });
+
+  it("preserves older navigation during a refresh and removes deleted rows on the next sync", async () => {
+    const pageAt = (seq: number, more: boolean) => ({ success: true, data: {
+      ...snapshot, more, messages: [{ seq, content: "text", kind: "message" as const, user_id: "u", group_id: "a",
+        author: { username: "user", display_name: null, avatar_url: null }, id: String(seq), created_at: "",
+        pinned: false, attachments: [], reactions: [] }],
+    } });
+    list.mockResolvedValue(page);
+    history.mockResolvedValueOnce(pageAt(3, true)).mockResolvedValueOnce(pageAt(3, true))
+      .mockResolvedValueOnce(pageAt(2, true)).mockResolvedValueOnce(pageAt(4, true))
+      .mockResolvedValueOnce(pageAt(3, true)).mockResolvedValueOnce(pageAt(1, false));
+    state().ready(true);
+    await vi.advanceTimersByTimeAsync(0);
+    const thread = groupThread(target, "u");
+    const unmount = thread.mount();
+    await vi.advanceTimersByTimeAsync(0);
+    const refresh = thread.load();
+    const jump = thread.load(true);
+    await refresh;
+    expect(await jump).toBe("loaded");
+    const loaded = () => thread.store.getState().history?.messages.map((m) => m.seq);
+    expect(loaded()).toEqual([2, 3]);
+    expect(history.mock.calls[2][1]).toEqual({ before: 3 });
+    await thread.load();
+    expect(loaded()).toEqual([3, 4]);
+    expect(thread.store.getState().history?.more).toBe(true);
+    unmount();
   });
 
   it("coalesces receipts and retries a failed index before refreshing the active chat", async () => {
@@ -51,15 +87,19 @@ describe("group DM reconciliation", () => {
     state().ready(true);
     await vi.advanceTimersByTimeAsync(0);
     state().select(target);
+    const thread = groupThread(target, "u");
+    const unmount = thread.mount();
+    await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(0);
     for (let i = 0; i < 32; i++) state().changed(member.id);
     await vi.advanceTimersByTimeAsync(100);
-    expect(state().history).toEqual(snapshot);
+    expect(thread.store.getState().history).toEqual(snapshot);
     expect(list).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1000);
     expect(history).toHaveBeenCalledTimes(2);
     state().ready(false);
-    expect(state().history).toBeUndefined();
+    unmount();
+    expect(state().entries).toEqual([]);
   });
 
   it("does not query old servers or retain groups after a capability change", async () => {

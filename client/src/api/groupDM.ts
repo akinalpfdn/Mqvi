@@ -1,8 +1,9 @@
 import { apiClient } from "./client";
 
+export type GroupProfile = { username: string; display_name: string | null; avatar_url: string | null; deleted_at?: string };
 export type GroupDMEntry = { id: string; name: string } & (
-  | { membership_id: string; revision: number; muted?: boolean; unread?: number;
-      last_message?: { seq: number; user_id: string; kind: string; content: string; created_at: string } }
+  | { membership_id: string; revision: number; created_at?: string; muted?: boolean; unread?: number;
+      last_message?: { author_name?: string; seq: number; user_id: string; kind: string; content: string; created_at: string } }
   | { invitation_id: string; invited_by: string }
 );
 
@@ -14,8 +15,11 @@ export type GroupDM = {
   owner_id: string;
   revision: number;
   created_at: string;
-  members: { id: string; user_id: string; is_admin: boolean; joined_at: string }[];
+  members: (GroupProfile & { id: string; user_id: string; is_admin: boolean; joined_at: string })[];
 };
+
+export type JoinedGroup = Extract<GroupDMEntry, { membership_id: string }>;
+export type GroupInvite = Exclude<GroupDMEntry, JoinedGroup>;
 
 type IndexPage = { items: GroupDMEntry[]; next?: string };
 type Version = { membership_id: string; revision: number };
@@ -27,8 +31,8 @@ export function listGroupDMs(after: string, signal: AbortSignal) {
 
 const path = (id: string) => `/group-dms/${encodeURIComponent(id)}`;
 
-export function getGroupDM(id: string) {
-  return apiClient<GroupDM>(path(id));
+export function getGroupDM(id: string, signal?: AbortSignal) {
+  return apiClient<GroupDM>(path(id), { signal });
 }
 
 export function createGroupDM(name: string, friends: string[], nonce: string) {

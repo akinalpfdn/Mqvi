@@ -1,7 +1,10 @@
 import { SERVER_URL } from "../utils/constants";
 import { apiClient, ensureFreshFileToken, getFileToken, uploadRequest, type UploadOptions } from "./client";
 
+import type { GroupProfile } from "./groupDM";
+
 export type GroupMessage = {
+  author: GroupProfile;
   id: string;
   group_id: string;
   seq: number;
@@ -11,7 +14,7 @@ export type GroupMessage = {
   pinned: boolean;
   created_at: string;
   edited_at?: string;
-  reply?: { id: string; user_id: string; content: string; deleted: boolean };
+  reply?: { author: GroupProfile; id: string; user_id: string; content: string; deleted: boolean };
   attachments: { filename: string; file_url: string; file_size: number; mime_type: string }[];
   reactions: { user_id: string; emoji: string }[];
 };

@@ -19,11 +19,14 @@ func NewGroupMessages(tx *sql.Tx) GroupMessages { return GroupMessages{tx} }
 
 const groupMessagesSelect = `SELECT m.id,m.group_id,m.seq,coalesce(m.user_id,''),m.kind,m.content,m.pinned,m.created_at,m.edited_at,
  coalesce(q.id,''),coalesce(q.user_id,''),coalesce(q.content,''),coalesce(q.deleted,0),
+ coalesce(u.username,''),u.display_name,u.avatar_url,u.deleted_at,
+ coalesce(v.username,''),v.display_name,v.avatar_url,v.deleted_at,
  (SELECT json_group_array(json_object('filename',a.filename,'file_url',a.file_url,'file_size',a.file_size,'mime_type',a.mime_type))
     FROM group_dm_attachments a WHERE a.message_id=m.id),
  (SELECT json_group_array(json_object('emoji',r.emoji,'user_id',u.user_id))
     FROM group_dm_reactions r JOIN group_dm_members u ON u.id=r.member_id WHERE r.message_id=m.id)
  FROM group_dm_messages m LEFT JOIN group_dm_messages q ON q.group_id=m.group_id AND q.id=m.reply_to
+ LEFT JOIN users u ON u.id=m.user_id LEFT JOIN users v ON v.id=q.user_id
  WHERE m.group_id=? AND m.deleted=0`
 
 func scanGroupMessage(row interface{ Scan(...any) error }) (models.GroupMessage, error) {
@@ -31,7 +34,9 @@ func scanGroupMessage(row interface{ Scan(...any) error }) (models.GroupMessage,
 	var q models.GroupQuote
 	var files, reactions string
 	err := row.Scan(&m.ID, &m.GroupID, &m.Seq, &m.UserID, &m.Kind, &m.Content, &m.Pinned, &m.CreatedAt, &m.EditedAt,
-		&q.ID, &q.UserID, &q.Content, &q.Deleted, &files, &reactions)
+		&q.ID, &q.UserID, &q.Content, &q.Deleted,
+		&m.Author.Username, &m.Author.DisplayName, &m.Author.AvatarURL, &m.Author.DeletedAt,
+		&q.Author.Username, &q.Author.DisplayName, &q.Author.AvatarURL, &q.Author.DeletedAt, &files, &reactions)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, pkg.ErrNotFound
 	}

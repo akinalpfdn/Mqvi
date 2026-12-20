@@ -1,5 +1,6 @@
 import { useServerUnreadTotals } from "../../hooks/useServerUnreadTotals";
 import { useAuthStore } from "../../stores/authStore";
+import { joined, useGroupDMStore } from "../../stores/groupDMStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useFriendStore } from "../../stores/friendStore";
 import { SERVER_URL } from "../../utils/constants";
@@ -43,5 +44,7 @@ export function useNavigationBadges() {
     sum + (dm.is_muted ? 0 : s.dmUnreadCounts[dm.id] ?? 0), 0));
   const friends = useFriendStore((s) => s.incoming.length);
   const { total: servers } = useServerUnreadTotals();
-  return { chats, servers, friends };
+  const groups = useGroupDMStore((s) => s.entries.reduce((n, g) =>
+    n + (joined(g) ? g.muted ? 0 : g.unread ?? 0 : 1), 0));
+  return { chats: chats + groups, servers, friends };
 }

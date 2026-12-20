@@ -1,0 +1,104 @@
+.group-icon { width: 19px; height: 19px; flex: none; }
+.tab-icon .group-icon { width: 15px; height: 15px; }
+.group-avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, var(--primary-m), var(--primary-s));
+  border: 1px solid var(--primary-m);
+  color: var(--primary);
+}
+.group-avatar .group-icon { width: 55%; height: 55%; }
+.ch-tree-item .group-avatar { width: 24px; height: 24px; }
+.ch-tree-item.group-new { color: var(--primary); font-weight: 600; }
+.ch-tree-item.group-new .group-icon { width: 24px; }
+.group-row .inbox-status { fill: none; stroke: currentColor; stroke-width: 1.8; }
+.group-form, .group-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--t0);
+  font: 500 15px/1.45 var(--f-ui);
+  overflow-wrap: anywhere;
+}
+.group-phone { padding: 0 var(--panel-gap) var(--panel-gap); }
+.group-phone .phone-header { margin: 0; }
+.group-phone .panel-tab-title { margin: 0; }
+.group-dialog p { margin: 0; }
+.group-dialog small, .group-note, .group-disclosure, .group-event {
+  color: var(--t2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.group-about { white-space: pre-wrap; }
+.group-disclosure, .group-event { text-align: center; padding: 6px var(--panel-gap); }
+.group-event { width: 100%; overflow-wrap: anywhere; }
+.group-disclosure { background: var(--primary-s); color: var(--t1); }
+.group-title-field, .group-split, .group-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.group-title-field > strong { flex: 1; font-size: 18px; }
+.group-split { justify-content: space-between; flex-wrap: wrap; }
+.group-split > span { color: var(--t2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.group-dialog input:not([type="checkbox"]), .group-dialog textarea {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  padding: 11px 13px;
+  background: var(--input-bg);
+  color: var(--t0);
+  border: 1px solid var(--input-border);
+  font: 500 16px var(--f-ui);
+  border-radius: var(--panel-radius);
+  resize: vertical;
+}
+.group-dialog :is(input,textarea):focus { outline: 2px solid var(--primary); }
+.group-dialog input::placeholder { color: var(--t2); }
+.group-dialog input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--primary); }
+.group-people { overflow: auto; max-height: min(38dvh, 360px); overscroll-behavior: contain; }
+.group-person { min-height: 56px; padding: 6px; border-radius: var(--panel-radius); }
+label.group-person, .group-result { cursor: pointer; }
+.group-person:has(:checked) { background: var(--primary-s); }
+.group-person > span:not(.user-avatar-btn), .group-result {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  text-align: start;
+  background: none;
+  color: inherit;
+  border: 0;
+  font: inherit;
+}
+.group-person strong, .group-person small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-person .group-role { color: var(--primary); font-weight: 700; }
+.group-options { display: grid; padding: 0 4px; gap: 2px; }
+.group-primary, .group-action, .group-more, .group-options button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  background: var(--primary-s);
+  color: var(--primary);
+  border: 0;
+  min-height: 44px;
+  padding: 7px 12px;
+  font: 650 14px var(--f-ui);
+  border-radius: var(--panel-radius);
+  cursor: pointer;
+}
+.group-primary { background: var(--primary); color: var(--t-on-primary); }
+.group-more, .group-options button { background: transparent; color: var(--t1); }
+.group-action.group-danger, .group-options .group-danger { color: var(--danger); }
+.group-dialog button:disabled { opacity: .55; cursor: default; }
+.group-chat .msg-delivery.group-read { color: var(--primary); }
+.group-file { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; gap: 8px; color: var(--t0); }
+.group-file small { font-size: 13px; color: var(--t2); }
+@media (hover: hover) {
+  .group-dialog :is(.group-more, .group-action, .group-options button, label.group-person):hover { background: var(--bg-h); }
+  .group-primary:enabled:hover { background: var(--primary-h); color: var(--t-on-primary-h); }
+}

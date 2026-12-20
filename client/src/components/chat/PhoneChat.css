@@ -374,10 +374,10 @@
   z-index: 1;
 }
 .phone-bubbles { overflow-anchor: none; }
-.chat-bubbles:is([data-mode="channel"], [data-mode="voice"]) [data-side="in"] .grouped .msg-row {
+.chat-bubbles:is([data-mode="channel"], [data-mode="group"], [data-mode="voice"]) [data-side="in"] .grouped .msg-row {
   padding-left: calc(var(--mobile-touch-target) + 2px);
 }
-.chat-bubbles:is([data-mode="channel"], [data-mode="voice"]) [data-side="in"] .grouped .msg-body { max-width: min(100%, 34rem); }
+.chat-bubbles:is([data-mode="channel"], [data-mode="group"], [data-mode="voice"]) [data-side="in"] .grouped .msg-body { max-width: min(100%, 34rem); }
 
 /* Horizontal movement on message rows belongs to reply. Native media controls keep their gestures. */
 .phone-bubbles .msg:not(:has(input, audio, video, textarea, [role="slider"])) { touch-action: pan-y pinch-zoom; }

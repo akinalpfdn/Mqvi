@@ -2,6 +2,11 @@ import { searchKey } from "../../utils/mobileSearch";
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
+import { useGroupDMStore } from "../../stores/groupDMStore";
+import { inboxRows, groupTime } from "../group/groupInbox";
+import GroupRow from "../group/GroupRow";
+import GroupInviteRow from "../group/GroupInviteRow";
+import NewGroupButton from "../group/NewGroupButton";
 import { useAuthStore } from "../../stores/authStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { inboxLatest, useDMStore } from "../../stores/dmStore";
@@ -137,9 +142,13 @@ export function InboxRetry({ className }: { className: string }) {
   const failed = useDMStore((s) => s.listFailed);
   const loading = useDMStore((s) => s.isLoading);
   const refresh = useDMStore((s) => s.fetchChannels);
-  if (!failed) return null;
+  const groupFailed = useGroupDMStore((s) => s.failed);
+  if (!failed && !groupFailed) return null;
   return (
-    <button type="button" className={className} disabled={loading} onClick={() => void refresh()}>
+    <button type="button" className={className} disabled={loading && !groupFailed} onClick={() => {
+        if (failed) void refresh();
+        if (groupFailed) useGroupDMStore.getState().invalidate();
+      }}>
       {t("retryInbox")}
     </button>
   );
@@ -167,6 +176,8 @@ export default function MobileInbox({ onOpen, onMenu }: InboxActions) {
     if (dm.status === "pending" && dm.initiated_by !== me) requests.push(dm);
     else matches.push(dm);
   }
+  const groups = useGroupDMStore((s) => s.entries);
+  const { rows, invites } = inboxRows(matches, groups, filter);
   const row = (channel: DMChannelWithUser) => (
     <InboxRow key={channel.id} channel={channel} time={time(channel.last_message_at)} onOpen={onOpen} onMenu={onMenu} />
   );
@@ -187,8 +198,10 @@ export default function MobileInbox({ onOpen, onMenu }: InboxActions) {
             {requestsOpen && requests.map(row)}
           </>
         )}
-        {matches.map(row)}
-        {!failed && !matches.length && !requests.length && (
+        {invites.map((entry) => <GroupInviteRow key={entry.invitation_id} entry={entry} phone />)}
+        {rows.map((item) => item.kind === "direct" ? row(item.dm) :
+          <GroupRow key={item.entry.membership_id} entry={item.entry} time={time(groupTime(item.entry))} />)}
+        {!failed && !rows.length && !invites.length && !requests.length && (
           <div className="fv-empty">
             {filter ? common("noResults") : loading ? common("loading") : t("emptyInbox")}
           </div>
@@ -226,6 +239,7 @@ function NewChatPicker({ close }: { close: () => void }) {
     <section className="inbox-compose" role="dialog" aria-label={t("newChat")}>
       <InboxSheetHeader title={t("newChat")} close={close} />
       <InboxSearch query={query} onChange={setQuery} />
+      <NewGroupButton phone closePicker={close} />
       {failed && <p role="alert">{t("openFailed")}</p>}
       {matches.map((friend) => (
         <div className="inbox-row" key={friend.user_id}>

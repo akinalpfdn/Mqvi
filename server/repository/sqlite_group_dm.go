@@ -24,11 +24,11 @@ func NewSQLiteGroupDMWriter(tx *sql.Tx) GroupDMWriter {
 func (r *sqliteGroupDMRepo) ForMember(ctx context.Context, groupID, userID string) (*models.GroupDM, error) {
 	rows, err := r.db.QueryContext(ctx, `
         SELECT g.id, g.name, g.description, g.avatar_url, g.owner_id, g.revision, g.created_at,
-               m.id, m.user_id, m.is_admin, m.joined_at
+               m.id, m.user_id, m.is_admin, m.joined_at, p.username,p.display_name,p.avatar_url,p.deleted_at
         FROM group_dms g
         JOIN group_dm_members me ON me.group_id=g.id AND me.user_id=?
         JOIN users u ON u.id=me.user_id AND u.deleted_at IS NULL AND u.is_platform_banned=0
-        JOIN group_dm_members m ON m.group_id=g.id
+        JOIN group_dm_members m ON m.group_id=g.id JOIN users p ON p.id=m.user_id
         WHERE g.id=? ORDER BY m.join_order`, userID, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("read group roster: %w", err)
@@ -38,7 +38,7 @@ func (r *sqliteGroupDMRepo) ForMember(ctx context.Context, groupID, userID strin
 	for rows.Next() {
 		var m models.GroupDMMember
 		if err := rows.Scan(&g.ID, &g.Name, &g.Description, &g.AvatarURL, &g.OwnerID, &g.Revision, &g.CreatedAt,
-			&m.ID, &m.UserID, &m.IsAdmin, &m.JoinedAt); err != nil {
+			&m.ID, &m.UserID, &m.IsAdmin, &m.JoinedAt, &m.Username, &m.DisplayName, &m.AvatarURL, &m.DeletedAt); err != nil {
 			return nil, fmt.Errorf("scan group roster: %w", err)
 		}
 		g.Members = append(g.Members, m)

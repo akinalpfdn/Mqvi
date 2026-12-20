@@ -15,6 +15,7 @@ import PanelTabBar from "./PanelTabBar";
 import { PanelActionsSlotContext } from "../../hooks/usePanelActionsSlot";
 import ChannelView from "./ChatArea";
 import VoiceRoom from "../voice/VoiceRoom";
+import GroupChat from "../group/GroupChat";
 import DirectView from "../dm/DMChat";
 import FriendsView from "../friends/FriendsView";
 import DiscoveryView from "../discovery/DiscoveryView";
@@ -77,6 +78,8 @@ function PanelView({
           serverId={activeTab.serverInfo?.serverId}
           sendTyping={sendTyping}
         />
+      ) : activeTab.type === "group" ? (
+        <GroupChat key={activeTab.channelId} tabId={activeTab.channelId} />
       ) : activeTab.type === "dm" ? (
         <DMChat
           channelId={activeTab.channelId}

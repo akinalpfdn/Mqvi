@@ -7,6 +7,7 @@
  * Phones use this row as a detail header. Narrow desktop windows retain the drawer.
  */
 
+import GroupIcon from "../group/GroupIcon";
 import VoiceChatBadge from "../voice/VoiceChatBadge";
 import { useVoiceUnread } from "../../stores/voiceMessageStore";
 import SharedContentButton from "../chat/SharedContent";
@@ -100,7 +101,7 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
       {isMobile && <MobileTitle tab={active} />}
 
       {/* Mobile-only: members drawer toggle. Not in a DM, which has no server members. */}
-      {isMobile && active?.type !== "dm" && active?.type !== "p2p" && (
+      {isMobile && active?.type !== "dm" && active?.type !== "group" && active?.type !== "p2p" && (
         <button
           className="panel-tab-nav-btn"
           onClick={rightDrawerOpen ? closeRightDrawer : openRightDrawer}
@@ -167,7 +168,8 @@ function PanelTabBar({ panelId, onActionsSlot }: PanelTabBarProps) {
 
             {/* Type icon */}
             <span className="tab-icon">
-              {tab.type === "text" && "#"}
+              {tab.type === "group" && <GroupIcon />}
+          {tab.type === "text" && "#"}
               {tab.type === "voice" && "\uD83D\uDD0A"}
               {tab.type === "screen" && "\uD83D\uDDA5"}
               {tab.type === "dm" && (
@@ -250,6 +252,7 @@ function MobileTitle({ tab }: { tab: Tab | undefined }) {
         <FriendAvatar user={dm.other_user} label={tab.label} size={28} showStatus={dm.status === "accepted"} />
       ) : (
         <span className="tab-icon">
+          {tab.type === "group" && <GroupIcon />}
           {tab.type === "text" && "#"}
           {tab.type === "voice" && "\uD83D\uDD0A"}
           {tab.type === "screen" && "\uD83D\uDDA5"}

@@ -23,6 +23,11 @@ import ReportModal from "../shared/ReportModal";
 import BlockConfirmDialog from "../shared/BlockConfirmDialog";
 import { useContextMenu, type ContextMenuItem } from "../../hooks/useContextMenu";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
+import { useGroupDMStore } from "../../stores/groupDMStore";
+import { inboxRows } from "../group/groupInbox";
+import GroupRow from "../group/GroupRow";
+import GroupInviteRow from "../group/GroupInviteRow";
+import NewGroupButton from "../group/NewGroupButton";
 import { useAuthStore } from "../../stores/authStore";
 import type { DMChannelWithUser, User } from "../../types";
 import MobileInbox, { InboxRetry } from "./MobileInbox";
@@ -95,6 +100,9 @@ function DMSection({ tabbed = false, onShowUserCard, standalone = false }: DMSec
   const pendingOutgoing = dmChannels.filter(
     (dm) => dm.status === "pending" && dm.initiated_by === currentUserId
   );
+
+  const groups = useGroupDMStore((s) => s.entries);
+  const { rows, invites } = inboxRows([...acceptedChannels, ...pendingOutgoing], standalone ? [] : groups);
 
   function handleDMClick(dmId: string, userName: string, row?: HTMLElement) {
     if (tabbed && row) prepareTabFlight(row, dmId);
@@ -267,7 +275,9 @@ function DMSection({ tabbed = false, onShowUserCard, standalone = false }: DMSec
         {(tabbed || isExpanded) && (
           <div className={tabbed ? "ch-tree-section-body" : "ch-tree-section-body ch-tree-section-body--scroll"}>
             <InboxRetry className="ch-tree-item" />
+            <NewGroupButton />
             <GuideSidebarRow />
+            {invites.map((entry) => <GroupInviteRow key={entry.invitation_id} entry={entry} />)}
             {/* ── Message Requests (collapsible, default collapsed) ── */}
             {pendingChannels.length > 0 && (
               <div className="ch-tree-dm-requests">
@@ -296,12 +306,14 @@ function DMSection({ tabbed = false, onShowUserCard, standalone = false }: DMSec
               </div>
             )}
             {/* ── Normal DMs + outgoing pending ── */}
-            {[...acceptedChannels, ...pendingOutgoing].length === 0 && pendingChannels.length === 0 ? (
+            {!rows.length && !invites.length && pendingChannels.length === 0 ? (
               <div className="ch-tree-placeholder">
                 <span className="ch-tree-placeholder-text">—</span>
               </div>
             ) : (
-              [...acceptedChannels, ...pendingOutgoing].map((dm) => {
+              rows.map((item) => {
+                if (item.kind === "group") return <GroupRow key={item.entry.membership_id} entry={item.entry} tabbed={tabbed} />;
+                const dm = item.dm;
                 const isActive = dm.id === selectedDMId;
                 const unread = dmUnreadCounts[dm.id] ?? 0;
                 const name = authorDisplayName(dm.other_user);

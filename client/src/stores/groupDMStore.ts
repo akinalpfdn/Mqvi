@@ -1,70 +1,53 @@
 import { create } from "zustand";
-import { listGroupDMs, type GroupDMEntry } from "../api/groupDM";
-import { groupHistory, type GroupHistory, type GroupTarget } from "../api/groupChat";
+import { listGroupDMs, type GroupDMEntry, type JoinedGroup } from "../api/groupDM";
+import type { GroupTarget } from "../api/groupChat";
+import { useMobileStore } from "./mobileStore";
+import { useUIStore } from "./uiStore";
+
+export const groupTab = (g: GroupTarget) => "group:" + g.membership_id;
+export const joined = (e: GroupDMEntry): e is JoinedGroup => "membership_id" in e;
 
 type GroupDMState = {
-  selected?: GroupTarget;
-  history?: GroupHistory;
-  historyFailed: boolean;
-  select: (group?: GroupTarget) => void;
+  select: (group: GroupTarget) => void;
   changed: (id: string) => void;
   supported: boolean;
   entries: GroupDMEntry[];
   synced: boolean;
+  failed: boolean;
   ready: (supported: boolean) => void;
-  invalidate: () => void;
+  invalidate: (openAfter?: string) => void;
+  watch: (target: GroupTarget, refresh: () => void) => () => void;
 };
 
-// The server sends no roster data over WS. A fresh index also reconciles
-// missed removals, rejected invitations and ownership changes on reconnect.
+function reconcile(entries: GroupDMEntry[]) {
+  const active = new Map(entries.filter(joined).map((g) => [groupTab(g), g]));
+  const ui = useUIStore.getState();
+  for (const panel of Object.values(ui.panels)) {
+    for (const tab of panel.tabs) {
+      if (tab.type !== "group") continue;
+      const group = active.get(tab.channelId);
+      if (!group) ui.closeTab(panel.id, tab.id);
+      else if (group.name !== tab.label) ui.updateTabLabel(tab.channelId, group.name);
+    }
+  }
+  const mobile = useMobileStore.getState();
+  for (const key of Object.keys(mobile.drafts)) {
+    let draftKey: unknown;
+    try { draftKey = JSON.parse(key); } catch { continue; }
+    if (!Array.isArray(draftKey)) continue;
+    const [, mode, id] = draftKey;
+    if (mode === "group" && !active.has(id)) mobile.updateDraft(key, (draft) => ({ ...draft, text: "", reply: null }));
+  }
+}
+
 export const useGroupDMStore = create<GroupDMState>((set, get) => {
   let current: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let delay = 1000;
   let dirty = new Set<string>();
   let scheduled = false;
-  let page: AbortController | undefined;
-  let pageDirty = false;
-
-  function clearPage() {
-    page?.abort();
-    page = undefined;
-    pageDirty = false;
-  }
-
-  async function loadPage(group: GroupTarget) {
-    if (page) {
-      pageDirty = true;
-      return;
-    }
-    const request = new AbortController();
-    page = request;
-    const timeout = setTimeout(() => {
-      if (page !== request) return;
-      clearPage();
-      set({ history: undefined, historyFailed: true });
-    }, 15000);
-    try {
-      const response = await groupHistory(group.id, {}, request.signal);
-      if (page !== request) return;
-      if (response.success && response.data?.membership_id === group.membership_id) {
-        set({ history: response.data, historyFailed: false });
-      } else {
-        set({ history: undefined, historyFailed: true });
-      }
-    } catch {
-      if (page === request) set({ history: undefined, historyFailed: true });
-    } finally {
-      clearTimeout(timeout);
-      if (page === request) {
-        page = undefined;
-        if (pageDirty) {
-          pageDirty = false;
-          void loadPage(group);
-        }
-      }
-    }
-  }
+  let pending: { id: string; panels: ReturnType<typeof useUIStore.getState>["panels"] } | undefined;
+  const readers = new Map<string, () => void>();
 
   function schedule(ms: number) {
     if (scheduled) return;
@@ -81,8 +64,8 @@ export const useGroupDMStore = create<GroupDMState>((set, get) => {
 
   function retry() {
     cancel();
-    const selected = get().selected;
-    if (selected) dirty.add(selected.id);
+    for (const e of get().entries) if (joined(e) && readers.has(groupTab(e))) dirty.add(e.id);
+    set({ failed: true });
     schedule(delay);
     delay = Math.min(delay * 2, 30000);
   }
@@ -97,73 +80,73 @@ export const useGroupDMStore = create<GroupDMState>((set, get) => {
     let after = "";
     try {
       do {
-        // Bound even a page waiting for a shared access-token refresh.
         timer = setTimeout(retry, 15000);
         const res = await listGroupDMs(after, request.signal);
         if (current !== request) return;
         clearTimeout(timer);
-        if (!res.success || !Array.isArray(res.data?.items)) {
-          retry();
-          return;
-        }
+        if (!res.success || !Array.isArray(res.data?.items)) return retry();
         entries.push(...res.data.items);
         const next = res.data.next;
-        if (next && next <= after) {
-          retry();
-          return;
-        }
+        if (next && next <= after) return retry();
         after = next ?? "";
       } while (after);
-      current = undefined;
-      delay = 1000;
-      const selected = get().selected;
-      if (selected && !entries.some((e) => e.id === selected.id && "membership_id" in e && e.membership_id === selected.membership_id)) {
-        get().select();
-      }
-      set({ entries, synced: true });
-      if (selected && get().selected === selected && (changes.has(selected.id) || !get().history)) {
-        void loadPage(selected);
-      }
-      if (dirty.size && !current) schedule(100);
     } catch {
       if (current === request) retry();
+      return;
     }
+    current = undefined;
+    delay = 1000;
+    const open = pending;
+    pending = undefined;
+    const previous = new Map(get().entries.filter(joined).map((g) => [groupTab(g), g]));
+    reconcile(entries);
+    set({ entries, synced: true, failed: false });
+    if (open && useUIStore.getState().panels === open.panels) {
+      const found = entries.find((e) => e.id === open.id);
+      if (found && joined(found)) get().select(found);
+    }
+    for (const g of entries) {
+      if (!joined(g)) continue;
+      const held = previous.get(groupTab(g));
+      if (changes.has(g.id) || held?.revision !== g.revision || held?.last_message?.seq !== g.last_message?.seq) {
+        readers.get(groupTab(g))?.();
+      }
+    }
+    if (dirty.size && !current) schedule(100);
   }
 
   return {
-    supported: false,
-    entries: [],
-    synced: false,
-    historyFailed: false,
+    supported: false, entries: [], synced: false, failed: false,
     select: (group) => {
-      clearPage();
-      const valid = group && get().entries.some((e) => e.id === group.id && "membership_id" in e && e.membership_id === group.membership_id);
-      set({ selected: valid ? group : undefined, history: undefined, historyFailed: false });
-      if (valid) void loadPage(group);
+      const entry = get().entries.find((e) => e.id === group.id);
+      if (!entry || !joined(entry) || entry.membership_id !== group.membership_id) return;
+      useUIStore.getState().openTab(groupTab(entry), "group", entry.name);
+      useMobileStore.getState().closeAllDrawers();
+    },
+    watch: (group, refresh) => {
+      const key = groupTab(group);
+      readers.set(key, refresh);
+      return () => { if (readers.get(key) === refresh) readers.delete(key); };
     },
     changed: (id) => {
       if (!get().supported) return;
-      // Do not cancel an in-flight index on every message or receipt. A
-      // continuous stream must still allow intermediate pages to complete.
       dirty.add(id);
       if (!current) schedule(100);
     },
     ready: (supported) => {
-      clearPage();
       dirty.clear();
       cancel();
+      pending = undefined;
       delay = 1000;
-      set({ supported, entries: [], synced: false, history: undefined, historyFailed: false,
-        selected: supported ? get().selected : undefined });
+      set({ supported, entries: [], synced: false, failed: false });
       if (supported) void refresh();
+      else reconcile([]);
     },
-    invalidate: () => {
+    invalidate: (openAfter) => {
       if (!get().supported) return;
+      if (openAfter) pending = { id: openAfter, panels: useUIStore.getState().panels };
       cancel();
-      // Discard older pages immediately. Coalesce simultaneous roster changes
-      // before starting another full read.
-      clearPage();
-      set({ entries: [], history: undefined, synced: false });
+      set({ entries: [], synced: false });
       schedule(75);
     },
   };

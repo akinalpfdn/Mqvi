@@ -21,8 +21,17 @@ type GroupDM struct {
 	Members     []GroupDMMember `json:"members"`
 }
 
+// GroupProfile omits presence and private account fields.
+type GroupProfile struct {
+	Username    string     `json:"username"`
+	DisplayName *string    `json:"display_name"`
+	AvatarURL   *string    `json:"avatar_url"`
+	DeletedAt   *time.Time `json:"deleted_at,omitempty"`
+}
+
 // A new membership ID is issued on every rejoin. JoinedAt is not a history cutoff.
 type GroupDMMember struct {
+	GroupProfile
 	ID       string    `json:"id"`
 	UserID   string    `json:"user_id"`
 	IsAdmin  bool      `json:"is_admin"`
@@ -68,6 +77,7 @@ type GroupDMVersion struct {
 // The index exposes only the group name and sender to a returning invitee.
 // Membership details and history are available only after acceptance.
 type GroupDMIndexItem struct {
+	CreatedAt    *time.Time    `json:"created_at,omitempty"`
 	ID           string        `json:"id"`
 	Name         string        `json:"name"`
 	MembershipID string        `json:"membership_id,omitempty"`

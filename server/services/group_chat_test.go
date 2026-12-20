@@ -40,6 +40,12 @@ func TestGroupDMHistoryReceiptsAndRejoin(t *testing.T) {
 	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, gate, nil, 0, 0)
 	a, b := x.actor("a"), x.actor("b")
 	m := x.post(chat, "a", "nonce-0001", "merhaba ekip", "")
+	roster, err := x.service.Get(ctx, "b", g)
+	x.check(err, nil)
+	member, ok := roster.Member("a")
+	if !ok || member.Username == "" || m.Author.Username != member.Username || x.index("b")[0].CreatedAt == nil {
+		t.Fatal("missing member, author or group creation time")
+	}
 	if m.Seq != 1 || len(gate) != 2 || gate["a"] != nil {
 		t.Fatal("unexpected initial messages or push audience")
 	}
@@ -74,7 +80,7 @@ func TestGroupDMHistoryReceiptsAndRejoin(t *testing.T) {
 		t.Fatal("previous text still searchable")
 	}
 	reply := x.post(chat, "b", "nonce-0001", "reply", m.ID)
-	if reply.Reply == nil || reply.Reply.Content != "updated text" {
+	if reply.Reply == nil || reply.Reply.Author.Username != member.Username || reply.Reply.Content != "updated text" {
 		t.Fatalf("quote %+v", reply)
 	}
 	page, err := chat.History(ctx, "c", g, models.GroupPageQuery{Pinned: true, Search: "updated"})

@@ -3,6 +3,7 @@ package models
 import "time"
 
 type GroupMessage struct {
+	Author      GroupProfile      `json:"author"`
 	ID          string            `json:"id"`
 	GroupID     string            `json:"group_id"`
 	Seq         int64             `json:"seq"`
@@ -18,10 +19,11 @@ type GroupMessage struct {
 }
 
 type GroupQuote struct {
-	ID      string `json:"id"`
-	UserID  string `json:"user_id"`
-	Content string `json:"content"`
-	Deleted bool   `json:"deleted"`
+	Author  GroupProfile `json:"author"`
+	ID      string       `json:"id"`
+	UserID  string       `json:"user_id"`
+	Content string       `json:"content"`
+	Deleted bool         `json:"deleted"`
 }
 
 type GroupAttachment struct {
@@ -64,9 +66,10 @@ type SendGroupMessage struct {
 }
 
 type GroupPreview struct {
-	Seq       int64     `json:"seq"`
-	UserID    string    `json:"user_id"`
-	Content   string    `json:"content"`
-	Kind      string    `json:"kind"`
-	CreatedAt time.Time `json:"created_at"`
+	AuthorName string    `json:"author_name,omitempty"`
+	Seq        int64     `json:"seq"`
+	UserID     string    `json:"user_id"`
+	Content    string    `json:"content"`
+	Kind       string    `json:"kind"`
+	CreatedAt  time.Time `json:"created_at"`
 }
