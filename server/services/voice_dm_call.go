@@ -20,19 +20,31 @@ func (s *voiceService) BeginDMCall(callID, caller, receiver string) {
 	}
 	for _, id := range []string{caller, receiver} {
 		s.dmCalls[id] = callID
-		s.cancelDeferredJoinLocked(id)
+		s.interruptJoinLocked(id, "", "", ws.OpVoiceForceDisconnect)
 		delete(s.forceMoveGrants, id)
-		for channel := range s.pendingJoins {
+		for channel, users := range s.pendingJoins {
+			// The token may already be connected while the WS read is in flight.
+			// Only target rooms we issued a token for, never an arbitrary WS channel.
+			st := s.states[id]
+			if token := users[id].token; token != nil && token.serverID != "" && (st == nil || st.ChannelID != channel) {
+				go s.removeParticipantForDM(token.serverID, channel, id, s.channelInstances[channel])
+			}
 			s.clearPendingJoinLocked(channel, id)
 		}
 		if st := s.states[id]; st != nil {
 			if st.OwnerApp != "" {
-				s.emitToAppLocked(st.ServerID, id, st.OwnerApp, ws.Event{Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: st.ChannelID}})
+				s.emitToAppLocked(st.ServerID, id, st.OwnerApp, ws.Event{Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: st.ChannelID, JoinID: st.JoinID}})
 			}
 			released := s.removeVoiceStateLocked(st, models.VoiceEndLeft)
-			go s.removeParticipantFromLiveKit(st.ServerID, st.ChannelID, id, released)
+			go s.removeParticipantForDM(st.ServerID, st.ChannelID, id, released)
 		}
 	}
+}
+
+func (s *voiceService) removeParticipantForDM(serverID, channelID, userID, instanceID string) {
+	s.removeRoomParticipant(serverID, channelID, userID, instanceID, func() bool {
+		return s.speakStillAsked(userID, channelID)
+	})
 }
 
 func (s *voiceService) EndDMCall(callID, caller, receiver string) {

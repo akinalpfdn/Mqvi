@@ -127,6 +127,8 @@ type SessionDisconnectCallback func(userID, sessionID string, nativeMedia bool)
 
 // VoiceJoin is a voice_join as the service needs it: who, from which app, and what for.
 type VoiceJoin struct {
+	// Reply targets the requesting socket for clients without an app identity.
+	Reply       func(Event)
 	UserID      string
 	Username    string
 	DisplayName string // may be empty if the user hasn't set one
@@ -139,7 +141,8 @@ type VoiceJoin struct {
 	// Intent is VoiceIntentJoin or VoiceIntentReassert; empty is a join.
 	Intent string
 	// JoinID is VoiceJoinData.JoinID; empty for clients before join ids.
-	JoinID string
+	JoinID        string
+	ActivityAgeMS *int64
 }
 
 // VoiceJoinCallback — user wants to join a voice channel.
@@ -175,7 +178,7 @@ type VoiceDisconnectUserCallback func(disconnecterUserID, targetUserID string)
 type ScreenShareWatchCallback func(viewerUserID, streamerUserID string, watching bool)
 
 // VoiceActivityCallback — client reports activity (mouse/keyboard/VAD/screen share).
-type VoiceActivityCallback func(userID string)
+type VoiceActivityCallback func(userID, app string)
 
 // ─── P2P Call Callback Types ───
 

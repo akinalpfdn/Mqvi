@@ -87,6 +87,12 @@ function dropCallForGood(channelId: string, leave: () => void) {
   leave();
 }
 
+/** A user may have left and rejoined the same channel while the decision was in flight. */
+function stillInJoin(channelId: string, joinId: string | null): boolean {
+  const current = useVoiceStore.getState();
+  return current.currentVoiceChannelId === channelId && current.voiceJoinId === joinId;
+}
+
 /**
  * Acts on a drop decision other than a rejoin. Returns true when it was one of those, so the caller
  * goes on to rejoin only when it returns false.
@@ -94,6 +100,9 @@ function dropCallForGood(channelId: string, leave: () => void) {
 function settleWithoutRejoin(decision: VoiceDropAction, channelId: string): boolean {
   switch (decision.action) {
     case "stay":
+      return true;
+    case "afk":
+      useVoiceStore.getState().handleAFKKick(decision.channelName, decision.serverName);
       return true;
     case "drop":
       useVoiceStore.getState().handleForceDisconnect();
@@ -292,7 +301,8 @@ function VoiceProvider({ children }: VoiceProviderProps) {
 
           const removedBySFU =
             reason === DisconnectReason.PARTICIPANT_REMOVED || reason === DisconnectReason.ROOM_DELETED;
-          const stillHere = () => useVoiceStore.getState().currentVoiceChannelId === channelToRejoin;
+          const { voiceJoinId, voiceJoinAcked } = voice;
+          const stillHere = () => stillInJoin(channelToRejoin, voiceJoinId);
 
           // Fetched while the server is asked whose the call is; used only if it is still this app's.
           const tokenFetch = rejoinToken(channelToRejoin, stillHere);
@@ -302,8 +312,8 @@ function VoiceProvider({ children }: VoiceProviderProps) {
             serverId: currentVoiceServerId,
             userId: useAuthStore.getState().user?.id ?? null,
             channelId: channelToRejoin,
-            joinId: useVoiceStore.getState().voiceJoinId,
-            joinAcked: useVoiceStore.getState().voiceJoinAcked,
+            joinId: voiceJoinId,
+            joinAcked: voiceJoinAcked,
             removedBySFU,
           }).then((decision) => {
             // The server's own signal (force disconnect / move / replaced) may have been handled meanwhile.
@@ -362,7 +372,8 @@ function VoiceProvider({ children }: VoiceProviderProps) {
       rejoinBudget.disconnected();
       if (rejoinBudget.take()) {
         const channelToRejoin = currentVoiceChannelId;
-        const stillHere = () => useVoiceStore.getState().currentVoiceChannelId === channelToRejoin;
+        const { voiceJoinId, voiceJoinAcked } = useVoiceStore.getState();
+        const stillHere = () => stillInJoin(channelToRejoin, voiceJoinId);
 
         // The native SDK does not say why it dropped, so always ask the server: a removal must not
         // be rejoined (see decideAfterVoiceDrop). The token is fetched meanwhile.
@@ -372,8 +383,8 @@ function VoiceProvider({ children }: VoiceProviderProps) {
           serverId: currentVoiceServerId,
           userId: useAuthStore.getState().user?.id ?? null,
           channelId: channelToRejoin,
-          joinId: useVoiceStore.getState().voiceJoinId,
-          joinAcked: useVoiceStore.getState().voiceJoinAcked,
+          joinId: voiceJoinId,
+          joinAcked: voiceJoinAcked,
           removedBySFU: true,
         })
           .then(async (decision) => {
@@ -384,6 +395,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
             if (!useVoiceStore.getState().applyVoiceToken(channelToRejoin, tokenResp)) return true;
             const { isMuted, isDeafened, e2eePassphrase } = useVoiceStore.getState();
             const connected = await nativeVoiceConnect(tokenResp.url, tokenResp.token, isMuted, isDeafened, e2eePassphrase, tokenResp.move_key ?? null);
+            if (!stillHere()) return true;
             if (!connected) return false;
             sendReassert(channelToRejoin);
             // The JS room never connects in the mobile apps, so the native connect is this path's "connected".
@@ -394,7 +406,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
           // Replaced by a switch or a move meanwhile: that one is the call now.
           .catch((err: unknown) => isNativeVoiceReplaced(err) || !stillHere())
           .then((rejoined) => {
-            if (rejoined) return;
+            if (rejoined || !stillHere()) return;
             useToastStore.getState().addToast("error", t("youWereDisconnected"), 6000);
             dropCallForGood(channelToRejoin, leaveVoiceChannel);
           });

@@ -394,20 +394,26 @@ func (c *Client) handleVoiceJoin(event Event) {
 	// app, not a connection, so a reconnecting app is never mistaken for another.
 	if c.hub.onVoiceJoin != nil {
 		info := c.hub.getUserInfo(c.userID)
+		var reply func(Event)
+		if c.voiceApp == "" {
+			reply = c.sendEvent
+		}
 		if c.hub.onVoiceJoin(VoiceJoin{
-			UserID:      c.userID,
-			Username:    info.Username,
-			DisplayName: info.DisplayName,
-			AvatarURL:   info.AvatarURL,
-			ChannelID:   data.ChannelID,
-			IsMuted:     data.IsMuted,
-			IsDeafened:  data.IsDeafened,
-			App:         c.voiceApp,
-			Intent:      data.Intent,
-			JoinID:      data.JoinID,
+			Reply:         reply,
+			UserID:        c.userID,
+			Username:      info.Username,
+			DisplayName:   info.DisplayName,
+			AvatarURL:     info.AvatarURL,
+			ChannelID:     data.ChannelID,
+			IsMuted:       data.IsMuted,
+			IsDeafened:    data.IsDeafened,
+			App:           c.voiceApp,
+			Intent:        data.Intent,
+			JoinID:        data.JoinID,
+			ActivityAgeMS: data.ActivityAgeMS,
 		}) {
 			// This connection only: another device of the same user may be in voice legitimately.
-			c.sendEvent(Event{Op: OpVoiceForceDisconnect})
+			c.sendEvent(Event{Op: OpVoiceForceDisconnect, Data: VoiceDisconnectData{JoinID: data.JoinID}})
 		}
 	}
 }
@@ -432,7 +438,7 @@ func (c *Client) handleVoiceLeave(event Event) {
 
 func (c *Client) handleVoiceActivity() {
 	if c.hub.onVoiceActivity != nil {
-		c.hub.onVoiceActivity(c.userID)
+		c.hub.onVoiceActivity(c.userID, c.voiceApp)
 	}
 }
 

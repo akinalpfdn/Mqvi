@@ -26,6 +26,8 @@ beforeEach(() => {
   wsSend.mockReset();
   useVoiceStore.setState({
     currentVoiceChannelId: "vc",
+    voiceJoinId: "current",
+    afkKickInfo: null,
     currentVoiceServerId: "srv",
     livekitToken: "live",
     wasReplaced: false,
@@ -68,5 +70,30 @@ describe("voice_replaced", () => {
 
     expect(useVoiceStore.getState().wasReplaced).toBe(false);
     expect(h.addToast).not.toHaveBeenCalled();
+  });
+});
+
+describe("scoped voice exits", () => {
+  it.each(["voice_replaced", "voice_afk_kick", "voice_force_disconnect"])(
+    "ignores %s for an earlier call in this channel",
+    async (op) => {
+      const d = { channel_id: "vc", join_id: "old", channel_name: "Lobby", server_name: "Community" };
+      await handleVoiceEvent({ op, d, seq: 1 } as WSMessage, {} as WSHandlerContext);
+      expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc");
+      expect(useVoiceStore.getState().afkKickInfo).toBeNull();
+      expect(h.addToast).not.toHaveBeenCalled();
+    },
+  );
+
+  it("shows the AFK notice once for the current call", async () => {
+    const d = { channel_id: "vc", join_id: "current", channel_name: "Lobby", server_name: "Community" };
+    const msg = { op: "voice_afk_kick", d, seq: 1 } as WSMessage;
+    await handleVoiceEvent(msg, {} as WSHandlerContext);
+    const voice = useVoiceStore.getState();
+    expect(voice.currentVoiceChannelId).toBeNull();
+    expect(voice.afkKickInfo).toEqual({ channelName: "Lobby", serverName: "Community" });
+    voice.dismissAFKKick();
+    await handleVoiceEvent(msg, {} as WSHandlerContext);
+    expect(useVoiceStore.getState().afkKickInfo).toBeNull();
   });
 });

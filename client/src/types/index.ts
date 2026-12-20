@@ -336,6 +336,7 @@ export type VoiceSelf = {
   owner: "this" | "other" | "none";
   /** Why the last call ended, for a user not in voice: rejoin a reaped call, never one ended on purpose. */
   ended?: "left" | "removed" | "reaped";
+  afk?: { join_id?: string; channel_id: string; channel_name: string; server_name: string };
 };
 
 /** voice_state_update WS event payload. */

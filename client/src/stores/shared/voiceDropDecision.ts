@@ -46,6 +46,7 @@ export type VoiceDropAction =
   | { action: "rejoin" }
   | { action: "stay" }
   | { action: "drop" }
+  | { action: "afk"; channelName: string; serverName: string }
   /** Another app of the user holds the call now: let it go, send no leave. */
   | { action: "replaced" }
   /** The server moved this app's call; the move signal may not have arrived yet. */
@@ -94,6 +95,9 @@ function actionFromSelf(self: VoiceSelf, channelId: string, unknownEnd: "rejoin"
   }
   // Not in voice: a call the server reaped as abandoned is rejoined; one ended on purpose is not.
   if (self.ended === "reaped") return { action: "rejoin" };
+  if (self.ended === "removed" && self.afk) {
+    return { action: "afk", channelName: self.afk.channel_name, serverName: self.afk.server_name };
+  }
   if (self.ended === "left" || self.ended === "removed") return { action: "drop" };
   return { action: unknownEnd };
 }

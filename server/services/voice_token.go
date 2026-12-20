@@ -137,7 +137,7 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 	// runs every five seconds; a tick landing in between saw a channel with no participants and
 	// nobody connecting, and released a binding whose token had already gone out. Reaching here
 	// without voice access means the user was moved here (a force-move grant or a move hand-over).
-	if !s.markPendingJoin(channelID, userID, !mayEnterVoice(effectivePerms), &joinToken{moderation: moderation, stamp: stamp}) {
+	if !s.markPendingJoin(channelID, userID, !mayEnterVoice(effectivePerms), &joinToken{serverID: channel.ServerID, moderation: moderation, stamp: stamp}) {
 		return nil, ErrVoiceJoinRefused
 	}
 

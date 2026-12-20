@@ -68,12 +68,68 @@ type afkEntry struct {
 	channelName string
 	serverID    string
 	serverName  string
+	idleSince   time.Time
+}
+
+// Accept a missed ping only for a call the socket already owns. Use the age
+// at receipt, so a slow read or a retransmission cannot restart the clock.
+func (s *voiceService) recoverActivityLocked(join ws.VoiceJoin, now time.Time) {
+	age := join.ActivityAgeMS
+	if age == nil || *age < 0 || *age >= 60_000 || join.JoinID == "" || join.App == "" {
+		return
+	}
+	at := now.Add(-time.Duration(*age) * time.Millisecond)
+	if st := s.states[join.UserID]; st != nil {
+		if st.JoinID == join.JoinID && st.ChannelID == join.ChannelID && st.OwnerApp == join.App && at.After(st.LastActivity) {
+			st.LastActivity = at
+		}
+		return
+	}
+	// Both transports may have dropped after the missed ping. Input on wake
+	// after cleanup is not evidence of activity during the old call.
+	f, ok := s.calls.fate(join.UserID, join.JoinID, now)
+	if ok && f.kind == models.VoiceEndReaped && f.ownerApp == join.App && f.channelID == join.ChannelID &&
+		at.Before(f.at) && at.After(f.lastActivity) {
+		f.lastActivity = at
+		s.calls.remember(join.UserID, f)
+	}
+}
+
+// Both /voice/self and a direct WS retry must agree on a reaped call. Check
+// the current server policy only for that call, never on ordinary reconnects.
+// Called with mu held. Releases it for the read, so callers must read state afterwards.
+func (s *voiceService) expireReapedCallLocked(userID, joinID string) {
+	if s.states[userID] != nil || s.afkTimeoutGetter == nil {
+		return
+	}
+	f, ok := s.calls.fate(userID, joinID, time.Now())
+	if !ok || f.kind != models.VoiceEndReaped || f.lastActivity.IsZero() {
+		return
+	}
+
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	server, err := s.afkTimeoutGetter.GetByID(ctx, f.serverID)
+	cancel()
+	s.mu.Lock()
+	if err != nil || server.AFKTimeoutMinutes <= 0 {
+		return // A failed lookup cannot end a call. A later sweep checks it again.
+	}
+	now := time.Now()
+	if now.Sub(f.lastActivity) < time.Duration(server.AFKTimeoutMinutes)*time.Minute {
+		return
+	}
+	if current, ok := s.calls.fate(userID, joinID, now); ok && current == f && s.states[userID] == nil {
+		s.calls.recordAFK(userID, models.VoiceAFKKick{
+			JoinID: joinID, ChannelID: f.channelID, ChannelName: f.channelName, ServerName: server.Name,
+		}, now)
+	}
 }
 
 // UpdateActivity resets the AFK timer for a user (called on mouse/keyboard/VAD/screen share activity).
-func (s *voiceService) UpdateActivity(userID string) {
+func (s *voiceService) UpdateActivity(userID, app string) {
 	s.mu.Lock()
-	if state, ok := s.states[userID]; ok {
+	if state, ok := s.states[userID]; ok && sameApp(state.OwnerApp, app) {
 		state.LastActivity = time.Now()
 	}
 	s.mu.Unlock()
@@ -321,6 +377,12 @@ type roomRef struct {
 // passing it keeps teardown working after the channel row is deleted (channel/server
 // delete) — a channel lookup here would fail and silently skip the SFU removal.
 func (s *voiceService) removeParticipantFromLiveKit(serverID, channelID, userID, instanceID string) {
+	s.removeRoomParticipant(serverID, channelID, userID, instanceID, nil)
+}
+
+// Room lookup can outlast a short DM. Recheck before each RPC when canceling
+// a pending join, since a new connection can reuse the same identity.
+func (s *voiceService) removeRoomParticipant(serverID, channelID, userID, instanceID string, rejoined func() bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -337,9 +399,15 @@ func (s *voiceService) removeParticipantFromLiveKit(serverID, channelID, userID,
 	}
 	roomName := room.name
 
-	s.removeIdentity(ctx, roomClient, roomName, channelID, userID, userID, false)
+	if rejoined != nil && rejoined() {
+		return
+	}
+	s.removeIdentity(ctx, roomClient, roomName, channelID, userID, userID, rejoined != nil)
 	// The desktop helper's screen share is a second participant. A user removed from voice must not
 	// keep streaming through it; most have none, so its absence is not worth a line.
+	if rejoined != nil && rejoined() {
+		return
+	}
 	s.removeIdentity(ctx, roomClient, roomName, channelID, userID, userID+"_ss", true)
 }
 
@@ -394,7 +462,7 @@ func (s *voiceService) StartAFKChecker() {
 }
 
 // sweepAFKUsers finds and kicks users who exceeded their server's AFK timeout.
-// Two-phase: identify AFK users under read lock, then kick outside lock.
+// Snapshot, read policy without the lock, then recheck at the point of removal.
 func (s *voiceService) sweepAFKUsers() {
 	now := time.Now()
 
@@ -463,6 +531,7 @@ func (s *voiceService) sweepAFKUsers() {
 			info := channelInfo[c.channelID]
 			toKick = append(toKick, afkEntry{
 				userID:      c.userID,
+				idleSince:   c.idleSince,
 				channelID:   info.channelID,
 				channelName: info.channelName,
 				serverID:    info.serverID,
@@ -473,18 +542,16 @@ func (s *voiceService) sweepAFKUsers() {
 
 	// Phase 3: kick AFK users
 	for _, entry := range toKick {
-		log.Printf("[voice] AFK kick: user=%s channel=%s server=%s (idle too long)", entry.userID, entry.channelID, entry.serverID)
-
-		// Only from the channel that was idle: a user who moved since joined somewhere new, and that
-		// join reset their activity. The notice is queued just before the leave.
-		s.leaveWhere(entry.userID, models.VoiceEndRemoved, inVoiceChannel(entry.channelID), &ws.Event{
-			Op: ws.OpVoiceAFKKick,
-			Data: ws.VoiceAFKKickData{
-				ChannelID:   entry.channelID,
-				ChannelName: entry.channelName,
-				ServerName:  entry.serverName,
-			},
-		}, nil)
+		// The lookup may have overlapped a ping, a stream start or a new call
+		// in the very same channel. Check before queuing even the AFK notice.
+		stillIdle := func(st *models.VoiceState) bool {
+			return st.ChannelID == entry.channelID && !st.IsStreaming && st.LastActivity.Equal(entry.idleSince)
+		}
+		if s.leaveWhere(entry.userID, models.VoiceEndRemoved, stillIdle, &ws.VoiceAFKKickData{
+			ChannelID: entry.channelID, ChannelName: entry.channelName, ServerName: entry.serverName,
+		}, nil) {
+			log.Printf("[voice] AFK kick: user=%s channel=%s server=%s (idle too long)", entry.userID, entry.channelID, entry.serverID)
+		}
 	}
 }
 
