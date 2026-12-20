@@ -37,6 +37,11 @@ export async function handleVoiceEvent(
   msg: WSMessage,
   ctx: WSHandlerContext
 ): Promise<boolean> {
+  // A refusal or replacement can arrive after a new call in the same channel.
+  if (msg.op === "voice_force_disconnect" || msg.op === "voice_replaced" || msg.op === "voice_afk_kick") {
+    const joinId = (msg.d as { join_id?: string } | undefined)?.join_id;
+    if (joinId && joinId !== useVoiceStore.getState().voiceJoinId) return true;
+  }
   switch (msg.op) {
     case "voice_state_update": {
       const voiceData = msg.d as VoiceStateUpdateData;

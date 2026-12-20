@@ -3,6 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import { useVoiceActivityReporter } from "./useVoiceActivityReporter";
 import { useVoiceStore } from "../stores/voiceStore";
 import { useAuthStore } from "../stores/authStore";
+import { sendVoiceJoin } from "../stores/shared/voiceJoin";
 import type { User } from "../types";
 
 const TICK = 30_000;
@@ -48,6 +49,31 @@ afterEach(() => {
 });
 
 describe("useVoiceActivityReporter", () => {
+  it.each([false, true])("carries actual speech across a lost socket (send returned %s)", async (sent) => {
+    const send = vi.fn(() => sent);
+    renderHook(() => useVoiceActivityReporter({ sendWS: send }));
+    act(() => useVoiceStore.getState().setActiveSpeakers(["me"]));
+    act(() => useVoiceStore.getState().setActiveSpeakers([]));
+    await advance(10_000);
+    sendVoiceJoin(send, "voice-1", "reassert");
+    expect(send).toHaveBeenLastCalledWith("voice_join", expect.objectContaining({ activity_age_ms: 10_000 }));
+    await advance(35_000);
+    sendVoiceJoin(send, "voice-1", "join");
+    expect(send).toHaveBeenLastCalledWith("voice_join", expect.objectContaining({ activity_age_ms: 45_000 }));
+    await advance(15_000);
+    sendVoiceJoin(send, "voice-1", "reassert");
+    expect(send).toHaveBeenLastCalledWith("voice_join", expect.not.objectContaining({ activity_age_ms: expect.anything() }));
+  });
+
+  it("never transfers activity to another channel or join", async () => {
+    const send = await mountInVoice();
+    act(() => useVoiceStore.getState().setActiveSpeakers(["me"]));
+    sendVoiceJoin(send, "voice-2", "reassert");
+    act(() => useVoiceStore.setState({ voiceJoinId: "join-2" }));
+    sendVoiceJoin(send, "voice-1", "join");
+    expect(send).not.toHaveBeenCalledWith("voice_join", expect.objectContaining({ activity_age_ms: expect.anything() }));
+  });
+
   it("does not treat mounting or re-registering the same call as user input", async () => {
     const sendWS = vi.fn();
     const { rerender } = renderHook(({ send }) => useVoiceActivityReporter({ sendWS: send }), {

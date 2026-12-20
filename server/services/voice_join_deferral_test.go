@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/akinalp/mqvi/models"
@@ -204,6 +205,77 @@ func (h *deferralHarness) pending(channelID string) bool {
 
 // settle waits past every background try.
 func settle() { time.Sleep(60 * time.Millisecond) }
+
+func TestDeferredJoin_LateRetryCannotDisplaceWaitingJoin(t *testing.T) {
+	for _, app := range []string{appPhone, appPC} {
+		t.Run(app, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newDeferralHarness(t, grants{"u1:vc": connect})
+				t.Cleanup(h.svc.Stop)
+				h.svc.calls.recordFate("u1", "old", models.VoiceEndRemoved, time.Now())
+				h.channels.set(true)
+				fresh := ws.VoiceJoin{UserID: "u1", App: appPC, ChannelID: "vc", JoinID: "new", Intent: ws.VoiceIntentJoin}
+				if err := h.svc.JoinVoice(fresh); !errors.Is(err, ErrVoiceJoinDeferred) {
+					t.Fatal(err)
+				}
+				late := fresh
+				late.App, late.JoinID = app, "old"
+				_ = h.svc.JoinVoice(late)
+				h.channels.set(false)
+				settle()
+				if st := h.svc.GetUserVoiceState("u1"); st == nil || st.JoinID != "new" {
+					t.Fatalf("late retry displaced the new join: %+v", st)
+				}
+			})
+		})
+	}
+}
+
+func TestDeferredJoin_SupersededDuringRetryRead(t *testing.T) {
+	for _, action := range []string{"leave", "dm", "join", "defer"} {
+		t.Run(action, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newDeferralHarness(t, grants{"u1:vc": connect, "u1:vc2": connect})
+				t.Cleanup(h.svc.Stop)
+				h.channels.set(true)
+				first := ws.VoiceJoin{UserID: "u1", App: appPC, ChannelID: "vc", JoinID: "old", Intent: ws.VoiceIntentJoin}
+				if err := h.svc.JoinVoice(first); !errors.Is(err, ErrVoiceJoinDeferred) {
+					t.Fatal(err)
+				}
+				h.channels.set(action == "defer")
+				h.channels.mu.Lock()
+				h.channels.during = func() {
+					h.channels.mu.Lock()
+					h.channels.during = nil
+					h.channels.mu.Unlock()
+					if action == "dm" {
+						h.svc.BeginDMCall("direct", "u1", "u2")
+						h.svc.EndDMCall("direct", "u1", "u2")
+						return
+					}
+					if action == "leave" {
+						h.svc.LeaveVoice("u1", appPC, "vc", "leave", "old")
+						return
+					}
+					next := first
+					next.ChannelID, next.JoinID = "vc2", "new"
+					_ = h.svc.JoinVoice(next)
+					h.channels.set(false)
+				}
+				h.channels.mu.Unlock()
+				settle()
+				st := h.svc.GetUserVoiceState("u1")
+				ended := action == "leave" || action == "dm"
+				if ended && st != nil || !ended && (st == nil || st.JoinID != "new") {
+					t.Fatalf("old retry won after %s: %+v", action, st)
+				}
+				if h.pending("vc") || h.pending("vc2") {
+					t.Fatal("a superseded join left a pending marker")
+				}
+			})
+		})
+	}
+}
 
 func TestDeferredJoin_AnUnreadablePermissionIsNotARefusal(t *testing.T) {
 	h := newDeferralHarness(t, grants{"u1:vc": connect})

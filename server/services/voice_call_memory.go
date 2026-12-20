@@ -26,6 +26,10 @@ type callFate struct {
 	at     time.Time
 	// A reap is recoverable only for the remainder of the original AFK interval.
 	serverID     string
+	channelID    string
+	channelName  string
+	afk          *models.VoiceAFKKick
+	ownerApp     string
 	lastActivity time.Time
 }
 
@@ -89,10 +93,9 @@ func (m *voiceCallMemory) fate(userID, joinID string, now time.Time) (callFate, 
 	return callFate{}, false
 }
 
-// endedOnPurpose reports whether call joinID ended by a leave or a removal (not a reap).
-func (m *voiceCallMemory) endedOnPurpose(userID, joinID string, now time.Time) bool {
-	f, ok := m.fate(userID, joinID, now)
-	return ok && (f.kind == models.VoiceEndLeft || f.kind == models.VoiceEndRemoved)
+// recordAFK keeps "removed" for older clients, with the same notice for both recovery paths.
+func (m *voiceCallMemory) recordAFK(userID string, notice models.VoiceAFKKick, now time.Time) {
+	m.remember(userID, callFate{joinID: notice.JoinID, kind: models.VoiceEndRemoved, at: now, afk: &notice})
 }
 
 // startCall restores only this join's clock. A different call taking its place

@@ -71,6 +71,30 @@ type afkEntry struct {
 	idleSince   time.Time
 }
 
+// Accept a missed ping only for a call the socket already owns. Use the age
+// at receipt, so a slow read or a retransmission cannot restart the clock.
+func (s *voiceService) recoverActivityLocked(join ws.VoiceJoin, now time.Time) {
+	age := join.ActivityAgeMS
+	if age == nil || *age < 0 || *age >= 60_000 || join.JoinID == "" || join.App == "" {
+		return
+	}
+	at := now.Add(-time.Duration(*age) * time.Millisecond)
+	if st := s.states[join.UserID]; st != nil {
+		if st.JoinID == join.JoinID && st.ChannelID == join.ChannelID && st.OwnerApp == join.App && at.After(st.LastActivity) {
+			st.LastActivity = at
+		}
+		return
+	}
+	// Both transports may have dropped after the missed ping. Input on wake
+	// after cleanup is not evidence of activity during the old call.
+	f, ok := s.calls.fate(join.UserID, join.JoinID, now)
+	if ok && f.kind == models.VoiceEndReaped && f.ownerApp == join.App && f.channelID == join.ChannelID &&
+		at.Before(f.at) && at.After(f.lastActivity) {
+		f.lastActivity = at
+		s.calls.remember(join.UserID, f)
+	}
+}
+
 // Both /voice/self and a direct WS retry must agree on a reaped call. Check
 // the current server policy only for that call, never on ordinary reconnects.
 // Called with mu held. Releases it for the read, so callers must read state afterwards.
@@ -96,7 +120,9 @@ func (s *voiceService) expireReapedCallLocked(userID, joinID string) {
 		return
 	}
 	if current, ok := s.calls.fate(userID, joinID, now); ok && current == f && s.states[userID] == nil {
-		s.calls.recordFate(userID, joinID, models.VoiceEndRemoved, now)
+		s.calls.recordAFK(userID, models.VoiceAFKKick{
+			JoinID: joinID, ChannelID: f.channelID, ChannelName: f.channelName, ServerName: server.Name,
+		}, now)
 	}
 }
 
@@ -351,6 +377,12 @@ type roomRef struct {
 // passing it keeps teardown working after the channel row is deleted (channel/server
 // delete) — a channel lookup here would fail and silently skip the SFU removal.
 func (s *voiceService) removeParticipantFromLiveKit(serverID, channelID, userID, instanceID string) {
+	s.removeRoomParticipant(serverID, channelID, userID, instanceID, nil)
+}
+
+// Room lookup can outlast a short DM. Recheck before each RPC when canceling
+// a pending join, since a new connection can reuse the same identity.
+func (s *voiceService) removeRoomParticipant(serverID, channelID, userID, instanceID string, rejoined func() bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -367,9 +399,15 @@ func (s *voiceService) removeParticipantFromLiveKit(serverID, channelID, userID,
 	}
 	roomName := room.name
 
-	s.removeIdentity(ctx, roomClient, roomName, channelID, userID, userID, false)
+	if rejoined != nil && rejoined() {
+		return
+	}
+	s.removeIdentity(ctx, roomClient, roomName, channelID, userID, userID, rejoined != nil)
 	// The desktop helper's screen share is a second participant. A user removed from voice must not
 	// keep streaming through it; most have none, so its absence is not worth a line.
+	if rejoined != nil && rejoined() {
+		return
+	}
 	s.removeIdentity(ctx, roomClient, roomName, channelID, userID, userID+"_ss", true)
 }
 
@@ -509,13 +547,8 @@ func (s *voiceService) sweepAFKUsers() {
 		stillIdle := func(st *models.VoiceState) bool {
 			return st.ChannelID == entry.channelID && !st.IsStreaming && st.LastActivity.Equal(entry.idleSince)
 		}
-		if s.leaveWhere(entry.userID, models.VoiceEndRemoved, stillIdle, &ws.Event{
-			Op: ws.OpVoiceAFKKick,
-			Data: ws.VoiceAFKKickData{
-				ChannelID:   entry.channelID,
-				ChannelName: entry.channelName,
-				ServerName:  entry.serverName,
-			},
+		if s.leaveWhere(entry.userID, models.VoiceEndRemoved, stillIdle, &ws.VoiceAFKKickData{
+			ChannelID: entry.channelID, ChannelName: entry.channelName, ServerName: entry.serverName,
 		}, nil) {
 			log.Printf("[voice] AFK kick: user=%s channel=%s server=%s (idle too long)", entry.userID, entry.channelID, entry.serverID)
 		}

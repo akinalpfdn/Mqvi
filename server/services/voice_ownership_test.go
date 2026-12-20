@@ -359,13 +359,13 @@ func TestOwnership_AStaleAppsStateUpdateIsIgnored(t *testing.T) {
 func TestOwnership_AnotherAppsLeaveKeepsThisAppsDeferredJoin(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.svc.mu.Lock()
-	h.svc.deferredJoins["insider"] = deferredJoin{gen: 1, channelID: openCh, app: appPhone}
+	h.svc.joinAttempts["insider"] = joinAttempt{gen: 1, channelID: openCh, app: appPhone}
 	h.svc.mu.Unlock()
 
 	h.svc.LeaveVoice("insider", appPC, "", "", "")
 
 	h.svc.mu.Lock()
-	_, kept := h.svc.deferredJoins["insider"]
+	_, kept := h.svc.joinAttempts["insider"]
 	h.svc.mu.Unlock()
 	if !kept {
 		t.Fatal("another app's leave cancelled the phone's join")
@@ -374,7 +374,7 @@ func TestOwnership_AnotherAppsLeaveKeepsThisAppsDeferredJoin(t *testing.T) {
 	h.svc.LeaveVoice("insider", appPhone, "", "", "")
 
 	h.svc.mu.Lock()
-	_, kept = h.svc.deferredJoins["insider"]
+	_, kept = h.svc.joinAttempts["insider"]
 	h.svc.mu.Unlock()
 	if kept {
 		t.Fatal("the phone's own leave left its join waiting")
@@ -965,13 +965,13 @@ func TestOwnership_ALeaveEndsItsCallWhereverAMoveTookIt(t *testing.T) {
 func TestOwnership_ALateLeaveKeepsTheNextJoinWaiting(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.svc.mu.Lock()
-	h.svc.deferredJoins["insider"] = deferredJoin{gen: 1, channelID: openCh, app: appPhone, joinID: "j2"}
+	h.svc.joinAttempts["insider"] = joinAttempt{gen: 1, channelID: openCh, app: appPhone, joinID: "j2"}
 	h.svc.mu.Unlock()
 
 	h.svc.LeaveVoice("insider", appPhone, openCh, "late", "j1")
 
 	h.svc.mu.Lock()
-	_, kept := h.svc.deferredJoins["insider"]
+	_, kept := h.svc.joinAttempts["insider"]
 	h.svc.mu.Unlock()
 	if !kept {
 		t.Fatal("a late leave of an earlier call cancelled the join waiting now")
@@ -1161,13 +1161,13 @@ func TestOwnership_AnotherAppsRe_assertKeepsThisAppsDeferredJoin(t *testing.T) {
 	h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "pc-1")
 	h.svc.LeaveVoice("insider", appPC, openCh, "l1", "pc-1")
 	h.svc.mu.Lock()
-	h.svc.deferredJoins["insider"] = deferredJoin{gen: 1, channelID: openCh, app: appPC, joinID: "pc-2"}
+	h.svc.joinAttempts["insider"] = joinAttempt{gen: 1, channelID: openCh, app: appPC, joinID: "pc-2"}
 	h.svc.mu.Unlock()
 
 	h.joinAs("insider", openCh, appPhone, ws.VoiceIntentReassert, "phone-1") // the phone's stale re-assert
 
 	h.svc.mu.Lock()
-	_, kept := h.svc.deferredJoins["insider"]
+	_, kept := h.svc.joinAttempts["insider"]
 	h.svc.mu.Unlock()
 	if !kept {
 		t.Fatal("the phone's stale re-assert cancelled the PC's waiting join")

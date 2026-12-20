@@ -75,6 +75,7 @@ const ME = "me";
 const wsSend = vi.fn();
 const leaveVoiceChannel = vi.fn();
 const handleForceDisconnect = vi.fn();
+const handleAFKKick = vi.fn();
 // The rejoin's token is fetched apart from connecting with it (the server is asked meanwhile).
 const fetchVoiceToken = vi.fn();
 
@@ -90,6 +91,7 @@ beforeEach(() => {
   wsSend.mockReset();
   leaveVoiceChannel.mockReset();
   handleForceDisconnect.mockReset();
+  handleAFKKick.mockReset();
   fetchVoiceToken.mockReset().mockResolvedValue({ token: { token: "new", url: "wss://lk", move_key: "user-move-key" } });
   // Fixture: the drop decision reads only the id.
   useAuthStore.setState({ user: { id: ME } as unknown as User });
@@ -104,6 +106,7 @@ beforeEach(() => {
     _wsSend: wsSend,
     leaveVoiceChannel,
     handleForceDisconnect,
+    handleAFKKick,
     fetchVoiceToken,
   });
 });
@@ -288,6 +291,58 @@ describe("a drop against a server that says whose the call is", () => {
   function leavesSent() {
     return wsSend.mock.calls.filter(([op]) => op === "voice_leave");
   }
+
+  const afk = { channel_id: "vc", channel_name: "Lobby", server_name: "Community", join_id: "old" };
+
+  it.each([false, true])("shows the AFK notice when self returns first (native %s)", async (native) => {
+    h.nativeVoice = native;
+    useVoiceStore.setState({ voiceJoinId: "old" });
+    serverSays({ owner: "none", ended: "removed", afk });
+    render(<VoiceProvider>{null}</VoiceProvider>);
+    if (native) await vi.waitFor(() => expect(h.nativeDropped).not.toBeNull());
+    act(() => native ? h.nativeDropped?.("network") : h.room.onDisconnected?.(undefined));
+    await vi.waitFor(() => expect(handleAFKKick).toHaveBeenCalledWith("Lobby", "Community"));
+    expect(handleForceDisconnect).not.toHaveBeenCalled();
+    expect(rejoinsSent()).toEqual([]);
+  });
+
+  it.each([false, true])("ignores a late AFK response after joining the same channel again (native %s)", async (native) => {
+    h.nativeVoice = native;
+    useVoiceStore.setState({ voiceJoinId: "old" });
+    let finish!: (answer: object) => void;
+    h.getVoiceSelf.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    render(<VoiceProvider>{null}</VoiceProvider>);
+    if (native) await vi.waitFor(() => expect(h.nativeDropped).not.toBeNull());
+    act(() => native ? h.nativeDropped?.("network") : h.room.onDisconnected?.(undefined));
+    expect(h.getVoiceSelf).toHaveBeenCalledWith(expect.any(String), "old");
+    await act(async () => {
+      useVoiceStore.setState({ voiceJoinId: "next", livekitToken: "next-token" });
+      finish({ success: true, data: { owner: "none", ended: "removed", afk } });
+    });
+    stillInTheCall();
+    expect(handleAFKKick).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().livekitToken).toBe("next-token");
+    expect(rejoinsSent()).toEqual([]);
+  });
+
+  it.each([true, false])("ignores a late native connect result after a new join (success %s)", async (success) => {
+    h.nativeVoice = true;
+    serverSays({ owner: "this", channel_id: "vc" });
+    useVoiceStore.setState({ voiceJoinId: "old" });
+    let finish!: (ok: boolean) => void;
+    h.nativeVoiceConnect.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    render(<VoiceProvider>{null}</VoiceProvider>);
+    await vi.waitFor(() => expect(h.nativeDropped).not.toBeNull());
+    act(() => h.nativeDropped?.("network"));
+    await vi.waitFor(() => expect(h.nativeVoiceConnect).toHaveBeenCalled());
+    await act(async () => {
+      useVoiceStore.setState({ voiceJoinId: "next", livekitToken: "next-token" });
+      finish(success);
+    });
+    stillInTheCall();
+    expect(rejoinsSent()).toEqual([]);
+    expect(leavesSent()).toEqual([]);
+  });
 
   // Mute and the call's join id go with it: a re-assert whose join never arrived is applied as the join.
   it("should re-register a rejoin as a re-assert of this call", async () => {

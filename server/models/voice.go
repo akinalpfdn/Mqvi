@@ -36,6 +36,14 @@ type VoiceState struct {
 	JoinID string `json:"-"`
 }
 
+// VoiceAFKKick identifies the same timeout on the socket and on recovery.
+type VoiceAFKKick struct {
+	JoinID      string `json:"join_id,omitempty"`
+	ChannelID   string `json:"channel_id"`
+	ChannelName string `json:"channel_name"`
+	ServerName  string `json:"server_name"`
+}
+
 // VoiceSelf is a user's own call as one app of theirs sees it: where it is, and whose it is.
 type VoiceSelf struct {
 	ChannelID string `json:"channel_id,omitempty"`
@@ -43,7 +51,8 @@ type VoiceSelf struct {
 	Owner     string `json:"owner"` // VoiceOwnerThis, VoiceOwnerOther or VoiceOwnerNone
 	// Ended says why the user's last call ended, for a user no longer in voice whose call ended in
 	// the last VoiceEndMemory. Empty when not known.
-	Ended string `json:"ended,omitempty"`
+	Ended string        `json:"ended,omitempty"`
+	AFK   *VoiceAFKKick `json:"afk,omitempty"`
 }
 
 // Why a call ended. A client that lost its connection rejoins a reaped call and stays out of one

@@ -354,6 +354,7 @@ type pendingJoin struct {
 
 // joinToken is what a minted token carries that its join and its connection are checked against.
 type joinToken struct {
+	serverID   string // immutable, even if the channel read is still pending
 	moderation models.VoiceModeration
 	// Read before the token's permissions were resolved.
 	stamp permissionStamp
@@ -374,6 +375,11 @@ func (s *voiceService) markPendingJoin(channelID, userID string, viaMove bool, t
 func (s *voiceService) markPendingJoinLocked(channelID, userID string, viaMove bool, token *joinToken) bool {
 	if s.dmCalls[userID] != "" {
 		return false
+	}
+	// A retry only needs a binding. Never replace a live grant or extend its lifetime.
+	if prior, ok := s.pendingJoins[channelID][userID]; ok && token == nil && !viaMove &&
+		(prior.token != nil || prior.viaMove) && time.Now().Before(prior.deadline) {
+		return true
 	}
 	if s.pendingJoins == nil {
 		s.pendingJoins = make(map[string]map[string]pendingJoin)

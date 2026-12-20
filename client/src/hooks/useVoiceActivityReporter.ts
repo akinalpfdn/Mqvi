@@ -18,6 +18,7 @@
 import { useEffect, useRef } from "react";
 import { useVoiceStore } from "../stores/voiceStore";
 import { useAuthStore } from "../stores/authStore";
+import { clearVoiceActivity, rememberVoiceActivity } from "../stores/shared/voiceJoin";
 import { ACTIVITY_EVENTS } from "../utils/constants";
 
 const REPORT_INTERVAL = 30_000; // 30 seconds — matches server AFK check interval
@@ -53,12 +54,13 @@ export function useVoiceActivityReporter({ sendWS }: UseVoiceActivityReporterPar
   useEffect(() => {
     let stopped = false;
 
-    function reportActivity() {
+    function reportActivity(periodic = false) {
       const inVoice = useVoiceStore.getState().currentVoiceChannelId !== null;
       if (!inVoice) return;
 
       const now = Date.now();
-      if (now - lastReportRef.current < REPORT_INTERVAL) return;
+      rememberVoiceActivity(now);
+      if (!periodic && now - lastReportRef.current < REPORT_INTERVAL) return;
 
       lastReportRef.current = now;
       sendWS("voice_activity");
@@ -95,13 +97,12 @@ export function useVoiceActivityReporter({ sendWS }: UseVoiceActivityReporterPar
       if (current.voiceJoinId !== store.voiceJoinId || current.currentVoiceChannelId !== store.currentVoiceChannelId ||
           Date.now() - sampledAt >= REPORT_INTERVAL) return;
 
-      // Force report even if interval hasn't elapsed — these are strong signals
-      lastReportRef.current = Date.now();
-      sendWS("voice_activity");
+      reportActivity(true);
     }, REPORT_INTERVAL);
 
     return () => {
       stopped = true;
+      clearVoiceActivity();
       for (const event of ACTIVITY_EVENTS) {
         window.removeEventListener(event, onUserInput);
       }

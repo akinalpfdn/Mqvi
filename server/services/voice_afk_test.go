@@ -15,7 +15,7 @@ type afkPolicy func() (int, error)
 
 func (p afkPolicy) GetByID(_ context.Context, id string) (*models.Server, error) {
 	minutes, err := p()
-	return &models.Server{ID: id, AFKTimeoutMinutes: minutes}, err
+	return &models.Server{ID: id, Name: "Community", AFKTimeoutMinutes: minutes}, err
 }
 
 func afkCall(t *testing.T) *audienceHarness {
@@ -49,6 +49,75 @@ func TestAFK_ReconnectDoesNotRestartTheHour(t *testing.T) {
 		h.svc.sweepAFKUsers()
 		if stillInVoice(h.svc, "insider") {
 			t.Fatal("reconnects kept a silent user in the channel for an hour")
+		}
+	})
+}
+
+func TestAFK_SpeechDuringWSLossSurvivesTheNextSweep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := afkCall(t)
+		time.Sleep(time.Hour - 10*time.Second)
+		spoke := time.Now()
+		time.Sleep(9 * time.Second)
+		age := int64(9000)
+		req := ws.VoiceJoin{UserID: "insider", App: appPC, ChannelID: openCh, JoinID: "j1", Intent: ws.VoiceIntentReassert, ActivityAgeMS: &age}
+		if err := h.svc.JoinVoice(req); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		h.svc.sweepAFKUsers()
+		if st := h.svc.GetUserVoiceState("insider"); st == nil || !st.LastActivity.Equal(spoke) {
+			t.Fatalf("lost speech just before the deadline: %+v", st)
+		}
+		age = 10000
+		req.Intent = ws.VoiceIntentJoin
+		if err := h.svc.JoinVoice(req); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.svc.GetUserVoiceState("insider").LastActivity; !got.Equal(spoke) {
+			t.Fatalf("duplicate join advanced activity to %v", got)
+		}
+	})
+}
+
+func TestAFK_ReapedCallOnlyRecoversSpeechBeforeCleanup(t *testing.T) {
+	for _, spokeBeforeCleanup := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			h := afkCall(t)
+			time.Sleep(time.Hour - 10*time.Second)
+			h.reapIdleCall()
+			time.Sleep(5 * time.Second)
+			age := int64(0) // input after cleanup cannot revive an idle session
+			if spokeBeforeCleanup {
+				age = 45_000
+			}
+			if err := h.svc.JoinVoice(ws.VoiceJoin{UserID: "insider", App: appPC, ChannelID: openCh, JoinID: "j1", Intent: ws.VoiceIntentReassert, ActivityAgeMS: &age}); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(5 * time.Second)
+			h.svc.sweepAFKUsers()
+			if stillInVoice(h.svc, "insider") != spokeBeforeCleanup {
+				t.Fatalf("incorrect recovery with activity age %d ms", age)
+			}
+		})
+	}
+}
+
+func TestAFK_InvalidOrForeignObservationDoesNotExtendIdleCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := afkCall(t)
+		time.Sleep(time.Hour)
+		for _, tc := range []struct {
+			app string
+			age int64
+		}{{appPC, -1}, {appPC, 60000}, {appPhone, 0}, {"", 0}} {
+			if err := h.svc.JoinVoice(ws.VoiceJoin{UserID: "insider", App: tc.app, ChannelID: openCh, JoinID: "j1", Intent: ws.VoiceIntentReassert, ActivityAgeMS: &tc.age}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.svc.sweepAFKUsers()
+		if stillInVoice(h.svc, "insider") {
+			t.Fatal("invalid activity kept call alive")
 		}
 	})
 }
@@ -95,9 +164,10 @@ func TestAFK_WakingAfterFourHoursNeedsANewJoin(t *testing.T) {
 				}
 				h.log.reset()
 				h.joinAs("insider", openCh, appPC, intent, "j1")
-				if stillInVoice(h.svc, "insider") || countOp(h.log.toApp("insider", appPC), ws.OpVoiceForceDisconnect) != 1 {
+				if stillInVoice(h.svc, "insider") {
 					t.Fatal("old call silently rejoined after sleep")
 				}
+				h.checkAFKNotice()
 				h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "j2")
 				if !stillInVoice(h.svc, "insider") {
 					t.Fatal("fresh manual join refused")
@@ -229,4 +299,36 @@ func TestAFK_LateRetryCannotReplaceAFreshJoin(t *testing.T) {
 			})
 		})
 	}
+}
+
+func (h *audienceHarness) checkAFKNotice() {
+	h.t.Helper()
+	want := models.VoiceAFKKick{JoinID: "j1", ChannelID: openCh, ChannelName: openCh, ServerName: "Community"}
+	self := h.svc.VoiceSelf("insider", appPC, "j1")
+	if self.Ended != models.VoiceEndRemoved || self.AFK == nil || *self.AFK != want {
+		h.t.Fatalf("missing AFK details on self: %+v", self)
+	}
+	events := h.log.toApp("insider", appPC)
+	if countOp(events, ws.OpVoiceAFKKick) != 1 || countOp(events, ws.OpVoiceForceDisconnect) != 0 {
+		h.t.Fatalf("unexpected kick: %+v", events)
+	}
+	for _, event := range events {
+		if event.Op == ws.OpVoiceAFKKick && event.Data != want {
+			h.t.Fatalf("wrong AFK details: %+v", event.Data)
+		}
+	}
+}
+
+func TestAFK_SweepAndRecoveryAgree(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := afkCall(t)
+		time.Sleep(time.Hour)
+		h.svc.sweepAFKUsers()
+		h.checkAFKNotice()
+		h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "new")
+		h.svc.DisconnectUserFromChannel("insider", openCh)
+		if self := h.svc.VoiceSelf("insider", appPC, "new"); self.Ended != models.VoiceEndRemoved || self.AFK != nil {
+			t.Fatalf("admin removal inherited timeout: %+v", self)
+		}
+	})
 }

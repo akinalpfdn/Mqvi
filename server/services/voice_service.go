@@ -246,9 +246,9 @@ type voiceService struct {
 	// Ends, leave ids and takeovers of the users' calls. Guarded by mu.
 	calls voiceCallMemory
 
-	// userID -> the background try of a join that could not be decided (see deferJoin). Guarded by mu.
-	deferredJoins   map[string]deferredJoin
-	deferredJoinGen uint64
+	// One join per user, from the first read through any background retries. Guarded by mu.
+	joinAttempts    map[string]joinAttempt
+	joinGeneration  uint64
 	joinRetryDelays []time.Duration
 
 	// The one writer of participants' permission and server-deafen attribute (voice_participant_writer.go).
@@ -317,7 +317,7 @@ func NewVoiceService(
 		urlSigner:          urlSigner,
 		membership:         membership,
 		roomNameStore:      roomNameStore,
-		deferredJoins:      make(map[string]deferredJoin),
+		joinAttempts:       make(map[string]joinAttempt),
 		calls:              newVoiceCallMemory(),
 		joinRetryDelays:    defaultJoinRetryDelays,
 		speaks:             newSpeakLedger(),
