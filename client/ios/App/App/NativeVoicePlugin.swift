@@ -60,7 +60,39 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
         return controller
     }()
-    private var room: Room?
+    private var room: Room? {
+        didSet {
+            speechTask?.cancel()
+            speechTask = nil
+        }
+    }
+    private var speechTask: Task<Void, Never>?
+    @MainActor private var channelActivity: (server: String, key: String)?
+    @MainActor private var lastSpeech = -Double.infinity
+
+    // A speaking edge covers short replies. Recheck the local publication
+    // during longer speech even if the WebView and its socket are asleep.
+    @MainActor private func reportSpeech(_ room: Room, speaking: Bool) {
+        guard speaking, let target = channelActivity else {
+            speechTask?.cancel()
+            speechTask = nil
+            return
+        }
+        guard speechTask == nil else { return }
+        speechTask = Task { @MainActor [weak self, weak room] in
+            while !Task.isCancelled, let self, let room, self.room === room {
+                let now = ProcessInfo.processInfo.systemUptime
+                if !self.isInForeground, room.connectionState == .connected,
+                   room.localParticipant.isMicrophoneEnabled(), now - self.lastSpeech >= 20,
+                   let user = Self.userId(of: room.localParticipant) {
+                    self.lastSpeech = now
+                    // A short reply can end before the request completes.
+                    Task { await CallTransport.reportSpeech(server: target.server, user: user, key: target.key) }
+                }
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+            }
+        }
+    }
 
     @MainActor private var playback = RoomPlayback()
     /// Main actor only. The server keeps this user deafened (their participant's `mqvi.server_deafened`
@@ -188,6 +220,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             guard !self.direct.occupied else {
                 call.reject("Direct call in progress", Self.replacedCode)
                 return
+            }
+            if let server = call.getString("serverUrl"), let key = call.getString("activityKey") {
+                self.channelActivity = (server, key)
+            } else {
+                self.channelActivity = nil
             }
             self.moveKey = moveKey
             // The page's connect is the call now: a move still being followed is dropped.
@@ -905,6 +942,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         let userIds = participants.compactMap { $0.identity?.stringValue }
         Task { @MainActor in
             guard room === self.room else { return }
+            self.reportSpeech(room, speaking: participants.contains { $0 === room.localParticipant })
             self.notifyListeners("nativeVoiceActiveSpeakers", data: ["userIds": userIds])
         }
     }
@@ -1370,6 +1408,7 @@ private extension NativeVoicePlugin {
     func joinDirect(_ owner: DirectOwner, url: String, token: String, muted: Bool, deafened: Bool) async throws {
         playback.leaveRoom()
         moves.clear()
+        channelActivity = nil
         moveKey = nil
         callKitFallback?.cancel()
         callKitFallback = nil

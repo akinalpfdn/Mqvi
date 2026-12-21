@@ -251,3 +251,23 @@ it("bounds resume retries when the grant succeeds but membership reads keep fail
     vi.useRealTimers();
   }
 });
+
+it("resumes the owner immediately even if a previous roster read is still blocked", async () => {
+  startGroupCall(target, "voice");
+  await vi.waitFor(() => expect(calls().activeCall?.end_key).toBe("end"));
+  let unblock = () => {};
+  vi.mocked(readGroupCall).mockImplementationOnce(() => new Promise((resolve) => {
+    unblock = () => resolve(ok(state));
+  }));
+  syncGroupCall("team");
+  readyGroupCalls(true, "fresh");
+  try {
+    expect(sendGroupCall).toHaveBeenCalledWith("team", expect.objectContaining({
+      action: "resume", membership_id: "m-me", socket_id: "fresh", call_id: "group-call",
+    }), expect.anything());
+  } finally {
+    unblock();
+  }
+  await vi.waitFor(() => expect(useGroupCalls.getState().pending).toBe(false));
+  expect(join).toHaveBeenCalledOnce();
+});

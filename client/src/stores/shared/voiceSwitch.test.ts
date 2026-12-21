@@ -270,3 +270,28 @@ describe("a channel switch in the mobile apps", () => {
     expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-new");
   });
 });
+
+it("retains the committed switch when a subsequent target refuses entry during disconnect", async () => {
+  let complete = () => {};
+  disconnectForMove.mockImplementationOnce(() => new Promise<void>((resolve) => { complete = resolve; }));
+  const first = switchVoiceChannel("b", vi.fn());
+  await vi.waitFor(() => expect(disconnectForMove).toHaveBeenCalled());
+  vi.mocked(getVoiceToken).mockResolvedValueOnce({ success: false, httpStatus: 403, error: "denied" } as Awaited<ReturnType<typeof getVoiceToken>>);
+  const next = switchVoiceChannel("c", vi.fn());
+  complete();
+  expect(await first).toBe("switched");
+  expect(await next).toBe("kept");
+  expect(useVoiceStore.getState().currentVoiceChannelId).toBe("b");
+});
+
+it("uses the latest channel when two clicks arrive during disconnect", async () => {
+  let complete = () => {};
+  disconnectForMove.mockImplementationOnce(() => new Promise<void>((resolve) => { complete = resolve; }));
+  const first = switchVoiceChannel("b", vi.fn());
+  await vi.waitFor(() => expect(disconnectForMove).toHaveBeenCalled());
+  const skipped = switchVoiceChannel("c", vi.fn());
+  const last = switchVoiceChannel("d", vi.fn());
+  complete();
+  expect(await Promise.all([first, skipped, last])).toEqual(["switched", "abandoned", "switched"]);
+  expect(useVoiceStore.getState().currentVoiceChannelId).toBe("d");
+});

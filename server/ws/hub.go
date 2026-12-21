@@ -142,6 +142,7 @@ type VoiceJoin struct {
 	Intent string
 	// JoinID is VoiceJoinData.JoinID; empty for clients before join ids.
 	JoinID        string
+	ActivityKey   string
 	ActivityAgeMS *int64
 }
 

@@ -379,7 +379,7 @@ describe("a drop against a server that says whose the call is", () => {
 
     act(() => h.room.onDisconnected?.(undefined));
 
-    await vi.waitFor(() => expect(fetchVoiceToken).toHaveBeenCalledWith("vc"));
+    await vi.waitFor(() => expect(fetchVoiceToken).toHaveBeenCalledWith("vc", undefined, expect.any(AbortSignal)));
     expect(h.getVoiceSelf).toHaveBeenCalledTimes(1);
     expect(useVoiceStore.getState().livekitToken).toBe("live");
   });

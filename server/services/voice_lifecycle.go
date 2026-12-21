@@ -5,6 +5,7 @@ package services
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log"
@@ -31,13 +32,8 @@ const orphanGracePeriod = 35 * time.Second
 // still runs on its own cadence underneath.
 const sfuRecheckInterval = 60 * time.Second
 
-// wsAbsentCeiling is the floor beneath the AFK timeout: a user with no WebSocket for this long is
-// reaped even while the SFU still reports them present. Where AFK is enabled the AFK sweep fires
-// first — LastActivity is refreshed only over the WebSocket (OpVoiceActivity), so a backgrounded
-// client is idle by definition and goes at afk_timeout_minutes, default 60. This only decides
-// anything where an admin set AFK to 0, and it is what stops a forgotten phone from holding the
-// channel's timer, binding and ephemeral chat forever. Blind to audio on purpose: the SFU cannot
-// tell a suspended microphone from a quiet one, and a user it drops can simply rejoin.
+// Even with AFK disabled, a phone without a socket or recent native speech
+// cannot hold a channel forever. Speech does not bypass the SFU presence check.
 const wsAbsentCeiling = 2 * time.Hour
 
 // livekitReconcileInterval / livekitAbsentGrace govern the LiveKit reconciliation
@@ -133,6 +129,24 @@ func (s *voiceService) UpdateActivity(userID, app string) {
 		state.LastActivity = time.Now()
 	}
 	s.mu.Unlock()
+}
+
+// NativeSpeech is a single-purpose capability registered on the authenticated
+// join. It never establishes a call, changes ownership or replaces SFU checks.
+func (s *voiceService) NativeSpeech(userID, key string) {
+	if len(key) != 64 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.states[userID]
+	if st == nil || st.OwnerApp == "" || st.JoinID == "" || st.IsServerMuted || st.IsMuted ||
+		subtle.ConstantTimeCompare([]byte(st.ActivityKey), []byte(key)) != 1 {
+		return
+	}
+	now := time.Now()
+	st.LastActivity = now
+	st.LastNativeSpeech = now
 }
 
 // StartOrphanCleanup periodically removes voice states for users who have been
@@ -272,7 +286,7 @@ func (s *voiceService) sweepOrphanStates() {
 		if !ok || state.ChannelID != c.channelID {
 			continue
 		}
-		if since, tracked := s.offlineSince[c.userID]; tracked && now.Sub(since) >= wsAbsentCeiling {
+		if since, tracked := s.offlineSince[c.userID]; tracked && now.Sub(since) >= wsAbsentCeiling && now.Sub(state.LastNativeSpeech) >= wsAbsentCeiling {
 			ceiled[c.userID] = true
 			gone = append(gone, c)
 			continue
@@ -908,17 +922,23 @@ type roomParticipant struct {
 // marker speaks for a moved user, and a mark on a new session is a saved token used again after the
 // user was taken out (it is valid for 24 hours).
 func (s *voiceService) mayBeInRoom(serverID, userID, channelID string, movedIn bool) bool {
+	allowed, _ := s.roomAccess(serverID, userID, channelID, movedIn)
+	return allowed
+}
+
+// Record the DM conflict at the time of the decision, even if that call ends before confirmation.
+func (s *voiceService) roomAccess(serverID, userID, channelID string, movedIn bool) (allowed, dmConflict bool) {
 	s.mu.RLock()
 	st, inVoice := s.states[userID]
 	if s.dmCalls[userID] != "" {
 		s.mu.RUnlock()
-		return false
+		return false, true
 	}
 	held := inVoice && st.ChannelID == channelID
 	moved := !held && (movedIn || s.movedJoinPendingLocked(channelID, userID))
 	s.mu.RUnlock()
 	if held {
-		return true
+		return true, false
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -927,14 +947,14 @@ func (s *voiceService) mayBeInRoom(serverID, userID, channelID string, movedIn b
 		member, err := s.isServerMember(ctx, serverID, userID)
 		if err != nil {
 			log.Printf("[voice] livekit reconcile: membership user=%s server=%s: %v (keeping)", userID, serverID, err)
-			return true
+			return true, false
 		}
-		return member
+		return member, false
 	}
 	perms, err := s.permResolver.ResolveChannelPermissionsFresh(ctx, userID, channelID)
 	if err != nil {
 		log.Printf("[voice] livekit reconcile: permission resolve user=%s channel=%s: %v (keeping)", userID, channelID, err)
-		return true
+		return true, false
 	}
-	return mayEnterVoice(perms)
+	return mayEnterVoice(perms), false
 }

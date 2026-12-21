@@ -89,9 +89,10 @@ describe("web and Electron DM room", () => {
 
   it("resumes without replacing a working connection", async () => {
     await start();
-    h.callToken.mockResolvedValueOnce({ ...grant, data: { ...grant.data, token: "renewed" } });
+    useP2PCallStore.setState({ mediaStatus: "connected" });
+    h.callToken.mockResolvedValueOnce({ success: false, httpStatus: 503 });
     calls().resumeCallAfterReconnect();
-    await waitFor(() => expect(h.callToken).toHaveBeenCalledTimes(2));
+    expect(h.callToken).toHaveBeenCalledTimes(1);
     expect(h.ws.mock.calls).toEqual([["p2p_call_resume", { call_id: call.id }]]);
     expect(voice().livekitToken).toBe("dm-token");
     calls().handleCallEnd({ call_id: call.id });

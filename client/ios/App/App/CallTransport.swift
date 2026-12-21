@@ -39,6 +39,18 @@ enum CallTransport {
         }
     }
 
+    // Sent only by a speaking channel participant. Reuse the cookie-free,
+    // no-redirect transport, without any login or DM credential.
+    static func reportSpeech(server: String, user: String, key: String) async {
+        guard RingBinding.validServer(server), key.count == 64,
+              let url = URL(string: "\(server)/api/voice/activity") else { return }
+        var request = URLRequest(url: url, timeoutInterval: 4)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(["user_id": user, "key": key])
+        _ = try? await session.data(for: request)
+    }
+
     private struct Answer: Decodable {
         let group_call_id, rejoin_key: String?
         let url, token, instance_id, end_key, keep_alive_ms: String

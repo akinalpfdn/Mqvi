@@ -168,6 +168,7 @@ type VoiceService interface {
 	GetScreenShareStats() (streamers int, viewers int)
 	CleanupViewersForStreamer(streamerUserID string)
 	UpdateActivity(userID, app string)
+	NativeSpeech(userID, key string)
 	StartOrphanCleanup()
 	StartAFKChecker()
 	StartLiveKitReconciliation()
@@ -194,6 +195,7 @@ const maxScreenShares = 0
 
 type voiceService struct {
 	explicitPlatformRooms bool
+	dmDepartures          map[dmDeparture]chan struct{} // guarded by mu
 	dmCalls               map[string]string             // user -> accepted DM call, guarded by mu
 	states                map[string]*models.VoiceState // userID -> VoiceState
 	roomPassphrases       map[string]string             // roomName -> E2EE SFrame passphrase

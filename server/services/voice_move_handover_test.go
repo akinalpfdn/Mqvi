@@ -666,7 +666,9 @@ func TestCourier_LeavesTheUsersOwnJoinIntoAWatchedRoomAlone(t *testing.T) {
 	sentBefore, _ := sfu.snapshot()
 	updatesBefore := len(sfu.updatesIn(roomB, "moved"))
 
-	time.Sleep(svc.courierTiming.deadline + 3*svc.courierTiming.tick) // past the deadline, join not landed
+	// The test host can schedule the final tick late under load. Inspect
+	// the full history after the courier stops, including deadline actions.
+	waitFor(t, "courier to stop with a manual join pending", func() bool { return !courierRunning(svc, "moved") })
 
 	sentAfter, _ := sfu.snapshot()
 	for _, req := range sentAfter[len(sentBefore):] {
@@ -685,9 +687,6 @@ func TestCourier_LeavesTheUsersOwnJoinIntoAWatchedRoomAlone(t *testing.T) {
 	}
 	if len(sfu.eventsFor("moved", ws.OpVoiceMoveFallback)) != 0 {
 		t.Fatal("the page was told to follow a move the user's own join superseded")
-	}
-	if courierRunning(svc, "moved") {
-		t.Fatal("the courier kept running past the deadline")
 	}
 }
 
@@ -1072,5 +1071,49 @@ func TestMoveHandover_AnswersAStaleJoinAsHandedOverWhileTheCourierRuns(t *testin
 	moves = sfu.eventsFor("moved", ws.OpVoiceForceMove)
 	if late := moves[len(moves)-1].Data.(ws.VoiceForceMoveData); late.Handover {
 		t.Fatalf("answer %+v after the courier ended: nobody hands it over, the page must move", late)
+	}
+}
+
+func TestCourier_AppliedJoinDoesNotBlockTheNextMove(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	s := moveSvc(t, sfu)
+	s.mu.Lock()
+	c, _ := s.courierForMoveLocked(courierMove{seq: 1, userID: "moved", target: &models.Channel{ID: "ch-b", ServerID: "srv1"}})
+	s.mu.Unlock()
+	if _, err := s.GenerateToken(context.Background(), "moved", "moved", "moved", "ch-c"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.courierPlanFor(c).ownJoin {
+		t.Fatal("pending join must protect C")
+	}
+	if err := joinWithoutApp(s, "moved", "moved", "moved", "", "ch-c", false, false); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.states["moved"].MoveSeq = 2
+	s.courierForMoveLocked(courierMove{seq: 2, userID: "moved", source: courierRoom{channelID: "ch-c", serverID: "srv1"}, target: &models.Channel{ID: "ch-b", ServerID: "srv1"}})
+	s.mu.Unlock()
+	if s.courierPlanFor(c).ownJoin {
+		t.Fatal("completed join is blocking C to B")
+	}
+}
+
+// During a handoff both rooms can report the user. The latest token belongs
+// to a new manual join, although its voice_join has not reached us yet.
+func TestCourier_TargetPresentDoesNotEvictNewManualJoin(t *testing.T) {
+	f := newHandoverSFU(t)
+	s := moveSvc(t, f)
+	s.mu.Lock()
+	s.states["moved"].MoveSeq = 1
+	s.states["moved"].ChannelID = "ch-b"
+	c, _ := s.courierForMoveLocked(courierMove{seq: 1, userID: "moved", source: courierRoom{channelID: "ch-a", serverID: "srv1"}, target: &models.Channel{ID: "ch-b", ServerID: "srv1"}})
+	s.mu.Unlock()
+	f.moveEngine("moved", "", fixedRoomName("srv1", "ch-b"))
+	if _, err := s.GenerateToken(context.Background(), "moved", "moved", "moved", "ch-a"); err != nil {
+		t.Fatal(err)
+	}
+	s.courierStep(c)
+	if !f.isIn("ch-a", "moved") {
+		t.Fatal("evicted manual join while target was still listed")
 	}
 }

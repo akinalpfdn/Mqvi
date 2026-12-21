@@ -431,3 +431,23 @@ func TestRotation_ARoomThatIsNoLongerTheChannelsIsNotRotated(t *testing.T) {
 		t.Fatalf("channel moved to %q", now)
 	}
 }
+
+func TestRotation_DMDepartureDuringListing(t *testing.T) {
+	s, sfu := intruderHarness(t, connectPerms("member", "leaving"), "leaving", "leaving_ss")
+	s.BeginDMCall("dm", "leaving", "")
+	sfu.onList = func() {
+		sfu.mu.Lock()
+		sfu.roster = []string{"member"}
+		sfu.onList = nil
+		sfu.mu.Unlock()
+	}
+	s.sweepLiveKitReconciliation()
+	if len(sfu.ejected()) != 0 {
+		t.Fatal("stale DM departure disconnected the channel")
+	}
+	sfu.mu.Lock()
+	sfu.roster = append(sfu.roster, "leaving")
+	sfu.mu.Unlock()
+	s.sweepLiveKitReconciliation()
+	requireRotated(t, s, sfu)
+}

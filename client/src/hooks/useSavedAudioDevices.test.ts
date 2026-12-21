@@ -200,8 +200,19 @@ describe("useSavedAudioDevices — speaker", () => {
 
     rerender({ out: "" });
 
-    // LiveKit records "default" as the device it stands for: the built-in speakers' group here.
-    await waitFor(() => expect(room.getActiveDevice("audiooutput")).toBe("speakers"));
+    await waitFor(() => expect(room.getActiveDevice("audiooutput")).toBe(""));
+  });
+
+  it.each(["", "default"])("should follow the OS output (%j) even after LiveKit selects a physical fallback", async (saved) => {
+    const room = connectedRoom();
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", saved));
+    await waitFor(() => expect(room.getActiveDevice("audiooutput")).toBe(""));
+
+    for (const event of [RoomEvent.MediaDevicesChanged, RoomEvent.Reconnected] as const) {
+      await room.switchActiveDevice("audiooutput", "speakers");
+      room.emit(event);
+      await waitFor(() => expect(room.getActiveDevice("audiooutput")).toBe(""));
+    }
   });
 
   // The PC flow: the app opens with the headset off, and the headset is switched on mid-call.

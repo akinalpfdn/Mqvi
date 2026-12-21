@@ -1252,3 +1252,19 @@ func TestCameraPresenceFollowsOnlyTheCurrentChannelJoin(t *testing.T) {
 		t.Fatal("camera followed a takeover")
 	}
 }
+
+func TestOwnership_ForceDisconnectNamesTheRemovedCall(t *testing.T) {
+	h := newAudienceHarness(t)
+	h.joinAs("member", openCh, appPhone, ws.VoiceIntentJoin, "first")
+	if err := h.svc.AdminDisconnectUser(context.Background(), "admin", "member"); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range h.log.toApp("member", appPhone) {
+		if e.Op == ws.OpVoiceForceDisconnect {
+			if d, ok := e.Data.(ws.VoiceDisconnectData); ok && d.JoinID == "first" {
+				return
+			}
+		}
+	}
+	t.Fatal("no scoped disconnect")
+}

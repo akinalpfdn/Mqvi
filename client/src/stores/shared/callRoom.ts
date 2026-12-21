@@ -31,10 +31,10 @@ export function releaseCallRoom(callId: string): void {
   useVoiceStore.getState()._teardownSession();
 }
 
-async function admission(callId: string, controller: AbortController): Promise<TokenOutcome<Credentials>> {
+async function admission(callId: string, controller: AbortController, signal: AbortSignal): Promise<TokenOutcome<Credentials>> {
   const attempt = new AbortController();
   const cancel = () => attempt.abort();
-  const timeout = setTimeout(cancel, 10_000);
+  signal.addEventListener("abort", cancel, { once: true });
   controller.signal.addEventListener("abort", cancel);
   try {
     const { success, data, httpStatus } = await getCallToken(callId, INSTANCE_ID, attempt.signal);
@@ -45,7 +45,7 @@ async function admission(callId: string, controller: AbortController): Promise<T
   } catch {
     return { failure: "transient" };
   } finally {
-    clearTimeout(timeout);
+    signal.removeEventListener("abort", cancel);
     controller.signal.removeEventListener("abort", cancel);
   }
 }
@@ -59,7 +59,7 @@ export async function refreshCallRoom(callId: string, onFailure: () => void): Pr
   request = controller;
   const stale = () => controller.signal.aborted || currentCallTarget(callId) !== target;
   const credentials = await retryWhileOffline({
-    attempt: () => admission(callId, controller),
+    attempt: (signal) => admission(callId, controller, signal),
     shouldStop: stale,
     deadline: Date.now() + REJOIN_WINDOW_MS,
   });

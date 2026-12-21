@@ -320,6 +320,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
             approved = true
             complete.accept(true)
             try {
+                engine.channelSpeech = null
                 engine.moveKey = null
                 engine.setWatchedScreenShares(emptySet())
                 connectDirect(accepted, result.url, result.token, muted || deafened, deafened, video)

@@ -125,7 +125,7 @@ function settleWithoutRejoin(decision: VoiceDropAction, channelId: string): bool
 function rejoinToken(channelId: string, stillHere: () => boolean) {
   const since = useVoiceStore.getState().markVoiceReconnecting();
   return retryWhileOffline({
-    attempt: () => useVoiceStore.getState().fetchVoiceToken(channelId),
+    attempt: (signal) => useVoiceStore.getState().fetchVoiceToken(channelId, undefined, signal),
     deadline: since + REJOIN_WINDOW_MS,
     shouldStop: () => !stillHere(),
   });

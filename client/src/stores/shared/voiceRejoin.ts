@@ -8,6 +8,8 @@
  *   on the user anyway (`livekitAbsentGrace`, 90 s after the drop began). A refusal is never retried.
  */
 
+import { voiceRequest } from "../../api/voiceTimeout";
+
 export const MAX_REJOIN_ATTEMPTS = 2;
 /** How long a connection must stay up before the rejoins it used are given back. */
 export const REJOIN_STABLE_MS = 60_000;
@@ -72,13 +74,22 @@ function waitOrOnline(ms: number): Promise<void> {
 
 /** Requests a token until it comes, the failure is not a network one, the deadline passes, or the user leaves. */
 export async function retryWhileOffline<T>(opts: {
-  attempt: () => Promise<TokenOutcome<T>>;
+  attempt: (signal: AbortSignal) => Promise<TokenOutcome<T>>;
   deadline: number;
   shouldStop: () => boolean;
 }): Promise<T | null> {
   for (let i = 0; ; i++) {
     if (opts.shouldStop()) return null;
-    const outcome = await opts.attempt();
+    const remaining = opts.deadline - Date.now();
+    if (remaining <= 0) return null;
+    let outcome: TokenOutcome<T>;
+    try {
+      outcome = await voiceRequest(opts.attempt, Math.min(remaining, 10_000));
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "TimeoutError")) throw err;
+      outcome = { failure: "transient" };
+    }
+    if (opts.shouldStop() || Date.now() >= opts.deadline) return null;
     if ("token" in outcome) return outcome.token;
     if (outcome.failure !== "transient") return null;
 

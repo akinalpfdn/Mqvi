@@ -170,6 +170,9 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             } else null
             host.claim(owner)
             try {
+                engine.channelSpeech = if (owner == null && server != null) {
+                    call.getString("activityKey")?.let { ChannelSpeech(server, it) }
+                } else null
                 engine.moveKey = moveKey
                 if (owner == null) engine.connect(url, token, isMuted, isDeafened, e2eePassphrase)
                 else host.connectDirect(owner, url, token, isMuted, isDeafened,

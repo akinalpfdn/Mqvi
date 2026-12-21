@@ -125,7 +125,11 @@ export function watchSilentCapture(mic: WatchedMic): () => void {
       return;
     }
     const sample = stoppedByUs ? "zero" : sampler.sample(capture);
-    const decision = watch.observe(capture.id, sample, Date.now());
+    // Chromium can report "default" for several different physical microphones.
+    const settings = capture.getSettings?.();
+    const id = settings?.deviceId;
+    const input = id === "default" || id === "communications" ? settings?.groupId : id;
+    const decision = watch.observe(capture.id, sample, Date.now(), input);
     if (decision.isSilent) notice.getState().setReconnect(reconnectByHand);
     setSilent(decision.isSilent);
     if (decision.reopen) reopen(capture, stoppedByUs ? "after_failure" : "silent");

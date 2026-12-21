@@ -37,7 +37,7 @@ import { micAfterPermissionChange, useMicHealthReport } from "../../hooks/useMic
 import type { MicTrailEvent } from "../../audio/micHealth";
 import { startShareAudioRun } from "../../utils/shareAudioRun";
 import { useSavedAudioDevices } from "../../hooks/useSavedAudioDevices";
-import { setMicrophoneEnabled } from "../../audio/setMicrophoneEnabled";
+import { cancelMicrophoneOpen, setMicrophoneEnabled } from "../../audio/setMicrophoneEnabled";
 import { useMicTrace } from "../../hooks/useMicTrace";
 import { useSilentCaptureRestart } from "../../hooks/useSilentCaptureRestart";
 import { useRecoverUndecryptableTracks } from "../../hooks/useRecoverUndecryptableTracks";
@@ -117,7 +117,11 @@ function VoiceStateManager() {
     [room, localParticipant]
   );
 
-  usePushToTalk({ setMicEnabled });
+  const pressed = usePushToTalk({ setMicEnabled });
+  const wantsOpenMic = useCallback(() => {
+    const state = useVoiceStore.getState();
+    return !state.isMuted && !state.isServerMuted && (effectiveInputMode(state) === "voice_activity" || pressed.current);
+  }, [pressed]);
 
   // Sync mute/input-mode state -> LiveKit mic enabled.
   // PTT keeps the mic off while idle — usePushToTalk enables it only while the
@@ -125,12 +129,11 @@ function VoiceStateManager() {
   useEffect(() => {
     if (!initialSyncDone.current) return;
 
-    const shouldEnable =
-      inputMode === "push_to_talk" ? false : !isMuted && !isServerMuted;
+    const shouldEnable = wantsOpenMic();
     setMicrophoneEnabled(room, localParticipant, shouldEnable).catch((err: unknown) => {
       console.error("[VoiceStateManager] Failed to toggle microphone:", err);
     });
-  }, [isMuted, isServerMuted, inputMode, room, localParticipant]);
+  }, [isMuted, isServerMuted, inputMode, room, localParticipant, wantsOpenMic]);
 
   // Screen share audio capture (Electron only) — see the effect further down.
   const systemAudioCapture = useSystemAudioCapture();
@@ -493,9 +496,10 @@ function VoiceStateManager() {
       room.off(RoomEvent.Reconnecting, handleReconnecting);
       room.off(RoomEvent.Reconnected, handleReconnected);
       room.off(RoomEvent.ParticipantPermissionsChanged, handleLocalPermissionsChanged);
+      cancelMicrophoneOpen(localParticipant);
       initialSyncDone.current = false;
     };
-  }, [room, localParticipant]);
+  }, [room, localParticipant, wantsOpenMic]);
 
   // Saved speaker and microphone, and back on them when they are plugged in mid-call.
   useSavedAudioDevices(room, localParticipant, inputDevice, outputDevice);
@@ -886,8 +890,3 @@ function VoiceStateManager() {
 }
 
 export default VoiceStateManager;
-
-function wantsOpenMic() {
-  const state = useVoiceStore.getState();
-  return effectiveInputMode(state) === "voice_activity" && !state.isMuted && !state.isServerMuted;
-}

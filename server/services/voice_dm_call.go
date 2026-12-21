@@ -30,7 +30,7 @@ func (s *voiceService) BeginDMCall(callID, caller, receiver string) {
 			// Only target rooms we issued a token for, never an arbitrary WS channel.
 			st := s.states[id]
 			if token := users[id].token; token != nil && token.serverID != "" && (st == nil || st.ChannelID != channel) {
-				go s.removeParticipantForDM(token.serverID, channel, id, s.channelInstances[channel])
+				s.startDMDepartureLocked(token.serverID, channel, id, s.channelInstances[channel])
 			}
 			s.clearPendingJoinLocked(channel, id)
 		}
@@ -39,9 +39,31 @@ func (s *voiceService) BeginDMCall(callID, caller, receiver string) {
 				s.emitToAppLocked(st.ServerID, id, st.OwnerApp, ws.Event{Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: st.ChannelID, JoinID: st.JoinID}})
 			}
 			released := s.removeVoiceStateLocked(st, models.VoiceEndLeft)
-			go s.removeParticipantForDM(st.ServerID, st.ChannelID, id, released)
+			s.startDMDepartureLocked(st.ServerID, st.ChannelID, id, released)
 		}
 	}
+}
+
+type dmDeparture struct{ userID, channelID string }
+
+// A sweep may see the old participant between releasing the voice state and
+// completing the bounded LiveKit removal. Wait outside mu before judging it.
+func (s *voiceService) startDMDepartureLocked(serverID, channelID, userID, instanceID string) {
+	if s.dmDepartures == nil {
+		s.dmDepartures = make(map[dmDeparture]chan struct{})
+	}
+	key := dmDeparture{userID, channelID}
+	done := make(chan struct{})
+	s.dmDepartures[key] = done
+	go func() {
+		s.removeParticipantForDM(serverID, channelID, userID, instanceID)
+		s.mu.Lock()
+		if s.dmDepartures[key] == done {
+			delete(s.dmDepartures, key)
+		}
+		close(done)
+		s.mu.Unlock()
+	}()
 }
 
 func (s *voiceService) removeParticipantForDM(serverID, channelID, userID, instanceID string) {

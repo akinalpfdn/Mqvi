@@ -20,6 +20,7 @@ type Handlers struct {
 	Role              *handlers.RoleHandler
 	Voice             *handlers.VoiceHandler
 	VoiceSession      *handlers.VoiceSessionHandler
+	NativeSpeech      *handlers.NativeSpeechHandler
 	Server            *handlers.ServerHandler
 	Invite            *handlers.InviteHandler
 	Pin               *handlers.PinHandler
@@ -80,6 +81,7 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		Member:            handlers.NewMemberHandler(svcs.Member),
 		Role:              handlers.NewRoleHandler(svcs.Role),
 		Voice:             handlers.NewVoiceHandler(svcs.Voice, urlSigner, limiters.ScreenShare, limiters.ScreenShareStop, limiters.NoiseReduction, limiters.MicHealth),
+		NativeSpeech:      handlers.NewNativeSpeechHandler(svcs.Voice, limiters.SpeechIP),
 		VoiceSession:      handlers.NewVoiceSessionHandler(svcs.Voice, limiters.VoiceSession),
 		Server:            handlers.NewServerHandler(svcs.Server),
 		Discovery:         handlers.NewDiscoveryHandler(svcs.Discovery, svcs.Server, svcs.Report, svcs.ServerReportUpload, svcs.Storage, urlSigner, cfg.Upload.MaxSize, limiters.Discovery, limiters.Report),

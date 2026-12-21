@@ -64,3 +64,13 @@ describe("setMicrophoneEnabled", () => {
     expect(participant.setMicrophoneEnabled).toHaveBeenCalledTimes(1);
   });
 });
+
+it.each(["capture", "fallback"])("keeps the mic closed if PTT is released during %s", async (stage) => {
+  const { room, participant, track } = setup({ published: true, asked: { exact: "usb" }, failures: 1 });
+  const mute = () => setMicrophoneEnabled(room, participant, false);
+  if (stage === "fallback") track.setDeviceId.mockImplementationOnce(async () => { await mute(); return true; });
+  const opening = setMicrophoneEnabled(room, participant, true);
+  if (stage === "capture") await mute();
+  await opening;
+  expect(participant.setMicrophoneEnabled).toHaveBeenLastCalledWith(false);
+});

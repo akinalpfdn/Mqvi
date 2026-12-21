@@ -6,7 +6,7 @@
  * stayed silent, or the share pictureless, until someone left and rejoined.
  *
  * A track our rules still want is subscribed once more per RETRY_WINDOW_MS. Failing again inside the
- * window it is given up, once: a share leaves the watch list, a mic or share audio gets a toast naming
+ * window a mic gets two bounded delayed retries. A share leaves the watch list. A toast names
  * the person. A failure after the window is a new episode and is retried again.
  *
  * This is also the one place EncryptionError reaches the user: an error that acts on no track (a key
@@ -36,7 +36,8 @@ function isWanted(source: Track.Source, identity: string): boolean {
   return false;
 }
 
-type Episode = { retriedAt: number; givenUp: boolean };
+const MIC_DELAYS = [5_000, 20_000];
+type Episode = { retriedAt: number; givenUp: boolean; retries: number; timer?: ReturnType<typeof setTimeout> };
 
 export function useRecoverUndecryptableTracks(room: Room): void {
   useEffect(() => {
@@ -68,9 +69,20 @@ export function useRecoverUndecryptableTracks(room: Room): void {
 
           const episode = episodes.get(pub.trackSid);
           if (!episode || now - episode.retriedAt > RETRY_WINDOW_MS) {
-            episodes.set(pub.trackSid, { retriedAt: now, givenUp: false });
+            clearTimeout(episode?.timer);
+            episodes.set(pub.trackSid, { retriedAt: now, givenUp: false, retries: 0 });
             pub.setSubscribed(true);
             return;
+          }
+          if (pub.source === Track.Source.Microphone && !episode.timer && episode.retries < MIC_DELAYS.length) {
+            const delay = MIC_DELAYS[episode.retries++];
+            episode.timer = setTimeout(() => {
+              episode.timer = undefined;
+              if (room.remoteParticipants.get(participant.identity) !== participant ||
+                  participant.trackPublications.get(pub.trackSid) !== pub ||
+                  pub.isDesired || !isWanted(pub.source, participant.identity)) return;
+              pub.setSubscribed(true);
+            }, delay);
           }
           if (episode.givenUp) return;
           episode.givenUp = true;
@@ -86,6 +98,7 @@ export function useRecoverUndecryptableTracks(room: Room): void {
     room.on(RoomEvent.EncryptionError, handleEncryptionError);
     return () => {
       room.off(RoomEvent.EncryptionError, handleEncryptionError);
+      for (const episode of episodes.values()) clearTimeout(episode.timer);
     };
   }, [room]);
 }

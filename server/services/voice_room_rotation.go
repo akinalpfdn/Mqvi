@@ -54,31 +54,80 @@ func (s *voiceService) removeUnentitledParticipants(participants []roomParticipa
 		serverID   string
 		room       roomRef
 		identities []string
+		dmConflict bool
 	}
 	byChannel := make(map[string]*intrusion)
 	var order []string
 	var kept []roomParticipant
 	for _, p := range participants {
-		if s.mayBeInRoom(p.serverID, p.userID, p.channelID, p.movedIn) {
+		allowed, dmConflict := s.roomAccess(p.serverID, p.userID, p.channelID, p.movedIn)
+		if allowed {
 			kept = append(kept, p)
 			continue
 		}
-		log.Printf("[voice] livekit reconcile: %s is in channel %s's room with no voice state and no connect permission", p.identity, p.channelID)
 		in, ok := byChannel[p.channelID]
 		if !ok {
 			in = &intrusion{serverID: p.serverID, room: p.room}
 			byChannel[p.channelID] = in
 			order = append(order, p.channelID)
 		}
+		in.dmConflict = in.dmConflict || dmConflict
 		in.identities = append(in.identities, p.identity)
 	}
 	acted := make(map[string]bool, len(order))
 	for _, channelID := range order {
 		in := byChannel[channelID]
-		s.rotateRoom(in.serverID, channelID, in.room, in.identities)
+		identities := in.identities
+		if in.dmConflict {
+			identities = s.confirmIntruders(in.serverID, channelID, in.room, identities)
+		}
+		if len(identities) == 0 {
+			continue
+		}
+		s.rotateRoom(in.serverID, channelID, in.room, identities)
 		acted[channelID] = true
 	}
 	return acted, kept
+}
+
+// A DM handoff temporarily looks like a token replay. Check the current
+// roster once for the channel, including any screen-share participant.
+// Failure to confirm leaves the next sweep in charge.
+func (s *voiceService) confirmIntruders(serverID, channelID string, room roomRef, ids []string) []string {
+	var pending []chan struct{}
+	s.mu.RLock()
+	for _, id := range ids {
+		user, _ := SplitParticipantIdentity(id)
+		if done := s.dmDepartures[dmDeparture{user, channelID}]; done != nil {
+			pending = append(pending, done)
+		}
+	}
+	s.mu.RUnlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	for _, done := range pending {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	listing, err := s.listRoom(ctx, serverID, channelID)
+	if err != nil {
+		log.Printf("[voice] cannot confirm channel %s participants: %v", channelID, err)
+		return nil
+	}
+	if listing.room != room {
+		return nil
+	}
+	var confirmed []string
+	for _, id := range ids {
+		user, _ := SplitParticipantIdentity(id)
+		if listing.participantInfo(id) != nil && !s.mayBeInRoom(serverID, user, channelID, listing.movedIn[user]) {
+			confirmed = append(confirmed, id)
+		}
+	}
+	return confirmed
 }
 
 // rotateRoom moves channelID out of room from, where intruders were found.

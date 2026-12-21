@@ -457,6 +457,7 @@ func initRoutes(
 	mux.Handle("POST /api/servers/{serverId}/voice/mic-health", authServer(h.Voice.MicHealth))
 	mux.Handle("GET /api/servers/{serverId}/voice/states", authServer(h.Voice.VoiceStates))
 	// The caller's own call, whatever server it is on — no server membership check needed or wanted.
+	mux.HandleFunc("POST /api/voice/activity", h.NativeSpeech.Report)
 	mux.Handle("POST /api/voice/leave", auth(h.VoiceSession.Leave))
 	mux.Handle("GET /api/voice/self", auth(h.VoiceSession.Self))
 

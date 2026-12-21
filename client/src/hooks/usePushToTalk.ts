@@ -30,7 +30,7 @@ type UsePushToTalkParams = {
   setMicEnabled: (enabled: boolean) => void;
 };
 
-export function usePushToTalk({ setMicEnabled }: UsePushToTalkParams): void {
+export function usePushToTalk({ setMicEnabled }: UsePushToTalkParams) {
   const inputMode = useVoiceStore(effectiveInputMode);
   const pttKey = useVoiceStore((s) => s.pttKey);
   const room = useVoiceStore((s) => s.voiceTarget ?? s.currentVoiceChannelId);
@@ -141,4 +141,6 @@ export function usePushToTalk({ setMicEnabled }: UsePushToTalkParams): void {
       }
     };
   }, [inputMode, pttKey, room, setMicEnabled]);
+
+  return isPressedRef;
 }

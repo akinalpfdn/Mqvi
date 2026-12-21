@@ -116,3 +116,19 @@ describe("retryWhileOffline", () => {
     expect(attempt).toHaveBeenCalledTimes(1);
   });
 });
+
+it("aborts a stalled request at the remaining deadline, even during shared auth", async () => {
+  let aborted = false;
+  const done = vi.fn();
+  const result = retryWhileOffline({
+    attempt: (signal: AbortSignal) => new Promise<TokenOutcome<string>>(() => {
+      signal?.addEventListener("abort", () => { aborted = true; });
+    }),
+    deadline: Date.now() + 700,
+    shouldStop: () => false,
+  }).then(done);
+  await vi.advanceTimersByTimeAsync(700);
+  expect(aborted).toBe(true);
+  expect(done).toHaveBeenCalledWith(null);
+  await result;
+});

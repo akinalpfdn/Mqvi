@@ -161,3 +161,23 @@ describe("SilentCaptureWatch", () => {
     expect(watch.observe("buds", "zero", 3_000).reopen).toBe(true);
   });
 });
+
+it("remembers a gate across captures of the same input but still repairs a different mic", () => {
+  const watch = new SilentCaptureWatch();
+  watch.observe("initial", "zero", 0, "usb");
+  expect(watch.observe("initial", "zero", 1000, "usb").reopen).toBe(true);
+  for (let i = 2; i < 5; ++i) watch.observe("a", "zero", i * 1000, "usb");
+  watch.observe("a", "signal", 5000, "usb");
+  watch.observe("b", "zero", 10000, "usb");
+  expect(watch.observe("b", "zero", 11000, "usb").reopen).toBe(false);
+  watch.observe("c", "zero", 20000, "buds");
+  expect(watch.observe("c", "zero", 21000, "buds").reopen).toBe(true);
+});
+
+it("gives a newly selected mic its own recovery budget", () => {
+  const watch = new SilentCaptureWatch();
+  for (let i = 0; i < 22; ++i) watch.observe("a", "zero", i * 1000, "usb");
+  expect(watch.observe("a", "zero", 22000, "usb").isSilent).toBe(true);
+  expect(watch.observe("b", "zero", 23000, "headset").isSilent).toBe(false);
+  expect(watch.observe("b", "zero", 24000, "headset").reopen).toBe(true);
+});
