@@ -323,6 +323,68 @@ describe("a drop against a server that says whose the call is", () => {
         if (answer?.afk) expect(handleAFKKick).toHaveBeenCalledOnce();
       });
 
+    describe("the network is still waking up", () => {
+      beforeEach(() => { vi.useFakeTimers(); });
+      afterEach(() => { vi.useRealTimers(); });
+
+      async function wake() {
+        render(<VoiceProvider>{null}</VoiceProvider>);
+        await act(async () => {
+          if (h.nativeVoice) h.nativeDropped?.("network");
+          else h.room.onDisconnected?.();
+        });
+        expect(h.getVoiceSelf).toHaveBeenCalledOnce();
+        expect(fetchVoiceToken).not.toHaveBeenCalled();
+      }
+
+      it.each([false, true])("rechecks the same join once before requesting a token (native %s)", async (native) => {
+        h.nativeVoice = native;
+        h.getVoiceSelf.mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"));
+        serverSays({ owner: "this", channel_id: "vc" });
+        await wake();
+        stillInTheCall();
+        await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+        expect(h.getVoiceSelf).toHaveBeenCalledTimes(2);
+        expect(h.getVoiceSelf).toHaveBeenLastCalledWith(expect.any(String), "old");
+        expect(fetchVoiceToken).toHaveBeenCalledOnce();
+        expect(rejoinsSent()).toEqual(["vc"]);
+        stillInTheCall();
+      });
+
+      it.each([[503, 2], [0, 2], [403, 1]])("bounds ownership checks on status %s", async (status, count) => {
+        h.nativeVoice = true;
+        h.getVoiceSelf.mockResolvedValue({ success: false, httpStatus: status });
+        await wake();
+        await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+        expect(h.getVoiceSelf).toHaveBeenCalledTimes(count);
+        expect(h.getVoiceStates).not.toHaveBeenCalled();
+        expect(fetchVoiceToken).not.toHaveBeenCalled();
+        expect(leaveVoiceChannel).toHaveBeenCalledOnce();
+      });
+
+      it("honours an AFK response when the network returns", async () => {
+        h.getVoiceSelf.mockResolvedValueOnce({ success: false, httpStatus: 503 });
+        serverSays({ owner: "none", ended: "removed", afk });
+        await wake();
+        await act(async () => { window.dispatchEvent(new Event("online")); });
+        expect(handleAFKKick).toHaveBeenCalledOnce();
+        expect(fetchVoiceToken).not.toHaveBeenCalled();
+      });
+
+      it("cancels the retry after a fresh join in the same channel", async () => {
+        h.getVoiceSelf.mockResolvedValueOnce({ success: false, httpStatus: 0 });
+        serverSays({ owner: "this", channel_id: "vc" });
+        await wake();
+        await act(async () => {
+          useVoiceStore.setState({ voiceJoinId: "next" });
+          await vi.advanceTimersByTimeAsync(2000);
+        });
+        expect(h.getVoiceSelf).toHaveBeenCalledOnce();
+        expect(fetchVoiceToken).not.toHaveBeenCalled();
+        stillInTheCall();
+      });
+    });
+
     it.each(["refused", "transient"])("does not restart the retry window on %s", async (failure) => {
       serverSays({ owner: "this", channel_id: "vc" });
       fetchVoiceToken.mockResolvedValue({ failure });

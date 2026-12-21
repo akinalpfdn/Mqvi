@@ -5,6 +5,9 @@
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
+import { renderHook } from "@testing-library/react";
+import { useVoice } from "../../hooks/useVoice";
+
 const h = vi.hoisted(() => ({
   native: false,
   connect: vi.fn(async () => true),
@@ -26,7 +29,7 @@ vi.mock("../../api/client", async () => ({
   ensureFreshToken: vi.fn(async () => "access"),
 }));
 vi.mock("../../utils/devicePermissions", () => ({ ensureMicPermission: vi.fn(async () => true) }));
-vi.mock("./p2pCallControl", () => ({ endP2PCallForVoice: h.endP2PCall }));
+vi.mock("./p2pCallControl", () => ({ endP2PCallForVoice: h.endP2PCall, releaseCallReservation: vi.fn() }));
 vi.mock("./voiceLeaveOutbox", () => ({ announceVoiceLeave: h.announceVoiceLeave }));
 vi.mock("../../utils/nativePlugins", async () => ({
   ...(await vi.importActual<typeof import("../../utils/nativePlugins")>("../../utils/nativePlugins")),
@@ -59,7 +62,7 @@ beforeEach(() => {
   h.endP2PCall.mockReset().mockResolvedValue(true);
   h.announceVoiceLeave.mockReset();
   vi.mocked(getVoiceToken).mockClear();
-  disconnectForMove.mockClear();
+  disconnectForMove.mockReset();
   // Fixture: the id is what the store reads.
   useAuthStore.setState({ user: { id: "me" } as User });
   const servers = [{ id: "srv", name: "Server", icon_url: null }] as unknown as ServerListItem[];
@@ -294,4 +297,56 @@ it("uses the latest channel when two clicks arrive during disconnect", async () 
   complete();
   expect(await Promise.all([first, skipped, last])).toEqual(["switched", "abandoned", "switched"]);
   expect(useVoiceStore.getState().currentVoiceChannelId).toBe("d");
+});
+
+describe("a rejected desktop disconnect through the join hook", () => {
+  function start() {
+    let fail!: () => void;
+    disconnectForMove.mockImplementationOnce(() => new Promise<void>((_, reject) => {
+      fail = () => reject(new Error("old room failed to disconnect"));
+    }));
+    const sendVoiceJoin = vi.fn();
+    const sendVoiceLeave = vi.fn();
+    const { result } = renderHook(() => useVoice({ sendVoiceJoin, sendVoiceLeave, sendVoiceStateUpdate: vi.fn() }));
+    return { ...result.current, fail: () => fail(), sendVoiceJoin, sendVoiceLeave };
+  }
+
+  it.each([false, true])("only commits the last queued target (second disconnect fails: %s)", async (again) => {
+    const voice = start();
+    const first = voice.joinVoice("b");
+    await vi.waitFor(() => expect(disconnectForMove).toHaveBeenCalledOnce());
+    const skipped = voice.joinVoice("c");
+    const last = voice.joinVoice("d");
+    if (again) disconnectForMove.mockRejectedValueOnce(new Error("still disconnected"));
+    voice.fail();
+    await Promise.all([first, skipped, last]);
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBe("d");
+    expect(voice.sendVoiceJoin.mock.calls).toEqual([["d", "join"]]);
+    expect(voice.sendVoiceLeave).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the original call when the queued target denies entry", async () => {
+    const voice = start();
+    const first = voice.joinVoice("b");
+    await vi.waitFor(() => expect(disconnectForMove).toHaveBeenCalledOnce());
+    vi.mocked(getVoiceToken).mockResolvedValueOnce({ success: false, httpStatus: 403, error: "denied" } as Awaited<ReturnType<typeof getVoiceToken>>);
+    const last = voice.joinVoice("c");
+    voice.fail();
+    await Promise.all([first, last]);
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-old");
+    expect(voice.sendVoiceLeave).not.toHaveBeenCalled();
+    expect(voice.sendVoiceJoin).not.toHaveBeenCalled();
+  });
+
+  it("does not resurrect a switch after an explicit leave", async () => {
+    const voice = start();
+    const first = voice.joinVoice("b");
+    await vi.waitFor(() => expect(disconnectForMove).toHaveBeenCalledOnce());
+    const last = voice.joinVoice("c");
+    voice.leaveVoice();
+    voice.fail();
+    await Promise.all([first, last]);
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
+    expect(voice.sendVoiceJoin).not.toHaveBeenCalled();
+  });
 });

@@ -451,3 +451,52 @@ func TestRotation_DMDepartureDuringListing(t *testing.T) {
 	s.sweepLiveKitReconciliation()
 	requireRotated(t, s, sfu)
 }
+
+func TestRotation_PendingDMDoesNotBlockSweep(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		other     string
+		rotations int
+	}{{"only departing participant and share", "", 0}, {"another intruder", "kicked", 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			roster := []string{"leaving", "leaving_ss"}
+			if tc.other != "" {
+				roster = append(roster, tc.other)
+			}
+			s, sfu := intruderHarness(t, connectPerms("member", "leaving"), roster...)
+			putInVoice(s, "leaving", "ch1")
+			blocked, release := make(chan struct{}), make(chan struct{})
+			sfu.mu.Lock()
+			sfu.onRemove = func(id string) {
+				if id == "leaving" {
+					close(blocked)
+					<-release
+				}
+			}
+			sfu.mu.Unlock()
+			t.Cleanup(func() {
+				waitFor(t, "DM departure", func() bool { return !s.dmDeparturePending("leaving", "ch1") })
+			})
+			s.BeginDMCall("dm", "leaving", "")
+			select {
+			case <-blocked:
+			case <-time.After(3 * time.Second):
+				close(release)
+				t.Fatal("removal did not start")
+			}
+			swept := make(chan struct{})
+			go func() { s.sweepLiveKitReconciliation(); close(swept) }()
+			select {
+			case <-swept:
+				close(release)
+			case <-time.After(2 * time.Second):
+				close(release)
+				<-swept
+				t.Fatal("reconciliation waited for the pending DM removal")
+			}
+			if got := len(sfu.deletedRooms()); got != tc.rotations {
+				t.Fatalf("unexpected room rotations: %d", got)
+			}
+		})
+	}
+}

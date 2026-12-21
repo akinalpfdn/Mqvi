@@ -28,7 +28,8 @@ type rosterSFU struct {
 	perms      map[string]*livekit.ParticipantPermission
 	joinedAtMs map[string]int64 // identity -> when the session began; zero is long ago
 	updates    []*livekit.UpdateParticipantRequest
-	onUpdate   func() // runs as each permission update arrives
+	onRemove   func(string) // optional barrier before a removal completes
+	onUpdate   func()       // runs as each permission update arrives
 	removed    []string
 	deleted    []string
 	calls      []string // "Method room", in order
@@ -66,7 +67,11 @@ func newRosterSFU(t *testing.T, roster ...string) *rosterSFU {
 			sfu.record(t, r, "RemoveParticipant", req)
 			sfu.mu.Lock()
 			sfu.removed = append(sfu.removed, req.GetIdentity())
+			onRemove := sfu.onRemove
 			sfu.mu.Unlock()
+			if onRemove != nil {
+				onRemove(req.GetIdentity())
+			}
 			msg = &livekit.RemoveParticipantResponse{}
 		case strings.HasSuffix(r.URL.Path, "/CreateRoom"):
 			req := &livekit.CreateRoomRequest{}

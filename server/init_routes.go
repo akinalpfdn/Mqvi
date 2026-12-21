@@ -456,8 +456,9 @@ func initRoutes(
 	mux.Handle("POST /api/servers/{serverId}/voice/noise-reduction-failure", authServer(h.Voice.NoiseReductionFailure))
 	mux.Handle("POST /api/servers/{serverId}/voice/mic-health", authServer(h.Voice.MicHealth))
 	mux.Handle("GET /api/servers/{serverId}/voice/states", authServer(h.Voice.VoiceStates))
-	// The caller's own call, whatever server it is on — no server membership check needed or wanted.
+	// No login session required. Only the current join's activity key can refresh AFK activity.
 	mux.HandleFunc("POST /api/voice/activity", h.NativeSpeech.Report)
+	// The caller's own call, whatever server it is on — no server membership check needed or wanted.
 	mux.Handle("POST /api/voice/leave", auth(h.VoiceSession.Leave))
 	mux.Handle("GET /api/voice/self", auth(h.VoiceSession.Self))
 

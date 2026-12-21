@@ -10,6 +10,8 @@
  * so by the time a removal reaches the client it already says where the user is now.
  */
 import { getVoiceStates, getVoiceSelf } from "../../api/voice";
+import { isTransientStatus } from "../../api/client";
+import { waitOrOnline } from "./voiceRejoin";
 import { INSTANCE_ID } from "../../utils/deviceId";
 import type { VoiceMoveTarget } from "./voiceMove";
 import type { VoiceSelf } from "../../types";
@@ -54,7 +56,7 @@ export type VoiceDropAction =
 
 /**
  * decideAfterVoiceDrop for a server that says whose a call is: it asks after every drop, as reconnecting
- * blindly cut off another device that took the call. Without the capability or an answer, as before.
+ * blindly cut off another device that took the call. Only normal recovery can fall back on a roster.
  */
 export async function decideAfterVoiceDropOwned(params: {
   ownership: boolean;
@@ -66,6 +68,8 @@ export async function decideAfterVoiceDropOwned(params: {
   /** The server acknowledged the call's join; until it has, it knows nothing of the call to answer. */
   joinAcked: boolean;
   removedBySFU: boolean;
+  /** After the normal window, retry a transient lookup only while this join still owns recovery. */
+  retryOwnership?: () => boolean;
 }): Promise<VoiceDropAction> {
   const { ownership, channelId, removedBySFU } = params;
   // The join is re-sent with the rejoin, and the server decides it then.
@@ -75,15 +79,25 @@ export async function decideAfterVoiceDropOwned(params: {
   });
   if (!ownership) return legacy();
 
-  let res;
-  try {
-    res = await getVoiceSelf(INSTANCE_ID, params.joinId);
-  } catch {
-    return legacy();
+  for (let attempt = 0; ; attempt++) {
+    let transient: boolean;
+    try {
+      const res = await getVoiceSelf(INSTANCE_ID, params.joinId);
+      if (res.success && res.data) {
+        return actionFromSelf(res.data, channelId, removedBySFU ? "drop" : "rejoin");
+      }
+      transient = !res.success && isTransientStatus(res.httpStatus);
+    } catch (err) {
+      transient = err instanceof DOMException && err.name === "TimeoutError";
+    }
+    if (!params.retryOwnership) return legacy();
+    // A channel roster cannot confirm which device owns a call. Without
+    // confirmation the expired window will issue no token.
+    if (!transient || attempt > 0 || !params.joinId) return { action: "rejoin" };
+    if (!params.retryOwnership()) return { action: "stay" };
+    await waitOrOnline(2_000);
+    if (!params.retryOwnership()) return { action: "stay" };
   }
-  if (!res.success || !res.data) return legacy();
-
-  return actionFromSelf(res.data, channelId, removedBySFU ? "drop" : "rejoin");
 }
 
 /** unknownEnd is what to do when the user is not in voice and the server cannot say why. */

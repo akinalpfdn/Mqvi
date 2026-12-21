@@ -60,7 +60,7 @@ export type TokenOutcome<T> =
   | { failure: "refused" };
 
 /** Waits ms, or until the network comes back. */
-function waitOrOnline(ms: number): Promise<void> {
+export function waitOrOnline(ms: number): Promise<void> {
   return new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer);

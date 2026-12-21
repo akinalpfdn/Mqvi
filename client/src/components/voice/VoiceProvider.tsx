@@ -128,12 +128,13 @@ function prepareRejoinToken(channelId: string, stillHere: () => boolean) {
   const pending = Date.now() < deadline
     ? retryWhileOffline({ attempt, deadline, shouldStop: () => !stillHere() })
     : null;
-  return async (decision: VoiceDropAction) => {
+  const getToken = async (decision: VoiceDropAction) => {
     if (pending) return pending;
     if (decision.action !== "rejoin" || !decision.confirmed || !stillHere() || !useVoiceStore.getState().voiceJoinId) return null;
     const result = await voiceRequest(attempt).catch(() => null);
     return result && "token" in result ? result.token : null;
   };
+  return { getToken, retryOwnership: pending ? undefined : stillHere };
 }
 
 type VoiceProviderProps = {
@@ -311,9 +312,10 @@ function VoiceProvider({ children }: VoiceProviderProps) {
           const stillHere = () => stillInJoin(channelToRejoin, voiceJoinId);
 
           // Fetched while the server is asked whose the call is; used only if it is still this app's.
-          const getToken = prepareRejoinToken(channelToRejoin, stillHere);
+          const { getToken, retryOwnership } = prepareRejoinToken(channelToRejoin, stillHere);
           // A removal is not a network drop: ask the server before rejoining what we were removed from.
           void decideAfterVoiceDropOwned({
+            retryOwnership,
             ownership: serverVoiceOwnership,
             serverId: currentVoiceServerId,
             userId: useAuthStore.getState().user?.id ?? null,
@@ -382,9 +384,10 @@ function VoiceProvider({ children }: VoiceProviderProps) {
         const stillHere = () => stillInJoin(channelToRejoin, voiceJoinId);
 
         // The native SDK does not say why it dropped, so always ask the server: a removal must not
-        // be rejoined (see decideAfterVoiceDrop). The token is fetched meanwhile.
-        const getToken = prepareRejoinToken(channelToRejoin, stillHere);
+        // be rejoined (see decideAfterVoiceDrop).
+        const { getToken, retryOwnership } = prepareRejoinToken(channelToRejoin, stillHere);
         decideAfterVoiceDropOwned({
+          retryOwnership,
           ownership: serverVoiceOwnership,
           serverId: currentVoiceServerId,
           userId: useAuthStore.getState().user?.id ?? null,
