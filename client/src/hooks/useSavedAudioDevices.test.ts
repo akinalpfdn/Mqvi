@@ -507,6 +507,27 @@ describe("useSavedAudioDevices — microphone", () => {
     expect(capturedMic(track)).toBe("headset-mic");
   });
 
+  it("does not keep reopening a working default when the listed and captured groups disagree", async () => {
+    // Model a persistent mismatch without assuming a specific Windows driver.
+    devices = [...BUILTIN, ...HEADSET];
+    makeDefaultMic("alias");
+    const room = connectedRoom();
+    const track = publishMic(room, "builtin-mic", "default");
+    getUserMedia.mockImplementation(({ audio }: { audio: MediaTrackConstraints }) =>
+      Promise.resolve({ getTracks: () => [fakeMic("builtin-mic", audio, "default")] }));
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", ""));
+    await waitFor(() => expect(micRequests().length).toBeGreaterThan(0));
+    for (let i = 0; i < 5; i++) plugIn();
+    await settle();
+    expect(micRequests()).toHaveLength(1);
+    expect(capturedMic(track)).toBe("builtin-mic");
+
+    getUserMedia.mockImplementation(grantMic);
+    makeDefaultMic("headset-mic");
+    await waitFor(() => expect(capturedMic(track)).toBe("headset-mic"));
+    expect(micRequests()).toHaveLength(2);
+  });
+
   // Each restart of the mic is heard; a headset's arrival fires devicechange several times.
   it("should move the mic once for a burst of device changes", async () => {
     const room = connectedRoom();

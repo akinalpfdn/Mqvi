@@ -43,9 +43,10 @@ export async function leaveVoiceSession(channelId: string, instanceId: string, l
  * The user's own call, and whether it is this app's — asked after a drop to decide what to do. joinId
  * names the call this app holds: one another device took over is answered as that device's.
  */
-export async function getVoiceSelf(instanceId: string, joinId: string | null) {
+export async function getVoiceSelf(instanceId: string, joinId: string | null, remainingMs = 10_000) {
   const join = joinId ? `&join_id=${encodeURIComponent(joinId)}` : "";
-  return voiceRequest((signal) => apiClient<VoiceSelf>(`/voice/self?instance_id=${encodeURIComponent(instanceId)}${join}`, { signal }));
+  return voiceRequest((signal) => apiClient<VoiceSelf>(`/voice/self?instance_id=${encodeURIComponent(instanceId)}${join}`, { signal }),
+    Math.min(remainingMs, 10_000));
 }
 
 /**

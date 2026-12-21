@@ -356,13 +356,14 @@ describe("a drop against a server that says whose the call is", () => {
     expect(rejoinsSent()).toEqual([]);
   });
 
-  it.each([false, true])("checks a slow token against a fresh answer (lookup lost %s)", async (lost) => {
+  it.each([false, true])("keeps a slow token until a fresh answer arrives (lookup lost %s)", async (lost) => {
     vi.useFakeTimers();
     try {
       useVoiceStore.setState({ voiceJoinId: "old" });
       h.getVoiceSelf.mockResolvedValueOnce({ success: true, data: { owner: "none" } });
-      if (lost) h.getVoiceSelf.mockResolvedValue({ success: false, httpStatus: 503 });
-      else serverSays({ owner: "none" });
+      if (lost) h.getVoiceSelf.mockResolvedValueOnce({ success: false, httpStatus: 503 })
+        .mockResolvedValueOnce({ success: false, httpStatus: 429 });
+      serverSays({ owner: "none" });
       fetchVoiceToken.mockImplementationOnce(() => new Promise((resolve) => {
         setTimeout(() => resolve({ token: { token: "late", url: "wss://lk" } }), 2_100);
       }));
@@ -371,9 +372,62 @@ describe("a drop against a server that says whose the call is", () => {
         h.room.onDisconnected?.();
         await vi.advanceTimersByTimeAsync(4_200);
       });
-      expect(rejoinsSent()).toEqual(lost ? [] : ["vc"]);
-      expect(leaveVoiceChannel).toHaveBeenCalledTimes(lost ? 1 : 0);
+      stillInTheCall();
+      if (lost) {
+        expect(rejoinsSent()).toEqual([]);
+        await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+      }
+      expect(rejoinsSent()).toEqual(["vc"]);
+      expect(fetchVoiceToken).toHaveBeenCalledOnce();
+      expect(leavesSent()).toEqual([]);
+      stillInTheCall();
     } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["same", "other", "afk", "new join", "expired", "denied"])(
+    "rechecks ownership after transient failures without losing a recovered token (%s)", async (result) => {
+      vi.useFakeTimers();
+      try {
+        h.nativeVoice = result === "same";
+        useVoiceStore.setState({ voiceJoinId: "old",
+          voiceReconnectingSince: result === "expired" ? Date.now() - 84_000 : null });
+        fetchVoiceToken.mockResolvedValueOnce({ failure: "transient" });
+        h.getVoiceSelf.mockResolvedValueOnce({ success: true, data: { owner: "this", channel_id: "vc" } })
+          .mockResolvedValueOnce({ success: false, httpStatus: 0 })
+          .mockRejectedValueOnce(new DOMException("timeout", "TimeoutError"));
+        if (result === "denied") h.getVoiceSelf.mockResolvedValue({ success: false, httpStatus: 403 });
+        else if (result === "expired") h.getVoiceSelf.mockResolvedValue({ success: false, httpStatus: 503 });
+        else if (result === "afk") serverSays({ owner: "none", ended: "removed", afk });
+        else serverSays({ owner: result === "other" ? "other" : "this", channel_id: "vc" });
+        render(<VoiceProvider>{null}</VoiceProvider>);
+        await act(async () => {
+          if (h.nativeVoice) h.nativeDropped?.("network"); else h.room.onDisconnected?.();
+          await vi.advanceTimersByTimeAsync(4_100);
+        });
+        stillInTheCall();
+        expect(rejoinsSent()).toEqual([]);
+        await act(async () => {
+          if (result === "new join") useVoiceStore.setState({ voiceJoinId: "next" });
+          await vi.advanceTimersByTimeAsync(8_000);
+        });
+        expect(fetchVoiceToken).toHaveBeenCalledTimes(2);
+        expect(rejoinsSent()).toEqual(result === "same" ? ["vc"] : []);
+        if (result === "other") expect(useVoiceStore.getState().wasReplaced).toBe(true);
+        if (result === "afk") expect(handleAFKKick).toHaveBeenCalledWith("Lobby", "Community");
+        if (result === "expired" || result === "denied") expect(leaveVoiceChannel).toHaveBeenCalledOnce();
+        else expect(leavesSent()).toEqual([]);
+        if (result === "new join") expect(h.getVoiceSelf).toHaveBeenCalledTimes(3);
+      } finally { vi.useRealTimers(); }
+    }
+  );
+
+  it("does not use a fast token after an explicit ownership denial", async () => {
+    useVoiceStore.setState({ voiceJoinId: "old" });
+    h.getVoiceSelf.mockResolvedValue({ success: false, httpStatus: 403 });
+    render(<VoiceProvider>{null}</VoiceProvider>);
+    await act(async () => { h.room.onDisconnected?.(); });
+    expect(handleForceDisconnect).toHaveBeenCalledOnce();
+    expect(rejoinsSent()).toEqual([]);
   });
 
   it("discards credentials obtained after another device took over during backoff", async () => {

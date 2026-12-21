@@ -121,6 +121,7 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
     const selected = previousInput.current !== inputDevice;
     previousInput.current = inputDevice;
     let cancelled = false;
+    let appliedAlias: { device: MediaDeviceInfo; capture: MediaStreamTrack } | undefined;
 
     /** Returns whether it restarted the mic (or re-aimed a muted one). */
     async function applyInputDevice(recover = false): Promise<boolean> {
@@ -138,12 +139,20 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
         if (status === "missing") wanted = "default";
       }
       const exact = listsMic(devices, wanted);
+      const alias = followsOS(wanted) ? devices.find((d) => d.kind === "audioinput" && d.deviceId === wanted) : undefined;
       const track = localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
       if (track) {
-        const onWanted = await capturesDevice(rawCaptureTrack(track)?.getSettings() ?? {}, wanted, listed);
+        const capture = rawCaptureTrack(track);
+        const onWanted = await capturesDevice(capture?.getSettings() ?? {}, wanted, listed);
         const asked = unwrapDeviceId(track.constraints.deviceId);
         micTrace("input_check", { wanted, onWanted, asked });
-        if (onWanted && asked === wanted && rawCaptureTrack(track)?.readyState !== "ended") return false;
+        // An exact OS default can still report a different group. Don't let our own
+        // Restarted event or identical device lists repeatedly stop that live capture.
+        if (asked === wanted && capture?.readyState === "live" && appliedAlias?.capture === capture &&
+            alias?.deviceId === appliedAlias.device.deviceId && alias.groupId === appliedAlias.device.groupId &&
+            alias.label === appliedAlias.device.label) return false;
+        appliedAlias = undefined;
+        if (onWanted && asked === wanted && capture?.readyState !== "ended") return false;
       }
       // The first capture may have fallen back during enumeration.
       if (cancelled || failedMic(room) === target || room.state !== ConnectionState.Connected) return false;
@@ -151,7 +160,11 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
         // Exact: asked as a preference, Chrome opened the OS default every time, whichever mic was
         // chosen (measured on macOS/Electron, 2026-12-05). A muted mic takes it on its next unmute.
         micTrace("input_switch", { wanted, exact, hasTrack: !!track });
-        await room.switchActiveDevice("audioinput", wanted, exact);
+        const switched = await room.switchActiveDevice("audioinput", wanted, exact);
+        if (switched && exact && alias && track && !track.isMuted) {
+          const capture = rawCaptureTrack(track);
+          if (capture?.readyState === "live") appliedAlias = { device: alias, capture };
+        }
         micTrace("input_switched", { wanted });
       } catch (err) {
         micTrace("input_switch_error", { wanted, name: (err as Error)?.name, message: (err as Error)?.message });

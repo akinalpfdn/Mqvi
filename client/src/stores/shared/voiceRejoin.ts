@@ -17,6 +17,10 @@ export const REJOIN_STABLE_MS = 60_000;
 export const REJOIN_WINDOW_MS = 90_000;
 const RETRY_DELAYS_MS = [2_000, 4_000, 8_000];
 
+export function voiceRetryDelay(attempt: number): number {
+  return RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+}
+
 export class RejoinBudget {
   private used = 0;
   private rotationUsed = false;
@@ -112,6 +116,6 @@ export async function retryWhileOffline<T>(opts: {
 
     const left = opts.deadline - Date.now();
     if (left <= 0) return null;
-    await waitOrOnline(Math.min(RETRY_DELAYS_MS[Math.min(i, RETRY_DELAYS_MS.length - 1)], left));
+    await waitOrOnline(Math.min(voiceRetryDelay(i), left));
   }
 }

@@ -11,7 +11,7 @@
  */
 import { getVoiceStates, getVoiceSelf } from "../../api/voice";
 import { isTransientStatus } from "../../api/client";
-import { waitOrOnline } from "./voiceRejoin";
+import { voiceRetryDelay, waitOrOnline } from "./voiceRejoin";
 import { INSTANCE_ID } from "../../utils/deviceId";
 import type { VoiceMoveTarget } from "./voiceMove";
 import type { VoiceSelf } from "../../types";
@@ -68,8 +68,10 @@ export async function decideAfterVoiceDropOwned(params: {
   /** The server acknowledged the call's join; until it has, it knows nothing of the call to answer. */
   joinAcked: boolean;
   removedBySFU: boolean;
-  /** After the normal window, retry a transient lookup only while this join still owns recovery. */
+  /** Retry a transient lookup only while this join still owns recovery. */
   retryOwnership?: () => boolean;
+  /** A token awaiting confirmation can use the rest of its original window. */
+  retryUntil?: number;
 }): Promise<VoiceDropAction> {
   const { ownership, channelId, removedBySFU } = params;
   // The join is re-sent with the rejoin, and the server decides it then.
@@ -80,22 +82,28 @@ export async function decideAfterVoiceDropOwned(params: {
   if (!ownership) return legacy();
 
   for (let attempt = 0; ; attempt++) {
+    const remaining = params.retryUntil === undefined ? undefined : params.retryUntil - Date.now();
+    if (remaining !== undefined && remaining <= 0) return { action: "rejoin" };
     let transient: boolean;
     try {
-      const res = await getVoiceSelf(INSTANCE_ID, params.joinId);
+      const res = remaining === undefined
+        ? await getVoiceSelf(INSTANCE_ID, params.joinId)
+        : await getVoiceSelf(INSTANCE_ID, params.joinId, remaining);
       if (res.success && res.data) {
         return actionFromSelf(res.data, channelId, removedBySFU ? "drop" : "rejoin");
       }
+      if (!params.retryOwnership && (res.httpStatus === 401 || res.httpStatus === 403)) return { action: "drop" };
       transient = !res.success && isTransientStatus(res.httpStatus);
     } catch (err) {
       transient = err instanceof DOMException && err.name === "TimeoutError";
     }
     if (!params.retryOwnership) return legacy();
-    // A channel roster cannot confirm which device owns a call. Without
-    // confirmation the expired window will issue no token.
-    if (!transient || attempt > 0 || !params.joinId) return { action: "rejoin" };
+    // Without a pending token (late wake or refusal) only retry once.
+    if (!transient || !params.joinId || (params.retryUntil === undefined && attempt > 0)) return { action: "rejoin" };
     if (!params.retryOwnership()) return { action: "stay" };
-    await waitOrOnline(2_000);
+    const left = params.retryUntil === undefined ? Infinity : params.retryUntil - Date.now();
+    if (left <= 0) return { action: "rejoin" };
+    await waitOrOnline(Math.min(voiceRetryDelay(attempt), left));
     if (!params.retryOwnership()) return { action: "stay" };
   }
 }

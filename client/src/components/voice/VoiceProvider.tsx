@@ -137,8 +137,9 @@ async function recoverChannel(channelId: string, stillHere: () => boolean, remov
     if ("failure" in result && result.failure === "refused") refused = true;
     return result;
   };
-  const decide = (retry: boolean) => decideAfterVoiceDropOwned({
+  const decide = (retry: boolean, retryUntil?: number) => decideAfterVoiceDropOwned({
     retryOwnership: retry ? stillHere : undefined,
+    retryUntil,
     ownership, serverId: voice.currentVoiceServerId, userId: useAuthStore.getState().user?.id ?? null,
     channelId, joinId, joinAcked, removedBySFU,
   });
@@ -156,7 +157,7 @@ async function recoverChannel(channelId: string, stillHere: () => boolean, remov
     if (!stillHere()) return "settled";
     if (!ownership || !joinAcked || !joinId) return token;
     if (token && Date.now() < deadline && attempts === 1 && Date.now() - started < 2_000) return token;
-    decision = await decide(true);
+    decision = await decide(true, token && Date.now() < deadline ? deadline : undefined);
     if (!stillHere() || settleWithoutRejoin(decision, channelId)) return "settled";
     if (refused) return null;
     // A permitted ordinary drop can survive a restart during backoff. Once the
