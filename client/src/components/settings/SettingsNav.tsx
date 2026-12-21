@@ -218,7 +218,7 @@ function SettingsNav({ account, drawerOpen = false, onNavigate, standalone = fal
 
       {/* App Version — desktop only */}
       {!isMobile && (
-        <p className="settings-nav-version">mqvi v2.28.2</p>
+        <p className="settings-nav-version">mqvi v3.0.0</p>
       )}
     </nav>
     <ConnectionsModal isOpen={showConnections} onClose={() => setShowConnections(false)} />
