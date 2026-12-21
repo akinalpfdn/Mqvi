@@ -80,6 +80,7 @@ type P2PCallService struct {
 	ringChecks    map[*ringAuthorization]struct{} // in-flight notification checks under mu
 	rooms         CallRooms
 	roomDeletes   chan callRoom
+	roomSweepWake chan struct{}
 	sessions      CallSessionReader
 	voice         DMCallVoice
 	friendChecker FriendChecker
@@ -172,6 +173,7 @@ func NewP2PCallService(
 		actions:       actions,
 		rooms:         rooms,
 		roomDeletes:   make(chan callRoom, roomDeleteQueueSize),
+		roomSweepWake: make(chan struct{}, 1),
 		sessions:      sessions,
 		voice:         voice,
 		friendChecker: friendChecker,

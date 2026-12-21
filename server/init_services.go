@@ -170,19 +170,11 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		repos.Channel, repos.LiveKit, repos.LiveKit, channelPermService, hub, hub, channelPermService, hub, repos.Server, encryptionKey, urlSigner,
 		repos.Server, repos.LiveKit, services.WithExplicitPlatformRooms(),
 	)
-	// Provision channel rooms before the operator disables automatic creation.
-	// Long-lived DM grants stay unavailable until the entire fleet is ready.
-	var callRooms services.CallRooms
-	if cfg.LiveKit.ExplicitRooms {
-		callRooms = services.NewCallRooms(repos.LiveKit, encryptionKey)
-	} else {
-		const warning = "DM calls disabled: MQVI_LIVEKIT_EXPLICIT_ROOMS is false. Verify room.auto_create=false on all platform instances before enabling."
-		log.Printf("[main] WARN %s", warning)
+	callRooms, ringActions, mediaErr := initCallMedia(repos, cfg.CallGraceWindow, encryptionKey)
+	if mediaErr != nil {
+		const warning = "DM and group calls disabled: no usable platform LiveKit configuration"
+		log.Printf("[main] WARN %s: %v", warning, mediaErr)
 		appLogService.Log(models.LogLevelWarn, models.LogCategoryLiveKit, nil, nil, warning, nil)
-	}
-	var ringActions *services.RingActions
-	if callRooms != nil && cfg.CallGraceWindow > 0 {
-		ringActions = services.NewRingActions(repos.PushToken, repos.Session)
 	}
 	p2pCallService := services.NewP2PCallService(
 		repos.Friendship, repos.User, hub, urlSigner, cfg.CallGraceWindow,
@@ -485,4 +477,18 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	}
 
 	return svcs, limiters, metricsCollector
+}
+
+func initCallMedia(repos *Repositories, grace time.Duration, encryptionKey []byte) (services.CallRooms, *services.RingActions, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	rooms, err := services.NewCallRooms(ctx, repos.LiveKit, encryptionKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	var actions *services.RingActions
+	if grace > 0 {
+		actions = services.NewRingActions(repos.PushToken, repos.Session)
+	}
+	return rooms, actions, nil
 }

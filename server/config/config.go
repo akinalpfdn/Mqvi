@@ -149,11 +149,9 @@ type JWTConfig struct {
 }
 
 type LiveKitConfig struct {
-	// Confirm only after every platform SFU runs with room.auto_create=false.
-	ExplicitRooms bool
-	URL           string
-	APIKey        string
-	APISecret     string
+	URL       string
+	APIKey    string
+	APISecret string
 }
 
 type UploadConfig struct {
@@ -282,11 +280,6 @@ func Load() (*Config, error) {
 	fileRateIP, err := strconv.Atoi(getEnv("MQVI_FILE_RATE_IP_PER_MIN", "2000"))
 	if err != nil {
 		return nil, fmt.Errorf("invalid MQVI_FILE_RATE_IP_PER_MIN: %w", err)
-	}
-
-	explicitRooms, err := strconv.ParseBool(getEnv("MQVI_LIVEKIT_EXPLICIT_ROOMS", "false"))
-	if err != nil {
-		return nil, fmt.Errorf("invalid MQVI_LIVEKIT_EXPLICIT_ROOMS: %w", err)
 	}
 
 	avEnabled, err := strconv.ParseBool(getEnv("MQVI_ANTIVIRUS_ENABLED", "true"))
@@ -422,10 +415,9 @@ func Load() (*Config, error) {
 			FileTokenExpiry:    fileExpiry,
 		},
 		LiveKit: LiveKitConfig{
-			ExplicitRooms: explicitRooms,
-			URL:           getEnv("LIVEKIT_URL", "ws://localhost:7880"),
-			APIKey:        getEnv("LIVEKIT_API_KEY", ""),
-			APISecret:     getEnv("LIVEKIT_API_SECRET", ""),
+			URL:       getEnv("LIVEKIT_URL", "ws://localhost:7880"),
+			APIKey:    getEnv("LIVEKIT_API_KEY", ""),
+			APISecret: getEnv("LIVEKIT_API_SECRET", ""),
 		},
 		Upload: UploadConfig{
 			Dir:                 getEnv("UPLOAD_DIR", "./data/uploads"),

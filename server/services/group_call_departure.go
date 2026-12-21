@@ -110,7 +110,19 @@ func (g *GroupCalls) CheckGroupParticipant(id, user string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := g.byRoom[id]
-	if c == nil || c.peers[user] != nil {
+	if c == nil {
+		// Both call types use dmcall_<uuid>. An old grant can recreate a
+		// retired room on an auto-creating SFU. Never delete on a webhook
+		// alone: the sweep checks the platform and current owners again.
+		if s.activeCalls[id] == nil {
+			select {
+			case s.roomSweepWake <- struct{}{}:
+			default:
+			}
+		}
+		return
+	}
+	if c.peers[user] != nil {
 		return
 	}
 	d := c.departures[user]

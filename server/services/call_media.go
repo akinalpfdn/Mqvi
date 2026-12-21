@@ -266,7 +266,7 @@ func (s *P2PCallService) closeCallRoom(ctx context.Context, room callRoom) {
 	}
 }
 
-// The single backend owning the platform fleet also owns all DM calls. A
+// The single backend owning the platform fleet owns both DM and group calls. A
 // process restart loses that registry. The sweep also covers failed deletes
 // and CreateRoom requests whose outcome was unknown at hangup.
 func (s *P2PCallService) RunCallRoomSweep(ctx context.Context) {
@@ -280,13 +280,23 @@ func (s *P2PCallService) RunCallRoomSweep(ctx context.Context) {
 	defer workers.Wait()
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	s.sweepCallRooms(ctx)
+	var early <-chan time.Time
 	for {
-		s.sweepCallRooms(ctx)
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.roomSweepWake:
+			// Coalesce late joins without delaying the periodic fallback.
+			if early == nil {
+				early = time.After(time.Second)
+			}
+			continue
+		case <-early:
 		case <-ticker.C:
 		}
+		early = nil
+		s.sweepCallRooms(ctx)
 	}
 }
 

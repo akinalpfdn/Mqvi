@@ -1,3 +1,18 @@
+# Capacitor reads plugin and nested permission annotations at runtime.
+# In the 2.0.0 release R8 reduced the permission lookup to an unconditional throw.
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault
+-keep @interface com.getcapacitor.annotation.** { *; }
+-keep @interface com.getcapacitor.PluginMethod { *; }
+-keep class com.getcapacitor.PluginHandle { *; }
+-keep class com.getcapacitor.Plugin {
+    public *** getPermissionState(...);
+    public *** getPermissionStates(...);
+}
+-keep class com.getcapacitor.Bridge {
+    protected *** getPermissionStates(...);
+}
+-keep enum com.getcapacitor.PermissionState { *; }
+
 # Add project specific ProGuard rules here.
 # You can control the set of applied configuration files using the
 # proguardFiles setting in build.gradle.

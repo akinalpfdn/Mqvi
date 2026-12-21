@@ -215,7 +215,7 @@ func TestGroupCallLateWebhookAfterRejoin(t *testing.T) {
 		case <-time.After(2 * time.Second):
 		}
 	}
-	f.calls.rooms = NewCallRooms(localCallFleet{callFleet{store}, inst}, voice.encryptionKey)
+	f.calls.rooms = mustCallRooms(t, localCallFleet{callFleet{store}, inst}, voice.encryptionKey)
 	d := f.byID[id].departures["b"]
 	f.CheckGroupParticipant(b.RoomID, "b")
 	waitForRemoval(t, start)
@@ -252,7 +252,7 @@ func TestGroupCallWebhookDetectsReturnWithoutJoin(t *testing.T) {
 	voice, store := bindingHarness(t)
 	inst := store.instance("west")
 	inst.URL = sfu.srv.URL
-	f.calls.rooms = NewCallRooms(localCallFleet{callFleet{store}, inst}, voice.encryptionKey)
+	f.calls.rooms = mustCallRooms(t, localCallFleet{callFleet{store}, inst}, voice.encryptionKey)
 	f.do(t, "b", "leave", id)
 	f.waitDeparture(t, id, "b")
 	if got := sfu.removedIDs(); !slices.Equal(got, []string{"b"}) {

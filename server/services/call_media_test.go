@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/akinalp/mqvi/models"
@@ -71,7 +72,11 @@ func (r *testCallRooms) delete(_ context.Context, room callRoom) error {
 	}
 	return nil
 }
-func (r *testCallRooms) list(context.Context) ([]callRoom, error) { return r.listed, nil }
+func (r *testCallRooms) list(context.Context) ([]callRoom, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.listed, nil
+}
 
 type testCallSessions map[string]string
 
@@ -325,6 +330,51 @@ func TestCallMediaSweep(t *testing.T) {
 	}
 }
 
+func TestCallMediaRecreatedRoom(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		rooms := &testCallRooms{}
+		s := NewP2PCallService(nil, nil, nil, nil, 0, rooms, nil, nil, nil)
+		g := NewGroupCalls(nil, s, nil, nil)
+		dm, group, retired := uuid.NewString(), uuid.NewString(), uuid.NewString()
+		s.activeCalls[dm] = &models.P2PCall{Status: models.P2PCallStatusActive, MediaInstanceID: "west"}
+		g.byRoom[group] = &groupCall{instance: "west", peers: map[string]*groupPeer{"user": {}}}
+		go s.RunCallRoomSweep(ctx)
+		synctest.Wait() // Startup sweep saw an empty fleet.
+		orphan := callRoom{"west", callRoomNameFor(retired)}
+		rooms.mu.Lock()
+		rooms.listed = []callRoom{orphan, {"west", callRoomNameFor(dm)}, {"west", callRoomNameFor(group)}, {"west", "server:channel"}}
+		rooms.mu.Unlock()
+		checkDeletes := func(want int) {
+			t.Helper()
+			synctest.Wait()
+			rooms.mu.Lock()
+			defer rooms.mu.Unlock()
+			if len(rooms.deleted) != want {
+				t.Fatalf("want %d orphan deletions, got %v", want, rooms.deleted)
+			}
+			for _, room := range rooms.deleted {
+				if room != orphan {
+					t.Fatalf("deleted live or foreign room: %v", room)
+				}
+			}
+		}
+		g.CheckGroupParticipant(dm, "user")
+		g.CheckGroupParticipant(group, "user")
+		time.Sleep(2 * time.Second)
+		checkDeletes(0)
+		for range 10 {
+			g.CheckGroupParticipant(retired, "user")
+		}
+		time.Sleep(3 * time.Second)
+		checkDeletes(1)
+		// Simulate another replay with no webhook at all.
+		time.Sleep(26 * time.Second)
+		checkDeletes(2)
+	})
+}
+
 func TestCallMediaAcceptEndRace(t *testing.T) {
 	for range 24 {
 		s, r := mediaFixture()
@@ -367,9 +417,18 @@ func (f callFleet) ListPlatformInstances(context.Context) ([]models.LiveKitInsta
 	return nil, nil
 }
 
+func mustCallRooms(t *testing.T, store CallInstanceStore, key []byte) CallRooms {
+	t.Helper()
+	rooms, err := NewCallRooms(t.Context(), store, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rooms
+}
+
 func TestCallMediaPlatformOnly(t *testing.T) {
 	voice, store := bindingHarness(t)
-	rooms := NewCallRooms(callFleet{store}, voice.encryptionKey).(*platformCallRooms)
+	rooms := mustCallRooms(t, callFleet{store}, voice.encryptionKey).(*platformCallRooms)
 	first, err := rooms.resolve(withRegion(models.RegionUSEast), "")
 	if err != nil || first.InstanceID != "lk-"+models.RegionUSEast {
 		t.Fatalf("regional placement: %v", err)
@@ -403,7 +462,7 @@ func TestCallMediaRoomServiceDeletesGrantedName(t *testing.T) {
 	inst := store.instance("local")
 	inst.URL = sfu.srv.URL
 	s, _ := mediaFixture()
-	s.rooms = NewCallRooms(localCallFleet{callFleet{store}, inst}, voice.encryptionKey)
+	s.rooms = mustCallRooms(t, localCallFleet{callFleet{store}, inst}, voice.encryptionKey)
 	got, err := s.TokenForCall(t.Context(), "caller", "x", "app1", "a")
 	if err != nil {
 		t.Fatal(err)
@@ -420,11 +479,11 @@ func TestCallMediaRoomServiceDeletesGrantedName(t *testing.T) {
 }
 
 func TestCallMediaProvisioning(t *testing.T) {
-	t.Run("unconfirmed rollout", func(t *testing.T) {
+	t.Run("no usable platform", func(t *testing.T) {
 		s, _ := mediaFixture()
 		s.rooms = nil
 		if got, err := s.TokenForCall(t.Context(), "caller", "x", "app1", "a"); got != nil || !errors.Is(err, pkg.ErrForbidden) {
-			t.Fatal("issued grant before rollout")
+			t.Fatal("issued grant without a platform")
 		}
 	})
 	t.Run("creation fails and retries pinned", func(t *testing.T) {

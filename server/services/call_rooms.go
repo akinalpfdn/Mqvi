@@ -23,8 +23,14 @@ type platformCallRooms struct {
 	key   []byte
 }
 
-func NewCallRooms(store CallInstanceStore, key []byte) CallRooms {
-	return &platformCallRooms{store: store, key: key}
+// Validate the local platform registration before allowing calls to ring.
+// Resolve again on issuance so placement still follows the caller's region.
+func NewCallRooms(ctx context.Context, store CallInstanceStore, key []byte) (CallRooms, error) {
+	rooms := &platformCallRooms{store: store, key: key}
+	if _, err := rooms.resolve(ctx, ""); err != nil {
+		return nil, err
+	}
+	return rooms, nil
 }
 
 func (r *platformCallRooms) credentials(inst *models.LiveKitInstance) (*roomCredentials, error) {
