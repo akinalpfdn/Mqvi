@@ -21,7 +21,8 @@ func TestHubShutdown_NotifiesEachClientBeforeClosingIt(t *testing.T) {
 	h.Shutdown()
 
 	select {
-	case data := <-c.send:
+	case frame := <-c.send:
+		data := frame.data
 		var e Event
 		if err := json.Unmarshal(data, &e); err != nil {
 			t.Fatalf("the enqueued frame is not valid JSON: %v", err)
@@ -50,7 +51,7 @@ func TestHubShutdown_DoesNotBlockOnAClientWhoseBufferIsFull(t *testing.T) {
 	h := newHub()
 	full := join(h, "slow", nil, nil)
 	for len(full.send) < cap(full.send) {
-		full.send <- []byte("already queued")
+		full.send <- queuedFrame{data: []byte("already queued")}
 	}
 
 	done := make(chan struct{})

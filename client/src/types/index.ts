@@ -826,6 +826,7 @@ export type AppLog = {
 // WebSocket
 // ──────────────────────────────────
 export type WSMessage = {
+  ws_sample?: number;
   op: string;
   d: unknown;
   receipts_only?: boolean;

@@ -179,7 +179,7 @@ func TestAddClient_RefusalIsCountedNotLogged(t *testing.T) {
 	attach(h, "u1", 1)
 
 	for i := 0; i < 100; i++ {
-		h.addClient(&Client{userID: "u1", send: make(chan []byte, 1), done: make(chan struct{})})
+		h.addClient(&Client{userID: "u1", send: make(chan queuedFrame, 1), done: make(chan struct{})})
 	}
 
 	h.refusals.mu.Lock()
@@ -255,7 +255,7 @@ func TestAddClient_EnforcesTheCapEvenWhenEveryConnectPassedTheEarlyCheck(t *test
 	// early check do the limiting and hide whether addClient does its job.
 	var admitted int
 	for i := 0; i < 10; i++ {
-		client := &Client{userID: "racer", send: make(chan []byte, 1), done: make(chan struct{})}
+		client := &Client{userID: "racer", send: make(chan queuedFrame, 1), done: make(chan struct{})}
 		if h.addClient(client) {
 			admitted++
 		}
@@ -277,7 +277,7 @@ func TestRemoveClient_IgnoresAClientItNeverHeld(t *testing.T) {
 	var fired bool
 	h.onUserFullyDisconnected = func(string, []string) { fired = true }
 
-	stranger := &Client{userID: "u1", send: make(chan []byte, 1), done: make(chan struct{})}
+	stranger := &Client{userID: "u1", send: make(chan queuedFrame, 1), done: make(chan struct{})}
 	h.removeClient(stranger)
 
 	if fired {

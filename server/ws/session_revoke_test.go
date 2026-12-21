@@ -17,7 +17,7 @@ func revocableClient(h *Hub, userID, authSessionID string) *Client {
 		hub:           h,
 		userID:        userID,
 		authSessionID: authSessionID,
-		send:          make(chan []byte, 4),
+		send:          make(chan queuedFrame, 4),
 		done:          make(chan struct{}),
 	}
 	if h.clients[userID] == nil {
@@ -51,7 +51,8 @@ func unregistered(h *Hub, want int) map[*Client]bool {
 func toldRevoked(t *testing.T, c *Client) bool {
 	t.Helper()
 	select {
-	case data := <-c.send:
+	case frame := <-c.send:
+		data := frame.data
 		var ev Event
 		if err := json.Unmarshal(data, &ev); err != nil {
 			t.Fatalf("frame: %v", err)

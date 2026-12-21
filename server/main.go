@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -153,9 +154,9 @@ func main() {
 
 	go hub.Run()
 
-	sweepCtx, stopCallSweep := context.WithCancel(context.Background())
-	callSweepDone := make(chan struct{})
-	go func() { defer close(callSweepDone); svcs.P2PCall.RunCallRoomSweep(sweepCtx) }()
+	workerCtx, stopWorkers := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
+	workers.Go(func() { svcs.P2PCall.RunCallRoomSweep(workerCtx) })
 
 	// Voice orphan cleanup — periodic sweep for stale voice states (30s interval)
 	svcs.Voice.StartOrphanCleanup()
@@ -171,6 +172,7 @@ func main() {
 
 	// 10c. App log service — async writer + auto-purge (30 days)
 	svcs.AppLog.Start()
+	workers.Go(func() { hub.RunStallReports(workerCtx, repos.AppLog) })
 
 	// 10d. Cleanup worker — daily soft-delete TTL processing, orphan walk, retry queue
 	svcs.Cleanup.Start()
@@ -304,8 +306,8 @@ func main() {
 	<-done
 	log.Println("[main] shutting down...")
 
-	stopCallSweep()
-	<-callSweepDone
+	stopWorkers()
+	workers.Wait()
 	svcs.Cleanup.Stop()
 	svcs.Voice.Stop()
 	geoUpdater.Stop()

@@ -36,14 +36,14 @@ func TestClient_EventPump_JoinBeforeUpdate(t *testing.T) {
 	c := &Client{
 		hub:    h,
 		userID: "u1",
-		events: make(chan Event, 8),
+		events: make(chan queuedEvent, 8),
 		done:   make(chan struct{}),
 	}
 	defer close(c.done)
 
 	// Enqueue join then update (the exact S6 sequence).
-	c.events <- Event{Op: OpVoiceJoin, Data: VoiceJoinData{ChannelID: "chan1"}}
-	c.events <- Event{Op: OpVoiceStateUpdateReq, Data: VoiceStateUpdateRequestData{}}
+	c.enqueueEvent(Event{Op: OpVoiceJoin, Data: VoiceJoinData{ChannelID: "chan1"}})
+	c.enqueueEvent(Event{Op: OpVoiceStateUpdateReq, Data: VoiceStateUpdateRequestData{}})
 
 	go c.eventPump()
 
@@ -94,14 +94,14 @@ func TestClient_EventPump_JoinBeforeUpdate(t *testing.T) {
 // returns false so the caller drops the connection instead of stalling.
 func TestClient_EnqueueEvent_DoneAndFull(t *testing.T) {
 	// Torn-down client: returns true (no-op), never blocks, never panics.
-	c := &Client{events: make(chan Event), done: make(chan struct{})}
+	c := &Client{events: make(chan queuedEvent), done: make(chan struct{})}
 	close(c.done)
 	if !c.enqueueEvent(Event{Op: OpTyping}) {
 		t.Fatal("enqueue on a torn-down client should be a no-op returning true")
 	}
 
 	// Open client with a full queue: returns false (caller disconnects), no block.
-	c2 := &Client{events: make(chan Event, 1), done: make(chan struct{})}
+	c2 := &Client{events: make(chan queuedEvent, 1), done: make(chan struct{})}
 	if !c2.enqueueEvent(Event{Op: OpTyping}) {
 		t.Fatal("first enqueue should succeed")
 	}

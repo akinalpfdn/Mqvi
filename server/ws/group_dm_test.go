@@ -20,7 +20,7 @@ func TestGroupDMSyncOnlyReachesCapableAudience(t *testing.T) {
 			t.Fatalf("expected one refresh, got %d", len(c.send))
 		}
 		var event Event
-		if err := json.Unmarshal(<-c.send, &event); err != nil || event.Op != "group_dm_sync" || event.Data != nil {
+		if err := json.Unmarshal((<-c.send).data, &event); err != nil || event.Op != "group_dm_sync" || event.Data != nil {
 			t.Fatalf("bad refresh: %+v %v", event, err)
 		}
 	}

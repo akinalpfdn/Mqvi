@@ -374,6 +374,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client := &Client{
+		delivery:      deliveryProbe{platform: deliveryPlatform(r.URL.Query().Get("ws_timing"))},
 		hub:           h.hub,
 		conn:          conn,
 		userID:        claims.UserID,
@@ -386,8 +387,8 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 		voiceApp:      voiceAppFor(r.URL.Query(), instanceID),
 		nativeMedia:   r.URL.Query().Get("native_media") == "1",
 		nativeDevices: h.nativeDevices,
-		send:          make(chan []byte, sendBufferSize),
-		events:        make(chan Event, eventQueueSize),
+		send:          make(chan queuedFrame, sendBufferSize),
+		events:        make(chan queuedEvent, eventQueueSize),
 		done:          make(chan struct{}),
 		prefStatus:    prefStatus,
 		eventLimiter:  ratelimit.NewTokenBucket(eventBurst, eventRefillPerSec),

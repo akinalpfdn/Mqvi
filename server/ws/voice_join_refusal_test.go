@@ -9,7 +9,7 @@ func refusalTestClient(h *Hub, userID string) *Client {
 	return &Client{
 		hub:    h,
 		userID: userID,
-		send:   make(chan []byte, 4),
+		send:   make(chan queuedFrame, 4),
 		done:   make(chan struct{}),
 	}
 }
@@ -19,7 +19,8 @@ func sentOps(t *testing.T, c *Client) []string {
 	var ops []string
 	for {
 		select {
-		case raw := <-c.send:
+		case frame := <-c.send:
+			raw := frame.data
 			var e Event
 			if err := json.Unmarshal(raw, &e); err != nil {
 				t.Fatalf("decode sent event: %v", err)

@@ -33,6 +33,8 @@ vi.mock("../utils/constants", () => ({
   WS_HEARTBEAT_MAX_MISS: 3,
   WS_MAX_RECONNECT_ATTEMPTS: 7,
   getCapacitorPlatform: () => "web",
+  isElectron: () => false,
+  isCapacitor: () => false,
 }));
 vi.mock("./ws/channelEventHandlers", () => ({ handleChannelEvent: async () => false }));
 vi.mock("./ws/dmEventHandlers", () => ({ handleDMEvent: async () => false }));
@@ -594,5 +596,38 @@ describe("useWebSocket voice messages", () => {
     act(() => result.current.sendVoiceLeave("old"));
 
     expect(sentOps()).toContainEqual({ op: "voice_leave", d: { channel_id: "old", join_id: "j1" } });
+  });
+});
+
+describe("WebSocket delivery samples", () => {
+  it("leaves legacy frames alone and reports only a requested sample", async () => {
+    const view = await connect();
+    const socket = latest();
+    expect(socket.url).toContain("ws_timing=web");
+    expect(socket.sent).toEqual([]);
+    await act(async () => socket.deliver({ op: "ready", ws_sample: 1, d: { private: "not telemetry" } }));
+    expect(JSON.parse(socket.sent[0])).toEqual({
+      op: "timing_ack",
+      d: { id: 1, background: false, failed: false, queue_ms: 0, handler_ms: 0, loop_ms: 0 },
+    });
+    resumeApp();
+    await act(async () => socket.deliver({ op: "heartbeat_ack", ws_sample: 2 }));
+    expect(JSON.parse(socket.sent[1]).d.background).toBe(true);
+    view.unmount();
+  });
+
+  it("attributes a reconnect to server shutdown without copying close text", async () => {
+    const view = await connect();
+    await act(async () => {
+      latest().deliver({ op: "server_shutdown" });
+      latest().drop();
+    });
+    await advance(3000);
+    await act(async () => {
+      latest().accept();
+      latest().deliver({ op: "ready", ws_sample: 1, d: {} });
+    });
+    expect(JSON.parse(latest().sent[0]).d).toMatchObject({ reconnect: "shutdown", reconnect_ms: 3000 });
+    view.unmount();
   });
 });

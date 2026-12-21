@@ -3,6 +3,7 @@ package ws
 import (
 	"encoding/json"
 	"log"
+	"net"
 	"sync"
 	"time"
 
@@ -33,15 +34,29 @@ const (
 	eventRefillPerSec = 10 // ...sustained
 )
 
+// Timestamps stay outside the wire events and broadcast payloads.
+type queuedEvent struct {
+	event Event
+	at    time.Time
+}
+
+type queuedFrame struct {
+	data []byte
+	at   time.Time
+	op   string
+}
+
 // Client represents a single WebSocket connection.
 // Each connection runs three goroutines: ReadPump (read), WritePump (write), and
 // eventPump (ordered inbound event handling).
 type Client struct {
-	hub    *Hub
-	conn   *websocket.Conn
-	userID string
-	send   chan []byte
-	mu     sync.Mutex // protects conn.WriteMessage
+	hub      *Hub
+	conn     *websocket.Conn
+	userID   string
+	send     chan queuedFrame
+	probe    transportProbe
+	delivery deliveryProbe
+	mu       sync.Mutex // protects conn.WriteMessage
 
 	// sessionID identifies this CONNECTION among the user's other ones. A user can be signed in
 	// on several devices and events are broadcast to all of them, so anything that must act on
@@ -86,7 +101,7 @@ type Client struct {
 	// is fully applied before a following state_update/activity/screen_share event
 	// that would otherwise race it and be silently dropped (S6). Never closed
 	// (same discipline as send); eventPump exits on done.
-	events chan Event
+	events chan queuedEvent
 
 	// done is closed once (removeClient/Shutdown) to signal WritePump to exit and to
 	// guard all sends. The send channel itself is NEVER closed — closing it is what
@@ -124,6 +139,7 @@ func (c *Client) ReadPump() {
 	}()
 
 	c.conn.SetReadLimit(maxMessageSize)
+	c.conn.SetPongHandler(c.observePong)
 
 	if err := c.conn.SetReadDeadline(time.Now().Add(pongWait)); err != nil {
 		log.Printf("[ws] failed to set read deadline for user %s: %v", c.userID, err)
@@ -133,6 +149,12 @@ func (c *Client) ReadPump() {
 	for {
 		_, rawMessage, err := c.conn.ReadMessage()
 		if err != nil {
+			if e, ok := err.(net.Error); ok && e.Timeout() {
+				stats := &c.hub.stalls
+				stats.mu.Lock()
+				stats.window.readTimeouts++
+				stats.mu.Unlock()
+			}
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
 				log.Printf("[ws] unexpected close for user %s: %v", c.userID, err)
 				c.hub.logEvent(models.LogLevelWarn, models.LogCategoryWS, &c.userID,
@@ -185,12 +207,17 @@ func init() {
 }
 
 // handleEvent runs on ReadPump. Heartbeat is handled inline (its read-deadline reset
-// must not wait behind queued work); every other event is rate-limited and handed to
+// must not wait behind queued work); matched timing replies only update counters. Other events are rate-limited and handed to
 // the per-connection ordered worker (eventPump) so intra-connection order is preserved
 // while DB/LiveKit work stays off the read loop.
 func (c *Client) handleEvent(event Event) {
 	if event.Op == OpHeartbeat {
 		c.handleHeartbeat(event)
+		return
+	}
+	// One matching reply per sampled frame. Stale or unsolicited replies
+	// fall through to the existing limiter and unknown-op path.
+	if event.Op == opTimingAck && c.observeDelivery(event.Data) {
 		return
 	}
 	// Rate-limit FIRST — before the unknown-op check — so a flood of unknown/garbage ops is
@@ -207,6 +234,7 @@ func (c *Client) handleEvent(event Event) {
 		return
 	}
 	if !c.enqueueEvent(event) {
+		c.hub.stalls.queueFull(true)
 		// Queue full while still open — the worker is wedged on a stuck handler.
 		// Drop the connection (mirrors sendEvent's buffer-full behavior) rather than
 		// block ReadPump, which would stall heartbeat handling and force disconnects.
@@ -226,7 +254,7 @@ func (c *Client) enqueueEvent(event Event) bool {
 	default:
 	}
 	select {
-	case c.events <- event:
+	case c.events <- queuedEvent{event: event, at: time.Now()}:
 		return true
 	case <-c.done:
 		return true
@@ -243,9 +271,11 @@ func (c *Client) enqueueEvent(event Event) bool {
 func (c *Client) eventPump() {
 	for {
 		select {
-		case event := <-c.events:
-			if handler, ok := eventHandlers[event.Op]; ok {
-				handler(c, event)
+		case item := <-c.events:
+			if handler, ok := eventHandlers[item.event.Op]; ok {
+				start := time.Now()
+				handler(c, item.event)
+				c.hub.stalls.handled(c, item.event.Op, start.Sub(item.at), time.Since(start))
 			}
 		case <-c.done:
 			return
@@ -680,17 +710,24 @@ func (c *Client) markClosed() {
 // Returns false only when the buffer is full and the client is still open — the caller
 // should then drop the connection. A client already being torn down returns true (no-op).
 func (c *Client) trySend(data []byte) bool {
+	return c.enqueueFrame(data, "")
+}
+
+func (c *Client) enqueueFrame(data []byte, op string) bool {
 	select {
 	case <-c.done:
 		return true
 	default:
 	}
 	select {
-	case c.send <- data:
+	case c.send <- queuedFrame{data: data, at: time.Now(), op: op}:
 		return true
 	case <-c.done:
 		return true
 	default:
+		if c.hub != nil {
+			c.hub.stalls.queueFull(false)
+		}
 		return false
 	}
 }
@@ -702,22 +739,31 @@ func (c *Client) sendEvent(event Event) {
 		return
 	}
 
-	if !c.trySend(data) {
+	if !c.enqueueFrame(data, event.Op) {
 		log.Printf("[ws] send buffer full for user %s, dropping connection", c.userID)
 		c.hub.unregister <- c
 	}
 }
 
 // WritePump writes messages from Hub to the WebSocket connection.
-// Runs as a goroutine until the send channel is closed.
+// Runs until teardown or a failed write.
 func (c *Client) WritePump() {
 	defer c.conn.Close()
+	defer c.finishProbe()
+	defer c.finishDelivery()
 
 	for {
 		select {
-		case message := <-c.send:
-			if err := c.writeMessage(websocket.TextMessage, message); err != nil {
+		case frame := <-c.send:
+			start := time.Now()
+			err := c.writeMessage(websocket.TextMessage, c.sampleFrame(frame, start))
+			end := time.Now()
+			c.hub.stalls.wrote(c, frame.op, start.Sub(frame.at), end.Sub(start), err != nil)
+			if err != nil {
 				return
+			}
+			if frame.op == OpHeartbeatAck {
+				c.probeTransport(time.Now())
 			}
 		case <-c.done:
 			// Hub removed this client — send a close frame and exit.

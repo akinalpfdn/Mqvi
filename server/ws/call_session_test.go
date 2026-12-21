@@ -15,8 +15,8 @@ func TestCallAuthSession(t *testing.T) {
 }
 
 func TestSendToSocket(t *testing.T) {
-	owner := &Client{sessionID: "socket", instanceID: "app", send: make(chan []byte, 4)}
-	old := &Client{sessionID: "stale", instanceID: "app", send: make(chan []byte, 4)}
+	owner := &Client{sessionID: "socket", instanceID: "app", send: make(chan queuedFrame, 4)}
+	old := &Client{sessionID: "stale", instanceID: "app", send: make(chan queuedFrame, 4)}
 	h := &Hub{clients: map[string]map[*Client]bool{"user": {owner: true, old: true}}}
 	for _, id := range []string{"", "unknown", "socket"} {
 		h.SendToSocket("user", id, Event{Op: OpSoundboardPlay})
