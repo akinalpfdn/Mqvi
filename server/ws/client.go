@@ -50,13 +50,14 @@ type queuedFrame struct {
 // Each connection runs three goroutines: ReadPump (read), WritePump (write), and
 // eventPump (ordered inbound event handling).
 type Client struct {
-	hub      *Hub
-	conn     *websocket.Conn
-	userID   string
-	send     chan queuedFrame
-	probe    transportProbe
-	delivery deliveryProbe
-	mu       sync.Mutex // protects conn.WriteMessage
+	hub            *Hub
+	conn           *websocket.Conn
+	userID         string
+	send           chan queuedFrame
+	probe          transportProbe
+	delivery       deliveryProbe
+	observedWindow uint64     // protected by hub.stalls.mu
+	mu             sync.Mutex // protects conn.WriteMessage
 
 	// sessionID identifies this CONNECTION among the user's other ones. A user can be signed in
 	// on several devices and events are broadcast to all of them, so anything that must act on

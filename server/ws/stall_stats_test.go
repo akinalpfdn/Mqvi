@@ -173,3 +173,19 @@ func TestStallArchiveRecoversQuietWindow(t *testing.T) {
 		}
 	})
 }
+
+func TestStallUsersAcrossDevicesAndWindows(t *testing.T) {
+	var stats stallStats
+	a, b := &Client{userID: "same"}, &Client{userID: "same"}
+	for range 2 {
+		for range 10 {
+			stats.wrote(a, OpMessageCreate, 0, time.Millisecond, false)
+		}
+		stats.handled(b, OpVoiceJoin, 0, time.Millisecond)
+		stats.wrote(a, OpMessageCreate, 0, stallThreshold, false)
+		w := stats.take()
+		if w.users == nil || len(w.users.observed) != 1 || len(w.users.affected) != 1 || w.write.count != 11 || w.handler.count != 1 {
+			t.Fatalf("lost or duplicated users, late stalls or frame timings: %+v", w)
+		}
+	}
+}

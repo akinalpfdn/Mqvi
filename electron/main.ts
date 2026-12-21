@@ -25,6 +25,7 @@ import {
 } from "electron";
 import { autoUpdater } from "electron-updater";
 import { createDesktopUpdates } from "./desktopUpdates";
+import { observeWindowVisibility } from "./windowVisibility";
 import { uIOhook, UiohookKey } from "uiohook-napi";
 import { spawn, ChildProcess } from "child_process";
 import { readFileSync, writeFileSync, existsSync } from "fs";
@@ -816,6 +817,8 @@ function createWindow(): void {
       backgroundThrottling: false,
     },
   });
+
+  observeWindowVisibility(mainWindow);
 
   // Two-step restore: move to target display first so Windows applies the
   // correct DPI context, then set size. Single setBounds() interprets size

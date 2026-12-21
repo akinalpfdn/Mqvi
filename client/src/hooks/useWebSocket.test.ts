@@ -631,3 +631,78 @@ describe("WebSocket delivery samples", () => {
     view.unmount();
   });
 });
+
+describe("replacing a closing socket before its close callback", () => {
+  it.each(["heartbeat", "shutdown", "other"])("preserves %s across a late close and failed handshake", async (reason) => {
+    const view = await connect();
+    const old = latest();
+    await act(async () => old.deliver({ op: "ready", ws_sample: 1 }));
+    if (reason === "heartbeat") {
+      vi.spyOn(old, "close").mockImplementation(() => { old.readyState = CLOSING; });
+      await advance(90_000);
+    } else {
+      if (reason === "shutdown") await act(async () => old.deliver({ op: "server_shutdown" }));
+      old.readyState = CLOSING;
+    }
+    expect(old.readyState).toBe(CLOSING);
+    await advance(500);
+    goOnline();
+    await advance(0);
+    expect(sockets()).toHaveLength(2);
+    await advance(250);
+    act(() => old.drop());
+    act(() => latest().drop());
+    await advance(3000);
+    expect(sockets()).toHaveLength(3);
+    await act(async () => {
+      latest().accept();
+      latest().deliver({ op: "ready", ws_sample: 1 });
+    });
+    expect(JSON.parse(latest().sent[0]).d).toMatchObject({
+      reconnect: reason, reconnect_ms: reason === "other" ? 3250 : 3750,
+    });
+    view.unmount();
+  });
+
+  it("tracks suspension between replacement and ready without losing the original disconnect", async () => {
+    const view = await connect();
+    act(() => latest().drop());
+    await advance(3000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await act(async () => {
+      latest().accept();
+      latest().deliver({ op: "ready", ws_sample: 1 });
+    });
+    expect(JSON.parse(latest().sent[0]).d).toMatchObject({ reconnect: "abnormal", background: true });
+    view.unmount();
+  });
+});
+
+it("keeps heartbeats and timing acknowledgments alive when launched in the tray", async () => {
+  const unsubscribe = vi.fn();
+  vi.stubGlobal("electronAPI", {
+    onWindowVisibility: (notify: (visible: boolean) => void) => {
+      notify(false);
+      return unsubscribe;
+    },
+  });
+  const view = renderHook(() => useWebSocket());
+  try {
+    await advance(0);
+    const socket = latest();
+    await act(async () => {
+      socket.accept();
+      socket.deliver({ op: "ready", ws_sample: 1 });
+    });
+    await advance(30_000);
+    expect(socket.heartbeats).toBe(1);
+    await act(async () => socket.deliver({ op: "heartbeat_ack", ws_sample: 2 }));
+    expect(JSON.parse(socket.sent.at(-1) ?? "{}")).toMatchObject({
+      op: "timing_ack", d: { id: 2, background: true, loop_ms: 0 },
+    });
+  } finally {
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+});

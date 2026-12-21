@@ -199,7 +199,7 @@ func (c *Client) observeDelivery(raw any) bool {
 	t.queue.observe(pending.op, queue)
 	t.handler.observe(pending.op, handler)
 	t.loop.observe("event_loop", loop)
-	stats.window.user(c, max(elapsed, queue, handler, loop) >= stallThreshold)
+	stats.user(c, max(elapsed, queue, handler, loop) >= stallThreshold)
 	return true
 }
 

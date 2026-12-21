@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -66,10 +67,18 @@ const userLimit = 4096
 
 type audience struct{ observed, affected map[uint64]struct{} }
 
-func (w *stallWindow) user(c *Client, slow bool) {
+func (s *stallStats) user(c *Client, slow bool) {
 	if c == nil || c.userID == "" {
 		return
 	}
+	// Only the first observation per connection needs to hash and insert
+	// the user. A later slow sample must still mark them as affected.
+	windowID := s.completed + 1
+	if c.observedWindow == windowID && !slow {
+		return
+	}
+	c.observedWindow = windowID
+	w := &s.window
 	if w.users == nil {
 		w.users = &audience{make(map[uint64]struct{}), make(map[uint64]struct{})}
 	}
@@ -94,14 +103,16 @@ type stallWindow struct {
 // Only bounded counters are shared. No logging, network I/O or hub lock
 // acquisition while holding mu.
 type stallStats struct {
-	mu     sync.Mutex
-	window stallWindow
+	logsDropped atomic.Uint64 // overflow on the registration path must not wait on mu
+	mu          sync.Mutex
+	window      stallWindow
+	completed   uint64
 }
 
 func (s *stallStats) handled(c *Client, op string, wait, run time.Duration) {
 	s.mu.Lock()
 	s.window.inbound.observe(op, wait)
-	s.window.user(c, max(wait, run) >= stallThreshold)
+	s.user(c, max(wait, run) >= stallThreshold)
 	s.window.handler.observe(op, run)
 	s.mu.Unlock()
 }
@@ -119,7 +130,7 @@ func (s *stallStats) dispatched(start time.Time, op string, wait time.Duration) 
 func (s *stallStats) wrote(c *Client, op string, wait, run time.Duration, failed bool) {
 	s.mu.Lock()
 	s.window.outbound.observe(op, wait)
-	s.window.user(c, max(wait, run) >= stallThreshold)
+	s.user(c, max(wait, run) >= stallThreshold)
 	s.window.write.observe(op, run)
 	if failed {
 		s.window.writeErrors++
@@ -131,7 +142,9 @@ func (s *stallStats) take() stallWindow {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w := s.window
+	w.logsDropped = s.logsDropped.Swap(0)
 	s.window = stallWindow{}
+	s.completed++
 	return w
 }
 

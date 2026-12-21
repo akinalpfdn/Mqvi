@@ -223,6 +223,9 @@ type Hub struct {
 
 	mu sync.RWMutex
 
+	draining bool // protected by mu, closes admission before waiting for upgraded sockets
+	sockets  sync.WaitGroup
+
 	register       chan *Client
 	unregister     chan *Client
 	connectionLogs chan connectionLog
@@ -338,7 +341,7 @@ func (h *Hub) Run() {
 		select {
 		case client := <-h.register:
 			if !h.addClient(client) {
-				// Over the cap. Closing the socket makes ReadPump exit, which unregisters — and
+				// Over the cap or draining. Closing the socket makes ReadPump exit, which unregisters — and
 				// removeClient ignores a client it never held.
 				client.markClosed()
 				_ = client.conn.Close()
@@ -353,10 +356,14 @@ func (h *Hub) Run() {
 // addClient registers a new client. Fires OnUserFirstConnect for the user's
 // first connection. For subsequent connections, recomputes aggregate status.
 //
-// Returns false when the user is already at the connection cap, leaving the client unregistered —
+// Returns false during shutdown or at the connection cap, leaving the client unregistered —
 // the caller closes it.
 func (h *Hub) addClient(client *Client) bool {
 	h.mu.Lock()
+	if h.draining {
+		h.mu.Unlock()
+		return false
+	}
 
 	// The cap, enforced where it cannot be raced. The handler checks it too, but that check reads
 	// the count and lets go, and the count does not rise until this function runs — an upgrade,
@@ -407,11 +414,10 @@ func (h *Hub) addClient(client *Client) bool {
 		manual = h.manualStatusLocked(client.userID)
 	}
 
-	// Snapshot mutable state. A slow log sink must never hold up broadcasts.
-	status, connections := client.status, len(h.clients[client.userID])
+	// Enqueue before unlocking so shutdown cannot finish ahead of this
+	// registration. Only the independent consumer touches the sinks.
+	h.queueConnectionLog(connectionLog{connected: true, userID: client.userID, status: client.status, connections: len(h.clients[client.userID])})
 	h.mu.Unlock()
-
-	h.queueConnectionLog(connectionLog{connected: true, userID: client.userID, status: status, connections: connections})
 
 	// Callbacks run outside lock in separate goroutines to prevent deadlock
 	if isFirstConnection && h.onUserFirstConnect != nil {
@@ -467,11 +473,10 @@ func (h *Hub) removeClient(client *Client) {
 		}
 	}
 
-	h.mu.Unlock()
-
 	if removed {
 		h.queueConnectionLog(connectionLog{userID: userID, status: newAggregate, connections: remaining})
 	}
+	h.mu.Unlock()
 
 	// Every connection close, not just the last. A call belongs to a CONNECTION: if only the
 	// last-disconnect hook can tear it down, a user whose call-carrying socket dies while another
@@ -1216,17 +1221,31 @@ func (h *Hub) revokeConnections(userID string, match func(string) bool) {
 	})
 }
 
-// Shutdown closes all client connections (graceful shutdown).
 // serverShutdownGrace is how long the hub waits after telling clients it is going down, so their
 // WritePump flushes that frame before the socket closes. A single buffered frame writes in well
 // under a millisecond; the window is generous on purpose and is a small fraction of the shutdown
 // budget (srv.Shutdown's 5s, systemd's TimeoutStopSec).
 const serverShutdownGrace = 250 * time.Millisecond
 
+// HTTP Shutdown does not wait for hijacked sockets. Count each upgrade
+// before releasing mu so even a handshake in flight is covered by the wait.
+func (h *Hub) beginUpgrade() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.draining {
+		return false
+	}
+	h.sockets.Add(1)
+	return true
+}
+
+// Shutdown stops admission, notifies existing sockets and gives their pumps
+// a bounded chance to publish final timings before the diagnostics drain.
 func (h *Hub) Shutdown() {
 	// Snapshot the clients under the lock, then release it — the grace period below must not hold
 	// the hub, or every in-flight ReadPump unregister would block on it.
 	h.mu.Lock()
+	h.draining = true
 	var all []*Client
 	for _, clients := range h.clients {
 		for client := range clients {
@@ -1240,7 +1259,7 @@ func (h *Hub) Shutdown() {
 	// drains this frame from `send` before there is any close frame to race it.
 	if data, err := json.Marshal(Event{Op: OpServerShutdown}); err == nil {
 		for _, c := range all {
-			c.trySend(data)
+			c.enqueueFrame(data, OpServerShutdown)
 		}
 		time.Sleep(serverShutdownGrace)
 	}
@@ -1252,6 +1271,18 @@ func (h *Hub) Shutdown() {
 	h.clients = make(map[string]map[*Client]bool)
 	h.serverClients = make(map[string]map[*Client]bool)
 	h.mu.Unlock()
+
+	drained := make(chan struct{})
+	go func() {
+		h.sockets.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(time.Second):
+		log.Println("[ws] socket drain timed out, final timings may be incomplete")
+		return
+	}
 	log.Println("[ws] hub shut down, all connections closed")
 }
 

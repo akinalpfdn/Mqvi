@@ -107,3 +107,59 @@ it("counts a freeze once when the reply runs before the overdue timer", async ()
     meter.stop();
   }
 });
+
+it("suspends only the foreground timer while hidden and resets drift on return", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const meter = new SocketTimings();
+  const send = vi.fn();
+  try {
+    await meter.sample(1, true, send)?.(async () => {});
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60000);
+    await meter.sample(2, false, send)?.(async () => {});
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(vi.getTimerCount()).toBe(1);
+    await meter.sample(3, false, send)?.(async () => {});
+    await meter.sample(4, false, send)?.(async () => {});
+    const replies = send.mock.calls.map(([frame]) => JSON.parse(frame).d);
+    expect(replies.map(d => d.background)).toEqual([true, true, true, false]);
+    expect(replies.map(d => d.loop_ms)).toEqual([0, 0, 0, 0]);
+  } finally {
+    meter.stop();
+  }
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("uses desktop visibility across hide, reconnect and restore even with Chromium throttling disabled", async () => {
+  vi.useFakeTimers();
+  const unsubscribe = vi.fn();
+  const subscribe = vi.fn<(callback: (visible: boolean) => void) => () => void>().mockReturnValue(unsubscribe);
+  vi.stubGlobal("electronAPI", { onWindowVisibility: subscribe });
+  const meter = new SocketTimings();
+  const send = vi.fn();
+  try {
+    const visibility = subscribe.mock.calls[0][0];
+    visibility(true);
+    await meter.sample(1, true, send)?.(async () => {});
+    expect(vi.getTimerCount()).toBe(1);
+    visibility(false);
+    expect(vi.getTimerCount()).toBe(0);
+    await meter.sample(2, false, send)?.(async () => {});
+    meter.closed(1006, true);
+    visibility(true);
+    expect(vi.getTimerCount()).toBe(0);
+    await meter.sample(1, true, send)?.(async () => {});
+    expect(vi.getTimerCount()).toBe(1);
+    visibility(true);
+    await meter.sample(2, false, send)?.(async () => {});
+    expect(send.mock.calls.map(([frame]) => JSON.parse(frame).d.background)).toEqual([false, true, true, false]);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+  } finally {
+    meter.stop();
+    vi.unstubAllGlobals();
+  }
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+});

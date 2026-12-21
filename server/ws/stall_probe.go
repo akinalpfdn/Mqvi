@@ -58,7 +58,7 @@ func (c *Client) observePong(tag string) error {
 		stats := &c.hub.stalls
 		stats.mu.Lock()
 		stats.window.rtt.observe("ping", elapsed)
-		stats.window.user(c, elapsed >= stallThreshold)
+		stats.user(c, elapsed >= stallThreshold)
 		stats.mu.Unlock()
 	}
 	return nil

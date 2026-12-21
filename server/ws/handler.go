@@ -350,6 +350,11 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if !h.hub.beginUpgrade() {
+		http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	defer h.hub.sockets.Done()
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("[ws] upgrade failed for user %s: %v", claims.UserID, err)
@@ -526,8 +531,8 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 
 	// Start pumps — WritePump + eventPump in goroutines, ReadPump blocks until disconnect.
 	// eventPump drains the ordered inbound queue; both exit when done is closed on unregister.
-	go client.WritePump()
-	go client.eventPump()
+	h.hub.sockets.Go(client.WritePump)
+	h.hub.sockets.Go(client.eventPump)
 	client.ReadPump()
 }
 

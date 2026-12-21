@@ -416,8 +416,10 @@ export function useWebSocket() {
       if (activeConnectionIdRef.current !== myId) return;
 
       cleanupTimers();
-      timings.stop();
       if (wsRef.current) {
+        // Resume/online can beat onclose. That callback will be stale by
+        // the time it runs, so retire this socket's samples here as well.
+        timings.closed();
         wsRef.current.close();
         wsRef.current = null;
       }

@@ -20,9 +20,7 @@ func (h *Hub) queueConnectionLog(entry connectionLog) {
 	select {
 	case h.connectionLogs <- entry:
 	default:
-		h.stalls.mu.Lock()
-		h.stalls.window.logsDropped++
-		h.stalls.mu.Unlock()
+		h.stalls.logsDropped.Add(1)
 	}
 }
 
@@ -41,8 +39,8 @@ func (h *Hub) writeConnectionLog(entry connectionLog) {
 	}
 }
 
-// RunConnectionLogs is the sole consumer. Hub producers can outlive this
-// worker during shutdown, so leave the channel open and drain a fixed snapshot.
+// RunConnectionLogs is the sole consumer. Shutdown closes admission and
+// clears the registry before main cancels this worker, so the tail is fixed.
 func (h *Hub) RunConnectionLogs(ctx context.Context) {
 	for ctx.Err() == nil {
 		select {
