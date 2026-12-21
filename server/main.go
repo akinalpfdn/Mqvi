@@ -172,6 +172,7 @@ func main() {
 
 	// 10c. App log service — async writer + auto-purge (30 days)
 	svcs.AppLog.Start()
+	workers.Go(func() { hub.RunConnectionLogs(workerCtx) })
 	workers.Go(func() { hub.RunStallReports(workerCtx, repos.AppLog) })
 
 	// 10d. Cleanup worker — daily soft-delete TTL processing, orphan walk, retry queue

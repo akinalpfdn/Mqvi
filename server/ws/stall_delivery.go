@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"hash/maphash"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -43,12 +44,14 @@ func (c *Client) sampleFrame(f queuedFrame, now time.Time) []byte {
 	if p.sequence == 0 && f.op != OpReady {
 		return f.data
 	}
-	expired := false
+	var expired *deliverySample
 	if prev := p.pending.Load(); prev != nil {
 		if now.Sub(prev.started) < sampleTimeout {
 			return f.data
 		}
-		expired = p.pending.CompareAndSwap(prev, nil)
+		if p.pending.CompareAndSwap(prev, nil) {
+			expired = prev
+		}
 	}
 	p.sequence++
 	p.next = now.Add(sampleInterval)
@@ -57,8 +60,8 @@ func (c *Client) sampleFrame(f queuedFrame, now time.Time) []byte {
 	stats.mu.Lock()
 	t := stats.window.platform(p.platform)
 	t.sent++
-	if expired {
-		t.missing++
+	if expired != nil {
+		t.missing.record(c, expired, now)
 	}
 	stats.mu.Unlock()
 	// Each broadcast shares one marshaled Event. Add the tag to a private copy.
@@ -70,17 +73,54 @@ func (c *Client) sampleFrame(f queuedFrame, now time.Time) []byte {
 }
 
 func (c *Client) finishDelivery() {
-	if c.delivery.pending.Swap(nil) != nil {
+	if pending := c.delivery.pending.Swap(nil); pending != nil {
 		s := &c.hub.stalls
 		s.mu.Lock()
-		s.window.platform(c.delivery.platform).interrupted++
+		s.window.platform(c.delivery.platform).interrupted.record(c, pending, time.Now())
 		s.mu.Unlock()
 	}
 }
 
+// Without a reply we only know a lower bound on the wait. Keep these
+// outcomes out of completed delivery percentiles and foreground stall rates.
+type deliveryLoss struct {
+	count   uint64
+	users   map[uint64]struct{}
+	maxWait time.Duration
+	op      string
+	started time.Time
+}
+
+func (l *deliveryLoss) record(c *Client, sample *deliverySample, now time.Time) {
+	l.count++
+	if c.userID != "" && len(l.users) < userLimit {
+		if l.users == nil {
+			l.users = make(map[uint64]struct{})
+		}
+		l.users[maphash.String(timingSeed, c.userID)] = struct{}{}
+	}
+	if wait := now.Sub(sample.started); l.count == 1 || wait > l.maxWait {
+		l.maxWait = max(0, wait)
+		l.op = sample.op
+		l.started = sample.started
+	}
+}
+
+func (l *deliveryLoss) report(fields map[string]string, name string) {
+	fields[name] = strconv.FormatUint(l.count, 10)
+	if l.count == 0 {
+		return
+	}
+	fields[name+"_users"] = strconv.Itoa(len(l.users))
+	fields[name+"_max_wait_ms"] = strconv.FormatInt(l.maxWait.Milliseconds(), 10)
+	fields[name+"_peak_op"] = l.op
+	fields[name+"_peak_start_utc"] = l.started.UTC().Format(time.RFC3339Nano)
+}
+
 type platformTimings struct {
 	backgroundReconnect                                   latencySeries
-	sent, missing, interrupted, failed                    uint64
+	missing, interrupted                                  deliveryLoss
+	sent, failed                                          uint64
 	delivery, background, queue, handler, loop, reconnect latencySeries
 	reasons                                               map[string]uint64
 	peakQueue, peakHandler, peakLoop, peakOutbound        time.Duration
@@ -165,15 +205,19 @@ func (c *Client) observeDelivery(raw any) bool {
 
 // Keep foreground and suspended samples separate. Peak fields describe
 // the same delivery. Loop delay is a high-water mark since the previous ack.
-func (w *stallWindow) reportPlatforms(series func(string, latencySeries), number func(string, uint64)) {
+func (w *stallWindow) reportPlatforms(fields map[string]string, series func(string, latencySeries), number func(string, uint64)) bool {
 	if w.platforms == nil {
-		return
+		return false
 	}
+	overdue := false
 	for name, t := range *w.platforms {
 		k := name + "_"
 		number(k+"sent", t.sent)
-		number(k+"missing", t.missing)
-		number(k+"interrupted", t.interrupted)
+		t.missing.report(fields, k+"missing")
+		t.interrupted.report(fields, k+"interrupted")
+		if t.missing.count > 0 || t.interrupted.maxWait >= sampleTimeout {
+			overdue = true
+		}
 		number(k+"failed", t.failed)
 		number(k+"background_count", t.background.count)
 		number(k+"background_max_ms", uint64(t.background.maximum.Milliseconds()))
@@ -201,4 +245,5 @@ func (w *stallWindow) reportPlatforms(series func(string, latencySeries), number
 			number(k+"peak_out_queue_ms", uint64(t.peakOutbound.Milliseconds()))
 		}
 	}
+	return overdue
 }

@@ -89,6 +89,9 @@ export class SocketTimings {
           };
           this.background = document.hidden;
           this.peak = 0;
+          // An overdue tick can still be queued behind this reply. Its
+          // delay through "end" is already in loop_ms. Keep any later delay.
+          this.lastTick = Math.max(this.lastTick, end - TICK_MS);
           try {
             send(JSON.stringify({ op: "timing_ack", d }));
           } catch {

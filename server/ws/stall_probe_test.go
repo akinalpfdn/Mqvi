@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -91,5 +92,66 @@ func TestStallProbeLatePong(t *testing.T) {
 	w := h.stalls.take()
 	if w.rtt.count != 1 || w.rtt.stalled != 1 || w.interrupted != 1 {
 		t.Fatalf("late or duplicate response counted: %+v", w)
+	}
+}
+
+// Fail the control write after a successful application heartbeat. The
+// connection stays readable until WritePump closes it.
+type failPingListener struct{ net.Listener }
+
+func (l failPingListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return failPingConn{conn}, nil
+}
+
+type failPingConn struct{ net.Conn }
+
+func (c failPingConn) Write(b []byte) (int, error) {
+	if len(b) > 0 && b[0] == 0x80|websocket.PingMessage {
+		return 0, net.ErrClosed
+	}
+	return c.Conn.Write(b)
+}
+
+func TestStallPingWriteFailureClosesSocket(t *testing.T) {
+	h := NewHub()
+	h.register = make(chan *Client, 1)
+	h.unregister = make(chan *Client, 1)
+	handler := &Handler{hub: h, tokenValidator: staleNameToken{}, userInfoProvider: renamedUser{}, urlSigner: plainSigner{}}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(handler.HandleConnection))
+	srv.Listener = failPingListener{srv.Listener}
+	srv.Start()
+	defer srv.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"?token=test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var event Event
+	if err := conn.ReadJSON(&event); err != nil || event.Op != OpReady {
+		t.Fatalf("ready: %v", err)
+	}
+	c := <-h.register
+	defer c.markClosed()
+	if err := conn.WriteJSON(Event{Op: OpHeartbeat}); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.ReadJSON(&event); err != nil || event.Op != OpHeartbeatAck {
+		t.Fatalf("heartbeat ack: %v", err)
+	}
+	select {
+	case <-h.unregister:
+		w := h.stalls.take()
+		if w.pingErrors != 1 || w.interrupted != 0 || w.writeErrors != 0 {
+			t.Fatalf("unexpected ping accounting: %+v", w)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("broken socket left open after ping write failure")
 	}
 }

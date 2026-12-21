@@ -206,18 +206,17 @@ func init() {
 	}
 }
 
-// handleEvent runs on ReadPump. Heartbeat is handled inline (its read-deadline reset
-// must not wait behind queued work); matched timing replies only update counters. Other events are rate-limited and handed to
-// the per-connection ordered worker (eventPump) so intra-connection order is preserved
-// while DB/LiveKit work stays off the read loop.
+// Heartbeats and timing replies stay on ReadPump. Application events are
+// rate-limited and handled in order by eventPump, away from the read loop.
 func (c *Client) handleEvent(event Event) {
 	if event.Op == OpHeartbeat {
 		c.handleHeartbeat(event)
 		return
 	}
-	// One matching reply per sampled frame. Stale or unsolicited replies
-	// fall through to the existing limiter and unknown-op path.
-	if event.Op == opTimingAck && c.observeDelivery(event.Data) {
+	// Only one reply can consume a server-issued sample. Discard everything
+	// else here, without logging, queueing or spending an application token.
+	if event.Op == opTimingAck {
+		c.observeDelivery(event.Data)
 		return
 	}
 	// Rate-limit FIRST — before the unknown-op check — so a flood of unknown/garbage ops is
@@ -283,7 +282,7 @@ func (c *Client) eventPump() {
 	}
 }
 
-// allowEvent applies the inbound rate limit to every op except heartbeat.
+// allowEvent limits application and unknown ops. Timing replies never reach it.
 func (c *Client) allowEvent(op string) bool {
 	switch op {
 	case OpHeartbeat:
@@ -763,7 +762,10 @@ func (c *Client) WritePump() {
 				return
 			}
 			if frame.op == OpHeartbeatAck {
-				c.probeTransport(time.Now())
+				// A failed control write leaves Gorilla unable to write data too.
+				if err := c.probeTransport(time.Now()); err != nil {
+					return
+				}
 			}
 		case <-c.done:
 			// Hub removed this client — send a close frame and exit.

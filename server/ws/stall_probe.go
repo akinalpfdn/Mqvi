@@ -24,10 +24,10 @@ type transportProbe struct {
 	pending  atomic.Pointer[pingSample]
 }
 
-func (c *Client) probeTransport(now time.Time) {
+func (c *Client) probeTransport(now time.Time) error {
 	p := &c.probe
 	if now.Before(p.next) {
-		return
+		return nil
 	}
 	p.next = now.Add(probeInterval)
 	p.sequence++
@@ -45,7 +45,9 @@ func (c *Client) probeTransport(now time.Time) {
 		stats.mu.Lock()
 		stats.window.pingErrors++
 		stats.mu.Unlock()
+		return err
 	}
+	return nil
 }
 
 func (c *Client) observePong(tag string) error {

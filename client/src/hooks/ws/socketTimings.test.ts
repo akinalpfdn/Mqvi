@@ -81,3 +81,29 @@ it("keeps a suspended reconnect out of foreground and ignores an expired sample 
     meter.stop();
   }
 });
+
+it("counts a freeze once when the reply runs before the overdue timer", async () => {
+  vi.useFakeTimers();
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const meter = new SocketTimings();
+  const delays: number[] = [];
+  const send = (frame: string) => delays.push(JSON.parse(frame).d.loop_ms);
+  try {
+    await meter.sample(1, true, send)?.(async () => { now = 4000; });
+    // The first tick runs only after the reply has reported the pause.
+    await vi.advanceTimersByTimeAsync(1000);
+    now = 5000;
+    await meter.sample(2, false, send)?.(async () => {});
+    // A subsequent, independent pause must still be counted.
+    now = 8000;
+    await vi.advanceTimersByTimeAsync(1000);
+    now = 9000;
+    await vi.advanceTimersByTimeAsync(1000);
+    now = 10000;
+    await meter.sample(3, false, send)?.(async () => {});
+    expect(delays).toEqual([3000, 0, 3000]);
+  } finally {
+    meter.stop();
+  }
+});

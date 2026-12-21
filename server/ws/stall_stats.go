@@ -83,6 +83,7 @@ func (w *stallWindow) user(c *Client, slow bool) {
 }
 
 type stallWindow struct {
+	logsDropped                                               uint64
 	platforms                                                 *platformWindows
 	inbound, handler, dispatch, outbound, write, rtt, hubWait latencySeries
 	users                                                     *audience
@@ -179,7 +180,11 @@ func (w stallWindow) report(start, end time.Time) (map[string]string, bool) {
 	series("out_queue", w.outbound)
 	series("write", w.write)
 	series("rtt", w.rtt)
-	w.reportPlatforms(series, number)
+	overdue := w.reportPlatforms(m, series, number)
+	if overdue {
+		m["unconfirmed_timeout"] = "true"
+	}
+	number("connection_logs_dropped", w.logsDropped)
 	number("in_full", w.inFull)
 	number("out_full", w.outFull)
 	number("write_errors", w.writeErrors)
@@ -190,7 +195,7 @@ func (w stallWindow) report(start, end time.Time) (map[string]string, bool) {
 	number("interrupted_probes", w.interrupted)
 	// Sleep, app suspension and ordinary disconnects can interrupt probes.
 	// Report them separately without inferring a stall.
-	return m, slow || w.inFull > 0 || w.outFull > 0
+	return m, slow || overdue || w.logsDropped > 0 || w.inFull > 0 || w.outFull > 0
 }
 
 func (s *stallStats) queueFull(inbound bool) {

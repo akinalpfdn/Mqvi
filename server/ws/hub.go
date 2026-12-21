@@ -223,8 +223,9 @@ type Hub struct {
 
 	mu sync.RWMutex
 
-	register   chan *Client
-	unregister chan *Client
+	register       chan *Client
+	unregister     chan *Client
+	connectionLogs chan connectionLog
 
 	// seq: monotonic counter for outbound event ordering
 	seq atomic.Int64
@@ -304,6 +305,7 @@ func NewHub() *Hub {
 		serverClients:  make(map[string]map[*Client]bool),
 		register:       make(chan *Client),
 		unregister:     make(chan *Client),
+		connectionLogs: make(chan connectionLog, 256),
 		userInfos:      make(map[string]cachedUserInfo),
 		invisibleUsers: make(map[string]bool),
 		manualStatus:   make(map[string]string),
@@ -409,8 +411,7 @@ func (h *Hub) addClient(client *Client) bool {
 	status, connections := client.status, len(h.clients[client.userID])
 	h.mu.Unlock()
 
-	log.Printf("[ws] client connected: user=%s status=%s (total connections for user: %d)",
-		client.userID, status, connections)
+	h.queueConnectionLog(connectionLog{connected: true, userID: client.userID, status: status, connections: connections})
 
 	// Callbacks run outside lock in separate goroutines to prevent deadlock
 	if isFirstConnection && h.onUserFirstConnect != nil {
@@ -468,13 +469,8 @@ func (h *Hub) removeClient(client *Client) {
 
 	h.mu.Unlock()
 
-	if fullyDisconnected {
-		log.Printf("[ws] user fully disconnected: %s", userID)
-		h.logEvent(models.LogLevelInfo, models.LogCategoryWS, &client.userID,
-			"user fully disconnected (all tabs closed)", nil)
-	} else if remaining > 0 {
-		log.Printf("[ws] client disconnected: user=%s (remaining: %d, aggregate=%s)",
-			userID, remaining, newAggregate)
+	if removed {
+		h.queueConnectionLog(connectionLog{userID: userID, status: newAggregate, connections: remaining})
 	}
 
 	// Every connection close, not just the last. A call belongs to a CONNECTION: if only the

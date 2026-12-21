@@ -107,3 +107,61 @@ func TestBackgroundReconnectDoesNotWarn(t *testing.T) {
 		t.Fatalf("unexpected alert: %v", fields)
 	}
 }
+
+func TestStallUnconfirmedDeliveryAcrossWindows(t *testing.T) {
+	h := NewHub()
+	start := time.Now()
+	// Two sockets of one user and a second user. Only the longest wait
+	// supplies the operation and timestamp, even across a report boundary.
+	var clients []*Client
+	for _, id := range []string{"private-a", "private-a", "private-b"} {
+		c := &Client{hub: h, userID: id}
+		c.delivery.platform = "ios"
+		c.sampleFrame(queuedFrame{at: start, op: OpReady, data: []byte("{\"op\":\"ready\"}")}, start)
+		if !c.observeDelivery(sampleReply(1)) {
+			t.Fatal("missing ready")
+		}
+		clients = append(clients, c)
+	}
+	at := start.Add(sampleInterval)
+	for i, c := range clients {
+		op := OpReady
+		if i == 1 {
+			op = OpMessageCreate
+		}
+		c.sampleFrame(queuedFrame{at: at, op: op, data: []byte("{\"op\":\"test\"}")}, at)
+	}
+	h.stalls.take()
+	for i, c := range clients {
+		now := at.Add(sampleTimeout)
+		if i == 1 {
+			now = now.Add(time.Second)
+		}
+		c.sampleFrame(queuedFrame{at: now, op: OpHeartbeatAck, data: []byte("{\"op\":\"heartbeat_ack\"}")}, now)
+		if c.observeDelivery(sampleReply(2)) {
+			t.Fatal("late ack accepted")
+		}
+	}
+	m, warn := h.stalls.take().report(at, at.Add(time.Minute))
+	if !warn || m["unconfirmed_timeout"] != "true" || m["ios_missing"] != "3" || m["ios_missing_users"] != "2" ||
+		m["ios_missing_peak_start_utc"] != at.UTC().Format(time.RFC3339Nano) || m["ios_missing_max_wait_ms"] != "31000" ||
+		m["ios_missing_peak_op"] != OpMessageCreate || m["ios_delivery_stalls"] != "" {
+		t.Fatalf("timeout evidence missing or mixed with confirmed stalls: %v", m)
+	}
+}
+
+func TestStallInterruptedSampleIsDistinct(t *testing.T) {
+	for _, age := range []time.Duration{time.Second, time.Minute} {
+		h := NewHub()
+		c := &Client{hub: h, userID: "private"}
+		c.delivery.platform = "web"
+		start := time.Now().Add(-age)
+		c.sampleFrame(queuedFrame{at: start, op: OpReady, data: []byte("{\"op\":\"ready\"}")}, start)
+		c.finishDelivery()
+		c.finishDelivery()
+		m, warn := h.stalls.take().report(start, time.Now())
+		if warn != (age >= sampleTimeout) || m["web_interrupted"] != "1" || m["web_interrupted_users"] != "1" || m["web_interrupted_peak_op"] != OpReady || m["web_missing"] != "0" {
+			t.Fatalf("interrupted delivery misclassified: %v", m)
+		}
+	}
+}
