@@ -17,6 +17,7 @@
 import { create } from "zustand";
 import type { VoiceState, VoiceStateUpdateData, VoiceTokenResponse } from "../types";
 import * as voiceApi from "../api/voice";
+import { voiceRequest } from "../api/voiceTimeout";
 import {
   startVoiceCallService,
   usesNativeVoice, nativeVoiceConnect, stopNativeVoiceSession,
@@ -40,6 +41,7 @@ import {
 import { bindChannelActivity } from "../native/channelActivity";
 import { markVoiceActive, clearVoiceRecoveryMark } from "./shared/voiceRecovery";
 import { endP2PCallForVoice, releaseCallReservation } from "./shared/p2pCallControl";
+import { INSTANCE_ID } from "../utils/deviceId";
 import { randomId } from "../utils/randomId";
 import {
   createVoiceSettingsSlice,
@@ -175,6 +177,7 @@ type VoiceCoreState = {
   isServerDeafened: boolean;
   livekitUrl: string | null;
   livekitToken: string | null;
+  voiceRoomName: string | null;
   /** Room-level E2EE passphrase (SFrame) */
   e2eePassphrase: string | null;
   /** Monotonically increasing — discards stale API responses */
@@ -234,6 +237,7 @@ export type PendingVoiceMove = {
 
 /** Where a moved call goes, and the target room's connection. */
 export type VoiceSessionMove = {
+  roomName?: string;
   channelId: string;
   serverId: string | null;
   url: string;
@@ -338,6 +342,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   isServerDeafened: false,
   livekitUrl: null,
   livekitToken: null,
+  voiceRoomName: null,
   e2eePassphrase: null,
   _joinGeneration: 0,
   _nativeCaptureEpoch: 0,
@@ -383,22 +388,38 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       if (get()._joinGeneration !== gen || get().voiceTarget !== previousTarget) return null;
       // Accepted calls reserve both participants on the server. A ringing
       // call, however, is only retired once a channel token is available.
-      await releaseCallReservation();
+      const released = await releaseCallReservation(async () => {
+        const check = await voiceApi.checkVoiceEntry(serverId, channelId).catch(() => null);
+        if (get()._joinGeneration !== gen || get().voiceTarget !== previousTarget) return false;
+        if (check?.success && check.data?.can_join) return true;
+        useToastStore.getState().addToast("error", i18n.t("voice:channelSwitchFailed"), 6000);
+        return false;
+      });
+      if (!released) return null;
       if (get()._joinGeneration !== gen) return null;
-      await ensureFreshToken();
-      if (get()._joinGeneration !== gen) return null;
-      let response = await voiceApi.getVoiceToken(serverId, channelId);
-
-      // Retry once on auth failure — token may have expired mid-request
-      if (!response.success && response.error?.includes("401")) {
-        const refreshed = await ensureFreshToken();
-        if (refreshed) {
-          response = await voiceApi.getVoiceToken(serverId, channelId);
+      // A native handover or an earlier swap can outlive the move grant.
+      // Reloads and unacknowledged joins still need ordinary admission.
+      const recovery = call?.acked && get().serverVoiceOwnership
+        ? { instance_id: INSTANCE_ID, join_id: call.joinId } : undefined;
+      const request = async (signal?: AbortSignal) => {
+        const active = () => !signal?.aborted && get()._joinGeneration === gen;
+        const token = () => signal
+          ? voiceApi.getVoiceToken(serverId, channelId, signal, recovery)
+          : voiceApi.getVoiceToken(serverId, channelId);
+        await ensureFreshToken();
+        if (!active()) return null;
+        const response = await token();
+        if (!response.success && response.error?.includes("401") && active()) {
+          const refreshed = await ensureFreshToken();
+          if (refreshed && active()) return token();
         }
-      }
+        return response;
+      };
+      // A click queued behind a move must not wait on a lost token reply.
+      const response = call?.acked ? await voiceRequest(request) : await request();
 
       // Discard stale response if generation changed (leave/join interleaved)
-      if (get()._joinGeneration !== gen) {
+      if (!response || get()._joinGeneration !== gen) {
         return null;
       }
 
@@ -417,12 +438,14 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       const initialMuted = get().isMuted;
       const initialDeafened = get().isDeafened;
 
+      const target: VoiceTarget = { kind: "channel", channelId, serverId };
       set({
-        voiceTarget: { kind: "channel", channelId, serverId },
+        voiceTarget: target,
         currentVoiceChannelId: channelId,
         currentVoiceServerId: serverId,
         livekitUrl: response.data.url,
         livekitToken: response.data.token,
+        voiceRoomName: response.data.room_name ?? null,
         e2eePassphrase: response.data.e2ee_passphrase ?? null,
         isStreaming: false,
         // A takeover of the previous call must not silence this one's first real drop.
@@ -452,6 +475,9 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         );
       }
 
+      // A later switch may only be probing a channel it cannot join. Once
+      // published, this session owns completion until its target is replaced.
+      if (get().voiceTarget !== target || get().currentVoiceChannelId !== channelId) return null;
       // Start native foreground service for background audio (mobile only)
       startVoiceCallService();
 
@@ -473,6 +499,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     set({
       livekitUrl: token.url,
       livekitToken: token.token,
+      voiceRoomName: token.room_name ?? null,
       e2eePassphrase: token.e2ee_passphrase ?? null,
     });
     return true;
@@ -483,10 +510,16 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       const serverId = explicitServerId ?? get().currentVoiceServerId ?? useServerStore.getState().activeServerId;
       if (!serverId) return { failure: "refused" };
 
+      const { currentVoiceChannelId, voiceJoinId, voiceJoinAcked, serverVoiceOwnership } = get();
+      const recovery = currentVoiceChannelId === channelId && voiceJoinId && voiceJoinAcked && serverVoiceOwnership
+        ? { instance_id: INSTANCE_ID, join_id: voiceJoinId } : undefined;
       await ensureFreshToken();
       if (signal?.aborted) return { failure: "transient" };
-      const response = signal
-        ? await voiceApi.getVoiceToken(serverId, channelId, signal)
+      if (get().voiceJoinId !== voiceJoinId || get().currentVoiceChannelId !== currentVoiceChannelId) {
+        return { failure: "refused" };
+      }
+      const response = signal || recovery
+        ? await voiceApi.getVoiceToken(serverId, channelId, signal, recovery)
         : await voiceApi.getVoiceToken(serverId, channelId);
 
       if (!response.success || !response.data) {
@@ -534,6 +567,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       currentVoiceServerId: move.serverId,
       livekitUrl: move.url,
       livekitToken: move.token,
+      voiceRoomName: move.roomName ?? null,
       e2eePassphrase: move.e2eePassphrase,
       isStreaming: false,
       isNativeCapturing: false,
@@ -649,6 +683,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       currentVoiceServerId: null,
       livekitUrl: null,
       livekitToken: null,
+      voiceRoomName: null,
       e2eePassphrase: null,
       // isMuted/isDeafened intentionally NOT reset — they persist across sessions
       isStreaming: false,

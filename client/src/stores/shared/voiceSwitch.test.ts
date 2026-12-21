@@ -11,6 +11,7 @@ import { useVoice } from "../../hooks/useVoice";
 const h = vi.hoisted(() => ({
   native: false,
   connect: vi.fn(async () => true),
+  startService: vi.fn(),
   disconnect: vi.fn(async () => {}),
   endP2PCall: vi.fn(async () => true),
   announceVoiceLeave: vi.fn(),
@@ -29,17 +30,19 @@ vi.mock("../../api/client", async () => ({
   ensureFreshToken: vi.fn(async () => "access"),
 }));
 vi.mock("../../utils/devicePermissions", () => ({ ensureMicPermission: vi.fn(async () => true) }));
-vi.mock("./p2pCallControl", () => ({ endP2PCallForVoice: h.endP2PCall, releaseCallReservation: vi.fn() }));
+vi.mock("./p2pCallControl", () => ({ endP2PCallForVoice: h.endP2PCall, releaseCallReservation: vi.fn(async () => true) }));
 vi.mock("./voiceLeaveOutbox", () => ({ announceVoiceLeave: h.announceVoiceLeave }));
 vi.mock("../../utils/nativePlugins", async () => ({
   ...(await vi.importActual<typeof import("../../utils/nativePlugins")>("../../utils/nativePlugins")),
   usesNativeVoice: () => h.native,
   nativeVoiceConnect: h.connect,
+  startVoiceCallService: h.startService,
   nativeVoiceDisconnect: h.disconnect,
   stopNativeVoiceSession: () => void h.disconnect(),
 }));
 
 import { switchVoiceChannel } from "./voiceSwitch";
+import { followVoiceMove } from "./voiceMove";
 import { getVoiceToken } from "../../api/voice";
 import { useVoiceStore } from "../voiceStore";
 import { useServerStore } from "../serverStore";
@@ -58,6 +61,7 @@ function recordChannels(): (string | null)[] {
 beforeEach(() => {
   h.native = false;
   h.connect.mockClear();
+  h.startService.mockClear();
   h.disconnect.mockClear();
   h.endP2PCall.mockReset().mockResolvedValue(true);
   h.announceVoiceLeave.mockReset();
@@ -77,6 +81,7 @@ beforeEach(() => {
     isServerMuted: true,
     isServerDeafened: true,
     voiceJoinId: "join-old",
+    serverVoiceOwnership: false,
     voiceJoinAcked: true,
     // Fixture: only the field the scrub reads.
     voiceStates: { "vc-old": [{ user_id: "me" } as VoiceState, { user_id: "friend" } as VoiceState] },
@@ -208,6 +213,29 @@ describe("a channel switch in the mobile apps", () => {
     useVoiceStore.setState({ _voiceRoomControl: null });
   });
 
+  it.each(["denied", "switched", "left"])("finishes only the surviving native join after a second action (%s)", async (action) => {
+    useVoiceStore.getState().leaveVoiceChannel();
+    let finish!: (value: boolean) => void;
+    h.connect.mockImplementationOnce(() => new Promise<boolean>((resolve) => { finish = resolve; }));
+    const sendVoiceJoin = vi.fn();
+    const { result } = renderHook(() => useVoice({ sendVoiceJoin, sendVoiceLeave: vi.fn(), sendVoiceStateUpdate: vi.fn() }));
+    const first = result.current.joinVoice("first");
+    await vi.waitFor(() => expect(h.connect).toHaveBeenCalledOnce());
+    if (action === "left") result.current.leaveVoice();
+    else {
+      if (action === "denied") {
+        vi.mocked(getVoiceToken).mockResolvedValueOnce({ success: false, httpStatus: 403, error: "denied" } as Awaited<ReturnType<typeof getVoiceToken>>);
+      }
+      await result.current.joinVoice("second");
+    }
+    finish(true);
+    await first;
+    const surviving = action === "left" ? null : action === "denied" ? "first" : "second";
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBe(surviving);
+    expect(sendVoiceJoin.mock.calls).toEqual(surviving ? [[surviving, "join"]] : []);
+    expect(h.startService).toHaveBeenCalledTimes(surviving ? 1 : 0);
+  });
+
   it("should hand the engine the new room without disconnecting it first", async () => {
     const seen = recordChannels();
 
@@ -297,6 +325,61 @@ it("uses the latest channel when two clicks arrive during disconnect", async () 
   complete();
   expect(await Promise.all([first, skipped, last])).toEqual(["switched", "abandoned", "switched"]);
   expect(useVoiceStore.getState().currentVoiceChannelId).toBe("d");
+});
+
+describe("queued clicks across a moderator's fallback", () => {
+  it("does not restart voice after a forced exit while waiting for the move", async () => {
+    const sendVoiceJoin = vi.fn();
+    const { result } = renderHook(() => useVoice({ sendVoiceJoin, sendVoiceLeave: vi.fn(), sendVoiceStateUpdate: vi.fn() }));
+    followVoiceMove({ channelId: "target" }, vi.fn());
+    const next = result.current.joinVoice("last");
+    useVoiceStore.getState().handleForceDisconnect();
+    await next;
+    expect(sendVoiceJoin).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
+  });
+
+  it("releases the last click if the fallback token never arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      useVoiceStore.setState({ serverVoiceOwnership: true });
+      vi.mocked(getVoiceToken)
+        .mockResolvedValueOnce({ success: false, httpStatus: 503, error: "offline" } as Awaited<ReturnType<typeof getVoiceToken>>)
+        .mockImplementationOnce(() => new Promise(() => {}));
+      const sendVoiceJoin = vi.fn();
+      const { result } = renderHook(() => useVoice({ sendVoiceJoin, sendVoiceLeave: vi.fn(), sendVoiceStateUpdate: vi.fn() }));
+      followVoiceMove({ channelId: "target" }, vi.fn());
+      const last = result.current.joinVoice("last");
+      await vi.advanceTimersByTimeAsync(10_010);
+      expect(sendVoiceJoin.mock.calls).toEqual([["last", "join"]]);
+      await last;
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["token", "disconnect", "both", "leave"])("keeps the latest intent after %s", async (failure) => {
+    const denied = { success: false, httpStatus: 503, error: "offline" } as Awaited<ReturnType<typeof getVoiceToken>>;
+    if (failure === "token" || failure === "both") vi.mocked(getVoiceToken).mockResolvedValueOnce(denied);
+    else disconnectForMove.mockRejectedValueOnce(new Error("room busy"));
+    if (failure === "both") vi.mocked(getVoiceToken).mockResolvedValueOnce(denied);
+    const sendVoiceJoin = vi.fn();
+    const sendVoiceLeave = vi.fn();
+    const moved = vi.fn();
+    const { result } = renderHook(() => useVoice({ sendVoiceJoin, sendVoiceLeave, sendVoiceStateUpdate: vi.fn() }));
+    followVoiceMove({ channelId: "target" }, moved);
+    const skipped = result.current.joinVoice("skipped");
+    const last = result.current.joinVoice("last");
+    if (failure === "leave") result.current.leaveVoice();
+    await Promise.all([skipped, last]);
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBe(failure === "leave" ? null : "last");
+    expect(sendVoiceJoin.mock.calls).toEqual(failure === "leave" ? [] : [["last", "join"]]);
+    if (failure === "both" || failure === "leave") {
+      expect(moved).not.toHaveBeenCalled();
+      expect(sendVoiceLeave).not.toHaveBeenCalled();
+    } else {
+      expect(moved).toHaveBeenCalledWith("target");
+      expect(sendVoiceLeave).toHaveBeenCalledWith("target", "join-old");
+    }
+  });
 });
 
 describe("a rejected desktop disconnect through the join hook", () => {

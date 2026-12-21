@@ -505,7 +505,7 @@ function VoiceStateManager() {
   }, [room, localParticipant, wantsOpenMic]);
 
   // Saved speaker and microphone, and back on them when they are plugged in mid-call.
-  useSavedAudioDevices(room, localParticipant, inputDevice, outputDevice);
+  useSavedAudioDevices(room, localParticipant, inputDevice, outputDevice, wantsOpenMic);
   useMicTrace(room, localParticipant);
   useSilentCaptureRestart(room, localParticipant);
   useRecoverUndecryptableTracks(room);

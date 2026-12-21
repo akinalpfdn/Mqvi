@@ -313,6 +313,7 @@ export type VoiceState = {
 
 /** LiveKit token response from POST /api/voice/token. */
 export type VoiceTokenResponse = {
+  room_name?: string;
   token: string;
   url: string;
   channel_id: string;

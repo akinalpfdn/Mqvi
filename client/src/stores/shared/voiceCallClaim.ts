@@ -17,3 +17,27 @@ export function claimVoiceCall(): { generation: number; stillOurs: () => boolean
     },
   };
 }
+
+// A click waits for a committed switch or server move. A newer join or leave invalidates the wait.
+type RoomCommit = {
+  generation: number;
+  fallbackGeneration?: number;
+  done: Promise<void>;
+  latest?: symbol;
+  finish(): void;
+};
+export let committing: RoomCommit | undefined;
+
+export function beginRoomCommit(generation: number): RoomCommit {
+  let release = () => {};
+  const commit = {
+    generation,
+    done: new Promise<void>((resolve) => { release = resolve; }),
+    finish() {
+      if (committing === commit) committing = undefined;
+      release();
+    },
+  };
+  committing = commit;
+  return commit;
+}

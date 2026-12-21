@@ -47,7 +47,7 @@ describe("decideAfterVoiceDropOwned", () => {
 
   it("should rejoin a plain drop the server cannot account for", async () => {
     serverSays({ owner: "none" });
-    expect(await decideAfterVoiceDropOwned(plainDrop)).toEqual({ action: "rejoin" });
+    expect(await decideAfterVoiceDropOwned(plainDrop)).toEqual({ action: "rejoin", unaccounted: true });
   });
 
   it("should rejoin a plain drop when the server gives no answer", async () => {

@@ -84,10 +84,15 @@ type VoiceLeaveRequest struct {
 const MaxInstanceIDLength = 64
 
 type VoiceTokenRequest struct {
-	ChannelID string `json:"channel_id"`
+	InstanceID string `json:"instance_id,omitempty"`
+	JoinID     string `json:"join_id,omitempty"`
+	Preflight  bool   `json:"preflight,omitempty"`
+	ChannelID  string `json:"channel_id"`
 }
 
 type VoiceTokenResponse struct {
+	RoomName       string `json:"room_name,omitempty"`
+	CanJoin        bool   `json:"can_join,omitempty"`
 	Token          string `json:"token"`
 	URL            string `json:"url"`
 	ChannelID      string `json:"channel_id"`

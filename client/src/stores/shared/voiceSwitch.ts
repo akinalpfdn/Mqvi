@@ -5,13 +5,8 @@ import { channelNameIn, useChannelStore } from "../channelStore";
 import { ensureMicPermission } from "../../utils/devicePermissions";
 import { endP2PCallForVoice } from "./p2pCallControl";
 import { announceVoiceLeave } from "./voiceLeaveOutbox";
-import { claimVoiceCall } from "./voiceCallClaim";
-import { isNativeVoiceReplaced, nativeVoiceConnect, usesNativeVoice } from "../../utils/nativePlugins";
-
-// Once disconnect starts, another click cannot safely keep the old room.
-// Let the switch commit before claiming the next generation. Leave, takeover
-// and moderator moves still supersede both clicks.
-let committing: { generation: number; done: Promise<void>; latest?: symbol } | undefined;
+import { beginRoomCommit, claimVoiceCall, committing } from "./voiceCallClaim";
+import { isNativeVoiceReplaced, nativeVoiceConnect, startVoiceCallService, usesNativeVoice } from "../../utils/nativePlugins";
 
 /**
  * switched: in the target. kept: the target cannot be joined, the call stays. failed: the call ended
@@ -31,8 +26,13 @@ export async function switchVoiceChannel(
     await pending.done;
     if (pending.latest !== click) return "abandoned";
     const now = useVoiceStore.getState();
-    if (now._joinGeneration !== pending.generation || server !== useServerStore.getState().activeServerId ||
-        !now.currentVoiceChannelId || now.currentVoiceChannelId === channelId) return "abandoned";
+    if (now._joinGeneration !== (pending.fallbackGeneration ?? pending.generation) || server !== useServerStore.getState().activeServerId ||
+        now.voiceTarget?.kind === "call" || now.currentVoiceChannelId === channelId) return "abandoned";
+    // A moderator's fallback could not enter its target. The last click
+    // can make a fresh join unless another action retired the wait above.
+    if (!now.currentVoiceChannelId) {
+      return pending.fallbackGeneration !== undefined && !now.wasReplaced && !now.afkKickInfo ? "unavailable" : "abandoned";
+    }
   }
   const before = useVoiceStore.getState();
   const from = before.currentVoiceChannelId;
@@ -57,15 +57,14 @@ export async function switchVoiceChannel(
   if (!stillOurs()) return "abandoned";
 
   if (!native && control) {
-    let release = () => {};
-    committing = { generation, done: new Promise<void>((resolve) => { release = resolve; }) };
+    const commit = beginRoomCommit(generation);
     try {
       await control.disconnectForMove();
     } catch (err) {
       // The latest queued target must check its own permission before we
       // leave. Returning "unavailable" here would wake it and then let the
       // previous click's hook tear down the new attempt.
-      if (!stillOurs() || committing?.latest || serverId !== useServerStore.getState().activeServerId) {
+      if (!stillOurs() || commit.latest || serverId !== useServerStore.getState().activeServerId) {
         return "abandoned";
       }
       console.error("[voiceSwitch] Old room not disconnected; switching by leave and join:", err);
@@ -78,8 +77,7 @@ export async function switchVoiceChannel(
       if (useVoiceStore.getState()._joinGeneration !== fallbackGeneration) return "abandoned";
       return joined ? "switched" : "failed";
     } finally {
-      if (committing?.generation === generation) committing = undefined;
-      release();
+      commit.finish();
     }
     if (!stillOurs()) return "abandoned";
   }
@@ -93,6 +91,7 @@ export async function switchVoiceChannel(
     serverId,
     url: token.url,
     token: token.token,
+    roomName: token.room_name,
     e2eePassphrase: token.e2ee_passphrase ?? null,
     newCall: true,
     channelName: channelNameIn(useChannelStore.getState().categories, channelId),
@@ -100,14 +99,17 @@ export async function switchVoiceChannel(
 
   if (native) {
     // The engine leaves the old room itself, without reporting it as a drop.
-    const { isMuted, isDeafened } = useVoiceStore.getState();
+    const { isMuted, isDeafened, voiceTarget } = useVoiceStore.getState();
     try {
       await nativeVoiceConnect(token.url, token.token, isMuted, isDeafened, token.e2ee_passphrase ?? null, token.move_key ?? null);
+      if (useVoiceStore.getState().voiceTarget !== voiceTarget) return "abandoned";
+      // A switch can finish before the very first connect started the service.
+      void startVoiceCallService();
     } catch (err) {
       // Replaced by a newer switch, a leave or a move (the engine's own, before the page hears of it):
       // that one is the call now, and sends its own messages.
       const now = useVoiceStore.getState();
-      if (isNativeVoiceReplaced(err) || now._joinGeneration !== generation || now.currentVoiceChannelId !== channelId) return "abandoned";
+      if (isNativeVoiceReplaced(err) || now.voiceTarget !== voiceTarget || now.currentVoiceChannelId !== channelId) return "abandoned";
       console.error("[voiceSwitch] Native connect failed:", err);
       // The call ends here: told over HTTP as well, as any leave that ends one.
       announceVoiceLeave(from, leftCall);

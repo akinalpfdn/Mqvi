@@ -58,8 +58,11 @@ export function useVoice({
         if (outcome === "kept") useToastStore.getState().addToast("error", i18n.t("voice:channelSwitchFailed"), 6000);
         if (outcome === "failed") useToastStore.getState().addToast("error", i18n.t("voice:youWereDisconnected"), 6000);
         if (outcome !== "unavailable") return;
-        sendVoiceLeave(currentChannel);
-        leaveVoiceChannel();
+        const remaining = useVoiceStore.getState().currentVoiceChannelId;
+        if (remaining) {
+          sendVoiceLeave(remaining);
+          leaveVoiceChannel();
+        }
       }
 
       const tokenData = await joinVoiceChannel(channelId);

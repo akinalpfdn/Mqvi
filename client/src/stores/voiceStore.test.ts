@@ -29,6 +29,9 @@ function resetStore() {
   useVoiceStore.setState({
     voiceStates: {},
     currentVoiceChannelId: null,
+    voiceJoinId: null,
+    voiceJoinAcked: false,
+    serverVoiceOwnership: false,
     inputMode: "voice_activity",
     isMuted: false,
     isDeafened: false,
@@ -182,6 +185,27 @@ describe("voiceStore", () => {
   describe("applyVoiceToken", () => {
     type TokenAnswer = Awaited<ReturnType<typeof voiceApi.getVoiceToken>>;
     const token: VoiceTokenResponse = { token: "t", url: "wss://lk", channel_id: "vc" };
+
+    it("binds a recovery request to the acknowledged call", async () => {
+      useVoiceStore.setState({ currentVoiceChannelId: "vc", currentVoiceServerId: "srv1",
+        voiceJoinId: "join", voiceJoinAcked: true, serverVoiceOwnership: true });
+      vi.mocked(voiceApi.getVoiceToken).mockResolvedValueOnce({ success: true, data: token } as TokenAnswer);
+      const { signal } = new AbortController();
+      await useVoiceStore.getState().fetchVoiceToken("vc", undefined, signal);
+      expect(voiceApi.getVoiceToken).toHaveBeenCalledWith("srv1", "vc", signal, {
+        instance_id: expect.any(String), join_id: "join",
+      });
+    });
+
+    it("does not request the next call's credentials after an auth refresh", async () => {
+      useVoiceStore.setState({ currentVoiceChannelId: "vc", currentVoiceServerId: "srv1",
+        voiceJoinId: "old", voiceJoinAcked: true, serverVoiceOwnership: true });
+      vi.mocked(voiceApi.getVoiceToken).mockClear();
+      const pending = useVoiceStore.getState().fetchVoiceToken("vc", undefined, new AbortController().signal);
+      useVoiceStore.setState({ voiceJoinId: "new" });
+      await pending;
+      expect(voiceApi.getVoiceToken).not.toHaveBeenCalled();
+    });
 
     // A force disconnect handled while the token request is in flight must not be undone by the
     // response: the room connects whenever a token is present.

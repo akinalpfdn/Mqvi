@@ -13,6 +13,7 @@ import { ConnectionState, LocalAudioTrack, ParticipantEvent, Room, RoomEvent, Tr
 import type { LocalTrackPublication } from "livekit-client";
 
 import { useSavedAudioDevices } from "./useSavedAudioDevices";
+import { setMicrophoneEnabled } from "../audio/setMicrophoneEnabled";
 import { rememberAudioDevices } from "../utils/savedAudioDevice";
 import { useToastStore } from "../stores/toastStore";
 import { useAudioDeviceStore } from "../stores/audioDeviceStore";
@@ -157,7 +158,7 @@ function publishMic(room: Room, micId: string, asked: string = micId): LocalAudi
   const track = new LocalAudioTrack(fakeMic(micId, constraints, asked === "default" ? "default" : micId), constraints, false);
   track.source = Track.Source.Microphone;
   // The room only reads source and track from a publication here; a real one needs a server's TrackInfo.
-  const publication = { source: Track.Source.Microphone, track, audioTrack: track } as unknown as LocalTrackPublication;
+  const publication = { source: Track.Source.Microphone, track, audioTrack: track, get isMuted() { return track.isMuted; } } as unknown as LocalTrackPublication;
   room.localParticipant.trackPublications.set("mic", publication);
   room.localParticipant.audioTrackPublications.set("mic", publication);
   return track;
@@ -706,14 +707,69 @@ describe("useSavedAudioDevices — microphone", () => {
   // LiveKit stops the old capture before it asks for the new one: a failed switch left the mic
   // stopped, published, and silent for the rest of the call.
 
-  it("should reopen the mic on the default when switching it fails", async () => {
+  it("recovers a missing publication on device change only when the mic is wanted", async () => {
+    const room = connectedRoom();
+    const open = vi.spyOn(room.localParticipant, "setMicrophoneEnabled").mockResolvedValue(undefined);
+    let wanted = false;
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "", "", () => wanted));
+    await settle();
+    expect(open).not.toHaveBeenCalled();
+    wanted = true;
+    open.mockImplementation(async () => {
+      publishMic(room, "builtin-mic", "default");
+      return room.localParticipant.getTrackPublication(Track.Source.Microphone);
+    });
+    plugIn(...HEADSET);
+    await waitFor(() => expect(room.localParticipant.isMicrophoneEnabled).toBe(true));
+    expect(open).toHaveBeenCalledWith(true);
+  });
+
+  it.each(["default", "headset-mic"])("corrects a late publication on the wrong mic (asked for %s)", async (asked) => {
+    devices = [...BUILTIN, ...HEADSET];
+    const room = connectedRoom();
+    renderHook(() => useSavedAudioDevices(room, room.localParticipant, "headset-mic", ""));
+    await settle();
+    const track = publishMic(room, "builtin-mic", asked);
+    room.localParticipant.emit(ParticipantEvent.LocalTrackPublished, room.localParticipant.getTrackPublication(Track.Source.Microphone)!);
+    await waitFor(() => expect(capturedMic(track)).toBe("headset-mic"));
+  });
+
+  it("keeps the first working capture after an exact open failed until the device changes", async () => {
+    devices = [...BUILTIN, ...HEADSET];
+    const room = connectedRoom();
+    const local = room.localParticipant;
+    renderHook(() => useSavedAudioDevices(room, local, "headset-mic", ""));
+    await waitFor(() => expect(room.options.audioCaptureDefaults?.deviceId).toEqual({ exact: "headset-mic" }));
+    vi.spyOn(local, "setMicrophoneEnabled")
+      .mockRejectedValueOnce(new DOMException("busy", "NotReadableError"))
+      .mockImplementationOnce(async () => {
+        publishMic(room, "builtin-mic", "default");
+        const pub = local.getTrackPublication(Track.Source.Microphone);
+        if (!pub) throw new Error("Missing microphone");
+        local.emit(ParticipantEvent.LocalTrackPublished, pub);
+        return pub;
+      });
+    await setMicrophoneEnabled(room, local, true);
+    await settle();
+    expect(micRequests()).toHaveLength(0);
+    expect(local.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack.readyState).toBe("live");
+    plugIn();
+    await waitFor(() => expect(micRequests()).toHaveLength(1));
+    expect(micRequests()[0].deviceId).toEqual({ exact: "headset-mic" });
+  });
+
+  it("keeps the working fallback until a device event after a failed switch", async () => {
     devices = [...BUILTIN, ...HEADSET];
     const room = connectedRoom();
     const track = publishMic(room, "builtin-mic");
     getUserMedia.mockImplementationOnce(() => Promise.reject(new DOMException("Could not start audio source", "NotReadableError")));
     renderHook(() => useSavedAudioDevices(room, room.localParticipant, "headset-mic", ""));
 
-    // Reopened on the default, then put back on the chosen mic now that it opens.
+    await waitFor(() => expect(micRequests().length).toBeGreaterThanOrEqual(2));
+    await settle();
+    expect(micRequests()).toHaveLength(2);
+    expect(capturedMic(track)).toBe("builtin-mic");
+    plugIn();
     await waitFor(() => expect(capturedMic(track)).toBe("headset-mic"));
     expect(track.mediaStreamTrack.readyState).toBe("live");
     expect(micRequests()[1]).toMatchObject({ deviceId: "default", echoCancellation: true });

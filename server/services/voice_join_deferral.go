@@ -46,6 +46,7 @@ type joinDecision int
 
 const (
 	joinAllowed joinDecision = iota
+	joinMoved
 	joinRefused
 	joinUnknown
 )

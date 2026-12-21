@@ -500,7 +500,10 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
 }));
 
 registerP2PCallControl({
-  isAccepted: () => useP2PCallStore.getState().activeCall?.status === "active",
+  acceptedId: () => {
+    const call = useP2PCallStore.getState().activeCall;
+    return call?.status === "active" ? call.id : undefined;
+  },
   hasLiveMedia: () => {
     const { activeCall, _adoptCandidate } = useP2PCallStore.getState();
     return activeCall !== null || _adoptCandidate !== null;

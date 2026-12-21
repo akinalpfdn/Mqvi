@@ -1,9 +1,10 @@
 /** Following the server's move of this app's call: its `voice_force_move`, or a drop it answers with a move. */
+import { voiceRequest } from "../../api/voiceTimeout";
 import { useVoiceStore, type VoiceRoomControl } from "../voiceStore";
 import { channelNameIn, useChannelStore } from "../channelStore";
 import { useServerStore } from "../serverStore";
 import { useUIStore } from "../uiStore";
-import { claimVoiceCall } from "./voiceCallClaim";
+import { beginRoomCommit, claimVoiceCall } from "./voiceCallClaim";
 import { usesNativeVoice, type NativeVoiceMove, type NativeVoiceMoved } from "../../utils/nativePlugins";
 
 export type VoiceMoveTarget = {
@@ -98,48 +99,56 @@ export function followVoiceMove(target: VoiceMoveTarget, sendJoin: (channelId: s
     void swapVoiceRoom(target, sendJoin, control);
     return;
   }
-  leaveAndJoin(target, sendJoin);
+  void leaveAndJoin(target, sendJoin);
 }
 
 /** Web and desktop: the target's token first, then the room swapped under the call; without one, leave and join. */
 async function swapVoiceRoom(target: VoiceMoveTarget, sendJoin: (channelId: string) => void, control: VoiceRoomControl): Promise<void> {
   const before = useVoiceStore.getState();
   const serverId = target.serverId ?? before.currentVoiceServerId ?? undefined;
-  // A join, a leave or another move made meanwhile wins.
-  const { stillOurs } = claimVoiceCall();
-
-  const outcome = await before.fetchVoiceToken(target.channelId, serverId);
-  if (!stillOurs()) return;
-  if (!("token" in outcome)) {
-    leaveAndJoin(target, sendJoin);
-    return;
-  }
+  // The server has already moved the call. A click must wait even while the
+  // token is pending, or a refused switch strands us in the old room.
+  const { generation, stillOurs } = claimVoiceCall();
+  const commit = beginRoomCommit(generation);
   try {
-    await control.disconnectForMove();
-  } catch (err) {
-    console.error("[voiceMove] Old room not disconnected; moving by leave and join:", err);
-    leaveAndJoin(target, sendJoin);
-    return;
+    let token;
+    try {
+      const outcome = await voiceRequest((signal) => before.fetchVoiceToken(target.channelId, serverId, signal));
+      if (!stillOurs()) return;
+      if ("token" in outcome) {
+        await control.disconnectForMove();
+        token = outcome.token;
+      }
+    } catch (err) {
+      if (stillOurs()) console.error("[voiceMove] Room swap failed, moving by leave and join:", err);
+    }
+    if (!stillOurs()) return;
+    if (!token) {
+      // The internal leave and join advance the generation synchronously.
+      // Carry queued clicks across only those steps, never a later user action.
+      const fallback = leaveAndJoin(target, sendJoin);
+      commit.fallbackGeneration = useVoiceStore.getState()._joinGeneration;
+      await fallback;
+      return;
+    }
+    useVoiceStore.getState()._moveSession({
+      channelId: target.channelId,
+      serverId: serverId ?? null,
+      url: token.url,
+      token: token.token,
+      roomName: token.room_name,
+      e2eePassphrase: token.e2ee_passphrase ?? null,
+    });
+    sendJoin(target.channelId);
+    openVoiceTab(target);
+  } finally {
+    commit.finish();
   }
-  if (!stillOurs()) return;
-
-  useVoiceStore.getState()._moveSession({
-    channelId: target.channelId,
-    serverId: serverId ?? null,
-    url: outcome.token.url,
-    token: outcome.token.token,
-    e2eePassphrase: outcome.token.e2ee_passphrase ?? null,
-  });
-  sendJoin(target.channelId);
-  openVoiceTab(target);
 }
 
 /** The call ends here and starts again in the target: the mobile apps' fallback, and any move without a token in hand. */
-function leaveAndJoin(target: VoiceMoveTarget, sendJoin: (channelId: string) => void): void {
+async function leaveAndJoin(target: VoiceMoveTarget, sendJoin: (channelId: string) => void): Promise<void> {
   const voiceStore = useVoiceStore.getState();
-  // Preserve user's mute/deafen state across the move
-  const prevMuted = voiceStore.isMuted;
-  const prevDeafened = voiceStore.isDeafened;
   // The server carries its own mute and deafen into the target channel and sends no update for
   // them; deafen is enforced only here, so dropping it let a server-deafened user hear the room.
   const { isServerMuted, isServerDeafened } = voiceStore;
@@ -153,13 +162,13 @@ function leaveAndJoin(target: VoiceMoveTarget, sendJoin: (channelId: string) => 
   // Before the join, so the new room never runs without them. A later join that starts a new
   // session is told its own by the server's join event.
   useVoiceStore.setState({ isServerMuted, isServerDeafened });
-  void voiceStore.joinVoiceChannel(target.channelId, targetServerId, call).then((tokenResp) => {
-    if (!tokenResp) return;
-    // Restore mute/deafen state that was cleared by leave+join cycle
-    useVoiceStore.setState({ isMuted: prevMuted, isDeafened: prevDeafened });
-    sendJoin(target.channelId);
-    openVoiceTab(target);
-  });
+  const tokenResp = await voiceStore.joinVoiceChannel(target.channelId, targetServerId, call);
+  if (!tokenResp) return;
+  // Teardown preserves the user's flags, including edits during the move.
+  const now = useVoiceStore.getState();
+  if (now.currentVoiceChannelId !== target.channelId || (call && now.voiceJoinId !== call.joinId)) return;
+  sendJoin(target.channelId);
+  openVoiceTab(target);
 }
 
 function moveTarget(move: NativeVoiceMove): VoiceMoveTarget {

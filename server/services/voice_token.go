@@ -20,6 +20,29 @@ import (
 )
 
 func (s *voiceService) GenerateToken(ctx context.Context, userID, username, displayName, channelID string) (*models.VoiceTokenResponse, error) {
+	return s.RequestVoiceToken(ctx, userID, username, displayName, models.VoiceTokenRequest{ChannelID: channelID})
+}
+
+// An auto-rejoin can only resume the named call. With no surviving state
+// (e.g. after restart) normal channel permissions are still required.
+func (s *voiceService) recoveryLocked(userID string, req models.VoiceTokenRequest, canEnter bool) bool {
+	if req.JoinID == "" {
+		return req.InstanceID == ""
+	}
+	if req.InstanceID == "" || req.Preflight {
+		return false
+	}
+	if st := s.states[userID]; st != nil {
+		return st.ChannelID == req.ChannelID && st.OwnerApp == req.InstanceID && st.JoinID == req.JoinID && (canEnter || st.MovedIn)
+	}
+	f, known := s.calls.fate(userID, req.JoinID, time.Now())
+	return canEnter && (!known || (f.kind == models.VoiceEndReaped && f.channelID == req.ChannelID && f.ownerApp == req.InstanceID))
+}
+
+// A preflight checks the same entry rules without spending a move grant,
+// claiming a room or issuing credentials while another call is active.
+func (s *voiceService) RequestVoiceToken(ctx context.Context, userID, username, displayName string, req models.VoiceTokenRequest) (*models.VoiceTokenResponse, error) {
+	channelID := req.ChannelID
 	// A move's hand-over mints the target's token with no request behind it; the region the user's own
 	// request came from places an empty target the way their join would have (pickInstance).
 	if region, _ := ctx.Value(ctxkeys.ClientRegion).(string); region != models.RegionUnknown {
@@ -42,7 +65,31 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 		return nil, fmt.Errorf("failed to resolve channel permissions: %w", err)
 	}
 
-	if !mayEnterVoice(effectivePerms) {
+	canEnter := mayEnterVoice(effectivePerms)
+	if req.JoinID != "" || req.InstanceID != "" {
+		s.mu.Lock()
+		s.expireReapedCallLocked(userID, req.JoinID)
+		allowed := s.recoveryLocked(userID, req, canEnter)
+		s.mu.Unlock()
+		if !allowed {
+			return nil, ErrVoiceJoinRefused
+		}
+		if !canEnter {
+			member, err := s.isServerMember(ctx, channel.ServerID, userID)
+			if err != nil {
+				return nil, err
+			}
+			if !member {
+				return nil, ErrVoiceJoinRefused
+			}
+		}
+	} else if !canEnter {
+		if req.Preflight {
+			if !effectivePerms.Has(models.PermViewChannel) {
+				return nil, pkg.ErrNotFound
+			}
+			return nil, pkg.ErrForbidden
+		}
 		// Check for a one-time force-move grant (admin moved this user here)
 		s.mu.Lock()
 		grant, hasGrant := s.forceMoveGrants[userID]
@@ -77,16 +124,24 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 		}
 	}
 
-	resp, err := s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms, stamp)
+	if req.Preflight {
+		return &models.VoiceTokenResponse{CanJoin: true, ChannelID: channelID}, nil
+	}
+
+	resp, err := s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms, stamp, req.JoinID == "" && !canEnter)
 	if err != nil {
 		return nil, err
 	}
 	// Before the token is handed out, so before the connect it is for: a running move courier must not
 	// mistake the user's own new call for its engine (voice_move_courier.go).
 	s.mu.Lock()
-	if s.dmCalls[userID] != "" {
+	if s.dmCalls[userID] != "" || !s.recoveryLocked(userID, req, canEnter) {
 		s.mu.Unlock()
 		return nil, ErrVoiceJoinRefused
+	}
+	// A named continuation supersedes the one-time entry for this move.
+	if grant, ok := s.forceMoveGrants[userID]; req.JoinID != "" && ok && grant.channelID == channelID {
+		delete(s.forceMoveGrants, userID)
 	}
 	s.noteOwnJoinLocked(userID, channelID)
 	s.mu.Unlock()
@@ -110,7 +165,7 @@ func (s *voiceService) resolveTokenPermissions(ctx context.Context, serverID, us
 // may be there: GenerateToken through its permission, grant and limit checks, a move (the courier's
 // hand-over) through MoveUser's authorization. Marks the pending join and claims the channel's instance.
 // effectivePerms and stamp come from resolveTokenPermissions.
-func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, displayName string, channel *models.Channel, effectivePerms models.Permission, stamp permissionStamp) (*models.VoiceTokenResponse, error) {
+func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, displayName string, channel *models.Channel, effectivePerms models.Permission, stamp permissionStamp, viaMove bool) (*models.VoiceTokenResponse, error) {
 	channelID := channel.ID
 
 	// Read before anything is marked or claimed: a store that cannot say which room this channel is
@@ -137,7 +192,7 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 	// runs every five seconds; a tick landing in between saw a channel with no participants and
 	// nobody connecting, and released a binding whose token had already gone out. Reaching here
 	// without voice access means the user was moved here (a force-move grant or a move hand-over).
-	if !s.markPendingJoin(channelID, userID, !mayEnterVoice(effectivePerms), &joinToken{serverID: channel.ServerID, moderation: moderation, stamp: stamp}) {
+	if !s.markPendingJoin(channelID, userID, viaMove, &joinToken{serverID: channel.ServerID, moderation: moderation, stamp: stamp}) {
 		return nil, ErrVoiceJoinRefused
 	}
 
@@ -224,6 +279,7 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 		URL:            room.URL,
 		ChannelID:      channelID,
 		E2EEPassphrase: passphrase,
+		RoomName:       roomName,
 		MoveKey:        hex.EncodeToString(moveKey),
 	}, nil
 }

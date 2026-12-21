@@ -45,7 +45,7 @@ export async function decideAfterVoiceDrop(params: {
 
 /** What a drop leads to, against a server that binds a call to the app that joined it. */
 export type VoiceDropAction =
-  | { action: "rejoin"; confirmed?: true }
+  | { action: "rejoin"; confirmed?: true; unaccounted?: true }
   | { action: "stay" }
   | { action: "drop" }
   | { action: "afk"; channelName: string; serverName: string }
@@ -113,5 +113,9 @@ function actionFromSelf(self: VoiceSelf, channelId: string, unknownEnd: "rejoin"
     return { action: "afk", channelName: self.afk.channel_name, serverName: self.afk.server_name };
   }
   if (self.ended === "left" || self.ended === "removed") return { action: "drop" };
+  // A successful lookup after a restart is distinct from a lost response.
+  if (unknownEnd === "rejoin" && self.owner === "none" && !self.ended) {
+    return { action: "rejoin", unaccounted: true };
+  }
   return { action: unknownEnd };
 }

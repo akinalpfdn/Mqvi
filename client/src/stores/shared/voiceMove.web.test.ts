@@ -18,8 +18,9 @@ vi.mock("../../api/client", async () => ({
   ensureFreshToken: vi.fn(async () => "access"),
 }));
 vi.mock("../../utils/devicePermissions", () => ({ ensureMicPermission: vi.fn(async () => true) }));
-vi.mock("./p2pCallControl", () => ({ releaseCallReservation: vi.fn(), endP2PCallForVoice: vi.fn(async () => true) }));
+vi.mock("./p2pCallControl", () => ({ releaseCallReservation: vi.fn(async () => true), endP2PCallForVoice: vi.fn(async () => true) }));
 
+import { switchVoiceChannel } from "./voiceSwitch";
 import { followVoiceMove } from "./voiceMove";
 import { getVoiceToken } from "../../api/voice";
 import { useVoiceStore } from "../voiceStore";
@@ -61,6 +62,7 @@ beforeEach(() => {
     isNativeCapturing: false,
     voiceJoinId: "join-1",
     voiceJoinAcked: true,
+    serverVoiceOwnership: true,
     watchingScreenShares: {},
     _wsSend: vi.fn(),
     _voiceRoomControl: { disconnectForMove },
@@ -106,7 +108,7 @@ describe("a move on web and desktop", () => {
 
     await vi.waitFor(() => expect(sendJoin).toHaveBeenCalledWith("vc-new"));
     expect(openVoiceTabs()).toContain("vc-new");
-    expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-new");
+    expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-new", expect.any(AbortSignal), undefined);
   });
 
   it("should end the desktop helper's share, which publishes into the old room", async () => {
@@ -165,4 +167,64 @@ it("keeps a phone conversation in focus when a moderator moves a minimized room"
   } finally {
     useUIStore.setState(previous);
   }
+});
+
+it("keeps the moderator target if the user tries a full channel while the move token is pending", async () => {
+  let answer: (value: Awaited<ReturnType<typeof getVoiceToken>>) => void = () => {};
+  vi.mocked(getVoiceToken).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }))
+    .mockResolvedValueOnce({ success: false, error: "full", httpStatus: 400 } as Awaited<ReturnType<typeof getVoiceToken>>);
+  const sendJoin = vi.fn();
+  followVoiceMove({ channelId: "target" }, sendJoin);
+  await vi.waitFor(() => expect(getVoiceToken).toHaveBeenCalledOnce());
+  const next = switchVoiceChannel("full", vi.fn());
+  answer({ success: true, data: { token: "target", url: "wss://lk", channel_id: "target" } } as Awaited<ReturnType<typeof getVoiceToken>>);
+  expect(await next).toBe("kept");
+  expect(sendJoin).toHaveBeenCalledWith("target");
+  expect(useVoiceStore.getState().currentVoiceChannelId).toBe("target");
+});
+
+it("finishes the moderator move before a concurrent, refused user switch", async () => {
+  let finish = () => {};
+  disconnectForMove.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const sendJoin = vi.fn();
+  followVoiceMove({ channelId: "target" }, sendJoin);
+  await vi.waitFor(() => expect(disconnectForMove).toHaveBeenCalledOnce());
+  vi.mocked(getVoiceToken).mockResolvedValueOnce({ success: false, error: "full", httpStatus: 400 } as Awaited<ReturnType<typeof getVoiceToken>>);
+  const next = switchVoiceChannel("full", vi.fn());
+  finish();
+  expect(await next).toBe("kept");
+  expect(sendJoin).toHaveBeenCalledWith("target");
+  expect(useVoiceStore.getState().currentVoiceChannelId).toBe("target");
+});
+
+it("resumes the same moved call when the first request spent the one-time grant", async () => {
+  disconnectForMove.mockRejectedValueOnce(new Error("old room still active"));
+  const sendJoin = vi.fn();
+  followVoiceMove({ channelId: "target" }, sendJoin);
+  await vi.waitFor(() => expect(sendJoin).toHaveBeenCalledWith("target"));
+  expect(getVoiceToken).toHaveBeenCalledTimes(2);
+  expect(getVoiceToken).toHaveBeenLastCalledWith("srv-voice", "target", expect.any(AbortSignal),
+    { instance_id: expect.any(String), join_id: "join-1" });
+});
+
+it("does not resurrect a moderator move if disconnect fails after leaving", async () => {
+  const sendJoin = vi.fn();
+  disconnectForMove.mockImplementationOnce(async () => {
+    useVoiceStore.getState().leaveVoiceChannel();
+    throw new Error("retired room");
+  });
+  followVoiceMove({ channelId: "target" }, sendJoin);
+  await vi.waitFor(() => expect(disconnectForMove).toHaveBeenCalledOnce());
+  expect(getVoiceToken).toHaveBeenCalledOnce();
+  expect(sendJoin).not.toHaveBeenCalled();
+  expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
+});
+
+it("keeps the latest mute and deafen during a fallback join", async () => {
+  useVoiceStore.setState({ _voiceRoomControl: null, isMuted: false, isDeafened: false });
+  const sendJoin = vi.fn();
+  followVoiceMove({ channelId: "target" }, sendJoin);
+  useVoiceStore.setState({ isMuted: true, isDeafened: true });
+  await vi.waitFor(() => expect(sendJoin).toHaveBeenCalledWith("target"));
+  expect(useVoiceStore.getState()).toMatchObject({ isMuted: true, isDeafened: true });
 });

@@ -25,7 +25,7 @@ vi.mock("../../api/client", async () => ({
   ensureFreshToken: vi.fn(async () => "access"),
 }));
 vi.mock("../../utils/devicePermissions", () => ({ ensureMicPermission: vi.fn(async () => true) }));
-vi.mock("./p2pCallControl", () => ({ releaseCallReservation: vi.fn(), endP2PCallForVoice: vi.fn(async () => true) }));
+vi.mock("./p2pCallControl", () => ({ releaseCallReservation: vi.fn(async () => true), endP2PCallForVoice: vi.fn(async () => true) }));
 vi.mock("../../utils/nativePlugins", async () => ({
   ...(await vi.importActual<typeof import("../../utils/nativePlugins")>("../../utils/nativePlugins")),
   usesNativeVoice: () => true,
@@ -82,6 +82,7 @@ beforeEach(() => {
     isStreaming: false,
     voiceJoinId: "join-1",
     voiceJoinAcked: true,
+    serverVoiceOwnership: false,
     watchingScreenShares: {},
     _pendingMove: null,
     _wsSend: vi.fn(),
@@ -113,7 +114,7 @@ describe("a server move in the mobile apps", () => {
     handleServerVoiceMove({ channelId: "vc-new", serverId: "srv-voice", seq: SEQ }, sendJoin);
 
     await vi.waitFor(() => expect(sendJoin).toHaveBeenCalledWith("vc-new"));
-    expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-new");
+    expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-new", expect.any(AbortSignal), undefined);
   });
 
   it("should take the engine's room as the call's when the engine reports the move", () => {
@@ -186,6 +187,19 @@ describe("a server move in the mobile apps", () => {
     expect(useVoiceStore.getState().nativeScreenShares).toEqual([share]);
   });
 
+  it("continues the acknowledged call when the phone wakes after the move grant expired", async () => {
+    useVoiceStore.setState({ serverVoiceOwnership: true });
+    const sendJoin = vi.fn();
+    handleServerVoiceMove(handed(), sendJoin);
+    await vi.advanceTimersByTimeAsync(32_000);
+    handleVoiceMoveFallback(fallback(), sendJoin);
+    await vi.waitFor(() => expect(sendJoin).toHaveBeenCalledWith("vc-new"));
+    expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-new", expect.any(AbortSignal), {
+      instance_id: expect.any(String), join_id: "join-1",
+    });
+    expect(native.connect).toHaveBeenCalledOnce();
+  });
+
   it("should move the call itself on the server's fallback for the move it awaits", async () => {
     const sendJoin = vi.fn();
     handleServerVoiceMove(handed(), sendJoin);
@@ -193,7 +207,7 @@ describe("a server move in the mobile apps", () => {
     handleVoiceMoveFallback(fallback(), sendJoin);
 
     await vi.waitFor(() => expect(sendJoin).toHaveBeenCalledWith("vc-new"));
-    expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-new");
+    expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-new", expect.any(AbortSignal), undefined);
     // The engine is given its user's move key with every join.
     expect((native.connect.mock.calls[0] as unknown[])[5]).toBe("user-move-key");
   });
@@ -263,7 +277,7 @@ describe("a server move in the mobile apps", () => {
     handleVoiceMoveFallback(fallback("vc-c", SEQ + 1), sendJoin);
 
     await vi.waitFor(() => expect(useVoiceStore.getState().currentVoiceChannelId).toBe("vc-c"));
-    expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-c");
+    expect(getVoiceToken).toHaveBeenCalledWith("srv-voice", "vc-c", expect.any(AbortSignal), undefined);
   });
 
   // Two moves while asleep, both followed by the engine; on waking its report came before the server's

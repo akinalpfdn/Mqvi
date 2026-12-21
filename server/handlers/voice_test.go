@@ -26,7 +26,7 @@ type stubVoiceService struct {
 	micReports []models.MicHealthReport
 }
 
-func (s *stubVoiceService) GenerateToken(_ context.Context, _, _, _, _ string) (*models.VoiceTokenResponse, error) {
+func (s *stubVoiceService) RequestVoiceToken(_ context.Context, _, _, _ string, _ models.VoiceTokenRequest) (*models.VoiceTokenResponse, error) {
 	return nil, nil
 }
 func (s *stubVoiceService) GenerateScreenShareToken(_ context.Context, _, _, _, _ string) (*models.VoiceTokenResponse, error) {
@@ -710,7 +710,7 @@ type regionCapturingService struct {
 	sawKey    bool
 }
 
-func (s *regionCapturingService) GenerateToken(ctx context.Context, _, _, _, _ string) (*models.VoiceTokenResponse, error) {
+func (s *regionCapturingService) RequestVoiceToken(ctx context.Context, _, _, _ string, _ models.VoiceTokenRequest) (*models.VoiceTokenResponse, error) {
 	s.gotRegion, s.sawKey = ctx.Value(ctxkeys.ClientRegion).(string)
 	return &models.VoiceTokenResponse{Token: "t", URL: "wss://x", ChannelID: "c1"}, nil
 }
@@ -900,5 +900,20 @@ func TestScreenShareStop_ShouldNotRecordANegativeDuration(t *testing.T) {
 
 	if svc.aliveMs != 0 || svc.detail != "NotAllowedError: Permission denied" {
 		t.Fatalf("recorded %dms, detail %q", svc.aliveMs, svc.detail)
+	}
+}
+
+func TestVoiceTokenRejectsIncompleteRecovery(t *testing.T) {
+	for _, fields := range []string{
+		`"join_id":"call"`, `"instance_id":"app"`, `"instance_id":"app","join_id":"call","preflight":true`,
+		`"instance_id":"app","join_id":"` + strings.Repeat("x", models.MaxInstanceIDLength+1) + `"`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"channel_id":"vc",`+fields+`}`))
+		req = req.WithContext(context.WithValue(req.Context(), ctxkeys.User, &models.User{ID: "u"}))
+		w := httptest.NewRecorder()
+		(&VoiceHandler{}).Token(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid recovery accepted: %d", w.Code)
+		}
 	}
 }

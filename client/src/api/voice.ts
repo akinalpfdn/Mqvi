@@ -8,15 +8,23 @@ import type { MicReport } from "../audio/micHealth";
 import type { VoiceTokenResponse, VoiceState, VoiceSelf } from "../types";
 import type { NativeEngine, PublishEngine } from "../utils/publishEngine";
 
+/** Check capacity and current permissions without releasing an accepted call. */
+export function checkVoiceEntry(serverId: string, channelId: string) {
+  return voiceRequest((signal) => apiClient<{ can_join: boolean }>(`/servers/${serverId}/voice/token`, {
+    signal, method: "POST", body: { channel_id: channelId, preflight: true },
+  }));
+}
+
 /**
  * Gets a LiveKit JWT token for joining a voice channel.
  * Backend decrypts the server's LiveKit credentials and generates the token.
  */
-export async function getVoiceToken(serverId: string, channelId: string, signal?: AbortSignal) {
+export async function getVoiceToken(serverId: string, channelId: string, signal?: AbortSignal,
+  recovery?: { instance_id: string; join_id: string }) {
   return apiClient<VoiceTokenResponse>(`/servers/${serverId}/voice/token`, {
     signal,
     method: "POST",
-    body: { channel_id: channelId },
+    body: { channel_id: channelId, ...recovery },
   });
 }
 

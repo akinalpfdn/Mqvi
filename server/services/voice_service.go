@@ -85,6 +85,7 @@ type ServerMembershipChecker interface {
 type VoiceService interface {
 	DMCallVoice
 	GenerateToken(ctx context.Context, userID, username, displayName, channelID string) (*models.VoiceTokenResponse, error)
+	RequestVoiceToken(ctx context.Context, userID, username, displayName string, req models.VoiceTokenRequest) (*models.VoiceTokenResponse, error)
 	GenerateScreenShareToken(ctx context.Context, userID, username, displayName, channelID string) (*models.VoiceTokenResponse, error)
 	// RecordScreenShareFallback logs a client-side drop from the native capture path to the
 	// browser one. Fire-and-forget: the share already succeeded, so nothing waits on this.

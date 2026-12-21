@@ -18,7 +18,7 @@ import (
 // handler actually uses. Defined here (consumer side) per ISP so tests can
 // satisfy it with a tiny stub instead of the full VoiceService surface.
 type voiceHandlerService interface {
-	GenerateToken(ctx context.Context, userID, username, displayName, channelID string) (*models.VoiceTokenResponse, error)
+	RequestVoiceToken(ctx context.Context, userID, username, displayName string, req models.VoiceTokenRequest) (*models.VoiceTokenResponse, error)
 	GenerateScreenShareToken(ctx context.Context, userID, username, displayName, channelID string) (*models.VoiceTokenResponse, error)
 	RecordScreenShareFallback(userID, channelID, engine, reason, detail string)
 	RecordScreenShareStop(userID, channelID, engine, reason, detail string, aliveMs int64)
@@ -74,6 +74,11 @@ func (h *VoiceHandler) Token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if (req.InstanceID == "") != (req.JoinID == "") || len(req.JoinID) > models.MaxInstanceIDLength ||
+		len(req.InstanceID) > models.MaxInstanceIDLength || (req.Preflight && req.JoinID != "") {
+		pkg.ErrorWithMessage(w, http.StatusBadRequest, "invalid voice recovery")
+		return
+	}
 	var displayName string
 	if user.DisplayName != nil {
 		displayName = *user.DisplayName
@@ -84,7 +89,7 @@ func (h *VoiceHandler) Token(w http.ResponseWriter, r *http.Request) {
 	// accepts Cloudflare's connections alone (deploy/cloudflare-origin-pulls.md).
 	ctx := context.WithValue(r.Context(), ctxkeys.ClientRegion, georegion.FromRequest(r))
 
-	resp, err := h.voiceService.GenerateToken(ctx, user.ID, user.Username, displayName, req.ChannelID)
+	resp, err := h.voiceService.RequestVoiceToken(ctx, user.ID, user.Username, displayName, req)
 	if err != nil {
 		pkg.Error(w, err)
 		return

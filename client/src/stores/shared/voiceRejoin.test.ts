@@ -10,6 +10,22 @@ afterEach(() => {
 });
 
 describe("RejoinBudget", () => {
+  it("permits one verified rotation after the network retries run out", () => {
+    const budget = new RejoinBudget();
+    budget.take();
+    budget.take();
+    expect(budget.canTryChannel(null)).toBe(false);
+    expect(budget.canTryChannel("a")).toBe(true);
+    expect(budget.takeChannel("a", "a")).toBe(false);
+    expect(budget.takeChannel("a")).toBe(false);
+    expect(budget.takeChannel("a", "b")).toBe(true);
+    expect(budget.canTryChannel("b")).toBe(false);
+    expect(budget.takeChannel("b", "c")).toBe(false);
+    budget.connected();
+    vi.advanceTimersByTime(60_000);
+    expect([budget.take(), budget.take(), budget.takeChannel("b", "c")]).toEqual([true, true, true]);
+  });
+
   it("should allow two rejoins, then refuse", () => {
     const budget = new RejoinBudget();
 

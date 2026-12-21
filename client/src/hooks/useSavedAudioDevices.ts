@@ -5,10 +5,11 @@
  * had: an id from another machine is never coming.
  */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { RoomEvent, ConnectionState, ParticipantEvent, Track, TrackEvent } from "livekit-client";
 import type { AudioCaptureOptions, LocalAudioTrack, LocalParticipant, LocalTrack, Room } from "livekit-client";
 import { capturesDevice, listsMic, savedDeviceStatus } from "../utils/savedAudioDevice";
+import { failedMic, setFailedMic, setMicrophoneEnabled } from "../audio/setMicrophoneEnabled";
 import { rawCaptureTrack } from "../audio/rawCapture";
 import { useToastStore } from "../stores/toastStore";
 import { useAudioDeviceStore } from "../stores/audioDeviceStore";
@@ -39,7 +40,7 @@ function unwrapDeviceId(constraint: ConstrainDOMString | undefined): string | un
   return Array.isArray(value) ? value[0] : value;
 }
 
-export function useSavedAudioDevices(room: Room, localParticipant: LocalParticipant, inputDevice: string, outputDevice: string): void {
+export function useSavedAudioDevices(room: Room, localParticipant: LocalParticipant, inputDevice: string, outputDevice: string, wantsOpenMic?: () => boolean): void {
   // The call has just opened the mic: device names are readable, and listing them now is part of
   // connecting. Pickers opened during the call then list nothing. Joined muted without having granted
   // the mic before, the names only become readable when the mic is first published.
@@ -108,6 +109,7 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
     };
   }, [room, outputDevice]);
 
+  const previousInput = useRef(inputDevice);
   // LiveKit leaves a call on the mic it began with, even on "Default" when the OS default changes.
   // The mic is asked for exactly where the browser lists it (see listsMic), and a mic that is gone is
   // moved to the default first, so an exact request never names a device that is not there. A muted
@@ -116,10 +118,13 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
   useEffect(() => {
     // "Default" is stored as "": it must still move the call off a mic chosen before it.
     const target = inputDevice || "default";
+    const selected = previousInput.current !== inputDevice;
+    previousInput.current = inputDevice;
     let cancelled = false;
 
     /** Returns whether it restarted the mic (or re-aimed a muted one). */
-    async function applyInputDevice(): Promise<boolean> {
+    async function applyInputDevice(recover = false): Promise<boolean> {
+      if (cancelled || failedMic(room) === target || room.state !== ConnectionState.Connected) return false;
       let wanted = target;
       micTrace("input_apply", { target });
       // Listed once per check, for all three questions below.
@@ -138,9 +143,10 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
         const onWanted = await capturesDevice(rawCaptureTrack(track)?.getSettings() ?? {}, wanted, listed);
         const asked = unwrapDeviceId(track.constraints.deviceId);
         micTrace("input_check", { wanted, onWanted, asked });
-        if (onWanted && asked === wanted) return false;
+        if (onWanted && asked === wanted && rawCaptureTrack(track)?.readyState !== "ended") return false;
       }
-      if (cancelled) return false;
+      // The first capture may have fallen back during enumeration.
+      if (cancelled || failedMic(room) === target || room.state !== ConnectionState.Connected) return false;
       try {
         // Exact: asked as a preference, Chrome opened the OS default every time, whichever mic was
         // chosen (measured on macOS/Electron, 2026-12-05). A muted mic takes it on its next unmute.
@@ -150,7 +156,15 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
       } catch (err) {
         micTrace("input_switch_error", { wanted, name: (err as Error)?.name, message: (err as Error)?.message });
         console.error("[useSavedAudioDevices] Failed to switch input device:", err);
+        if (!cancelled) setFailedMic(room, target);
         if (track) await reopenStoppedMic(track);
+        return false;
+      }
+      // With no publication the SDK only updates capture defaults. Reuse
+      // the serialized opener, including when a first capture is pending.
+      if (recover && !track && !cancelled && !localParticipant.isMicrophoneEnabled && room.state === ConnectionState.Connected && wantsOpenMic?.() &&
+          !localParticipant.getTrackPublication(Track.Source.Microphone)) {
+        await setMicrophoneEnabled(room, localParticipant, true);
       }
       return true;
     }
@@ -179,12 +193,18 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
     // One at a time: plugging a headset in fires devicechange several times, and each check must see
     // the mic the previous one left, or the mic restarts once per event.
     let applying = Promise.resolve();
-    function applyWhenConnected() {
+    function queueInput(recover: boolean) {
       if (room.state !== ConnectionState.Connected) return;
-      applying = applying.then(applyInputDevice).then(() => undefined, (err: unknown) => {
+      applying = applying.then(() => {
+        if (!cancelled && recover) setFailedMic(room);
+        return applyInputDevice(recover);
+      }).then(() => undefined, (err: unknown) => {
         console.error("[useSavedAudioDevices] Failed to apply the input device:", err);
       });
     }
+
+    const applyWhenConnected = () => queueInput(false);
+    const deviceChanged = () => queueInput(true);
 
     // A mic whose capture ends is reopened by LiveKit on the default device, whatever was chosen: on
     // macOS a Bluetooth headset connecting, or leaving its mic mode, ends the built-in mic's capture.
@@ -215,20 +235,26 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
       watched?.on(TrackEvent.Restarted, onMicRestarted);
     }
 
+    function checkPublication() {
+      const previous = watched;
+      watchMic();
+      if (watched && watched !== previous) onMicRestarted();
+    }
+
     watchMic();
-    applyWhenConnected();
+    queueInput(selected);
     room.on(RoomEvent.Connected, applyWhenConnected);
     room.on(RoomEvent.Reconnected, applyWhenConnected);
-    localParticipant.on(ParticipantEvent.LocalTrackPublished, watchMic);
-    navigator.mediaDevices?.addEventListener("devicechange", applyWhenConnected);
+    localParticipant.on(ParticipantEvent.LocalTrackPublished, checkPublication);
+    navigator.mediaDevices?.addEventListener("devicechange", deviceChanged);
 
     return () => {
       cancelled = true;
       watched?.off(TrackEvent.Restarted, onMicRestarted);
       room.off(RoomEvent.Connected, applyWhenConnected);
       room.off(RoomEvent.Reconnected, applyWhenConnected);
-      localParticipant.off(ParticipantEvent.LocalTrackPublished, watchMic);
-      navigator.mediaDevices?.removeEventListener("devicechange", applyWhenConnected);
+      localParticipant.off(ParticipantEvent.LocalTrackPublished, checkPublication);
+      navigator.mediaDevices?.removeEventListener("devicechange", deviceChanged);
     };
-  }, [room, localParticipant, inputDevice]);
+  }, [room, localParticipant, inputDevice, wantsOpenMic]);
 }

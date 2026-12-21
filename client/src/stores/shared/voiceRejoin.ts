@@ -19,7 +19,22 @@ const RETRY_DELAYS_MS = [2_000, 4_000, 8_000];
 
 export class RejoinBudget {
   private used = 0;
+  private rotationUsed = false;
   private stableTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // A server rotation disconnects everyone. Only a changed room confirmed by
+  // the token endpoint qualifies, once per stable connection.
+  canTryChannel(previous: string | null): boolean {
+    return this.used < MAX_REJOIN_ATTEMPTS || (!!previous && !this.rotationUsed);
+  }
+
+  takeChannel(previous: string | null, next?: string): boolean {
+    if (previous && next && previous !== next && !this.rotationUsed) {
+      this.rotationUsed = true;
+      return true;
+    }
+    return this.take();
+  }
 
   /** Takes a rejoin; false when none is left. */
   take(): boolean {
@@ -33,6 +48,7 @@ export class RejoinBudget {
     this.stableTimer = setTimeout(() => {
       this.stableTimer = null;
       this.used = 0;
+      this.rotationUsed = false;
     }, REJOIN_STABLE_MS);
   }
 
@@ -43,6 +59,7 @@ export class RejoinBudget {
   joinedByUser(): void {
     this.cancelStableTimer();
     this.used = 0;
+    this.rotationUsed = false;
   }
 
   private cancelStableTimer(): void {

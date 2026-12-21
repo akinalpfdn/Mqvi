@@ -34,6 +34,7 @@ vi.mock("../../errorReporting", () => ({ errorReporting: { reportFailure: vi.fn(
 vi.mock("../../i18n", () => ({ default: { t: (k: string) => k } }));
 
 import VoiceProvider from "./VoiceProvider";
+import { useAudioDeviceStore } from "../../stores/audioDeviceStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 
 function lastOptions(): string {
@@ -42,6 +43,7 @@ function lastOptions(): string {
 
 beforeEach(() => {
   seen.options.length = 0;
+  useAudioDeviceStore.setState({ devices: [] });
   useVoiceStore.setState({
     livekitUrl: null,
     livekitToken: null,
@@ -63,6 +65,19 @@ describe("VoiceProvider room options", () => {
     joinCall();
 
     expect(JSON.parse(lastOptions()).audioCaptureDefaults.deviceId).toBe("mic-a");
+  });
+
+  it("asks for the listed microphone exactly on the first capture and keeps room options stable", () => {
+    useAudioDeviceStore.setState({ devices: [{ kind: "audioinput", deviceId: "mic-a", label: "USB" }] });
+    render(<VoiceProvider>{null}</VoiceProvider>);
+    joinCall();
+    const options = lastOptions();
+    expect(JSON.parse(options).audioCaptureDefaults.deviceId).toEqual({ exact: "mic-a" });
+    act(() => {
+      useAudioDeviceStore.setState({ devices: [] });
+      useVoiceStore.setState({ livekitToken: "new" });
+    });
+    expect(lastOptions()).toBe(options);
   });
 
   it("should not rebuild the room when the microphone changes mid-call", () => {

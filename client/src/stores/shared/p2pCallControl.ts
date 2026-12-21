@@ -3,7 +3,7 @@
 type P2PCallControl = {
   /** Any call that owns, or is about to own, the microphone and the audio session. */
   hasLiveMedia(): boolean;
-  isAccepted(): boolean;
+  acceptedId(): string | undefined;
   /** Any call at all, ringing included. */
   hasCall(): boolean;
   ready(): Promise<void>;
@@ -53,7 +53,13 @@ export function confirmCallEnd(id: string): void {
   if (pendingEnd?.id === id) pendingEnd.finish();
 }
 
-export async function releaseCallReservation(): Promise<void> {
-  if (control?.isAccepted()) await control.end();
+export async function releaseCallReservation(checkEntry: () => Promise<boolean>): Promise<boolean> {
+  const owner = control;
+  const id = owner?.acceptedId();
+  if (owner && id) {
+    if (!await checkEntry() || control !== owner || owner.acceptedId() !== id) return false;
+    await owner.end();
+  }
   await pendingEnd?.done;
+  return true;
 }

@@ -12,9 +12,9 @@ import type { P2PCall, User } from "../types";
 import { INSTANCE_ID } from "../utils/deviceId";
 
 const h = vi.hoisted(() => ({
-  callToken: vi.fn(), channelToken: vi.fn(), ws: vi.fn(), leave: vi.fn(),
+  check: vi.fn(), callToken: vi.fn(), channelToken: vi.fn(), ws: vi.fn(), leave: vi.fn(),
 }));
-vi.mock("../api/voice", () => ({ getCallToken: h.callToken, getVoiceToken: h.channelToken }));
+vi.mock("../api/voice", () => ({ checkVoiceEntry: h.check, getCallToken: h.callToken, getVoiceToken: h.channelToken }));
 vi.mock("../api/client", async (actual) => ({
   ...await actual<typeof import("../api/client")>(), ensureFreshToken: async () => true,
 }));
@@ -36,6 +36,7 @@ const voice = useVoiceStore.getState;
 beforeEach(() => {
   vi.clearAllMocks();
   useAuthStore.setState({ user: { id: "me" } as User });
+  h.check.mockResolvedValue({ success: true, data: { can_join: true } });
   h.callToken.mockResolvedValue(grant);
   h.channelToken.mockResolvedValue({ success: true, data: { url: "wss://channel.invalid", token: "channel-token" } });
   useVoiceStore.setState({ _wsSend: h.ws });
@@ -85,6 +86,32 @@ describe("web and Electron DM room", () => {
     expect(voice().voiceTarget).toEqual({ kind: "channel", channelId: "next", serverId: "s" });
     expect(voice().livekitToken).toBe("channel-token");
     hook.unmount();
+  });
+
+  it.each(["full", "offline"])("keeps accepted media when channel preflight fails (%s)", async (reason) => {
+    await start();
+    if (reason === "full") h.check.mockResolvedValueOnce({ success: false, httpStatus: 400 });
+    else h.check.mockRejectedValueOnce(new Error("offline"));
+    expect(await voice().joinVoiceChannel("next", "s")).toBeNull();
+    expect(h.channelToken).not.toHaveBeenCalled();
+    expect(calls().activeCall?.id).toBe(call.id);
+    expect(voice().livekitToken).toBe("dm-token");
+    expect(h.ws).not.toHaveBeenCalledWith("p2p_call_end", expect.anything());
+  });
+
+  it("ignores an older approval after a second selection fails", async () => {
+    await start();
+    let finish = () => {};
+    h.check.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ success: true, data: { can_join: true } });
+    })).mockResolvedValueOnce({ success: false });
+    const first = voice().joinVoiceChannel("next", "s");
+    await waitFor(() => expect(h.check).toHaveBeenCalledOnce());
+    await voice().joinVoiceChannel("full", "s");
+    finish();
+    await first;
+    expect(voice().livekitToken).toBe("dm-token");
+    expect(h.channelToken).not.toHaveBeenCalled();
   });
 
   it("resumes without replacing a working connection", async () => {

@@ -134,7 +134,7 @@ func (s *voiceService) join(req joinAttempt, attempt int) (string, error) {
 	// Resolved before the lock: the permission lookup may hit the database.
 	decision, authErr := joinAllowed, error(nil)
 	if !alreadyHere {
-		decision, authErr = s.joinAuthorized(userID, channel)
+		decision, authErr = s.joinAuthorized(req, channel)
 	}
 
 	var oldChannelID string
@@ -150,7 +150,7 @@ func (s *voiceService) join(req joinAttempt, attempt int) (string, error) {
 		// Left, moved or removed since the check above: a new join after all, so it is authorized
 		// now, and decided on the state as it is then.
 		s.mu.Unlock()
-		decision, authErr = s.joinAuthorized(userID, channel)
+		decision, authErr = s.joinAuthorized(req, channel)
 		s.mu.Lock()
 	}
 	s.expireReapedCallLocked(userID, req.joinID)
@@ -263,6 +263,7 @@ func (s *voiceService) join(req joinAttempt, attempt int) (string, error) {
 	newChannelWasEmpty := s.countInChannelLocked(channelID) == 0
 
 	s.states[userID] = &models.VoiceState{
+		MovedIn:          decision == joinMoved,
 		UserID:           userID,
 		ChannelID:        channelID,
 		ChannelName:      channel.Name,
@@ -421,6 +422,7 @@ func (s *voiceService) refreshOwnerLocked(existing *models.VoiceState, req joinA
 		// Retrying a lost acknowledgement or reasserting the call proves
 		// connectivity, not user activity. A fresh join gets its own clock.
 		if req.joinID != existing.JoinID && req.intent == ws.VoiceIntentJoin {
+			existing.MovedIn = false
 			existing.LastActivity = time.Now()
 		}
 		existing.JoinID = req.joinID
@@ -453,6 +455,8 @@ func (s *voiceService) takeOverLocked(state *models.VoiceState, req joinAttempt,
 	}
 	s.leaveSharesLocked(state, serverID, state.ChannelID)
 
+	// A move applies only to the call and app that received it.
+	state.MovedIn = false
 	state.ActivityKey = ""
 	state.LastNativeSpeech = time.Time{}
 	state.OwnerApp = req.app
@@ -973,11 +977,12 @@ var ErrVoiceJoinRefused = fmt.Errorf("%w: not allowed to join this voice channel
 // joinAuthorized: the voice state is the credential for voice chat and the screen-share token, so a
 // join that creates it is held to the token rule as it stands now — ConnectVoice, read fresh. A token
 // alone proves nothing: it outlives a kick, a ban and a lost permission, and anyone can keep one fresh.
-// The one exception is a token minted on a force-move grant, which stands in for ConnectVoice and so
-// needs only the membership the move was made under.
+// A move stands in for ConnectVoice while the user remains a member. After restart,
+// only a reassert of the marked participant still in the bound room can restore it.
 //
 // A read that fails decides nothing: joinUnknown with the error, never a refusal (see deferJoin).
-func (s *voiceService) joinAuthorized(userID string, channel *models.Channel) (joinDecision, error) {
+func (s *voiceService) joinAuthorized(req joinAttempt, channel *models.Channel) (joinDecision, error) {
+	userID := req.userID
 	if channel.Type != models.ChannelTypeVoice {
 		return joinRefused, nil
 	}
@@ -987,26 +992,35 @@ func (s *voiceService) joinAuthorized(userID string, channel *models.Channel) (j
 	s.mu.RLock()
 	moved := s.movedJoinPendingLocked(channel.ID, userID)
 	s.mu.RUnlock()
-	if moved {
-		member, err := s.isServerMember(ctx, channel.ServerID, userID)
+	if !moved {
+		perms, err := s.permResolver.ResolveChannelPermissionsFresh(ctx, userID, channel.ID)
 		if err != nil {
-			return joinUnknown, fmt.Errorf("membership user=%s server=%s: %w", userID, channel.ServerID, err)
+			return joinUnknown, fmt.Errorf("permissions user=%s channel=%s: %w", userID, channel.ID, err)
 		}
-		return decide(member), nil
+		if mayEnterVoice(perms) {
+			return joinAllowed, nil
+		}
+		if req.intent != ws.VoiceIntentReassert || req.app == "" || req.joinID == "" {
+			return joinRefused, nil
+		}
+		listing, err := s.listRoom(ctx, channel.ServerID, channel.ID)
+		if err != nil {
+			return joinUnknown, err
+		}
+		p := listing.connections[userID]
+		if p == nil || p.Identity != userID || p.Attributes[movedInAttribute] != "1" ||
+			(p.GetJoinedAtMs() <= 0 && p.GetJoinedAt() <= 0) || !s.joinedBeforeStart(p) {
+			return joinRefused, nil
+		}
 	}
-
-	perms, err := s.permResolver.ResolveChannelPermissionsFresh(ctx, userID, channel.ID)
+	member, err := s.isServerMember(ctx, channel.ServerID, userID)
 	if err != nil {
-		return joinUnknown, fmt.Errorf("permissions user=%s channel=%s: %w", userID, channel.ID, err)
+		return joinUnknown, fmt.Errorf("membership user=%s server=%s: %w", userID, channel.ServerID, err)
 	}
-	return decide(mayEnterVoice(perms)), nil
-}
-
-func decide(allowed bool) joinDecision {
-	if allowed {
-		return joinAllowed
+	if !member {
+		return joinRefused, nil
 	}
-	return joinRefused
+	return joinMoved, nil
 }
 
 const voiceJoinAuthTimeout = 5 * time.Second
