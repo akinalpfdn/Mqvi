@@ -102,6 +102,7 @@ beforeEach(() => {
     currentVoiceChannelId: "vc",
     currentVoiceServerId: "srv",
     wasReplaced: false,
+    voiceReconnectingSince: null,
     serverVoiceOwnership: false,
     _wsSend: wsSend,
     leaveVoiceChannel,
@@ -293,6 +294,79 @@ describe("a drop against a server that says whose the call is", () => {
   }
 
   const afk = { channel_id: "vc", channel_name: "Lobby", server_name: "Community", join_id: "old" };
+
+  describe("wake after the SDK used the whole reconnect window", () => {
+    beforeEach(() => {
+      useVoiceStore.setState({ voiceJoinId: "old", voiceReconnectingSince: Date.now() - 120_000 });
+    });
+
+    it.each([false, true])("makes one attempt for a confirmed join (native %s)", async (native) => {
+      h.nativeVoice = native;
+      serverSays(native ? { owner: "none", ended: "reaped" } : { owner: "this", channel_id: "vc" });
+      render(<VoiceProvider>{null}</VoiceProvider>);
+      if (native) await vi.waitFor(() => expect(h.nativeDropped).not.toBeNull());
+      await act(async () => { if (native) h.nativeDropped?.("network"); else h.room.onDisconnected?.(); });
+      expect(fetchVoiceToken).toHaveBeenCalledTimes(1);
+      expect(rejoinsSent()).toEqual(["vc"]);
+      stillInTheCall();
+    });
+
+    it.each([{ owner: "none" }, { owner: "none", ended: "removed", afk },
+      { owner: "other", channel_id: "vc" }, { owner: "none", ended: "left" }, null])(
+      "does not request a late token without confirmation (%j)", async (answer) => {
+        if (answer) serverSays(answer);
+        else h.getVoiceSelf.mockRejectedValue(new Error("offline"));
+        render(<VoiceProvider>{null}</VoiceProvider>);
+        await act(async () => { h.room.onDisconnected?.(); });
+        expect(fetchVoiceToken).not.toHaveBeenCalled();
+        expect(rejoinsSent()).toEqual([]);
+        if (answer?.afk) expect(handleAFKKick).toHaveBeenCalledOnce();
+      });
+
+    it.each(["refused", "transient"])("does not restart the retry window on %s", async (failure) => {
+      serverSays({ owner: "this", channel_id: "vc" });
+      fetchVoiceToken.mockResolvedValue({ failure });
+      render(<VoiceProvider>{null}</VoiceProvider>);
+      await act(async () => { h.room.onDisconnected?.(); });
+      expect(fetchVoiceToken).toHaveBeenCalledOnce();
+      expect(leaveVoiceChannel).toHaveBeenCalledOnce();
+    });
+
+    it("aborts a stalled recovery without spending a second window", async () => {
+      vi.useFakeTimers();
+      try {
+        serverSays({ owner: "this", channel_id: "vc" });
+        fetchVoiceToken.mockReturnValue(new Promise(() => {}));
+        render(<VoiceProvider>{null}</VoiceProvider>);
+        await act(async () => {
+          h.room.onDisconnected?.();
+          await vi.advanceTimersByTimeAsync(10_000);
+        });
+        expect(fetchVoiceToken).toHaveBeenCalledOnce();
+        expect(fetchVoiceToken.mock.calls[0][2].aborted).toBe(true);
+        expect(leaveVoiceChannel).toHaveBeenCalledOnce();
+        expect(rejoinsSent()).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("ignores a late token if another join took over", async () => {
+      serverSays({ owner: "this", channel_id: "vc" });
+      let finish!: (response: object) => void;
+      fetchVoiceToken.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+      render(<VoiceProvider>{null}</VoiceProvider>);
+      await act(async () => { h.room.onDisconnected?.(); });
+      expect(fetchVoiceToken).toHaveBeenCalledOnce();
+      await act(async () => {
+        useVoiceStore.setState({ voiceJoinId: "next", livekitToken: "next-token" });
+        finish({ token: { token: "old-token", url: "wss://lk" } });
+      });
+      expect(useVoiceStore.getState().livekitToken).toBe("next-token");
+      expect(rejoinsSent()).toEqual([]);
+      stillInTheCall();
+    });
+  });
 
   it.each([false, true])("shows the AFK notice when self returns first (native %s)", async (native) => {
     h.nativeVoice = native;

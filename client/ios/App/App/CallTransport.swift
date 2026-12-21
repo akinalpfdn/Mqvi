@@ -47,7 +47,9 @@ enum CallTransport {
         var request = URLRequest(url: url, timeoutInterval: 4)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONEncoder().encode(["user_id": user, "key": key])
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "user_id": user, "key": key, "mic_active": true,
+        ])
         _ = try? await session.data(for: request)
     }
 

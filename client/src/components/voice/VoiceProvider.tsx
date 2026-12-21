@@ -34,6 +34,7 @@ import { adoptNativeVoiceMove, followVoiceMove, nativeVoiceMoveFailed } from "..
 import { installMicTrace } from "../../audio/micTrace";
 import { reassertIntent, sendVoiceJoin } from "../../stores/shared/voiceJoin";
 import { announceVoiceLeave } from "../../stores/shared/voiceLeaveOutbox";
+import { voiceRequest } from "../../api/voiceTimeout";
 import { RejoinBudget, REJOIN_WINDOW_MS, retryWhileOffline } from "../../stores/shared/voiceRejoin";
 import { useToastStore } from "../../stores/toastStore";
 import { useTranslation } from "react-i18next";
@@ -118,17 +119,21 @@ function settleWithoutRejoin(decision: VoiceDropAction, channelId: string): bool
   }
 }
 
-/**
- * The rejoin's token: retried while the network is down, until the server would let the user go
- * (REJOIN_WINDOW_MS after the connection started trying to come back).
- */
-function rejoinToken(channelId: string, stillHere: () => boolean) {
-  const since = useVoiceStore.getState().markVoiceReconnecting();
-  return retryWhileOffline({
-    attempt: (signal) => useVoiceStore.getState().fetchVoiceToken(channelId, undefined, signal),
-    deadline: since + REJOIN_WINDOW_MS,
-    shouldStop: () => !stillHere(),
-  });
+/** Normally start the token request alongside the ownership lookup. If the SDK
+ * exhausted the window while asleep, wait for explicit permission to recover
+ * this join and make just one bounded request. A refusal never starts a retry. */
+function prepareRejoinToken(channelId: string, stillHere: () => boolean) {
+  const deadline = useVoiceStore.getState().markVoiceReconnecting() + REJOIN_WINDOW_MS;
+  const attempt = (signal: AbortSignal) => useVoiceStore.getState().fetchVoiceToken(channelId, undefined, signal);
+  const pending = Date.now() < deadline
+    ? retryWhileOffline({ attempt, deadline, shouldStop: () => !stillHere() })
+    : null;
+  return async (decision: VoiceDropAction) => {
+    if (pending) return pending;
+    if (decision.action !== "rejoin" || !decision.confirmed || !stillHere() || !useVoiceStore.getState().voiceJoinId) return null;
+    const result = await voiceRequest(attempt).catch(() => null);
+    return result && "token" in result ? result.token : null;
+  };
 }
 
 type VoiceProviderProps = {
@@ -306,7 +311,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
           const stillHere = () => stillInJoin(channelToRejoin, voiceJoinId);
 
           // Fetched while the server is asked whose the call is; used only if it is still this app's.
-          const tokenFetch = rejoinToken(channelToRejoin, stillHere);
+          const getToken = prepareRejoinToken(channelToRejoin, stillHere);
           // A removal is not a network drop: ask the server before rejoining what we were removed from.
           void decideAfterVoiceDropOwned({
             ownership: serverVoiceOwnership,
@@ -323,7 +328,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
             // leaveVoiceChannel+joinVoiceChannel caused connect=false→true thrash
             // which made LiveKitRoom create 2 Room instances, each triggering
             // DUPLICATE_IDENTITY on the SFU and consuming rejoin attempts.
-            return tokenFetch.then((tokenResp) => {
+            return getToken(decision).then((tokenResp) => {
               if (!stillHere()) return; // left or moved while the token was fetched
               if (tokenResp && _wsSend && useVoiceStore.getState().applyVoiceToken(channelToRejoin, tokenResp)) {
                 sendReassert(channelToRejoin);
@@ -378,7 +383,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
 
         // The native SDK does not say why it dropped, so always ask the server: a removal must not
         // be rejoined (see decideAfterVoiceDrop). The token is fetched meanwhile.
-        const tokenFetch = rejoinToken(channelToRejoin, stillHere);
+        const getToken = prepareRejoinToken(channelToRejoin, stillHere);
         decideAfterVoiceDropOwned({
           ownership: serverVoiceOwnership,
           serverId: currentVoiceServerId,
@@ -390,7 +395,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
         })
           .then(async (decision) => {
             if (!stillHere() || settleWithoutRejoin(decision, channelToRejoin)) return true;
-            const tokenResp = await tokenFetch;
+            const tokenResp = await getToken(decision);
             if (!stillHere()) return true; // left or moved while the token was fetched
             if (!tokenResp || !_wsSend) return false;
             if (!useVoiceStore.getState().applyVoiceToken(channelToRejoin, tokenResp)) return true;

@@ -474,7 +474,10 @@ function VoiceStateManager() {
       if (participant.identity !== localParticipant.identity) return;
       const wanted = wantsOpenMic();
       const shouldEnable = micAfterPermissionChange(wanted, participant.permissions);
-      if (shouldEnable === null) return;
+      if (shouldEnable === null) {
+        cancelMicrophoneOpen(localParticipant);
+        return;
+      }
       setMicrophoneEnabled(room, localParticipant, shouldEnable).catch((err: unknown) => {
         console.error("[VoiceStateManager] Failed to re-assert mic after permission change:", err);
       });

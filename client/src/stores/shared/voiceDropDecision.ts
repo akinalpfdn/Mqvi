@@ -43,7 +43,7 @@ export async function decideAfterVoiceDrop(params: {
 
 /** What a drop leads to, against a server that binds a call to the app that joined it. */
 export type VoiceDropAction =
-  | { action: "rejoin" }
+  | { action: "rejoin"; confirmed?: true }
   | { action: "stay" }
   | { action: "drop" }
   | { action: "afk"; channelName: string; serverName: string }
@@ -90,11 +90,11 @@ export async function decideAfterVoiceDropOwned(params: {
 function actionFromSelf(self: VoiceSelf, channelId: string, unknownEnd: "rejoin" | "drop"): VoiceDropAction {
   if (self.owner === "other") return { action: "replaced" };
   if (self.owner === "this") {
-    if (!self.channel_id || self.channel_id === channelId) return { action: "rejoin" };
+    if (!self.channel_id || self.channel_id === channelId) return { action: "rejoin", confirmed: true };
     return { action: "move", target: { channelId: self.channel_id, serverId: self.server_id } };
   }
   // Not in voice: a call the server reaped as abandoned is rejoined; one ended on purpose is not.
-  if (self.ended === "reaped") return { action: "rejoin" };
+  if (self.ended === "reaped") return { action: "rejoin", confirmed: true };
   if (self.ended === "removed" && self.afk) {
     return { action: "afk", channelName: self.afk.channel_name, serverName: self.afk.server_name };
   }

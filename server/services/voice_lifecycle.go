@@ -133,14 +133,17 @@ func (s *voiceService) UpdateActivity(userID, app string) {
 
 // NativeSpeech is a single-purpose capability registered on the authenticated
 // join. It never establishes a call, changes ownership or replaces SFU checks.
-func (s *voiceService) NativeSpeech(userID, key string) {
+// CallKit may have opened the mic while the page slept. A current publication
+// observation can refresh activity despite a stale page mute, but it never
+// changes that switch or overrides a moderator.
+func (s *voiceService) NativeSpeech(userID, key string, micActive bool) {
 	if len(key) != 64 {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.states[userID]
-	if st == nil || st.OwnerApp == "" || st.JoinID == "" || st.IsServerMuted || st.IsMuted ||
+	if st == nil || st.OwnerApp == "" || st.JoinID == "" || st.IsServerMuted || (st.IsMuted && !micActive) ||
 		subtle.ConstantTimeCompare([]byte(st.ActivityKey), []byte(key)) != 1 {
 		return
 	}

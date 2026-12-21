@@ -378,17 +378,22 @@ internal class VoiceEngine(
             else -> Unit
         }
         when (event) {
+            is RoomEvent.Reconnecting -> {
+                speechJob?.cancel()
+                speechJob = null
+            }
             is RoomEvent.ActiveSpeakersChanged -> {
                 listener.onActiveSpeakers(event.speakers.mapNotNull { it.identity?.value })
                 val speech = channelSpeech
                 if (speech == null || event.speakers.none { it === eventRoom.localParticipant }) {
                     speechJob?.cancel()
                     speechJob = null
-                } else if (speechJob == null) {
+                } else if (speechJob?.isActive != true) {
                     speechJob = scope.launch {
                         while (eventRoom === room && channelSpeech === speech) {
                             val local = eventRoom.localParticipant
-                            if (!isInForeground && isConnected && local.isMicrophoneEnabled) {
+                            if (!isConnected || !local.isSpeaking || !local.isMicrophoneEnabled) break
+                            if (!isInForeground) {
                                 local.identity?.value?.let { speech.report(scope, it) }
                             }
                             kotlinx.coroutines.delay(20_000)

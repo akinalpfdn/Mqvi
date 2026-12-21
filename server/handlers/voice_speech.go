@@ -9,7 +9,9 @@ import (
 	"github.com/akinalp/mqvi/pkg/ratelimit"
 )
 
-type speechReporter interface{ NativeSpeech(userID, key string) }
+type speechReporter interface {
+	NativeSpeech(userID, key string, micActive bool)
+}
 
 type NativeSpeechHandler struct {
 	service speechReporter
@@ -28,13 +30,14 @@ func (h *NativeSpeechHandler) Report(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		User string `json:"user_id"`
-		Key  string `json:"key"`
+		User      string `json:"user_id"`
+		Key       string `json:"key"`
+		MicActive bool   `json:"mic_active"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 512)
 	data, err := io.ReadAll(r.Body)
 	if err == nil && json.Unmarshal(data, &body) == nil && len(body.User) > 0 && len(body.User) <= 128 && len(body.Key) == 64 {
-		h.service.NativeSpeech(body.User, body.Key)
+		h.service.NativeSpeech(body.User, body.Key, body.MicActive)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

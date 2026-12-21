@@ -74,7 +74,7 @@ describe("decideAfterVoiceDropOwned", () => {
 
   it("should rejoin when the call is still this app's here", async () => {
     serverSays({ owner: "this", channel_id: "vc", server_id: "srv1" });
-    expect(await decideAfterVoiceDropOwned(removal)).toEqual({ action: "rejoin" });
+    expect(await decideAfterVoiceDropOwned(removal)).toEqual({ action: "rejoin", confirmed: true });
   });
 
   it("should follow the call when the server moved it", async () => {
@@ -88,7 +88,7 @@ describe("decideAfterVoiceDropOwned", () => {
   // Main rejoined here; answering "drop" from the voice list cut users off after the orphan sweep.
   it("should rejoin a call the server reaped as abandoned", async () => {
     serverSays({ owner: "none", ended: "reaped" });
-    expect(await decideAfterVoiceDropOwned(removal)).toEqual({ action: "rejoin" });
+    expect(await decideAfterVoiceDropOwned(removal)).toEqual({ action: "rejoin", confirmed: true });
   });
 
   it.each(["removed", "left", undefined] as const)("should drop a call that ended as %s", async (ended) => {

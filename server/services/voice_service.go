@@ -168,7 +168,7 @@ type VoiceService interface {
 	GetScreenShareStats() (streamers int, viewers int)
 	CleanupViewersForStreamer(streamerUserID string)
 	UpdateActivity(userID, app string)
-	NativeSpeech(userID, key string)
+	NativeSpeech(userID, key string, micActive bool)
 	StartOrphanCleanup()
 	StartAFKChecker()
 	StartLiveKitReconciliation()

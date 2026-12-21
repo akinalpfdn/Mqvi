@@ -60,38 +60,23 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
         return controller
     }()
-    private var room: Room? {
-        didSet {
-            speechTask?.cancel()
-            speechTask = nil
-        }
-    }
-    private var speechTask: Task<Void, Never>?
+    private var room: Room?
+    @MainActor private let speech = ChannelSpeech()
     @MainActor private var channelActivity: (server: String, key: String)?
-    @MainActor private var lastSpeech = -Double.infinity
 
-    // A speaking edge covers short replies. Recheck the local publication
-    // during longer speech even if the WebView and its socket are asleep.
     @MainActor private func reportSpeech(_ room: Room, speaking: Bool) {
-        guard speaking, let target = channelActivity else {
-            speechTask?.cancel()
-            speechTask = nil
+        guard speaking, let target = channelActivity, let user = Self.userId(of: room.localParticipant) else {
+            speech.stop()
             return
         }
-        guard speechTask == nil else { return }
-        speechTask = Task { @MainActor [weak self, weak room] in
-            while !Task.isCancelled, let self, let room, self.room === room {
-                let now = ProcessInfo.processInfo.systemUptime
-                if !self.isInForeground, room.connectionState == .connected,
-                   room.localParticipant.isMicrophoneEnabled(), now - self.lastSpeech >= 20,
-                   let user = Self.userId(of: room.localParticipant) {
-                    self.lastSpeech = now
-                    // A short reply can end before the request completes.
-                    Task { await CallTransport.reportSpeech(server: target.server, user: user, key: target.key) }
-                }
-                try? await Task.sleep(nanoseconds: 20_000_000_000)
-            }
-        }
+        speech.start(sample: { [weak self, weak room] in
+            guard let self, let room, room === self.room else { return .stopped }
+            return .init(connected: room.connectionState == .connected, speaking: room.localParticipant.isSpeaking,
+                         publishing: self.mic.isPublishing, foreground: self.isInForeground)
+        }, report: {
+            // A short reply can end before the request completes.
+            Task { await CallTransport.reportSpeech(server: target.server, user: user, key: target.key) }
+        })
     }
 
     @MainActor private var playback = RoomPlayback()
@@ -638,7 +623,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     }
 
     public func room(_ room: Room, didUpdateConnectionState connectionState: ConnectionState, from oldConnectionState: ConnectionState) {
-        Task { @MainActor in self.cameras.refresh(room) }
+        Task { @MainActor in
+            guard room === self.room else { return }
+            if connectionState != .connected { self.speech.stop() }
+            self.cameras.refresh(room)
+        }
     }
 
     // MARK: - Screen shares
@@ -820,6 +809,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Retire the room's media and observers before awaiting disconnect.
     @MainActor
     private func detachRoomMedia() {
+        speech.stop()
         routes.detach()
         mic.detach()
         visibilityTask?.cancel()
