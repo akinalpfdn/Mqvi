@@ -1,5 +1,5 @@
 /** DM call lifecycle. VoiceProvider owns media. */
-import { claimCallRoom, refreshCallRoom, releaseCallRoom } from "./shared/callRoom";
+import { currentCallTarget, claimCallRoom, refreshCallRoom, releaseCallRoom } from "./shared/callRoom";
 import { answerGroup, leaveGroupCall, syncGroupCall } from "./groupCalls";
 import { callClock } from "./shared/callClock";
 import { create } from "zustand";
@@ -237,7 +237,11 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
     }
 
     _sendWS("p2p_call_resume", { call_id: activeCall.id });
-    if (activeCall.status === "active") void get().refreshRoom();
+    // The socket owns signaling. A live SDK session renews its own grant;
+    // a media drop separately clears the token and requests admission.
+    if (activeCall.status === "active" && get().mediaStatus !== "connected" && currentCallTarget(activeCall.id)) {
+      void get().refreshRoom();
+    }
   },
 
   acceptCall: (callId) => {

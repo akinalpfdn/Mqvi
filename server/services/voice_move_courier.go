@@ -60,17 +60,18 @@ type courierRoom struct {
 
 // moveCourier is one moved user's courier. Its fields are guarded by s.mu.
 type moveCourier struct {
-	userID      string
-	username    string
-	displayName string
-	seq         uint64          // the latest move
-	target      *models.Channel // its target
-	rooms       []*courierRoom  // where the engine may be, the target excluded
-	targetRoom  *courierRoom    // the target as a room: instance and keys once a hand-over minted its token
-	deadline    time.Time
-	lastMint    time.Time // a target token minted after this is a join of the user's own
-	ownJoinAt   time.Time // the user's latest voice token request while this courier ran (GenerateToken)
-	leftVoiceAt time.Time // the user's voice state was last removed (kick, leave) while this courier ran
+	userID         string
+	username       string
+	displayName    string
+	seq            uint64          // the latest move
+	target         *models.Channel // its target
+	rooms          []*courierRoom  // where the engine may be, the target excluded
+	targetRoom     *courierRoom    // the target as a room: instance and keys once a hand-over minted its token
+	deadline       time.Time
+	lastMint       time.Time // a target token minted after this is a join of the user's own
+	ownJoinChannel string
+	ownJoinAt      time.Time // the user's latest voice token request while this courier ran (GenerateToken)
+	leftVoiceAt    time.Time // the user's voice state was last removed (kick, leave) while this courier ran
 }
 
 // courierMove is what MoveUser captured under mu for the courier.
@@ -200,8 +201,9 @@ func (c *moveCourier) ownJoinUnderWay() bool {
 
 // noteOwnJoinLocked records a voice token request of the user's own on their running courier, before
 // the token is handed out. MUST be called under s.mu.Lock.
-func (s *voiceService) noteOwnJoinLocked(userID string) {
+func (s *voiceService) noteOwnJoinLocked(userID, channelID string) {
 	if c, ok := s.couriers[userID]; ok {
+		c.ownJoinChannel = channelID
 		c.ownJoinAt = time.Now()
 	}
 }
@@ -265,10 +267,22 @@ func (s *voiceService) courierStep(c *moveCourier) bool {
 		return !(p.expired && s.endCourier(c, p.seq))
 	}
 
+	// The deadline of a superseded move must not wait for another SFU round trip.
+	if p.ownJoin && p.expired {
+		return !s.endCourier(c, p.seq)
+	}
 	s.takeEndedSharesOut(ctx, c, p)
 
 	if _, _, here := s.courierFind(ctx, p.targetRoom, p.userID); here {
 		for _, r := range p.rooms {
+			// Both rooms can be occupied while the page is switching back.
+			// The target lookup may also have spanned a newer move.
+			if !s.courierMayAct(c, p) {
+				if p.ownJoin {
+					break
+				}
+				return true
+			}
 			s.courierRemove(ctx, r, p.userID)
 		}
 		if p.targetRoom.silenced {
@@ -281,7 +295,7 @@ func (s *voiceService) courierStep(c *moveCourier) bool {
 	if p.ownJoin {
 		// The user's own join decides where the engine goes; until it lands (joined anew) or the
 		// deadline passes, nothing is silenced, handed over or removed.
-		return !(p.expired && s.endCourier(c, p.seq))
+		return true
 	}
 
 	for _, r := range p.rooms {
@@ -304,6 +318,9 @@ func (s *voiceService) courierStep(c *moveCourier) bool {
 	}
 	// The engine did not reach the target in time: not heard anywhere else, and the page moves the call.
 	for _, r := range p.rooms {
+		if !s.courierMayAct(c, p) {
+			return true
+		}
 		s.courierRemove(ctx, r, p.userID)
 	}
 	s.mu.Lock()

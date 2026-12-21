@@ -50,11 +50,11 @@ func TestVoiceJoin_SaysWhichAppSentItAndWhy(t *testing.T) {
 	c.hub, c.instanceID, c.voiceApp = h, "phone", "phone"
 
 	c.handleVoiceJoin(Event{Op: OpVoiceJoin, Data: map[string]any{
-		"channel_id": "vc", "is_muted": true, "intent": VoiceIntentReassert, "join_id": "j1", "activity_age_ms": 0,
+		"channel_id": "vc", "is_muted": true, "intent": VoiceIntentReassert, "join_id": "j1", "activity_age_ms": 0, "activity_key": "test",
 	}})
 
 	if got.UserID != "u1" || got.App != "phone" || got.Intent != VoiceIntentReassert || got.ChannelID != "vc" || !got.IsMuted ||
-		got.JoinID != "j1" || got.ActivityAgeMS == nil || *got.ActivityAgeMS != 0 {
+		got.ActivityKey != "test" || got.JoinID != "j1" || got.ActivityAgeMS == nil || *got.ActivityAgeMS != 0 {
 		t.Fatalf("the service saw %+v", got)
 	}
 }

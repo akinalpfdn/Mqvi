@@ -63,13 +63,13 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
   // switchActiveDevice stores the speaker on the Room, so tracks that arrive later play on it too.
   // LiveKit moves off a speaker that is unplugged by itself, and never onto one plugged in later.
   useEffect(() => {
-    // "Default" is stored as "": it must still move the call off a speaker chosen before it.
-    const target = outputDevice || "default";
+    // LiveKit resolves "default" to today's physical speaker. An empty sink follows OS changes.
+    const target = outputDevice === "default" ? "" : outputDevice;
     let cancelled = false;
     let toldMissing = false;
 
     async function applyOutputDevice() {
-      const status = followsOS(target)
+      const status = !target || followsOS(target)
         ? ("present" as const)
         : await savedDeviceStatus("audiooutput", target).catch(() => "unknown" as const);
       if (cancelled) return;
@@ -95,12 +95,15 @@ export function useSavedAudioDevices(room: Room, localParticipant: LocalParticip
     applyWhenConnected();
     room.on(RoomEvent.Connected, applyWhenConnected);
     room.on(RoomEvent.Reconnected, applyWhenConnected);
-    navigator.mediaDevices?.addEventListener("devicechange", applyWhenConnected);
+    // LiveKit can switch away from an empty sink during its asynchronous device scan.
+    if (!target) room.on(RoomEvent.MediaDevicesChanged, applyWhenConnected);
+    else navigator.mediaDevices?.addEventListener("devicechange", applyWhenConnected);
 
     return () => {
       cancelled = true;
       room.off(RoomEvent.Connected, applyWhenConnected);
       room.off(RoomEvent.Reconnected, applyWhenConnected);
+      room.off(RoomEvent.MediaDevicesChanged, applyWhenConnected);
       navigator.mediaDevices?.removeEventListener("devicechange", applyWhenConnected);
     };
   }, [room, outputDevice]);

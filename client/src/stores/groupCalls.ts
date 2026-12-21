@@ -85,6 +85,12 @@ export function readyGroupCalls(enabled: boolean, session = "") {
   for (const id of watching.keys()) dirty.add(id);
   const current = calls().activeCall;
   if (current?.group) dirty.add(current.group.id);
+  // A known owner has a short socket grace. Rebind before waiting on any
+  // sidebar reads (including a read still outstanding on the old socket).
+  if (current?.group && current.end_key && !leaving && !calls()._adoptCandidate && useAuthStore.getState().user?.id) {
+    void request(current.group, { action: "resume", call_id: current.id }, current.call_type);
+    return;
+  }
   syncGroupCall("");
 }
 

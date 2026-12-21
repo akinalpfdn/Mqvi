@@ -261,6 +261,8 @@ type VoiceJoinData struct {
 	Intent string `json:"intent,omitempty"`
 	// JoinID names the join that started the app's call: new on a join, the call's own on a re-assert.
 	JoinID string `json:"join_id,omitempty"`
+	// Per-join proof for background speech. Never broadcast it.
+	ActivityKey string `json:"activity_key,omitempty"`
 	// Age of the last local activity in this call. Omitted means no observation.
 	ActivityAgeMS *int64 `json:"activity_age_ms,omitempty"`
 }

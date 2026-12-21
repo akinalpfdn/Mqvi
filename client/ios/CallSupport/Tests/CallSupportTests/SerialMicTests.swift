@@ -61,6 +61,27 @@ final class SerialMicTests: XCTestCase {
         }
     }
 
+    func testBackgroundSpeechRequiresPermissionAndAnOpenMic() async {
+        let mic = SerialMic { _ in XCTFail("unexpected capture failure") }
+        let room = FakeMic()
+        mic.attach(room)
+        mic.set(true)
+        XCTAssertFalse(mic.isPublishing)
+        await mic.settled()
+        XCTAssertTrue(mic.isPublishing)
+        room.mayPublish = false
+        XCTAssertFalse(mic.isPublishing)
+        room.mayPublish = true
+        mic.set(false)
+        XCTAssertFalse(mic.isPublishing)
+        await mic.settled()
+        mic.set(true)
+        await mic.settled()
+        XCTAssertTrue(mic.isPublishing)
+        mic.detach()
+        XCTAssertFalse(mic.isPublishing)
+    }
+
     private func settle() async {
         for _ in 0..<50 { await Task.yield() }
     }

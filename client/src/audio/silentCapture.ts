@@ -44,14 +44,18 @@ export class SilentCaptureWatch {
   private streak = 0;
   private signalStreak = 0;
   private captureId: string | undefined;
+  private input: string | undefined;
   private attempts = 0;
   private lastRestart: number | undefined;
   private silent = false;
-  /** Captures that came back by themselves: their zeros are not a dead mic. */
+  /** Remember a demonstrated gate across restarts of the same input in this call. */
   private recoversByItself = new Set<string>();
 
   /** Feeds one sample of captureId. */
-  observe(captureId: string, sample: CaptureSample, now: number): SilentCaptureDecision {
+  observe(captureId: string, sample: CaptureSample, now: number, deviceId?: string): SilentCaptureDecision {
+    if (deviceId && this.input && this.input !== deviceId) this.reset();
+    if (deviceId) this.input = deviceId;
+    const source = deviceId || captureId;
     if (captureId !== this.captureId) {
       this.captureId = captureId;
       this.streak = 0;
@@ -63,7 +67,7 @@ export class SilentCaptureWatch {
       return this.decision(false);
     }
     if (sample === "signal") {
-      if (this.streak >= SILENT_SELF_RECOVERY_SAMPLES) this.recoversByItself.add(captureId);
+      if (this.streak >= SILENT_SELF_RECOVERY_SAMPLES) this.recoversByItself.add(source);
       this.streak = 0;
       this.signalStreak += 1;
       this.silent = false;
@@ -72,7 +76,7 @@ export class SilentCaptureWatch {
     }
     this.signalStreak = 0;
     this.streak += 1;
-    if (this.recoversByItself.has(captureId) || this.streak < SILENT_SAMPLES_BEFORE_RESTART) return this.decision(false);
+    if (this.recoversByItself.has(source) || this.streak < SILENT_SAMPLES_BEFORE_RESTART) return this.decision(false);
     if (this.attempts >= SILENT_MAX_RESTARTS) {
       this.silent = true;
       return this.decision(false);

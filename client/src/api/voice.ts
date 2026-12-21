@@ -2,6 +2,7 @@
  * Voice API — per-server LiveKit token generation and voice state.
  */
 
+import { voiceRequest } from "./voiceTimeout";
 import { apiClient } from "./client";
 import type { MicReport } from "../audio/micHealth";
 import type { VoiceTokenResponse, VoiceState, VoiceSelf } from "../types";
@@ -11,8 +12,9 @@ import type { NativeEngine, PublishEngine } from "../utils/publishEngine";
  * Gets a LiveKit JWT token for joining a voice channel.
  * Backend decrypts the server's LiveKit credentials and generates the token.
  */
-export async function getVoiceToken(serverId: string, channelId: string) {
+export async function getVoiceToken(serverId: string, channelId: string, signal?: AbortSignal) {
   return apiClient<VoiceTokenResponse>(`/servers/${serverId}/voice/token`, {
+    signal,
     method: "POST",
     body: { channel_id: channelId },
   });
@@ -35,7 +37,7 @@ export async function leaveVoiceSession(channelId: string, instanceId: string, l
  */
 export async function getVoiceSelf(instanceId: string, joinId: string | null) {
   const join = joinId ? `&join_id=${encodeURIComponent(joinId)}` : "";
-  return apiClient<VoiceSelf>(`/voice/self?instance_id=${encodeURIComponent(instanceId)}${join}`);
+  return voiceRequest((signal) => apiClient<VoiceSelf>(`/voice/self?instance_id=${encodeURIComponent(instanceId)}${join}`, { signal }));
 }
 
 /**
@@ -174,7 +176,7 @@ export async function reportMicHealth(serverId: string, body: MicHealthBody) {
 
 /** Returns all active voice states (who is in which voice channel). */
 export async function getVoiceStates(serverId: string) {
-  return apiClient<VoiceState[]>(`/servers/${serverId}/voice/states`);
+  return voiceRequest((signal) => apiClient<VoiceState[]>(`/servers/${serverId}/voice/states`, { signal }));
 }
 
 /** DM rooms are authorized per app and never carry a channel passphrase. */

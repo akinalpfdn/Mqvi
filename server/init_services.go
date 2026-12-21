@@ -98,6 +98,7 @@ type RateLimiters struct {
 	SessionProof *ratelimit.LoginRateLimiter
 	// Keyed call keep-alives from Android's native call engine: a broad per-IP ceiling only.
 	AliveIP   *ratelimit.MessageRateLimiter
+	SpeechIP  *ratelimit.MessageRateLimiter
 	Discovery *ratelimit.MessageRateLimiter
 	// Screen-share token minting. Every call costs either a 4-hour JWT or an app_logs row, and
 	// nothing else bounded it.
@@ -458,6 +459,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		Hangup:          hangupLimiter,
 		SessionProof:    ratelimit.NewLoginRateLimiter(120, time.Minute),
 		AliveIP:         aliveIPLimiter,
+		SpeechIP:        ratelimit.NewMessageRateLimiter(600, time.Minute, 5*time.Second),
 		Discovery:       discoveryLimiter,
 		ScreenShare:     screenShareLimiter,
 		ScreenShareStop: screenShareStopLimiter,

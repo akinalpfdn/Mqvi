@@ -88,7 +88,7 @@ func (s *voiceService) GenerateToken(ctx context.Context, userID, username, disp
 		s.mu.Unlock()
 		return nil, ErrVoiceJoinRefused
 	}
-	s.noteOwnJoinLocked(userID)
+	s.noteOwnJoinLocked(userID, channelID)
 	s.mu.Unlock()
 	return resp, nil
 }

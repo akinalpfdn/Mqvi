@@ -3,6 +3,7 @@
  * at hand: every voice_join carries the call's join id, mute and deafen, and drops a leave still
  * waiting (it belongs to a call that is over and must not end this one).
  */
+import { channelActivityKey } from "../../native/channelActivity";
 import { useVoiceStore } from "../voiceStore";
 import { forgetVoiceLeave } from "./voiceLeaveOutbox";
 import type { VoiceJoinIntent } from "../../types";
@@ -26,7 +27,9 @@ export function sendVoiceJoin(send: WsSend | null | undefined, channelId: string
   forgetVoiceLeave();
   const { isMuted, isDeafened, voiceJoinId } = useVoiceStore.getState();
   const age = recent && recent.joinId === voiceJoinId && recent.channelId === channelId ? Date.now() - recent.at : -1;
+  const key = channelActivityKey(voiceJoinId);
   send?.("voice_join", {
+    ...(key ? { activity_key: key } : {}),
     channel_id: channelId,
     is_muted: isMuted,
     is_deafened: isDeafened,

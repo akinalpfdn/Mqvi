@@ -44,6 +44,7 @@ class FakeLocalParticipant extends Emitter {
   identity = "me";
   isSpeaking = false;
   isMicrophoneEnabled = false;
+  permissions = { canPublish: true, canPublishSources: [] as number[] };
   pubs = new Map<Track.Source, FakePub>();
   /** useLocalParticipant's subscription: it re-renders on LocalTrackPublished/Unpublished. */
   onShareChange: (() => void) | null = null;
@@ -58,7 +59,7 @@ class FakeLocalParticipant extends Emitter {
   getTrackPublication(source: Track.Source) {
     return this.pubs.get(source);
   }
-  setMicrophoneEnabled = vi.fn(async () => undefined);
+  setMicrophoneEnabled = vi.fn(async (on: boolean) => { this.isMicrophoneEnabled = on; });
   publishTrack = vi.fn(async () => undefined);
   setScreenShareEnabled = vi.fn(async (on: boolean, capture?: { resolution?: { width: number } }) => {
     if (on) {
@@ -116,7 +117,10 @@ vi.mock("@livekit/components-react", async () => {
 vi.mock("../../hooks/useSystemAudioCapture", () => ({
   useSystemAudioCapture: () => ({ start: vi.fn(), stop: vi.fn() }),
 }));
-vi.mock("../../hooks/useMicHealthReport", () => ({ useMicHealthReport: () => () => {} }));
+vi.mock("../../hooks/useMicHealthReport", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../hooks/useMicHealthReport")>()),
+  useMicHealthReport: () => () => {},
+}));
 vi.mock("../../stores/audioDeviceStore", () => ({
   useAudioDeviceStore: { getState: () => ({ refresh: vi.fn(), devices: [] }) },
 }));
@@ -161,7 +165,7 @@ beforeEach(() => {
   });
   useVoiceStore.setState({
     voiceTarget: { kind: "channel", channelId: "c1", serverId: "s1" },
-    isMuted: false, isDeafened: false, inputMode: "voice_activity", inputDevice: "", outputDevice: "",
+    isMuted: false, isServerMuted: false, isDeafened: false, inputMode: "voice_activity", inputDevice: "", outputDevice: "",
     currentVoiceServerId: "s1",
     currentVoiceChannelId: "c1",
     voiceStates: {},
@@ -314,6 +318,24 @@ describe("watching a share that restarts", () => {
 
 
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([true, false])("restores once when server unmute arrives first (%s)", async (pageFirst) => {
+  const local = h.room.localParticipant;
+  const denied = { canPublish: true, canPublishSources: [3] };
+  local.permissions = denied;
+  useVoiceStore.setState({ isServerMuted: true });
+  render(<VoiceStateManager />);
+  const unmute = () => act(() => { useVoiceStore.setState({ isServerMuted: false }); });
+  const grant = () => act(() => {
+    local.permissions = { canPublish: true, canPublishSources: [] };
+    h.room.emit(RoomEvent.ParticipantPermissionsChanged, denied, local);
+  });
+  if (pageFirst) unmute(); else grant();
+  expect(local.setMicrophoneEnabled).not.toHaveBeenCalledWith(true);
+  if (pageFirst) grant(); else unmute();
+  await waitFor(() => expect(local.isMicrophoneEnabled).toBe(true));
+  expect(local.setMicrophoneEnabled.mock.calls.filter(([on]) => on)).toHaveLength(1);
+});
 
 describe("the same media manager in a direct call", () => {
   beforeEach(() => {

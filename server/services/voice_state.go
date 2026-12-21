@@ -80,7 +80,7 @@ func (s *voiceService) JoinVoice(join ws.VoiceJoin) error {
 	req := joinAttempt{
 		userID: join.UserID, username: join.Username, displayName: join.DisplayName, avatarURL: join.AvatarURL,
 		channelID: join.ChannelID, isMuted: join.IsMuted, isDeafened: join.IsDeafened,
-		app: join.App, intent: join.Intent, joinID: join.JoinID, reply: join.Reply,
+		activityKey: join.ActivityKey, app: join.App, intent: join.Intent, joinID: join.JoinID, reply: join.Reply,
 	}
 	s.mu.Lock()
 	if s.dmCalls[req.userID] != "" {
@@ -376,8 +376,20 @@ func (s *voiceService) answerKnownJoinLocked(existing *models.VoiceState, inVoic
 // ackJoinLocked tells the app its join was applied: until then it re-sends the join on a reconnect, as
 // a join sent into a dead socket never arrived. Caller holds s.mu.
 func (s *voiceService) ackJoinLocked(serverID string, req joinAttempt) {
+	// A subsequent move can reuse this courier before it observes callJoinedAnew.
+	// Only consume the protection for the channel that actually landed.
+	if c := s.couriers[req.userID]; c != nil && c.ownJoinChannel == req.channelID {
+		c.ownJoinAt = time.Time{}
+		c.ownJoinChannel = ""
+	}
 	if req.app == "" || req.joinID == "" {
 		return
+	}
+	if st := s.states[req.userID]; st != nil && st.OwnerApp == req.app && st.JoinID == req.joinID {
+		if st.ActivityKey != req.activityKey {
+			st.LastNativeSpeech = time.Time{}
+		}
+		st.ActivityKey = req.activityKey
 	}
 	s.emitToAppLocked(serverID, req.userID, req.app, ws.Event{
 		Op: ws.OpVoiceJoined, Data: ws.VoiceJoinedData{ChannelID: req.channelID, JoinID: req.joinID},
@@ -441,6 +453,8 @@ func (s *voiceService) takeOverLocked(state *models.VoiceState, req joinAttempt,
 	}
 	s.leaveSharesLocked(state, serverID, state.ChannelID)
 
+	state.ActivityKey = ""
+	state.LastNativeSpeech = time.Time{}
 	state.OwnerApp = req.app
 	state.JoinID = req.joinID
 	state.Username = req.username
@@ -560,7 +574,11 @@ func (s *voiceService) leaveWhere(userID, end string, match func(*models.VoiceSt
 	}
 	releasedInstance := s.removeVoiceStateLocked(state, end)
 	if after != nil {
-		s.emitToAppLocked(serverID, userID, app, *after)
+		event := *after
+		if event.Op == ws.OpVoiceForceDisconnect {
+			event.Data = ws.VoiceDisconnectData{JoinID: state.JoinID}
+		}
+		s.emitToAppLocked(serverID, userID, app, event)
 	}
 	s.mu.Unlock()
 

@@ -386,7 +386,7 @@ func (c *Client) handleVoiceJoin(event Event) {
 		return
 	}
 	// Kept on the call and its end; no honest client sends a longer one.
-	if len(data.JoinID) > models.MaxInstanceIDLength {
+	if len(data.JoinID) > models.MaxInstanceIDLength || len(data.ActivityKey) > 64 {
 		return
 	}
 
@@ -413,6 +413,7 @@ func (c *Client) handleVoiceJoin(event Event) {
 			Intent:        data.Intent,
 			JoinID:        data.JoinID,
 			ActivityAgeMS: data.ActivityAgeMS,
+			ActivityKey:   data.ActivityKey,
 		}) {
 			// This connection only: another device of the same user may be in voice legitimately.
 			c.sendEvent(Event{Op: OpVoiceForceDisconnect, Data: VoiceDisconnectData{JoinID: data.JoinID}})

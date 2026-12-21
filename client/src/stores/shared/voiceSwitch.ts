@@ -8,9 +8,14 @@ import { announceVoiceLeave } from "./voiceLeaveOutbox";
 import { claimVoiceCall } from "./voiceCallClaim";
 import { isNativeVoiceReplaced, nativeVoiceConnect, usesNativeVoice } from "../../utils/nativePlugins";
 
+// Once disconnect starts, another click cannot safely keep the old room.
+// Let the switch commit before claiming the next generation. Leave, takeover
+// and moderator moves still supersede both clicks.
+let committing: { generation: number; done: Promise<void>; latest?: symbol } | undefined;
+
 /**
  * switched: in the target. kept: the target cannot be joined, the call stays. failed: the call ended
- * (mobile). abandoned: a join, leave or move won meanwhile. unavailable: switch by leave and join.
+ * after fallback or on mobile. abandoned: a join, leave or move won meanwhile. unavailable: switch by leave and join.
  */
 export type VoiceSwitchOutcome = "switched" | "kept" | "failed" | "abandoned" | "unavailable";
 
@@ -18,6 +23,17 @@ export async function switchVoiceChannel(
   channelId: string,
   sendVoiceLeave: (channelId: string, joinId: string | null) => void,
 ): Promise<VoiceSwitchOutcome> {
+  const pending = committing;
+  if (pending && pending.generation === useVoiceStore.getState()._joinGeneration) {
+    const server = useServerStore.getState().activeServerId;
+    const click = Symbol();
+    pending.latest = click;
+    await pending.done;
+    if (pending.latest !== click) return "abandoned";
+    const now = useVoiceStore.getState();
+    if (now._joinGeneration !== pending.generation || server !== useServerStore.getState().activeServerId ||
+        !now.currentVoiceChannelId || now.currentVoiceChannelId === channelId) return "abandoned";
+  }
   const before = useVoiceStore.getState();
   const from = before.currentVoiceChannelId;
   // A click joins on the server on screen, as joinVoiceChannel does.
@@ -41,11 +57,29 @@ export async function switchVoiceChannel(
   if (!stillOurs()) return "abandoned";
 
   if (!native && control) {
+    let release = () => {};
+    committing = { generation, done: new Promise<void>((resolve) => { release = resolve; }) };
     try {
       await control.disconnectForMove();
     } catch (err) {
+      // The latest queued target must check its own permission before we
+      // leave. Returning "unavailable" here would wake it and then let the
+      // previous click's hook tear down the new attempt.
+      if (!stillOurs() || committing?.latest || serverId !== useServerStore.getState().activeServerId) {
+        return "abandoned";
+      }
       console.error("[voiceSwitch] Old room not disconnected; switching by leave and join:", err);
-      return "unavailable";
+      const voice = useVoiceStore.getState();
+      sendVoiceLeave(from, voice.voiceJoinId);
+      voice.leaveVoiceChannel();
+      const joining = voice.joinVoiceChannel(channelId, serverId);
+      const fallbackGeneration = useVoiceStore.getState()._joinGeneration;
+      const joined = await joining;
+      if (useVoiceStore.getState()._joinGeneration !== fallbackGeneration) return "abandoned";
+      return joined ? "switched" : "failed";
+    } finally {
+      if (committing?.generation === generation) committing = undefined;
+      release();
     }
     if (!stillOurs()) return "abandoned";
   }

@@ -37,6 +37,7 @@ import {
   playDeafenOnSound,
   playDeafenOffSound,
 } from "../utils/sounds";
+import { bindChannelActivity } from "../native/channelActivity";
 import { markVoiceActive, clearVoiceRecoveryMark } from "./shared/voiceRecovery";
 import { endP2PCallForVoice, releaseCallReservation } from "./shared/p2pCallControl";
 import { randomId } from "../utils/randomId";
@@ -257,7 +258,7 @@ type VoiceCoreActions = {
   acknowledgeVoiceJoin: (joinId: string) => void;
   /** A rejoin's token, returned and not written (see applyVoiceToken), or why there is none. */
   /** serverId defaults to the call's own server, then the one on screen. */
-  fetchVoiceToken: (channelId: string, serverId?: string) => Promise<TokenOutcome<VoiceTokenResponse>>;
+  fetchVoiceToken: (channelId: string, serverId?: string, signal?: AbortSignal) => Promise<TokenOutcome<VoiceTokenResponse>>;
   /** The same call in another room, never passing through "not in voice"; the old room's shares end. */
   _moveSession: (move: VoiceSessionMove) => void;
   /** Connects with a token fetched for channelId; false when the app left or moved since. */
@@ -435,6 +436,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
 
       // Remember this tab owns the voice session — enables F5 recovery
       // for THIS tab only, prevents unrelated tabs/windows from auto-joining.
+      bindChannelActivity(get().voiceJoinId);
       markVoiceActive(channelId, get().voiceJoinId ?? "");
 
       // Mobile apps: connect natively (audio works in background)
@@ -476,13 +478,16 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     return true;
   },
 
-  fetchVoiceToken: async (channelId: string, explicitServerId?: string) => {
+  fetchVoiceToken: async (channelId: string, explicitServerId?: string, signal?: AbortSignal) => {
     try {
       const serverId = explicitServerId ?? get().currentVoiceServerId ?? useServerStore.getState().activeServerId;
       if (!serverId) return { failure: "refused" };
 
       await ensureFreshToken();
-      const response = await voiceApi.getVoiceToken(serverId, channelId);
+      if (signal?.aborted) return { failure: "transient" };
+      const response = signal
+        ? await voiceApi.getVoiceToken(serverId, channelId, signal)
+        : await voiceApi.getVoiceToken(serverId, channelId);
 
       if (!response.success || !response.data) {
         return { failure: isTransientStatus(response.httpStatus) ? "transient" : "refused" };
@@ -580,6 +585,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         _pendingMove: null,
       });
     }
+    bindChannelActivity(get().voiceJoinId);
     markVoiceActive(move.channelId, get().voiceJoinId ?? "");
   },
 
@@ -597,6 +603,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   _teardownSession: (extra) => {
+    bindChannelActivity(null);
     clearVoiceRecoveryMark();
     const target = get().voiceTarget;
     stopNativeVoiceSession(target?.kind === "call" ? target.callId : undefined);

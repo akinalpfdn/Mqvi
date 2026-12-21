@@ -30,6 +30,9 @@ type VoiceState struct {
 	// OwnerApp is the app (websocket instance_id) whose call this is; empty for a client before
 	// ownership. Not the LiveKit instance of voice_instance.go. Server-side only.
 	OwnerApp string `json:"-"`
+	// Only the current channel session can report native speech while its page sleeps.
+	ActivityKey      string    `json:"-"`
+	LastNativeSpeech time.Time `json:"-"`
 	// JoinID names the join that started this call (see ws.VoiceJoinData.JoinID); a move keeps it.
 	// A re-assert carrying it is from an app that saw this call; one carrying another was sent by an
 	// app whose join never arrived. Server-side only.

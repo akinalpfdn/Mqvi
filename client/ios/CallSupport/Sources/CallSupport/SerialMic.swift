@@ -23,6 +23,13 @@ final class SerialMic {
     /// The page's mic switch; kept across rooms.
     private(set) var wanted = false
 
+    /// CallKit can change the local switch while the page and its socket sleep.
+    /// Neither a requested unmute nor a late publication alone proves capture.
+    var isPublishing: Bool {
+        guard let target else { return false }
+        return wanted && target.mayPublish && target.isEnabled
+    }
+
     private let onError: @MainActor (Error) -> Void
     private var target: MicTarget?
     private var job: Task<Void, Never>?

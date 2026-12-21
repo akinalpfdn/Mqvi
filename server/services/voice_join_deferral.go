@@ -35,9 +35,10 @@ type joinAttempt struct {
 	// app is the sending connection's running app (empty: a client that names none). intent is
 	// ws.VoiceIntentJoin, ws.VoiceIntentReassert, or empty for a client before ownership, which never
 	// takes a call over in place: an old app waking up must not end the call another device is in.
-	app    string
-	intent string
-	joinID string
+	app         string
+	intent      string
+	joinID      string
+	activityKey string
 }
 
 // joinDecision is joinAuthorized's answer. joinUnknown means a read failed: nothing was decided.

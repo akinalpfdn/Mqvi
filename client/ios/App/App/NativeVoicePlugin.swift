@@ -61,6 +61,23 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         return controller
     }()
     private var room: Room?
+    @MainActor private let speech = ChannelSpeech()
+    @MainActor private var channelActivity: (server: String, key: String)?
+
+    @MainActor private func reportSpeech(_ room: Room, speaking: Bool) {
+        guard speaking, let target = channelActivity, let user = Self.userId(of: room.localParticipant) else {
+            speech.stop()
+            return
+        }
+        speech.start(sample: { [weak self, weak room] in
+            guard let self, let room, room === self.room else { return .stopped }
+            return .init(connected: room.connectionState == .connected, speaking: room.localParticipant.isSpeaking,
+                         publishing: self.mic.isPublishing, foreground: self.isInForeground)
+        }, report: {
+            // A short reply can end before the request completes.
+            Task { await CallTransport.reportSpeech(server: target.server, user: user, key: target.key) }
+        })
+    }
 
     @MainActor private var playback = RoomPlayback()
     /// Main actor only. The server keeps this user deafened (their participant's `mqvi.server_deafened`
@@ -188,6 +205,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             guard !self.direct.occupied else {
                 call.reject("Direct call in progress", Self.replacedCode)
                 return
+            }
+            if let server = call.getString("serverUrl"), let key = call.getString("activityKey") {
+                self.channelActivity = (server, key)
+            } else {
+                self.channelActivity = nil
             }
             self.moveKey = moveKey
             // The page's connect is the call now: a move still being followed is dropped.
@@ -601,7 +623,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     }
 
     public func room(_ room: Room, didUpdateConnectionState connectionState: ConnectionState, from oldConnectionState: ConnectionState) {
-        Task { @MainActor in self.cameras.refresh(room) }
+        Task { @MainActor in
+            guard room === self.room else { return }
+            if connectionState != .connected { self.speech.stop() }
+            self.cameras.refresh(room)
+        }
     }
 
     // MARK: - Screen shares
@@ -783,6 +809,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Retire the room's media and observers before awaiting disconnect.
     @MainActor
     private func detachRoomMedia() {
+        speech.stop()
         routes.detach()
         mic.detach()
         visibilityTask?.cancel()
@@ -905,6 +932,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         let userIds = participants.compactMap { $0.identity?.stringValue }
         Task { @MainActor in
             guard room === self.room else { return }
+            self.reportSpeech(room, speaking: participants.contains { $0 === room.localParticipant })
             self.notifyListeners("nativeVoiceActiveSpeakers", data: ["userIds": userIds])
         }
     }
@@ -1370,6 +1398,7 @@ private extension NativeVoicePlugin {
     func joinDirect(_ owner: DirectOwner, url: String, token: String, muted: Bool, deafened: Bool) async throws {
         playback.leaveRoom()
         moves.clear()
+        channelActivity = nil
         moveKey = nil
         callKitFallback?.cancel()
         callKitFallback = nil

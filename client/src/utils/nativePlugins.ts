@@ -5,7 +5,8 @@
 
 import { registerPlugin } from "@capacitor/core";
 import { App } from "@capacitor/app";
-import { isCapacitor, getCapacitorPlatform } from "./constants";
+import { channelActivityKey } from "../native/channelActivity";
+import { isCapacitor, getCapacitorPlatform, SERVER_URL } from "./constants";
 import { handleBack } from "./backStack";
 import { initKeyboardScroll } from "./keyboardScroll";
 import { initIosKeyboardInset } from "./iosKeyboardInset";
@@ -218,7 +219,7 @@ interface NativeVoicePluginInterface {
     | { kind: "audio"; callId: string; muted: boolean }
   ) => void): Promise<{ remove: () => void }>;
   /** e2eePassphrase decrypts the tracks published encrypted (the desktop's smooth shares). */
-  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean; e2eePassphrase?: string; moveKey?: string;
+  connect(opts: { url: string; token: string; isMuted: boolean; isDeafened: boolean; e2eePassphrase?: string; moveKey?: string; activityKey?: string;
     callId?: string; instanceId?: string; serverUrl?: string; isCaller?: boolean; video?: boolean; peerName?: string;
     accountId?: string; peerId?: string;
     endKey?: string; keepAliveMs?: number; adoptFrom?: string;
@@ -322,6 +323,8 @@ export async function nativeVoiceConnect(
     isDeafened,
     e2eePassphrase: e2eePassphrase ?? undefined,
     moveKey: moveKey ?? undefined,
+    activityKey: channelActivityKey(),
+    serverUrl: SERVER_URL,
   });
   return result.connected;
 }

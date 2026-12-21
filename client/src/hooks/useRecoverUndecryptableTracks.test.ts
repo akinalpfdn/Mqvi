@@ -1,7 +1,7 @@
 /**
  * livekit-client 2.26 takes a track's subscription back when it cannot set up its decryption, mic
- * included. A track our rules still want is subscribed once more; failing again it is given up — a share
- * leaves the watch list, a mic or share audio gets a toast naming the person — and never loops.
+ * included. A wanted track is retried immediately. Only a wanted microphone
+ * gets delayed retries, bounded per publication and cancelled on teardown.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook } from "@testing-library/react";
@@ -18,6 +18,7 @@ type Handler = (error: Error, participant?: Participant) => void;
 function fakeRoom() {
   const handlers = new Set<Handler>();
   const room = {
+    remoteParticipants: new Map<string, Participant>(),
     localParticipant: { identity: "me" },
     on: (event: string, handler: Handler) => {
       if (event === RoomEvent.EncryptionError) handlers.add(handler);
@@ -46,6 +47,8 @@ function participant(identity: string, name: string, pubs: ReturnType<typeof pub
 type WsSend = (op: string, data?: unknown) => void;
 let wsSend: ReturnType<typeof vi.fn<WsSend>>;
 
+const addToast = useToastStore.getState().addToast;
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-11T10:00:00Z"));
@@ -59,7 +62,7 @@ beforeEach(() => {
     userVolumes: {},
     _wsSend: wsSend,
   });
-  useToastStore.setState({ toasts: [] });
+  useToastStore.setState({ toasts: [], addToast });
 });
 
 afterEach(() => {
@@ -86,7 +89,7 @@ describe("a track whose decryption could not be set up", () => {
     expect(toasts()).toEqual([]);
   });
 
-  it("should name the person once, and not subscribe again, when the mic keeps failing", () => {
+  it("should name the person once without duplicating immediate retries", () => {
     const { room } = setUp();
     const mic = publication(Track.Source.Microphone, "TR_mic");
     const bob = participant("bob", "Bob", [mic]);
@@ -94,7 +97,7 @@ describe("a track whose decryption could not be set up", () => {
     room.emit(bob);
     mic.isDesired = false; // the retry failed the same way
     room.emit(bob);
-    // More errors from Bob (frame errors of a watched share, say) while the mic is given up.
+    // More errors from Bob (frame errors of a watched share, say) while a retry is pending.
     room.emit(bob);
     room.emit(bob);
 
@@ -207,4 +210,35 @@ describe("a track whose decryption could not be set up", () => {
 
     expect(room.handlerCount()).toBe(0);
   });
+});
+
+it.each(["wanted", "deafened", "left", "unmounted"])("rechecks mic recovery after repeated errors when %s", (state) => {
+  const { room, unmount } = setUp();
+  const mic = publication(Track.Source.Microphone, "mic");
+  const bob = participant("bob", "Bob", [mic]);
+  room.remoteParticipants.set("bob", bob);
+  room.emit(bob);
+  mic.isDesired = false;
+  room.emit(bob);
+  if (state === "deafened") useVoiceStore.setState({ isDeafened: true });
+  if (state === "left") room.remoteParticipants.clear();
+  if (state === "unmounted") unmount();
+  vi.advanceTimersByTime(10000);
+  expect(mic.setSubscribed).toHaveBeenCalledTimes(state === "wanted" ? 2 : 1);
+});
+
+it("stops at two delayed microphone retries even if each setup fails again", () => {
+  const { room } = setUp();
+  const mic = publication(Track.Source.Microphone, "mic");
+  const bob = participant("bob", "Bob", [mic]);
+  room.remoteParticipants.set("bob", bob);
+  room.emit(bob);
+  const notify = vi.spyOn(useToastStore.getState(), "addToast");
+  for (const ms of [5000, 20000, 30000]) {
+    mic.isDesired = false;
+    room.emit(bob);
+    vi.advanceTimersByTime(ms);
+  }
+  expect(mic.setSubscribed).toHaveBeenCalledTimes(3);
+  expect(notify).toHaveBeenCalledTimes(1);
 });
