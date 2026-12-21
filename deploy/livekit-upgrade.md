@@ -98,9 +98,10 @@ systemctl start mqvi-livekit
 
 ## Production (`mqvi-livekit`)
 
-Runs on its own host, with `livekit-server` on the PATH. Before upgrading production, record how it
-is installed (`which livekit-server`, its systemd unit, the config path); then repeat steps 1–3 with
-those paths, at a quiet hour, right before the first client release that needs the new server.
+Runs on its own host (x86_64): binary `/usr/local/bin/livekit-server`, systemd unit `livekit.service`,
+config `/opt/livekit/livekit.yaml` (measured 2026-12-21; upgraded 1.9.11 → 1.14.0 the same day, backups next to
+the binary and the config). Repeat steps 1–3 with those
+paths, at a quiet hour, right before the first client release that needs the new server.
 
 ## Moving DM calls to LiveKit
 
