@@ -260,6 +260,31 @@ select option:disabled {
 /* Capacitor: mqvi-app must fill flex space between safe-area pseudo-elements, not 100vh */
 .app-body { display:flex;flex-direction:column;flex:1;min-width:0;min-height:0; }
 
+/* Keep message hover repaints inside the existing desktop viewport. Promoting
+   the scroller itself would change the offset parent used by desktopHistory. */
+body.blur-enabled :where(.mqvi-app:not(.mobile)) .chat-msg-viewport {
+  transform:translateZ(0);
+}
+
+/* The inset highlight separates changing content from the glass in Chromium's
+   layer tree. Leave the backdrop on the panel so it still samples the wallpaper
+   during the sidebar animations. Match the panel's 1px border without clipping
+   the composer's resize handle or menus. */
+body.blur-enabled :where(.mqvi-app:not(.mobile)) :is(.sb-main,.sb-dock,.sb-collapsed,.members-inner,.input-box) {
+  box-shadow:var(--panel-shadow);
+}
+body.blur-enabled :where(.mqvi-app:not(.mobile)) :is(.sb-main,.sb-dock,.sb-collapsed,.members-inner,.input-box)::before {
+  content:"";
+  position:absolute;
+  inset:-1px;
+  border:1px solid transparent;
+  border-radius:inherit;
+  box-shadow:var(--panel-inset);
+  transform:translateZ(0);
+  pointer-events:none;
+  z-index:-1;
+}
+
 /* ── Custom Titlebar (Electron) ── */
 .custom-titlebar {
   height:32px;flex-shrink:0;
