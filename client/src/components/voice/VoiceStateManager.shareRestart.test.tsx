@@ -60,9 +60,35 @@ class FakeLocalParticipant extends Emitter {
     return this.pubs.get(source);
   }
   setMicrophoneEnabled = vi.fn(async (on: boolean) => { this.isMicrophoneEnabled = on; });
-  publishTrack = vi.fn(async () => undefined);
+  picker = Promise.resolve();
+  video = {
+    source: Track.Source.ScreenShare, stop: vi.fn(),
+    mediaStreamTrack: {
+      addEventListener: vi.fn(),
+      applyConstraints: vi.fn(async (constraints: MediaTrackConstraints) => {
+        const width = constraints.width;
+        if (typeof width === "object") this.width = width.ideal;
+      }),
+    },
+  };
+  width?: number;
+  createScreenTracks = vi.fn(async (capture: { resolution: { width: number } }) => {
+    this.width = capture.resolution.width;
+    await this.picker;
+    return [this.video];
+  });
+  publishTrack = vi.fn(async (track: typeof this.video, options?: { screenShareEncoding: { maxBitrate: number } }) => {
+    if (track !== this.video) return;
+    this.bitrate = options?.screenShareEncoding.maxBitrate;
+    const published = { track, source: track.source, width: this.width };
+    this.pubs.set(track.source, published);
+    this.onShareChange?.();
+    return published;
+  });
+  bitrate?: number;
   setScreenShareEnabled = vi.fn(async (on: boolean, capture?: { resolution?: { width: number } }) => {
     if (on) {
+      await this.picker;
       // getDisplayMedia takes a moment; React renders in between, as it does for real.
       await new Promise((resolve) => setTimeout(resolve, 20));
       this.pubs.set(Track.Source.ScreenShare, pub(Track.Source.ScreenShare, capture?.resolution?.width));
@@ -189,6 +215,70 @@ async function sharing() {
   lp.pubs.set(Track.Source.ScreenShareAudio, pub(Track.Source.ScreenShareAudio));
   return lp;
 }
+
+describe("Electron source picker", () => {
+  function openPicker() {
+    const lp = h.room.localParticipant;
+    let select!: () => void;
+    lp.picker = new Promise<void>((resolve) => { select = resolve; });
+    const view = render(<VoiceStateManager />);
+    act(() => useVoiceStore.setState({ isStreaming: true }));
+    return { lp, select, view };
+  }
+
+  it.each([
+    ["720p", "1080p", 1920, 3_000_000],
+    ["1080p", "720p", 1280, 1_500_000],
+  ] as const)("publishes the first track at the picker quality (%s to %s)", async (initial, picked, width, bitrate) => {
+    useVoiceStore.setState({ screenShareQuality: initial });
+    const { lp, select } = openPicker();
+    act(() => useVoiceStore.setState({ screenShareQuality: picked }));
+    act(() => useVoiceStore.setState({ pickedShareSourceId: "screen:1" }));
+    await act(async () => select());
+    await waitFor(() => expect(lp.getTrackPublication(Track.Source.ScreenShare)?.width).toBe(width));
+    expect(lp.bitrate).toBe(bitrate);
+    expect(lp.publishTrack).toHaveBeenCalledTimes(1);
+    expect(lp.unpublishTrack).not.toHaveBeenCalled();
+  });
+
+  it("discards capture if the room went away during selection", async () => {
+    const { lp, select, view } = openPicker();
+    view.unmount();
+    await act(async () => select());
+    expect(lp.video.stop).toHaveBeenCalledOnce();
+    expect(lp.publishTrack).not.toHaveBeenCalled();
+  });
+
+  it("does not open a second picker for an audio change or publish a failed constraint change", async () => {
+    const { lp, select } = openPicker();
+    const error = new Error("failed to resize");
+    lp.video.mediaStreamTrack.applyConstraints.mockRejectedValueOnce(error);
+    act(() => useVoiceStore.setState({ screenShareAudio: true, screenShareQuality: "1080p" }));
+    act(() => useVoiceStore.setState({ pickedShareSourceId: "screen:1", screenShareAudio: false }));
+    await act(async () => select());
+    expect(lp.createScreenTracks).toHaveBeenCalledOnce();
+    expect(lp.publishTrack).not.toHaveBeenCalled();
+    expect(lp.video.stop).toHaveBeenCalledOnce();
+    expect(useVoiceStore.getState().isStreaming).toBe(false);
+  });
+
+  it("stops the captured video immediately if publication is still pending at exit", async () => {
+    const { lp, select, view } = openPicker();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    lp.publishTrack.mockImplementationOnce(async (track) => {
+      await pending;
+      const publication = { track, source: track.source, width: lp.width };
+      lp.pubs.set(track.source, publication);
+      return publication;
+    });
+    await act(async () => select());
+    view.unmount();
+    expect(lp.video.stop).toHaveBeenCalledOnce();
+    await act(async () => finish());
+    expect(lp.isScreenShareEnabled).toBe(false);
+  });
+});
 
 describe("restarting a browser share at a new quality", () => {
   it("should republish the share at the new quality and keep it on", async () => {

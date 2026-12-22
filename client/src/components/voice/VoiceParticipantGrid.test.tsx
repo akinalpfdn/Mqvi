@@ -203,6 +203,26 @@ it("requires explicit 1:1 layout and matching identities even when only two came
 });
 
 describe("the voice room grid", () => {
+  it("preserves the viewer's split through a republish, but forgets it on unwatch", () => {
+    nativeVoice.current = false;
+    roomParticipants.current = [{ identity: "alice" }, { identity: "bob" }];
+    cameras.current = [{ participant: roomParticipants.current[0], publication: { isMuted: false } }];
+    useVoiceStore.setState({ watchingScreenShares: { bob: true } });
+    const room = (shareIds: string[]) => <VoiceParticipantGrid shareIds={shareIds} />;
+    const { container, rerender } = render(room(["bob"]));
+    fireEvent.click(screen.getByLabelText("splitWithCamera"));
+    fireEvent.click(screen.getByLabelText("toggleLayout"));
+    const stage = container.querySelector<HTMLElement>(".share-camera-stage")!;
+    rerender(room([]));
+    rerender(room(["bob"]));
+    expect(stage.dataset.split).toBe("vertical");
+    rerender(room([]));
+    act(() => useVoiceStore.setState({ watchingScreenShares: {} }));
+    act(() => useVoiceStore.setState({ watchingScreenShares: { bob: true } }));
+    rerender(room(["bob"]));
+    expect(stage.dataset.split).toBeUndefined();
+  });
+
   it("drags the local thumbnail onto a share and keeps the reversed order while resizing", () => {
     nativeVoice.current = false;
     roomParticipants.current = [{ identity: "alice", isLocal: true }, { identity: "bob" }];

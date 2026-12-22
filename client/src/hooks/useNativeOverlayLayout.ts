@@ -26,6 +26,22 @@ function rectOf(element: HTMLElement | null): Rect {
   return { x: box.left, y: box.top, width: box.width, height: box.height };
 }
 
+// Native views do not inherit the page's scroll clipping. Intersect only the
+// mask, leaving the video bounds intact. A fixed cinema panel escapes the stage.
+function visibleClip(element: HTMLElement | null): Rect {
+  if (!element) return null;
+  const clip = rectOf(element);
+  if (!clip || element.classList.contains("cinema")) return clip;
+  const stage = element.closest<HTMLElement>(".share-camera-stage[data-split]");
+  if (!stage) return clip;
+  const bounds = stage.getBoundingClientRect();
+  const x = Math.max(clip.x, bounds.left);
+  const y = Math.max(clip.y, bounds.top);
+  const width = Math.min(clip.x + clip.width, bounds.right) - x;
+  const height = Math.min(clip.y + clip.height, bounds.bottom) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
 function same(a: Rect, b: Rect): boolean {
   if (a === null || b === null) return a === b;
   return (
@@ -250,7 +266,7 @@ export function useNativeOverlayLayout(options: {
     let lastHoles: NonNullable<Rect>[] = [];
 
     const publishIfChanged = (now: number) => {
-      const clip = rectOf(clipEl);
+      const clip = visibleClip(clipEl);
       const rects = elements.map(rectOf);
       const layoutChanged = !same(clip, lastClip) || !sameRects(rects, lastRects);
       const movingOverVideo = [...moving.keys()].some((element) => {

@@ -76,14 +76,11 @@ function ScreenShareContextMenu({
       if (e.key === "Escape") onClose();
     }
 
-    // Delay one frame so the opening right-click doesn't trigger "click outside"
-    const frame = requestAnimationFrame(() => {
-      document.addEventListener("mousedown", handleClickOutside);
-      document.addEventListener("keydown", handleEscape);
-    });
+    // Both click and contextmenu open after the initial mousedown.
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleEscape);
 
     return () => {
-      cancelAnimationFrame(frame);
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleEscape);
     };

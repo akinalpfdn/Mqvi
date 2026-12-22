@@ -17,6 +17,7 @@ import { resolveUserId, shareEngine } from "../../utils/constants";
 import { usesNativeVoice } from "../../utils/nativePlugins";
 import { useNativeScreenShareLayout } from "../../hooks/useNativeScreenShareLayout";
 import ScreenSharePanel, { type ScreenShareItem } from "./ScreenSharePanel";
+import type { ShareMenuPosition } from "./ScreenShareContextMenu";
 /** The panel's border radius in globals.css, so the native view's corners follow the CSS ones. */
 const SHARE_CORNER_RADIUS = 8;
 
@@ -41,8 +42,8 @@ function ScreenShareView({ onSharesChange }: { onSharesChange?: (keys: string[])
   // resolveUserId maps "_ss" sub-participant identities to the original user ID
   // so phone screen share tracks are matched correctly.
   const screenShareTracks = useMemo<ScreenShareItem[]>(() => {
+    const seen = new Set<string>();
     if (isNative) {
-      const seen = new Set<string>();
       return nativeShares.flatMap((share) => {
         if (!(watchingScreenShares[share.userId] ?? false) || seen.has(share.userId)) return [];
         // One box per sharer: native draws by user.
@@ -59,13 +60,18 @@ function ScreenShareView({ onSharesChange }: { onSharesChange?: (keys: string[])
     }
     return allScreenShareTracks
       .filter(isTrackReference)
-      .filter((t) => watchingScreenShares[resolveUserId(t.participant.identity)] ?? false)
+      .filter((t) => {
+        const id = resolveUserId(t.participant.identity);
+        if (!watchingScreenShares[id] || seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      })
       .map((t) => {
         const userId = resolveUserId(t.participant.identity);
         const state = call ? callIdentity(call, userId) : channelVoiceStates?.find((v) => v.user_id === userId);
         return {
           kind: "web" as const,
-          key: t.participant.identity,
+          key: userId,
           userId,
           // The user's own name, as on native: a phone share's LiveKit participant is named by the
           // server with an English " (Screen)" suffix, which is not text the page may show.
@@ -109,16 +115,20 @@ function ScreenShareView({ onSharesChange }: { onSharesChange?: (keys: string[])
   // Watch intent can outlive a track. Report only rendered panels, keeping
   // the ID array stable across participant updates and layout changes.
   const ids = screenShareTracks.map((share) => share.key);
+  const [menu, setMenu] = useState<{ key: string; position: ShareMenuPosition } | null>(null);
+  if (menu && !ids.includes(menu.key)) setMenu(null);
   const [rendered, setRendered] = useState(ids);
   if (ids.length !== rendered.length || ids.some((id, i) => id !== rendered[i])) setRendered(ids);
   useLayoutEffect(() => { onSharesChange?.(rendered); }, [onSharesChange, rendered]);
 
-  if (!screenShareTracks.length) return null;
+  if (!screenShareTracks.length && !Object.values(watchingScreenShares).some(Boolean)) return null;
   return (
     <div ref={setViewEl} className="screen-share-view">
       {screenShareTracks.map((share) => (
         <div key={share.key} className="screen-share-pane" style={mediaStyle(areas.get(shareSlot(share.key)))}>
-          <ScreenSharePanel share={share} onNativeBox={handleNativeBox} onCinemaChange={handleCinemaChange} />
+          <ScreenSharePanel share={share} onNativeBox={handleNativeBox} onCinemaChange={handleCinemaChange}
+            ctxMenu={menu?.key === share.key ? menu.position : null}
+            setCtxMenu={(position) => setMenu(position ? { key: share.key, position } : null)} />
         </div>
       ))}
     </div>

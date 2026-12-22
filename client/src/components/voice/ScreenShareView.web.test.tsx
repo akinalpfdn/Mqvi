@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
@@ -61,6 +62,32 @@ it("offers the remote volume menu without local share quality controls", () => {
   fireEvent.click(screen.getByRole("button", { name: "screenShareOptions" }));
   expect(screen.getByText("screenShareVolume")).toBeVisible();
   expect(screen.queryByRole("button", { name: "1080p 30fps" })).toBeNull();
+});
+
+it("keeps one menu across buttons, right clicks, dismissals and unwatch", async () => {
+  const user = userEvent.setup();
+  useVoiceStore.setState({ watchingScreenShares: { bob: true, carol: true } });
+  const { container } = render(<ScreenShareView />);
+  const [bob, carol] = screen.getAllByRole("button", { name: "screenShareOptions" });
+  await user.click(bob);
+  await user.click(carol);
+  expect(screen.getAllByText("screenShareVolume")).toHaveLength(1);
+  expect(bob).toHaveAttribute("aria-expanded", "false");
+  expect(carol).toHaveAttribute("aria-expanded", "true");
+  await user.click(carol);
+  expect(screen.queryByText("screenShareVolume")).toBeNull();
+  await user.click(carol);
+  fireEvent.contextMenu(container.querySelector("video")!);
+  expect(bob).toHaveAttribute("aria-expanded", "true");
+  expect(carol).toHaveAttribute("aria-expanded", "false");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByText("screenShareVolume")).toBeNull();
+  await user.click(bob);
+  await user.click(document.body);
+  expect(screen.queryByText("screenShareVolume")).toBeNull();
+  await user.click(bob);
+  fireEvent.click(screen.getAllByRole("button", { name: "stopWatching" })[0]);
+  expect(screen.queryByText("screenShareVolume")).toBeNull();
 });
 
 it("keeps viewer counts and stop actions on the right share, including phone identities", () => {

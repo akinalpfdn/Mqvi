@@ -1,6 +1,7 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { cameraSlot, mediaStyle, mixedMediaLayout, shareSlot, ShareLayoutContext, type MediaSplit } from "./mixedMediaLayout";
+import { useIsTouch } from "../../hooks/useMediaQuery";
+import { cameraSlot, mediaStyle, mixedMediaLayout, shareSlot, ShareLayoutContext, type MediaSize, type MediaSplit } from "./mixedMediaLayout";
 import { useMediaDrag, type MediaDrop } from "./useMediaDrag";
 import ScreenShareResizeHandle from "./ScreenShareResizeHandle";
 import SplitLayoutButton from "./SplitLayoutButton";
@@ -36,8 +37,28 @@ export default function ShareCameraStage({ share, children, shareIds = [], camer
   const direction = useSplitDirection(stage, shares.length > 0, split.direction);
   const vertical = direction === "vertical";
   const slots = split.slots ?? initial;
-  const { areas, handles } = mixedMediaLayout(slots, direction, split);
+  const [size, setSize] = useState<MediaSize>();
+  const touch = useIsTouch();
+  const { areas, handles, minWidth, minHeight } = mixedMediaLayout(slots, direction, split, size);
   const tiled = handles.length > 0;
+  useLayoutEffect(() => {
+    const el = dividers.current;
+    const root = stage.current;
+    if (!tiled || !el || !root) return;
+    const measure = () => {
+      const gap = parseFloat(getComputedStyle(el).getPropertyValue("--divider")) || 0;
+      root.toggleAttribute("data-scroll-media", root.scrollHeight > root.clientHeight || root.scrollWidth > root.clientWidth);
+      setSize({ width: el.clientWidth, height: el.clientHeight, gap, touch });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    observer.observe(root);
+    return () => {
+      root.removeAttribute("data-scroll-media");
+      observer.disconnect();
+    };
+  }, [tiled, touch]);
 
   const drop: MediaDrop = (from, to, zone) => {
     if ((!expanded || !shares.length) && from.dataset.cameraId && to.dataset.cameraId) {
@@ -73,14 +94,16 @@ export default function ShareCameraStage({ share, children, shareIds = [], camer
     const size = (extent + gap) * handle.span;
     if (!size) return;
     setSplit((prev) => {
-      const ratio = (prev.ratios?.[handle.path] ?? 0.5) + delta / size;
-      return { ...prev, direction, ratios: { ...prev.ratios, [handle.path]: Math.max(0.2, Math.min(0.8, ratio)) } };
+      const clamp = (value: number) => Math.max(handle.lower, Math.min(handle.upper, value));
+      const ratio = clamp(prev.ratios?.[handle.path] ?? 0.5) + delta / size;
+      return { ...prev, direction, ratios: { ...prev.ratios, [handle.path]: clamp(ratio) } };
     });
   }
 
   const label = t(expanded ? "expandShare" : "splitWithCamera");
   return (
-    <div className="share-camera-stage" ref={stage} {...drag} data-split={tiled ? direction : undefined}>
+    <div className="share-camera-stage" ref={stage} {...drag} data-split={tiled ? direction : undefined}
+      style={tiled ? { gridTemplateColumns: `minmax(${minWidth}px,1fr)`, gridTemplateRows: `minmax(${minHeight}px,1fr) auto auto` } : undefined}>
       <ShareLayoutContext.Provider value={areas}>
         {share}
         {children}

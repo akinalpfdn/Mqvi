@@ -44,9 +44,17 @@ type ParticipantLayoutProps = GridProps & {
   renderTiles: (compact: (id: string) => boolean, focused: (id: string) => boolean, toggle: (id: string) => void) => ReactNode[];
 };
 
-function ParticipantLayout({ ids, visibleCameras, shareIds, children, renderTiles }: ParticipantLayoutProps) {
+function ParticipantLayout({ ids, visibleCameras, shareIds: rendered, children, renderTiles }: ParticipantLayoutProps) {
   const { t } = useTranslation("voice");
-  const hasScreenShare = useVoiceStore((s) => Object.values(s.watchingScreenShares).some(Boolean));
+  const watching = useVoiceStore((s) => s.watchingScreenShares);
+  const hasScreenShare = Object.values(watching).some(Boolean);
+  // Reserve only previously visible slots during the existing share-watch grace.
+  // An explicit stop or grace expiry removes the watch. A returning track can
+  // arrive at a different index in LiveKit's list.
+  const [previous, setPrevious] = useState(rendered);
+  const shareIds = previous && rendered && previous.every((id) => watching[id]) &&
+    rendered.every((id) => previous.includes(id)) ? previous : rendered;
+  if (previous !== shareIds) setPrevious(shareIds);
   const shareKey = shareIds?.length ? JSON.stringify(shareIds) : undefined;
   const [selection, setSelection] = useState<{ id: string | null; share?: string } | null>(null);
   // One share starts large. Multiple shares start tiled with all visible cameras.

@@ -7,6 +7,24 @@ describe("joint camera and screen layout", () => {
   const c = shareSlot("b");
   const d = cameraSlot("b");
 
+  it.each(["horizontal", "vertical"] as const)("reserves pixels for nested %s dividers as the viewport shrinks", (direction) => {
+    for (const width of [1000, 340]) {
+      const size = { width, height: 430, gap: 16 };
+      const layout = mixedMediaLayout([a, b, c, d], direction,
+        { primary: true, ratios: { root: 0.8, root1: 0.2, root11: 0.2 } }, size);
+      for (const rect of layout.areas.values()) {
+        expect(rect.w * (Math.max(size.width, layout.minWidth) + size.gap) - size.gap).toBeGreaterThanOrEqual(143.99);
+        expect(rect.h * (Math.max(size.height, layout.minHeight) + size.gap) - size.gap).toBeGreaterThanOrEqual(103.99);
+      }
+    }
+  });
+
+  it("leaves space for touch controls even when the panel is dragged towards the edge", () => {
+    const { areas } = mixedMediaLayout([a, b], "horizontal", { ratios: { root: 0.8 } },
+      { width: 500, height: 400, gap: 28, touch: true });
+    expect((areas.get(b)?.w ?? 0) * 528 - 28).toBeGreaterThanOrEqual(191.99);
+  });
+
   it("places three panels in a T and four in reading order without merging a user's feeds", () => {
     const trio = mixedMediaLayout([a, b, c], "horizontal");
     expect(trio.areas.get(a)).toEqual({ x: 0, y: 0, w: 0.5, h: 1 });

@@ -2989,6 +2989,7 @@ dialog.desktop-update {
 /* Keep native scrolling along the participant strip and in crowded rooms. */
 [data-media-drag] .voice-grid-strip .voice-camera-button { touch-action:pan-x; }
 [data-media-drag] .voice-room-grid.crowded .voice-camera-button { touch-action:pan-y; }
+[data-media-drag][data-scroll-media] :is(.screen-share-panel,.voice-camera-button) { touch-action:pan-x pan-y; }
 [data-media-dragging], [data-media-dragging] .voice-camera-button, [data-media-dragging] .screen-share-panel { cursor:grabbing; }
 .media-drag-preview {
   position:fixed;top:0;left:0;z-index:1000;pointer-events:none;will-change:transform,translate;
@@ -3030,8 +3031,7 @@ dialog.desktop-update {
    panels take input. The strip and toolbar always span the full room below. */
 .share-camera-stage { position:relative;display:flex;flex-direction:column;flex:1;min-height:0;min-width:0; }
 .share-camera-stage[data-split] {
-  --divider:16px;display:grid;padding:8px;
-  grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto auto;
+  --divider:16px;display:grid;padding:8px;overflow:auto;scrollbar-width:thin;
 }
 .share-camera-stage[data-split] > :is(.screen-share-view,.voice-camera-focus,.media-dividers) {
   grid-area:1 / 1;position:relative;display:block;min-width:0;min-height:0;padding:0;overflow:visible;pointer-events:none;

@@ -40,13 +40,15 @@ export type ScreenShareItem = {
 
 type ScreenSharePanelProps = {
   share: ScreenShareItem;
+  ctxMenu: ShareMenuPosition | null;
+  setCtxMenu: (position: ShareMenuPosition | null) => void;
   /** Native shares: the box the native view is drawn into. Must keep its identity. */
   onNativeBox?: (userId: string, el: HTMLElement | null) => void;
   /** The panel while it is in cinema mode, null when it leaves. Must keep its identity. */
   onCinemaChange?: (userId: string, el: HTMLElement | null) => void;
 };
 
-function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePanelProps) {
+function ScreenSharePanel({ share, ctxMenu, setCtxMenu, onNativeBox, onCinemaChange }: ScreenSharePanelProps) {
   const { t } = useTranslation("voice");
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -61,8 +63,6 @@ function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePan
 
   const toggleWatchScreenShare = useVoiceStore((s) => s.toggleWatchScreenShare);
 
-  // ─── Context Menu State ───
-  const [ctxMenu, setCtxMenu] = useState<ShareMenuPosition | null>(null);
   const controlsVisible = useIdleVisibility(isFullscreen, !!ctxMenu, 3000);
   const currentUser = useAuthStore((s) => s.user);
   const realUserId = share.userId;
@@ -133,7 +133,7 @@ function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePan
   const handleContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     setCtxMenu({ x: e.clientX, y: e.clientY });
-  }, []);
+  }, [setCtxMenu]);
 
   return (
     <div
