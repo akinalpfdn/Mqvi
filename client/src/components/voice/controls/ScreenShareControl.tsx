@@ -32,7 +32,8 @@ function ScreenShareControl({ variant, onToggleScreenShare, tourId, options = "a
   const label = isSharing ? t("stopScreenShare") : t("screenShare");
 
   return (
-    <div className={classes.group} data-tour={tourId}>
+    <div className={classes.group} data-tour={tourId}
+      data-tour-caption={tourId && contextMenu ? "voice-share-context" : undefined}>
       <button
         type="button"
         className={controlClass(classes.button, classes.on, isSharing)}

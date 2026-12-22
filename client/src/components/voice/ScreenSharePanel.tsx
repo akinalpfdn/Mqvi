@@ -214,6 +214,7 @@ function ScreenSharePanel({ share, ctxMenu, setCtxMenu, onNativeBox, onCinemaCha
         </div>
       </div>
 
+      <span aria-hidden="true" className="media-drop-outline" />
       {ctxMenu && (
         <ScreenShareContextMenu
           userId={realUserId}

@@ -149,6 +149,21 @@ describe("introducing the voice panel", () => {
     frames();
   }
 
+  it("explains the visible share control's context menu and falls back to the arrow on the other layout", () => {
+    const share = control("voice-share");
+    share.dataset.tourCaption = "voice-share-context";
+    render(<GuideSpotlight />);
+    const replay = { ...voiceTour, stages: [], explain: ["voice-share"] };
+    act(() => useSpotlightStore.getState().open(replay));
+    joinVoice();
+    expect(screen.getByText("spotlight.stage.voice-share-context")).toBeTruthy();
+    fireEvent.click(screen.getByText("tourDone"));
+    delete share.dataset.tourCaption;
+    act(() => useSpotlightStore.getState().open({ ...replay }));
+    frames();
+    expect(screen.getByText("spotlight.voice.voice-share")).toBeTruthy();
+  });
+
   it("starts once the user clicks the voice channel, and steps through with Next", () => {
     const channel = control("channel-voice");
     render(<GuideSpotlight />);

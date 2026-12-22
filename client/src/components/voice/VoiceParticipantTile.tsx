@@ -134,6 +134,7 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
       className={`voice-camera-frame${isSpeaking || isPlayingSound ? " speaking" : ""}`}>
       {camera}
       {overlay}
+      <span aria-hidden="true" className="media-drop-outline" />
     </div>
   ) : (identity ? (
     <UserAvatarButton user={identityToUser(identity)} label={displayName}>

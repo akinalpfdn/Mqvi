@@ -3016,16 +3016,18 @@ dialog.desktop-update {
   content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
   background:color-mix(in srgb,var(--bg-1) 60%,transparent);
 }
-[data-media-drop]::after {
-  content:"";position:absolute;inset:0;z-index:20;pointer-events:none;
+/* Native masks need the actual bounds of the animated drop zone. */
+.media-drop-outline { display:none; }
+[data-media-drop] > .media-drop-outline {
+  display:block;position:absolute;inset:0;z-index:20;pointer-events:none;
   background:var(--primary-m);border:2px solid var(--primary);border-radius:inherit;
 }
-[data-media-drop="left"]::after { right:50%; }
-[data-media-drop="right"]::after { left:50%; }
-[data-media-drop="top"]::after { bottom:50%; }
-[data-media-drop="bottom"]::after { top:50%; }
+[data-media-drop="left"] > .media-drop-outline { right:50%; }
+[data-media-drop="right"] > .media-drop-outline { left:50%; }
+[data-media-drop="top"] > .media-drop-outline { bottom:50%; }
+[data-media-drop="bottom"] > .media-drop-outline { top:50%; }
 @media (prefers-reduced-motion:no-preference) {
-  [data-media-drop]::after { transition:inset .14s ease-out; }
+  [data-media-drop] > .media-drop-outline { transition:inset .14s ease-out; }
 }
 /* Both native clip parents occupy the same media row. Only their individual
    panels take input. The strip and toolbar always span the full room below. */

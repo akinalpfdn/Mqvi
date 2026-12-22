@@ -61,6 +61,7 @@ class FakeLocalParticipant extends Emitter {
   }
   setMicrophoneEnabled = vi.fn(async (on: boolean) => { this.isMicrophoneEnabled = on; });
   picker = Promise.resolve();
+  publishReply = Promise.resolve();
   video = {
     source: Track.Source.ScreenShare, stop: vi.fn(),
     mediaStreamTrack: {
@@ -80,6 +81,7 @@ class FakeLocalParticipant extends Emitter {
   publishTrack = vi.fn(async (track: typeof this.video, options?: { screenShareEncoding: { maxBitrate: number } }) => {
     if (track !== this.video) return;
     this.bitrate = options?.screenShareEncoding.maxBitrate;
+    await this.publishReply;
     const published = { track, source: track.source, width: this.width };
     this.pubs.set(track.source, published);
     this.onShareChange?.();
@@ -247,6 +249,64 @@ describe("Electron source picker", () => {
     await act(async () => select());
     expect(lp.video.stop).toHaveBeenCalledOnce();
     expect(lp.publishTrack).not.toHaveBeenCalled();
+  });
+
+  it.each(["1080p", "720p"] as const)("honors the final %s choice while LiveKit confirms the first publication", async (final) => {
+    const { lp, select } = openPicker();
+    let finish!: () => void;
+    lp.publishReply = new Promise<void>((resolve) => { finish = resolve; });
+    act(() => useVoiceStore.setState({ pickedShareSourceId: "screen:1" }));
+    await act(async () => select());
+    expect(lp.publishTrack).toHaveBeenCalledOnce();
+    const audio = pub(Track.Source.ScreenShareAudio);
+    lp.pubs.set(Track.Source.ScreenShareAudio, audio);
+    act(() => useVoiceStore.setState({ screenShareQuality: "1080p" }));
+    act(() => useVoiceStore.setState({ screenShareQuality: "720p" }));
+    await act(async () => useVoiceStore.setState({ screenShareQuality: final }));
+    expect(lp.isScreenShareEnabled).toBe(false);
+    expect(lp.unpublishTrack).not.toHaveBeenCalled();
+    await act(async () => finish());
+    const changed = final === "1080p";
+    await waitFor(() => expect(lp.getTrackPublication(Track.Source.ScreenShare)?.width).toBe(changed ? 1920 : 1280));
+    expect(lp.unpublishTrack).toHaveBeenCalledTimes(changed ? 1 : 0);
+    expect(window.electronAPI?.setPrePickedSource).toHaveBeenCalledTimes(changed ? 1 : 0);
+    expect(lp.getTrackPublication(Track.Source.ScreenShareAudio)).toBe(audio);
+  });
+
+  it("does not restart a stopped share when an old publication finally arrives", async () => {
+    const { lp, select } = openPicker();
+    let finish!: () => void;
+    lp.publishReply = new Promise<void>((resolve) => { finish = resolve; });
+    act(() => useVoiceStore.setState({ pickedShareSourceId: "screen:1" }));
+    await act(async () => select());
+    act(() => useVoiceStore.setState({ screenShareQuality: "1080p" }));
+    act(() => useVoiceStore.getState().setStreaming(false));
+    await act(async () => finish());
+    expect(lp.isScreenShareEnabled).toBe(false);
+    expect(window.electronAPI?.setPrePickedSource).not.toHaveBeenCalled();
+  });
+
+  it("allows switching back to the previous quality after a helper takes the picker choice", async () => {
+    const lp = h.room.localParticipant;
+    let decline!: () => void;
+    lp.picker = new Promise<void>((_, reject) => { decline = () => reject(new Error("helper selected")); });
+    const original = useVoiceStore.getState().startNativeCapture;
+    const startNativeCapture = vi.fn<typeof original>().mockResolvedValue({ ok: true });
+    useVoiceStore.setState({ startNativeCapture });
+    try {
+      render(<VoiceStateManager />);
+      act(() => useVoiceStore.getState().setStreaming(true));
+      act(() => useVoiceStore.setState({ screenShareQuality: "1080p" }));
+      act(() => useVoiceStore.setState({ pickedShareSourceId: "screen:1", isNativeCapturing: true,
+        nativeCapture: { engine: "smooth", startedAt: Date.now() } }));
+      await act(async () => decline());
+      expect(lp.publishTrack).not.toHaveBeenCalled();
+      expect(window.electronAPI?.stopGameCapture).not.toHaveBeenCalled();
+      await act(async () => useVoiceStore.setState({ screenShareQuality: "720p" }));
+      expect(startNativeCapture).toHaveBeenCalledWith("screen:1", "smooth");
+    } finally {
+      useVoiceStore.setState({ startNativeCapture: original });
+    }
   });
 
   it("does not open a second picker for an audio change or publish a failed constraint change", async () => {

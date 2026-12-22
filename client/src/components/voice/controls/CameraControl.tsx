@@ -35,7 +35,8 @@ export default function CameraControl({ variant, options = "arrow" }: CameraCont
     })));
   }
   return (
-    <div className={classes.group + " camera-control"} aria-hidden={denied}>
+    <div className={classes.group + " camera-control"} aria-hidden={denied}
+      data-tour={variant === "userBar" && contextMenu ? "voice-camera" : undefined}>
       <button type="button" className={controlClass(classes.button, classes.off, !on)}
         aria-expanded={contextMenu && variant === "room" ? menuState.isOpen : undefined}
         onContextMenu={contextMenu ? chooseCamera : undefined}

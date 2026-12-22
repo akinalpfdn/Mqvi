@@ -29,6 +29,7 @@ export type Tour = {
 export const VOICE_PANEL_STOPS: readonly string[] = [
   "voice-mic",
   "voice-deafen",
+  "voice-camera",
   "voice-share",
   "voice-soundboard",
   "voice-noise",

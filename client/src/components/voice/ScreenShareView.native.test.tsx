@@ -7,7 +7,8 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
 const h = vi.hoisted(() => ({
-  setLayout: vi.fn<(layout: { shares: Record<string, unknown>; cornerRadius: number }) => Promise<void>>().mockResolvedValue(undefined),
+  setLayout: vi.fn<(layout: { shares: Record<string, unknown>; cornerRadius: number;
+    holes: { x: number; y: number; width: number; height: number }[] }) => Promise<void>>().mockResolvedValue(undefined),
   hide: vi.fn(async () => {}),
   stats: vi.fn<(userId: string) => Promise<null>>().mockResolvedValue(null),
 }));
@@ -99,6 +100,47 @@ describe("watching screen shares in native voice", () => {
     expect(container.querySelector("video")).toBeNull();
     expect(container.querySelector(".screen-share-native-box")).not.toBeNull();
     expect(Object.keys(lastLayout()?.shares ?? {})).toEqual(["bob"]);
+  });
+
+  it("exposes only the drag label and outline over native video and clears them on cancel", async () => {
+    useVoiceStore.setState({ watchingScreenShares: { bob: true, carol: true } });
+    const { container } = render(
+      <ShareCameraStage shareIds={["bob", "carol"]} share={<ScreenShareView />} cameraIds={[]}
+        expanded={false} onSwap={vi.fn()} dragKey="two">{null}</ShareCameraStage>
+    );
+    const [first, second] = container.querySelectorAll(".screen-share-native-box");
+    const target = first.closest<HTMLElement>("[data-share-id]")!;
+    const view = container.querySelector(".screen-share-view")!;
+    vi.spyOn(container.querySelector(".share-camera-stage")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 800));
+    vi.spyOn(view, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 800));
+    vi.spyOn(first, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 400));
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 400));
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => first });
+    const layersAt = (x: number, y: number) => lastLayout()?.holes.filter((r) =>
+      x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height).length;
+    try {
+      fireEvent.pointerDown(second, { isPrimary: true, pointerId: 8, button: 0, clientX: 200, clientY: 500 });
+      fireEvent.pointerMove(window, { pointerId: 8, clientX: 40, clientY: 200 });
+      const label = document.querySelector(".media-drag-label")!;
+      const position = vi.spyOn(label, "getBoundingClientRect").mockReturnValue(new DOMRect(14, 180, 80, 30));
+      const outline = target.querySelector<HTMLElement>(".media-drop-outline")!;
+      outline.style.borderWidth = "2px";
+      vi.spyOn(outline, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 400));
+      await frames();
+      expect(layersAt(40, 190)).toBe(1);
+      expect(layersAt(199, 100)).toBe(1);
+      expect(layersAt(120, 100)).toBe(0);
+      position.mockReturnValue(new DOMRect(160, 180, 80, 30));
+      await frames();
+      expect(layersAt(40, 190)).toBe(0);
+      expect(layersAt(199, 190)).toBe(1);
+      expect(layersAt(215, 190)).toBe(1);
+      fireEvent.pointerCancel(window, { pointerId: 8 });
+      await frames();
+      expect(lastLayout()?.holes).toEqual([]);
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+    }
   });
 
   it("places the second share on the left without replacing native boxes", () => {
