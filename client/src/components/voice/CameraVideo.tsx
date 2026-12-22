@@ -10,11 +10,12 @@ import { useTranslation } from "react-i18next";
 type CameraVideoProps = {
   camera: TrackReference;
   local: boolean;
+  compact?: boolean;
   focused: boolean;
   onFocusCamera: () => void;
 };
 
-export default function CameraVideo({ camera, local, focused, onFocusCamera }: CameraVideoProps) {
+export default function CameraVideo({ camera, local, compact, focused, onFocusCamera }: CameraVideoProps) {
   const { t } = useTranslation("voice");
   const mobile = useIsMobile();
   const pendingClick = useRef<number | undefined>(undefined);
@@ -60,7 +61,7 @@ export default function CameraVideo({ camera, local, focused, onFocusCamera }: C
         {...preview}>
         <VideoTrack ref={videoRef} trackRef={camera} manageSubscription muted className={local ? "call-camera local" : "call-camera"} />
       </button>
-      {local && !mobile && !isCapacitor() && (
+      {local && !compact && !preview && !mobile && !isCapacitor() && (
         <CameraPicker className="camera-options screen-share-panel-btn">
           <span aria-hidden="true">•••</span>
         </CameraPicker>

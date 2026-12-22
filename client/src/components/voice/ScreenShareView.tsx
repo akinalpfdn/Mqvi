@@ -12,9 +12,11 @@
  */
 
 import { DirectCallContext, callIdentity } from "./directCall";
-import { useState, useRef, useCallback, useMemo, useContext } from "react";
+import { useState, useRef, useLayoutEffect, useCallback, useMemo, useContext } from "react";
 import { isTrackReference, useTracks } from "@livekit/components-react";
 import { Track } from "livekit-client";
+import { ShareLayoutContext } from "./mixedMediaLayout";
+import { placeMedia, useMediaDrag } from "./useMediaDrag";
 import SplitLayoutButton from "./SplitLayoutButton";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { resolveUserId, shareEngine } from "../../utils/constants";
@@ -32,7 +34,8 @@ const DEFAULT_RATIO = 50;
 /** The panel's border radius in globals.css, so the native view's corners follow the CSS ones. */
 const SHARE_CORNER_RADIUS = 8;
 
-function ScreenShareView() {
+function ScreenShareView({ onSharesChange }: { onSharesChange?: (keys: string[]) => void }) {
+  const { areas, onCameraDrop } = useContext(ShareLayoutContext);
   const call = useContext(DirectCallContext);
 
   const watchingScreenShares = useVoiceStore((s) => s.watchingScreenShares);
@@ -120,6 +123,30 @@ function ScreenShareView() {
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("vertical");
   const [splitRatio, setSplitRatio] = useState(DEFAULT_RATIO);
 
+  const shareIds = screenShareTracks.map((share) => share.key);
+  const layoutKey = JSON.stringify(shareIds);
+  const [order, setOrder] = useState({ key: layoutKey, ids: shareIds });
+  if (order.key !== layoutKey) setOrder({ key: layoutKey, ids: shareIds });
+  // Watch intent can outlive a track. Report only rendered shares, in visual order.
+  useLayoutEffect(() => { onSharesChange?.(order.ids); }, [onSharesChange, order.ids]);
+  const pair = shareIds.length === 2;
+  const drag = useMediaDrag(shareIds.length > 1 && !cinema && !areas ? layoutKey : undefined,
+    pair ? "pair" : "grid", (from, to, zone) => {
+      const source = from.dataset.shareId;
+      const target = to.dataset.shareId;
+      if (!source || !target) return;
+      if (pair) {
+        const placement = placeMedia(zone, source === shareIds[0], order.ids[0] !== shareIds[0]);
+        if (placement.direction && placement.direction !== layoutMode) {
+          setLayoutMode(placement.direction);
+          setSplitRatio(DEFAULT_RATIO);
+        }
+        setOrder({ key: layoutKey, ids: placement.reversed ? [...shareIds].reverse() : shareIds });
+      } else {
+        setOrder({ key: layoutKey, ids: order.ids.map((id) => id === source ? target : id === target ? source : id) });
+      }
+    }, onCameraDrop);
+
   // Container ref for converting pixel deltas to percentages
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -168,24 +195,22 @@ function ScreenShareView() {
   // Two tracks — split view with resize handle
   if (screenShareTracks.length === 2) {
     const isVertical = layoutMode === "vertical";
+    const reversed = order.ids[0] !== shareIds[0];
     const splitClass = `screen-share-split ${isVertical ? "vertical" : "horizontal"}`;
 
     return (
       <div ref={setViewEl} className="screen-share-view">
-        <SplitLayoutButton vertical={isVertical} onClick={handleToggleLayout} />
+        {!areas && <SplitLayoutButton vertical={isVertical} onClick={handleToggleLayout} />}
 
         {/* Split container — flex ratio determines panel sizes */}
-        <div ref={containerRef} className={splitClass}>
-          <div style={{ flex: splitRatio }} className="screen-share-pane">
+        <div ref={containerRef} {...drag} className={splitClass}>
+          <div style={{ gridArea: areas?.get(shareIds[0]), flex: reversed ? 100 - splitRatio : splitRatio, order: reversed ? 1 : -1 }} className="screen-share-pane">
             <ScreenSharePanel share={screenShareTracks[0]} {...panelHandlers} />
           </div>
 
-          <ScreenShareResizeHandle
-            direction={layoutMode}
-            onResize={handleResize}
-          />
+          {!areas && <ScreenShareResizeHandle direction={layoutMode} onResize={handleResize} />}
 
-          <div style={{ flex: 100 - splitRatio }} className="screen-share-pane">
+          <div style={{ gridArea: areas?.get(shareIds[1]), flex: reversed ? splitRatio : 100 - splitRatio, order: reversed ? -1 : 1 }} className="screen-share-pane">
             <ScreenSharePanel share={screenShareTracks[1]} {...panelHandlers} />
           </div>
         </div>
@@ -196,9 +221,9 @@ function ScreenShareView() {
   // 3+ tracks — equal-size CSS grid (2 columns, auto rows)
   return (
     <div ref={setViewEl} className="screen-share-view">
-      <div className="screen-share-grid">
+      <div className="screen-share-grid" {...drag}>
         {screenShareTracks.map((share) => (
-          <div key={share.key} className="screen-share-pane">
+          <div key={share.key} className="screen-share-pane" style={{ gridArea: areas?.get(share.key), order: order.ids.indexOf(share.key) }}>
             <ScreenSharePanel share={share} {...panelHandlers} />
           </div>
         ))}

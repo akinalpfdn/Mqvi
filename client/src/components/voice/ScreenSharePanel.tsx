@@ -167,6 +167,8 @@ function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePan
   return (
     <div
       ref={containerRef}
+      data-share-id={share.key}
+      data-media-name={displayName}
       className={`screen-share-panel${isCinema ? " cinema" : ""}${isNative ? " native" : ""}`}
       onContextMenu={handleContextMenu}
       onDoubleClick={handleDoubleClick}

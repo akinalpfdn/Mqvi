@@ -38,6 +38,8 @@ vi.mock("../../utils/nativePlugins", () => ({
   nativeVoiceScreenShareStats: h.stats,
 }));
 
+import { useState } from "react";
+import ShareCameraStage from "./ShareCameraStage";
 import ScreenShareView from "./ScreenShareView";
 import { useVoiceStore } from "../../stores/voiceStore";
 
@@ -71,6 +73,18 @@ beforeEach(() => {
 });
 
 describe("watching screen shares in native voice", () => {
+  it("reports the rendered shares rather than the watch intent", () => {
+    const changed = vi.fn();
+    render(<ScreenShareView onSharesChange={changed} />);
+    expect(changed).toHaveBeenLastCalledWith(["bob"]);
+    act(() => useVoiceStore.setState({ watchingScreenShares: { bob: true, carol: true } }));
+    expect(changed).toHaveBeenLastCalledWith(["bob", "carol"]);
+    act(() => useVoiceStore.setState({ nativeScreenShares: [carol] }));
+    expect(changed).toHaveBeenLastCalledWith(["carol"]);
+    act(() => useVoiceStore.setState({ nativeScreenShares: [] }));
+    expect(changed).toHaveBeenLastCalledWith([]);
+  });
+
   it("should show a panel for each watched share, named from the voice state", () => {
     render(<ScreenShareView />);
 
@@ -85,6 +99,80 @@ describe("watching screen shares in native voice", () => {
     expect(container.querySelector("video")).toBeNull();
     expect(container.querySelector(".screen-share-native-box")).not.toBeNull();
     expect(Object.keys(lastLayout()?.shares ?? {})).toEqual(["bob"]);
+  });
+
+  it("places the second share on the left without replacing native boxes", () => {
+    useVoiceStore.setState({ watchingScreenShares: { bob: true, carol: true } });
+    const { container } = render(<ScreenShareView />);
+    const [first, second] = container.querySelectorAll(".screen-share-native-box");
+    const target = first.closest<HTMLElement>("[data-share-id]")!;
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => first });
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 400));
+    try {
+      fireEvent.pointerDown(second, { isPrimary: true, pointerId: 8, button: 0, clientX: 200, clientY: 500 });
+      fireEvent.pointerMove(window, { pointerId: 8, clientX: 40, clientY: 200 });
+      expect(target.dataset.mediaDrop).toBe("left");
+      fireEvent.pointerUp(window, { pointerId: 8, clientX: 40, clientY: 200 });
+      expect(container.querySelector(".screen-share-split.horizontal")).toBeTruthy();
+      expect(second.closest<HTMLElement>(".screen-share-pane")?.style.order).toBe("-1");
+      expect(first.closest<HTMLElement>(".screen-share-pane")?.style.order).toBe("1");
+      expect(container.querySelector(".screen-share-native-box")).toBe(first);
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+    }
+  });
+
+  it("drags either share across the camera strip and swaps all three slots without remounting", () => {
+    useVoiceStore.setState({ watchingScreenShares: { bob: true, carol: true } });
+    function Room() {
+      const [focused, focus] = useState<string | null>(null);
+      const [ids, change] = useState<string[]>([]);
+      return (
+        <ShareCameraStage shareIds={ids} share={<ScreenShareView onSharesChange={change} />}
+          focused={focused} onFocus={focus} onSwap={vi.fn()} dragKey={JSON.stringify([ids, focused])}
+          onToggle={() => focus(focused ? null : "bob")}>
+          <div className={focused ? "voice-camera-focus" : "voice-grid-strip"} data-camera-id="bob" />
+        </ShareCameraStage>
+      );
+    }
+    const { container } = render(<Room />);
+    const stage = container.querySelector<HTMLElement>(".share-camera-stage")!;
+    const [first, second] = container.querySelectorAll<HTMLElement>("[data-share-id]");
+    const camera = container.querySelector<HTMLElement>("[data-camera-id]")!;
+    const area = (el: HTMLElement) => el.closest<HTMLElement>(".screen-share-pane")!.style.gridArea;
+    const drag = (from: HTMLElement, to: HTMLElement, y = 200) => {
+      Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => to });
+      vi.spyOn(to, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 400));
+      fireEvent.pointerDown(from, { isPrimary: true, pointerId: 9, button: 0, clientX: 500, clientY: 300 });
+      fireEvent.pointerMove(window, { pointerId: 9, clientX: 200, clientY: y });
+      fireEvent.pointerUp(window, { pointerId: 9, clientX: 200, clientY: y });
+    };
+    try {
+      expect(stage.dataset.split).toBeUndefined();
+      drag(second, camera);
+      expect(stage.dataset.split).toBe("horizontal");
+      expect(stage.querySelectorAll(".screen-share-resize")).toHaveLength(2);
+      const large = area(second);
+      const small = area(first);
+      expect(large).not.toBe(small);
+      drag(camera, second);
+      expect(stage.style.getPropertyValue("--camera-area")).toBe(large);
+      expect(area(first)).toBe(small);
+      drag(second, first);
+      expect(area(second)).toBe(small);
+      drag(first, camera, 380);
+      expect(stage.dataset.split).toBe("vertical");
+      expect(stage.dataset.reversed).toBe("true");
+      expect(area(first)).toBe("3 / 1 / 4 / -1");
+      fireEvent.click(screen.getByLabelText("expandShare"));
+      expect(stage.querySelectorAll(".screen-share-resize")).toHaveLength(1);
+      expect(area(second)).toBe("");
+      expect(container.querySelector("[data-camera-id]")).toBe(camera);
+      expect(container.querySelector("[data-share-id=bob]")).toBe(first);
+      expect(container.querySelector("[data-share-id=carol]")).toBe(second);
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+    }
   });
 
   it("should give two watched shares a box each", async () => {

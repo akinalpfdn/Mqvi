@@ -32,7 +32,7 @@ function VoiceParticipant({ participant, compact = false, camera, cameraHidden, 
     cameraAvailable: !!camera,
     // Unmounting the managed VideoTrack also releases its remote subscription.
     camera: camera && !cameraHidden && (
-      <CameraVideo key={camera.publication.trackSid} camera={camera} local={participant.isLocal}
+      <CameraVideo key={camera.publication.trackSid} camera={camera} local={participant.isLocal} compact={compact}
         focused={focused} onFocusCamera={onFocusCamera} />
     ),
   };

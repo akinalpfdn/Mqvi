@@ -2930,7 +2930,7 @@ dialog.desktop-update {
 .voice-room-grid[data-private]:has(.call-camera) > [data-preview] .user-avatar-btn { display:none; }
 /* Two cameras share the room left by the sidebars. Start at the same height and
    shrink in proportion to the video widths instead of wrapping the second feed. */
-.voice-room-content:has(> .voice-room-grid[data-count="2"]:not([data-split]) .call-camera) { container: camera-room / size; }
+.share-camera-stage:has(> .voice-room-grid[data-count="2"]:not([data-split]) .call-camera) { container: camera-room / size; }
 .voice-room-grid[data-count="2"]:has(.call-camera) {
   container-type:size;
   flex-wrap:nowrap;
@@ -2981,11 +2981,102 @@ dialog.desktop-update {
   width:100%;container-type:size;
   --camera-height:max(28px,calc(100cqh - 40px - var(--share-space,0px)));
 }
+/* Drag the feed itself. The chat panel drop zones leave the video and its controls in place. */
+[data-media-drag] .voice-camera-button,
+:is(.screen-share-split,.screen-share-grid)[data-media-drag] .screen-share-panel,
+[data-media-drag="mixed"] > .screen-share-view .screen-share-panel {
+  cursor:grab;touch-action:none;user-select:none;
+}
+/* Keep native scrolling along the participant strip and in crowded rooms. */
+[data-media-drag] .voice-grid-strip .voice-camera-button { touch-action:pan-x; }
+[data-media-drag] .voice-room-grid.crowded .voice-camera-button { touch-action:pan-y; }
+[data-media-dragging], [data-media-dragging] .voice-camera-button, [data-media-dragging] .screen-share-panel { cursor:grabbing; }
+.media-drag-preview {
+  position:fixed;top:0;left:0;z-index:1000;pointer-events:none;will-change:transform,translate;
+}
+.media-drag-preview canvas {
+  display:block;width:100%;height:100%;border-radius:14px;
+  outline:1.5px solid var(--primary);box-shadow:var(--panel-shadow);
+}
+.media-drag-preview canvas.local { transform:scaleX(-1); }
+.media-drag-label {
+  padding:6px 12px;max-width:min(200px,70vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:13px;font-weight:500;color:var(--t0);background:var(--picker-bg);
+  border:1px solid var(--primary);border-radius:999px;box-shadow:var(--panel-shadow);
+}
+.media-drag-preview canvas + .media-drag-label {
+  position:absolute;left:50%;top:100%;translate:-50% -50%;width:max-content;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .media-drag-preview canvas + .media-drag-label { animation:media-label-in .1s .12s backwards; }
+}
+@keyframes media-label-in { from { opacity:0; } }
+[data-media-source] :is(.camera-options,.voice-participant-overlay,.screen-share-panel-overlay) { visibility:hidden; }
+[data-media-source]::after {
+  content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
+  background:color-mix(in srgb,var(--bg-1) 60%,transparent);
+}
+[data-media-drop]::after {
+  content:"";position:absolute;inset:0;z-index:20;pointer-events:none;
+  background:var(--primary-m);border:2px solid var(--primary);border-radius:inherit;
+}
+[data-media-drop="left"]::after { right:50%; }
+[data-media-drop="right"]::after { left:50%; }
+[data-media-drop="top"]::after { bottom:50%; }
+[data-media-drop="bottom"]::after { top:50%; }
+@media (prefers-reduced-motion:no-preference) {
+  [data-media-drop]::after { transition:inset .14s ease-out; }
+}
+/* Keep the default participant strip until a camera is selected alongside a share. */
+.share-camera-stage { position:relative;display:flex;flex-direction:column;flex:1;min-height:0;min-width:0; }
+.share-camera-stage[data-split] { --divider:20px;padding:8px; }
+.share-camera-stage[data-split="horizontal"] { flex-direction:row; }
+.share-camera-stage[data-split] > .screen-share-view { padding:0;min-width:0;flex:var(--media-first,.5) 1 0px; }
+.share-camera-stage[data-split] > .screen-share-resize { flex:0 0 var(--divider); }
+.share-camera-stage[data-split] > .voice-camera-focus { min-width:0;flex:calc(1 - var(--media-first,.5)) 1 0px; }
+.share-camera-stage[data-reversed] > .voice-camera-focus { order:-1;flex-grow:var(--media-first,.5); }
+.share-camera-stage[data-reversed] > .screen-share-view { order:1;flex-grow:calc(1 - var(--media-first,.5)); }
+.share-camera-stage[data-split] > .vcb-anchor { position:absolute;bottom:8px;left:0;right:0; }
+/* Shares keep their native clipping parent. Only the panes take pointer input over the grid. */
+.share-camera-stage[data-multi] {
+  display:grid;
+  --main-tracks:minmax(0,calc((100% - var(--divider)) * var(--media-first,.5))) var(--divider) minmax(0,1fr);
+  --stack-split:minmax(0,calc((100% - var(--divider)) * var(--stack-first,.5))) var(--divider) minmax(0,1fr);
+  grid-template-columns:var(--main-tracks);grid-template-rows:var(--stack-tracks);
+}
+.share-camera-stage[data-multi][data-split="vertical"] {
+  grid-template-columns:var(--stack-tracks);grid-template-rows:var(--main-tracks);
+}
+.share-camera-stage[data-multi] > .screen-share-view {
+  grid-area:1 / 1 / -1 / -1;display:grid;grid-template-columns:inherit;grid-template-rows:inherit;pointer-events:none;
+}
+.share-camera-stage[data-multi] :is(.screen-share-split,.screen-share-grid) { display:contents; }
+.share-camera-stage[data-multi] .screen-share-pane { pointer-events:auto; }
+.share-camera-stage[data-multi] > .voice-camera-focus { grid-area:var(--camera-area); }
+.share-camera-stage[data-multi] > .screen-share-resize { grid-area:var(--main-handle);width:100%;height:100%; }
+.share-camera-stage[data-multi] > .screen-share-resize + .screen-share-resize { grid-area:var(--stack-handle); }
+.share-camera-stage:has(> .camera-pair-controls) > .screen-share-view > .screen-share-toggle { right:64px; }
+/* A short pane can scroll its other participants. Keep space for the camera even
+   when its owner also has a stop-watching button beside their name. */
+.share-camera-stage[data-split] .voice-camera-focus > .voice-participant {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr) auto;
+  min-height:min(112px,100%);padding:0;justify-items:center;gap:4px 0;
+}
+.share-camera-stage[data-split] .voice-camera-focus > .voice-participant .voice-camera-frame {
+  grid-column:1 / -1;height:100%;border-radius:8px;
+}
+.share-camera-stage[data-split] .voice-participant > .vp-live { grid-column:2; }
+.share-camera-stage[data-split] .voice-participant-name { max-width:100%; }
+.share-camera-stage > .camera-pair-controls { top:16px;right:16px; }
+.share-camera-stage:not([data-split="horizontal"]):has(.ss-stats-tr) > .camera-pair-controls {
+  right:50%;transform:translateX(50%);
+}
+.share-camera-stage:has(.screen-share-panel.cinema) > .camera-pair-controls { display:none; }
 .camera-pair-controls { position:absolute;top:8px;right:8px;display:flex;gap:4px;z-index:10; }
 .camera-pair-controls .screen-share-toggle { position:static;border-radius:50%; }
 @media (pointer:coarse) {
   .camera-pair-controls .screen-share-toggle { width:40px;height:40px; }
-  .voice-room-grid[data-split] { --divider:28px; }
+  .voice-room-grid[data-split], .share-camera-stage[data-split] { --divider:28px; }
 }
 /* Keep the same video nodes mounted as participants move into and out of focus. */
 .voice-participant-id { display:contents; }

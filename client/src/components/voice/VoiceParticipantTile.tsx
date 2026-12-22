@@ -128,7 +128,8 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
   );
   // Before the server reports the user there is no identity to show a card for.
   const avatarSlot = camera ? (
-    <div className={`voice-camera-frame${isSpeaking || isPlayingSound ? " speaking" : ""}`}>
+    <div data-camera-id={userId} data-media-name={displayName}
+      className={`voice-camera-frame${isSpeaking || isPlayingSound ? " speaking" : ""}`}>
       {camera}
       {overlay}
     </div>
