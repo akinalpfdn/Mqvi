@@ -3,8 +3,7 @@
  *
  * Two display modes, both with the name under the avatar:
  * - Full (compact=false): the default grid; the watch button sits under the name
- * - Compact (compact=true): the scrolling strip under a watched screen share; the watch button sits
- *   beside the avatar, so the strip stays one avatar tall
+ * - Compact (compact=true): equal-width items with a small share indicator by the avatar
  *
  * Right-click opens VoiceUserContextMenu (volume slider, local/server mute/deafen).
  * No context menu for the local user.

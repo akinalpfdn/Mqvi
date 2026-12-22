@@ -344,24 +344,34 @@ describe("the voice room grid", () => {
     expect(after[1]).toBe(camerasBefore[1]);
   });
 
-  it("keeps the viewer count and stop action with the sharer's name when expanding the camera", () => {
+  it("keeps the same watch toggle available in the strip and on the expanded camera", () => {
     nativeVoice.current = false;
     roomParticipants.current = [{ identity: "alice" }];
     cameras.current = [{ participant: roomParticipants.current[0], publication: { isMuted: false } }];
-    const stop = vi.fn();
     const { toggleWatchScreenShare } = useVoiceStore.getState();
+    const toggle = vi.fn((id: string) => useVoiceStore.setState((s) => ({
+      watchingScreenShares: { ...s.watchingScreenShares, [id]: !s.watchingScreenShares[id] },
+    })));
     useVoiceStore.setState({
       voiceStates: { ch: [{ ...state("alice", "Alice"), is_streaming: true }] },
-      watchingScreenShares: { alice: true }, screenShareViewers: { alice: 3 }, toggleWatchScreenShare: stop,
+      watchingScreenShares: { bob: true }, screenShareViewers: { alice: 3 }, toggleWatchScreenShare: toggle,
     });
     try {
-      render(<VoiceParticipantGrid shareIds={["alice"]} />);
+      const { rerender } = render(<VoiceParticipantGrid shareIds={["bob"]} />);
+      const start = screen.getByRole("button", { name: "watchScreenShare" });
+      fireEvent.click(start);
+      expect(screen.getByRole("button", { name: "stopWatching" })).toBe(start);
+      rerender(<VoiceParticipantGrid shareIds={["alice_ss"]} />);
+      expect(screen.getByRole("button", { name: "stopWatching" })).toBe(start);
+      fireEvent.click(start);
+      expect(useVoiceStore.getState().watchingScreenShares).toEqual({ alice: false, bob: true });
+      fireEvent.click(screen.getByRole("button", { name: "watchScreenShare" }));
       fireEvent.click(screen.getByLabelText("splitWithCamera"));
       const caption = screen.getByText("Alice").closest<HTMLElement>(".voice-participant-caption")!;
-      expect(within(caption).getByText("3")).toBeVisible();
+      expect(within(caption).queryByText("3")).toBeNull();
       fireEvent.click(within(caption).getByRole("button", { name: "stopWatching" }));
-      expect(stop).toHaveBeenCalledWith("alice");
-      expect(screen.getByLabelText("expandShare")).toBeInTheDocument();
+      expect(useVoiceStore.getState().watchingScreenShares).toEqual({ alice: false, bob: true });
+      expect(within(caption).getByRole("button", { name: "watchScreenShare" })).toBeVisible();
     } finally {
       act(() => useVoiceStore.setState({ toggleWatchScreenShare }));
     }

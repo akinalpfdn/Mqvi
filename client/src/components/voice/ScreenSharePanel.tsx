@@ -10,18 +10,20 @@
  * What the page draws over the box is cut out of the native view (useNativeOverlayLayout).
  */
 
-import { useRef, useState, useEffect, useCallback, useMemo } from "react";
+import { useRef, useState, useEffect, useCallback, useMemo, type MouseEvent } from "react";
 import { VideoTrack } from "@livekit/components-react";
 import type { TrackReference } from "@livekit/components-react";
 import { useTranslation } from "react-i18next";
 import { useAuthStore } from "../../stores/authStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import type { ShareEngine } from "../../utils/constants";
+import { useIdleVisibility } from "../../hooks/useIdleVisibility";
 import { useIsTouch } from "../../hooks/useMediaQuery";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useCinemaMode } from "../../hooks/useCinemaMode";
 import { nativeStatsReader, trackStatsReader } from "../../hooks/useReceiverStats";
 import ScreenShareContextMenu, { type ShareMenuPosition } from "./ScreenShareContextMenu";
+import { ShareViewers } from "./VoiceParticipantLive";
 import StreamStatsOverlay from "./StreamStatsOverlay";
 import CinemaButton from "../shared/CinemaButton";
 import type { RemoteVideoTrack } from "livekit-client";
@@ -57,20 +59,11 @@ function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePan
   const isTouch = useIsTouch();
   const { isCinema, enter: enterCinema, exit: exitCinema } = useCinemaMode(containerRef);
 
-  // Stop-watching control auto-hides after 3s of no pointer movement so it
-  // never covers the stream. Shown on entry/movement, hidden on leave/idle.
-  const [controlsVisible, setControlsVisible] = useState(false);
-  const idleTimerRef = useRef<number>(0);
-
-  // ─── Focus (double-click) ───
-  const focusScreenShare = useVoiceStore((s) => s.focusScreenShare);
   const toggleWatchScreenShare = useVoiceStore((s) => s.toggleWatchScreenShare);
-  const watchingCount = useVoiceStore(
-    (s) => Object.keys(s.watchingScreenShares).length
-  );
 
   // ─── Context Menu State ───
   const [ctxMenu, setCtxMenu] = useState<ShareMenuPosition | null>(null);
+  const controlsVisible = useIdleVisibility(isFullscreen, !!ctxMenu, 3000);
   const currentUser = useAuthStore((s) => s.user);
   const realUserId = share.userId;
   const isLocalUser = realUserId === currentUser?.id;
@@ -97,26 +90,10 @@ function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePan
     };
   }, []);
 
-  const showControls = useCallback(() => {
-    setControlsVisible(true);
-    if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-    idleTimerRef.current = window.setTimeout(() => setControlsVisible(false), 3000);
-  }, []);
-
-  const hideControls = useCallback(() => {
-    if (idleTimerRef.current) {
-      clearTimeout(idleTimerRef.current);
-      idleTimerRef.current = 0;
-    }
-    setControlsVisible(false);
-  }, []);
-
-  useEffect(() => () => {
-    if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-  }, []);
-
   const handleFullscreenToggle = useCallback(() => {
+    if (isCinema) return exitCinema();
     if (!containerRef.current) return;
+    if (isNative || !containerRef.current.requestFullscreen) return enterCinema();
 
     if (document.fullscreenElement) {
       document.exitFullscreen().catch((err: unknown) => {
@@ -127,7 +104,7 @@ function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePan
         console.error("[ScreenSharePanel] Failed to enter fullscreen:", err);
       });
     }
-  }, []);
+  }, [enterCinema, exitCinema, isCinema, isNative]);
 
   const statsMode = useVoiceStore((s) => s.streamStatsMode);
   const statsCorner = useVoiceStore((s) => s.streamStatsCorner);
@@ -139,18 +116,12 @@ function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePan
 
   const displayName = share.displayName;
 
-  // Double-click toggles fullscreen. When multiple streams are visible, also
-  // focus this one so the fullscreen view is on the stream the user picked.
-  // While fullscreen, double-click just exits (no focus change).
-  // Native voice has no element fullscreen: Capacitor's Android WebView cancels it
-  // (BridgeWebChromeClient.onShowCustomView) and the iPhone's WebView has none. Cinema mode is the
-  // fullscreen there, so a double tap only focuses.
-  const handleDoubleClick = useCallback(() => {
-    if (!isFullscreen && watchingCount > 1) {
-      focusScreenShare(realUserId);
-    }
-    if (!isNative) handleFullscreenToggle();
-  }, [isFullscreen, isNative, watchingCount, focusScreenShare, realUserId, handleFullscreenToggle]);
+  // Fullscreen changes presentation only. Keep every watched track and its split.
+  const handleDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target) ||
+      event.target.closest("button, .voice-ctx-menu")) return;
+    handleFullscreenToggle();
+  };
 
   // Always suppress the browser/native context menu on the video: in fullscreen a <video> otherwise
   // shows the browser's own media menu (Save as…, Picture-in-Picture).
@@ -172,9 +143,6 @@ function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePan
       className={`screen-share-panel${isCinema ? " cinema" : ""}${isNative ? " native" : ""}`}
       onContextMenu={handleContextMenu}
       onDoubleClick={handleDoubleClick}
-      onMouseEnter={showControls}
-      onMouseMove={showControls}
-      onMouseLeave={hideControls}
     >
       {share.kind === "web" ? (
         <VideoTrack trackRef={share.trackRef} />
@@ -191,68 +159,58 @@ function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePan
         />
       )}
 
-
-      {/* Stop-watching — centered bottom, hidden when pointer is idle so it
-          doesn't obscure the stream. Not shown on your own shared screen. Only in fullscreen and
-          cinema: otherwise the streamer's tile under the stream already has it (user decision). */}
-      {!isLocalUser && (isFullscreen || isCinema) && (
-        <button
-          onClick={() => toggleWatchScreenShare(realUserId)}
-          className={`screen-share-stop-btn${controlsVisible ? " visible" : ""}`}
-          title={t("stopWatching")}
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          {t("stopWatching")}
-        </button>
-      )}
-
-      {/* Hover overlay with CSS opacity transition. The buttons live in a flex stack so the
-          browser decides the gap between them — an offset computed from the other button's
-          height is a collision waiting for a device we do not own. */}
-      <div className="screen-share-panel-overlay">
-        <span className="screen-share-panel-label">{displayName}</span>
-
+      <div className={`screen-share-panel-overlay${controlsVisible ? "" : " idle"}`}>
+        <span className="screen-share-panel-label">
+          <span className="screen-share-name">{displayName}</span>
+          <ShareViewers userId={realUserId} />
+        </span>
         <div className="media-controls">
-        {!isNative && (
-        <button
-          onClick={handleFullscreenToggle}
-          className="screen-share-panel-btn"
-          title={isFullscreen ? t("exitFullscreen") : t("fullscreen")}
-        >
-          {isFullscreen ? (
-            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" />
+          <button type="button" className="screen-share-panel-btn share-unwatch"
+            aria-label={t("stopWatching")} title={t("stopWatching")}
+            onClick={() => toggleWatchScreenShare(realUserId)}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true">
+              <rect x="2" y="3" width="20" height="14" rx="2" />
+              <path d="M8 21h8M12 17v4M9.5 7.5l5 5M14.5 7.5l-5 5" />
             </svg>
-          ) : (
-            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
-            </svg>
-          )}
-        </button>
-        )}
-
-        {isLocalUser && !isNative && (
-          <button
-            type="button"
-            className="screen-share-panel-btn"
-            aria-label={t("screenShareOptions")}
-            title={t("screenShareOptions")}
-            aria-expanded={!!ctxMenu}
-            onMouseDown={(event) => event.stopPropagation()}
-            onDoubleClick={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              setCtxMenu(ctxMenu ? null : { x: rect.right, y: rect.top - 6, above: true });
-            }}
-          >
-            <span aria-hidden="true">•••</span>
           </button>
-        )}
-        {isTouch && (
-          <CinemaButton isCinema={isCinema} onEnter={enterCinema} onExit={exitCinema} />
-        )}
+          {!isNative && !isCinema && (
+            <button
+              type="button"
+              onClick={handleFullscreenToggle}
+              className="screen-share-panel-btn"
+              title={isFullscreen ? t("exitFullscreen") : t("fullscreen")}
+            >
+              {isFullscreen ? (
+                <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" />
+                </svg>
+              ) : (
+                <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
+                </svg>
+              )}
+            </button>
+          )}
+
+          {!isNative && (
+            <button
+              type="button"
+              className="screen-share-panel-btn"
+              aria-label={t("screenShareOptions")}
+              title={t("screenShareOptions")}
+              aria-expanded={!!ctxMenu}
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                setCtxMenu(ctxMenu ? null : { x: rect.right, y: rect.top - 6, above: true });
+              }}
+            >
+              <span aria-hidden="true">•••</span>
+            </button>
+          )}
+          {(isTouch || isNative || isCinema) && (
+            <CinemaButton isCinema={isCinema} onEnter={enterCinema} onExit={exitCinema} />
+          )}
         </div>
       </div>
 

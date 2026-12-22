@@ -206,6 +206,21 @@ describe("watching screen shares in native voice", () => {
     expect(lastLayout()?.cornerRadius).toBe(0);
   });
 
+  it("double taps into cinema and back without dropping either subscription or native box", async () => {
+    useVoiceStore.setState({ watchingScreenShares: { bob: true, carol: true } });
+    const { container } = render(<ScreenShareView />);
+    const boxes = container.querySelectorAll(".screen-share-native-box");
+    fireEvent.doubleClick(boxes[1]);
+    await frames();
+    expect(Object.keys(lastLayout()?.shares ?? {})).toEqual(["carol"]);
+    expect(useVoiceStore.getState().watchingScreenShares).toEqual({ bob: true, carol: true });
+    fireEvent.doubleClick(boxes[1]);
+    await frames();
+    expect(Object.keys(lastLayout()?.shares ?? {}).sort()).toEqual(["bob", "carol"]);
+    expect(container.querySelector(".screen-share-native-box")).toBe(boxes[0]);
+    expect(boxes[1]).toBeInTheDocument();
+  });
+
   it("should hide the native views when nothing is watched any more", async () => {
     render(<ScreenShareView />);
     await frames();

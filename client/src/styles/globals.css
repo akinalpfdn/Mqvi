@@ -3054,29 +3054,23 @@ dialog.desktop-update {
 .share-camera-stage[data-split] .media-dividers > .screen-share-resize.vertical {
   margin-top:calc(-1 * var(--divider));height:var(--divider);
 }
-/* Center the visible feed and its caption together, including letterboxed cameras. */
+/* Match the share surface without changing the actual camera's aspect ratio. */
 .share-camera-stage[data-split] .voice-camera-focus > .voice-participant {
-  --caption-gap:6px;
-  --caption-space:calc(40px + var(--caption-gap));
-  overflow:clip;
-  container-type:size;min-height:0;padding:0;gap:var(--caption-gap);
+  container-type:size;min-height:0;overflow:clip;padding:0;gap:0;
 }
 .share-camera-stage[data-split] .voice-camera-focus > .voice-participant .voice-camera-frame {
   container-type:normal;flex:none;width:fit-content;border-radius:8px;
-  --camera-height:max(32px,calc(100cqh - var(--caption-space)));
 }
 .share-camera-stage[data-split] .voice-participant-caption {
-  display:flex;align-items:center;gap:10px;max-width:100%;flex:none;
+  position:absolute;bottom:8px;left:8px;display:flex;align-items:center;gap:6px;max-width:calc(100% - 72px);
 }
-.share-camera-stage[data-split] .voice-participant-caption .voice-participant-name { min-width:0;max-width:100%; }
-@container (max-height: 88px) {
-  .share-camera-stage[data-split] .voice-participant-caption { position:absolute;bottom:0;left:0;right:0;justify-content:center; }
-  .share-camera-stage[data-split] .voice-camera-focus > .voice-participant .voice-camera-frame { --camera-height:100cqh; }
+.share-camera-stage[data-split] .voice-participant-caption:empty { display:none; }
+.share-camera-stage[data-split] .voice-participant-caption .voice-participant-name {
+  min-width:0;max-width:100%;font:inherit;color:inherit;
 }
-@container (max-width: 140px) {
-  .share-camera-stage[data-split] .voice-participant-caption .vp-live-viewers { display:none; }
-  .share-camera-stage[data-split] .voice-participant-caption .voice-participant-name { font-size:13px; }
-}
+.share-camera-stage[data-split] .voice-camera-frame .voice-participant-overlay { right:6px;bottom:6px; }
+.share-camera-stage[data-split] .voice-camera-frame:has(.voice-participant-overlay) .camera-options { right:34px; }
+.share-camera-stage[data-split] .voice-camera-frame.speaking .voice-camera-button { outline:2px solid var(--green);outline-offset:-2px; }
 .share-camera-stage > .camera-pair-controls { top:16px;right:16px; }
 .share-camera-stage:not([data-split="horizontal"]):has(.ss-stats-tr) > .camera-pair-controls {
   right:50%;transform:translateX(50%);
@@ -3129,6 +3123,17 @@ dialog.desktop-update {
 .voice-participant-compact .voice-participant-name { font-size:13px;color:var(--t1);max-width:96px;margin-top:0;text-align:center; }
 .voice-participant-compact .voice-participant-overlay { width:16px;height:16px;bottom:-1px;right:-1px; }
 .voice-participant-compact .voice-participant-overlay svg { width:10px;height:10px; }
+/* Keep the avatar centres fixed whether the person shares or not. */
+.voice-grid-strip .voice-participant-compact { position:relative;justify-content:center;width:84px; }
+.voice-grid-strip .voice-participant-compact .voice-participant-name { max-width:84px; }
+.voice-grid-strip .vp-live { position:absolute;top:-4px;right:0;background:var(--bg-3);border-radius:7px; }
+.voice-grid-strip .vp-live button, .share-camera-stage[data-split] .voice-participant-caption .vp-live :is(.vp-start-watch,.vp-stop-watch) { width:28px;height:28px; }
+.voice-grid-strip .vp-live svg, .share-camera-stage[data-split] .voice-participant-caption .vp-live button svg { width:19px;height:19px; }
+.voice-grid-strip .voice-participant-compact:has(.voice-camera-frame) .vp-live { right:-4px; }
+@media (pointer:coarse) {
+  .voice-grid-strip .vp-live button::before, .share-camera-stage[data-split] .voice-participant-caption .vp-live button::before { content:"";position:absolute;inset:-6px; }
+  .voice-participant-caption .vp-live button { position:relative; }
+}
 /* A sharing participant: watch button (the user bar's share-button look) and viewer count */
 .vp-live { display:flex;align-items:center;gap:8px; }
 .vp-live-viewers { display:flex;align-items:center;gap:3px;font-size:13px;color:var(--t2); }
@@ -3223,7 +3228,9 @@ dialog.desktop-update {
 .screen-share-view { flex:1;display:flex;min-height:0;padding:8px;position:relative; }
 .screen-share-pane { flex:1;min-height:0;min-width:0;overflow:hidden; }
 
-.screen-share-panel { width:100%;height:100%;position:relative;overflow:hidden;border-radius:8px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);box-shadow:inset 0 1px 0 rgba(255,255,255,0.04); }
+.screen-share-panel { width:100%;height:100%;position:relative;overflow:hidden;container-type:inline-size; }
+.screen-share-panel, .share-camera-stage[data-split] .voice-camera-focus > .voice-participant {
+  border-radius:8px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);box-shadow:inset 0 1px 0 rgba(255,255,255,0.04); }
 
 /* ─── Cinema mode ───
    Not the Fullscreen API: in a WebView there is no browser chrome to hide, so its only benefit
@@ -3236,28 +3243,41 @@ dialog.desktop-update {
 .cinema-btn { width:40px;height:40px;border:none;border-radius:8px;background:rgba(0,0,0,0.55);color:var(--on-media);display:flex;align-items:center;justify-content:center;cursor:pointer;pointer-events:auto;flex-shrink:0;transition:background .15s; }
 .cinema-btn:active { background:rgba(0,0,0,0.8); }
 .cinema-btn svg { width:20px;height:20px; }
-/* The two buttons share one flex stack, so the gap between them is laid out rather than
-   calculated. Offsetting one by the other's height would hold only until a button changed
-   size — or until a device we do not own measured it differently. */
-.media-controls { position:absolute;display:flex;flex-direction:column;gap:8px;pointer-events:auto;z-index:12; }
-.screen-share-panel .media-controls { bottom:8px;right:8px;flex-direction:column-reverse; }
-/* In cinema this button is the way back out, and the overlay it lives in is opened by hover.
-   Leaving that to a hover would strand the phone sideways with nothing to press. */
-.screen-share-panel.cinema .screen-share-panel-overlay { opacity:1; }
-.screen-share-panel.cinema .media-controls { top:calc(12px + var(--safe-area-inset-top));right:calc(12px + var(--safe-area-inset-right));bottom:auto;flex-direction:column; }
-/* Touch has no hover, so the stream controls (fullscreen + rotate) must stay visible. */
-@media (pointer: coarse) {
-  .screen-share-panel-overlay { opacity:1; }
-}
 .screen-share-panel video { width:100%;height:100%;object-fit:contain; }
-/* Native voice: the native room draws the share over the web view, into this box. Anything the page
-   draws over it is cut out of the native view by hit-testing, which pass-through layers escape — so
-   the name and the stats take hits here, or the native view would cover them. Taps still bubble to the panel. */
 .screen-share-native-box { position:absolute;inset:0; }
-.screen-share-panel.native .screen-share-panel-label,
+/* Only the visible controls take hits. Native video cuts holes at those
+   rectangles, so the full-width gradient must always pass input through. */
 .screen-share-panel.native .ss-stats { pointer-events:auto; }
-.screen-share-panel-overlay { position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,0.4),transparent 40%);opacity:0;transition:opacity .2s;pointer-events:none; }
-.screen-share-panel:hover .screen-share-panel-overlay, .screen-share-panel-overlay:focus-within { opacity:1; }
+.screen-share-panel-overlay {
+  position:absolute;inset:0;z-index:13;display:flex;align-items:flex-end;justify-content:space-between;
+  padding:8px;gap:6px;background:linear-gradient(to top,rgba(0,0,0,.4),transparent 40%);
+  opacity:0;transition:opacity .2s;pointer-events:none;
+}
+.media-controls { display:flex;align-items:center;gap:6px;margin-left:auto;flex:none; }
+.screen-share-panel:hover .screen-share-panel-overlay:not(.idle),
+.screen-share-panel-overlay:has(:focus-visible,[aria-expanded="true"]), .screen-share-panel.cinema .screen-share-panel-overlay {
+  opacity:1;--share-hits:auto;
+}
+.screen-share-panel-overlay :is(.media-controls,.screen-share-panel-label,.screen-share-panel-btn) { pointer-events:var(--share-hits,none); }
+.screen-share-panel.cinema .screen-share-panel-overlay {
+  padding:calc(12px + var(--safe-area-inset-top)) calc(12px + var(--safe-area-inset-right))
+          calc(12px + var(--safe-area-inset-bottom)) calc(12px + var(--safe-area-inset-left));
+}
+.screen-share-panel.cinema .media-controls { align-self:flex-start; }
+@media (pointer:coarse) {
+  .screen-share-panel-overlay { opacity:1;--share-hits:auto; }
+  .screen-share-panel-overlay .screen-share-panel-btn { width:40px;height:40px; }
+}
+/* The single-share toolbar floats over the lower centre on desktop. */
+@container (max-width: 720px) {
+  .share-camera-stage:not([data-split]):has(> .vcb-anchor) .screen-share-panel:not(:fullscreen,.cinema) .screen-share-panel-overlay {
+    padding-bottom:88px;
+  }
+}
+@container (max-width: 230px) {
+  .screen-share-panel-overlay { flex-direction:column;align-items:flex-start;justify-content:flex-end;padding:4px;gap:4px; }
+  .screen-share-panel-overlay .media-controls { flex-wrap:wrap;justify-content:flex-end;gap:4px; }
+}
 .voice-ctx-menu:has(.adp-section) { max-height:calc(100dvh - 16px);overflow-y:auto; }
 /* Stream overlay - Steam-style: high contrast, mono, never intercepts a click on the video. */
 .ss-stats { position:absolute;z-index:12;display:flex;flex-direction:column;gap:1px;padding:3px 6px;border-radius:4px;background:rgba(0,0,0,0.55);font-family:var(--f-m);font-size:13px;line-height:1.35;color:var(--green);text-shadow:0 1px 2px rgba(0,0,0,0.9);pointer-events:none;white-space:nowrap; }
@@ -3284,17 +3304,20 @@ dialog.desktop-update {
 .voice-ctx-corner-tr span { align-self:flex-start;margin-left:auto; }
 .voice-ctx-corner-bl span { align-self:flex-end;margin-right:auto; }
 .voice-ctx-corner-br span { align-self:flex-end;margin-left:auto; }
-.screen-share-panel-label { position:absolute;bottom:8px;left:8px;background:rgba(0,0,0,0.6);border-radius:6px;padding:2px 8px;font-size:13px;font-weight:500;color:var(--on-media);pointer-events:auto; }
-/* Positioned by .media-controls, not by itself — see the flex stack above. */
+.screen-share-panel-label, .share-camera-stage[data-split] .voice-participant-caption {
+  display:flex;align-items:center;gap:6px;min-width:0;background:rgba(0,0,0,.6);border-radius:6px;
+  padding:4px 8px;font-size:13px;font-weight:500;color:var(--on-media);
+}
+.screen-share-panel-label { max-width:100%; }
+.screen-share-name { white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
+.screen-share-panel-label .vp-live-viewers { flex:none;color:inherit; }
 .screen-share-panel-btn { width:32px;height:32px;border:none;border-radius:6px;background:rgba(0,0,0,0.6);color:var(--on-media);cursor:pointer;display:flex;align-items:center;justify-content:center;pointer-events:auto;transition:background .15s,color .15s; }
 .screen-share-panel-btn:hover { background:var(--bg-h);color:var(--t0); }
 .screen-share-panel-btn svg { width:16px;height:16px; }
 
-/* Stop-watching button — centered bottom, fades in/out with pointer activity */
-.screen-share-stop-btn { position:absolute;bottom:24px;left:50%;transform:translateX(-50%) translateY(10px);z-index:11;display:flex;align-items:center;gap:10px;padding:12px 24px;border:none;border-radius:10px;background:var(--red);color:#fff;font-size:16px;font-weight:700;cursor:pointer;opacity:0;pointer-events:none;box-shadow:0 4px 16px rgba(0,0,0,0.45);transition:opacity .2s,transform .2s,background .15s; }
-.screen-share-stop-btn.visible { opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0); }
-.screen-share-stop-btn:hover { background:var(--red-hover); }
-.screen-share-stop-btn svg { width:22px;height:22px; }
+.screen-share-panel-btn.share-unwatch { width:44px;height:44px;padding:0;border-radius:8px;color:var(--red); }
+.screen-share-panel-btn.share-unwatch:hover { background:var(--red);color:var(--on-media); }
+.screen-share-panel-btn.share-unwatch svg { width:30px;height:30px; }
 
 /* Layout toggle button (top-right) */
 .screen-share-toggle { position:absolute;top:12px;right:12px;z-index:10;width:32px;height:32px;border:none;border-radius:6px;background:rgba(0,0,0,0.6);color:var(--on-media);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s,color .15s; }
@@ -3305,8 +3328,11 @@ dialog.desktop-update {
 .screen-share-resize { position:relative;flex-shrink:0;display:flex;align-items:center;justify-content:center; }
 .screen-share-resize.vertical { height:8px;width:100%;cursor:row-resize; }
 .screen-share-resize.horizontal { width:8px;height:100%;cursor:col-resize; }
-.screen-share-resize-line { border-radius:999px;background:var(--bg-5);transition:background .15s; }
-.screen-share-resize:hover .screen-share-resize-line { background:var(--primary); }
+.screen-share-resize-line { border-radius:999px;background:var(--t2);opacity:.45; }
+.screen-share-resize:is(:hover,:active) .screen-share-resize-line { background:var(--primary);opacity:1;transform:scale(1.4); }
+@media (prefers-reduced-motion:no-preference) {
+  .screen-share-resize-line { transition:background .15s,opacity .15s,transform .15s; }
+}
 .screen-share-resize.vertical .screen-share-resize-line { height:2px;width:48px; }
 .screen-share-resize.horizontal .screen-share-resize-line { width:2px;height:48px; }
 
@@ -5888,7 +5914,7 @@ dialog.desktop-update {
   .invite-friends-copy-btn, .invite-friends-send, .frf-btn, .dm-profile-btn,
   .dm-request-accept, .dm-request-decline, .dm-request-block, .report-btn,
   .block-confirm-btn-cancel, .block-confirm-btn-block, .msg-edit-cancel-btn, .msg-edit-save-btn,
-  .search-page-btn, .ub-game-btn, .screen-share-stop-btn, .afk-kick-btn,
+  .search-page-btn, .ub-game-btn, .afk-kick-btn,
   .sb-upload-btn, .sb-file-btn, .sb-cancel-btn, .sb-submit-btn,
   .guide-card-btn, .guide-spot-skip, .guide-spot-next, .error-boundary-retry,
   .download-prompt-btn-primary, .download-prompt-btn-dismiss,
