@@ -103,7 +103,10 @@ describe("watching screen shares in native voice", () => {
 
   it("places the second share on the left without replacing native boxes", () => {
     useVoiceStore.setState({ watchingScreenShares: { bob: true, carol: true } });
-    const { container } = render(<ScreenShareView />);
+    const { container } = render(
+      <ShareCameraStage shareIds={["bob", "carol"]} share={<ScreenShareView />} cameraIds={[]}
+        expanded={false} onSwap={vi.fn()} dragKey="two">{null}</ShareCameraStage>
+    );
     const [first, second] = container.querySelectorAll(".screen-share-native-box");
     const target = first.closest<HTMLElement>("[data-share-id]")!;
     Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => first });
@@ -113,9 +116,9 @@ describe("watching screen shares in native voice", () => {
       fireEvent.pointerMove(window, { pointerId: 8, clientX: 40, clientY: 200 });
       expect(target.dataset.mediaDrop).toBe("left");
       fireEvent.pointerUp(window, { pointerId: 8, clientX: 40, clientY: 200 });
-      expect(container.querySelector(".screen-share-split.horizontal")).toBeTruthy();
-      expect(second.closest<HTMLElement>(".screen-share-pane")?.style.order).toBe("-1");
-      expect(first.closest<HTMLElement>(".screen-share-pane")?.style.order).toBe("1");
+      expect(container.querySelector(".share-camera-stage[data-split=horizontal]")).toBeTruthy();
+      expect(second.closest<HTMLElement>(".screen-share-pane")?.style.getPropertyValue("--media-x")).toBe("0");
+      expect(first.closest<HTMLElement>(".screen-share-pane")?.style.getPropertyValue("--media-x")).toBe("0.5");
       expect(container.querySelector(".screen-share-native-box")).toBe(first);
     } finally {
       Reflect.deleteProperty(document, "elementFromPoint");
@@ -129,7 +132,7 @@ describe("watching screen shares in native voice", () => {
       const [ids, change] = useState<string[]>([]);
       return (
         <ShareCameraStage shareIds={ids} share={<ScreenShareView onSharesChange={change} />}
-          focused={focused} onFocus={focus} onSwap={vi.fn()} dragKey={JSON.stringify([ids, focused])}
+          cameraIds={["bob"]} expanded={!!focused} onSwap={vi.fn()} dragKey={JSON.stringify([ids, focused])}
           onToggle={() => focus(focused ? null : "bob")}>
           <div className={focused ? "voice-camera-focus" : "voice-grid-strip"} data-camera-id="bob" />
         </ShareCameraStage>
@@ -139,7 +142,7 @@ describe("watching screen shares in native voice", () => {
     const stage = container.querySelector<HTMLElement>(".share-camera-stage")!;
     const [first, second] = container.querySelectorAll<HTMLElement>("[data-share-id]");
     const camera = container.querySelector<HTMLElement>("[data-camera-id]")!;
-    const area = (el: HTMLElement) => el.closest<HTMLElement>(".screen-share-pane")!.style.gridArea;
+    const area = (el: HTMLElement) => el.closest<HTMLElement>(".screen-share-pane")!.style.cssText;
     const drag = (from: HTMLElement, to: HTMLElement, y = 200) => {
       Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => to });
       vi.spyOn(to, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 400));
@@ -148,7 +151,7 @@ describe("watching screen shares in native voice", () => {
       fireEvent.pointerUp(window, { pointerId: 9, clientX: 200, clientY: y });
     };
     try {
-      expect(stage.dataset.split).toBeUndefined();
+      expect(stage.querySelectorAll(".screen-share-resize")).toHaveLength(1);
       drag(second, camera);
       expect(stage.dataset.split).toBe("horizontal");
       expect(stage.querySelectorAll(".screen-share-resize")).toHaveLength(2);
@@ -156,17 +159,17 @@ describe("watching screen shares in native voice", () => {
       const small = area(first);
       expect(large).not.toBe(small);
       drag(camera, second);
-      expect(stage.style.getPropertyValue("--camera-area")).toBe(large);
+      expect(area(second)).not.toBe(large);
       expect(area(first)).toBe(small);
       drag(second, first);
       expect(area(second)).toBe(small);
       drag(first, camera, 380);
       expect(stage.dataset.split).toBe("vertical");
-      expect(stage.dataset.reversed).toBe("true");
-      expect(area(first)).toBe("3 / 1 / 4 / -1");
+      expect(area(first)).toContain("--media-y: 0.5");
+      expect(area(first)).toContain("--media-w: 1");
       fireEvent.click(screen.getByLabelText("expandShare"));
       expect(stage.querySelectorAll(".screen-share-resize")).toHaveLength(1);
-      expect(area(second)).toBe("");
+      expect(area(second)).toContain("--media-h: 1");
       expect(container.querySelector("[data-camera-id]")).toBe(camera);
       expect(container.querySelector("[data-share-id=bob]")).toBe(first);
       expect(container.querySelector("[data-share-id=carol]")).toBe(second);

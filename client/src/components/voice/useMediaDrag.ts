@@ -15,7 +15,7 @@ export function placeMedia(zone: DropZone, sourceFirst: boolean, reversed = fals
 }
 
 /** Use the chat panel drop zones. Never lift a video out of its LiveKit or native layout. */
-export function useMediaDrag(key: string | undefined, mode: "pair" | "grid" | "mixed", drop: MediaDrop, cameraDrop?: MediaDrop) {
+export function useMediaDrag(key: string | undefined, mode: "pair" | "grid" | "mixed", drop: MediaDrop) {
   const cleanup = useRef<(() => void) | null>(null);
   const landing = useRef<(() => void) | null>(null);
   const dragged = useRef(false);
@@ -53,10 +53,7 @@ export function useMediaDrag(key: string | undefined, mode: "pair" | "grid" | "m
       delete source.dataset.mediaSource;
       if (!preview) return;
       if (!animate) return preview.dispose();
-      if (next) {
-        const apply = cameraDrop && next.target.dataset.cameraId ? cameraDrop : drop;
-        flushSync(() => apply(source, next.target, next.zone));
-      }
+      if (next) flushSync(() => drop(source, next.target, next.zone));
       landing.current = preview.land(!!next) ?? null;
     };
     const cancel = () => finish();
@@ -66,13 +63,10 @@ export function useMediaDrag(key: string | undefined, mode: "pair" | "grid" | "m
       const hit = document.elementFromPoint(e.clientX, e.clientY);
       if (!hit || hit.closest(controls)) return;
       const target = hit.closest<HTMLElement>(tile);
-      if (!target || target === source) return;
-      // The inner share split owns its own gestures until a camera joins the layout.
-      const cross = cameraDrop && target.dataset.cameraId && root.closest(".share-camera-stage")?.contains(target);
-      if (!root.contains(target) && !cross) return;
-      const cameras = source.dataset.cameraId && target.dataset.cameraId;
-      if (mode === "grid" && !cross && !!source.dataset.cameraId !== !!target.dataset.cameraId) return;
-      const zone = (mode === "grid" && !cross) || (mode === "mixed" && cameras)
+      if (!target || target === source || !root.contains(target)) return;
+      if (mode === "grid" && !!source.dataset.cameraId !== !!target.dataset.cameraId) return;
+      const compactPair = source.closest(".voice-grid-strip") && target.closest(".voice-grid-strip");
+      const zone = mode === "grid" || compactPair
         ? "center" : calculateZone(e.clientX, e.clientY, target.getBoundingClientRect());
       return { target, zone } as const;
     };

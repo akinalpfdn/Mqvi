@@ -2983,7 +2983,6 @@ dialog.desktop-update {
 }
 /* Drag the feed itself. The chat panel drop zones leave the video and its controls in place. */
 [data-media-drag] .voice-camera-button,
-:is(.screen-share-split,.screen-share-grid)[data-media-drag] .screen-share-panel,
 [data-media-drag="mixed"] > .screen-share-view .screen-share-panel {
   cursor:grab;touch-action:none;user-select:none;
 }
@@ -3027,46 +3026,57 @@ dialog.desktop-update {
 @media (prefers-reduced-motion:no-preference) {
   [data-media-drop]::after { transition:inset .14s ease-out; }
 }
-/* Keep the default participant strip until a camera is selected alongside a share. */
+/* Both native clip parents occupy the same media row. Only their individual
+   panels take input. The strip and toolbar always span the full room below. */
 .share-camera-stage { position:relative;display:flex;flex-direction:column;flex:1;min-height:0;min-width:0; }
-.share-camera-stage[data-split] { --divider:20px;padding:8px; }
-.share-camera-stage[data-split="horizontal"] { flex-direction:row; }
-.share-camera-stage[data-split] > .screen-share-view { padding:0;min-width:0;flex:var(--media-first,.5) 1 0px; }
-.share-camera-stage[data-split] > .screen-share-resize { flex:0 0 var(--divider); }
-.share-camera-stage[data-split] > .voice-camera-focus { min-width:0;flex:calc(1 - var(--media-first,.5)) 1 0px; }
-.share-camera-stage[data-reversed] > .voice-camera-focus { order:-1;flex-grow:var(--media-first,.5); }
-.share-camera-stage[data-reversed] > .screen-share-view { order:1;flex-grow:calc(1 - var(--media-first,.5)); }
-.share-camera-stage[data-split] > .vcb-anchor { position:absolute;bottom:8px;left:0;right:0; }
-/* Shares keep their native clipping parent. Only the panes take pointer input over the grid. */
-.share-camera-stage[data-multi] {
-  display:grid;
-  --main-tracks:minmax(0,calc((100% - var(--divider)) * var(--media-first,.5))) var(--divider) minmax(0,1fr);
-  --stack-split:minmax(0,calc((100% - var(--divider)) * var(--stack-first,.5))) var(--divider) minmax(0,1fr);
-  grid-template-columns:var(--main-tracks);grid-template-rows:var(--stack-tracks);
+.share-camera-stage[data-split] {
+  --divider:16px;display:grid;padding:8px;
+  grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto auto;
 }
-.share-camera-stage[data-multi][data-split="vertical"] {
-  grid-template-columns:var(--stack-tracks);grid-template-rows:var(--main-tracks);
+.share-camera-stage[data-split] > :is(.screen-share-view,.voice-camera-focus,.media-dividers) {
+  grid-area:1 / 1;position:relative;display:block;min-width:0;min-height:0;padding:0;overflow:visible;pointer-events:none;
 }
-.share-camera-stage[data-multi] > .screen-share-view {
-  grid-area:1 / 1 / -1 / -1;display:grid;grid-template-columns:inherit;grid-template-rows:inherit;pointer-events:none;
+.share-camera-stage[data-split] > .voice-grid-strip { grid-area:2 / 1;min-width:0;margin-top:8px; }
+.share-camera-stage[data-split] > .vcb-anchor { grid-area:3 / 1;height:auto;padding-top:8px; }
+.share-camera-stage[data-split] .vcb-floating { position:relative;bottom:auto; }
+/* A unit rectangle includes its trailing gutter. Subtract it once per tile,
+   including at the outer edges, so adjacent panels never overlap. */
+.share-camera-stage[data-split] :is(.screen-share-pane,.voice-camera-focus > .voice-participant,.media-dividers > .screen-share-resize) {
+  position:absolute;pointer-events:auto;
+  left:calc(var(--media-x) * (100% + var(--divider)));
+  top:calc(var(--media-y) * (100% + var(--divider)));
+  width:calc(var(--media-w) * (100% + var(--divider)) - var(--divider));
+  height:calc(var(--media-h) * (100% + var(--divider)) - var(--divider));
 }
-.share-camera-stage[data-multi] :is(.screen-share-split,.screen-share-grid) { display:contents; }
-.share-camera-stage[data-multi] .screen-share-pane { pointer-events:auto; }
-.share-camera-stage[data-multi] > .voice-camera-focus { grid-area:var(--camera-area); }
-.share-camera-stage[data-multi] > .screen-share-resize { grid-area:var(--main-handle);width:100%;height:100%; }
-.share-camera-stage[data-multi] > .screen-share-resize + .screen-share-resize { grid-area:var(--stack-handle); }
-.share-camera-stage:has(> .camera-pair-controls) > .screen-share-view > .screen-share-toggle { right:64px; }
-/* A short pane can scroll its other participants. Keep space for the camera even
-   when its owner also has a stop-watching button beside their name. */
+.share-camera-stage[data-split] .media-dividers > .screen-share-resize.horizontal {
+  margin-left:calc(-1 * var(--divider));width:var(--divider);
+}
+.share-camera-stage[data-split] .media-dividers > .screen-share-resize.vertical {
+  margin-top:calc(-1 * var(--divider));height:var(--divider);
+}
+/* Center the visible feed and its caption together, including letterboxed cameras. */
 .share-camera-stage[data-split] .voice-camera-focus > .voice-participant {
-  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr) auto;
-  min-height:min(112px,100%);padding:0;justify-items:center;gap:4px 0;
+  --caption-gap:6px;
+  --caption-space:calc(40px + var(--caption-gap));
+  overflow:clip;
+  container-type:size;min-height:0;padding:0;gap:var(--caption-gap);
 }
 .share-camera-stage[data-split] .voice-camera-focus > .voice-participant .voice-camera-frame {
-  grid-column:1 / -1;height:100%;border-radius:8px;
+  container-type:normal;flex:none;width:fit-content;border-radius:8px;
+  --camera-height:max(32px,calc(100cqh - var(--caption-space)));
 }
-.share-camera-stage[data-split] .voice-participant > .vp-live { grid-column:2; }
-.share-camera-stage[data-split] .voice-participant-name { max-width:100%; }
+.share-camera-stage[data-split] .voice-participant-caption {
+  display:flex;align-items:center;gap:10px;max-width:100%;flex:none;
+}
+.share-camera-stage[data-split] .voice-participant-caption .voice-participant-name { min-width:0;max-width:100%; }
+@container (max-height: 88px) {
+  .share-camera-stage[data-split] .voice-participant-caption { position:absolute;bottom:0;left:0;right:0;justify-content:center; }
+  .share-camera-stage[data-split] .voice-camera-focus > .voice-participant .voice-camera-frame { --camera-height:100cqh; }
+}
+@container (max-width: 140px) {
+  .share-camera-stage[data-split] .voice-participant-caption .vp-live-viewers { display:none; }
+  .share-camera-stage[data-split] .voice-participant-caption .voice-participant-name { font-size:13px; }
+}
 .share-camera-stage > .camera-pair-controls { top:16px;right:16px; }
 .share-camera-stage:not([data-split="horizontal"]):has(.ss-stats-tr) > .camera-pair-controls {
   right:50%;transform:translateX(50%);
@@ -3079,7 +3089,7 @@ dialog.desktop-update {
   .voice-room-grid[data-split], .share-camera-stage[data-split] { --divider:28px; }
 }
 /* Keep the same video nodes mounted as participants move into and out of focus. */
-.voice-participant-id { display:contents; }
+.voice-participant-id, .voice-participant-caption { display:contents; }
 /* Size the clip to the visible video, including height-constrained portrait feeds. */
 .voice-camera-button {
   position:relative;display:block;max-width:100%;aspect-ratio:var(--camera-ratio);
@@ -3211,13 +3221,8 @@ dialog.desktop-update {
    SCREEN SHARE
    ═══════════════════════════════════════ */
 .screen-share-view { flex:1;display:flex;min-height:0;padding:8px;position:relative; }
-.screen-share-split { display:flex;flex:1;min-height:0;min-width:0;gap:0; }
-.screen-share-split.vertical { flex-direction:column; }
-.screen-share-split.horizontal { flex-direction:row; }
-.screen-share-pane { min-height:0;min-width:0;overflow:hidden; }
-.screen-share-grid { display:grid;grid-template-columns:repeat(2,1fr);flex:1;min-height:0;gap:4px; }
+.screen-share-pane { flex:1;min-height:0;min-width:0;overflow:hidden; }
 
-/* Screen share panel (video container) */
 .screen-share-panel { width:100%;height:100%;position:relative;overflow:hidden;border-radius:8px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);box-shadow:inset 0 1px 0 rgba(255,255,255,0.04); }
 
 /* ─── Cinema mode ───

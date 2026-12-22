@@ -241,19 +241,19 @@ describe("the voice room grid", () => {
       drag();
       release();
       expect(stage.dataset.split).toBe("horizontal");
-      expect(stage.dataset.reversed).toBe("true");
+      expect(tileOf("Alice").style.getPropertyValue("--media-x")).toBe("0");
       expect(container.querySelector(".camera-options")).toBeTruthy();
       expect(container.querySelector(".call-camera")).toBe(camera);
       expect(fireEvent.click(camera, { detail: 1 })).toBe(false);
       const divider = stage.querySelector<HTMLElement>(".screen-share-resize")!;
       divider.setPointerCapture = vi.fn();
-      Object.defineProperty(share.parentElement!, "offsetWidth", { value: 300 });
-      Object.defineProperty(camera.closest(".voice-camera-focus")!, "offsetWidth", { value: 300 });
+      Object.defineProperty(stage.querySelector(".media-dividers")!, "clientWidth", { value: 600 });
+      const position = tileOf("Alice").style;
       fireEvent.pointerDown(divider, { pointerId: 4, button: 0, clientX: 300 });
       fireEvent.pointerMove(divider, { pointerId: 4, clientX: 360 });
       fireEvent.pointerUp(divider, { pointerId: 4 });
-      expect(stage.dataset.reversed).toBe("true");
-      expect(stage.style.getPropertyValue("--media-first")).toBe("0.6");
+      expect(tileOf("Alice").style.getPropertyValue("--media-x")).toBe("0");
+      expect(position.getPropertyValue("--media-w")).toBe("0.6");
       drag();
       rerender(<VoiceParticipantGrid />);
       release();
@@ -309,6 +309,64 @@ describe("the voice room grid", () => {
     }
   });
 
+  it("tiles three shares with a camera and keeps the audio strip outside the camera pane", () => {
+    nativeVoice.current = false;
+    roomParticipants.current = ["alice", "bob", "carol", "dan"].map((identity) => ({ identity }));
+    cameras.current = [{ participant: roomParticipants.current[0], publication: { isMuted: false } }];
+    useVoiceStore.setState({ watchingScreenShares: { alice: true, bob: true, carol: true } });
+    const { container } = render(<VoiceParticipantGrid shareIds={["alice", "bob", "carol"]} />);
+    const camera = container.querySelector(".call-camera");
+    expect(tileOf("Alice").style.getPropertyValue("--media-w")).toBe("0.5");
+    expect(tileOf("Alice").style.getPropertyValue("--media-h")).toBe("0.5");
+    expect(container.querySelectorAll(".screen-share-resize")).toHaveLength(3);
+    expect(container.querySelectorAll(".share-camera-stage > .voice-grid-strip .voice-participant-compact")).toHaveLength(3);
+    fireEvent.click(screen.getByLabelText("expandShare"));
+    expect(container.querySelectorAll(".screen-share-resize")).toHaveLength(2);
+    expect(container.querySelector(".voice-grid-strip .call-camera")).toBe(camera);
+    fireEvent.click(screen.getByLabelText("splitWithCamera"));
+    expect(container.querySelector(".voice-camera-focus .call-camera")).toBe(camera);
+  });
+
+  it("lets either camera return to the strip and rejoin the shared grid without remounting", () => {
+    nativeVoice.current = false;
+    roomParticipants.current = ["alice", "bob"].map((identity) => ({ identity }));
+    cameras.current = roomParticipants.current.map((participant) => ({ participant, publication: { isMuted: false } }));
+    useVoiceStore.setState({ watchingScreenShares: { alice: true, bob: true } });
+    const { container } = render(<VoiceParticipantGrid shareIds={["alice", "bob"]} />);
+    const camerasBefore = [...container.querySelectorAll(".call-camera")];
+    expect(container.querySelectorAll(".voice-camera-focus .call-camera")).toHaveLength(2);
+    expect(container.querySelector(".voice-grid-strip")).toBeNull();
+    fireEvent.click(screen.getAllByLabelText("exitCameraFocus")[1]);
+    expect(container.querySelectorAll(".voice-grid-strip .call-camera")).toHaveLength(2);
+    fireEvent.click(screen.getAllByLabelText("focusCamera")[1]);
+    const after = container.querySelectorAll(".voice-camera-focus .call-camera");
+    expect(after[0]).toBe(camerasBefore[0]);
+    expect(after[1]).toBe(camerasBefore[1]);
+  });
+
+  it("keeps the viewer count and stop action with the sharer's name when expanding the camera", () => {
+    nativeVoice.current = false;
+    roomParticipants.current = [{ identity: "alice" }];
+    cameras.current = [{ participant: roomParticipants.current[0], publication: { isMuted: false } }];
+    const stop = vi.fn();
+    const { toggleWatchScreenShare } = useVoiceStore.getState();
+    useVoiceStore.setState({
+      voiceStates: { ch: [{ ...state("alice", "Alice"), is_streaming: true }] },
+      watchingScreenShares: { alice: true }, screenShareViewers: { alice: 3 }, toggleWatchScreenShare: stop,
+    });
+    try {
+      render(<VoiceParticipantGrid shareIds={["alice"]} />);
+      fireEvent.click(screen.getByLabelText("splitWithCamera"));
+      const caption = screen.getByText("Alice").closest<HTMLElement>(".voice-participant-caption")!;
+      expect(within(caption).getByText("3")).toBeVisible();
+      fireEvent.click(within(caption).getByRole("button", { name: "stopWatching" }));
+      expect(stop).toHaveBeenCalledWith("alice");
+      expect(screen.getByLabelText("expandShare")).toBeInTheDocument();
+    } finally {
+      act(() => useVoiceStore.setState({ toggleWatchScreenShare }));
+    }
+  });
+
   it.each([false, true])("splits one share with a camera without replacing either feed (native=%s)", (native) => {
     nativeVoice.current = native;
     roomParticipants.current = [{ identity: "alice" }, { identity: "bob" }];
@@ -336,16 +394,16 @@ describe("the voice room grid", () => {
 
     const divider = stage.querySelector<HTMLElement>(".screen-share-resize")!;
     divider.setPointerCapture = vi.fn();
-    Object.defineProperty(video.parentElement!, "offsetWidth", { value: 300 });
-    Object.defineProperty(camera.closest(".voice-camera-focus")!, "offsetWidth", { value: 300 });
+    Object.defineProperty(stage.querySelector(".media-dividers")!, "clientWidth", { value: 600 });
+    const position = tileOf("Alice").style;
     fireEvent.pointerDown(divider, { pointerId: 2, button: 0, clientX: 300 });
     fireEvent.pointerMove(divider, { pointerId: 2, clientX: 360 });
-    expect(stage.style.getPropertyValue("--media-first")).toBe("0.6");
+    expect(position.getPropertyValue("--media-x")).toBe("0.6");
     fireEvent.pointerMove(divider, { pointerId: 2, clientX: 650 });
-    expect(stage.style.getPropertyValue("--media-first")).toBe("0.8");
+    expect(position.getPropertyValue("--media-x")).toBe("0.8");
     fireEvent.pointerUp(divider, { pointerId: 2 });
     fireEvent.doubleClick(divider);
-    expect(stage.style.getPropertyValue("--media-first")).toBe("");
+    expect(position.getPropertyValue("--media-x")).toBe("0.5");
     fireEvent.click(screen.getByLabelText("toggleLayout"));
     expect(stage.dataset.split).toBe("vertical");
     fireEvent.click(screen.getByLabelText("expandShare"));

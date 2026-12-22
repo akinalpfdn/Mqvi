@@ -17,6 +17,7 @@
  * user's avatar in the app does.
  */
 
+import { cameraSlot, mediaStyle, ShareLayoutContext } from "./mixedMediaLayout";
 import { DirectCallContext, callIdentity } from "./directCall";
 import { PrivateViewContext } from "./privateView";
 import { useState, useCallback, useContext, type ReactNode } from "react";
@@ -65,6 +66,7 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
   );
 
   const call = useContext(DirectCallContext);
+  const areas = useContext(ShareLayoutContext);
   const privateView = useContext(PrivateViewContext);
   const identity = call ? callIdentity(call, userId) : voiceState;
   const displayName = identity?.display_name || identity?.username || fallbackName || userId;
@@ -85,7 +87,8 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
 
   const avatarClass = `voice-participant-avatar${isSpeaking || isPlayingSound ? " speaking" : ""}`;
 
-  const live = isStreaming ? <VoiceParticipantLive userId={userId} compact={compact} /> : null;
+  const live = isStreaming ? <VoiceParticipantLive userId={userId} compact={compact || areas.has(cameraSlot(userId))} /> : null;
+  const name = !privateView && <span className="voice-participant-name">{displayName}</span>;
 
   const handleContextMenu = useCallback(
     (e: React.MouseEvent) => {
@@ -158,6 +161,7 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
     <>
       <div
         className={compact ? "voice-participant-compact" : "voice-participant"}
+        style={camera && !compact ? mediaStyle(areas.get(cameraSlot(userId))) : undefined}
         data-preview={privateView?.preview === userId || undefined}
         aria-label={privateView ? displayName : undefined}
         role={privateView ? "group" : undefined}
@@ -166,9 +170,9 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
       >
         <div className={compact ? "voice-participant-compact-id" : "voice-participant-id"}>
           {avatarSlot}
-          {!privateView && <span className="voice-participant-name">{displayName}</span>}
+          {compact && name}
         </div>
-        {live}
+        {compact ? live : <div className="voice-participant-caption">{name}{live}</div>}
       </div>
       {contextMenu}
     </>

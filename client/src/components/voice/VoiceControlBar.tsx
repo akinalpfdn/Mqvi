@@ -2,8 +2,8 @@
  * VoiceControlBar — the call controls inside the voice room, for whoever has the sidebar (desktop)
  * or the drawer (mobile) closed. Same controls and state as the user bar, in the DM call bar's look.
  *
- * When it floats (see useControlBarFloats) it sits on the stream's bottom edge, above the strip of
- * participants, and fades after a few still seconds. Otherwise it stays in the layout below them.
+ * When it floats (see useControlBarFloats) it fades after a few still seconds.
+ * Tiled media keeps a separate row so it never covers a panel's controls.
  *
  * On a phone the row has no room for the option arrows and the soundboard: they move behind ⋯.
  */

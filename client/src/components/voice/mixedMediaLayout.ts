@@ -1,40 +1,63 @@
 import { createContext, type CSSProperties } from "react";
-import type { DropZone } from "../layout/dropZone";
-import type { MediaDrop } from "./useMediaDrag";
 import type { SplitDirection } from "./useSplitDirection";
 
-// null is the camera pane. A participant can share and publish a camera with the same ID.
-export type Slot = string | null;
+// The same participant can have both a share and a camera.
+export const cameraSlot = (id: string) => `camera:${id}` as const;
+export const shareSlot = (id: string) => `share:${id}` as const;
+export type Slot = ReturnType<typeof cameraSlot | typeof shareSlot>;
 
-export const ShareLayoutContext = createContext<{
-  areas?: Map<Slot, string>;
-  onCameraDrop?: MediaDrop;
-}>({});
+type Rect = { x: number; y: number; w: number; h: number };
+type Divider = Rect & { span: number; path: string; direction: SplitDirection };
+export const ShareLayoutContext = createContext(new Map<Slot, Rect>());
 
-export function moveSlot(slots: Slot[], source: Slot, target: Slot, zone: DropZone) {
-  if (zone === "center") return slots.map((slot) => slot === source ? target : slot === target ? source : slot);
-  return [source, ...slots.filter((slot) => slot !== source)];
+export function mediaStyle(rect?: Rect): CSSProperties | undefined {
+  if (!rect) return;
+  const style: CSSProperties & Record<`--media-${string}`, number> = {
+    "--media-x": rect.x, "--media-y": rect.y, "--media-w": rect.w, "--media-h": rect.h,
+  };
+  return style;
 }
 
-/** One full side and a stack on the other. Both DOM trees use the same grid tracks so the
- * native share clip keeps a box, and moving a feed never detaches a video element. */
-export function mixedMediaLayout(slots: Slot[], direction: SplitDirection, reversed: boolean) {
-  const vertical = direction === "vertical";
-  const stack = reversed ? 1 : 3;
-  const area = (main: number, cross: number, end: number) => vertical
-    ? `${main} / ${cross} / ${main + 1} / ${end}`
-    : `${cross} / ${main} / ${end} / ${main + 1}`;
-  const areas = new Map<Slot, string>();
-  const trio = slots.length === 3;
-  slots.forEach((slot, index) => {
-    const start = trio ? 2 * index - 1 : index;
-    areas.set(slot, index === 0 ? area(4 - stack, 1, -1) : area(stack, start, start + 1));
-  });
-  const style: CSSProperties & Record<`--${string}`, string | undefined> = {
-    "--camera-area": areas.get(null),
-    "--main-handle": area(2, 1, -1),
-    "--stack-handle": area(stack, 2, 3),
-    "--stack-tracks": trio ? "var(--stack-split)" : `repeat(${slots.length - 1}, minmax(0, 1fr))`,
-  };
-  return { areas, style };
+export type MediaSplit = {
+  direction?: SplitDirection;
+  reversed?: boolean;
+  primary?: boolean;
+  ratios?: Record<string, number>;
+  slots?: Slot[];
+};
+
+/** Split the same unit rectangle for both native clipping parents. Every branch
+ * gets a divider, so a T has two handles and a four-way grid has three. */
+export function mixedMediaLayout(slots: Slot[], direction: SplitDirection, split: MediaSplit = {}) {
+  const areas = new Map<Slot, Rect>();
+  const handles: Divider[] = [];
+
+  function divide(items: Slot[], rect: Rect, axis: SplitDirection, path: string) {
+    if (items.length === 1) {
+      areas.set(items[0], rect);
+      return;
+    }
+    const horizontal = axis === "horizontal";
+    const ratio = split.ratios?.[path] ?? 0.5;
+    const count = path === "root" && split.primary ? 1 : Math.floor(items.length / 2);
+    let first = items.slice(0, count);
+    let second = items.slice(count);
+    // Read a 2x2 left to right even when the main divider runs down the middle.
+    if (horizontal && count === 2 && items.length === 4) {
+      first = [items[0], items[2]];
+      second = [items[1], items[3]];
+    }
+    if (path === "root" && split.reversed) [first, second] = [second, first];
+
+    const { x, y, w, h } = rect;
+    const next = horizontal ? "vertical" : "horizontal";
+    const start = horizontal ? { ...rect, w: w * ratio } : { ...rect, h: h * ratio };
+    const end = horizontal ? { ...rect, x: x + start.w, w: w - start.w }
+      : { ...rect, y: y + start.h, h: h - start.h };
+    handles.push({ ...end, span: horizontal ? w : h, w: horizontal ? 0 : w, h: horizontal ? h : 0, path, direction: axis });
+    divide(first, start, next, path + "0");
+    divide(second, end, next, path + "1");
+  }
+  if (slots.length > 1) divide(slots, { x: 0, y: 0, w: 1, h: 1 }, direction, "root");
+  return { areas, handles };
 }

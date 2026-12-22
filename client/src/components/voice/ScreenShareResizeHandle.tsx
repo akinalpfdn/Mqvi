@@ -5,16 +5,17 @@
  * Reports pixel deltas to parent which converts them to percentages.
  */
 
-import { useRef, useCallback } from "react";
+import { useRef, useCallback, type CSSProperties } from "react";
 
 type ScreenShareResizeHandleProps = {
   direction: "vertical" | "horizontal";
   /** Called during drag with pixel delta */
   onResize: (delta: number) => void;
+  style?: CSSProperties;
   onReset?: () => void;
 };
 
-function ScreenShareResizeHandle({ direction, onResize, onReset }: ScreenShareResizeHandleProps) {
+function ScreenShareResizeHandle({ direction, onResize, onReset, style }: ScreenShareResizeHandleProps) {
   // Refs instead of state to avoid re-renders on every mouse move
   const lastPosRef = useRef(0);
   const pointer = useRef<number | null>(null);
@@ -63,7 +64,7 @@ function ScreenShareResizeHandle({ direction, onResize, onReset }: ScreenShareRe
       onPointerCancel={handlePointerUp}
       onLostPointerCapture={handlePointerUp}
       onDoubleClick={onReset}
-      style={{ touchAction: "none" }}
+      style={{ ...style, touchAction: "none" }}
     >
       <div className="screen-share-resize-line" />
     </div>
