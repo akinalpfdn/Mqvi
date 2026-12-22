@@ -1,4 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isCapacitor } from "../../utils/constants";
+import CameraPicker from "./controls/CameraPicker";
+import { useIsMobile } from "../../hooks/useMediaQuery";
 import { cameraGeometry } from "./cameraGeometry";
 import { useCameraPreview } from "./privateView";
 import { VideoTrack, type TrackReference } from "@livekit/components-react";
@@ -13,6 +16,7 @@ type CameraVideoProps = {
 
 export default function CameraVideo({ camera, local, focused, onFocusCamera }: CameraVideoProps) {
   const { t } = useTranslation("voice");
+  const mobile = useIsMobile();
   const pendingClick = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(pendingClick.current), []);
 
@@ -32,28 +36,35 @@ export default function CameraVideo({ camera, local, focused, onFocusCamera }: C
   const label = t(focused ? "exitCameraFocus" : "focusCamera");
   const preview = useCameraPreview(camera.participant.identity, onFocusCamera);
   return (
-    <button type="button" className="voice-camera-button" title={label} aria-label={label}
-      aria-pressed={focused} style={cameraGeometry(ratio)}
-      onClick={(event) => {
-        // Keep the video under the pointer until a possible double click has completed.
-        window.clearTimeout(pendingClick.current);
-        if (event.detail === 0) onFocusCamera();
-        else if (event.detail === 1) pendingClick.current = window.setTimeout(onFocusCamera, 220);
-      }}
-      onDoubleClick={(event) => {
-        window.clearTimeout(pendingClick.current);
-        const video = event.currentTarget.querySelector("video");
-        if (document.fullscreenElement === video) void document.exitFullscreen?.().catch(() => {});
-        else void video?.requestFullscreen?.().catch(() => {});
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && focused && !document.fullscreenElement) {
-          event.stopPropagation();
-          onFocusCamera();
-        }
-      }}
-      {...preview}>
-      <VideoTrack ref={videoRef} trackRef={camera} manageSubscription muted className={local ? "call-camera local" : "call-camera"} />
-    </button>
+    <div className="camera-surface">
+      <button type="button" className="voice-camera-button" title={label} aria-label={label}
+        aria-pressed={focused} style={cameraGeometry(ratio)}
+        onClick={(event) => {
+          // Keep the video under the pointer until a possible double click has completed.
+          window.clearTimeout(pendingClick.current);
+          if (event.detail === 0) onFocusCamera();
+          else if (event.detail === 1) pendingClick.current = window.setTimeout(onFocusCamera, 220);
+        }}
+        onDoubleClick={(event) => {
+          window.clearTimeout(pendingClick.current);
+          const video = event.currentTarget.querySelector("video");
+          if (document.fullscreenElement === video) void document.exitFullscreen?.().catch(() => {});
+          else void video?.requestFullscreen?.().catch(() => {});
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && focused && !document.fullscreenElement) {
+            event.stopPropagation();
+            onFocusCamera();
+          }
+        }}
+        {...preview}>
+        <VideoTrack ref={videoRef} trackRef={camera} manageSubscription muted className={local ? "call-camera local" : "call-camera"} />
+      </button>
+      {local && !mobile && !isCapacitor() && (
+        <CameraPicker className="camera-options screen-share-panel-btn">
+          <span aria-hidden="true">•••</span>
+        </CameraPicker>
+      )}
+    </div>
   );
 }

@@ -21,7 +21,7 @@ import { useIsTouch } from "../../hooks/useMediaQuery";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useCinemaMode } from "../../hooks/useCinemaMode";
 import { nativeStatsReader, trackStatsReader } from "../../hooks/useReceiverStats";
-import ScreenShareContextMenu from "./ScreenShareContextMenu";
+import ScreenShareContextMenu, { type ShareMenuPosition } from "./ScreenShareContextMenu";
 import StreamStatsOverlay from "./StreamStatsOverlay";
 import CinemaButton from "../shared/CinemaButton";
 import type { RemoteVideoTrack } from "livekit-client";
@@ -70,7 +70,7 @@ function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePan
   );
 
   // ─── Context Menu State ───
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<ShareMenuPosition | null>(null);
   const currentUser = useAuthStore((s) => s.user);
   const realUserId = share.userId;
   const isLocalUser = realUserId === currentUser?.id;
@@ -231,6 +231,23 @@ function ScreenSharePanel({ share, onNativeBox, onCinemaChange }: ScreenSharePan
         </button>
         )}
 
+        {isLocalUser && !isNative && (
+          <button
+            type="button"
+            className="screen-share-panel-btn"
+            aria-label={t("screenShareOptions")}
+            title={t("screenShareOptions")}
+            aria-expanded={!!ctxMenu}
+            onMouseDown={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setCtxMenu(ctxMenu ? null : { x: rect.right, y: rect.top - 6, above: true });
+            }}
+          >
+            <span aria-hidden="true">•••</span>
+          </button>
+        )}
         {isTouch && (
           <CinemaButton isCinema={isCinema} onEnter={enterCinema} onExit={exitCinema} />
         )}

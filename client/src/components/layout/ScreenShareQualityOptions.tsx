@@ -15,12 +15,13 @@ const OPTIONS: { value: ScreenShareQuality; label: string }[] = [
 
 type ScreenShareQualityOptionsProps = {
   /** Called once a quality is picked. */
-  onPicked: () => void;
+  onPicked?: () => void;
+  disabled?: boolean;
   /** The heading is the container's own on phones (the sheet page title). */
   showTitle?: boolean;
 };
 
-function ScreenShareQualityOptions({ onPicked, showTitle = true }: ScreenShareQualityOptionsProps) {
+function ScreenShareQualityOptions({ onPicked, showTitle = true, disabled = false }: ScreenShareQualityOptionsProps) {
   const { t } = useTranslation("settings");
   const quality = useVoiceStore((s) => s.screenShareQuality);
   const setQuality = useVoiceStore((s) => s.setScreenShareQuality);
@@ -36,10 +37,12 @@ function ScreenShareQualityOptions({ onPicked, showTitle = true }: ScreenShareQu
         <button
           key={opt.value}
           className={`adp-submenu-item${quality === opt.value ? " selected" : ""}`}
-          disabled={isLocked}
+          type="button"
+          aria-pressed={quality === opt.value}
+          disabled={disabled || isLocked}
           onClick={() => {
             setQuality(opt.value);
-            onPicked();
+            onPicked?.();
           }}
         >
           <span className="adp-submenu-label">{opt.label}</span>

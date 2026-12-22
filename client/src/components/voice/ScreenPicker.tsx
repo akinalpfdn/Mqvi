@@ -13,6 +13,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import ScreenShareQualityOptions from "../layout/ScreenShareQualityOptions";
 import { useTranslation } from "react-i18next";
 import { useVoiceStore, type NativeCaptureResult } from "../../stores/voiceStore";
 import { useToastStore } from "../../stores/toastStore";
@@ -290,6 +291,7 @@ function ScreenPicker() {
         </div>
 
         <div className="sp-footer">
+          <ScreenShareQualityOptions disabled={startingId !== null} />
           {/* Hidden where the helper cannot run: a choice that silently resolves to the same thing
               either way is worse than no choice. */}
           {smoothOffered && (

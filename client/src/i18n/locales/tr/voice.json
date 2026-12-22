@@ -23,6 +23,7 @@
   "smoothFellBackToSharp": "Akıcı Görüntü başlatılamadı — Net Görüntü ile paylaşılıyor.",
   "hdrSharpFellBack": "HDR düzeltmesi başlatılamadı — Net Görüntü olduğu gibi paylaşılıyor; HDR içerik aşırı parlak görünebilir.",
   "screenPickerStarting": "Başlatılıyor…",
+  "connected": "Bağlandı",
   "voiceConnected": "Ses Bağlı",
   "voiceReconnecting": "Yeniden bağlanılıyor…",
   "micNotRestored": "Bağlantı koptuktan sonra mikrofonun geri gelmedi. Kanala yeniden gir ya da mikrofonunu kontrol et.",

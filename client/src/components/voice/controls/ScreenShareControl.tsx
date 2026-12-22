@@ -19,7 +19,7 @@ type ScreenShareControlProps = {
   tourId?: string;
 };
 
-function ScreenShareControl({ variant, onToggleScreenShare, tourId , showOptions = true}: ScreenShareControlProps) {
+function ScreenShareControl({ variant, onToggleScreenShare, tourId, showOptions = true }: ScreenShareControlProps) {
   const { t } = useTranslation("voice");
   const isStreaming = useVoiceStore((s) => s.isStreaming);
   const isNativeCapturing = useVoiceStore((s) => s.isNativeCapturing);
@@ -27,8 +27,9 @@ function ScreenShareControl({ variant, onToggleScreenShare, tourId , showOptions
   const isSharing = isStreaming || isNativeCapturing;
   const classes = VOICE_CONTROL_CLASSES[variant];
   // State, not a ref: the popup anchors to this element and render may not read a ref.
-  const [chevronEl, setChevronEl] = useState<HTMLButtonElement | null>(null);
+  const [anchorEl, setAnchorEl] = useState<HTMLButtonElement | null>(null);
   const [isPopupOpen, setIsPopupOpen] = useState(false);
+  const compact = variant === "userBar" && !showOptions;
   const label = isSharing ? t("stopScreenShare") : t("screenShare");
 
   return (
@@ -36,7 +37,16 @@ function ScreenShareControl({ variant, onToggleScreenShare, tourId , showOptions
       <button
         type="button"
         className={controlClass(classes.button, classes.on, isSharing)}
-        onClick={() => (isNativeCapturing ? stopNativeCapture() : onToggleScreenShare())}
+        ref={compact ? setAnchorEl : undefined}
+        onContextMenu={compact ? (event) => {
+          event.preventDefault();
+          setIsPopupOpen(true);
+        } : undefined}
+        onClick={() => {
+          setIsPopupOpen(false);
+          if (isNativeCapturing) stopNativeCapture();
+          else onToggleScreenShare();
+        }}
         title={label}
         aria-label={label}
         aria-pressed={isSharing}
@@ -47,15 +57,15 @@ function ScreenShareControl({ variant, onToggleScreenShare, tourId , showOptions
       </button>
       {showOptions && (
         <ControlChevron
-          ref={setChevronEl}
+          ref={setAnchorEl}
           className={classes.chevron}
           isOpen={isPopupOpen}
           label={t("screenShareOptions")}
           onClick={() => setIsPopupOpen((open) => !open)}
         />
       )}
-      {isPopupOpen && chevronEl && (
-        <ScreenShareQualityPopup anchorEl={chevronEl} onClose={() => setIsPopupOpen(false)} />
+      {isPopupOpen && anchorEl && (
+        <ScreenShareQualityPopup anchorEl={anchorEl} onClose={() => setIsPopupOpen(false)} />
       )}
     </div>
   );

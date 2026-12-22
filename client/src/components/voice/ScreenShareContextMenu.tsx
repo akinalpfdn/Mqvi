@@ -6,23 +6,26 @@
  * Rendered via portal to escape panel overflow:hidden.
  */
 
-import { useEffect, useRef, useCallback, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useCallback, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
-import type { ShareEngine } from "../../utils/constants";
+import { isCapacitor, type ShareEngine } from "../../utils/constants";
 import type { StreamStatsCorner, StreamStatsMode } from "../../stores/slices/voiceSettingsSlice";
+import ScreenShareQualityOptions from "../layout/ScreenShareQualityOptions";
 import { layoutSize } from "../../utils/layoutSize";
 
 const STATS_MODES: StreamStatsMode[] = ["none", "fps", "stats"];
 const CORNERS: StreamStatsCorner[] = ["tl", "tr", "bl", "br"];
+
+export type ShareMenuPosition = { x: number; y: number; above?: boolean };
 
 type ScreenShareContextMenuProps = {
   userId: string;
   displayName: string;
   /** How the share is captured, for the info line; null when not known yet. */
   engine: ShareEngine | null;
-  position: { x: number; y: number };
+  position: ShareMenuPosition;
   /** Your own share. The volume control is meaningless on it — you are not listening to yourself —
    *  but everything else here is not, and hiding the whole menu took the stats switch with it. */
   isLocalUser: boolean;
@@ -74,19 +77,20 @@ function ScreenShareContextMenu({
     }
 
     // Delay one frame so the opening right-click doesn't trigger "click outside"
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       document.addEventListener("mousedown", handleClickOutside);
       document.addEventListener("keydown", handleEscape);
     });
 
     return () => {
+      cancelAnimationFrame(frame);
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleEscape);
     };
   }, [onClose]);
 
-  // Clamp position to viewport bounds
-  useEffect(() => {
+  // Keep the menu above its button, or at the pointer for a context click.
+  useLayoutEffect(() => {
     if (!menuRef.current) return;
 
     const menu = menuRef.current;
@@ -94,18 +98,10 @@ function ScreenShareContextMenu({
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
 
-    let adjustedX = position.x;
-    let adjustedY = position.y;
-
-    if (adjustedX + rect.width > viewportW - 8) {
-      adjustedX = viewportW - rect.width - 8;
-    }
-    if (adjustedY + rect.height > viewportH - 8) {
-      adjustedY = viewportH - rect.height - 8;
-    }
-
-    menu.style.left = `${adjustedX}px`;
-    menu.style.top = `${adjustedY}px`;
+    const left = position.above ? position.x - rect.width : position.x;
+    const top = position.above ? position.y - rect.height : position.y;
+    menu.style.left = `${Math.max(8, Math.min(left, viewportW - rect.width - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(top, viewportH - rect.height - 8))}px`;
   }, [position]);
 
   const handleVolumeChange = useCallback(
@@ -161,6 +157,7 @@ function ScreenShareContextMenu({
           </div>
         )}
 
+        {isLocalUser && !isCapacitor() && <ScreenShareQualityOptions onPicked={onClose} />}
         {!isLocalUser && (
           <>
             <div className="voice-ctx-label">{t("screenShareVolume")}</div>

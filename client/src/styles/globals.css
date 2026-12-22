@@ -620,6 +620,38 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 /* MicSilentRow reuses the game row; only its icon says what is wrong */
 .ub-mic-silent-icon { color:var(--red); }
 .ub-voice-btns { display:flex;gap:3px;padding:2px 10px;justify-content:flex-end; }
+.ub-compact { padding:6px 10px;gap:4px; }
+.user-bar-desktop { container-type:inline-size; }
+.user-bar-desktop .ub-main {
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;
+  padding:6px 4px;justify-items:center;
+}
+.user-bar-desktop .ub-user { padding:0;margin:0; }
+.user-bar-desktop .ub-main .ub-ctrl-group { max-width:100%;min-width:0; }
+@container (max-width: 214px) {
+  .user-bar-desktop .ub-main .ub-chevron { width:16px;flex:none; }
+  .user-bar .ub-compact { padding-inline:7px; }
+  .ub-compact .ub-nr-row { gap:4px; }
+}
+.ub-compact .ub-voice-heading { display:flex;align-items:center;gap:6px; }
+.ub-compact .ub-voice-details { flex:1;min-width:0; }
+.ub-compact .ub-voice-info, .ub-compact .ub-voice-channel, .ub-compact .ub-nr-row { padding:0; }
+.ub-compact .ub-voice-info { flex-wrap:wrap;gap:0 7px; }
+.ub-compact .ub-voice-label { overflow-wrap:anywhere; }
+.ub-compact .ub-ping-tooltip { margin:0;font-weight:500; }
+.ub-compact .ub-end { flex:none;width:40px;height:32px;padding:0; }
+.ub-compact .ub-end svg { flex:none;width:40px;height:40px; }
+.ub-compact .ub-end:hover { background:transparent !important;filter:brightness(1.2); }
+.ub-compact .ub-voice-btns { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:0; }
+.ub-compact .ub-voice-btns .ub-ctrl {
+  width:100%;height:30px;border:1px solid transparent;border-radius:9px;
+  background:transparent;color:var(--t2);
+}
+.ub-compact .ub-voice-btns .ub-ctrl:hover { background:var(--bg-h);color:var(--t0); }
+.ub-compact .ub-voice-btns .ub-ctrl:is([aria-pressed="true"],[aria-expanded="true"]) {
+  background:var(--primary-s);color:var(--primary);border-color:var(--primary);
+}
+
 
 .ub-main { display:flex;align-items:center;gap:8px;padding:8px 10px; }
 .ub-user-wrap { position:relative;flex:1;min-width:0; }
@@ -2841,6 +2873,19 @@ dialog.desktop-update {
 .camera-control[aria-hidden="true"] { visibility:hidden; }
 .camera-control button:disabled,.camera-picker:has(select:disabled) { opacity:.55;pointer-events:none; }
 .camera-picker { position:relative; }
+/* The focus frame fills the room. Anchor the selector to the visible feed. */
+.camera-surface { display:contents;border-radius:inherit; }
+.voice-camera-focus > .voice-participant .camera-surface:has(.camera-options) {
+  display:block;position:relative;max-width:100%;
+}
+.voice-camera-frame .camera-options {
+  position:absolute;right:8px;bottom:8px;opacity:0;pointer-events:none;
+  transition:opacity .15s;
+}
+.voice-camera-frame:has(.voice-participant-overlay) .camera-options { right:26px; }
+.voice-camera-frame:hover .camera-options, .voice-camera-frame .camera-options:focus-within {
+  opacity:1;pointer-events:auto;
+}
 .camera-picker:focus-within { outline:2px solid var(--primary); }
 .camera-picker select { position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer; }
 .voice-room-grid:not(.crowded):has(.call-camera) { align-content:safe center;align-items:center; }
@@ -3100,7 +3145,8 @@ dialog.desktop-update {
 .screen-share-panel.native .screen-share-panel-label,
 .screen-share-panel.native .ss-stats { pointer-events:auto; }
 .screen-share-panel-overlay { position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,0.4),transparent 40%);opacity:0;transition:opacity .2s;pointer-events:none; }
-.screen-share-panel:hover .screen-share-panel-overlay { opacity:1; }
+.screen-share-panel:hover .screen-share-panel-overlay, .screen-share-panel-overlay:focus-within { opacity:1; }
+.voice-ctx-menu:has(.adp-section) { max-height:calc(100dvh - 16px);overflow-y:auto; }
 /* Stream overlay - Steam-style: high contrast, mono, never intercepts a click on the video. */
 .ss-stats { position:absolute;z-index:12;display:flex;flex-direction:column;gap:1px;padding:3px 6px;border-radius:4px;background:rgba(0,0,0,0.55);font-family:var(--f-m);font-size:13px;line-height:1.35;color:var(--green);text-shadow:0 1px 2px rgba(0,0,0,0.9);pointer-events:none;white-space:nowrap; }
 .ss-stats-tl { top:8px;left:8px; }
@@ -3766,7 +3812,17 @@ dialog.desktop-update {
 .sp-source-name { font-size:13px;color:var(--t1);text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px; }
 
 /* Footer — audio toggle */
-.sp-footer { padding:12px 20px;border-top:1px solid var(--b1); }
+.sp-footer { padding:12px 20px;border-top:1px solid var(--b1);max-height:50vh;overflow-y:auto; }
+.sp-footer .adp-section { display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:0; }
+.sp-footer .adp-section:not(:last-child) { margin-bottom:12px; }
+.sp-footer .adp-label { margin:0 auto 0 0;text-transform:none;letter-spacing:normal;font-size:14px;font-weight:500;color:var(--t1); }
+.sp-footer .adp-submenu-item {
+  width:auto;border:1px solid var(--b1);border-radius:8px;color:var(--t1);
+  background:var(--bg-3);font-variant-numeric:tabular-nums;
+}
+.sp-footer .adp-submenu-item:hover { background:var(--bg-4); }
+.sp-footer .adp-submenu-item.selected { color:var(--primary);background:var(--primary-s);border-color:var(--primary); }
+.sp-footer .adp-submenu-check { display:none; }
 .sp-audio-toggle { display:flex;align-items:center;justify-content:space-between;cursor:pointer;user-select:none; }
 .sp-audio-label { display:flex;align-items:center;gap:8px;font-size:14px;color:var(--t1); }
 
