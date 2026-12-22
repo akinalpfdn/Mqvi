@@ -219,8 +219,8 @@ function UserBar({
           />
 
           <div className="ub-voice-btns">
-            <CameraControl variant="userBar" showOptions={!compact} />
-            <ScreenShareControl variant="userBar" showOptions={!compact} onToggleScreenShare={onToggleScreenShare} tourId="voice-share" />
+            <CameraControl variant="userBar" options={compact ? "context" : "arrow"} />
+            <ScreenShareControl variant="userBar" options={compact ? "context" : "arrow"} onToggleScreenShare={onToggleScreenShare} tourId="voice-share" />
             <SoundboardControl variant="userBar" tourId="voice-soundboard" />
             {!compact && disconnect}
           </div>

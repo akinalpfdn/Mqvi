@@ -5,6 +5,9 @@
 
 export type VoiceControlVariant = "userBar" | "room";
 
+/** Desktop uses the main button's context menu. Phones have a separate more menu. */
+export type MediaOptions = "arrow" | "context" | "none";
+
 type VoiceControlClasses = {
   group: string;
   button: string;

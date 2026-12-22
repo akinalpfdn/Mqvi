@@ -5,19 +5,19 @@ import { useContextMenu } from "../../../hooks/useContextMenu";
 import ContextMenu from "../../shared/ContextMenu";
 import CameraPicker from "./CameraPicker";
 import MediaToggleIcon from "./MediaToggleIcon";
-import { VOICE_CONTROL_CLASSES, controlClass, type VoiceControlVariant } from "./voiceControlClasses";
+import { VOICE_CONTROL_CLASSES, controlClass, type MediaOptions, type VoiceControlVariant } from "./voiceControlClasses";
 
 type CameraControlProps = {
   variant: VoiceControlVariant;
-  showOptions?: boolean;
+  options?: MediaOptions;
 };
 
-export default function CameraControl({ variant, showOptions = true }: CameraControlProps) {
+export default function CameraControl({ variant, options = "arrow" }: CameraControlProps) {
   const { t } = useTranslation("common");
   const { controls, denied } = useRoomCameraStore();
 
   const { menuState, openMenu, closeMenu } = useContextMenu();
-  const compact = variant === "userBar" && !showOptions;
+  const contextMenu = options === "context";
   const classes = VOICE_CONTROL_CLASSES[variant];
   const disabled = !controls || controls.busy;
   const on = controls?.on ?? false;
@@ -37,13 +37,14 @@ export default function CameraControl({ variant, showOptions = true }: CameraCon
   return (
     <div className={classes.group + " camera-control"} aria-hidden={denied}>
       <button type="button" className={controlClass(classes.button, classes.off, !on)}
-        onContextMenu={compact ? chooseCamera : undefined}
+        aria-expanded={contextMenu && variant === "room" ? menuState.isOpen : undefined}
+        onContextMenu={contextMenu ? chooseCamera : undefined}
         disabled={disabled} onClick={controls?.toggle}
         title={t("toggleCamera")} aria-label={t("toggleCamera")} aria-pressed={on}>
         <MediaToggleIcon kind="camera" off={!on} />
       </button>
-      {compact && menuState.isOpen && <ContextMenu state={menuState} onClose={closeMenu} />}
-      {showOptions && !isCapacitor() && (
+      {contextMenu && menuState.isOpen && <ContextMenu state={menuState} onClose={closeMenu} />}
+      {options === "arrow" && !isCapacitor() && (
         <CameraPicker className={classes.chevron} />
       )}
     </div>

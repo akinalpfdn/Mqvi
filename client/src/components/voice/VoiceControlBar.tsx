@@ -48,7 +48,9 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
   const [barEl, setBarEl] = useState<HTMLDivElement | null>(null);
   const [hasOpenPopup, setHasOpenPopup] = useState(false);
   const call = useContext(DirectCallContext);
-  const nativeCall = !!call && isCapacitor();
+  const native = isCapacitor();
+  const nativeCall = !!call && native;
+  const mediaOptions = isMobile ? "none" : native ? "arrow" : "context";
   const channel = useVoiceStore((s) => s.currentVoiceChannelId);
   const unread = useVoiceUnread(channel);
   const isVisible = useIdleVisibility(floats, isHovered || hasOpenPopup, IDLE_FADE_MS, unread);
@@ -78,11 +80,11 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
-      <div className="vcb-inner p2p-controls">
+      <div className="vcb-inner p2p-controls" data-desktop={!isMobile && !native || undefined}>
         <MicControl variant="room" locked={serverMuted} onToggleMute={toggleMute} showOptions={!isMobile} />
         <DeafenControl variant="room" locked={serverDeafened} onToggleDeafen={toggleDeafen} showOptions={!isMobile} />
-        <CameraControl variant="room" showOptions={!isMobile} />
-        {!nativeCall && <ScreenShareControl variant="room" onToggleScreenShare={toggleScreenShare} showOptions={!isMobile} />}
+        <CameraControl variant="room" options={mediaOptions} />
+        {!nativeCall && <ScreenShareControl variant="room" onToggleScreenShare={toggleScreenShare} options={mediaOptions} />}
         {call && <DirectChatControl />}
         {!isMobile && <SoundboardControl variant="room" />}
         {chat && <ChatControl variant="room" unread={unread} isOpen={chat.isOpen} onToggle={chat.onToggle} />}

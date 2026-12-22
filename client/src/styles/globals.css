@@ -640,7 +640,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .ub-compact .ub-voice-label { overflow-wrap:anywhere; }
 .ub-compact .ub-ping-tooltip { margin:0;font-weight:500; }
 .ub-compact .ub-end { flex:none;width:40px;height:32px;padding:0; }
-.ub-compact .ub-end svg { flex:none;width:40px;height:40px; }
+.ub-compact .ub-end svg { flex:none;width:28px;height:28px; }
 .ub-compact .ub-end:hover { background:transparent !important;filter:brightness(1.2); }
 .ub-compact .ub-voice-btns { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:0; }
 .ub-compact .ub-voice-btns .ub-ctrl {
@@ -2858,6 +2858,22 @@ dialog.desktop-update {
 .vcb-chevron { width:20px;height:44px;padding:0;border:none;border-radius:6px;background:transparent;color:var(--t2);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .1s,color .1s; }
 .vcb-chevron:hover { background:var(--bg-h);color:var(--t0); }
 .vcb-chevron.active { color:var(--primary); }
+/* Join the audio toggle and device selector visually, with separate hit areas. */
+.vcb-inner[data-desktop] .vcb-group:has(> .vcb-chevron) {
+  gap:0;border-radius:999px;background:var(--bg-4);
+}
+.vcb-inner[data-desktop] .vcb-group:has(> .vcb-chevron):has(> .active[aria-pressed="true"]) {
+  background:var(--red-s);
+}
+.vcb-inner[data-desktop] .p2p-ctrl-btn:has(+ .vcb-chevron) {
+  width:40px;padding-left:8px;border-radius:999px 0 0 999px;background:transparent;transform:none;
+}
+.vcb-inner[data-desktop] .vcb-chevron {
+  width:24px;padding-right:6px;border-radius:0 999px 999px 0;
+}
+.vcb-inner[data-desktop] .p2p-ctrl-btn:has(+ .vcb-chevron):hover,
+.vcb-inner[data-desktop] .vcb-chevron:hover { background:var(--b2); }
+.vcb-inner[data-desktop] .end-call svg { width:34px;height:34px; }
 .p2p-ctrl-btn.vcb-on { background:var(--primary-s);color:var(--primary); }
 .voice-room-grid { flex:1;display:flex;flex-wrap:wrap;gap:16px;padding:24px;align-content:center;justify-content:center;overflow-y:auto; }
 /* Past eight people: five columns and four rows fill the room, the rest scroll; tiles shrink to their cell.
