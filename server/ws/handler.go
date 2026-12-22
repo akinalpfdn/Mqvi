@@ -350,6 +350,11 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if !h.hub.beginUpgrade() {
+		http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	defer h.hub.sockets.Done()
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("[ws] upgrade failed for user %s: %v", claims.UserID, err)
@@ -374,6 +379,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client := &Client{
+		delivery:      deliveryProbe{platform: deliveryPlatform(r.URL.Query().Get("ws_timing"))},
 		hub:           h.hub,
 		conn:          conn,
 		userID:        claims.UserID,
@@ -386,8 +392,8 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 		voiceApp:      voiceAppFor(r.URL.Query(), instanceID),
 		nativeMedia:   r.URL.Query().Get("native_media") == "1",
 		nativeDevices: h.nativeDevices,
-		send:          make(chan []byte, sendBufferSize),
-		events:        make(chan Event, eventQueueSize),
+		send:          make(chan queuedFrame, sendBufferSize),
+		events:        make(chan queuedEvent, eventQueueSize),
 		done:          make(chan struct{}),
 		prefStatus:    prefStatus,
 		eventLimiter:  ratelimit.NewTokenBucket(eventBurst, eventRefillPerSec),
@@ -525,8 +531,8 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 
 	// Start pumps — WritePump + eventPump in goroutines, ReadPump blocks until disconnect.
 	// eventPump drains the ordered inbound queue; both exit when done is closed on unregister.
-	go client.WritePump()
-	go client.eventPump()
+	h.hub.sockets.Go(client.WritePump)
+	h.hub.sockets.Go(client.eventPump)
 	client.ReadPump()
 }
 

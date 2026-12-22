@@ -47,7 +47,9 @@ function GuideSpotlight() {
   // Android back ends the tour first, even past a drawer or settings opened during it.
   useBackHandler(close, !!tour, BackPriority.Overlay);
 
-  const explain = tour?.explain;
+  const explain = useMemo(() => phone
+    ? tour?.explain?.filter((stop) => stop !== "voice-camera")
+    : tour?.explain, [phone, tour]);
   useEffect(() => {
     setExplainAt(tour && tour.stages.length === 0 && tour.explain?.length ? 0 : null);
   }, [tour]);
@@ -145,6 +147,13 @@ function GuideSpotlight() {
   const hole = { top: rect.top - PAD, left: rect.left - PAD, width: rect.width + PAD * 2, height: rect.height + PAD * 2 };
   const caption = captionPosition(hole, window.innerWidth, window.innerHeight);
   const target = shown.stage.target;
+  const variant = shown.element.dataset.tourCaption;
+  const captions = [
+    ...(phone ? [`spotlight.phone.${target}`] : []),
+    ...(variant ? [`spotlight.stage.${variant}`] : []),
+    `spotlight.${tour.scope}.${target}`,
+    `spotlight.stage.${target}`,
+  ];
   const introducing = explainAt !== null && explain?.[explainAt] === target;
   const isLast = !!explain && explainAt === explain.length - 1;
 
@@ -156,7 +165,7 @@ function GuideSpotlight() {
       <div className="guide-spot-dim" style={{ top: hole.top, left: hole.left + hole.width, right: 0, height: hole.height }} onPointerDown={close} />
       <div className="guide-spot-ring" style={hole} />
       <div className={`guide-spot-caption${introducing ? " interactive" : ""}`} style={caption}>
-        <div>{t([...(phone ? [`spotlight.phone.${target}`] : []), `spotlight.${tour.scope}.${target}`, `spotlight.stage.${target}`])}</div>
+        <div>{t(captions)}</div>
         {introducing && explain && explainAt !== null && (
           <div className="guide-spot-actions">
             <span className="guide-spot-count">

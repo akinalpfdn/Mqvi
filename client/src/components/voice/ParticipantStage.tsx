@@ -1,3 +1,5 @@
+import { placeMedia, useMediaDrag } from "./useMediaDrag";
+import { useSplitDirection } from "./useSplitDirection";
 import { useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { PrivateViewContext } from "./privateView";
 import { useTranslation } from "react-i18next";
@@ -25,26 +27,21 @@ export default function ParticipantStage({ count, cameraPair, focused, watching,
   const grid = useRef<HTMLDivElement>(null);
   const privateView = useContext(PrivateViewContext);
   const [split, setSplit] = useState<Split>({ pair: cameraPair });
-  const [tall, setTall] = useState(false);
   if (split.pair !== cameraPair) setSplit({ pair: cameraPair });
 
   const pairVisible = !!cameraPair && !focused && !watching;
-  const direction = split.direction ?? (tall ? "vertical" : "horizontal");
+  const direction = useSplitDirection(grid, pairVisible, split.direction);
   const vertical = direction === "vertical";
+  const drag = useMediaDrag(pairVisible ? cameraPair : undefined, "pair", (from, to, zone) => {
+    const first = !!(from.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const placement = placeMedia(zone, first, split.reversed);
+    setSplit({ ...split, ...placement, fraction: placement.direction && placement.direction !== direction
+      ? undefined : split.fraction });
+  });
 
   useLayoutEffect(() => {
     if (focused && grid.current) grid.current.scrollTop = 0;
   }, [focused]);
-
-  useLayoutEffect(() => {
-    const el = grid.current;
-    if (!el || !pairVisible || split.direction) return;
-    const measure = () => setTall(el.clientWidth < el.clientHeight * 0.8);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [pairVisible, split.direction]);
 
   function resize(delta: number) {
     // Mixed orientations can start far from 50/50. Pick up the actual divider position.
@@ -67,7 +64,7 @@ export default function ParticipantStage({ count, cameraPair, focused, watching,
   };
 
   return (
-    <div ref={grid} className={className} data-count={!focused && !watching && !privateView ? count : undefined}
+    <div ref={grid} {...drag} className={className} data-count={!focused && !watching && !privateView ? count : undefined}
       data-private={privateView?.preview ? true : undefined}
       data-split={pairVisible ? direction : undefined} data-reversed={pairVisible && split.reversed || undefined}
       data-resized={pairVisible && split.fraction !== undefined || undefined} style={style}>

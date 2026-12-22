@@ -51,7 +51,7 @@ func (l *presenceLog) next(t *testing.T) announced {
 // connect registers a connection the way the handler does, with the pref_status read from the DB.
 func connect(t *testing.T, h *Hub, l *presenceLog, pref string) *Client {
 	t.Helper()
-	c := &Client{hub: h, userID: "u1", prefStatus: pref, send: make(chan []byte, 8), done: make(chan struct{})}
+	c := &Client{hub: h, userID: "u1", prefStatus: pref, send: make(chan queuedFrame, 8), done: make(chan struct{})}
 	first := len(h.clients["u1"]) == 0
 	if !h.addClient(c) {
 		t.Fatal("connection refused")
@@ -155,7 +155,7 @@ func TestPresence_ALaterDeviceJoinsUnderThePickedStatus(t *testing.T) {
 	l.next(t)
 
 	// Its handshake read pref_status before the pick reached the database.
-	if !h.addClient(&Client{hub: h, userID: "u1", prefStatus: "online", send: make(chan []byte, 8), done: make(chan struct{})}) {
+	if !h.addClient(&Client{hub: h, userID: "u1", prefStatus: "online", send: make(chan queuedFrame, 8), done: make(chan struct{})}) {
 		t.Fatal("connection refused")
 	}
 

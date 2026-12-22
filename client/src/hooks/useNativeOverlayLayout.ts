@@ -26,6 +26,22 @@ function rectOf(element: HTMLElement | null): Rect {
   return { x: box.left, y: box.top, width: box.width, height: box.height };
 }
 
+// Native views do not inherit the page's scroll clipping. Intersect only the
+// mask, leaving the video bounds intact. A fixed cinema panel escapes the stage.
+function visibleClip(element: HTMLElement | null): Rect {
+  if (!element) return null;
+  const clip = rectOf(element);
+  if (!clip || element.classList.contains("cinema")) return clip;
+  const stage = element.closest<HTMLElement>(".share-camera-stage[data-split]");
+  if (!stage) return clip;
+  const bounds = stage.getBoundingClientRect();
+  const x = Math.max(clip.x, bounds.left);
+  const y = Math.max(clip.y, bounds.top);
+  const width = Math.min(clip.x + clip.width, bounds.right) - x;
+  const height = Math.min(clip.y + clip.height, bounds.bottom) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
 function same(a: Rect, b: Rect): boolean {
   if (a === null || b === null) return a === b;
   return (
@@ -143,6 +159,48 @@ function sameRects(a: readonly Rect[], b: readonly Rect[]): boolean {
   return a.length === b.length && a.every((hole, i) => same(hole, b[i]));
 }
 
+// Even-odd native masks fill overlapping holes back in. Subtract existing
+// holes instead of merging a thin border and a label into a large blank box.
+type Hole = NonNullable<Rect>;
+function subtractHole(r: Hole, cut: Hole): Hole[] {
+  if (!overlaps(r, cut)) return [r];
+  const top = Math.max(r.y, cut.y);
+  const bottom = Math.min(r.y + r.height, cut.y + cut.height);
+  const right = cut.x + cut.width;
+  return [
+    { ...r, height: top - r.y },
+    { ...r, y: bottom, height: r.y + r.height - bottom },
+    { x: r.x, y: top, width: cut.x - r.x, height: bottom - top },
+    { x: right, y: top, width: r.x + r.width - right, height: bottom - top },
+  ].filter((piece) => piece.width > 0 && piece.height > 0);
+}
+
+// The label and outline must pass pointer events through to the drop target.
+// Track them directly at frame speed, independently of the slower hit tests.
+function withDragFeedback(base: Hole[], clip: Rect, rects: Rect[], label: HTMLElement | undefined) {
+  if (!label || !clip) return base;
+  const holes = [...base];
+  const add = (r: Hole) => {
+    if (!overlaps(clip, r) || !rects.some((box) => box && overlaps(box, r))) return;
+    let parts = [r];
+    for (const hole of holes) parts = parts.flatMap((part) => subtractHole(part, hole));
+    holes.push(...parts);
+  };
+  const tag = rectOf(label);
+  if (tag) add(tag);
+  const outline = document.querySelector<HTMLElement>("[data-media-drop] > .media-drop-outline");
+  if (!outline) return holes;
+  const { left, top, right, bottom, width, height } = outline.getBoundingClientRect();
+  const edge = Math.min(parseFloat(getComputedStyle(outline).borderTopWidth), width / 2, height / 2);
+  if (edge > 0) {
+    add({ x: left, y: top, width, height: edge });
+    add({ x: left, y: bottom - edge, width, height: edge });
+    add({ x: left, y: top, width: edge, height });
+    add({ x: right - edge, y: top, width: edge, height });
+  }
+  return holes;
+}
+
 /** Geometry filter before a grid of hit tests. Ignore the feeds and their ancestors;
  * other elements may cover them, including portals and children of pass-through containers.
  * Only evaluated after invalidation, never on every idle tick.
@@ -246,11 +304,12 @@ export function useNativeOverlayLayout(options: {
     };
     indexPositioned(document.body);
     let wasMovingOverVideo = false;
-    let holes: NonNullable<Rect>[] = [];
+    const dragLabels = document.getElementsByClassName("media-drag-label");
+    let staticHoles: NonNullable<Rect>[] = [];
     let lastHoles: NonNullable<Rect>[] = [];
 
     const publishIfChanged = (now: number) => {
-      const clip = rectOf(clipEl);
+      const clip = visibleClip(clipEl);
       const rects = elements.map(rectOf);
       const layoutChanged = !same(clip, lastClip) || !sameRects(rects, lastRects);
       const movingOverVideo = [...moving.keys()].some((element) => {
@@ -270,8 +329,10 @@ export function useNativeOverlayLayout(options: {
         for (const element of candidates) {
           if (!observedOverlays.has(element)) { resize.observe(element); observedOverlays.add(element); }
         }
-        holes = candidates.size ? coverings(rects, clip, elements) : [];
+        staticHoles = candidates.size ? coverings(rects, clip, elements) : [];
       }
+      const label = dragLabels[0];
+      const holes = withDragFeedback(staticHoles, clip, rects, label instanceof HTMLElement ? label : undefined);
       if (!first && !layoutChanged && sameRects(holes, lastHoles)) return;
       first = false;
       lastHoles = holes;

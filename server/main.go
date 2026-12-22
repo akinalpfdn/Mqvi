@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -153,9 +154,9 @@ func main() {
 
 	go hub.Run()
 
-	sweepCtx, stopCallSweep := context.WithCancel(context.Background())
-	callSweepDone := make(chan struct{})
-	go func() { defer close(callSweepDone); svcs.P2PCall.RunCallRoomSweep(sweepCtx) }()
+	workerCtx, stopWorkers := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
+	workers.Go(func() { svcs.P2PCall.RunCallRoomSweep(workerCtx) })
 
 	// Voice orphan cleanup — periodic sweep for stale voice states (30s interval)
 	svcs.Voice.StartOrphanCleanup()
@@ -171,6 +172,10 @@ func main() {
 
 	// 10c. App log service — async writer + auto-purge (30 days)
 	svcs.AppLog.Start()
+	diagnosticCtx, stopDiagnostics := context.WithCancel(context.Background())
+	var diagnostics sync.WaitGroup
+	diagnostics.Go(func() { hub.RunConnectionLogs(diagnosticCtx) })
+	diagnostics.Go(func() { hub.RunStallReports(diagnosticCtx, repos.AppLog) })
 
 	// 10d. Cleanup worker — daily soft-delete TTL processing, orphan walk, retry queue
 	svcs.Cleanup.Start()
@@ -304,15 +309,14 @@ func main() {
 	<-done
 	log.Println("[main] shutting down...")
 
-	stopCallSweep()
-	<-callSweepDone
+	stopWorkers()
+	workers.Wait()
 	svcs.Cleanup.Stop()
 	svcs.Voice.Stop()
 	geoUpdater.Stop()
 	if err := geoReader.Close(); err != nil {
 		log.Printf("[main] geoip close: %v", err)
 	}
-	svcs.AppLog.Stop()
 	metricsCollector.Stop()
 	fileLimiter.Stop()
 	hub.Shutdown()
@@ -323,8 +327,14 @@ func main() {
 	if err := stopReadiness(ctx); err != nil {
 		log.Printf("[main] readiness server shutdown: %v", err)
 	}
-	if err := srv.Shutdown(ctx); err != nil {
-		log.Fatalf("[main] forced shutdown: %v", err)
+	shutdownErr := srv.Shutdown(ctx)
+	// The final connection records still feed AppLog. Keep both sinks alive
+	// through the shutdown broadcasts, even when HTTP drain times out.
+	stopDiagnostics()
+	diagnostics.Wait()
+	svcs.AppLog.Stop()
+	if shutdownErr != nil {
+		log.Fatalf("[main] forced shutdown: %v", shutdownErr)
 	}
 
 	log.Println("[main] server stopped gracefully")

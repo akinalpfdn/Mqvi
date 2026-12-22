@@ -8,6 +8,32 @@ afterEach(() => {
   ResizeObserverStub.reset();
 });
 
+it("clips scrolled media to the stage without resizing the native video or clipping cinema", () => {
+  vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+  let frame!: FrameRequestCallback;
+  vi.stubGlobal("requestAnimationFrame", (next: FrameRequestCallback) => { frame = next; return 1; });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const stage = document.createElement("div");
+  stage.className = "share-camera-stage";
+  stage.dataset.split = "horizontal";
+  stage.getBoundingClientRect = () => new DOMRect(10, 20, 320, 410);
+  const clipEl = document.createElement("div");
+  stage.append(clipEl);
+  clipEl.getBoundingClientRect = () => new DOMRect(-50, 30, 520, 600);
+  const boxes = [{ key: "peer", el: clipEl }];
+  const publish = vi.fn();
+  const { unmount } = renderHook(() => useNativeOverlayLayout({ active: true, clipEl, boxes, publish, hide: vi.fn() }));
+  frame(1000);
+  const full = { x: -50, y: 30, width: 520, height: 600 };
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    clip: { x: 10, y: 30, width: 320, height: 400 }, rects: { peer: full },
+  });
+  clipEl.classList.add("cinema");
+  frame(1300);
+  expect(publish.mock.lastCall?.[0].clip).toEqual(full);
+  unmount();
+});
+
 it("restores the same two native boxes after keyboard and visibility changes and releases them on exit", () => {
   const viewport = new EventTarget();
   vi.stubGlobal("visualViewport", viewport);

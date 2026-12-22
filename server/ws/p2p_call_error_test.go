@@ -18,13 +18,14 @@ func TestP2PCallInitiate_ReportsARefusalOnTheDiallingConnection(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h := &Hub{unregister: make(chan *Client, 1)}
 			h.onP2PCallInitiate = func(_, _, _, _ string, _ P2PCallInitiateData) string { return c.reason }
-			cl := &Client{hub: h, userID: "u1", send: make(chan []byte, 1), done: make(chan struct{})}
+			cl := &Client{hub: h, userID: "u1", send: make(chan queuedFrame, 1), done: make(chan struct{})}
 			defer close(cl.done)
 
 			cl.handleP2PCallInitiate(Event{Op: OpP2PCallInitiate, Data: P2PCallInitiateData{ReceiverID: "r1", CallType: "voice"}})
 
 			select {
-			case raw := <-cl.send:
+			case frame := <-cl.send:
+				raw := frame.data
 				if c.reason == "" {
 					t.Fatalf("a call that started sent %s", raw)
 				}

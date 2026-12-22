@@ -146,6 +146,10 @@ function VoiceStateManager() {
   const sharePublishedAtRef = useRef<number | null>(null);
   /** Which run of the screen-share audio effect owns the capture process — see that effect. */
   const audioRunRef = useRef(0);
+  const discardedShares = useRef(new WeakSet<LocalTrackPublication>());
+  const screenShareQuality = useVoiceStore((s) => s.screenShareQuality);
+  const requestedQuality = useRef(screenShareQuality);
+  const pendingStart = useRef<AbortSignal | null>(null);
 
   // Sync isStreaming -> LiveKit screen share video (Electron/browser: getDisplayMedia). The phone's
   // share is native and runs in PhoneScreenShareSync. Share audio is its own effect below — on Electron it
@@ -155,19 +159,48 @@ function VoiceStateManager() {
    * ends it (the "stop sharing" overlay, the captured window closing): LiveKit doesn't auto-unpublish
    * on track end.
    */
-  const publishBrowserShare = useCallback(async (isCancelled: () => boolean) => {
+  const publishBrowserShare = useCallback(async (isCancelled: () => boolean, start?: AbortSignal) => {
     const quality = useVoiceStore.getState().screenShareQuality;
-    await localParticipant.setScreenShareEnabled(
-      true,
-      {
-        // Electron takes share audio from the native capture instead: getDisplayMedia's
-        // loopback would carry our own voice chat back into the stream.
-        audio: isElectron() ? false : useVoiceStore.getState().screenShareAudio,
-        resolution: browserShareResolution(quality),
-        contentHint: "motion",
-      },
-      browserSharePublishOptions(quality)
-    );
+    const capture = {
+      audio: !isElectron() && useVoiceStore.getState().screenShareAudio,
+      resolution: browserShareResolution(quality),
+      contentHint: "motion" as const,
+    };
+    if (isElectron() && start) {
+      // Electron opens the source/quality picker inside getDisplayMedia. Wait for
+      // that choice before publishing, without reopening the picker or sharing audio.
+      if (localParticipant.isScreenShareEnabled) return;
+      const [video] = await localParticipant.createScreenTracks(capture);
+      if (isCancelled()) return video.stop();
+      const stopPending = () => video.stop();
+      start.addEventListener("abort", stopPending);
+      try {
+        let applied = quality;
+        while (!isCancelled() && applied !== useVoiceStore.getState().screenShareQuality) {
+          applied = useVoiceStore.getState().screenShareQuality;
+          const { width, height, frameRate } = browserShareResolution(applied);
+          await video.mediaStreamTrack.applyConstraints({ width: { ideal: width }, height: { ideal: height }, frameRate });
+        }
+        if (isCancelled()) return;
+        const publication = await localParticipant.publishTrack(video, browserSharePublishOptions(applied));
+        if (isCancelled()) {
+          discardedShares.current.add(publication);
+          await localParticipant.unpublishTrack(video);
+          return;
+        }
+        // Reconcile from the actual encoding, even when this choice was
+        // superseded while waiting for the publication.
+        pendingStart.current = null;
+        requestedQuality.current = applied;
+      } catch (error) {
+        if (!start.aborted) video.stop();
+        throw error;
+      } finally {
+        start.removeEventListener("abort", stopPending);
+      }
+    } else {
+      await localParticipant.setScreenShareEnabled(true, capture, browserSharePublishOptions(quality));
+    }
     if (isCancelled()) return;
 
     sharePublishedAtRef.current = Date.now();
@@ -192,14 +225,16 @@ function VoiceStateManager() {
     })
   );
 
-  const screenShareQuality = useVoiceStore((s) => s.screenShareQuality);
-  const appliedShareQualityRef = useRef(screenShareQuality);
-  useEffect(() => {
-    if (appliedShareQualityRef.current === screenShareQuality) return;
-    appliedShareQualityRef.current = screenShareQuality;
+  const syncShareQuality = useCallback(() => {
     // Electron only: a browser re-opens its source picker on any restart, so on the web the quality
     // picker is locked while sharing instead.
     if (!isElectron()) return;
+    const { screenShareQuality: latest, isNativeCapturing } = useVoiceStore.getState();
+    if (requestedQuality.current === latest) return;
+    requestedQuality.current = latest;
+    // The picker can hand this choice to a helper. Remember it for that
+    // engine too, but let the first browser publication finish on its own.
+    if (pendingStart.current && !isNativeCapturing) return;
     void shareRestarts.request(() =>
       restartShareAtQuality({
         state: () => useVoiceStore.getState(),
@@ -233,18 +268,25 @@ function VoiceStateManager() {
         },
       })
     );
-  }, [screenShareQuality, localParticipant, publishBrowserShare, shareRestarts]);
+  }, [localParticipant, publishBrowserShare, shareRestarts]);
+
+  useEffect(syncShareQuality, [screenShareQuality, syncShareQuality]);
 
   useEffect(() => {
     if (!initialSyncDone.current || isCapacitor()) return;
 
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
 
     async function toggleScreenShare() {
-      if (cancelled) return;
-
       if (isStreaming) {
-        await publishBrowserShare(() => cancelled);
+        pendingStart.current = signal;
+        try {
+          await publishBrowserShare(() => signal.aborted, signal);
+        } finally {
+          if (pendingStart.current === signal) pendingStart.current = null;
+        }
+        if (!signal.aborted && useVoiceStore.getState().isStreaming) syncShareQuality();
       } else {
         sharePublishedAtRef.current = null;
         await localParticipant.setScreenShareEnabled(false);
@@ -252,7 +294,7 @@ function VoiceStateManager() {
     }
 
     toggleScreenShare().catch((err: unknown) => {
-      if (cancelled) return;
+      if (signal.aborted) return;
       // A helper engine takes the share by deliberately cancelling getDisplayMedia — that
       // rejection is expected, not a failure.
       if (!useVoiceStore.getState().isNativeCapturing) {
@@ -273,8 +315,11 @@ function VoiceStateManager() {
       }
     });
 
-    return () => { cancelled = true; };
-  }, [isStreaming, screenShareAudio, localParticipant, publishBrowserShare]);
+    return () => {
+      controller.abort();
+      if (pendingStart.current === signal) pendingStart.current = null;
+    };
+  }, [isStreaming, localParticipant, publishBrowserShare, syncShareQuality]);
 
   // Mirror local streaming state to the server on every change, whatever the
   // trigger (button, OS "stop sharing", window/game close, track drop). Other
@@ -838,6 +883,7 @@ function VoiceStateManager() {
   useEffect(() => {
     function handleLocalTrackUnpublished(pub: LocalTrackPublication) {
       if (pub.source !== Track.Source.ScreenShare) return;
+      if (discardedShares.current.has(pub)) return;
       if (shareRestartingRef.current) return; // a quality restart, not the share ending
       const { isStreaming: streaming } = useVoiceStore.getState();
       if (streaming) {

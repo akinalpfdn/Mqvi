@@ -223,8 +223,12 @@ type Hub struct {
 
 	mu sync.RWMutex
 
-	register   chan *Client
-	unregister chan *Client
+	draining bool // protected by mu, closes admission before waiting for upgraded sockets
+	sockets  sync.WaitGroup
+
+	register       chan *Client
+	unregister     chan *Client
+	connectionLogs chan connectionLog
 
 	// seq: monotonic counter for outbound event ordering
 	seq atomic.Int64
@@ -254,6 +258,7 @@ type Hub struct {
 	// rather than in the handler, because one of them is decided by the hub and splitting the tally
 	// would mean two independent flush clocks reporting halves of the same story.
 	refusals refusalCounter
+	stalls   stallStats
 
 	// Presence callbacks — set in main.go.
 	// Called in separate goroutines to avoid deadlock (callback may call Broadcast
@@ -303,6 +308,7 @@ func NewHub() *Hub {
 		serverClients:  make(map[string]map[*Client]bool),
 		register:       make(chan *Client),
 		unregister:     make(chan *Client),
+		connectionLogs: make(chan connectionLog, 256),
 		userInfos:      make(map[string]cachedUserInfo),
 		invisibleUsers: make(map[string]bool),
 		manualStatus:   make(map[string]string),
@@ -335,7 +341,7 @@ func (h *Hub) Run() {
 		select {
 		case client := <-h.register:
 			if !h.addClient(client) {
-				// Over the cap. Closing the socket makes ReadPump exit, which unregisters — and
+				// Over the cap or draining. Closing the socket makes ReadPump exit, which unregisters — and
 				// removeClient ignores a client it never held.
 				client.markClosed()
 				_ = client.conn.Close()
@@ -350,10 +356,14 @@ func (h *Hub) Run() {
 // addClient registers a new client. Fires OnUserFirstConnect for the user's
 // first connection. For subsequent connections, recomputes aggregate status.
 //
-// Returns false when the user is already at the connection cap, leaving the client unregistered —
+// Returns false during shutdown or at the connection cap, leaving the client unregistered —
 // the caller closes it.
 func (h *Hub) addClient(client *Client) bool {
 	h.mu.Lock()
+	if h.draining {
+		h.mu.Unlock()
+		return false
+	}
 
 	// The cap, enforced where it cannot be raced. The handler checks it too, but that check reads
 	// the count and lets go, and the count does not rise until this function runs — an upgrade,
@@ -404,9 +414,9 @@ func (h *Hub) addClient(client *Client) bool {
 		manual = h.manualStatusLocked(client.userID)
 	}
 
-	log.Printf("[ws] client connected: user=%s status=%s (total connections for user: %d)",
-		client.userID, client.status, len(h.clients[client.userID]))
-
+	// Enqueue before unlocking so shutdown cannot finish ahead of this
+	// registration. Only the independent consumer touches the sinks.
+	h.queueConnectionLog(connectionLog{connected: true, userID: client.userID, status: client.status, connections: len(h.clients[client.userID])})
 	h.mu.Unlock()
 
 	// Callbacks run outside lock in separate goroutines to prevent deadlock
@@ -428,7 +438,7 @@ func (h *Hub) removeClient(client *Client) {
 	h.mu.Lock()
 
 	var fullyDisconnected bool
-	var partialDisconnect bool
+	var remaining int
 	var removed bool
 	var userID string
 	var newAggregate, manual string
@@ -449,25 +459,23 @@ func (h *Hub) removeClient(client *Client) {
 				h.removeClientFromServerIndex(client, sid)
 			}
 
-			if len(clients) == 0 {
+			remaining = len(clients)
+			if remaining == 0 {
 				delete(h.clients, client.userID)
 				delete(h.manualStatus, client.userID)
 				fullyDisconnected = true
 				userID = client.userID
-				log.Printf("[ws] user fully disconnected: %s", client.userID)
-				h.logEvent(models.LogLevelInfo, models.LogCategoryWS, &client.userID,
-					"user fully disconnected (all tabs closed)", nil)
 			} else {
-				partialDisconnect = true
 				userID = client.userID
 				newAggregate = h.computeAggregateStatusLocked(client.userID)
 				manual = h.manualStatusLocked(client.userID)
-				log.Printf("[ws] client disconnected: user=%s (remaining: %d, aggregate=%s)",
-					client.userID, len(clients), newAggregate)
 			}
 		}
 	}
 
+	if removed {
+		h.queueConnectionLog(connectionLog{userID: userID, status: newAggregate, connections: remaining})
+	}
 	h.mu.Unlock()
 
 	// Every connection close, not just the last. A call belongs to a CONNECTION: if only the
@@ -487,7 +495,7 @@ func (h *Hub) removeClient(client *Client) {
 
 	if fullyDisconnected && h.onUserFullyDisconnected != nil {
 		go h.onUserFullyDisconnected(userID, audience)
-	} else if partialDisconnect && h.onPresenceManualUpdate != nil {
+	} else if remaining > 0 && h.onPresenceManualUpdate != nil {
 		go h.onPresenceManualUpdate(userID, newAggregate, manual, true)
 	}
 }
@@ -534,6 +542,7 @@ func (h *Hub) setManualStatusLocked(userID, status string) {
 
 // BroadcastToAll sends an event to all connected clients.
 func (h *Hub) BroadcastToAll(event Event) {
+	start := time.Now()
 	event.Seq = h.seq.Add(1)
 
 	data, err := json.Marshal(event)
@@ -542,12 +551,15 @@ func (h *Hub) BroadcastToAll(event Event) {
 		return
 	}
 
+	beforeLock := time.Now()
 	h.mu.RLock()
+	lockWait := time.Since(beforeLock)
+	defer h.stalls.dispatched(start, event.Op, lockWait)
 	defer h.mu.RUnlock()
 
 	for _, clients := range h.clients {
 		for client := range clients {
-			if !client.trySend(data) {
+			if !client.enqueueFrame(data, event.Op) {
 				// Buffer full — slow client, disconnect
 				go func(c *Client) { h.unregister <- c }(client)
 			}
@@ -561,6 +573,7 @@ func (h *Hub) BroadcastToUsers(userIDs []string, event Event) {
 		return
 	}
 
+	start := time.Now()
 	event.Seq = h.seq.Add(1)
 
 	data, err := json.Marshal(event)
@@ -569,7 +582,10 @@ func (h *Hub) BroadcastToUsers(userIDs []string, event Event) {
 		return
 	}
 
+	beforeLock := time.Now()
 	h.mu.RLock()
+	lockWait := time.Since(beforeLock)
+	defer h.stalls.dispatched(start, event.Op, lockWait)
 	defer h.mu.RUnlock()
 
 	// Look the recipients up rather than walking every connection and filtering. Presence is the
@@ -592,7 +608,7 @@ func (h *Hub) BroadcastToUsers(userIDs []string, event Event) {
 			if (event.Op == OpGroupDMSync || event.Op == OpGroupDMChanged) && (!client.groupDMs || client.authRevoked) {
 				continue
 			}
-			if !client.trySend(data) {
+			if !client.enqueueFrame(data, event.Op) {
 				go func(c *Client) { h.unregister <- c }(client)
 			}
 		}
@@ -601,6 +617,7 @@ func (h *Hub) BroadcastToUsers(userIDs []string, event Event) {
 
 // BroadcastToAllExcept sends an event to everyone except the specified user.
 func (h *Hub) BroadcastToAllExcept(excludeUserID string, event Event) {
+	start := time.Now()
 	event.Seq = h.seq.Add(1)
 
 	data, err := json.Marshal(event)
@@ -609,7 +626,10 @@ func (h *Hub) BroadcastToAllExcept(excludeUserID string, event Event) {
 		return
 	}
 
+	beforeLock := time.Now()
 	h.mu.RLock()
+	lockWait := time.Since(beforeLock)
+	defer h.stalls.dispatched(start, event.Op, lockWait)
 	defer h.mu.RUnlock()
 
 	for userID, clients := range h.clients {
@@ -617,7 +637,7 @@ func (h *Hub) BroadcastToAllExcept(excludeUserID string, event Event) {
 			continue
 		}
 		for client := range clients {
-			if !client.trySend(data) {
+			if !client.enqueueFrame(data, event.Op) {
 				go func(c *Client) { h.unregister <- c }(client)
 			}
 		}
@@ -631,6 +651,7 @@ func (h *Hub) BroadcastToUserApp(userID, app string, event Event) {
 		h.BroadcastToUser(userID, event)
 		return
 	}
+	start := time.Now()
 	event.Seq = h.seq.Add(1)
 
 	data, err := json.Marshal(event)
@@ -639,14 +660,17 @@ func (h *Hub) BroadcastToUserApp(userID, app string, event Event) {
 		return
 	}
 
+	beforeLock := time.Now()
 	h.mu.RLock()
+	lockWait := time.Since(beforeLock)
+	defer h.stalls.dispatched(start, event.Op, lockWait)
 	defer h.mu.RUnlock()
 
 	for client := range h.clients[userID] {
 		if client.instanceID != app {
 			continue
 		}
-		if !client.trySend(data) {
+		if !client.enqueueFrame(data, event.Op) {
 			go func(c *Client) { h.unregister <- c }(client)
 		}
 	}
@@ -654,6 +678,7 @@ func (h *Hub) BroadcastToUserApp(userID, app string, event Event) {
 
 // BroadcastToUser sends an event to all connections of a specific user.
 func (h *Hub) BroadcastToUser(userID string, event Event) {
+	start := time.Now()
 	event.Seq = h.seq.Add(1)
 
 	data, err := json.Marshal(event)
@@ -662,12 +687,15 @@ func (h *Hub) BroadcastToUser(userID string, event Event) {
 		return
 	}
 
+	beforeLock := time.Now()
 	h.mu.RLock()
+	lockWait := time.Since(beforeLock)
+	defer h.stalls.dispatched(start, event.Op, lockWait)
 	defer h.mu.RUnlock()
 
 	if clients, ok := h.clients[userID]; ok {
 		for client := range clients {
-			if !client.trySend(data) {
+			if !client.enqueueFrame(data, event.Op) {
 				go func(c *Client) { h.unregister <- c }(client)
 			}
 		}
@@ -1193,17 +1221,31 @@ func (h *Hub) revokeConnections(userID string, match func(string) bool) {
 	})
 }
 
-// Shutdown closes all client connections (graceful shutdown).
 // serverShutdownGrace is how long the hub waits after telling clients it is going down, so their
 // WritePump flushes that frame before the socket closes. A single buffered frame writes in well
 // under a millisecond; the window is generous on purpose and is a small fraction of the shutdown
 // budget (srv.Shutdown's 5s, systemd's TimeoutStopSec).
 const serverShutdownGrace = 250 * time.Millisecond
 
+// HTTP Shutdown does not wait for hijacked sockets. Count each upgrade
+// before releasing mu so even a handshake in flight is covered by the wait.
+func (h *Hub) beginUpgrade() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.draining {
+		return false
+	}
+	h.sockets.Add(1)
+	return true
+}
+
+// Shutdown stops admission, notifies existing sockets and gives their pumps
+// a bounded chance to publish final timings before the diagnostics drain.
 func (h *Hub) Shutdown() {
 	// Snapshot the clients under the lock, then release it — the grace period below must not hold
 	// the hub, or every in-flight ReadPump unregister would block on it.
 	h.mu.Lock()
+	h.draining = true
 	var all []*Client
 	for _, clients := range h.clients {
 		for client := range clients {
@@ -1217,7 +1259,7 @@ func (h *Hub) Shutdown() {
 	// drains this frame from `send` before there is any close frame to race it.
 	if data, err := json.Marshal(Event{Op: OpServerShutdown}); err == nil {
 		for _, c := range all {
-			c.trySend(data)
+			c.enqueueFrame(data, OpServerShutdown)
 		}
 		time.Sleep(serverShutdownGrace)
 	}
@@ -1229,6 +1271,18 @@ func (h *Hub) Shutdown() {
 	h.clients = make(map[string]map[*Client]bool)
 	h.serverClients = make(map[string]map[*Client]bool)
 	h.mu.Unlock()
+
+	drained := make(chan struct{})
+	go func() {
+		h.sockets.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(time.Second):
+		log.Println("[ws] socket drain timed out, final timings may be incomplete")
+		return
+	}
 	log.Println("[ws] hub shut down, all connections closed")
 }
 
@@ -1238,6 +1292,7 @@ func (h *Hub) Shutdown() {
 // Automatically injects server_id into the event so clients can route to the correct cache.
 // Uses serverClients index for O(server_size) lookup instead of scanning all clients.
 func (h *Hub) BroadcastToServer(serverID string, event Event) {
+	start := time.Now()
 	event.Seq = h.seq.Add(1)
 	event.ServerID = serverID
 
@@ -1247,11 +1302,14 @@ func (h *Hub) BroadcastToServer(serverID string, event Event) {
 		return
 	}
 
+	beforeLock := time.Now()
 	h.mu.RLock()
+	lockWait := time.Since(beforeLock)
+	defer h.stalls.dispatched(start, event.Op, lockWait)
 	defer h.mu.RUnlock()
 
 	for client := range h.serverClients[serverID] {
-		if !client.trySend(data) {
+		if !client.enqueueFrame(data, event.Op) {
 			go func(c *Client) { h.unregister <- c }(client)
 		}
 	}
@@ -1259,6 +1317,7 @@ func (h *Hub) BroadcastToServer(serverID string, event Event) {
 
 // BroadcastToServerExcept sends to all server members except the specified user.
 func (h *Hub) BroadcastToServerExcept(serverID, excludeUserID string, event Event) {
+	start := time.Now()
 	event.Seq = h.seq.Add(1)
 	event.ServerID = serverID
 
@@ -1268,14 +1327,17 @@ func (h *Hub) BroadcastToServerExcept(serverID, excludeUserID string, event Even
 		return
 	}
 
+	beforeLock := time.Now()
 	h.mu.RLock()
+	lockWait := time.Since(beforeLock)
+	defer h.stalls.dispatched(start, event.Op, lockWait)
 	defer h.mu.RUnlock()
 
 	for client := range h.serverClients[serverID] {
 		if client.userID == excludeUserID {
 			continue
 		}
-		if !client.trySend(data) {
+		if !client.enqueueFrame(data, event.Op) {
 			go func(c *Client) { h.unregister <- c }(client)
 		}
 	}
@@ -1363,17 +1425,21 @@ func (h *Hub) SendToSocket(userID, socketID string, event Event) {
 	if socketID == "" {
 		return
 	}
+	start := time.Now()
 	event.Seq = h.seq.Add(1)
 	data, err := json.Marshal(event)
 	if err != nil {
 		log.Printf("[ws] failed to marshal socket event: %v", err)
 		return
 	}
+	beforeLock := time.Now()
 	h.mu.RLock()
+	lockWait := time.Since(beforeLock)
+	defer h.stalls.dispatched(start, event.Op, lockWait)
 	defer h.mu.RUnlock()
 	for c := range h.clients[userID] {
 		if c.sessionID == socketID {
-			if !c.trySend(data) {
+			if !c.enqueueFrame(data, event.Op) {
 				go func() { h.unregister <- c }()
 			}
 			return

@@ -27,7 +27,7 @@ func TestClient_ConcurrentSendAndClose_NoPanic(t *testing.T) {
 	c := &Client{
 		hub:    h,
 		userID: "u1",
-		send:   make(chan []byte, 4), // small buffer so senders hit the full path too
+		send:   make(chan queuedFrame, 4), // small buffer so senders hit the full path too
 		done:   make(chan struct{}),
 	}
 

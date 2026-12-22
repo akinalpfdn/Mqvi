@@ -55,6 +55,18 @@ afterEach(() => {
   delete (window as unknown as { electronAPI?: unknown }).electronAPI;
 });
 
+it("sets quality before choosing a source and keeps the picker open", async () => {
+  installElectron(true);
+  useVoiceStore.setState({ screenShareQuality: "720p" });
+  await openPicker();
+  const option = screen.getByRole("button", { name: "1080p 30fps" });
+  await userEvent.click(option);
+  expect(option).toHaveAttribute("aria-pressed", "true");
+  expect(useVoiceStore.getState().screenShareQuality).toBe("1080p");
+  expect(screen.getByText("Screen 1")).toBeInTheDocument();
+  expect(sendScreenPickerResult).not.toHaveBeenCalled();
+});
+
 describe("ScreenPicker without a hardware encoder", () => {
   it("should offer smooth disabled, say why, and show sharp as the mode in use", async () => {
     installElectron(false);

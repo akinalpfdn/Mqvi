@@ -34,7 +34,7 @@ func join(h *Hub, userID string, serverIDs, peers []string) *Client {
 		userID:          userID,
 		serverIDs:       serverIDs,
 		presencePeerIDs: peers,
-		send:            make(chan []byte, 8),
+		send:            make(chan queuedFrame, 8),
 		done:            make(chan struct{}),
 		status:          "online",
 	}
@@ -70,7 +70,8 @@ func received(c *Client) []string {
 	var ops []string
 	for {
 		select {
-		case data := <-c.send:
+		case frame := <-c.send:
+			data := frame.data
 			var e Event
 			if err := json.Unmarshal(data, &e); err != nil {
 				return append(ops, "UNMARSHALABLE")
@@ -114,7 +115,7 @@ func TestBroadcastToServer_StampsTheServerID(t *testing.T) {
 	h.BroadcastToServer("server-a", Event{Op: OpMessageCreate})
 
 	var e Event
-	if err := json.Unmarshal(<-c.send, &e); err != nil {
+	if err := json.Unmarshal((<-c.send).data, &e); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	// The client routes cross-server notifications on this field; an unstamped event is delivered
@@ -299,13 +300,13 @@ func TestAddClient_AnnouncesTheFirstConnectionOnly(t *testing.T) {
 	fired := make(chan string, 4)
 	h.onUserFirstConnect = func(userID, _ string) { fired <- userID }
 
-	h.addClient(&Client{userID: "u1", send: make(chan []byte, 4), done: make(chan struct{})})
+	h.addClient(&Client{userID: "u1", send: make(chan queuedFrame, 4), done: make(chan struct{})})
 	if got, ok := waitFor(t, fired); !ok || got != "u1" {
 		t.Fatalf("first connect did not announce: got %q ok=%t", got, ok)
 	}
 
 	// A second device is the same user arriving again, not a new arrival.
-	h.addClient(&Client{userID: "u1", send: make(chan []byte, 4), done: make(chan struct{})})
+	h.addClient(&Client{userID: "u1", send: make(chan queuedFrame, 4), done: make(chan struct{})})
 	expectQuiet(t, fired, "onUserFirstConnect")
 }
 
@@ -439,7 +440,7 @@ func TestSeq_IsUniqueAcrossConcurrentBroadcasts(t *testing.T) {
 	h := newHub()
 	c := join(h, "u1", []string{"server-a"}, nil)
 	// Wide enough that no send is dropped for a full buffer, which would hide a duplicate.
-	c.send = make(chan []byte, 4096)
+	c.send = make(chan queuedFrame, 4096)
 
 	const perPath = 200
 	var wg sync.WaitGroup
@@ -461,7 +462,8 @@ func TestSeq_IsUniqueAcrossConcurrentBroadcasts(t *testing.T) {
 	seen := make(map[int64]bool)
 	for {
 		select {
-		case data := <-c.send:
+		case frame := <-c.send:
+			data := frame.data
 			var e Event
 			if err := json.Unmarshal(data, &e); err != nil {
 				t.Fatalf("unmarshal: %v", err)
@@ -491,7 +493,7 @@ func TestBroadcast_DropsAStuckClientInsteadOfBlocking(t *testing.T) {
 
 	// Fill the stuck client's buffer.
 	for i := 0; i < cap(stuck.send); i++ {
-		stuck.send <- []byte("{}")
+		stuck.send <- queuedFrame{data: []byte("{}")}
 	}
 
 	// Racing `done` against `h.unregister` in one select would be a coin flip: the broadcast queues

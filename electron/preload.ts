@@ -284,6 +284,19 @@ contextBridge.exposeInMainWorld("electronAPI", {
   /** Close window (respects close-to-tray) */
   closeWindow: (): Promise<void> => ipcRenderer.invoke("close-window"),
 
+  onWindowVisibility: (cb: (visible: boolean) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, visible: boolean) => cb(visible);
+    const unsubscribe = () => { ipcRenderer.removeListener("window-visibility", handler); };
+    ipcRenderer.on("window-visibility", handler);
+    try {
+      ipcRenderer.send("request-window-visibility");
+    } catch (err) {
+      unsubscribe();
+      throw err;
+    }
+    return unsubscribe;
+  },
+
   /** Listen for maximize/unmaximize changes (icon toggle) */
   onMaximizedChange: (cb: (isMaximized: boolean) => void): void => {
     ipcRenderer.on("window-maximized-change", (_e, val) => cb(val));

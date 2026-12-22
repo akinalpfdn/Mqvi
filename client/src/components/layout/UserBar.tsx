@@ -5,6 +5,8 @@
 
 import { useState, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { isCapacitor } from "../../utils/constants";
+import { useIsMobile } from "../../hooks/useMediaQuery";
 import { useAuthStore } from "../../stores/authStore";
 import { DirectCallStatus } from "./CallStatus";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
@@ -45,6 +47,7 @@ function UserBar({
 }: UserBarProps) {
   const { t } = useTranslation("voice");
   const { t: tc } = useTranslation("common");
+  const compact = !useIsMobile() && !settingsHeader && !isCapacitor();
   const user = useAuthStore((s) => s.user);
   const manualStatus = useAuthStore((s) => s.manualStatus);
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
@@ -129,6 +132,9 @@ function UserBar({
 
   if (!user) return null;
 
+  const disconnect = (
+    <EndCallControl variant="userBar" onDisconnect={isCall ? () => useP2PCallStore.getState().endCall() : onDisconnect} tourId="voice-disconnect" />
+  );
   const audioControls = (
     <>
       <MicControl variant="userBar" onToggleMute={onToggleMute} tourId="voice-mic" />
@@ -137,30 +143,34 @@ function UserBar({
   );
 
   return (
-    <div className="user-bar">
+    <div className={compact ? "user-bar user-bar-desktop" : "user-bar"}>
       {/* Voice controls row — shown above user info when connected */}
       {isInVoice && (
-        <div className="ub-voice-row" data-tour="voice-panel">
-          <div className="ub-voice-info">
-            <span className="ub-voice-label">{isCall ? <DirectCallStatus /> : t(isReconnecting ? "voiceReconnecting" : "voiceConnected")}</span>
-            {!isReconnecting && rtt > 0 && (
-              <div className="ub-ping-tooltip">
-                <span className={`ub-ping-value ${pingColor}`}>{rtt} ms</span>
+        <div className={compact ? "ub-voice-row ub-compact" : "ub-voice-row"} data-tour="voice-panel">
+          <div className="ub-voice-heading">
+            <div className="ub-voice-details">
+              <div className="ub-voice-info">
+                <span className="ub-voice-label">
+                  {isCall ? <DirectCallStatus /> : t(isReconnecting ? "voiceReconnecting" : compact ? "connected" : "voiceConnected")}
+                </span>
+                {!isReconnecting && rtt > 0 && (
+                  <span className={`ub-ping-tooltip ub-ping-value ${pingColor}`}>{rtt} ms</span>
+                )}
               </div>
-            )}
-          </div>
-          {/* Connected server / channel name */}
-          {voiceChannelName && (
-            <div className="ub-voice-channel">
-              {activeServer ? `${activeServer.name} / ` : ""}{voiceChannelName}
+              {voiceChannelName && (
+                <div className="ub-voice-channel">
+                  {activeServer ? `${activeServer.name} / ` : ""}{voiceChannelName}
+                </div>
+              )}
             </div>
-          )}
+            {compact && disconnect}
+          </div>
           {/* Noise Reduction toggle */}
           <div className="ub-nr-row" data-tour="voice-noise">
             <div className="ub-nr-label">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+              {!compact && <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M9 19V6l12-3v13M9 19c0 1.1-1.3 2-3 2s-3-.9-3-2 1.3-2 3-2 3 .9 3 2zM21 16c0 1.1-1.3 2-3 2s-3-.9-3-2 1.3-2 3-2 3 .9 3 2z" />
-              </svg>
+              </svg>}
               <span>{t("noiseReduction")}</span>
             </div>
             {/* Three stops rather than a switch: the reason to touch this is "my noise is getting
@@ -209,10 +219,10 @@ function UserBar({
           />
 
           <div className="ub-voice-btns">
-            <CameraControl variant="userBar" />
-            <ScreenShareControl variant="userBar" onToggleScreenShare={onToggleScreenShare} tourId="voice-share" />
+            <CameraControl variant="userBar" options={compact ? "context" : "arrow"} />
+            <ScreenShareControl variant="userBar" options={compact ? "context" : "arrow"} onToggleScreenShare={onToggleScreenShare} tourId="voice-share" />
             <SoundboardControl variant="userBar" tourId="voice-soundboard" />
-            <EndCallControl variant="userBar" onDisconnect={isCall ? () => useP2PCallStore.getState().endCall() : onDisconnect} tourId="voice-disconnect" />
+            {!compact && disconnect}
           </div>
         </div>
       )}

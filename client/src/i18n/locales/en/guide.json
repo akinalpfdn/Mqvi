@@ -86,7 +86,9 @@
       "add-server": "Create a server of your own here.",
       "voice-mic": "Microphone: mute or unmute yourself. The arrow picks which microphone to use.",
       "voice-deafen": "Headphones: deafen — you hear no one and your mic turns off too. The arrow sets your output device and volume.",
-      "voice-share": "Screen share: stream your screen or a window to the channel. The arrow sets the quality.",
+      "voice-camera": "Right-click the camera button to choose a camera. When your camera is on, you can also use the three dots on your video.",
+      "voice-share-context": "Share your screen or a window with the channel. Right-click the share button to choose the quality.",
+      "voice-share": "Share your screen or a window with the channel. Use the arrow to choose the quality.",
       "voice-soundboard": "Soundboard: play short sound effects for everyone in the channel.",
       "voice-noise": "Noise reduction: filters out background sounds like keyboards and fans.",
       "voice-disconnect": "Leave the voice channel here."

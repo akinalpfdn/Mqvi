@@ -38,6 +38,7 @@ function VoiceRoom() {
     channelNameIn((serverId && s.categoriesByServer[serverId]) || s.categories, currentVoiceChannelId));
   const [chatChannel, setChatChannel] = useState<string | null>(null);
   if (chatChannel && chatChannel !== currentVoiceChannelId) setChatChannel(null);
+  const [shareIds, setShareIds] = useState<string[]>([]);
   const controlBarFloats = useControlBarFloats();
   // A phone has no width for the split view; its chat opens over the room instead.
   const isMobile = useIsMobile();
@@ -65,14 +66,14 @@ function VoiceRoom() {
       <div className="voice-room-content">
         <VoiceConnectionStatus />
         {call && <SystemCallStatus key={call.id} callId={call.id} />}
-        <ScreenShareView />
-        {/* Floating: anchored to the stream's bottom edge, so the strip below stays uncovered. */}
-        {controlBarFloats && (
-          <div className="vcb-anchor">
-            <VoiceControlBar floats chat={chatControl} />
-          </div>
-        )}
-        <VoiceParticipantGrid />
+        <VoiceParticipantGrid shareIds={shareIds}>
+          <ScreenShareView onSharesChange={setShareIds} />
+          {controlBarFloats && (
+            <div className="vcb-anchor">
+              <VoiceControlBar floats chat={chatControl} />
+            </div>
+          )}
+        </VoiceParticipantGrid>
         {!controlBarFloats && <VoiceControlBar floats={false} chat={chatControl} />}
       </div>
       {isChatOpen && currentVoiceChannelId && (

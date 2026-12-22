@@ -101,6 +101,54 @@ afterEach(() => {
 });
 
 describe("the voice room control bar", () => {
+  it("keeps disconnect with the status and lets the sidebar select a camera without publishing", () => {
+    const select = vi.fn();
+    const toggle = vi.fn();
+    const devices = [{ deviceId: "usb", label: "Desk camera" } as MediaDeviceInfo];
+    useRoomCameraStore.setState({ controls: { on: false, busy: false, deviceId: "", devices, toggle, select } });
+    const leaveVoice = vi.fn();
+    renderRoomAndSidebar(voiceActions({ leaveVoice }));
+    const panel = within(screen.getByText("Connected").closest<HTMLElement>(".ub-voice-row")!);
+    expect(panel.queryByRole("button", { name: "Screen share options" })).toBeNull();
+    expect(panel.queryByRole("combobox")).toBeNull();
+    fireEvent.contextMenu(panel.getByRole("button", { name: "Toggle Camera" }));
+    fireEvent.click(screen.getByRole("button", { name: "Desk camera" }));
+    expect(select).toHaveBeenCalledWith("usb");
+    expect(toggle).not.toHaveBeenCalled();
+    const end = panel.getByRole("button", { name: "End Call" });
+    expect(end.closest(".ub-voice-heading")).toHaveTextContent("Connected");
+    fireEvent.click(end);
+    expect(leaveVoice).toHaveBeenCalledOnce();
+  });
+
+  it("keeps only audio arrows in the desktop room and opens media choices without toggling", () => {
+    const select = vi.fn();
+    const toggle = vi.fn();
+    const devices = [{ deviceId: "usb", label: "Desk camera" } as MediaDeviceInfo];
+    useRoomCameraStore.setState({ controls: { on: false, busy: false, deviceId: "", devices, toggle, select } });
+    const toggleScreenShare = vi.fn();
+    renderRoomAndSidebar(voiceActions({ toggleScreenShare }));
+    const room = within(bar());
+    expect(room.getByRole("button", { name: "Microphone options" })).toBeEnabled();
+    expect(room.getByRole("button", { name: "Output options" })).toBeEnabled();
+    expect(room.queryByRole("combobox")).toBeNull();
+    expect(room.queryByRole("button", { name: "Screen share options" })).toBeNull();
+
+    const camera = room.getByRole("button", { name: "Toggle Camera" });
+    fireEvent.contextMenu(camera);
+    expect(camera).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Desk camera" }));
+    expect(select).toHaveBeenCalledWith("usb");
+    expect(camera).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).not.toHaveBeenCalled();
+
+    const share = room.getByRole("button", { name: "Share Screen" });
+    fireEvent.contextMenu(share);
+    expect(share).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "1080p 30fps" })).toBeInTheDocument();
+    expect(toggleScreenShare).not.toHaveBeenCalled();
+  });
+
   it("keeps both camera buttons in place while connecting and shares their state", () => {
     renderRoomAndSidebar();
     const buttons = () => screen.getAllByRole("button", { name: "Toggle Camera" });

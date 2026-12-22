@@ -3,8 +3,7 @@
  *
  * Two display modes, both with the name under the avatar:
  * - Full (compact=false): the default grid; the watch button sits under the name
- * - Compact (compact=true): the scrolling strip under a watched screen share; the watch button sits
- *   beside the avatar, so the strip stays one avatar tall
+ * - Compact (compact=true): equal-width items with a small share indicator by the avatar
  *
  * Right-click opens VoiceUserContextMenu (volume slider, local/server mute/deafen).
  * No context menu for the local user.
@@ -17,6 +16,7 @@
  * user's avatar in the app does.
  */
 
+import { cameraSlot, mediaStyle, ShareLayoutContext } from "./mixedMediaLayout";
 import { DirectCallContext, callIdentity } from "./directCall";
 import { PrivateViewContext } from "./privateView";
 import { useState, useCallback, useContext, type ReactNode } from "react";
@@ -65,6 +65,7 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
   );
 
   const call = useContext(DirectCallContext);
+  const areas = useContext(ShareLayoutContext);
   const privateView = useContext(PrivateViewContext);
   const identity = call ? callIdentity(call, userId) : voiceState;
   const displayName = identity?.display_name || identity?.username || fallbackName || userId;
@@ -85,7 +86,8 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
 
   const avatarClass = `voice-participant-avatar${isSpeaking || isPlayingSound ? " speaking" : ""}`;
 
-  const live = isStreaming ? <VoiceParticipantLive userId={userId} compact={compact} /> : null;
+  const live = isStreaming ? <VoiceParticipantLive userId={userId} compact={compact || areas.has(cameraSlot(userId))} /> : null;
+  const name = !privateView && <span className="voice-participant-name">{displayName}</span>;
 
   const handleContextMenu = useCallback(
     (e: React.MouseEvent) => {
@@ -128,9 +130,11 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
   );
   // Before the server reports the user there is no identity to show a card for.
   const avatarSlot = camera ? (
-    <div className={`voice-camera-frame${isSpeaking || isPlayingSound ? " speaking" : ""}`}>
+    <div data-camera-id={userId} data-media-name={displayName}
+      className={`voice-camera-frame${isSpeaking || isPlayingSound ? " speaking" : ""}`}>
       {camera}
       {overlay}
+      <span aria-hidden="true" className="media-drop-outline" />
     </div>
   ) : (identity ? (
     <UserAvatarButton user={identityToUser(identity)} label={displayName}>
@@ -157,6 +161,7 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
     <>
       <div
         className={compact ? "voice-participant-compact" : "voice-participant"}
+        style={camera && !compact ? mediaStyle(areas.get(cameraSlot(userId))) : undefined}
         data-preview={privateView?.preview === userId || undefined}
         aria-label={privateView ? displayName : undefined}
         role={privateView ? "group" : undefined}
@@ -165,9 +170,9 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
       >
         <div className={compact ? "voice-participant-compact-id" : "voice-participant-id"}>
           {avatarSlot}
-          {!privateView && <span className="voice-participant-name">{displayName}</span>}
+          {compact && name}
         </div>
-        {live}
+        {compact ? live : <div className="voice-participant-caption">{name}{live}</div>}
       </div>
       {contextMenu}
     </>

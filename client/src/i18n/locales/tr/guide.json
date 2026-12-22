@@ -86,7 +86,9 @@
       "add-server": "Kendi sunucunu buradan kur.",
       "voice-mic": "Mikrofon: kendini susturur ya da açar. Oktan hangi mikrofonun kullanılacağını seçersin.",
       "voice-deafen": "Kulaklık: sağırlaştırır — kimseyi duymazsın, mikrofonun da kapanır. Oktan çıkış cihazını ve sesi ayarlarsın.",
-      "voice-share": "Ekran paylaşımı: ekranını ya da bir pencereni kanala yayınlar. Oktan kaliteyi seçersin.",
+      "voice-camera": "Kamera seçmek için kamera düğmesine sağ tıkla. Kameran açıkken kendi görüntündeki üç noktayı da kullanabilirsin.",
+      "voice-share-context": "Ekranını veya bir pencereyi kanalda paylaşabilirsin. Kaliteyi seçmek için paylaşım düğmesine sağ tıkla.",
+      "voice-share": "Ekranını veya bir pencereyi kanalda paylaşabilirsin. Kaliteyi seçmek için oka dokun.",
       "voice-soundboard": "Ses paneli: kanaldaki herkese kısa ses efektleri çalar.",
       "voice-noise": "Gürültü azaltma: klavye, fan gibi arka plan seslerini bastırır.",
       "voice-disconnect": "Sesli kanaldan buradan çıkarsın."

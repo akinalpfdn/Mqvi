@@ -168,6 +168,7 @@ interface ElectronAPI {
   minimizeWindow: () => Promise<void>;
   maximizeWindow: () => Promise<void>;
   closeWindow: () => Promise<void>;
+  onWindowVisibility?: (cb: (visible: boolean) => void) => () => void;
   onMaximizedChange: (cb: (isMaximized: boolean) => void) => void;
   removeMaximizedListener: () => void;
 

@@ -34,6 +34,8 @@ import { handleChannelEvent } from "./ws/channelEventHandlers";
 import { handleDMEvent } from "./ws/dmEventHandlers";
 import { handleVoiceEvent } from "./ws/voiceEventHandlers";
 import { handleSystemEvent, stopPendingSendRecovery } from "./ws/systemEventHandlers";
+import { clientPlatform } from "../utils/clientPlatform";
+import { SocketTimings } from "./ws/socketTimings";
 import { dispatchInConversationOrder } from "./ws/conversationOrder";
 import { getDeviceId, INSTANCE_ID } from "../utils/deviceId";
 import type { WSHandlerContext } from "./ws/types";
@@ -321,6 +323,7 @@ export function useWebSocket() {
   // ─── Effect: Mount/unmount lifecycle ───
   useEffect(() => {
     const myId = ++activeConnectionIdRef.current;
+    const timings = new SocketTimings();
 
     /**
      * (Re)starts the heartbeat at the given period. A socket that misses
@@ -344,6 +347,7 @@ export function useWebSocket() {
           missedHeartbeatsRef.current++;
 
           if (missedHeartbeatsRef.current >= WS_HEARTBEAT_MAX_MISS) {
+            timings.closing("heartbeat");
             socket.close();
           }
         }
@@ -413,6 +417,9 @@ export function useWebSocket() {
 
       cleanupTimers();
       if (wsRef.current) {
+        // Resume/online can beat onclose. That callback will be stale by
+        // the time it runs, so retire this socket's samples here as well.
+        timings.closed();
         wsRef.current.close();
         wsRef.current = null;
       }
@@ -426,7 +433,7 @@ export function useWebSocket() {
         socket = new WebSocket(
           `${WS_URL}?token=${token}&device_id=${encodeURIComponent(getDeviceId())}&instance_id=${INSTANCE_ID}` +
             // This app's voice call is bound to INSTANCE_ID; a client that does not say so keeps the old rules.
-            "&voice_ownership=1&group_dms=1&group_calls=1" +
+            "&voice_ownership=1&group_dms=1&group_calls=1&ws_timing=" + clientPlatform() +
             // iOS call media is native and outlives this page's suspension in the background.
             (claimsNativeMediaSocket() ? "&native_media=1" : "") +
             // A call the previous page left running, which this page is about to take over.
@@ -502,7 +509,13 @@ export function useWebSocket() {
 
         pendingCallOpsRef.current = settleCallOps(pendingCallOpsRef.current, msg);
         // Route via ref for closure freshness; a conversation's events apply in arrival order.
-        void dispatchInConversationOrder(msg, (m) => routeEventRef.current(m));
+        if (msg.op === "server_shutdown") timings.closing("shutdown");
+        const measure = timings.sample(msg.ws_sample, msg.op === "ready", (frame) => {
+          if (wsRef.current === socket && socket.readyState === WebSocket.OPEN) socket.send(frame);
+        });
+        void dispatchInConversationOrder(msg, (m) =>
+          measure ? measure(() => routeEventRef.current(m)) : routeEventRef.current(m),
+        );
       };
 
       // ─── onclose ───
@@ -513,6 +526,7 @@ export function useWebSocket() {
         // live socket's timers and schedule a reconnect that kills the healthy connection.
         if (wsRef.current !== socket) return;
 
+        timings.closed(event.code, opened);
         console.warn(`[useWebSocket] socket closed: code=${event.code} reason=${event.reason || "-"}`);
 
         // A close is the start of a reconnect, not a failure — scheduleReconnect owns the
@@ -566,6 +580,7 @@ export function useWebSocket() {
 
     // App resume listener — mobile background → foreground
     function onAppResume() {
+      timings.visibilityChanged();
       if (activeConnectionIdRef.current !== myId) return;
 
       const ws = wsRef.current;
@@ -608,6 +623,7 @@ export function useWebSocket() {
       // Increment (not reset) to invalidate all callbacks from this connection
       activeConnectionIdRef.current = myId + 1;
       cleanupTimers();
+      timings.stop();
       startHeartbeatRef.current = null;
       heartbeatProbingRef.current = false;
       window.removeEventListener(APP_RESUME_EVENT, onAppResume);

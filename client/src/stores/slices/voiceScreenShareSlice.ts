@@ -1,5 +1,5 @@
 /**
- * voiceScreenShareSlice — screen share watch/focus state.
+ * voiceScreenShareSlice — screen share watch state.
  *
  * Watch state is intentionally not persisted: subscriptions are per-session,
  * opt-in per click to avoid unnecessary bandwidth on join.
@@ -19,7 +19,6 @@ export type VoiceScreenShareSlice = {
   nativeScreenShares: NativeScreenShare[];
 
   toggleWatchScreenShare: (userId: string) => void;
-  focusScreenShare: (userId: string) => void;
   /** Clear watch state for a streamer who has stopped sharing or disconnected. */
   removeWatchScreenShare: (userId: string) => void;
   /** Stop watching a share that went away while its streamer still shows as sharing; tells the server. */
@@ -90,26 +89,5 @@ export const createVoiceScreenShareSlice: StateCreator<
     for (const userId of Object.keys(watchingScreenShares)) {
       if (!sharing.has(userId)) get().removeWatchScreenShare(userId);
     }
-  },
-
-  focusScreenShare: (userId: string) => {
-    const { watchingScreenShares, _wsSend } = get();
-    const watchingIds = Object.keys(watchingScreenShares);
-
-    if (watchingIds.length === 1 && watchingScreenShares[userId]) return;
-
-    if (_wsSend && get().voiceTarget?.kind !== "call") {
-      for (const id of watchingIds) {
-        if (id !== userId) {
-          _wsSend("screen_share_watch", { streamer_user_id: id, watching: false });
-        }
-      }
-      if (!watchingScreenShares[userId]) {
-        _wsSend("screen_share_watch", { streamer_user_id: userId, watching: true });
-      }
-    }
-
-    set({ watchingScreenShares: { [userId]: true } });
-    playLeaveSound();
   },
 });
