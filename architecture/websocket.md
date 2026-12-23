@@ -89,6 +89,9 @@ Three scoping rules were each a security or performance fix:
   of every connected client (`perf(presence)`, 07-31). The entitlement is dropped when a
   relationship ends.
 
+`users.status` (what others see) is written by the presence callbacks in `init_callbacks.go` only. Signing in or out does
+not touch it: an account is offline until its first socket and again after its last. `pref_status` is the user's own pick.
+
 `invisibleUsers` tracks connected users whose status is "offline".
 
 ## Events

@@ -269,7 +269,7 @@ func (s *authService) Register(ctx context.Context, req *models.CreateUserReques
 		DisplayName:  displayName,
 		Email:        email,
 		PasswordHash: string(hash),
-		Status:       models.UserStatusOnline,
+		Status:       models.UserStatusOffline, // the socket layer alone moves it from here
 		Language:     req.Language,
 	}
 
@@ -332,11 +332,6 @@ func (s *authService) Login(ctx context.Context, req *models.LoginRequest, clien
 			PermanentDeleteAt: permanentDeleteAt.UTC().Format("2006-01-02T15:04:05Z"),
 		}
 	}
-
-	if err := s.userRepo.UpdateStatus(ctx, user.ID, models.UserStatusOnline); err != nil {
-		return nil, fmt.Errorf("failed to update status: %w", err)
-	}
-	user.Status = models.UserStatusOnline
 
 	return s.generateTokens(ctx, user, client)
 }
@@ -442,10 +437,6 @@ func (s *authService) Logout(ctx context.Context, refreshToken string) error {
 	isPrev := session.PrevTokenHash != nil && *session.PrevTokenHash == presented
 	if !matchesCurrent(session, refreshToken, presented) && !isPrev {
 		return nil
-	}
-
-	if err := s.userRepo.UpdateStatus(ctx, session.UserID, models.UserStatusOffline); err != nil {
-		return fmt.Errorf("failed to update status: %w", err)
 	}
 
 	return s.deleteSession(ctx, session)
@@ -729,11 +720,6 @@ func (s *authService) RestoreAccount(ctx context.Context, username, password str
 
 	user.DeletedAt = nil
 	user.DeletedByAdmin = false
-
-	if err := s.userRepo.UpdateStatus(ctx, user.ID, models.UserStatusOnline); err != nil {
-		return nil, fmt.Errorf("failed to update status: %w", err)
-	}
-	user.Status = models.UserStatusOnline
 
 	return s.generateTokens(ctx, user, client)
 }

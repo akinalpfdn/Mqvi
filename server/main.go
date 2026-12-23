@@ -452,11 +452,10 @@ func runStartupCleanup(db *database.DB, repos *Repositories, cfg *config.Config,
 
 	// Reset stale presence to offline
 	{
-		result, resetErr := db.Conn.ExecContext(context.Background(),
-			`UPDATE users SET status = 'offline' WHERE status IN ('online', 'idle')`)
+		affected, resetErr := resetStoredStatuses(context.Background(), db.Conn)
 		if resetErr != nil {
 			log.Printf("[main] warning: failed to reset stale presence: %v", resetErr)
-		} else if affected, _ := result.RowsAffected(); affected > 0 {
+		} else if affected > 0 {
 			log.Printf("[main] reset %d stale user status(es) to offline", affected)
 		}
 	}
