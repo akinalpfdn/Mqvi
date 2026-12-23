@@ -63,7 +63,7 @@ func newNonceSvc(t *testing.T, stored map[string][2]string, perms models.Permiss
 
 func ptr(s string) *string { return &s }
 
-const sendPerms = models.PermSendMessages | models.PermReadMessages
+const sendPerms = models.PermViewChannel | models.PermSendMessages | models.PermReadMessages
 
 func TestMessageCreate_ClientNonce(t *testing.T) {
 	ctx := context.Background()

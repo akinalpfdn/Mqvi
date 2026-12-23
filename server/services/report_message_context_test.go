@@ -241,7 +241,7 @@ func TestCreateReport_MessageContext(t *testing.T) {
 			perms := stubPermResolver{perms: map[string]models.Permission{}}
 			voice := stubVoiceMembership{inChannel: map[string]string{}}
 			if !tt.noAccess {
-				perms.perms["u-reporter"] = models.PermReadMessages
+				perms.perms["u-reporter"] = models.PermViewChannel | models.PermReadMessages
 				voice.inChannel["u-reporter"] = "vc1"
 			}
 			svc := NewReportService(repo, nil, stubActiveUserRepo{}, nil,

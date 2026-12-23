@@ -238,7 +238,7 @@ func (s *reportService) resolveMessageContext(ctx context.Context, reporterID, t
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve channel permissions: %w", err)
 		}
-		if !perms.Has(models.PermReadMessages) {
+		if !hasAllPermissions(perms, models.PermViewChannel|models.PermReadMessages) {
 			return "", notAccessible("message")
 		}
 		if msg.UserID != targetID {

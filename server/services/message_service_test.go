@@ -59,19 +59,19 @@ func TestMessageCreate(t *testing.T) {
 		{
 			name:    "should create message successfully",
 			content: "hello world",
-			perms:   models.PermSendMessages | models.PermReadMessages,
+			perms:   models.PermViewChannel | models.PermSendMessages | models.PermReadMessages,
 		},
 		{
 			name:        "should fail when content is empty",
 			content:     "",
-			perms:       models.PermSendMessages,
+			perms:       models.PermViewChannel | models.PermSendMessages,
 			wantErr:     true,
 			errSentinel: pkg.ErrBadRequest,
 		},
 		{
 			name:        "should fail when missing send permission",
 			content:     "hello",
-			perms:       models.PermReadMessages, // no SendMessages
+			perms:       models.PermViewChannel | models.PermReadMessages, // no SendMessages
 			wantErr:     true,
 			errSentinel: pkg.ErrForbidden,
 		},
@@ -161,7 +161,7 @@ func TestMessageCreate_MaxLength(t *testing.T) {
 		&testutil.MockBroadcastAndOnline{},
 		&testutil.MockChannelPermResolver{
 			ResolveChannelPermissionsFn: func(_ context.Context, _, _ string) (models.Permission, error) {
-				return models.PermSendMessages, nil
+				return models.PermViewChannel | models.PermSendMessages, nil
 			},
 		},
 	)
@@ -188,7 +188,7 @@ func TestMessageGetByChannelID(t *testing.T) {
 	}{
 		{
 			name:  "should return messages with pagination",
-			perms: models.PermReadMessages,
+			perms: models.PermViewChannel | models.PermReadMessages,
 			dbMsgs: []models.Message{
 				{ID: "m3"}, {ID: "m2"}, {ID: "m1"}, // DESC order from DB
 			},
@@ -198,7 +198,7 @@ func TestMessageGetByChannelID(t *testing.T) {
 		},
 		{
 			name:  "should return all when fewer than limit",
-			perms: models.PermReadMessages,
+			perms: models.PermViewChannel | models.PermReadMessages,
 			dbMsgs: []models.Message{
 				{ID: "m1"},
 			},
@@ -208,7 +208,7 @@ func TestMessageGetByChannelID(t *testing.T) {
 		},
 		{
 			name:    "should fail without read permission",
-			perms:   models.PermSendMessages, // no ReadMessages
+			perms:   models.PermViewChannel | models.PermSendMessages, // no ReadMessages
 			wantErr: true,
 		},
 	}
@@ -427,7 +427,7 @@ func TestMessageCreate_E2EE(t *testing.T) {
 		&testutil.MockBroadcastAndOnline{},
 		&testutil.MockChannelPermResolver{
 			ResolveChannelPermissionsFn: func(_ context.Context, _, _ string) (models.Permission, error) {
-				return models.PermSendMessages, nil
+				return models.PermViewChannel | models.PermSendMessages, nil
 			},
 		},
 		// An encrypted message only belongs on a server that uses encryption.
@@ -503,7 +503,7 @@ func TestGetByChannelID_SignsAttachmentThumbURL(t *testing.T) {
 		&testutil.MockBroadcastAndOnline{},
 		&testutil.MockChannelPermResolver{
 			ResolveChannelPermissionsFn: func(_ context.Context, _, _ string) (models.Permission, error) {
-				return models.PermReadMessages, nil
+				return models.PermViewChannel | models.PermReadMessages, nil
 			},
 		},
 		markingSigner{},
@@ -553,7 +553,7 @@ func TestCreate_RejectsPlaintextOnEncryptedServer(t *testing.T) {
 			&testutil.MockBroadcastAndOnline{},
 			&testutil.MockChannelPermResolver{
 				ResolveChannelPermissionsFn: func(_ context.Context, _, _ string) (models.Permission, error) {
-					return models.PermSendMessages | models.PermReadMessages, nil
+					return models.PermViewChannel | models.PermSendMessages | models.PermReadMessages, nil
 				},
 			},
 			&testutil.MockFileURLSigner{},
@@ -626,7 +626,7 @@ func TestUpdate_RejectsPlaintextOnEncryptedServer(t *testing.T) {
 			&testutil.MockBroadcastAndOnline{},
 			&testutil.MockChannelPermResolver{
 				ResolveChannelPermissionsFn: func(context.Context, string, string) (models.Permission, error) {
-					return models.PermSendMessages, nil
+					return models.PermViewChannel | models.PermSendMessages, nil
 				},
 			},
 			&testutil.MockFileURLSigner{},

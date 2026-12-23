@@ -108,7 +108,7 @@ func TestPages_CarryAPositionReadBeforeThePage(t *testing.T) {
 			return []models.Message{{ID: "m1"}}, nil
 		},
 	}
-	page, err := changesService(models.PermReadMessages, channelRepo).GetByChannelID(context.Background(), "c1", "u1", "", 50)
+	page, err := changesService(models.PermViewChannel|models.PermReadMessages, channelRepo).GetByChannelID(context.Background(), "c1", "u1", "", 50)
 	if err != nil || page.ChangesSeq != 7 {
 		t.Fatalf("channel page at %+v (%v), want 7", page, err)
 	}

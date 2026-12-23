@@ -126,14 +126,14 @@ func (s *messageService) enforceServerEncryptionPolicy(ctx context.Context, serv
 }
 
 // GetByChannelID returns messages with cursor-based pagination.
-// Checks per-channel ReadMessages permission (override-aware).
+// Needs ViewChannel and ReadMessages in the channel (override-aware): hiding a channel denies the first alone.
 func (s *messageService) GetByChannelID(ctx context.Context, channelID string, userID string, beforeID string, limit int) (*models.MessagePage, error) {
 	channelPerms, err := s.permResolver.ResolveChannelPermissions(ctx, userID, channelID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve channel permissions: %w", err)
 	}
-	if !channelPerms.Has(models.PermReadMessages) {
-		return nil, fmt.Errorf("%w: missing read messages permission for this channel", pkg.ErrForbidden)
+	if !hasAllPermissions(channelPerms, models.PermViewChannel|models.PermReadMessages) {
+		return nil, fmt.Errorf("%w: missing view channel or read messages permission for this channel", pkg.ErrForbidden)
 	}
 
 	if limit <= 0 || limit > 100 {
@@ -198,7 +198,7 @@ func (s *messageService) GetChanges(ctx context.Context, channelID string, userI
 		return nil, fmt.Errorf("failed to resolve channel permissions: %w", err)
 	}
 	// Exactly the audience of the live events (readersOf).
-	if !channelPerms.Has(models.PermViewChannel) || !channelPerms.Has(models.PermReadMessages) {
+	if !hasAllPermissions(channelPerms, models.PermViewChannel|models.PermReadMessages) {
 		return nil, fmt.Errorf("%w: missing view channel or read messages permission for this channel", pkg.ErrForbidden)
 	}
 	if limit <= 0 || limit > maxChangeRows {
@@ -289,8 +289,8 @@ func (s *messageService) authorizeSend(ctx context.Context, channel *models.Chan
 	if err != nil {
 		return fmt.Errorf("failed to resolve channel permissions: %w", err)
 	}
-	if !channelPerms.Has(models.PermSendMessages) {
-		return fmt.Errorf("%w: missing send messages permission for this channel", pkg.ErrForbidden)
+	if !hasAllPermissions(channelPerms, models.PermViewChannel|models.PermSendMessages) {
+		return fmt.Errorf("%w: missing view channel or send messages permission for this channel", pkg.ErrForbidden)
 	}
 	return s.enforceServerEncryptionPolicy(ctx, channel.ServerID, encryptionVersion)
 }
@@ -437,8 +437,8 @@ func (s *messageService) Update(ctx context.Context, serverID string, id string,
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve channel permissions: %w", err)
 	}
-	if !channelPerms.Has(models.PermSendMessages) {
-		return nil, fmt.Errorf("%w: missing send messages permission for this channel", pkg.ErrForbidden)
+	if !hasAllPermissions(channelPerms, models.PermViewChannel|models.PermSendMessages) {
+		return nil, fmt.Errorf("%w: missing view channel or send messages permission for this channel", pkg.ErrForbidden)
 	}
 	// An edit writes `content` without touching encryption_version or ciphertext, so a plaintext
 	// edit of an encrypted message leaves readable text beside the ciphertext the UI still shows.
