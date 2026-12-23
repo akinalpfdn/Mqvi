@@ -117,7 +117,7 @@ export async function restoreFromCache(backend: CacheBackend = indexedDBBackend)
     for (const c of conversations) {
       if (c.schema !== CACHE_SCHEMA || (c.kind === "channel" ? !visible(c.id, c.serverId) : !dmIds.has(c.id))) continue;
       if (c.kind === "channel") useMessageStore.getState().hydrateConversation(c.id, c.messages, c.hasMore);
-      else useDMStore.getState().hydrateConversation(c.id, c.messages, c.hasMore);
+      else useDMStore.getState().hydrateConversation(c.id, c.messages, c.hasMore, c.position);
     }
     restorePending(pending.filter((p) => !storedNonces.has(p.nonce)), userId);
     useUIStore.getState().restoreLayout(shell.ui, (tab) => tab.type === "dm"

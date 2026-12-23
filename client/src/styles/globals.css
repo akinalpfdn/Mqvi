@@ -1143,6 +1143,11 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .msg-welcome-icon span { font-size:42px;color:var(--t2);line-height:1; }
 .msg-welcome h2 { font-size:32px;font-weight:700;color:var(--t0);margin-bottom:8px;line-height:1.1; }
 .msg-welcome p { font-size:16px;color:var(--t2);max-width:480px;line-height:1.5; }
+.msg-history-failure-empty { justify-content:center;gap:8px; }
+.msg-history-failure { display:flex;align-items:center;justify-content:center;flex-shrink:0;gap:8px;padding:4px 14px;font-size:13px;color:var(--t2); }
+.msg-history-failure button,.msg-history-failure-empty button { min-height:32px;padding:4px 8px;font-size:14px;font-weight:600;color:var(--primary);background:none;border:none;border-radius:8px;cursor:pointer;transition:background .15s; }
+.msg-history-failure button:hover,.msg-history-failure-empty button:hover { background:var(--bg-h); }
+.mobile .msg-history-failure button,.mobile .msg-history-failure-empty button { min-height:var(--mobile-touch-target); }
 
 /* ═══════════════════════════════════════
    TYPING INDICATOR

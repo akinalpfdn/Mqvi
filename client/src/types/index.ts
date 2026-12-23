@@ -117,7 +117,14 @@ export type MessageReference = {
   content: string | null;
 };
 
-export type Message = {
+/** Where one change sits in its conversation's change log. Absent on a message read back in a page. */
+export type ChangePosition = {
+  change_seq?: number;
+  /** The conversation's change before this one: not holding it means something was missed. */
+  prev_seq?: number;
+};
+
+export type Message = ChangePosition & {
   id: string;
   channel_id: string;
   user_id: string;
@@ -182,9 +189,29 @@ export type VoiceMessageAttachment = {
 };
 
 /** Cursor-based pagination response. */
-export type MessagePage = {
-  messages: Message[];
+export type PageOf<T> = {
+  messages: T[];
   has_more: boolean;
+  /** The cursor's message is gone: the empty page says nothing about what lies before it. */
+  cursor_missing?: boolean;
+  /** The change log's head when the page was read. A server without the log does not send it. */
+  changes_seq?: number;
+};
+
+export type MessagePage = PageOf<Message>;
+
+/** What changed in a conversation after a position. */
+export type ChangesOf<T> = {
+  created?: T[];
+  /** Edited, reacted to or pinned, as they are now. */
+  edited: T[];
+  deleted: string[];
+  pins_changed?: boolean;
+  /** The position the answer reaches. */
+  seq: number;
+  has_more: boolean;
+  /** False when the log no longer tells everything since the position asked after. */
+  complete: boolean;
 };
 
 // ──────────────────────────────────
@@ -417,7 +444,7 @@ export type CallMeta = {
   duration_sec: number;
 };
 
-export type DMMessage = {
+export type DMMessage = ChangePosition & {
   id: string;
   dm_channel_id: string;
   user_id: string;
@@ -461,10 +488,7 @@ export type DMDeliveryMark = {
   created_at: string;
 };
 
-export type DMMessagePage = {
-  messages: DMMessage[];
-  has_more: boolean;
-};
+export type DMMessagePage = PageOf<DMMessage>;
 
 // ──────────────────────────────────
 // Friendship

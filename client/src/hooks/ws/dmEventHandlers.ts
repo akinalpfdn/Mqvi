@@ -3,7 +3,8 @@
  * Handles: DM channel, DM message CRUD, DM typing, DM reactions, DM pins, DM settings.
  */
 
-import { receiveEncryptedDM, useDMStore } from "../../stores/dmStore";
+import { useDMStore } from "../../stores/dmStore";
+import { dmSync, receiveEncryptedDM } from "../../stores/dmSync";
 import { useBlockStore } from "../../stores/blockStore";
 import { useAuthStore } from "../../stores/authStore";
 import { isAppInForeground } from "../../stores/appFocusStore";
@@ -15,7 +16,7 @@ import { sentPayload } from "../../stores/outboxStore";
 import { reportDMDelivered } from "../../stores/shared/dmDeliveryReports";
 import * as keyStorage from "../../crypto/keyStorage";
 import { playNotificationSound } from "../../utils/sounds";
-import type { WSMessage, DMChannelWithUser, DMMessage, ReactionGroup, DMDeliveryMark } from "../../types";
+import type { WSMessage, ChangePosition, DMChannelWithUser, DMMessage, ReactionGroup, DMDeliveryMark } from "../../types";
 
 // History may already have consumed this envelope while the event waited.
 // Recheck the stored revision under the same lock before using the ratchet.
@@ -133,7 +134,7 @@ function applyDMEvent(msg: WSMessage): boolean {
       return true;
 
     case "dm_message_delete": {
-      const dmDelData = msg.d as { id: string; dm_channel_id: string };
+      const dmDelData = msg.d as { id: string; dm_channel_id: string } & ChangePosition;
       const dmState = useDMStore.getState();
       const dmUnread = dmState.dmUnreadCounts[dmDelData.dm_channel_id] ?? 0;
       if (dmUnread > 0) {
@@ -154,7 +155,7 @@ function applyDMEvent(msg: WSMessage): boolean {
     }
 
     case "dm_reaction_update": {
-      const data = msg.d as { dm_message_id: string; dm_channel_id: string; reactions: ReactionGroup[] };
+      const data = msg.d as { dm_message_id: string; dm_channel_id: string; reactions: ReactionGroup[] } & ChangePosition;
       useDMStore.getState().handleDMReactionUpdate(data);
       return true;
     }
@@ -167,11 +168,18 @@ function applyDMEvent(msg: WSMessage): boolean {
     }
 
     case "dm_message_pin":
-      useDMStore.getState().handleDMMessagePin(msg.d as { dm_channel_id: string; message: DMMessage });
+      useDMStore.getState().handleDMMessagePin(msg.d as { dm_channel_id: string; message: DMMessage } & ChangePosition);
       return true;
     case "dm_message_unpin":
-      useDMStore.getState().handleDMMessageUnpin(msg.d as { dm_channel_id: string; message_id: string });
+      useDMStore.getState().handleDMMessageUnpin(msg.d as { dm_channel_id: string; message_id: string } & ChangePosition);
       return true;
+
+    case "conversation_changed": {
+      const data = msg.d as { dm_channel_id?: string; change_seq: number };
+      if (!data.dm_channel_id) return false;
+      dmSync.hinted(data.dm_channel_id, data.change_seq);
+      return true;
+    }
 
     case "dm_settings_update":
       useDMStore.getState().handleDMSettingsUpdate(msg.d as { dm_channel_id: string; action: string });

@@ -1,15 +1,12 @@
-import { dmPages, olderPageFailure, type OlderPageResult } from "./shared/messagePages";
 import { create } from "zustand";
-import { withSessionLock } from "../crypto/sessionLock";
 import i18n from "../i18n";
 import * as dmApi from "../api/dm";
 import type { DMSearchResult } from "../api/dm";
-import { isTransientStatus, UPLOAD_ABORTED, type UploadOptions } from "../api/client";
+import { isTransientStatus, type UploadOptions } from "../api/client";
 import { buildAttachmentPreview } from "../utils/attachmentPreview";
-import { recoveryRetry } from "../utils/recoveryRetry";
 import { mapWithConcurrency } from "../utils/concurrency";
 import { PREVIEW_CONCURRENCY } from "../utils/constants";
-import type { APIResponse, DMChannelWithUser, DMMessage, MessageReference } from "../types";
+import type { DMChannelWithUser, DMMessage, MessageReference } from "../types";
 import { withoutPreviewBody } from "./shared/dmPreview";
 import { sortChannelsByActivity } from "./shared/dmSort";
 import { getOpenConversations, useUIStore } from "./uiStore";
@@ -18,16 +15,12 @@ import { useE2EEStore, canEncrypt } from "./e2eeStore";
 import { useAuthStore } from "./authStore";
 import {
   encryptDMMessage,
-  decryptDMMessages,
   persistSentPlaintext,
   cacheEditPlaintext,
 } from "../crypto/dmEncryption";
 import { encodePayload } from "../crypto/e2eePayload";
-import { forgetConversation } from "../cache/conversationCache";
-import { isE2EESettled } from "./shared/e2eeStatus";
-import { keepClientNonces, keepReadText, resyncLimit, withFlag } from "../utils/messageSync";
 import { randomId } from "../utils/randomId";
-import { reportDMDelivered, reportDMsDeliveredLatest } from "./shared/dmDeliveryReports";
+import { reportDMsDeliveredLatest } from "./shared/dmDeliveryReports";
 import {
   useOutboxStore,
   startDelivery,
@@ -37,6 +30,8 @@ import {
   type PreparedSend,
   type SendAttempt,
 } from "./outboxStore";
+import { emptyLists, type OlderPageResult } from "./shared/conversationSync";
+import { beginDMRefresh, currentDMRefresh, dmSync, isOpenDM, matchesPreview } from "./dmSync";
 import { agreeToSendMode, deliverMessage } from "./shared/messageDelivery";
 import {
   encryptFilesForE2EE,
@@ -52,86 +47,7 @@ import {
   type DMWsSlice,
 } from "./slices/dmWsSlice";
 
-/**
- * Bumped by invalidateFetchCache. A fetch that started before the bump decrypted its page under
- * key state that no longer applies — without this it would land on top of the refill and put the
- * placeholders back. Mirrors messageStore. It decides what is shown, never what is stored: text
- * whose ratchet key is already spent stays right, and can never be decrypted again.
- */
-let cacheGeneration = 0;
-
-/** Disk snapshots and in-memory histories that may have missed socket events. */
-const staleChannels = new Set<string>();
-const latestReads = new Map<string, { request: Promise<string[] | undefined>; abort: () => void }>();
 let listRead: AbortController | undefined;
-let syncGeneration = 0;
-
-/** Callers retire the read first (generation, sync or dmPages), so its abort is not a failure. */
-function dropLatestRead(id: string) {
-  latestReads.get(id)?.abort();
-  latestReads.delete(id);
-}
-
-function isOpenDM(id: string) {
-  return getOpenConversations().some(tab => tab.type === "dm" && tab.channelId === id);
-}
-
-// One retry budget per open conversation, shared by mount, resume and reconnect.
-const historyRetries = new Map<string, ReturnType<typeof recoveryRetry>>();
-
-function stopHistoryRetry(id: string) {
-  historyRetries.get(id)?.cancel();
-  historyRetries.delete(id);
-}
-
-function historyFailed(id: string, failure: APIResponse) {
-  if (failure.httpStatus === 403 || failure.httpStatus === 404) return retireConversation(id);
-  if (failure.code === UPLOAD_ABORTED || !isTransientStatus(failure.httpStatus)) {
-    stopHistoryRetry(id);
-    return;
-  }
-  retryHistory(id);
-}
-
-function retryHistory(id: string) {
-  const owner = useAuthStore.getState().user?.id;
-  staleChannels.add(id);
-  if (!owner || !isOpenDM(id)) return stopHistoryRetry(id);
-  const retry = historyRetries.get(id) ?? recoveryRetry();
-  if (!retry.schedule(() => {
-    if (owner !== useAuthStore.getState().user?.id || !isOpenDM(id)) {
-      stopHistoryRetry(id);
-      if (!latestReads.has(id)) setHistoryLoading(id, false);
-      return;
-    }
-    void useDMStore.getState().fetchMessages(id);
-  })) return stopHistoryRetry(id);
-  historyRetries.set(id, retry);
-}
-
-function matchesPreview(message: DMMessage | undefined, preview: NonNullable<DMChannelWithUser["last_message"]>) {
-  return message?.id === preview.id && (message.edited_at ?? null) === (preview.edited_at ?? null);
-}
-
-function historyLoaded(id: string, messages: DMMessage[]) {
-  // Check the current revision on every attempt, after replaying socket
-  // changes. A deletion replaces or clears the preview we were waiting for.
-  const latest = useDMStore.getState().channels.find(channel => channel.id === id)?.last_message;
-  if (latest && !messages.some(message => matchesPreview(message, latest))) {
-    staleChannels.add(id);
-    retryHistory(id);
-    return;
-  }
-  staleChannels.delete(id);
-  stopHistoryRetry(id);
-}
-
-/** A legacy list gives us only second-resolution timestamps. Do not match those
- * against a restored page until its contents have been checked. */
-export function inboxLatest(state: DMStore, channel: DMChannelWithUser) {
-  if (!channel.last_message && staleChannels.has(channel.id)) return undefined;
-  return state.messagesByChannel[channel.id]?.at(-1);
-}
 
 const EMPTY_CHANNELS: DMChannelWithUser[] = [];
 const EMPTY_MESSAGES: DMMessage[] = [];
@@ -152,6 +68,8 @@ type DMCoreState = {
   /** Per conversation, like messageStore: first page in flight, and an older page in flight. */
   loadingByChannel: Record<string, true>;
   loadingMoreByChannel: Record<string, true>;
+  /** Could not be brought up to date and nothing tries again by itself: the reader is told. */
+  failedByChannel: Record<string, true>;
 
   replyingTo: DMMessage | null;
   scrollToMessageId: string | null;
@@ -200,7 +118,7 @@ type DMCoreState = {
   invalidateMessages: (channelId: string) => void;
   invalidateFetchCache: () => void;
   /** Same as messageStore.hydrateConversation. */
-  hydrateConversation: (channelId: string, messages: DMMessage[], hasMore: boolean) => void;
+  hydrateConversation: (channelId: string, messages: DMMessage[], hasMore: boolean, position?: number) => void;
   resyncIfStale: (channelId: string) => Promise<void>;
 };
 
@@ -316,142 +234,10 @@ function deliverDM(nonce: string): Promise<void> {
   return startDelivery(nonce, dmAttempt(nonce), () => useOutboxStore.getState().remove(nonce));
 }
 
-/** A page reached this app: report its newest message from the other participant. */
-function reportNewestReceived(channelId: string, page: DMMessage[]): void {
-  const me = useAuthStore.getState().user?.id;
-  for (let i = page.length - 1; i >= 0; i--) {
-    if (page[i].user_id !== me) {
-      reportDMDelivered(channelId, page[i].id);
-      return;
-    }
-  }
-}
-
 function referenceFor(messages: DMMessage[] | undefined, replyToId: string | undefined): MessageReference | null {
   if (!replyToId) return null;
   const target = messages?.find((m) => m.id === replyToId);
   return target ? { id: target.id, author: target.author, content: target.content } : null;
-}
-
-
-function retireConversation(channelId: string) {
-  forgetConversation("dm", channelId);
-  const dm = useDMStore.getState();
-  dm.invalidateMessages(channelId);
-  if (dm.selectedDMId === channelId) dm.selectDM(null);
-  useUIStore.getState().closeDMTab(channelId);
-}
-
-/** Something true to show: messages, or an empty conversation the inbox does not contradict. */
-function hasHistory(id: string) {
-  const { messagesByChannel, channels } = useDMStore.getState();
-  const held = messagesByChannel[id];
-  return !!held && (held.length > 0 || !channels.find(channel => channel.id === id)?.last_message);
-}
-
-function setHistoryLoading(id: string, loading: boolean) {
-  useDMStore.setState(state => !!state.loadingByChannel[id] === loading ? state :
-    { loadingByChannel: withFlag(state.loadingByChannel, id, loading) });
-}
-
-// A socket echo can carry the same envelope as an in-flight page. The
-// conversation lock covers lookup, decryption and persistence in both paths.
-export async function receiveEncryptedDM(
-  message: DMMessage, receive: (valid: () => boolean) => Promise<void>,
-) {
-  const owner = useAuthStore.getState().user?.id;
-  const read = dmPages.beginReceive(message.dm_channel_id);
-  // Not the key generation: the socket delivers this once. Dropping it over a key refresh would
-  // lose the badge and, with the ratchet key spent, the text itself.
-  const valid = () => owner === useAuthStore.getState().user?.id && read.unchanged(message.id);
-  try {
-    await withSessionLock("dm-history:" + message.dm_channel_id, async () => {
-      if (valid()) await receive(valid);
-    });
-  } finally {
-    read.close();
-  }
-}
-
-// Newer HTTP requests may overtake an obsolete connection. Once decryption
-// starts, finish its cache transaction before another page reads those keys.
-// This lock is per conversation, separate from the per-device Signal lock.
-function decryptHistory(
-  id: string, messages: DMMessage[], current: () => boolean, read: ReturnType<typeof dmPages.begin>,
-) {
-  return withSessionLock("dm-history:" + id, async () => {
-    if (!current()) return;
-    const owner = useAuthStore.getState().user?.id;
-    // Started under this owner, so finish and store it even if the keys are refreshed meanwhile.
-    const owned = (messageId: string) => owner === useAuthStore.getState().user?.id && read.unchanged(messageId);
-    return decryptDMMessages(messages, owned, owner);
-  });
-}
-
-async function loadLatestDM(channelId: string, superseded: AbortSignal): Promise<string[] | undefined> {
-  const sync = syncGeneration;
-  const owner = useAuthStore.getState().user?.id;
-  const generation = cacheGeneration;
-  const get = useDMStore.getState;
-  const held = get().messagesByChannel[channelId]?.length ?? 0;
-  const read = dmPages.begin(channelId);
-  // A reconnect or a key refresh makes the snapshot stale for display. Neither
-  // revokes what decryptHistory already read and stores.
-  const current = () => read.pending() && sync === syncGeneration && generation === cacheGeneration &&
-    owner === useAuthStore.getState().user?.id;
-  try {
-    const res = await dmApi.getDMMessages(channelId, undefined, resyncLimit(held), superseded);
-    if (!current()) return;
-    if (!res.success || !res.data) {
-      historyFailed(channelId, res);
-      return;
-    }
-    const data = res.data;
-    // Never replace readable history with placeholders. On the first page
-    // show plaintext now and let refillAfterKeysReady fill encrypted rows.
-    const raw = data.messages ?? [];
-    if (get().messagesByChannel[channelId]?.length && !isE2EESettled(useE2EEStore.getState().initStatus) &&
-        raw.some(m => m.encryption_version === 1)) return;
-
-    const opened = await decryptHistory(channelId, raw, current, read);
-    if (!opened || !current()) return;
-    // A live tail can overlap a full page even when a gap separates
-    // it from the previous window. Only keep scrollback if we already
-    // held the page's oldest row. Otherwise page back from that row.
-    const previous = get().messagesByChannel[channelId] ?? [];
-    const decrypted = keepReadText(previous, opened);
-    const gap = data.has_more && decrypted.length > 0 && !previous.some(m => m.id === decrypted[0].id);
-    const { messages, replaced, confirmed } = dmPages.latest(
-      read, gap ? [] : previous, gap ? keepClientNonces(previous, decrypted) : decrypted, data.has_more === false,
-    );
-    historyLoaded(channelId, messages);
-    useDMStore.setState(state => ({
-      messagesByChannel: { ...state.messagesByChannel, [channelId]: messages },
-      hasMoreByChannel: {
-        ...state.hasMoreByChannel,
-        [channelId]: replaced ? data.has_more : (state.hasMoreByChannel[channelId] ?? data.has_more),
-      },
-    }));
-    reportNewestReceived(channelId, messages);
-    return confirmed.map(message => message.id);
-  } finally {
-    read.close();
-  }
-}
-
-// Start the gap before navigation mounts the conversation. The batched
-// inbox request can then join the mount's read, even if it already finished.
-export function beginDMRefresh() {
-  syncGeneration++;
-  for (const id of historyRetries.keys()) stopHistoryRetry(id);
-  for (const id of latestReads.keys()) dropLatestRead(id);
-  const state = useDMStore.getState();
-  for (const id of Object.keys(state.messagesByChannel)) staleChannels.add(id);
-  for (const id of Object.keys(state.loadingByChannel)) {
-    staleChannels.add(id);
-    if (!isOpenDM(id)) setHistoryLoading(id, false);
-  }
-  return syncGeneration;
 }
 
 export const useDMStore = create<DMStore>((set, get, store) => ({
@@ -460,21 +246,18 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
 
   channels: EMPTY_CHANNELS,
   selectedDMId: null,
-  messagesByChannel: {},
-  hasMoreByChannel: {},
+  ...emptyLists,
   isLoading: false,
   listFailed: false,
   listRetryable: false,
   policyPending: false,
   _socketReadyAt: -Infinity,
-  loadingByChannel: {},
-  loadingMoreByChannel: {},
   replyingTo: null,
   scrollToMessageId: null,
   typingUsers: {},
 
   fetchChannels: async (source, preparedSync) => {
-    if (source === "ready" || (source === "resume" && preparedSync !== syncGeneration)) beginDMRefresh();
+    if (source === "ready" || (source === "resume" && preparedSync !== currentDMRefresh())) beginDMRefresh();
     set(source === "ready"
       ? { isLoading: true, policyPending: true, _socketReadyAt: performance.now() }
       : { isLoading: true });
@@ -485,10 +268,10 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
     if (source === "resume") {
       // Socket ready has its own open-conversation pass. A native resume
       // must also cover a gap hidden by a newer live message or a failed list.
-      const sync = syncGeneration;
+      const sync = currentDMRefresh();
       const open = getOpenConversations().filter(tab => tab.type === "dm");
       void mapWithConcurrency(open, 4, async ({ channelId }) => {
-        if (sync !== syncGeneration || owner !== useAuthStore.getState().user?.id || !isOpenDM(channelId)) return;
+        if (sync !== currentDMRefresh() || owner !== useAuthStore.getState().user?.id || !isOpenDM(channelId)) return;
         try {
           await get().fetchMessages(channelId);
         } catch (err) {
@@ -550,8 +333,8 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       if (!held || !summary) continue;
       const tail = held.at(-1);
       if (matchesPreview(tail, summary)) continue;
-      if (staleChannels.has(id) && (source === "ready" || latestReads.has(id) || historyRetries.has(id))) continue;
-      staleChannels.add(id);
+      if (dmSync.isBehind(id) && (source === "ready" || dmSync.isRecovering(id))) continue;
+      dmSync.markBehind(id);
       missed.add(id);
     }
     // A failed list says nothing about access. Only a successful refresh can
@@ -605,73 +388,9 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
     return null;
   },
 
-  fetchMessages: async (channelId) => {
-    if (staleChannels.has(channelId) || !get().messagesByChannel[channelId]) {
-      await get().resyncChannel(channelId);
-    }
-  },
-
-  resyncChannel: (channelId) => {
-    // Every newest-page caller, including socket ready and the gallery,
-    // joins the same request until a new connection or wake invalidates it.
-    const pending = latestReads.get(channelId);
-    if (pending) return pending.request;
-    const superseded = new AbortController();
-    const request = loadLatestDM(channelId, superseded.signal).finally(() => {
-      if (latestReads.get(channelId)?.request !== request) return;
-      latestReads.delete(channelId);
-      if (!historyRetries.has(channelId) || hasHistory(channelId)) setHistoryLoading(channelId, false);
-    });
-    latestReads.set(channelId, { request, abort: () => superseded.abort() });
-    if (!hasHistory(channelId)) setHistoryLoading(channelId, true);
-    return request;
-  },
-
-  fetchOlderMessages: async (channelId) => {
-    const messages = get().messagesByChannel[channelId];
-    if (!messages || messages.length === 0) return "skipped";
-    if (!get().hasMoreByChannel[channelId]) return "skipped";
-    // Every scroll event near the top calls this. Without the guard each one refetched the same
-    // page while the first was in flight: duplicates prepended, and an encrypted page decrypted
-    // twice fails — a received message's ratchet key is spent on the first decrypt.
-    if (get().loadingMoreByChannel[channelId]) return "skipped";
-
-    set((state) => ({ loadingMoreByChannel: withFlag(state.loadingMoreByChannel, channelId, true) }));
-    const read = dmPages.begin(channelId, "older");
-    const owner = useAuthStore.getState().user?.id;
-    const generation = cacheGeneration;
-    const valid = () => generation === cacheGeneration && owner === useAuthStore.getState().user?.id && read.pending();
-    try {
-      const beforeId = messages[0].id;
-      const res = await dmApi.getDMMessages(channelId, beforeId, 50);
-      if (!valid()) return "skipped";
-      if (!res.success || !res.data) {
-        const sameCursor = get().messagesByChannel[channelId]?.[0]?.id === beforeId;
-        return olderPageFailure(res, sameCursor, () => retireConversation(channelId));
-      }
-      const data = res.data;
-      // A newer page may already have filled this window, including
-      // edits. Check the cursor inside the lock, before reading any keys.
-      const sameWindow = () => valid() && get().messagesByChannel[channelId]?.[0]?.id === beforeId;
-      const snapshot = await decryptHistory(channelId, data.messages, sameWindow, read);
-      if (!snapshot || !valid()) return "skipped";
-      const decrypted = read.apply(snapshot);
-
-      // Only prepend to the same window. A refetch or deletion can change the cursor.
-      const held = get().messagesByChannel[channelId];
-      if (held?.[0]?.id !== beforeId) return "skipped";
-      set((state) => ({
-        messagesByChannel: { ...state.messagesByChannel, [channelId]: [...decrypted, ...held] },
-        hasMoreByChannel: { ...state.hasMoreByChannel, [channelId]: data.has_more },
-      }));
-      return "loaded";
-    } finally {
-      if (valid()) {
-        set(state => ({ loadingMoreByChannel: withFlag(state.loadingMoreByChannel, channelId, false) }));
-      }
-      read.close();
-    }
-  },
+  fetchMessages: (channelId) => dmSync.makeCurrent(channelId),
+  resyncChannel: (channelId) => dmSync.readLatest(channelId),
+  fetchOlderMessages: (channelId) => dmSync.readOlder(channelId),
 
   sendMessage: async (channelId, content, files, replyToId) => {
     const nonce = queueDMSend(channelId, content, files ?? [], replyToId);
@@ -871,47 +590,18 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
     return get().typingUsers[channelId] ?? EMPTY_STRINGS;
   },
 
-  invalidateMessages: (channelId) => {
-    stopHistoryRetry(channelId);
-    staleChannels.delete(channelId);
-    dmPages.cancel(channelId);
-    dropLatestRead(channelId);
-    setHistoryLoading(channelId, false);
-    set((state) => {
-      const rest = { ...state.messagesByChannel };
-      const restMore = { ...state.hasMoreByChannel };
-      delete rest[channelId];
-      delete restMore[channelId];
-      return { messagesByChannel: rest, hasMoreByChannel: restMore,
-        loadingMoreByChannel: withFlag(state.loadingMoreByChannel, channelId, false) };
-    });
-  },
+  invalidateMessages: (channelId) => dmSync.forget(channelId),
 
   invalidateFetchCache: () => {
-    cacheGeneration++;
-    for (const id of historyRetries.keys()) stopHistoryRetry(id);
-    staleChannels.clear();
-    for (const id of latestReads.keys()) dropLatestRead(id);
+    dmSync.forgetAll();
     set((state) => ({
       channels: state.channels.map((ch) => ch.last_message?.decrypted ? withoutPreviewBody(ch) : ch),
-      messagesByChannel: {},
-      hasMoreByChannel: {},
-      loadingByChannel: {},
-      loadingMoreByChannel: {},
     }));
   },
 
-  hydrateConversation: (channelId, messages, hasMore) => {
-    if (get().messagesByChannel[channelId]) return;
-    staleChannels.add(channelId);
-    set((state) => ({
-      messagesByChannel: { ...state.messagesByChannel, [channelId]: messages },
-      hasMoreByChannel: { ...state.hasMoreByChannel, [channelId]: hasMore },
-    }));
-  },
+  hydrateConversation: (channelId, messages, hasMore, position) => dmSync.restore(channelId, messages, hasMore, position),
 
   resyncIfStale: async (channelId) => {
-    if (!staleChannels.has(channelId)) return;
-    await get().resyncChannel(channelId);
+    if (dmSync.isBehind(channelId)) await dmSync.readLatest(channelId);
   },
 }));

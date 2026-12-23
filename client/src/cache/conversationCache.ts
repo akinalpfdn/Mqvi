@@ -12,6 +12,7 @@ import { useAuthStore } from "../stores/authStore";
 import { useMessageStore } from "../stores/messageStore";
 import { withoutPreviewBody } from "../stores/shared/dmPreview";
 import { useDMStore } from "../stores/dmStore";
+import { dmSync } from "../stores/dmSync";
 import { useServerStore } from "../stores/serverStore";
 import { useChannelStore } from "../stores/channelStore";
 import { useReadStateStore } from "../stores/readStateStore";
@@ -79,6 +80,13 @@ function markConversation(w: Writer, key: string): void {
 const isPlaceholder = (m: { encryption_version?: number; content: string | null }) =>
   m.encryption_version === 1 && m.content == null;
 
+/** The newest messages, and how far they are complete: one left out would never be asked for again. */
+function cachedRows<T extends { encryption_version?: number; content: string | null }>(held: T[], position: number | undefined) {
+  const newest = held.slice(-MAX_CACHED_MESSAGES);
+  const messages = newest.filter((m) => !isPlaceholder(m));
+  return { messages, position: messages.length === newest.length ? position : undefined };
+}
+
 /** What the stores hold for a cached conversation, cut to its newest messages. Null until loaded. */
 function snapshotConversation(w: Writer, key: string, ref: ConversationRef): CachedConversation | null {
   const base = { key, partition: w.partition, id: ref.id, openedAt: ref.openedAt, schema: CACHE_SCHEMA };
@@ -99,8 +107,8 @@ function snapshotConversation(w: Writer, key: string, ref: ConversationRef): Cac
   if (!messages) return null;
   return {
     ...base,
+    ...cachedRows(messages, dmSync.position(ref.id)),
     kind: "dm",
-    messages: messages.slice(-MAX_CACHED_MESSAGES).filter((m) => !isPlaceholder(m)),
     hasMore: messages.length > MAX_CACHED_MESSAGES || (state.hasMoreByChannel[ref.id] ?? false),
   };
 }

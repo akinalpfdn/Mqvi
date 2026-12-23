@@ -51,6 +51,8 @@
   "pinCount": "{{count}} pinned",
   "searchNotReady": "Search is not ready yet",
   "historyLoadFailed": "Could not load earlier messages. Try again.",
+  "messagesLoadFailed": "Could not load messages.",
+  "messagesMayBeMissing": "Some messages may be missing.",
   "searchFailed": "Search failed. Try again.",
   "messageUnavailable": "Message unavailable",
   "searchOlder": "Search further back",

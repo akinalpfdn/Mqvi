@@ -7,36 +7,13 @@
  * Search: FTS5 full-text search within DM channels.
  */
 
+import { boundedRead } from "./boundedRead";
 import { apiClient, uploadRequest, appendThumbnails, type UploadOptions } from "./client";
 import type { GeneratedThumbnail } from "../utils/imageEncoding";
-import type { DMChannelWithUser, DMMessagePage, DMMessage } from "../types";
-
-// Bound inbox and latest-page reads even while waiting for a shared token refresh.
-// A caller that no longer wants the answer aborts, so a dead read frees the link.
-async function readDM<T>(path: string, superseded?: AbortSignal) {
-  const controller = new AbortController();
-  let stop!: () => void;
-  const stopped = new Promise<null>((resolve) => {
-    stop = () => {
-      resolve(null);
-      controller.abort();
-    };
-  });
-  const timer = setTimeout(stop, 15_000);
-  superseded?.addEventListener("abort", stop, { once: true });
-  try {
-    const result = await Promise.race([
-      apiClient<T>(path, { signal: controller.signal }), stopped,
-    ]);
-    return result ?? { success: false, httpStatus: 408 };
-  } finally {
-    clearTimeout(timer);
-    superseded?.removeEventListener("abort", stop);
-  }
-}
+import type { ChangesOf, DMChannelWithUser, DMMessagePage, DMMessage } from "../types";
 
 export function listDMChannels(superseded?: AbortSignal) {
-  return readDM<DMChannelWithUser[]>("/dms", superseded);
+  return boundedRead<DMChannelWithUser[]>("/dms", superseded);
 }
 
 export function createDMChannel(userId: string) {
@@ -51,7 +28,12 @@ export function getDMMessages(channelId: string, before?: string, limit = 50, su
   if (before) params.set("before", before);
   params.set("limit", String(limit));
   const path = `/dms/${channelId}/messages?${params}`;
-  return before ? apiClient<DMMessagePage>(path, { signal: superseded }) : readDM<DMMessagePage>(path, superseded);
+  return boundedRead<DMMessagePage>(path, superseded);
+}
+
+/** What changed in a DM after a position, new messages included. */
+export function getDMChanges(channelId: string, after: number, superseded?: AbortSignal) {
+  return boundedRead<ChangesOf<DMMessage>>(`/dms/${channelId}/changes?after=${after}&creates=1`, superseded);
 }
 
 /**

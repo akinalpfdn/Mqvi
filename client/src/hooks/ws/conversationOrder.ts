@@ -25,6 +25,7 @@ const CHANNEL_OPS = new Set([
   "reaction_update",
   "message_pin",
   "message_unpin",
+  "conversation_changed",
 ]);
 
 const DM_OPS = new Set([
@@ -36,6 +37,7 @@ const DM_OPS = new Set([
   "dm_message_unpin",
   "dm_delivered",
   "dm_read",
+  "conversation_changed",
 ]);
 
 /** Tail of each conversation's queue. Always settles fulfilled, so one failure never stalls the rest. */

@@ -10,7 +10,7 @@
 import { createContext, useContext, type RefObject } from "react";
 import type { User, ReactionGroup, MessageReference, MemberWithRoles, CallMeta } from "../types";
 import type { UploadOptions } from "../api/client";
-import type { OlderPageResult } from "../stores/shared/messagePages";
+import type { OlderPageResult } from "../stores/shared/conversationSync";
 import type { EncryptedFileMeta } from "../crypto/fileEncryption";
 
 // ─── ChatMessage — Common message type ───
@@ -73,6 +73,8 @@ export type ChatContextValue = {
   isLoading: boolean;
   isLoadingMore: boolean;
   hasMore: boolean;
+  /** Not up to date, and nothing tries again by itself: the reader is told. */
+  loadFailed?: boolean;
   replyingTo: ChatMessage | null;
   scrollToMessageId: string | null;
 

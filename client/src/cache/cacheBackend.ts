@@ -28,6 +28,8 @@ type ConversationBase = {
   partition: string;
   id: string;
   hasMore: boolean;
+  /** How far in the server's change log these messages are complete. Absent: read the newest page. */
+  position?: number;
   /** When the user last opened it — the recency order eviction follows. */
   openedAt: number;
   schema: number;

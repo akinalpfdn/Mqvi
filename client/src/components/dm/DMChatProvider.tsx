@@ -33,6 +33,7 @@ function DMChatProvider({
   ) ?? EMPTY_MESSAGES;
   const isLoading = useDMStore((s) => !!s.loadingByChannel[channelId]);
   const isLoadingMore = useDMStore((s) => !!s.loadingMoreByChannel[channelId]);
+  const loadFailed = useDMStore((s) => !!s.failedByChannel[channelId]);
   const hasMore = useDMStore((s) =>
     channelId ? s.hasMoreByChannel[channelId] ?? false : false
   );
@@ -164,6 +165,7 @@ function DMChatProvider({
       isLoading,
       isLoadingMore,
       hasMore,
+      loadFailed,
       replyingTo,
       scrollToMessageId,
       sendMessage,
@@ -187,7 +189,7 @@ function DMChatProvider({
       addFilesRef,
     }),
     [
-      channelId, channelName, messages, isLoading, isLoadingMore, hasMore,
+      channelId, channelName, messages, isLoading, isLoadingMore, hasMore, loadFailed,
       replyingTo, scrollToMessageId,
       sendMessage, retryPending, discardPending, editMessage, deleteMessage, fetchMessages, fetchOlderMessages,
       toggleReaction, setReplyingTo, setScrollToMessageId, sendTyping,

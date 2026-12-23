@@ -51,6 +51,8 @@
   "pinCount": "{{count}} sabitlenmiş",
   "searchNotReady": "Arama henüz hazır değil",
   "historyLoadFailed": "Eski mesajlar yüklenemedi. Tekrar dene.",
+  "messagesLoadFailed": "Mesajlar yüklenemedi.",
+  "messagesMayBeMissing": "Bazı mesajlar eksik olabilir.",
   "searchFailed": "Arama başarısız oldu. Tekrar dene.",
   "messageUnavailable": "Mesaja ulaşılamıyor",
   "searchOlder": "Daha eski mesajlarda ara",

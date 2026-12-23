@@ -1,4 +1,5 @@
-import { beginDMRefresh, useDMStore } from "../stores/dmStore";
+import { useDMStore } from "../stores/dmStore";
+import { beginDMRefresh } from "../stores/dmSync";
 import { APP_RESUME_EVENT } from "../utils/nativePlugins";
 import { recoveryRetry } from "../utils/recoveryRetry";
 
