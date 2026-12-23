@@ -73,8 +73,6 @@ type MessageState = {
    * asks the server what changed after `position`.
    */
   hydrateConversation: (channelId: string, messages: Message[], hasMore: boolean, position?: number) => void;
-  /** Resyncs a conversation still showing unverified cached messages; no-op otherwise. */
-  resyncIfStale: (channelId: string, serverId?: string) => Promise<void>;
   /**
    * Checks the message can go out, puts it in the outbox and starts delivering it. True once it is
    * queued — delivery reports through the outbox. False only when it was refused up front.
@@ -209,9 +207,6 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
   invalidateFetchCache: () => channelSync.forgetAll(),
   hydrateConversation: (channelId, messages, hasMore, position) => channelSync.restore(channelId, messages, hasMore, position),
-  resyncIfStale: async (channelId, serverId) => {
-    if (channelSync.isBehind(channelId)) await channelSync.readLatest(inServer(channelId, serverId));
-  },
   fetchMessages: (channelId, serverId) => channelSync.makeCurrent(inServer(channelId, serverId)),
   resyncChannel: (channelId, serverId) => channelSync.readLatest(inServer(channelId, serverId)),
   fetchOlderMessages: (channelId, serverId) => channelSync.readOlder(inServer(channelId, serverId)),

@@ -51,6 +51,7 @@ func (r *deliveryDMRepo) DeliveryMark(context.Context, string, string) (*models.
 }
 
 func (r *deliveryDMRepo) GetMessages(context.Context, string, string, int) ([]models.DMMessage, error) {
+	r.head++ // a change lands while the page is read
 	return r.messages, nil
 }
 

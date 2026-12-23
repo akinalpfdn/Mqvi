@@ -57,6 +57,7 @@ import { useMessageStore } from "./messageStore";
 import { useDMStore } from "./dmStore";
 import { useUIStore } from "./uiStore";
 import { useServerStore } from "./serverStore";
+import { conversationsInterrupted, readOpenConversations } from "./shared/openConversations";
 import { decryptDMMessages } from "../crypto/dmEncryption";
 import * as signalProtocol from "../crypto/signalProtocol";
 import * as dmApi from "../api/dm";
@@ -158,7 +159,9 @@ describe("DM fetch while E2EE is not ready", () => {
       .mockResolvedValueOnce(page);
     const store = useDMStore.getState();
     const first = store.fetchMessages(DM);
-    await store.fetchChannels("resume");
+    conversationsInterrupted();
+    void readOpenConversations();
+    await store.fetchChannels();
     finish({ ...page, data: { messages: [plaintextDM("old", "old")], has_more: false } });
     await first;
     expect(useDMStore.getState().messagesByChannel[DM]).toMatchObject([

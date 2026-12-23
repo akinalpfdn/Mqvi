@@ -138,10 +138,11 @@ function applyDMEvent(msg: WSMessage): boolean {
       const dmState = useDMStore.getState();
       const dmUnread = dmState.dmUnreadCounts[dmDelData.dm_channel_id] ?? 0;
       if (dmUnread > 0) {
-        const dmMessages = dmState.messagesByChannel[dmDelData.dm_channel_id];
+        const { messagesByChannel, arrivedByChannel } = dmState;
+        const dmMessages = messagesByChannel[dmDelData.dm_channel_id] ?? arrivedByChannel[dmDelData.dm_channel_id];
         const deletedDMMsg = dmMessages?.find((m) => m.id === dmDelData.id);
         const myId = useAuthStore.getState().user?.id;
-        // Only when we actually held it. On an unloaded conversation `undefined?.user_id` is
+        // Only when we actually held it. For an unknown message `undefined?.user_id` is
         // not our id either, so the old check decremented the badge when we deleted our OWN
         // message. Not holding it means we cannot tell whose it was, or whether it was even
         // counted — leave the badge alone and let the next server snapshot settle it.

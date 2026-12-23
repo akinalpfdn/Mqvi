@@ -377,6 +377,30 @@ func TestStoredMessage_IsAnnouncedWhenTheAudienceReadFailsOnce(t *testing.T) {
 	}
 }
 
+// adminUsers announces to the fixture's hub.
+func (f *announceFixture) adminUsers() AdminUserService {
+	hub := &testutil.MockEventPublisher{}
+	notifier := NewConversationNotifier(f.hub, repository.NewSQLiteChannelRepo(f.DB), f.perms, repository.NewSQLiteDMRepo(f.DB))
+	return NewAdminUserService(f.DB, repository.NewSQLiteUserRepo(f.DB), nil, repository.NewSQLiteServerRepo(f.DB), hub, hub, nil,
+		NewFileCleanupService(f.DB, nil, nil, nil, nil), notifier)
+}
+
+// hintsTo is the position each conversation was hinted at, and how many hints there were.
+func (f *announceFixture) hintsTo(t *testing.T, userID string) (map[string]float64, int) {
+	t.Helper()
+	hints := map[string]float64{}
+	events := f.hub.eventsFor(userID, ws.OpConversationChanged)
+	for _, e := range events {
+		data := payload(t, e)
+		id, ok := data["channel_id"].(string)
+		if !ok {
+			id = data["dm_channel_id"].(string)
+		}
+		hints[id] = data["change_seq"].(float64)
+	}
+	return hints, len(events)
+}
+
 // A ban that deletes a user's messages tells each conversation once, with the position its deletes reached.
 func TestPlatformBan_TellsEveryConversationItDeletedMessagesFrom(t *testing.T) {
 	f := newAnnounceFixture(t, func() {})
@@ -387,30 +411,76 @@ func TestPlatformBan_TellsEveryConversationItDeletedMessagesFrom(t *testing.T) {
 	}
 	untouched := f.Channel("", f.server)
 	f.Message(dbtest.MessageSeed{ChannelID: untouched, UserID: "alice", Content: ptr("x")})
-	hub := &testutil.MockEventPublisher{}
-	notifier := NewConversationNotifier(f.hub, repository.NewSQLiteChannelRepo(f.DB), f.perms, repository.NewSQLiteDMRepo(f.DB))
-	admin := NewAdminUserService(f.DB, repository.NewSQLiteUserRepo(f.DB), nil, nil, hub, hub, nil,
-		NewFileCleanupService(f.DB, nil, nil, nil, nil), notifier)
+	admin := f.adminUsers()
 
 	if err := admin.PlatformBanUser(context.Background(), "admin", "bob", "", true); err != nil {
 		t.Fatal(err)
 	}
 
-	hints := map[string]float64{}
-	events := f.hub.eventsFor("alice", ws.OpConversationChanged)
-	for _, e := range events {
-		data := payload(t, e)
-		if id, ok := data["channel_id"].(string); ok {
-			hints[id] = data["change_seq"].(float64)
-		} else {
-			hints[data["dm_channel_id"].(string)] = data["change_seq"].(float64)
-		}
-	}
+	hints, events := f.hintsTo(t, "alice")
 	want := map[string]float64{
 		f.channel: float64(f.count(t, `SELECT MAX(seq) FROM message_changes`)),
 		f.dm:      float64(f.count(t, `SELECT MAX(seq) FROM dm_message_changes`)),
 	}
-	if len(events) != 2 || fmt.Sprint(hints) != fmt.Sprint(want) {
-		t.Fatalf("alice got %d hints %v, want one per conversation %v", len(events), hints, want)
+	if events != 2 || fmt.Sprint(hints) != fmt.Sprint(want) {
+		t.Fatalf("alice got %d hints %v, want one per conversation %v", events, hints, want)
+	}
+}
+
+// A deleted account takes its reactions and pins from messages that stay: those conversations are told, and the feed
+// gives what is left (S8).
+func TestAccountDeletion_TellsEveryConversationThatLostAReactionOrAPin(t *testing.T) {
+	ctx := context.Background()
+	for name, remove := range map[string]func(f *announceFixture, admin AdminUserService) error{
+		"by an admin": func(_ *announceFixture, admin AdminUserService) error {
+			return admin.HardDeleteUser(ctx, "admin", "bob", "")
+		},
+		"by its time running out": func(f *announceFixture, admin AdminUserService) error {
+			if _, err := f.DB.Exec(`UPDATE users SET deleted_at = datetime('now', '-400 days') WHERE id = 'bob'`); err != nil {
+				return err
+			}
+			return admin.ExpireSoftDeletedUser(ctx, "bob")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAnnounceFixture(t, func() {})
+			f.User("admin")
+			messages, dms := repository.NewSQLiteMessageRepo(f.DB), repository.NewSQLiteDMRepo(f.DB)
+			reacted, dmReacted := f.channelMessage(), f.dmMessage()
+			pinnedIn := f.Channel("", f.server)
+			pinned := f.Message(dbtest.MessageSeed{ChannelID: pinnedIn, UserID: "alice", Content: ptr("x")})
+			untouched := f.Channel("", f.server)
+			f.Message(dbtest.MessageSeed{ChannelID: untouched, UserID: "alice", Content: ptr("x")})
+			_, err1 := repository.NewSQLiteReactionRepo(f.DB).Toggle(ctx, reacted, "bob", "👍")
+			_, err2 := dms.ToggleReaction(ctx, dmReacted, "bob", "👍")
+			_, err3 := repository.NewSQLitePinRepo(f.DB).Pin(ctx, &models.PinnedMessage{MessageID: pinned, ChannelID: pinnedIn, PinnedBy: "bob"})
+			head, err4 := messages.ChangeLogHead(ctx)
+			dmHead, err5 := dms.MessageChangeLogHead(ctx)
+			if err := errors.Join(err1, err2, err3, err4, err5); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := remove(f, f.adminUsers()); err != nil {
+				t.Fatal(err)
+			}
+
+			channel, err1 := messages.Changes(ctx, f.channel, head, 50, true)
+			pins, err2 := messages.Changes(ctx, pinnedIn, head, 50, true)
+			dm, err3 := dms.MessageChanges(ctx, f.dm, dmHead, 50, true)
+			if err := errors.Join(err1, err2, err3); err != nil {
+				t.Fatal(err)
+			}
+			if len(channel.Edited) != 1 || channel.Edited[0].ID != reacted || len(dm.Edited) != 1 || dm.Edited[0].ID != dmReacted || pins.PinsChanged == nil || !*pins.PinsChanged {
+				t.Fatalf("channel %+v, dm %+v, pins changed %v", channel.Edited, dm.Edited, pins.PinsChanged)
+			}
+			hints, events := f.hintsTo(t, "alice")
+			lastIn := func(id string) float64 {
+				return float64(f.count(t, `SELECT MAX(seq) FROM message_changes WHERE channel_id = ?`, id))
+			}
+			want := map[string]float64{f.channel: lastIn(f.channel), pinnedIn: lastIn(pinnedIn), f.dm: float64(f.count(t, `SELECT MAX(seq) FROM dm_message_changes`))}
+			if events != 3 || fmt.Sprint(hints) != fmt.Sprint(want) {
+				t.Fatalf("alice got %d hints %v, want one per conversation %v", events, hints, want)
+			}
+		})
 	}
 }

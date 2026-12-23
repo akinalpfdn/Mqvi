@@ -12,8 +12,10 @@ import type { DMChannelWithUser, DMMessage, User, WSMessage } from "../types";
 import { useAuthStore } from "./authStore";
 import { useE2EEStore } from "./e2eeStore";
 import { useDMStore } from "./dmStore";
+import { dmSync } from "./dmSync";
 import { useUIStore } from "./uiStore";
 import { resetDMDeliveryReports } from "./shared/dmDeliveryReports";
+import { conversationsInterrupted, readOpenConversations } from "./shared/openConversations";
 import { resetUserState } from "./shared/resetUserState";
 import { dispatchInConversationOrder } from "../hooks/ws/conversationOrder";
 import { handleDMEvent } from "../hooks/ws/dmEventHandlers";
@@ -35,6 +37,13 @@ let messages: DMMessage[];
 const texts = ["one", "two", "three", "four", "five"];
 const visible = () => useDMStore.getState().messagesByChannel.d?.map(m => m.content);
 const cached = () => Promise.all(texts.map(async text => (await storage.getCachedDecryptedMessage(text))?.content));
+
+/** What a return to the app does, without the batching around it. */
+function resumeApp() {
+  conversationsInterrupted();
+  void readOpenConversations();
+  return useDMStore.getState().fetchChannels();
+}
 
 beforeEach(async () => {
   await storage.clearAllE2EEData();
@@ -97,7 +106,7 @@ it.each(["initial", "resume", "cache commit"])("preserves every received message
       await resume.wait;
     });
   }
-  const first = phase === "resume" ? dm.fetchChannels("resume") : dm.fetchMessages("d");
+  const first = phase === "resume" ? resumeApp() : dm.fetchMessages("d");
   await paused.wait;
   await dm.fetchChannels("ready");
   const next = resyncOpenTabs();
@@ -105,7 +114,7 @@ it.each(["initial", "resume", "cache commit"])("preserves every received message
   await Promise.all([first, next]);
   expect(visible()).toEqual(texts);
   expect(await cached()).toEqual(texts);
-  dm.invalidateMessages("d");
+  dmSync.forget("d");
   await dm.fetchMessages("d");
   expect(visible()).toEqual(texts);
   expect(useDMStore.getState().messagesByChannel.d[0].e2ee_file_keys).toEqual([attachment]);
@@ -117,8 +126,9 @@ it("shares the socket read with an inbox retry, a mount and the gallery", async 
   useDMStore.setState({ messagesByChannel: { d: [] } });
   const pause = gate(), read = api.getDMMessages.getMockImplementation()!;
   api.getDMMessages.mockImplementationOnce(async () => { await pause.wait; return read(); });
-  await dm.fetchChannels("ready");
+  const list = dm.fetchChannels("ready");
   const socket = resyncOpenTabs();
+  await list;
   await dm.fetchChannels();
   const mount = dm.fetchMessages("d"), gallery = dm.resyncChannel("d");
   pause.release();
@@ -216,7 +226,7 @@ async function caption(text: string, files?: typeof attachment[]) {
 it.each(["socket", "history"])("keeps disk-only attachment keys after a caption-only %s edit", async source => {
   const dm = useDMStore.getState();
   await dm.fetchMessages("d");
-  dm.invalidateMessages("d");
+  dmSync.forget("d");
   const edit = await caption("edited");
   if (source === "socket") await handleDMEvent({ op: "dm_message_update", d: edit } as WSMessage);
   messages[0] = edit;
@@ -301,7 +311,7 @@ it.each(["create", "older page", "prior edit"])("does not replace a cached edit 
     await handleDMEvent({ op: source === "create" ? "dm_message_create" : "dm_message_update", d: original } as WSMessage);
     await handleDMEvent({ op: "dm_message_update", d: edited } as WSMessage);
   }
-  dm.invalidateMessages("d");
+  dmSync.forget("d");
   await dm.fetchMessages("d");
   expect(visible()?.[0]).toBe("latest");
   expect(await storage.getCachedDecryptedMessage("one")).toMatchObject({ content: "latest", fileKeys: [attachment] });
@@ -392,7 +402,7 @@ it.each(["ready", "key refresh"])("cancels the reads replaced by a %s without tr
   const stalled = async () => { await pause.wait; return { success: false, httpStatus: 0 }; };
   api.listDMChannels.mockImplementationOnce(stalled);
   api.getDMMessages.mockImplementationOnce(stalled);
-  const first = dm.fetchChannels("resume");
+  const first = resumeApp();
   await vi.waitFor(() => expect(api.getDMMessages).toHaveBeenCalledOnce());
   const page: AbortSignal = api.getDMMessages.mock.calls[0][3];
   const list: AbortSignal = api.listDMChannels.mock.calls.at(-1)![0];

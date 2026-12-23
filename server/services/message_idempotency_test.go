@@ -30,6 +30,12 @@ func newNonceSvc(t *testing.T, stored map[string][2]string, perms models.Permiss
 		GetByIDFn: func(_ context.Context, id string) (*models.Message, error) {
 			return &models.Message{ID: id, ChannelID: "ch1", UserID: "u1", Content: ptr("first send")}, nil
 		},
+		CreatePositionFn: func(_ context.Context, channelID, messageID string) (models.ChangePosition, error) {
+			if channelID != "ch1" || messageID != "m9" {
+				return models.ChangePosition{}, nil
+			}
+			return models.ChangePosition{ChangeSeq: 41, PrevSeq: ptr(int64(40))}, nil
+		},
 		CreateFn: func(_ context.Context, m *models.Message) error {
 			repo.created++
 			if createErr != nil {
@@ -61,7 +67,7 @@ func newNonceSvc(t *testing.T, stored map[string][2]string, perms models.Permiss
 	return svc, repo
 }
 
-func ptr(s string) *string { return &s }
+func ptr[T any](v T) *T { return &v }
 
 const sendPerms = models.PermViewChannel | models.PermSendMessages | models.PermReadMessages
 
@@ -81,6 +87,9 @@ func TestMessageCreate_ClientNonce(t *testing.T) {
 		}
 		if msg.Attachments == nil || msg.Reactions == nil {
 			t.Fatal("the stored message must come back enriched like a fresh one")
+		}
+		if msg.ChangeSeq != 41 || msg.PrevSeq == nil || *msg.PrevSeq != 40 {
+			t.Fatalf("the stored message is at %d after %v, want where it was created", msg.ChangeSeq, msg.PrevSeq)
 		}
 		if repo.created != 0 {
 			t.Fatalf("created %d messages, want 0", repo.created)

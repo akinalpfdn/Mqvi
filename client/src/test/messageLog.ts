@@ -1,7 +1,9 @@
-import type { ChangePosition, ChangesOf, PageOf } from "../types";
+import type { ChangePosition, ChangesOf, PageOf, ReactionGroup } from "../types";
 
-type Kind = "create" | "edit" | "delete" | "pin";
-type Row = { id: string; content: string | null; created_at: string; is_pinned?: boolean };
+type Kind = "create" | "edit" | "delete" | "pin" | "reaction";
+type Row = {
+  id: string; content: string | null; created_at: string; edited_at?: string | null; is_pinned?: boolean; reactions: ReactionGroup[];
+};
 
 /**
  * A server's messages and change log for the client tests, after `changeLog.since`, `record` and
@@ -27,17 +29,49 @@ export class MessageLog<T extends Row> {
   /** Stores messages `from`..`to`; answers with what their live events carry. */
   create(conversation: string, from: number, to = from): T[] {
     const events: T[] = [];
-    for (let n = from; n <= to; n++) {
-      const row = this.make(conversation, n);
-      this.rows.set(conversation, [...(this.rows.get(conversation) ?? []), row]);
-      events.push({ ...row, ...this.record(conversation, row.id, "create") });
-    }
+    for (let n = from; n <= to; n++) events.push(this.add(conversation, this.make(conversation, n)));
     return events;
   }
 
-  edit(conversation: string, id: string, content: string): T {
-    const row = this.change(conversation, id, { content });
+  /** Stores one message; answers with what its live event carries. */
+  add(conversation: string, row: T): T {
+    this.rows.set(conversation, [...(this.rows.get(conversation) ?? []), row]);
+    return { ...row, ...this.record(conversation, row.id, "create") };
+  }
+
+  edit(conversation: string, id: string, content: string, editedAt?: string): T {
+    const row = this.change(conversation, id, editedAt === undefined ? { content } : { content, edited_at: editedAt });
     return { ...row, ...this.record(conversation, id, "edit") };
+  }
+
+  /** Adds the user's reaction or takes it back; answers with the message's whole list, as the event does. */
+  react(conversation: string, id: string, userId: string, emoji: string): { reactions: ReactionGroup[] } & ChangePosition {
+    const held = this.all(conversation).find((m) => m.id === id)?.reactions ?? [];
+    const users = held.find((group) => group.emoji === emoji)?.users ?? [];
+    const next = users.includes(userId) ? users.filter((user) => user !== userId) : [...users, userId];
+    const reactions = [
+      ...held.filter((group) => group.emoji !== emoji), ...(next.length > 0 ? [{ emoji, count: next.length, users: next }] : []),
+    ];
+    this.change(conversation, id, { reactions });
+    return { reactions, ...this.record(conversation, id, "reaction") };
+  }
+
+  /** Something the server joins when a message is read, such as its author's name: not in the log. */
+  rejoin(conversation: string, patch: (row: T) => T) {
+    this.rows.set(conversation, this.all(conversation).map(patch));
+  }
+
+  /** Where a message was created, as a repeated send answers. Nothing once the log is pruned. */
+  createPosition(conversation: string, id: string): ChangePosition {
+    const own = this.log.filter((change) => change.conversation === conversation);
+    const at = own.findIndex((change) => change.id === id && change.kind === "create");
+    if (at < 0 || !this.positions) return {};
+    return { change_seq: own[at].seq, prev_seq: own[at - 1]?.seq ?? this.pruned };
+  }
+
+  /** Every message, oldest first. */
+  all(conversation: string): T[] {
+    return this.rows.get(conversation) ?? [];
   }
 
   pin(conversation: string, id: string): ChangePosition {
@@ -101,7 +135,7 @@ export class MessageLog<T extends Row> {
     const hasMore = found.length > limit;
     return {
       created: having((kind) => kind === "create"),
-      edited: having((kind) => kind === "edit" || kind === "pin"),
+      edited: having((kind) => kind !== "create" && kind !== "delete"),
       deleted: [...kinds].filter(([, kind]) => kind === "delete").map(([id]) => id),
       pins_changed: taken.some((change) => change.kind === "pin"),
       seq: hasMore ? taken[taken.length - 1].seq : this.seq,

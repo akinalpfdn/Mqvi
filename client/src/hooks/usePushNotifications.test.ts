@@ -496,7 +496,7 @@ describe("notification navigation", () => {
     act(() => { useAuthStore.setState({ isSessionConfirmed: true }); });
     listener()(notification("new"));
     expect(active()).toBeUndefined();
-    await waitFor(() => expect(useDMStore.getState().fetchChannels).toHaveBeenCalledExactlyOnceWith("resume", expect.any(Number)));
+    await waitFor(() => expect(useDMStore.getState().fetchChannels).toHaveBeenCalledOnce());
     useDMStore.setState({ channels: [dm], isLoading: false });
     expect(active()).toMatchObject({ channelId: "new", label: "Peer" });
     useUIStore.getState().backFromMobileTab(active()!.id);

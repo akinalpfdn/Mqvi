@@ -570,6 +570,7 @@ func (m *MockChannelRepo) UpdatePositions(ctx context.Context, items []models.Po
 type MockMessageRepo struct {
 	CreateFn           func(ctx context.Context, message *models.Message) error
 	GetByAuthorNonceFn func(ctx context.Context, userID, nonce string) (string, string, error)
+	CreatePositionFn   func(ctx context.Context, channelID, messageID string) (models.ChangePosition, error)
 	GetByIDFn          func(ctx context.Context, id string) (*models.Message, error)
 	GetByChannelIDFn   func(ctx context.Context, channelID string, beforeID string, limit int) ([]models.Message, error)
 	UpdateFn           func(ctx context.Context, message *models.Message) error
@@ -590,6 +591,12 @@ func (m *MockMessageRepo) GetByAuthorNonce(ctx context.Context, userID, nonce st
 		return m.GetByAuthorNonceFn(ctx, userID, nonce)
 	}
 	return "", "", pkg.ErrNotFound
+}
+func (m *MockMessageRepo) CreatePosition(ctx context.Context, channelID, messageID string) (models.ChangePosition, error) {
+	if m.CreatePositionFn != nil {
+		return m.CreatePositionFn(ctx, channelID, messageID)
+	}
+	return models.ChangePosition{}, nil
 }
 func (m *MockMessageRepo) GetByID(ctx context.Context, id string) (*models.Message, error) {
 	if m.GetByIDFn != nil {

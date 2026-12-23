@@ -119,3 +119,22 @@ it("should not ask for the pins of a DM whose panel was never opened", async () 
   await reconnect();
   expect(api.getDMPinnedMessages).not.toHaveBeenCalled();
 });
+
+it("should show the pins once they can be read, when the panel was opened without a connection", async () => {
+  api.getDMPinnedMessages.mockResolvedValueOnce({ success: false, httpStatus: 0 });
+  await openPanel();
+  expect(shown()).toEqual([]);
+  await reconnect();
+  expect(shown()).toEqual(["text 4", "text 2"]);
+});
+
+it("should read the pins again when they changed before the first list arrived", async () => {
+  const before = server.pinned("d");
+  let answer: (value: unknown) => void = () => {};
+  api.getDMPinnedMessages.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  await openPanel();
+  server.pin("d", "m1");
+  await reconnect();
+  await act(async () => answer({ success: true, data: before }));
+  expect(shown()).toEqual(["text 4", "text 2", "text 1"]);
+});

@@ -19,6 +19,7 @@ const { useUIStore, getOpenConversations } = await import("./uiStore");
 const { useMessageStore } = await import("./messageStore");
 const { useDMStore } = await import("./dmStore");
 const { channelSync } = await import("./channelSync");
+const { conversationsInterrupted } = await import("./shared/openConversations");
 const { useServerStore } = await import("./serverStore");
 const { useE2EEStore } = await import("./e2eeStore");
 const { useAuthStore } = await import("./authStore");
@@ -365,8 +366,7 @@ it.each([403, 404])("rejects both late conversation reads after %i", async (http
   const first = read();
   // Within a single connection the two callers now share one read.
   // Force the new connection whose 403/404 must retire the previous one.
-  await useDMStore.getState().fetchChannels("ready");
-  channelSync.interrupted();
+  conversationsInterrupted();
   await read();
   old.resolve(page([chMsg("old", 1)]));
   await first;

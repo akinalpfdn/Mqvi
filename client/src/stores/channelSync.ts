@@ -14,7 +14,7 @@ import { isChatEntering } from "./shared/chatEntrance";
 import { createConversationSync, type ConversationSync } from "./shared/conversationSync";
 import { isE2EESettled } from "./shared/e2eeStatus";
 import { channelPages } from "./shared/messagePages";
-import { getOpenConversations, useUIStore } from "./uiStore";
+import { getOpenConversations, isConversationOnScreen, useUIStore } from "./uiStore";
 
 /** Bulk changes reach every member at once. */
 const HINT_SPREAD_MS = 3000;
@@ -22,7 +22,7 @@ const HINT_SPREAD_MS = 3000;
 // A channel can be open in more than one place.
 const openTabs = (id: string) => getOpenConversations().filter((tab) => tab.type === "text" && tab.channelId === id);
 
-const isOnScreen = (id: string) => openTabs(id).some((tab) => tab.isOnScreen);
+const isOnScreen = (id: string) => isConversationOnScreen("text", id);
 
 /** A tab can hold a channel of a server that is not the active one. */
 const serverOf = (id: string) =>
@@ -43,6 +43,7 @@ const isBeingRead = (id: string) =>
 function received(id: string, rows: Message[]) {
   const last = rows.at(-1);
   if (last && isBeingRead(id)) useReadStateStore.getState().markAsRead(id, last.id);
+  void usePinStore.getState().fetchOwedPins(id);
 }
 
 function retireConversation(id: string) {

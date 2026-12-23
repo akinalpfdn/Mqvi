@@ -115,8 +115,11 @@ Three identities are distinguished and it matters:
 - **session** — one connection; anything that must act on exactly one device is tagged with it
 - **device** — one installation; the unit push tokens register under
 
-Recovery after a dropped socket is two steps rather than replay: the `ready` payload resyncs state,
-then open tabs re-fetch their messages.
+The socket does not replay. After a drop the `ready` payload resyncs everything but messages; those come
+from a change log. Every change of a channel or DM message is logged in the transaction that makes it,
+its event carries its position and the one before it, and a feed answers what changed after a position.
+A client that sees a gap, reconnects or comes back from the background asks that feed, so it knows
+whether it holds everything. Group DMs have their own mechanism.
 
 ## Voice
 

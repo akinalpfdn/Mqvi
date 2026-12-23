@@ -280,6 +280,10 @@ func (s *messageService) storedByNonce(ctx context.Context, channel *models.Chan
 	}
 	messages[0].ClientNonce = &nonce
 	messages[0].ServerID = channel.ServerID
+	// Without it the sender could not tell an old message from a new one.
+	if messages[0].ChangePosition, err = s.messageRepo.CreatePosition(ctx, channel.ID, id); err != nil {
+		return nil, err
+	}
 	return &messages[0], nil
 }
 

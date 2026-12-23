@@ -20,6 +20,7 @@ let onScreen: Set<string>;
 let retired: string[];
 let pinReads: string[];
 let agrees: boolean;
+let owner: string;
 let mustWait: boolean;
 let hintSpreadMs: number;
 /** The network: what stands between a request and the server's answer. */
@@ -58,6 +59,7 @@ beforeEach(async () => {
   retired = [];
   pinReads = [];
   agrees = true;
+  owner = "me";
   mustWait = false;
   hintSpreadMs = 0;
   status = 200;
@@ -65,7 +67,7 @@ beforeEach(async () => {
   sync = createConversationSync<DMMessage>({
     lists: () => lists,
     write: (patch) => { lists = { ...lists, ...patch(lists) }; },
-    owner: () => "me",
+    owner: () => owner,
     isOpen: (id) => open.has(id),
     isOnScreen: (id) => onScreen.has(id),
     readPage: (id, before, limit) => {
@@ -101,6 +103,119 @@ afterEach(() => {
   sync.forgetAll();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+/** Creation times only count whole seconds: the server tells their order, the clock does not. */
+describe("messages of one second", () => {
+  const sameSecond = (n: number) => server.add("a", { ...message("a", n), created_at: at(51) });
+
+  it("should put one that was missed before those already shown after it", async () => {
+    sameSecond(51);
+    sync.created("a", sameSecond(52));
+    sync.created("a", sameSecond(53));
+
+    await vi.advanceTimersByTimeAsync(REORDER_MS);
+
+    expect(ids()).toEqual(server.ids("a"));
+  });
+
+  it("should keep one that arrives during the read after those the answer brings", async () => {
+    sameSecond(51);
+    sync.created("a", sameSecond(52));
+    const release = gate();
+    await vi.advanceTimersByTimeAsync(REORDER_MS);
+    sync.created("a", sameSecond(53));
+    release();
+
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(ids()).toEqual(server.ids("a"));
+  });
+
+  it("should put two that swapped places while the newest page was read in the server's order", async () => {
+    const release = gate();
+    const request = sync.makeCurrent("b");
+    const [first, second] = [54, 55].map((n) => server.add("b", { ...message("b", n), created_at: at(51) }));
+    sync.created("b", second);
+    sync.created("b", first);
+    release();
+    await request;
+
+    expect(ids("b")).toEqual(["m54", "m55"]);
+  });
+
+  it("should put one announced late after an older message that was edited meanwhile", async () => {
+    sync.created("a", sameSecond(51));
+    const m52 = sameSecond(52);
+    sync.edited("a", server.edit("a", "m51", "v2"));
+    sync.created("a", m52);
+
+    await vi.advanceTimersByTimeAsync(REORDER_MS);
+
+    expect(ids()).toEqual(server.ids("a"));
+    expect(reads()).toBe(0);
+  });
+});
+
+describe("a conversation known to be behind", () => {
+  it("should not be called complete by events alone", async () => {
+    onScreen.clear();
+    const m51 = server.add("a", { ...message("a", 51), created_at: at(51) });
+    const m52 = server.add("a", { ...message("a", 52), created_at: at(51) });
+    sync.created("a", m52);
+    await vi.advanceTimersByTimeAsync(REORDER_MS);
+    // Now the late one, and the other once more: the answer to its own send.
+    sync.created("a", m51);
+    sync.created("a", m52);
+    await vi.advanceTimersByTimeAsync(REORDER_MS);
+
+    await sync.makeCurrent("a");
+
+    expect(ids()).toEqual(server.ids("a"));
+  });
+
+  it("should be read again when something happens after it gave up", async () => {
+    status = 503;
+    sync.markBehind("a");
+    void sync.makeCurrent("a");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(lists.failedByChannel.a).toBe(true);
+    status = 200;
+
+    sync.created("a", server.create("a", 51)[0]);
+    await vi.advanceTimersByTimeAsync(REORDER_MS);
+
+    expect(lists.failedByChannel.a).toBeUndefined();
+    expect(sync.isBehind("a")).toBe(false);
+  });
+
+  it("should not ask over and over while its keys are missing", async () => {
+    mustWait = true;
+    sync.markBehind("a");
+    void sync.makeCurrent("a");
+    sync.edited("a", server.edit("a", "m3", "v2"));
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(reads()).toBeLessThanOrEqual(2);
+  });
+});
+
+it("should keep a mark set on a message that arrived while the newest page was read", async () => {
+  // Missed and no longer in the log: only a page helps, and it knows nothing of the mark.
+  server.create("a", 51);
+  server.prune();
+  sync.markBehind("a");
+  const release = gate();
+  const read = sync.makeCurrent("a");
+  await vi.advanceTimersByTimeAsync(0);
+  sync.created("a", server.create("a", 52)[0]);
+  sync.decorate("a", (rows) => rows.map((m) => (m.id === "m52" ? { ...m, delivered: true } : m)));
+  release();
+  await read;
+
+  expect(ids()?.slice(-2)).toEqual(["m51", "m52"]);
+  expect(lists.messagesByChannel.a.find((m) => m.id === "m52")?.delivered).toBe(true);
 });
 
 describe("live changes", () => {
@@ -180,6 +295,24 @@ describe("live changes", () => {
 
     expect(text("m51")).toBe("v3");
     expect(ids()).toEqual(server.ids("a"));
+  });
+
+  it("should empty the quote of a message that is deleted", () => {
+    const quote = { id: "m50", author: null, content: "v1" };
+    sync.created("a", server.add("a", { ...message("a", 51), reply_to_id: "m50", referenced_message: quote }));
+
+    sync.removed("a", "m50", server.remove("a", "m50"));
+
+    expect(lists.messagesByChannel.a.at(-1)?.referenced_message).toEqual({ id: "m50", author: null, content: null });
+  });
+
+  it("should complete a message its position already covers when a fuller copy of it comes", () => {
+    const sent = server.create("a", 51)[0];
+    sync.created("a", { ...sent, content: null });
+
+    sync.created("a", sent);
+
+    expect(text("m51")).toBe("v1");
   });
 
   it("should not make a list out of a live message when nothing was read", async () => {
@@ -304,7 +437,7 @@ describe("catching up", () => {
     expect(text("m20")).toBe("v2");
     expect(lists.messagesByChannel.a.find((m) => m.id === "m40")?.is_pinned).toBe(true);
     expect(pinReads).toEqual(["a"]);
-    expect(pages).not.toHaveBeenCalled();
+    expect(feeds).toHaveBeenCalledTimes(1);
   });
 
   it("should take the newest page when more changed than one feed answer holds", async () => {
@@ -408,10 +541,40 @@ describe("catching up", () => {
     expect(ids()).toEqual(server.ids("a"));
   });
 
+  it.each([
+    ["at once when it is on screen", true], ["on the next visit when it is not", false],
+  ])("should fill a gap behind an event that arrived during the very first read %s", async (_, isShown) => {
+    if (isShown) onScreen.add("b");
+    server.create("b", 1, 5);
+    const release = gate();
+    const request = sync.makeCurrent("b");
+    const [, m7] = server.create("b", 6, 7);
+    sync.created("b", m7);
+    release();
+    await request;
+
+    await vi.advanceTimersByTimeAsync(REORDER_MS);
+    if (!isShown) await sync.makeCurrent("b");
+
+    expect(ids("b")).toEqual(server.ids("b"));
+  });
+
   it("should share one read between callers", async () => {
     sync.interrupted();
     await Promise.all([sync.makeCurrent("a"), sync.readLatest("a"), sync.makeCurrent("a")]);
-    expect(reads()).toBe(1);
+    expect(feeds).toHaveBeenCalledTimes(1);
+  });
+
+  it("should not show the next account what was asked for the last one", async () => {
+    server.create("a", 51);
+    const feed = gate();
+    const [current, first] = [sync.readLatest("a"), sync.readLatest("b")];
+    owner = "somebody else";
+    feed();
+    await Promise.all([current, first]);
+
+    expect(ids()).toHaveLength(50);
+    expect(ids("b")).toBeUndefined();
   });
 
   it("should start over when the connection drops during a read", async () => {
@@ -440,6 +603,19 @@ describe("catching up", () => {
     expect(ids()).toEqual(server.ids("a"));
   });
 
+  it("should not put a page it cannot open yet over the ones on screen either", async () => {
+    server.create("a", 51);
+    server.prune();
+    sync.interrupted();
+    mustWait = true;
+
+    await sync.makeCurrent("a");
+
+    expect(pages).toHaveBeenCalledTimes(1);
+    expect(ids()).toHaveLength(50);
+    expect(sync.isBehind("a")).toBe(true);
+  });
+
   it("should read a page after two answers something else disagreed with", async () => {
     agrees = false;
     sync.interrupted();
@@ -448,6 +624,38 @@ describe("catching up", () => {
     expect(pages).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(3000);
     expect(pages).toHaveBeenCalledTimes(1);
+  });
+
+  it("should trust its position again once an answer was agreed with", async () => {
+    for (let disagreement = 0; disagreement < 2; disagreement++) {
+      agrees = false;
+      await sync.readLatest("a");
+      agrees = true;
+      await sync.readLatest("a");
+    }
+    pages.mockClear();
+
+    await sync.readLatest("a");
+
+    expect(pages).not.toHaveBeenCalled();
+  });
+
+  it("should not put an old message last while its answers are disagreed with", async () => {
+    const late = server.create("a", 51, 300)[0];
+    agrees = false;
+    sync.interrupted();
+    await sync.makeCurrent("a");
+    await vi.advanceTimersByTimeAsync(1000);
+    sync.created("a", late);
+    expect(ids()).toEqual(server.ids("a").slice(-50));
+  });
+
+  it("should not hand a position in doubt to the cache", async () => {
+    agrees = false;
+    sync.interrupted();
+    await sync.makeCurrent("a");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sync.position("a")).toBeUndefined();
   });
 });
 
@@ -500,6 +708,32 @@ describe("failures", () => {
     expect(ids()).toBeUndefined();
   });
 
+  it("should ask again for a first read it gave up when a message shows that the server answers", async () => {
+    server.create("b", 1, 3);
+    onScreen.add("b");
+    open.add("b");
+    status = 503;
+    await sync.makeCurrent("b");
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(lists.failedByChannel.b).toBe(true);
+
+    status = 200;
+    sync.created("b", server.create("b", 4)[0]);
+    await vi.advanceTimersByTimeAsync(REORDER_MS);
+    expect(ids("b")).toEqual(server.ids("b"));
+    expect(lists.failedByChannel.b).toBeUndefined();
+  });
+
+  it("should not ask by itself while a first read keeps failing and nothing arrives", async () => {
+    onScreen.add("b");
+    status = 500;
+    await sync.makeCurrent("b");
+    await vi.advanceTimersByTimeAsync(120_000);
+    const asked = reads();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(reads()).toBe(asked);
+  });
+
   it("should not try again for a closed conversation, nor forget that it is behind", async () => {
     server.create("a", 51);
     sync.interrupted();
@@ -543,6 +777,19 @@ describe("older pages", () => {
     expect(await reading).toBe("loaded");
     expect(text("m120")).toBe("v2");
     expect(ids()).toEqual(server.ids("a").slice(-99));
+  });
+
+  it("should not take in a message that is sent while the page is on its way", async () => {
+    server.create("b", 100, 220);
+    await sync.makeCurrent("b");
+    const release = gate();
+    const request = sync.readOlder("b");
+    sync.created("b", server.create("b", 221)[0]);
+    release();
+    await request;
+
+    expect(ids("b")).toEqual(server.ids("b").slice(-ids("b")!.length)); // Read just above.
+    expect(new Set(ids("b")).size).toBe(ids("b")?.length);
   });
 
   it("should apply a feed answer that arrives while the page is on its way", async () => {
@@ -614,7 +861,7 @@ describe("the device cache", () => {
     await sync.makeCurrent("a");
     expect(ids()).toEqual(server.ids("a"));
     expect(text("m1")).toBe("v2");
-    expect(pages).not.toHaveBeenCalled();
+    expect(feeds).toHaveBeenCalledWith("a", position);
   });
 
   it("should read the newest page for rows saved without a position", async () => {
@@ -651,5 +898,211 @@ describe("a server without the change log", () => {
     sync.interrupted();
     await sync.makeCurrent("a");
     expect(ids()).toEqual(server.ids("a").slice(-51));
+  });
+});
+
+describe("the pins of a conversation read for the first time", () => {
+  beforeEach(() => {
+    open.add("b");
+    onScreen.add("b");
+    server.create("b", 1, 3);
+  });
+
+  it("should not be asked for twice", async () => {
+    await sync.makeCurrent("b");
+    expect(pinReads).toEqual([]);
+  });
+
+  it("should be asked for again when the connection was interrupted meanwhile", async () => {
+    const release = gate();
+    void sync.makeCurrent("b");
+    sync.interrupted();
+    release();
+    await sync.makeCurrent("b");
+    expect(ids("b")).toEqual(["m1", "m2", "m3"]);
+    expect(pinReads).toEqual(["b"]);
+  });
+
+  it("should be asked for again when only a later try succeeded", async () => {
+    status = 503;
+    await sync.makeCurrent("b");
+    status = 200;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ids("b")).toEqual(["m1", "m2", "m3"]);
+    expect(pinReads).toEqual(["b"]);
+  });
+});
+
+/** A banned user's messages go all at once, and they can be the whole page that is held. */
+it("should ask for the pins again when a page fills a gap the log no longer covers", async () => {
+  server.pin("a", "m1");
+  server.prune();
+  sync.created("a", server.create("a", 51)[0]);
+
+  await vi.advanceTimersByTimeAsync(REORDER_MS);
+
+  expect(pages).toHaveBeenCalledTimes(1);
+  expect(pinReads).toEqual(["a"]);
+});
+
+describe("a list whose every message was deleted", () => {
+  beforeEach(async () => {
+    server = new MessageLog(message);
+    server.create("a", 1, 120);
+    sync.forget("a");
+    await sync.makeCurrent("a");
+  });
+  const deleteHeld = () => ids()!.map((id) => ({ id, place: server.remove("a", id) }));
+
+  it("should show the messages before them after the bulk hint", async () => {
+    const [last] = deleteHeld().slice(-1);
+    sync.hinted("a", last.place.change_seq!);
+    await vi.advanceTimersByTimeAsync(REORDER_MS);
+    expect(ids()).toEqual(server.ids("a").slice(-50));
+  });
+
+  it("should show the messages before them when each delete was announced", async () => {
+    for (const { id, place } of deleteHeld()) sync.removed("a", id, place);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ids()).toEqual(server.ids("a").slice(-50));
+  });
+
+  it("should show the messages before them on the next visit when nobody was looking", async () => {
+    onScreen.clear();
+    for (const { id, place } of deleteHeld()) sync.removed("a", id, place);
+    await sync.makeCurrent("a");
+    expect(ids()).toEqual(server.ids("a").slice(-50));
+  });
+
+  it("should stay empty without asking again when nothing is left", async () => {
+    for (const id of server.ids("a")) sync.removed("a", id, server.remove("a", id));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(ids()).toEqual([]);
+    expect(lists.hasMoreByChannel.a).toBe(false);
+    expect(reads()).toBeLessThan(6);
+  });
+});
+
+/** A send repeated after its log was pruned: the server cannot say where the message belongs. */
+it("should not look for messages before an empty newest page", async () => {
+  vi.spyOn(server, "page").mockReturnValue({ messages: [], has_more: true, changes_seq: server.head });
+
+  await sync.makeCurrent("b");
+  await sync.makeCurrent("b");
+
+  expect(pages).toHaveBeenCalledTimes(1);
+  expect(lists.hasMoreByChannel.b).toBe(false);
+});
+
+describe("a stored message answered without its position", () => {
+  const old = () => ({ ...message("a", 0), id: "m0", content: "fuller" });
+
+  it("should not go to the end of a list whose position is known", () => {
+    sync.created("a", old());
+    expect(ids()).toEqual(server.ids("a"));
+  });
+
+  it("should still complete the copy that is held", () => {
+    const attachments = [{ id: "f1" }] as DMMessage["attachments"]; // Only their number is read.
+    sync.created("a", { ...message("a", 7), attachments });
+    expect(ids()).toEqual(server.ids("a"));
+    expect(lists.messagesByChannel.a[6].attachments).toEqual(attachments);
+  });
+
+  it("should not go on top of a page or a feed answer either", async () => {
+    for (const known of [true, false]) {
+      if (known) sync.interrupted();
+      else sync.forget("a");
+      const release = gate();
+      const reading = sync.makeCurrent("a");
+      sync.created("a", old());
+      release();
+      await reading;
+      expect(ids()).toEqual(server.ids("a"));
+    }
+  });
+});
+
+/** The author's name and picture, and signed file links: joined when read, unknown to the log. */
+describe("what the change log does not know of held messages", () => {
+  const rename = (name: string) =>
+    server.rejoin("a", (m) => ({ ...m, author: { id: "bob", display_name: name } as DMMessage["author"] })); // Only the name is read.
+  const names = () => [...new Set(lists.messagesByChannel.a.map((m) => m.author?.display_name))];
+
+  it("should be read again after an interruption, with the loaded history kept", async () => {
+    server = new MessageLog(message);
+    server.create("a", 1, 120);
+    sync.forget("a");
+    await sync.makeCurrent("a");
+    await sync.readOlder("a");
+    rename("new");
+    sync.interrupted();
+    await sync.makeCurrent("a");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(names()).toEqual(["new"]);
+    expect(ids()).toEqual(server.ids("a").slice(-100));
+  });
+
+  it("should be read again for rows from the device cache, once", async () => {
+    const rows = lists.messagesByChannel.a;
+    const position = sync.position("a");
+    sync.forget("a");
+    rename("new");
+    sync.restore("a", rows, false, position);
+    await sync.makeCurrent("a");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(names()).toEqual(["new"]);
+    expect(pages).toHaveBeenCalledTimes(1);
+
+    await sync.makeCurrent("a");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pages).toHaveBeenCalledTimes(1);
+  });
+
+  it("should wait until somebody looks at the conversation", async () => {
+    onScreen.clear();
+    rename("new");
+    sync.interrupted();
+    await sync.makeCurrent("a");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pages).not.toHaveBeenCalled();
+
+    onScreen.add("a");
+    await sync.makeCurrent("a");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(names()).toEqual(["new"]);
+  });
+
+  it("should keep an edit, a delete and a new message that arrive during the read", async () => {
+    sync.interrupted();
+    let release = () => {};
+    // The feed answers at once; the page after it is held on the wire.
+    feeds.mockImplementationOnce(() => { void Promise.resolve().then(() => { release = gate(); }); });
+    await sync.makeCurrent("a");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pages).toHaveBeenCalledTimes(1);
+    sync.edited("a", server.edit("a", "m5", "v2"));
+    sync.removed("a", "m6", server.remove("a", "m6"));
+    sync.created("a", server.create("a", 51)[0]);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ids()).toEqual(server.ids("a"));
+    expect(text("m5")).toBe("v2");
+  });
+
+  it("should stay as it was when the read fails, and be asked for on the next visit", async () => {
+    rename("new");
+    sync.interrupted();
+    feeds.mockImplementationOnce(() => { void Promise.resolve().then(() => { status = 503; }); });
+    await sync.makeCurrent("a");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ids()).toEqual(server.ids("a"));
+    expect(sync.isBehind("a")).toBe(false);
+    expect(lists.failedByChannel.a).toBeUndefined();
+
+    status = 200;
+    await sync.makeCurrent("a");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(names()).toEqual(["new"]);
   });
 });

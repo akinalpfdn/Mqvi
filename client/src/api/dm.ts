@@ -187,7 +187,7 @@ export function unpinDMMessage(messageId: string) {
 }
 
 export function getDMPinnedMessages(channelId: string) {
-  return apiClient<DMMessage[]>(`/dms/${channelId}/pinned`);
+  return boundedRead<DMMessage[]>(`/dms/${channelId}/pinned`);
 }
 
 // ─── DM Settings ───

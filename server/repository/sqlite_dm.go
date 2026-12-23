@@ -730,6 +730,10 @@ func loadDMMessage(ctx context.Context, tx *sql.Tx, id string, position models.C
 	return msg, nil
 }
 
+func (r *sqliteDMRepo) MessageCreatePosition(ctx context.Context, channelID, messageID string) (models.ChangePosition, error) {
+	return dmChangeLog.createPosition(ctx, r.db, channelID, messageID)
+}
+
 // MessageChangeLogHead is the DM change log's head: a page read after it holds every change up to it.
 func (r *sqliteDMRepo) MessageChangeLogHead(ctx context.Context) (int64, error) {
 	return dmChangeLog.head(ctx, r.db)

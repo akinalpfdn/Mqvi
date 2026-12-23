@@ -19,9 +19,8 @@ export function withFlag(flags: Record<string, true>, id: string, on: boolean): 
 }
 
 /**
- * The replacement for a held message, keeping the client nonce it was sent under. Only the
- * create echo and the send response carry it; an edit or a fetched page does not, and dropping it
- * would change the row's key (see MessageList's rowKey) and remount the row.
+ * The replacement for a held message, keeping the client nonce it was sent under: a copy without
+ * it would change the row's key (see MessageList's rowKey) and remount the row.
  */
 export function keepClientNonce<T extends { client_nonce?: string }>(held: T, next: T): T {
   return held.client_nonce && !next.client_nonce ? { ...next, client_nonce: held.client_nonce } : next;

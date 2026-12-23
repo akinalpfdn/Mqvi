@@ -73,6 +73,8 @@ type DMRepository interface {
 	// GetMessageByAuthorNonce returns the id and DM channel of the author's message with that
 	// nonce, or pkg.ErrNotFound.
 	GetMessageByAuthorNonce(ctx context.Context, userID, nonce string) (id, channelID string, err error)
+	// MessageCreatePosition is MessageRepository.CreatePosition for a DM.
+	MessageCreatePosition(ctx context.Context, channelID, messageID string) (models.ChangePosition, error)
 	// UpdateMessage and PinMessage return the message as it is right after the change, files and reactions included.
 	UpdateMessage(ctx context.Context, id string, req *models.UpdateDMMessageRequest) (*models.DMMessage, error)
 	DeleteMessage(ctx context.Context, id string) (models.ChangePosition, error)

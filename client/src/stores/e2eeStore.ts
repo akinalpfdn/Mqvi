@@ -11,7 +11,7 @@ import * as e2eeApi from "../api/e2ee";
 import type { DeviceInfo } from "../types";
 import { useMessageStore } from "./messageStore";
 import { useDMStore } from "./dmStore";
-import { forEachOpenConversation } from "./shared/openConversations";
+import { readOpenConversations } from "./shared/openConversations";
 import { useServerStore } from "./serverStore";
 
 // ──────────────────────────────────
@@ -142,7 +142,7 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
 
     // Anything opened while start-up was still running was cached without plaintext, or left
     // unchecked. Only keys can fill the first; the second is due on every device.
-    void (get().initStatus === "ready" ? refillAfterKeysReady(false) : resyncOpenConversations());
+    void (get().initStatus === "ready" ? refillAfterKeysReady(false) : readOpenConversations());
   },
 
   setupNewDevice: async (userId: string, displayName?: string) => {
@@ -388,13 +388,6 @@ function hasGatedContent(): boolean {
   return false;
 }
 
-/** Checks conversations shown from the device cache whose refresh start-up held back. */
-function resyncOpenConversations(): Promise<void> {
-  return forEachOpenConversation((open) => open.type === "text"
-    ? useMessageStore.getState().resyncIfStale(open.channelId, open.serverId)
-    : useDMStore.getState().resyncIfStale(open.channelId));
-}
-
 /**
  * Drops content cached before the keys existed and refills what is on screen. Every path that
  * reaches `ready` calls this — the bug it closes was that only two of the three did, so the
@@ -405,7 +398,7 @@ function resyncOpenConversations(): Promise<void> {
  */
 async function refillAfterKeysReady(force: boolean): Promise<void> {
   if (!force && !hasGatedContent()) {
-    await resyncOpenConversations();
+    await readOpenConversations();
     return;
   }
 
@@ -415,7 +408,5 @@ async function refillAfterKeysReady(force: boolean): Promise<void> {
   // Every open conversation, not just the selected one. The invalidate above emptied all of them,
   // and split view keeps several views mounted — a mounted view whose channelId did not change has
   // no effect left to re-run, so it would sit blank until the user clicked elsewhere and back.
-  await forEachOpenConversation((open) => open.type === "text"
-    ? useMessageStore.getState().fetchMessages(open.channelId, open.serverId)
-    : useDMStore.getState().fetchMessages(open.channelId));
+  await readOpenConversations();
 }

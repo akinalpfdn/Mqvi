@@ -146,7 +146,7 @@ export type Message = ChangePosition & {
   e2ee_metadata?: string | null;
   /** Client-only: decrypted file keys */
   e2ee_file_keys?: import("../crypto/fileEncryption").EncryptedFileMeta[];
-  /** The sender's idempotency key. Present on the create echo and the send response only. */
+  /** The sender's idempotency key, on every copy the server stored it with; rows of an older cache lack it. */
   client_nonce?: string;
 };
 
@@ -466,7 +466,7 @@ export type DMMessage = ChangePosition & {
   e2ee_metadata?: string | null;
   /** Client-only: decrypted file keys */
   e2ee_file_keys?: import("../crypto/fileEncryption").EncryptedFileMeta[];
-  /** The sender's idempotency key. Present on the create echo and the send response only. */
+  /** The sender's idempotency key, on every copy the server stored it with; rows of an older cache lack it. */
   client_nonce?: string;
   /** Own messages only: the other participant's app has received it (the double tick). */
   delivered?: boolean;

@@ -1,7 +1,7 @@
 package models
 
 // ChangePosition places one change in its conversation's change log (design 009). Zero on anything that is not itself
-// a change, such as a message read back in a page.
+// a change, such as a message read back in a page. A repeated send answers with the place of the message it created.
 type ChangePosition struct {
 	ChangeSeq int64 `json:"change_seq,omitempty"`
 	// PrevSeq is the conversation's change before this one: a client that does not hold it missed something. Nil when

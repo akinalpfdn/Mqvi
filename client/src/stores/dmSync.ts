@@ -12,15 +12,13 @@ import { createConversationSync, type ConversationSync } from "./shared/conversa
 import { reportDMDelivered } from "./shared/dmDeliveryReports";
 import { isE2EESettled } from "./shared/e2eeStatus";
 import { dmPages } from "./shared/messagePages";
-import { getOpenConversations, useUIStore } from "./uiStore";
+import { getOpenConversations, isConversationOnScreen, useUIStore } from "./uiStore";
 
 const owner = () => useAuthStore.getState().user?.id;
 
 const openTab = (id: string) => getOpenConversations().find((tab) => tab.type === "dm" && tab.channelId === id);
 
-export const isOpenDM = (id: string) => openTab(id) !== undefined;
-
-const isOnScreen = (id: string) => openTab(id)?.isOnScreen === true;
+const isOnScreen = (id: string) => isConversationOnScreen("dm", id);
 
 const inboxPreview = (id: string) =>
   useDMStore.getState().channels.find((channel) => channel.id === id)?.last_message;
@@ -49,7 +47,7 @@ export const dmSync: ConversationSync<DMMessage> = createConversationSync<DMMess
   lists: () => useDMStore.getState(),
   write: (patch) => useDMStore.setState(patch),
   owner,
-  isOpen: isOpenDM,
+  isOpen: (id) => openTab(id) !== undefined,
   isOnScreen,
   readPage: (id, before, limit, signal) =>
     signal ? dmApi.getDMMessages(id, before, limit, signal) : dmApi.getDMMessages(id, before, limit),
@@ -70,29 +68,19 @@ export const dmSync: ConversationSync<DMMessage> = createConversationSync<DMMess
     return !latest || rows.some((m) => matchesPreview(m, latest));
   },
   hasUnseen: (id) => !!inboxPreview(id),
-  received: reportNewestReceived,
+  received: (id, rows) => {
+    reportNewestReceived(id, rows);
+    void useDMPinStore.getState().fetchOwedPins(id);
+  },
   edited: (id, messages) => useDMPinStore.getState().updatePins(id, messages),
   deleted: (id, messageIds) => useDMPinStore.getState().dropPins(id, messageIds),
   // Only the panel shows the list, and it reads it on opening; the rows carry their own pin mark.
   pinsChanged: (id) => {
-    const { pins, fetchPins } = useDMPinStore.getState();
-    if (pins[id] && isOnScreen(id)) void fetchPins(id);
+    const { isInUse, fetchPins } = useDMPinStore.getState();
+    if (isInUse(id) && isOnScreen(id)) void fetchPins(id);
   },
   hintSpreadMs: 0,
 });
-
-let refreshes = 0;
-
-/**
- * Starts the gap before navigation mounts the conversation: the batched inbox request can then join
- * the mount's read, even if that one already finished.
- */
-export function beginDMRefresh(): number {
-  dmSync.interrupted();
-  return ++refreshes;
-}
-
-export const currentDMRefresh = () => refreshes;
 
 /**
  * A legacy list gives us only second-resolution timestamps. Do not match those

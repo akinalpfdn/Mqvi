@@ -24,8 +24,7 @@ import { useE2EEStore } from "../../stores/e2eeStore";
 import { useBadgeStore } from "../../stores/badgeStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
 import { useJoinRequestStore } from "../../stores/joinRequestStore";
-import { channelSync } from "../../stores/channelSync";
-import { forEachOpenConversation } from "../../stores/shared/openConversations";
+import { conversationsInterrupted, readOpenConversations } from "../../stores/shared/openConversations";
 import { useGuideStore } from "../../stores/guideStore";
 import { replayVoiceLeave } from "../../stores/shared/voiceLeaveOutbox";
 import { reassertIntent } from "../../stores/shared/voiceJoin";
@@ -44,18 +43,10 @@ import type {
 } from "../../types";
 import type { WSHandlerContext } from "./types";
 
-/**
- * Brings every open conversation up to date after a reconnect: there is no event replay, so what was
- * sent while the socket was down never came. Channels that are not open are read on their next visit.
- *
- * Reconnecting is not reading: each kind decides itself what is on screen and may be marked read.
- */
+/** Brings every open conversation up to date after a reconnect. */
 export async function resyncOpenTabs(): Promise<void> {
-  // DMs are marked by the inbox refresh that goes with a ready socket.
-  channelSync.interrupted();
-  await forEachOpenConversation((open) => open.type === "text"
-    ? useMessageStore.getState().fetchMessages(open.channelId, open.serverId)
-    : useDMStore.getState().resyncChannel(open.channelId));
+  conversationsInterrupted();
+  await readOpenConversations();
 }
 
 // A ready socket can outlive a transient /me outage. One retry chain belongs
@@ -190,7 +181,6 @@ export async function handleSystemEvent(
       if (data.pref_status) useAuthStore.getState().setManualStatus(data.pref_status as UserStatus);
 
       useMemberStore.getState().handleReady(data.online_user_ids);
-      // Mark cached DMs stale before any tab begins its new connection's read.
       void useDMStore.getState().fetchChannels("ready");
       useGroupDMStore.getState().ready(data.group_dms === true);
       void resyncOpenTabs();

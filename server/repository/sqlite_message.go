@@ -164,6 +164,10 @@ func (r *sqliteMessageRepo) GetByChannelID(ctx context.Context, channelID string
 		LIMIT ?`, channelID, beforeID, channelID, limit)
 }
 
+func (r *sqliteMessageRepo) CreatePosition(ctx context.Context, channelID, messageID string) (models.ChangePosition, error) {
+	return channelChangeLog.createPosition(ctx, r.db, channelID, messageID)
+}
+
 // ChangeLogHead is the channel change log's head: a page read after it holds every change up to it.
 func (r *sqliteMessageRepo) ChangeLogHead(ctx context.Context) (int64, error) {
 	return channelChangeLog.head(ctx, r.db)

@@ -49,17 +49,39 @@ func (l changeLog) record(ctx context.Context, tx *sql.Tx, messageID, kind strin
 	if err != nil {
 		return position, fmt.Errorf("record a %s in %s: %w", kind, l.table, err)
 	}
-	// With no earlier row, one may have been pruned: a client behind the prune has to ask.
+	position.PrevSeq, err = l.before(ctx, tx, conversationID, position.ChangeSeq)
+	return position, err
+}
+
+// before is the conversation's change before a sequence. With no earlier row, one may have been pruned: a client behind
+// the prune has to ask.
+func (l changeLog) before(ctx context.Context, db database.TxQuerier, conversationID string, seq int64) (*int64, error) {
 	var previous int64
-	err = tx.QueryRowContext(ctx,
+	err := db.QueryRowContext(ctx,
 		`SELECT COALESCE((SELECT MAX(seq) FROM `+l.table+` WHERE `+l.conversation+` = ? AND seq < ?),
 		                 (SELECT through_seq FROM message_change_pruned WHERE log = ?), 0)`,
-		conversationID, position.ChangeSeq, l.table).Scan(&previous)
+		conversationID, seq, l.table).Scan(&previous)
 	if err != nil {
-		return position, fmt.Errorf("read the change before %d in %s: %w", position.ChangeSeq, l.table, err)
+		return nil, fmt.Errorf("read the change before %d in %s: %w", seq, l.table, err)
 	}
-	position.PrevSeq = &previous
-	return position, nil
+	return &previous, nil
+}
+
+// createPosition finds where a message's create was recorded. Zero when the row was pruned or is older than the log.
+func (l changeLog) createPosition(ctx context.Context, db database.TxQuerier, conversationID, messageID string) (models.ChangePosition, error) {
+	var position models.ChangePosition
+	// Newest first: a send is repeated soon after the first try.
+	err := db.QueryRowContext(ctx,
+		`SELECT seq FROM `+l.table+` WHERE `+l.conversation+` = ? AND message_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1`,
+		conversationID, messageID, changeCreate).Scan(&position.ChangeSeq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return position, nil
+	}
+	if err != nil {
+		return position, fmt.Errorf("find the create of %s in %s: %w", messageID, l.table, err)
+	}
+	position.PrevSeq, err = l.before(ctx, db, conversationID, position.ChangeSeq)
+	return position, err
 }
 
 // recordWhere appends a change for every message the condition selects, for writes that touch many messages at once.

@@ -13,7 +13,7 @@ import { DEFAULT_MESSAGE_LIMIT } from "../../utils/constants";
 import { keepClientNonces, keepReadText, mergeLatestPage, resyncLimit, withFlag } from "../../utils/messageSync";
 import { recoveryRetry } from "../../utils/recoveryRetry";
 import {
-  appended, appendedOnPage, caughtUp, edited, fuller, reacted, removed, type Rows, type SyncedMessage,
+  appended, appendedOnPage, caughtUp, edited, fuller, reacted, refreshed, removed, type Rows, type SyncedMessage,
 } from "./rowChanges";
 
 /** Two sends can be announced in the wrong order; this long is waited before calling it a gap. */
@@ -52,8 +52,8 @@ function without<T>(record: Record<string, T>, id: string): Record<string, T> {
   return next;
 }
 
-/** Notices edits, deletes and a lost conversation while a read is being opened. */
-type ReadWatch = { unchanged: (messageId: string) => boolean; pending: () => boolean; close: () => void };
+/** Notices edits and deletes while a read is being opened. */
+type ReadWatch = { unchanged: (messageId: string) => boolean; close: () => void };
 
 /** What a DM and a channel do differently. */
 export type ConversationPort<T extends SyncedMessage> = {
@@ -92,19 +92,21 @@ export type ConversationPort<T extends SyncedMessage> = {
 type Change<T> = {
   seq?: number;
   prev?: number;
-  create?: true;
+  /** The message it creates. */
+  creates?: string;
   /** A bulk hint: the change itself has to be read. */
   hint?: true;
   apply: Rows<T>;
   /** On top of a page, where it differs from a live arrival. */
   replay?: Rows<T>;
-  /** What is left to do when the position already covers it. */
+  /** What is left to do when it is older than the rows. */
   late?: Rows<T>;
 };
 type Placed<T> = Change<T> & { seq: number };
 
 type Read<T> = { live: boolean; changes: Change<T>[] };
 type LatestRead<T> = Read<T> & { abort: AbortController; request: Promise<string[] | undefined> };
+type Refresh<T> = Read<T> & { abort: AbortController };
 
 type Conversation<T> = {
   /** Unknown until a page or the cache gives one. */
@@ -114,8 +116,11 @@ type Conversation<T> = {
   ahead: Placed<T>[];
   /** Answers in a row that `agrees` turned down. */
   disputed: number;
+  /** What the log does not cover may be old: author names and pictures, file links. */
+  aged: boolean;
   latest?: LatestRead<T>;
   older?: Read<T>;
+  refresh?: Refresh<T>;
   retry?: ReturnType<typeof recoveryRetry>;
   gap?: ReturnType<typeof setTimeout>;
 };
@@ -123,11 +128,28 @@ type Conversation<T> = {
 const isPlaced = <T>(change: Change<T>): change is Placed<T> => change.seq !== undefined;
 const bySeq = (a: { seq: number }, b: { seq: number }) => a.seq - b.seq;
 
-/** The changes a read's answer does not cover yet, on top of it. */
+/** Turned down twice, the position itself is in doubt and the next read has to be a page. */
+const trustedPosition = <T>(held: Conversation<T>) => (held.disputed > 1 ? undefined : held.position);
+
+/** The messages created after `seq`, of these changes. */
+const createdAfter = <T>(changes: Change<T>[], seq: number) =>
+  new Set(changes.filter(isPlaced).filter((c) => c.seq > seq).flatMap((c) => c.creates ?? []));
+
+/**
+ * The changes a read's answer does not cover yet, on top of it. The logged ones go in the log's
+ * order; the others stay behind what they followed, or a mark would precede its message.
+ */
 function replayed<T>(rows: T[], changes: Change<T>[], covered: number | undefined): T[] {
-  const placed = changes.filter(isPlaced).filter((c) => covered === undefined || c.seq > covered).sort(bySeq);
-  return [...changes.filter((c) => !isPlaced(c)), ...placed]
-    .reduce((current, change) => (change.replay ?? change.apply)(current), rows);
+  const placed = changes.filter(isPlaced).sort(bySeq);
+  let next = 0;
+  return changes.map((c) => (isPlaced(c) ? placed[next++] : c))
+    .filter((c) => covered === undefined || !isPlaced(c) || c.seq > covered)
+    .reduce((current, change) => onTop(change, covered !== undefined)(current), rows);
+}
+
+/** With a log, a message that comes without its place was created before the log begins. */
+function onTop<T>(change: Change<T>, hasLog: boolean): Rows<T> {
+  return (hasLog && !isPlaced(change) ? change.late : undefined) ?? change.replay ?? change.apply;
 }
 
 export function createConversationSync<T extends SyncedMessage>(port: ConversationPort<T>) {
@@ -135,7 +157,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
 
   function conversation(id: string): Conversation<T> {
     let held = conversations.get(id);
-    if (!held) conversations.set(id, held = { behind: false, ahead: [], disputed: 0 });
+    if (!held) conversations.set(id, held = { behind: false, ahead: [], disputed: 0, aged: false });
     return held;
   }
 
@@ -164,15 +186,18 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
     port.write((held) => ({ [name]: withFlag(held[name], id, on) }));
   }
 
+  /** Everything held was deleted, and the conversation goes further back. */
+  const ranOut = (id: string) => rowsOf(id)?.length === 0 && port.lists().hasMoreByChannel[id] === true;
+
   /** Something true to show: messages, or an empty conversation nothing contradicts. */
   function hasHistory(id: string) {
     const rows = rowsOf(id);
-    return !!rows && (rows.length > 0 || !port.hasUnseen(id));
+    return !!rows && (rows.length > 0 || (!port.hasUnseen(id) && !ranOut(id)));
   }
 
   function isBehind(id: string) {
     const held = conversations.get(id);
-    return !!held && (held.behind || held.ahead.length > 0);
+    return !!held && (held.behind || held.ahead.length > 0 || ranOut(id));
   }
 
   // ─── Stopping what runs ───
@@ -193,6 +218,13 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
     held.latest.live = false;
     held.latest.abort.abort();
     held.latest = undefined;
+  }
+
+  function dropRefresh(held: Conversation<T>) {
+    if (!held.refresh) return;
+    held.refresh.live = false;
+    held.refresh.abort.abort();
+    held.refresh = undefined;
   }
 
   function dropOlder(id: string, held: Conversation<T>) {
@@ -228,12 +260,16 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
   }
 
   function lookAtGap(id: string, held: Conversation<T>) {
+    if (held.ahead.length > 0) readSoon(id, held);
+  }
+
+  function readSoon(id: string, held: Conversation<T>) {
     // A running read and a pending retry both look again when they end.
-    if (held.ahead.length === 0 || held.gap !== undefined || held.latest || held.retry) return;
+    if (held.gap !== undefined || held.latest || held.retry) return;
     const spread = held.ahead.some((c) => c.hint) ? Math.random() * port.hintSpreadMs : 0;
     held.gap = setTimeout(() => {
       held.gap = undefined;
-      if (conversations.get(id) !== held || held.ahead.length === 0) return;
+      if (conversations.get(id) !== held || (held.ahead.length === 0 && rowsOf(id))) return;
       if (port.isOnScreen(id)) void readLatest(id);
       else leaveBehind(held);
     }, REORDER_MS + spread);
@@ -242,17 +278,34 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
   function receive(id: string, change: Change<T>) {
     const held = conversations.get(id);
     held?.latest?.changes.push(change);
-    // A new message is never part of an older page.
-    if (!change.create) held?.older?.changes.push(change);
+    // A new message is never part of an older page, nor of the rows a refresh looks up.
+    if (!change.creates) {
+      held?.older?.changes.push(change);
+      held?.refresh?.changes.push(change);
+    }
     const rows = rowsOf(id);
     // Nothing read yet: a live message is not the conversation's history.
-    if (!rows) return arrive(id, change.apply);
-    if (!held || held.position === undefined || !isPlaced(change)) return show(id, change.apply(rows));
+    if (!rows) {
+      arrive(id, change.apply);
+      // A first read that gave up: the server can be reached again.
+      if (held && port.isOnScreen(id)) readSoon(id, held);
+      return;
+    }
+    apply(id, held, change, rows);
+    // A running read and a pending retry fill it themselves.
+    if (ranOut(id) && !held?.latest && !held?.retry && port.isOnScreen(id)) void readLatest(id);
+  }
+
+  function apply(id: string, held: Conversation<T> | undefined, change: Change<T>, rows: T[]) {
+    if (!held || held.position === undefined) return show(id, change.apply(rows));
+    // Without its place, a message was created before the log begins.
+    if (!isPlaced(change)) return show(id, (change.late ?? change.apply)(rows));
     if (change.seq <= held.position) return show(id, change.late ? change.late(rows) : rows);
     held.ahead.push(change);
     // One announced late goes under those already shown after it.
     const next = held.ahead.filter((c) => c.seq >= change.seq).sort(bySeq).reduce((current, c) => c.apply(current), rows);
-    advance(held);
+    // Behind, something unknown is missing: only a read can tell how far the rows are complete.
+    if (!held.behind) advance(held);
     show(id, next);
     lookAtGap(id, held);
   }
@@ -299,8 +352,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
       stopRetry(held);
     } else {
       held.behind = true;
-      // Turned down twice: the position itself is in doubt, so the next read is a page.
-      if (++held.disputed > 1) held.position = undefined;
+      held.disputed += 1;
       retryLater(id, held);
     }
     port.received(id, rows);
@@ -311,6 +363,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
     // Every caller joins the read in flight until a reconnect or a return to the app retires it.
     if (held.latest) return held.latest.request;
     stopGap(held);
+    dropRefresh(held);
     const read: LatestRead<T> = {
       live: true, changes: [], abort: new AbortController(), request: Promise.resolve(undefined),
     };
@@ -326,6 +379,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
       held.latest = undefined;
       if (!held.retry || hasHistory(id)) flag("loadingByChannel", id, false);
       lookAtGap(id, held);
+      refresh(id);
     });
     return read.request;
   }
@@ -334,17 +388,20 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
   async function catchUp(id: string, held: Conversation<T>, read: LatestRead<T>): Promise<string[] | undefined> {
     const owner = port.owner();
     const watch = port.watch.begin(id, "latest");
-    const valid = () => read.live && watch.pending() && owner === port.owner();
+    const valid = () => read.live && owner === port.owner();
     const unchanged = (messageId: string) => owner === port.owner() && watch.unchanged(messageId);
     try {
-      const from = held.position;
-      if (rowsOf(id) && from !== undefined) {
+      const from = trustedPosition(held);
+      if (rowsOf(id) && !ranOut(id) && from !== undefined) {
         const res = await port.readChanges(id, from, read.abort.signal);
         if (!valid()) return;
         const answer = res.success ? res.data : undefined;
-        if (answer?.complete && !answer.has_more) return await applyChanges(id, held, read, answer, valid, unchanged);
         // Whether the conversation is really gone is for the page to say: an older server has no feed.
         if (!answer && res.httpStatus !== 403 && res.httpStatus !== 404) return void failed(id, held, res);
+        if (answer?.complete && !answer.has_more) {
+          const confirmed = await applyChanges(id, held, read, answer, valid, unchanged);
+          if (!valid() || !ranOut(id)) return confirmed;
+        }
       }
 
       const res = await port.readPage(id, undefined, resyncLimit(rowsOf(id)?.length ?? 0), read.abort.signal);
@@ -362,14 +419,14 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
   ) {
     const created = answer.created ?? [];
     const raw = [...created, ...answer.edited];
-    if (port.mustWait(raw)) return void (held.behind = true);
+    if (port.mustWait(raw)) return void leaveBehind(held);
     const opened = raw.length > 0 ? await port.open(id, raw, valid, unchanged) : [];
     if (!opened || !valid()) return;
     const news = opened.slice(0, created.length);
     const changed = opened.slice(created.length);
     // An older page still on its way was read before this answer.
     held.older?.changes.push({ seq: answer.seq, apply: caughtUp<T>([], changed, answer.deleted) });
-    const rows = replayed(caughtUp(news, changed, answer.deleted)(rowsOf(id) ?? []), read.changes, answer.seq);
+    const rows = replayed(caughtUp(news, changed, answer.deleted, createdAfter(read.changes, answer.seq))(rowsOf(id) ?? []), read.changes, answer.seq);
     settle(id, held, read, rows, answer.seq);
     // The feed gives no position per message; each is as of the whole answer.
     if (changed.length > 0) port.edited(id, changed.map((message) => ({ ...message, change_seq: answer.seq })));
@@ -385,7 +442,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
     // Go sends a nil slice as null.
     const raw = page.messages ?? [];
     // Never put placeholders over readable history; the refill comes back once the keys are here.
-    if (rowsOf(id)?.length && port.mustWait(raw)) return void (held.behind = true);
+    if (rowsOf(id)?.length && port.mustWait(raw)) return void leaveBehind(held);
     const opened = await port.open(id, raw, valid, unchanged);
     if (!opened || !valid()) return;
     const known = rowsOf(id);
@@ -395,7 +452,8 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
     const ids = new Set(raw.map((m) => m.id));
 
     let rows: T[];
-    let hasMore = page.has_more;
+    // Nothing comes before an empty newest page, or it would be asked for forever.
+    let hasMore = page.has_more && raw.length > 0;
     if (page.changes_seq !== undefined) {
       // The page says nothing about rows older than itself, so they go: kept, they could hide an
       // edit or a delete for good. An older page on its way belongs to those rows.
@@ -407,12 +465,48 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
       const gap = page.has_more && readable.length > 0 && !previous.some((m) => m.id === readable[0].id);
       const merged = mergeLatestPage(gap ? [] : previous, readable, page.has_more === false);
       rows = replayed(merged.messages, read.changes, undefined);
-      if (!merged.replaced) hasMore = port.lists().hasMoreByChannel[id] ?? page.has_more;
+      if (!merged.replaced) hasMore = port.lists().hasMoreByChannel[id] ?? hasMore;
     }
+    // A page does not tell whether pins changed since the rows it replaces, or since a first try.
+    const pinsInDoubt = !!known || held.behind;
+    held.aged = false;
     settle(id, held, read, rows, page.changes_seq, hasMore);
-    // A page does not tell whether pins changed since the rows it replaces.
-    if (known) port.pinsChanged(id);
+    if (pinsInDoubt) port.pinsChanged(id);
     return rows.filter((m) => ids.has(m.id)).map((m) => m.id);
+  }
+
+  /**
+   * Reads the held rows again for what the log does not cover. The newest page does it, as far as it
+   * reaches; it adds and removes nothing and moves no position. A failure is left for the next visit.
+   */
+  function refresh(id: string) {
+    const held = conversations.get(id);
+    if (!held?.aged || held.behind || held.latest || held.refresh || !rowsOf(id)?.length || !port.isOnScreen(id)) return;
+    const read: Refresh<T> = { live: true, changes: [], abort: new AbortController() };
+    held.refresh = read;
+    readAgain(id, held, read)
+      .catch((err: unknown) => console.warn("[sync] refresh failed", err))
+      .finally(() => { if (held.refresh === read) held.refresh = undefined; });
+  }
+
+  async function readAgain(id: string, held: Conversation<T>, read: Refresh<T>) {
+    const owner = port.owner();
+    const watch = port.watch.begin(id, "refresh");
+    const valid = () => read.live && owner === port.owner();
+    try {
+      const res = await port.readPage(id, undefined, resyncLimit(rowsOf(id)?.length ?? 0), read.abort.signal);
+      const page = res.success ? res.data : undefined;
+      if (!valid() || page?.changes_seq === undefined) return;
+      const raw = page.messages ?? [];
+      if (port.mustWait(raw)) return;
+      const opened = await port.open(id, raw, valid, (messageId) => owner === port.owner() && watch.unchanged(messageId));
+      const rows = rowsOf(id);
+      if (!opened || !valid() || !rows) return;
+      held.aged = false;
+      show(id, replayed(refreshed(opened)(rows), read.changes, page.changes_seq));
+    } finally {
+      watch.close();
+    }
   }
 
   async function readOlder(id: string): Promise<OlderPageResult> {
@@ -427,7 +521,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
     flag("loadingMoreByChannel", id, true);
     const owner = port.owner();
     const watch = port.watch.begin(id, "older");
-    const valid = () => read.live && watch.pending() && owner === port.owner();
+    const valid = () => read.live && owner === port.owner();
     const sameCursor = () => rowsOf(id)?.[0]?.id === before;
     try {
       const res = await port.readPage(id, before, DEFAULT_MESSAGE_LIMIT);
@@ -463,9 +557,12 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
   return {
     // ─── Changes, as the socket and this device's own sends report them ───
     created(id: string, message: T) {
+      const { change_seq: seq } = message;
+      // While it is missing, everything after it waits in `ahead`.
+      const later = () => createdAfter(seq === undefined ? [] : conversations.get(id)?.ahead ?? [], seq ?? 0);
       receive(id, {
-        ...placeOf(message), create: true,
-        apply: appended(message), replay: appendedOnPage(message), late: fuller(message),
+        ...placeOf(message), creates: message.id,
+        apply: appended(message, later), replay: appendedOnPage(message), late: fuller(message),
       });
     },
     edited(id: string, message: T) {
@@ -491,6 +588,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
       for (const held of conversations.values()) {
         held.latest?.changes.push({ apply });
         held.older?.changes.push({ apply });
+        held.refresh?.changes.push({ apply });
       }
       port.write((lists) => {
         const decorated = (held: Record<string, T[]>) => {
@@ -512,6 +610,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
     /** The one way in for a mount, an open tab, a retry by hand and the cache. */
     async makeCurrent(id: string): Promise<void> {
       if (isBehind(id) || !rowsOf(id)) await readLatest(id);
+      else refresh(id);
     },
     /** Asks the server even if nothing seems missing. */
     readLatest,
@@ -532,6 +631,8 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
         stopRetry(held);
         stopGap(held);
         dropLatest(held);
+        dropRefresh(held);
+        held.aged = true;
       }
       for (const id of new Set([...Object.keys(lists.messagesByChannel), ...Object.keys(lists.loadingByChannel)])) {
         leaveBehind(conversation(id));
@@ -546,16 +647,21 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
       const held = conversation(id);
       held.position = position;
       held.behind = true;
+      held.aged = true;
       show(id, arrivedOf(id).reduce((current, message) => appended(message)(current), rows), hasMore);
     },
     /** How far the held rows are complete; what is shown beyond it is asked for again. */
-    position: (id: string) => conversations.get(id)?.position,
+    position(id: string) {
+      const held = conversations.get(id);
+      return held && trustedPosition(held);
+    },
     forget(id: string) {
       const held = conversations.get(id);
       if (held) {
         stopRetry(held);
         stopGap(held);
         dropLatest(held);
+        dropRefresh(held);
         dropOlder(id, held);
         conversations.delete(id);
       }
@@ -575,6 +681,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
         stopRetry(held);
         stopGap(held);
         dropLatest(held);
+        dropRefresh(held);
         if (held.older) held.older.live = false;
       }
       conversations.clear();

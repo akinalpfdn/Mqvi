@@ -17,6 +17,8 @@ vi.mock("../i18n", () => ({ default: { t: (k: string) => k } }));
 
 const { useUIStore } = await import("./uiStore");
 const { useDMStore } = await import("./dmStore");
+const { dmSync } = await import("./dmSync");
+const { conversationsInterrupted, readOpenConversations } = await import("./shared/openConversations");
 const { useAuthStore } = await import("./authStore");
 const { reportDMDelivered, resetDMDeliveryReports, REPORT_DELAY_MS } = await import("./shared/dmDeliveryReports");
 const { deliveryState } = await import("../utils/deliveryState");
@@ -25,6 +27,13 @@ const at = (s: number) => new Date(Date.UTC(2026, 9, 22, 10, 0, s)).toISOString(
 const dm = (id: string, user: string, s: number) => ({ id, dm_channel_id: "d1", user_id: user, created_at: at(s) }) as DMMessage;
 const delivered = () => Object.fromEntries((useDMStore.getState().messagesByChannel["d1"] ?? []).map((m) => [m.id, !!m.delivered]));
 const settle = () => new Promise((r) => setTimeout(r, REPORT_DELAY_MS + 50));
+
+/** What a return to the app does, without the batching around it. */
+function resumeApp() {
+  conversationsInterrupted();
+  void readOpenConversations();
+  return useDMStore.getState().fetchChannels();
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -170,7 +179,7 @@ describe("a cached DM closed while the socket missed text", () => {
       dmApi.getDMMessages.mockResolvedValueOnce({ success: true, data: { messages: latest, has_more: true } })
         .mockResolvedValueOnce(page);
       store.handleDMMessageCreate(last);
-      await store.fetchChannels("resume");
+      await resumeApp();
       await vi.advanceTimersByTimeAsync(0);
       expect(await store.fetchOlderMessages("d1")).toBe("loaded");
       expect(dmApi.getDMMessages).toHaveBeenLastCalledWith("d1", latest[0].id, 50);
@@ -182,7 +191,7 @@ describe("a cached DM closed while the socket missed text", () => {
       dmApi.listDMChannels.mockResolvedValueOnce(inbox);
       dmApi.getDMMessages.mockResolvedValueOnce({ success: false, httpStatus: 503 })
         .mockResolvedValueOnce({ success: true, data: { messages: [a, b, c], has_more: false } });
-      const list = store.fetchChannels("resume");
+      const list = resumeApp();
       store.handleDMMessageCreate(c);
       await list;
       await vi.advanceTimersByTimeAsync(999);
@@ -197,7 +206,7 @@ describe("a cached DM closed while the socket missed text", () => {
       let finish!: (value: typeof page) => void;
       dmApi.getDMMessages.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
         .mockResolvedValueOnce(page);
-      await useDMStore.getState().fetchChannels("resume");
+      await resumeApp();
       finish({ success: true, data: { messages: [a], has_more: false } });
       await vi.advanceTimersByTimeAsync(5000);
       expect(useDMStore.getState().messagesByChannel.d1).toEqual([a, b]);
@@ -239,20 +248,22 @@ describe("a cached DM closed while the socket missed text", () => {
       if (reason === "logout") useAuthStore.setState({ user: null });
       if (reason === "reconnected") {
         dmApi.listDMChannels.mockResolvedValueOnce(inbox);
-        await store.fetchChannels("ready");
+        dmApi.getDMMessages.mockResolvedValueOnce(page);
+        await resumeApp();
       }
       await vi.advanceTimersByTimeAsync(60000);
-      expect(dmApi.getDMMessages).toHaveBeenCalledOnce();
+      // The new connection reads once itself; the old schedule adds nothing to it.
+      expect(dmApi.getDMMessages).toHaveBeenCalledTimes(reason === "reconnected" ? 2 : 1);
     });
 
     it("does not flash an empty conversation between a failed replacement and its retry", async () => {
       const dm = useDMStore.getState();
-      dm.invalidateMessages("d1");
+      dmSync.forget("d1");
       dmApi.listDMChannels.mockResolvedValueOnce(inbox);
       dmApi.getDMMessages.mockResolvedValueOnce(page).mockResolvedValueOnce({ success: false, httpStatus: 408 })
         .mockResolvedValueOnce(page);
       const first = dm.fetchMessages("d1");
-      await dm.fetchChannels("resume");
+      await resumeApp();
       await first;
       await vi.advanceTimersByTimeAsync(999);
       expect(useDMStore.getState().loadingByChannel.d1).toBe(true);
@@ -263,7 +274,7 @@ describe("a cached DM closed while the socket missed text", () => {
 
     it("bounds automatic attempts on a stalled first page and allows a later open", async () => {
       const store = useDMStore.getState();
-      store.invalidateMessages("d1");
+      dmSync.forget("d1");
       dmApi.getDMMessages.mockResolvedValue({ success: false, httpStatus: 408 });
       await store.fetchMessages("d1");
       await vi.advanceTimersByTimeAsync(120000);
@@ -305,10 +316,12 @@ describe("a cached DM closed while the socket missed text", () => {
   it("keeps a second disconnect stale when the previous read finishes late", async () => {
     const store = useDMStore.getState();
     dmApi.listDMChannels.mockResolvedValue({ success: false });
+    conversationsInterrupted();
     await store.fetchChannels("ready");
     let finish!: (value: typeof page) => void;
     dmApi.getDMMessages.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
     const first = store.fetchMessages("d1");
+    conversationsInterrupted();
     await store.fetchChannels("ready");
     finish(page);
     await first;
@@ -321,6 +334,7 @@ describe("a cached DM closed while the socket missed text", () => {
   it("repairs a gap even when live text arrives before the inbox, retrying a failed read", async () => {
     const store = useDMStore.getState();
     dmApi.listDMChannels.mockResolvedValueOnce(inbox);
+    conversationsInterrupted();
     const list = store.fetchChannels("ready");
     store.handleDMMessageCreate(c);
     dmApi.getDMMessages.mockResolvedValueOnce({ success: false, httpStatus: 503 })

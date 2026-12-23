@@ -40,9 +40,14 @@ export type DMWsSlice = {
 // Even a repeated value may supersede an older list or toggle response.
 export const dmPolicyReads = snapshots<DMChannelWithUser[]>();
 
-// The inbox also gets echoes for unopened conversations with no message array.
-// Remember just the IDs seen in the preview's second, never their content.
-const previewTies = new WeakMap<NonNullable<DMChannelWithUser["last_message"]>, Set<string>>();
+/** Creation times count whole seconds: what tells the preview from the other messages of its second. */
+type PreviewTie = {
+  /** Where the log has its create. A preview from the list comes without. */
+  place?: number;
+  /** For messages without a place: the IDs already seen in that second, never their content. */
+  seen: Set<string>;
+};
+const previewTies = new WeakMap<NonNullable<DMChannelWithUser["last_message"]>, PreviewTie>();
 
 /** Double tick on this account's messages the other app reported to have. */
 function ticked(mark: DMDeliveryMark, me: string | undefined) {
@@ -97,15 +102,17 @@ export const createDMWsSlice: StateCreator<
         if (ch.last_message_at && Date.parse(ch.last_message_at) > Date.parse(message.created_at)) return ch;
         const last = ch.last_message;
         const tied = last && ch.last_message_at && Date.parse(ch.last_message_at) === Date.parse(message.created_at);
-        const seen = last && tied ? previewTies.get(last) ?? new Set([last.id]) : new Set<string>();
-        if (tied && last.id !== message.id && (seen.has(message.id) ||
+        const { place, seen }: PreviewTie = last && tied
+          ? previewTies.get(last) ?? { seen: new Set([last.id]) } : { seen: new Set() };
+        const isEarlier = place !== undefined && message.change_seq !== undefined && message.change_seq < place;
+        if (tied && last.id !== message.id && (isEarlier || seen.has(message.id) ||
           state.messagesByChannel[ch.id]?.some((m) => m.id === message.id))) return ch;
         // REST confirmation and WS echo can arrive in either order. A placeholder
         // or a late original must not overwrite an already decoded or edited copy.
         const preview = previewOf(message);
         if (last?.id === message.id && (last.edited_at ||
             (preview.kind === "encrypted" && last.kind !== "encrypted"))) return ch;
-        previewTies.set(preview, seen.add(message.id));
+        previewTies.set(preview, { place: message.change_seq, seen: seen.add(message.id) });
         return { ...ch, last_message_at: message.created_at, last_message: preview };
       });
       const sortedChannels = sortChannelsByActivity(updatedChannels);
@@ -135,8 +142,8 @@ export const createDMWsSlice: StateCreator<
         const last = resolvePreview(ch, state.messagesByChannel[ch.id]?.at(-1));
         if (last?.id !== message.id) return ch;
         const preview = previewOf(message);
-        const ties = ch.last_message && previewTies.get(ch.last_message);
-        if (ties) previewTies.set(preview, ties);
+        const tie = ch.last_message && previewTies.get(ch.last_message);
+        if (tie) previewTies.set(preview, tie);
         return { ...ch, last_message: preview };
       }),
     }));

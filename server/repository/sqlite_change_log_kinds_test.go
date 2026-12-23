@@ -17,6 +17,7 @@ import (
 type logSubject struct {
 	conversation, other string
 	create              func(ctx context.Context, conversation string) (string, models.ChangePosition, error)
+	createdAt           func(ctx context.Context, conversation, id string) (models.ChangePosition, error)
 	edit                func(ctx context.Context, id string) (models.ChangePosition, error)
 	delete              func(ctx context.Context, id string) (models.ChangePosition, error)
 	react               func(ctx context.Context, id string) (models.ChangePosition, error)
@@ -56,6 +57,7 @@ func logSubjects(t *testing.T, f *dbtest.Fixture) map[string]logSubject {
 				err := messages.Create(ctx, m)
 				return m.ID, m.ChangePosition, err
 			},
+			createdAt: messages.CreatePosition,
 			edit: func(ctx context.Context, id string) (models.ChangePosition, error) {
 				m := &models.Message{ID: id, Content: dbtest.Ptr("edited")}
 				err := messages.Update(ctx, m)
@@ -99,6 +101,7 @@ func logSubjects(t *testing.T, f *dbtest.Fixture) map[string]logSubject {
 				err := dms.CreateMessage(ctx, m)
 				return m.ID, m.ChangePosition, err
 			},
+			createdAt: dms.MessageCreatePosition,
 			edit: func(ctx context.Context, id string) (models.ChangePosition, error) {
 				m, err := dms.UpdateMessage(ctx, id, &models.UpdateDMMessageRequest{Content: "edited"})
 				if err != nil {
@@ -251,6 +254,37 @@ func TestChangeLog_ChainsTheChangesOfAConversation(t *testing.T) {
 	})
 }
 
+// A repeated send is answered with the stored message: it has to say where that one belongs.
+func TestChangeLog_FindsWhereAMessageWasCreated(t *testing.T) {
+	eachLog(t, func(t *testing.T, f *dbtest.Fixture, s logSubject) {
+		ctx := context.Background()
+		if _, _, err := s.create(ctx, s.conversation); err != nil {
+			t.Fatal(err)
+		}
+		id, created, err := s.create(ctx, s.conversation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.create(ctx, s.other); err != nil {
+			t.Fatal(err)
+		}
+		must[models.ChangePosition](t)(s.edit(ctx, id))
+
+		found := must[models.ChangePosition](t)(s.createdAt(ctx, s.conversation, id))
+
+		if found.ChangeSeq != created.ChangeSeq || found.PrevSeq == nil || *found.PrevSeq != *created.PrevSeq {
+			t.Fatalf("found at %d after %v, want %d after %d", found.ChangeSeq, found.PrevSeq, created.ChangeSeq, *created.PrevSeq)
+		}
+
+		if _, err := NewSQLiteChangeLogPruner(f.DB).PruneChanges(ctx, time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if pruned := must[models.ChangePosition](t)(s.createdAt(ctx, s.conversation, id)); pruned.ChangeSeq != 0 || pruned.PrevSeq != nil {
+			t.Fatalf("found at %d after the prune, want no position", pruned.ChangeSeq)
+		}
+	})
+}
+
 // After a prune the first change of a quiet conversation follows the prune, not nothing: a client behind it must ask.
 func TestChangeLog_ChainsTheFirstChangeAfterAPruneToThePrune(t *testing.T) {
 	eachLog(t, func(t *testing.T, f *dbtest.Fixture, s logSubject) {
@@ -267,6 +301,30 @@ func TestChangeLog_ChainsTheFirstChangeAfterAPruneToThePrune(t *testing.T) {
 
 		if edited.ChangeSeq <= created.ChangeSeq || edited.PrevSeq == nil || *edited.PrevSeq != created.ChangeSeq {
 			t.Fatalf("the edit is at %d after %v, want it after the pruned %d", edited.ChangeSeq, edited.PrevSeq, created.ChangeSeq)
+		}
+	})
+}
+
+// Every prune moves the mark: a client between two of them is behind the later one.
+func TestChangeLog_IsIncompleteBehindTheLatestPrune(t *testing.T) {
+	eachLog(t, func(t *testing.T, f *dbtest.Fixture, s logSubject) {
+		ctx := context.Background()
+		var first, second models.ChangePosition
+		for _, position := range []*models.ChangePosition{&first, &second} {
+			var err error
+			if _, *position, err = s.create(ctx, s.conversation); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := NewSQLiteChangeLogPruner(f.DB).PruneChanges(ctx, time.Now().Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		between := must[feedAnswer](t)(s.since(ctx, s.conversation, first.ChangeSeq, 50, true))
+		current := must[feedAnswer](t)(s.since(ctx, s.conversation, second.ChangeSeq, 50, true))
+
+		if between.complete || !current.complete {
+			t.Fatalf("between the prunes: complete %v, at the later one: %v", between.complete, current.complete)
 		}
 	})
 }

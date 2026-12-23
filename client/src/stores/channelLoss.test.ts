@@ -190,6 +190,68 @@ describe("channel pins", () => {
     await reading;
     expect(usePinStore.getState().isMessagePinned("c", "m199")).toBe(true);
   });
+
+  describe("whose list could not be read", () => {
+    const pinned = { success: true, data: [{ id: "p", message_id: "m199", channel_id: "c" }] };
+    const isPinned = () => usePinStore.getState().isMessagePinned("c", "m199");
+    const failedRead = async (answer: object = offline) => {
+      // The mock's return type is a successful answer.
+      pins.getPins.mockResolvedValue(answer as never);
+      await usePinStore.getState().fetchPins("c", "s");
+      pins.getPins.mockClear();
+    };
+    afterEach(() => pins.getPins.mockReset().mockResolvedValue({ success: true, data: [] }));
+
+    it("should try again by itself", async () => {
+      await failedRead();
+      pins.getPins.mockResolvedValue(pinned);
+      await later(1200);
+      expect(isPinned()).toBe(true);
+    });
+
+    it("should read it with the messages when the connection is back", async () => {
+      await failedRead();
+      pins.getPins.mockResolvedValue(pinned);
+      await resyncOpenTabs();
+      await later(50);
+      expect(isPinned()).toBe(true);
+    });
+
+    it("should not try again without access", async () => {
+      await failedRead({ success: false, httpStatus: 403 });
+      await later(1200);
+      expect(pins.getPins).not.toHaveBeenCalled();
+    });
+
+    it("should not try again for a channel that is no longer on screen", async () => {
+      await failedRead();
+      useUIStore.getState().closeTextTabByChannel("c");
+      await later(1200);
+      expect(pins.getPins).not.toHaveBeenCalled();
+    });
+
+    it("should not try again for the next account", async () => {
+      await failedRead();
+      useAuthStore.setState({ user: { id: "carol", username: "carol" } as User });
+      await later(1200);
+      expect(pins.getPins).not.toHaveBeenCalled();
+    });
+
+    it("should not try again after a newer read answered", async () => {
+      let answer: (value: unknown) => void = () => {};
+      // The mock's return type is the settled answer; this one is released by hand.
+      pins.getPins.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }) as never);
+      const older = usePinStore.getState().fetchPins("c", "s");
+      pins.getPins.mockResolvedValue(pinned);
+      await usePinStore.getState().fetchPins("c", "s");
+      pins.getPins.mockClear();
+      answer(offline);
+      await older;
+      await later(1200);
+      expect(pins.getPins).not.toHaveBeenCalled();
+      expect(isPinned()).toBe(true);
+    });
+  });
 });
 
 describe("a pinned message that is deleted", () => {
@@ -298,7 +360,7 @@ describe("a channel hidden from this user for a while", () => {
 });
 
 describe("requests and reading", () => {
-  it("should not ask more than once per open channel on a reconnect", async () => {
+  it("should ask once per open channel on a reconnect, and read a page only for those on screen", async () => {
     const channels = Array.from({ length: 20 }, (_, n) => "x" + n);
     const panel = (id: string, held: string[]) => ({
       id, activeTabId: held[0], tabs: held.map((c) => ({ id: c, channelId: c, type: "text" as const, label: c, serverInfo: inServer })),
@@ -314,7 +376,10 @@ describe("requests and reading", () => {
     api.getMessages.mockClear();
     api.getChanges.mockClear();
     await resyncOpenTabs();
-    expect(api.getMessages.mock.calls.length + api.getChanges.mock.calls.length).toBe(20);
+    await later(50);
+    expect(api.getChanges).toHaveBeenCalledTimes(20);
+    // Names, pictures and file links of the two channels on screen.
+    expect(api.getMessages.mock.calls.map((call: unknown[]) => call[1])).toEqual(["x0", "x10"]);
     for (const id of channels) expect(ids(id)).toEqual(server.ids(id));
   });
 

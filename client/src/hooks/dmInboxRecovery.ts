@@ -1,8 +1,5 @@
 import { useDMStore } from "../stores/dmStore";
-import { useMessageStore } from "../stores/messageStore";
-import { channelSync } from "../stores/channelSync";
-import { forEachOpenConversation } from "../stores/shared/openConversations";
-import { beginDMRefresh } from "../stores/dmSync";
+import { conversationsInterrupted, readOpenConversations } from "../stores/shared/openConversations";
 import { APP_RESUME_EVENT } from "../utils/nativePlugins";
 import { recoveryRetry } from "../utils/recoveryRetry";
 
@@ -30,7 +27,7 @@ export function watchDMInbox({ current, isSocketOpen, waiting, exhausted }: Inbo
   let lastTap = -Infinity;
   let lastResume = -Infinity;
 
-  function refresh(preparedSync?: number) {
+  function refresh() {
     if (!current()) return;
     const retry = recoveryRetry();
     // A normal list read may supersede ours. Follow the winning request
@@ -52,11 +49,8 @@ export function watchDMInbox({ current, isSocketOpen, waiting, exhausted }: Inbo
       stopRefresh = undefined;
     }
     stopRefresh = stop;
-    void useDMStore.getState().fetchChannels("resume", preparedSync);
-    // Asks nothing for a channel a ready socket has brought up to date meanwhile.
-    void forEachOpenConversation(async ({ type, channelId, serverId }) => {
-      if (type === "text") await useMessageStore.getState().fetchMessages(channelId, serverId);
-    });
+    void useDMStore.getState().fetchChannels();
+    void readOpenConversations();
   }
 
   // Tap and foreground can arrive in either order. A socket ready in the
@@ -74,8 +68,9 @@ export function watchDMInbox({ current, isSocketOpen, waiting, exhausted }: Inbo
     tapped = tap;
     stopRefresh?.();
     const since = performance.now() - batchMs;
-    const prepared = useDMStore.getState()._socketReadyAt < since ? beginDMRefresh() : undefined;
-    if (prepared !== undefined) channelSync.interrupted();
+    // Before navigation mounts the conversation: the batched refresh then joins the mount's read,
+    // even if that one already finished. A ready socket has just done the same.
+    if (useDMStore.getState()._socketReadyAt < since) conversationsInterrupted();
     function settle() {
       wake = undefined;
       const waited = awaitingSocket;
@@ -89,7 +84,7 @@ export function watchDMInbox({ current, isSocketOpen, waiting, exhausted }: Inbo
         wake = setTimeout(settle, reconnectGraceMs);
         return;
       }
-      refresh(prepared);
+      refresh();
     }
     wake = setTimeout(settle, batchMs);
   }

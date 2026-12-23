@@ -11,7 +11,6 @@ import { withoutPreviewBody } from "./shared/dmPreview";
 import { sortChannelsByActivity } from "./shared/dmSort";
 import { getOpenConversations, useUIStore } from "./uiStore";
 import { useToastStore } from "./toastStore";
-import { forEachOpenConversation } from "./shared/openConversations";
 import { useE2EEStore, canEncrypt } from "./e2eeStore";
 import { useAuthStore } from "./authStore";
 import {
@@ -32,7 +31,7 @@ import {
   type SendAttempt,
 } from "./outboxStore";
 import { emptyLists, knownRows, type OlderPageResult } from "./shared/conversationSync";
-import { beginDMRefresh, currentDMRefresh, dmSync, isOpenDM, matchesPreview } from "./dmSync";
+import { dmSync, matchesPreview } from "./dmSync";
 import { agreeToSendMode, deliverMessage } from "./shared/messageDelivery";
 import {
   encryptFilesForE2EE,
@@ -79,13 +78,12 @@ type DMCoreState = {
 
   typingUsers: Record<string, string[]>;
 
-  fetchChannels: (source?: "ready" | "resume", preparedSync?: number) => Promise<void>;
+  fetchChannels: (source?: "ready") => Promise<void>;
   selectDM: (channelId: string | null) => void;
   createOrGetChannel: (userId: string) => Promise<string | null>;
   fetchMessages: (channelId: string) => Promise<void>;
   fetchOlderMessages: (channelId: string) => Promise<OlderPageResult>;
-  /** Re-fetch the newest page and fold it in — recovers messages a dead socket never delivered */
-  /** Only ids confirmed by the newest page, excluding older local scrollback. */
+  /** Asks the server even if nothing seems missing. Resolves with the ids it confirmed. */
   resyncChannel: (channelId: string) => Promise<string[] | undefined>;
   /** Same contract as messageStore.sendMessage: true once queued, false only when refused up front. */
   sendMessage: (channelId: string, content: string, files?: File[], replyToId?: string, upload?: UploadOptions) => Promise<boolean>;
@@ -117,11 +115,9 @@ type DMCoreState = {
 
   getMessagesForChannel: (channelId: string) => DMMessage[];
   getTypingUsers: (channelId: string) => string[];
-  invalidateMessages: (channelId: string) => void;
   invalidateFetchCache: () => void;
   /** Same as messageStore.hydrateConversation. */
   hydrateConversation: (channelId: string, messages: DMMessage[], hasMore: boolean, position?: number) => void;
-  resyncIfStale: (channelId: string) => Promise<void>;
 };
 
 export type DMStore = DMCoreState & DMSettingsSlice & DMWsSlice;
@@ -258,8 +254,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   scrollToMessageId: null,
   typingUsers: {},
 
-  fetchChannels: async (source, preparedSync) => {
-    if (source === "ready" || (source === "resume" && preparedSync !== currentDMRefresh())) beginDMRefresh();
+  fetchChannels: async (source) => {
     set(source === "ready"
       ? { isLoading: true, policyPending: true, _socketReadyAt: performance.now() }
       : { isLoading: true });
@@ -267,14 +262,6 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
     const before = new Map(get().channels.map((ch) => [ch.id, ch]));
     const gen = get().beginUnreadFetch();
     const policy = dmPolicyReads.begin("inbox", "list");
-    if (source === "resume") {
-      // Socket ready has its own open-conversation pass. A native resume
-      // must also cover a gap hidden by a newer live message or a failed list.
-      const sync = currentDMRefresh();
-      void forEachOpenConversation(async ({ type, channelId }) => {
-        if (type === "dm" && sync === currentDMRefresh() && isOpenDM(channelId)) await get().fetchMessages(channelId);
-      });
-    }
     // beginUnreadFetch above already retired the previous list.
     listRead?.abort();
     const superseded = listRead = new AbortController();
@@ -329,7 +316,8 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       if (!held || !summary) continue;
       const tail = held.at(-1);
       if (matchesPreview(tail, summary)) continue;
-      if (dmSync.isBehind(id) && (source === "ready" || dmSync.isRecovering(id))) continue;
+      // Its answer is compared with this list when it lands.
+      if (dmSync.isRecovering(id)) continue;
       dmSync.markBehind(id);
       missed.add(id);
     }
@@ -347,14 +335,8 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       for (const id of before.keys()) if (!visible.has(id)) useUIStore.getState().closeDMTab(id);
     }
     get().applyServerUnread(serverKnows ? counts : null, gen);
-    if (missed.size) {
-      for (const open of getOpenConversations()) {
-        if (open.type === "dm" && missed.has(open.channelId)) {
-          void get().resyncIfStale(open.channelId).catch(() => {
-            // Keep the snapshot stale for the next open.
-          });
-        }
-      }
+    for (const open of getOpenConversations()) {
+      if (open.type === "dm" && missed.has(open.channelId)) void get().fetchMessages(open.channelId);
     }
     // The list is how a freshly connected app learns of messages it has not downloaded: they
     // reached it, so their senders get the double tick now rather than when each is opened.
@@ -578,8 +560,6 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
     return get().typingUsers[channelId] ?? EMPTY_STRINGS;
   },
 
-  invalidateMessages: (channelId) => dmSync.forget(channelId),
-
   invalidateFetchCache: () => {
     dmSync.forgetAll();
     set((state) => ({
@@ -588,8 +568,4 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   },
 
   hydrateConversation: (channelId, messages, hasMore, position) => dmSync.restore(channelId, messages, hasMore, position),
-
-  resyncIfStale: async (channelId) => {
-    if (dmSync.isBehind(channelId)) await dmSync.readLatest(channelId);
-  },
 }));

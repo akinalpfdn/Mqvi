@@ -88,6 +88,10 @@ func (s *dmService) storedByNonce(ctx context.Context, channelID, userID, nonce 
 		return nil, err
 	}
 	messages[0].ClientNonce = &nonce
+	// Without it the sender could not tell an old message from a new one.
+	if messages[0].ChangePosition, err = s.dmRepo.MessageCreatePosition(ctx, channelID, id); err != nil {
+		return nil, err
+	}
 	return &messages[0], nil
 }
 

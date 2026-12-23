@@ -20,6 +20,8 @@ type MessageRepository interface {
 	// GetByAuthorNonce returns the id and channel of the author's message with that nonce, or
 	// pkg.ErrNotFound.
 	GetByAuthorNonce(ctx context.Context, userID, nonce string) (id, channelID string, err error)
+	// CreatePosition is where the channel's log has the message's create; zero when it reaches back less far.
+	CreatePosition(ctx context.Context, channelID, messageID string) (models.ChangePosition, error)
 	GetByID(ctx context.Context, id string) (*models.Message, error)
 	InChannel(ctx context.Context, messageID, channelID string) (bool, error)
 	GetByChannelID(ctx context.Context, channelID string, beforeID string, limit int) ([]models.Message, error)

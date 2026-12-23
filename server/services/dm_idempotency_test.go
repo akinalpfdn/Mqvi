@@ -32,6 +32,13 @@ func (r *nonceDMRepo) GetMessageByAuthorNonce(_ context.Context, _ string, nonce
 	return "", "", pkg.ErrNotFound
 }
 
+func (r *nonceDMRepo) MessageCreatePosition(_ context.Context, channelID, messageID string) (models.ChangePosition, error) {
+	if channelID != "c1" || messageID != "m1" {
+		return models.ChangePosition{}, nil
+	}
+	return models.ChangePosition{ChangeSeq: 41, PrevSeq: ptr(int64(40))}, nil
+}
+
 func (r *nonceDMRepo) GetMessageByID(_ context.Context, id string) (*models.DMMessage, error) {
 	return &models.DMMessage{ID: id, DMChannelID: "c1", UserID: "alice", Content: ptr("hello")}, nil
 }
@@ -90,6 +97,9 @@ func TestDMSend_RetryOfARequestsFirstMessageIsNotRefused(t *testing.T) {
 		}
 		if msg.ClientNonce == nil || *msg.ClientNonce != "nonce-req-01" || msg.Attachments == nil {
 			t.Fatalf("stored message must come back enriched with its nonce: %+v", msg)
+		}
+		if msg.ChangeSeq != 41 || msg.PrevSeq == nil || *msg.PrevSeq != 40 {
+			t.Fatalf("the stored message is at %d after %v, want where it was created", msg.ChangeSeq, msg.PrevSeq)
 		}
 	})
 

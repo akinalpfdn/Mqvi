@@ -6,8 +6,10 @@
 
 import { create } from "zustand";
 import { getPins, pinMessage, unpinMessage } from "../api/pins";
+import { useAuthStore } from "./authStore";
 import { useServerStore } from "./serverStore";
 import { pinnedLists } from "./shared/pinnedLists";
+import { isConversationOnScreen } from "./uiStore";
 import type { Message, PinnedMessage } from "../types";
 
 /** Stable empty ref for selectors */
@@ -18,6 +20,8 @@ type PinState = {
   pins: Record<string, PinnedMessage[]>;
 
   fetchPins: (channelId: string, serverId?: string) => Promise<void>;
+  /** Asks again for a list that could not be read. */
+  fetchOwedPins: (channelId: string) => Promise<void>;
   pin: (channelId: string, messageId: string, serverId?: string) => Promise<boolean>;
   unpin: (channelId: string, messageId: string, serverId?: string) => Promise<boolean>;
 
@@ -39,6 +43,8 @@ export const usePinStore = create<PinState>((set, get) => {
     messageOf: (pin) => pin.message,
     withMessage: (pin, message) => ({ ...pin, message }),
     insert: (pins, pin) => [pin, ...pins],
+    owner: () => useAuthStore.getState().user?.id,
+    isOnScreen: (channelId) => isConversationOnScreen("text", channelId),
   }, set);
 
   return {
@@ -48,6 +54,7 @@ export const usePinStore = create<PinState>((set, get) => {
       const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
       if (serverId) await lists.read(channelId, () => getPins(serverId, channelId));
     },
+    fetchOwedPins: lists.readOwed,
 
     pin: async (channelId, messageId, explicitServerId?) => {
       const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
