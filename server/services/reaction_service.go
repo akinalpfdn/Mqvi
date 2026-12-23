@@ -70,27 +70,22 @@ func (s *reactionService) ToggleReaction(ctx context.Context, messageID, userID,
 		return fmt.Errorf("%w: cannot react in this channel", pkg.ErrForbidden)
 	}
 
-	added, err := s.reactionRepo.Toggle(ctx, messageID, userID, emoji)
+	change, err := s.reactionRepo.Toggle(ctx, messageID, userID, emoji)
 	if err != nil {
 		return fmt.Errorf("failed to toggle reaction: %w", err)
-	}
-
-	reactions, err := s.reactionRepo.GetByMessageID(ctx, messageID)
-	if err != nil {
-		return fmt.Errorf("failed to get reactions after toggle: %w", err)
 	}
 
 	// Only broadcast to users who can view + read this channel.
 	event := ws.Event{
 		Op: ws.OpReactionUpdate,
-		Data: map[string]any{
+		Data: withPosition(map[string]any{
 			"message_id":        messageID,
 			"channel_id":        message.ChannelID,
-			"reactions":         reactions,
+			"reactions":         change.Reactions,
 			"actor_id":          userID,
 			"message_author_id": message.UserID,
-			"added":             added,
-		},
+			"added":             change.Added,
+		}, change.ChangePosition),
 	}
 
 	s.hub.BroadcastToUsers(readersOf(s.channelRepo, s.hub, s.permResolver, message.ChannelID), event)

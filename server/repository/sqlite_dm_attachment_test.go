@@ -15,13 +15,12 @@ func TestDMAttachment_CreateRoundTrip(t *testing.T) {
 	repo := NewSQLiteDMRepo(f.DB)
 	ctx := context.Background()
 
-	msgID := f.DMMessage(dbtest.DMMessageSeed{Content: dbtest.Ptr("with a photo")})
+	dm := f.DMChannel("", f.User("sender"), f.User("receiver"))
 	size := int64(4096)
 	thumbSize := int64(120)
 	w, h := 640, 480
 
 	att := &models.DMAttachment{
-		DMMessageID: msgID,
 		Filename:    "photo.jpg",
 		FileURL:     "/api/files/dms/d1/photo.jpg",
 		FileSize:    &size,
@@ -31,18 +30,19 @@ func TestDMAttachment_CreateRoundTrip(t *testing.T) {
 		ThumbHeight: &h,
 		ThumbSize:   &thumbSize,
 	}
-	if err := repo.CreateAttachment(ctx, att); err != nil {
+	msg := &models.DMMessage{DMChannelID: dm, UserID: "sender", Attachments: []models.DMAttachment{*att}}
+	if err := repo.CreateMessage(ctx, msg); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if att.ID == "" {
-		t.Fatal("CreateAttachment must populate the generated id")
+	if msg.Attachments[0].ID == "" || msg.Attachments[0].DMMessageID != msg.ID {
+		t.Fatalf("CreateMessage must fill the attachment's ids, got %+v", msg.Attachments[0])
 	}
 
-	byMsg, err := repo.GetAttachmentsByMessageIDs(ctx, []string{msgID})
+	byMsg, err := repo.GetAttachmentsByMessageIDs(ctx, []string{msg.ID})
 	if err != nil {
 		t.Fatalf("read back: %v", err)
 	}
-	got := byMsg[msgID]
+	got := byMsg[msg.ID]
 	if len(got) != 1 {
 		t.Fatalf("expected 1 attachment, got %d", len(got))
 	}
@@ -64,12 +64,14 @@ func TestDMAttachment_WithoutThumbnail(t *testing.T) {
 	repo := NewSQLiteDMRepo(f.DB)
 	ctx := context.Background()
 
-	msgID := f.DMMessage(dbtest.DMMessageSeed{Content: dbtest.Ptr("a document")})
-	if err := repo.CreateAttachment(ctx, &models.DMAttachment{
-		DMMessageID: msgID, Filename: "notes.pdf", FileURL: "/u/notes.pdf",
-	}); err != nil {
+	msg := &models.DMMessage{
+		DMChannelID: f.DMChannel("", f.User("sender"), f.User("receiver")), UserID: "sender",
+		Attachments: []models.DMAttachment{{Filename: "notes.pdf", FileURL: "/u/notes.pdf"}},
+	}
+	if err := repo.CreateMessage(ctx, msg); err != nil {
 		t.Fatalf("create: %v", err)
 	}
+	msgID := msg.ID
 
 	byMsg, err := repo.GetAttachmentsByMessageIDs(ctx, []string{msgID})
 	if err != nil {
@@ -89,12 +91,14 @@ func TestDMAttachment_CascadesWithItsMessage(t *testing.T) {
 	repo := NewSQLiteDMRepo(f.DB)
 	ctx := context.Background()
 
-	msgID := f.DMMessage(dbtest.DMMessageSeed{Content: dbtest.Ptr("x")})
-	if err := repo.CreateAttachment(ctx, &models.DMAttachment{
-		DMMessageID: msgID, Filename: "f.bin", FileURL: "/u/f.bin",
-	}); err != nil {
+	msg := &models.DMMessage{
+		DMChannelID: f.DMChannel("", f.User("sender"), f.User("receiver")), UserID: "sender",
+		Attachments: []models.DMAttachment{{Filename: "f.bin", FileURL: "/u/f.bin"}},
+	}
+	if err := repo.CreateMessage(ctx, msg); err != nil {
 		t.Fatalf("create: %v", err)
 	}
+	msgID := msg.ID
 
 	if _, err := f.DB.Exec(`DELETE FROM dm_messages WHERE id = ?`, msgID); err != nil {
 		t.Fatalf("delete message: %v", err)
@@ -121,7 +125,7 @@ func TestDMMessageUpdate_EncryptionVersionTransitions(t *testing.T) {
 		repo := NewSQLiteDMRepo(f.DB)
 		id := f.DMMessage(dbtest.DMMessageSeed{Content: dbtest.Ptr("original")})
 
-		if err := repo.UpdateMessage(ctx, id, &models.UpdateDMMessageRequest{
+		if _, err := repo.UpdateMessage(ctx, id, &models.UpdateDMMessageRequest{
 			EncryptionVersion: 1,
 			Ciphertext:        dbtest.Ptr("CIPHER"),
 			SenderDeviceID:    dbtest.Ptr("d1"),
@@ -155,7 +159,7 @@ func TestDMMessageUpdate_EncryptionVersionTransitions(t *testing.T) {
 			EncryptionVersion: 1, Ciphertext: dbtest.Ptr("OLD"), SenderDeviceID: dbtest.Ptr("d1"),
 		})
 
-		if err := repo.UpdateMessage(ctx, id, &models.UpdateDMMessageRequest{
+		if _, err := repo.UpdateMessage(ctx, id, &models.UpdateDMMessageRequest{
 			EncryptionVersion: 0, Content: "now readable",
 		}); err != nil {
 			t.Fatalf("update: %v", err)

@@ -59,7 +59,7 @@ func TestQuotaLedger_DeleteReleasesBothOriginalAndThumbnail(t *testing.T) {
 			},
 		}, &testutil.MockUserRepo{},
 		&testutil.MockMentionRepo{}, &testutil.MockRoleMentionRepo{},
-		&testutil.MockRoleRepo{}, &testutil.MockReactionRepo{}, &testutil.MockReadStateRepo{},
+		&testutil.MockRoleRepo{}, &testutil.MockReactionRepo{},
 		&testutil.MockBroadcastAndOnline{}, &testutil.MockChannelPermResolver{},
 		&testutil.MockFileURLSigner{}, &testutil.MockFileDeleter{},
 		l.service(), stubServerEncryption{},
@@ -102,7 +102,7 @@ func TestQuotaLedger_DeleteWithoutThumbnailReleasesOnlyTheFile(t *testing.T) {
 			},
 		}, &testutil.MockUserRepo{},
 		&testutil.MockMentionRepo{}, &testutil.MockRoleMentionRepo{},
-		&testutil.MockRoleRepo{}, &testutil.MockReactionRepo{}, &testutil.MockReadStateRepo{},
+		&testutil.MockRoleRepo{}, &testutil.MockReactionRepo{},
 		&testutil.MockBroadcastAndOnline{}, &testutil.MockChannelPermResolver{},
 		&testutil.MockFileURLSigner{}, &testutil.MockFileDeleter{},
 		l.service(), stubServerEncryption{},
@@ -137,7 +137,9 @@ func (r *ledgerDMRepo) GetAttachmentsByMessageIDs(
 	return map[string][]models.DMAttachment{ids[0]: r.attachments}, nil
 }
 
-func (r *ledgerDMRepo) DeleteMessage(context.Context, string) error { return nil }
+func (r *ledgerDMRepo) DeleteMessage(context.Context, string) (models.ChangePosition, error) {
+	return models.ChangePosition{}, nil
+}
 
 // The DM delete path collects its own bytes from its own model, so it can fall out of step with the
 // channel one. It did: the thumbnail release was added to the channel path first.

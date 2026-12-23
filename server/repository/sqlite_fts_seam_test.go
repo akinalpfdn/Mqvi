@@ -67,7 +67,7 @@ func TestDMMessageUpdate_KeepsTheSearchIndexInStepWithEncryption(t *testing.T) {
 		t.Fatalf("a plaintext DM is not searchable to begin with (%d matches)", n)
 	}
 
-	if err := repo.UpdateMessage(ctx, id, &models.UpdateDMMessageRequest{
+	if _, err := repo.UpdateMessage(ctx, id, &models.UpdateDMMessageRequest{
 		EncryptionVersion: 1,
 		Ciphertext:        dbtest.Ptr("CIPHER"),
 		SenderDeviceID:    dbtest.Ptr("dev1"),
@@ -78,7 +78,7 @@ func TestDMMessageUpdate_KeepsTheSearchIndexInStepWithEncryption(t *testing.T) {
 		t.Errorf("the old plaintext is still in the DM search index after encryption (%d matches)", n)
 	}
 
-	if err := repo.UpdateMessage(ctx, id, &models.UpdateDMMessageRequest{
+	if _, err := repo.UpdateMessage(ctx, id, &models.UpdateDMMessageRequest{
 		EncryptionVersion: 0,
 		Content:           "readable again",
 	}); err != nil {

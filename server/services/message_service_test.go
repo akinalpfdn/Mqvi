@@ -32,7 +32,6 @@ func newTestMessageService(
 	return NewMessageService(
 		msgRepo, attachRepo, chanRepo, userRepo,
 		mentionRepo, roleMentionRepo, roleRepo, reactionRepo,
-		&testutil.MockReadStateRepo{},
 		hub, permResolver,
 		&testutil.MockFileURLSigner{},
 		&testutil.MockFileDeleter{},
@@ -109,7 +108,7 @@ func TestMessageCreate(t *testing.T) {
 			)
 
 			req := &models.CreateMessageRequest{Content: tt.content}
-			msg, _, err := svc.Create(context.Background(), "ch1", "u1", req)
+			msg, _, err := svc.Create(context.Background(), "ch1", "u1", req, nil)
 
 			if tt.wantErr {
 				if err == nil {
@@ -168,7 +167,7 @@ func TestMessageCreate_MaxLength(t *testing.T) {
 	)
 
 	req := &models.CreateMessageRequest{Content: string(longContent)}
-	_, _, err := svc.Create(context.Background(), "ch1", "u1", req)
+	_, _, err := svc.Create(context.Background(), "ch1", "u1", req, nil)
 	if err == nil {
 		t.Fatal("expected error for content exceeding max length")
 	}
@@ -440,7 +439,7 @@ func TestMessageCreate_E2EE(t *testing.T) {
 		Ciphertext:        &cipher,
 		SenderDeviceID:    &deviceID,
 	}
-	msg, _, err := svc.Create(context.Background(), "ch1", "u1", req)
+	msg, _, err := svc.Create(context.Background(), "ch1", "u1", req, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -501,7 +500,6 @@ func TestGetByChannelID_SignsAttachmentThumbURL(t *testing.T) {
 		&testutil.MockRoleMentionRepo{},
 		&testutil.MockRoleRepo{},
 		&testutil.MockReactionRepo{},
-		&testutil.MockReadStateRepo{},
 		&testutil.MockBroadcastAndOnline{},
 		&testutil.MockChannelPermResolver{
 			ResolveChannelPermissionsFn: func(_ context.Context, _, _ string) (models.Permission, error) {
@@ -552,7 +550,6 @@ func TestCreate_RejectsPlaintextOnEncryptedServer(t *testing.T) {
 			&testutil.MockRoleMentionRepo{},
 			&testutil.MockRoleRepo{},
 			&testutil.MockReactionRepo{},
-			&testutil.MockReadStateRepo{},
 			&testutil.MockBroadcastAndOnline{},
 			&testutil.MockChannelPermResolver{
 				ResolveChannelPermissionsFn: func(_ context.Context, _, _ string) (models.Permission, error) {
@@ -567,14 +564,14 @@ func TestCreate_RejectsPlaintextOnEncryptedServer(t *testing.T) {
 	}
 
 	t.Run("should reject a plaintext message when the server requires encryption", func(t *testing.T) {
-		_, _, err := newSvc(true).Create(context.Background(), "ch1", "u1", &models.CreateMessageRequest{Content: "hello"})
+		_, _, err := newSvc(true).Create(context.Background(), "ch1", "u1", &models.CreateMessageRequest{Content: "hello"}, nil)
 		if !errors.Is(err, pkg.ErrBadRequest) {
 			t.Fatalf("want ErrBadRequest, got %v", err)
 		}
 	})
 
 	t.Run("should accept a plaintext message when the server does not require encryption", func(t *testing.T) {
-		if _, _, err := newSvc(false).Create(context.Background(), "ch1", "u1", &models.CreateMessageRequest{Content: "hello"}); err != nil {
+		if _, _, err := newSvc(false).Create(context.Background(), "ch1", "u1", &models.CreateMessageRequest{Content: "hello"}, nil); err != nil {
 			t.Fatalf("plaintext on an unencrypted server should be allowed: %v", err)
 		}
 	})
@@ -587,7 +584,7 @@ func TestCreate_RejectsPlaintextOnEncryptedServer(t *testing.T) {
 			EncryptionVersion: 1,
 			Ciphertext:        &cipher,
 			SenderDeviceID:    &device,
-		})
+		}, nil)
 		if !errors.Is(err, pkg.ErrBadRequest) {
 			t.Fatalf("want ErrBadRequest, got %v", err)
 		}
@@ -626,7 +623,6 @@ func TestUpdate_RejectsPlaintextOnEncryptedServer(t *testing.T) {
 			&testutil.MockRoleMentionRepo{},
 			&testutil.MockRoleRepo{},
 			&testutil.MockReactionRepo{},
-			&testutil.MockReadStateRepo{},
 			&testutil.MockBroadcastAndOnline{},
 			&testutil.MockChannelPermResolver{
 				ResolveChannelPermissionsFn: func(context.Context, string, string) (models.Permission, error) {

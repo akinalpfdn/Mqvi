@@ -90,10 +90,10 @@ func TestGroupDMReturnRevocation(t *testing.T) {
 			case "block":
 				x.exec(`INSERT INTO friendships(id,user_id,friend_id,status) VALUES('block','c','b','blocked')`)
 			case "delete":
-				users, err := repository.NewSQLiteUserRepo(x.DB).HardDeleteUser(ctx, "b", false)
+				deletion, err := repository.NewSQLiteUserRepo(x.DB).HardDeleteUser(ctx, "b", false)
 				x.check(err, nil)
-				if !slices.Contains(users, "a") || !slices.Contains(users, "c") {
-					t.Fatalf("missing recipients: %v", users)
+				if !slices.Contains(deletion.GroupPeers, "a") || !slices.Contains(deletion.GroupPeers, "c") {
+					t.Fatalf("missing recipients: %v", deletion.GroupPeers)
 				}
 			case "transfer":
 				x.check(s.Transfer(ctx, "a", x.version("a"), "b"), nil)

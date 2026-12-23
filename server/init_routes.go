@@ -189,6 +189,7 @@ func initRoutes(
 
 	// DM Messages
 	mux.Handle("GET /api/dms/{channelId}/messages", auth(h.DM.GetMessages))
+	mux.Handle("GET /api/dms/{channelId}/changes", auth(h.DM.MessageChanges))
 	mux.Handle("POST /api/dms/{channelId}/messages", auth(h.DM.SendMessage))
 	mux.Handle("PATCH /api/dms/messages/{id}", auth(h.DM.EditMessage))
 	mux.Handle("DELETE /api/dms/messages/{id}", auth(h.DM.DeleteMessage))
@@ -386,6 +387,7 @@ func initRoutes(
 
 	// Messages
 	mux.Handle("GET /api/servers/{serverId}/channels/{id}/messages", authServer(h.Message.List))
+	mux.Handle("GET /api/servers/{serverId}/channels/{id}/changes", authServer(h.Message.Changes))
 	mux.Handle("POST /api/servers/{serverId}/channels/{id}/messages", authServer(h.Message.Create))
 	mux.Handle("PATCH /api/servers/{serverId}/messages/{id}", authServer(h.Message.Update))
 	mux.Handle("DELETE /api/servers/{serverId}/messages/{id}", authServerPermLoad(h.Message.Delete))

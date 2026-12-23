@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"mime/multipart"
 	"net/http"
 	"strconv"
@@ -28,7 +27,6 @@ type DMHandler struct {
 	messageLimiter  *ratelimit.MessageRateLimiter
 	readLimiter     *ratelimit.MessageRateLimiter
 	deliveryLimiter *ratelimit.MessageRateLimiter
-	urlSigner       services.FileURLSigner
 }
 
 func NewDMHandler(
@@ -39,7 +37,6 @@ func NewDMHandler(
 	messageLimiter *ratelimit.MessageRateLimiter,
 	readLimiter *ratelimit.MessageRateLimiter,
 	deliveryLimiter *ratelimit.MessageRateLimiter,
-	urlSigner services.FileURLSigner,
 ) *DMHandler {
 	return &DMHandler{
 		dmService:       dmService,
@@ -49,7 +46,6 @@ func NewDMHandler(
 		messageLimiter:  messageLimiter,
 		readLimiter:     readLimiter,
 		deliveryLimiter: deliveryLimiter,
-		urlSigner:       urlSigner,
 	}
 }
 
@@ -176,8 +172,27 @@ func (h *DMHandler) GetMessages(w http.ResponseWriter, r *http.Request) {
 	pkg.JSON(w, http.StatusOK, page)
 }
 
+// MessageChanges handles GET /api/dms/{channelId}/changes?after=SEQ&limit=200&creates=1
+func (h *DMHandler) MessageChanges(w http.ResponseWriter, r *http.Request) {
+	user, ok := r.Context().Value(ctxkeys.User).(*models.User)
+	if !ok {
+		pkg.ErrorWithMessage(w, http.StatusUnauthorized, "user not found in context")
+		return
+	}
+	query, ok := readChangesQuery(w, r)
+	if !ok {
+		return
+	}
+	changes, err := h.dmService.GetMessageChanges(r.Context(), user.ID, r.PathValue("channelId"), query.after, query.limit, query.creates)
+	if err != nil {
+		pkg.Error(w, err)
+		return
+	}
+	pkg.JSON(w, http.StatusOK, changes)
+}
+
 // SendMessage handles POST /api/dms/{channelId}/messages
-// Accepts JSON or multipart/form-data. Files uploaded after message creation, then WS broadcast.
+// Accepts JSON or multipart/form-data.
 func (h *DMHandler) SendMessage(w http.ResponseWriter, r *http.Request) {
 	channelID := r.PathValue("channelId")
 	user, ok := r.Context().Value(ctxkeys.User).(*models.User)
@@ -239,70 +254,45 @@ func (h *DMHandler) SendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Reserve storage quota before creating the DM message
-	var reservedBytes int64
-	if isMultipart(contentType) && r.MultipartForm != nil && len(r.MultipartForm.File["files"]) > 0 {
-		for _, fh := range r.MultipartForm.File["files"] {
+	// Reserve storage quota before anything is stored.
+	var reservedBytes, uploadedBytes int64
+	var storeFiles services.StoreFiles[models.DMAttachment]
+	if req.HasFiles {
+		files := r.MultipartForm.File["files"]
+		for _, fh := range files {
 			reservedBytes += fh.Size
 		}
 		// Previews are stored bytes too. Leaving them out made them an unmetered store: trivial
 		// files with large "thumbnails" cost the uploader nothing.
-		reservedBytes += thumbnailBytes(r.MultipartForm, len(r.MultipartForm.File["files"]))
+		reservedBytes += thumbnailBytes(r.MultipartForm, len(files))
 		if err := h.storageService.Reserve(r.Context(), user.ID, reservedBytes); err != nil {
 			pkg.Error(w, err)
 			return
 		}
-	}
-
-	msg, repeat, err := h.dmService.SendMessage(r.Context(), user.ID, channelID, &req)
-	if err != nil {
-		releaseQuota(r.Context(), h.storageService, "dm", user.ID, reservedBytes)
-		pkg.Error(w, err)
-		return
-	}
-	// A retry of a send that went through: same answer as the first time, and nothing else — no
-	// upload, no broadcast, no push; the first request did all of it.
-	if repeat {
-		releaseQuota(r.Context(), h.storageService, "dm", user.ID, reservedBytes)
-		pkg.JSON(w, http.StatusCreated, msg)
-		return
-	}
-
-	if reservedBytes > 0 {
-		isEncrypted := req.EncryptionVersion == 1
-
-		attachments, uploadedBytes, err := uploadEachFile(
-			r.Context(), r.MultipartForm.File["files"], r.MultipartForm,
-			func(ctx context.Context, file multipart.File, header *multipart.FileHeader, thumb *services.ThumbnailUpload) (*models.DMAttachment, error) {
-				attachment, err := h.dmUploadService.Upload(ctx, msg.ID, file, header, isEncrypted, thumb)
-				if err != nil {
-					return nil, err
-				}
-				services.SignDMAttachmentURLs(h.urlSigner, attachment)
-				return attachment, nil
-			},
-			func(a *models.DMAttachment) int64 { return storedSize(a.FileSize, a.ThumbSize) },
-		)
-		msg.Attachments = append(msg.Attachments, attachments...)
-
-		if err != nil {
-			// The message goes too: a partial set would mis-key every attachment after the missing
-			// one. See uploadEachFile.
-			// Not on the request's context — see the same cleanup in MessageHandler.Create.
-			cleanup := context.WithoutCancel(r.Context())
-			if delErr := h.dmService.DeleteMessage(cleanup, user.ID, msg.ID); delErr != nil {
-				log.Printf("[dm] failed to remove message %s after its upload failed: %v", msg.ID, delErr)
-			}
-			releaseQuota(cleanup, h.storageService, "dm", user.ID, reservedBytes-uploadedBytes)
-			respondUploadFailure(w, err)
-			return
+		storeFiles = func(ctx context.Context, messageID string) ([]models.DMAttachment, error) {
+			attachments, stored, err := uploadEachFile(ctx, files, r.MultipartForm,
+				func(ctx context.Context, file multipart.File, header *multipart.FileHeader, thumb *services.ThumbnailUpload) (*models.DMAttachment, error) {
+					return h.dmUploadService.Upload(ctx, messageID, file, header, req.EncryptionVersion == 1, thumb)
+				},
+				func(a *models.DMAttachment) int64 { return storedSize(a.FileSize, a.ThumbSize) },
+			)
+			uploadedBytes = stored
+			return attachments, err
 		}
-
-		releaseQuota(r.Context(), h.storageService, "dm", user.ID, reservedBytes-uploadedBytes)
 	}
 
-	// Broadcast after uploads so clients see attachments
-	h.dmService.BroadcastCreate(msg)
+	msg, repeat, err := h.dmService.SendMessage(r.Context(), user.ID, channelID, &req, storeFiles)
+	// Nothing of this request was stored when it failed or repeats an earlier send: the whole reservation goes back. Not
+	// on the request's context: a client that hung up is a usual cause, and would keep the bytes charged.
+	unused := reservedBytes
+	if err == nil && !repeat {
+		unused -= uploadedBytes // declared sizes are only an estimate
+	}
+	releaseQuota(context.WithoutCancel(r.Context()), h.storageService, "dm", user.ID, unused)
+	if err != nil {
+		respondUploadFailure(w, err)
+		return
+	}
 
 	pkg.JSON(w, http.StatusCreated, msg)
 }

@@ -37,28 +37,24 @@ func (r *blockDMRepo) CreateChannel(context.Context, *models.DMChannel) error {
 	return nil
 }
 
-func (r *blockDMRepo) UpdateMessage(context.Context, string, *models.UpdateDMMessageRequest) error {
+func (r *blockDMRepo) UpdateMessage(ctx context.Context, id string, _ *models.UpdateDMMessageRequest) (*models.DMMessage, error) {
 	r.writes++
-	return nil
+	return r.GetMessageByID(ctx, id)
 }
 
-func (r *blockDMRepo) ToggleReaction(context.Context, string, string, string) (bool, error) {
+func (r *blockDMRepo) ToggleReaction(context.Context, string, string, string) (*models.ReactionChange, error) {
 	r.writes++
-	return true, nil
+	return &models.ReactionChange{Added: true}, nil
 }
 
-func (r *blockDMRepo) GetReactionsByMessageID(context.Context, string) ([]models.ReactionGroup, error) {
-	return nil, nil
+func (r *blockDMRepo) PinMessage(ctx context.Context, id string) (*models.DMMessage, error) {
+	r.writes++
+	return r.GetMessageByID(ctx, id)
 }
 
-func (r *blockDMRepo) PinMessage(context.Context, string) error {
+func (r *blockDMRepo) UnpinMessage(context.Context, string) (models.ChangePosition, error) {
 	r.writes++
-	return nil
-}
-
-func (r *blockDMRepo) UnpinMessage(context.Context, string) error {
-	r.writes++
-	return nil
+	return models.ChangePosition{}, nil
 }
 
 func (r *blockDMRepo) GetAttachmentsByMessageIDs(context.Context, []string) (map[string][]models.DMAttachment, error) {

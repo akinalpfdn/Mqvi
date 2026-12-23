@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/akinalp/mqvi/database"
 	"github.com/akinalp/mqvi/models"
@@ -57,43 +56,72 @@ func (r *sqliteReadStateRepo) IncrementUnreadCounts(ctx context.Context, channel
 	return nil
 }
 
-// DecrementUnreadForDeleted lowers unread_count by 1 on every channel_reads row
-// whose owner had the deleted message counted as unread. CASE guard keeps the
-// counter from going negative if state is ever out of sync.
-//
-// Readers who blocked the author before the message existed never had it counted
-// (IncrementUnreadCounts skips them), so they are excluded; a block placed after
-// the message still owes the decrement. Known drift, accepted: an unblock deletes
-// the friendship row, so a later delete of a message that was never counted for
-// that reader lowers their counter by one (and the reverse: a message hidden at
-// arrival becomes visible but was never counted). Both self-heal on the next
-// mark-as-read, which resets the counter to zero.
-func (r *sqliteReadStateRepo) DecrementUnreadForDeleted(ctx context.Context, channelID, authorID string, deletedAt time.Time) error {
-	query := `
-		UPDATE channel_reads
-		SET unread_count = CASE WHEN unread_count > 0 THEN unread_count - 1 ELSE 0 END
-		WHERE channel_id = ?
-		  AND user_id != ?
-		  AND (
-		      last_read_message_id IS NULL
-		      OR ? > (SELECT created_at FROM messages WHERE id = last_read_message_id)
-		  )
-		  AND user_id NOT IN (
-		      SELECT user_id FROM friendships
-		      WHERE status = 'blocked' AND friend_id = ? AND created_at < ?
-		  )`
+// doomed selects the messages a delete is about to remove, on the given alias; its key is bound as ?1.
+type doomed func(alias string) string
 
-	// friendships.created_at is always written from Go as a bound time.Time (never
-	// CURRENT_TIMESTAMP), so binding the cut-off the same way — same driver, same layout,
-	// both UTC — keeps the text comparison in chronological order without a Go-side round
-	// trip per delete. messages.created_at is second-precision while blocks carry
-	// nanoseconds, so the cut-off is the end of the message's second: a block inside that
-	// second counts as "before" (conservative — a counter that may never have risen is not
-	// lowered). TestDecrementUnreadForDeleted_BlockTiming pins this against the real driver.
-	blockCutoff := deletedAt.UTC().Truncate(time.Second).Add(time.Second)
-	_, err := r.db.ExecContext(ctx, query, channelID, authorID, deletedAt, authorID, blockCutoff)
-	if err != nil {
-		return fmt.Errorf("failed to decrement unread counts on delete: %w", err)
+func doomedMessage(alias string) string { return alias + ".id = ?1" }
+func doomedAuthor(alias string) string  { return alias + ".user_id = ?1" }
+
+// PrepareMessageDelete takes the message about to be deleted off every unread count and read mark.
+func (r *sqliteReadStateRepo) PrepareMessageDelete(ctx context.Context, messageID string) error {
+	return r.prepareDelete(ctx, doomedMessage, messageID)
+}
+
+// PrepareAuthorMessagesDelete takes every channel message of the author off every unread count and read mark.
+func (r *sqliteReadStateRepo) PrepareAuthorMessagesDelete(ctx context.Context, authorID string) error {
+	return r.prepareDelete(ctx, doomedAuthor, authorID)
+}
+
+// prepareDelete runs inside the deleting transaction, before the DELETE: the doomed messages and the read marks still
+// exist, so "counted for this reader" is decided as the counter does — after the mark in (created_at, rowid)
+// order, written by someone else, its author not blocked by the reader (#44). A mark whose message was deleted before
+// marks were moved off doomed messages falls back to the mark's clock time.
+//
+// Blocks: messages.created_at is whole seconds while a block carries sub-second precision, so a block inside the
+// message's second counts as "before" (the counter never rose and is not lowered). Blocks are written from Go as a UTC
+// time.Time, which the driver stores as time.String() ("2006-01-02 15:04:05.999999999 +0000 UTC") — a layout datetime()
+// cannot read — so its first 19 characters are compared with the message's second. Known drift, accepted: an unblock
+// deletes the friendship row, so a message hidden at arrival and later deleted lowers a counter it never raised. It heals
+// on the next mark-as-read.
+//
+// Read marks on doomed messages then move to the latest surviving message before them (none: no mark, which counts
+// everything — the same set), so later deletes still know the reader's position.
+func (r *sqliteReadStateRepo) prepareDelete(ctx context.Context, which doomed, key string) error {
+	uncount := `
+		UPDATE channel_reads AS cr
+		SET unread_count = MAX(0, cr.unread_count - (
+		    SELECT COUNT(*) FROM messages m
+		    WHERE m.channel_id = cr.channel_id
+		      AND ` + which("m") + `
+		      AND m.user_id != cr.user_id
+		      AND (cr.last_read_message_id IS NULL
+		           OR (m.created_at, m.rowid) >
+		              (SELECT p.created_at, p.rowid FROM messages p WHERE p.id = cr.last_read_message_id)
+		           OR (NOT EXISTS (SELECT 1 FROM messages p WHERE p.id = cr.last_read_message_id)
+		               AND m.created_at > cr.last_read_at))
+		      AND NOT EXISTS (
+		          SELECT 1 FROM friendships f
+		          WHERE f.user_id = cr.user_id AND f.friend_id = m.user_id AND f.status = 'blocked'
+		            AND substr(f.created_at, 1, 19) < datetime(m.created_at, '+1 second'))))
+		WHERE cr.unread_count > 0
+		  AND cr.channel_id IN (SELECT m.channel_id FROM messages m WHERE ` + which("m") + `)`
+	if _, err := r.db.ExecContext(ctx, uncount, key); err != nil {
+		return fmt.Errorf("failed to lower unread counts before a delete: %w", err)
+	}
+
+	moveMarks := `
+		UPDATE channel_reads AS cr
+		SET last_read_message_id = (
+		    SELECT s.id FROM messages s, messages p
+		    WHERE p.id = cr.last_read_message_id
+		      AND s.channel_id = p.channel_id
+		      AND NOT (` + which("s") + `)
+		      AND (s.created_at, s.rowid) < (p.created_at, p.rowid)
+		    ORDER BY s.created_at DESC, s.rowid DESC
+		    LIMIT 1)
+		WHERE cr.last_read_message_id IN (SELECT m.id FROM messages m WHERE ` + which("m") + `)`
+	if _, err := r.db.ExecContext(ctx, moveMarks, key); err != nil {
+		return fmt.Errorf("failed to move read marks before a delete: %w", err)
 	}
 	return nil
 }

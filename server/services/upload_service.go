@@ -9,10 +9,10 @@ import (
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
 	"github.com/akinalp/mqvi/pkg/files"
-	"github.com/akinalp/mqvi/repository"
 )
 
-// UploadService handles file upload validation, storage, and DB record creation.
+// UploadService checks a message's file and stores it on disk. The attachment it returns is written with its message,
+// not here.
 // isEncrypted: E2EE files are client-side AES-256-GCM encrypted, sent as
 // application/octet-stream — MIME whitelist is skipped for these.
 type UploadService interface {
@@ -20,20 +20,17 @@ type UploadService interface {
 }
 
 type uploadService struct {
-	attachmentRepo repository.AttachmentRepository
-	pipeline       UploadPipeline
-	maxSize        int64
+	pipeline UploadPipeline
+	maxSize  int64
 }
 
 func NewUploadService(
-	attachmentRepo repository.AttachmentRepository,
 	pipeline UploadPipeline,
 	maxSize int64,
 ) UploadService {
 	return &uploadService{
-		attachmentRepo: attachmentRepo,
-		pipeline:       pipeline,
-		maxSize:        maxSize,
+		pipeline: pipeline,
+		maxSize:  maxSize,
 	}
 }
 
@@ -71,16 +68,6 @@ func (s *uploadService) Upload(ctx context.Context, messageID string, file multi
 	if t := storeThumbnail(ctx, s.pipeline, files.KindMessage, messageID, thumb); t != nil {
 		attachment.ThumbURL, attachment.ThumbWidth, attachment.ThumbHeight = &t.URL, t.Width, t.Height
 		attachment.ThumbSize = &t.Size
-	}
-
-	if err := s.attachmentRepo.Create(ctx, attachment); err != nil {
-		s.pipeline.DeleteFromURL(stored.RelativeURL)
-		// The thumbnail was stored before the row existed; without this it would sit on disk with
-		// nothing referencing it and no cleanup query able to find it.
-		if attachment.ThumbURL != nil {
-			s.pipeline.DeleteFromURL(*attachment.ThumbURL)
-		}
-		return nil, fmt.Errorf("failed to create attachment record: %w", err)
 	}
 
 	return attachment, nil

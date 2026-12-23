@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"time"
 
 	"github.com/akinalp/mqvi/models"
 )
@@ -17,11 +16,11 @@ type ReadStateRepository interface {
 	// row in the channel, excluding the author. Skipping users without a row is
 	// intentional — their count falls back to COUNT(*) until they open the channel.
 	IncrementUnreadCounts(ctx context.Context, channelID, excludeUserID string) error
-	// DecrementUnreadForDeleted lowers unread_count by 1 for every user who had the
-	// deleted message counted as unread (row exists and the message is newer than
-	// their watermark). Preserves the pre-denormalization behavior where unread
-	// counts reflected the current message set.
-	DecrementUnreadForDeleted(ctx context.Context, channelID, authorID string, deletedAt time.Time) error
+	// PrepareMessageDelete lowers the unread count of every reader who had the message counted and moves read marks
+	// off it. It must run in the deleting transaction, before the DELETE.
+	PrepareMessageDelete(ctx context.Context, messageID string) error
+	// PrepareAuthorMessagesDelete does the same for every channel message of the author.
+	PrepareAuthorMessagesDelete(ctx context.Context, authorID string) error
 	// SetMentionSeen advances the per-channel mention watermark to the given message's
 	// created_at. Idempotent: never moves the watermark backwards.
 	SetMentionSeen(ctx context.Context, userID, channelID, mentionMessageID string) error

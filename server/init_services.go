@@ -205,10 +205,10 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	categoryService := services.NewCategoryService(repos.Category, hub)
 	messageService := services.NewMessageService(
 		repos.Message, repos.Attachment, repos.Channel, repos.User,
-		repos.Mention, repos.RoleMention, repos.Role, repos.Reaction, repos.ReadState,
+		repos.Mention, repos.RoleMention, repos.Role, repos.Reaction,
 		hub, channelPermService, urlSigner, fileLocator, storageService, repos.Server,
 	)
-	uploadService := services.NewUploadService(repos.Attachment, uploadPipeline, cfg.Upload.MaxSize)
+	uploadService := services.NewUploadService(uploadPipeline, cfg.Upload.MaxSize)
 	memberService := services.NewMemberService(repos.User, repos.Role, repos.Ban, repos.Server, hub, voiceService, voiceService, urlSigner)
 	roleService := services.NewRoleService(repos.Role, repos.User, hub)
 
@@ -272,7 +272,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	pushService := services.NewPushService(pushSender, apnsSender, repos.PushToken, repos.User, hub, repos.DM, cfg.Push, ringActions, appLogService)
 	dmService.SetPushNotifier(pushService)
 	p2pCallService.SetPushNotifier(pushService)
-	dmUploadService := services.NewDMUploadService(repos.DM, uploadPipeline, cfg.Upload.MaxSize)
+	dmUploadService := services.NewDMUploadService(uploadPipeline, cfg.Upload.MaxSize)
 	reactionService := services.NewReactionService(repos.Reaction, repos.Message, repos.Channel, hub, channelPermService)
 	serverMuteService := services.NewServerMuteService(repos.ServerMute)
 	// Every join, token and permission rebuild reads the stored flags; without this the voice service sees none.
@@ -289,7 +289,8 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	pushTokenService := services.NewPushTokenService(repos.PushToken)
 	sessionService := services.NewSessionService(repos.Session, hub)
 
-	adminUserService := services.NewAdminUserService(db, repos.User, repos.Session, repos.Server, hub, voiceService, emailSender, fileCleanupService)
+	adminUserService := services.NewAdminUserService(db, repos.User, repos.Session, repos.Server, hub, voiceService, emailSender, fileCleanupService,
+		services.NewConversationNotifier(hub, repos.Channel, channelPermService, repos.DM))
 	adminServerService := services.NewAdminServerService(repos.Server, repos.User, repos.LiveKit, hub, voiceService, emailSender, fileCleanupService, urlSigner)
 	discoveryService := services.NewDiscoveryService(repos.Discovery, hub, urlSigner)
 	guideService := services.NewGuideService(repos.Guide)
@@ -325,7 +326,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		voiceService,
 	)
 	cleanupService := services.NewCleanupService(
-		db, repos.Cleanup, repos.ScanHashCache,
+		db, repos.ChangeLog, repos.Cleanup, repos.ScanHashCache,
 		repos.User, repos.Server, repos.Session,
 		adminUserService, adminServerService,
 		fileLocator, appLogService,

@@ -86,44 +86,57 @@ func (r *sqlitePinRepo) GetByChannelID(ctx context.Context, channelID string) ([
 	return pins, nil
 }
 
-// Pin pins a message. Returns ErrAlreadyExists if already pinned (UNIQUE constraint).
-func (r *sqlitePinRepo) Pin(ctx context.Context, pin *models.PinnedMessage) error {
-	query := `
-		INSERT INTO pinned_messages (id, message_id, channel_id, pinned_by)
-		VALUES (lower(hex(randomblob(8))), ?, ?, ?)
-		RETURNING id, created_at`
-
-	err := r.db.QueryRowContext(ctx, query,
-		pin.MessageID,
-		pin.ChannelID,
-		pin.PinnedBy,
-	).Scan(&pin.ID, &pin.CreatedAt)
-
-	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint") {
-			return fmt.Errorf("%w: message is already pinned", pkg.ErrAlreadyExists)
+// Pin pins a message and records the change, in one transaction; it returns the message as pinned. Returns
+// ErrAlreadyExists if already pinned (UNIQUE constraint), ErrNotFound when the message was deleted.
+func (r *sqlitePinRepo) Pin(ctx context.Context, pin *models.PinnedMessage) (*models.Message, error) {
+	var message *models.Message
+	err := database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		position, err := channelChangeLog.record(ctx, tx, pin.MessageID, changePin)
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("failed to pin message: %w", err)
+		err = tx.QueryRowContext(ctx, `
+			INSERT INTO pinned_messages (id, message_id, channel_id, pinned_by)
+			VALUES (lower(hex(randomblob(8))), ?, ?, ?)
+			RETURNING id, created_at`,
+			pin.MessageID, pin.ChannelID, pin.PinnedBy,
+		).Scan(&pin.ID, &pin.CreatedAt)
+		if err != nil {
+			if strings.Contains(err.Error(), "UNIQUE constraint") {
+				return fmt.Errorf("%w: message is already pinned", pkg.ErrAlreadyExists)
+			}
+			return fmt.Errorf("failed to pin message: %w", err)
+		}
+		pin.ChangePosition = position
+		// Read here, not by the caller: an edit between its read and the pin would be announced undone.
+		message, err = NewSQLiteMessageRepo(tx).GetByID(ctx, pin.MessageID)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	return nil
+	return message, nil
 }
 
-func (r *sqlitePinRepo) Unpin(ctx context.Context, messageID string) error {
-	result, err := r.db.ExecContext(ctx, `DELETE FROM pinned_messages WHERE message_id = ?`, messageID)
-	if err != nil {
-		return fmt.Errorf("failed to unpin message: %w", err)
-	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to check rows affected: %w", err)
-	}
-	if affected == 0 {
-		return pkg.ErrNotFound
-	}
-
-	return nil
+// Unpin removes the pin and records the change, in one transaction.
+func (r *sqlitePinRepo) Unpin(ctx context.Context, messageID string) (models.ChangePosition, error) {
+	var position models.ChangePosition
+	err := database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `DELETE FROM pinned_messages WHERE message_id = ?`, messageID)
+		if err != nil {
+			return fmt.Errorf("failed to unpin message: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to check rows affected: %w", err)
+		}
+		if affected == 0 {
+			return pkg.ErrNotFound
+		}
+		position, err = channelChangeLog.record(ctx, tx, messageID, changePin)
+		return err
+	})
+	return position, err
 }
 
 func (r *sqlitePinRepo) IsPinned(ctx context.Context, messageID string) (bool, error) {

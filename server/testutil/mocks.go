@@ -33,8 +33,8 @@ type MockUserRepo struct {
 	PlatformBanFn              func(ctx context.Context, userID, reason, bannedBy string) error
 	PlatformUnbanFn            func(ctx context.Context, userID string) error
 	IsEmailPlatformBannedFn    func(ctx context.Context, email string) (bool, error)
-	DeleteAllMessagesByUserFn  func(ctx context.Context, userID string) error
-	HardDeleteUserFn           func(ctx context.Context, userID string, byAdmin bool) error
+	DeleteAllMessagesByUserFn  func(ctx context.Context, userID string) (models.ChangedConversations, error)
+	HardDeleteUserFn           func(ctx context.Context, userID string, byAdmin bool) (models.UserDeletion, error)
 	SoftDeleteFn               func(ctx context.Context, userID string, byAdmin bool) error
 	RestoreFn                  func(ctx context.Context, userID string) error
 	ListSoftDeletedExpiredFn   func(ctx context.Context, ttlDays int) ([]models.User, error)
@@ -152,17 +152,17 @@ func (m *MockUserRepo) IsEmailPlatformBanned(ctx context.Context, email string) 
 	}
 	return false, nil
 }
-func (m *MockUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID string) error {
+func (m *MockUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID string) (models.ChangedConversations, error) {
 	if m.DeleteAllMessagesByUserFn != nil {
 		return m.DeleteAllMessagesByUserFn(ctx, userID)
 	}
-	return nil
+	return models.ChangedConversations{}, nil
 }
-func (m *MockUserRepo) HardDeleteUser(ctx context.Context, userID string, byAdmin bool) ([]string, error) {
+func (m *MockUserRepo) HardDeleteUser(ctx context.Context, userID string, byAdmin bool) (models.UserDeletion, error) {
 	if m.HardDeleteUserFn != nil {
-		return nil, m.HardDeleteUserFn(ctx, userID, byAdmin)
+		return m.HardDeleteUserFn(ctx, userID, byAdmin)
 	}
-	return nil, nil
+	return models.UserDeletion{}, nil
 }
 func (m *MockUserRepo) SoftDelete(ctx context.Context, userID string, byAdmin bool) error {
 	if m.SoftDeleteFn != nil {
@@ -573,7 +573,10 @@ type MockMessageRepo struct {
 	GetByIDFn          func(ctx context.Context, id string) (*models.Message, error)
 	GetByChannelIDFn   func(ctx context.Context, channelID string, beforeID string, limit int) ([]models.Message, error)
 	UpdateFn           func(ctx context.Context, message *models.Message) error
-	DeleteFn           func(ctx context.Context, id string) error
+	DeleteFn           func(ctx context.Context, message *models.Message) error
+	InChannelFn        func(ctx context.Context, messageID, channelID string) (bool, error)
+	ChangeLogHeadFn    func(ctx context.Context) (int64, error)
+	ChangesFn          func(ctx context.Context, channelID string, after int64, limit int, creates bool) (*models.MessageChanges, error)
 }
 
 func (m *MockMessageRepo) Create(ctx context.Context, message *models.Message) error {
@@ -606,11 +609,29 @@ func (m *MockMessageRepo) Update(ctx context.Context, message *models.Message) e
 	}
 	return nil
 }
-func (m *MockMessageRepo) Delete(ctx context.Context, id string) error {
+func (m *MockMessageRepo) Delete(ctx context.Context, message *models.Message) error {
 	if m.DeleteFn != nil {
-		return m.DeleteFn(ctx, id)
+		return m.DeleteFn(ctx, message)
 	}
 	return nil
+}
+func (m *MockMessageRepo) InChannel(ctx context.Context, messageID, channelID string) (bool, error) {
+	if m.InChannelFn != nil {
+		return m.InChannelFn(ctx, messageID, channelID)
+	}
+	return true, nil
+}
+func (m *MockMessageRepo) ChangeLogHead(ctx context.Context) (int64, error) {
+	if m.ChangeLogHeadFn != nil {
+		return m.ChangeLogHeadFn(ctx)
+	}
+	return 0, nil
+}
+func (m *MockMessageRepo) Changes(ctx context.Context, channelID string, after int64, limit int, creates bool) (*models.MessageChanges, error) {
+	if m.ChangesFn != nil {
+		return m.ChangesFn(ctx, channelID, after, limit, creates)
+	}
+	return &models.MessageChanges{Edited: []models.Message{}, Deleted: []string{}, Complete: true}, nil
 }
 
 // ─── WS mock (Broadcaster, EventPublisher) ───
@@ -838,7 +859,6 @@ type MockAttachmentRepo struct {
 	CreateFn          func(ctx context.Context, attachment *models.Attachment) error
 	GetByMessageIDFn  func(ctx context.Context, messageID string) ([]models.Attachment, error)
 	GetByMessageIDsFn func(ctx context.Context, messageIDs []string) ([]models.Attachment, error)
-	DeleteFn          func(ctx context.Context, id string) error
 }
 
 func (m *MockAttachmentRepo) Create(ctx context.Context, attachment *models.Attachment) error {
@@ -858,12 +878,6 @@ func (m *MockAttachmentRepo) GetByMessageIDs(ctx context.Context, messageIDs []s
 		return m.GetByMessageIDsFn(ctx, messageIDs)
 	}
 	return nil, nil
-}
-func (m *MockAttachmentRepo) Delete(ctx context.Context, id string) error {
-	if m.DeleteFn != nil {
-		return m.DeleteFn(ctx, id)
-	}
-	return nil
 }
 
 // ─── MentionRepository mock ───
@@ -930,22 +944,15 @@ func (m *MockRoleMentionRepo) GetByMessageIDs(ctx context.Context, messageIDs []
 // ─── ReactionRepository mock ───
 
 type MockReactionRepo struct {
-	ToggleFn          func(ctx context.Context, messageID, userID, emoji string) (bool, error)
-	GetByMessageIDFn  func(ctx context.Context, messageID string) ([]models.ReactionGroup, error)
+	ToggleFn          func(ctx context.Context, messageID, userID, emoji string) (*models.ReactionChange, error)
 	GetByMessageIDsFn func(ctx context.Context, messageIDs []string) (map[string][]models.ReactionGroup, error)
 }
 
-func (m *MockReactionRepo) Toggle(ctx context.Context, messageID, userID, emoji string) (bool, error) {
+func (m *MockReactionRepo) Toggle(ctx context.Context, messageID, userID, emoji string) (*models.ReactionChange, error) {
 	if m.ToggleFn != nil {
 		return m.ToggleFn(ctx, messageID, userID, emoji)
 	}
-	return false, nil
-}
-func (m *MockReactionRepo) GetByMessageID(ctx context.Context, messageID string) ([]models.ReactionGroup, error) {
-	if m.GetByMessageIDFn != nil {
-		return m.GetByMessageIDFn(ctx, messageID)
-	}
-	return nil, nil
+	return &models.ReactionChange{}, nil
 }
 func (m *MockReactionRepo) GetByMessageIDs(ctx context.Context, messageIDs []string) (map[string][]models.ReactionGroup, error) {
 	if m.GetByMessageIDsFn != nil {
@@ -1010,12 +1017,13 @@ func (m *MockChannelPermResolver) ResolveChannelPermissionsFresh(ctx context.Con
 // ─── ReadStateRepository mock ───
 
 type MockReadStateRepo struct {
-	UpsertFn                    func(ctx context.Context, userID, channelID, messageID string) error
-	GetUnreadCountsFn           func(ctx context.Context, userID, serverID string) ([]models.UnreadInfo, error)
-	MarkAllReadFn               func(ctx context.Context, userID, serverID string) error
-	IncrementUnreadCountsFn     func(ctx context.Context, channelID, excludeUserID string) error
-	DecrementUnreadForDeletedFn func(ctx context.Context, channelID, authorID string, deletedAt time.Time) error
-	SetMentionSeenFn            func(ctx context.Context, userID, channelID, mentionMessageID string) error
+	UpsertFn                      func(ctx context.Context, userID, channelID, messageID string) error
+	GetUnreadCountsFn             func(ctx context.Context, userID, serverID string) ([]models.UnreadInfo, error)
+	MarkAllReadFn                 func(ctx context.Context, userID, serverID string) error
+	IncrementUnreadCountsFn       func(ctx context.Context, channelID, excludeUserID string) error
+	PrepareMessageDeleteFn        func(ctx context.Context, messageID string) error
+	PrepareAuthorMessagesDeleteFn func(ctx context.Context, authorID string) error
+	SetMentionSeenFn              func(ctx context.Context, userID, channelID, mentionMessageID string) error
 }
 
 func (m *MockReadStateRepo) Upsert(ctx context.Context, userID, channelID, messageID string) error {
@@ -1042,9 +1050,15 @@ func (m *MockReadStateRepo) IncrementUnreadCounts(ctx context.Context, channelID
 	}
 	return nil
 }
-func (m *MockReadStateRepo) DecrementUnreadForDeleted(ctx context.Context, channelID, authorID string, deletedAt time.Time) error {
-	if m.DecrementUnreadForDeletedFn != nil {
-		return m.DecrementUnreadForDeletedFn(ctx, channelID, authorID, deletedAt)
+func (m *MockReadStateRepo) PrepareMessageDelete(ctx context.Context, messageID string) error {
+	if m.PrepareMessageDeleteFn != nil {
+		return m.PrepareMessageDeleteFn(ctx, messageID)
+	}
+	return nil
+}
+func (m *MockReadStateRepo) PrepareAuthorMessagesDelete(ctx context.Context, authorID string) error {
+	if m.PrepareAuthorMessagesDeleteFn != nil {
+		return m.PrepareAuthorMessagesDeleteFn(ctx, authorID)
 	}
 	return nil
 }
