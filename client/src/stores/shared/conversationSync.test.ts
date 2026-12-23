@@ -86,6 +86,7 @@ beforeEach(async () => {
     agrees: () => agrees,
     hasUnseen: () => false,
     received: () => {},
+    deleted: () => {},
     pinsChanged: (id) => { pinReads.push(id); },
     get hintSpreadMs() { return hintSpreadMs; },
   });

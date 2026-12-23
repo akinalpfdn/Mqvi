@@ -68,6 +68,7 @@ export const dmSync: ConversationSync<DMMessage> = createConversationSync<DMMess
   },
   hasUnseen: (id) => !!inboxPreview(id),
   received: reportNewestReceived,
+  deleted: () => {},
   // DM pins are read whenever their panel opens, and the rows carry their own pin mark.
   pinsChanged: () => {},
   hintSpreadMs: 0,

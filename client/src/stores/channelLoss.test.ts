@@ -192,6 +192,57 @@ describe("channel pins", () => {
   });
 });
 
+describe("a pinned message that is deleted", () => {
+  const isPinned = (id: string, channel = "c") => usePinStore.getState().isMessagePinned(channel, id);
+  const pin = (id: string, channel = "c") =>
+    socket("message_pin", { id: "p-" + id, message_id: id, channel_id: channel, ...server.pin(channel, id) });
+  const remove = (id: string, channel = "c") =>
+    socket("message_delete", { id, channel_id: channel, ...server.remove(channel, id) });
+
+  it("should leave the pins at once, and only that one", async () => {
+    await pin("m198");
+    await pin("m199");
+    await remove("m199");
+    expect(isPinned("m199")).toBe(false);
+    expect(isPinned("m198")).toBe(true);
+  });
+
+  it("should leave the pins when it was deleted while away", async () => {
+    await pin("m198");
+    await pin("m199");
+    server.remove("c", "m199");
+    await resyncOpenTabs();
+    expect(isPinned("m199")).toBe(false);
+    expect(isPinned("m198")).toBe(true);
+  });
+
+  it("should leave the pins of a channel whose history is not held", async () => {
+    server.create("d", 1);
+    await pin("m1", "d");
+    await remove("m1", "d");
+    expect(isPinned("m1", "d")).toBe(false);
+  });
+
+  it("should not come back with a list that was read before the delete", async () => {
+    const read = { id: "p", message_id: "m199", channel_id: "c", ...server.pin("c", "m199") };
+    let answer: (value: unknown) => void = () => {};
+    // The mock's return type is the settled answer; this one is released by hand.
+    pins.getPins.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }) as never);
+    const reading = usePinStore.getState().fetchPins("c", "s");
+    await remove("m199");
+    answer({ success: true, data: [read] });
+    await reading;
+    expect(isPinned("m199")).toBe(false);
+  });
+
+  it("should not touch the pins when the deleted message was not pinned", async () => {
+    await pin("m199");
+    const before = usePinStore.getState().pins;
+    await remove("m198");
+    expect(usePinStore.getState().pins).toBe(before);
+  });
+});
+
 describe("a channel hidden from this user for a while", () => {
   it("should be read again when it comes back", async () => {
     trees.getChannels.mockResolvedValue(tree("c"));

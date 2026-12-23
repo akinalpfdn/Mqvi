@@ -69,6 +69,8 @@ export const channelSync: ConversationSync<Message> = createConversationSync<Mes
   agrees: () => true,
   hasUnseen: () => false,
   received,
+  // A deleted message takes its pin with it, and the server announces only the delete.
+  deleted: (id, messageIds) => usePinStore.getState().dropPins(id, messageIds),
   // A channel that comes on screen reads its pins by itself.
   pinsChanged: (id) => {
     if (isOnScreen(id)) void usePinStore.getState().fetchPins(id, serverOf(id));

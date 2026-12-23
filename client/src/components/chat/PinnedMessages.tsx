@@ -25,14 +25,13 @@ function PinnedMessages({ channelId, onClose }: PinnedMessagesProps) {
   const isMobile = useIsMobile();
   useBackHandler(onClose);
   const fetchPins = usePinStore((s) => s.fetchPins);
-  const getPinsForChannel = usePinStore((s) => s.getPinsForChannel);
+  const pins = usePinStore((s) => s.getPinsForChannel(channelId));
   const unpinAction = usePinStore((s) => s.unpin);
   const isLoading = usePinStore((s) => s.isLoading);
   const members = useActiveMembers();
   const roles = useActiveRoles();
   const currentUser = useAuthStore((s) => s.user);
 
-  const pins = getPinsForChannel(channelId);
   const blockedUserIds = useBlockStore((s) => s.blockedUserIds);
   const visiblePins = pins.filter(
     (pin) => !pin.message?.author || !blockedUserIds.includes(pin.message.author.id),

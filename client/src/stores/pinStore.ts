@@ -16,7 +16,8 @@ const EMPTY_PINS: PinnedMessage[] = [];
 const withPin = (pinned: PinnedMessage) => (pins: PinnedMessage[]) =>
   pins.some((p) => p.message_id === pinned.message_id) ? pins : [pinned, ...pins];
 
-const withoutPin = (messageId: string) => (pins: PinnedMessage[]) => pins.filter((p) => p.message_id !== messageId);
+const withoutPins = (messageIds: string[]) => (pins: PinnedMessage[]) =>
+  pins.some((p) => messageIds.includes(p.message_id)) ? pins.filter((p) => !messageIds.includes(p.message_id)) : pins;
 
 /** Pins that change while the list is being read go on top of the answer. */
 const pinReads = snapshots<PinnedMessage[]>();
@@ -33,6 +34,8 @@ type PinState = {
   // ─── WS Event Handlers ───
   handleMessagePin: (pinned: PinnedMessage) => void;
   handleMessageUnpin: (data: { message_id: string; channel_id: string }) => void;
+  /** Unpinned, or deleted together with their messages. */
+  dropPins: (channelId: string, messageIds: string[]) => void;
 
   getPinsForChannel: (channelId: string) => PinnedMessage[];
   isMessagePinned: (channelId: string, messageId: string) => boolean;
@@ -82,11 +85,15 @@ export const usePinStore = create<PinState>((set, get) => ({
     });
   },
 
-  handleMessageUnpin: (data) => {
-    pinReads.record(data.channel_id, withoutPin(data.message_id));
+  handleMessageUnpin: (data) => get().dropPins(data.channel_id, [data.message_id]),
+
+  dropPins: (channelId, messageIds) => {
+    const drop = withoutPins(messageIds);
+    pinReads.record(channelId, drop);
     set((state) => {
-      const held = state.pins[data.channel_id];
-      return held ? { pins: { ...state.pins, [data.channel_id]: withoutPin(data.message_id)(held) } } : state;
+      const held = state.pins[channelId] ?? EMPTY_PINS;
+      const next = drop(held);
+      return next === held ? state : { pins: { ...state.pins, [channelId]: next } };
     });
   },
 
