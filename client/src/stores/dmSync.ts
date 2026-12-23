@@ -5,6 +5,7 @@ import { withSessionLock } from "../crypto/sessionLock";
 import { decryptDMMessages } from "../crypto/dmEncryption";
 import type { DMChannelWithUser, DMMessage } from "../types";
 import { useAuthStore } from "./authStore";
+import { useDMPinStore } from "./dmPinStore";
 import { useDMStore, type DMStore } from "./dmStore";
 import { useE2EEStore } from "./e2eeStore";
 import { createConversationSync, type ConversationSync } from "./shared/conversationSync";
@@ -18,6 +19,8 @@ const owner = () => useAuthStore.getState().user?.id;
 const openTab = (id: string) => getOpenConversations().find((tab) => tab.type === "dm" && tab.channelId === id);
 
 export const isOpenDM = (id: string) => openTab(id) !== undefined;
+
+const isOnScreen = (id: string) => openTab(id)?.isOnScreen === true;
 
 const inboxPreview = (id: string) =>
   useDMStore.getState().channels.find((channel) => channel.id === id)?.last_message;
@@ -47,7 +50,7 @@ export const dmSync: ConversationSync<DMMessage> = createConversationSync<DMMess
   write: (patch) => useDMStore.setState(patch),
   owner,
   isOpen: isOpenDM,
-  isOnScreen: (id) => openTab(id)?.isOnScreen === true,
+  isOnScreen,
   readPage: (id, before, limit, signal) =>
     signal ? dmApi.getDMMessages(id, before, limit, signal) : dmApi.getDMMessages(id, before, limit),
   readChanges: (id, after, signal) => dmApi.getDMChanges(id, after, signal),
@@ -68,9 +71,13 @@ export const dmSync: ConversationSync<DMMessage> = createConversationSync<DMMess
   },
   hasUnseen: (id) => !!inboxPreview(id),
   received: reportNewestReceived,
-  deleted: () => {},
-  // DM pins are read whenever their panel opens, and the rows carry their own pin mark.
-  pinsChanged: () => {},
+  edited: (id, messages) => useDMPinStore.getState().updatePins(id, messages),
+  deleted: (id, messageIds) => useDMPinStore.getState().dropPins(id, messageIds),
+  // Only the panel shows the list, and it reads it on opening; the rows carry their own pin mark.
+  pinsChanged: (id) => {
+    const { pins, fetchPins } = useDMPinStore.getState();
+    if (pins[id] && isOnScreen(id)) void fetchPins(id);
+  },
   hintSpreadMs: 0,
 });
 

@@ -9,6 +9,7 @@ import { previewOf, resolvePreview } from "../shared/dmPreview";
 import { sortChannelsByActivity } from "../shared/dmSort";
 import { useAuthStore } from "../authStore";
 import { useOutboxStore } from "../outboxStore";
+import { useDMPinStore } from "../dmPinStore";
 import { dmSync } from "../dmSync";
 import type { DMStore } from "../dmStore";
 
@@ -170,10 +171,12 @@ export const createDMWsSlice: StateCreator<
   handleDMTypingStart: createTypingHandler(set),
 
   handleDMMessagePin: (data) => {
+    useDMPinStore.getState().addPin(data.dm_channel_id, data.message);
     dmSync.changed(data.dm_channel_id, data, pinned(data.message.id, true));
   },
 
   handleDMMessageUnpin: (data) => {
+    useDMPinStore.getState().dropPins(data.dm_channel_id, [data.message_id]);
     dmSync.changed(data.dm_channel_id, data, pinned(data.message_id, false));
   },
 

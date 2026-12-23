@@ -178,6 +178,7 @@ function ChatAreaContent({
       {showPins && (
         <PinnedMessages
           channelId={channelId}
+          serverId={serverId}
           onClose={() => setShowPins(false)}
         />
       )}

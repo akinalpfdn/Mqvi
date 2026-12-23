@@ -45,6 +45,17 @@ export class MessageLog<T extends Row> {
     return this.record(conversation, id, "pin");
   }
 
+  /** The log does not tell a pin from its removal. */
+  unpin(conversation: string, id: string): ChangePosition {
+    this.change(conversation, id, { is_pinned: false });
+    return this.record(conversation, id, "pin");
+  }
+
+  /** Newest message first, as `GetPinnedMessages` in sqlite_dm.go answers. */
+  pinned(conversation: string): T[] {
+    return (this.rows.get(conversation) ?? []).filter((m) => m.is_pinned).reverse();
+  }
+
   remove(conversation: string, id: string): ChangePosition {
     this.rows.set(conversation, (this.rows.get(conversation) ?? []).filter((m) => m.id !== id));
     return this.record(conversation, id, "delete");

@@ -81,7 +81,8 @@ export type ConversationPort<T extends SyncedMessage> = {
   /** Something else says the conversation has messages although none are held. */
   hasUnseen: (id: string) => boolean;
   received: (id: string, rows: T[]) => void;
-  /** Deleted messages, however that became known: what else shows them has to let go. */
+  /** For what else shows these messages, however the change became known. */
+  edited: (id: string, messages: T[]) => void;
   deleted: (id: string, messageIds: string[]) => void;
   pinsChanged: (id: string) => void;
   /** Many readers get the same bulk hint at once; their reads are spread over this long. */
@@ -370,6 +371,8 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
     held.older?.changes.push({ seq: answer.seq, apply: caughtUp<T>([], changed, answer.deleted) });
     const rows = replayed(caughtUp(news, changed, answer.deleted)(rowsOf(id) ?? []), read.changes, answer.seq);
     settle(id, held, read, rows, answer.seq);
+    // The feed gives no position per message; each is as of the whole answer.
+    if (changed.length > 0) port.edited(id, changed.map((message) => ({ ...message, change_seq: answer.seq })));
     if (answer.deleted.length > 0) port.deleted(id, answer.deleted);
     if (answer.pins_changed) port.pinsChanged(id);
     return rows.map((m) => m.id);
@@ -467,6 +470,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
     },
     edited(id: string, message: T) {
       port.watch.edit(id, message);
+      port.edited(id, [message]);
       receive(id, { ...placeOf(message), apply: edited(message) });
     },
     removed(id: string, messageId: string, place: ChangePosition) {

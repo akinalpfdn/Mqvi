@@ -243,6 +243,38 @@ describe("a pinned message that is deleted", () => {
   });
 });
 
+describe("a pinned message that is edited", () => {
+  const pinnedText = () => usePinStore.getState().pins.c?.map((p) => p.message.content);
+  beforeEach(() => socket("message_pin", {
+    id: "p", message_id: "m199", channel_id: "c", message: make("c", 199), ...server.pin("c", "m199"),
+  }));
+
+  it("should show the new text among the pins at once", async () => {
+    await socket("message_update", server.edit("c", "m199", "v2"));
+    expect(pinnedText()).toEqual(["v2"]);
+  });
+
+  it("should show the new text among the pins when it was edited while away", async () => {
+    server.edit("c", "m199", "v2");
+    await resyncOpenTabs();
+    expect(pinnedText()).toEqual(["v2"]);
+  });
+
+  it("should not go back to an older text whose event comes late", async () => {
+    const v2 = server.edit("c", "m199", "v2");
+    server.edit("c", "m199", "v3");
+    await resyncOpenTabs();
+    await socket("message_update", v2);
+    expect(pinnedText()).toEqual(["v3"]);
+  });
+
+  it("should not touch the pins when another message is edited", async () => {
+    const before = usePinStore.getState().pins;
+    await socket("message_update", server.edit("c", "m198", "v2"));
+    expect(usePinStore.getState().pins).toBe(before);
+  });
+});
+
 describe("a channel hidden from this user for a while", () => {
   it("should be read again when it comes back", async () => {
     trees.getChannels.mockResolvedValue(tree("c"));

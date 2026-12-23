@@ -7,25 +7,15 @@
 import { create } from "zustand";
 import { getPins, pinMessage, unpinMessage } from "../api/pins";
 import { useServerStore } from "./serverStore";
-import { snapshots } from "./shared/snapshots";
-import type { PinnedMessage } from "../types";
+import { pinnedLists } from "./shared/pinnedLists";
+import type { Message, PinnedMessage } from "../types";
 
 /** Stable empty ref for selectors */
 const EMPTY_PINS: PinnedMessage[] = [];
 
-const withPin = (pinned: PinnedMessage) => (pins: PinnedMessage[]) =>
-  pins.some((p) => p.message_id === pinned.message_id) ? pins : [pinned, ...pins];
-
-const withoutPins = (messageIds: string[]) => (pins: PinnedMessage[]) =>
-  pins.some((p) => messageIds.includes(p.message_id)) ? pins.filter((p) => !messageIds.includes(p.message_id)) : pins;
-
-/** Pins that change while the list is being read go on top of the answer. */
-const pinReads = snapshots<PinnedMessage[]>();
-
 type PinState = {
   /** channelId -> PinnedMessage[] */
   pins: Record<string, PinnedMessage[]>;
-  isLoading: boolean;
 
   fetchPins: (channelId: string, serverId?: string) => Promise<void>;
   pin: (channelId: string, messageId: string, serverId?: string) => Promise<boolean>;
@@ -34,76 +24,60 @@ type PinState = {
   // ─── WS Event Handlers ───
   handleMessagePin: (pinned: PinnedMessage) => void;
   handleMessageUnpin: (data: { message_id: string; channel_id: string }) => void;
-  /** Unpinned, or deleted together with their messages. */
+
+  // ─── Changes of the messages themselves ───
   dropPins: (channelId: string, messageIds: string[]) => void;
+  updatePins: (channelId: string, messages: Message[]) => void;
 
   getPinsForChannel: (channelId: string) => PinnedMessage[];
   isMessagePinned: (channelId: string, messageId: string) => boolean;
 };
 
-export const usePinStore = create<PinState>((set, get) => ({
-  pins: {},
-  isLoading: false,
+export const usePinStore = create<PinState>((set, get) => {
+  const lists = pinnedLists<PinnedMessage, Message>({
+    messageId: (pin) => pin.message_id,
+    messageOf: (pin) => pin.message,
+    withMessage: (pin, message) => ({ ...pin, message }),
+    insert: (pins, pin) => [pin, ...pins],
+  }, set);
 
-  fetchPins: async (channelId, explicitServerId?) => {
-    const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
-    if (!serverId) return;
-    set({ isLoading: true });
-    const read = pinReads.begin(channelId);
-    try {
-      const res = await getPins(serverId, channelId);
-      if (!res.success || !res.data || !read.pending()) return;
-      const pins = read.apply(res.data);
-      set((state) => ({ pins: { ...state.pins, [channelId]: pins } }));
-    } finally {
-      read.close();
-      set({ isLoading: false });
-    }
-  },
+  return {
+    pins: {},
 
-  pin: async (channelId, messageId, explicitServerId?) => {
-    const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
-    if (!serverId) return false;
-    const res = await pinMessage(serverId, channelId, messageId);
-    // State updated via WS event
-    return res.success;
-  },
+    fetchPins: async (channelId, explicitServerId?) => {
+      const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
+      if (serverId) await lists.read(channelId, () => getPins(serverId, channelId));
+    },
 
-  unpin: async (channelId, messageId, explicitServerId?) => {
-    const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
-    if (!serverId) return false;
-    const res = await unpinMessage(serverId, channelId, messageId);
-    return res.success;
-  },
+    pin: async (channelId, messageId, explicitServerId?) => {
+      const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
+      if (!serverId) return false;
+      const res = await pinMessage(serverId, channelId, messageId);
+      // State updated via WS event
+      return res.success;
+    },
 
-  handleMessagePin: (pinned) => {
-    pinReads.record(pinned.channel_id, withPin(pinned));
-    set((state) => {
-      const held = state.pins[pinned.channel_id] ?? EMPTY_PINS;
-      const next = withPin(pinned)(held);
-      return next === held ? state : { pins: { ...state.pins, [pinned.channel_id]: next } };
-    });
-  },
+    unpin: async (channelId, messageId, explicitServerId?) => {
+      const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
+      if (!serverId) return false;
+      const res = await unpinMessage(serverId, channelId, messageId);
+      return res.success;
+    },
 
-  handleMessageUnpin: (data) => get().dropPins(data.channel_id, [data.message_id]),
+    handleMessagePin: (pinned) => lists.add(pinned.channel_id, pinned),
+    handleMessageUnpin: (data) => lists.drop(data.channel_id, [data.message_id]),
 
-  dropPins: (channelId, messageIds) => {
-    const drop = withoutPins(messageIds);
-    pinReads.record(channelId, drop);
-    set((state) => {
-      const held = state.pins[channelId] ?? EMPTY_PINS;
-      const next = drop(held);
-      return next === held ? state : { pins: { ...state.pins, [channelId]: next } };
-    });
-  },
+    dropPins: lists.drop,
+    updatePins: lists.update,
 
-  getPinsForChannel: (channelId) => {
-    return get().pins[channelId] ?? EMPTY_PINS;
-  },
+    getPinsForChannel: (channelId) => {
+      return get().pins[channelId] ?? EMPTY_PINS;
+    },
 
-  isMessagePinned: (channelId, messageId) => {
-    const channelPins = get().pins[channelId];
-    if (!channelPins) return false;
-    return channelPins.some((p) => p.message_id === messageId);
-  },
-}));
+    isMessagePinned: (channelId, messageId) => {
+      const channelPins = get().pins[channelId];
+      if (!channelPins) return false;
+      return channelPins.some((p) => p.message_id === messageId);
+    },
+  };
+});

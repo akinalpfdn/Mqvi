@@ -21,6 +21,7 @@ import { useMemberStore } from "../memberStore";
 import { useRoleStore } from "../roleStore";
 import { useChannelPermissionStore } from "../channelPermissionStore";
 import { usePinStore } from "../pinStore";
+import { useDMPinStore } from "../dmPinStore";
 import { useFriendStore } from "../friendStore";
 import { useBlockStore } from "../blockStore";
 import { useBadgeStore } from "../badgeStore";
@@ -61,7 +62,7 @@ export function resetUserState(): void {
 
   for (const store of [
     useUIStore, useMessageStore, useDMStore, useChannelStore, useReadStateStore, useMemberStore,
-    useRoleStore, useChannelPermissionStore, usePinStore, useFriendStore, useBlockStore,
+    useRoleStore, useChannelPermissionStore, usePinStore, useDMPinStore, useFriendStore, useBlockStore,
     useBadgeStore, useInviteStore, useJoinRequestStore, useVoiceMessageStore,
     useSettingsBadgeStore, useSpotlightStore, useFileViewerStore, useMobileStore,
     // An open profile card would greet the next account; a stream's focus belongs to its session.

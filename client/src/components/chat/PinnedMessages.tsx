@@ -4,8 +4,8 @@ import { useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { usePinStore } from "../../stores/pinStore";
 import { useBlockStore } from "../../stores/blockStore";
-import { useActiveMembers } from "../../stores/memberStore";
-import { useActiveRoles } from "../../stores/roleStore";
+import { useMembersForServer } from "../../stores/memberStore";
+import { useRolesForServer } from "../../stores/roleStore";
 import { mentionsToText } from "../../utils/mentions";
 import { hasPermission, Permissions } from "../../utils/permissions";
 import { useAuthStore } from "../../stores/authStore";
@@ -17,19 +17,20 @@ import { authorDisplayName, authorAvatarURL } from "../../utils/deletedUser";
 
 type PinnedMessagesProps = {
   channelId: string;
+  /** The channel's server; its tab can outlive the switch to another one. */
+  serverId?: string;
   onClose: () => void;
 };
 
-function PinnedMessages({ channelId, onClose }: PinnedMessagesProps) {
+function PinnedMessages({ channelId, serverId, onClose }: PinnedMessagesProps) {
   const { t } = useTranslation("chat");
   const isMobile = useIsMobile();
   useBackHandler(onClose);
   const fetchPins = usePinStore((s) => s.fetchPins);
   const pins = usePinStore((s) => s.getPinsForChannel(channelId));
   const unpinAction = usePinStore((s) => s.unpin);
-  const isLoading = usePinStore((s) => s.isLoading);
-  const members = useActiveMembers();
-  const roles = useActiveRoles();
+  const members = useMembersForServer(serverId);
+  const roles = useRolesForServer(serverId);
   const currentUser = useAuthStore((s) => s.user);
 
   const blockedUserIds = useBlockStore((s) => s.blockedUserIds);
@@ -44,14 +45,14 @@ function PinnedMessages({ channelId, onClose }: PinnedMessagesProps) {
     : false;
 
   useEffect(() => {
-    fetchPins(channelId);
-  }, [channelId, fetchPins]);
+    fetchPins(channelId, serverId);
+  }, [channelId, serverId, fetchPins]);
 
   const handleUnpin = useCallback(
     async (messageId: string) => {
-      await unpinAction(channelId, messageId);
+      await unpinAction(channelId, messageId, serverId);
     },
-    [channelId, unpinAction]
+    [channelId, serverId, unpinAction]
   );
 
   /** Format timestamp */
@@ -83,9 +84,7 @@ function PinnedMessages({ channelId, onClose }: PinnedMessagesProps) {
 
       {/* Pin list */}
       <div className="pinned-list">
-        {isLoading ? (
-          <p className="pinned-empty">{t("noPinnedMessages")}</p>
-        ) : visiblePins.length === 0 ? (
+        {visiblePins.length === 0 ? (
           <p className="pinned-empty">{t("noPinnedMessages")}</p>
         ) : (
           visiblePins.map((pin) => {

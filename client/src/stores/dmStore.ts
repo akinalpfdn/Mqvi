@@ -107,7 +107,6 @@ type DMCoreState = {
 
   pinMessage: (channelId: string, messageId: string) => Promise<void>;
   unpinMessage: (channelId: string, messageId: string) => Promise<void>;
-  getPinnedMessages: (channelId: string) => Promise<DMMessage[]>;
 
   searchMessages: (channelId: string, query: string, limit?: number, offset?: number) => Promise<DMSearchResult | null>;
 
@@ -525,14 +524,6 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
 
   unpinMessage: async (_channelId, messageId) => {
     await dmApi.unpinDMMessage(messageId);
-  },
-
-  getPinnedMessages: async (channelId) => {
-    const res = await dmApi.getDMPinnedMessages(channelId);
-    if (res.success && res.data) {
-      return res.data;
-    }
-    return [];
   },
 
   searchMessages: async (channelId, query, limit = 25, offset = 0) => {
