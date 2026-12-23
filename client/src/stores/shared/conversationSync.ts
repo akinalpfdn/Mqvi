@@ -1,6 +1,6 @@
 /**
  * The one owner of a conversation's message list, for DMs and channels alike. Nothing else writes
- * `messagesByChannel`: the socket, the reads and the cache report here.
+ * `messagesByChannel` or `arrivedByChannel`: the socket, the reads and the cache report here.
  *
  * It keeps one promise: the list holds everything from its oldest message up to `position` in the
  * server's change log. A change that does not follow the position means one before it was missed,
@@ -29,11 +29,28 @@ export type SyncedLists<T> = {
   loadingMoreByChannel: Record<string, true>;
   /** Could not be brought up to date and nothing tries again by itself. */
   failedByChannel: Record<string, true>;
+  /** The newest live messages of conversations whose history is not held. Not a history: there may be gaps. */
+  arrivedByChannel: Record<string, T[]>;
 };
 
 export const emptyLists = {
   messagesByChannel: {}, hasMoreByChannel: {}, loadingByChannel: {}, loadingMoreByChannel: {}, failedByChannel: {},
+  arrivedByChannel: {},
 };
+
+const MAX_ARRIVALS = 100;
+
+/** Every row known of each conversation: its history, or what arrived while that is not held. */
+export function knownRows<T>({ arrivedByChannel, messagesByChannel }: Pick<SyncedLists<T>, "arrivedByChannel" | "messagesByChannel">) {
+  return { ...arrivedByChannel, ...messagesByChannel };
+}
+
+function without<T>(record: Record<string, T>, id: string): Record<string, T> {
+  if (!(id in record)) return record;
+  const next = { ...record };
+  delete next[id];
+  return next;
+}
 
 /** Notices edits, deletes and a lost conversation while a read is being opened. */
 type ReadWatch = { unchanged: (messageId: string) => boolean; pending: () => boolean; close: () => void };
@@ -120,14 +137,23 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
   }
 
   const rowsOf = (id: string): T[] | undefined => port.lists().messagesByChannel[id];
+  const arrivedOf = (id: string): T[] => port.lists().arrivedByChannel[id] ?? [];
 
   function show(id: string, rows: T[], hasMore?: boolean) {
     const lists = port.lists();
     if (rows === lists.messagesByChannel[id] && (hasMore === undefined || hasMore === lists.hasMoreByChannel[id])) return;
     port.write((held) => ({
       messagesByChannel: { ...held.messagesByChannel, [id]: rows },
+      arrivedByChannel: without(held.arrivedByChannel, id),
       ...(hasMore === undefined ? {} : { hasMoreByChannel: { ...held.hasMoreByChannel, [id]: hasMore } }),
     }));
+  }
+
+  function arrive(id: string, change: Rows<T>) {
+    const arrived = arrivedOf(id);
+    const next = change(arrived);
+    if (next === arrived) return;
+    port.write((held) => ({ arrivedByChannel: { ...held.arrivedByChannel, [id]: next.slice(-MAX_ARRIVALS) } }));
   }
 
   function flag(name: "loadingByChannel" | "loadingMoreByChannel" | "failedByChannel", id: string, on: boolean) {
@@ -217,7 +243,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
     if (!change.create) held?.older?.changes.push(change);
     const rows = rowsOf(id);
     // Nothing read yet: a live message is not the conversation's history.
-    if (!rows) return;
+    if (!rows) return arrive(id, change.apply);
     if (!held || held.position === undefined || !isPlaced(change)) return show(id, change.apply(rows));
     if (change.seq <= held.position) return show(id, change.late ? change.late(rows) : rows);
     held.ahead.push(change);
@@ -358,7 +384,8 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
     if (!opened || !valid()) return;
     const known = rowsOf(id);
     const previous = known ?? [];
-    const readable = keepReadText(previous, opened);
+    const shown = known ?? arrivedOf(id);
+    const readable = keepClientNonces(shown, keepReadText(shown, opened));
     const ids = new Set(raw.map((m) => m.id));
 
     let rows: T[];
@@ -367,14 +394,12 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
       // The page says nothing about rows older than itself, so they go: kept, they could hide an
       // edit or a delete for good. An older page on its way belongs to those rows.
       dropOlder(id, held);
-      rows = replayed(keepClientNonces(previous, readable), read.changes, page.changes_seq);
+      rows = replayed(readable, read.changes, page.changes_seq);
     } else {
       // A live tail can overlap a full page although a gap separates it from the rows before it.
       // Older rows stay only if the page's oldest one was already held.
       const gap = page.has_more && readable.length > 0 && !previous.some((m) => m.id === readable[0].id);
-      const merged = mergeLatestPage(
-        gap ? [] : previous, gap ? keepClientNonces(previous, readable) : readable, page.has_more === false,
-      );
+      const merged = mergeLatestPage(gap ? [] : previous, readable, page.has_more === false);
       rows = replayed(merged.messages, read.changes, undefined);
       if (!merged.replaced) hasMore = port.lists().hasMoreByChannel[id] ?? page.has_more;
     }
@@ -460,9 +485,14 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
         held.older?.changes.push({ apply });
       }
       port.write((lists) => {
-        const next: Record<string, T[]> = {};
-        for (const [key, rows] of Object.entries(lists.messagesByChannel)) next[key] = apply(rows);
-        return Object.keys(next).some((key) => next[key] !== lists.messagesByChannel[key]) ? { messagesByChannel: next } : {};
+        const decorated = (held: Record<string, T[]>) => {
+          const next: Record<string, T[]> = {};
+          for (const [key, rows] of Object.entries(held)) next[key] = apply(rows);
+          return Object.keys(next).some((key) => next[key] !== held[key]) ? next : held;
+        };
+        return {
+          messagesByChannel: decorated(lists.messagesByChannel), arrivedByChannel: decorated(lists.arrivedByChannel),
+        };
       });
     },
     /** Messages changed in bulk; only the position they reached is known. */
@@ -508,7 +538,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
       const held = conversation(id);
       held.position = position;
       held.behind = true;
-      show(id, rows, hasMore);
+      show(id, arrivedOf(id).reduce((current, message) => appended(message)(current), rows), hasMore);
     },
     /** How far the held rows are complete; what is shown beyond it is asked for again. */
     position: (id: string) => conversations.get(id)?.position,
@@ -522,18 +552,14 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
         conversations.delete(id);
       }
       port.watch.cancel(id);
-      port.write((lists) => {
-        const messagesByChannel = { ...lists.messagesByChannel };
-        const hasMoreByChannel = { ...lists.hasMoreByChannel };
-        delete messagesByChannel[id];
-        delete hasMoreByChannel[id];
-        return {
-          messagesByChannel, hasMoreByChannel,
-          loadingByChannel: withFlag(lists.loadingByChannel, id, false),
-          loadingMoreByChannel: withFlag(lists.loadingMoreByChannel, id, false),
-          failedByChannel: withFlag(lists.failedByChannel, id, false),
-        };
-      });
+      port.write((lists) => ({
+        messagesByChannel: without(lists.messagesByChannel, id),
+        hasMoreByChannel: without(lists.hasMoreByChannel, id),
+        arrivedByChannel: without(lists.arrivedByChannel, id),
+        loadingByChannel: withFlag(lists.loadingByChannel, id, false),
+        loadingMoreByChannel: withFlag(lists.loadingMoreByChannel, id, false),
+        failedByChannel: withFlag(lists.failedByChannel, id, false),
+      }));
     },
     /** Every list goes: the keys they were opened with changed, or the account signed out. */
     forgetAll() {

@@ -11,8 +11,7 @@ import * as e2eeApi from "../api/e2ee";
 import type { DeviceInfo } from "../types";
 import { useMessageStore } from "./messageStore";
 import { useDMStore } from "./dmStore";
-import { getOpenConversations } from "./uiStore";
-import { mapWithConcurrency } from "../utils/concurrency";
+import { forEachOpenConversation } from "./shared/openConversations";
 import { useServerStore } from "./serverStore";
 
 // ──────────────────────────────────
@@ -374,9 +373,6 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
 // Internal Helpers
 // ──────────────────────────────────
 
-/** Ceiling on parallel refill fetches — same reasoning as the reconnect resync. */
-const REFILL_CONCURRENCY = 4;
-
 /**
  * True when something we hold is encrypted but carries no plaintext — content cached while the
  * keys were still loading. On the way into `ready` no genuine decrypt has run yet, so a null here
@@ -393,15 +389,10 @@ function hasGatedContent(): boolean {
 }
 
 /** Checks conversations shown from the device cache whose refresh start-up held back. */
-async function resyncOpenConversations(): Promise<void> {
-  await mapWithConcurrency(getOpenConversations(), REFILL_CONCURRENCY, async (open) => {
-    try {
-      if (open.type === "text") await useMessageStore.getState().resyncIfStale(open.channelId, open.serverId);
-      else await useDMStore.getState().resyncIfStale(open.channelId);
-    } catch (err) {
-      console.warn("[e2ee] cached conversation resync failed", { channelId: open.channelId, err });
-    }
-  });
+function resyncOpenConversations(): Promise<void> {
+  return forEachOpenConversation((open) => open.type === "text"
+    ? useMessageStore.getState().resyncIfStale(open.channelId, open.serverId)
+    : useDMStore.getState().resyncIfStale(open.channelId));
 }
 
 /**
@@ -424,18 +415,7 @@ async function refillAfterKeysReady(force: boolean): Promise<void> {
   // Every open conversation, not just the selected one. The invalidate above emptied all of them,
   // and split view keeps several views mounted — a mounted view whose channelId did not change has
   // no effect left to re-run, so it would sit blank until the user clicked elsewhere and back.
-  // Bounded for the same reason the reconnect resync is: one request per tab, all at once.
-  await mapWithConcurrency(getOpenConversations(), REFILL_CONCURRENCY, async (open) => {
-    try {
-      if (open.type === "text") {
-        await useMessageStore.getState().fetchMessages(open.channelId, open.serverId);
-      } else {
-        await useDMStore.getState().fetchMessages(open.channelId);
-      }
-    } catch (err) {
-      // One unreachable conversation must not abandon the rest — mapWithConcurrency stops every
-      // worker on the first rejection.
-      console.warn("[e2ee] refill failed", { channelId: open.channelId, err });
-    }
-  });
+  await forEachOpenConversation((open) => open.type === "text"
+    ? useMessageStore.getState().fetchMessages(open.channelId, open.serverId)
+    : useDMStore.getState().fetchMessages(open.channelId));
 }

@@ -7,10 +7,19 @@
 import { create } from "zustand";
 import { getPins, pinMessage, unpinMessage } from "../api/pins";
 import { useServerStore } from "./serverStore";
+import { snapshots } from "./shared/snapshots";
 import type { PinnedMessage } from "../types";
 
 /** Stable empty ref for selectors */
 const EMPTY_PINS: PinnedMessage[] = [];
+
+const withPin = (pinned: PinnedMessage) => (pins: PinnedMessage[]) =>
+  pins.some((p) => p.message_id === pinned.message_id) ? pins : [pinned, ...pins];
+
+const withoutPin = (messageId: string) => (pins: PinnedMessage[]) => pins.filter((p) => p.message_id !== messageId);
+
+/** Pins that change while the list is being read go on top of the answer. */
+const pinReads = snapshots<PinnedMessage[]>();
 
 type PinState = {
   /** channelId -> PinnedMessage[] */
@@ -37,13 +46,14 @@ export const usePinStore = create<PinState>((set, get) => ({
     const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
     if (!serverId) return;
     set({ isLoading: true });
-    const res = await getPins(serverId, channelId);
-    if (res.success && res.data) {
-      set((state) => ({
-        pins: { ...state.pins, [channelId]: res.data! },
-        isLoading: false,
-      }));
-    } else {
+    const read = pinReads.begin(channelId);
+    try {
+      const res = await getPins(serverId, channelId);
+      if (!res.success || !res.data || !read.pending()) return;
+      const pins = read.apply(res.data);
+      set((state) => ({ pins: { ...state.pins, [channelId]: pins } }));
+    } finally {
+      read.close();
       set({ isLoading: false });
     }
   },
@@ -64,32 +74,19 @@ export const usePinStore = create<PinState>((set, get) => ({
   },
 
   handleMessagePin: (pinned) => {
+    pinReads.record(pinned.channel_id, withPin(pinned));
     set((state) => {
-      const channelPins = state.pins[pinned.channel_id] ?? [];
-      if (channelPins.some((p) => p.message_id === pinned.message_id)) {
-        return state;
-      }
-      return {
-        pins: {
-          ...state.pins,
-          [pinned.channel_id]: [pinned, ...channelPins],
-        },
-      };
+      const held = state.pins[pinned.channel_id] ?? EMPTY_PINS;
+      const next = withPin(pinned)(held);
+      return next === held ? state : { pins: { ...state.pins, [pinned.channel_id]: next } };
     });
   },
 
   handleMessageUnpin: (data) => {
+    pinReads.record(data.channel_id, withoutPin(data.message_id));
     set((state) => {
-      const channelPins = state.pins[data.channel_id];
-      if (!channelPins) return state;
-      return {
-        pins: {
-          ...state.pins,
-          [data.channel_id]: channelPins.filter(
-            (p) => p.message_id !== data.message_id
-          ),
-        },
-      };
+      const held = state.pins[data.channel_id];
+      return held ? { pins: { ...state.pins, [data.channel_id]: withoutPin(data.message_id)(held) } } : state;
     });
   },
 

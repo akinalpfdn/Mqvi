@@ -334,7 +334,7 @@ describe("refill once the keys are ready", () => {
     );
     const resyncing = useMessageStore
       .getState()
-      .resyncChannel(CHANNEL, "server-1", { markRead: false });
+      .resyncChannel(CHANNEL, "server-1");
 
     // Keys land while the resync is still waiting on the server.
     await useE2EEStore.getState().initialize("user-1");

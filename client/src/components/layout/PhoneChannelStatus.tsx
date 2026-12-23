@@ -21,7 +21,7 @@ function Mention({ id }: { id: string }) {
   const roles = useActiveMembers().find((m) => m.id === me)?.roles;
   const blocked = useBlockStore((s) => s.blockedUserIds);
   const seen = useReadStateStore((s) => s.lastMentionSeen[id]);
-  const messages = useMessageStore((s) => s.messagesByChannel[id]);
+  const messages = useMessageStore((s) => s.messagesByChannel[id] ?? s.arrivedByChannel[id]);
   const mentioned = useMemo(() => {
     if (!me || !messages?.length) return false;
     const ids = roles?.length ? new Set(roles.map((r) => r.id)) : null;

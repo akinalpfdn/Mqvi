@@ -10,6 +10,7 @@
 
 import { useAuthStore } from "../stores/authStore";
 import { useMessageStore } from "../stores/messageStore";
+import { channelSync } from "../stores/channelSync";
 import { withoutPreviewBody } from "../stores/shared/dmPreview";
 import { useDMStore } from "../stores/dmStore";
 import { dmSync } from "../stores/dmSync";
@@ -96,9 +97,9 @@ function snapshotConversation(w: Writer, key: string, ref: ConversationRef): Cac
     if (!messages) return null;
     return {
       ...base,
+      ...cachedRows(messages, channelSync.position(ref.id)),
       kind: "channel",
       serverId: ref.serverId,
-      messages: messages.slice(-MAX_CACHED_MESSAGES).filter((m) => !isPlaceholder(m)),
       hasMore: messages.length > MAX_CACHED_MESSAGES || (state.hasMoreByChannel[ref.id] ?? false),
     };
   }

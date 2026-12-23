@@ -18,6 +18,7 @@ vi.mock("../i18n", () => ({ default: { t: (k: string) => k } }));
 const { useUIStore, getOpenConversations } = await import("./uiStore");
 const { useMessageStore } = await import("./messageStore");
 const { useDMStore } = await import("./dmStore");
+const { channelSync } = await import("./channelSync");
 const { useServerStore } = await import("./serverStore");
 const { useE2EEStore } = await import("./e2eeStore");
 const { useAuthStore } = await import("./authStore");
@@ -252,7 +253,7 @@ describe("resync window", () => {
 
     await useMessageStore.getState().resyncChannel("c1", "s1");
 
-    expect(messageApi.getMessages).toHaveBeenCalledWith("s1", "c1", undefined, 80);
+    expect(messageApi.getMessages).toHaveBeenCalledWith("s1", "c1", undefined, 80, expect.any(AbortSignal));
     expect(useMessageStore.getState().messagesByChannel["c1"].some((m) => m.id === "m10")).toBe(false);
   });
 });
@@ -347,6 +348,8 @@ it("does not apply an older snapshot after a newer one has committed", async () 
   messageApi.getMessages.mockReturnValueOnce(old.promise).mockResolvedValueOnce(page([chMsg("new", 2)]));
   const store = useMessageStore.getState();
   const first = store.resyncChannel("c1", "s1");
+  // Callers share the read in flight; a new connection starts its own.
+  channelSync.interrupted();
   await store.resyncChannel("c1", "s1");
   old.resolve(page([chMsg("old", 1)]));
   await first;
@@ -360,9 +363,10 @@ it.each([403, 404])("rejects both late conversation reads after %i", async (http
   }
   const read = () => Promise.all([useMessageStore.getState().resyncChannel("c1", "s1"), useDMStore.getState().resyncChannel("d1")]);
   const first = read();
-  // Within a single connection the two DM callers now share one read.
+  // Within a single connection the two callers now share one read.
   // Force the new connection whose 403/404 must retire the previous one.
   await useDMStore.getState().fetchChannels("ready");
+  channelSync.interrupted();
   await read();
   old.resolve(page([chMsg("old", 1)]));
   await first;

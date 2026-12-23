@@ -11,6 +11,7 @@ import { withoutPreviewBody } from "./shared/dmPreview";
 import { sortChannelsByActivity } from "./shared/dmSort";
 import { getOpenConversations, useUIStore } from "./uiStore";
 import { useToastStore } from "./toastStore";
+import { forEachOpenConversation } from "./shared/openConversations";
 import { useE2EEStore, canEncrypt } from "./e2eeStore";
 import { useAuthStore } from "./authStore";
 import {
@@ -30,7 +31,7 @@ import {
   type PreparedSend,
   type SendAttempt,
 } from "./outboxStore";
-import { emptyLists, type OlderPageResult } from "./shared/conversationSync";
+import { emptyLists, knownRows, type OlderPageResult } from "./shared/conversationSync";
 import { beginDMRefresh, currentDMRefresh, dmSync, isOpenDM, matchesPreview } from "./dmSync";
 import { agreeToSendMode, deliverMessage } from "./shared/messageDelivery";
 import {
@@ -70,6 +71,8 @@ type DMCoreState = {
   loadingMoreByChannel: Record<string, true>;
   /** Could not be brought up to date and nothing tries again by itself: the reader is told. */
   failedByChannel: Record<string, true>;
+  /** The newest live messages of DMs whose history is not held. Not a history: there may be gaps. */
+  arrivedByChannel: Record<string, DMMessage[]>;
 
   replyingTo: DMMessage | null;
   scrollToMessageId: string | null;
@@ -222,7 +225,7 @@ function queueDMSend(channelId: string, content: string, files: File[], replyToI
     files,
     attachments: previewAttachments(files),
     replyToId: replyToId ?? null,
-    referencedMessage: referenceFor(state.messagesByChannel[channelId], replyToId),
+    referencedMessage: referenceFor(knownRows(state)[channelId], replyToId),
     createdAt: new Date().toISOString(),
     status: "sending",
     failure: null,
@@ -269,14 +272,8 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       // Socket ready has its own open-conversation pass. A native resume
       // must also cover a gap hidden by a newer live message or a failed list.
       const sync = currentDMRefresh();
-      const open = getOpenConversations().filter(tab => tab.type === "dm");
-      void mapWithConcurrency(open, 4, async ({ channelId }) => {
-        if (sync !== currentDMRefresh() || owner !== useAuthStore.getState().user?.id || !isOpenDM(channelId)) return;
-        try {
-          await get().fetchMessages(channelId);
-        } catch (err) {
-          console.warn("[dm] resume failed", err);
-        }
+      void forEachOpenConversation(async ({ type, channelId }) => {
+        if (type === "dm" && sync === currentDMRefresh() && isOpenDM(channelId)) await get().fetchMessages(channelId);
       });
     }
     // beginUnreadFetch above already retired the previous list.
@@ -433,7 +430,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
     let editChannelE2EE: boolean | undefined;
     let editChannelId: string | null = null;
     let held: DMMessage | undefined;
-    for (const [chId, msgs] of Object.entries(editState.messagesByChannel)) {
+    for (const [chId, msgs] of Object.entries(knownRows(editState))) {
       held = msgs.find((m) => m.id === messageId);
       if (held) {
         editChannelId = chId;

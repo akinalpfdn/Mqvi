@@ -13,7 +13,7 @@ import { useMessageStore } from "../messageStore";
 import { readyGroupCalls } from "../groupCalls";
 import { useGroupDMStore } from "../groupDMStore";
 import { useDMStore } from "../dmStore";
-import { dmPages } from "./messagePages";
+import { channelPages, dmPages } from "./messagePages";
 import { useServerStore, forgetLastServer } from "../serverStore";
 import { useChannelStore } from "../channelStore";
 import { useReadStateStore } from "../readStateStore";
@@ -50,13 +50,14 @@ export function resetUserState(): void {
   readyGroupCalls(false);
   useGroupDMStore.getState().ready(false);
 
-  // Their module-level "already fetched" and "unverified" sets go first, or a fetch for the next
-  // account would think its conversations are already loaded.
+  // What the sync knows about each conversation goes first, or a read for the next account would
+  // think its conversations are already loaded.
   useMessageStore.getState().invalidateFetchCache();
   useDMStore.getState().invalidateFetchCache();
-  // A key refresh keeps DMs that are still being received. A sign-out must not, even when the
+  // A key refresh keeps messages that are still being received. A sign-out must not, even when the
   // same account signs in again.
   dmPages.cancelAll();
+  channelPages.cancelAll();
 
   for (const store of [
     useUIStore, useMessageStore, useDMStore, useChannelStore, useReadStateStore, useMemberStore,

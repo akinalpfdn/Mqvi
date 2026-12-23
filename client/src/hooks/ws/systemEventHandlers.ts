@@ -24,8 +24,8 @@ import { useE2EEStore } from "../../stores/e2eeStore";
 import { useBadgeStore } from "../../stores/badgeStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
 import { useJoinRequestStore } from "../../stores/joinRequestStore";
-import { getOpenConversations } from "../../stores/uiStore";
-import { mapWithConcurrency } from "../../utils/concurrency";
+import { channelSync } from "../../stores/channelSync";
+import { forEachOpenConversation } from "../../stores/shared/openConversations";
 import { useGuideStore } from "../../stores/guideStore";
 import { replayVoiceLeave } from "../../stores/shared/voiceLeaveOutbox";
 import { reassertIntent } from "../../stores/shared/voiceJoin";
@@ -44,40 +44,18 @@ import type {
 } from "../../types";
 import type { WSHandlerContext } from "./types";
 
-/** Ceiling on parallel resync fetches. A server restart reconnects every client at once; without
- *  a bound, each one would open a request per tab into the process that just booted. */
-const RESYNC_CONCURRENCY = 4;
-
 /**
- * Refills every conversation the user has open. Anything sent while the socket was down was never
- * delivered and there is no event replay, so without this an open channel silently misses messages
- * until the app is restarted — the stores fetch a channel once and then serve it from memory
- * forever, and a background tab is never re-fetched on switch either.
+ * Brings every open conversation up to date after a reconnect: there is no event replay, so what was
+ * sent while the socket was down never came. Channels that are not open are read on their next visit.
  *
- * Only the tab on screen is marked read. Reconnecting is not reading: clearing the badge on every
- * open tab would wipe unread state the user never looked at, and for DMs it would retract the push
- * from the phone that was going to show it.
+ * Reconnecting is not reading: each kind decides itself what is on screen and may be marked read.
  */
 export async function resyncOpenTabs(): Promise<void> {
-  const owner = useAuthStore.getState().user?.id;
-  await mapWithConcurrency(getOpenConversations(), RESYNC_CONCURRENCY, async (open) => {
-    if (useAuthStore.getState().user?.id !== owner) return;
-    try {
-      if (open.type === "text") {
-        await useMessageStore
-          .getState()
-          .resyncChannel(open.channelId, open.serverId, { markRead: open.isOnScreen });
-      } else {
-        // No markRead flag on the DM path: DMChat owns that decision and gates it on the app
-        // actually being in the foreground, which resync cannot know.
-        await useDMStore.getState().resyncChannel(open.channelId);
-      }
-    } catch (err) {
-      // mapWithConcurrency abandons every remaining item on the first rejection — one unreachable
-      // channel must not cost the user every other tab.
-      console.warn("[ws ready] resync failed", { channelId: open.channelId, err });
-    }
-  });
+  // DMs are marked by the inbox refresh that goes with a ready socket.
+  channelSync.interrupted();
+  await forEachOpenConversation((open) => open.type === "text"
+    ? useMessageStore.getState().fetchMessages(open.channelId, open.serverId)
+    : useDMStore.getState().resyncChannel(open.channelId));
 }
 
 // A ready socket can outlive a transient /me outage. One retry chain belongs

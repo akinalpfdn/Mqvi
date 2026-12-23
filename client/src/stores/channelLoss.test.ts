@@ -1,0 +1,246 @@
+/** A channel never keeps showing less, or older, than the server holds: from the socket event to the list. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MessageLog } from "../test/messageLog";
+import type { Message, User, WSMessage } from "../types";
+
+const api = vi.hoisted(() => ({ getMessages: vi.fn(), getChanges: vi.fn() }));
+vi.mock("../api/messages", () => api);
+const dmApi = vi.hoisted(() => ({ listDMChannels: vi.fn(async () => ({ success: true, data: [] })) }));
+vi.mock("../api/dm", () => dmApi);
+const pins = vi.hoisted(() => ({ getPins: vi.fn(async () => ({ success: true, data: [] as unknown[] })) }));
+vi.mock("../api/pins", () => pins);
+vi.mock("../api/readState", () => ({ markRead: vi.fn(async () => ({ success: true })) }));
+const trees = vi.hoisted(() => ({ getChannels: vi.fn() }));
+vi.mock("../api/channels", () => trees);
+vi.mock("../utils/sounds", () => ({ playNotificationSound: vi.fn() }));
+vi.mock("../i18n", () => ({ default: { t: (k: string) => k } }));
+
+import { watchDMInbox } from "../hooks/dmInboxRecovery";
+import { handleChannelEvent } from "../hooks/ws/channelEventHandlers";
+import { dispatchInConversationOrder } from "../hooks/ws/conversationOrder";
+import { resyncOpenTabs } from "../hooks/ws/systemEventHandlers";
+import { APP_RESUME_EVENT } from "../utils/nativePlugins";
+import { useAuthStore } from "./authStore";
+import { useChannelStore } from "./channelStore";
+import { useE2EEStore } from "./e2eeStore";
+import { useMessageStore } from "./messageStore";
+import { usePinStore } from "./pinStore";
+import { useReadStateStore } from "./readStateStore";
+import { useServerStore } from "./serverStore";
+import { useUIStore } from "./uiStore";
+
+const at = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString();
+const make = (channel: string, n: number) =>
+  // Only the fields the stores read. Every third message is this account's own.
+  ({ id: "m" + n, channel_id: channel, server_id: "s", user_id: n % 3 ? "bob" : "me", content: "v1", encryption_version: 0, created_at: at(n), reactions: [] }) as unknown as Message;
+
+let server: MessageLog<Message>;
+let down = false;
+const offline = { success: false, httpStatus: 0 };
+const socket = (op: string, d: unknown) =>
+  dispatchInConversationOrder({ op, d } as WSMessage, async (msg) => void (await handleChannelEvent(msg)));
+const store = () => useMessageStore.getState();
+const rows = (id = "c") => store().messagesByChannel[id] ?? [];
+const ids = (id = "c") => rows(id).map((m) => m.id);
+const row = (id: string) => rows().find((m) => m.id === id);
+const later = (ms = 400) => new Promise((resolve) => setTimeout(resolve, ms));
+const inServer = { serverId: "s", serverName: "S", serverIconUrl: null };
+const open = (id = "c") => useUIStore.getState().openTab(id, "text", id, inServer);
+const tree = (...channels: string[]) => ({
+  // Only the ids are read.
+  success: true, data: [{ category: { id: "" }, channels: channels.map((id) => ({ id })) }],
+});
+
+beforeEach(async () => {
+  down = false;
+  useMessageStore.setState(useMessageStore.getInitialState());
+  useUIStore.setState(useUIStore.getInitialState());
+  usePinStore.setState(usePinStore.getInitialState());
+  useReadStateStore.setState(useReadStateStore.getInitialState());
+  useChannelStore.setState(useChannelStore.getInitialState());
+  useServerStore.setState({ activeServerId: "s" });
+  // The stores read the id only.
+  useAuthStore.setState({ user: { id: "me", username: "me" } as User });
+  useE2EEStore.setState({ initStatus: "noKeys" });
+  server = new MessageLog(make);
+  api.getMessages.mockReset().mockImplementation(async (_s: string, id: string, before: string | undefined, limit: number) =>
+    down ? offline : { success: true, data: server.page(id, before, limit) });
+  api.getChanges.mockReset().mockImplementation(async (_s: string, id: string, after: number) =>
+    down ? offline : { success: true, data: server.changes(id, after) });
+  pins.getPins.mockClear();
+  server.create("c", 1, 200);
+  open();
+  await store().fetchMessages("c", "s");
+});
+
+afterEach(() => store().invalidateFetchCache());
+
+describe("channel histories", () => {
+  it("should read again after a failed read on reconnect", async () => {
+    server.create("c", 201);
+    down = true;
+    await resyncOpenTabs();
+    down = false;
+    await later(1300);
+    expect(ids()).toContain("m201");
+  });
+
+  it("should try a failed first read again", async () => {
+    open("d");
+    server.create("d", 1, 3);
+    down = true;
+    await store().fetchMessages("d", "s");
+    down = false;
+    await later(1300);
+    expect(ids("d")).toEqual(["m1", "m2", "m3"]);
+  });
+
+  it("should show what was sent while its tab was closed over a reconnect", async () => {
+    useUIStore.getState().closeTextTabByChannel("c");
+    server.create("c", 201);
+    await resyncOpenTabs();
+    open();
+    await store().fetchMessages("c", "s");
+    expect(ids()).toContain("m201");
+  });
+
+  it("should not hide a long gap behind one live message", async () => {
+    const missed = server.create("c", 201, 460);
+    await socket("message_create", missed[missed.length - 1]);
+    await resyncOpenTabs();
+    expect(ids()).toEqual(server.ids("c").slice(-ids().length));
+  });
+
+  it("should notice a message whose event never came at the next one", async () => {
+    const [, m202] = server.create("c", 201, 202);
+    await socket("message_create", m202);
+    await later();
+    expect(ids()).toEqual(server.ids("c").slice(-52));
+  });
+
+  it("should notice a message whose event could not be handled", async () => {
+    const [m201, m202] = server.create("c", 201, 202);
+    await dispatchInConversationOrder({ op: "message_create", d: m201 } as WSMessage, async () => { throw new Error("boom"); });
+    await socket("message_create", m202);
+    await later();
+    expect(ids()).toEqual(server.ids("c").slice(-52));
+  });
+
+  it("should bring edits and deletes missed offline to loaded scrollback", async () => {
+    for (let i = 0; i < 3; i++) await store().fetchOlderMessages("c", "s");
+    expect(ids()).toHaveLength(200);
+    server.edit("c", "m10", "v2");
+    server.remove("c", "m20");
+    await resyncOpenTabs();
+    expect(ids()).toEqual(server.ids("c"));
+    expect(row("m10")?.content).toBe("v2");
+  });
+
+  it("should read the open channel when the app comes back on a live socket", async () => {
+    server.create("c", 201);
+    const watch = watchDMInbox({ current: () => true, isSocketOpen: () => true, waiting: () => false, exhausted: () => {} });
+    window.dispatchEvent(new CustomEvent(APP_RESUME_EVENT, { detail: { inactiveMs: 60_000 } }));
+    await later(100);
+    watch.dispose();
+    expect(ids()).toContain("m201");
+  });
+
+  it("should not take a live message for the history of a channel never read", async () => {
+    server.create("d", 1, 100);
+    await socket("message_create", server.create("d", 101)[0]);
+    expect(store().messagesByChannel.d).toBeUndefined();
+    await store().fetchMessages("d", "s");
+    expect(ids("d")).toEqual(server.ids("d").slice(-50));
+    expect(store().hasMoreByChannel.d).toBe(true);
+  });
+
+  it("should apply a bulk change it was only told about", async () => {
+    server.remove("c", "m190");
+    server.remove("c", "m191");
+    const spread = vi.spyOn(Math, "random").mockReturnValue(0);
+    await socket("conversation_changed", { channel_id: "c", change_seq: server.head });
+    await later();
+    spread.mockRestore();
+    expect(ids()).toEqual(server.ids("c").slice(-48));
+  });
+});
+
+describe("channel pins", () => {
+  it("should read the pins again when they changed while away", async () => {
+    server.pin("c", "m199");
+    await resyncOpenTabs();
+    expect(pins.getPins).toHaveBeenCalledWith("s", "c");
+  });
+
+  it("should follow a live pin without asking for anything", async () => {
+    await socket("message_pin", { id: "p", message_id: "m199", channel_id: "c", ...server.pin("c", "m199") });
+    await socket("message_create", server.create("c", 201)[0]);
+    await later();
+    expect(usePinStore.getState().isMessagePinned("c", "m199")).toBe(true);
+    expect(api.getChanges).not.toHaveBeenCalled();
+  });
+
+  it("should keep a pin that came while the list was being read", async () => {
+    let answer: (value: unknown) => void = () => {};
+    // The mock's return type is the settled answer; this one is released by hand.
+    pins.getPins.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }) as never);
+    const reading = usePinStore.getState().fetchPins("c", "s");
+    await socket("message_pin", { id: "p", message_id: "m199", channel_id: "c", ...server.pin("c", "m199") });
+    answer({ success: true, data: [] });
+    await reading;
+    expect(usePinStore.getState().isMessagePinned("c", "m199")).toBe(true);
+  });
+});
+
+describe("a channel hidden from this user for a while", () => {
+  it("should be read again when it comes back", async () => {
+    trees.getChannels.mockResolvedValue(tree("c"));
+    await useChannelStore.getState().fetchChannels("s");
+    trees.getChannels.mockResolvedValue(tree());
+    await useChannelStore.getState().fetchChannels("s");
+    server.create("c", 201); // not sent to a user who cannot see the channel
+    trees.getChannels.mockResolvedValue(tree("c"));
+    await useChannelStore.getState().fetchChannels("s");
+    await later(50);
+    expect(ids()).toContain("m201");
+  });
+
+  it("should be read again on the next visit when its server was not on screen", async () => {
+    useServerStore.setState({ activeServerId: "other" });
+    useChannelStore.getState().refreshServerChannels("s");
+    server.create("c", 201);
+    await store().fetchMessages("c", "s");
+    expect(ids()).toContain("m201");
+  });
+});
+
+describe("requests and reading", () => {
+  it("should not ask more than once per open channel on a reconnect", async () => {
+    const channels = Array.from({ length: 20 }, (_, n) => "x" + n);
+    const panel = (id: string, held: string[]) => ({
+      id, activeTabId: held[0], tabs: held.map((c) => ({ id: c, channelId: c, type: "text" as const, label: c, serverInfo: inServer })),
+    });
+    // A panel keeps ten tabs.
+    useUIStore.setState({ panels: { a: panel("a", channels.slice(0, 10)), b: panel("b", channels.slice(10)) }, activePanelId: "a" });
+    for (const id of channels) {
+      server.create(id, 1, 60);
+      await store().fetchMessages(id, "s");
+      await store().fetchOlderMessages(id, "s");
+      server.create(id, 61);
+    }
+    api.getMessages.mockClear();
+    api.getChanges.mockClear();
+    await resyncOpenTabs();
+    expect(api.getMessages.mock.calls.length + api.getChanges.mock.calls.length).toBe(20);
+    for (const id of channels) expect(ids(id)).toEqual(server.ids(id));
+  });
+
+  it("should not count an own message deleted again in a channel never read", async () => {
+    await socket("message_create", server.create("d", 1)[0]);
+    const own = server.create("d", 3)[0]; // sent from this account's other device
+    await socket("message_create", own);
+    expect(useReadStateStore.getState().unreadCounts.d).toBe(1);
+    await socket("message_delete", { id: own.id, channel_id: "d", ...server.remove("d", own.id) });
+    expect(useReadStateStore.getState().unreadCounts.d).toBe(1);
+  });
+});

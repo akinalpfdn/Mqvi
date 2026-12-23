@@ -202,6 +202,60 @@ describe("live changes", () => {
   });
 });
 
+describe("live messages of a conversation whose history is not held", () => {
+  const mine = (n: number) => ({ ...server.create("b", n)[0], user_id: "me", client_nonce: "n" + n });
+  const arrived = () => lists.arrivedByChannel.b?.map((m) => m.id);
+
+  it("should be kept apart from the history until it is read, then be part of it", async () => {
+    server.create("b", 1, 30);
+    sync.created("b", mine(31));
+    expect(ids("b")).toBeUndefined();
+    expect(arrived()).toEqual(["m31"]);
+
+    await sync.makeCurrent("b");
+    expect(ids("b")).toEqual(server.ids("b"));
+    // The row on screen must not be mounted again.
+    expect(lists.messagesByChannel.b.at(-1)?.client_nonce).toBe("n31");
+    expect(arrived()).toBeUndefined();
+  });
+
+  it("should follow edits and deletes", () => {
+    sync.created("b", mine(1));
+    sync.created("b", mine(2));
+    sync.edited("b", server.edit("b", "m1", "v2"));
+    sync.removed("b", "m2", server.remove("b", "m2"));
+    expect(lists.arrivedByChannel.b.map((m) => [m.id, m.content])).toEqual([["m1", "v2"]]);
+  });
+
+  it("should survive a failed read", async () => {
+    status = 400;
+    sync.created("b", mine(1));
+    await sync.makeCurrent("b");
+    sync.interrupted();
+    expect(arrived()).toEqual(["m1"]);
+  });
+
+  it("should go on top of rows restored from the device cache", () => {
+    const [m1] = server.create("b", 1);
+    sync.created("b", mine(2));
+    sync.restore("b", [m1], false, m1.change_seq);
+    expect(ids("b")).toEqual(["m1", "m2"]);
+    expect(arrived()).toBeUndefined();
+  });
+
+  it("should not grow without end", () => {
+    for (const message of server.create("b", 1, 130)) sync.created("b", message);
+    expect(arrived()).toHaveLength(100);
+    expect(arrived()?.at(-1)).toBe("m130");
+  });
+
+  it("should go when the conversation is dropped", () => {
+    sync.created("b", mine(1));
+    sync.forget("b");
+    expect(arrived()).toBeUndefined();
+  });
+});
+
 describe("bulk hints", () => {
   it("should read the changes, spread over the given time", async () => {
     hintSpreadMs = 1000;

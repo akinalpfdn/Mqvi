@@ -360,6 +360,7 @@ describe("phone conversation", () => {
     const live = {
       ...message("channel-live"), channel_id: "text", content, mentions: [], role_mentions: [], attachments: [],
     };
+    useMessageStore.setState({ messagesByChannel: { text: [] } });
     useMessageStore.getState().handleMessageCreate(live);
     expect(useMessageStore.getState().messagesByChannel.text.at(-1)).toBe(live);
     rerender(chat([...history, live], { mode: "channel" }));

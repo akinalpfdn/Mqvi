@@ -35,7 +35,8 @@ export type ChatMessage = {
   edited_at: string | null;
   created_at: string;
   reply_to_id: string | null;
-  is_pinned: boolean;
+  /** Absent on channel messages: their pins are in pinStore. */
+  is_pinned?: boolean;
   author: User;
   attachments: ChatAttachment[];
   reactions: ReactionGroup[];

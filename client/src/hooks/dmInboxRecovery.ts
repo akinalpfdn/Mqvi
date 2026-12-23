@@ -1,4 +1,7 @@
 import { useDMStore } from "../stores/dmStore";
+import { useMessageStore } from "../stores/messageStore";
+import { channelSync } from "../stores/channelSync";
+import { forEachOpenConversation } from "../stores/shared/openConversations";
 import { beginDMRefresh } from "../stores/dmSync";
 import { APP_RESUME_EVENT } from "../utils/nativePlugins";
 import { recoveryRetry } from "../utils/recoveryRetry";
@@ -50,6 +53,10 @@ export function watchDMInbox({ current, isSocketOpen, waiting, exhausted }: Inbo
     }
     stopRefresh = stop;
     void useDMStore.getState().fetchChannels("resume", preparedSync);
+    // Asks nothing for a channel a ready socket has brought up to date meanwhile.
+    void forEachOpenConversation(async ({ type, channelId, serverId }) => {
+      if (type === "text") await useMessageStore.getState().fetchMessages(channelId, serverId);
+    });
   }
 
   // Tap and foreground can arrive in either order. A socket ready in the
@@ -68,6 +75,7 @@ export function watchDMInbox({ current, isSocketOpen, waiting, exhausted }: Inbo
     stopRefresh?.();
     const since = performance.now() - batchMs;
     const prepared = useDMStore.getState()._socketReadyAt < since ? beginDMRefresh() : undefined;
+    if (prepared !== undefined) channelSync.interrupted();
     function settle() {
       wake = undefined;
       const waited = awaitingSocket;
