@@ -360,6 +360,9 @@ type joinToken struct {
 	stamp permissionStamp
 	// The channel the user's call was in when it was minted ("" none); set by markPendingJoin.
 	fromChannel string
+	// Minted by the server for a move's hand-over: only while the call is in the target, so it never reads
+	// as the user coming back.
+	handOver bool
 }
 
 // markPendingJoin records that a token was issued for this channel and the join has not landed yet.
@@ -375,6 +378,11 @@ func (s *voiceService) markPendingJoin(channelID, userID string, viaMove bool, t
 func (s *voiceService) markPendingJoinLocked(channelID, userID string, viaMove bool, token *joinToken) bool {
 	if s.dmCalls[userID] != "" {
 		return false
+	}
+	if token != nil && token.handOver {
+		if st, inVoice := s.states[userID]; !inVoice || st.ChannelID != channelID {
+			return false // kicked, left or moved on since the hand-over began
+		}
 	}
 	// A retry only needs a binding. Never replace a live grant or extend its lifetime.
 	if prior, ok := s.pendingJoins[channelID][userID]; ok && token == nil && !viaMove &&

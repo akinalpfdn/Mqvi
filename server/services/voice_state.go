@@ -613,9 +613,6 @@ func (s *voiceService) removeVoiceStateLocked(state *models.VoiceState, end stri
 	} else if end != "" {
 		s.calls.recordFate(userID, state.JoinID, end, time.Now())
 	}
-	if c, ok := s.couriers[userID]; ok {
-		c.leftVoiceAt = time.Now() // a token fetched before this is no rejoin after it (rejoining)
-	}
 	delete(s.livekitAbsentSince, userID)
 	delete(s.offlineSince, userID)
 	delete(s.sfuPresentAt, userID)

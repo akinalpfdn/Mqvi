@@ -248,6 +248,9 @@ func TestRoomName_ChannelDeleteTeardownReachesTheRotatedRoom(t *testing.T) {
 	store.mu.Lock()
 	delete(store.rows, "ch1") // ON DELETE CASCADE
 	store.mu.Unlock()
+	s.mu.Lock()
+	delete(s.states, "member") // the call ends before its participant is removed
+	s.mu.Unlock()
 	s.removeParticipantFromLiveKit("srv1", "ch1", "member", "")
 
 	// The user and their screen share participant, both in the rotated room.
@@ -475,7 +478,7 @@ func TestRotation_PendingDMDoesNotBlockSweep(t *testing.T) {
 			}
 			sfu.mu.Unlock()
 			t.Cleanup(func() {
-				waitFor(t, "DM departure", func() bool { return !s.dmDeparturePending("leaving", "ch1") })
+				waitFor(t, "DM departure", func() bool { return !s.removalUnderWay("leaving", "ch1") })
 			})
 			s.BeginDMCall("dm", "leaving", "")
 			select {

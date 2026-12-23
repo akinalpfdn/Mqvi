@@ -394,12 +394,12 @@ type roomRef struct {
 // passing it keeps teardown working after the channel row is deleted (channel/server
 // delete) — a channel lookup here would fail and silently skip the SFU removal.
 func (s *voiceService) removeParticipantFromLiveKit(serverID, channelID, userID, instanceID string) {
-	s.removeRoomParticipant(serverID, channelID, userID, instanceID, nil)
+	s.removeRoomParticipant(serverID, channelID, userID, instanceID, false)
 }
 
-// Room lookup can outlast a short DM. Recheck before each RPC when canceling
-// a pending join, since a new connection can reuse the same identity.
-func (s *voiceService) removeRoomParticipant(serverID, channelID, userID, instanceID string, rejoined func() bool) {
+// removeRoomParticipant checks again right before the RPCs that the user is not back: the removal was
+// decided earlier, and their new connection has the same identity. quietIfMissing as in removeIdentity.
+func (s *voiceService) removeRoomParticipant(serverID, channelID, userID, instanceID string, quietIfMissing bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -416,15 +416,14 @@ func (s *voiceService) removeRoomParticipant(serverID, channelID, userID, instan
 	}
 	roomName := room.name
 
-	if rejoined != nil && rejoined() {
+	end, ok := s.beginRemoval(userID, channelID)
+	if !ok {
 		return
 	}
-	s.removeIdentity(ctx, roomClient, roomName, channelID, userID, userID, rejoined != nil)
+	defer end()
+	s.removeIdentity(ctx, roomClient, roomName, channelID, userID, userID, quietIfMissing)
 	// The desktop helper's screen share is a second participant. A user removed from voice must not
 	// keep streaming through it; most have none, so its absence is not worth a line.
-	if rejoined != nil && rejoined() {
-		return
-	}
 	s.removeIdentity(ctx, roomClient, roomName, channelID, userID, userID+"_ss", true)
 }
 
@@ -443,6 +442,15 @@ func (s *voiceService) removeScreenShareFromLiveKit(serverID, channelID, userID 
 		log.Printf("[voice] removeScreenShare: room client init failed for server %s: %v", serverID, err)
 		return
 	}
+	s.mu.Lock()
+	st, inVoice := s.states[userID]
+	if inVoice && st.ChannelID == channelID && st.IsStreaming {
+		s.mu.Unlock()
+		return // the takeover ended the old share: this one the new app started since
+	}
+	end := s.beginRemovalLocked(userID, channelID)
+	s.mu.Unlock()
+	defer end()
 	s.removeIdentity(ctx, roomClient, room.name, channelID, userID, userID+"_ss", true)
 }
 
@@ -854,7 +862,7 @@ func (s *voiceService) sweepLiveKitReconciliation() {
 	}
 	s.mu.Unlock()
 
-	s.speaks.prune(s.speakStillAsked)
+	s.speaks.prune(s.belongsInRoom)
 	s.reportMissingWebhooks(joins, time.Now())
 
 	// Last, on its own clock: connections not holding what they should (voice_connection_check.go), and
@@ -873,11 +881,16 @@ func (l roomListing) participantInfo(identity string) *livekit.ParticipantInfo {
 	return nil
 }
 
-// speakStillAsked reports whether a member's Speak in a channel is still checked: in voice there, or a
-// token for it pending. Takes s.mu.
-func (s *voiceService) speakStillAsked(userID, channelID string) bool {
+// belongsInRoom reports whether a connection of the user's in the channel's room is wanted there: their
+// call is in the channel, or a token for it is pending. Takes s.mu.
+func (s *voiceService) belongsInRoom(userID, channelID string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.belongsInRoomLocked(userID, channelID)
+}
+
+// belongsInRoomLocked is belongsInRoom, read under s.mu.
+func (s *voiceService) belongsInRoomLocked(userID, channelID string) bool {
 	st, ok := s.states[userID]
 	return (ok && st.ChannelID == channelID) || s.joinPendingLocked(channelID, userID)
 }

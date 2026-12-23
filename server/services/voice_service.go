@@ -196,7 +196,7 @@ const maxScreenShares = 0
 
 type voiceService struct {
 	explicitPlatformRooms bool
-	dmDepartures          map[dmDeparture]int           // guarded by mu
+	removals              map[removalKey]*roomRemovals  // guarded by mu (voice_removals.go)
 	dmCalls               map[string]string             // user -> accepted DM call, guarded by mu
 	states                map[string]*models.VoiceState // userID -> VoiceState
 	roomPassphrases       map[string]string             // roomName -> E2EE SFrame passphrase
@@ -307,6 +307,7 @@ func NewVoiceService(
 		channelStartedAt:   make(map[string]time.Time),
 		channelInstances:   make(map[string]string),
 		pendingJoins:       make(map[string]map[string]pendingJoin),
+		removals:           make(map[removalKey]*roomRemovals),
 		roomNames:          make(map[string]string),
 		retiredRooms:       make(map[string]retiredRoom),
 		channelGetter:      channelGetter,

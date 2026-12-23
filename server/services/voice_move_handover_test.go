@@ -8,11 +8,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg/crypto"
+	"github.com/akinalp/mqvi/pkg/ctxkeys"
 	"github.com/akinalp/mqvi/testutil"
 	"github.com/akinalp/mqvi/ws"
 
@@ -49,9 +51,12 @@ type handoverSFU struct {
 	refuseUpdate bool
 
 	engineSeq uint64                      // the latest move the engine followed (it drops older and equal ones)
+	arriving  int                         // connections on their way into a room
 	engineGen int                         // bumped by every join the engine starts: a later one replaces an earlier
-	silenced  map[string]bool             // room -> the engine's speaking right there was taken
+	silenced  map[roomIdentity]bool       // whose speaking right was taken, where
 	onRemove  func(room, identity string) // runs as a removal arrives
+	// Runs as a removal arrives too, but outside the fake's lock: it may hold the removal back.
+	holdRemoval func()
 
 	// What a participant holds as LiveKit lists it: attributes and permission, set by a test (a token)
 	// and changed by UpdateParticipant as LiveKit does. Absent: none listed.
@@ -99,6 +104,14 @@ func (f *handoverSFU) serve(t *testing.T) func(http.ResponseWriter, *http.Reques
 			t.Errorf("read body: %v", err)
 			return
 		}
+		if strings.HasSuffix(req.URL.Path, "/RemoveParticipant") {
+			f.mu.Lock()
+			hold := f.holdRemoval
+			f.mu.Unlock()
+			if hold != nil {
+				hold()
+			}
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch {
@@ -109,7 +122,7 @@ func (f *handoverSFU) serve(t *testing.T) func(http.ResponseWriter, *http.Reques
 				notFound(w)
 				return
 			}
-			reply(w, &livekit.ParticipantInfo{Identity: in.Identity})
+			reply(w, f.infoLocked(in.Room, in.Identity))
 		case strings.HasSuffix(req.URL.Path, "/UpdateParticipant"):
 			in := &livekit.UpdateParticipantRequest{}
 			_ = proto.Unmarshal(raw, in)
@@ -123,10 +136,10 @@ func (f *handoverSFU) serve(t *testing.T) func(http.ResponseWriter, *http.Reques
 			}
 			f.updates = append(f.updates, in)
 			if f.silenced == nil {
-				f.silenced = map[string]bool{}
+				f.silenced = map[roomIdentity]bool{}
 			}
 			if in.Permission != nil { // as LiveKit: an update without a permission (attributes only) leaves it
-				f.silenced[in.Room] = !in.GetPermission().GetCanPublish()
+				f.silenced[roomIdentity{in.Room, in.Identity}] = !in.GetPermission().GetCanPublish()
 			}
 			f.applyHeldLocked(in)
 			reply(w, &livekit.ParticipantInfo{Identity: in.Identity})
@@ -158,16 +171,23 @@ func (f *handoverSFU) serve(t *testing.T) func(http.ResponseWriter, *http.Reques
 			in := &livekit.ListParticipantsRequest{}
 			_ = proto.Unmarshal(raw, in)
 			for identity := range f.present[in.Room] {
-				// With nothing held, what an unmuted member's channel token gives (LiveKit always lists one).
-				info := &livekit.ParticipantInfo{Identity: identity, Sid: "PA_" + in.Room + "_" + identity, Permission: channelPublishPermission(false, models.PermAll)}
-				if h := f.held[roomIdentity{in.Room, identity}]; h != nil {
-					info.Attributes, info.Permission = h.Attributes, h.Permission
-				}
-				resp.Participants = append(resp.Participants, info)
+				resp.Participants = append(resp.Participants, f.infoLocked(in.Room, identity))
 			}
 			reply(w, resp)
 		}
 	}
+}
+
+// infoLocked is a participant as LiveKit reports it: what a test had it hold, or else what an unmuted
+// member's channel token gives, less a speaking right taken since.
+func (f *handoverSFU) infoLocked(room, identity string) *livekit.ParticipantInfo {
+	info := &livekit.ParticipantInfo{Identity: identity, Sid: "PA_" + room + "_" + identity, Permission: channelPublishPermission(false, models.PermAll)}
+	if h := f.held[roomIdentity{room, identity}]; h != nil {
+		info.Attributes, info.Permission = h.Attributes, h.Permission
+	} else if f.silenced[roomIdentity{room, identity}] {
+		info.Permission = &livekit.ParticipantPermission{CanSubscribe: true}
+	}
+	return info
 }
 
 // deliverLocked is the engine receiving a hand-over in the room it is in. As the native engines do, it
@@ -200,13 +220,19 @@ func (f *handoverSFU) deliverLocked(in *livekit.SendDataRequest) {
 	if f.delayFn != nil {
 		delay = f.delayFn()
 	}
+	f.arriveLocked(identity, to, delay, gen)
+}
+
+// arriveLocked places identity in room after delay, unless a later join replaced this one (gen) by then.
+func (f *handoverSFU) arriveLocked(identity, room string, delay time.Duration, gen int) {
+	f.arriving++
 	time.AfterFunc(delay, func() {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if f.engineGen != gen {
-			return // a later join replaced this one
+		f.arriving--
+		if f.engineGen == gen {
+			f.placeLocked(identity, room)
 		}
-		f.placeLocked(identity, to)
 	})
 }
 
@@ -260,7 +286,7 @@ func (f *handoverSFU) placeLocked(identity, room string) {
 		f.present[room] = map[string]bool{}
 	}
 	f.present[room][identity] = true
-	delete(f.silenced, room)
+	delete(f.silenced, roomIdentity{room, identity})
 }
 
 // moveEngine takes identity out of from (if still there) and puts it in to; "" is no room. It is the
@@ -486,6 +512,30 @@ func TestCourier_SilencesTheEngineWhereItIsAndHandsTheMoveOverThere(t *testing.T
 	}
 }
 
+// Silenced in A, the engine comes back there on a new connection with its speaking right whole (a
+// reconnect, or a move back and away again): silenced again, not taken for the connection it had.
+func TestCourier_ShouldSilenceTheEngineAgainOnANewConnection(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	sfu.follow = false
+	svc := moveSvc(t, sfu)
+	roomA := fixedRoomName("srv1", "ch-a")
+	silencedInA := func() bool {
+		sfu.mu.Lock()
+		defer sfu.mu.Unlock()
+		return sfu.present[roomA]["moved"] && sfu.silenced[roomIdentity{roomA, "moved"}]
+	}
+	move(t, svc, "ch-b")
+	waitFor(t, "the engine silenced in A", silencedInA)
+
+	sfu.moveEngine("moved", roomA, roomA)
+
+	for deadline := time.Now().Add(svc.courierTiming.deadline / 2); !silencedInA(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("still heard in A on the new connection")
+		}
+	}
+}
+
 // The engine ignores a hand-over while it is still joining a room: it goes again, and the engine follows.
 func TestCourier_SendsAgainToAnEngineThatIgnoredTheHandOver(t *testing.T) {
 	sfu := newHandoverSFU(t)
@@ -560,6 +610,57 @@ func TestCourier_TakesAUserKickedDuringTheMoveOutOfEveryRoom(t *testing.T) {
 	waitFor(t, "the engine taken out of B", func() bool {
 		return countIdentity(sfu.removalsIn(fixedRoomName("srv1", "ch-b")), "moved") >= 2 && !sfu.isIn("ch-b", "moved")
 	})
+}
+
+// Kicked while the hand-over is being made: its token is the server's own, not the user coming back.
+func TestCourier_ShouldTakeAUserKickedDuringAHandOverOutOfTheTarget(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	var kicked atomic.Bool
+	svc.permResolver = &testutil.MockChannelPermResolver{
+		ResolveChannelPermissionsFn: func(_ context.Context, userID, channelID string) (models.Permission, error) {
+			if userID == "moved" && channelID == "ch-b" && kicked.CompareAndSwap(false, true) {
+				if err := svc.AdminDisconnectUser(context.Background(), "mover", "moved"); err != nil {
+					t.Errorf("disconnect: %v", err)
+				}
+			}
+			return models.PermAll, nil
+		},
+	}
+
+	move(t, svc, "ch-b")
+
+	waitFor(t, "the courier done", func() bool { return kicked.Load() && !courierRunning(svc, "moved") })
+	for _, ch := range []string{"ch-a", "ch-b"} {
+		if sfu.isIn(ch, "moved") {
+			t.Fatalf("the kicked user is still in %s", ch)
+		}
+	}
+}
+
+// Moved on while the hand-over is being made: that one is dropped, and the engine gets the newer move.
+func TestCourier_ShouldKeepAUserMovedOnDuringAHandOver(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	var movedOn atomic.Bool
+	svc.permResolver = &testutil.MockChannelPermResolver{
+		ResolveChannelPermissionsFn: func(ctx context.Context, userID, channelID string) (models.Permission, error) {
+			handingOver := ctx.Value(ctxkeys.ClientRegion) != nil // moveContext
+			if handingOver && userID == "moved" && channelID == "ch-b" && movedOn.CompareAndSwap(false, true) {
+				if err := svc.MoveUser(context.Background(), "mover", "moved", "ch-c"); err != nil {
+					t.Errorf("move on: %v", err)
+				}
+			}
+			return models.PermAll, nil
+		},
+	}
+
+	move(t, svc, "ch-b")
+
+	waitFor(t, "the courier done", func() bool { return movedOn.Load() && !courierRunning(svc, "moved") })
+	if !sfu.isIn("ch-c", "moved") {
+		t.Fatal("the engine did not follow the newer move")
+	}
 }
 
 // Kicked, then joining the target again themselves: their own connection is left alone.
@@ -1115,5 +1216,40 @@ func TestCourier_TargetPresentDoesNotEvictNewManualJoin(t *testing.T) {
 	s.courierStep(c)
 	if !f.isIn("ch-a", "moved") {
 		t.Fatal("evicted manual join while target was still listed")
+	}
+}
+
+// The writer still waiting for the user in a channel they went through must not hold up what matters where
+// they are: they stayed audible in the old channel, and a mute did not land, for almost four seconds.
+func TestCourier_ShouldMoveAtOnceWhileTheWriterWaitsInAnotherRoom(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.participants.Sync("srv1", "ch-d", "moved") // passed through, never connected there
+	waitFor(t, "the writer waiting in ch-d", func() bool { return svc.participants.waitsFor("moved", "ch-d") })
+
+	start := time.Now()
+	move(t, svc, "ch-b")
+	waitFor(t, "the engine in ch-b", func() bool { return sfu.isIn("ch-b", "moved") })
+
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("the move took %v", took)
+	}
+}
+
+func TestModeration_ShouldMuteAtOnceWhileTheWriterWaitsInAnotherRoom(t *testing.T) {
+	sfu := newHandoverSFU(t)
+	svc := moveSvc(t, sfu)
+	svc.participants.Sync("srv1", "ch-d", "moved")
+	waitFor(t, "the writer waiting in ch-d", func() bool { return svc.participants.waitsFor("moved", "ch-d") })
+
+	start := time.Now()
+	svc.applyVoiceModeration(context.Background(), "srv1", "moved", models.VoiceModeration{ServerMuted: true})
+
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("the mute took %v", took)
+	}
+	updates := sfu.updatesIn(fixedRoomName("srv1", "ch-a"), "moved")
+	if len(updates) == 0 || micAllowedBy(updates[len(updates)-1]) {
+		t.Fatalf("the muted member may still speak: %v", updates)
 	}
 }
