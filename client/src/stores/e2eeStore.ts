@@ -22,7 +22,10 @@ import { useServerStore } from "./serverStore";
 export type E2EEInitStatus =
   | "uninitialized"
   | "initializing"
+  /** This device holds keys. */
   | "ready"
+  /** Start-up is over and this device holds no keys. */
+  | "noKeys"
   | "error";
 
 /** How a recovery restore ended. "superseded": the account or its device changed meanwhile, nothing to report. */
@@ -85,6 +88,9 @@ type E2EEState = {
 // Store
 // ──────────────────────────────────
 
+/** Which start-up owns the store. A sign-out moves it on. */
+let initRun = 0;
+
 export const useE2EEStore = create<E2EEState>((set, get) => ({
   initStatus: "uninitialized",
   localDeviceId: null,
@@ -97,9 +103,12 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
   recoveryPromptDismissed: false,
 
   initialize: async (userId: string) => {
-    const current = get().initStatus;
-    if (current === "initializing" || current === "ready") return;
+    const { initStatus } = get();
+    if (initStatus !== "uninitialized" && initStatus !== "error") return;
 
+    const run = ++initRun;
+    // A sign-out resets the store, and the next account owns it and the stored keys from then on.
+    const superseded = () => run !== initRun;
     set({ initStatus: "initializing", initError: null });
 
     try {
@@ -108,64 +117,21 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
       // Clear keys if logged in as a different user
       if (hasKeys) {
         const registration = await keyStorage.getRegistrationData();
+        if (superseded()) return;
         if (registration && registration.userId !== userId) {
           await withKeysReplaced(keyStorage.clearAllE2EEData);
           hasKeys = false;
         }
       }
 
-      if (hasKeys) {
-        const deviceId = await deviceManager.getLocalDeviceId();
+      const localDeviceId = hasKeys ? await deviceManager.getLocalDeviceId() : null;
+      if (superseded()) return;
 
-        // Re-register if server lost this device (DB reset, manual deletion).
-        // Without this: prekey upload FK error + other devices can't create envelopes.
-        if (deviceId) {
-          try {
-            const devicesRes = await e2eeApi.listMyDevices();
-            const existsOnServer = devicesRes.success && devicesRes.data?.some(
-              (d) => d.device_id === deviceId
-            );
-            if (!existsOnServer) {
-              await deviceManager.reRegisterDevice(deviceId);
-            }
-          } catch {
-            // Network error — will retry during prekey refresh
-          }
-        }
-
-        set({
-          initStatus: "ready",
-          localDeviceId: deviceId,
-        });
-
-        // Anything opened while init was still running was cached without plaintext. The keys
-        // exist now, so refill it — otherwise encrypted history stays blank until a restart.
-        void refillAfterKeysReady(false);
-
-        // Background: prekey check + device list + backup status + deferred recovery prompt
-        get().handlePrekeyLow();
-        get().fetchDevices();
-        checkRecoveryBackup(set);
-        scheduleDeferredRecoveryCheck(get);
-      } else {
-        // No local keys — check backup status (don't block on it).
-        // Even if backup exists, silently generate new keys so the app is usable immediately.
-        // If E2EE is active, the non-blocking recovery prompt will offer restore option.
-        // This prevents the blocking modal for users who never used E2EE but had
-        // a backup from the old mandatory recovery password flow.
-        try {
-          const backupRes = await e2eeApi.downloadKeyBackup();
-          if (backupRes.success && backupRes.data) {
-            set({ hasRecoveryBackup: true });
-          }
-        } catch {
-          // Non-critical — continue
-        }
-
-        await get().setupNewDevice(userId);
-        scheduleDeferredRecoveryCheck(get);
-      }
+      // Message encryption is off until MLS: a device without keys is given none, and one that
+      // holds keys only reads old messages with them, so nothing is published or topped up.
+      set({ initStatus: hasKeys ? "ready" : "noKeys", localDeviceId });
     } catch (err) {
+      if (superseded()) return;
       const message =
         err instanceof Error ? err.message : "E2EE initialization failed";
       console.error("[e2eeStore] initialize error:", message);
@@ -174,6 +140,10 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
         initError: message,
       });
     }
+
+    // Anything opened while start-up was still running was cached without plaintext, or left
+    // unchecked. Only keys can fill the first; the second is due on every device.
+    void (get().initStatus === "ready" ? refillAfterKeysReady(false) : resyncOpenConversations());
   },
 
   setupNewDevice: async (userId: string, displayName?: string) => {
@@ -385,6 +355,7 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
     // IndexedDB keys and server device registration are PRESERVED
     // so re-login on the same device doesn't require key restore.
     // Device removal is done explicitly via Settings > Encryption.
+    initRun++;
     set({
       initStatus: "uninitialized",
       localDeviceId: null,
@@ -421,6 +392,18 @@ function hasGatedContent(): boolean {
   return false;
 }
 
+/** Checks conversations shown from the device cache whose refresh start-up held back. */
+async function resyncOpenConversations(): Promise<void> {
+  await mapWithConcurrency(getOpenConversations(), REFILL_CONCURRENCY, async (open) => {
+    try {
+      if (open.type === "text") await useMessageStore.getState().resyncIfStale(open.channelId, open.serverId);
+      else await useDMStore.getState().resyncIfStale(open.channelId);
+    } catch (err) {
+      console.warn("[e2ee] cached conversation resync failed", { channelId: open.channelId, err });
+    }
+  });
+}
+
 /**
  * Drops content cached before the keys existed and refills what is on screen. Every path that
  * reaches `ready` calls this — the bug it closes was that only two of the three did, so the
@@ -431,16 +414,7 @@ function hasGatedContent(): boolean {
  */
 async function refillAfterKeysReady(force: boolean): Promise<void> {
   if (!force && !hasGatedContent()) {
-    // Nothing unreadable held, but a conversation shown from the device cache may still be
-    // unverified: its resync skipped an encrypted page while the keys were not ready.
-    await mapWithConcurrency(getOpenConversations(), REFILL_CONCURRENCY, async (open) => {
-      try {
-        if (open.type === "text") await useMessageStore.getState().resyncIfStale(open.channelId, open.serverId);
-        else await useDMStore.getState().resyncIfStale(open.channelId);
-      } catch (err) {
-        console.warn("[e2ee] cached conversation resync failed", { channelId: open.channelId, err });
-      }
-    });
+    await resyncOpenConversations();
     return;
   }
 
@@ -464,31 +438,4 @@ async function refillAfterKeysReady(force: boolean): Promise<void> {
       console.warn("[e2ee] refill failed", { channelId: open.channelId, err });
     }
   });
-}
-
-/** Check recovery backup status in background. Silently continues on error. */
-async function checkRecoveryBackup(
-  set: (partial: Partial<E2EEState>) => void
-): Promise<void> {
-  try {
-    const response = await e2eeApi.downloadKeyBackup();
-    if (response.success && response.data) {
-      set({ hasRecoveryBackup: true });
-    }
-  } catch {
-    // Non-critical — silently continue
-  }
-}
-
-/**
- * Schedule a deferred recovery prompt check.
- * DM channels and servers may not be loaded yet when init completes,
- * so we wait a few seconds for stores to populate from the WS ready event.
- */
-function scheduleDeferredRecoveryCheck(
-  get: () => E2EEState
-): void {
-  setTimeout(() => {
-    get().checkAndPromptRecovery();
-  }, 5000);
 }

@@ -37,6 +37,25 @@ export function keepClientNonces<T extends { id: string; client_nonce?: string }
   });
 }
 
+type Sealed = {
+  id: string; encryption_version: number; ciphertext?: string | null; content: string | null; e2ee_file_keys?: unknown;
+};
+
+/**
+ * The page, with text we already hold put back where this device can no longer open the message:
+ * its keys may be gone, and the held copy is then the only one. Same ciphertext means same text.
+ */
+export function keepReadText<T extends Sealed>(held: T[], page: T[]): T[] {
+  const locked = (m: T) => m.encryption_version === 1 && m.content == null;
+  if (!page.some(locked)) return page;
+  const readable = new Map(held.filter((m) => m.content != null).map((m) => [m.id, m]));
+  return page.map((m) => {
+    const prior = locked(m) ? readable.get(m.id) : undefined;
+    return prior && prior.ciphertext === m.ciphertext
+      ? { ...m, content: prior.content, e2ee_file_keys: prior.e2ee_file_keys } : m;
+  });
+}
+
 export type MergedPage<T> = {
   messages: T[];
   /** The page replaced the held window, so has_more has to be taken from the server. */

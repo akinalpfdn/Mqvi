@@ -26,7 +26,7 @@ vi.mock("../utils/pushDismiss", () => ({
   dismissReadNotifications: vi.fn(async () => {}),
 }));
 
-let e2eeStatus: "ready" | "error" | "uninitialized" = "ready";
+let e2eeStatus: E2EEInitStatus = "ready";
 vi.mock("./e2eeStore", () => ({
   useE2EEStore: { getState: () => ({ initStatus: e2eeStatus, localDeviceId: "dev-1" }) },
 }));
@@ -35,6 +35,7 @@ import { useDMStore } from "./dmStore";
 import { resetMarkReadTracking } from "./shared/markReadTracking";
 import { dismissReadNotifications } from "../utils/pushDismiss";
 import type { DMChannelWithUser, DMMessage } from "../types";
+import type { E2EEInitStatus } from "./e2eeStore";
 
 function msg(id: string, over: Partial<DMMessage> = {}): DMMessage {
   return {
@@ -82,13 +83,23 @@ describe("markDMReadUpTo — the claim must be provable", () => {
   // The old bug: with nothing loaded the client sent an empty id, which the server reads as
   // "mark the whole conversation read". An E2EE client that cannot decrypt loads nothing, so it
   // silently marked every DM it opened fully read, forever.
-  it("says nothing when E2EE never came up, even with messages held", () => {
-    e2eeStatus = "error";
+  it.each(["uninitialized", "initializing"] as const)("says nothing while E2EE is still coming up (%s)", (status) => {
+    e2eeStatus = status;
     hold([msg("m1")]);
 
     useDMStore.getState().markDMReadUpTo("c1");
 
     expect(markDMRead).not.toHaveBeenCalled();
+  });
+
+  // No device gets keys any more, so waiting for them would keep every badge up for good.
+  it.each(["noKeys", "error"] as const)("claims the newest readable message on a device without usable keys (%s)", (status) => {
+    e2eeStatus = status;
+    hold([msg("m1"), msg("m2", { encryption_version: 1, content: null })]);
+
+    useDMStore.getState().markDMReadUpTo("c1");
+
+    expect(markDMRead).toHaveBeenCalledWith("c1", "m1");
   });
 
   it("never claims a message that failed to decrypt", () => {

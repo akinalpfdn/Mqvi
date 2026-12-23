@@ -357,10 +357,6 @@ export async function handleSystemEvent(
     case "server_update": {
       const updatedServer = msg.d as Server;
       useServerStore.getState().handleServerUpdate(updatedServer);
-      // Trigger recovery password prompt if E2EE was just enabled
-      if (updatedServer.e2ee_enabled) {
-        useE2EEStore.getState().checkAndPromptRecovery();
-      }
       return true;
     }
     case "server_create":
@@ -443,11 +439,11 @@ export async function handleSystemEvent(
 
     // ─── E2EE ───
     case "prekey_low":
-      useE2EEStore.getState().handlePrekeyLow();
+      // Prekeys only serve new encrypted conversations, and there are none until MLS.
       return true;
     case "device_list_update":
     case "device_key_change":
-      useE2EEStore.getState().fetchDevices();
+      if (useE2EEStore.getState().localDeviceId) useE2EEStore.getState().fetchDevices();
       return true;
 
     // ─── Badges ───

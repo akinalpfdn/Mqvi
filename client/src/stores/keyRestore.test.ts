@@ -36,7 +36,7 @@ const row = (messageId: string, content = messageId) =>
   ({ messageId, content, channelId: "", dmChannelId: "d", timestamp: 1 });
 
 const keys = async () => ({
-  identity: [...(await storage.getIdentityKeyPair())!.privateKey],
+  identity: [...((await storage.getIdentityKeyPair())?.privateKey ?? [])],
   preKeys: (await storage.getAllPreKeys()).map(k => [k.id, ...k.privateKey]),
   senderKeys: (await storage.getAllSenderKeys()).map(k => [k.distributionId, k.iteration]),
 });
@@ -287,7 +287,8 @@ describe("a recovery restore", () => {
     const registered = api.registerDevice.mock.calls.map(([request]) => request.device_id);
     expect(registered).toContain(activeDevice());
     expect(await storage.getMetadata("deviceId")).toBe(activeDevice());
-    expect(api.removeDevice.mock.calls).toEqual([registered.filter(id => id !== activeDevice())]);
+    // The loser may be turned away before it registers; then there is nothing to withdraw.
+    expect(api.removeDevice.mock.calls.flat()).toEqual(registered.filter(id => id !== activeDevice()));
   });
 
   it.each(["signed out", "another account"])("should not be applied once its user is gone (%s)", async next => {
@@ -339,7 +340,7 @@ describe("signing in as another account", () => {
     await new Promise(resolve => setTimeout(resolve, 50));
     resume.release();
     await Promise.all([received, signedIn]);
-    expect((await storage.getRegistrationData())?.userId).toBe("other");
+    expect(await storage.hasLocalKeys()).toBe(false);
     expect(await sessions()).toEqual([]);
   });
 });

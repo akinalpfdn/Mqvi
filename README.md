@@ -47,9 +47,8 @@
 
 - ✅ **Voice and video, end-to-end encrypted on every call** — not a mode you switch on, and not only
   in DMs. Per-room SFrame keys, on hosted and self-hosted servers alike.
-- ✅ **End-to-end encrypted messaging, on the Signal protocol design** — X3DH and the Double
-  Ratchet for DMs, Sender Keys for channels, per-device identity keys, and password-based key
-  recovery so a new device is not a dead end. Opt-in per server or per DM.
+- 🔜 **End-to-end encrypted messaging** — the first version, on the Signal protocol design, is
+  switched off while it is replaced with MLS. New messages are not end-to-end encrypted today.
 - ✅ **Screen sharing that does not cost you frames** — on Windows a native Rust pipeline captures via
   Windows Graphics Capture and encodes on the GPU through Media Foundation, publishing straight to
   the SFU instead of making the browser do it.
@@ -89,9 +88,9 @@ Being precise about this is worth more than a slogan.
 **Never collected** — phone numbers, government ID, contact lists, advertising or behavioural
 profiles. Email is optional. No tracking, no analytics SDK, nothing sold or shared with anyone.
 
-**Held on mqvi.net** — your account, friend list, server memberships and messages. Turn encryption on
-for a server or a DM and the server stops being able to read those messages at all; it then
-*enforces* that, rather than trusting the client to.
+**Held on mqvi.net** — your account, friend list, server memberships and messages. Messages are not
+end-to-end encrypted at the moment, so the server can read them. Those sent earlier with encryption
+on stay encrypted, and the server still cannot.
 
 **Voice and video** need no asterisk. They are end-to-end encrypted on every call, on every server,
 whoever runs it.
@@ -153,7 +152,7 @@ Checked in August 2026. Where a competitor is better, the table says so.
 | Self-hostable | ✓ | ✗ | ✓ | ✓ |
 | Standing up your own server | one command | — | involved | Docker Compose |
 | Voice & video E2EE | ✓ every call | ✓ every call | ✓ (Element Call) | ✗ planned |
-| Message E2EE | ✓ opt-in | ✗ | ✓ on by default in DMs | ✗ planned |
+| Message E2EE | ✗ being replaced with MLS | ✗ | ✓ on by default in DMs | ✗ planned |
 | Phone or ID to sign up | never | often | never | never |
 | Federation | ✗ | ✗ | ✓ | ✗ |
 | Bots and third-party apps | ✗ planned | ✓ large ecosystem | ✓ | — |
@@ -167,7 +166,7 @@ else:
 - **No bot or app ecosystem.** Discord's is enormous and a decade old. mqvi has none at all.
 - **The encryption has not been independently audited.** The primitives come from `@noble/curves`,
   which Cure53 and Trail of Bits have audited — but this project's own X3DH, Double Ratchet and
-  Sender Key implementation has not been reviewed by anyone outside it. Discord's DAVE protocol was
+  Sender Key implementation, now switched off, was never reviewed by anyone outside it. Discord's DAVE protocol was
   audited by Trail of Bits; Matrix's vodozemac has been audited too. If your threat model is
   serious, that difference matters and you should know about it before trusting this.
 
@@ -184,7 +183,7 @@ platform, and always-on call encryption on a stack you can read end to end.
 | Desktop | Electron |
 | Mobile | Capacitor (iOS + Android) |
 | Voice/Video | LiveKit, self-hosted, with SFrame E2EE |
-| Messaging E2EE | Signal Protocol (X3DH + Double Ratchet), Sender Keys, `@noble/curves` |
+| Messaging E2EE | Switched off until MLS; older messages use Signal Protocol, Sender Keys, `@noble/curves` |
 | Native | Rust + Media Foundation + Windows Graphics Capture for GPU screen capture |
 | Auth | JWT access + refresh |
 

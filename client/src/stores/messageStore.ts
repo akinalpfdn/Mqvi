@@ -33,14 +33,15 @@ import {
   type PreparedSend,
   type SendAttempt,
 } from "./outboxStore";
-import { deliverMessage } from "./shared/messageDelivery";
+import { agreeToSendMode, deliverMessage } from "./shared/messageDelivery";
 import type { Message, MessageReference, ReactionGroup } from "../types";
 import { DEFAULT_MESSAGE_LIMIT } from "../utils/constants";
 import { forgetConversation } from "../cache/conversationCache";
-import { resyncLimit, withFlag } from "../utils/messageSync";
+import { isE2EESettled } from "./shared/e2eeStatus";
+import { keepReadText, resyncLimit, withFlag } from "../utils/messageSync";
 import {
   encryptFilesForE2EE,
-  encryptedEditPayload,
+  encryptedEditPayload, plaintextEditLosesFiles,
   fullerCopy,
   createTypingHandler,
   updateMessageInRecord,
@@ -223,6 +224,10 @@ function channelAttempt(nonce: string): SendAttempt {
   };
 }
 
+function deliverChannel(nonce: string): void {
+  void startDelivery(nonce, channelAttempt(nonce), () => useOutboxStore.getState().remove(nonce));
+}
+
 function referenceFor(messages: Message[] | undefined, replyToId: string | undefined): MessageReference | null {
   if (!replyToId) return null;
   const target = messages?.find((m) => m.id === replyToId);
@@ -304,7 +309,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       // fetch cover it once E2EE is up.
       const raw = data.messages ?? [];
       if (
-        useE2EEStore.getState().initStatus !== "ready" &&
+        !isE2EESettled(useE2EEStore.getState().initStatus) &&
         raw.some((m) => m.encryption_version === 1)
       ) {
         return;
@@ -316,8 +321,9 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       // folding this in would overwrite the freshly refilled content with what the old keys could
       // read — and marking the channel fetched would stop anything from correcting it.
       if (!read.pending() || generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
+      const previous = get().messagesByChannel[channelId] ?? [];
       const { messages, replaced, confirmed } = channelPages.latest(
-        read, get().messagesByChannel[channelId] ?? [], decrypted, data.has_more === false,
+        read, previous, keepReadText(previous, decrypted), data.has_more === false,
       );
 
       fetchedChannels.add(channelId);
@@ -486,12 +492,16 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       status: "sending",
       failure: null,
     });
-    get().retryPending(nonce);
+    deliverChannel(nonce);
     return true;
   },
 
   retryPending: (nonce) => {
-    startDelivery(nonce, channelAttempt(nonce), () => useOutboxStore.getState().remove(nonce));
+    const serverId = useOutboxStore.getState().find(nonce)?.serverId;
+    if (!serverId) return;
+    void agreeToSendMode(nonce, channelSendMode(serverId)).then((agreed) => {
+      if (agreed) deliverChannel(nonce);
+    });
   },
 
   discardPending: (nonce) => {
@@ -500,7 +510,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
   },
 
   retryFailedSends: () => {
-    for (const entry of autoRetryable("channel")) get().retryPending(entry.nonce);
+    for (const entry of autoRetryable("channel")) deliverChannel(entry.nonce);
   },
 
   editMessage: async (messageId, content, explicitServerId?) => {
@@ -568,7 +578,11 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       }
     }
 
-    // Plaintext fallback
+    const target = Object.values(get().messagesByChannel).flat().find((m) => m.id === messageId);
+    if (plaintextEditLosesFiles(target)) {
+      useToastStore.getState().addToast("error", i18n.t("chat:editEncryptedFiles"));
+      return false;
+    }
     const res = await messageApi.editMessage(serverId, messageId, content);
     return res.success;
   },

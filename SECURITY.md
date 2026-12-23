@@ -1,7 +1,7 @@
 # Security Policy
 
-mqvi handles private conversations, end-to-end encrypted messages, voice and video, and uploaded
-files. Security reports are taken seriously and are welcome.
+mqvi handles private conversations, voice and video, and uploaded files. Security reports are taken
+seriously and are welcome.
 
 ## Reporting a vulnerability
 
@@ -47,7 +47,8 @@ release notes so operators can judge urgency.
   handling and the admin surface
 - The clients (`client/`, `electron/`, mobile shells) — including anything that would let a
   malicious server or peer compromise a client
-- The end-to-end encryption implementation (`client/src/crypto/`) and the voice E2EE path
+- The end-to-end encryption implementation (`client/src/crypto/`), which still opens older encrypted
+  messages, and the voice E2EE path
 - The self-host installer and deployment scripts (`deploy/`)
 - Cross-tenant issues: reaching another server's, channel's or user's data
 
@@ -69,9 +70,9 @@ in the code is very much in scope.
 
 - **Voice E2EE keys come from the server.** The per-room SFrame passphrase is generated server-side
   and handed to participants. This protects media from the SFU operator, not from the mqvi server.
-  Messaging E2EE is different: those keys never leave the client.
-- **Messaging E2EE is opt-in** per server or per DM, and the server enforces the policy for
-  conversations that have it enabled.
+- **Messaging E2EE is switched off** until its replacement (MLS) ships. New messages are not
+  end-to-end encrypted, and the server refuses to turn it on. Messages encrypted earlier stay
+  encrypted; the server holds no key that opens them.
 - **Metadata is not encrypted.** Who talks to whom, when, and in which channel is visible to the
   server.
 - **Self-hosted servers are trusted by their members** for anything not covered by E2EE.

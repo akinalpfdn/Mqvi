@@ -47,9 +47,8 @@
 
 - ✅ **Ses ve video, her çağrıda uçtan uca şifreli** — açıp kapattığınız bir mod değil, ve sadece
   DM'lerde değil. Oda başına SFrame anahtarı, hem bizim sunucumuzda hem sizinkinde.
-- ✅ **Signal protokolü tasarımı üzerine kurulu mesaj şifrelemesi** — DM'lerde X3DH ve Double
-  Ratchet, kanallarda Sender Key, cihaz başına kimlik anahtarı, ve parolayla anahtar kurtarma
-  (yeni bir cihaz çıkmaz sokak olmasın diye). Sunucu ya da DM bazında isteğe bağlı.
+- 🔜 **Uçtan uca şifreli mesajlaşma** — Signal protokolü tasarımına dayanan ilk sürüm, yerine MLS
+  gelene kadar kapalı. Yeni mesajlar şu anda uçtan uca şifrelenmiyor.
 - ✅ **FPS'inize mal olmayan ekran paylaşımı** — Windows'ta yerel bir Rust hattı Windows Graphics
   Capture ile yakalayıp Media Foundation üzerinden GPU'da kodluyor ve doğrudan SFU'ya yayınlıyor;
   işi tarayıcıya yaptırmıyor.
@@ -88,9 +87,9 @@ Bu konuda net olmak, slogandan daha değerli.
 **Hiç toplanmayanlar** — telefon numarası, devlet kimliği, rehber, reklam veya davranış profili.
 E-posta isteğe bağlı. Takip yok, analytics SDK'sı yok, hiçbir şey satılmıyor veya paylaşılmıyor.
 
-**mqvi.net'te duranlar** — hesabınız, arkadaş listeniz, sunucu üyelikleriniz ve mesajlarınız. Bir
-sunucu ya da DM için şifrelemeyi açtığınızda sunucu o mesajları **okuyamaz hale geliyor** — ve bunu
-client'a güvenerek değil, kendisi zorlayarak yapıyor.
+**mqvi.net'te duranlar** — hesabınız, arkadaş listeniz, sunucu üyelikleriniz ve mesajlarınız.
+Mesajlar şu anda uçtan uca şifrelenmiyor, yani sunucu onları okuyabilir. Daha önce şifreleme açıkken
+gönderilenler şifreli kalıyor ve sunucu onları hâlâ okuyamıyor.
 
 **Ses ve video** için asterisk gerekmiyor: her çağrıda, her sunucuda, kim çalıştırırsa çalıştırsın
 uçtan uca şifreli.
@@ -152,7 +151,7 @@ Ağustos 2026'da kontrol edildi. Rakip daha iyiyse tablo bunu da yazıyor.
 | Self-host edilebilir | ✓ | ✗ | ✓ | ✓ |
 | Kendi sunucunu kurmak | tek komut | — | zahmetli | Docker Compose |
 | Ses ve video E2EE | ✓ her çağrıda | ✓ her çağrıda | ✓ (Element Call) | ✗ planlanan |
-| Mesaj E2EE | ✓ isteğe bağlı | ✗ | ✓ DM'lerde varsayılan | ✗ planlanan |
+| Mesaj E2EE | ✗ yerine MLS geliyor | ✗ | ✓ DM'lerde varsayılan | ✗ planlanan |
 | Kayıt için telefon/kimlik | asla | sıklıkla | asla | asla |
 | Federasyon | ✗ | ✗ | ✓ | ✗ |
 | Bot ve üçüncü parti uygulamalar | ✗ planlanan | ✓ devasa ekosistem | ✓ | — |
@@ -164,8 +163,8 @@ Son üç satır mqvi'nin kaybettikleri, ve başka bir şey seçmek için dürüs
   konuşmuyor, ve yol haritasında da yok.
 - **Bot veya uygulama ekosistemi yok.** Discord'unki devasa ve on yıllık. mqvi'de hiç yok.
 - **Şifreleme bağımsız denetimden geçmedi.** Primitifler `@noble/curves`'ten geliyor ve o kütüphaneyi
-  Cure53 ile Trail of Bits denetledi — ama bu projenin kendi X3DH, Double Ratchet ve Sender Key
-  implementasyonunu dışarıdan kimse incelemedi. Discord'un DAVE protokolünü Trail of Bits denetledi;
+  Cure53 ile Trail of Bits denetledi — ama bu projenin kendi, şu anda kapalı olan X3DH, Double Ratchet
+  ve Sender Key implementasyonunu dışarıdan kimse incelemedi. Discord'un DAVE protokolünü Trail of Bits denetledi;
   Matrix'in vodozemac'ı da denetlendi. Tehdit modeliniz ciddiyse bu fark önemlidir ve buna
   güvenmeden önce bilmeniz gerekir.
 
@@ -182,7 +181,7 @@ sona okuyabileceğiniz bir yığın üzerinde her zaman açık çağrı şifrele
 | Masaüstü | Electron |
 | Mobil | Capacitor (iOS + Android) |
 | Ses/Video | LiveKit, kendi barındırdığınız, SFrame E2EE ile |
-| Mesaj E2EE | Signal Protokolü (X3DH + Double Ratchet), Sender Key, `@noble/curves` |
+| Mesaj E2EE | MLS gelene kadar kapalı; eski mesajlar Signal Protokolü, Sender Key, `@noble/curves` kullanır |
 | Yerel kod | GPU ekran yakalama için Rust + Media Foundation + Windows Graphics Capture |
 | Kimlik | JWT access + refresh |
 

@@ -8,6 +8,6 @@ Aramayı aç (ya da **Ctrl/Cmd + F**'ye bas) ve aradığın şeyi yaz. Sonuçlar
 
 ![bir sorgu ve eşleşen sonuçlarla arama kutusu](assets/search-messages-1.png)
 
-## Gizliliğini nasıl korur
+## Eski şifreli mesajlar
 
-Normal sunucularda arama, hız için sunucuda çalışır. **Uçtan uca şifreli** sunucularda sunucu mesajlarını okuyamaz — bu yüzden arama, zaten aldığın mesajlara karşı **cihazında yerel olarak** çalışır. Her iki durumda da arama sorgun sana ait kalır.
+Arama sunucuda çalışır. Sunucu, uçtan uca şifrelemeyle gönderilmiş mesajları okuyamaz; bu yüzden onlar sonuçlarda çıkmaz.

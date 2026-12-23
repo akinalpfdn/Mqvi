@@ -97,7 +97,7 @@ Errors are wrapped with `%w` at every boundary and matched with `errors.Is`, nev
 the reason cannot be derived client-side. `pkg.CodeOf(err)` reads it back. Current codes:
 `upload_infected`, `upload_scan_unavailable`, `upload_too_large_scan`, `upload_too_large`,
 `password_too_short`, `password_contains_identity`, `password_too_long`, `password_breached`,
-`encryption_required`, `encryption_not_available`.
+`encryption_required`, `encryption_not_available`, `encryption_disabled`.
 
 Password breach can only be judged server-side, and the E2EE pair exists so the client can say *why*
 a send failed instead of showing a generic error.

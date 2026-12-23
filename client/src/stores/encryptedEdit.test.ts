@@ -6,9 +6,14 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { DMChannelWithUser, DMMessage, Message, User } from "../types";
 import type { EncryptedFileMeta } from "../crypto/fileEncryption";
 
-const messageApi = vi.hoisted(() => ({ editEncryptedMessage: vi.fn(async () => ({ success: true })) }));
+const messageApi = vi.hoisted(() => ({
+  editEncryptedMessage: vi.fn(async () => ({ success: true })), editMessage: vi.fn(async () => ({ success: true })),
+}));
 vi.mock("../api/messages", () => messageApi);
-const dmApi = vi.hoisted(() => ({ editEncryptedDMMessage: vi.fn(async () => ({ success: true, data: { edited_at: "2026-12-01T12:00:00Z" } })) }));
+const dmApi = vi.hoisted(() => ({
+  editDMMessage: vi.fn(async () => ({ success: true })),
+  editEncryptedDMMessage: vi.fn(async () => ({ success: true, data: { edited_at: "2026-12-01T12:00:00Z" } })),
+}));
 vi.mock("../api/dm", () => dmApi);
 
 const channelCrypto = vi.hoisted(() => ({
@@ -101,5 +106,35 @@ describe("encrypted DM edit", () => {
     expect(await useDMStore.getState().editMessage("m1", "text")).toBe(true);
 
     expect(encrypted(dmCrypto.encryptDMMessage)).toEqual({ content: "text", file_keys: undefined });
+  });
+});
+
+// The edit turns the row to plaintext and drops its ciphertext, which holds the only file keys.
+describe("editing an old encrypted message after encryption was switched off", () => {
+  const channelEdit = (m: object) => {
+    useMessageStore.setState({ messagesByChannel: { c1: [{ id: "m1", ...m } as unknown as Message] } });
+    return useMessageStore.getState().editMessage("m1", "new", "s1");
+  };
+  const dmEdit = (m: object) => {
+    useDMStore.setState({ messagesByChannel: { d1: [{ id: "m1", ...m } as unknown as DMMessage] } });
+    return useDMStore.getState().editMessage("m1", "new");
+  };
+  const paths = [["channel", channelEdit, messageApi.editMessage], ["DM", dmEdit, dmApi.editDMMessage]] as const;
+
+  beforeEach(() => {
+    useE2EEStore.setState({ initStatus: "noKeys", localDeviceId: null });
+    useServerStore.setState({ servers: [{ id: "s1", e2ee_enabled: false }] as never });
+    useDMStore.setState({ channels: [{ id: "d1", e2ee_enabled: false, other_user: { id: "bob" } } as DMChannelWithUser] });
+  });
+
+  it.each(paths)("should refuse a %s edit that would lose its files", async (_, edit, request) => {
+    expect(await edit({ encryption_version: 1, ...withFile, e2ee_file_keys: keys })).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith("error", "chat:editEncryptedFiles");
+  });
+
+  it.each(paths)("should let a %s edit without encrypted files through", async (_, edit) => {
+    expect(await edit({ encryption_version: 1, attachments: [] })).toBe(true);
+    expect(await edit({ encryption_version: 0, ...withFile })).toBe(true);
   });
 });

@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useSettingsStore } from "../../stores/settingsStore";
 import ConnectionsModal from "./ConnectionsModal";
 import { useAuthStore } from "../../stores/authStore";
+import { useE2EEStore } from "../../stores/e2eeStore";
 import { useActiveMembers } from "../../stores/memberStore";
 import { useSettingsBadgeStore } from "../../stores/settingsBadgeStore";
 import { hasPermission, Permissions } from "../../utils/permissions";
@@ -20,7 +21,7 @@ type NavItem = {
   labelKey: string;
 };
 
-/** User Settings — visible to everyone */
+/** User Settings — visible to everyone, except Encryption: only a device with keys has any */
 const USER_ITEMS: NavItem[] = [
   { id: "profile", labelKey: "profile" },
   { id: "appearance", labelKey: "appearance" },
@@ -70,6 +71,7 @@ function SettingsNav({ account, drawerOpen = false, onNavigate, standalone = fal
   const logout = useLogout();
   const user = useAuthStore((s) => s.user);
   const isMobile = useIsMobile();
+  const hasKeys = useE2EEStore((s) => s.initStatus === "ready");
   const [showConnections, setShowConnections] = useState(false);
 
   function handleSelect(tab: SettingsTab) {
@@ -122,7 +124,7 @@ function SettingsNav({ account, drawerOpen = false, onNavigate, standalone = fal
     <nav className={`settings-nav${drawerOpen ? " open" : ""}`}>
       {/* User Settings */}
       <h3 className="settings-nav-label">{t("userSettings")}</h3>
-      {USER_ITEMS.map((item) => {
+      {USER_ITEMS.filter((item) => item.id !== "encryption" || hasKeys).map((item) => {
         const showDot = item.id === "feedback" && hasNewMyFeedbackReply;
         return (
           <button

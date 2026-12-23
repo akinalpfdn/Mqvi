@@ -2,6 +2,11 @@
 
 Verified against `main` at 2026-08-27. Landed 2026-03-04 and hardened continuously since.
 
+**Message E2EE is switched off (2026-12-23) until MLS replaces it.** `services/encryption_policy.go`
+refuses to enable it, migration 116 cleared every flag, and `e2eeStore.initialize` only loads keys a
+device already has. `initStatus` is `noKeys` for everyone else: start-up over, nothing to decrypt with.
+Voice is untouched.
+
 ## Three separate systems — do not conflate them
 
 | What | Protocol | Where |

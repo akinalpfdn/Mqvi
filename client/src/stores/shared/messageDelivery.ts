@@ -3,6 +3,7 @@ import type { UploadOptions } from "../../api/client";
 import type { APIResponse, DMMessage, Message } from "../../types";
 import { useAuthStore } from "../authStore";
 import { useE2EEStore } from "../e2eeStore";
+import { useConfirmStore } from "../confirmStore";
 import { useToastStore } from "../toastStore";
 import {
   getPrepared, setPrepared, useOutboxStore,
@@ -11,7 +12,7 @@ import {
 import { channelPages, dmPages } from "./messagePages";
 import { encryptionFailureOutcome, sendFailureOutcome } from "./messageUtils";
 
-type SendMode = "plaintext" | "e2ee";
+export type SendMode = "plaintext" | "e2ee";
 
 type Delivery<T> = {
   mode: () => SendMode | { refusal: string };
@@ -20,6 +21,25 @@ type Delivery<T> = {
   persist?: (message: T, sealed: NonNullable<PreparedSend["encrypted"]>) => Promise<void>;
   confirm: (message: T) => void;
 };
+
+/**
+ * Asked only on the user's own retry: a message written as encrypted never leaves as plaintext
+ * without their word. True when the retry may go on.
+ */
+export async function agreeToSendMode(nonce: string, mode: SendMode | { refusal: string }): Promise<boolean> {
+  const entry = useOutboxStore.getState().find(nonce);
+  if (!entry) return false;
+  if (mode !== "plaintext" || entry.sendMode === "plaintext") return true;
+  const agreed = await useConfirmStore.getState().open({
+    message: i18n.t("chat:sendUnencryptedConfirm"),
+    confirmLabel: i18n.t("chat:sendUnencrypted"),
+  });
+  // While the question was open it may have been discarded, confirmed, or left to another account.
+  const now = useOutboxStore.getState().find(nonce);
+  if (!agreed || now?.status !== "failed" || now.ownerId !== useAuthStore.getState().user?.id) return false;
+  useOutboxStore.getState().sendAsPlaintext(nonce);
+  return true;
+}
 
 /** The queue owns the original policy. Neither a retry nor an async preparation can change it. */
 export async function deliverMessage<T extends DMMessage | Message>(

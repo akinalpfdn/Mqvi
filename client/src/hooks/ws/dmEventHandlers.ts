@@ -87,10 +87,6 @@ function applyDMEvent(msg: WSMessage): boolean {
     case "dm_channel_update": {
       const dmChannel = msg.d as DMChannelWithUser;
       useDMStore.getState().handleDMChannelUpdate(dmChannel);
-      // Trigger recovery password prompt if E2EE was just enabled
-      if (dmChannel.e2ee_enabled) {
-        useE2EEStore.getState().checkAndPromptRecovery();
-      }
       return true;
     }
 

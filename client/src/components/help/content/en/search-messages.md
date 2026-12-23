@@ -8,6 +8,6 @@ Open search (or press **Ctrl/Cmd + F**) and type what you're looking for. Result
 
 ![the search box with a query and matching results](assets/search-messages-1.png)
 
-## How it stays private
+## Older encrypted messages
 
-On normal servers, search runs on the server for speed. On **end-to-end encrypted** servers, the server can't read your messages — so search runs **locally on your device** against messages you've already received. Either way, your search query stays yours.
+Search runs on the server. It can't read messages that were sent with end-to-end encryption, so those don't appear in the results.

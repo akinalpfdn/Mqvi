@@ -140,6 +140,10 @@ that server so leaving, rejoining or reconnecting does not shed it.
 
 ## End-to-end encryption
 
+**Message encryption is switched off until MLS replaces it.** The server refuses to enable it, clients
+create no keys, and a device that already holds keys still reads the older encrypted messages. The DM
+and channel parts below describe that older data; voice is a separate path.
+
 Three separate systems, deliberately:
 
 - **DMs** — X3DH + Double Ratchet, per-device sessions

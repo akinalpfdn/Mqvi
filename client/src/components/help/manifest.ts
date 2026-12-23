@@ -107,7 +107,6 @@ export const HELP_CATEGORIES: HelpCategory[] = [
     articles: [
       { slug: "encryption-overview", titleKey: "art_encryption-overview" },
       { slug: "devices-keys", titleKey: "art_devices-keys" },
-      { slug: "recovery", titleKey: "art_recovery" },
     ],
   },
   {

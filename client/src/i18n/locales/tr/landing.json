@@ -28,7 +28,7 @@
   "sc3_title": "Full HD ekran paylaşımı",
   "sc3_desc": "1080p 30fps ile sistem sesi dahil yayın yap. Oynadığın şeyi göster, proje sun veya birlikte bir şeyler izle.",
   "sc4_title": "Özel sohbetler",
-  "sc4_desc": "Sadece seninle karşındaki arasında kalan DM'ler. İstediğinde uçtan uca şifreli, her zaman anlık.",
+  "sc4_desc": "Bir arkadaşınla ya da küçük bir grupla DM'ler. Dosya paylaş, geçmişte ara, hangi cihazda olursan ol kaldığın yerden devam et.",
 
   "feat_label": "Özellikler",
   "feat_t1": "İhtiyacın olan her şey.",
@@ -39,8 +39,8 @@
   "f1_desc": "Kristal netliğinde ses ve görüntülü görüşmeler. Topluluk kanallarına katıl veya özel sohbet başlat. LiveKit altyapısıyla.",
   "f2_title": "Ekran Paylaşımı",
   "f2_desc": "Sesli kanallarda ekranını paylaş. Sunumlar, birlikte kodlama veya içerik izleme için ideal.",
-  "f3_title": "Uçtan Uca Şifreleme",
-  "f3_desc": "Özel sohbette uçtan uca şifrelemeyi açtığında o sohbette gönderdiğin mesajlar ve dosyalar korunur.",
+  "f3_title": "Reklam Yok, Takip Yok",
+  "f3_desc": "Reklam ve analiz aracı yok. Verilerin pazarlama için satılmaz veya paylaşılmaz.",
   "f4_title": "Kayıt Derdi Yok",
   "f4_desc": "E-posta, telefon veya kimlik doğrulama gerekmiyor. Kullanıcı adı seç ve başla.",
   "f5_title": "Roller & İzinler",
@@ -59,7 +59,6 @@
   "comp_desc": "Alternatiflerle yan yana.",
   "comp_others": "Diğerleri",
   "cr1": "Kimlik doğrulama gerektirmez",
-  "cr2": "Uçtan uca şifreleme",
   "cr3": "Self-hosting desteği",
   "cr4": "Açık kaynak",
   "cr5": "Sesli & görüntülü kanallar",
@@ -125,7 +124,7 @@
   "faq_a2": "Gizliliğe öncelik veren açık kaynaklı bir iletişim platformu. Mesajlaşma, sesli ve görüntülü aramalar, ekran paylaşımı — hepsi tek yerde.",
 
   "faq_q3": "Verilerim güvende mi?",
-  "faq_a3": "Özel sohbetlerde mesajlar ve dosyalar için uçtan uca şifrelemeyi açabilirsin. Sesli ve görüntülü görüşmeler LiveKit üzerinden iletilir ve uçtan uca şifrelenmez. Mqvi analiz veya takip araçları kullanmaz. Kaynak kodunu herkes inceleyebilir.",
+  "faq_a3": "Mqvi analiz veya takip araçları kullanmaz. Kaynak kodunu herkes inceleyebilir. Mesajlar ve görüşmeler şifreli bağlantı üzerinden iletilir ama uçtan uca şifrelenmez. Mesajların kendi donanımında dursun istersen kendi sunucunu kurabilirsin.",
 
   "faq_q4": "Hangi platformlarda çalışıyor?",
   "faq_a4": "Web, Windows, macOS ve Linux. Mobil uygulamalar şu anda geliştirme aşamasında.",

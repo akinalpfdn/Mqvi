@@ -157,6 +157,10 @@ func (s *dmService) ToggleE2EE(ctx context.Context, userID, channelID string, en
 		return nil, err
 	}
 
+	if err := rejectEnablingEncryption(enabled); err != nil {
+		return nil, err
+	}
+
 	if err := s.dmRepo.SetE2EEEnabled(ctx, channelID, enabled); err != nil {
 		return nil, fmt.Errorf("failed to toggle DM E2EE: %w", err)
 	}

@@ -17,7 +17,3 @@ Göndermeden önce bir önizleme görürsün, böylece onaylayabilir ya da kald�
 Kanaldan çıkmadan **görüntüleyiciyi** açmak için bir dosya ekine tıkla. **Görseller, video, ses, PDF'ler ve Office belgeleri** (Word, Excel) ile başa çıkar ve görseller için yakınlaştırma sunar. Görüntüleyiciden bir **görseli** doğrudan panona **kopyalayabilir** ya da dosyayı indirebilirsin.
 
 ![kopyala/indir eylemleriyle bir görseli gösteren dosya görüntüleyici katmanı](assets/attachments-2.png)
-
-## Şifreli sunucularda
-
-Uçtan uca şifrelemenin açık olduğu yerlerde, dosya ekleri **cihazından ayrılmadan önce şifrelenir** ve yalnızca kanaldaki kişiler için çözülür. Kendiliğinden çalışır — ayrıntılar için **Gizlilik & Şifreleme**'ye bak.

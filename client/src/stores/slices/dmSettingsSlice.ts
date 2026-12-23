@@ -4,6 +4,7 @@ import * as dmApi from "../../api/dm";
 import { useToastStore } from "../toastStore";
 import { useE2EEStore } from "../e2eeStore";
 import { sortChannelsByActivity } from "../shared/dmSort";
+import { isE2EESettled } from "../shared/e2eeStatus";
 import { dismissNotificationsFor, dismissReadNotifications } from "../../utils/pushDismiss";
 import { dmMarkRead } from "../shared/markReadTracking";
 import type { DMStore } from "../dmStore";
@@ -292,9 +293,9 @@ export const createDMSettingsSlice: StateCreator<
   },
 
   markDMReadUpTo: (channelId) => {
-    // A client that decrypted nothing has read nothing. Saying otherwise here clears the badge
-    // on every device and retracts the push from the phone that could still have shown it.
-    if (useE2EEStore.getState().initStatus !== "ready") return;
+    // While the keys may still be loading nothing encrypted has been read. Saying otherwise clears
+    // the badge on every device and retracts the push from the phone that could still have shown it.
+    if (!isE2EESettled(useE2EEStore.getState().initStatus)) return;
 
     const watermark = readableWatermark(get().messagesByChannel[channelId]);
     if (!watermark) return;

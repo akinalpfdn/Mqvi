@@ -24,7 +24,8 @@ import {
 } from "../crypto/dmEncryption";
 import { encodePayload } from "../crypto/e2eePayload";
 import { forgetConversation } from "../cache/conversationCache";
-import { keepClientNonces, resyncLimit, withFlag } from "../utils/messageSync";
+import { isE2EESettled } from "./shared/e2eeStatus";
+import { keepClientNonces, keepReadText, resyncLimit, withFlag } from "../utils/messageSync";
 import { randomId } from "../utils/randomId";
 import { reportDMDelivered, reportDMsDeliveredLatest } from "./shared/dmDeliveryReports";
 import {
@@ -36,10 +37,10 @@ import {
   type PreparedSend,
   type SendAttempt,
 } from "./outboxStore";
-import { deliverMessage } from "./shared/messageDelivery";
+import { agreeToSendMode, deliverMessage } from "./shared/messageDelivery";
 import {
   encryptFilesForE2EE,
-  encryptedEditPayload,
+  encryptedEditPayload, plaintextEditLosesFiles,
 } from "./shared/messageUtils";
 import {
   createDMSettingsSlice,
@@ -253,6 +254,13 @@ async function prepareDMSend(
   };
 }
 
+/** A cached "off" is not an answer while the list is still being confirmed. */
+function confirmedSendMode(channelId: string) {
+  const { channels, policyPending } = useDMStore.getState();
+  const channel = channels.find((ch) => ch.id === channelId);
+  return policyPending && !channel?.e2ee_enabled ? { refusal: "chat:encryptionStateUnknown" } : dmSendMode(channel);
+}
+
 function dmAttempt(nonce: string): SendAttempt {
   return async (ctx) => {
     const entry = useOutboxStore.getState().find(nonce);
@@ -264,8 +272,7 @@ function dmAttempt(nonce: string): SendAttempt {
     const reply = entry.replyToId ?? undefined;
     const channel = () => useDMStore.getState().channels.find((ch) => ch.id === channelId);
     return deliverMessage<DMMessage>(entry, ctx, {
-      mode: () => useDMStore.getState().policyPending && !channel()?.e2ee_enabled
-        ? { refusal: "chat:encryptionStateUnknown" } : dmSendMode(channel()),
+      mode: () => confirmedSendMode(channelId),
       prepare: (mode) => prepareDMSend(mode, channel()?.other_user.id ?? "", content, files, ctx.signal),
       send: ({ encrypted, thumbs }, upload) => encrypted
         ? dmApi.sendEncryptedDMMessage(channelId, encrypted.ciphertext, encrypted.deviceId, encrypted.metadata,
@@ -403,15 +410,16 @@ async function loadLatestDM(channelId: string, superseded: AbortSignal): Promise
     // Never replace readable history with placeholders. On the first page
     // show plaintext now and let refillAfterKeysReady fill encrypted rows.
     const raw = data.messages ?? [];
-    if (get().messagesByChannel[channelId]?.length && useE2EEStore.getState().initStatus !== "ready" &&
+    if (get().messagesByChannel[channelId]?.length && !isE2EESettled(useE2EEStore.getState().initStatus) &&
         raw.some(m => m.encryption_version === 1)) return;
 
-    const decrypted = await decryptHistory(channelId, raw, current, read);
-    if (!decrypted || !current()) return;
+    const opened = await decryptHistory(channelId, raw, current, read);
+    if (!opened || !current()) return;
     // A live tail can overlap a full page even when a gap separates
     // it from the previous window. Only keep scrollback if we already
     // held the page's oldest row. Otherwise page back from that row.
     const previous = get().messagesByChannel[channelId] ?? [];
+    const decrypted = keepReadText(previous, opened);
     const gap = data.has_more && decrypted.length > 0 && !previous.some(m => m.id === decrypted[0].id);
     const { messages, replaced, confirmed } = dmPages.latest(
       read, gap ? [] : previous, gap ? keepClientNonces(previous, decrypted) : decrypted, data.has_more === false,
@@ -680,7 +688,11 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   },
 
   retryPending: (nonce) => {
-    void deliverDM(nonce);
+    const channelId = useOutboxStore.getState().find(nonce)?.conversationId;
+    if (!channelId) return;
+    void agreeToSendMode(nonce, confirmedSendMode(channelId)).then((agreed) => {
+      if (agreed) void deliverDM(nonce);
+    });
   },
 
   discardPending: (nonce) => {
@@ -688,7 +700,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   },
 
   retryFailedSends: () => {
-    for (const entry of autoRetryable("dm")) get().retryPending(entry.nonce);
+    for (const entry of autoRetryable("dm")) void deliverDM(entry.nonce);
   },
 
   editMessage: async (messageId, content) => {
@@ -771,6 +783,10 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       }
     }
 
+    if (plaintextEditLosesFiles(held)) {
+      useToastStore.getState().addToast("error", i18n.t("chat:editEncryptedFiles"));
+      return false;
+    }
     const res = await dmApi.editDMMessage(messageId, content);
     return res.success;
   },
@@ -843,9 +859,6 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
     if (!res) return false;
     if (current && res.success && res.data) {
       get().handleDMChannelUpdate({ id: channelId, e2ee_enabled: enabled });
-      if (enabled) {
-        useE2EEStore.getState().checkAndPromptRecovery();
-      }
     }
     return res.success;
   },

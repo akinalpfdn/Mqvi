@@ -4917,18 +4917,6 @@ dialog.desktop-update {
 .e2ee-setup-hint { font-size:13px;color:var(--yellow);background:var(--yellow-s);padding:10px 14px;border-radius:8px;line-height:1.5;margin-bottom:20px;border-left:3px solid var(--yellow); }
 .e2ee-setup-fields { display:flex;flex-direction:column;gap:12px;margin-bottom:4px; }
 
-/* ─── EncryptionSettings — status badge ─── */
-.e2ee-status-badge-wrap { margin:12px 0 8px; }
-.e2ee-status-badge { display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:20px;font-size:13px;font-weight:600; }
-.e2ee-status-badge::before { content:"";width:8px;height:8px;border-radius:50%; }
-.e2ee-status-badge.active { background:var(--green-s);color:var(--green); }
-.e2ee-status-badge.active::before { background:var(--green); }
-.e2ee-status-badge.inactive { background:var(--red-s);color:var(--red); }
-.e2ee-status-badge.inactive::before { background:var(--red); }
-
-/* ─── EncryptionSettings — setup warning ─── */
-.e2ee-setup-warning { font-size:13px;color:var(--yellow);background:rgba(250,176,5,0.08);padding:8px 12px;border-radius:6px;margin:8px 0;line-height:1.4; }
-
 /* ─── EncryptionSettings — key fingerprint ─── */
 .e2ee-fingerprint-wrap { margin:10px 0; }
 .e2ee-fingerprint { display:inline-block;font-family:var(--f-mono);font-size:14px;color:var(--t0);background:var(--bg-0);padding:10px 16px;border-radius:8px;letter-spacing:.08em;cursor:pointer;transition:background .15s;user-select:all; }

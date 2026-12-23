@@ -376,6 +376,11 @@ func (s *serverService) UpdateServer(ctx context.Context, serverID string, req *
 	if err := req.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %v", pkg.ErrBadRequest, err)
 	}
+	if req.E2EEEnabled != nil {
+		if err := rejectEnablingEncryption(*req.E2EEEnabled); err != nil {
+			return nil, err
+		}
+	}
 
 	server, err := s.serverRepo.GetByID(ctx, serverID)
 	if err != nil {

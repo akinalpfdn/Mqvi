@@ -162,6 +162,13 @@ export function encryptedEditPayload(
   return encodePayload(content, keys);
 }
 
+/** A plaintext edit drops the row's ciphertext, and with it the only keys to its files. */
+export function plaintextEditLosesFiles(
+  held: { encryption_version?: number; attachments?: unknown[] } | undefined
+): boolean {
+  return held?.encryption_version === 1 && (held.attachments?.length ?? 0) > 0;
+}
+
 // ─── Outbox Outcomes ───
 
 /**
