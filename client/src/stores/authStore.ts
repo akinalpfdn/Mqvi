@@ -28,8 +28,9 @@ import { useVoiceStore } from "./voiceStore";
 import { endP2PCallForLogout } from "./shared/p2pCallControl";
 import { useSettingsStore } from "./settingsStore";
 import { useSessionStore } from "./sessionStore";
-import { unregisterCurrentPushToken, clearCachedPushToken, reassertPushTokens } from "../utils/pushToken";
+import { clearCachedPushToken, reassertPushTokens } from "../utils/pushToken";
 import { resetMarkReadTracking } from "./shared/markReadTracking";
+import { flushServerLogouts, queueServerLogout } from "./shared/pendingLogouts";
 import { resetOutbox } from "./outboxStore";
 import { retryPendingWipe, suspendConversationCache, wipeConversationCache } from "../cache/cacheSession";
 import type { User, UserStatus } from "../types";
@@ -56,31 +57,49 @@ function rememberSignIn(): void {
   localStorage.setItem(SIGNED_IN_BEFORE_KEY, "1");
 }
 
-/**
- * A refresh token whose logout could not reach the server. Kept until it can, so the server-side
- * session (and the device's push registration with it) does not outlive a sign-out made offline.
- */
-const PENDING_LOGOUT_KEY = "mqvi_pending_logout";
-
-/** The server is part of the record: switching servers must not hand one server's token to another. */
-type PendingLogout = { server: string; token: string };
-
-function readPendingLogout(): PendingLogout | null {
+/** One failing step must not keep the rest of a sign-out from happening. */
+function attempt(step: string, run: () => void): void {
   try {
-    const parsed = JSON.parse(localStorage.getItem(PENDING_LOGOUT_KEY) ?? "null") as PendingLogout | null;
-    return parsed && typeof parsed.server === "string" && typeof parsed.token === "string" ? parsed : null;
-  } catch {
-    return null;
+    run();
+  } catch (err) {
+    console.error(`[authStore] sign-out: ${step} failed`, err);
   }
 }
 
-async function flushPendingLogout(): Promise<void> {
-  const pending = readPendingLogout();
-  if (!pending || pending.server !== SERVER_URL) return;
-  const res = await authApi.logout(pending.token);
-  if (res.success || !isTransientStatus(res.httpStatus)) {
-    localStorage.removeItem(PENDING_LOGOUT_KEY);
-  }
+/** A call's screen goes with the session, and nothing else would stop the microphone it holds. */
+function leaveCalls(): void {
+  attempt("call teardown", endP2PCallForLogout);
+  attempt("voice teardown", () => {
+    const voice = useVoiceStore.getState();
+    if (!voice.currentVoiceChannelId) return;
+    if (voice._onLeaveCallback) voice._onLeaveCallback();
+    else voice.leaveVoiceChannel();
+  });
+}
+
+/** The device's side of every sign-out. The SPA does not reload, so what stays reaches the next account. */
+function dropSession(): void {
+  clearTokens();
+  resetMarkReadTracking();
+  // An unsent message left queued would go out under the next account.
+  attempt("outbox reset", resetOutbox);
+  // Not awaited: it never throws, and a wipe that fails is redone at the next launch.
+  void wipeConversationCache();
+}
+
+function resetAccountStores(): void {
+  // IndexedDB keys are preserved.
+  useE2EEStore.getState().reset().catch((err) => {
+    console.error("[authStore] sign-out: e2ee reset failed", err);
+  });
+  attempt("guide reset", () => {
+    useGuideStore.getState().reset();
+    closeGuideSurfaces();
+  });
+  attempt("settings reset", () => {
+    useSettingsStore.getState().closeSettings();
+    useSessionStore.getState().reset();
+  });
 }
 
 /** One boot attempt at a time: the retry timer, the online event and the button can all fire it. */
@@ -143,6 +162,7 @@ type AuthState = {
   restoreAccount: () => Promise<boolean>;
   /** Dismiss the account-deleted recovery prompt without restoring. */
   cancelAccountDeleted: () => void;
+  /** Signs out of the app at once; the server is told as soon as it can be reached. */
   logout: () => Promise<void>;
   /**
    * Force-logout triggered when the refresh token is rejected server-side (401/403).
@@ -153,7 +173,7 @@ type AuthState = {
   initialize: (restore?: () => Promise<boolean>) => Promise<void>;
   /**
    * Sign out while the server is unreachable: local state goes now, the server-side logout is
-   * queued and sent on the next successful contact.
+   * queued and sent once it can be reached.
    */
   abandonSession: () => void;
   clearError: () => void;
@@ -232,7 +252,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({ user: res.data.user, isSessionConfirmed: true, isLoading: false });
       // Fetch server-side preferences and apply to stores
       usePreferencesStore.getState().fetchAndApply();
-      void flushPendingLogout();
+      void flushServerLogouts();
       return true;
     }
 
@@ -290,110 +310,38 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
-    // CallKit may already have answered without a page. Revoke before the first await.
-    const unregistered = unregisterCurrentPushToken().catch(() => {
-      console.error("[authStore] push cleanup failed");
-    });
-    // End any call: its screen goes with the session, and nothing else would stop the
-    // microphone it holds. Isolated so a failing teardown cannot stop the logout itself.
-    try {
-      endP2PCallForLogout();
-    } catch (err) {
-      console.error("[authStore] logout: call teardown failed", err);
-    }
-
-    // Leave voice channel first
-    const voiceState = useVoiceStore.getState();
-    if (voiceState.currentVoiceChannelId) {
-      if (voiceState._onLeaveCallback) {
-        voiceState._onLeaveCallback();
-      } else {
-        voiceState.leaveVoiceChannel();
-      }
-    }
-
-    // Reset E2EE state (IndexedDB keys preserved)
-    await useE2EEStore.getState().reset();
-    usePreferencesStore.getState().reset();
-    useGuideStore.getState().reset();
-    closeGuideSurfaces();
-    // The SPA does not reload between logout and login: without this the next user inherits
-    // this one's mark-read dedupe state and their DM badges never clear.
-    resetMarkReadTracking();
-    // Before the token goes: an unsent message left queued would go out under the next account.
-    resetOutbox();
-    // Decrypted messages on the device go with the session. Not awaited: it never throws, and a
-    // wipe that fails is redone at the next launch.
-    void wipeConversationCache();
-
-    await unregistered;
-
     const refreshToken = getRefreshToken();
-    if (refreshToken) {
-      await authApi.logout(refreshToken);
-    }
-    clearTokens();
-    // Close settings modal if open (SPA doesn't reload between logout → login)
-    useSettingsStore.getState().closeSettings();
-    useSessionStore.getState().reset();
+    // First: CallKit may already have answered without a page.
+    attempt("push cleanup", clearCachedPushToken);
+    // Both still speak for the session, so they start before its tokens go.
+    leaveCalls();
+    let lastSave: Promise<void> | undefined;
+    attempt("preferences flush", () => {
+      lastSave = usePreferencesStore.getState().reset();
+    });
+
+    // The screen goes before the server is asked: while the app stayed open for the answer, a
+    // message could still be sent, and was lost with the session.
+    dropSession();
+    if (refreshToken) attempt("queueing the server logout", () => queueServerLogout(refreshToken));
+    // Ending the session refuses its access token, so the last settings go first.
+    void Promise.resolve(lastSave).then(flushServerLogouts);
     set({ user: null });
+    resetAccountStores();
   },
 
   forceLogout: async () => {
-    // The refresh token was rejected (401/403): the session is dead server-side and the
-    // API layer already cleared the tokens. Do LOCAL teardown only — no server logout or
-    // push-token unregister, both of which need a valid token. Idempotent: a no-op once
-    // logged out, so parallel 401s that each trigger this can't double-tear-down.
+    // The refresh token was rejected (401/403): the session is dead server-side, so nothing is sent.
+    // A no-op once logged out, so parallel 401s that each trigger this can't double-tear-down.
     if (get().user === null) return;
 
-    // Guaranteed teardown FIRST. Routing is reactive to `user`, so clearing it + the tokens
-    // here routes to login unconditionally. If this ran last, a throwing best-effort step
-    // below (e.g. a voice/WebRTC teardown) would abandon it and revive the F5 zombie
-    // (logged-in UI, every request 401) — failure-path audit: never leave the critical
-    // state unwritten behind a fallible step.
-    clearTokens(); // idempotent — the refresh flow already cleared them
+    // Routing follows `user`, so the critical state is written before any step that can fail (F5).
+    dropSession();
     set({ user: null });
-    resetMarkReadTracking(); // cannot throw; belongs with the guaranteed teardown
-    resetOutbox(); // same: an unsent message must not survive into the next account's session
-    void wipeConversationCache(); // never throws; a failed wipe is redone at the next launch
-
-    try {
-      clearCachedPushToken();
-    } catch {
-      console.error("[authStore] local push cleanup failed");
-    }
-    // Best-effort local cleanup, each isolated so one failure can't skip the rest.
-    try {
-      endP2PCallForLogout();
-    } catch (err) {
-      console.error("[authStore] forceLogout: call teardown failed", err);
-    }
-    try {
-      const voiceState = useVoiceStore.getState();
-      if (voiceState.currentVoiceChannelId) {
-        if (voiceState._onLeaveCallback) {
-          voiceState._onLeaveCallback();
-        } else {
-          voiceState.leaveVoiceChannel();
-        }
-      }
-    } catch (err) {
-      console.error("[authStore] forceLogout: voice teardown failed", err);
-    }
-    try {
-      await useE2EEStore.getState().reset();
-    } catch (err) {
-      console.error("[authStore] forceLogout: e2ee reset failed", err);
-    }
-    try {
-      usePreferencesStore.getState().reset();
-      useGuideStore.getState().reset();
-      closeGuideSurfaces();
-      useSettingsStore.getState().closeSettings();
-      useSessionStore.getState().reset();
-    } catch (err) {
-      console.error("[authStore] forceLogout: cleanup failed", err);
-    }
+    attempt("push cleanup", clearCachedPushToken);
+    leaveCalls();
+    attempt("preferences reset", () => void usePreferencesStore.getState().reset());
+    resetAccountStores();
   },
 
   /**
@@ -406,7 +354,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     initializeInFlight = (async () => {
       armAuthRejection();
 
-      void flushPendingLogout();
+      void flushServerLogouts();
       // Before anything can read the cache: a wipe an earlier sign-out could not finish.
       await retryPendingWipe();
 
@@ -488,15 +436,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   abandonSession: () => {
     const refreshToken = getRefreshToken();
-    if (refreshToken) {
-      const pending: PendingLogout = { server: SERVER_URL, token: refreshToken };
-      localStorage.setItem(PENDING_LOGOUT_KEY, JSON.stringify(pending));
-    }
-    clearTokens();
-    clearCachedPushToken();
-    resetOutbox();
-    void wipeConversationCache();
+    dropSession();
+    if (refreshToken) attempt("queueing the server logout", () => queueServerLogout(refreshToken));
+    attempt("push cleanup", clearCachedPushToken);
     set({ user: null, isServerUnreachable: false });
+    void flushServerLogouts();
   },
 
   clearError: () => set({ error: null }),

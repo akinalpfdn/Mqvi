@@ -14,7 +14,7 @@ const EMOJI = ["👍", "🎉"];
 
 type Row = { id: string; user_id: string; created_at: string; content: string | null; edited_at: string | null; reactions: unknown; is_pinned?: boolean };
 /** The person who holds a device; on the last one two people take turns. */
-type Holder = { device: Device; people: string[]; turn: number; leaving?: App };
+type Holder = { device: Device; people: string[]; turn: number };
 type Send = { app: App; device: Device; content: string; userId: string; at: number };
 
 export class Story {
@@ -111,7 +111,7 @@ export class Story {
   /** A person on a device that is awake; what they see decides what they can touch. */
   private useDevice(holder: Holder) {
     const { app, name } = holder.device;
-    if (!app || app.frozen || holder.leaving === app) return;
+    if (!app || app.frozen) return;
     const me = app.signedInAs;
     if (!me) return this.signIn(holder);
     const on = this.onScreen(app);
@@ -302,14 +302,15 @@ export class Story {
 
   private signOut(holder: Holder) {
     const { app, name } = holder.device;
-    if (!app?.signedInAs || holder.leaving === app) return;
+    if (!app?.signedInAs) return;
     this.log(`${app.signedInAs} signs out on ${name}`);
     for (const { content, device } of this.sends) if (device === holder.device) this.givenUp.add(content);
     holder.turn++;
-    holder.leaving = app;
     void app.do(async ({ useAuthStore }) => {
-      await useAuthStore.getState().logout();
-      holder.leaving = undefined;
+      const done = useAuthStore.getState().logout();
+      // Nobody can send anything into a session that is ending.
+      if (app.signedInAs) this.problems.push(`${name} stays open while it signs out`);
+      await done;
       this.checkLeftNothing(holder.device, app);
     });
   }

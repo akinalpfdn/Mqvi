@@ -1,5 +1,5 @@
 /**
- * Push notifications API — register/unregister this device's FCM token.
+ * Push notifications API — registers this device's push tokens.
  */
 
 import { apiClient } from "./client";
@@ -18,12 +18,5 @@ export function registerPushToken(req: {
     canRetry,
     body: { ...req, device_id: getDeviceId(), group_dms: req.token_type !== "apns_voip",
       group_calls: req.platform === "android" || req.token_type === "apns_voip" },
-  });
-}
-
-export function unregisterPushToken(token: string) {
-  return apiClient<null>("/push/tokens", {
-    method: "DELETE",
-    body: { token },
   });
 }

@@ -198,6 +198,8 @@ type RequestOptions = {
   signal?: AbortSignal;
   canRetry?: () => boolean;
   callAdmission?: boolean;
+  /** For what a sign-out itself still sends: not aborted when the session ends. */
+  outlivesSession?: boolean;
 };
 
 /**
@@ -266,8 +268,8 @@ function withStatus<T>(result: XhrResult<T>): APIResponse<T> {
 /**
  * Aborted when the signed-in session ends. The app does not reload between accounts, so a request
  * the previous account started and that answers after sign-out would write that account's data
- * into the stores the next one reads. Every request is tied to it; an aborted one comes back
- * failed, which callers already treat as "nothing to apply".
+ * into the stores the next one reads. Every request is tied to it unless it says `outlivesSession`;
+ * an aborted one comes back failed, which callers already treat as "nothing to apply".
  */
 let sessionController = new AbortController();
 
@@ -310,10 +312,7 @@ function isTransientStatus(status: number | undefined): boolean {
  */
 async function sendFetch<T>(
   endpoint: string,
-  method: string,
-  body: RequestOptions["body"],
-  extraHeaders: Record<string, string> | undefined,
-  signal: AbortSignal | undefined,
+  { method = "GET", body, headers: extraHeaders, signal, outlivesSession }: RequestOptions,
   token: string | null
 ): Promise<XhrResult<T>> {
   const headers: Record<string, string> = { ...clientHeaders(), ...extraHeaders };
@@ -334,7 +333,7 @@ async function sendFetch<T>(
   }
   if (body) fetchOptions.body = body instanceof FormData ? body : JSON.stringify(body);
 
-  const joined = joinSession(signal);
+  const joined = outlivesSession ? { signal, release: () => {} } : joinSession(signal);
   fetchOptions.signal = joined.signal;
   try {
     let res: Response;
@@ -367,9 +366,9 @@ export async function apiClient<T>(
   endpoint: string,
   options: RequestOptions = {}
 ): Promise<APIResponse<T>> {
-  const { method = "GET", body, headers: extraHeaders, signal } = options;
+  const { method = "GET", signal } = options;
   return withTokenRefresh<T>(
-    (token) => sendFetch<T>(endpoint, method, body, extraHeaders, signal, token),
+    (token) => sendFetch<T>(endpoint, options, token),
     options.canRetry,
     options.callAdmission && method === "GET" ? signal : undefined,
   );
