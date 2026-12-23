@@ -27,6 +27,16 @@ export function keepClientNonce<T extends { client_nonce?: string }>(held: T, ne
   return held.client_nonce && !next.client_nonce ? { ...next, client_nonce: held.client_nonce } : next;
 }
 
+/** The page's own rows, under the nonces their held copies were sent with. */
+export function keepClientNonces<T extends { id: string; client_nonce?: string }>(held: T[], page: T[]): T[] {
+  const sent = new Map(held.filter((m) => m.client_nonce).map((m) => [m.id, m]));
+  if (sent.size === 0) return page;
+  return page.map((m) => {
+    const prior = sent.get(m.id);
+    return prior ? keepClientNonce(prior, m) : m;
+  });
+}
+
 export type MergedPage<T> = {
   messages: T[];
   /** The page replaced the held window, so has_more has to be taken from the server. */

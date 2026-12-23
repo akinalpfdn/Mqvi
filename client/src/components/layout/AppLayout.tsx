@@ -68,11 +68,11 @@ import { ChatCommandActionsProvider } from "../../hooks/useChatCommandActions";
 import VoiceActionsProvider from "../voice/VoiceActionsProvider";
 
 function AppLayout() {
-  const { sendTyping, sendDMTyping, sendPresenceUpdate, sendVoiceJoin, sendVoiceLeave, sendVoiceStateUpdate, sendWS, connectionStatus, reconnectAttempt } =
+  const { sendTyping, sendDMTyping, sendPresenceUpdate, sendVoiceJoin, sendVoiceLeave, sendVoiceStateUpdate, sendWS, isSocketOpen, connectionStatus, reconnectAttempt } =
     useWebSocket();
 
   // Register for push notifications (mobile only; no-op on web/Electron).
-  const callAccessReady = usePushNotifications();
+  const callAccessReady = usePushNotifications(isSocketOpen);
   // iOS VoIP/CallKit bridge (no-op on other platforms).
   useCallKit();
   useCallRedial(connectionStatus === "connected");

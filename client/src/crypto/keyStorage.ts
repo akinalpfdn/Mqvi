@@ -34,6 +34,7 @@ import type {
   TrustedIdentity,
   CachedDecryptedMessage,
   RegistrationData,
+  KeyMaterial,
 } from "./types";
 
 // ──────────────────────────────────
@@ -393,15 +394,6 @@ export async function getAllSessions(): Promise<StoredSession[]> {
   return (await db.getAll("sessions")) as StoredSession[];
 }
 
-/**
- * Deletes all Signal Protocol sessions.
- * Called after a recovery restore — old sessions are invalid with the new device ID.
- */
-export async function clearAllSessions(): Promise<void> {
-  const db = await getDB();
-  await db.clear("sessions");
-}
-
 // ──────────────────────────────────
 // Sender Key Operations
 // ──────────────────────────────────
@@ -647,35 +639,76 @@ export async function getMetadata<T>(key: string): Promise<T | null> {
 // Lifecycle Operations
 // ──────────────────────────────────
 
+const KEY_STORES = [
+  "identity",
+  "signing",
+  "registration",
+  "signedPreKeys",
+  "preKeys",
+  "sessions",
+  "senderKeys",
+  "trustedIdentities",
+  "metadata",
+] as const;
+
 /**
- * Deletes all E2EE data.
+ * Deletes all E2EE data, in one transaction.
  *
- * Called on logout — all cryptographic material on the device is wiped.
- * This operation is irreversible. If the user has a recovery password,
- * they can restore from backup on a new device.
+ * Called when another account signs in on this device. Irreversible: the previous user needs
+ * their recovery password to restore from a backup.
  */
 export async function clearAllE2EEData(): Promise<void> {
   const db = await getDB();
+  const tx = db.transaction([...KEY_STORES, "messageCache"], "readwrite");
+  await Promise.all([
+    ...[...KEY_STORES, "messageCache"].map((name) => tx.objectStore(name).clear()),
+    tx.done,
+  ]);
+}
 
-  const storeNames = [
-    "identity",
-    "signing",
-    "registration",
-    "signedPreKeys",
-    "preKeys",
-    "sessions",
-    "senderKeys",
-    "trustedIdentities",
-    "messageCache",
-    "metadata",
-  ] as const;
+/**
+ * Swaps the device's keys for `material`, all or nothing: a failure leaves the old keys in place.
+ *
+ * The message cache is only added to. It can hold the only copy of a message received moments ago,
+ * so its rows win over the backup's.
+ */
+export async function replaceKeyMaterial(
+  material: KeyMaterial,
+  metadata: { deviceId: string; nextPrekeyId: number; legacyDeviceIds: string[] }
+): Promise<void> {
+  const db = await getDB();
+  const tx = db.transaction([...KEY_STORES, "messageCache"], "readwrite");
+  // Reported by whichever write fails; without a handler an abort would also surface as unhandled.
+  tx.done.catch(() => {});
+  try {
+    for (const name of KEY_STORES) await tx.objectStore(name).clear();
+    await tx.objectStore("identity").put(material.identity, "primary");
+    await tx.objectStore("signing").put(material.signing, "primary");
+    await tx.objectStore("registration").put(material.registration, "primary");
+    for (const key of material.signedPreKeys) await tx.objectStore("signedPreKeys").put(key);
+    for (const key of material.preKeys) await tx.objectStore("preKeys").put(key);
+    for (const key of material.senderKeys) {
+      await tx.objectStore("senderKeys").put(key, senderKeyKey(key.channelId, key.senderUserId, key.senderDeviceId));
+    }
+    for (const peer of material.trustedIdentities) {
+      await tx.objectStore("trustedIdentities").put(peer, trustedIdentityKey(peer.userId, peer.deviceId));
+    }
+    for (const [key, value] of Object.entries(metadata)) await tx.objectStore("metadata").put(value, key);
 
-  // Clear each store in its own transaction
-  for (const storeName of storeNames) {
-    const tx = db.transaction(storeName, "readwrite");
-    await tx.store.clear();
-    await tx.done;
+    const held = new Set(await tx.objectStore("messageCache").getAllKeys());
+    for (const message of material.messages) {
+      if (!held.has(message.messageId)) await tx.objectStore("messageCache").put(message);
+    }
+  } catch (err) {
+    // A value refused before it became a request does not abort the transaction by itself.
+    try {
+      tx.abort();
+    } catch {
+      // The failed request already did.
+    }
+    throw err;
   }
+  await tx.done;
 }
 
 /**

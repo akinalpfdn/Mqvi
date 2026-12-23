@@ -11,25 +11,32 @@ import { apiClient, uploadRequest, appendThumbnails, type UploadOptions } from "
 import type { GeneratedThumbnail } from "../utils/imageEncoding";
 import type { DMChannelWithUser, DMMessagePage, DMMessage } from "../types";
 
-export async function listDMChannels() {
-  // A stalled list also blocks plaintext sends. Bound the wait even when
-  // the transport is waiting on a shared token refresh.
+// Bound inbox and latest-page reads even while waiting for a shared token refresh.
+// A caller that no longer wants the answer aborts, so a dead read frees the link.
+async function readDM<T>(path: string, superseded?: AbortSignal) {
   const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<null>((resolve) => {
-    timer = setTimeout(() => {
+  let stop!: () => void;
+  const stopped = new Promise<null>((resolve) => {
+    stop = () => {
       resolve(null);
       controller.abort();
-    }, 15_000);
+    };
   });
+  const timer = setTimeout(stop, 15_000);
+  superseded?.addEventListener("abort", stop, { once: true });
   try {
     const result = await Promise.race([
-      apiClient<DMChannelWithUser[]>("/dms", { signal: controller.signal }), timeout,
+      apiClient<T>(path, { signal: controller.signal }), stopped,
     ]);
     return result ?? { success: false, httpStatus: 408 };
   } finally {
     clearTimeout(timer);
+    superseded?.removeEventListener("abort", stop);
   }
+}
+
+export function listDMChannels(superseded?: AbortSignal) {
+  return readDM<DMChannelWithUser[]>("/dms", superseded);
 }
 
 export function createDMChannel(userId: string) {
@@ -39,11 +46,12 @@ export function createDMChannel(userId: string) {
   });
 }
 
-export function getDMMessages(channelId: string, before?: string, limit = 50) {
+export function getDMMessages(channelId: string, before?: string, limit = 50, superseded?: AbortSignal) {
   const params = new URLSearchParams();
   if (before) params.set("before", before);
   params.set("limit", String(limit));
-  return apiClient<DMMessagePage>(`/dms/${channelId}/messages?${params}`);
+  const path = `/dms/${channelId}/messages?${params}`;
+  return before ? apiClient<DMMessagePage>(path, { signal: superseded }) : readDM<DMMessagePage>(path, superseded);
 }
 
 /**

@@ -13,6 +13,7 @@ import { useMessageStore } from "../messageStore";
 import { readyGroupCalls } from "../groupCalls";
 import { useGroupDMStore } from "../groupDMStore";
 import { useDMStore } from "../dmStore";
+import { dmPages } from "./messagePages";
 import { useServerStore, forgetLastServer } from "../serverStore";
 import { useChannelStore } from "../channelStore";
 import { useReadStateStore } from "../readStateStore";
@@ -53,6 +54,9 @@ export function resetUserState(): void {
   // account would think its conversations are already loaded.
   useMessageStore.getState().invalidateFetchCache();
   useDMStore.getState().invalidateFetchCache();
+  // A key refresh keeps DMs that are still being received. A sign-out must not, even when the
+  // same account signs in again.
+  dmPages.cancelAll();
 
   for (const store of [
     useUIStore, useMessageStore, useDMStore, useChannelStore, useReadStateStore, useMemberStore,

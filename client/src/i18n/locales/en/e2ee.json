@@ -31,6 +31,7 @@
   "restoreSuccess": "Keys restored successfully",
   "restoreInvalidPassword": "Invalid recovery password. Please try again.",
   "restoreNoBackup": "No backup found on server",
+  "restoreFailed": "Could not restore your keys. Check your connection and try again.",
 
   "devicesTitle": "Your Devices",
   "devicesDescription": "Manage devices that have access to your encryption keys.",

@@ -10,6 +10,8 @@
  * ratchetConcurrency.test.ts uses.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { must } from "../test/must";
+import type { CachedDecryptedMessage } from "./types";
 
 type Store = {
   identity: { publicKey: Uint8Array; privateKey: Uint8Array } | null;
@@ -43,33 +45,18 @@ function emptyStore(): Store {
 
 vi.mock("./keyStorage", () => ({
   getIdentityKeyPair: vi.fn(async () => store.identity),
-  saveIdentityKeyPair: vi.fn(async (v: Store["identity"]) => { store.identity = v; }),
   getSigningKeyPair: vi.fn(async () => store.signing),
-  saveSigningKeyPair: vi.fn(async (v: Store["signing"]) => { store.signing = v; }),
   getRegistrationData: vi.fn(async () => store.registration),
-  saveRegistrationData: vi.fn(async (v: Store["registration"]) => { store.registration = v; }),
   getAllSignedPreKeys: vi.fn(async () => store.signedPreKeys),
-  saveSignedPreKey: vi.fn(async (v: unknown) => { store.signedPreKeys.push(v); }),
   getAllPreKeys: vi.fn(async () => store.preKeys),
-  savePreKeys: vi.fn(async (v: unknown[]) => { store.preKeys.push(...v); }),
   getAllSessions: vi.fn(async () => store.sessions),
-  saveSession: vi.fn(async (v: unknown) => { store.sessions.push(v); }),
   getAllSenderKeys: vi.fn(async () => store.senderKeys),
-  saveSenderKey: vi.fn(async (v: unknown) => { store.senderKeys.push(v); }),
   getAllTrustedIdentities: vi.fn(async () => store.trustedIdentities),
-  saveTrustedIdentity: vi.fn(async (...args: unknown[]) => { store.trustedIdentities.push(args); }),
   getAllCachedMessages: vi.fn(async () => store.cachedMessages),
-  cacheDecryptedMessages: vi.fn(async (v: unknown[]) => { store.cachedMessages.push(...v); }),
-  cacheDecryptedMessage: vi.fn(async (v: unknown) => { store.cachedMessages.push(v); }),
   getMetadata: vi.fn(async (k: string) => store.metadata.get(k) ?? null),
-  setMetadata: vi.fn(async (k: string, v: unknown) => { store.metadata.set(k, v); }),
-  clearAllE2EEData: vi.fn(async () => {
-    const fresh = emptyStore();
-    Object.assign(store, fresh);
-  }),
 }));
 
-const { createBackup, restoreFromBackup } = await import("./keyBackup");
+const { createBackup, openBackup } = await import("./keyBackup");
 
 /** Distinguishable bytes, so a value landing in the wrong field is visible rather than plausible. */
 function bytes(seed: number, len = 32): Uint8Array {
@@ -87,17 +74,6 @@ function plain(value: unknown): unknown {
   );
 }
 
-/** The categories a backup is supposed to carry, snapshotted for before/after comparison. */
-function snapshot() {
-  return {
-    identity: plain(store.identity),
-    signing: plain(store.signing),
-    registration: plain(store.registration),
-    signedPreKeys: plain(store.signedPreKeys),
-    preKeys: plain(store.preKeys),
-  };
-}
-
 function seedEverything(): void {
   store.identity = { publicKey: bytes(1), privateKey: bytes(2) };
   store.signing = { publicKey: bytes(3), privateKey: bytes(4) };
@@ -106,6 +82,13 @@ function seedEverything(): void {
     { id: 7, publicKey: bytes(5), privateKey: bytes(6), signature: bytes(7, 64), createdAt: 1111 },
   ];
   store.preKeys = [{ id: 11, publicKey: bytes(8), privateKey: bytes(9) }];
+  store.senderKeys = [{
+    channelId: "c1", senderUserId: "peer", senderDeviceId: "d1", distributionId: "dist", iteration: 3, createdAt: 2222,
+    chainKey: bytes(10), initialChainKey: bytes(11), publicSigningKey: bytes(12),
+  }];
+  store.trustedIdentities = [
+    { userId: "peer", deviceId: "d1", identityKey: bytes(13), firstSeen: 3333, verified: true },
+  ];
   store.metadata.set("nextPrekeyId", 99);
 }
 
@@ -116,28 +99,22 @@ beforeEach(() => {
 describe("key backup", () => {
   it("should restore every field exactly as it was backed up", async () => {
     seedEverything();
-    const before = snapshot();
-
     const backup = await createBackup("correct horse battery staple");
 
-    // The new device: nothing local at all.
-    Object.assign(store, emptyStore());
+    const keys = must(await openBackup(backup, "correct horse battery staple"), "opened backup");
 
-    const ok = await restoreFromBackup(backup, "correct horse battery staple");
-    expect(ok).toBe(true);
-
-    expect(plain(store.identity)).toEqual(before.identity);
-    expect(plain(store.signing)).toEqual(before.signing);
-    // The three fields the backup carries. `createdAt` is deliberately not among them — restore
-    // stamps it fresh, since this device's registration begins now, and nothing reads it.
-    expect(store.registration).toMatchObject({
-      registrationId: 4242,
-      deviceId: "device-1",
-      userId: "user-1",
-    });
-    expect(plain(store.signedPreKeys)).toEqual(before.signedPreKeys);
-    expect(plain(store.preKeys)).toEqual(before.preKeys);
-    expect(store.metadata.get("nextPrekeyId")).toBe(99);
+    expect(plain(keys)).toEqual(plain({
+      identity: store.identity,
+      signing: store.signing,
+      // Stamped fresh: this device's registration begins now, and nothing reads the old one.
+      registration: { ...store.registration, createdAt: keys.registration.createdAt },
+      signedPreKeys: store.signedPreKeys,
+      preKeys: store.preKeys,
+      senderKeys: store.senderKeys,
+      trustedIdentities: store.trustedIdentities,
+      messages: [],
+      nextPrekeyId: 99,
+    }));
   });
 
   it("should carry the attachment keys of cached messages", async () => {
@@ -148,25 +125,33 @@ describe("key backup", () => {
     ];
 
     const backup = await createBackup("correct horse battery staple");
-    Object.assign(store, emptyStore());
-    await restoreFromBackup(backup, "correct horse battery staple");
+    const keys = await openBackup(backup, "correct horse battery staple");
 
     // Without them a restored attachment-only message is undecryptable bytes.
-    expect(store.cachedMessages).toEqual([expect.objectContaining({ messageId: "m1", fileKeys })]);
+    expect(keys?.messages).toEqual([expect.objectContaining({ messageId: "m1", fileKeys })]);
   });
 
-  it("should refuse a wrong password without destroying the keys already on the device", async () => {
+  it("should carry every field of a cached message", async () => {
+    seedEverything();
+    // Required<>: a field added to the cache but not to the backup fails here.
+    const row: Required<CachedDecryptedMessage> = {
+      messageId: "m1", channelId: "", dmChannelId: "d1", content: "edited", timestamp: 1, senderId: "peer",
+      envelopeHash: "hash", editedAt: "2026-12-01T10:00:00Z",
+      fileKeys: [{ key: "k", iv: "iv", filename: "a.png", mimeType: "image/png", originalSize: 3, digest: "d" }],
+    };
+    store.cachedMessages = [row];
+
+    const backup = await createBackup("correct horse battery staple");
+    const keys = await openBackup(backup, "correct horse battery staple");
+
+    expect(keys?.messages).toEqual([row]);
+  });
+
+  it("should refuse a wrong password", async () => {
     seedEverything();
     const backup = await createBackup("the real password");
-    const before = snapshot();
 
-    const ok = await restoreFromBackup(backup, "not the real password");
-
-    expect(ok).toBe(false);
-    // AES-GCM is authenticated, so the wrong key fails before anything is written. If this ever
-    // regresses, a mistyped password wipes the device it was typed on.
-    expect(plain(store.identity)).toEqual(before.identity);
-    expect(plain(store.registration)).toEqual(before.registration);
+    expect(await openBackup(backup, "not the real password")).toBeNull();
   });
 
   it("should refuse a tampered payload", async () => {
@@ -179,7 +164,7 @@ describe("key backup", () => {
     tampered[0] ^= 0xff;
     const corrupt = { ...backup, encryptedData: btoa(String.fromCharCode(...tampered)) };
 
-    expect(await restoreFromBackup(corrupt, "pw")).toBe(false);
+    expect(await openBackup(corrupt, "pw")).toBeNull();
   });
 
   it("should produce a different ciphertext each time for the same input", async () => {

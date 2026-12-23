@@ -29,7 +29,9 @@ const dmCrypto = vi.hoisted(() => ({
   cacheEditPlaintext: vi.fn(),
   popEditPlaintext: vi.fn(),
 }));
-vi.mock("../crypto/dmEncryption", () => dmCrypto);
+vi.mock("../crypto/dmEncryption", async load => ({
+  ...await load<typeof import("../crypto/dmEncryption")>(), ...dmCrypto,
+}));
 vi.mock("../crypto/channelEncryption", () => ({
   encryptChannelMessage: vi.fn(),
   decryptChannelMessages: vi.fn(async (m: unknown[]) => m),
@@ -37,6 +39,7 @@ vi.mock("../crypto/channelEncryption", () => ({
 }));
 vi.mock("../crypto/keyStorage", () => ({
   cacheDecryptedMessage: vi.fn(async () => {}),
+  cacheDecryptedMessages: vi.fn(async () => {}),
   getCachedDecryptedMessage: vi.fn(async () => null),
 }));
 
@@ -501,7 +504,7 @@ describe("encrypted DM own echo", () => {
 
     // Still pending while the write ran: an echo landing then still found its text.
     expect(pendingDuringWrite).toBe(true);
-    expect(dmCrypto.persistSentPlaintext).toHaveBeenCalledWith("m1", "d1", "secret", undefined, expect.any(String));
+    expect(dmCrypto.persistSentPlaintext).toHaveBeenCalledWith("m1", "d1", "secret", undefined, expect.any(String), "me");
     expect(useDMStore.getState().messagesByChannel["d1"].map((m) => m.content)).toEqual(["secret"]);
     expect(pendingIn("d1")).toEqual([]);
   });

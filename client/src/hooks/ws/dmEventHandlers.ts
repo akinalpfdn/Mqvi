@@ -3,21 +3,83 @@
  * Handles: DM channel, DM message CRUD, DM typing, DM reactions, DM pins, DM settings.
  */
 
-import { useDMStore } from "../../stores/dmStore";
+import { receiveEncryptedDM, useDMStore } from "../../stores/dmStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useAuthStore } from "../../stores/authStore";
 import { isAppInForeground } from "../../stores/appFocusStore";
 import { isChatEntering } from "../../stores/shared/chatEntrance";
 import { useE2EEStore } from "../../stores/e2eeStore";
-import { matchesDMRevision, envelopeHash } from "../../crypto/dmRevision";
-import { decryptDMMessage, popEditPlaintext, isCacheable } from "../../crypto/dmEncryption";
+import { dmCacheRevision, envelopeHash } from "../../crypto/dmRevision";
+import { cacheReceivedDMs, decryptDMMessage, popEditPlaintext, isCacheable } from "../../crypto/dmEncryption";
 import { sentPayload } from "../../stores/outboxStore";
 import { reportDMDelivered } from "../../stores/shared/dmDeliveryReports";
 import * as keyStorage from "../../crypto/keyStorage";
 import { playNotificationSound } from "../../utils/sounds";
 import type { WSMessage, DMChannelWithUser, DMMessage, ReactionGroup, DMDeliveryMark } from "../../types";
 
+// History may already have consumed this envelope while the event waited.
+// Recheck the stored revision under the same lock before using the ratchet.
+async function decodeLiveDM(message: DMMessage, edit: boolean, valid: () => boolean): Promise<DMMessage | undefined> {
+  const { id, dm_channel_id: channelId, user_id: sender, ciphertext, sender_device_id: device } = message;
+  if (!ciphertext || !device) return message;
+  const own = sender === useAuthStore.getState().user?.id;
+  const ready = useE2EEStore.getState().initStatus === "ready";
+  if (!own && !ready) return { ...message, content: null };
+  const local = own && (edit ? popEditPlaintext(id, ciphertext) : sentPayload(message.client_nonce));
+  let previousKeys: DMMessage["e2ee_file_keys"];
+  try {
+    const cached = await keyStorage.getCachedDecryptedMessage(id);
+    if (cached) {
+      const revision = dmCacheRevision(cached, message);
+      if (revision === "unrelated" || revision === "older") return;
+      if (!local && revision === "match") {
+        return { ...message, content: cached.content, e2ee_file_keys: cached.fileKeys };
+      }
+      if (edit && cached.dmChannelId === channelId && (cached.senderId === sender || own)) {
+        previousKeys = cached.fileKeys;
+      }
+    }
+  } catch (err) {
+    console.warn("[ws] DM cache lookup failed", err);
+  }
+  if ((!local && !ready) || !valid()) return { ...message, content: null };
+  try {
+    const payload = local || await decryptDMMessage(sender, ciphertext, device);
+    if (!payload || !valid()) return { ...message, content: null };
+    // Older edit payloads only carried the caption.
+    const fileKeys = payload.file_keys ?? (edit ? useDMStore.getState().messagesByChannel[channelId]
+      ?.find(m => m.id === id && m.user_id === sender)?.e2ee_file_keys ?? previousKeys : undefined);
+    if (local || isCacheable(payload) || fileKeys?.length) {
+      await cacheReceivedDMs([{
+        editedAt: message.edited_at ?? undefined,
+        envelopeHash: envelopeHash(ciphertext), senderId: sender, messageId: id, channelId: "", dmChannelId: channelId,
+        content: payload.content, timestamp: Date.parse(message.created_at), fileKeys,
+      }], valid);
+    }
+    return { ...message, content: payload.content, e2ee_file_keys: fileKeys };
+  } catch (err) {
+    if (!edit && valid()) useE2EEStore.getState().addDecryptionError({
+      messageId: id, channelId, error: err instanceof Error ? err.message : "Decryption failed", timestamp: Date.now(),
+    });
+    return { ...message, content: null };
+  }
+}
+
 export async function handleDMEvent(msg: WSMessage): Promise<boolean> {
+  if (msg.op === "dm_message_create" || msg.op === "dm_message_update") {
+    const message = msg.d as DMMessage;
+    if (message.encryption_version === 1 && message.ciphertext && message.sender_device_id) {
+      await receiveEncryptedDM(message, async valid => {
+        const decoded = await decodeLiveDM(message, msg.op === "dm_message_update", valid);
+        if (decoded && valid()) applyDMEvent({ ...msg, d: decoded });
+      });
+      return true;
+    }
+  }
+  return applyDMEvent(msg);
+}
+
+function applyDMEvent(msg: WSMessage): boolean {
   switch (msg.op) {
     case "dm_channel_create":
       useDMStore.getState().handleDMChannelCreate(msg.d as DMChannelWithUser);
@@ -33,68 +95,8 @@ export async function handleDMEvent(msg: WSMessage): Promise<boolean> {
     }
 
     case "dm_message_create": {
-      let dmMsg = msg.d as DMMessage;
+      const dmMsg = msg.d as DMMessage;
       const dmCurrentUserId = useAuthStore.getState().user?.id;
-
-      if (dmMsg.encryption_version === 1 && dmMsg.ciphertext && dmMsg.sender_device_id) {
-        const revision = envelopeHash(dmMsg.ciphertext);
-        const isOwnMessage = dmMsg.user_id === dmCurrentUserId;
-        let decrypted = false;
-
-        if (isOwnMessage) {
-          try {
-            const cached = sentPayload(dmMsg.client_nonce);
-            if (cached) {
-              dmMsg = { ...dmMsg, content: cached.content, e2ee_file_keys: cached.file_keys };
-              decrypted = true;
-              keyStorage.cacheDecryptedMessage({
-                envelopeHash: revision, senderId: dmMsg.user_id, messageId: dmMsg.id, channelId: "", dmChannelId: dmMsg.dm_channel_id,
-                content: cached.content, timestamp: new Date(dmMsg.created_at).getTime(),
-                fileKeys: cached.file_keys,
-              }).catch(() => {});
-            } else {
-              const idbCached = await keyStorage.getCachedDecryptedMessage(dmMsg.id);
-              if (idbCached && matchesDMRevision(idbCached, dmMsg)) {
-                dmMsg = { ...dmMsg, content: idbCached.content, e2ee_file_keys: idbCached.fileKeys };
-                decrypted = true;
-              }
-            }
-          } catch (cacheErr) {
-            console.error("[ws] DM own message cache lookup failed:", cacheErr);
-          }
-        }
-
-        // The cache lookups above need no keys, so they run either way. A real decrypt does —
-        // and before init completes it cannot succeed, it just burns a decryption-error entry.
-        // The ready transition refetches the conversation. Mirrors channelEventHandlers.
-        if (!decrypted && useE2EEStore.getState().initStatus !== "ready") {
-          dmMsg = { ...dmMsg, content: null };
-        } else if (!decrypted) {
-          try {
-            const payload = await decryptDMMessage(dmMsg.user_id, dmMsg.ciphertext!, dmMsg.sender_device_id!);
-            if (payload) {
-              dmMsg = { ...dmMsg, content: payload.content, e2ee_file_keys: payload.file_keys };
-              if (isCacheable(payload)) {
-                keyStorage.cacheDecryptedMessage({
-                  envelopeHash: revision, senderId: dmMsg.user_id, messageId: dmMsg.id, channelId: "", dmChannelId: dmMsg.dm_channel_id,
-                  content: payload.content, timestamp: new Date(dmMsg.created_at).getTime(),
-                  fileKeys: payload.file_keys,
-                }).catch(() => {});
-              }
-            } else {
-              dmMsg = { ...dmMsg, content: null };
-            }
-          } catch (err) {
-            console.error("[ws] DM decrypt failed:", err);
-            dmMsg = { ...dmMsg, content: null };
-            useE2EEStore.getState().addDecryptionError({
-              messageId: dmMsg.id, channelId: dmMsg.dm_channel_id,
-              error: err instanceof Error ? err.message : "Decryption failed", timestamp: Date.now(),
-            });
-          }
-        }
-      }
-
       useDMStore.getState().handleDMMessageCreate(dmMsg);
 
       if (dmMsg.user_id === dmCurrentUserId) return true;
@@ -130,68 +132,9 @@ export async function handleDMEvent(msg: WSMessage): Promise<boolean> {
       return true;
     }
 
-    case "dm_message_update": {
-      let dmUpdateMsg = msg.d as DMMessage;
-      const dmEditCurrentUserId = useAuthStore.getState().user?.id;
-
-      if (dmUpdateMsg.encryption_version === 1 && dmUpdateMsg.ciphertext && dmUpdateMsg.sender_device_id) {
-        const revision = envelopeHash(dmUpdateMsg.ciphertext);
-        const isOwnEdit = dmUpdateMsg.user_id === dmEditCurrentUserId;
-        let editDecrypted = false;
-
-        if (isOwnEdit) {
-          try {
-            const cached = popEditPlaintext(dmUpdateMsg.id, dmUpdateMsg.ciphertext);
-            if (cached) {
-              dmUpdateMsg = { ...dmUpdateMsg, content: cached.content, e2ee_file_keys: cached.file_keys };
-              editDecrypted = true;
-              void keyStorage.cacheDecryptedMessage({
-                messageId: dmUpdateMsg.id, channelId: "", dmChannelId: dmUpdateMsg.dm_channel_id,
-                envelopeHash: revision, senderId: dmUpdateMsg.user_id, content: cached.content,
-                timestamp: Date.parse(dmUpdateMsg.created_at), fileKeys: cached.file_keys,
-              }).catch(() => {});
-            } else {
-              const idbCached = await keyStorage.getCachedDecryptedMessage(dmUpdateMsg.id);
-              if (idbCached && matchesDMRevision(idbCached, dmUpdateMsg)) {
-                dmUpdateMsg = { ...dmUpdateMsg, content: idbCached.content, e2ee_file_keys: idbCached.fileKeys };
-                editDecrypted = true;
-              }
-            }
-          } catch (cacheErr) {
-            console.error("[ws] DM own edit cache lookup failed:", cacheErr);
-          }
-        }
-
-        if (!editDecrypted && useE2EEStore.getState().initStatus !== "ready") {
-          dmUpdateMsg = { ...dmUpdateMsg, content: null };
-        } else if (!editDecrypted) {
-          try {
-            const payload = await decryptDMMessage(
-              dmUpdateMsg.user_id, dmUpdateMsg.ciphertext!, dmUpdateMsg.sender_device_id!
-            );
-            dmUpdateMsg = { ...dmUpdateMsg, content: payload?.content ?? null, e2ee_file_keys: payload?.file_keys };
-
-            if (payload && isCacheable(payload)) {
-              // An edit's payload carries no file keys of its own; overwriting the entry without
-              // the ones this device holds would lose the attachments on the next load.
-              const held = useDMStore.getState().messagesByChannel[dmUpdateMsg.dm_channel_id]
-                ?.find((m) => m.id === dmUpdateMsg.id);
-              keyStorage.cacheDecryptedMessage({
-                envelopeHash: revision, senderId: dmUpdateMsg.user_id, messageId: dmUpdateMsg.id, channelId: "", dmChannelId: dmUpdateMsg.dm_channel_id,
-                content: payload.content, timestamp: new Date(dmUpdateMsg.created_at).getTime(),
-                fileKeys: payload.file_keys ?? held?.e2ee_file_keys,
-              }).catch(() => {});
-            }
-          } catch (err) {
-            console.error("[ws] DM edit decrypt failed:", err);
-            dmUpdateMsg = { ...dmUpdateMsg, content: null };
-          }
-        }
-      }
-
-      useDMStore.getState().handleDMMessageUpdate(dmUpdateMsg);
+    case "dm_message_update":
+      useDMStore.getState().handleDMMessageUpdate(msg.d as DMMessage);
       return true;
-    }
 
     case "dm_message_delete": {
       const dmDelData = msg.d as { id: string; dm_channel_id: string };

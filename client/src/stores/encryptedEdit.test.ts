@@ -8,7 +8,7 @@ import type { EncryptedFileMeta } from "../crypto/fileEncryption";
 
 const messageApi = vi.hoisted(() => ({ editEncryptedMessage: vi.fn(async () => ({ success: true })) }));
 vi.mock("../api/messages", () => messageApi);
-const dmApi = vi.hoisted(() => ({ editEncryptedDMMessage: vi.fn(async () => ({ success: true })) }));
+const dmApi = vi.hoisted(() => ({ editEncryptedDMMessage: vi.fn(async () => ({ success: true, data: { edited_at: "2026-12-01T12:00:00Z" } })) }));
 vi.mock("../api/dm", () => dmApi);
 
 const channelCrypto = vi.hoisted(() => ({
@@ -84,7 +84,7 @@ describe("encrypted DM edit", () => {
 
     expect(encrypted(dmCrypto.encryptDMMessage)).toEqual({ content: "new caption", file_keys: keys });
     // The conversation id is what DM search filters on.
-    expect(dmCrypto.persistSentPlaintext).toHaveBeenCalledWith("m1", "d1", "new caption", keys, "[]");
+    expect(dmCrypto.persistSentPlaintext).toHaveBeenCalledWith("m1", "d1", "new caption", keys, "[]", "me", "2026-12-01T12:00:00Z");
   });
 
   it("should refuse the edit when this device does not hold the attachment keys", async () => {

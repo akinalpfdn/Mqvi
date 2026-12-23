@@ -3,6 +3,7 @@
  * Handles: ready, session revocation, presence, members, roles, servers, friends, blocks, P2P calls, E2EE, badges.
  */
 
+import { recoveryRetry } from "../../utils/recoveryRetry";
 import { useChannelStore } from "../../stores/channelStore";
 import { useMessageStore } from "../../stores/messageStore";
 import { useMemberStore } from "../../stores/memberStore";
@@ -91,15 +92,15 @@ function resumePendingSends(hasServers: boolean) {
   stopPendingSendRecovery();
   const owner = useAuthStore.getState().user?.id;
   if (!owner) return;
-  const delays = [1000, 3000, 10000, 30000];
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let attempt = 0;
+  const authRetry = recoveryRetry();
+  const listRetry = recoveryRetry();
   let unsubscribeDM: (() => void) | undefined;
   const unsubscribe = useAuthStore.subscribe((state) => {
     if (state.user?.id !== owner) stop();
   });
   function stop() {
-    clearTimeout(timer);
+    authRetry.cancel();
+    listRetry.cancel();
     unsubscribe();
     unsubscribeDM?.();
     if (cancelRecovery === stop) cancelRecovery = undefined;
@@ -120,30 +121,26 @@ function resumePendingSends(hasServers: boolean) {
     const current = useAuthStore.getState();
     if (current.user?.id !== owner) return stop();
     if (!current.isSessionConfirmed) {
-      if (attempt === delays.length) return stop();
-      timer = setTimeout(confirm, delays[attempt++]);
+      if (!authRetry.schedule(confirm)) stop();
       return;
     }
     if (hasServers) useMessageStore.getState().retryFailedSends();
     // Another list request can supersede the one started by ready. Wait for
     // the winning snapshot, not the first promise to settle.
-    let listAttempts = 0;
     function resumeDMs() {
       if (cancelRecovery !== stop) return;
       const session = useAuthStore.getState();
       if (session.user?.id !== owner || !session.isSessionConfirmed) return stop();
       const dm = useDMStore.getState();
       // A manual or newer refresh owns the next result. No parallel timer.
-      clearTimeout(timer);
+      listRetry.cancel();
       if (dm.isLoading) return;
       if (dm.listFailed || dm.policyPending) {
         // Stay subscribed after exhaustion so a manual refresh can unblock
         // the same queue without waiting for another socket connection.
-        if (dm.listRetryable && listAttempts < delays.length) {
-          timer = setTimeout(() => {
-            if (cancelRecovery === stop) void useDMStore.getState().fetchChannels();
-          }, delays[listAttempts++]);
-        }
+        if (dm.listRetryable) listRetry.schedule(() => {
+          if (cancelRecovery === stop) void useDMStore.getState().fetchChannels();
+        });
         return;
       }
       stop();

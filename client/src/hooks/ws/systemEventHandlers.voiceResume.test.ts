@@ -127,14 +127,30 @@ describe("DM list recovery", () => {
     };
   });
 
-  it("aborts a stalled list request and reports a retryable timeout", async () => {
+  it.each(["list", "history"])("aborts a stalled %s request and reports a retryable timeout", async (kind) => {
     const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise<Response>(() => {}));
     vi.stubGlobal("fetch", fetch);
     try {
-      const pending = dmApi.listDMChannels();
+      const pending = kind === "list" ? dmApi.listDMChannels() : dmApi.getDMMessages("dm");
       await vi.advanceTimersByTimeAsync(15_000);
       expect(await pending).toMatchObject({ success: false, httpStatus: 408 });
       expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["list", "history"])("aborts a %s request as soon as its caller gives it up", async (kind) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const superseded = new AbortController();
+      const pending = kind === "list" ? dmApi.listDMChannels(superseded.signal)
+        : dmApi.getDMMessages("dm", undefined, 50, superseded.signal);
+      superseded.abort();
+      expect(await pending).toMatchObject({ success: false });
+      expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.unstubAllGlobals();
     }

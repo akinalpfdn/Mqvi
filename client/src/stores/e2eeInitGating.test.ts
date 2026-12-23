@@ -13,11 +13,11 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 vi.mock("../crypto/deviceManager", () => ({
   getLocalDeviceId: vi.fn(async () => "device-1"),
   registerNewDevice: vi.fn(),
-  registerRestoredDevice: vi.fn(),
+  adoptRestoredKeys: vi.fn(),
   refreshPreKeys: vi.fn(async () => {}),
   reRegisterDevice: vi.fn(async () => {}),
 }));
-vi.mock("../crypto/keyBackup", () => ({ createBackup: vi.fn(), restoreFromBackup: vi.fn() }));
+vi.mock("../crypto/keyBackup", () => ({ createBackup: vi.fn(), openBackup: vi.fn() }));
 vi.mock("../crypto/keyStorage", () => ({
   hasLocalKeys: vi.fn(async () => true),
   getRegistrationData: vi.fn(async () => ({ userId: "user-1", registrationId: 1 })),
@@ -42,7 +42,7 @@ vi.mock("../api/e2ee", () => ({
   uploadKeyBackup: vi.fn(),
   downloadKeyBackup: vi.fn(async () => ({ success: false })),
 }));
-vi.mock("../api/dm", () => ({ getDMMessages: vi.fn() }));
+vi.mock("../api/dm", () => ({ getDMMessages: vi.fn(), listDMChannels: vi.fn(async () => ({ success: false })) }));
 vi.mock("../api/messages", () => ({ getMessages: vi.fn(async () => ({ success: false })) }));
 vi.mock("../api/readState", () => ({
   markRead: vi.fn(async () => ({ success: true })),
@@ -149,6 +149,24 @@ beforeEach(() => {
 });
 
 describe("DM fetch while E2EE is not ready", () => {
+  it.each(["initializing", "error"] as const)("shows the first mixed page when resume supersedes a read (%s)", async initStatus => {
+    useE2EEStore.setState({ initStatus });
+    openTabs({ channelId: DM, type: "dm" });
+    const page = { success: true, data: { messages: [plaintextDM("new", "hello"), encryptedDM("locked")], has_more: false } };
+    let finish!: (result: typeof page) => void;
+    vi.mocked(dmApi.getDMMessages).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(page);
+    const store = useDMStore.getState();
+    const first = store.fetchMessages(DM);
+    await store.fetchChannels("resume");
+    finish({ ...page, data: { messages: [plaintextDM("old", "old")], has_more: false } });
+    await first;
+    expect(useDMStore.getState().messagesByChannel[DM]).toMatchObject([
+      { id: "new", content: "hello" }, { id: "locked", content: null },
+    ]);
+    expect(signalProtocol.decryptMessage).not.toHaveBeenCalled();
+  });
+
   it("should render a plaintext conversation even when init ended in error", async () => {
     useE2EEStore.setState({ initStatus: "error" });
     vi.mocked(dmApi.getDMMessages).mockResolvedValue({
@@ -361,6 +379,6 @@ describe("refill once the keys are ready", () => {
 
     await useE2EEStore.getState().initialize("user-1");
 
-    expect(dmApi.getDMMessages).toHaveBeenCalledWith(DM, undefined, 50);
+    expect(dmApi.getDMMessages).toHaveBeenCalledWith(DM, undefined, 50, expect.any(AbortSignal));
   });
 });

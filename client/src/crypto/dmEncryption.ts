@@ -56,9 +56,13 @@ export async function persistSentPlaintext(
   content: string,
   fileKeys: EncryptedFileMeta[] | undefined,
   ciphertext?: string,
+  senderId?: string,
+  editedAt?: string,
 ): Promise<void> {
   await keyStorage.cacheDecryptedMessage({
     messageId,
+    senderId,
+    editedAt,
     channelId: "",
     dmChannelId,
     content,
@@ -174,7 +178,7 @@ async function encryptForDevice(
       registrationId: bundle.registration_id,
     },
     plaintext,
-    opts
+    { ...opts, localDeviceId: senderDeviceId }
   );
 
   return {
@@ -249,7 +253,7 @@ export async function decryptDMMessage(
       senderUserId,
       senderDeviceId,
       wireMessage,
-      options
+      { ...options, localDeviceId }
     );
 
     if (plaintext === null) return null;
@@ -269,7 +273,8 @@ export async function decryptDMMessage(
  */
 export async function decryptDMMessages(
   messages: DMMessage[],
-  canCache: (id: string) => boolean = () => true
+  canCache: (id: string) => boolean = () => true,
+  owner?: string,
 ): Promise<DMMessage[]> {
   // Before init completes there are no keys to decrypt with, and an attempt is not free:
   // decryptMessage runs processPreKeyMessage first, which writes session and trusted-identity
@@ -290,6 +295,7 @@ export async function decryptDMMessages(
       msg.sender_device_id
     ) {
       let legacy: CachedDecryptedMessage | undefined;
+      let stale: CachedDecryptedMessage | undefined;
       let recoverCachedEdit = false;
       try {
         const cached = await keyStorage.getCachedDecryptedMessage(msg.id);
@@ -300,18 +306,24 @@ export async function decryptDMMessages(
             continue;
           }
           // A conflicting identity must not overwrite another conversation's only copy.
-          if (revision === "unrelated") {
+          if (revision === "unrelated" || revision === "older") {
             result.push({ ...msg, content: null });
             continue;
           }
           recoverCachedEdit = revision === "legacy" || revision === "unscoped";
           if (revision === "legacy") legacy = cached;
-          if (revision === "stale" && canCache(msg.id)) await keyStorage.removeCachedMessage(msg.id, cached);
+          if (revision === "stale") stale = cached;
         }
       } catch {
         // Cache read error — fall through to decrypt
       }
 
+      // A later edit, delete or account change may have invalidated this
+      // revision while we waited for the page lock or IndexedDB.
+      if (!canCache(msg.id)) {
+        result.push({ ...msg, content: null });
+        continue;
+      }
       let payload: E2EEPayload | null = null;
       try {
         payload = await decryptDMMessage(msg.user_id, msg.ciphertext, msg.sender_device_id, {
@@ -329,6 +341,9 @@ export async function decryptDMMessages(
       }
 
       if (!payload) {
+        if (stale && canCache(msg.id)) {
+          await keyStorage.removeCachedMessage(msg.id, stale).catch(() => console.warn("[dm] stale cache removal failed"));
+        }
         // A spent ratchet key or an absent self-envelope is expected here.
         // Never assign the new envelope's hash to unverified historical text.
         result.push(legacy && canCache(msg.id)
@@ -338,11 +353,15 @@ export async function decryptDMMessages(
       }
 
       // Older edits only carried the caption. The attachment keys did not change.
-      const fileKeys = payload.file_keys ?? legacy?.fileKeys;
+      // Old REST send confirmations were scoped to this DM but lacked
+      // senderId. Only this account's own edit may inherit those keys.
+      const prior = stale?.senderId === msg.user_id || owner === msg.user_id ? stale : undefined;
+      const fileKeys = payload.file_keys ?? legacy?.fileKeys ?? (msg.edited_at ? prior?.fileKeys : undefined);
       result.push({ ...msg, content: payload.content, e2ee_file_keys: fileKeys });
       if (isCacheable(payload) || fileKeys?.length) {
         toCache.push({
           messageId: msg.id,
+          editedAt: msg.edited_at ?? undefined,
           senderId: msg.user_id,
           envelopeHash: envelopeHash(msg.ciphertext),
           channelId: "",
@@ -358,12 +377,23 @@ export async function decryptDMMessages(
     }
   }
 
-  // Batch cache write for performance
-  if (toCache.length > 0) {
-    keyStorage.cacheDecryptedMessages(toCache.filter((m) => canCache(m.messageId))).catch((err) => {
-      console.error("[dmEncryption] Failed to cache messages:", err);
-    });
-  }
-
+  // A subsequent page may need these entries immediately. Its receive keys
+  // have already been consumed, so keep the page pending until IDB commits.
+  await cacheReceivedDMs(toCache, canCache);
   return result;
+}
+
+// Retry a transient transaction abort once under the receive lock. Recheck
+// deletions and ownership before writing any already-consumed envelope.
+export async function cacheReceivedDMs(rows: CachedDecryptedMessage[], canCache: (id: string) => boolean) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const pending = rows.filter(m => canCache(m.messageId));
+    if (!pending.length) return;
+    try {
+      await keyStorage.cacheDecryptedMessages(pending);
+      return;
+    } catch {
+      if (attempt === 1) console.error("[dmEncryption] DM cache transaction failed twice");
+    }
+  }
 }

@@ -4,13 +4,13 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 vi.mock("../crypto/deviceManager", () => ({
   getLocalDeviceId: vi.fn(),
   registerNewDevice: vi.fn(),
-  registerRestoredDevice: vi.fn(),
+  adoptRestoredKeys: vi.fn(),
   refreshPreKeys: vi.fn(),
   reRegisterDevice: vi.fn(),
 }));
 vi.mock("../crypto/keyBackup", () => ({
   createBackup: vi.fn(),
-  restoreFromBackup: vi.fn(),
+  openBackup: vi.fn(),
 }));
 vi.mock("../crypto/keyStorage", () => ({
   hasLocalKeys: vi.fn(),

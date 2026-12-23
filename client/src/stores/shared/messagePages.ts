@@ -18,9 +18,21 @@ export function olderPageFailure(response: APIResponse, sameCursor: boolean, ret
 
 function messagePages<T extends Message | DMMessage>() {
   const reads = snapshots<T[]>();
+  // Socket edits run in receive order, even if the dispatcher times out.
+  // An earlier edit invalidates a page, never a later queued edit.
+  const receives = snapshots<never>();
   return {
     begin: reads.begin,
-    cancel: reads.cancel,
+    beginReceive: receives.begin,
+    cancel(channel: string) {
+      reads.cancel(channel);
+      receives.cancel(channel);
+    },
+    /** The session ended: nothing still being read or received belongs to the next one. */
+    cancelAll() {
+      reads.cancelAll();
+      receives.cancelAll();
+    },
     latest(read: ReturnType<typeof reads.begin>, held: T[], page: T[], complete: boolean) {
       const merged = mergeLatestPage(held, page, complete);
       const messages = read.apply(merged.messages);
@@ -42,6 +54,7 @@ function messagePages<T extends Message | DMMessage>() {
       reads.record(channel, (page) => updateMessageInRecord({ page }, "page", message).page, message.id);
     },
     remove(channel: string, id: string) {
+      receives.record(channel, undefined, id);
       reads.record(channel, (page) => deleteMessageFromRecord({ page }, "page", id).page, id);
     },
     react(channel: string, id: string, reactions: ReactionGroup[]) {

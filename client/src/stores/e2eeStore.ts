@@ -6,6 +6,7 @@ import { create } from "zustand";
 import * as deviceManager from "../crypto/deviceManager";
 import * as keyBackup from "../crypto/keyBackup";
 import * as keyStorage from "../crypto/keyStorage";
+import { withKeysReplaced } from "../crypto/keyReplacement";
 import * as e2eeApi from "../api/e2ee";
 import type { DeviceInfo } from "../types";
 import { useMessageStore } from "./messageStore";
@@ -23,6 +24,9 @@ export type E2EEInitStatus =
   | "initializing"
   | "ready"
   | "error";
+
+/** How a recovery restore ended. "superseded": the account or its device changed meanwhile, nothing to report. */
+export type RestoreOutcome = "restored" | "wrongPassword" | "noBackup" | "failed" | "superseded";
 
 export type DecryptionError = {
   messageId: string;
@@ -61,7 +65,7 @@ type E2EEState = {
 
   initialize: (userId: string) => Promise<void>;
   setupNewDevice: (userId: string, displayName?: string) => Promise<void>;
-  restoreFromRecovery: (password: string) => Promise<boolean>;
+  restoreFromRecovery: (password: string) => Promise<RestoreOutcome>;
   setRecoveryPassword: (password: string) => Promise<void>;
   completeRecoverySetup: (password: string) => Promise<void>;
   /** Check if recovery password prompt should be shown (E2EE active + no backup). */
@@ -105,7 +109,7 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
       if (hasKeys) {
         const registration = await keyStorage.getRegistrationData();
         if (registration && registration.userId !== userId) {
-          await keyStorage.clearAllE2EEData();
+          await withKeysReplaced(keyStorage.clearAllE2EEData);
           hasKeys = false;
         }
       }
@@ -204,18 +208,23 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
 
   restoreFromRecovery: async (password: string) => {
     set({ isGeneratingKeys: true, initError: null });
+    const replacedDeviceId = get().localDeviceId;
+    // A sign-out resets this state, and the next account owns it from then on.
+    const signedOut = () => get().localDeviceId !== replacedDeviceId;
 
     try {
       const response = await e2eeApi.downloadKeyBackup();
-      if (!response.success || !response.data) {
+      if (signedOut()) return "superseded";
+      if (!response.success) throw new Error(response.error ?? "Failed to download key backup");
+      if (!response.data) {
         set({
           initError: "No backup found on server",
           isGeneratingKeys: false,
         });
-        return false;
+        return "noBackup";
       }
 
-      const restored = await keyBackup.restoreFromBackup(
+      const keys = await keyBackup.openBackup(
         {
           encryptedData: response.data.encrypted_data,
           nonce: response.data.nonce,
@@ -223,17 +232,18 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
         },
         password
       );
+      if (signedOut()) return "superseded";
 
-      if (!restored) {
+      if (!keys) {
         set({
           initError: "Invalid recovery password",
           isGeneratingKeys: false,
         });
-        return false;
+        return "wrongPassword";
       }
 
-      // New device ID for self-fanout; legacy ID kept for old envelope matching.
-      const newDeviceId = await deviceManager.registerRestoredDevice();
+      const newDeviceId = await deviceManager.adoptRestoredKeys(keys, replacedDeviceId);
+      if (signedOut()) return "superseded";
 
       set({
         initStatus: "ready",
@@ -248,16 +258,17 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
       // Restored keys — what is held was decrypted with the pre-restore key material.
       void refillAfterKeysReady(true);
 
-      return true;
+      return "restored";
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Recovery failed";
       console.error("[e2eeStore] restoreFromRecovery error:", message);
+      if (signedOut()) return "superseded";
       set({
         initError: message,
         isGeneratingKeys: false,
       });
-      return false;
+      return "failed";
     }
   },
 

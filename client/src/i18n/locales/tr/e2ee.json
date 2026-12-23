@@ -31,6 +31,7 @@
   "restoreSuccess": "Anahtarlar başarıyla geri yüklendi",
   "restoreInvalidPassword": "Geçersiz kurtarma parolası. Lütfen tekrar deneyin.",
   "restoreNoBackup": "Sunucuda yedek bulunamadı",
+  "restoreFailed": "Anahtarlar geri yüklenemedi. Bağlantınızı kontrol edip tekrar deneyin.",
 
   "devicesTitle": "Cihazlarınız",
   "devicesDescription": "Şifreleme anahtarlarınıza erişimi olan cihazları yönetin.",

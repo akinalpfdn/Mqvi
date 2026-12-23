@@ -145,6 +145,135 @@ describe("a cached DM closed while the socket missed text", () => {
     useDMStore.setState({ messagesByChannel: { d1: [a] } });
   });
 
+  describe("automatic recovery while reading", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      const ui = useUIStore.getState();
+      ui.openTab("d1", "dm", "Peer");
+      return () => {
+        useDMStore.getState().invalidateFetchCache();
+        useUIStore.setState(ui);
+        resetDMDeliveryReports();
+        dmApi.getDMMessages.mockReset();
+        vi.useRealTimers();
+      };
+    });
+
+    it("keeps the missing page reachable when only a live tail overlaps", async () => {
+      const store = useDMStore.getState();
+      const latest = Array.from({ length: 50 }, (_, i) => dm(String(i + 3), "them", i + 3));
+      const last = latest[49];
+      useDMStore.setState({ hasMoreByChannel: { d1: false } });
+      dmApi.listDMChannels.mockResolvedValueOnce({ success: true, data: [{
+        id: "d1", last_message_at: last.created_at, last_message: { id: last.id, user_id: "them" },
+      }] });
+      dmApi.getDMMessages.mockResolvedValueOnce({ success: true, data: { messages: latest, has_more: true } })
+        .mockResolvedValueOnce(page);
+      store.handleDMMessageCreate(last);
+      await store.fetchChannels("resume");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await store.fetchOlderMessages("d1")).toBe("loaded");
+      expect(dmApi.getDMMessages).toHaveBeenLastCalledWith("d1", latest[0].id, 50);
+      expect(useDMStore.getState().messagesByChannel.d1).toEqual([a, b, ...latest]);
+    });
+
+    it("fills a hidden gap without a second open, even if the live tail matches", async () => {
+      const store = useDMStore.getState();
+      dmApi.listDMChannels.mockResolvedValueOnce(inbox);
+      dmApi.getDMMessages.mockResolvedValueOnce({ success: false, httpStatus: 503 })
+        .mockResolvedValueOnce({ success: true, data: { messages: [a, b, c], has_more: false } });
+      const list = store.fetchChannels("resume");
+      store.handleDMMessageCreate(c);
+      await list;
+      await vi.advanceTimersByTimeAsync(999);
+      expect(useDMStore.getState().messagesByChannel.d1).toEqual([a, c]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(useDMStore.getState().messagesByChannel.d1).toEqual([a, b, c]);
+      expect(dmApi.getDMMessages).toHaveBeenCalledTimes(2);
+    });
+
+    it("repairs a page that started before a newer inbox snapshot", async () => {
+      dmApi.listDMChannels.mockResolvedValueOnce(inbox);
+      let finish!: (value: typeof page) => void;
+      dmApi.getDMMessages.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+        .mockResolvedValueOnce(page);
+      await useDMStore.getState().fetchChannels("resume");
+      finish({ success: true, data: { messages: [a], has_more: false } });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(useDMStore.getState().messagesByChannel.d1).toEqual([a, b]);
+      expect(dmApi.getDMMessages).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(["missing", "edited"])("keeps checking the same inbox revision after two stale pages (%s)", async reason => {
+      const revision = { ...b, edited_at: at(4), content: "edited" };
+      const stale = { success: true, data: { messages: reason === "missing" ? [a] : [a, b], has_more: false } };
+      dmApi.listDMChannels.mockResolvedValueOnce({ success: true, data: [{
+        ...inbox.data[0], last_message: { ...inbox.data[0].last_message, edited_at: revision.edited_at },
+      }] });
+      dmApi.getDMMessages.mockResolvedValueOnce(stale).mockResolvedValueOnce(stale)
+        .mockResolvedValueOnce({ success: true, data: { messages: [a, revision], has_more: false } });
+      await useDMStore.getState().fetchChannels();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(useDMStore.getState().messagesByChannel.d1).toEqual([a, revision]);
+      expect(dmApi.getDMMessages).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not resurrect a preview deleted on another device during recovery", async () => {
+      dmApi.listDMChannels.mockResolvedValueOnce(inbox).mockResolvedValueOnce({
+        success: true, data: [{ id: "d1", last_message_at: a.created_at, last_message: { id: a.id, user_id: a.user_id } }],
+      });
+      dmApi.getDMMessages.mockResolvedValueOnce(page);
+      const store = useDMStore.getState();
+      await store.fetchChannels();
+      store.handleDMMessageDelete({ dm_channel_id: "d1", id: b.id });
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(useDMStore.getState().messagesByChannel.d1).toEqual([a]);
+      expect(dmApi.getDMMessages).toHaveBeenCalledOnce();
+    });
+
+    it.each(["closed", "logout", "forbidden", "reconnected"])("cancels the retry when %s", async reason => {
+      const store = useDMStore.getState();
+      dmApi.getDMMessages.mockResolvedValue({ success: false, httpStatus: reason === "forbidden" ? 403 : 429 });
+      await store.resyncChannel("d1");
+      if (reason === "closed") useUIStore.getState().closeDMTab("d1");
+      if (reason === "logout") useAuthStore.setState({ user: null });
+      if (reason === "reconnected") {
+        dmApi.listDMChannels.mockResolvedValueOnce(inbox);
+        await store.fetchChannels("ready");
+      }
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(dmApi.getDMMessages).toHaveBeenCalledOnce();
+    });
+
+    it("does not flash an empty conversation between a failed replacement and its retry", async () => {
+      const dm = useDMStore.getState();
+      dm.invalidateMessages("d1");
+      dmApi.listDMChannels.mockResolvedValueOnce(inbox);
+      dmApi.getDMMessages.mockResolvedValueOnce(page).mockResolvedValueOnce({ success: false, httpStatus: 408 })
+        .mockResolvedValueOnce(page);
+      const first = dm.fetchMessages("d1");
+      await dm.fetchChannels("resume");
+      await first;
+      await vi.advanceTimersByTimeAsync(999);
+      expect(useDMStore.getState().loadingByChannel.d1).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(useDMStore.getState().messagesByChannel.d1).toEqual([a, b]);
+      expect(useDMStore.getState().loadingByChannel.d1).toBeUndefined();
+    });
+
+    it("bounds automatic attempts on a stalled first page and allows a later open", async () => {
+      const store = useDMStore.getState();
+      store.invalidateMessages("d1");
+      dmApi.getDMMessages.mockResolvedValue({ success: false, httpStatus: 408 });
+      await store.fetchMessages("d1");
+      await vi.advanceTimersByTimeAsync(120000);
+      expect(dmApi.getDMMessages).toHaveBeenCalledTimes(5);
+      dmApi.getDMMessages.mockResolvedValueOnce(page);
+      await store.fetchMessages("d1");
+      expect(useDMStore.getState().messagesByChannel.d1).toEqual([a, b]);
+    });
+  });
+
   it.each([undefined, "ready"] as const)("checks a newer inbox summary once on reopen (%s)", async (source) => {
     const store = useDMStore.getState();
     dmApi.listDMChannels.mockResolvedValueOnce(inbox);
