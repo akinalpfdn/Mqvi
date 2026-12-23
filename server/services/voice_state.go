@@ -168,27 +168,8 @@ func (s *voiceService) join(req joinAttempt, attempt int) (string, error) {
 		s.mu.Unlock()
 		return serverID, ErrVoiceJoinRefused
 	}
-	// A lost acknowledgement can make a retry look like a fresh explicit join.
-	// The replacement event targets the whole app, so never send it to the current owner.
-	fate, known := s.calls.fate(userID, req.joinID, time.Now())
-	stale := known && inVoice && existing.JoinID != req.joinID
-	if stale && existing.OwnerApp == req.app {
-		s.cancelJoinAttemptLocked(userID)
+	if s.settleJoinLocked(req, serverID) {
 		s.mu.Unlock()
-		return serverID, nil
-	}
-	takenOver := stale || (!inVoice && fate.kind == fateReplaced)
-	if takenOver || (req.intent == ws.VoiceIntentReassert && inVoice && !sameApp(existing.OwnerApp, req.app)) {
-		s.cancelJoinAttemptLocked(userID)
-		s.replyToJoinLocked(serverID, req, ws.OpVoiceReplaced)
-		s.mu.Unlock()
-		log.Printf("[voice] join refused user=%s channel=%s: the call belongs to another app", userID, channelID)
-		return serverID, nil
-	}
-	if !sameChannel && s.answerKnownJoinLocked(existing, inVoice, req, serverID) {
-		s.cancelJoinAttemptLocked(userID)
-		s.mu.Unlock()
-		log.Printf("[voice] join refused user=%s channel=%s: the call was moved or ended meanwhile", userID, channelID)
 		return serverID, nil
 	}
 	if !sameChannel {
@@ -341,6 +322,34 @@ func (s *voiceService) resyncModerationAfterJoin(serverID, channelID, userID str
 			"channel_id": channelID, "error": err.Error(),
 		})
 	}
+}
+
+// settleJoinLocked answers a waiting join whose call another app took over, or was moved or ended meanwhile,
+// and drops it; false when the join is still to be decided. Caller holds s.mu.
+func (s *voiceService) settleJoinLocked(req joinAttempt, serverID string) bool {
+	existing, inVoice := s.states[req.userID]
+	// A lost acknowledgement can make a retry look like a fresh explicit join.
+	// The replacement event targets the whole app, so never send it to the current owner.
+	fate, known := s.calls.fate(req.userID, req.joinID, time.Now())
+	stale := known && inVoice && existing.JoinID != req.joinID
+	if stale && existing.OwnerApp == req.app {
+		s.cancelJoinAttemptLocked(req.userID)
+		return true
+	}
+	takenOver := stale || (!inVoice && fate.kind == fateReplaced)
+	if takenOver || (req.intent == ws.VoiceIntentReassert && inVoice && !sameApp(existing.OwnerApp, req.app)) {
+		s.cancelJoinAttemptLocked(req.userID)
+		s.replyToJoinLocked(serverID, req, ws.OpVoiceReplaced)
+		log.Printf("[voice] join refused user=%s channel=%s: the call belongs to another app", req.userID, req.channelID)
+		return true
+	}
+	sameChannel := inVoice && existing.ChannelID == req.channelID
+	if !sameChannel && s.answerKnownJoinLocked(existing, inVoice, req, serverID) {
+		s.cancelJoinAttemptLocked(req.userID)
+		log.Printf("[voice] join refused user=%s channel=%s: the call was moved or ended meanwhile", req.userID, req.channelID)
+		return true
+	}
+	return false
 }
 
 // answerKnownJoinLocked answers a join naming the user's call while it is elsewhere: moved (the app

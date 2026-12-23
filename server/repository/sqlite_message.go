@@ -261,10 +261,11 @@ func (r *sqliteMessageRepo) queryPage(ctx context.Context, query string, args ..
 	return messages, nil
 }
 
-// Update edits the message, replaces its mentions and records the edit, in one transaction; it fills the edit time and
-// the change position.
+// Update edits the message, replaces its mentions and records the edit, in one transaction; it fills message with what
+// the row holds at that change.
 func (r *sqliteMessageRepo) Update(ctx context.Context, message *models.Message) error {
-	return database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+	var changed *models.Message
+	err := database.InTx(ctx, r.db, func(tx *sql.Tx) error {
 		if err := updateMessage(ctx, tx, message); err != nil {
 			return err
 		}
@@ -277,10 +278,39 @@ func (r *sqliteMessageRepo) Update(ctx context.Context, message *models.Message)
 		if err := saveMentions(ctx, tx, message); err != nil {
 			return err
 		}
-		var err error
-		message.ChangePosition, err = channelChangeLog.record(ctx, tx, message.ID, changeEdit)
-		return err
+		position, err := channelChangeLog.record(ctx, tx, message.ID, changeEdit)
+		if err != nil {
+			return err
+		}
+		if changed, err = loadMessage(ctx, tx, message.ID); err != nil {
+			return err
+		}
+		changed.Mentions, changed.RoleMentions, changed.ChangePosition = message.Mentions, message.RoleMentions, position
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	*message = *changed
+	return nil
+}
+
+// loadMessage reads a message with its files and reactions, mentions aside.
+func loadMessage(ctx context.Context, tx *sql.Tx, id string) (*models.Message, error) {
+	message, err := NewSQLiteMessageRepo(tx).GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if message.Attachments, err = NewSQLiteAttachmentRepo(tx).GetByMessageID(ctx, id); err != nil {
+		return nil, err
+	}
+	if message.Attachments == nil {
+		message.Attachments = []models.Attachment{}
+	}
+	if message.Reactions, err = reactionGroups(ctx, tx, channelReactions, id); err != nil {
+		return nil, err
+	}
+	return message, nil
 }
 
 func updateMessage(ctx context.Context, tx *sql.Tx, message *models.Message) error {
@@ -320,8 +350,6 @@ func updateMessage(ctx context.Context, tx *sql.Tx, message *models.Message) err
 	if affected == 0 {
 		return pkg.ErrNotFound
 	}
-
-	message.EditedAt = &now
 	return nil
 }
 

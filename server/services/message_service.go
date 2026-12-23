@@ -450,14 +450,6 @@ func (s *messageService) Update(ctx context.Context, serverID string, id string,
 		return nil, err
 	}
 
-	attachments, err := s.attachmentRepo.GetByMessageID(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get attachments: %w", err)
-	}
-	if message.Attachments = attachments; message.Attachments == nil {
-		message.Attachments = []models.Attachment{}
-	}
-
 	// The edit decides the row's version, not the version it was written at — the server's E2EE
 	// setting can have flipped in between. Without this the repo branched on the stored version and
 	// wrote the wrong side: a plaintext message edited after E2EE was switched on had its content

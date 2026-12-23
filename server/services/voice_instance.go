@@ -343,9 +343,11 @@ func SplitParticipantIdentity(identity string) (userID string, isScreenShare boo
 // used from pinning a channel for longer than that.
 const pendingJoinTTL = time.Minute
 
-// pendingJoin is a token issued for a channel whose websocket join has not landed yet.
+// pendingJoin is a join into a channel that has not landed yet: a token was issued, or a read failed (deferJoin).
 type pendingJoin struct {
 	deadline time.Time
+	// The channel the user's call was in when it was marked ("" none).
+	fromChannel string
 	// viaMove: minted on a force-move grant, which stands in for ConnectVoice in the target.
 	viaMove bool
 	// What the token was minted with; nil when no token was (a deferred join).
@@ -358,8 +360,6 @@ type joinToken struct {
 	moderation models.VoiceModeration
 	// Read before the token's permissions were resolved.
 	stamp permissionStamp
-	// The channel the user's call was in when it was minted ("" none); set by markPendingJoin.
-	fromChannel string
 	// Minted by the server for a move's hand-over: only while the call is in the target, so it never reads
 	// as the user coming back.
 	handOver bool
@@ -395,19 +395,18 @@ func (s *voiceService) markPendingJoinLocked(channelID, userID string, viaMove b
 	if s.pendingJoins[channelID] == nil {
 		s.pendingJoins[channelID] = make(map[string]pendingJoin)
 	}
-	if token != nil {
-		if st, ok := s.states[userID]; ok {
-			token.fromChannel = st.ChannelID
-		}
+	fromChannel := ""
+	if st, inVoice := s.states[userID]; inVoice {
+		fromChannel = st.ChannelID
 	}
-	s.pendingJoins[channelID][userID] = pendingJoin{deadline: time.Now().Add(pendingJoinTTL), viaMove: viaMove, token: token}
+	s.pendingJoins[channelID][userID] = pendingJoin{deadline: time.Now().Add(pendingJoinTTL), fromChannel: fromChannel, viaMove: viaMove, token: token}
 	return true
 }
 
-// joinPendingLocked reports whether userID holds a token for channelID, not joined or expired, minted to go
-// there from where the call is now: a connection there is a join, not a leftover. A token minted before
-// the call last moved does not count (a reconnect's in the room it left, a switch a move overtook, a move
-// courier's for an earlier target): the move left that connection behind. Read under s.mu.
+// joinPendingLocked reports whether userID has a join into channelID on its way, not landed or expired, marked
+// while the call was where it is now: a connection there is a join, not a leftover. One marked before the
+// call last moved or ended does not count (a reconnect's in the room it left, a switch a move overtook, a
+// move courier's for an earlier target): that connection was left behind. Read under s.mu.
 func (s *voiceService) joinPendingLocked(channelID, userID string) bool {
 	pj, ok := s.pendingJoins[channelID][userID]
 	if !ok || !time.Now().Before(pj.deadline) {
@@ -417,7 +416,7 @@ func (s *voiceService) joinPendingLocked(channelID, userID string) bool {
 	if st, inVoice := s.states[userID]; inVoice {
 		current = st.ChannelID
 	}
-	return channelID != current && (pj.token == nil || pj.token.fromChannel == current)
+	return channelID != current && pj.fromChannel == current
 }
 
 // takeJoinTokenLocked drops userID's token marker for channelID, the join having landed, and reports

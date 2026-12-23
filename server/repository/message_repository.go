@@ -25,7 +25,8 @@ type MessageRepository interface {
 	GetByID(ctx context.Context, id string) (*models.Message, error)
 	InChannel(ctx context.Context, messageID, channelID string) (bool, error)
 	GetByChannelID(ctx context.Context, channelID string, beforeID string, limit int) ([]models.Message, error)
-	// Update stores the edit and replaces the message's Mentions and RoleMentions.
+	// Update stores the edit, replaces the message's Mentions and RoleMentions, and fills message with what it then
+	// holds: an edit event replaces the whole row on every screen.
 	Update(ctx context.Context, message *models.Message) error
 	Delete(ctx context.Context, message *models.Message) error
 	// ChangeLogHead is a position no channel has changed after; read it before the page it belongs to.

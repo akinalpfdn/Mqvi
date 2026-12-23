@@ -80,6 +80,10 @@ That call reaches LiveKit later, when the user may already be back under the sam
 their way (`voice_removals.go`, at most 4 s). Permission writes go through one queue per user (`participantWriter`); a room
 whose participant has not arrived yet waits aside and holds up no other room.
 
+A join that is waiting for its token or for a retry keeps the user's connection only while the call is still where it was
+when the join began (`pendingJoin.fromChannel`). A kick, a lost access or a move ends that. A deferred join whose call was
+taken over, moved or ended is answered at once (`settleJoinLocked`) and not retried.
+
 `GetOnlineUserIDs` (`ws/hub.go:601`) returns a user if they have **any** live connection. So the
 orphan sweep structurally cannot reap someone who is signed in on a second tab or device. That blind
 spot is exactly why the reconciliation sweep exists.
