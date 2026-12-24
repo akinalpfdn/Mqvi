@@ -168,10 +168,19 @@ type changeRows struct {
 // since reads up to limit rows of a conversation after a sequence. A message deleted in the stretch is only deleted, one
 // created in it only created. Without creates the answer is the older contract: edits and deletes alone. With nothing
 // left to read, the sequence reached is the log's head as read before the rows: every row at or below it was committed
-// then, so none of this conversation's was skipped.
-func (l changeLog) since(ctx context.Context, db database.TxQuerier, conversationID string, after int64, limit int, creates bool) (changeRows, error) {
+// then, so none of this conversation's was skipped. All of it is read from one snapshot: a prune between the reads would
+// take rows out of an answer already called complete.
+func (l changeLog) since(ctx context.Context, db database.TxQuerier, conversationID string, after int64, limit int, creates bool) (read changeRows, err error) {
+	err = database.InReadTx(ctx, db, func(tx *sql.Tx) error {
+		read, err = l.sinceIn(ctx, tx, conversationID, after, limit, creates)
+		return err
+	})
+	return read, err
+}
+
+func (l changeLog) sinceIn(ctx context.Context, tx *sql.Tx, conversationID string, after int64, limit int, creates bool) (changeRows, error) {
 	read := changeRows{seq: after, created: []string{}, edited: []string{}, deleted: []string{}}
-	head, err := l.head(ctx, db)
+	head, err := l.head(ctx, tx)
 	if err != nil {
 		return read, err
 	}
@@ -180,7 +189,7 @@ func (l changeLog) since(ctx context.Context, db database.TxQuerier, conversatio
 		read.seq = head
 		return read, nil
 	}
-	pruned, err := l.prunedThrough(ctx, db)
+	pruned, err := l.prunedThrough(ctx, tx)
 	if err != nil {
 		return read, err
 	}
@@ -190,7 +199,7 @@ func (l changeLog) since(ctx context.Context, db database.TxQuerier, conversatio
 	if !creates {
 		kindFilter = ` AND kind IN ('` + changeEdit + `', '` + changeDelete + `')`
 	}
-	rows, err := db.QueryContext(ctx,
+	rows, err := tx.QueryContext(ctx,
 		`SELECT seq, message_id, kind FROM `+l.table+`
 		 WHERE `+l.conversation+` = ? AND seq > ?`+kindFilter+` ORDER BY seq LIMIT ?`, conversationID, after, limit+1)
 	if err != nil {

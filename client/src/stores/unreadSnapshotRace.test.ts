@@ -13,10 +13,13 @@ type UnreadInfo = { channel_id: string; unread_count: number };
 const getUnreadCounts = vi.fn<
   (serverId: string) => Promise<{ success: boolean; data?: UnreadInfo[] }>
 >();
+const markRead = vi.fn<
+  (serverId: string, channelId: string, messageId: string) => Promise<{ success: boolean }>
+>();
 
 vi.mock("../api/readState", () => ({
   getUnreadCounts: (serverId: string) => getUnreadCounts(serverId),
-  markRead: vi.fn(async () => ({ success: true })),
+  markRead: (serverId: string, channelId: string, messageId: string) => markRead(serverId, channelId, messageId),
   markAllRead: vi.fn(async () => ({ success: true })),
   markMentionSeen: vi.fn(async () => ({ success: true })),
 }));
@@ -44,6 +47,8 @@ beforeEach(() => {
   // that consumes fewer than it queued leaks the rest into the next one — which turns a single
   // real failure into a cascade and makes it impossible to tell which test proves what.
   getUnreadCounts.mockReset();
+  markRead.mockReset();
+  markRead.mockResolvedValue({ success: true });
   resetMarkReadTracking();
   useReadStateStore.setState({
     unreadCounts: {},
@@ -160,5 +165,51 @@ describe("fetchUnreadCounts", () => {
     await useReadStateStore.getState().fetchUnreadCounts(SERVER);
 
     expect(useReadStateStore.getState().unreadCounts[CHANNEL]).toBe(2);
+  });
+
+  it("should believe a snapshot when an older mark is confirmed after the newest one", async () => {
+    vi.useFakeTimers();
+    try {
+      const confirm: Record<string, () => void> = {};
+      markRead.mockImplementation((_serverId, _channelId, messageId) =>
+        new Promise((resolve) => { confirm[messageId] = () => resolve({ success: true }); }));
+      const { markAsRead } = useReadStateStore.getState();
+      markAsRead(CHANNEL, "m1");
+      vi.advanceTimersByTime(500);
+      markAsRead(CHANNEL, "m2");
+      // The window's trailing send does not open a new one, so the next read is sent right behind it.
+      vi.advanceTimersByTime(510);
+      markAsRead(CHANNEL, "m3");
+      expect(markRead.mock.calls.map(([, , messageId]) => messageId)).toEqual(["m1", "m2", "m3"]);
+      for (const messageId of ["m1", "m3", "m2"]) {
+        confirm[messageId]();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      getUnreadCounts.mockResolvedValueOnce({ success: true, data: [{ channel_id: CHANNEL, unread_count: 7 }] });
+
+      await useReadStateStore.getState().fetchUnreadCounts(SERVER);
+
+      expect(useReadStateStore.getState().unreadCounts[CHANNEL]).toBe(7);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should still send the newest mark when an older one fails while it waits", async () => {
+    vi.useFakeTimers();
+    try {
+      let fail = () => {};
+      markRead.mockImplementationOnce(() => new Promise((resolve) => { fail = () => resolve({ success: false }); }));
+      const { markAsRead } = useReadStateStore.getState();
+      markAsRead(CHANNEL, "m1");
+      markAsRead(CHANNEL, "m2");
+      fail();
+
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(markRead.mock.calls.map(([, , messageId]) => messageId)).toEqual(["m1", "m2"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -329,6 +329,59 @@ func TestChangeLog_IsIncompleteBehindTheLatestPrune(t *testing.T) {
 	})
 }
 
+// A prune landing while a feed is read: the answer says it is incomplete, or it holds every row it was asked for.
+func TestChangeLog_NeverCallsAnAnswerCompleteWithoutTheRowsAPruneTook(t *testing.T) {
+	const changes = 150
+	eachLog(t, func(t *testing.T, f *dbtest.Fixture, s logSubject) {
+		ctx, cancel := context.WithCancel(context.Background())
+		oldest := time.Now().Add(-changes * time.Second)
+		var created [changes]string
+		var positions [changes]int64
+		for i := range created {
+			id, position, err := s.create(ctx, s.conversation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			created[i], positions[i] = id, position.ChangeSeq
+			at := oldest.Add(time.Duration(i) * time.Second).UTC().Format(time.DateTime)
+			for _, table := range []string{"message_changes", "dm_message_changes"} {
+				if _, err := f.DB.ExecContext(ctx, `UPDATE `+table+` SET at = ? WHERE seq = ? AND message_id = ?`, at, position.ChangeSeq, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		var pruning sync.WaitGroup
+		defer pruning.Wait()
+		defer cancel()
+		pruning.Add(1)
+		go func() {
+			defer pruning.Done()
+			// One row per prune, so each one can land inside a read.
+			for i := 1; i <= changes; i++ {
+				if _, err := NewSQLiteChangeLogPruner(f.DB).PruneChanges(ctx, oldest.Add(time.Duration(i)*time.Second)); err != nil {
+					if ctx.Err() == nil {
+						t.Errorf("prune: %v", err)
+						cancel()
+					}
+					return
+				}
+			}
+		}()
+
+		after := positions[0] - 1
+		for i, id := range created {
+			for complete := true; complete; {
+				answer := must[feedAnswer](t)(s.since(ctx, s.conversation, after, 1, true))
+				complete = answer.complete
+				if complete && (len(answer.created) != 1 || answer.created[0] != id) {
+					t.Fatalf("change %d: complete with %v, want %s", i, answer.created, id)
+				}
+			}
+			after = positions[i]
+		}
+	})
+}
+
 // A position beyond the log comes from a database that was restored from an older copy: nothing can be told from it.
 func TestChangeLog_IsIncompleteForAPositionItNeverGaveOut(t *testing.T) {
 	eachLog(t, func(t *testing.T, f *dbtest.Fixture, s logSubject) {

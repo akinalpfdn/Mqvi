@@ -176,7 +176,7 @@ func (h *MessageHandler) Create(w http.ResponseWriter, r *http.Request) {
 				func(ctx context.Context, file multipart.File, header *multipart.FileHeader, thumb *services.ThumbnailUpload) (*models.Attachment, error) {
 					return h.uploadService.Upload(ctx, messageID, file, header, req.EncryptionVersion == 1, thumb)
 				},
-				func(a *models.Attachment) int64 { return storedSize(a.FileSize, a.ThumbSize) },
+				func(a *models.Attachment) int64 { return models.StoredBytes(a.FileSize, a.ThumbSize) },
 			)
 			uploadedBytes = stored
 			return attachments, err

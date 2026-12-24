@@ -10,7 +10,7 @@ import { create } from "zustand";
 import * as readStateApi from "../api/readState";
 import { useServerStore } from "./serverStore";
 import { useChannelStore } from "./channelStore";
-import { channelMarkRead, recountTimers } from "./shared/markReadTracking";
+import { channelMarkRead, recountTimers, settleMarkRead } from "./shared/markReadTracking";
 
 export type MentionWatermark = { at: string; messageId: string };
 
@@ -36,14 +36,7 @@ const { timers: markReadTimers, asked: markReadAsked, sent: markReadSent } = cha
 
 function sendChannelMarkRead(serverId: string, channelId: string, messageId: string): void {
   void readStateApi.markRead(serverId, channelId, messageId).then((res) => {
-    if (res.success) {
-      markReadSent[channelId] = messageId;
-      return;
-    }
-    // Forget that we asked, or the dedupe guard blocks every retry and the server goes on
-    // counting the channel unread with nothing left to correct it.
-    delete markReadAsked[channelId];
-    delete markReadSent[channelId];
+    settleMarkRead(channelMarkRead, channelId, messageId, res.success);
   });
 }
 

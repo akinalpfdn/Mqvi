@@ -22,6 +22,28 @@ function newTracker(): MarkReadTracker {
   return { timers: {}, asked: {}, sent: {} };
 }
 
+/**
+ * Takes in the server's answer to a mark. Answers can arrive out of order: only the one about the newest mark counts,
+ * or an older one hides that the newest was confirmed, or drops it while it still waits to be sent.
+ * No messageId: the conversation was marked read as a whole.
+ */
+export function settleMarkRead(
+  tracker: MarkReadTracker,
+  conversationId: string,
+  messageId: string | undefined,
+  confirmed: boolean
+): void {
+  if (messageId && tracker.asked[conversationId] !== messageId) return;
+  if (confirmed) {
+    if (messageId) tracker.sent[conversationId] = messageId;
+    return;
+  }
+  // Forget that we asked, or the dedupe guard blocks every retry and the server goes on counting the conversation
+  // unread with nothing left to correct it.
+  delete tracker.asked[conversationId];
+  delete tracker.sent[conversationId];
+}
+
 export const dmMarkRead = newTracker();
 export const channelMarkRead = newTracker();
 

@@ -179,6 +179,22 @@ describe("markDMReadUpTo — the claim must be provable", () => {
     expect(markDMRead).toHaveBeenLastCalledWith("c1", "m3"); // one POST, newest watermark
     vi.useRealTimers();
   });
+
+  it("still sends the newest watermark when an older one fails while it waits", async () => {
+    vi.useFakeTimers();
+    let fail = () => {};
+    markDMRead.mockImplementationOnce(() => new Promise((resolve) => { fail = () => resolve({ success: false }); }));
+    hold([msg("m1")]);
+    useDMStore.getState().markDMReadUpTo("c1");
+    hold([msg("m1"), msg("m2")]);
+    useDMStore.getState().markDMReadUpTo("c1");
+    fail();
+
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(markDMRead.mock.calls.map(([, messageId]) => messageId)).toEqual(["m1", "m2"]);
+    vi.useRealTimers();
+  });
 });
 
 describe("markDMReadAll — an explicit claim by the user", () => {

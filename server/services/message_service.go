@@ -532,7 +532,7 @@ func (s *messageService) deleteMessage(ctx context.Context, message *models.Mess
 	var released int64
 	for _, a := range attachments {
 		deleteStoredFile(s.fileDeleter, a.FileURL, a.ThumbURL)
-		released += storedBytes(a.FileSize, a.ThumbSize)
+		released += models.StoredBytes(a.FileSize, a.ThumbSize)
 	}
 	if released > 0 {
 		if err := s.storageService.Release(context.WithoutCancel(ctx), message.UserID, released); err != nil {

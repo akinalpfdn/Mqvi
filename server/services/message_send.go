@@ -37,15 +37,3 @@ func deleteStoredFile(files FileDeleter, fileURL string, thumbURL *string) {
 		files.DeleteFromURL(*thumbURL)
 	}
 }
-
-// storedBytes is what a file and its preview were charged to their sender's quota.
-func storedBytes(fileSize, thumbSize *int64) int64 {
-	var total int64
-	if fileSize != nil {
-		total += *fileSize
-	}
-	if thumbSize != nil {
-		total += *thumbSize
-	}
-	return total
-}
