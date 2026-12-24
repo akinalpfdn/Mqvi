@@ -23,7 +23,7 @@ export function useStory(section: RefObject<HTMLElement | null>, plan: StoryPlan
     const node = section.current;
     if (!node) return;
     const { rest: start, end } = plan;
-    const positionNow = () => start + scrolled(node) * (end - start);
+    const positionNow = () => positionIn(node, plan);
     node.style.setProperty("--story-length", `${(end - start) / SPEED}`);
     let shownIndex = 0;
     const show = (position: number) => {
@@ -111,9 +111,18 @@ function scrolled(section: HTMLElement): number {
   return room <= 0 ? 0 : Math.min(1, Math.max(0, -section.getBoundingClientRect().top / room));
 }
 
-/** Scrolls to where a chapter shows what it is about. */
-export function scrollToChapter(section: HTMLElement, { rest, end, landingOf }: StoryPlan, chapter: Chapter): void {
+/** The story's position the page is scrolled to. */
+export function positionIn(section: HTMLElement, { rest, end }: StoryPlan): number {
+  return rest + scrolled(section) * (end - rest);
+}
+
+/** Where the page has to be scrolled to for a position of the story. */
+export function scrollTopOf(section: HTMLElement, { rest, end }: StoryPlan, position: number): number {
   const room = section.offsetHeight - window.innerHeight;
-  const share = (landingOf(chapter) - rest) / (end - rest);
-  window.scrollTo({ top: window.scrollY + section.getBoundingClientRect().top + room * share, behavior: reducedMotion() ? "auto" : "smooth" });
+  return window.scrollY + section.getBoundingClientRect().top + (room * (position - rest)) / (end - rest);
+}
+
+/** Scrolls to where a chapter shows what it is about. */
+export function scrollToChapter(section: HTMLElement, plan: StoryPlan, chapter: Chapter): void {
+  window.scrollTo({ top: scrollTopOf(section, plan, plan.landingOf(chapter)), behavior: reducedMotion() ? "auto" : "smooth" });
 }

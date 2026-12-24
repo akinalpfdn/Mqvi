@@ -11,6 +11,7 @@ import Hand from "./Hand";
 import PhoneApp from "./phone/PhoneApp";
 import { OPENING } from "./story";
 import Transcript from "./Transcript";
+import { useAutoplay } from "./useAutoplay";
 import { useEntrances } from "./useEntrances";
 import { scrollToChapter, useStory } from "./useStory";
 import { useStoryTheme } from "./useStoryTheme";
@@ -28,6 +29,7 @@ export default function WelcomePage() {
   const section = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const story = useStory(section, desktopStory);
+  useAutoplay(section, desktopStory);
   const { layout, theme } = story.frame;
   useEntrances(page, story, "app");
   useStoryTheme(page, theme);

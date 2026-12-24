@@ -14,6 +14,7 @@ import { phoneStory } from "./phoneStory";
 import Stores from "./Stores";
 import { OPENING } from "./story";
 import Transcript from "./Transcript";
+import { useAutoplay } from "./useAutoplay";
 import { useEntrances } from "./useEntrances";
 import { useStory } from "./useStory";
 import { useStoryTheme } from "./useStoryTheme";
@@ -30,6 +31,7 @@ export default function WelcomeMobilePage() {
   const section = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const story = useStory(section, phoneStory);
+  useAutoplay(section, phoneStory);
   const { frame, before } = story;
   useEntrances(page, story, "phone");
   useStoryTheme(page, frame.theme);
