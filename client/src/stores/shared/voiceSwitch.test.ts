@@ -129,7 +129,7 @@ describe("a channel switch on web and desktop", () => {
 
     await switchVoiceChannel("vc-new", sendVoiceLeave);
 
-    expect(sendVoiceLeave).toHaveBeenCalledWith("vc-old", "join-old");
+    expect(sendVoiceLeave).toHaveBeenCalledWith("vc-old", "channel_switch", "join-old");
   });
 
   // A list one row short until the server's join arrived made a sidebar scrolled to the bottom jump.
@@ -259,7 +259,7 @@ describe("a channel switch in the mobile apps", () => {
     await switchVoiceChannel("vc-new", sendVoiceLeave);
 
     expect(leftBeforeConnected).toBe(false);
-    expect(sendVoiceLeave).toHaveBeenCalledWith("vc-old", "join-old");
+    expect(sendVoiceLeave).toHaveBeenCalledWith("vc-old", "channel_switch", "join-old");
   });
 
   it("should end the call, and say so, when the engine cannot join the new room", async () => {
@@ -270,7 +270,7 @@ describe("a channel switch in the mobile apps", () => {
 
     expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
     // Ends the old call for good: over HTTP as well, and naming it.
-    expect(h.announceVoiceLeave).toHaveBeenCalledWith("vc-old", "join-old");
+    expect(h.announceVoiceLeave).toHaveBeenCalledWith("vc-old", "connect_failed", "join-old");
     expect(sendVoiceLeave).not.toHaveBeenCalled();
   });
 
@@ -377,7 +377,7 @@ describe("queued clicks across a moderator's fallback", () => {
       expect(sendVoiceLeave).not.toHaveBeenCalled();
     } else {
       expect(moved).toHaveBeenCalledWith("target");
-      expect(sendVoiceLeave).toHaveBeenCalledWith("target", "join-old");
+      expect(sendVoiceLeave).toHaveBeenCalledWith("target", "channel_switch", "join-old");
     }
   });
 });
@@ -406,6 +406,18 @@ describe("a rejected desktop disconnect through the join hook", () => {
     expect(useVoiceStore.getState().currentVoiceChannelId).toBe("d");
     expect(voice.sendVoiceJoin.mock.calls).toEqual([["d", "join"]]);
     expect(voice.sendVoiceLeave).toHaveBeenCalledOnce();
+  });
+
+  // Leaving first can end with the user in no channel at all; the log must not call that a switch.
+  it("says it left first when the join after it fails", async () => {
+    const voice = start();
+    const switching = voice.joinVoice("b");
+    await vi.waitFor(() => expect(disconnectForMove).toHaveBeenCalledOnce());
+    vi.mocked(getVoiceToken).mockResolvedValueOnce({ success: false, httpStatus: 503, error: "offline" } as Awaited<ReturnType<typeof getVoiceToken>>);
+    voice.fail();
+    await switching;
+    expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
+    expect(voice.sendVoiceLeave.mock.calls).toEqual([["vc-old", "switch_fallback", "join-old"]]);
   });
 
   it("keeps the original call when the queued target denies entry", async () => {

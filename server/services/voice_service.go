@@ -100,14 +100,14 @@ type VoiceService interface {
 	// JoinVoice and LeaveVoice act for one app on the call their join id names. An empty app is a
 	// client before ownership, with the rules it had.
 	JoinVoice(join ws.VoiceJoin) error
-	LeaveVoice(userID, app, channelID, leaveID, joinID string) bool
+	LeaveVoice(leave ws.VoiceLeave) bool
 	// VoiceSelf is the user's call as one app of theirs sees it: where, and whether it is that app's.
 	// joinID is the call the app holds, if any.
 	VoiceSelf(userID, app, joinID string) models.VoiceSelf
 	// DisconnectUserFromServer and DisconnectUserFromChannel remove the user from voice only while
 	// they are still there — a caller acting on an earlier snapshot must not end a call elsewhere.
-	DisconnectUserFromServer(userID, serverID string) bool
-	DisconnectUserFromChannel(userID, channelID string) bool
+	DisconnectUserFromServer(userID, serverID string, why leaveWhy) bool
+	DisconnectUserFromChannel(userID, channelID string, why leaveWhy) bool
 	// UpdateStateFrom applies an app's mute, deafen and share to the user's call, only if it is that
 	// app's. An empty app is a client that binds no call to an app.
 	UpdateStateFrom(userID, app string, data ws.VoiceStateUpdateRequestData) error
@@ -131,7 +131,7 @@ type VoiceService interface {
 	// Begin/Abort/FinishChannelDelete bracket a voice channel's delete (see VoiceChannelDeleteHooks).
 	BeginChannelDelete(serverID, channelID string)
 	AbortChannelDelete(serverID, channelID string)
-	FinishChannelDelete(serverID, channelID string)
+	FinishChannelDelete(serverID, channelID, actorID string)
 	ResyncUserVisibility(serverID, userID string)
 	// SyncServerStatesToUser pushes a server's in-progress voice participants +
 	// channel timers to one user (used on server join so a newcomer sees active
@@ -147,7 +147,7 @@ type VoiceService interface {
 	// SetVoiceModerationReader installs the store of members' server mute and deafen, read at every join,
 	// token and permission rebuild. Wired once at startup.
 	SetVoiceModerationReader(r voiceModerationReader)
-	DisconnectUser(userID string)
+	DisconnectUser(userID, actorID string)
 	GetStreamCount(channelID string) int
 	voiceModerationSessions
 	MoveUser(ctx context.Context, moverUserID, targetUserID, targetChannelID string) error
@@ -248,6 +248,8 @@ type voiceService struct {
 
 	// Ends, leave ids and takeovers of the users' calls. Guarded by mu.
 	calls voiceCallMemory
+	// Caps the leave rows a user can cause by joining and leaving at will. Has its own lock.
+	leaveLog leaveLogBudget
 
 	// One join per user, from the first read through any background retries. Guarded by mu.
 	joinAttempts    map[string]joinAttempt

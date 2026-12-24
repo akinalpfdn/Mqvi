@@ -28,7 +28,7 @@ import {
   WS_MAX_RECONNECT_ATTEMPTS,
 } from "../utils/constants";
 import { claimsNativeMediaSocket } from "../native/callRoom";
-import type { WSMessage, UserStatus, VoiceJoinIntent } from "../types";
+import type { WSMessage, UserStatus, VoiceJoinIntent, VoiceSwitchLeaveReason } from "../types";
 import { sendVoiceJoin as sendVoiceJoinVia, sendVoiceSwitchLeave } from "../stores/shared/voiceJoin";
 import { handleChannelEvent } from "./ws/channelEventHandlers";
 import { handleDMEvent } from "./ws/dmEventHandlers";
@@ -313,7 +313,7 @@ export function useWebSocket() {
   );
 
   const sendVoiceLeave = useCallback(
-    (channelId: string, joinId?: string | null) => sendVoiceSwitchLeave(sendWS, channelId, joinId),
+    (channelId: string, reason: VoiceSwitchLeaveReason, joinId?: string | null) => sendVoiceSwitchLeave(sendWS, channelId, reason, joinId),
     [sendWS]
   );
 

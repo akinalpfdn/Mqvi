@@ -26,6 +26,7 @@ function PrivacyPage() {
           <li>{t("dataItem5")}</li>
           <li>{t("dataItem6")}</li>
           <li>{t("dataItem7")}</li>
+          <li>{t("dataItem8")}</li>
         </ul>
       </section>
 

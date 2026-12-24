@@ -37,15 +37,15 @@ describe("sendVoiceJoin", () => {
 
 describe("sendVoiceSwitchLeave", () => {
   it("should name the call it leaves", () => {
-    sendVoiceSwitchLeave(send, "old");
+    sendVoiceSwitchLeave(send, "old", "channel_switch");
 
-    expect(send).toHaveBeenCalledWith("voice_leave", { channel_id: "old", join_id: "j1" });
+    expect(send).toHaveBeenCalledWith("voice_leave", { channel_id: "old", reason: "channel_switch", join_id: "j1" });
   });
 
   it("should name the call it is told to, once the store holds the next one", () => {
-    sendVoiceSwitchLeave(send, "old", "j0");
+    sendVoiceSwitchLeave(send, "old", "switch_fallback", "j0");
 
-    expect(send).toHaveBeenCalledWith("voice_leave", { channel_id: "old", join_id: "j0" });
+    expect(send).toHaveBeenCalledWith("voice_leave", { channel_id: "old", reason: "switch_fallback", join_id: "j0" });
   });
 });
 

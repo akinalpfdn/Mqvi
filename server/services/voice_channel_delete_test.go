@@ -96,7 +96,7 @@ func TestDeletedChannel_FinishClosesThatChannelOnly(t *testing.T) {
 	h.join("admin", openCh)
 	h.svc.BeginChannelDelete(audServer, hiddenCh)
 
-	h.svc.FinishChannelDelete(audServer, hiddenCh)
+	h.svc.FinishChannelDelete(audServer, hiddenCh, "admin")
 
 	if st := h.svc.GetUserVoiceState("insider"); st != nil {
 		t.Fatalf("insider is still in voice: %+v", st)

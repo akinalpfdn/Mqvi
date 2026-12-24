@@ -87,10 +87,16 @@ func (h *ChannelHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 // Delete handles DELETE /api/servers/{serverId}/channels/{id} (requires MANAGE_CHANNELS).
 func (h *ChannelHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	user, ok := r.Context().Value(ctxkeys.User).(*models.User)
+	if !ok {
+		pkg.ErrorWithMessage(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	serverID := r.PathValue("serverId")
 	id := r.PathValue("id")
 
-	if err := h.channelService.Delete(r.Context(), serverID, id); err != nil {
+	if err := h.channelService.Delete(r.Context(), serverID, id, user.ID); err != nil {
 		pkg.Error(w, err)
 		return
 	}

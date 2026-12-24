@@ -5,7 +5,7 @@
 import { voiceRequest } from "./voiceTimeout";
 import { apiClient } from "./client";
 import type { MicReport } from "../audio/micHealth";
-import type { VoiceTokenResponse, VoiceState, VoiceSelf } from "../types";
+import type { VoiceTokenResponse, VoiceState, VoiceSelf, VoiceLeaveReason } from "../types";
 import type { NativeEngine, PublishEngine } from "../utils/publishEngine";
 
 /** Check capacity and current permissions without releasing an accepted call. */
@@ -32,10 +32,16 @@ export async function getVoiceToken(serverId: string, channelId: string, signal?
  * Leaves this app's call over HTTP: a leave sent into a half-open websocket is lost, this one is not.
  * Scoped to the app and the call's join, so a late one never ends a call made since.
  */
-export async function leaveVoiceSession(channelId: string, instanceId: string, leaveId: string, joinId: string | null) {
+export async function leaveVoiceSession(
+  channelId: string,
+  instanceId: string,
+  leaveId: string,
+  joinId: string | null,
+  reason: VoiceLeaveReason,
+) {
   return apiClient<{ left: boolean }>(`/voice/leave`, {
     method: "POST",
-    body: { channel_id: channelId, instance_id: instanceId, leave_id: leaveId, ...(joinId ? { join_id: joinId } : {}) },
+    body: { channel_id: channelId, instance_id: instanceId, leave_id: leaveId, reason, ...(joinId ? { join_id: joinId } : {}) },
   });
 }
 

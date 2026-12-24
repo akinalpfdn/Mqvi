@@ -273,7 +273,7 @@ func TestAFK_LatePolicyReadCannotEndAReplacementCall(t *testing.T) {
 		if got := h.svc.GetUserVoiceState("insider"); got == nil || got.OwnerApp != appPhone || got.JoinID != "j2" {
 			t.Fatalf("pending recovery disturbed the new call: %+v", got)
 		}
-		h.svc.LeaveVoice("insider", appPhone, openCh, "leave2", "j2")
+		h.svc.LeaveVoice(ws.VoiceLeave{UserID: "insider", App: appPhone, ChannelID: openCh, LeaveID: "leave2", JoinID: "j2"})
 		h.joinAs("insider", openCh, appPC, ws.VoiceIntentReassert, "j1")
 		if stillInVoice(h.svc, "insider") {
 			t.Fatal("replaced call came back when the new one ended")
@@ -326,7 +326,7 @@ func TestAFK_SweepAndRecoveryAgree(t *testing.T) {
 		h.svc.sweepAFKUsers()
 		h.checkAFKNotice()
 		h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "new")
-		h.svc.DisconnectUserFromChannel("insider", openCh)
+		h.svc.DisconnectUserFromChannel("insider", openCh, leaveWhy{})
 		if self := h.svc.VoiceSelf("insider", appPC, "new"); self.Ended != models.VoiceEndRemoved || self.AFK != nil {
 			t.Fatalf("admin removal inherited timeout: %+v", self)
 		}

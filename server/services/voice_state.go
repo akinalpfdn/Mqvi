@@ -141,6 +141,8 @@ func (s *voiceService) join(req joinAttempt, attempt int) (string, error) {
 	var oldServerID string
 	// The instance the old channel was released from, needed by the phantom teardown below.
 	var releasedInstance string
+	var left *models.VoiceState // the call this join ended elsewhere, and why
+	var leftWhy leaveWhy
 
 	s.mu.Lock()
 
@@ -246,11 +248,13 @@ func (s *voiceService) join(req joinAttempt, attempt int) (string, error) {
 
 		// Another app of the user joins elsewhere — a client before ownership too: the app that held
 		// the call is told first, in the old server's order, then the call ends there as any leave does.
+		left, leftWhy = existing, leaveWhy{reason: models.VoiceLeaveChannelSwitch}
 		if existing.OwnerApp != "" && existing.OwnerApp != req.app {
 			s.emitToAppLocked(oldServerID, userID, existing.OwnerApp, ws.Event{
 				Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: oldChannelID, JoinID: existing.JoinID},
 			})
 			s.calls.recordFate(userID, existing.JoinID, fateReplaced, time.Now())
+			leftWhy.reason = models.VoiceLeaveOtherDevice
 		}
 		releasedInstance = s.removeVoiceStateLocked(existing, "")
 	}
@@ -308,6 +312,10 @@ func (s *voiceService) join(req joinAttempt, attempt int) (string, error) {
 	s.ackJoinLocked(serverID, req)
 
 	s.mu.Unlock()
+
+	if left != nil {
+		s.logLeave(left, leftWhy)
+	}
 
 	// Remove phantom participant from old LiveKit room (best-effort, outside lock).
 	// Use oldServerID — the phantom is in the OLD channel's room, which may be on a
@@ -451,6 +459,7 @@ func (s *voiceService) takeOverLocked(state *models.VoiceState, req joinAttempt,
 	// A reloaded page recovering the call keeps its join id: the same call, nothing replaced.
 	if state.JoinID != req.joinID {
 		s.calls.recordFate(state.UserID, state.JoinID, fateReplaced, time.Now())
+		s.logLeave(state, leaveWhy{reason: models.VoiceLeaveTakenOver})
 		state.LastActivity = time.Now()
 	}
 	s.leaveSharesLocked(state, serverID, state.ChannelID)
@@ -481,27 +490,27 @@ func (s *voiceService) joined(userID, serverID string) {
 	}
 }
 
-// LeaveVoice ends the call app holds that the leave names — by joinID (it follows a move), else by
-// channelID — once per leaveID: a leave arriving late must not end a call made since.
-func (s *voiceService) LeaveVoice(userID, app, channelID, leaveID, joinID string) bool {
+// LeaveVoice ends the call the app holds that the leave names — by JoinID (it follows a move), else by
+// ChannelID — once per LeaveID: a leave arriving late must not end a call made since.
+func (s *voiceService) LeaveVoice(leave ws.VoiceLeave) bool {
 	s.mu.Lock()
-	if !s.calls.firstSightOfLeave(userID, leaveID, time.Now()) {
+	if !s.calls.firstSightOfLeave(leave.UserID, leave.LeaveID, time.Now()) {
 		s.mu.Unlock()
 		return false
 	}
-	s.cancelJoinAttemptOfLocked(userID, app, joinID)
+	s.cancelJoinAttemptOfLocked(leave.UserID, leave.App, leave.JoinID)
 	s.mu.Unlock()
-	left := s.leaveWhere(userID, models.VoiceEndLeft, func(st *models.VoiceState) bool {
-		if !sameApp(st.OwnerApp, app) {
+	left := s.leaveWhere(leave.UserID, models.VoiceEndLeft, func(st *models.VoiceState) bool {
+		if !sameApp(st.OwnerApp, leave.App) {
 			return false
 		}
-		if joinID != "" {
-			return st.JoinID == joinID
+		if leave.JoinID != "" {
+			return st.JoinID == leave.JoinID
 		}
-		return channelID == "" || st.ChannelID == channelID
-	}, nil, nil)
-	if !left && (channelID != "" || joinID != "") {
-		log.Printf("[voice] leave ignored user=%s channel=%s: not this app's call", userID, channelID)
+		return leave.ChannelID == "" || st.ChannelID == leave.ChannelID
+	}, nil, nil, appLeave(leave.Reason))
+	if !left && (leave.ChannelID != "" || leave.JoinID != "") {
+		log.Printf("[voice] leave ignored user=%s channel=%s: not this app's call", leave.UserID, leave.ChannelID)
 	}
 	return left
 }
@@ -543,12 +552,12 @@ func (s *voiceService) isInChannel(userID, channelID string) bool {
 	return ok && st.ChannelID == channelID
 }
 
-func (s *voiceService) DisconnectUserFromServer(userID, serverID string) bool {
-	return s.leaveWhere(userID, models.VoiceEndRemoved, func(st *models.VoiceState) bool { return st.ServerID == serverID }, nil, nil)
+func (s *voiceService) DisconnectUserFromServer(userID, serverID string, why leaveWhy) bool {
+	return s.leaveWhere(userID, models.VoiceEndRemoved, func(st *models.VoiceState) bool { return st.ServerID == serverID }, nil, nil, why)
 }
 
-func (s *voiceService) DisconnectUserFromChannel(userID, channelID string) bool {
-	return s.leaveWhere(userID, models.VoiceEndRemoved, inVoiceChannel(channelID), nil, nil)
+func (s *voiceService) DisconnectUserFromChannel(userID, channelID string, why leaveWhy) bool {
+	return s.leaveWhere(userID, models.VoiceEndRemoved, inVoiceChannel(channelID), nil, nil, why)
 }
 
 func inVoiceChannel(channelID string) func(*models.VoiceState) bool {
@@ -558,8 +567,8 @@ func inVoiceChannel(channelID string) func(*models.VoiceState) bool {
 // leaveWhere takes userID out of voice if match accepts their current state (nil matches any).
 // Deciding and removing under one lock is what lets a caller act on an earlier snapshot: a user who
 // moved since is left alone. AFK is announced before removal, other signals after. end is why the
-// call ended (models.VoiceEnd*).
-func (s *voiceService) leaveWhere(userID, end string, match func(*models.VoiceState) bool, afk *ws.VoiceAFKKickData, after *ws.Event) bool {
+// call ended as the app is told it (models.VoiceEnd*), why as the admin log records it.
+func (s *voiceService) leaveWhere(userID, end string, match func(*models.VoiceState) bool, afk *ws.VoiceAFKKickData, after *ws.Event, why leaveWhy) bool {
 	s.mu.Lock()
 	state, ok := s.states[userID]
 	if !ok || (match != nil && !match(state)) {
@@ -590,7 +599,8 @@ func (s *voiceService) leaveWhere(userID, end string, match func(*models.VoiceSt
 	// teardown must talk to: after the release nothing else can say where the room was.
 	go s.removeParticipantFromLiveKit(serverID, channelID, userID, releasedInstance)
 
-	log.Printf("[voice] user %s left channel %s", userID, channelID)
+	log.Printf("[voice] user %s left channel %s (%s)", userID, channelID, why.reason)
+	s.logLeave(state, why)
 	return true
 }
 
@@ -937,8 +947,8 @@ func (s *voiceService) GetAllVoiceStates() []models.VoiceState {
 	return states
 }
 
-func (s *voiceService) DisconnectUser(userID string) {
-	s.leaveWhere(userID, models.VoiceEndRemoved, nil, nil, nil)
+func (s *voiceService) DisconnectUser(userID, actorID string) {
+	s.leaveWhere(userID, models.VoiceEndRemoved, nil, nil, nil, leaveWhy{reason: models.VoiceLeaveAccountRemoved, actorID: actorID})
 }
 
 func (s *voiceService) GetStreamCount(channelID string) int {

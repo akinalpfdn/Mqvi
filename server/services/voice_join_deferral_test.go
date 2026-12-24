@@ -254,7 +254,7 @@ func TestDeferredJoin_SupersededDuringRetryRead(t *testing.T) {
 						return
 					}
 					if action == "leave" {
-						h.svc.LeaveVoice("u1", appPC, "vc", "leave", "old")
+						h.svc.LeaveVoice(ws.VoiceLeave{UserID: "u1", App: appPC, ChannelID: "vc", LeaveID: "leave", JoinID: "old"})
 						return
 					}
 					next := first

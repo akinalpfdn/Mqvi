@@ -255,7 +255,7 @@ func TestChannelDelete_GoesOnlyToMembersWhoSawTheChannel(t *testing.T) {
 	svc := NewChannelService(channels, nil, rec, nil, fixedVoice{"voiceonly": "staff-ch"}, nil, noopFileCleanup{},
 		online, perms.filter(false))
 
-	if err := svc.Delete(context.Background(), "srv", "staff-ch"); err != nil {
+	if err := svc.Delete(context.Background(), "srv", "staff-ch", "actor"); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if len(rec.toAll) != 0 || len(rec.toServer["srv"]) != 0 {
@@ -278,7 +278,7 @@ func TestChannelDelete_AFailedReadTellsTheServer(t *testing.T) {
 	svc := NewChannelService(channels, nil, rec, nil, nil, nil, noopFileCleanup{},
 		fixedOnline{"srv": {"viewer"}}, permTable{}.filter(true))
 
-	if err := svc.Delete(context.Background(), "srv", "ch1"); err != nil {
+	if err := svc.Delete(context.Background(), "srv", "ch1", "actor"); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	rec.requireOnlyServer(t, "srv", ws.OpChannelDelete)

@@ -11,11 +11,14 @@ import { announceVoiceLeave } from "../stores/shared/voiceLeaveOutbox";
 import { switchVoiceChannel } from "../stores/shared/voiceSwitch";
 import { useToastStore } from "../stores/toastStore";
 import i18n from "../i18n";
-import type { VoiceJoinIntent } from "../types";
+import type { VoiceJoinIntent, VoiceLeaveReason, VoiceSwitchLeaveReason } from "../types";
 
 type VoiceActions = {
   joinVoice: (channelId: string) => Promise<void>;
+  /** The hang-up buttons. Takes no argument: it is used as a click handler. */
   leaveVoice: () => void;
+  /** Every other way this app ends the call, saying why. */
+  endVoice: (reason: VoiceLeaveReason) => void;
   toggleMute: () => void;
   toggleDeafen: () => void;
   toggleScreenShare: () => void;
@@ -24,7 +27,7 @@ type VoiceActions = {
 type UseVoiceParams = {
   sendVoiceJoin: (channelId: string, intent: VoiceJoinIntent) => void;
   /** A channel switch's leave, websocket only: the join that follows moves the call anyway. joinId names the call left. */
-  sendVoiceLeave: (channelId: string, joinId?: string | null) => void;
+  sendVoiceLeave: (channelId: string, reason: VoiceSwitchLeaveReason, joinId?: string | null) => void;
   sendVoiceStateUpdate: (state: {
     is_muted?: boolean;
     is_deafened?: boolean;
@@ -60,7 +63,7 @@ export function useVoice({
         if (outcome !== "unavailable") return;
         const remaining = useVoiceStore.getState().currentVoiceChannelId;
         if (remaining) {
-          sendVoiceLeave(remaining);
+          sendVoiceLeave(remaining, "switch_fallback");
           leaveVoiceChannel();
         }
       }
@@ -86,11 +89,13 @@ export function useVoice({
     return promise;
   }, [startJoin]);
 
-  const leaveVoice = useCallback(() => {
+  const endVoice = useCallback((reason: VoiceLeaveReason) => {
     const channelId = useVoiceStore.getState().currentVoiceChannelId;
-    if (channelId) announceVoiceLeave(channelId);
+    if (channelId) announceVoiceLeave(channelId, reason);
     leaveVoiceChannel();
   }, [leaveVoiceChannel]);
+
+  const leaveVoice = useCallback(() => endVoice("hang_up"), [endVoice]);
 
   const toggleMute = useCallback(() => {
     storeToggleMute();
@@ -115,5 +120,5 @@ export function useVoice({
     storeSetStreaming(!isStreaming);
   }, [storeSetStreaming]);
 
-  return { joinVoice, leaveVoice, toggleMute, toggleDeafen, toggleScreenShare };
+  return { joinVoice, leaveVoice, endVoice, toggleMute, toggleDeafen, toggleScreenShare };
 }

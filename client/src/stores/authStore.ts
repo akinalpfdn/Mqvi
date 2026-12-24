@@ -306,7 +306,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const voiceState = useVoiceStore.getState();
     if (voiceState.currentVoiceChannelId) {
       if (voiceState._onLeaveCallback) {
-        voiceState._onLeaveCallback();
+        voiceState._onLeaveCallback("signed_out");
       } else {
         voiceState.leaveVoiceChannel();
       }
@@ -372,7 +372,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const voiceState = useVoiceStore.getState();
       if (voiceState.currentVoiceChannelId) {
         if (voiceState._onLeaveCallback) {
-          voiceState._onLeaveCallback();
+          voiceState._onLeaveCallback("session_expired");
         } else {
           voiceState.leaveVoiceChannel();
         }

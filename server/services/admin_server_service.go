@@ -109,7 +109,7 @@ func (s *adminServerService) DeleteServer(ctx context.Context, adminUserID, serv
 	})
 
 	// Tear down voice participants server-side (same S2 fix as owner delete).
-	disconnectServerVoiceParticipants(s.voiceDisc, serverID)
+	disconnectServerVoiceParticipants(s.voiceDisc, serverID, adminUserID)
 
 	// Best-effort email to server owner
 	if reason != "" && s.emailSender != nil {
@@ -154,7 +154,7 @@ func (s *adminServerService) HardDeleteServer(ctx context.Context, adminUserID, 
 	}
 
 	// Tear down voice participants server-side (no-op if already torn down at soft-delete).
-	disconnectServerVoiceParticipants(s.voiceDisc, serverID)
+	disconnectServerVoiceParticipants(s.voiceDisc, serverID, adminUserID)
 
 	s.fileCleanup.Execute(plan)
 
@@ -199,7 +199,7 @@ func (s *adminServerService) ExpireSoftDeletedServer(ctx context.Context, server
 
 	// Defensive: the server was soft-deleted ≥30 days ago (voice already torn down),
 	// but disconnect again so no path can leave ghost voice state.
-	disconnectServerVoiceParticipants(s.voiceDisc, serverID)
+	disconnectServerVoiceParticipants(s.voiceDisc, serverID, "")
 
 	s.fileCleanup.Execute(plan)
 	return nil

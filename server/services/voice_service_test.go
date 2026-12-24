@@ -348,7 +348,7 @@ func TestVoiceDisconnectUser(t *testing.T) {
 
 	_ = joinWithoutApp(svc, "u1", "alice", "Alice", "", "ch1", false, false)
 
-	svc.DisconnectUser("u1")
+	svc.DisconnectUser("u1", "admin")
 
 	state := svc.GetUserVoiceState("u1")
 	if state != nil {

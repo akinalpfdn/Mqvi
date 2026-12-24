@@ -240,6 +240,7 @@ func (s *voiceService) sweepOrphanStates() {
 	// occupancy this sweep reads is unchanged by the move.
 	s.sweepAbandonedBindingsLocked()
 	s.calls.prune(now)
+	s.leaveLog.prune(now)
 
 	s.mu.Unlock()
 
@@ -566,7 +567,7 @@ func (s *voiceService) sweepAFKUsers() {
 		}
 		if s.leaveWhere(entry.userID, models.VoiceEndRemoved, stillIdle, &ws.VoiceAFKKickData{
 			ChannelID: entry.channelID, ChannelName: entry.channelName, ServerName: entry.serverName,
-		}, nil) {
+		}, nil, leaveWhy{reason: models.VoiceLeaveAFK}) {
 			log.Printf("[voice] AFK kick: user=%s channel=%s server=%s (idle too long)", entry.userID, entry.channelID, entry.serverID)
 		}
 	}

@@ -20,7 +20,7 @@ vi.mock("./preferencesStore", () => ({
 const mockVoice = vi.hoisted(() => ({
   currentVoiceChannelId: null as string | null,
   leaveVoiceChannel: vi.fn(),
-  _onLeaveCallback: null as (() => void) | null,
+  _onLeaveCallback: null as ((reason: string) => void) | null,
 }));
 vi.mock("./voiceStore", () => ({
   useVoiceStore: { getState: () => mockVoice },
@@ -239,6 +239,17 @@ describe("authStore.forceLogout (F5 — refresh rejection routes to login, idemp
     expect(localStorage.getItem("access_token")).toBeNull();
   });
 
+  it("should tell the server why the call ended", async () => {
+    const leave = vi.fn();
+    useAuthStore.setState({ user: fakeUser });
+    mockVoice.currentVoiceChannelId = "vc";
+    mockVoice._onLeaveCallback = leave;
+
+    await useAuthStore.getState().forceLogout();
+
+    expect(leave).toHaveBeenCalledWith("session_expired");
+  });
+
   it("should be idempotent — a second call when already logged out is a no-op", async () => {
     useAuthStore.setState({ user: fakeUser });
     await useAuthStore.getState().forceLogout();
@@ -251,6 +262,19 @@ describe("authStore.forceLogout (F5 — refresh rejection routes to login, idemp
 
     expect(useAuthStore.getState().user).toBeNull();
     expect(localStorage.getItem("access_token")).toBe("late-token");
+  });
+});
+
+describe("signing out while in voice", () => {
+  it("should tell the server why the call ended", async () => {
+    const leave = vi.fn();
+    vi.mocked(authApi.logout).mockResolvedValue({ success: true } as Awaited<ReturnType<typeof authApi.logout>>);
+    mockVoice.currentVoiceChannelId = "vc";
+    mockVoice._onLeaveCallback = leave;
+
+    await useAuthStore.getState().logout();
+
+    expect(leave).toHaveBeenCalledExactlyOnceWith("signed_out");
   });
 });
 

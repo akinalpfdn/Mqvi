@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LiveKitRoom, RoomAudioRenderer } from "@livekit/components-react";
 import { DisconnectReason, ExternalE2EEKeyProvider, LogLevel, setLogLevel } from "livekit-client";
 import type { AudioCaptureOptions, RoomOptions } from "livekit-client";
+import type { VoiceLeaveReason } from "../../types";
 
 setLogLevel(LogLevel.warn);
 // Development only, with MIC_TRACE_FILE (audio/micTrace): after the level above, which it raises.
@@ -85,8 +86,8 @@ function followSystemMute(muted: boolean, callId?: string) {
 }
 
 /** Gives a call up for good after a drop, and tells the server so others stop seeing the user in it. */
-function dropCallForGood(channelId: string, leave: () => void) {
-  announceVoiceLeave(channelId);
+function dropCallForGood(channelId: string, leave: () => void, reason: VoiceLeaveReason = "rejoin_failed") {
+  announceVoiceLeave(channelId, reason);
   leave();
 }
 
@@ -444,7 +445,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
     // iOS shows channel voice to CallKit as a call: its screen can end it or mute it.
     void onNativeVoiceEndedBySystem(() => {
       const channelId = useVoiceStore.getState().currentVoiceChannelId;
-      if (channelId) dropCallForGood(channelId, leaveVoiceChannel);
+      if (channelId) dropCallForGood(channelId, leaveVoiceChannel, "ended_by_system");
     }).then(keep);
     void onNativeVoiceMutedBySystem(followSystemMute).then(keep);
     return () => {

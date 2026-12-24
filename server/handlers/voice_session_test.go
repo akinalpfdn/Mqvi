@@ -12,18 +12,19 @@ import (
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg/ctxkeys"
 	"github.com/akinalp/mqvi/pkg/ratelimit"
+	"github.com/akinalp/mqvi/ws"
 )
 
 // An app's own call over HTTP: a leave that must land even when the websocket is half-open, and
 // "whose call is this" after a drop. Only the caller's call, always scoped to an app.
 
 type voiceSessionStub struct {
-	leaves [][5]string
+	leaves []ws.VoiceLeave
 	selfOf [][3]string
 }
 
-func (s *voiceSessionStub) LeaveVoice(userID, app, channelID, leaveID, joinID string) bool {
-	s.leaves = append(s.leaves, [5]string{userID, app, channelID, leaveID, joinID})
+func (s *voiceSessionStub) LeaveVoice(leave ws.VoiceLeave) bool {
+	s.leaves = append(s.leaves, leave)
 	return true
 }
 
@@ -42,12 +43,13 @@ func TestVoiceSessionLeave_EndsTheCallersCallForThatAppAndChannel(t *testing.T) 
 	rec := httptest.NewRecorder()
 
 	h.Leave(rec, asCaller(httptest.NewRequest(http.MethodPost, "/api/voice/leave",
-		strings.NewReader(`{"channel_id":"vc","instance_id":"phone","leave_id":"l1","join_id":"j1"}`))))
+		strings.NewReader(`{"channel_id":"vc","instance_id":"phone","leave_id":"l1","join_id":"j1","reason":"tab_closed"}`))))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200", rec.Code)
 	}
-	if len(svc.leaves) != 1 || svc.leaves[0] != [5]string{"caller", "phone", "vc", "l1", "j1"} {
+	want := ws.VoiceLeave{UserID: "caller", App: "phone", ChannelID: "vc", LeaveID: "l1", JoinID: "j1", Reason: "tab_closed"}
+	if len(svc.leaves) != 1 || svc.leaves[0] != want {
 		t.Fatalf("the service saw %v", svc.leaves)
 	}
 }

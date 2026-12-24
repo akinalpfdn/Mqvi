@@ -536,13 +536,13 @@ func TestDisconnectUserFromServer_LeavesOtherServersAlone(t *testing.T) {
 	h := newAudienceHarness(t)
 	h.join("insider", otherCh)
 
-	if h.svc.DisconnectUserFromServer("insider", audServer) {
+	if h.svc.DisconnectUserFromServer("insider", audServer, leaveWhy{}) {
 		t.Fatal("removed from a server they are not in voice on")
 	}
 	if h.svc.GetUserVoiceState("insider") == nil {
 		t.Fatal("a kick from one server ended a call on another")
 	}
-	if !h.svc.DisconnectUserFromServer("insider", otherSrv) || h.svc.GetUserVoiceState("insider") != nil {
+	if !h.svc.DisconnectUserFromServer("insider", otherSrv, leaveWhy{}) || h.svc.GetUserVoiceState("insider") != nil {
 		t.Fatal("not removed from the server they are in voice on")
 	}
 }
@@ -552,7 +552,7 @@ func TestDisconnectUserFromChannel_LeavesAMovedUserAlone(t *testing.T) {
 	h.join("insider", openCh)
 	h.join("insider", hiddenCh)
 
-	if h.svc.DisconnectUserFromChannel("insider", openCh) {
+	if h.svc.DisconnectUserFromChannel("insider", openCh, leaveWhy{}) {
 		t.Fatal("disconnected from a channel they already left")
 	}
 	if st := h.svc.GetUserVoiceState("insider"); st == nil || st.ChannelID != hiddenCh {

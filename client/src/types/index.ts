@@ -329,6 +329,23 @@ export type VoiceTokenResponse = {
  */
 export type VoiceJoinIntent = "join" | "reassert";
 
+/** Why this app leaves its voice call, for the admin log. Mirrors the server's closed set (models.VoiceAppLeaveReasons). */
+export type VoiceLeaveReason =
+  | "hang_up"
+  | "tab_closed"
+  | "dm_call"
+  | "channel_switch"
+  | "switch_fallback"
+  | "rejoin_failed"
+  | "connect_failed"
+  | "ended_by_system"
+  | "server_removed"
+  | "signed_out"
+  | "session_expired";
+
+/** A switch's own leave: the room swapped under the call, or left first and joined after, which can fail. */
+export type VoiceSwitchLeaveReason = Extract<VoiceLeaveReason, "channel_switch" | "switch_fallback">;
+
 /** GET /api/voice/self — the user's own call as this app sees it. */
 export type VoiceSelf = {
   channel_id?: string;

@@ -80,7 +80,7 @@ describe("the system call screen", () => {
   it("should leave the channel, telling the server, when it ends the call", () => {
     act(() => h.ended?.());
 
-    expect(h.announceVoiceLeave).toHaveBeenCalledWith("vc");
+    expect(h.announceVoiceLeave).toHaveBeenCalledWith("vc", "ended_by_system");
     expect(useVoiceStore.getState().currentVoiceChannelId).toBeNull();
   });
 

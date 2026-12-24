@@ -34,14 +34,15 @@ type MemberService interface {
 }
 
 // VoiceDisconnecter disconnects a user from voice everywhere — platform-level removal (ISP).
+// actorID banned or deleted the account; empty when its time ran out.
 type VoiceDisconnecter interface {
-	DisconnectUser(userID string)
+	DisconnectUser(userID, actorID string)
 }
 
 // VoiceServerLeaver removes a user from one server's voice on kick/ban (ISP). A member removed
 // here may be in a call on another server, which is not this server's to end.
 type VoiceServerLeaver interface {
-	DisconnectUserFromServer(userID, serverID string) bool
+	DisconnectUserFromServer(userID, serverID string, why leaveWhy) bool
 }
 
 // VoiceProfileSyncer refreshes a user's cached voice-state profile after a
@@ -383,7 +384,7 @@ func (s *memberService) Kick(ctx context.Context, serverID, actorID, targetID st
 		return fmt.Errorf("failed to kick user: %w", err)
 	}
 
-	s.removeFromServer(serverID, targetID)
+	s.removeFromServer(serverID, actorID, targetID)
 	return nil
 }
 
@@ -418,13 +419,13 @@ func (s *memberService) Ban(ctx context.Context, serverID, actorID, targetID, re
 		log.Printf("[member] failed to remove member after ban server=%s user=%s: %v", serverID, targetID, rmErr)
 	}
 
-	s.removeFromServer(serverID, targetID)
+	s.removeFromServer(serverID, actorID, targetID)
 	return nil
 }
 
 // removeFromServer handles post-kick/ban cleanup: voice disconnect, WS broadcasts, subscription removal.
 // Order matters: broadcast before removing subscription so the kicked user receives the events.
-func (s *memberService) removeFromServer(serverID, targetID string) {
+func (s *memberService) removeFromServer(serverID, actorID, targetID string) {
 	// Drop the removed user's cached permissions so a stale entry can't let them pass a
 	// permission check in the ≤30s cache window after they're no longer a member (adjacent
 	// to #6 — a kick/ban is a membership change too).
@@ -434,7 +435,8 @@ func (s *memberService) removeFromServer(serverID, targetID string) {
 
 	if s.voiceKick != nil {
 		// This server's call only — a member removed here may be in a call on another server.
-		s.voiceKick.DisconnectUserFromServer(targetID, serverID)
+		s.voiceKick.DisconnectUserFromServer(targetID, serverID,
+			leaveWhy{reason: models.VoiceLeaveServerRemoved, actorID: actorID})
 	}
 
 	s.hub.BroadcastToServer(serverID, ws.Event{

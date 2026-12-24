@@ -6,7 +6,7 @@
 import { channelActivityKey } from "../../native/channelActivity";
 import { useVoiceStore } from "../voiceStore";
 import { forgetVoiceLeave } from "./voiceLeaveOutbox";
-import type { VoiceJoinIntent } from "../../types";
+import type { VoiceJoinIntent, VoiceSwitchLeaveReason } from "../../types";
 
 type WsSend = (op: string, data?: unknown) => void;
 
@@ -54,7 +54,8 @@ export function reassertIntent(): VoiceJoinIntent {
 export function sendVoiceSwitchLeave(
   send: WsSend | null | undefined,
   channelId: string,
+  reason: VoiceSwitchLeaveReason,
   joinId: string | null = useVoiceStore.getState().voiceJoinId,
 ): void {
-  send?.("voice_leave", { channel_id: channelId, ...(joinId ? { join_id: joinId } : {}) });
+  send?.("voice_leave", { channel_id: channelId, reason, ...(joinId ? { join_id: joinId } : {}) });
 }

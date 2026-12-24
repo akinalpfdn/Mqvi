@@ -66,6 +66,43 @@ const (
 	VoiceEndReaped  = "reaped"  // the server cleaned up a call it believed abandoned
 )
 
+// Why a user left voice, as the admin log records it. The first group is what an app says about its
+// own leave (VoiceAppLeaveReasons); the server decides the rest.
+const (
+	VoiceLeaveHangUp         = "hang_up"
+	VoiceLeaveTabClosed      = "tab_closed"      // closing the voice tab ends the call
+	VoiceLeaveDMCall         = "dm_call"         // a DM call took the audio
+	VoiceLeaveChannelSwitch  = "channel_switch"  // on to another channel
+	VoiceLeaveSwitchFallback = "switch_fallback" // left first to join another channel; with no join after it, that failed
+	VoiceLeaveRejoinFailed   = "rejoin_failed"   // the connection dropped and did not come back
+	VoiceLeaveConnectFailed  = "connect_failed"  // the channel switched to could not be connected
+	VoiceLeaveEndedBySystem  = "ended_by_system" // the phone's own call screen ended it
+	VoiceLeaveServerRemoved  = "server_removed"  // kicked or banned; from an app also left_server and server_deleted, which it cannot tell apart
+	VoiceLeaveSignedOut      = "signed_out"
+	VoiceLeaveSessionExpired = "session_expired"
+
+	VoiceLeaveAFK            = "afk"
+	VoiceLeaveModerator      = "moderator"
+	VoiceLeavePermissionLost = "permission_lost"
+	VoiceLeaveLeftServer     = "left_server" // the user left the server themselves
+	VoiceLeaveServerDeleted  = "server_deleted"
+	VoiceLeaveChannelDeleted = "channel_deleted"
+	VoiceLeaveAccountRemoved = "account_removed" // a platform admin banned or deleted the account
+	VoiceLeaveOtherDevice    = "other_device"    // another app of the user joined another channel
+	VoiceLeaveTakenOver      = "taken_over"      // another app of the user joined this channel: the call ended, the user stayed in it
+
+	VoiceLeaveNotReported  = "not_reported" // a client from before reasons
+	VoiceLeaveUnrecognized = "unrecognized"
+)
+
+// VoiceAppLeaveReasons is the closed set an app may report: it lands in app_logs.
+var VoiceAppLeaveReasons = map[string]bool{
+	VoiceLeaveHangUp: true, VoiceLeaveTabClosed: true, VoiceLeaveDMCall: true, VoiceLeaveChannelSwitch: true,
+	VoiceLeaveSwitchFallback: true,
+	VoiceLeaveRejoinFailed:   true, VoiceLeaveConnectFailed: true, VoiceLeaveEndedBySystem: true,
+	VoiceLeaveServerRemoved: true, VoiceLeaveSignedOut: true, VoiceLeaveSessionExpired: true,
+}
+
 const (
 	VoiceOwnerThis  = "this"  // the asking app holds the call
 	VoiceOwnerOther = "other" // another app of the user holds it
@@ -78,6 +115,7 @@ type VoiceLeaveRequest struct {
 	InstanceID string `json:"instance_id"`
 	LeaveID    string `json:"leave_id"` // the same leave's id as its websocket copy
 	JoinID     string `json:"join_id"`  // the join of the call being left; when named, the call is matched by it
+	Reason     string `json:"reason"`   // one of VoiceAppLeaveReasons; never a condition for leaving
 }
 
 // MaxInstanceIDLength bounds an app id, as the websocket handshake does, and a leave id.

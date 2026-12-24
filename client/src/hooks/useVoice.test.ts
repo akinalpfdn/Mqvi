@@ -57,7 +57,7 @@ describe("useVoice", () => {
 
     await act(() => result.current.joinVoice("vc"));
 
-    expect(sendVoiceLeave).toHaveBeenCalledWith("old");
+    expect(sendVoiceLeave).toHaveBeenCalledWith("old", "switch_fallback");
     expect(h.announceVoiceLeave).not.toHaveBeenCalled();
   });
 
@@ -119,7 +119,26 @@ describe("useVoice", () => {
 
     act(() => result.current.leaveVoice());
 
-    expect(h.announceVoiceLeave).toHaveBeenCalledWith("vc");
+    expect(h.announceVoiceLeave).toHaveBeenCalledWith("vc", "hang_up");
     expect(leaveVoiceChannel).toHaveBeenCalledTimes(1);
+  });
+
+  // The hang-up button passes leaveVoice straight to onClick, so it is called with the event.
+  it("should report a hang-up when it is used as a click handler", () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "vc" });
+    const onClick = voice().current.leaveVoice as (event?: unknown) => void;
+
+    act(() => onClick(new MouseEvent("click")));
+
+    expect(h.announceVoiceLeave).toHaveBeenCalledWith("vc", "hang_up");
+  });
+
+  it("should say why when something other than the hang-up button ends the call", () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "vc" });
+    const result = voice();
+
+    act(() => result.current.endVoice("tab_closed"));
+
+    expect(h.announceVoiceLeave).toHaveBeenCalledWith("vc", "tab_closed");
   });
 });

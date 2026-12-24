@@ -30,13 +30,15 @@ func TestGetServerParticipants_FiltersByServer(t *testing.T) {
 type fakeServerDisconnector struct {
 	participants []models.VoiceState
 	disconnected []string
+	why          []leaveWhy
 }
 
 func (f *fakeServerDisconnector) GetServerParticipants(_ string) []models.VoiceState {
 	return f.participants
 }
 
-func (f *fakeServerDisconnector) DisconnectUserFromServer(userID, serverID string) bool {
+func (f *fakeServerDisconnector) DisconnectUserFromServer(userID, serverID string, why leaveWhy) bool {
+	f.why = append(f.why, why)
 	f.disconnected = append(f.disconnected, userID+"@"+serverID)
 	return true
 }
@@ -47,10 +49,15 @@ func TestDisconnectServerVoiceParticipants_DisconnectsAll(t *testing.T) {
 		participants: []models.VoiceState{{UserID: "u1"}, {UserID: "u2"}, {UserID: "u3"}},
 	}
 
-	disconnectServerVoiceParticipants(f, "srv1")
+	disconnectServerVoiceParticipants(f, "srv1", "owner")
 
 	if len(f.disconnected) != 3 {
 		t.Fatalf("want 3 disconnects, got %d (%v)", len(f.disconnected), f.disconnected)
+	}
+	for _, why := range f.why {
+		if why != (leaveWhy{reason: models.VoiceLeaveServerDeleted, actorID: "owner"}) {
+			t.Fatalf("logged as %+v, want the owner's server_deleted", why)
+		}
 	}
 	// Scoped to the deleted server: a participant who moved to another server's call keeps it.
 	for _, d := range f.disconnected {
@@ -62,5 +69,5 @@ func TestDisconnectServerVoiceParticipants_DisconnectsAll(t *testing.T) {
 
 // A nil disconnector (defensive: unwired construction) must be a no-op, not a panic.
 func TestDisconnectServerVoiceParticipants_NilIsNoop(t *testing.T) {
-	disconnectServerVoiceParticipants(nil, "srv1")
+	disconnectServerVoiceParticipants(nil, "srv1", "owner")
 }

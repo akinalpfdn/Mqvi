@@ -384,7 +384,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
     // orphan cleanup (35s grace) would leave a ghost participant in the sidebar.
     const voiceState = useVoiceStore.getState();
     if (voiceState.currentVoiceServerId === serverId && voiceState.currentVoiceChannelId) {
-      announceVoiceLeave(voiceState.currentVoiceChannelId);
+      announceVoiceLeave(voiceState.currentVoiceChannelId, "server_removed");
       voiceState.leaveVoiceChannel();
     }
 

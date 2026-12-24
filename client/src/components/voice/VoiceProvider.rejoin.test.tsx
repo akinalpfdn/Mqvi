@@ -743,9 +743,9 @@ describe("a drop against a server that says whose the call is", () => {
     act(() => h.room.onDisconnected?.(undefined));
 
     await vi.waitFor(() => expect(leaveVoiceChannel).toHaveBeenCalledTimes(1));
-    expect(leavesSent()).toEqual([["voice_leave", { channel_id: "vc", leave_id: expect.any(String), join_id: "j1" }]]);
+    expect(leavesSent()).toEqual([["voice_leave", { channel_id: "vc", leave_id: expect.any(String), reason: "rejoin_failed", join_id: "j1" }]]);
     await vi.waitFor(() =>
-      expect(h.leaveVoiceSession).toHaveBeenCalledWith("vc", expect.any(String), leavesSent()[0][1].leave_id, "j1")
+      expect(h.leaveVoiceSession).toHaveBeenCalledWith("vc", expect.any(String), leavesSent()[0][1].leave_id, "j1", "rejoin_failed")
     );
   });
 });

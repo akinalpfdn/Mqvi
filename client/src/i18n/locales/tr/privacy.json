@@ -1,6 +1,6 @@
 {
   "title": "Gizlilik Politikası",
-  "lastUpdated": "Son güncelleme: 18 Ekim 2026",
+  "lastUpdated": "Son güncelleme: 24 Aralık 2026",
   "introTitle": "Giriş",
   "introDesc": "mqvi açık kaynaklı bir iletişim platformudur. Hangi verileri topladığımız ve nasıl işlediğimiz konusunda şeffaf olmayı taahhüt ediyoruz. Bu politika mqvi.net adresinde barındırılan mqvi sunucusu için geçerlidir.",
   "dataCollectedTitle": "Topladığımız Veriler",
@@ -11,6 +11,7 @@
   "dataItem5": "Bildirim token'ları: mobilde bildirimleri açarsan, iletim için Apple veya Google tarafından verilen bir cihaz token'ı saklanır. Hesabın silindiğinde bu token da silinir.",
   "dataItem6": "Giriş yapılmış cihazlar: giriş yaptığın her cihaz için türünü (örneğin \"Windows · Masaüstü uygulaması\"), en son bağlandığı IP adresini, bu adresten çıkarılan yaklaşık şehir ve ülkeyi ve en son ne zaman aktif olduğunu saklarız. Cihazları tanıyıp çıkış yaptırabilmen için bunlar Ayarlar → Güvenlik altında sana gösterilir. Konum, DB-IP veritabanı kullanılarak kendi sunucumuzda bulunur; adresin hiçbir üçüncü tarafa gönderilmez. Bu bilgiler cihaz çıkış yaptığında, çıkış yaptırıldığında ya da 90 gün kullanılmadığında silinir.",
   "dataItem7": "Hata raporları: uygulama beklenmedik bir hatayla karşılaştığında, düzeltebilmemiz için bize hata mesajını, uygulamanın neresinde olduğunu, uygulama sürümünü ve platformu (web, masaüstü, iOS ya da Android) gönderir. Giriş yapmışsan rapor, hatanın kimleri etkilediğini görebilmemiz için hesabına bağlanır. Göndermeden önce token'ları, e-posta adreslerini, kimlik numaralarını, bağlantıların parametrelerini (token taşıyabilen kısmı) ve dosya yollarındaki bilgisayar kullanıcı adını sileriz; IP adresini raporla birlikte saklamayız. Bir hata mesajı yine de hataya yol açan veriden kısa bir parça içerebilir. Raporlar 30 gün sonra silinir.",
+  "dataItem8": "Sesten ayrılma: bir sunucunun ses kanalındaki görüşmen sona erdiğinde ya da başka bir cihazın görüşmeyi devraldığında sunucuyu, kanalı ve adını, saati ve nedeni (örneğin kapattın, uzun süre hareketsiz kaldın ya da çıkarıldın) kaydederiz. Seni biri çıkardıysa ya da kanalı veya sunucuyu sildiyse kim olduğunu, hareketsiz kaldıysan ne kadar sürdüğünü de kaydederiz. Bu kayıt, bir kişinin görüşmeden neden düştüğünü bulabilmemiz için hesabına bağlanır ve yalnızca mqvi yöneticileri görebilir. Kayıtlar 30 gün sonra silinir; hesabın daha önce silinse de bu süre değişmez.",
   "dataUsageTitle": "Verilerinizi Nasıl Kullanıyoruz",
   "dataUsageDesc": "Verileriniz yalnızca hizmeti sağlamak için kullanılır:",
   "usageItem1": "Mesajları ve dosyaları hedeflenen alıcılara iletmek.",

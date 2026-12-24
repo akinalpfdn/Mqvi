@@ -33,17 +33,23 @@ type callFate struct {
 	lastActivity time.Time
 }
 
+// seenLeave is a leave id and when it first arrived.
+type seenLeave struct {
+	id string
+	at time.Time
+}
+
 // voiceCallMemory keeps the fate of a user's past calls and the leave ids seen, so a late or stale
 // message is answered for the call it names. Guarded by voiceService.mu.
 type voiceCallMemory struct {
-	fates  map[string][]callFate           // userID → past calls, oldest first
-	leaves map[string]map[string]time.Time // userID → leave id → first seen
+	fates  map[string][]callFate  // userID → past calls, oldest first
+	leaves map[string][]seenLeave // userID → leave ids, oldest first
 }
 
 func newVoiceCallMemory() voiceCallMemory {
 	return voiceCallMemory{
 		fates:  make(map[string][]callFate),
-		leaves: make(map[string]map[string]time.Time),
+		leaves: make(map[string][]seenLeave),
 	}
 }
 
@@ -123,23 +129,16 @@ func (m *voiceCallMemory) firstSightOfLeave(userID, leaveID string, now time.Tim
 		return true
 	}
 	seen := m.leaves[userID]
-	if _, ok := seen[leaveID]; ok {
-		return false
-	}
-	if seen == nil {
-		seen = make(map[string]time.Time)
-		m.leaves[userID] = seen
-	}
-	if len(seen) >= maxSeenLeaves {
-		oldest, oldestAt := "", now
-		for id, at := range seen {
-			if at.Before(oldestAt) {
-				oldest, oldestAt = id, at
-			}
+	for _, l := range seen {
+		if l.id == leaveID {
+			return false
 		}
-		delete(seen, oldest)
 	}
-	seen[leaveID] = now
+	// The oldest goes by order of arrival: leaves in one clock tick carry the same time.
+	if len(seen) >= maxSeenLeaves {
+		seen = seen[len(seen)-maxSeenLeaves+1:]
+	}
+	m.leaves[userID] = append(seen, seenLeave{id: leaveID, at: now})
 	return true
 }
 
@@ -159,13 +158,16 @@ func (m *voiceCallMemory) prune(now time.Time) {
 		}
 	}
 	for userID, seen := range m.leaves {
-		for id, at := range seen {
-			if now.Sub(at) >= leaveIDMemory {
-				delete(seen, id)
+		kept := seen[:0]
+		for _, l := range seen {
+			if now.Sub(l.at) < leaveIDMemory {
+				kept = append(kept, l)
 			}
 		}
-		if len(seen) == 0 {
+		if len(kept) == 0 {
 			delete(m.leaves, userID)
+		} else {
+			m.leaves[userID] = kept
 		}
 	}
 }

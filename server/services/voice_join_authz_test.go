@@ -375,7 +375,7 @@ func TestVoiceJoin_ForceMovedUserWhoseStateWasLostRejoins(t *testing.T) {
 	if _, err := svc.GenerateToken(context.Background(), "user", "user", "", "vc2"); err != nil {
 		t.Fatalf("token after force-move: %v", err)
 	}
-	svc.DisconnectUser("user") // the state is reaped before the websocket join arrives
+	svc.DisconnectUser("user", "admin") // the state is reaped before the websocket join arrives
 
 	if err := join(svc, "user", "vc2"); err != nil {
 		t.Fatalf("the force-moved user could not rejoin on their token: %v", err)

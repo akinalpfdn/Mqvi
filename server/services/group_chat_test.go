@@ -16,6 +16,13 @@ import (
 	"github.com/akinalp/mqvi/ws"
 )
 
+// noVoice is a platform with nobody in voice.
+type noVoice struct {
+	services.AccountVoiceDisconnector
+}
+
+func (noVoice) DisconnectUser(string, string) {}
+
 type groupGate map[string]func(context.Context) (bool, error)
 
 func (p groupGate) NotifyGroup(user, _, _ string, gate func(context.Context) (bool, error)) {
@@ -259,7 +266,7 @@ func TestGroupDMPlatformBanRefreshesCurrentPeers(t *testing.T) {
 		}
 		peers = append(peers, users...)
 	}
-	admin := services.NewAdminUserService(x.DB, repository.NewSQLiteUserRepo(x.DB), nil, nil, hub, hub, nil,
+	admin := services.NewAdminUserService(x.DB, repository.NewSQLiteUserRepo(x.DB), nil, nil, hub, noVoice{}, nil,
 		services.NewFileCleanupService(x.DB, nil, nil, nil, nil))
 	x.check(admin.PlatformBanUser(x.ctx, "e", "b", "", true), nil)
 	slices.Sort(peers)
@@ -279,7 +286,7 @@ func TestGroupDMPlatformBanRollsBackFailedDeletion(t *testing.T) {
 	x.check(err, nil)
 	hub.BroadcastToUsersFn = func([]string, ws.Event) { t.Fatal("published rolled-back moderation") }
 	users := repository.NewSQLiteUserRepo(x.DB)
-	admin := services.NewAdminUserService(x.DB, users, nil, nil, hub, hub, nil,
+	admin := services.NewAdminUserService(x.DB, users, nil, nil, hub, noVoice{}, nil,
 		services.NewFileCleanupService(x.DB, nil, nil, nil, nil))
 	if err := admin.PlatformBanUser(x.ctx, "e", "b", "", true); err == nil {
 		t.Fatal("failed deletion must surface to the admin")

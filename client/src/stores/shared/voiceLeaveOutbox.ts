@@ -8,8 +8,9 @@ import { isTransientStatus } from "../../api/client";
 import { INSTANCE_ID } from "../../utils/deviceId";
 import { randomId } from "../../utils/randomId";
 import { useVoiceStore } from "../voiceStore";
+import type { VoiceLeaveReason } from "../../types";
 
-type Leave = { channelId: string; leaveId: string; joinId: string | null };
+type Leave = { channelId: string; leaveId: string; joinId: string | null; reason: VoiceLeaveReason };
 
 let pending: Leave | null = null;
 let listening = false;
@@ -18,9 +19,13 @@ let listening = false;
  * Tells the server this app leaves its call in channelId. Called before the call is torn down: it names the call's
  * join — the store's, unless joinId names the call (a switch has replaced the store's by then).
  */
-export function announceVoiceLeave(channelId: string, joinId: string | null = useVoiceStore.getState().voiceJoinId): void {
+export function announceVoiceLeave(
+  channelId: string,
+  reason: VoiceLeaveReason,
+  joinId: string | null = useVoiceStore.getState().voiceJoinId,
+): void {
   const { _wsSend, serverVoiceOwnership } = useVoiceStore.getState();
-  const leave = { channelId, leaveId: randomId(), joinId };
+  const leave = { channelId, leaveId: randomId(), joinId, reason };
   _wsSend?.("voice_leave", leaveMessage(leave));
   if (!serverVoiceOwnership) return;
   pending = leave;
@@ -48,7 +53,7 @@ export function pendingVoiceLeave(): string | null {
 async function sendPending(): Promise<void> {
   const leave = pending;
   if (leave === null) return;
-  const res = await leaveVoiceSession(leave.channelId, INSTANCE_ID, leave.leaveId, leave.joinId);
+  const res = await leaveVoiceSession(leave.channelId, INSTANCE_ID, leave.leaveId, leave.joinId, leave.reason);
   // Answered — left, or nothing of this app's there to leave — or refused for good: done either way.
   // No answer keeps it for the next chance.
   if (pending === leave && (res.success || !isTransientStatus(res.httpStatus))) {
@@ -60,6 +65,7 @@ function leaveMessage(leave: Leave) {
   return {
     channel_id: leave.channelId,
     leave_id: leave.leaveId,
+    reason: leave.reason,
     ...(leave.joinId ? { join_id: leave.joinId } : {}),
   };
 }

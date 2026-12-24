@@ -61,7 +61,7 @@ func TestJoinAttempt_InterruptedDuringRead(t *testing.T) {
 					h.joinAs("insider", hiddenCh, appPC, ws.VoiceIntentJoin, "next")
 				case "leave":
 					want = ""
-					h.svc.LeaveVoice("insider", appPC, openCh, "leave", "first")
+					h.svc.LeaveVoice(ws.VoiceLeave{UserID: "insider", App: appPC, ChannelID: openCh, LeaveID: "leave", JoinID: "first"})
 				}
 			}
 			h.joinAs("insider", openCh, appPC, ws.VoiceIntentJoin, "first")
@@ -111,7 +111,7 @@ func TestJoinAttempt_RetryPreservesMintedTokenUntilOriginalDeadline(t *testing.T
 		if after := h.svc.pendingJoins["vc"]["u1"]; after != before {
 			t.Fatalf("retry changed the minted token: %+v", after)
 		}
-		h.svc.LeaveVoice("u1", "", "vc", "l", "")
+		h.svc.LeaveVoice(ws.VoiceLeave{UserID: "u1", ChannelID: "vc", LeaveID: "l"})
 		if !h.svc.movedJoinPendingLocked("vc", "u1") {
 			t.Fatal("cancel erased move token")
 		}

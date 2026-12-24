@@ -78,23 +78,23 @@ func TestVoiceLeave_SaysWhichAppAndCall(t *testing.T) {
 		wantChannel string
 		wantLeave   string
 		wantJoin    string
+		wantReason  string
 	}{
-		{"a leave naming its call", VoiceLeaveData{ChannelID: "vc", LeaveID: "l1", JoinID: "j1"}, "vc", "l1", "j1"},
-		{"a client before ownership, empty payload", map[string]any{}, "", "", ""},
-		{"a client before ownership, no payload", nil, "", "", ""},
+		{"a leave naming its call", VoiceLeaveData{ChannelID: "vc", LeaveID: "l1", JoinID: "j1", Reason: "hang_up"}, "vc", "l1", "j1", "hang_up"},
+		{"a client before ownership, empty payload", map[string]any{}, "", "", "", ""},
+		{"a client before ownership, no payload", nil, "", "", "", ""},
 	}
 	for _, tc := range cases {
 		h := newHub()
-		var calls [][5]string
-		h.onVoiceLeave = func(userID, app, channelID, leaveID, joinID string) {
-			calls = append(calls, [5]string{userID, app, channelID, leaveID, joinID})
-		}
+		var calls []VoiceLeave
+		h.onVoiceLeave = func(leave VoiceLeave) { calls = append(calls, leave) }
 		c := join(h, "u1", nil, nil)
 		c.hub, c.instanceID, c.voiceApp = h, "phone", "phone"
 
 		c.handleVoiceLeave(Event{Op: OpVoiceLeave, Data: tc.data})
 
-		if len(calls) != 1 || calls[0] != [5]string{"u1", "phone", tc.wantChannel, tc.wantLeave, tc.wantJoin} {
+		want := VoiceLeave{UserID: "u1", App: "phone", ChannelID: tc.wantChannel, LeaveID: tc.wantLeave, JoinID: tc.wantJoin, Reason: tc.wantReason}
+		if len(calls) != 1 || calls[0] != want {
 			t.Errorf("%s: the service saw %v", tc.name, calls)
 		}
 	}
@@ -122,7 +122,7 @@ func TestVoiceMessages_FromAClientThatBindsNoCall_NameNoApp(t *testing.T) {
 	h := newHub()
 	var joinApp, leaveApp, updateApp = "-", "-", "-"
 	h.onVoiceJoin = func(j VoiceJoin) bool { joinApp = j.App; return false }
-	h.onVoiceLeave = func(_, app, _, _, _ string) { leaveApp = app }
+	h.onVoiceLeave = func(leave VoiceLeave) { leaveApp = leave.App }
 	h.onVoiceStateUpdate = func(_, app string, _ VoiceStateUpdateRequestData) { updateApp = app }
 	c := join(h, "u1", nil, nil)
 	c.hub, c.instanceID = h, "page-2"
@@ -162,7 +162,7 @@ func TestVoiceAppFor_IsTheInstanceOnlyWhenTheClientBindsCalls(t *testing.T) {
 func TestVoiceLeave_WithAnOverlongID_IsDropped(t *testing.T) {
 	h := newHub()
 	calls := 0
-	h.onVoiceLeave = func(_, _, _, _, _ string) { calls++ }
+	h.onVoiceLeave = func(VoiceLeave) { calls++ }
 	c := join(h, "u1", nil, nil)
 	c.hub, c.instanceID, c.voiceApp = h, "phone", "phone"
 

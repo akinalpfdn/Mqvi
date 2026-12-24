@@ -9,15 +9,16 @@ import (
 	"github.com/akinalp/mqvi/pkg"
 	"github.com/akinalp/mqvi/pkg/ctxkeys"
 	"github.com/akinalp/mqvi/pkg/ratelimit"
+	"github.com/akinalp/mqvi/ws"
 )
 
 // voiceSessionService is what VoiceSessionHandler needs of the voice service.
 type voiceSessionService interface {
-	LeaveVoice(userID, app, channelID, leaveID, joinID string) bool
+	LeaveVoice(leave ws.VoiceLeave) bool
 	VoiceSelf(userID, app, joinID string) models.VoiceSelf
 }
 
-// voiceLeaveBodyMax bounds a leave request: two short ids.
+// voiceLeaveBodyMax bounds a leave request: a few short ids and a reason code.
 const voiceLeaveBodyMax = 1 << 10
 
 // VoiceSessionHandler answers an app about its own call over HTTP: leaving it when the websocket may
@@ -50,7 +51,14 @@ func (h *VoiceSessionHandler) Leave(w http.ResponseWriter, r *http.Request) {
 		pkg.ErrorWithMessage(w, http.StatusBadRequest, "channel_id and instance_id are required")
 		return
 	}
-	left := h.voiceService.LeaveVoice(user.ID, req.InstanceID, req.ChannelID, req.LeaveID, req.JoinID)
+	left := h.voiceService.LeaveVoice(ws.VoiceLeave{
+		UserID:    user.ID,
+		App:       req.InstanceID,
+		ChannelID: req.ChannelID,
+		LeaveID:   req.LeaveID,
+		JoinID:    req.JoinID,
+		Reason:    req.Reason,
+	})
 	pkg.JSON(w, http.StatusOK, map[string]bool{"left": left})
 }
 

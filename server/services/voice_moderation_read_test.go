@@ -71,7 +71,10 @@ func TestJoin_ShouldCarryTheStoredFlags(t *testing.T) {
 	}{
 		{"a first join", map[string]models.VoiceModeration{audServer + ":insider": deafened}, nil, openCh, deafened},
 		{"a rejoin after leaving", map[string]models.VoiceModeration{audServer + ":insider": deafened},
-			func(h *audienceHarness) { h.join("insider", openCh); h.svc.LeaveVoice("insider", "", "", "", "") }, openCh, deafened},
+			func(h *audienceHarness) {
+				h.join("insider", openCh)
+				h.svc.LeaveVoice(ws.VoiceLeave{UserID: "insider"})
+			}, openCh, deafened},
 		{"a switch within the server", map[string]models.VoiceModeration{audServer + ":insider": deafened},
 			func(h *audienceHarness) { h.join("insider", openCh) }, hiddenCh, deafened},
 		{"a join in another server", map[string]models.VoiceModeration{audServer + ":insider": deafened}, nil, otherCh, models.VoiceModeration{}},

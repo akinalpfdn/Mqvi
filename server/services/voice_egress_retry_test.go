@@ -217,7 +217,7 @@ func TestChannelDelete_ADeletedChannelIsNotAFailedRead(t *testing.T) {
 		fileCleanup: noopFileCleanup{},
 	}
 
-	if err := channels.Delete(context.Background(), audServer, openCh); err != nil {
+	if err := channels.Delete(context.Background(), audServer, openCh, "admin"); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 
@@ -256,7 +256,7 @@ func TestChannelDelete_ReplacesTheViewEvenWhenNoCallIsLeft(t *testing.T) {
 		fileCleanup: noopFileCleanup{},
 	}
 
-	if err := channels.Delete(context.Background(), audServer, openCh); err != nil {
+	if err := channels.Delete(context.Background(), audServer, openCh, "admin"); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 

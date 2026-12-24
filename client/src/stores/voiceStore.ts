@@ -15,7 +15,7 @@
  */
 
 import { create } from "zustand";
-import type { VoiceState, VoiceStateUpdateData, VoiceTokenResponse } from "../types";
+import type { VoiceLeaveReason, VoiceState, VoiceStateUpdateData, VoiceTokenResponse } from "../types";
 import * as voiceApi from "../api/voice";
 import { voiceRequest } from "../api/voiceTimeout";
 import {
@@ -215,7 +215,7 @@ type VoiceCoreState = {
   channelTimers: Record<string, number>;
 
   /** Tab close voice leave callback — registered by useVoice hook */
-  _onLeaveCallback: (() => void) | null;
+  _onLeaveCallback: ((reason: VoiceLeaveReason) => void) | null;
   /** Generic WS send callback — avoids prop drilling for deep components */
   _wsSend: ((op: string, data?: unknown) => void) | null;
   /** The page's LiveKit room, for a move that swaps rooms without leaving the call (web and desktop). */
@@ -303,7 +303,7 @@ type VoiceCoreActions = {
   setPickedShareSourceId: (sourceId: string | null) => void;
   setRtt: (rtt: number) => void;
   setActiveSpeakers: (speakerIds: string[]) => void;
-  registerOnLeave: (fn: (() => void) | null) => void;
+  registerOnLeave: (fn: ((reason: VoiceLeaveReason) => void) | null) => void;
   registerWsSend: (fn: ((op: string, data?: unknown) => void) | null) => void;
   registerVoiceRoomControl: (control: VoiceRoomControl | null) => void;
   setServerVoiceOwnership: (supported: boolean) => void;

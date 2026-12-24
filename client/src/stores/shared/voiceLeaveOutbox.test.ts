@@ -34,17 +34,17 @@ function leavesOverHttp() {
 describe("a leave the app decided", () => {
   // The call's join id: a late leave never ends the next call in the same channel.
   it("should go over the websocket and over HTTP, naming the call and this app", async () => {
-    announceVoiceLeave("vc");
+    announceVoiceLeave("vc", "hang_up");
     await settle();
 
-    expect(wsSend).toHaveBeenCalledWith("voice_leave", { channel_id: "vc", leave_id: "leave-1", join_id: "j1" });
-    expect(leavesOverHttp()).toEqual([["vc", "app-1", "leave-1", "j1"]]);
+    expect(wsSend).toHaveBeenCalledWith("voice_leave", { channel_id: "vc", leave_id: "leave-1", reason: "hang_up", join_id: "j1" });
+    expect(leavesOverHttp()).toEqual([["vc", "app-1", "leave-1", "j1", "hang_up"]]);
     expect(pendingVoiceLeave()).toBeNull();
   });
 
   it("should be kept and sent again when the server gave no answer", async () => {
     h.leaveVoiceSession.mockResolvedValueOnce(noAnswer);
-    announceVoiceLeave("vc");
+    announceVoiceLeave("vc", "hang_up");
     await settle();
     expect(pendingVoiceLeave()).toBe("vc");
 
@@ -52,14 +52,14 @@ describe("a leave the app decided", () => {
     await settle();
 
     // The same leave, so the server acts on it once whichever copy lands first.
-    expect(leavesOverHttp()).toEqual([["vc", "app-1", "leave-1", "j1"], ["vc", "app-1", "leave-1", "j1"]]);
-    expect(wsSend).toHaveBeenLastCalledWith("voice_leave", { channel_id: "vc", leave_id: "leave-1", join_id: "j1" });
+    expect(leavesOverHttp()).toEqual([["vc", "app-1", "leave-1", "j1", "hang_up"], ["vc", "app-1", "leave-1", "j1", "hang_up"]]);
+    expect(wsSend).toHaveBeenLastCalledWith("voice_leave", { channel_id: "vc", leave_id: "leave-1", reason: "hang_up", join_id: "j1" });
     expect(pendingVoiceLeave()).toBeNull();
   });
 
   it("should be sent again when the network comes back", async () => {
     h.leaveVoiceSession.mockResolvedValueOnce(noAnswer);
-    announceVoiceLeave("vc");
+    announceVoiceLeave("vc", "hang_up");
     await settle();
 
     window.dispatchEvent(new Event("online"));
@@ -70,7 +70,7 @@ describe("a leave the app decided", () => {
 
   it("should be dropped when the server refuses it for good", async () => {
     h.leaveVoiceSession.mockResolvedValueOnce({ success: false, error: "bad request", httpStatus: 400 });
-    announceVoiceLeave("vc");
+    announceVoiceLeave("vc", "hang_up");
     await settle();
 
     expect(pendingVoiceLeave()).toBeNull();
@@ -79,7 +79,7 @@ describe("a leave the app decided", () => {
   // Leave X lost, then a join: a replay must not end the call made since.
   it("should never be replayed after a new join", async () => {
     h.leaveVoiceSession.mockResolvedValueOnce(noAnswer);
-    announceVoiceLeave("vc");
+    announceVoiceLeave("vc", "hang_up");
     await settle();
 
     forgetVoiceLeave();
@@ -92,10 +92,10 @@ describe("a leave the app decided", () => {
   it("should go over the websocket only to a server that does not bind calls to apps", async () => {
     useVoiceStore.setState({ serverVoiceOwnership: false });
 
-    announceVoiceLeave("vc");
+    announceVoiceLeave("vc", "hang_up");
     await settle();
 
-    expect(wsSend).toHaveBeenCalledWith("voice_leave", { channel_id: "vc", leave_id: "leave-1", join_id: "j1" });
+    expect(wsSend).toHaveBeenCalledWith("voice_leave", { channel_id: "vc", leave_id: "leave-1", reason: "hang_up", join_id: "j1" });
     expect(leavesOverHttp()).toHaveLength(0);
     expect(pendingVoiceLeave()).toBeNull();
   });

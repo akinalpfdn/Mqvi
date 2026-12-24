@@ -5,6 +5,8 @@ import (
 	"context"
 	"log"
 	"time"
+
+	"github.com/akinalp/mqvi/models"
 )
 
 // BeginChannelDelete hides channelID's call from every audience decided from now on, before its row
@@ -34,13 +36,14 @@ func (s *voiceService) AbortChannelDelete(serverID, channelID string) {
 
 // FinishChannelDelete takes everyone out of the deleted channel: state, LiveKit, timer. The leaves
 // reach only its participants, so every other member shown the call gets their view of the server
-// replaced — sent even when the server is now empty, or they keep the call.
-func (s *voiceService) FinishChannelDelete(serverID, channelID string) {
+// replaced — sent even when the server is now empty, or they keep the call. actorID deleted it.
+func (s *voiceService) FinishChannelDelete(serverID, channelID, actorID string) {
 	s.egress.markDeleted(channelID) // from the end of the delete, which may have taken a while
+	why := leaveWhy{reason: models.VoiceLeaveChannelDeleted, actorID: actorID}
 	closed := false
 	// From this channel only: a participant who moved since the listing is in another call now.
 	for _, p := range s.GetChannelParticipants(channelID) {
-		if s.DisconnectUserFromChannel(p.UserID, channelID) {
+		if s.DisconnectUserFromChannel(p.UserID, channelID, why) {
 			closed = true
 		}
 	}

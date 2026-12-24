@@ -283,6 +283,8 @@ type VoiceLeaveData struct {
 	LeaveID   string `json:"leave_id,omitempty"`
 	// JoinID names the join of the call being left (VoiceJoinData.JoinID).
 	JoinID string `json:"join_id,omitempty"`
+	// Reason is one of models.VoiceAppLeaveReasons, for the admin log.
+	Reason string `json:"reason,omitempty"`
 }
 
 // VoiceReplacedData names the call the app no longer holds.

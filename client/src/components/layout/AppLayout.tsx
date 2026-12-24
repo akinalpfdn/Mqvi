@@ -57,7 +57,7 @@ import { useMemberStore } from "../../stores/memberStore";
 import { useRoleStore } from "../../stores/roleStore";
 import { useUIStore, type TabServerInfo } from "../../stores/uiStore";
 import { useVoiceStore } from "../../stores/voiceStore";
-import { registerVoiceLeave } from "../../stores/shared/voiceControl";
+import { useRegisterVoiceLeave } from "../../hooks/useRegisterVoiceLeave";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useInviteStore } from "../../stores/inviteStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
@@ -174,7 +174,7 @@ function AppLayout() {
     }
   }, [selectedChannelId, categories, openTab, activeServerId, servers]);
 
-  const { joinVoice, leaveVoice, toggleMute: toggleVoiceMute, toggleDeafen: toggleVoiceDeafen, toggleScreenShare } = useVoice({
+  const { joinVoice, leaveVoice, endVoice, toggleMute: toggleVoiceMute, toggleDeafen: toggleVoiceDeafen, toggleScreenShare } = useVoice({
     sendVoiceJoin,
     sendVoiceLeave,
     sendVoiceStateUpdate,
@@ -195,18 +195,7 @@ function AppLayout() {
 
   // ─── Voice ↔ Tab sync ───
 
-  // Register leaveVoice so uiStore.closeTab can trigger voice disconnect
-  useEffect(() => {
-    useVoiceStore.getState().registerOnLeave(leaveVoice);
-    // A starting call needs the audio session channel voice is holding.
-    registerVoiceLeave(() => {
-      if (useVoiceStore.getState().currentVoiceChannelId) leaveVoice();
-    });
-    return () => {
-      useVoiceStore.getState().registerOnLeave(null);
-      registerVoiceLeave(null);
-    };
-  }, [leaveVoice]);
+  useRegisterVoiceLeave(endVoice);
 
   // Register sendWS for deep components (e.g. VoiceUserContextMenu) to avoid prop drilling
   useEffect(() => {

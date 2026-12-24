@@ -337,7 +337,7 @@ function triggerVoiceLeaveIfNeeded(closingTab: Tab | undefined): void {
 
   const vs = useVoiceStore.getState();
   if (vs.currentVoiceChannelId === closingTab.channelId && vs._onLeaveCallback) {
-    vs._onLeaveCallback();
+    vs._onLeaveCallback("tab_closed");
   }
 }
 

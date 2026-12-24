@@ -23,6 +23,7 @@ type voiceHooks struct {
 	serverSync  []string
 	userSync    []string // serverID/userID
 	leftServer  []string // userID@serverID
+	leftWhy     []string // reason by actorID
 }
 
 func (v *voiceHooks) record(list *[]string, entry string) {
@@ -41,7 +42,8 @@ func (v *voiceHooks) ResyncServerVisibility(serverID string) { v.record(&v.serve
 func (v *voiceHooks) ResyncUserVisibility(serverID, userID string) {
 	v.record(&v.userSync, serverID+"/"+userID)
 }
-func (v *voiceHooks) DisconnectUserFromServer(userID, serverID string) bool {
+func (v *voiceHooks) DisconnectUserFromServer(userID, serverID string, why leaveWhy) bool {
+	v.record(&v.leftWhy, why.reason+" by "+why.actorID)
 	v.record(&v.leftServer, userID+"@"+serverID)
 	return true
 }
@@ -256,6 +258,7 @@ func TestKickAndBan_DisconnectOnlyThisServersVoice(t *testing.T) {
 		t.Fatalf("Kick: %v", err)
 	}
 	requireOnly(t, "kick voice disconnects", hooks.leftServer, "target@srv")
+	requireOnly(t, "kick log reasons", hooks.leftWhy, "server_removed by actor")
 
 	hooks = &voiceHooks{}
 	m := memberUnderTest(hooks)
@@ -264,6 +267,7 @@ func TestKickAndBan_DisconnectOnlyThisServersVoice(t *testing.T) {
 		t.Fatalf("Ban: %v", err)
 	}
 	requireOnly(t, "ban voice disconnects", hooks.leftServer, "target@srv")
+	requireOnly(t, "ban log reasons", hooks.leftWhy, "server_removed by actor")
 }
 
 type banRepoAccepting struct{ repository.BanRepository }
@@ -289,6 +293,7 @@ func TestLeaveServer_EndsTheCallOnThatServerAndDropsCachedPermissions(t *testing
 		t.Fatalf("LeaveServer: %v", err)
 	}
 	requireOnly(t, "voice disconnects", hooks.leftServer, "leaver@srv")
+	requireOnly(t, "log reasons", hooks.leftWhy, "left_server by ")
 	requireOnly(t, "permission invalidations", inv.users, "leaver")
 }
 
@@ -374,8 +379,8 @@ func (d deleteSteps) BeginChannelDelete(serverID, channelID string) {
 func (d deleteSteps) AbortChannelDelete(serverID, channelID string) {
 	*d.steps = append(*d.steps, "abort:"+channelID)
 }
-func (d deleteSteps) FinishChannelDelete(serverID, channelID string) {
-	*d.steps = append(*d.steps, "finish:"+channelID)
+func (d deleteSteps) FinishChannelDelete(serverID, channelID, actorID string) {
+	*d.steps = append(*d.steps, "finish:"+channelID+" by "+actorID)
 }
 
 // orderedFileCleanup records when the slow disk cleanup runs.
@@ -409,11 +414,11 @@ func deleteHarness(channelType models.ChannelType, rowErr error) (*channelServic
 func TestChannelDelete_HidesTheCallBeforeTheRowAndClosesItAfter(t *testing.T) {
 	svc, steps := deleteHarness(models.ChannelTypeVoice, nil)
 
-	if err := svc.Delete(context.Background(), "srv", "vc"); err != nil {
+	if err := svc.Delete(context.Background(), "srv", "vc", "actor"); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if got := strings.Join(*steps, ","); got != "begin:vc,row,finish:vc,files" {
-		t.Fatalf("steps %s, want begin:vc,row,finish:vc,files", got)
+	if got := strings.Join(*steps, ","); got != "begin:vc,row,finish:vc by actor,files" {
+		t.Fatalf("steps %s, want begin:vc,row,finish:vc by actor,files", got)
 	}
 }
 
@@ -421,7 +426,7 @@ func TestChannelDelete_HidesTheCallBeforeTheRowAndClosesItAfter(t *testing.T) {
 func TestChannelDelete_AFailedDeleteGivesTheCallBack(t *testing.T) {
 	svc, steps := deleteHarness(models.ChannelTypeVoice, errors.New("locked"))
 
-	if err := svc.Delete(context.Background(), "srv", "vc"); err == nil {
+	if err := svc.Delete(context.Background(), "srv", "vc", "actor"); err == nil {
 		t.Fatal("Delete succeeded on a failed row delete")
 	}
 	if got := strings.Join(*steps, ","); got != "begin:vc,row,abort:vc" {
@@ -432,7 +437,7 @@ func TestChannelDelete_AFailedDeleteGivesTheCallBack(t *testing.T) {
 func TestChannelDelete_ATextChannelHasNoCall(t *testing.T) {
 	svc, steps := deleteHarness(models.ChannelTypeText, nil)
 
-	if err := svc.Delete(context.Background(), "srv", "tc"); err != nil {
+	if err := svc.Delete(context.Background(), "srv", "tc", "actor"); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if got := strings.Join(*steps, ","); got != "row,files" {

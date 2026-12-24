@@ -41,6 +41,13 @@ type AdminUserService interface {
 	ExpireSoftDeletedUser(ctx context.Context, targetUserID string) error
 }
 
+// AccountVoiceDisconnector ends the calls an account's removal ends: the user's own, and everyone's on
+// the servers deleted with them.
+type AccountVoiceDisconnector interface {
+	VoiceDisconnecter
+	VoiceServerDisconnector
+}
+
 type adminUserService struct {
 	db          *sql.DB
 	userRepo    repository.UserRepository
@@ -49,7 +56,7 @@ type adminUserService struct {
 	// Broadcaster (not just ClientManager) — needed for BroadcastToServer when
 	// hard-deleting a user with owned servers.
 	hub         ws.BroadcastAndManage
-	voiceKit    VoiceDisconnecter // ISP defined in member_service.go
+	voiceKit    AccountVoiceDisconnector
 	emailSender email.EmailSender // optional, nil = no emails
 	fileCleanup FileCleanupService
 }
@@ -60,7 +67,7 @@ func NewAdminUserService(
 	sessionRepo repository.SessionRepository,
 	serverRepo repository.ServerRepository,
 	hub ws.BroadcastAndManage,
-	voiceKit VoiceDisconnecter,
+	voiceKit AccountVoiceDisconnector,
 	emailSender email.EmailSender,
 	fileCleanup FileCleanupService,
 ) AdminUserService {
@@ -139,7 +146,7 @@ func (s *adminUserService) PlatformBanUser(ctx context.Context, adminUserID, tar
 		s.fileCleanup.Execute(msgPlan)
 	}
 
-	s.voiceKit.DisconnectUser(targetUserID)
+	s.voiceKit.DisconnectUser(targetUserID, adminUserID)
 	s.hub.DisconnectUser(targetUserID)
 
 	// Best-effort email notification
@@ -229,7 +236,7 @@ func (s *adminUserService) SoftDeleteUser(ctx context.Context, adminUserID, targ
 		log.Printf("[admin] failed to delete sessions for soft-deleted user %s: %v", targetUserID, err)
 	}
 
-	s.voiceKit.DisconnectUser(targetUserID)
+	s.voiceKit.DisconnectUser(targetUserID, adminUserID)
 	s.hub.DisconnectUser(targetUserID)
 
 	if reason != "" && target.Email != nil && s.emailSender != nil {
@@ -314,13 +321,17 @@ func (s *adminUserService) HardDeleteUser(ctx context.Context, adminUserID, targ
 	}
 
 	// Disconnect realtime connections before DB delete to avoid race conditions
-	s.voiceKit.DisconnectUser(targetUserID)
+	s.voiceKit.DisconnectUser(targetUserID, adminUserID)
 	s.hub.DisconnectUser(targetUserID)
 
 	// Phase 2: DB delete (CASCADE removes user data, owned servers, etc.)
 	peers, err := s.userRepo.HardDeleteUser(ctx, targetUserID, true)
 	if err != nil {
 		return fmt.Errorf("failed to delete user: %w", err)
+	}
+
+	for _, sid := range ownedServerIDs {
+		disconnectServerVoiceParticipants(s.voiceKit, sid, adminUserID)
 	}
 
 	// Phase 3: delete files from disk + release other users' quota
@@ -370,12 +381,16 @@ func (s *adminUserService) ExpireSoftDeletedUser(ctx context.Context, targetUser
 
 	// Defensive: a soft-deleted user is offline by definition, but disconnect
 	// keeps the contract identical to the admin path.
-	s.voiceKit.DisconnectUser(targetUserID)
+	s.voiceKit.DisconnectUser(targetUserID, "")
 	s.hub.DisconnectUser(targetUserID)
 
 	peers, err := s.userRepo.HardDeleteUser(ctx, targetUserID, target.DeletedByAdmin)
 	if err != nil {
 		return fmt.Errorf("tombstone user: %w", err)
+	}
+
+	for _, sid := range ownedServerIDs {
+		disconnectServerVoiceParticipants(s.voiceKit, sid, "")
 	}
 
 	syncGroupDMs(s.hub, peers)

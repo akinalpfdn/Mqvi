@@ -39,6 +39,7 @@ func (s *voiceService) BeginDMCall(callID, caller, receiver string) {
 				s.emitToAppLocked(st.ServerID, id, st.OwnerApp, ws.Event{Op: ws.OpVoiceReplaced, Data: ws.VoiceReplacedData{ChannelID: st.ChannelID, JoinID: st.JoinID}})
 			}
 			released := s.removeVoiceStateLocked(st, models.VoiceEndLeft)
+			s.logLeave(st, leaveWhy{reason: models.VoiceLeaveDMCall})
 			s.startDMDepartureLocked(st.ServerID, st.ChannelID, id, released)
 		}
 	}

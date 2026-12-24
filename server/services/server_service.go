@@ -75,7 +75,7 @@ type VoiceStateSyncer interface {
 // server leaves ghost in-memory voice state and running channel timers.
 type VoiceServerDisconnector interface {
 	GetServerParticipants(serverID string) []models.VoiceState
-	DisconnectUserFromServer(userID, serverID string) bool
+	DisconnectUserFromServer(userID, serverID string, why leaveWhy) bool
 }
 
 type serverService struct {
@@ -519,7 +519,7 @@ func (s *serverService) DeleteServer(ctx context.Context, serverID, userID strin
 	})
 
 	// Authoritatively tear down any voice participants across the server's channels.
-	disconnectServerVoiceParticipants(s.voiceDisc, serverID)
+	disconnectServerVoiceParticipants(s.voiceDisc, serverID, userID)
 
 	log.Printf("[server] soft-deleted server %s by owner %s", serverID, userID)
 	return nil
@@ -528,13 +528,13 @@ func (s *serverService) DeleteServer(ctx context.Context, serverID, userID strin
 // disconnectServerVoiceParticipants force-disconnects every voice participant across a
 // server's channels: clears ghost in-memory state, removes LiveKit participants, stops
 // channel timers. Shared by every server-delete path (owner + admin). Best-effort; a nil
-// disconnector or empty server is a no-op.
-func disconnectServerVoiceParticipants(vd VoiceServerDisconnector, serverID string) {
+// disconnector or empty server is a no-op. actorID deleted the server; empty when its time ran out.
+func disconnectServerVoiceParticipants(vd VoiceServerDisconnector, serverID, actorID string) {
 	if vd == nil {
 		return
 	}
 	for _, p := range vd.GetServerParticipants(serverID) {
-		vd.DisconnectUserFromServer(p.UserID, serverID)
+		vd.DisconnectUserFromServer(p.UserID, serverID, leaveWhy{reason: models.VoiceLeaveServerDeleted, actorID: actorID})
 	}
 }
 
@@ -633,7 +633,7 @@ func (s *serverService) HardDeleteServer(ctx context.Context, serverID, userID s
 
 	// Defensive: participants were disconnected on the original soft-delete, but a
 	// rejoin between soft- and hard-delete would leave ghosts — tear down again.
-	disconnectServerVoiceParticipants(s.voiceDisc, serverID)
+	disconnectServerVoiceParticipants(s.voiceDisc, serverID, userID)
 
 	// Phase 3: file cleanup + LiveKit cleanup (server_delete WS event already
 	// broadcast on the original soft-delete; no need to re-broadcast).
@@ -968,7 +968,7 @@ func (s *serverService) LeaveServer(ctx context.Context, serverID, userID string
 		s.permInvalidator.InvalidateUserPermissions(userID)
 	}
 	if s.voiceDisc != nil {
-		s.voiceDisc.DisconnectUserFromServer(userID, serverID)
+		s.voiceDisc.DisconnectUserFromServer(userID, serverID, leaveWhy{reason: models.VoiceLeaveLeftServer})
 	}
 
 	// Notify server members (broadcast before removing subscription)

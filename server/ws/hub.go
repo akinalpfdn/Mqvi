@@ -151,9 +151,18 @@ type VoiceJoin struct {
 // asked — not every device of the user — to drop the room it believes it is in.
 type VoiceJoinCallback func(join VoiceJoin) (refused bool)
 
-// VoiceLeaveCallback — an app of the user leaves voice. channelID and joinID name the call it leaves
-// and leaveID this leave; all are empty for clients before ownership.
-type VoiceLeaveCallback func(userID, app, channelID, leaveID, joinID string)
+// VoiceLeave is an app of the user leaving voice. ChannelID and JoinID name the call it leaves and
+// LeaveID this leave; all are empty for clients before ownership.
+type VoiceLeave struct {
+	UserID    string
+	App       string // as VoiceJoin.App
+	ChannelID string
+	LeaveID   string
+	JoinID    string
+	Reason    string // the app's word for why (models.VoiceAppLeaveReasons), for the admin log only
+}
+
+type VoiceLeaveCallback func(leave VoiceLeave)
 
 // VoiceStateUpdateCallback — user changed local media state.
 // Nil pointers mean "no change" (partial update).

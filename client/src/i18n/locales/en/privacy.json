@@ -1,6 +1,6 @@
 {
   "title": "Privacy Policy",
-  "lastUpdated": "Last updated: October 18, 2026",
+  "lastUpdated": "Last updated: December 24, 2026",
   "introTitle": "Introduction",
   "introDesc": "mqvi is an open-source communication platform. We are committed to transparency about what data we collect and how we handle it. This policy applies to the mqvi instance hosted at mqvi.net.",
   "dataCollectedTitle": "What We Collect",
@@ -11,6 +11,7 @@
   "dataItem5": "Push notification tokens: if you enable notifications on mobile, a device token issued by Apple or Google is stored to deliver them. It is removed when your account is deleted.",
   "dataItem6": "Signed-in devices: for each device you are signed in on, we store its type (for example \"Windows · Desktop app\"), the IP address it last connected from, the approximate city and country derived from that address, and when it was last active. This is shown to you under Settings → Security so you can recognise and sign out devices. The location is looked up on our own server using the DB-IP database; your address is not sent to any third party. This information is deleted as soon as the device signs out, is signed out, or goes 90 days without use.",
   "dataItem7": "Error reports: when the app hits an unexpected error, it sends us the error message, where in the app it happened, the app version and the platform (web, desktop, iOS or Android), so we can fix it. If you are signed in, the report is linked to your account so we can see who is affected. Before it is sent we remove tokens, email addresses, ids, the parameters of any link (the part that can carry a token) and your computer's user name in file paths, and we do not store your IP address with it. An error message can still contain a short piece of the data that caused it. Reports are deleted after 30 days.",
+  "dataItem8": "Leaving voice: when your time in a server's voice channel ends, or another of your devices takes the call over, we record the server, the channel and its name, the time and the reason (for example you hung up, were inactive for too long, or were removed). If someone removed you, or deleted the channel or server, we record who; if you were inactive, for how long. The record is linked to your account so we can find out why someone dropped out of a call, and only mqvi's administrators can see it. Records are deleted after 30 days, also when your account is deleted before then.",
   "dataUsageTitle": "How We Use Your Data",
   "dataUsageDesc": "Your data is used solely to provide the service:",
   "usageItem1": "Deliver messages and files to their intended recipients.",

@@ -466,7 +466,14 @@ func (c *Client) handleVoiceLeave(event Event) {
 	if len(data.LeaveID) > models.MaxInstanceIDLength || len(data.JoinID) > models.MaxInstanceIDLength {
 		return
 	}
-	c.hub.onVoiceLeave(c.userID, c.voiceApp, data.ChannelID, data.LeaveID, data.JoinID)
+	c.hub.onVoiceLeave(VoiceLeave{
+		UserID:    c.userID,
+		App:       c.voiceApp,
+		ChannelID: data.ChannelID,
+		LeaveID:   data.LeaveID,
+		JoinID:    data.JoinID,
+		Reason:    data.Reason,
+	})
 }
 
 func (c *Client) handleVoiceActivity() {

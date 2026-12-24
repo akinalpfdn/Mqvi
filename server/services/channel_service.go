@@ -28,7 +28,7 @@ type UserVoiceChannelProvider interface {
 type VoiceChannelDeleteHooks interface {
 	BeginChannelDelete(serverID, channelID string)
 	AbortChannelDelete(serverID, channelID string)
-	FinishChannelDelete(serverID, channelID string)
+	FinishChannelDelete(serverID, channelID, actorID string)
 }
 
 type ChannelVisibilityFilter struct {
@@ -56,7 +56,7 @@ type ChannelService interface {
 	GetAllGrouped(ctx context.Context, serverID, userID string) ([]models.CategoryWithChannels, error)
 	Create(ctx context.Context, serverID string, req *models.CreateChannelRequest) (*models.Channel, error)
 	Update(ctx context.Context, serverID string, id string, req *models.UpdateChannelRequest) (*models.Channel, error)
-	Delete(ctx context.Context, serverID string, id string) error
+	Delete(ctx context.Context, serverID, id, actorID string) error
 	ReorderChannels(ctx context.Context, serverID string, req *models.ReorderChannelsRequest, userID string) ([]models.CategoryWithChannels, error)
 }
 
@@ -253,7 +253,7 @@ func (s *channelService) Update(ctx context.Context, serverID string, id string,
 	return channel, nil
 }
 
-func (s *channelService) Delete(ctx context.Context, serverID string, id string) error {
+func (s *channelService) Delete(ctx context.Context, serverID, id, actorID string) error {
 	// IDOR guard: the channel must belong to the route's server.
 	channel, err := s.channelRepo.GetByID(ctx, id)
 	if err != nil {
@@ -290,7 +290,7 @@ func (s *channelService) Delete(ctx context.Context, serverID string, id string)
 
 	// Disconnect anyone still in the call — after the delete, so a failed delete never kicks anyone.
 	if voice {
-		s.voiceDisc.FinishChannelDelete(serverID, id)
+		s.voiceDisc.FinishChannelDelete(serverID, id, actorID)
 	}
 
 	// Phase 3: delete files from disk + release quota (safe — DB rows already gone)

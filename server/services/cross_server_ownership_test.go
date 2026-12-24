@@ -102,7 +102,7 @@ func TestCrossServerOwnership_ForeignResourcesAreRefused(t *testing.T) {
 		}},
 		{"channel delete", func() error {
 			s := &channelService{channelRepo: channelOn(foreignServer)}
-			return s.Delete(ctx, routeServer, "channel-1")
+			return s.Delete(ctx, routeServer, "channel-1", "actor")
 		}},
 		{"channel overrides read", func() error {
 			s := &channelPermService{channelGetter: channelOn(foreignServer)}

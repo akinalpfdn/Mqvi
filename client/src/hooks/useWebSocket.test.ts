@@ -593,9 +593,9 @@ describe("useWebSocket voice messages", () => {
   it("should name the call a channel switch leaves", async () => {
     const { result } = await connect();
 
-    act(() => result.current.sendVoiceLeave("old"));
+    act(() => result.current.sendVoiceLeave("old", "channel_switch"));
 
-    expect(sentOps()).toContainEqual({ op: "voice_leave", d: { channel_id: "old", join_id: "j1" } });
+    expect(sentOps()).toContainEqual({ op: "voice_leave", d: { channel_id: "old", reason: "channel_switch", join_id: "j1" } });
   });
 });
 
