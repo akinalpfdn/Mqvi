@@ -73,9 +73,9 @@ func TestDeferredJoin_ShouldNotKeepAUserInTheRoomTheirCallLeft(t *testing.T) {
 		into string
 	}{
 		"kicked":                {kick, ""},
-		"channel access lost":   {func(_ *testing.T, svc *voiceService) { svc.DisconnectUserFromChannel("moved", "ch-a") }, ""},
+		"channel access lost":   {func(_ *testing.T, svc *voiceService) { svc.DisconnectUserFromChannel("moved", "ch-a", leaveWhy{}) }, ""},
 		"moved by a moderator":  {func(t *testing.T, svc *voiceService) { move(t, svc, "ch-b") }, "ch-b"},
-		"removed from a server": {func(_ *testing.T, svc *voiceService) { svc.DisconnectUserFromServer("moved", "srv1") }, ""},
+		"removed from a server": {func(_ *testing.T, svc *voiceService) { svc.DisconnectUserFromServer("moved", "srv1", leaveWhy{}) }, ""},
 	}
 	for call, wait := range calls {
 		for leave, tc := range leaves {

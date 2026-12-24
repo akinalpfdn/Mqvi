@@ -381,7 +381,7 @@ func TestStoredMessage_IsAnnouncedWhenTheAudienceReadFailsOnce(t *testing.T) {
 func (f *announceFixture) adminUsers() AdminUserService {
 	hub := &testutil.MockEventPublisher{}
 	notifier := NewConversationNotifier(f.hub, repository.NewSQLiteChannelRepo(f.DB), f.perms, repository.NewSQLiteDMRepo(f.DB))
-	return NewAdminUserService(f.DB, repository.NewSQLiteUserRepo(f.DB), nil, repository.NewSQLiteServerRepo(f.DB), hub, hub, nil,
+	return NewAdminUserService(f.DB, repository.NewSQLiteUserRepo(f.DB), nil, repository.NewSQLiteServerRepo(f.DB), hub, &fakeServerDisconnector{}, nil,
 		NewFileCleanupService(f.DB, nil, nil, nil, nil), notifier)
 }
 

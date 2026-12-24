@@ -10,6 +10,11 @@ import (
 	"github.com/akinalp/mqvi/testutil/dbtest"
 )
 
+// noHints drops the bulk-change hints: these tests are about voice.
+type noHints struct{}
+
+func (noHints) ConversationsChanged(models.ChangedConversations) {}
+
 // removalHarness has insider in voice on a server wanderer owns, and logs from then on.
 func removalHarness(t *testing.T) (*audienceHarness, *dbtest.Fixture, AdminUserService, *captureLogger) {
 	t.Helper()
@@ -25,7 +30,7 @@ func removalHarness(t *testing.T) (*audienceHarness, *dbtest.Fixture, AdminUserS
 	h.svc.SetAppLogger(logger)
 	admin := NewAdminUserService(db.DB, repository.NewSQLiteUserRepo(db.DB), repository.NewSQLiteSessionRepo(db.DB),
 		repository.NewSQLiteServerRepo(db.DB), &testutil.MockEventPublisher{}, h.svc, nil,
-		NewFileCleanupService(db.DB, nil, nil, nil, nil))
+		NewFileCleanupService(db.DB, nil, nil, nil, nil), noHints{})
 	return h, db, admin, logger
 }
 

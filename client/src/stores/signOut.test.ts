@@ -243,7 +243,7 @@ describe("signing out", () => {
   it("should still tell the server that this app left its voice channel", async () => {
     useVoiceStore.setState({
       currentVoiceChannelId: "voice", serverVoiceOwnership: true,
-      _onLeaveCallback: () => announceVoiceLeave("voice", "join"),
+      _onLeaveCallback: (reason) => announceVoiceLeave("voice", reason, "join"),
     });
 
     void useAuthStore.getState().logout();

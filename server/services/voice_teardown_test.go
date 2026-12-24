@@ -43,6 +43,8 @@ func (f *fakeServerDisconnector) DisconnectUserFromServer(userID, serverID strin
 	return true
 }
 
+func (f *fakeServerDisconnector) DisconnectUser(string, string) {}
+
 // The shared teardown helper must disconnect every enumerated participant.
 func TestDisconnectServerVoiceParticipants_DisconnectsAll(t *testing.T) {
 	f := &fakeServerDisconnector{
