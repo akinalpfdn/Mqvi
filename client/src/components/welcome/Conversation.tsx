@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import DeliveryMark from "../chat/DeliveryMark";
 import Avatar from "../shared/Avatar";
+import InviteCard from "./InviteCard";
 import { LINES } from "./story";
 import type { Story } from "./useStory";
 
@@ -10,12 +11,10 @@ type Props = {
   /** The conversation between the two, or the chat of the voice room. */
   list: "lines" | "roomLines";
   isPhone?: boolean;
-  /** Shown under the last line. */
-  children?: ReactNode;
 };
 
 /** The app's message list, holding the story's lines. */
-export default function Conversation({ story, list, isPhone, children }: Props) {
+export default function Conversation({ story, list, isPhone }: Props) {
   const { t, i18n } = useTranslation("welcome");
   const lines = story.frame[list];
   const hasNew = lines.length > story.before[list].length;
@@ -67,7 +66,7 @@ export default function Conversation({ story, list, isPhone, children }: Props) 
                             {mine && <DeliveryMark state={delivered ? "delivered" : "sent"} />}
                           </span>
                         </div>
-                        {index === lines.length - 1 && children}
+                        {id === "joinUs" && <InviteCard isOpen={story.frame.isClosing} />}
                       </div>
                     </div>
                   </div>

@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import Avatar from "../../shared/Avatar";
 import MediaToggleIcon from "../../voice/controls/MediaToggleIcon";
-import Chevron from "../Chevron";
+import AudioButtons from "../AudioButtons";
 import Glyph from "../Glyph";
 
 export default function DesktopUserBar({ inVoice, hasJustJoined }: { inVoice: boolean; hasJustJoined: boolean }) {
@@ -43,14 +43,7 @@ export default function DesktopUserBar({ inVoice, hasJustJoined }: { inVoice: bo
             <span className="ub-status-dot ub-dot-online" />
           </div>
         </div>
-        <div className="ub-ctrl-group">
-          <button type="button" className={`ub-ctrl${inVoice ? " active" : ""}`}><MediaToggleIcon kind="mic" off={inVoice} /></button>
-          <Chevron className="ub-chevron" />
-        </div>
-        <div className="ub-ctrl-group">
-          <button type="button" className="ub-ctrl"><MediaToggleIcon kind="headphones" off={false} /></button>
-          <Chevron className="ub-chevron" />
-        </div>
+        <AudioButtons isMuted={inVoice} />
         <button type="button" className="ub-ctrl ub-settings" data-spot="settings"><Glyph name="gear" /></button>
       </div>
     </div>

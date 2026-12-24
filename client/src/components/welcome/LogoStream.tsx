@@ -27,8 +27,8 @@ export default function LogoStream({ story }: { story: Story }) {
   useLayoutEffect(() => {
     const move = () => {
       const step = isDrawing ? easeInOut(Math.min(1, head.share / 0.9)) : 1;
-      node.current?.style.setProperty("--drawn", `${design - 1 + step}`);
-      const tip = tipOf(line.current, design === 1 ? step : 1);
+      node.current?.style.setProperty("--drawn", `${Math.max(0, design - 1 + step)}`);
+      const tip = tipOf(line.current, design === 1 ? step : Math.min(1, design));
       const from = design < 3 ? tip : FIELDS[0];
       const to = design < 2 ? tip : FIELDS[design - 2];
       const [x, y] = [0, 1].map((axis) => from[axis] + (to[axis] - from[axis]) * Math.min(1, step * 1.6));

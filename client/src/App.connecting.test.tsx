@@ -17,7 +17,6 @@ vi.mock("./hooks/useUpdateChecker", () => ({ useUpdateChecker: () => ({ status: 
 vi.mock("./hooks/useDeepLinks", () => ({ useDeepLinks: () => {} }));
 vi.mock("./components/auth/LoginPage", () => ({ default: () => <div>login-page</div> }));
 vi.mock("./components/layout/AppLayout", () => ({ default: () => <div>app-layout</div> }));
-vi.mock("./components/landing/LandingPage", () => ({ default: () => <div>landing-page</div> }));
 vi.mock("./components/viewers/FileViewerOverlay", () => ({ default: () => null }));
 
 import App from "./App";

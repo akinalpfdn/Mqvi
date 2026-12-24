@@ -21,7 +21,6 @@ vi.mock("./i18n", () => ({
 vi.mock("./hooks/useUpdateChecker", () => ({ useUpdateChecker: () => ({ status: "idle" }) }));
 vi.mock("./hooks/useDeepLinks", () => ({ useDeepLinks: () => {} }));
 vi.mock("./components/layout/AppLayout", () => ({ default: () => <div>app-layout</div> }));
-vi.mock("./components/landing/LandingPage", () => ({ default: () => <div>landing-page</div> }));
 vi.mock("./components/viewers/FileViewerOverlay", () => ({ default: () => null }));
 vi.mock("./components/auth/LoginPage", async () => {
   const { useConfirm } = await import("./hooks/useConfirm");

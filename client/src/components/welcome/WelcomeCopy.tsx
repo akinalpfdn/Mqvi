@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { APP_STORE_URL, PLAY_STORE_URL } from "../../utils/detectOS";
 import DownloadButton from "./DownloadButton";
+import Stores from "./Stores";
 import type { Story } from "./useStory";
 
 /** The words beside the phone. While the app fills the page there are none. */
@@ -29,16 +29,6 @@ export default function WelcomeCopy({ story: { frame, before } }: { story: Story
           <Stores />
         </div>
       )}
-    </div>
-  );
-}
-
-function Stores() {
-  const { t } = useTranslation("landing");
-  return (
-    <div className="welcome-stores">
-      <a href={APP_STORE_URL} target="_blank" rel="noopener noreferrer">{t("hero_download_ios")}</a>
-      <a href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer">{t("hero_download_android")}</a>
     </div>
   );
 }

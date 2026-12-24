@@ -4,6 +4,8 @@ import "../../chat/PhoneChat.css";
 import "../../layout/MobileInbox.css";
 import "../../layout/PhoneChannels.css";
 import "../../layout/PhoneNavigation.css";
+import "../../settings/PhoneSettings.css";
+import PhoneAppearance from "./PhoneAppearance";
 import PhoneCallBar from "./PhoneCallBar";
 import PhoneConversation from "./PhoneConversation";
 import PhoneHome from "./PhoneHome";
@@ -11,26 +13,34 @@ import PhoneRoom from "./PhoneRoom";
 import PhoneServer from "./PhoneServer";
 
 /** What moves when the phone goes from one screen to the next. Both screens are drawn while it does. */
-const MOVES: Record<string, { home?: Motion; server?: Motion; room?: Motion; conversation?: Motion }> = {
+const MOVES: Record<string, { home?: Motion; server?: Motion; room?: Motion; conversation?: Motion; appearance?: Motion }> = {
   "servers>server": { home: "under-page", server: "page" },
   "server>servers": { home: "under-page-out", server: "page-out" },
   "server>room": { server: "under-room", room: "room" },
   "room>server": { server: "under-room-out", room: "room-out" },
   "chats>conversation": { home: "under-page", conversation: "page" },
+  "conversation>chats": { home: "under-page-out", conversation: "page-out" },
+  "settings>appearance": { home: "under-page", appearance: "page" },
+  "appearance>settings": { home: "under-page-out", appearance: "page-out" },
 };
 
-/** Mqvi on a phone, as the story has it now. */
-export default function PhoneApp({ story }: { story: Story }) {
+/** Mqvi on a phone, as the story has it now. On a phone itself it fills the page and needs no status bar of its own. */
+export default function PhoneApp({ story, isFull }: { story: Story; isFull?: boolean }) {
   const { frame, before } = story;
   const { phone } = frame;
   const move = MOVES[`${before.phone}>${phone}`] ?? {};
   const isMinimized = phone !== "room" && frame.roomLines.length > 0;
-  const isHomeCovered = (phone === "server" || phone === "room" || phone === "conversation") && !move.home;
+  const isHomeCovered = (phone === "server" || phone === "room" || phone === "conversation" || phone === "appearance") && !move.home;
+  // It stands beside the computer until the page goes closer to that.
+  const isAway = frame.layout === "app" && before.camera !== "whole";
+  const isLeaving = !isAway && frame.camera !== before.camera;
+  const isOpen = frame.isClosing && frame.layout === "phone";
 
   return (
-    <div className="welcome-phone" data-fold data-away={frame.layout === "app"} aria-hidden={!frame.isClosing}>
+    <div className="welcome-phone" data-fold data-away={isAway} data-fresh={isLeaving ? "fade-out" : undefined}
+      aria-hidden={!isOpen} inert={!isOpen}>
       <div className="welcome-phone-screen">
-        <PhoneStatus />
+        {!isFull && <PhoneStatus />}
         <div className="mqvi-app mobile phone-layout">
           <div className="app-body">
             {isMinimized && <PhoneCallBar />}
@@ -38,7 +48,8 @@ export default function PhoneApp({ story }: { story: Story }) {
               <PhoneHome story={story} isCovered={isHomeCovered} motion={move.home} />
               {(phone === "server" || phone === "room" || move.server) && <PhoneServer story={story} motion={move.server} />}
               {(phone === "room" || move.room) && <PhoneRoom story={story} motion={move.room} />}
-              {phone === "conversation" && <PhoneConversation story={story} motion={move.conversation} />}
+              {(phone === "appearance" || move.appearance) && <PhoneAppearance story={story} motion={move.appearance} />}
+              {(phone === "conversation" || move.conversation) && <PhoneConversation story={story} motion={move.conversation} />}
             </div>
           </div>
         </div>

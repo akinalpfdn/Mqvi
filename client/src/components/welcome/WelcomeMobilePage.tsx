@@ -1,0 +1,66 @@
+/** WelcomeMobilePage — the public first page on a small screen. The story starts in the phone and goes on at the computer. */
+
+import { useRef } from "react";
+import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
+import "../layout/PanelDrag.css";
+import "../layout/SidebarTabs.css";
+import Computer from "./Computer";
+import Glyph from "./Glyph";
+import Hand from "./Hand";
+import MobileBar from "./MobileBar";
+import PhoneApp from "./phone/PhoneApp";
+import { phoneStory } from "./phoneStory";
+import Stores from "./Stores";
+import { OPENING } from "./story";
+import Transcript from "./Transcript";
+import { useEntrances } from "./useEntrances";
+import { useStory } from "./useStory";
+import { useStoryTheme } from "./useStoryTheme";
+import WelcomeFooter from "./WelcomeFooter";
+import "./welcome.css";
+import "./welcome-phone.css";
+import "./welcome-stream.css";
+import "./welcome-mobile.css";
+import "./welcome-motion.css";
+
+export default function WelcomeMobilePage() {
+  const { t, i18n } = useTranslation("welcome");
+  const page = useRef<HTMLElement>(null);
+  const section = useRef<HTMLElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const story = useStory(section, phoneStory);
+  const { frame, before } = story;
+  useEntrances(page, story, "phone");
+  useStoryTheme(page, frame.theme);
+  const isWhole = frame.layout === "app" && before.camera === "whole";
+
+  return (
+    <main className="welcome welcome-mobile" lang={i18n.language} ref={page}>
+      <h1 className="welcome-unseen">{t("title")}</h1>
+      <section className="welcome-story" ref={section}>
+        <div className="welcome-stage" data-layout={frame.layout} data-theme={frame.theme} ref={stage}>
+          <MobileBar />
+          <div className="welcome-body">
+            <Computer story={story} />
+            <div className="welcome-words" data-fold data-away={!isWhole} data-fresh={frame.camera !== before.camera ? "fade-out" : undefined}>
+              <h2>{t("computer.title")}</h2>
+              <p>{t("computer.text")}</p>
+            </div>
+            <PhoneApp isFull story={story} />
+          </div>
+          <Hand stage={stage} story={story} />
+          <p className="welcome-scroll" data-shown={story.index === OPENING}><Glyph name="down" size={18} />{t("scroll")}</p>
+        </div>
+      </section>
+      <section className="welcome-join">
+        <h2>{t("join.title")}</h2>
+        <p>{t("join.text")}</p>
+        <Link className="welcome-button" to="/register">{t("register")}</Link>
+        <Stores />
+      </section>
+      <Transcript lines={phoneStory.lines} />
+      <WelcomeFooter />
+    </main>
+  );
+}

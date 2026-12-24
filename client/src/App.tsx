@@ -8,7 +8,6 @@ import ForgotPasswordPage from "./components/auth/ForgotPasswordPage";
 import ResetPasswordPage from "./components/auth/ResetPasswordPage";
 import ConnectingScreen from "./components/auth/ConnectingScreen";
 import AppLayout from "./components/layout/AppLayout";
-import LandingPage from "./components/landing/LandingPage";
 import PrivacyPage from "./components/landing/PrivacyPage";
 import TermsPage from "./components/landing/TermsPage";
 import DeleteAccountPage from "./components/landing/DeleteAccountPage";
@@ -29,7 +28,8 @@ import { isElectron, isNativeApp } from "./utils/constants";
 import { restoreFromCache } from "./cache/cacheBoot";
 
 const WelcomePage = lazy(() => import("./components/welcome/WelcomePage"));
-/** Room for the drawn desktop app. Smaller screens keep the landing page. */
+const WelcomeMobilePage = lazy(() => import("./components/welcome/WelcomeMobilePage"));
+/** Room for the drawn desktop app. On smaller screens the story starts in the phone. */
 const WELCOME_QUERY = "(min-width: 1024px) and (min-height: 600px)";
 
 /**
@@ -119,12 +119,10 @@ function App() {
             <Navigate to="/channels" replace />
           ) : isNativeApp() ? (
             <Navigate to="/login" replace />
-          ) : hasWelcome ? (
-            <Suspense fallback={<div className="app-loading"><LoadingIndicator /></div>}>
-              <WelcomePage />
-            </Suspense>
           ) : (
-            <LandingPage />
+            <Suspense fallback={<div className="app-loading"><LoadingIndicator /></div>}>
+              {hasWelcome ? <WelcomePage /> : <WelcomeMobilePage />}
+            </Suspense>
           )
         }
       />

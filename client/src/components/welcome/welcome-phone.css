@@ -67,13 +67,13 @@
 .welcome-phone .voice-room-grid .voice-participant { width: calc(50% - 4px); min-width: 0; padding: 6px; gap: 6px; }
 .welcome-phone .voice-room-grid .voice-participant-avatar { width: 90px; height: 90px; font-size: 28px; }
 .welcome-phone .voice-room-grid .voice-participant-name { max-width: 100%; font-size: 15px; }
-.welcome-phone .vcb .vcb-inner { flex-wrap: nowrap; gap: 6px; padding: 8px 0 14px; }
+.welcome-phone .vcb .vcb-inner { flex-wrap: nowrap; gap: clamp(3px, 4.8vw - 13.2px, 6px); padding: 8px 0 14px; }
 .welcome-phone .vcb .p2p-ctrl-btn { width: 44px; height: 44px; }
-.welcome-phone .vcb .p2p-ctrl-btn.end-call { width: 48px; height: 48px; }
+.welcome-phone .vcb .p2p-ctrl-btn.end-call { width: min(48px, 12.2vw); height: min(48px, 12.2vw); }
 .welcome-phone .screen-share-view { padding: 0 0 8px; }
 .welcome-phone .screen-share-panel-overlay { opacity: 1; }
 .welcome-phone .screen-share-panel-btn { width: 40px; height: 40px; }
 .welcome-phone .voice-participant { text-align: center; }
 .welcome-game { display: block; width: 100%; height: 100%; object-fit: contain; }
-.welcome-phone .invite-card-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
-.welcome-phone .invite-card { width: 264px; margin-top: 8px; }
+.welcome .invite-card-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.welcome .invite-card { width: 264px; margin-top: 8px; }

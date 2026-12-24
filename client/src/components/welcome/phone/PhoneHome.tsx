@@ -7,6 +7,7 @@ import Glyph from "../Glyph";
 import { LINES, type PhoneScreen } from "../story";
 import type { Motion } from "../useEntrances";
 import type { Story } from "../useStory";
+import PhoneSettings from "./PhoneSettings";
 
 /** The other conversations, and how many minutes ago their last message came. */
 const OTHERS = [{ id: "first", ago: 24 }, { id: "second", ago: 97 }, { id: "third", ago: 163 }] as const;
@@ -14,7 +15,9 @@ const TABS = [...sidebarRoots.map(({ id, path }) => ({ id, path })), {
   id: "settings", path: "M3 7h4m6 0h8M3 17h8m6 0h4M13 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM17 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
 }] as const;
 
-const tabOf = (screen: PhoneScreen) => Number(screen === "servers" || screen === "server" || screen === "room");
+const tabOf = (screen: PhoneScreen): (typeof TABS)[number]["id"] =>
+  screen === "servers" || screen === "server" || screen === "room" ? "servers"
+    : screen === "settings" || screen === "appearance" ? "settings" : "chats";
 
 type Props = { story: Story; isCovered: boolean; motion?: Motion };
 
@@ -23,8 +26,12 @@ export default function PhoneHome({ story, isCovered, motion }: Props) {
   const { t, i18n } = useTranslation("welcome");
   const labels = { chats: t("common:mobileChats"), servers: t("servers:servers"), friends: t("common:friends"), settings: t("common:settings") };
   const { frame, before } = story;
-  const position = tabOf(frame.phone);
-  const from = tabOf(before.phone);
+  const tab = tabOf(frame.phone);
+  const tabBefore = tabOf(before.phone);
+  // Every trip starts or ends at the conversations, so the other tab is always their neighbour.
+  const position = Number(tab !== "chats");
+  const from = Number(tabBefore !== "chats");
+  const neighbour = tab === "chats" ? tabBefore : tab;
   const last = frame.lines.at(-1);
   const isUnread = last?.id === "joinUs" && frame.phone !== "conversation";
   const [opened] = useState(() => Date.now());
@@ -67,7 +74,14 @@ export default function PhoneHome({ story, isCovered, motion }: Props) {
             </div>
           </div>
           <div className="phone-content welcome-second-page">
-            <div className="phone-server-list">
+            {neighbour === "settings" ? (
+              <>
+                <header className="phone-header panel-tab-bar mobile">
+                  <h1 className="panel-tab-title"><span className="panel-tab-title-label">{labels.settings}</span></h1>
+                </header>
+                <PhoneSettings />
+              </>
+            ) : <div className="phone-server-list">
               <header className="phone-header panel-tab-bar mobile">
                 <h1 className="panel-tab-title"><span className="panel-tab-title-label">{labels.servers}</span></h1>
                 <button type="button" className="panel-tab-nav-btn"><Glyph name="plus" size={24} /></button>
@@ -87,16 +101,16 @@ export default function PhoneHome({ story, isCovered, motion }: Props) {
                 </div>
                 <button type="button" className="inbox-requests"><Glyph name="compass" size={22} />{t("servers:discover")}</button>
               </div>
-            </div>
+            </div>}
           </div>
         </div>
       </div>
       <nav className="phone-nav">
-        <span className="phone-nav-indicator" style={{ "--nav-position": `${position * 100}%` } as CSSProperties}>
+        <span className="phone-nav-indicator" style={{ "--nav-position": `${TABS.findIndex(({ id }) => id === tab) * 100}%` } as CSSProperties}>
           <span className="phone-nav-pill" />
         </span>
-        {TABS.map(({ id, path }, index) => (
-          <button type="button" key={id} aria-current={index === position ? "page" : undefined} data-spot={`phone-${id}`}>
+        {TABS.map(({ id, path }) => (
+          <button type="button" key={id} aria-current={id === tab ? "page" : undefined} data-spot={`phone-${id}`}>
             <span className="phone-nav-icon">
               <svg width="23" height="23" viewBox="0 0 24 24" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d={path} /></svg>
               {id === "chats" && isUnread && <b className="ch-tree-badge">1</b>}

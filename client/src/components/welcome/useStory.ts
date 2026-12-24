@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { reducedMotion } from "../layout/useNavigationMotion";
-import { END, FRAMES, landingOf, OPENING, pictureAt, REST, startOf, type Chapter, type Frame } from "./story";
+import { OPENING, type Chapter, type Frame, type StoryPlan } from "./story";
 
 /** The picture follows the scroll with this delay, so a wheel's steps become one movement. */
 const FOLLOW_MS = 170;
@@ -15,17 +15,19 @@ export type Playhead = { readonly share: number; subscribe: (listener: () => voi
 export type Story = { frame: Frame; before: Frame; index: number; head: Playhead };
 
 /** The page's scroll position is the story's position, in both directions. */
-export function useStory(section: RefObject<HTMLElement | null>): Story {
+export function useStory(section: RefObject<HTMLElement | null>, plan: StoryPlan): Story {
   const [index, setIndex] = useState(0);
   const [{ head, moveTo }] = useState(createHead);
 
   useLayoutEffect(() => {
     const node = section.current;
     if (!node) return;
-    node.style.setProperty("--story-length", `${(END - REST) / SPEED}`);
+    const { rest: start, end } = plan;
+    const positionNow = () => start + scrolled(node) * (end - start);
+    node.style.setProperty("--story-length", `${(end - start) / SPEED}`);
     let shownIndex = 0;
     const show = (position: number) => {
-      const picture = pictureAt(position);
+      const picture = plan.pictureAt(position);
       moveTo(reducedMotion() ? 1 : picture.share, () => {
         if (picture.index === shownIndex) return;
         shownIndex = picture.index;
@@ -34,7 +36,7 @@ export function useStory(section: RefObject<HTMLElement | null>): Story {
     };
 
     let request = 0;
-    let position = REST;
+    let position = start;
     let openedFor = 0;
     let isOpening = scrolled(node) <= 0 && !reducedMotion();
     let last = performance.now();
@@ -42,11 +44,11 @@ export function useStory(section: RefObject<HTMLElement | null>): Story {
       request = 0;
       const gone = Math.min(100, now - last);
       last = now;
-      const target = REST + scrolled(node) * (END - REST);
-      if (isOpening && target <= REST) {
+      const target = positionNow();
+      if (isOpening && target <= start) {
         openedFor += gone;
-        position = openingAt(openedFor);
-        isOpening = position < REST;
+        position = openingAt(plan, openedFor);
+        isOpening = position < start;
       } else {
         isOpening = false;
         const rest = target - position;
@@ -61,7 +63,7 @@ export function useStory(section: RefObject<HTMLElement | null>): Story {
       request = requestAnimationFrame(step);
     };
     // A reload in the middle opens there.
-    if (!isOpening) position = REST + scrolled(node) * (END - REST);
+    if (!isOpening) position = positionNow();
     wake();
     window.addEventListener("scroll", wake, { passive: true });
     window.addEventListener("resize", wake);
@@ -70,9 +72,9 @@ export function useStory(section: RefObject<HTMLElement | null>): Story {
       window.removeEventListener("scroll", wake);
       window.removeEventListener("resize", wake);
     };
-  }, [section, moveTo]);
+  }, [section, plan, moveTo]);
 
-  return { frame: FRAMES[index], before: FRAMES[Math.max(0, index - 1)], index, head };
+  return { frame: plan.frames[index], before: plan.frames[Math.max(0, index - 1)], index, head };
 }
 
 function createHead() {
@@ -94,16 +96,15 @@ function createHead() {
   return { head, moveTo };
 }
 
-function openingAt(ms: number): number {
+function openingAt({ rest, startOf }: StoryPlan, ms: number): number {
   let index = 0;
   let left = ms;
   while (index <= OPENING && left >= OPENING_MS[index]) left -= OPENING_MS[index++];
-  if (index > OPENING) return REST;
-  const from = START_OF_OPENING[index];
-  const to = START_OF_OPENING[index + 1];
+  if (index > OPENING) return rest;
+  const from = startOf(index);
+  const to = index === OPENING ? rest : startOf(index + 1);
   return from + ((to - from) * left) / OPENING_MS[index];
 }
-const START_OF_OPENING = [startOf(0), startOf(1), startOf(OPENING), REST];
 
 function scrolled(section: HTMLElement): number {
   const room = section.offsetHeight - window.innerHeight;
@@ -111,8 +112,8 @@ function scrolled(section: HTMLElement): number {
 }
 
 /** Scrolls to where a chapter shows what it is about. */
-export function scrollToChapter(section: HTMLElement, chapter: Chapter): void {
+export function scrollToChapter(section: HTMLElement, { rest, end, landingOf }: StoryPlan, chapter: Chapter): void {
   const room = section.offsetHeight - window.innerHeight;
-  const share = (landingOf(chapter) - REST) / (END - REST);
+  const share = (landingOf(chapter) - rest) / (end - rest);
   window.scrollTo({ top: window.scrollY + section.getBoundingClientRect().top + room * share, behavior: reducedMotion() ? "auto" : "smooth" });
 }

@@ -1,8 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { END, FRAMES, OPENING, pictureAt, REST } from "./story";
+import { desktopStory } from "./desktopStory";
+import { OPENING } from "./story";
 import { useStory } from "./useStory";
 
+const { frames, rest, end, pictureAt } = desktopStory;
 const WINDOW = 800;
 const ROOM = 7000;
 let top = 0;
@@ -16,7 +18,7 @@ function scrollTo(share: number) {
   act(() => { window.dispatchEvent(new Event("scroll")); });
   wait(3000);
 }
-const indexAt = (share: number) => pictureAt(REST + share * (END - REST)).index;
+const indexAt = (share: number) => pictureAt(rest + share * (end - rest)).index;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout", "Date"] });
@@ -32,7 +34,7 @@ afterEach(() => {
 
 describe("useStory", () => {
   it("should let the friend's first line arrive by itself and then wait for the scroll", () => {
-    const { result } = renderHook(() => useStory(ref));
+    const { result } = renderHook(() => useStory(ref, desktopStory));
     expect(result.current.index).toBe(0);
     wait(4000);
     expect(result.current.index).toBe(OPENING);
@@ -41,7 +43,7 @@ describe("useStory", () => {
   });
 
   it("should stand still in the middle when the scrolling stops", () => {
-    const { result } = renderHook(() => useStory(ref));
+    const { result } = renderHook(() => useStory(ref, desktopStory));
     scrollTo(0.4);
     const { index, head } = result.current;
     const { share } = head;
@@ -52,7 +54,7 @@ describe("useStory", () => {
   });
 
   it("should go back the way it came when scrolled up", () => {
-    const { result } = renderHook(() => useStory(ref));
+    const { result } = renderHook(() => useStory(ref, desktopStory));
     scrollTo(0.6);
     scrollTo(0.2);
     expect(result.current.index).toBe(indexAt(0.2));
@@ -61,21 +63,21 @@ describe("useStory", () => {
   });
 
   it("should reach the last picture at the end of the page", () => {
-    const { result } = renderHook(() => useStory(ref));
+    const { result } = renderHook(() => useStory(ref, desktopStory));
     scrollTo(1);
-    expect(result.current.index).toBe(FRAMES.length - 1);
+    expect(result.current.index).toBe(frames.length - 1);
   });
 
   it("should open where a reload lands", () => {
     top = -ROOM * 0.5;
-    const { result } = renderHook(() => useStory(ref));
+    const { result } = renderHook(() => useStory(ref, desktopStory));
     wait(40);
     expect(result.current.index).toBe(indexAt(0.5));
   });
 
   it("should show finished pictures only when motion is reduced", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-    const { result } = renderHook(() => useStory(ref));
+    const { result } = renderHook(() => useStory(ref, desktopStory));
     wait(40);
     expect(result.current.index).toBe(OPENING);
     expect(result.current.head.share).toBe(1);

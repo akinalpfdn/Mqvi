@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import Glyph from "../Glyph";
+import Glyph from "./Glyph";
 
 /** The permanent invitation to Mqvi Public. */
 const INVITE = "/invite/85ba1d77986b2185";

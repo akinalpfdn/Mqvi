@@ -22,7 +22,7 @@ export default function DesktopSidebar({ story }: { story: Story }) {
   }, [frame.sidebar]);
 
   return (
-    <div className="sidebar-frame" ref={node}>
+    <div className="sidebar-frame" ref={node} inert>
       <aside className="sidebar">
         <div className="sb-main app-panel">
           <SidebarHeader onCollapse={() => {}} />

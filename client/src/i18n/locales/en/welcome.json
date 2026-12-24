@@ -42,6 +42,12 @@
     "switching": "wait, really? great, switching now",
     "myGame": "and this is the game I'm working on",
     "greatWork": "this is so good, nice work",
+    "amOutside": "I'm out, can't talk but I'm coming",
+    "thisGame": "this is the game I'm working on",
+    "gotHome": "anyway, I just got home",
+    "useComputer": "ok, just carry on from your computer",
+    "alsoLogo": "there's also this logo I'm working on, how is it",
+    "noName": "don't tell me the name",
     "joinUs": "come here too, everyone's in"
   },
   "logo": {
@@ -67,6 +73,10 @@
   "phone": {
     "title": "Carry on from your phone.",
     "text": "Your chats, servers and voice rooms are with you on iPhone and Android too."
+  },
+  "computer": {
+    "title": "Carry on from your computer.",
+    "text": "Your chats, servers and voice rooms are with you on Windows, macOS and Linux too."
   },
   "join": {
     "title": "Your turn.",

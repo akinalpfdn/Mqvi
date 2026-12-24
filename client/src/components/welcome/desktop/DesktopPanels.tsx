@@ -25,7 +25,7 @@ export default function DesktopPanels({ story }: { story: Story }) {
   const conversation = (
     <div className="chat-area">
       <Conversation story={story} list="lines" />
-      <Composer story={story} />
+      <div inert><Composer story={story} /></div>
     </div>
   );
 
@@ -34,7 +34,7 @@ export default function DesktopPanels({ story }: { story: Story }) {
       <div className="split-slot welcome-first" data-fresh={isSplitNew ? "split" : undefined}>
         <div className={`panel-host split-pane${frame.isDragging ? " panel-dragging" : ""}`}
           data-drop={frame.isDragging && frame.spot === "split" ? "right" : undefined}>
-          <div className={`panel-tab-bar${frame.isSplit ? "" : " active-panel"}`}>
+          <div className={`panel-tab-bar${frame.isSplit ? "" : " active-panel"}`} inert>
             <div className="panel-tabs">
               {!frame.isSplit && dmTab(!showsVoice)}
               {frame.inVoice && (
@@ -49,7 +49,7 @@ export default function DesktopPanels({ story }: { story: Story }) {
             {!showsVoice && <ConversationActions />}
           </div>
           {showsVoice ? (
-            <div className="voice-room" data-fresh={hasJustJoined ? "fade" : undefined}>
+            <div className="voice-room" inert data-fresh={hasJustJoined ? "fade" : undefined}>
               <VoiceRoom isSharing={frame.isSharing} isWatching={frame.isWatching} isBarHidden={frame.isSplit}
                 isStreamNew={frame.isWatching && !before.isWatching}>
                 <LogoStream story={story} />
@@ -64,7 +64,7 @@ export default function DesktopPanels({ story }: { story: Story }) {
           <div className="split-handle horizontal welcome-handle"><span className="split-handle-dot" /></div>
           <div className="split-slot welcome-second" data-fresh={isSplitNew ? "side" : undefined}>
             <div className="panel-host split-pane">
-              <div className="panel-tab-bar active-panel">
+              <div className="panel-tab-bar active-panel" inert>
                 <div className="panel-tabs">{dmTab(true)}</div>
                 <ConversationActions />
               </div>

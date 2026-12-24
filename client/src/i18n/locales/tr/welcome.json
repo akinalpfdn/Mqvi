@@ -42,6 +42,12 @@
     "switching": "aa cidden mi, ee süper hemen geçiyorum",
     "myGame": "şu an üzerinde çalıştığım oyun da bu",
     "greatWork": "çok iyi olmuş eline sağlık",
+    "amOutside": "dışardayım konuşamam ama geliyorum",
+    "thisGame": "şu an üzerinde çalıştığım oyun bu",
+    "gotHome": "neyse ben eve geldim şimdi",
+    "useComputer": "tamam o zaman, bilgisayardan devam edersin",
+    "alsoLogo": "bi de üzerinde çalıştığım logo var, nasıl duruyor",
+    "noName": "aman adını söyleme",
     "joinUs": "buraya da gel, herkes burda"
   },
   "logo": {
@@ -67,6 +73,10 @@
   "phone": {
     "title": "Kaldığın yerden telefonda devam et.",
     "text": "Sohbetlerin, sunucuların ve ses odaların iPhone ve Android'de de seninle."
+  },
+  "computer": {
+    "title": "Kaldığın yerden bilgisayarda devam et.",
+    "text": "Sohbetlerin, sunucuların ve ses odaların Windows, macOS ve Linux'ta da seninle."
   },
   "join": {
     "title": "Sıra sende.",
