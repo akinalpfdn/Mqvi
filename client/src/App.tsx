@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useAuthStore } from "./stores/authStore";
 import { useSettingsStore } from "./stores/settingsStore";
@@ -24,8 +24,13 @@ import { useStreamFocusStore } from "./stores/streamFocusStore";
 import { useDeepLinks } from "./hooks/useDeepLinks";
 import { useFileTokenFreshness } from "./hooks/useFileTokenFreshness";
 import { useResetOnSignOut } from "./hooks/useResetOnSignOut";
+import { useMediaQuery } from "./hooks/useMediaQuery";
 import { isElectron, isNativeApp } from "./utils/constants";
 import { restoreFromCache } from "./cache/cacheBoot";
+
+const WelcomePage = lazy(() => import("./components/welcome/WelcomePage"));
+/** Room for the drawn desktop app. Smaller screens keep the landing page. */
+const WELCOME_QUERY = "(min-width: 1024px) and (min-height: 600px)";
 
 /**
  * App — Root component. Handles routing and auth initialization.
@@ -36,6 +41,7 @@ function App() {
   const initialize = useAuthStore((s) => s.initialize);
   const isInitialized = useAuthStore((s) => s.isInitialized);
   const user = useAuthStore((s) => s.user);
+  const hasWelcome = useMediaQuery(WELCOME_QUERY);
   const isServerUnreachable = useAuthStore((s) => s.isServerUnreachable);
   const blurEnabled = useSettingsStore((s) => s.blurEnabled);
   const transparentBackground = useSettingsStore((s) => s.transparentBackground);
@@ -113,6 +119,10 @@ function App() {
             <Navigate to="/channels" replace />
           ) : isNativeApp() ? (
             <Navigate to="/login" replace />
+          ) : hasWelcome ? (
+            <Suspense fallback={<div className="app-loading"><LoadingIndicator /></div>}>
+              <WelcomePage />
+            </Suspense>
           ) : (
             <LandingPage />
           )

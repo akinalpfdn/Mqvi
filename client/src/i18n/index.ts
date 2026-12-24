@@ -1,7 +1,7 @@
 /**
  * i18n configuration — i18next + react-i18next setup.
  *
- * Namespaces: common, auth, channels, chat, settings, voice, landing, privacy, servers, dm, e2ee, guide.
+ * Namespaces: common, auth, channels, chat, settings, voice, landing, privacy, servers, dm, e2ee, guide, welcome.
  * Supported languages: EN (fallback), TR.
  */
 
@@ -27,6 +27,7 @@ import enViewer from "./locales/en/viewer.json";
 import enHelp from "./locales/en/help.json";
 import enDiscovery from "./locales/en/discovery.json";
 import enGuide from "./locales/en/guide.json";
+import enWelcome from "./locales/en/welcome.json";
 
 // ─── TR Translation Files ───
 import trCommon from "./locales/tr/common.json";
@@ -46,6 +47,7 @@ import trViewer from "./locales/tr/viewer.json";
 import trHelp from "./locales/tr/help.json";
 import trDiscovery from "./locales/tr/discovery.json";
 import trGuide from "./locales/tr/guide.json";
+import trWelcome from "./locales/tr/welcome.json";
 
 export const SUPPORTED_LANGUAGES = {
   en: "English",
@@ -89,6 +91,7 @@ i18n
         help: enHelp,
         discovery: enDiscovery,
         guide: enGuide,
+        welcome: enWelcome,
       },
       tr: {
         common: trCommon,
@@ -108,6 +111,7 @@ i18n
         help: trHelp,
         discovery: trDiscovery,
         guide: trGuide,
+        welcome: trWelcome,
       },
     },
 
@@ -115,7 +119,7 @@ i18n
     supportedLngs: Object.keys(SUPPORTED_LANGUAGES),
 
     defaultNS: "common",
-    ns: ["common", "auth", "channels", "chat", "settings", "voice", "landing", "privacy", "terms", "servers", "dm", "e2ee", "soundboard", "viewer", "help", "discovery", "guide"],
+    ns: ["common", "auth", "channels", "chat", "settings", "voice", "landing", "privacy", "terms", "servers", "dm", "e2ee", "soundboard", "viewer", "help", "discovery", "guide", "welcome"],
 
     interpolation: {
       // React already handles XSS protection

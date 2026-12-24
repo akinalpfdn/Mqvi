@@ -1,0 +1,75 @@
+{
+  "title": "Mqvi: arkadaşlarınla mesaj, ses ve ekran paylaşımı tek yerde",
+  "scroll": "Aşağı kaydır, sohbet devam ediyor",
+  "friend": "Deniz",
+  "you": "Sen",
+  "username": "sen",
+  "people": {
+    "first": "Ege",
+    "second": "Selin",
+    "third": "Mert"
+  },
+  "previews": {
+    "first": "akşam giriyor muyuz",
+    "second": "fotoğrafları attım",
+    "third": "tamamdır, görüşürüz"
+  },
+  "server": "Atölye",
+  "textChannels": "Metin kanalları",
+  "voiceChannels": "Ses kanalları",
+  "channels": {
+    "general": "genel",
+    "design": "tasarım",
+    "games": "oyunlar",
+    "voice": "Sohbet"
+  },
+  "lines": {
+    "arrived": "oo sonunda gelmişsin",
+    "hereNow": "geldim geldim",
+    "toldYou": "dedim ya çok pratik, anında burdasın",
+    "soEasy": "evet ya çok kolay oldu",
+    "tryTheme": "tamam o zaman. ilk iş olarak temayı değiştir istersen, senin altın tonlarını sevdiğini biliyorum",
+    "hangOn": "dur",
+    "lovely": "heh çok iyi oldu",
+    "perfect": "mükemmel",
+    "comeToVoice": "şimdi konumuza gelelim. sana bişey göstereceğim, sese gelsene",
+    "cannotTalk": "şu an konuşamam ama geliyorum",
+    "howIsLogo": "üzerinde çalıştığım logo nasıl duruyor",
+    "looksGood": "bence bayağı güzel olmuş, nerede kullanacaksın",
+    "newProject": "yeni projemde, başka nerede olacak",
+    "keepSecret": "aman adını söyleme. neyse benim dışarı çıkmam gerek şimdi",
+    "usePhone": "tamam o zaman, telefondan devam edersin",
+    "switching": "aa cidden mi, ee süper hemen geçiyorum",
+    "myGame": "şu an üzerinde çalıştığım oyun da bu",
+    "greatWork": "çok iyi olmuş eline sağlık",
+    "joinUs": "buraya da gel, herkes burda"
+  },
+  "logo": {
+    "layers": "Katmanlar",
+    "mark": "Logo",
+    "grid": "Izgara",
+    "stroke": "Çizgi",
+    "fill": "Dolgu",
+    "preview": "Önizleme"
+  },
+  "chapterList": "Bölümler",
+  "chapters": {
+    "chat": "Sohbet",
+    "theme": "Tema",
+    "voice": "Ses",
+    "stream": "Yayın",
+    "phone": "Telefon",
+    "join": "Katıl"
+  },
+  "changeLanguage": "Switch to English",
+  "register": "Hesap oluştur",
+  "signUp": "Kaydol",
+  "phone": {
+    "title": "Kaldığın yerden telefonda devam et.",
+    "text": "Sohbetlerin, sunucuların ve ses odaların iPhone ve Android'de de seninle."
+  },
+  "join": {
+    "title": "Sıra sende.",
+    "text": "Hesabını oluştur, arkadaşlarını çağır. Ücretsiz ve açık kaynak."
+  }
+}

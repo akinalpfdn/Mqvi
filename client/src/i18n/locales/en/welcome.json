@@ -1,0 +1,75 @@
+{
+  "title": "Mqvi: messages, voice and screen sharing with your friends, all in one place",
+  "scroll": "Scroll down, the chat goes on",
+  "friend": "Sam",
+  "you": "You",
+  "username": "you",
+  "people": {
+    "first": "Maya",
+    "second": "Leo",
+    "third": "Nora"
+  },
+  "previews": {
+    "first": "are we on tonight",
+    "second": "sent you the photos",
+    "third": "alright, see you"
+  },
+  "server": "Studio",
+  "textChannels": "Text channels",
+  "voiceChannels": "Voice channels",
+  "channels": {
+    "general": "general",
+    "design": "design",
+    "games": "games",
+    "voice": "Hangout"
+  },
+  "lines": {
+    "arrived": "oh you finally made it",
+    "hereNow": "I'm here, I'm here",
+    "toldYou": "told you, takes no time at all",
+    "soEasy": "yeah that was really easy",
+    "tryTheme": "ok then. change the theme first if you want, I know you like gold tones",
+    "hangOn": "hang on",
+    "lovely": "there, love it",
+    "perfect": "perfect",
+    "comeToVoice": "now, the reason I called you. I want to show you something, come to voice",
+    "cannotTalk": "can't talk right now but I'm coming",
+    "howIsLogo": "how does this logo I'm working on look",
+    "looksGood": "looks really good to me, where are you going to use it",
+    "newProject": "in my new project, where else",
+    "keepSecret": "don't say its name. anyway, I have to head out now",
+    "usePhone": "ok then, just carry on from your phone",
+    "switching": "wait, really? great, switching now",
+    "myGame": "and this is the game I'm working on",
+    "greatWork": "this is so good, nice work",
+    "joinUs": "come here too, everyone's in"
+  },
+  "logo": {
+    "layers": "Layers",
+    "mark": "Logo",
+    "grid": "Grid",
+    "stroke": "Stroke",
+    "fill": "Fill",
+    "preview": "Preview"
+  },
+  "chapterList": "Chapters",
+  "chapters": {
+    "chat": "Chat",
+    "theme": "Theme",
+    "voice": "Voice",
+    "stream": "Stream",
+    "phone": "Phone",
+    "join": "Join"
+  },
+  "changeLanguage": "Türkçeye geç",
+  "register": "Create an account",
+  "signUp": "Sign Up",
+  "phone": {
+    "title": "Carry on from your phone.",
+    "text": "Your chats, servers and voice rooms are with you on iPhone and Android too."
+  },
+  "join": {
+    "title": "Your turn.",
+    "text": "Create your account and bring your friends. Free and open source."
+  }
+}

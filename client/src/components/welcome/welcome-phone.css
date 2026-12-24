@@ -1,0 +1,79 @@
+/* The phone the app folds into. welcome.css reads the same box for the fold. */
+.welcome-body {
+  --phone-w: 384px;
+  --phone-h: min(812px, 100dvh - var(--bar) - 36px);
+  --phone-x: 96px;
+}
+.welcome-phone {
+  position: absolute;
+  z-index: 2;
+  left: calc(50% + var(--phone-x));
+  top: calc(50% - var(--phone-h) / 2);
+  width: var(--phone-w);
+  height: var(--phone-h);
+  padding: 5px;
+  border-radius: 54px;
+  background: linear-gradient(150deg, #55575f, #1c1d22 30%, #131418 70%, #45474e);
+  box-shadow: 0 40px 90px rgba(0, 0, 0, .5), inset 0 0 0 1px rgba(255, 255, 255, .16);
+  opacity: calc((var(--fold) - .8) * 8);
+}
+.welcome-phone-screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 49px;
+  background: radial-gradient(120% 60% at 80% 24%, color-mix(in srgb, var(--primary) 30%, transparent), transparent 70%), url("../../assets/aksam-koyu-mobile.svg") center / 100% 100% no-repeat #08090e;
+}
+.welcome-phone-status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  padding: 6px 26px 0 38px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.welcome-phone-status::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 11px;
+  width: 104px;
+  height: 30px;
+  margin-left: -52px;
+  border-radius: 999px;
+  background: #000;
+}
+.welcome-phone .mqvi-app { --panel-gap: 12px; flex: 1; height: auto; min-height: 0; padding-top: 0; }
+.welcome-phone .phone-nav { padding-bottom: 8px; }
+
+/* The stories' screens are covered only where the app covers them. */
+.welcome-phone .phone-home[inert][data-covered="false"] { clip-path: none; }
+.welcome-phone .phone-page[data-covered="true"] { clip-path: inset(0 100% 0 0); }
+.welcome-track { transform: translateX(calc((var(--page-from) + (var(--page) - var(--page-from)) * var(--p, 1)) * -100%)); }
+.welcome-second-page { left: 100%; right: -100%; }
+.welcome-room { transform-origin: 40% 78%; }
+
+/* The app sets these by the window's width, and this phone stands in a wide window. */
+.welcome-phone .panel-tab-bar.mobile { margin-bottom: 8px; }
+.welcome-phone .panel-tab-title { padding-inline: 4px; }
+.welcome-phone .phone-home .panel-tab-title { font-size: 26px; font-weight: 800; }
+.welcome-phone .phone-home .phone-server-info .inbox-preview { text-align: start; }
+.welcome-phone .voice-room-grid { gap: 12px 8px; padding: 16px 0; }
+.welcome-phone .voice-room-grid .voice-participant { width: calc(50% - 4px); min-width: 0; padding: 6px; gap: 6px; }
+.welcome-phone .voice-room-grid .voice-participant-avatar { width: 90px; height: 90px; font-size: 28px; }
+.welcome-phone .voice-room-grid .voice-participant-name { max-width: 100%; font-size: 15px; }
+.welcome-phone .vcb .vcb-inner { flex-wrap: nowrap; gap: 6px; padding: 8px 0 14px; }
+.welcome-phone .vcb .p2p-ctrl-btn { width: 44px; height: 44px; }
+.welcome-phone .vcb .p2p-ctrl-btn.end-call { width: 48px; height: 48px; }
+.welcome-phone .screen-share-view { padding: 0 0 8px; }
+.welcome-phone .screen-share-panel-overlay { opacity: 1; }
+.welcome-phone .screen-share-panel-btn { width: 40px; height: 40px; }
+.welcome-phone .voice-participant { text-align: center; }
+.welcome-game { display: block; width: 100%; height: 100%; object-fit: contain; }
+.welcome-phone .invite-card-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.welcome-phone .invite-card { width: 264px; margin-top: 8px; }
