@@ -167,11 +167,15 @@ func (s *voiceService) runJoin(req joinAttempt, attempt int) error {
 	return err
 }
 
-// deferJoin keeps the room bound during a temporary read failure. The
-// final failure is a refusal. MUST NOT be called under s.mu.
+// deferJoin keeps the room bound during a temporary read failure. The final failure is a refusal; a join
+// whose call was taken over, moved or ended since is answered at once. MUST NOT be called under s.mu.
 func (s *voiceService) deferJoin(req joinAttempt, attempt int, cause error) error {
 	s.mu.Lock()
 	if s.joinAttempts[req.userID].gen != req.gen {
+		s.mu.Unlock()
+		return nil
+	}
+	if s.settleJoinLocked(req, "") {
 		s.mu.Unlock()
 		return nil
 	}

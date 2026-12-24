@@ -27,6 +27,22 @@ func (w *participantWriter) waitIdle(t *testing.T) {
 	}
 }
 
+// waitsFor reports whether identity's write in channelID waits for its next try.
+func (w *participantWriter) waitsFor(identity, channelID string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	job := w.jobs[identity]
+	if job == nil {
+		return false
+	}
+	for key := range job.waiting {
+		if key.channelID == channelID {
+			return true
+		}
+	}
+	return false
+}
+
 // applyVoiceModeration sets the flags on the session and publishes them: SyncVoiceModeration without
 // the store read, for tests that have no store.
 func (s *voiceService) applyVoiceModeration(ctx context.Context, serverID, userID string, m models.VoiceModeration) {

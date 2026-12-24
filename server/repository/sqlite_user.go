@@ -746,24 +746,38 @@ func (r *sqliteUserRepo) DeletePlatformBan(ctx context.Context, userID string) e
 	return nil
 }
 
-// DeleteAllMessagesByUser deletes all server messages and DM messages for a user.
+// DeleteAllMessagesByUser deletes all server messages and DM messages for a user, takes them off every unread count and
+// records each delete, in one transaction; it returns the conversations that lost messages.
 // Attachments are CASCADE-deleted with messages. Used for optional "delete messages" on platform ban.
-func (r *sqliteUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM messages WHERE user_id = ?`, userID)
-	if err != nil {
-		return fmt.Errorf("failed to delete user messages: %w", err)
-	}
-
-	_, err = r.db.ExecContext(ctx, `DELETE FROM dm_messages WHERE user_id = ?`, userID)
-	if err != nil {
-		return fmt.Errorf("failed to delete user DM messages: %w", err)
-	}
-	if _, err := r.db.ExecContext(ctx, `UPDATE group_dm_messages SET deleted=1,content='',pinned=0,reply_to=NULL
-		WHERE user_id=? AND kind='message' AND deleted=0`, userID); err != nil {
-		return fmt.Errorf("delete group messages: %w", err)
-	}
-
-	return nil
+func (r *sqliteUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID string) (models.ChangedConversations, error) {
+	var changed models.ChangedConversations
+	err := database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		heads, err := readLogHeads(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, log := range []changeLog{channelChangeLog, dmChangeLog} {
+			if err := log.recordWhere(ctx, tx, changeDelete, `user_id = ?`, userID); err != nil {
+				return err
+			}
+		}
+		if err := NewSQLiteReadStateRepo(tx).PrepareAuthorMessagesDelete(ctx, userID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE user_id = ?`, userID); err != nil {
+			return fmt.Errorf("failed to delete user messages: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM dm_messages WHERE user_id = ?`, userID); err != nil {
+			return fmt.Errorf("failed to delete user DM messages: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE group_dm_messages SET deleted=1,content='',pinned=0,reply_to=NULL
+			WHERE user_id=? AND kind='message' AND deleted=0`, userID); err != nil {
+			return fmt.Errorf("delete group messages: %w", err)
+		}
+		changed, err = heads.changedSince(ctx, tx)
+		return err
+	})
+	return changed, err
 }
 
 // HardDeleteUser anonymizes the user (tombstone): username renamed to deleted_<id>,
@@ -791,10 +805,11 @@ func (r *sqliteUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID str
 //	reports, feedback_tickets, feedback_replies, user_dm_settings.
 //
 // platform_bans is NOT deleted — durable ban survives hard delete.
-func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAdmin bool) ([]string, error) {
+func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAdmin bool) (models.UserDeletion, error) {
+	var deletion models.UserDeletion
 	db, ok := r.db.(*sql.DB)
 	if !ok {
-		return nil, fmt.Errorf("hard delete requires *sql.DB (got nested tx)")
+		return deletion, fmt.Errorf("hard delete requires *sql.DB (got nested tx)")
 	}
 
 	byAdminInt := 0
@@ -802,7 +817,6 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 		byAdminInt = 1
 	}
 
-	var audience []string
 	err := database.WithTx(ctx, db, func(tx *sql.Tx) error {
 		// Take the writer lock before reading peers. Both administrator and
 		// scheduled deletions invalidate every device after commit.
@@ -810,7 +824,7 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 			return fmt.Errorf("delete group departures: %w", err)
 		}
 		var err error
-		audience, err = groupDMUserIDs(ctx, tx, `
+		deletion.GroupPeers, err = groupDMUserIDs(ctx, tx, `
             SELECT peer.user_id FROM group_dm_members me JOIN group_dm_members peer ON me.group_id=peer.group_id
              WHERE me.user_id=?1 AND peer.user_id<>?1
             UNION SELECT peer.user_id FROM group_dm_attachments a JOIN group_dm_messages m ON m.id=a.message_id
@@ -818,6 +832,13 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
             UNION SELECT i.user_id FROM group_dm_members me JOIN group_dm_returns i ON i.sender_member_id=me.id
              WHERE me.user_id=?1`, userID)
 		if err != nil {
+			return err
+		}
+		heads, err := readLogHeads(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := recordRelationsLoss(ctx, tx, userID); err != nil {
 			return err
 		}
 		// ─── Manual cleanup of CASCADE-on-user tables (CASCADE won't fire — user row stays) ───
@@ -963,12 +984,29 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 			return err
 		}
 
-		return nil
+		// Read last: the channels of the user's own servers are gone with their logs by now.
+		deletion.Changed, err = heads.changedSince(ctx, tx)
+		return err
 	})
 	if err != nil {
-		return nil, err
+		return models.UserDeletion{}, err
 	}
-	return audience, nil
+	return deletion, nil
+}
+
+// recordRelationsLoss records what an account deletion takes from messages that stay: the user's reactions and the pins
+// they set. Their mentions go too, but no one else is shown them.
+func recordRelationsLoss(ctx context.Context, tx *sql.Tx, userID string) error {
+	if err := channelChangeLog.recordWhere(ctx, tx, changeReaction,
+		`id IN (SELECT message_id FROM reactions WHERE user_id = ?)`, userID); err != nil {
+		return err
+	}
+	if err := dmChangeLog.recordWhere(ctx, tx, changeReaction,
+		`id IN (SELECT dm_message_id FROM dm_reactions WHERE user_id = ?)`, userID); err != nil {
+		return err
+	}
+	return channelChangeLog.recordWhere(ctx, tx, changePin,
+		`id IN (SELECT message_id FROM pinned_messages WHERE pinned_by = ?)`, userID)
 }
 
 // allowedTombstoneUserRefs lists (table.column) FKs to users(id) that are INTENTIONALLY

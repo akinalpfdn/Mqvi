@@ -14,7 +14,7 @@ vi.mock("./e2eeStore", () => ({
   useE2EEStore: { getState: () => ({ reset: vi.fn().mockResolvedValue(undefined) }) },
 }));
 vi.mock("./preferencesStore", () => ({
-  usePreferencesStore: { getState: () => ({ fetchAndApply: vi.fn(), reset: vi.fn() }) },
+  usePreferencesStore: { getState: () => ({ fetchAndApply: vi.fn(), reset: vi.fn().mockResolvedValue(undefined) }) },
 }));
 // Configurable voice state so a test can force the teardown path to throw.
 const mockVoice = vi.hoisted(() => ({
@@ -29,7 +29,6 @@ vi.mock("./settingsStore", () => ({
   useSettingsStore: { getState: () => ({ closeSettings: vi.fn() }) },
 }));
 vi.mock("../utils/pushToken", () => ({
-  unregisterCurrentPushToken: vi.fn().mockResolvedValue(undefined),
   clearCachedPushToken: vi.fn(),
   reassertPushTokens: vi.fn(),
 }));
@@ -51,6 +50,7 @@ const getMe = vi.mocked(authApi.getMe);
 beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
+  vi.mocked(authApi.logout).mockResolvedValue({ success: true, httpStatus: 200 });
   mockVoice.currentVoiceChannelId = null;
   mockVoice._onLeaveCallback = null;
   useAuthStore.setState({
@@ -171,18 +171,31 @@ describe("authStore.abandonSession — signing out while the server is unreachab
 
     expect(localStorage.getItem("access_token")).toBeNull();
     expect(localStorage.getItem("refresh_token")).toBeNull();
-    expect(JSON.parse(localStorage.getItem("mqvi_pending_logout") ?? "null")).toEqual({ server: "", token: "sid.secret" });
+    expect(JSON.parse(localStorage.getItem("mqvi_pending_logout") ?? "null")).toEqual([{ server: "", token: "sid.secret" }]);
     expect(useAuthStore.getState().isServerUnreachable).toBe(false);
   });
 
-  it("should send the queued logout on the next boot and forget it once the server answers", async () => {
-    localStorage.setItem("mqvi_pending_logout", JSON.stringify({ server: "", token: "sid.secret" }));
+  const record = { server: "", token: "sid.secret" };
+  it.each([
+    ["stored in the list", [record]],
+    ["stored alone by an older version", record],
+  ])("should send a queued logout %s on the next boot and forget it once the server answers", async (_name, stored) => {
+    localStorage.setItem("mqvi_pending_logout", JSON.stringify(stored));
     logout.mockResolvedValue({ success: true, httpStatus: 200 } as Awaited<ReturnType<typeof authApi.logout>>);
 
     await useAuthStore.getState().initialize();
     await vi.waitFor(() => expect(localStorage.getItem("mqvi_pending_logout")).toBeNull());
 
-    expect(logout).toHaveBeenCalledWith("sid.secret");
+    expect(logout).toHaveBeenCalledWith("sid.secret", expect.any(AbortSignal));
+  });
+
+  it("should end the server session without waiting for the next start when the server answers again", async () => {
+    localStorage.setItem("refresh_token", "sid.secret");
+
+    useAuthStore.getState().abandonSession();
+
+    await vi.waitFor(() => expect(localStorage.getItem("mqvi_pending_logout")).toBeNull());
+    expect(logout).toHaveBeenCalledOnce();
   });
 
   it("should keep the queued logout while the server is still unreachable", async () => {

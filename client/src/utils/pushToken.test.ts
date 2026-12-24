@@ -16,7 +16,7 @@ beforeEach(() => { account = "alice"; session = "first"; });
 
 let server = "https://live.example";
 
-vi.mock("../api/push", () => ({ registerPushToken, unregisterPushToken: vi.fn() }));
+vi.mock("../api/push", () => ({ registerPushToken }));
 vi.mock("./constants", () => ({
   get SERVER_URL() {
     return server;

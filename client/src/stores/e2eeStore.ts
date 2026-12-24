@@ -6,12 +6,12 @@ import { create } from "zustand";
 import * as deviceManager from "../crypto/deviceManager";
 import * as keyBackup from "../crypto/keyBackup";
 import * as keyStorage from "../crypto/keyStorage";
+import { withKeysReplaced } from "../crypto/keyReplacement";
 import * as e2eeApi from "../api/e2ee";
 import type { DeviceInfo } from "../types";
 import { useMessageStore } from "./messageStore";
 import { useDMStore } from "./dmStore";
-import { getOpenConversations } from "./uiStore";
-import { mapWithConcurrency } from "../utils/concurrency";
+import { readOpenConversations } from "./shared/openConversations";
 import { useServerStore } from "./serverStore";
 
 // ──────────────────────────────────
@@ -21,8 +21,14 @@ import { useServerStore } from "./serverStore";
 export type E2EEInitStatus =
   | "uninitialized"
   | "initializing"
+  /** This device holds keys. */
   | "ready"
+  /** Start-up is over and this device holds no keys. */
+  | "noKeys"
   | "error";
+
+/** How a recovery restore ended. "superseded": the account or its device changed meanwhile, nothing to report. */
+export type RestoreOutcome = "restored" | "wrongPassword" | "noBackup" | "failed" | "superseded";
 
 export type DecryptionError = {
   messageId: string;
@@ -61,7 +67,7 @@ type E2EEState = {
 
   initialize: (userId: string) => Promise<void>;
   setupNewDevice: (userId: string, displayName?: string) => Promise<void>;
-  restoreFromRecovery: (password: string) => Promise<boolean>;
+  restoreFromRecovery: (password: string) => Promise<RestoreOutcome>;
   setRecoveryPassword: (password: string) => Promise<void>;
   completeRecoverySetup: (password: string) => Promise<void>;
   /** Check if recovery password prompt should be shown (E2EE active + no backup). */
@@ -81,6 +87,9 @@ type E2EEState = {
 // Store
 // ──────────────────────────────────
 
+/** Which start-up owns the store. A sign-out moves it on. */
+let initRun = 0;
+
 export const useE2EEStore = create<E2EEState>((set, get) => ({
   initStatus: "uninitialized",
   localDeviceId: null,
@@ -93,9 +102,12 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
   recoveryPromptDismissed: false,
 
   initialize: async (userId: string) => {
-    const current = get().initStatus;
-    if (current === "initializing" || current === "ready") return;
+    const { initStatus } = get();
+    if (initStatus !== "uninitialized" && initStatus !== "error") return;
 
+    const run = ++initRun;
+    // A sign-out resets the store, and the next account owns it and the stored keys from then on.
+    const superseded = () => run !== initRun;
     set({ initStatus: "initializing", initError: null });
 
     try {
@@ -104,64 +116,21 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
       // Clear keys if logged in as a different user
       if (hasKeys) {
         const registration = await keyStorage.getRegistrationData();
+        if (superseded()) return;
         if (registration && registration.userId !== userId) {
-          await keyStorage.clearAllE2EEData();
+          await withKeysReplaced(keyStorage.clearAllE2EEData);
           hasKeys = false;
         }
       }
 
-      if (hasKeys) {
-        const deviceId = await deviceManager.getLocalDeviceId();
+      const localDeviceId = hasKeys ? await deviceManager.getLocalDeviceId() : null;
+      if (superseded()) return;
 
-        // Re-register if server lost this device (DB reset, manual deletion).
-        // Without this: prekey upload FK error + other devices can't create envelopes.
-        if (deviceId) {
-          try {
-            const devicesRes = await e2eeApi.listMyDevices();
-            const existsOnServer = devicesRes.success && devicesRes.data?.some(
-              (d) => d.device_id === deviceId
-            );
-            if (!existsOnServer) {
-              await deviceManager.reRegisterDevice(deviceId);
-            }
-          } catch {
-            // Network error — will retry during prekey refresh
-          }
-        }
-
-        set({
-          initStatus: "ready",
-          localDeviceId: deviceId,
-        });
-
-        // Anything opened while init was still running was cached without plaintext. The keys
-        // exist now, so refill it — otherwise encrypted history stays blank until a restart.
-        void refillAfterKeysReady(false);
-
-        // Background: prekey check + device list + backup status + deferred recovery prompt
-        get().handlePrekeyLow();
-        get().fetchDevices();
-        checkRecoveryBackup(set);
-        scheduleDeferredRecoveryCheck(get);
-      } else {
-        // No local keys — check backup status (don't block on it).
-        // Even if backup exists, silently generate new keys so the app is usable immediately.
-        // If E2EE is active, the non-blocking recovery prompt will offer restore option.
-        // This prevents the blocking modal for users who never used E2EE but had
-        // a backup from the old mandatory recovery password flow.
-        try {
-          const backupRes = await e2eeApi.downloadKeyBackup();
-          if (backupRes.success && backupRes.data) {
-            set({ hasRecoveryBackup: true });
-          }
-        } catch {
-          // Non-critical — continue
-        }
-
-        await get().setupNewDevice(userId);
-        scheduleDeferredRecoveryCheck(get);
-      }
+      // Message encryption is off until MLS: a device without keys is given none, and one that
+      // holds keys only reads old messages with them, so nothing is published or topped up.
+      set({ initStatus: hasKeys ? "ready" : "noKeys", localDeviceId });
     } catch (err) {
+      if (superseded()) return;
       const message =
         err instanceof Error ? err.message : "E2EE initialization failed";
       console.error("[e2eeStore] initialize error:", message);
@@ -170,6 +139,10 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
         initError: message,
       });
     }
+
+    // Anything opened while start-up was still running was cached without plaintext, or left
+    // unchecked. Only keys can fill the first; the second is due on every device.
+    void (get().initStatus === "ready" ? refillAfterKeysReady(false) : readOpenConversations());
   },
 
   setupNewDevice: async (userId: string, displayName?: string) => {
@@ -204,18 +177,23 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
 
   restoreFromRecovery: async (password: string) => {
     set({ isGeneratingKeys: true, initError: null });
+    const replacedDeviceId = get().localDeviceId;
+    // A sign-out resets this state, and the next account owns it from then on.
+    const signedOut = () => get().localDeviceId !== replacedDeviceId;
 
     try {
       const response = await e2eeApi.downloadKeyBackup();
-      if (!response.success || !response.data) {
+      if (signedOut()) return "superseded";
+      if (!response.success) throw new Error(response.error ?? "Failed to download key backup");
+      if (!response.data) {
         set({
           initError: "No backup found on server",
           isGeneratingKeys: false,
         });
-        return false;
+        return "noBackup";
       }
 
-      const restored = await keyBackup.restoreFromBackup(
+      const keys = await keyBackup.openBackup(
         {
           encryptedData: response.data.encrypted_data,
           nonce: response.data.nonce,
@@ -223,17 +201,18 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
         },
         password
       );
+      if (signedOut()) return "superseded";
 
-      if (!restored) {
+      if (!keys) {
         set({
           initError: "Invalid recovery password",
           isGeneratingKeys: false,
         });
-        return false;
+        return "wrongPassword";
       }
 
-      // New device ID for self-fanout; legacy ID kept for old envelope matching.
-      const newDeviceId = await deviceManager.registerRestoredDevice();
+      const newDeviceId = await deviceManager.adoptRestoredKeys(keys, replacedDeviceId);
+      if (signedOut()) return "superseded";
 
       set({
         initStatus: "ready",
@@ -248,16 +227,17 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
       // Restored keys — what is held was decrypted with the pre-restore key material.
       void refillAfterKeysReady(true);
 
-      return true;
+      return "restored";
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Recovery failed";
       console.error("[e2eeStore] restoreFromRecovery error:", message);
+      if (signedOut()) return "superseded";
       set({
         initError: message,
         isGeneratingKeys: false,
       });
-      return false;
+      return "failed";
     }
   },
 
@@ -374,6 +354,7 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
     // IndexedDB keys and server device registration are PRESERVED
     // so re-login on the same device doesn't require key restore.
     // Device removal is done explicitly via Settings > Encryption.
+    initRun++;
     set({
       initStatus: "uninitialized",
       localDeviceId: null,
@@ -391,9 +372,6 @@ export const useE2EEStore = create<E2EEState>((set, get) => ({
 // ──────────────────────────────────
 // Internal Helpers
 // ──────────────────────────────────
-
-/** Ceiling on parallel refill fetches — same reasoning as the reconnect resync. */
-const REFILL_CONCURRENCY = 4;
 
 /**
  * True when something we hold is encrypted but carries no plaintext — content cached while the
@@ -420,16 +398,7 @@ function hasGatedContent(): boolean {
  */
 async function refillAfterKeysReady(force: boolean): Promise<void> {
   if (!force && !hasGatedContent()) {
-    // Nothing unreadable held, but a conversation shown from the device cache may still be
-    // unverified: its resync skipped an encrypted page while the keys were not ready.
-    await mapWithConcurrency(getOpenConversations(), REFILL_CONCURRENCY, async (open) => {
-      try {
-        if (open.type === "text") await useMessageStore.getState().resyncIfStale(open.channelId, open.serverId);
-        else await useDMStore.getState().resyncIfStale(open.channelId);
-      } catch (err) {
-        console.warn("[e2ee] cached conversation resync failed", { channelId: open.channelId, err });
-      }
-    });
+    await readOpenConversations();
     return;
   }
 
@@ -439,45 +408,5 @@ async function refillAfterKeysReady(force: boolean): Promise<void> {
   // Every open conversation, not just the selected one. The invalidate above emptied all of them,
   // and split view keeps several views mounted — a mounted view whose channelId did not change has
   // no effect left to re-run, so it would sit blank until the user clicked elsewhere and back.
-  // Bounded for the same reason the reconnect resync is: one request per tab, all at once.
-  await mapWithConcurrency(getOpenConversations(), REFILL_CONCURRENCY, async (open) => {
-    try {
-      if (open.type === "text") {
-        await useMessageStore.getState().fetchMessages(open.channelId, open.serverId);
-      } else {
-        await useDMStore.getState().fetchMessages(open.channelId);
-      }
-    } catch (err) {
-      // One unreachable conversation must not abandon the rest — mapWithConcurrency stops every
-      // worker on the first rejection.
-      console.warn("[e2ee] refill failed", { channelId: open.channelId, err });
-    }
-  });
-}
-
-/** Check recovery backup status in background. Silently continues on error. */
-async function checkRecoveryBackup(
-  set: (partial: Partial<E2EEState>) => void
-): Promise<void> {
-  try {
-    const response = await e2eeApi.downloadKeyBackup();
-    if (response.success && response.data) {
-      set({ hasRecoveryBackup: true });
-    }
-  } catch {
-    // Non-critical — silently continue
-  }
-}
-
-/**
- * Schedule a deferred recovery prompt check.
- * DM channels and servers may not be loaded yet when init completes,
- * so we wait a few seconds for stores to populate from the WS ready event.
- */
-function scheduleDeferredRecoveryCheck(
-  get: () => E2EEState
-): void {
-  setTimeout(() => {
-    get().checkAndPromptRecovery();
-  }, 5000);
+  await readOpenConversations();
 }

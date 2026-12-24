@@ -19,12 +19,40 @@ export function withFlag(flags: Record<string, true>, id: string, on: boolean): 
 }
 
 /**
- * The replacement for a held message, keeping the client nonce it was sent under. Only the
- * create echo and the send response carry it; an edit or a fetched page does not, and dropping it
- * would change the row's key (see MessageList's rowKey) and remount the row.
+ * The replacement for a held message, keeping the client nonce it was sent under: a copy without
+ * it would change the row's key (see MessageList's rowKey) and remount the row.
  */
 export function keepClientNonce<T extends { client_nonce?: string }>(held: T, next: T): T {
   return held.client_nonce && !next.client_nonce ? { ...next, client_nonce: held.client_nonce } : next;
+}
+
+/** The page's own rows, under the nonces their held copies were sent with. */
+export function keepClientNonces<T extends { id: string; client_nonce?: string }>(held: T[], page: T[]): T[] {
+  const sent = new Map(held.filter((m) => m.client_nonce).map((m) => [m.id, m]));
+  if (sent.size === 0) return page;
+  return page.map((m) => {
+    const prior = sent.get(m.id);
+    return prior ? keepClientNonce(prior, m) : m;
+  });
+}
+
+type Sealed = {
+  id: string; encryption_version: number; ciphertext?: string | null; content: string | null; e2ee_file_keys?: unknown;
+};
+
+/**
+ * The page, with text we already hold put back where this device can no longer open the message:
+ * its keys may be gone, and the held copy is then the only one. Same ciphertext means same text.
+ */
+export function keepReadText<T extends Sealed>(held: T[], page: T[]): T[] {
+  const locked = (m: T) => m.encryption_version === 1 && m.content == null;
+  if (!page.some(locked)) return page;
+  const readable = new Map(held.filter((m) => m.content != null).map((m) => [m.id, m]));
+  return page.map((m) => {
+    const prior = locked(m) ? readable.get(m.id) : undefined;
+    return prior && prior.ciphertext === m.ciphertext
+      ? { ...m, content: prior.content, e2ee_file_keys: prior.e2ee_file_keys } : m;
+  });
 }
 
 export type MergedPage<T> = {

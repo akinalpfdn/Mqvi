@@ -128,7 +128,7 @@ func (h *FeedbackHandler) CreateTicket(w http.ResponseWriter, r *http.Request) {
 				func(ctx context.Context, f multipart.File, fh *multipart.FileHeader) (*models.FeedbackAttachment, error) {
 					return h.uploadService.Upload(ctx, ticket.ID, nil, f, fh)
 				},
-				func(a *models.FeedbackAttachment) int64 { return storedSize(a.FileSize, nil) },
+				func(a *models.FeedbackAttachment) int64 { return models.StoredBytes(a.FileSize, nil) },
 				func(filename string, err error) {
 					h.appLog.Log(models.LogLevelError, models.LogCategoryFeedback, &user.ID, nil,
 						fmt.Sprintf("failed to upload file %s for ticket %s: %v", filename, ticket.ID, err), nil)
@@ -374,7 +374,7 @@ func (h *FeedbackHandler) parseAndCreateReply(w http.ResponseWriter, r *http.Req
 				func(ctx context.Context, f multipart.File, fh *multipart.FileHeader) (*models.FeedbackAttachment, error) {
 					return h.uploadService.Upload(ctx, ticketID, &reply.ID, f, fh)
 				},
-				func(a *models.FeedbackAttachment) int64 { return storedSize(a.FileSize, nil) },
+				func(a *models.FeedbackAttachment) int64 { return models.StoredBytes(a.FileSize, nil) },
 				func(filename string, err error) {
 					h.appLog.Log(models.LogLevelError, models.LogCategoryFeedback, &userID, nil,
 						fmt.Sprintf("failed to upload reply attachment %s: %v", filename, err), nil)

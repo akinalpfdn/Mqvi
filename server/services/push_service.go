@@ -46,9 +46,10 @@ type pushPresence interface {
 	IsOnline(userID string) bool
 }
 
-// pushReadState proves whether the user has read a message. Satisfied by the DM repository.
+// pushReadState proves what the user has read. Satisfied by the DM repository.
 type pushReadState interface {
 	HasRead(ctx context.Context, userID, channelID, messageID string) (bool, error)
+	CountUnread(ctx context.Context, userID, channelID string) (int, error)
 }
 
 const (
@@ -504,6 +505,13 @@ func (s *pushService) deliverDM(recipientID, senderName, content string, encrypt
 			// Remember that something is on their tray, so reading the conversation later is
 			// worth a retraction push and reading any OTHER conversation is not.
 			s.markOutstanding(recipientID, dmChannelID)
+			// A read that landed while this was on its way found no record, so it retracted nothing.
+			if s.readRetraction {
+				// The send may have used up its own time limit.
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pushTimeout)
+				defer cancel()
+				s.retractIfRead(ctx, recipientID, dmChannelID)
+			}
 		}
 	})
 }
@@ -532,38 +540,51 @@ func (s *pushService) NotifyDMRead(userID, dmChannelID string) {
 	// PEEK above, CONSUME below. Consuming before the dispatch meant a shed retraction left the
 	// notification on the tray with the server no longer aware of it — nothing would ever retry.
 	s.dispatch(userID, "dm_read", true, func(ctx context.Context) {
-		if !s.takeOutstanding(userID, dmChannelID) {
-			return // another read got there first
-		}
-		fcmOK, apnsOK := true, true
-		if s.fcmUp() {
-			fcmOK = s.sendFCMData(ctx, userID, push.DataMessage{
-				Data: map[string]string{
-					"type":          "dm_read",
-					"dm_channel_id": dmChannelID,
-				},
-				// Per conversation, so a read of one chat cannot replace the retraction for another.
-				CollapseKey: "dm_read:" + dmChannelID,
-				// High priority, and it is earned: this only fires when a notification is ACTUALLY on
-				// the user's tray (see hasOutstanding), so every one of these does user-visible work —
-				// it removes a notification. Normal priority would leave a dozing phone showing a
-				// notification for a chat the user already read, for hours, which is the guarantee
-				// this push exists to provide.
-				HighPriority: true,
-			})
-		}
-		if s.apnsUp() {
-			// Best-effort by iOS design: background pushes are throttled and never reach a
-			// force-quit app. The reconnect sweep (dismissReadNotifications) is the backstop.
-			apnsOK = s.sendAPNsBackground(ctx, userID, map[string]string{
+		s.retractIfRead(ctx, userID, dmChannelID)
+	})
+}
+
+// retractIfRead takes the conversation's notification off the user's devices once nothing in it is
+// unread. It asks the database at the last moment: a message that came after the read shares the tag.
+func (s *pushService) retractIfRead(ctx context.Context, userID, dmChannelID string) {
+	unread, err := s.reads.CountUnread(ctx, userID, dmChannelID)
+	if err != nil {
+		// Better a stale notification than a missing one. The reconnect sweep clears it.
+		log.Printf("[push] unread check for %s failed, keeping the notification: %v", userID, err)
+		return
+	}
+	if unread > 0 || !s.takeOutstanding(userID, dmChannelID) {
+		return // still unread, or already retracted
+	}
+	// A transport that is down has cleared nothing.
+	fcmOK, apnsOK := !s.fcm.Enabled(), !s.apns.Enabled()
+	if s.fcmUp() {
+		fcmOK = s.sendFCMData(ctx, userID, push.DataMessage{
+			Data: map[string]string{
 				"type":          "dm_read",
 				"dm_channel_id": dmChannelID,
-			})
-		}
-		if !fcmOK || !apnsOK {
-			s.restoreOutstanding(userID, dmChannelID)
-		}
-	})
+			},
+			// Per conversation, so a read of one chat cannot replace the retraction for another.
+			CollapseKey: "dm_read:" + dmChannelID,
+			// High priority, and it is earned: this only fires when a notification is ACTUALLY on
+			// the user's tray (see hasOutstanding), so every one of these does user-visible work —
+			// it removes a notification. Normal priority would leave a dozing phone showing a
+			// notification for a chat the user already read, for hours, which is the guarantee
+			// this push exists to provide.
+			HighPriority: true,
+		})
+	}
+	if s.apnsUp() {
+		// Best-effort by iOS design: background pushes are throttled and never reach a
+		// force-quit app. The reconnect sweep (dismissReadNotifications) is the backstop.
+		apnsOK = s.sendAPNsBackground(ctx, userID, map[string]string{
+			"type":          "dm_read",
+			"dm_channel_id": dmChannelID,
+		})
+	}
+	if !fcmOK || !apnsOK {
+		s.restoreOutstanding(userID, dmChannelID)
+	}
 }
 
 // sendAPNsAlert delivers a user-visible alert push to the recipient's iOS APNs tokens

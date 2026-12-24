@@ -20,6 +20,7 @@ import { useOutboxStore, type PendingMessage } from "../../stores/outboxStore";
 import { MessageSkeleton } from "../shared/Skeleton";
 import LoadingIndicator from "../shared/LoadingIndicator";
 import Message, { type MessageActions } from "./Message";
+import HistoryFailure from "./HistoryFailure";
 import { useMessageDirectory } from "./useMessageDirectory";
 import CallLogRow from "./CallLogRow";
 import BlockedMessagesRow from "./BlockedMessagesRow";
@@ -145,6 +146,7 @@ function ConversationRows({ visit }: { visit: string }) {
     isLoading,
     isLoadingMore,
     hasMore,
+    loadFailed,
     fetchMessages,
     fetchOlderMessages,
     scrollToMessageId,
@@ -690,6 +692,9 @@ function ConversationRows({ visit }: { visit: string }) {
 
   // Welcome icon: "#" for channels, "@" for DMs, speaker for voice
   const welcomeIcon = mode === "dm" ? "@" : mode === "voice" ? "🔊" : "#";
+  const failure = loadFailed && fetchMessages && (
+    <HistoryFailure hasRows={rows.length > 0} onRetry={() => void fetchMessages()} />
+  );
 
   return (
     <div className="chat-msg-viewport" ref={setViewportRef} style={{ position: "relative", flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
@@ -707,7 +712,7 @@ function ConversationRows({ visit }: { visit: string }) {
         )}
 
         {/* Messages */}
-        {rows.length === 0 ? (
+        {rows.length === 0 && failure ? failure : rows.length === 0 ? (
           <div className="msg-welcome">
             <div className="msg-welcome-icon">
               <span>{welcomeIcon}</span>
@@ -735,6 +740,7 @@ function ConversationRows({ visit }: { visit: string }) {
         )}
       </div>
 
+      {rows.length > 0 && failure}
       {controls}
       {/* Mention Navigation FAB */}
       {mentionCount > 0 && (

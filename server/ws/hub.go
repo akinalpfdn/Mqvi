@@ -73,7 +73,6 @@ type BroadcastAndOnline interface {
 type BroadcastAndManage interface {
 	Broadcaster
 	ClientManager
-	PresenceAudienceProvider
 }
 
 // PresencePeerRegistrar records a relationship that carries presence — a friendship or a DM —
@@ -95,8 +94,6 @@ type BroadcastAndRegisterPeers interface {
 }
 
 // PresenceAudienceProvider answers who is entitled to see a user's presence change.
-// Its own interface rather than folded into UserStateProvider: MemberService needs this one
-// method and none of the other online-state queries.
 type PresenceAudienceProvider interface {
 	GetPresenceAudience(userID string) []string
 }

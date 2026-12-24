@@ -52,7 +52,7 @@ export default function PhoneSettingsList({ account, select, connections, logout
     <nav className="phone-settings-list" aria-label={t("title")}>
       {account ?? row("profile")}
       <h2>{t("userSettings")}</h2>
-      {row("security")}{row("encryption")}{row("blocked-users")}
+      {row("security")}{allowed("encryption") && row("encryption")}{row("blocked-users")}
       <h2>{t("appPreferences")}</h2>
       {row("appearance")}{row("voice")}
       {allowed("general") && row("general")}

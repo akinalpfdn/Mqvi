@@ -32,7 +32,9 @@ func New(dbPath string, migrationsFS fs.FS) (*DB, error) {
 
 	// foreign_keys=on (off by default in SQLite), journal_mode=WAL for concurrent r/w,
 	// busy_timeout=5000ms lets concurrent writers wait instead of returning SQLITE_BUSY immediately.
-	conn, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	// _txlock=immediate starts every transaction with the write lock: a deferred one that turns into a writer after
+	// another writer committed gets SQLITE_BUSY at once, busy_timeout or not. Read-only work uses InReadTx.
+	conn, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}

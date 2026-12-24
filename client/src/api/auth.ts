@@ -31,10 +31,12 @@ export async function refreshToken(refresh_token: string) {
   );
 }
 
-export async function logout(refresh_token: string) {
+export async function logout(refresh_token: string, signal: AbortSignal) {
   return apiClient<{ message: string }>("/auth/logout", {
     method: "POST",
     body: { refresh_token },
+    signal,
+    outlivesSession: true,
   });
 }
 

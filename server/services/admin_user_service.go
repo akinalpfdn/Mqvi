@@ -59,6 +59,7 @@ type adminUserService struct {
 	voiceKit    AccountVoiceDisconnector
 	emailSender email.EmailSender // optional, nil = no emails
 	fileCleanup FileCleanupService
+	notifier    ConversationNotifier
 }
 
 func NewAdminUserService(
@@ -70,6 +71,7 @@ func NewAdminUserService(
 	voiceKit AccountVoiceDisconnector,
 	emailSender email.EmailSender,
 	fileCleanup FileCleanupService,
+	notifier ConversationNotifier,
 ) AdminUserService {
 	return &adminUserService{
 		db:          db,
@@ -80,6 +82,7 @@ func NewAdminUserService(
 		voiceKit:    voiceKit,
 		emailSender: emailSender,
 		fileCleanup: fileCleanup,
+		notifier:    notifier,
 	}
 }
 
@@ -114,6 +117,7 @@ func (s *adminUserService) PlatformBanUser(ctx context.Context, adminUserID, tar
 	// Commit the requested deletions with the ban. A partially applied ban
 	// cannot be retried because the user is already marked as banned.
 	var peers []string
+	var changed models.ChangedConversations
 	var banEmail string
 	if target.Email != nil {
 		banEmail = *target.Email
@@ -132,7 +136,7 @@ func (s *adminUserService) PlatformBanUser(ctx context.Context, adminUserID, tar
 				return err
 			}
 			peers = audience
-			if err := txRepo.DeleteAllMessagesByUser(ctx, targetUserID); err != nil {
+			if changed, err = txRepo.DeleteAllMessagesByUser(ctx, targetUserID); err != nil {
 				return fmt.Errorf("failed to delete user messages: %w", err)
 			}
 		}
@@ -143,6 +147,7 @@ func (s *adminUserService) PlatformBanUser(ctx context.Context, adminUserID, tar
 
 	if deleteMessages {
 		syncGroupDMs(s.hub, peers)
+		s.notifier.ConversationsChanged(changed)
 		s.fileCleanup.Execute(msgPlan)
 	}
 
@@ -325,7 +330,7 @@ func (s *adminUserService) HardDeleteUser(ctx context.Context, adminUserID, targ
 	s.hub.DisconnectUser(targetUserID)
 
 	// Phase 2: DB delete (CASCADE removes user data, owned servers, etc.)
-	peers, err := s.userRepo.HardDeleteUser(ctx, targetUserID, true)
+	deletion, err := s.userRepo.HardDeleteUser(ctx, targetUserID, true)
 	if err != nil {
 		return fmt.Errorf("failed to delete user: %w", err)
 	}
@@ -335,7 +340,8 @@ func (s *adminUserService) HardDeleteUser(ctx context.Context, adminUserID, targ
 	}
 
 	// Phase 3: delete files from disk + release other users' quota
-	syncGroupDMs(s.hub, peers)
+	syncGroupDMs(s.hub, deletion.GroupPeers)
+	s.notifier.ConversationsChanged(deletion.Changed)
 	s.fileCleanup.Execute(plan)
 
 	return nil
@@ -384,7 +390,7 @@ func (s *adminUserService) ExpireSoftDeletedUser(ctx context.Context, targetUser
 	s.voiceKit.DisconnectUser(targetUserID, "")
 	s.hub.DisconnectUser(targetUserID)
 
-	peers, err := s.userRepo.HardDeleteUser(ctx, targetUserID, target.DeletedByAdmin)
+	deletion, err := s.userRepo.HardDeleteUser(ctx, targetUserID, target.DeletedByAdmin)
 	if err != nil {
 		return fmt.Errorf("tombstone user: %w", err)
 	}
@@ -393,7 +399,8 @@ func (s *adminUserService) ExpireSoftDeletedUser(ctx context.Context, targetUser
 		disconnectServerVoiceParticipants(s.voiceKit, sid, "")
 	}
 
-	syncGroupDMs(s.hub, peers)
+	syncGroupDMs(s.hub, deletion.GroupPeers)
+	s.notifier.ConversationsChanged(deletion.Changed)
 	s.fileCleanup.Execute(plan)
 	return nil
 }

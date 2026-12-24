@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useCallback, useRef, type ReactNode } from "react";
 import { usePhoneReply } from "../../hooks/usePhoneReply";
+import { useShownMessages } from "../../hooks/useShownMessages";
 import { ChatContext, TypingProvider, type ChatContextValue, type ChatMessage } from "../../hooks/useChatContext";
 import { useMessageStore } from "../../stores/messageStore";
 import type { UploadOptions } from "../../api/client";
@@ -14,7 +15,6 @@ import { hasPermission, Permissions } from "../../utils/permissions";
 import { noteConversationOpened } from "../../cache/conversationCache";
 import type { Message, MemberWithRoles } from "../../types";
 
-const EMPTY_MESSAGES: ChatMessage[] = [];
 const EMPTY_STRINGS: string[] = [];
 const EMPTY_MEMBERS: MemberWithRoles[] = [];
 
@@ -34,11 +34,12 @@ function ChannelChatProvider({
   children,
 }: ChannelChatProviderProps) {
   // ─── Store selectors ───
-  const messages = useMessageStore(
-    (s) => (channelId ? s.messagesByChannel[channelId] : undefined) as ChatMessage[] | undefined
-  ) ?? EMPTY_MESSAGES;
+  const history = useMessageStore((s) => s.messagesByChannel[channelId]);
+  const arrived = useMessageStore((s) => s.arrivedByChannel[channelId]);
+  const messages = useShownMessages(history, arrived);
   const isLoading = useMessageStore((s) => !!s.loadingByChannel[channelId]);
   const isLoadingMore = useMessageStore((s) => !!s.loadingMoreByChannel[channelId]);
+  const loadFailed = useMessageStore((s) => !!s.failedByChannel[channelId]);
   const hasMore = useMessageStore((s) =>
     channelId ? s.hasMoreByChannel[channelId] ?? false : false
   );
@@ -174,6 +175,7 @@ function ChannelChatProvider({
       isLoading,
       isLoadingMore,
       hasMore,
+      loadFailed,
       replyingTo,
       scrollToMessageId,
       sendMessage,
@@ -198,7 +200,7 @@ function ChannelChatProvider({
       addFilesRef,
     }),
     [
-      channelId, channelName, explicitServerId, messages, isLoading, isLoadingMore, hasMore,
+      channelId, channelName, explicitServerId, messages, isLoading, isLoadingMore, hasMore, loadFailed,
       replyingTo, scrollToMessageId,
       sendMessage, retryPending, discardPending, editMessage, deleteMessage, fetchMessages, fetchOlderMessages,
       toggleReaction, setReplyingTo, setScrollToMessageId, sendTyping,

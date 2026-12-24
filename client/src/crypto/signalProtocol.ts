@@ -17,7 +17,8 @@ import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import * as keyStorage from "./keyStorage";
-import { withSessionLock, signalSessionKey } from "./sessionLock";
+import { assertDeviceKeys, withRatchetLock } from "./keyReplacement";
+import { signalSessionKey } from "./sessionLock";
 import {
   type StoredIdentityKeyPair,
   type StoredSignedPreKey,
@@ -239,15 +240,18 @@ type PreKeyBundleInput = {
  *
  * `forceNewSession` is for self-fanout: after a recovery restore only key material survives, with
  * no session state, so the message has to be a PreKey message the peer can establish from.
+ *
+ * `localDeviceId` is the device the envelope will name as its sender; see assertDeviceKeys.
  */
 export function establishAndEncrypt(
   userId: string,
   deviceId: string,
   bundle: PreKeyBundleInput,
   plaintext: string,
-  opts?: { forceNewSession?: boolean }
+  opts?: { forceNewSession?: boolean; localDeviceId?: string }
 ): Promise<SignalWireMessage> {
-  return withSessionLock(signalSessionKey(userId, deviceId), async () => {
+  return withRatchetLock(signalSessionKey(userId, deviceId), async () => {
+    if (opts?.localDeviceId) await assertDeviceKeys(opts.localDeviceId);
     if (opts?.forceNewSession) {
       await keyStorage.deleteSession(userId, deviceId);
     }
@@ -502,7 +506,7 @@ export function encryptMessage(
   deviceId: string,
   plaintext: string
 ): Promise<SignalWireMessage> {
-  return withSessionLock(signalSessionKey(userId, deviceId), () =>
+  return withRatchetLock(signalSessionKey(userId, deviceId), () =>
     encryptMessageLocked(userId, deviceId, plaintext)
   );
 }
@@ -571,9 +575,10 @@ export function decryptMessage(
   senderUserId: string,
   senderDeviceId: string,
   wireMessage: SignalWireMessage,
-  options?: { recoverCachedEdit: boolean }
+  options?: { recoverCachedEdit?: boolean; localDeviceId?: string }
 ): Promise<string> {
-  return withSessionLock(signalSessionKey(senderUserId, senderDeviceId), async () => {
+  return withRatchetLock(signalSessionKey(senderUserId, senderDeviceId), async () => {
+    if (options?.localDeviceId) await assertDeviceKeys(options.localDeviceId);
     // Replaying a historical first message must not replace the live session
     // or trusted identity, even when authentication of that message fails.
     if (options?.recoverCachedEdit && wireMessage.type === SignalMessageType.PreKey && wireMessage.preKeyInfo) {

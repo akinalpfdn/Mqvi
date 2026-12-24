@@ -20,7 +20,6 @@ type MemberService interface {
 	GetAll(ctx context.Context, serverID string) ([]models.MemberWithRoles, error)
 	GetByID(ctx context.Context, serverID, userID string) (*models.MemberWithRoles, error)
 	UpdateProfile(ctx context.Context, userID string, req *models.UpdateProfileRequest) (*models.MemberWithRoles, error)
-	UpdatePresence(ctx context.Context, userID string, status models.UserStatus) error
 	ModifyRoles(ctx context.Context, serverID, actorID, targetID string, roleIDs []string) (*models.MemberWithRoles, error)
 	Kick(ctx context.Context, serverID, actorID, targetID string) error
 	Ban(ctx context.Context, serverID, actorID, targetID, reason string) error
@@ -245,22 +244,6 @@ func (s *memberService) UpdateProfile(ctx context.Context, userID string, req *m
 	}
 
 	return &member, nil
-}
-
-func (s *memberService) UpdatePresence(ctx context.Context, userID string, status models.UserStatus) error {
-	if err := s.userRepo.UpdateStatus(ctx, userID, status); err != nil {
-		return fmt.Errorf("failed to update presence: %w", err)
-	}
-
-	s.hub.BroadcastToUsers(s.hub.GetPresenceAudience(userID), ws.Event{
-		Op: ws.OpPresence,
-		Data: map[string]string{
-			"user_id": userID,
-			"status":  string(status),
-		},
-	})
-
-	return nil
 }
 
 func (s *memberService) ModifyRoles(ctx context.Context, serverID, actorID, targetID string, roleIDs []string) (*models.MemberWithRoles, error) {

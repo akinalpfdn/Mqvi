@@ -9,6 +9,7 @@
  * Keyed, never global: heartbeat acks, presence, voice and call signaling must never wait behind a
  * slow decryption, and neither must other conversations.
  */
+import { useAuthStore } from "../../stores/authStore";
 import type { WSMessage } from "../../types";
 
 /**
@@ -25,6 +26,7 @@ const CHANNEL_OPS = new Set([
   "reaction_update",
   "message_pin",
   "message_unpin",
+  "conversation_changed",
 ]);
 
 const DM_OPS = new Set([
@@ -36,6 +38,7 @@ const DM_OPS = new Set([
   "dm_message_unpin",
   "dm_delivered",
   "dm_read",
+  "conversation_changed",
 ]);
 
 /** Tail of each conversation's queue. Always settles fulfilled, so one failure never stalls the rest. */
@@ -63,8 +66,11 @@ export function dispatchInConversationOrder(msg: WSMessage, route: (msg: WSMessa
   const key = conversationKey(msg);
   if (!key) return route(msg);
 
+  // One still waiting at a sign-out would land in the stores of whoever comes next.
+  const owner = useAuthStore.getState().user?.id;
   const previous = tails.get(key) ?? Promise.resolve();
-  const current = previous.then(() => settleWithin(route(msg), STALL_LIMIT_MS));
+  const current = previous.then(() =>
+    useAuthStore.getState().user?.id === owner ? settleWithin(route(msg), STALL_LIMIT_MS) : undefined);
   tails.set(key, current);
   void current.then(() => {
     if (tails.get(key) === current) tails.delete(key);

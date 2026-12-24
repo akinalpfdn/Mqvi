@@ -104,7 +104,7 @@ func TestCheck_Wallpaper_AlwaysAllowed(t *testing.T) {
 
 func TestCheck_Message_WithReadPermission(t *testing.T) {
 	c := NewChecker(
-		&mockChannelPerms{perms: models.PermReadMessages | models.PermSendMessages},
+		&mockChannelPerms{perms: models.PermViewChannel | models.PermReadMessages},
 		nil,
 		&mockMessageLookup{msg: &models.Message{ChannelID: "ch1"}},
 		nil, nil, nil, nil,
@@ -115,16 +115,25 @@ func TestCheck_Message_WithReadPermission(t *testing.T) {
 	}
 }
 
-func TestCheck_Message_WithoutReadPermission(t *testing.T) {
-	c := NewChecker(
-		&mockChannelPerms{perms: models.PermSendMessages}, // no ReadMessages
-		nil,
-		&mockMessageLookup{msg: &models.Message{ChannelID: "ch1"}},
-		nil, nil, nil, nil,
-	)
-	user := &models.User{ID: "u1"}
-	if err := c.Check(context.Background(), user, "/api/files/messages/msg1/file.pdf"); !errors.Is(err, ErrAccessDenied) {
-		t.Fatalf("should deny without read permission, got: %v", err)
+func TestCheck_Message_ShouldDenyWhenEitherPermissionIsMissing(t *testing.T) {
+	for name, perms := range map[string]models.Permission{
+		"cannot read":    models.PermViewChannel | models.PermSendMessages,
+		"cannot see it":  models.PermReadMessages | models.PermSendMessages,
+		"no permissions": 0,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := NewChecker(
+				&mockChannelPerms{perms: perms}, nil,
+				&mockMessageLookup{msg: &models.Message{ChannelID: "ch1"}},
+				nil, nil, nil, nil,
+			)
+
+			err := c.Check(context.Background(), &models.User{ID: "u1"}, "/api/files/messages/msg1/file.pdf")
+
+			if !errors.Is(err, ErrAccessDenied) {
+				t.Fatalf("got %v, want a denial", err)
+			}
+		})
 	}
 }
 

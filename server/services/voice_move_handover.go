@@ -48,7 +48,7 @@ func (s *voiceService) handOver(ctx context.Context, roomClient *lksdk.RoomServi
 	if err != nil {
 		return "", nil, fmt.Errorf("resolve target permissions: %w", err)
 	}
-	token, err := s.issueChannelToken(ctx, p.userID, p.username, p.displayName, p.target, perms, stamp, !mayEnterVoice(perms))
+	token, err := s.issueChannelToken(ctx, p.userID, p.username, p.displayName, p.target, perms, stamp, !mayEnterVoice(perms), true)
 	if err != nil {
 		return "", nil, fmt.Errorf("issue target token: %w", err)
 	}

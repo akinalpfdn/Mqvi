@@ -19,6 +19,8 @@ const { startConversationCache, forgetConversation, noteConversationOpened, flus
 const { wipeConversationCache, retryPendingWipe } = await import("./cacheSession");
 const { useMessageStore } = await import("../stores/messageStore");
 const { useDMStore } = await import("../stores/dmStore");
+const { dmSync } = await import("../stores/dmSync");
+const { channelSync } = await import("../stores/channelSync");
 const { useAuthStore } = await import("../stores/authStore");
 const { useOutboxStore, resetOutbox } = await import("../stores/outboxStore");
 
@@ -80,6 +82,30 @@ describe("what is cached", () => {
 
     // Restored, it would make the keys-ready refill drop and refetch everything just shown.
     expect(store.conversations.get(keyOf("channel", "c1"))!.messages.map((m) => m.id)).toEqual(["m1"]);
+  });
+
+  it.each([
+    { held: "every message", rows: [{}, {}], position: 7 },
+    // The one left out would never be asked for again.
+    { held: "all but an unreadable one", rows: [{}, { content: null, encryption_version: 1 }], position: undefined },
+  ])("should save how far a DM is complete when it holds $held", async ({ rows, position }) => {
+    dmSync.restore("d1", rows.map((over, i) => ({ ...msg(`m${i}`, i), ...over }) as unknown as DMMessage), false, 7);
+
+    noteConversationOpened({ kind: "dm", id: "d1" });
+    await flushConversationCache();
+
+    expect(store.conversations.get(keyOf("dm", "d1"))!.position).toBe(position);
+    dmSync.forgetAll();
+  });
+
+  it("should save how far a channel is complete", async () => {
+    channelSync.restore("c1", [msg("m1", 1)], false, 7);
+
+    noteConversationOpened({ kind: "channel", id: "c1", serverId: "s1" });
+    await flushConversationCache();
+
+    expect(store.conversations.get(keyOf("channel", "c1"))!.position).toBe(7);
+    channelSync.forgetAll();
   });
 
   it("should not cache a conversation that was never opened", async () => {

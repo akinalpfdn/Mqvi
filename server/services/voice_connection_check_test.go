@@ -438,7 +438,7 @@ func TestJoinPending_ShouldCountOnlyATokenMintedToGoFromWhereTheCallIs(t *testin
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &voiceService{states: map[string]*models.VoiceState{}, pendingJoins: map[string]map[string]pendingJoin{
-				tc.tokenFor: {"u": {deadline: time.Now().Add(time.Minute), token: &joinToken{fromChannel: tc.mintedFrom}}},
+				tc.tokenFor: {"u": {deadline: time.Now().Add(time.Minute), fromChannel: tc.mintedFrom, token: &joinToken{}}},
 			}}
 			if tc.callIn != "" {
 				s.states["u"] = &models.VoiceState{UserID: "u", ChannelID: tc.callIn}

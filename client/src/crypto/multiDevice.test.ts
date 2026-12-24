@@ -96,7 +96,7 @@ function newDevice(userId: string, deviceId: string): Device {
     ]),
     preKeys: new Map([[100, { id: 100, publicKey: x25519.getPublicKey(otpPriv), privateKey: otpPriv }]]),
     sessions: new Map(),
-    metadata: new Map(),
+    metadata: new Map([["deviceId", deviceId]]),
   };
 
   world.set(userId, [...(world.get(userId) ?? []), d]);

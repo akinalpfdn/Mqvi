@@ -182,8 +182,9 @@ func (c *Checker) checkMessageFile(ctx context.Context, userID, messageID string
 	if err != nil {
 		return denyOrFail(err, "channel")
 	}
-	if perms&models.PermReadMessages == 0 {
-		return fmt.Errorf("%w: no read permission for channel", ErrAccessDenied)
+	// Two checks: Has with both bits would pass on either one.
+	if !perms.Has(models.PermViewChannel) || !perms.Has(models.PermReadMessages) {
+		return fmt.Errorf("%w: no view or read permission for channel", ErrAccessDenied)
 	}
 	return nil
 }

@@ -75,7 +75,7 @@ beforeEach(() => {
   roster(base);
   useVoiceStore.setState({ currentVoiceChannelId: null, voiceStates: {} });
   useReadStateStore.setState({ ...useReadStateStore.getInitialState(), unreadCounts: { text: 3 } });
-  useMessageStore.setState({ messagesByChannel: {} });
+  useMessageStore.setState(useMessageStore.getInitialState());
   join.mockReset();
 });
 afterEach(() => {
@@ -83,6 +83,17 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   localStorage.clear();
+});
+
+it("marks a mention that arrives live in a channel never opened", () => {
+  mount();
+  expect(screen.queryByLabelText("Unseen mention")).toBeNull();
+  act(() => useMessageStore.getState().handleMessageCreate(
+    // Only the fields the mark reads.
+    { id: "m", channel_id: "text", user_id: "other", created_at: "2026", mentions: ["me"] } as Message,
+  ));
+  expect(screen.getByLabelText("Unseen mention")).toBeInTheDocument();
+  expect(useMessageStore.getState().messagesByChannel.text).toBeUndefined();
 });
 
 it("retains collapsed categories through Turkish search, and respects mute and seen mentions", () => {

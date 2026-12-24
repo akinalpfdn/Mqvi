@@ -13,6 +13,7 @@
 //  4. Clear stale quarantine and scan-cache rows
 //  5. Walk the upload directory and reclaim orphan files (with 24h grace)
 //  6. Delete expired device sessions and drop encrypted refresh tokens past their grace window
+//  7. Drop message change log rows past their retention
 package services
 
 import (
@@ -72,8 +73,12 @@ type ServerExpirer interface {
 	ExpireSoftDeletedServer(ctx context.Context, serverID string) error
 }
 
+// changeLogRetention is how far back the message change logs answer; a client further behind reads its conversations anew.
+const changeLogRetention = 30 * 24 * time.Hour
+
 type cleanupService struct {
 	db            *sql.DB
+	changeLog     repository.ChangeLogPruner
 	cleanupRepo   repository.CleanupRepository
 	scanCache     repository.ScanHashCacheRepository
 	userLister    SoftDeletedUserLister
@@ -98,6 +103,7 @@ type cleanupService struct {
 // files.Locator root so the orphan walk inspects the right tree.
 func NewCleanupService(
 	db *sql.DB,
+	changeLog repository.ChangeLogPruner,
 	cleanupRepo repository.CleanupRepository,
 	scanCache repository.ScanHashCacheRepository,
 	userLister SoftDeletedUserLister,
@@ -113,6 +119,7 @@ func NewCleanupService(
 ) CleanupService {
 	return &cleanupService{
 		db:            db,
+		changeLog:     changeLog,
 		cleanupRepo:   cleanupRepo,
 		scanCache:     scanCache,
 		userLister:    userLister,
@@ -242,6 +249,7 @@ func (s *cleanupService) RunOnce(ctx context.Context) error {
 	s.pruneScanCache(ctx, &st)
 	s.walkOrphans(ctx, &st)
 	s.pruneSessions(ctx, &st)
+	s.pruneChangeLog(ctx)
 
 	if err := s.cleanupRepo.SetLastRunAt(ctx, start); err != nil {
 		log.Printf("[cleanup] failed to stamp last_run_at: %v", err)
@@ -278,6 +286,15 @@ func (s *cleanupService) RunOnce(ctx context.Context) error {
 		"pending_cleared":    itoa(int(st.pendingCleared)),
 	})
 	return nil
+}
+
+func (s *cleanupService) pruneChangeLog(ctx context.Context) {
+	if s.changeLog == nil {
+		return
+	}
+	if _, err := s.changeLog.PruneChanges(ctx, time.Now().Add(-changeLogRetention)); err != nil {
+		log.Printf("[cleanup] message change log prune failed: %v", err)
+	}
 }
 
 const pendingClearInterval = time.Minute

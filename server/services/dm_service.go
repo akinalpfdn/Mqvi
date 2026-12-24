@@ -2,7 +2,8 @@
 //
 // Method implementations are split across concern-based files in this package:
 //   dm_channel.go — GetOrCreateChannel, ListChannels, MarkRead
-//   dm_message.go — GetMessages, SendMessage, BroadcastCreate, EditMessage, DeleteMessage
+//   dm_message.go — GetMessages, GetMessageChanges, CreateCallLog, EditMessage, DeleteMessage
+//   dm_send.go    — SendMessage
 //   dm_request.go — AcceptRequest, DeclineRequest, AcceptPendingChannels
 //   dm_extras.go  — ToggleReaction, pins, search, ToggleE2EE
 //
@@ -37,10 +38,12 @@ type DMService interface {
 	MarkDeliveredLatest(ctx context.Context, userID string, channelIDs []string) error
 
 	GetMessages(ctx context.Context, userID, channelID string, beforeID string, limit int) (*models.DMMessagePage, error)
-	// SendMessage stores a DM. With a client nonce already used by this author in this conversation
-	// it returns the stored message and repeat=true instead: nothing is created or broadcast.
-	SendMessage(ctx context.Context, userID, channelID string, req *models.CreateDMMessageRequest) (msg *models.DMMessage, repeat bool, err error)
-	BroadcastCreate(message *models.DMMessage)
+	// GetMessageChanges is MessageService.GetChanges for a DM.
+	GetMessageChanges(ctx context.Context, userID, channelID string, after int64, limit int, creates bool) (*models.DMMessageChanges, error)
+	// SendMessage stores a DM with its files (storeFiles, nil without any) and announces it. With a client nonce already
+	// used by this author in this conversation it returns the stored message and repeat=true instead: nothing is created
+	// or announced. When it does not store a new message, the files storeFiles stored are deleted again.
+	SendMessage(ctx context.Context, userID, channelID string, req *models.CreateDMMessageRequest, storeFiles StoreFiles[models.DMAttachment]) (msg *models.DMMessage, repeat bool, err error)
 	CreateCallLog(ctx context.Context, callerID, receiverID string, meta models.CallMeta) error
 	EditMessage(ctx context.Context, userID, messageID string, req *models.UpdateDMMessageRequest) (*models.DMMessage, error)
 	DeleteMessage(ctx context.Context, userID, messageID string) error
@@ -215,25 +218,30 @@ func (s *dmService) enrichMessages(ctx context.Context, messages []models.DMMess
 	}
 
 	for i := range messages {
-		if messages[i].Author != nil {
-			messages[i].Author.AvatarURL = s.urlSigner.SignURLPtr(messages[i].Author.AvatarURL)
-		}
-		if messages[i].ReferencedMessage != nil && messages[i].ReferencedMessage.Author != nil {
-			messages[i].ReferencedMessage.Author.AvatarURL = s.urlSigner.SignURLPtr(messages[i].ReferencedMessage.Author.AvatarURL)
-		}
-		atts := attachmentMap[messages[i].ID]
-		for j := range atts {
-			SignDMAttachmentURLs(s.urlSigner, &atts[j])
-		}
-		messages[i].Attachments = atts
-		if messages[i].Attachments == nil {
-			messages[i].Attachments = []models.DMAttachment{}
-		}
+		messages[i].Attachments = attachmentMap[messages[i].ID]
 		messages[i].Reactions = reactionMap[messages[i].ID]
-		if messages[i].Reactions == nil {
-			messages[i].Reactions = []models.ReactionGroup{}
-		}
+		s.signMessage(&messages[i])
 	}
 
 	return nil
+}
+
+// signMessage signs every URL of a message on its way out and turns nil lists into empty ones. Never before a write:
+// the database keeps the URLs unsigned.
+func (s *dmService) signMessage(msg *models.DMMessage) {
+	if msg.Author != nil {
+		msg.Author.AvatarURL = s.urlSigner.SignURLPtr(msg.Author.AvatarURL)
+	}
+	if msg.ReferencedMessage != nil && msg.ReferencedMessage.Author != nil {
+		msg.ReferencedMessage.Author.AvatarURL = s.urlSigner.SignURLPtr(msg.ReferencedMessage.Author.AvatarURL)
+	}
+	for i := range msg.Attachments {
+		SignDMAttachmentURLs(s.urlSigner, &msg.Attachments[i])
+	}
+	if msg.Attachments == nil {
+		msg.Attachments = []models.DMAttachment{}
+	}
+	if msg.Reactions == nil {
+		msg.Reactions = []models.ReactionGroup{}
+	}
 }

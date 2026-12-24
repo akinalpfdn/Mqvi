@@ -18,8 +18,9 @@
 import * as keyStorage from "./keyStorage";
 import * as signalProtocol from "./signalProtocol";
 import { toBase64 } from "./signalProtocol";
+import { assertDeviceKeys, withKeysReplaced, withRatchetLock } from "./keyReplacement";
 import * as e2eeApi from "../api/e2ee";
-import { PREKEY_BATCH_SIZE, PREKEY_LOW_THRESHOLD } from "./types";
+import { PREKEY_BATCH_SIZE, PREKEY_LOW_THRESHOLD, type KeyMaterial } from "./types";
 
 // ──────────────────────────────────
 // Device Identification
@@ -117,38 +118,24 @@ export async function registerNewDevice(
 // Device Re-registration
 // ──────────────────────────────────
 
-/**
- * Registers the device with the server using the existing keys in IndexedDB.
- *
- * Used by reRegisterDevice:
- * Re-registration with the same device ID (server DB loss or recovery restore)
- *
- * @param deviceId - Device ID to register
- */
-async function registerExistingKeys(deviceId: string): Promise<void> {
-  const identityKeyPair = await keyStorage.getIdentityKeyPair();
-  if (!identityKeyPair) throw new Error("Identity key pair not found in IndexedDB");
+type RegisteredKeys = Pick<KeyMaterial, "identity" | "signing" | "signedPreKeys"> & {
+  registration: { registrationId: number };
+};
 
-  const signingKeyPair = await keyStorage.getSigningKeyPair();
-  if (!signingKeyPair) throw new Error("Signing key pair not found in IndexedDB");
-
-  const registration = await keyStorage.getRegistrationData();
-  if (!registration) throw new Error("Registration data not found in IndexedDB");
-
-  const signedPreKeys = await keyStorage.getAllSignedPreKeys();
-  if (signedPreKeys.length === 0) throw new Error("No signed prekey found in IndexedDB");
-
-  const latestSignedPreKey = signedPreKeys.sort((a, b) => b.id - a.id)[0];
+/** Registers `deviceId` with the server under keys that already exist (UPSERT on the server). */
+async function registerKeys(deviceId: string, keys: RegisteredKeys): Promise<void> {
+  if (keys.signedPreKeys.length === 0) throw new Error("No signed prekey to register");
+  const signedPreKey = keys.signedPreKeys.reduce((latest, key) => (key.id > latest.id ? key : latest));
 
   const response = await e2eeApi.registerDevice({
     device_id: deviceId,
     display_name: getDefaultDeviceName(),
-    identity_key: toBase64(identityKeyPair.publicKey),
-    signing_key: toBase64(signingKeyPair.publicKey),
-    signed_prekey: toBase64(latestSignedPreKey.publicKey),
-    signed_prekey_id: latestSignedPreKey.id,
-    signed_prekey_signature: toBase64(latestSignedPreKey.signature),
-    registration_id: registration.registrationId,
+    identity_key: toBase64(keys.identity.publicKey),
+    signing_key: toBase64(keys.signing.publicKey),
+    signed_prekey: toBase64(signedPreKey.publicKey),
+    signed_prekey_id: signedPreKey.id,
+    signed_prekey_signature: toBase64(signedPreKey.signature),
+    registration_id: keys.registration.registrationId,
     one_time_prekeys: [],
   });
 
@@ -161,72 +148,62 @@ async function registerExistingKeys(deviceId: string): Promise<void> {
  * Re-registers the device with the server using existing keys.
  *
  * Called when the device is registered in IndexedDB but unknown to the server.
- * The existing identity + signed prekey are read from IndexedDB and uploaded
- * to the server again (UPSERT — updates if the same device_id exists).
  *
  * @param deviceId - Local device ID (from IndexedDB)
  */
 export async function reRegisterDevice(deviceId: string): Promise<void> {
-  await registerExistingKeys(deviceId);
+  const identity = await keyStorage.getIdentityKeyPair();
+  if (!identity) throw new Error("Identity key pair not found in IndexedDB");
+
+  const signing = await keyStorage.getSigningKeyPair();
+  if (!signing) throw new Error("Signing key pair not found in IndexedDB");
+
+  const registration = await keyStorage.getRegistrationData();
+  if (!registration) throw new Error("Registration data not found in IndexedDB");
+
+  const signedPreKeys = await keyStorage.getAllSignedPreKeys();
+  await registerKeys(deviceId, { identity, signing, registration, signedPreKeys });
 }
 
 /**
- * After a recovery restore, registers with the server using a new device ID.
+ * Puts the keys of a recovery backup on this device, as a new device ID.
  *
- * Why a new device ID:
- * Two devices sharing the same device ID CANNOT do self-fanout
- * (the sender skips its own device ID → the other device receives no envelope).
- * With a new device ID, each device works independently.
+ * Why a new device ID: two devices sharing one CANNOT do self-fanout (the sender skips its own
+ * device ID, so the other gets no envelope). The backup's ID is kept as a legacy ID, so envelopes
+ * addressed to it still match.
  *
- * Legacy device ID for old messages:
- * The (old) device ID from the backup is added to the "legacyDeviceIds" list.
- * During envelope matching, both current and legacy IDs are tried.
- * This way, old messages can also be read (+ messageCache comes from the backup).
+ * The server learns the device first. If it refuses, nothing here has changed; and once the keys
+ * are swapped there is no step left that could fail.
  *
+ * @param keys - Decrypted backup contents
+ * @param replacedDeviceId - Device whose keys the user chose to replace; refused if it is not
+ *   the one stored any more (sign-out, another account, a second restore)
  * @returns New device ID
  */
-export async function registerRestoredDevice(): Promise<string> {
-  // Store the old device ID from the backup as legacy
-  const oldDeviceId = await keyStorage.getMetadata<string>("deviceId");
-  if (oldDeviceId) {
-    const existing = await keyStorage.getMetadata<string[]>("legacyDeviceIds") ?? [];
-    if (!existing.includes(oldDeviceId)) {
-      await keyStorage.setMetadata("legacyDeviceIds", [...existing, oldDeviceId]);
-    }
-  }
+export async function adoptRestoredKeys(
+  keys: KeyMaterial,
+  replacedDeviceId: string | null
+): Promise<string> {
+  const deviceId = generateDeviceId();
+  // A lower counter would generate prekeys over the restored ones: X3DH then disagrees with the
+  // peer's shared secret and the message cannot be decrypted.
+  const nextPrekeyId = Math.max(keys.nextPrekeyId ?? 0, PREKEY_BATCH_SIZE + 1);
 
-  const newDeviceId = generateDeviceId();
-
-  // Update the device ID in IndexedDB
-  await keyStorage.setMetadata("deviceId", newDeviceId);
-
-  const registration = await keyStorage.getRegistrationData();
-  if (registration) {
-    await keyStorage.saveRegistrationData({
-      ...registration,
-      deviceId: newDeviceId,
-      createdAt: Date.now(),
+  await registerKeys(deviceId, keys);
+  try {
+    await withKeysReplaced(async () => {
+      await assertDeviceKeys(replacedDeviceId);
+      await keyStorage.replaceKeyMaterial(
+        { ...keys, registration: { ...keys.registration, deviceId } },
+        { deviceId, nextPrekeyId, legacyDeviceIds: [keys.registration.deviceId] }
+      );
     });
+  } catch (err) {
+    // Peers would keep encrypting for a device that nobody holds the keys of.
+    await removeDeviceFromServer(deviceId).catch(() => {});
+    throw err;
   }
-
-  // Clear old sessions — invalid with a different device ID.
-  // The new device will establish fresh sessions with other devices via PreKey messages.
-  await keyStorage.clearAllSessions();
-
-  // Register with the server
-  await registerExistingKeys(newDeviceId);
-
-  // Prekey ID counter: the value from the backup must be preserved.
-  // The backup metadata "nextPrekeyId" already contains the correct value.
-  // If we overwrite it with PREKEY_BATCH_SIZE + 1, refreshPreKeys generates
-  // new prekeys colliding with old IDs and overwrites the backup's private
-  // keys → X3DH shared secret mismatch → OperationError.
-  const restoredNextId = await keyStorage.getMetadata<number>("nextPrekeyId");
-  if (!restoredNextId || restoredNextId < PREKEY_BATCH_SIZE + 1) {
-    await keyStorage.setMetadata("nextPrekeyId", PREKEY_BATCH_SIZE + 1);
-  }
-
-  return newDeviceId;
+  return deviceId;
 }
 
 /**
@@ -261,15 +238,16 @@ export async function refreshPreKeys(deviceId: string): Promise<void> {
     return; // Enough prekeys available
   }
 
-  // Generate a new batch
-  const nextId =
-    (await keyStorage.getMetadata<number>("nextPrekeyId")) ??
-    PREKEY_BATCH_SIZE + 1;
-
-  const newPreKeys = await signalProtocol.generateMorePreKeys(
-    nextId,
-    PREKEY_BATCH_SIZE
-  );
+  // Take the IDs and store the batch as one step. The counter moves before the upload, so a lost
+  // response cannot make the next batch overwrite private keys the server already hands out.
+  const newPreKeys = await withRatchetLock("prekeys", async () => {
+    await assertDeviceKeys(deviceId);
+    const nextId =
+      (await keyStorage.getMetadata<number>("nextPrekeyId")) ??
+      PREKEY_BATCH_SIZE + 1;
+    await keyStorage.setMetadata("nextPrekeyId", nextId + PREKEY_BATCH_SIZE);
+    return signalProtocol.generateMorePreKeys(nextId, PREKEY_BATCH_SIZE);
+  });
 
   // Upload to the server
   const uploadResponse = await e2eeApi.uploadPrekeys(deviceId, {
@@ -281,11 +259,7 @@ export async function refreshPreKeys(deviceId: string): Promise<void> {
 
   if (!uploadResponse.success) {
     console.error("[deviceManager] Failed to upload prekeys:", uploadResponse.error);
-    return;
   }
-
-  // Update the ID for the next batch
-  await keyStorage.setMetadata("nextPrekeyId", nextId + PREKEY_BATCH_SIZE);
 }
 
 /**

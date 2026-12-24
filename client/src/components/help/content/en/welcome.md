@@ -7,7 +7,7 @@ mqvi is a self-hostable platform for text chat, voice, video, and screen sharing
 - **Talk** — text channels, direct messages, and high-quality voice/video calls
 - **Share** — files, images, and your screen (with system audio)
 - **Organize** — servers, channels, roles, and permissions
-- **Stay private** — enable end-to-end encryption for messages and files in DMs and channels.
+- **Stay in control** — no ads or trackers, and you can run your own server.
 
 > **Tip:** You don't need to read everything. Browse the categories on the left to *see* what's available — pick up what's useful and ignore the rest.
 

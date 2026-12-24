@@ -128,7 +128,7 @@ func (s *voiceService) RequestVoiceToken(ctx context.Context, userID, username, 
 		return &models.VoiceTokenResponse{CanJoin: true, ChannelID: channelID}, nil
 	}
 
-	resp, err := s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms, stamp, req.JoinID == "" && !canEnter)
+	resp, err := s.issueChannelToken(ctx, userID, username, displayName, channel, effectivePerms, stamp, req.JoinID == "" && !canEnter, false)
 	if err != nil {
 		return nil, err
 	}
@@ -163,9 +163,10 @@ func (s *voiceService) resolveTokenPermissions(ctx context.Context, serverID, us
 
 // issueChannelToken mints the LiveKit token for userID in channel, after the caller has decided they
 // may be there: GenerateToken through its permission, grant and limit checks, a move (the courier's
-// hand-over) through MoveUser's authorization. Marks the pending join and claims the channel's instance.
+// hand-over, refused once the call has left the target) through MoveUser's authorization. Marks the
+// pending join, waits for removals already on their way, and claims the channel's instance.
 // effectivePerms and stamp come from resolveTokenPermissions.
-func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, displayName string, channel *models.Channel, effectivePerms models.Permission, stamp permissionStamp, viaMove bool) (*models.VoiceTokenResponse, error) {
+func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, displayName string, channel *models.Channel, effectivePerms models.Permission, stamp permissionStamp, viaMove, handOver bool) (*models.VoiceTokenResponse, error) {
 	channelID := channel.ID
 
 	// Read before anything is marked or claimed: a store that cannot say which room this channel is
@@ -192,9 +193,11 @@ func (s *voiceService) issueChannelToken(ctx context.Context, userID, username, 
 	// runs every five seconds; a tick landing in between saw a channel with no participants and
 	// nobody connecting, and released a binding whose token had already gone out. Reaching here
 	// without voice access means the user was moved here (a force-move grant or a move hand-over).
-	if !s.markPendingJoin(channelID, userID, viaMove, &joinToken{serverID: channel.ServerID, moderation: moderation, stamp: stamp}) {
+	if !s.markPendingJoin(channelID, userID, viaMove, &joinToken{serverID: channel.ServerID, moderation: moderation, stamp: stamp, handOver: handOver}) {
 		return nil, ErrVoiceJoinRefused
 	}
+	// Marked, so no new removal starts; one already on its way must not take the new connection.
+	s.awaitRemovals(ctx, userID, channelID)
 
 	// Only now. Resolving claims the channel's LiveKit instance on first use — an actual write, to
 	// memory and to channel_voice_bindings — and it used to run before any of the checks above. A
@@ -446,6 +449,8 @@ func (s *voiceService) GenerateScreenShareToken(ctx context.Context, userID, use
 		s.logScreenShareRefusal(models.LogLevelError, userID, channelID, "room_name_unavailable", map[string]string{"server_id": channel.ServerID, "error": err.Error()})
 		return nil, err
 	}
+
+	s.awaitRemovals(ctx, userID, channelID) // of an earlier share, or of the user before they came back
 
 	at := auth.NewAccessToken(room.APIKey, room.APISecret)
 

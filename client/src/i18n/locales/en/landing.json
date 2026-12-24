@@ -28,7 +28,7 @@
   "sc3_title": "Share your screen in full HD",
   "sc3_desc": "Stream at 1080p 30fps with system audio included. Show your friends what you're playing, present a project, or watch something together.",
   "sc4_title": "Private conversations",
-  "sc4_desc": "DMs that stay between you and the other person. End-to-end encrypted when you want it, instant when you need it.",
+  "sc4_desc": "DMs with one friend or a small group. Share files, search the history, and pick up on any device.",
 
   "feat_label": "Features",
   "feat_t1": "Everything you need.",
@@ -39,8 +39,8 @@
   "f1_desc": "Crystal clear voice and video calls. Join community channels or start private conversations. Powered by LiveKit.",
   "f2_title": "Screen Sharing",
   "f2_desc": "Share your screen in voice channels. Perfect for presentations, pair coding, or watching content together.",
-  "f3_title": "End-to-End Encryption",
-  "f3_desc": "When you enable end-to-end encryption in a direct message conversation, it protects the messages and files you send there.",
+  "f3_title": "No Ads, No Trackers",
+  "f3_desc": "No advertising and no analytics. Your data is not sold or shared for marketing.",
   "f4_title": "No Sign-Up Hassle",
   "f4_desc": "No email, phone number, or ID verification required. Pick a username and you're in.",
   "f5_title": "Roles & Permissions",
@@ -59,7 +59,6 @@
   "comp_desc": "How we compare to the alternatives.",
   "comp_others": "Others",
   "cr1": "No identity verification",
-  "cr2": "End-to-end encryption",
   "cr3": "Self-hosting support",
   "cr4": "Open source",
   "cr5": "Voice & video channels",
@@ -125,7 +124,7 @@
   "faq_a2": "An open-source communication platform built with privacy in mind. Messaging, voice & video calls, screen sharing — all in one place.",
 
   "faq_q3": "Is my data safe?",
-  "faq_a3": "You can enable end-to-end encryption for messages and files in DMs. Voice and video calls go through LiveKit and are not end-to-end encrypted. Mqvi uses no analytics or trackers, and anyone can audit the source code.",
+  "faq_a3": "Mqvi uses no analytics or trackers, and anyone can audit the source code. Messages and calls travel over encrypted connections, but they are not end-to-end encrypted. If you want your messages on your own hardware, you can run your own server.",
 
   "faq_q4": "What platforms does it run on?",
   "faq_a4": "Web, Windows, macOS, and Linux. Mobile apps are currently in development.",

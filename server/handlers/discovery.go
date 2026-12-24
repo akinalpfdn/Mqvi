@@ -231,7 +231,7 @@ func (h *DiscoveryHandler) ReportServer(w http.ResponseWriter, r *http.Request) 
 			func(ctx context.Context, file multipart.File, fh *multipart.FileHeader) (*models.ServerReportAttachment, error) {
 				return h.reportUpload.Upload(ctx, report.ID, file, fh)
 			},
-			func(a *models.ServerReportAttachment) int64 { return storedSize(a.FileSize, nil) },
+			func(a *models.ServerReportAttachment) int64 { return models.StoredBytes(a.FileSize, nil) },
 			func(filename string, err error) {
 				// %q, not %s — see the note on onSkip: the filename is client-controlled.
 				log.Printf("[discovery] skipped evidence %q for report %s: %v", filename, report.ID, err)

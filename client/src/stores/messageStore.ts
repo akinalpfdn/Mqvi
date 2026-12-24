@@ -1,5 +1,3 @@
-import { updateDraftReply } from "./shared/draftReply";
-import { channelPages, olderPageFailure, type OlderPageResult } from "./shared/messagePages";
 /**
  * Message Store — Channel message state management.
  */
@@ -15,15 +13,12 @@ import { PREVIEW_CONCURRENCY } from "../utils/constants";
 import { useServerStore, selectServerE2EE } from "./serverStore";
 import { useE2EEStore, canEncrypt } from "./e2eeStore";
 import { useAuthStore } from "./authStore";
-import { getOpenConversations, useUIStore } from "./uiStore";
-import { isChatEntering } from "./shared/chatEntrance";
-import { isAppInForeground } from "./appFocusStore";
 import { useReadStateStore } from "./readStateStore";
 import { useToastStore } from "./toastStore";
-import { encryptChannelMessage, decryptChannelMessages } from "../crypto/channelEncryption";
+import { channelSync } from "./channelSync";
+import { encryptChannelMessage } from "../crypto/channelEncryption";
 import { encodePayload } from "../crypto/e2eePayload";
 import { randomId } from "../utils/randomId";
-import { liveMessages } from "./shared/liveMessages";
 import {
   useOutboxStore,
   startDelivery,
@@ -33,20 +28,15 @@ import {
   type PreparedSend,
   type SendAttempt,
 } from "./outboxStore";
-import { deliverMessage } from "./shared/messageDelivery";
-import type { Message, MessageReference, ReactionGroup } from "../types";
-import { DEFAULT_MESSAGE_LIMIT } from "../utils/constants";
-import { forgetConversation } from "../cache/conversationCache";
-import { resyncLimit, withFlag } from "../utils/messageSync";
+import { emptyLists, knownRows, type OlderPageResult } from "./shared/conversationSync";
+import { updateDraftReply } from "./shared/draftReply";
+import { patchedAuthor } from "./shared/rowChanges";
+import { agreeToSendMode, deliverMessage } from "./shared/messageDelivery";
+import type { ChangePosition, Message, MessageReference, ReactionGroup } from "../types";
 import {
   encryptFilesForE2EE,
-  encryptedEditPayload,
-  fullerCopy,
+  encryptedEditPayload, plaintextEditLosesFiles,
   createTypingHandler,
-  updateMessageInRecord,
-  deleteMessageFromRecord,
-  updateReactionInRecord,
-  updateAuthorInRecord,
 } from "./shared/messageUtils";
 
 type MessageState = {
@@ -59,6 +49,10 @@ type MessageState = {
    */
   loadingByChannel: Record<string, true>;
   loadingMoreByChannel: Record<string, true>;
+  /** Could not be brought up to date and nothing tries again by itself: the reader is told. */
+  failedByChannel: Record<string, true>;
+  /** The newest live messages of channels whose history is not held. Not a history: there may be gaps. */
+  arrivedByChannel: Record<string, Message[]>;
   /** channelId -> username[] */
   typingUsers: Record<string, string[]>;
 
@@ -67,23 +61,18 @@ type MessageState = {
   scrollToMessageId: string | null;
 
   // ─── Actions ───
+  /** Brings the channel up to date; asks nothing when it already is. */
   fetchMessages: (channelId: string, serverId?: string) => Promise<void>;
   fetchOlderMessages: (channelId: string, serverId?: string) => Promise<OlderPageResult>;
-  /**
-   * Re-fetch the newest page and fold it in — recovers messages a dead socket never delivered.
-   * `markRead` must be false for a tab the user is not looking at, or reconnecting clears the
-   * badge on every open tab at once.
-   */
-  resyncChannel: (channelId: string, serverId?: string, opts?: { markRead?: boolean }) => Promise<string[] | undefined>;
+  /** Asks the server even if nothing seems missing. Resolves with the ids it confirmed. */
+  resyncChannel: (channelId: string, serverId?: string) => Promise<string[] | undefined>;
   /** Clear fetch cache — forces re-fetch + re-decrypt (E2EE restore) */
   invalidateFetchCache: () => void;
   /**
    * Puts a conversation read from the device cache in place, unverified: the first fetch for it
-   * resyncs against the server instead of loading a first page on top of it.
+   * asks the server what changed after `position`.
    */
-  hydrateConversation: (channelId: string, messages: Message[], hasMore: boolean) => void;
-  /** Resyncs a conversation still showing unverified cached messages; no-op otherwise. */
-  resyncIfStale: (channelId: string, serverId?: string) => Promise<void>;
+  hydrateConversation: (channelId: string, messages: Message[], hasMore: boolean, position?: number) => void;
   /**
    * Checks the message can go out, puts it in the outbox and starts delivering it. True once it is
    * queued — delivery reports through the outbox. False only when it was refused up front.
@@ -108,41 +97,18 @@ type MessageState = {
   // ─── WS Event Handlers ───
   handleMessageCreate: (message: Message) => void;
   handleMessageUpdate: (message: Message) => void;
-  handleMessageDelete: (data: { id: string; channel_id: string }) => void;
+  handleMessageDelete: (data: { id: string; channel_id: string } & ChangePosition) => void;
   handleTypingStart: (channelId: string, username: string) => void;
-  handleReactionUpdate: (data: { message_id: string; channel_id: string; reactions: ReactionGroup[] }) => void;
+  handleReactionUpdate: (data: { message_id: string; channel_id: string; reactions: ReactionGroup[] } & ChangePosition) => void;
   /** Update author info across all cached messages (display_name, avatar change). */
   handleAuthorUpdate: (userId: string, patch: { display_name?: string | null; avatar_url?: string | null }) => void;
 };
 
-/**
- * Tracks channels that have been fetched from API (not just WS-buffered).
- * Separate from messagesByChannel because WS messages can buffer before fetch completes.
- */
-const fetchedChannels = new Set<string>();
-
-/**
- * Bumped by invalidateFetchCache. A fetch that started before the bump decrypted its page under
- * key state that no longer applies — without this it would land on top of the refill and put the
- * placeholders back.
- */
-let cacheGeneration = 0;
-
-/**
- * Channels with a fetch in flight. `fetchedChannels` cannot serve this: it is only set once the
- * response is decrypted and accepted, so between entry and that point a second caller passes the
- * guard and repeats the whole request. Refill now fans out over every open tab, which makes an
- * overlap with a mounting MessageList easy to hit.
- */
-const inFlightChannels = new Set<string>();
-
-/**
- * Conversations showing what the device cache held, not yet checked against the server. A first
- * page loaded on top would be wrong: fetchMessages appends held messages the page lacks, so a
- * message deleted since, or one older than the page, would land after the newest. The resync's
- * merge is built for exactly this.
- */
-const staleChannels = new Set<string>();
+/** The channel's server is remembered: every later read of it, and its read mark, goes there. */
+function inServer(channelId: string, serverId: string | undefined) {
+  if (serverId) useReadStateStore.getState().registerChannel(channelId, serverId);
+  return channelId;
+}
 
 /**
  * Whether a message to this server goes out encrypted, or why it cannot go out at all.
@@ -223,238 +189,27 @@ function channelAttempt(nonce: string): SendAttempt {
   };
 }
 
+function deliverChannel(nonce: string): void {
+  void startDelivery(nonce, channelAttempt(nonce), () => useOutboxStore.getState().remove(nonce));
+}
+
 function referenceFor(messages: Message[] | undefined, replyToId: string | undefined): MessageReference | null {
   if (!replyToId) return null;
   const target = messages?.find((m) => m.id === replyToId);
   return target ? { id: target.id, author: target.author, content: target.content } : null;
 }
 
-function retireConversation(channelId: string) {
-  channelPages.cancel(channelId);
-  forgetConversation("channel", channelId);
-  staleChannels.delete(channelId);
-  fetchedChannels.delete(channelId);
-  useMessageStore.setState((state) => {
-    const messagesByChannel = { ...state.messagesByChannel };
-    const hasMoreByChannel = { ...state.hasMoreByChannel };
-    delete messagesByChannel[channelId];
-    delete hasMoreByChannel[channelId];
-    return { messagesByChannel, hasMoreByChannel };
-  });
-  useUIStore.getState().closeTextTabByChannel(channelId);
-}
-
-// A response may arrive during entry, after a tab switch or after focus loss.
-// ChatArea will acknowledge the held page when it becomes visible again.
-function canReadPage(channelId: string) {
-  return !useUIStore.getState().singleConversation && !isChatEntering(channelId) && isAppInForeground() &&
-    getOpenConversations().some((tab) => tab.type === "text" && tab.channelId === channelId && tab.isOnScreen);
-}
-
 export const useMessageStore = create<MessageState>((set, get) => ({
-  messagesByChannel: {},
-  hasMoreByChannel: {},
-  loadingByChannel: {},
-  loadingMoreByChannel: {},
+  ...emptyLists,
   typingUsers: {},
   replyingTo: null,
   scrollToMessageId: null,
 
-  invalidateFetchCache: () => {
-    cacheGeneration++;
-    fetchedChannels.clear();
-    staleChannels.clear();
-    set({ messagesByChannel: {}, hasMoreByChannel: {} });
-  },
-
-  hydrateConversation: (channelId, messages, hasMore) => {
-    // Whatever arrived first is newer than the cache.
-    if (get().messagesByChannel[channelId]) return;
-    fetchedChannels.add(channelId);
-    staleChannels.add(channelId);
-    set((state) => ({
-      messagesByChannel: { ...state.messagesByChannel, [channelId]: messages },
-      hasMoreByChannel: { ...state.hasMoreByChannel, [channelId]: hasMore },
-    }));
-  },
-
-  resyncIfStale: async (channelId, serverId?) => {
-    if (staleChannels.has(channelId)) await get().resyncChannel(channelId, serverId);
-  },
-
-  resyncChannel: async (channelId, explicitServerId?, opts?) => {
-    const owner = useAuthStore.getState().user?.id;
-    const generation = cacheGeneration;
-    const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
-    if (!serverId) return;
-
-    const held = get().messagesByChannel[channelId]?.length ?? 0;
-    const read = channelPages.begin(channelId);
-    try {
-      const res = await messageApi.getMessages(serverId, channelId, undefined, resyncLimit(held));
-      if (!read.pending() || generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
-      if (!res.success || !res.data) {
-        if (res.httpStatus === 403 || res.httpStatus === 404) retireConversation(channelId);
-        return;
-      }
-      const data = res.data;
-
-      // Decrypting before the keys are loaded yields null content, and the normal init path
-      // doesn't invalidate the cache — so leave the fetch cache alone and let the mount-time
-      // fetch cover it once E2EE is up.
-      const raw = data.messages ?? [];
-      if (
-        useE2EEStore.getState().initStatus !== "ready" &&
-        raw.some((m) => m.encryption_version === 1)
-      ) {
-        return;
-      }
-
-      const decrypted = await decryptChannelMessages(raw, (id) => generation === cacheGeneration && read.unchanged(id));
-
-      // The keys changed while this was in flight. mergeLatestPage lets the page win on id, so
-      // folding this in would overwrite the freshly refilled content with what the old keys could
-      // read — and marking the channel fetched would stop anything from correcting it.
-      if (!read.pending() || generation !== cacheGeneration || owner !== useAuthStore.getState().user?.id) return;
-      const { messages, replaced, confirmed } = channelPages.latest(
-        read, get().messagesByChannel[channelId] ?? [], decrypted, data.has_more === false,
-      );
-
-      fetchedChannels.add(channelId);
-      // Checked against the server now — only here, so a resync that bailed out above (keys not
-      // ready) leaves the conversation marked for the next one.
-      staleChannels.delete(channelId);
-
-      set((state) => {
-        return {
-          messagesByChannel: { ...state.messagesByChannel, [channelId]: messages },
-          hasMoreByChannel: {
-            ...state.hasMoreByChannel,
-            [channelId]: replaced ? data.has_more : (state.hasMoreByChannel[channelId] ?? data.has_more),
-          },
-        };
-      });
-
-      // Only the tab on screen. A background tab is marked read by uiStore.setActiveTab when the
-      // user actually switches to it, so nothing is lost by staying quiet here.
-      if (opts?.markRead && canReadPage(channelId)) {
-        const merged = get().messagesByChannel[channelId];
-        if (merged && merged.length > 0) {
-          useReadStateStore.getState().markAsRead(channelId, merged[merged.length - 1].id);
-        }
-      }
-      // Older scrollback may still be in the store. Only this page was confirmed.
-      return confirmed.map((message) => message.id);
-    } finally {
-      read.close();
-    }
-  },
-
-  fetchMessages: async (channelId, explicitServerId?) => {
-    // Opened from the cache: verify what is shown, and read it as fetchMessages would.
-    if (staleChannels.has(channelId)) {
-      await get().resyncChannel(channelId, explicitServerId, { markRead: true });
-      return;
-    }
-    if (fetchedChannels.has(channelId) || inFlightChannels.has(channelId)) return;
-
-    const generation = cacheGeneration;
-    const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
-    if (!serverId) return;
-
-    inFlightChannels.add(channelId);
-    set((state) => ({ loadingByChannel: withFlag(state.loadingByChannel, channelId, true) }));
-    const read = channelPages.begin(channelId);
-    try {
-      const res = await messageApi.getMessages(serverId, channelId, undefined, DEFAULT_MESSAGE_LIMIT);
-      if (!read.pending() || generation !== cacheGeneration) return;
-      if (!res.success || !res.data) {
-        if (res.httpStatus === 403 || res.httpStatus === 404) retireConversation(channelId);
-        return;
-      }
-      const data = res.data;
-      // Go nil slice -> JSON null; fallback to empty array
-      const snapshot = await decryptChannelMessages(data.messages ?? [], (id) => generation === cacheGeneration && read.unchanged(id));
-
-      // The cache was invalidated while this was in flight — E2EE keys arrived, and this page was
-      // decrypted before they did. Dropping it leaves the refill's own fetch to fill the channel.
-      if (!read.pending() || generation !== cacheGeneration) return;
-      const apiMessages = read.apply(snapshot);
-      fetchedChannels.add(channelId);
-
-      set((state) => {
-        // Merge WS-buffered messages that arrived during fetch
-        const buffered = state.messagesByChannel[channelId] ?? [];
-        const apiIds = new Set(apiMessages.map((m) => m.id));
-        const newFromWS = buffered.filter((m) => !apiIds.has(m.id));
-
-        return {
-          messagesByChannel: {
-            ...state.messagesByChannel,
-            [channelId]: [...apiMessages, ...newFromWS],
-          },
-          hasMoreByChannel: {
-            ...state.hasMoreByChannel,
-            [channelId]: data.has_more,
-          },
-        };
-      });
-
-      // A phone may have returned to the list during the fetch. PhoneNavigation owns its reads.
-      const allMessages = get().messagesByChannel[channelId];
-      if (allMessages && allMessages.length > 0 && canReadPage(channelId)) {
-        const lastMsg = allMessages[allMessages.length - 1];
-        useReadStateStore.getState().markAsRead(channelId, lastMsg.id);
-      }
-    } finally {
-      read.close();
-      // Released on every exit path, or the channel could never be fetched again this session.
-      inFlightChannels.delete(channelId);
-      set((state) => ({ loadingByChannel: withFlag(state.loadingByChannel, channelId, false) }));
-    }
-  },
-
-  fetchOlderMessages: async (channelId, explicitServerId?) => {
-    const messages = get().messagesByChannel[channelId];
-    if (!messages || messages.length === 0) return "skipped";
-    if (!get().hasMoreByChannel[channelId]) return "skipped";
-    if (get().loadingMoreByChannel[channelId]) return "skipped";
-
-    const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
-    if (!serverId) return "skipped";
-
-    set((state) => ({ loadingMoreByChannel: withFlag(state.loadingMoreByChannel, channelId, true) }));
-    const read = channelPages.begin(channelId, "older");
-    try {
-      const generation = cacheGeneration;
-      const beforeId = messages[0].id;
-      const res = await messageApi.getMessages(serverId, channelId, beforeId, DEFAULT_MESSAGE_LIMIT);
-      if (!read.pending() || generation !== cacheGeneration) return "skipped";
-      if (!res.success || !res.data) {
-        const sameCursor = get().messagesByChannel[channelId]?.[0]?.id === beforeId;
-        return olderPageFailure(res, sameCursor, () => retireConversation(channelId));
-      }
-      const data = res.data;
-      const snapshot = await decryptChannelMessages(data.messages ?? [], (id) => generation === cacheGeneration && read.unchanged(id));
-
-      // The keys changed while this was in flight: the page was decrypted under the old ones, and
-      // the refill that followed already holds what the conversation shows now.
-      if (!read.pending() || generation !== cacheGeneration) return "skipped";
-      const decrypted = read.apply(snapshot);
-
-      // Only prepend to the same window. A refetch or deletion can change the cursor.
-      const held = get().messagesByChannel[channelId];
-      if (held?.[0]?.id !== beforeId) return "skipped";
-      set((state) => ({
-        messagesByChannel: { ...state.messagesByChannel, [channelId]: [...decrypted, ...held] },
-        hasMoreByChannel: { ...state.hasMoreByChannel, [channelId]: data.has_more },
-      }));
-      return "loaded";
-    } finally {
-      read.close();
-      set((state) => ({ loadingMoreByChannel: withFlag(state.loadingMoreByChannel, channelId, false) }));
-    }
-  },
+  invalidateFetchCache: () => channelSync.forgetAll(),
+  hydrateConversation: (channelId, messages, hasMore, position) => channelSync.restore(channelId, messages, hasMore, position),
+  fetchMessages: (channelId, serverId) => channelSync.makeCurrent(inServer(channelId, serverId)),
+  resyncChannel: (channelId, serverId) => channelSync.readLatest(inServer(channelId, serverId)),
+  fetchOlderMessages: (channelId, serverId) => channelSync.readOlder(inServer(channelId, serverId)),
 
   sendMessage: async (channelId, content, files, replyToId, explicitServerId?) => {
     const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
@@ -481,17 +236,21 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       files: attached,
       attachments: previewAttachments(attached),
       replyToId: replyToId ?? null,
-      referencedMessage: referenceFor(get().messagesByChannel[channelId], replyToId),
+      referencedMessage: referenceFor(knownRows(get())[channelId], replyToId),
       createdAt: new Date().toISOString(),
       status: "sending",
       failure: null,
     });
-    get().retryPending(nonce);
+    deliverChannel(nonce);
     return true;
   },
 
   retryPending: (nonce) => {
-    startDelivery(nonce, channelAttempt(nonce), () => useOutboxStore.getState().remove(nonce));
+    const serverId = useOutboxStore.getState().find(nonce)?.serverId;
+    if (!serverId) return;
+    void agreeToSendMode(nonce, channelSendMode(serverId)).then((agreed) => {
+      if (agreed) deliverChannel(nonce);
+    });
   },
 
   discardPending: (nonce) => {
@@ -500,7 +259,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
   },
 
   retryFailedSends: () => {
-    for (const entry of autoRetryable("channel")) get().retryPending(entry.nonce);
+    for (const entry of autoRetryable("channel")) deliverChannel(entry.nonce);
   },
 
   editMessage: async (messageId, content, explicitServerId?) => {
@@ -523,7 +282,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     if (editServerE2EE && e2eeState.initStatus === "ready" && e2eeState.localDeviceId) {
       const currentUserId = useAuthStore.getState().user?.id;
       // Find which channel this message belongs to
-      const allChannels = get().messagesByChannel;
+      const allChannels = knownRows(get());
       let channelId: string | null = null;
       let held: Message | undefined;
       for (const [chId, msgs] of Object.entries(allChannels)) {
@@ -568,7 +327,11 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       }
     }
 
-    // Plaintext fallback
+    const target = Object.values(knownRows(get())).flat().find((m) => m.id === messageId);
+    if (plaintextEditLosesFiles(target)) {
+      useToastStore.getState().addToast("error", i18n.t("chat:editEncryptedFiles"));
+      return false;
+    }
     const res = await messageApi.editMessage(serverId, messageId, content);
     return res.success;
   },
@@ -599,40 +362,13 @@ export const useMessageStore = create<MessageState>((set, get) => ({
   // ─── WebSocket Event Handlers ───
 
   handleMessageCreate: (message) => {
-    channelPages.create(message.channel_id, message);
-    set((state) => {
-      // Buffer messages even if channel isn't fetched yet.
-      // fetchMessages will merge buffered messages when it completes.
-      const channelMessages = state.messagesByChannel[message.channel_id] ?? [];
-
-      // Duplicate guard. The send response and the echo both land here, whichever comes first;
-      // the held copy gives way only to a fuller one (see fullerCopy).
-      const heldIndex = channelMessages.findIndex((m) => m.id === message.id);
-      if (heldIndex !== -1) {
-        const fuller = fullerCopy(channelMessages[heldIndex], message);
-        if (!fuller) return state;
-        const next = [...channelMessages];
-        next[heldIndex] = fuller;
-        return { messagesByChannel: { ...state.messagesByChannel, [message.channel_id]: next } };
-      }
-
-      liveMessages.add(message);
-      // Clear typing indicator
-      const typingUsers = { ...state.typingUsers };
-      if (typingUsers[message.channel_id]) {
-        typingUsers[message.channel_id] = typingUsers[message.channel_id].filter(
-          (u) => u !== message.author?.username
-        );
-      }
-
-      return {
-        messagesByChannel: {
-          ...state.messagesByChannel,
-          [message.channel_id]: [...channelMessages, message],
-        },
-        typingUsers,
-      };
-    });
+    const { channel_id: channelId, author } = message;
+    if (get().typingUsers[channelId]) {
+      set((state) => ({
+        typingUsers: { ...state.typingUsers, [channelId]: state.typingUsers[channelId].filter((u) => u !== author?.username) },
+      }));
+    }
+    channelSync.created(channelId, message);
 
     // This device's own send is stored now — its pending copy goes, whichever of response and
     // echo got here first. Only the author's nonce: nobody else can confirm our outbox.
@@ -642,44 +378,21 @@ export const useMessageStore = create<MessageState>((set, get) => ({
   },
 
   handleMessageUpdate: (message) => {
-    channelPages.edit(message.channel_id, message);
     updateDraftReply("channel", message.channel_id, message.id, message);
-    set((state) => ({
-      messagesByChannel: updateMessageInRecord(
-        state.messagesByChannel, message.channel_id, message
-      ),
-    }));
+    channelSync.edited(message.channel_id, message);
   },
 
   handleMessageDelete: (data) => {
-    channelPages.remove(data.channel_id, data.id);
     updateDraftReply("channel", data.channel_id, data.id, null);
-    set((state) => ({
-      messagesByChannel: deleteMessageFromRecord(
-        state.messagesByChannel, data.channel_id, data.id
-      ),
-    }));
+    channelSync.removed(data.channel_id, data.id, data);
   },
 
   /** Auto-cleared after 5s if no new typing event arrives. */
   handleTypingStart: createTypingHandler(set),
 
   /** Backend sends full reaction list after each toggle — direct replace, no client merge. */
-  handleReactionUpdate: (data) => {
-    channelPages.react(data.channel_id, data.message_id, data.reactions);
-    set((state) => ({
-      messagesByChannel: updateReactionInRecord(
-        state.messagesByChannel, data.channel_id, data.message_id, data.reactions
-      ),
-    }));
-  },
+  handleReactionUpdate: (data) =>
+    channelSync.reacted(data.channel_id, data.message_id, data.reactions, data),
 
-  handleAuthorUpdate: (userId, patch) => {
-    set((state) => {
-      const { updated, changed } = updateAuthorInRecord(
-        state.messagesByChannel, userId, patch
-      );
-      return changed ? { messagesByChannel: updated } : state;
-    });
-  },
+  handleAuthorUpdate: (userId, patch) => channelSync.decorate(null, patchedAuthor(userId, patch)),
 }));

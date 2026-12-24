@@ -1,6 +1,6 @@
 # Cihazlar ve doğrulama
 
-Şifreleme, her biri kendi anahtarlarına sahip olan **cihazlarına** bağlıdır.
+Bu sayfa, **eski şifreli mesajlardan** kalma anahtarları hâlâ taşıyan cihazlar içindir. Diğer cihazlarda Ayarlar'da Şifreleme sayfası bulunmaz.
 
 ## Cihazların
 

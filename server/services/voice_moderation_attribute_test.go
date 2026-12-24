@@ -60,7 +60,7 @@ func TestApplyVoiceModeration_ShouldWriteTheDeafenAttributeToTheParticipant(t *t
 			}
 		}
 	}
-	silenced := sfu.silenced[roomA]
+	silenced := sfu.silenced[roomIdentity{roomA, "moved"}]
 	sfu.mu.Unlock()
 
 	if len(written) != 2 || written[0] != "1" || written[1] != "" {

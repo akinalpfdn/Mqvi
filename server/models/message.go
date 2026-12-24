@@ -44,9 +44,12 @@ type Message struct {
 	SenderDeviceID    *string `json:"sender_device_id,omitempty"`
 	E2EEMetadata      *string `json:"e2ee_metadata,omitempty"`
 
-	// ClientNonce is the sender's idempotency key, echoed on create so the sender can match the
-	// message to its pending copy. Not loaded by the read paths.
+	// ClientNonce is the sender's idempotency key, echoed so the sender can match the message to its
+	// pending copy, whichever way the message reaches it.
 	ClientNonce *string `json:"client_nonce,omitempty"`
+
+	// ChangePosition is set by the write that made the change; pages do not carry it.
+	ChangePosition
 }
 
 type Attachment struct {
@@ -70,6 +73,11 @@ type Attachment struct {
 type MessagePage struct {
 	Messages []Message `json:"messages"`
 	HasMore  bool      `json:"has_more"`
+	// CursorMissing: the cursor's message is not in this conversation; the page is empty and says nothing about what
+	// lies before it.
+	CursorMissing bool `json:"cursor_missing"`
+	// ChangesSeq: the change log's head when the page was read; the feed goes on from it (design 009).
+	ChangesSeq int64 `json:"changes_seq"`
 }
 
 // CreateMessageRequest — E2EE: when encryption_version=1, ciphertext is

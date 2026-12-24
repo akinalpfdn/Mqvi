@@ -76,7 +76,7 @@ function ChatAreaContent({
   const { t } = useTranslation("chat");
   const isMobile = useIsMobile();
   const { addFilesRef } = useChatContext();
-  const getPinsForChannel = usePinStore((s) => s.getPinsForChannel);
+  const pinCount = usePinStore((s) => s.getPinsForChannel(channelId).length);
   const fetchPins = usePinStore((s) => s.fetchPins);
   const fetchOverrides = useChannelPermissionStore((s) => s.fetchOverrides);
 
@@ -112,8 +112,6 @@ function ChatAreaContent({
     [addFilesRef]
   );
   const { isDragging, dragHandlers } = useFileDrop(handleFileDrop);
-
-  const pinCount = getPinsForChannel(channelId).length;
 
   return (
     <div className="chat-area" {...dragHandlers}>
@@ -180,6 +178,7 @@ function ChatAreaContent({
       {showPins && (
         <PinnedMessages
           channelId={channelId}
+          serverId={serverId}
           onClose={() => setShowPins(false)}
         />
       )}

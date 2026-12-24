@@ -84,15 +84,16 @@ func (s *pinService) Pin(ctx context.Context, serverID string, messageID string,
 		ChannelID: channelID,
 		PinnedBy:  pinnedBy,
 	}
-	if err := s.pinRepo.Pin(ctx, pin); err != nil {
+	pinned, err := s.pinRepo.Pin(ctx, pin)
+	if err != nil {
 		return nil, err
 	}
 
-	s.signPinnedMessage(message)
+	s.signPinnedMessage(pinned)
 
 	result := &models.PinnedMessageWithDetails{
 		PinnedMessage: *pin,
-		Message:       message,
+		Message:       pinned,
 	}
 
 	s.hub.BroadcastToUsers(s.allowedViewers(channelID), ws.Event{
@@ -122,16 +123,17 @@ func (s *pinService) Unpin(ctx context.Context, serverID string, messageID strin
 		return fmt.Errorf("%w: channel does not belong to this server", pkg.ErrForbidden)
 	}
 
-	if err := s.pinRepo.Unpin(ctx, messageID); err != nil {
+	position, err := s.pinRepo.Unpin(ctx, messageID)
+	if err != nil {
 		return err
 	}
 
 	s.hub.BroadcastToUsers(s.allowedViewers(channelID), ws.Event{
 		Op: ws.OpMessageUnpin,
-		Data: map[string]string{
+		Data: withPosition(map[string]any{
 			"message_id": messageID,
 			"channel_id": channelID,
-		},
+		}, position),
 	})
 	log.Printf("[pin] message %s unpinned in channel %s", messageID, channelID)
 

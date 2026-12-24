@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 
+	"github.com/akinalp/mqvi/database"
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/repository"
 	"github.com/akinalp/mqvi/services"
@@ -67,6 +69,15 @@ func announcePresence(ctx context.Context, hub presenceAnnouncer, users presence
 		source = "auto"
 	}
 	log.Printf("[presence] user %s is now %s (%s)", userID, status, source)
+}
+
+// resetStoredStatuses clears what the previous run left behind: nobody is connected yet at startup.
+func resetStoredStatuses(ctx context.Context, db database.TxQuerier) (int64, error) {
+	result, err := db.ExecContext(ctx, `UPDATE users SET status = 'offline' WHERE status <> 'offline'`)
+	if err != nil {
+		return 0, fmt.Errorf("reset stored statuses: %w", err)
+	}
+	return result.RowsAffected()
 }
 
 // callLifecycle is the signaling surface used by the WebSocket hub.

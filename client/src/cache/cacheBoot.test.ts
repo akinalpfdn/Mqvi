@@ -194,7 +194,7 @@ describe("cold start from the cache", () => {
 
     await useMessageStore.getState().fetchMessages("c1", "s1");
 
-    expect(messageApi.getMessages).toHaveBeenCalledWith("s1", "c1", undefined, 50);
+    expect(messageApi.getMessages).toHaveBeenCalledWith("s1", "c1", undefined, 50, expect.any(AbortSignal));
     expect(useMessageStore.getState().messagesByChannel["c1"].map((m) => m.id)).toEqual(["m1", "m3"]);
   });
 });

@@ -39,9 +39,9 @@ func (r *policyDMRepo) CreateMessage(context.Context, *models.DMMessage) error {
 	return errReachedPersistence
 }
 
-func (r *policyDMRepo) UpdateMessage(context.Context, string, *models.UpdateDMMessageRequest) error {
+func (r *policyDMRepo) UpdateMessage(context.Context, string, *models.UpdateDMMessageRequest) (*models.DMMessage, error) {
 	r.updated++
-	return errReachedPersistence
+	return nil, errReachedPersistence
 }
 
 // policyUserRepo keeps the recipient lookups between the policy gate and the write from panicking.
@@ -97,7 +97,7 @@ func TestDMEncryptionPolicy_IsEnforcedOnSendAndEdit(t *testing.T) {
 				EncryptionVersion: tc.version,
 				Ciphertext:        encryptedField(tc.version, "CIPHER"),
 				SenderDeviceID:    encryptedField(tc.version, "dev1"),
-			})
+			}, nil)
 
 			assertPolicyAtCallSite(t, err, tc.wantCode, repo.created, "the message was written")
 		})

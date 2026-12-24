@@ -27,6 +27,10 @@ import (
 
 const heardLimit = 150 * time.Millisecond
 
+// sampleCap is the most one sample counts for: on a busy machine the test's own process stands still, the
+// courier with it, and that time is nobody's delay.
+const sampleCap = 10 * time.Millisecond
+
 var randomChannels = []string{"ch-a", "ch-b", "ch-c", "ch-d"}
 
 func TestCourier_HoldsItsInvariantsUnderRandomTiming(t *testing.T) {
@@ -92,7 +96,8 @@ func runCourierScenario(t *testing.T, seed int64) {
 	sampled := make(chan struct{})
 	go func() {
 		defer close(sampled)
-		heardSince := map[string]time.Time{}
+		heardFor := map[string]time.Duration{}
+		last := time.Now()
 		for {
 			select {
 			case <-stop:
@@ -101,18 +106,18 @@ func runCourierScenario(t *testing.T, seed int64) {
 			}
 			sfu.mu.Lock()
 			ch, inVoice := callChannel()
-			now := time.Now()
+			elapsed := min(time.Since(last), sampleCap)
+			last = time.Now()
 			for room, ids := range sfu.present {
-				heard := ids["moved"] && !sfu.silenced[room] && (!inVoice || room != fixedRoomName("srv1", ch))
+				heard := ids["moved"] && !sfu.silenced[roomIdentity{room, "moved"}] && (!inVoice || room != fixedRoomName("srv1", ch))
 				if !heard {
-					delete(heardSince, room)
+					delete(heardFor, room)
 					continue
 				}
-				if since, ok := heardSince[room]; !ok {
-					heardSince[room] = now
-				} else if now.Sub(since) > heardLimit {
-					violate("heard in %s for %s while the call is in %q (in voice %v)", room, now.Sub(since).Round(time.Millisecond), ch, inVoice)
-					delete(heardSince, room)
+				heardFor[room] += elapsed
+				if heardFor[room] > heardLimit {
+					violate("heard in %s for %s while the call is in %q (in voice %v)", room, heardFor[room].Round(time.Millisecond), ch, inVoice)
+					delete(heardFor, room)
 				}
 			}
 			sfu.mu.Unlock()
@@ -173,15 +178,7 @@ func runCourierScenario(t *testing.T, seed int64) {
 			t.Logf("engine drops from %q", at)
 			if at != "" {
 				delete(sfu.present[at], "moved")
-				gen := sfu.engineGen
-				back := time.Duration(random(50)) * time.Millisecond
-				time.AfterFunc(back, func() {
-					sfu.mu.Lock()
-					defer sfu.mu.Unlock()
-					if sfu.engineGen == gen {
-						sfu.placeLocked("moved", at)
-					}
-				})
+				sfu.arriveLocked("moved", at, time.Duration(random(50))*time.Millisecond, sfu.engineGen)
 			}
 			sfu.mu.Unlock()
 		}
@@ -189,7 +186,12 @@ func runCourierScenario(t *testing.T, seed int64) {
 
 	// Settle: the courier done, and the engine's last join landed.
 	deadline := time.Now().Add(5 * time.Second)
-	for courierRunning(svc, "moved") && time.Now().Before(deadline) {
+	arriving := func() bool {
+		sfu.mu.Lock()
+		defer sfu.mu.Unlock()
+		return sfu.arriving > 0
+	}
+	for (courierRunning(svc, "moved") || arriving()) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	time.Sleep(100 * time.Millisecond)

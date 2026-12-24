@@ -1,22 +1,16 @@
 import { updateDraftReply } from "../shared/draftReply";
 import { snapshots } from "../shared/snapshots";
-import { dmPages } from "../shared/messagePages";
 import type { StateCreator } from "zustand";
-import type { DMChannelWithUser, DMDeliveryMark, DMMessage, ReactionGroup } from "../../types";
+import type { ChangePosition, DMChannelWithUser, DMDeliveryMark, DMMessage, DMPreview, ReactionGroup } from "../../types";
 import { useUIStore } from "../uiStore";
-import {
-  createTypingHandler,
-  updateMessageInRecord,
-  deleteMessageFromRecord,
-  updateReactionInRecord,
-  updateAuthorInRecord,
-  fullerCopy,
-} from "../shared/messageUtils";
+import { createTypingHandler } from "../shared/messageUtils";
+import { patchedAuthor, pinned, removed } from "../shared/rowChanges";
 import { previewOf, resolvePreview } from "../shared/dmPreview";
-import { liveMessages } from "../shared/liveMessages";
 import { sortChannelsByActivity } from "../shared/dmSort";
 import { useAuthStore } from "../authStore";
 import { useOutboxStore } from "../outboxStore";
+import { useDMPinStore } from "../dmPinStore";
+import { dmSync } from "../dmSync";
 import type { DMStore } from "../dmStore";
 
 export type DMWsSlice = {
@@ -30,11 +24,13 @@ export type DMWsSlice = {
   handleDMChannelCreate: (channel: DMChannelWithUser) => void;
   handleDMMessageCreate: (message: DMMessage) => void;
   handleDMMessageUpdate: (message: DMMessage) => void;
-  handleDMMessageDelete: (data: { id: string; dm_channel_id: string }) => void;
-  handleDMReactionUpdate: (data: { dm_message_id: string; dm_channel_id: string; reactions: ReactionGroup[] }) => void;
+  handleDMMessageDelete: (data: { id: string; dm_channel_id: string } & ChangePosition) => void;
+  /** Rows a read just brought up to date: the preview follows them, unless it names a message they do not have yet. */
+  followRows: (channelId: string, rows: DMMessage[], deleted: string[]) => void;
+  handleDMReactionUpdate: (data: { dm_message_id: string; dm_channel_id: string; reactions: ReactionGroup[] } & ChangePosition) => void;
   handleDMTypingStart: (channelId: string, username: string) => void;
-  handleDMMessagePin: (data: { dm_channel_id: string; message: DMMessage }) => void;
-  handleDMMessageUnpin: (data: { dm_channel_id: string; message_id: string }) => void;
+  handleDMMessagePin: (data: { dm_channel_id: string; message: DMMessage } & ChangePosition) => void;
+  handleDMMessageUnpin: (data: { dm_channel_id: string; message_id: string } & ChangePosition) => void;
   handleDMSettingsUpdate: (data: { dm_channel_id: string; action: string }) => void;
   handleDMChannelUpdate: (channel: Pick<DMChannelWithUser, "id" | "e2ee_enabled">) => void;
   handleDMChannelStatusChange: (data: { dm_channel_id: string; status: "accepted" | "pending"; initiated_by: string | null }) => void;
@@ -46,9 +42,42 @@ export type DMWsSlice = {
 // Even a repeated value may supersede an older list or toggle response.
 export const dmPolicyReads = snapshots<DMChannelWithUser[]>();
 
-// The inbox also gets echoes for unopened conversations with no message array.
-// Remember just the IDs seen in the preview's second, never their content.
-const previewTies = new WeakMap<NonNullable<DMChannelWithUser["last_message"]>, Set<string>>();
+/** Creation times count whole seconds: what tells the preview from the other messages of its second. */
+type PreviewTie = {
+  /** Where the log has its create. A preview from the list comes without. */
+  place?: number;
+  /** For messages without a place: the IDs already seen in that second, never their content. */
+  seen: Set<string>;
+};
+const previewTies = new WeakMap<NonNullable<DMChannelWithUser["last_message"]>, PreviewTie>();
+
+/** Whether these rows hold something newer than the preview: a later message, or a later edit of it. */
+function isOutdated(preview: DMPreview, rows: DMMessage[]) {
+  const at = rows.findIndex((m) => m.id === preview.id);
+  if (at === -1) return false;
+  if (at < rows.length - 1) return true;
+  const { edited_at: edited } = rows[at];
+  return !!edited && (!preview.edited_at || Date.parse(edited) > Date.parse(preview.edited_at));
+}
+
+/** Double tick on this account's messages the other app reported to have. */
+function ticked(mark: DMDeliveryMark, me: string | undefined) {
+  const markTime = Date.parse(mark.created_at);
+  return (rows: DMMessage[]) => {
+    const markIndex = rows.findIndex((m) => m.id === mark.message_id);
+    let changed = false;
+    const next = rows.map((m, i) => {
+      if (m.user_id !== me || m.delivered) return m;
+      // Held: everything up to it. Not held: strictly older only — a same-second message may
+      // come after the mark, and the next page says for certain.
+      const reached = markIndex !== -1 ? i <= markIndex : Date.parse(m.created_at) < markTime;
+      if (!reached) return m;
+      changed = true;
+      return { ...m, delivered: true };
+    });
+    return changed ? next : rows;
+  };
+}
 
 export const createDMWsSlice: StateCreator<
   DMStore,
@@ -59,27 +88,8 @@ export const createDMWsSlice: StateCreator<
   deliveredMarks: {},
 
   handleDMDelivered: (mark) => {
-    set((state) => {
-      const marks = { ...state.deliveredMarks, [mark.dm_channel_id]: mark };
-      const held = state.messagesByChannel[mark.dm_channel_id];
-      if (!held) return { deliveredMarks: marks };
-      const me = useAuthStore.getState().user?.id;
-      const markIndex = held.findIndex((m) => m.id === mark.message_id);
-      const markTime = Date.parse(mark.created_at);
-      let changed = false;
-      const next = held.map((m, i) => {
-        if (m.user_id !== me || m.delivered) return m;
-        // Held: everything up to it. Not held: strictly older only — a same-second message may
-        // come after the mark, and the next page says for certain.
-        const reached = markIndex !== -1 ? i <= markIndex : Date.parse(m.created_at) < markTime;
-        if (!reached) return m;
-        changed = true;
-        return { ...m, delivered: true };
-      });
-      return changed
-        ? { deliveredMarks: marks, messagesByChannel: { ...state.messagesByChannel, [mark.dm_channel_id]: next } }
-        : { deliveredMarks: marks };
-    });
+    set((state) => ({ deliveredMarks: { ...state.deliveredMarks, [mark.dm_channel_id]: mark } }));
+    dmSync.decorate(mark.dm_channel_id, ticked(mark, useAuthStore.getState().user?.id));
   },
 
   handleDMChannelCreate: (channel) => {
@@ -90,27 +100,30 @@ export const createDMWsSlice: StateCreator<
   },
 
   handleDMMessageCreate: (incoming) => {
+    // This device's own send, confirmed after the other app already reported it.
+    const mark = get().deliveredMarks[incoming.dm_channel_id];
+    const message =
+      mark?.message_id === incoming.id && incoming.user_id === useAuthStore.getState().user?.id
+        ? { ...incoming, delivered: true }
+        : incoming;
+    // The preview looks at the rows before this message is one of them.
     set((state) => {
-      // This device's own send, confirmed after the other app already reported it.
-      const mark = state.deliveredMarks[incoming.dm_channel_id];
-      const message =
-        mark?.message_id === incoming.id && incoming.user_id === useAuthStore.getState().user?.id
-          ? { ...incoming, delivered: true }
-          : incoming;
       const updatedChannels = state.channels.map((ch) => {
         if (ch.id !== message.dm_channel_id) return ch;
         if (ch.last_message_at && Date.parse(ch.last_message_at) > Date.parse(message.created_at)) return ch;
         const last = ch.last_message;
         const tied = last && ch.last_message_at && Date.parse(ch.last_message_at) === Date.parse(message.created_at);
-        const seen = last && tied ? previewTies.get(last) ?? new Set([last.id]) : new Set<string>();
-        if (tied && last.id !== message.id && (seen.has(message.id) ||
+        const { place, seen }: PreviewTie = last && tied
+          ? previewTies.get(last) ?? { seen: new Set([last.id]) } : { seen: new Set() };
+        const isEarlier = place !== undefined && message.change_seq !== undefined && message.change_seq < place;
+        if (tied && last.id !== message.id && (isEarlier || seen.has(message.id) ||
           state.messagesByChannel[ch.id]?.some((m) => m.id === message.id))) return ch;
         // REST confirmation and WS echo can arrive in either order. A placeholder
         // or a late original must not overwrite an already decoded or edited copy.
         const preview = previewOf(message);
         if (last?.id === message.id && (last.edited_at ||
             (preview.kind === "encrypted" && last.kind !== "encrypted"))) return ch;
-        previewTies.set(preview, seen.add(message.id));
+        previewTies.set(preview, { place: message.change_seq, seen: seen.add(message.id) });
         return { ...ch, last_message_at: message.created_at, last_message: preview };
       });
       const sortedChannels = sortChannelsByActivity(updatedChannels);
@@ -122,39 +135,9 @@ export const createDMWsSlice: StateCreator<
         );
       }
 
-      dmPages.create(message.dm_channel_id, message);
-      const channelMessages = state.messagesByChannel[message.dm_channel_id];
-      if (!channelMessages) {
-        // The first page is still in flight. Keep the incoming message in socket order
-        // without marking an unopened conversation as already loaded.
-        return { channels: sortedChannels, typingUsers };
-      }
-
-      // The send response and the echo both land here, whichever comes first; the held copy
-      // gives way only to a fuller one (see fullerCopy).
-      const heldIndex = channelMessages.findIndex((m) => m.id === message.id);
-      if (heldIndex !== -1) {
-        const fuller = fullerCopy(channelMessages[heldIndex], message);
-        if (!fuller) return { channels: sortedChannels, typingUsers };
-        const next = [...channelMessages];
-        next[heldIndex] = { ...fuller, delivered: fuller.delivered || channelMessages[heldIndex].delivered };
-        return {
-          channels: sortedChannels,
-          messagesByChannel: { ...state.messagesByChannel, [message.dm_channel_id]: next },
-          typingUsers,
-        };
-      }
-
-      liveMessages.add(message);
-      return {
-        channels: sortedChannels,
-        messagesByChannel: {
-          ...state.messagesByChannel,
-          [message.dm_channel_id]: [...channelMessages, message],
-        },
-        typingUsers,
-      };
+      return { channels: sortedChannels, typingUsers };
     });
+    dmSync.created(message.dm_channel_id, message);
 
     // Only the author's nonce: nobody else can confirm this device's outbox.
     if (incoming.client_nonce && incoming.user_id === useAuthStore.getState().user?.id) {
@@ -163,7 +146,6 @@ export const createDMWsSlice: StateCreator<
   },
 
   handleDMMessageUpdate: (message) => {
-    dmPages.edit(message.dm_channel_id, message);
     updateDraftReply("dm", message.dm_channel_id, message.id, message);
     set((state) => ({
       channels: state.channels.map((ch) => {
@@ -171,79 +153,63 @@ export const createDMWsSlice: StateCreator<
         const last = resolvePreview(ch, state.messagesByChannel[ch.id]?.at(-1));
         if (last?.id !== message.id) return ch;
         const preview = previewOf(message);
-        const ties = ch.last_message && previewTies.get(ch.last_message);
-        if (ties) previewTies.set(preview, ties);
+        const tie = ch.last_message && previewTies.get(ch.last_message);
+        if (tie) previewTies.set(preview, tie);
         return { ...ch, last_message: preview };
       }),
-      messagesByChannel: updateMessageInRecord(state.messagesByChannel, message.dm_channel_id, message),
     }));
+    dmSync.edited(message.dm_channel_id, message);
   },
 
   handleDMMessageDelete: (data) => {
-    dmPages.remove(data.dm_channel_id, data.id);
     updateDraftReply("dm", data.dm_channel_id, data.id, null);
     const channelId = data.dm_channel_id;
     const state = get();
     const channel = state.channels.find((ch) => ch.id === channelId);
     const held = state.messagesByChannel[channelId];
     const last = channel && resolvePreview(channel, held?.at(-1));
-    const messagesByChannel = deleteMessageFromRecord(state.messagesByChannel, channelId, data.id);
-    if (!last || last.id !== data.id) {
-      set({ messagesByChannel });
-      return;
+    const wasLast = last?.id === data.id;
+    const previous = wasLast && held?.at(-1)?.id === data.id ? removed<DMMessage>(data.id)(held).at(-1) : undefined;
+    if (wasLast) {
+      set({
+        channels: sortChannelsByActivity(state.channels.map((ch) => ch.id === channelId
+          ? { ...ch, last_message: previous && previewOf(previous), last_message_at: previous?.created_at ?? null }
+          : ch)),
+      });
     }
-    const previous = held?.at(-1)?.id === data.id ? messagesByChannel[channelId]?.at(-1) : undefined;
+    dmSync.removed(channelId, data.id, data);
+    // An unopened conversation has no local predecessor. Refresh the list, never its history.
+    if (wasLast && !previous) void get().fetchChannels();
+  },
+
+  followRows: (channelId, rows, deleted) => {
+    const { channels } = get();
+    const channel = channels.find((ch) => ch.id === channelId);
+    if (!channel) return;
+    const last = channel.last_message;
+    const newest = rows.at(-1);
+    if (last ? !deleted.includes(last.id) && !isOutdated(last, rows) : !newest) return;
     set({
-      messagesByChannel,
-      channels: sortChannelsByActivity(state.channels.map((ch) => ch.id === channelId
-        ? { ...ch, last_message: previous && previewOf(previous), last_message_at: previous?.created_at ?? null }
+      channels: sortChannelsByActivity(channels.map((ch) => ch === channel
+        ? { ...ch, last_message: newest && previewOf(newest), last_message_at: newest?.created_at ?? null }
         : ch)),
     });
-    // An unopened conversation has no local predecessor. Refresh the list, never its history.
-    if (!previous) void get().fetchChannels();
   },
 
   handleDMReactionUpdate: (data) => {
-    dmPages.react(data.dm_channel_id, data.dm_message_id, data.reactions);
-    set((state) => ({
-      messagesByChannel: updateReactionInRecord(
-        state.messagesByChannel, data.dm_channel_id, data.dm_message_id, data.reactions
-      ),
-    }));
+    dmSync.reacted(data.dm_channel_id, data.dm_message_id, data.reactions, data);
   },
 
   handleDMTypingStart: createTypingHandler(set),
 
   handleDMMessagePin: (data) => {
-    set((state) => {
-      const channelMessages = state.messagesByChannel[data.dm_channel_id];
-      if (!channelMessages) return state;
-
-      return {
-        messagesByChannel: {
-          ...state.messagesByChannel,
-          [data.dm_channel_id]: channelMessages.map((m) =>
-            m.id === data.message.id ? { ...m, is_pinned: true } : m
-          ),
-        },
-      };
-    });
+    useDMPinStore.getState().addPin(data.dm_channel_id, data.message);
+    dmSync.changed(data.dm_channel_id, data, pinned(data.message.id, true));
   },
 
   handleDMMessageUnpin: (data) => {
-    set((state) => {
-      const channelMessages = state.messagesByChannel[data.dm_channel_id];
-      if (!channelMessages) return state;
-
-      return {
-        messagesByChannel: {
-          ...state.messagesByChannel,
-          [data.dm_channel_id]: channelMessages.map((m) =>
-            m.id === data.message_id ? { ...m, is_pinned: false } : m
-          ),
-        },
-      };
-    });
+    useDMPinStore.getState().dropPins(data.dm_channel_id, [data.message_id]);
+    dmSync.changed(data.dm_channel_id, data, pinned(data.message_id, false));
   },
 
   handleDMSettingsUpdate: (data) => {
@@ -335,21 +301,12 @@ export const createDMWsSlice: StateCreator<
   },
 
   handleDMAuthorUpdate: (userId, patch) => {
-    set((state) => {
-      const { updated, changed: messagesChanged } = updateAuthorInRecord(
-        state.messagesByChannel, userId, patch
-      );
-
-      let channelsChanged = false;
-      const updatedChannels = state.channels.map((ch) => {
-        if (ch.other_user?.id !== userId) return ch;
-        channelsChanged = true;
-        return { ...ch, other_user: { ...ch.other_user, ...patch } };
-      });
-
-      return (messagesChanged || channelsChanged)
-        ? { messagesByChannel: updated, channels: updatedChannels }
-        : state;
-    });
+    dmSync.decorate(null, patchedAuthor(userId, patch));
+    set((state) => state.channels.some((ch) => ch.other_user?.id === userId)
+      ? {
+          channels: state.channels.map((ch) =>
+            ch.other_user?.id === userId ? { ...ch, other_user: { ...ch.other_user, ...patch } } : ch),
+        }
+      : state);
   },
 });

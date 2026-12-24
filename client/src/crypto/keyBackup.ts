@@ -11,6 +11,7 @@
 
 import * as keyStorage from "./keyStorage";
 import { toBase64, fromBase64 } from "./signalProtocol";
+import type { KeyMaterial } from "./types";
 
 // ──────────────────────────────────
 // Constants
@@ -52,6 +53,7 @@ type BackupContents = {
     signature: string;
     createdAt: number;
   }>;
+  /** Not restored (a new device opens its own), but older clients require the field. */
   sessions: Array<{
     userId: string;
     deviceId: string;
@@ -95,6 +97,7 @@ type BackupContents = {
     timestamp: number;
     envelopeHash?: string;
     senderId?: string;
+    editedAt?: string;
     /** Attachment keys; absent in backups made before they were kept. */
     fileKeys?: import("./fileEncryption").EncryptedFileMeta[];
   }>;
@@ -151,55 +154,44 @@ export async function createBackup(recoveryPassword: string): Promise<{
 // Backup Restoration
 // ──────────────────────────────────
 
-/** Restore E2EE keys from backup using recovery password. Returns false if wrong password. */
-export async function restoreFromBackup(
+/**
+ * Decrypts a backup with the recovery password. Returns null if the password is wrong. Writes
+ * nothing: deviceManager.adoptRestoredKeys puts the result on this device.
+ */
+export async function openBackup(
   backup: {
     encryptedData: string;
     nonce: string;
     salt: string;
   },
   recoveryPassword: string
-): Promise<boolean> {
+): Promise<KeyMaterial | null> {
+  const derivedKey = await deriveKeyFromPassword(recoveryPassword, fromBase64(backup.salt));
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    derivedKey as BufferSource,
+    "AES-GCM",
+    false,
+    ["decrypt"]
+  );
+
+  let decrypted: ArrayBuffer;
   try {
-    // 1. Derive key via PBKDF2
-    const salt = fromBase64(backup.salt);
-    const derivedKey = await deriveKeyFromPassword(recoveryPassword, salt);
-
-    // 2. Decrypt with AES-256-GCM
-    const nonce = fromBase64(backup.nonce);
-    const encryptedData = fromBase64(backup.encryptedData);
-
-    const cryptoKey = await crypto.subtle.importKey(
-      "raw",
-      derivedKey as BufferSource,
-      "AES-GCM",
-      false,
-      ["decrypt"]
-    );
-
-    const decrypted = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: nonce as BufferSource },
+    decrypted = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: fromBase64(backup.nonce) as BufferSource },
       cryptoKey,
-      encryptedData as BufferSource
+      fromBase64(backup.encryptedData) as BufferSource
     );
-
-    // 3. JSON parse
-    const contents: BackupContents = JSON.parse(
-      new TextDecoder().decode(decrypted)
-    );
-
-    // 4. Import to IndexedDB
-    await importBackupContents(contents);
-
-    return true;
   } catch {
-    // Decrypt failed — wrong password or corrupted data
-    return false;
+    // GCM is authenticated: wrong password or a damaged payload
+    return null;
   }
+
+  return toKeyMaterial(JSON.parse(new TextDecoder().decode(decrypted)) as BackupContents);
 }
 
 // ──────────────────────────────────
-// Internal: Collect & Import
+// Internal: Collect & Decode
 // ──────────────────────────────────
 
 /** Collect all E2EE data from IndexedDB. */
@@ -282,85 +274,42 @@ async function collectBackupContents(): Promise<BackupContents> {
       fileKeys: m.fileKeys,
       envelopeHash: m.envelopeHash,
       senderId: m.senderId,
+      editedAt: m.editedAt,
     })),
   };
 }
 
-/** Import backup contents into IndexedDB. */
-async function importBackupContents(contents: BackupContents): Promise<void> {
-  // Preserve existing message cache — previously decrypted messages must remain
-  // readable since ratchet state may have changed after restore
-  const existingCache = await keyStorage.getAllCachedMessages();
-
-  // Clear crypto keys (including messageCache — will be re-written below)
-  await keyStorage.clearAllE2EEData();
-
-  // Identity key pair
-  await keyStorage.saveIdentityKeyPair({
-    publicKey: fromBase64(contents.identity.publicKey),
-    privateKey: fromBase64(contents.identity.privateKey),
-  });
-
-  // Signing key pair
-  await keyStorage.saveSigningKeyPair({
-    publicKey: fromBase64(contents.signing.publicKey),
-    privateKey: fromBase64(contents.signing.privateKey),
-  });
-
-  // Registration data
-  await keyStorage.saveRegistrationData({
-    registrationId: contents.registration.registrationId,
-    deviceId: contents.registration.deviceId,
-    userId: contents.registration.userId,
-    createdAt: Date.now(),
-  });
-
-  // Write deviceId to metadata store — getLocalDeviceId() reads from here.
-  // Without this, localDeviceId stays null after restore → device management breaks.
-  await keyStorage.setMetadata("deviceId", contents.registration.deviceId);
-
-  // Restore nextPrekeyId to prevent new prekeys from overwriting old private keys
-  if (contents.nextPrekeyId) {
-    await keyStorage.setMetadata("nextPrekeyId", contents.nextPrekeyId);
-  }
-
-  // Signed prekeys
-  for (const spk of contents.signedPreKeys) {
-    await keyStorage.saveSignedPreKey({
+/** Decode backup contents. The registration still names the device that made the backup. */
+function toKeyMaterial(contents: BackupContents): KeyMaterial {
+  return {
+    identity: {
+      publicKey: fromBase64(contents.identity.publicKey),
+      privateKey: fromBase64(contents.identity.privateKey),
+    },
+    signing: {
+      publicKey: fromBase64(contents.signing.publicKey),
+      privateKey: fromBase64(contents.signing.privateKey),
+    },
+    registration: {
+      registrationId: contents.registration.registrationId,
+      deviceId: contents.registration.deviceId,
+      userId: contents.registration.userId,
+      createdAt: Date.now(),
+    },
+    signedPreKeys: contents.signedPreKeys.map((spk) => ({
       id: spk.id,
       publicKey: fromBase64(spk.publicKey),
       privateKey: fromBase64(spk.privateKey),
       signature: fromBase64(spk.signature),
       createdAt: spk.createdAt,
-    });
-  }
-
-  // One-time prekeys — critical for X3DH
-  if (contents.preKeys && contents.preKeys.length > 0) {
-    await keyStorage.savePreKeys(
-      contents.preKeys.map((pk) => ({
-        id: pk.id,
-        publicKey: fromBase64(pk.publicKey),
-        privateKey: fromBase64(pk.privateKey),
-      }))
-    );
-  }
-
-  // Sessions
-  for (const s of contents.sessions) {
-    const state = deserializeSessionState(JSON.parse(s.state));
-    await keyStorage.saveSession({
-      userId: s.userId,
-      deviceId: s.deviceId,
-      state,
-      createdAt: s.createdAt,
-      updatedAt: s.updatedAt,
-    });
-  }
-
-  // Sender keys
-  for (const sk of contents.senderKeys) {
-    await keyStorage.saveSenderKey({
+    })),
+    // Critical for X3DH; absent in the oldest backups
+    preKeys: (contents.preKeys ?? []).map((pk) => ({
+      id: pk.id,
+      publicKey: fromBase64(pk.publicKey),
+      privateKey: fromBase64(pk.privateKey),
+    })),
+    senderKeys: contents.senderKeys.map((sk) => ({
       channelId: sk.channelId,
       senderUserId: sk.senderUserId,
       senderDeviceId: sk.senderDeviceId,
@@ -370,44 +319,27 @@ async function importBackupContents(contents: BackupContents): Promise<void> {
       publicSigningKey: fromBase64(sk.publicSigningKey),
       iteration: sk.iteration,
       createdAt: sk.createdAt,
-    });
-  }
-
-  // Trusted identities
-  for (const ti of contents.trustedIdentities) {
-    await keyStorage.saveTrustedIdentity({
+    })),
+    trustedIdentities: contents.trustedIdentities.map((ti) => ({
       userId: ti.userId,
       deviceId: ti.deviceId,
       identityKey: fromBase64(ti.identityKey),
       firstSeen: ti.firstSeen,
       verified: ti.verified,
-    });
-  }
-
-  // Merge existing cache + backup cache (existing takes priority)
-  const existingIds = new Set(existingCache.map((m) => m.messageId));
-  const mergedCache = [...existingCache];
-
-  if (contents.messageCache) {
-    for (const m of contents.messageCache) {
-      if (!existingIds.has(m.messageId)) {
-        mergedCache.push({
-          messageId: m.messageId,
-          channelId: m.channelId,
-          dmChannelId: m.dmChannelId,
-          content: m.content,
-          timestamp: m.timestamp,
-          fileKeys: m.fileKeys,
-          envelopeHash: m.envelopeHash,
-          senderId: m.senderId,
-        });
-      }
-    }
-  }
-
-  if (mergedCache.length > 0) {
-    await keyStorage.cacheDecryptedMessages(mergedCache);
-  }
+    })),
+    messages: (contents.messageCache ?? []).map((m) => ({
+      messageId: m.messageId,
+      channelId: m.channelId,
+      dmChannelId: m.dmChannelId,
+      content: m.content,
+      timestamp: m.timestamp,
+      fileKeys: m.fileKeys,
+      envelopeHash: m.envelopeHash,
+      senderId: m.senderId,
+      editedAt: m.editedAt,
+    })),
+    nextPrekeyId: contents.nextPrekeyId,
+  };
 }
 
 // ──────────────────────────────────
@@ -429,25 +361,6 @@ function serializeSessionState(state: any): any {
     return result;
   }
   return state;
-}
-
-/** Deserialize base64 back to Uint8Array in SessionState. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function deserializeSessionState(data: any): any {
-  if (data === null || data === undefined) return data;
-  if (typeof data === "object" && "__b64" in data) {
-    return fromBase64(data.__b64);
-  }
-  if (Array.isArray(data)) return data.map(deserializeSessionState);
-  if (typeof data === "object") {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const result: Record<string, any> = {};
-    for (const [key, value] of Object.entries(data)) {
-      result[key] = deserializeSessionState(value);
-    }
-    return result;
-  }
-  return data;
 }
 
 // ──────────────────────────────────

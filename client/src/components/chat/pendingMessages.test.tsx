@@ -92,6 +92,29 @@ describe("MessageList while loading", () => {
   });
 });
 
+describe("MessageList when its history could not be read", () => {
+  const storedMsg = { id: "m1", user_id: "bob", content: "held", created_at: "2026-10-21T09:00:00Z", author: { id: "bob" } } as ChatMessage;
+
+  it.each([
+    { held: [] as ChatMessage[], says: "messagesLoadFailed" },
+    { held: [storedMsg], says: "messagesMayBeMissing" },
+  ])("should say $says and read again when asked", ({ held, says }) => {
+    const value = { ...contextValue(held), loadFailed: true };
+    render(
+      <ChatContext.Provider value={value}>
+        <MessageList />
+      </ChatContext.Provider>
+    );
+    expect(screen.getByText(says)).toBeTruthy();
+    expect(screen.queryByText("welcomeChannel")).toBeNull();
+    expect(screen.queryAllByTestId("row")).toHaveLength(held.length);
+
+    vi.mocked(value.fetchMessages!).mockClear(); // contextValue always sets it
+    fireEvent.click(screen.getByRole("button", { name: "common:errorRetry" }));
+    expect(value.fetchMessages).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("MessageList auto-scroll", () => {
   // jsdom lays nothing out: give the scroller a height that grows with its rows (100px each), and
   // a scrollTop that sticks, so "scrolled to the bottom" can be measured.

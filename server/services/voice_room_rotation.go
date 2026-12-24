@@ -66,7 +66,7 @@ func (s *voiceService) removeUnentitledParticipants(participants []roomParticipa
 			continue
 		}
 		// A slow handoff must not delay unrelated participants or channels.
-		if dmConflict && s.dmDeparturePending(p.userID, p.channelID) {
+		if dmConflict && s.removalUnderWay(p.userID, p.channelID) {
 			continue
 		}
 		in, ok := byChannel[p.channelID]
@@ -116,7 +116,7 @@ func (s *voiceService) confirmIntruders(ctx context.Context, serverID, channelID
 	var confirmed []string
 	for _, id := range ids {
 		user, _ := SplitParticipantIdentity(id)
-		if listing.participantInfo(id) == nil || s.dmDeparturePending(user, channelID) {
+		if listing.participantInfo(id) == nil || s.removalUnderWay(user, channelID) {
 			continue
 		}
 		if !s.mayBeInRoom(serverID, user, channelID, listing.movedIn[user]) {

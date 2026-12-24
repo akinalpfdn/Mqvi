@@ -244,24 +244,20 @@ function ServerList({
       ...(canInvite
         ? [{ label: tServers("inviteFriends"), onClick: () => onInviteServer(serverId, serverName) }]
         : []),
-      ...(isOwner && activeServerId === serverId && target.e2ee_enabled !== undefined
+      // Off only: message encryption cannot be turned on until its replacement ships.
+      ...(isOwner && activeServerId === serverId && target.e2ee_enabled
         ? [{
-            label: target.e2ee_enabled ? tE2EE("disableE2EE") : tE2EE("enableE2EE"),
+            label: tE2EE("disableE2EE"),
             onClick: async () => {
-              const newState = !target.e2ee_enabled;
               const confirmed = await confirmDialog({
-                title: newState ? tE2EE("enableE2EE") : tE2EE("disableE2EE"),
-                message: newState ? tE2EE("enableE2EEConfirmServer") : tE2EE("disableE2EEConfirmServer"),
-                confirmLabel: newState ? tE2EE("enableE2EE") : tE2EE("disableE2EE"),
-                danger: !newState,
+                title: tE2EE("disableE2EE"),
+                message: tE2EE("disableE2EEConfirmServer"),
+                confirmLabel: tE2EE("disableE2EE"),
+                danger: true,
               });
               if (!confirmed) return;
-              const ok = await toggleServerE2EE(serverId, newState);
-              if (ok) {
-                addToast("success", newState ? tE2EE("e2eeEnabled") : tE2EE("e2eeDisabled"));
-              } else {
-                addToast("error", tE2EE("e2eeToggleFailed"));
-              }
+              const ok = await toggleServerE2EE(serverId, false);
+              addToast(ok ? "success" : "error", tE2EE(ok ? "e2eeDisabled" : "e2eeToggleFailed"));
             },
           }]
         : []),

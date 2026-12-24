@@ -138,11 +138,11 @@ func TestMessageEgress_RoutesAttachmentsThroughTheSigner(t *testing.T) {
 		},
 		&testutil.MockChannelRepo{}, &testutil.MockUserRepo{},
 		&testutil.MockMentionRepo{}, &testutil.MockRoleMentionRepo{},
-		&testutil.MockRoleRepo{}, &testutil.MockReactionRepo{}, &testutil.MockReadStateRepo{},
+		&testutil.MockRoleRepo{}, &testutil.MockReactionRepo{},
 		&testutil.MockBroadcastAndOnline{},
 		&testutil.MockChannelPermResolver{
 			ResolveChannelPermissionsFn: func(_ context.Context, _, _ string) (models.Permission, error) {
-				return models.PermReadMessages, nil
+				return models.PermViewChannel | models.PermReadMessages, nil
 			},
 		},
 		markingSigner{}, &testutil.MockFileDeleter{}, &testutil.MockStorageService{},

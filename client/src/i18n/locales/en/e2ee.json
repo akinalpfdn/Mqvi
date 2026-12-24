@@ -1,6 +1,6 @@
 {
   "title": "Encryption",
-  "description": "End-to-end encryption protects your messages so that only you and the recipient can read them.",
+  "description": "New messages are not end-to-end encrypted. The keys on this device open the encrypted messages sent before.",
 
   "setupTitle": "Set Up Encryption",
   "setupDescription": "This device needs to be set up for end-to-end encryption. You can generate new keys or restore from a recovery password.",
@@ -17,12 +17,10 @@
   "recoveryPasswordConfirmPlaceholder": "Confirm recovery password",
   "recoveryPasswordSet": "Recovery password set successfully",
   "recoveryPasswordMismatch": "Passwords do not match",
-  "recoveryPasswordRequired": "Recovery password is required",
   "recoveryPasswordSaved": "Recovery password backup saved",
   "recoveryPasswordSaveError": "Failed to save recovery password",
   "recoveryPasswordNotSet": "Not set",
   "setRecoveryPassword": "Set Recovery Password",
-  "changeRecoveryPassword": "Change Recovery Password",
 
   "restoreTitle": "Restore Encryption Keys",
   "restoreDescription": "Enter your recovery password to restore your encryption keys from backup.",
@@ -31,6 +29,7 @@
   "restoreSuccess": "Keys restored successfully",
   "restoreInvalidPassword": "Invalid recovery password. Please try again.",
   "restoreNoBackup": "No backup found on server",
+  "restoreFailed": "Could not restore your keys. Check your connection and try again.",
 
   "devicesTitle": "Your Devices",
   "devicesDescription": "Manage devices that have access to your encryption keys.",
@@ -59,27 +58,19 @@
 
   "voiceE2eeEnabled": "Voice calls are end-to-end encrypted",
   "voiceE2eeError": "Voice encryption error",
-  "encryptionActive": "Encryption is active",
-  "encryptionNotSetup": "Encryption not set up",
   "fingerprintLabel": "Your key fingerprint",
   "fingerprintCopied": "Fingerprint copied to clipboard",
   "fingerprintCopyFailed": "Failed to copy fingerprint",
   "removeDeviceSuccess": "Device removed successfully",
   "removeDeviceError": "Failed to remove device",
-  "noRecoveryWarning": "No recovery password set. If you lose access to all devices, you will not be able to recover your encryption keys.",
-  "setupRequired": "Set up encryption to start sending encrypted messages.",
   "setupBackToChoice": "Back",
   "recipientNoKeys": "This user hasn't set up encryption yet. They need to log in first.",
 
-  "enableE2EE": "Enable End-to-End Encryption",
   "disableE2EE": "Disable End-to-End Encryption",
-  "e2eeEnabled": "End-to-end encryption enabled",
   "e2eeDisabled": "End-to-end encryption disabled",
   "e2eeToggleFailed": "Failed to change encryption setting",
 
-  "enableE2EEConfirmDM": "Messages will be encrypted end-to-end. Only you and the other person will be able to read them. Both users need to have encryption keys set up for this to work.",
   "disableE2EEConfirmDM": "New messages will no longer be encrypted. Previously encrypted messages will remain encrypted but new messages will be sent as plain text.",
-  "enableE2EEConfirmServer": "All new messages in this server will be encrypted end-to-end. Only members with encryption keys set up will be able to read them. Members without keys will see encrypted messages they cannot decrypt.",
   "disableE2EEConfirmServer": "New messages will no longer be encrypted. Previously encrypted messages will remain encrypted but new messages will be sent as plain text. This affects all channels in this server.",
 
   "mandatoryRecoveryDescription": "Your encryption keys have been generated. Set a recovery password to protect them. If you lose access to all your devices, this password will be the only way to recover your encrypted messages.",

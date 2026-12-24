@@ -54,7 +54,6 @@ type courierRoom struct {
 	keys       map[string]string // its passphrases by room name, as the engine holds them
 	sentSeq    uint64            // the latest move handed over over it
 	sentAt     time.Time
-	silenced   bool // the user's speaking right in it was taken
 	shareGone  bool // the desktop share the move ended was taken out of it
 }
 
@@ -68,10 +67,8 @@ type moveCourier struct {
 	rooms          []*courierRoom  // where the engine may be, the target excluded
 	targetRoom     *courierRoom    // the target as a room: instance and keys once a hand-over minted its token
 	deadline       time.Time
-	lastMint       time.Time // a target token minted after this is a join of the user's own
 	ownJoinChannel string
 	ownJoinAt      time.Time // the user's latest voice token request while this courier ran (GenerateToken)
-	leftVoiceAt    time.Time // the user's voice state was last removed (kick, leave) while this courier ran
 }
 
 // courierMove is what MoveUser captured under mu for the courier.
@@ -157,8 +154,6 @@ type courierPlan struct {
 	place       callPlace
 	callChannel string // where the call is now ("" out of voice)
 	expired     bool
-	lastMint    time.Time
-	leftVoiceAt time.Time
 	ownJoin     bool // a join of the user's own is under way (see the table)
 }
 
@@ -167,10 +162,9 @@ func (s *voiceService) courierPlanFor(c *moveCourier) courierPlan {
 	defer s.mu.RUnlock()
 	p := courierPlan{
 		userID: c.userID, username: c.username, displayName: c.displayName,
-		seq: c.seq, target: c.target, expired: time.Now().After(c.deadline), lastMint: c.lastMint,
-		targetRoom:  courierRoom{serverID: c.target.ServerID, channelID: c.target.ID},
-		ownJoin:     c.ownJoinUnderWay(),
-		leftVoiceAt: c.leftVoiceAt,
+		seq: c.seq, target: c.target, expired: time.Now().After(c.deadline),
+		targetRoom: courierRoom{serverID: c.target.ServerID, channelID: c.target.ID},
+		ownJoin:    c.ownJoinUnderWay(),
 	}
 	if c.targetRoom != nil {
 		p.targetRoom = *c.targetRoom
@@ -259,10 +253,8 @@ func (s *voiceService) courierStep(c *moveCourier) bool {
 		return !s.endCourier(c, p.seq)
 	case callOutOfVoice:
 		for _, r := range append([]courierRoom{p.targetRoom}, p.rooms...) {
-			if !s.rejoining(r.channelID, p) {
-				s.courierRemove(ctx, r, p.userID)
-				s.courierRemove(ctx, r, p.userID+"_ss")
-			}
+			s.courierRemove(ctx, r, p.userID)
+			s.courierRemove(ctx, r, p.userID+"_ss")
 		}
 		return !(p.expired && s.endCourier(c, p.seq))
 	}
@@ -273,7 +265,7 @@ func (s *voiceService) courierStep(c *moveCourier) bool {
 	}
 	s.takeEndedSharesOut(ctx, c, p)
 
-	if _, _, here := s.courierFind(ctx, p.targetRoom, p.userID); here {
+	if at, here := s.courierFind(ctx, p.targetRoom, p.userID); here {
 		for _, r := range p.rooms {
 			// Both rooms can be occupied while the page is switching back.
 			// The target lookup may also have spanned a newer move.
@@ -285,7 +277,7 @@ func (s *voiceService) courierStep(c *moveCourier) bool {
 			}
 			s.courierRemove(ctx, r, p.userID)
 		}
-		if p.targetRoom.silenced {
+		if !at.maySpeak {
 			// The speaking right back, as the session gives it (the participant writer).
 			s.participants.SyncWait(ctx, p.target.ServerID, p.target.ID, p.userID)
 		}
@@ -299,14 +291,14 @@ func (s *voiceService) courierStep(c *moveCourier) bool {
 	}
 
 	for _, r := range p.rooms {
-		roomClient, roomName, here := s.courierFind(ctx, r, p.userID)
+		at, here := s.courierFind(ctx, r, p.userID)
 		if !here {
 			continue
 		}
 		if !s.courierMayAct(c, p) {
 			return true // found where an own join may have put it: the next tick decides on the new state
 		}
-		s.courierHandOver(ctx, c, p, r, roomClient, roomName)
+		s.courierHandOver(ctx, c, p, r, at)
 		break // one room at a time: the engine is in one
 	}
 
@@ -339,8 +331,8 @@ func (s *voiceService) courierStep(c *moveCourier) bool {
 
 // courierHandOver has the participant writer take the user's speaking right in r (they are no longer
 // listed there) and hands the latest move over it, unless it went there within the resend interval.
-func (s *voiceService) courierHandOver(ctx context.Context, c *moveCourier, p courierPlan, r courierRoom, roomClient *lksdk.RoomServiceClient, roomName string) {
-	if !r.silenced {
+func (s *voiceService) courierHandOver(ctx context.Context, c *moveCourier, p courierPlan, r courierRoom, at enginePlace) {
+	if at.maySpeak {
 		// The participant writer takes it: it reads the session as it writes, so a join of the user's own
 		// into this channel since the plan keeps the speaking right the join's token gave.
 		err := s.participants.SyncResult(ctx, participantRef{
@@ -357,22 +349,17 @@ func (s *voiceService) courierHandOver(ctx context.Context, c *moveCourier, p co
 			s.courierRemove(ctx, r, p.userID)
 			return
 		}
-		if !s.courierMayActIn(c, p, r.channelID) {
-			return // a join of the user's own began meanwhile: the next tick decides on the new state
-		}
-		s.mu.Lock()
-		if live := c.roomLocked(r.channelID); live != nil {
-			live.silenced = true
-		}
-		s.mu.Unlock()
+	}
+	if !s.courierMayActIn(c, p, r.channelID) {
+		return // a join of the user's own began meanwhile: the next tick decides on the new state
 	}
 	if r.sentSeq == p.seq && time.Since(r.sentAt) < s.courierTiming.resend {
 		return
 	}
-	targetInstance, targetKeys, err := s.handOver(ctx, roomClient, roomName, r.keys, p)
+	targetInstance, targetKeys, err := s.handOver(ctx, at.client, at.room, r.keys, p)
 	if err != nil {
-		if isLiveKitNotFound(err) {
-			return
+		if isLiveKitNotFound(err) || errors.Is(err, ErrVoiceJoinRefused) {
+			return // the engine or the call has left meanwhile: the next tick decides on the new state
 		}
 		s.logWarn(models.LogCategoryVoice, &p.userID, "move courier: hand-over not sent; removing", map[string]string{
 			"channel": r.channelID, "target_channel": p.target.ID, "error": err.Error(),
@@ -383,7 +370,6 @@ func (s *voiceService) courierHandOver(ctx context.Context, c *moveCourier, p co
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
-	c.lastMint = now
 	if live := c.roomLocked(r.channelID); live != nil {
 		live.sentSeq, live.sentAt = p.seq, now
 	}
@@ -411,46 +397,48 @@ func (s *voiceService) takeEndedSharesOut(ctx context.Context, c *moveCourier, p
 	}
 }
 
-// courierFind reports whether identity is in r, with a client for that room.
-func (s *voiceService) courierFind(ctx context.Context, r courierRoom, identity string) (*lksdk.RoomServiceClient, string, bool) {
+// enginePlace is a room the engine was found in, and whether it may speak there on the connection it has
+// now: a new connection has the right again, whatever was taken from the last one.
+type enginePlace struct {
+	client   *lksdk.RoomServiceClient
+	room     string
+	maySpeak bool
+}
+
+// courierFind reports whether identity is in r, and how.
+func (s *voiceService) courierFind(ctx context.Context, r courierRoom, identity string) (enginePlace, bool) {
 	roomClient, room, err := s.newLiveKitRoomClient(ctx, r.serverID, r.channelID, r.instanceID)
 	if err != nil {
 		if !errors.Is(err, errChannelNotBound) {
 			log.Printf("[voice] move courier: room client channel=%s: %v", r.channelID, err)
 		}
-		return nil, "", false
+		return enginePlace{}, false
 	}
-	if _, err := roomClient.GetParticipant(roomRPCContext(ctx), &livekit.RoomParticipantIdentity{Room: room.name, Identity: identity}); err != nil {
+	info, err := roomClient.GetParticipant(roomRPCContext(ctx), &livekit.RoomParticipantIdentity{Room: room.name, Identity: identity})
+	if err != nil {
 		if !isLiveKitNotFound(err) {
 			log.Printf("[voice] move courier: lookup identity=%s channel=%s: %v", identity, r.channelID, err)
 		}
-		return roomClient, room.name, false
+		return enginePlace{}, false
 	}
-	return roomClient, room.name, true
+	permission := info.GetPermission() // none reported: taken for allowed
+	return enginePlace{client: roomClient, room: room.name, maySpeak: permission == nil || permission.GetCanPublish()}, true
 }
 
-// courierRemove takes identity out of r; one already gone is not an error.
+// courierRemove takes identity out of r, unless the user belongs there by now: their call is there, or a
+// token they asked for since they left (beginRemoval). One already gone is not an error.
 func (s *voiceService) courierRemove(ctx context.Context, r courierRoom, identity string) {
 	roomClient, room, err := s.newLiveKitRoomClient(ctx, r.serverID, r.channelID, r.instanceID)
 	if err != nil {
 		return // never bound: nobody to remove
 	}
 	userID, _ := SplitParticipantIdentity(identity)
-	s.removeIdentity(ctx, roomClient, room.name, r.channelID, userID, identity, true)
-}
-
-// rejoining reports whether the user has asked for a token for this channel since the courier last
-// minted one and since they were last taken out of voice: a join of their own, left alone. A token
-// fetched before a kick is not a rejoin after it. Takes s.mu.
-func (s *voiceService) rejoining(channelID string, p courierPlan) bool {
-	since := p.lastMint
-	if p.leftVoiceAt.After(since) {
-		since = p.leftVoiceAt
+	end, ok := s.beginRemoval(userID, r.channelID)
+	if !ok {
+		return
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	pj, ok := s.pendingJoins[channelID][p.userID]
-	return ok && pj.deadline.After(since.Add(pendingJoinTTL)) // a marker's deadline is its mark time + TTL
+	defer end()
+	s.removeIdentity(ctx, roomClient, room.name, r.channelID, userID, identity, true)
 }
 
 // endCourier ends c if no move came since the tick that decided it; false otherwise (the next tick goes on).

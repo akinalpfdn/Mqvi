@@ -32,13 +32,13 @@ func TestDMInboxPreview(t *testing.T) {
 	if p := ch.LastMessage; p == nil || p.ID != last || p.UserID != "me" || p.Content != strings.Repeat("ğ", 140) || p.Kind != "text" || ch.UnreadCount != 1 {
 		t.Fatalf("tie: %+v unread=%d", p, ch.UnreadCount)
 	}
-	if err := repo.UpdateMessage(ctx, last, &models.UpdateDMMessageRequest{Content: "edited"}); err != nil {
+	if _, err := repo.UpdateMessage(ctx, last, &models.UpdateDMMessageRequest{Content: "edited"}); err != nil {
 		t.Fatal(err)
 	}
 	if p := list().LastMessage; p == nil || p.EditedAt == nil || p.Content != "edited" {
 		t.Fatalf("edit: %+v", p)
 	}
-	if err := repo.DeleteMessage(ctx, last); err != nil {
+	if _, err := repo.DeleteMessage(ctx, last); err != nil {
 		t.Fatal(err)
 	}
 	if p := list().LastMessage; p == nil || p.ID != first || p.Content != "first" {
@@ -66,9 +66,9 @@ func TestDMInboxPreviewKindsAndPrivacy(t *testing.T) {
 		}
 		return rows[0].LastMessage
 	}
-	file := send(t, repo, "friend", "")
 	mime := "audio/webm"
-	if err := repo.CreateAttachment(ctx, &models.DMAttachment{DMMessageID: file, Filename: "private.webm", FileURL: "/private", MimeType: &mime}); err != nil {
+	if err := repo.CreateMessage(ctx, &models.DMMessage{DMChannelID: "c1", UserID: "friend",
+		Attachments: []models.DMAttachment{{Filename: "private.webm", FileURL: "/private", MimeType: &mime}}}); err != nil {
 		t.Fatal(err)
 	}
 	preview("audio")

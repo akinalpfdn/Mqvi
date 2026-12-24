@@ -33,8 +33,8 @@ type PreferencesState = {
   saveCustomTheme: (custom: CustomTheme) => Promise<boolean>;
   /** Get a preference value by key */
   get: <T = unknown>(key: string) => T | undefined;
-  /** Reset store on logout */
-  reset: () => void;
+  /** Reset store on logout. Resolves once the last unsent changes were answered or given up. */
+  reset: () => Promise<void>;
 };
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -202,6 +202,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   reset: () => {
     session++;
     themeRevision++;
+    const onItsWay = writing;
     writing = undefined;
     syncingTheme = false;
     // Flush only unsent automatic changes, newest value per key, before credentials change.
@@ -212,7 +213,8 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
     const patch = Object.assign({}, ...queuedAutosaves, pendingPatch);
     queuedAutosaves.clear();
     pendingPatch = {};
-    if (Object.keys(patch).length) void sendPatch(patch);
+    const unsent = Object.keys(patch).length ? sendPatch(patch) : undefined;
     set({ data: {}, isLoaded: false });
+    return Promise.all([onItsWay, unsent]).then(() => {});
   },
 }));

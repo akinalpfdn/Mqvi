@@ -96,6 +96,10 @@ const (
 	OpDMRequestDecline      = "dm_request_decline"
 	OpDMChannelStatusChange = "dm_channel_status_change"
 
+	// OpConversationChanged says that messages of a channel or DM changed in bulk, without saying how: a client that
+	// shows it asks for the changes.
+	OpConversationChanged = "conversation_changed"
+
 	// Block operations
 	OpUserBlock   = "user_block"
 	OpUserUnblock = "user_unblock"

@@ -274,12 +274,12 @@ func TestMessageAudience_OneBatchForEveryOnlineMember(t *testing.T) {
 	svc := NewMessageService(
 		&testutil.MockMessageRepo{}, &testutil.MockAttachmentRepo{}, channels, &testutil.MockUserRepo{},
 		&testutil.MockMentionRepo{}, &testutil.MockRoleMentionRepo{},
-		&testutil.MockRoleRepo{}, &testutil.MockReactionRepo{}, &testutil.MockReadStateRepo{},
+		&testutil.MockRoleRepo{}, &testutil.MockReactionRepo{},
 		hub, perms, markingSigner{}, &testutil.MockFileDeleter{}, &testutil.MockStorageService{},
 		stubServerEncryption{},
 	)
 
-	svc.BroadcastCreate(&models.Message{ID: "m1", ChannelID: "ch1"})
+	svc.(*messageService).announce("ch1", ws.OpMessageCreate, &models.Message{ID: "m1", ChannelID: "ch1"})
 
 	if batches != 1 || !slices.Equal(got, []string{"reader"}) {
 		t.Fatalf("%d batches, sent to %v — want one batch and only the reader", batches, got)

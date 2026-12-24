@@ -74,6 +74,8 @@ type OutboxState = {
 
   add: (entry: PendingMessage) => void;
   setStatus: (nonce: string, status: PendingMessage["status"], failure: PendingFailure | null) => void;
+  /** The user agreed to send it unencrypted: the sealed request is dropped with its mode. */
+  sendAsPlaintext: (nonce: string) => void;
   setProgress: (nonce: string, progress: PendingProgress | null) => void;
   /** Drops the entry and frees its previews. A no-op for a nonce no longer here. */
   remove: (nonce: string) => void;
@@ -114,6 +116,20 @@ export const useOutboxStore = create<OutboxState>((set, get) => ({
         ...state.pendingByConversation,
         [entry.conversationId]: state.pendingByConversation[entry.conversationId].map((p) =>
           p.nonce === nonce ? { ...p, status, failure } : p
+        ),
+      },
+    }));
+  },
+
+  sendAsPlaintext: (nonce) => {
+    const entry = get().find(nonce);
+    if (!entry) return;
+    preparedByNonce.delete(nonce);
+    set((state) => ({
+      pendingByConversation: {
+        ...state.pendingByConversation,
+        [entry.conversationId]: state.pendingByConversation[entry.conversationId].map((p) =>
+          p.nonce === nonce ? { ...p, sendMode: "plaintext" } : p
         ),
       },
     }));

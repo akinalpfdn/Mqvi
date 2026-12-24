@@ -32,7 +32,6 @@ func newTestMessageService(
 	return NewMessageService(
 		msgRepo, attachRepo, chanRepo, userRepo,
 		mentionRepo, roleMentionRepo, roleRepo, reactionRepo,
-		&testutil.MockReadStateRepo{},
 		hub, permResolver,
 		&testutil.MockFileURLSigner{},
 		&testutil.MockFileDeleter{},
@@ -60,19 +59,19 @@ func TestMessageCreate(t *testing.T) {
 		{
 			name:    "should create message successfully",
 			content: "hello world",
-			perms:   models.PermSendMessages | models.PermReadMessages,
+			perms:   models.PermViewChannel | models.PermSendMessages | models.PermReadMessages,
 		},
 		{
 			name:        "should fail when content is empty",
 			content:     "",
-			perms:       models.PermSendMessages,
+			perms:       models.PermViewChannel | models.PermSendMessages,
 			wantErr:     true,
 			errSentinel: pkg.ErrBadRequest,
 		},
 		{
 			name:        "should fail when missing send permission",
 			content:     "hello",
-			perms:       models.PermReadMessages, // no SendMessages
+			perms:       models.PermViewChannel | models.PermReadMessages, // no SendMessages
 			wantErr:     true,
 			errSentinel: pkg.ErrForbidden,
 		},
@@ -109,7 +108,7 @@ func TestMessageCreate(t *testing.T) {
 			)
 
 			req := &models.CreateMessageRequest{Content: tt.content}
-			msg, _, err := svc.Create(context.Background(), "ch1", "u1", req)
+			msg, _, err := svc.Create(context.Background(), "ch1", "u1", req, nil)
 
 			if tt.wantErr {
 				if err == nil {
@@ -162,13 +161,13 @@ func TestMessageCreate_MaxLength(t *testing.T) {
 		&testutil.MockBroadcastAndOnline{},
 		&testutil.MockChannelPermResolver{
 			ResolveChannelPermissionsFn: func(_ context.Context, _, _ string) (models.Permission, error) {
-				return models.PermSendMessages, nil
+				return models.PermViewChannel | models.PermSendMessages, nil
 			},
 		},
 	)
 
 	req := &models.CreateMessageRequest{Content: string(longContent)}
-	_, _, err := svc.Create(context.Background(), "ch1", "u1", req)
+	_, _, err := svc.Create(context.Background(), "ch1", "u1", req, nil)
 	if err == nil {
 		t.Fatal("expected error for content exceeding max length")
 	}
@@ -189,7 +188,7 @@ func TestMessageGetByChannelID(t *testing.T) {
 	}{
 		{
 			name:  "should return messages with pagination",
-			perms: models.PermReadMessages,
+			perms: models.PermViewChannel | models.PermReadMessages,
 			dbMsgs: []models.Message{
 				{ID: "m3"}, {ID: "m2"}, {ID: "m1"}, // DESC order from DB
 			},
@@ -199,7 +198,7 @@ func TestMessageGetByChannelID(t *testing.T) {
 		},
 		{
 			name:  "should return all when fewer than limit",
-			perms: models.PermReadMessages,
+			perms: models.PermViewChannel | models.PermReadMessages,
 			dbMsgs: []models.Message{
 				{ID: "m1"},
 			},
@@ -209,7 +208,7 @@ func TestMessageGetByChannelID(t *testing.T) {
 		},
 		{
 			name:    "should fail without read permission",
-			perms:   models.PermSendMessages, // no ReadMessages
+			perms:   models.PermViewChannel | models.PermSendMessages, // no ReadMessages
 			wantErr: true,
 		},
 	}
@@ -428,7 +427,7 @@ func TestMessageCreate_E2EE(t *testing.T) {
 		&testutil.MockBroadcastAndOnline{},
 		&testutil.MockChannelPermResolver{
 			ResolveChannelPermissionsFn: func(_ context.Context, _, _ string) (models.Permission, error) {
-				return models.PermSendMessages, nil
+				return models.PermViewChannel | models.PermSendMessages, nil
 			},
 		},
 		// An encrypted message only belongs on a server that uses encryption.
@@ -440,7 +439,7 @@ func TestMessageCreate_E2EE(t *testing.T) {
 		Ciphertext:        &cipher,
 		SenderDeviceID:    &deviceID,
 	}
-	msg, _, err := svc.Create(context.Background(), "ch1", "u1", req)
+	msg, _, err := svc.Create(context.Background(), "ch1", "u1", req, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -501,11 +500,10 @@ func TestGetByChannelID_SignsAttachmentThumbURL(t *testing.T) {
 		&testutil.MockRoleMentionRepo{},
 		&testutil.MockRoleRepo{},
 		&testutil.MockReactionRepo{},
-		&testutil.MockReadStateRepo{},
 		&testutil.MockBroadcastAndOnline{},
 		&testutil.MockChannelPermResolver{
 			ResolveChannelPermissionsFn: func(_ context.Context, _, _ string) (models.Permission, error) {
-				return models.PermReadMessages, nil
+				return models.PermViewChannel | models.PermReadMessages, nil
 			},
 		},
 		markingSigner{},
@@ -552,11 +550,10 @@ func TestCreate_RejectsPlaintextOnEncryptedServer(t *testing.T) {
 			&testutil.MockRoleMentionRepo{},
 			&testutil.MockRoleRepo{},
 			&testutil.MockReactionRepo{},
-			&testutil.MockReadStateRepo{},
 			&testutil.MockBroadcastAndOnline{},
 			&testutil.MockChannelPermResolver{
 				ResolveChannelPermissionsFn: func(_ context.Context, _, _ string) (models.Permission, error) {
-					return models.PermSendMessages | models.PermReadMessages, nil
+					return models.PermViewChannel | models.PermSendMessages | models.PermReadMessages, nil
 				},
 			},
 			&testutil.MockFileURLSigner{},
@@ -567,14 +564,14 @@ func TestCreate_RejectsPlaintextOnEncryptedServer(t *testing.T) {
 	}
 
 	t.Run("should reject a plaintext message when the server requires encryption", func(t *testing.T) {
-		_, _, err := newSvc(true).Create(context.Background(), "ch1", "u1", &models.CreateMessageRequest{Content: "hello"})
+		_, _, err := newSvc(true).Create(context.Background(), "ch1", "u1", &models.CreateMessageRequest{Content: "hello"}, nil)
 		if !errors.Is(err, pkg.ErrBadRequest) {
 			t.Fatalf("want ErrBadRequest, got %v", err)
 		}
 	})
 
 	t.Run("should accept a plaintext message when the server does not require encryption", func(t *testing.T) {
-		if _, _, err := newSvc(false).Create(context.Background(), "ch1", "u1", &models.CreateMessageRequest{Content: "hello"}); err != nil {
+		if _, _, err := newSvc(false).Create(context.Background(), "ch1", "u1", &models.CreateMessageRequest{Content: "hello"}, nil); err != nil {
 			t.Fatalf("plaintext on an unencrypted server should be allowed: %v", err)
 		}
 	})
@@ -587,7 +584,7 @@ func TestCreate_RejectsPlaintextOnEncryptedServer(t *testing.T) {
 			EncryptionVersion: 1,
 			Ciphertext:        &cipher,
 			SenderDeviceID:    &device,
-		})
+		}, nil)
 		if !errors.Is(err, pkg.ErrBadRequest) {
 			t.Fatalf("want ErrBadRequest, got %v", err)
 		}
@@ -626,11 +623,10 @@ func TestUpdate_RejectsPlaintextOnEncryptedServer(t *testing.T) {
 			&testutil.MockRoleMentionRepo{},
 			&testutil.MockRoleRepo{},
 			&testutil.MockReactionRepo{},
-			&testutil.MockReadStateRepo{},
 			&testutil.MockBroadcastAndOnline{},
 			&testutil.MockChannelPermResolver{
 				ResolveChannelPermissionsFn: func(context.Context, string, string) (models.Permission, error) {
-					return models.PermSendMessages, nil
+					return models.PermViewChannel | models.PermSendMessages, nil
 				},
 			},
 			&testutil.MockFileURLSigner{},

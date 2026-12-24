@@ -82,9 +82,20 @@ export const APP_RESUME_EVENT = "mqvi:app-resume";
 export async function initAppLifecycle(): Promise<void> {
   if (!isCapacitor()) return;
 
-  // Foreground/background state changes
+  // Android may defer the inactive appStateChange until the WebView wakes.
+  // Use the earlier pause signal there. iOS also goes inactive for overlays
+  // without entering the background. Unknown durations must still refresh.
+  let inactiveAt: number | undefined;
+  const ios = getCapacitorPlatform() === "ios";
+  if (!ios) await App.addListener("pause", () => { inactiveAt ??= Date.now(); });
   await App.addListener("appStateChange", async ({ isActive }) => {
-    if (!isActive) return;
+    if (!isActive) {
+      if (ios) inactiveAt ??= Date.now();
+      return;
+    }
+    const resumedAt = performance.now();
+    const inactiveMs = inactiveAt === undefined ? undefined : Date.now() - inactiveAt;
+    inactiveAt = undefined;
 
     // App returned to foreground — refresh token and notify WS
     try {
@@ -93,7 +104,7 @@ export async function initAppLifecycle(): Promise<void> {
       // Token refresh may fail if server is unreachable — WS reconnect will handle it
     }
 
-    window.dispatchEvent(new CustomEvent(APP_RESUME_EVENT));
+    window.dispatchEvent(new CustomEvent(APP_RESUME_EVENT, { detail: { inactiveMs, resumedAt } }));
   });
 
   // Android hardware back button

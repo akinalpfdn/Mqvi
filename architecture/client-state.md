@@ -34,17 +34,29 @@ generic path makes it easy to change accidentally.
 ## WebSocket event handling
 
 `client/src/hooks/useWebSocket.ts` owns the socket; handlers are split by domain in `hooks/ws/`:
-`channelEventHandlers`, `dmEventHandlers`, `voiceEventHandlers`, `systemEventHandlers`,
-plus `resyncOpenTabs`.
+`channelEventHandlers`, `dmEventHandlers`, `voiceEventHandlers`, `systemEventHandlers`.
 
-**Recovery is two steps, not replay.** The server stamps a `seq` on every event but nothing consumes
-it and there is no replay buffer. On reconnect: the `ready` payload does a full state resync, then
-`resyncOpenTabs` re-fetches messages for tabs the user actually has open
-(`fix(chat): recover messages the socket missed while backgrounded`, `fix(ws): recover open tabs and
-reconnect when the network returns`).
+## Message lists
 
-`fix(client): refill every open conversation, not just the selected one` — the resync must cover all
-open tabs, not the focused one.
+`stores/shared/conversationSync.ts` is the only writer of a channel's or DM's message list; a static test
+keeps it that way. `channelSync.ts` and `dmSync.ts` hold what differs between the two, `rowChanges.ts` what one
+change does to the rows. It keeps one promise: **the list holds everything from its oldest message up to
+`position` in the server's change log.**
+
+- An event that follows the position moves it. One that does not means a change was missed: 250 ms are waited
+  for a late event, then the change feed is asked.
+- A dropped connection, a return to the app or a change of access marks held lists as behind.
+  `readOpenConversations` reads the open ones, the others are read on their next visit.
+- A log that no longer reaches back far enough, or more than one feed answer of changes, falls back to the
+  newest page.
+- What the log does not know (author names and pictures, signed file links) is read again with the newest page
+  when a conversation that was cut off, or came from the device cache, is on screen.
+- Live messages of a conversation whose history is not held are kept apart in `arrivedByChannel`. They are not
+  a history: there may be gaps.
+- A server without the log sends no positions; then the newest page is read whenever something may be missing.
+
+`stores/syncStories.test.ts` plays random stories of several devices against a model server and compares every
+device with it. `VITE_SYNC_FROM=<seed> VITE_SYNC_RUNS=<count>` picks the stories; a failure names its seed.
 
 ## Caching decisions worth knowing
 

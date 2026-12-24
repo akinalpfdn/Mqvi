@@ -70,6 +70,7 @@ beforeEach(() => {
   useAppFocusStore.setState({ isForeground: false });
   useDMStore.setState({
     messagesByChannel: {},
+    arrivedByChannel: {},
     dmUnreadCounts: { c1: 2 },
     channels: [],
     _unreadFetchGen: 0,
@@ -165,6 +166,14 @@ describe("dm_message_delete — what the badge may infer", () => {
     await handleDMEvent(deleteEvent("m1"));
 
     expect(useDMStore.getState().dmUnreadCounts.c1).toBe(2);
+  });
+
+  it("counts a message that arrived while the conversation's history was not held", async () => {
+    useDMStore.setState({ messagesByChannel: {}, arrivedByChannel: { c1: [msg("m1", THEM)] } });
+
+    await handleDMEvent(deleteEvent("m1"));
+
+    expect(useDMStore.getState().dmUnreadCounts.c1).toBe(1);
   });
 
   // Not holding the message means we cannot tell whose it was, or whether it was ever counted.

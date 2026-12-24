@@ -2,10 +2,13 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/akinalp/mqvi/models"
+	"github.com/akinalp/mqvi/pkg"
 )
 
 // ServerOnlineLister lists the online members of a server. Implemented by the WS hub.
@@ -31,17 +34,27 @@ type channelServerGetter interface {
 	GetByID(ctx context.Context, id string) (*models.Channel, error)
 }
 
+// A withheld event is only noticed by a client when the next one arrives, so a read that failed once is tried again.
+const (
+	audienceAttempts   = 3
+	audienceRetryDelay = 50 * time.Millisecond
+)
+
 // readersOf is the audience of a message event: the channel's server's online members who hold
 // ViewChannel and ReadMessages there. A channel that cannot be read withholds the event, logged —
 // guessing whom to tell is how a hidden channel's messages leak.
 func readersOf(channels channelServerGetter, online ServerOnlineLister, filter ChannelAudienceFilter, channelID string) []string {
 	ctx := context.Background()
-	channel, err := channels.GetByID(ctx, channelID)
-	if err != nil || channel == nil {
-		log.Printf("[ws] audience for channel=%s: channel not read: %v (event withheld)", channelID, err)
-		return nil
-	}
-	return channelAudience(ctx, online, filter, channel.ServerID, channelID, models.PermViewChannel|models.PermReadMessages)
+	return retriedAudience(ctx, channelID, func() ([]string, error) {
+		channel, err := channels.GetByID(ctx, channelID)
+		if err != nil {
+			return nil, fmt.Errorf("channel not read: %w", err)
+		}
+		if channel == nil {
+			return nil, fmt.Errorf("channel not read: %w", pkg.ErrNotFound)
+		}
+		return channelAudienceOrErr(ctx, online, filter, channel.ServerID, channelID, models.PermViewChannel|models.PermReadMessages)
+	})
 }
 
 // channelAudience returns the server's online members whose effective permissions in channelID
@@ -55,12 +68,25 @@ func channelAudience(
 	serverID, channelID string,
 	required models.Permission,
 ) []string {
-	audience, err := channelAudienceOrErr(ctx, online, filter, serverID, channelID, required)
-	if err != nil {
-		log.Printf("[ws] audience for channel=%s: %v (event withheld)", channelID, err)
-		return nil
+	return retriedAudience(ctx, channelID, func() ([]string, error) {
+		return channelAudienceOrErr(ctx, online, filter, serverID, channelID, required)
+	})
+}
+
+// retriedAudience runs an audience read until it succeeds, at most audienceAttempts times; then nobody is told and the
+// loss is logged. A deleted channel has no audience and is not asked for again.
+func retriedAudience(ctx context.Context, channelID string, read func() ([]string, error)) []string {
+	for attempt := 1; ; attempt++ {
+		audience, err := read()
+		if err == nil {
+			return audience
+		}
+		if attempt == audienceAttempts || ctx.Err() != nil || errors.Is(err, pkg.ErrNotFound) {
+			log.Printf("[ws] audience for channel=%s: %v (event withheld)", channelID, err)
+			return nil
+		}
+		time.Sleep(audienceRetryDelay)
 	}
-	return audience
 }
 
 // channelAudienceOrErr is channelAudience for a caller whose safe answer to a failed read is not

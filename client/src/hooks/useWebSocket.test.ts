@@ -177,6 +177,17 @@ afterEach(() => {
 });
 
 describe("useWebSocket connection status", () => {
+  it("should tell whether the current socket is open", async () => {
+    const { result } = renderHook(() => useWebSocket());
+    expect(result.current.isSocketOpen()).toBe(false);
+    await advance(0);
+    expect(result.current.isSocketOpen()).toBe(false);
+    act(() => latest().accept());
+    expect(result.current.isSocketOpen()).toBe(true);
+    act(() => latest().drop());
+    expect(result.current.isSocketOpen()).toBe(false);
+  });
+
   it("should report connecting when the socket drops and a retry is pending", async () => {
     const { result } = await connect();
     expect(result.current.connectionStatus).toBe("connected");

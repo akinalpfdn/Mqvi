@@ -3,7 +3,7 @@ import { getGroupDM, type GroupDM } from "../api/groupDM";
 import { groupHistory, sendGroupMessage, updateGroupMessage, type GroupTarget, type GroupHistory, type GroupAction } from "../api/groupChat";
 import type { UploadOptions } from "../api/client";
 import { randomId } from "../utils/randomId";
-import type { OlderPageResult } from "./shared/messagePages";
+import type { OlderPageResult } from "./shared/conversationSync";
 import { joined, mergeGroupChange, useGroupDMStore, type GroupChange } from "./groupDMStore";
 
 type Thread = {

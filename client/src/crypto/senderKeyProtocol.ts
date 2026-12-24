@@ -15,7 +15,8 @@ import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import * as keyStorage from "./keyStorage";
 import { toBase64, fromBase64 } from "./signalProtocol";
-import { withSessionLock, senderKeyLockKey } from "./sessionLock";
+import { withRatchetLock } from "./keyReplacement";
+import { senderKeyLockKey } from "./sessionLock";
 import {
   type StoredSenderKey,
   type SenderKeyDistributionData,
@@ -35,7 +36,7 @@ export function createDistribution(
   userId: string,
   deviceId: string
 ): Promise<SenderKeyDistributionData> {
-  return withSessionLock(senderKeyLockKey(channelId, userId, deviceId), () =>
+  return withRatchetLock(senderKeyLockKey(channelId, userId, deviceId), () =>
     createDistributionLocked(channelId, userId, deviceId)
   );
 }
@@ -68,7 +69,7 @@ async function createDistributionLocked(
 
   // Store signing private key separately (only needed for outbound signing)
   await keyStorage.setMetadata(
-    `sk_signing:${channelId}:${userId}:${deviceId}`,
+    signingKeyName(channelId, userId, deviceId),
     signingPrivateKey
   );
 
@@ -87,19 +88,19 @@ export function processDistribution(
   senderDeviceId: string,
   distribution: SenderKeyDistributionData
 ): Promise<void> {
-  return withSessionLock(senderKeyLockKey(channelId, senderUserId, senderDeviceId), () =>
-    processDistributionLocked(channelId, senderUserId, senderDeviceId, distribution)
+  return withRatchetLock(senderKeyLockKey(channelId, senderUserId, senderDeviceId), () =>
+    keyStorage.saveSenderKey(toSenderKey(channelId, senderUserId, senderDeviceId, distribution))
   );
 }
 
-async function processDistributionLocked(
+function toSenderKey(
   channelId: string,
   senderUserId: string,
   senderDeviceId: string,
   distribution: SenderKeyDistributionData
-): Promise<void> {
+): StoredSenderKey {
   const chainKey = fromBase64(distribution.chainKey);
-  const senderKey: StoredSenderKey = {
+  return {
     channelId,
     senderUserId,
     senderDeviceId,
@@ -110,8 +111,6 @@ async function processDistributionLocked(
     iteration: distribution.iteration,
     createdAt: Date.now(),
   };
-
-  await keyStorage.saveSenderKey(senderKey);
 }
 
 // ──────────────────────────────────
@@ -125,7 +124,7 @@ export function encryptGroupMessage(
   deviceId: string,
   plaintext: string
 ): Promise<SenderKeyMessage> {
-  return withSessionLock(senderKeyLockKey(channelId, userId, deviceId), () =>
+  return withRatchetLock(senderKeyLockKey(channelId, userId, deviceId), () =>
     encryptGroupMessageLocked(channelId, userId, deviceId, plaintext)
   );
 }
@@ -178,16 +177,14 @@ async function encryptGroupMessageLocked(
   await keyStorage.saveSenderKey(senderKey);
 
   // Sign ciphertext
-  const signingPrivateKey = await keyStorage.getMetadata<Uint8Array>(
-    `sk_signing:${channelId}:${userId}:${deviceId}`
-  );
+  const signingPrivateKey = await getSigningKey(channelId, userId, deviceId);
 
   let signedCiphertext: Uint8Array;
   if (signingPrivateKey) {
     // Ed25519 signature for message integrity + sender authentication
     const sig = ed25519.sign(
       new Uint8Array(ciphertext),
-      new Uint8Array(signingPrivateKey)
+      signingPrivateKey
     );
     // signature (64) + ciphertext
     signedCiphertext = new Uint8Array(sig.length + ciphertext.byteLength);
@@ -204,15 +201,36 @@ async function encryptGroupMessageLocked(
   };
 }
 
-/** Decrypt a group message using the sender's Sender Key. */
+/** The held key cannot open the message; the distribution the message names can. */
+export class DistributionNeededError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DistributionNeededError";
+  }
+}
+
+/** A distribution published by a sender device. */
+export type PublishedDistribution = {
+  data: SenderKeyDistributionData;
+  /** No later one is published: the device's next messages will use it. */
+  isLatest: boolean;
+};
+
+/**
+ * Decrypt a group message using the sender's Sender Key.
+ *
+ * Without `published`, throws DistributionNeededError when the held key cannot open the message.
+ * With it, the message is opened from the distribution whatever is held by then.
+ */
 export function decryptGroupMessage(
   channelId: string,
   senderUserId: string,
   senderDeviceId: string,
-  message: SenderKeyMessage
+  message: SenderKeyMessage,
+  published?: PublishedDistribution
 ): Promise<string> {
-  return withSessionLock(senderKeyLockKey(channelId, senderUserId, senderDeviceId), () =>
-    decryptGroupMessageLocked(channelId, senderUserId, senderDeviceId, message)
+  return withRatchetLock(senderKeyLockKey(channelId, senderUserId, senderDeviceId), () =>
+    decryptGroupMessageLocked(channelId, senderUserId, senderDeviceId, message, published)
   );
 }
 
@@ -220,28 +238,42 @@ async function decryptGroupMessageLocked(
   channelId: string,
   senderUserId: string,
   senderDeviceId: string,
-  message: SenderKeyMessage
+  message: SenderKeyMessage,
+  published?: PublishedDistribution
 ): Promise<string> {
-  const senderKey = await keyStorage.getSenderKey(
-    channelId,
-    senderUserId,
-    senderDeviceId
-  );
+  const held = await keyStorage.getSenderKey(channelId, senderUserId, senderDeviceId);
 
-  if (!senderKey) {
-    throw new Error(
-      `No sender key found for ${senderUserId}:${senderDeviceId} ` +
-        `in channel ${channelId}. Distribution not received.`
+  if (held?.distributionId === message.distributionId) {
+    const completes = !held.initialChainKey && published !== undefined;
+    if (completes) held.initialChainKey = fromBase64(published.data.chainKey);
+    const { plaintext, advanced } = await openWith(held, message);
+    if (advanced || completes) await keyStorage.saveSenderKey(advanced ?? held);
+    return plaintext;
+  }
+
+  if (!published) {
+    throw new DistributionNeededError(
+      held
+        ? `Distribution ID mismatch: expected ${held.distributionId}, got ${message.distributionId}`
+        : `No sender key found for ${senderUserId}:${senderDeviceId} ` +
+            `in channel ${channelId}. Distribution not received.`
     );
   }
 
-  if (senderKey.distributionId !== message.distributionId) {
-    throw new Error(
-      `Distribution ID mismatch: expected ${senderKey.distributionId}, ` +
-        `got ${message.distributionId}`
-    );
+  const received = toSenderKey(channelId, senderUserId, senderDeviceId, published.data);
+  const { plaintext, advanced } = await openWith(received, message);
+  // Only the latest key is worth holding, and never in place of the one this device sends with.
+  if (published.isLatest && !(await getSigningKey(channelId, senderUserId, senderDeviceId))) {
+    await keyStorage.saveSenderKey(advanced ?? received);
   }
+  return plaintext;
+}
 
+/** Opens a message with a key of its distribution. `advanced` is the key moved past the message, if it moved. */
+async function openWith(
+  senderKey: StoredSenderKey,
+  message: SenderKeyMessage
+): Promise<{ plaintext: string; advanced: StoredSenderKey | null }> {
   const rawData = fromBase64(message.ciphertext);
 
   // Verify signature + extract ciphertext
@@ -278,7 +310,7 @@ async function decryptGroupMessageLocked(
 
   if (isOutOfOrder) {
     if (!senderKey.initialChainKey) {
-      throw new Error(
+      throw new DistributionNeededError(
         `Message iteration ${message.iteration} is behind current ` +
           `iteration ${currentIteration}. No initial chain key for re-derivation.`
       );
@@ -300,7 +332,7 @@ async function decryptGroupMessageLocked(
       message.iteration
     );
 
-    return new TextDecoder().decode(plaintext);
+    return { plaintext: new TextDecoder().decode(plaintext), advanced: null };
   }
 
   // Normal flow: message iteration >= current iteration
@@ -322,22 +354,15 @@ async function decryptGroupMessageLocked(
     message.iteration
   );
 
-  // Update sender key
-  senderKey.chainKey = nextChainKey;
-  senderKey.iteration = message.iteration + 1;
-  await keyStorage.saveSenderKey(senderKey);
-
-  return new TextDecoder().decode(plaintext);
+  return {
+    plaintext: new TextDecoder().decode(plaintext),
+    advanced: { ...senderKey, chainKey: nextChainKey, iteration: message.iteration + 1 },
+  };
 }
 
 // ──────────────────────────────────
 // Key Rotation
 // ──────────────────────────────────
-
-/** Public wrapper for rotation check, used by channelEncryption. */
-export function needsRotationCheck(senderKey: StoredSenderKey): boolean {
-  return needsRotation(senderKey);
-}
 
 function needsRotation(senderKey: StoredSenderKey): boolean {
   // Message count check
@@ -355,7 +380,7 @@ function needsRotation(senderKey: StoredSenderKey): boolean {
   return false;
 }
 
-/** Check if sender key rotation is needed for a channel. Used by e2eeStore. */
+/** Check if this device needs a new sender key before it can send to a channel. */
 export async function needsSenderKeyRotation(
   channelId: string,
   userId: string,
@@ -368,7 +393,12 @@ export async function needsSenderKeyRotation(
   );
 
   if (!senderKey) return true; // No key — needs creation
-  return needsRotation(senderKey);
+  if (needsRotation(senderKey)) return true;
+
+  // Earlier versions could overwrite this key with an older one of the device. Members would
+  // reject everything signed for it.
+  const signingKey = await getSigningKey(channelId, userId, deviceId);
+  return !signingKey || toBase64(ed25519.getPublicKey(signingKey)) !== toBase64(senderKey.publicSigningKey);
 }
 
 /** Clear all sender keys for a channel (on deletion or membership removal). */
@@ -381,6 +411,16 @@ export async function clearChannelSenderKeys(
 // ──────────────────────────────────
 // Internal Helpers
 // ──────────────────────────────────
+
+function signingKeyName(channelId: string, userId: string, deviceId: string): string {
+  return `sk_signing:${channelId}:${userId}:${deviceId}`;
+}
+
+/** The private half of a sending key. Held only for channels this very device has sent to. */
+async function getSigningKey(channelId: string, userId: string, deviceId: string): Promise<Uint8Array | null> {
+  const key = await keyStorage.getMetadata<Uint8Array>(signingKeyName(channelId, userId, deviceId));
+  return key ? new Uint8Array(key) : null;
+}
 
 /** Derive message key from chain key. Deterministic: same chainKey → same messageKey. */
 function deriveGroupMessageKey(chainKey: Uint8Array): Uint8Array {

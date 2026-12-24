@@ -7,12 +7,11 @@ import i18n from "../../i18n";
 import { UPLOAD_ABORTED } from "../../api/client";
 import { encryptFile, encryptThumbnail } from "../../crypto/fileEncryption";
 import { encodePayload } from "../../crypto/e2eePayload";
-import { keepClientNonce } from "../../utils/messageSync";
 import { useToastStore } from "../toastStore";
 import { classifyFailure, type SendOutcome } from "../outboxStore";
 import type { EncryptedFileMeta } from "../../crypto/fileEncryption";
 import type { GeneratedThumbnail } from "../../utils/imageEncoding";
-import type { APIResponse, ReactionGroup } from "../../types";
+import type { APIResponse } from "../../types";
 
 // ─── File Encryption ───
 
@@ -162,6 +161,13 @@ export function encryptedEditPayload(
   return encodePayload(content, keys);
 }
 
+/** A plaintext edit drops the row's ciphertext, and with it the only keys to its files. */
+export function plaintextEditLosesFiles(
+  held: { encryption_version?: number; attachments?: unknown[] } | undefined
+): boolean {
+  return held?.encryption_version === 1 && (held.attachments?.length ?? 0) > 0;
+}
+
 // ─── Outbox Outcomes ───
 
 /**
@@ -242,106 +248,4 @@ export function createTypingHandler(
       }, TYPING_TIMEOUT)
     );
   };
-}
-
-// ─── Generic WS Message Handlers ───
-
-/**
- * Generic message-update handler. Replaces a message by ID in a keyed record.
- * Used by both handleMessageUpdate and handleDMMessageUpdate.
- */
-export function updateMessageInRecord<
-  T extends { id: string; client_nonce?: string }
->(
-  messagesByChannel: Record<string, T[]>,
-  channelId: string,
-  updatedMessage: T
-): Record<string, T[]> {
-  const messages = messagesByChannel[channelId];
-  if (!messages) return messagesByChannel;
-
-  return {
-    ...messagesByChannel,
-    [channelId]: messages.map((m) =>
-      m.id === updatedMessage.id ? keepClientNonce(m, updatedMessage) : m
-    ),
-  };
-}
-
-/**
- * Generic message-delete handler. Removes message and nullifies reply references.
- * Used by both handleMessageDelete and handleDMMessageDelete.
- */
-export function deleteMessageFromRecord<
-  T extends { id: string; reply_to_id?: string | null; referenced_message?: unknown }
->(
-  messagesByChannel: Record<string, T[]>,
-  channelId: string,
-  deletedId: string
-): Record<string, T[]> {
-  const messages = messagesByChannel[channelId];
-  if (!messages) return messagesByChannel;
-
-  const updated = messages
-    .filter((m) => m.id !== deletedId)
-    .map((m) =>
-      m.reply_to_id === deletedId
-        ? { ...m, referenced_message: { id: deletedId, author: null, content: null } }
-        : m
-    );
-
-  return {
-    ...messagesByChannel,
-    [channelId]: updated,
-  };
-}
-
-/**
- * Generic reaction-update handler. Replaces reaction list on a message.
- * Used by both handleReactionUpdate and handleDMReactionUpdate.
- */
-export function updateReactionInRecord<
-  T extends { id: string; reactions?: ReactionGroup[] }
->(
-  messagesByChannel: Record<string, T[]>,
-  channelId: string,
-  messageId: string,
-  reactions: ReactionGroup[]
-): Record<string, T[]> {
-  const messages = messagesByChannel[channelId];
-  if (!messages) return messagesByChannel;
-
-  return {
-    ...messagesByChannel,
-    [channelId]: messages.map((m) =>
-      m.id === messageId ? { ...m, reactions } : m
-    ),
-  };
-}
-
-/**
- * Generic author-update handler. Patches author info across all cached messages.
- * Used by both handleAuthorUpdate and handleDMAuthorUpdate.
- *
- * @returns Updated record and whether any change occurred.
- */
-export function updateAuthorInRecord<
-  T extends { author?: { id: string } | null }
->(
-  messagesByChannel: Record<string, T[]>,
-  userId: string,
-  patch: { display_name?: string | null; avatar_url?: string | null }
-): { updated: Record<string, T[]>; changed: boolean } {
-  const result: Record<string, T[]> = {};
-  let changed = false;
-
-  for (const [chId, msgs] of Object.entries(messagesByChannel)) {
-    result[chId] = msgs.map((m) => {
-      if (m.author?.id !== userId) return m;
-      changed = true;
-      return { ...m, author: { ...m.author, ...patch } };
-    });
-  }
-
-  return { updated: result, changed };
 }

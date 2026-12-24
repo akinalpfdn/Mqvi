@@ -10,7 +10,6 @@ import { useRoleStore } from "./roleStore";
 import { useMobileStore } from "./mobileStore";
 import { useChannelStore } from "./channelStore";
 import { useReadStateStore } from "./readStateStore";
-import { useE2EEStore } from "./e2eeStore";
 import { useVoiceStore } from "./voiceStore";
 import { announceVoiceLeave } from "./shared/voiceLeaveOutbox";
 import { useUIStore } from "./uiStore";
@@ -464,9 +463,6 @@ export const useServerStore = create<ServerState>((set, get) => ({
   toggleE2EE: async (serverId, enabled) => {
     const res = await serversApi.updateServer(serverId, { e2ee_enabled: enabled });
     // server_update WS event will trigger handleServerUpdate automatically
-    if (res.success && enabled) {
-      useE2EEStore.getState().checkAndPromptRecovery();
-    }
     return res.success;
   },
 }));

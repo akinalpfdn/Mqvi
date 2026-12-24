@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/akinalp/mqvi/config"
@@ -146,6 +148,7 @@ type fakePresence struct{ online bool }
 func (f fakePresence) IsOnline(string) bool { return f.online }
 
 type fakeReads struct {
+	mu   sync.Mutex
 	read bool
 	err  error
 	// asked records that the watermark was actually consulted.
@@ -157,7 +160,33 @@ func (f *fakeReads) HasRead(context.Context, string, string, string) (bool, erro
 	case f.asked <- struct{}{}:
 	default:
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.read, f.err
+}
+
+func (f *fakeReads) CountUnread(ctx context.Context, _, _ string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := cmp.Or(f.err, ctx.Err()); err != nil {
+		return 0, err
+	}
+	if f.read {
+		return 0, nil
+	}
+	return 1, nil
+}
+
+func (f *fakeReads) setRead(read bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.read = read
+}
+
+// readConversation does what MarkRead does: the watermark first, then the notifier.
+func readConversation(s PushNotifier, userID, dmChannelID string) {
+	s.(*pushService).reads.(*fakeReads).setRead(true)
+	s.NotifyDMRead(userID, dmChannelID)
 }
 
 type capturingFCM struct{ sent chan string }
@@ -289,6 +318,8 @@ type recordingFCM struct {
 	data     []push.DataMessage
 	failWith error
 	sent     chan struct{}
+	// onSend runs while a notification is on its way.
+	onSend func()
 }
 
 func (r *recordingFCM) Enabled() bool { return true }
@@ -297,6 +328,9 @@ func (r *recordingFCM) Send(context.Context, []string, push.Notification) ([]str
 	r.mu.Lock()
 	r.notifs++
 	r.mu.Unlock()
+	if r.onSend != nil {
+		r.onSend()
+	}
 	if r.failWith != nil {
 		return nil, r.failWith
 	}
@@ -402,7 +436,7 @@ func TestNotifyDMRead_RetractsOnceWhenSomethingWasDelivered(t *testing.T) {
 	s.NotifyDM("rcv", "Alice", "hi", false, "c1", "alice", "m1")
 	<-fcm.sent // the notification landed on their tray
 
-	s.NotifyDMRead("rcv", "c1")
+	readConversation(s, "rcv", "c1")
 	<-fcm.sent
 
 	msgs := fcm.dataMessages()
@@ -435,7 +469,7 @@ func TestNotifyDMRead_SilentWhenTheKillSwitchIsOff(t *testing.T) {
 
 	s.NotifyDM("rcv", "Alice", "hi", false, "c1", "alice", "m1")
 	<-fcm.sent
-	s.NotifyDMRead("rcv", "c1")
+	readConversation(s, "rcv", "c1")
 
 	time.Sleep(100 * time.Millisecond)
 	if got := len(fcm.dataMessages()); got != 0 {
@@ -523,7 +557,7 @@ func TestNotifyDMRead_ShedRetractionKeepsTheRecord(t *testing.T) {
 	s.markOutstanding("u", "c1")
 	s.queued.Store(maxQueuedDMPushes) // the dispatch queue is full: this retraction will be shed
 
-	s.NotifyDMRead("u", "c1")
+	readConversation(s, "u", "c1")
 
 	time.Sleep(100 * time.Millisecond)
 	if !s.hasOutstanding("u", "c1") {
@@ -541,7 +575,7 @@ func TestNotifyDMRead_FailedSendPutsTheRecordBack(t *testing.T) {
 		fakePresence{}, &fakeReads{}, testPushConfig(0), nil, nil).(*pushService)
 
 	s.markOutstanding("u", "c1")
-	s.NotifyDMRead("u", "c1")
+	readConversation(s, "u", "c1")
 
 	deadline := time.Now().Add(2 * time.Second)
 	for len(fcm.dataMessages()) == 0 && time.Now().Before(deadline) {
@@ -553,6 +587,151 @@ func TestNotifyDMRead_FailedSendPutsTheRecordBack(t *testing.T) {
 	if !s.hasOutstanding("u", "c1") {
 		t.Error("a failed retraction dropped the record — the notification stays on the tray forever")
 	}
+}
+
+// ─── A read at any moment of a notification's way ───
+
+// recordingAPNs records what an iPhone gets; onAlert runs while an alert is on its way.
+type recordingAPNs struct {
+	disabledAPNs
+	onAlert     func(context.Context) error
+	backgrounds atomic.Int64
+}
+
+func (a *recordingAPNs) Enabled() bool { return true }
+func (a *recordingAPNs) SendAlert(ctx context.Context, _, _ string, _ map[string]any) error {
+	if a.onAlert != nil {
+		return a.onAlert(ctx)
+	}
+	return nil
+}
+func (a *recordingAPNs) SendBackground(context.Context, string, map[string]any) error {
+	a.backgrounds.Add(1)
+	return nil
+}
+
+// phoneAndIPhone is a service whose user has an Android phone and an iPhone.
+func phoneAndIPhone() (*pushService, *recordingFCM, *recordingAPNs, *fakeReads) {
+	fcm, ios, reads := &recordingFCM{sent: make(chan struct{}, 16)}, &recordingAPNs{}, &fakeReads{}
+	repo := &fakeTokenRepo{tokens: []models.PushToken{
+		{Token: "android-1", TokenType: models.PushTokenTypeFCM, Platform: "android"},
+		{Token: "ios-1", TokenType: models.PushTokenTypeAPNs, Platform: "ios"},
+	}}
+	s := NewPushService(fcm, ios, repo, &fakeUsers{}, fakePresence{}, reads, testPushConfig(0), nil, nil)
+	return s.(*pushService), fcm, ios, reads
+}
+
+func TestNotifyDM_IsRetractedWhenItIsReadWhileOnItsWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, fcm, ios, _ := phoneAndIPhone()
+		fcm.onSend = func() { readConversation(s, "rcv", "c1") }
+
+		s.NotifyDM("rcv", "Alice", "hi", false, "c1", "alice", "m1")
+		synctest.Wait()
+
+		if android, iphone := len(fcm.dataMessages()), ios.backgrounds.Load(); android != 1 || iphone != 1 {
+			t.Errorf("retractions: android %d, iphone %d, want 1 each — the notification stays for a read conversation", android, iphone)
+		}
+		if s.hasOutstanding("rcv", "c1") {
+			t.Error("the record outlived its retraction")
+		}
+	})
+}
+
+func TestNotifyDM_IsNotRetractedWhileOnItsWayWhenTheKillSwitchIsOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, fcm, _, _ := phoneAndIPhone()
+		s.readRetraction = false
+		fcm.onSend = func() { readConversation(s, "rcv", "c1") }
+
+		s.NotifyDM("rcv", "Alice", "hi", false, "c1", "alice", "m1")
+		synctest.Wait()
+
+		if got := len(fcm.dataMessages()); got != 0 {
+			t.Errorf("MQVI_PUSH_DM_READ_RETRACTION=false still sent %d retractions", got)
+		}
+	})
+}
+
+// A transport that eats the whole time limit is when a read is likeliest to land meanwhile.
+func TestNotifyDM_IsRetractedWhenItIsReadWhileATransportTimesOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, fcm, ios, _ := phoneAndIPhone()
+		ios.onAlert = func(ctx context.Context) error {
+			readConversation(s, "rcv", "c1")
+			<-ctx.Done()
+			return ctx.Err()
+		}
+
+		s.NotifyDM("rcv", "Alice", "hi", false, "c1", "alice", "m1")
+		time.Sleep(2 * pushTimeout)
+		synctest.Wait()
+
+		if got := len(fcm.dataMessages()); got != 1 {
+			t.Errorf("%d retractions, want 1", got)
+		}
+	})
+}
+
+func TestNotifyDM_StaysWhileItIsUnread(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for name, err := range map[string]error{"unread": nil, "unknown": errors.New("db is down")} {
+			s, fcm, _, reads := phoneAndIPhone()
+			reads.err = err
+
+			s.NotifyDM("rcv", "Alice", "hi", false, "c1", "alice", "m1")
+			synctest.Wait()
+
+			if got := len(fcm.dataMessages()); got != 0 || !s.hasOutstanding("rcv", "c1") {
+				t.Errorf("%s: %d retractions, recorded %v; want none and a record", name, got, s.hasOutstanding("rcv", "c1"))
+			}
+		}
+	})
+}
+
+func TestNotifyDMRead_LeavesTheNotificationOfAMessageThatCameSince(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, fcm, _, reads := phoneAndIPhone()
+		s.markOutstanding("rcv", "c1")
+		for range cap(s.sem) {
+			s.sem <- struct{}{}
+		}
+		readConversation(s, "rcv", "c1")
+		synctest.Wait() // the retraction waits for a slot
+
+		reads.setRead(false)
+		for range cap(s.sem) {
+			<-s.sem
+		}
+		synctest.Wait()
+
+		if got := len(fcm.dataMessages()); got != 0 {
+			t.Error("the notification of an unread message was taken off the phone")
+		}
+		if !s.hasOutstanding("rcv", "c1") {
+			t.Error("the record is gone: reading the new message will not clear its notification")
+		}
+	})
+}
+
+func TestNotifyDMRead_KeepsTheRecordForATransportThatIsDown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _, ios, _ := phoneAndIPhone()
+		s.markOutstanding("rcv", "c1")
+		for range testPushConfig(0).CircuitFailureThreshold {
+			s.fcmBreaker.Record(false)
+		}
+
+		readConversation(s, "rcv", "c1")
+		synctest.Wait()
+
+		if ios.backgrounds.Load() != 1 {
+			t.Error("the iPhone was not cleared")
+		}
+		if !s.hasOutstanding("rcv", "c1") {
+			t.Error("the Android notification was forgotten without being cleared")
+		}
+	})
 }
 
 // ─── REVIEW-02: the reason= lines must be worth grepping ───
