@@ -30,7 +30,6 @@ export type ComparisonRow = {
 
 export const COMPARISON_ROWS: ComparisonRow[] = [
   { key: "cr1", mqvi: true, other: false },
-  { key: "cr2", mqvi: true, other: false },
   { key: "cr3", mqvi: true, other: false },
   { key: "cr4", mqvi: true, other: false },
   { key: "cr5", mqvi: true, other: true },

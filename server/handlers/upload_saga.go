@@ -133,16 +133,3 @@ func respondUploadFailure(w http.ResponseWriter, err error) {
 func logSafeFilename(name string) string {
 	return strings.NewReplacer("\r", " ", "\n", " ").Replace(name)
 }
-
-// storedSize sums the bytes an attachment put on disk. Both are optional in the model: a row can
-// exist before its size is known, and a file may have no preview.
-func storedSize(fileSize, thumbSize *int64) int64 {
-	var total int64
-	if fileSize != nil {
-		total += *fileSize
-	}
-	if thumbSize != nil {
-		total += *thumbSize
-	}
-	return total
-}

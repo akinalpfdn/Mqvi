@@ -56,9 +56,9 @@ func TestToggleReaction_UnauthorizedDenied(t *testing.T) {
 	toggled := false
 	svc := NewReactionService(
 		&testutil.MockReactionRepo{
-			ToggleFn: func(_ context.Context, _, _, _ string) (bool, error) {
+			ToggleFn: func(_ context.Context, _, _, _ string) (*models.ReactionChange, error) {
 				toggled = true
-				return true, nil
+				return &models.ReactionChange{Added: true}, nil
 			},
 		},
 		&testutil.MockMessageRepo{

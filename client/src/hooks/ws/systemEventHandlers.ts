@@ -3,6 +3,7 @@
  * Handles: ready, session revocation, presence, members, roles, servers, friends, blocks, P2P calls, E2EE, badges.
  */
 
+import { recoveryRetry } from "../../utils/recoveryRetry";
 import { useChannelStore } from "../../stores/channelStore";
 import { useMessageStore } from "../../stores/messageStore";
 import { useMemberStore } from "../../stores/memberStore";
@@ -23,8 +24,7 @@ import { useE2EEStore } from "../../stores/e2eeStore";
 import { useBadgeStore } from "../../stores/badgeStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
 import { useJoinRequestStore } from "../../stores/joinRequestStore";
-import { getOpenConversations } from "../../stores/uiStore";
-import { mapWithConcurrency } from "../../utils/concurrency";
+import { conversationsInterrupted, readOpenConversations } from "../../stores/shared/openConversations";
 import { useGuideStore } from "../../stores/guideStore";
 import { replayVoiceLeave } from "../../stores/shared/voiceLeaveOutbox";
 import { reassertIntent } from "../../stores/shared/voiceJoin";
@@ -43,40 +43,10 @@ import type {
 } from "../../types";
 import type { WSHandlerContext } from "./types";
 
-/** Ceiling on parallel resync fetches. A server restart reconnects every client at once; without
- *  a bound, each one would open a request per tab into the process that just booted. */
-const RESYNC_CONCURRENCY = 4;
-
-/**
- * Refills every conversation the user has open. Anything sent while the socket was down was never
- * delivered and there is no event replay, so without this an open channel silently misses messages
- * until the app is restarted — the stores fetch a channel once and then serve it from memory
- * forever, and a background tab is never re-fetched on switch either.
- *
- * Only the tab on screen is marked read. Reconnecting is not reading: clearing the badge on every
- * open tab would wipe unread state the user never looked at, and for DMs it would retract the push
- * from the phone that was going to show it.
- */
+/** Brings every open conversation up to date after a reconnect. */
 export async function resyncOpenTabs(): Promise<void> {
-  const owner = useAuthStore.getState().user?.id;
-  await mapWithConcurrency(getOpenConversations(), RESYNC_CONCURRENCY, async (open) => {
-    if (useAuthStore.getState().user?.id !== owner) return;
-    try {
-      if (open.type === "text") {
-        await useMessageStore
-          .getState()
-          .resyncChannel(open.channelId, open.serverId, { markRead: open.isOnScreen });
-      } else {
-        // No markRead flag on the DM path: DMChat owns that decision and gates it on the app
-        // actually being in the foreground, which resync cannot know.
-        await useDMStore.getState().resyncChannel(open.channelId);
-      }
-    } catch (err) {
-      // mapWithConcurrency abandons every remaining item on the first rejection — one unreachable
-      // channel must not cost the user every other tab.
-      console.warn("[ws ready] resync failed", { channelId: open.channelId, err });
-    }
-  });
+  conversationsInterrupted();
+  await readOpenConversations();
 }
 
 // A ready socket can outlive a transient /me outage. One retry chain belongs
@@ -91,15 +61,15 @@ function resumePendingSends(hasServers: boolean) {
   stopPendingSendRecovery();
   const owner = useAuthStore.getState().user?.id;
   if (!owner) return;
-  const delays = [1000, 3000, 10000, 30000];
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let attempt = 0;
+  const authRetry = recoveryRetry();
+  const listRetry = recoveryRetry();
   let unsubscribeDM: (() => void) | undefined;
   const unsubscribe = useAuthStore.subscribe((state) => {
     if (state.user?.id !== owner) stop();
   });
   function stop() {
-    clearTimeout(timer);
+    authRetry.cancel();
+    listRetry.cancel();
     unsubscribe();
     unsubscribeDM?.();
     if (cancelRecovery === stop) cancelRecovery = undefined;
@@ -120,30 +90,26 @@ function resumePendingSends(hasServers: boolean) {
     const current = useAuthStore.getState();
     if (current.user?.id !== owner) return stop();
     if (!current.isSessionConfirmed) {
-      if (attempt === delays.length) return stop();
-      timer = setTimeout(confirm, delays[attempt++]);
+      if (!authRetry.schedule(confirm)) stop();
       return;
     }
     if (hasServers) useMessageStore.getState().retryFailedSends();
     // Another list request can supersede the one started by ready. Wait for
     // the winning snapshot, not the first promise to settle.
-    let listAttempts = 0;
     function resumeDMs() {
       if (cancelRecovery !== stop) return;
       const session = useAuthStore.getState();
       if (session.user?.id !== owner || !session.isSessionConfirmed) return stop();
       const dm = useDMStore.getState();
       // A manual or newer refresh owns the next result. No parallel timer.
-      clearTimeout(timer);
+      listRetry.cancel();
       if (dm.isLoading) return;
       if (dm.listFailed || dm.policyPending) {
         // Stay subscribed after exhaustion so a manual refresh can unblock
         // the same queue without waiting for another socket connection.
-        if (dm.listRetryable && listAttempts < delays.length) {
-          timer = setTimeout(() => {
-            if (cancelRecovery === stop) void useDMStore.getState().fetchChannels();
-          }, delays[listAttempts++]);
-        }
+        if (dm.listRetryable) listRetry.schedule(() => {
+          if (cancelRecovery === stop) void useDMStore.getState().fetchChannels();
+        });
         return;
       }
       stop();
@@ -215,7 +181,6 @@ export async function handleSystemEvent(
       if (data.pref_status) useAuthStore.getState().setManualStatus(data.pref_status as UserStatus);
 
       useMemberStore.getState().handleReady(data.online_user_ids);
-      // Mark cached DMs stale before any tab begins its new connection's read.
       void useDMStore.getState().fetchChannels("ready");
       useGroupDMStore.getState().ready(data.group_dms === true);
       void resyncOpenTabs();
@@ -360,10 +325,6 @@ export async function handleSystemEvent(
     case "server_update": {
       const updatedServer = msg.d as Server;
       useServerStore.getState().handleServerUpdate(updatedServer);
-      // Trigger recovery password prompt if E2EE was just enabled
-      if (updatedServer.e2ee_enabled) {
-        useE2EEStore.getState().checkAndPromptRecovery();
-      }
       return true;
     }
     case "server_create":
@@ -446,11 +407,11 @@ export async function handleSystemEvent(
 
     // ─── E2EE ───
     case "prekey_low":
-      useE2EEStore.getState().handlePrekeyLow();
+      // Prekeys only serve new encrypted conversations, and there are none until MLS.
       return true;
     case "device_list_update":
     case "device_key_change":
-      useE2EEStore.getState().fetchDevices();
+      if (useE2EEStore.getState().localDeviceId) useE2EEStore.getState().fetchDevices();
       return true;
 
     // ─── Badges ───

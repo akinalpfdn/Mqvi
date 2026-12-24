@@ -35,8 +35,10 @@ Pre-098 plaintext tokens sit in `legacy_token` and are converted on first refres
 stale `pending_token` copies are removed by the daily cleanup sweep.
 
 `POST /api/auth/logout` takes no access token — the refresh token is the credential, as for
-`/refresh`. A client that signs out while the server is unreachable keeps the refresh token in
-`mqvi_pending_logout` and sends it on the next contact; at launch, a stored session the server
+`/refresh`. The client signs out without waiting for the server: the refresh token goes into the
+list `mqvi_pending_logout` (`stores/shared/pendingLogouts.ts`), the login screen shows at once, and
+the request is sent then, retried for a while, when the network returns, at sign-in and at launch,
+only to the server it belongs to. At launch, a stored session the server
 cannot confirm (no response, 408/429/5xx) shows the connecting screen, never the login screen.
 
 **Devices screen (Settings → Security).** `GET/DELETE /api/auth/sessions[/{id}]`. Each session row

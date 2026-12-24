@@ -8,7 +8,7 @@ import { reportMedia } from "../errorReporting";
 import { P2PCall } from "../native/callNotifications";
 import { getAccessToken } from "../api/client";
 import { sessionClaims } from "./sessionClaims";
-import { registerPushToken, unregisterPushToken } from "../api/push";
+import { registerPushToken } from "../api/push";
 import { getCapacitorPlatform, SERVER_URL } from "./constants";
 
 const PUSH_TOKEN_KEY = "mqvi_push_token";
@@ -26,7 +26,6 @@ type TokenType = "fcm" | "apns" | "apns_voip";
 let registrationEpoch = 0;
 let voipEpoch = 0;
 let verifiedVoip: string | null = null;
-let signingOut: string | null = null;
 
 async function bindRing(server?: string, registration?: string) {
   if (["android", "ios"].includes(getCapacitorPlatform())) {
@@ -92,7 +91,7 @@ async function syncToken(type: TokenType, token: string, platform: "ios" | "andr
   const key = type === "apns_voip" ? VOIP_TOKEN_KEY : PUSH_TOKEN_KEY;
   const epoch = registrationEpoch;
   const voip = voipEpoch;
-  const current = () => epoch === registrationEpoch && (!owner || owner !== signingOut) &&
+  const current = () => epoch === registrationEpoch &&
     (type !== "apns_voip" || voip === voipEpoch) &&
     server === SERVER_URL && registrationOwner() === owner && localStorage.getItem(key) === token;
   const register = async () => {
@@ -155,24 +154,6 @@ export async function syncVoipToken(token: string): Promise<void> {
   await syncToken("apns_voip", token, "ios");
 }
 
-/** Removes this device's push tokens (FCM + VoIP) from the backend. Called on logout. */
-export async function unregisterCurrentPushToken(): Promise<void> {
-  signingOut = registrationOwner();
-  registrationEpoch++;
-  const released = bindRing();
-  const fcm = localStorage.getItem(PUSH_TOKEN_KEY);
-  const voip = localStorage.getItem(VOIP_TOKEN_KEY);
-  try {
-    await released;
-    if (fcm) await unregisterPushToken(fcm);
-    if (voip) await unregisterPushToken(voip);
-  } finally {
-    localStorage.removeItem(PUSH_TOKEN_KEY);
-    localStorage.removeItem(VOIP_TOKEN_KEY);
-    localStorage.removeItem(REGISTERED_KEY);
-  }
-}
-
 /**
  * Registers this device's push tokens again even if the cache says they are current. A push token
  * belongs to the session that registered it and dies with it, so after anything that replaces this
@@ -186,8 +167,7 @@ export async function reassertPushTokens(): Promise<void> {
 }
 
 /**
- * Clears only the local token caches (no server call). Used when a session restore
- * fails: the access token is already invalid so we can't unregister server-side.
+ * Clears only the local token caches (no server call), whenever this device's session ends.
  * The server row goes with the session it was registered under (push_tokens.session_id
  * ON DELETE CASCADE).
  */

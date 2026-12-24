@@ -29,7 +29,9 @@ const dmCrypto = vi.hoisted(() => ({
   cacheEditPlaintext: vi.fn(),
   popEditPlaintext: vi.fn(),
 }));
-vi.mock("../crypto/dmEncryption", () => dmCrypto);
+vi.mock("../crypto/dmEncryption", async load => ({
+  ...await load<typeof import("../crypto/dmEncryption")>(), ...dmCrypto,
+}));
 vi.mock("../crypto/channelEncryption", () => ({
   encryptChannelMessage: vi.fn(),
   decryptChannelMessages: vi.fn(async (m: unknown[]) => m),
@@ -37,6 +39,7 @@ vi.mock("../crypto/channelEncryption", () => ({
 }));
 vi.mock("../crypto/keyStorage", () => ({
   cacheDecryptedMessage: vi.fn(async () => {}),
+  cacheDecryptedMessages: vi.fn(async () => {}),
   getCachedDecryptedMessage: vi.fn(async () => null),
 }));
 
@@ -51,6 +54,7 @@ const { useOutboxStore, resetOutbox, SEND_TIMEOUT_MS, classifyFailure } = await 
 const { useServerStore } = await import("./serverStore");
 const { useAuthStore } = await import("./authStore");
 const { useE2EEStore } = await import("./e2eeStore");
+const { useConfirmStore } = await import("./confirmStore");
 const { handleDMEvent } = await import("../hooks/ws/dmEventHandlers");
 
 const me = { id: "me", username: "me" } as User;
@@ -74,6 +78,7 @@ beforeEach(() => {
   resetOutbox();
   vi.clearAllMocks();
   useAuthStore.setState({ user: me });
+  useConfirmStore.setState({ options: null, resolver: null });
   useServerStore.setState({ servers: [{ id: "s1", e2ee_enabled: false }] as never, activeServerId: "s1", activeServer: null });
   useMessageStore.setState({ messagesByChannel: { c1: [] } });
   useDMStore.setState({
@@ -146,6 +151,87 @@ describe("pending delivery ownership", () => {
     useMessageStore.getState().retryPending(pendingIn("c1")[0].nonce);
     await flush();
     expect(messageApi.sendMessage).not.toHaveBeenCalled();
+  });
+
+  describe("a message queued encrypted before encryption was switched off", () => {
+    const leftover = (kind: "dm" | "channel") => useOutboxStore.getState().add({
+      nonce: "old", kind, ownerId: "me", sendMode: "e2ee", conversationId: kind === "dm" ? "d1" : "c1",
+      serverId: kind === "dm" ? undefined : "s1", content: "secret", files: [], attachments: [], replyToId: null,
+      referencedMessage: null, createdAt: "2026-12-01T10:00:00Z", status: "failed", failure: "transient",
+    });
+    const surfaces = [
+      { kind: "dm", id: "d1", store: () => useDMStore.getState(), send: dmApi.sendDMMessage, sealed: dmApi.sendEncryptedDMMessage },
+      { kind: "channel", id: "c1", store: () => useMessageStore.getState(), send: messageApi.sendMessage, sealed: messageApi.sendEncryptedMessage },
+    ] as const;
+
+    it.each(surfaces)("should never go out by itself ($kind)", async ({ kind, id, store, send, sealed }) => {
+      leftover(kind);
+      store().retryFailedSends();
+      await flush();
+      store().retryFailedSends();
+      await flush();
+      expect(send).not.toHaveBeenCalled();
+      expect(sealed).not.toHaveBeenCalled();
+      expect(useConfirmStore.getState().options).toBeNull();
+      expect(pendingIn(id)[0]).toMatchObject({ content: "secret", status: "failed", failure: "rejected" });
+    });
+
+    it.each(surfaces)("should stay when the user does not agree to plaintext ($kind)", async ({ kind, id, store, send }) => {
+      leftover(kind);
+      store().retryPending("old");
+      await flush();
+      expect(useConfirmStore.getState().options).toMatchObject({ message: "chat:sendUnencryptedConfirm" });
+      useConfirmStore.getState().cancel();
+      await flush();
+      expect(send).not.toHaveBeenCalled();
+      expect(pendingIn(id)[0]).toMatchObject({ sendMode: "e2ee", status: "failed" });
+    });
+
+    it.each(surfaces)("should go out as plaintext under the same nonce once the user agrees ($kind)", async ({ kind, id, store, send, sealed }) => {
+      send.mockResolvedValue({ success: false, httpStatus: 0 });
+      leftover(kind);
+      store().retryPending("old");
+      await flush();
+      useConfirmStore.getState().confirm();
+      await flush();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]).toContain("old");
+      expect(send.mock.calls[0]).toContain("secret");
+      expect(sealed).not.toHaveBeenCalled();
+      expect(pendingIn(id)[0].sendMode).toBe("plaintext");
+    });
+
+    it("should drop the sealed request of an earlier attempt when the user agrees", async () => {
+      const encrypted = (on: boolean) => useDMStore.setState({
+        channels: [{ id: "d1", e2ee_enabled: on, other_user: { id: "bob" } } as DMChannelWithUser],
+      });
+      encrypted(true);
+      dmCrypto.encryptDMMessage.mockResolvedValue([]);
+      dmApi.sendEncryptedDMMessage.mockResolvedValue({ success: false, httpStatus: 0 });
+      dmApi.sendDMMessage.mockResolvedValue({ success: false, httpStatus: 0 });
+      await useDMStore.getState().sendMessage("d1", "secret");
+      await flush();
+      expect(dmApi.sendEncryptedDMMessage).toHaveBeenCalledTimes(1);
+
+      encrypted(false);
+      useDMStore.getState().retryPending(pendingIn("d1")[0].nonce);
+      await flush();
+      useConfirmStore.getState().confirm();
+      await flush();
+      expect(dmApi.sendEncryptedDMMessage).toHaveBeenCalledTimes(1);
+      expect(dmApi.sendDMMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("should not go out for an account that signed in while the question was open", async () => {
+      leftover("dm");
+      useDMStore.getState().retryPending("old");
+      await flush();
+      useAuthStore.setState({ user: { id: "other" } as never });
+      useConfirmStore.getState().confirm();
+      await flush();
+      expect(dmApi.sendDMMessage).not.toHaveBeenCalled();
+      expect(pendingIn("d1")[0].sendMode).toBe("e2ee");
+    });
   });
 
   it("does not restore a deleted channel message from a late HTTP confirmation", async () => {
@@ -501,7 +587,7 @@ describe("encrypted DM own echo", () => {
 
     // Still pending while the write ran: an echo landing then still found its text.
     expect(pendingDuringWrite).toBe(true);
-    expect(dmCrypto.persistSentPlaintext).toHaveBeenCalledWith("m1", "d1", "secret", undefined, expect.any(String));
+    expect(dmCrypto.persistSentPlaintext).toHaveBeenCalledWith("m1", "d1", "secret", undefined, expect.any(String), "me");
     expect(useDMStore.getState().messagesByChannel["d1"].map((m) => m.content)).toEqual(["secret"]);
     expect(pendingIn("d1")).toEqual([]);
   });

@@ -36,6 +36,7 @@ export async function leaveVoiceSession(channelId: string, instanceId: string, l
   return apiClient<{ left: boolean }>(`/voice/leave`, {
     method: "POST",
     body: { channel_id: channelId, instance_id: instanceId, leave_id: leaveId, ...(joinId ? { join_id: joinId } : {}) },
+    outlivesSession: true,
   });
 }
 

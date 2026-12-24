@@ -20,6 +20,8 @@ const (
 	// The reverse: an encrypted message aimed at a conversation that does not use E2EE, where
 	// nobody could decrypt it.
 	CodeEncryptionNotAvailable = "encryption_not_available"
+	// Switching encryption on is refused until MLS replaces the current protocol.
+	CodeEncryptionDisabled = "encryption_disabled"
 
 	// Friend request refusals the client words kindly instead of showing the server's text.
 	CodeFriendInvalidUsername = "friend_invalid_username"

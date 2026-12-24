@@ -1,5 +1,6 @@
 import { useAuthStore } from "../../stores/authStore";
 import { useActiveMembers } from "../../stores/memberStore";
+import { useE2EEStore } from "../../stores/e2eeStore";
 import { useServerStore } from "../../stores/serverStore";
 import type { SettingsTab } from "../../stores/settingsStore";
 import { hasPermission, Permissions } from "../../utils/permissions";
@@ -23,11 +24,13 @@ export const serverTabs = Object.keys(serverPermissions) as (keyof typeof server
 export function usePhoneSettingsAccess() {
   const user = useAuthStore((s) => s.user);
   const server = useServerStore((s) => s.servers.find((item) => item.id === s.activeServerId));
+  const hasKeys = useE2EEStore((s) => s.initStatus === "ready");
   const member = useActiveMembers().find((item) => item.id === user?.id);
 
   function allowed(tab: SettingsTab) {
     if (!user) return false;
     if (tab === "general") return isElectron();
+    if (tab === "encryption") return hasKeys;
     if (tab.startsWith("platform")) return !!user.is_platform_admin;
     if (isServerTab(tab)) {
       return !!server && !!member && serverPermissions[tab].some((flag) => hasPermission(member.effective_permissions, flag));

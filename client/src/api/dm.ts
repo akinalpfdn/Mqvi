@@ -7,29 +7,13 @@
  * Search: FTS5 full-text search within DM channels.
  */
 
+import { boundedRead } from "./boundedRead";
 import { apiClient, uploadRequest, appendThumbnails, type UploadOptions } from "./client";
 import type { GeneratedThumbnail } from "../utils/imageEncoding";
-import type { DMChannelWithUser, DMMessagePage, DMMessage } from "../types";
+import type { ChangesOf, DMChannelWithUser, DMMessagePage, DMMessage } from "../types";
 
-export async function listDMChannels() {
-  // A stalled list also blocks plaintext sends. Bound the wait even when
-  // the transport is waiting on a shared token refresh.
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<null>((resolve) => {
-    timer = setTimeout(() => {
-      resolve(null);
-      controller.abort();
-    }, 15_000);
-  });
-  try {
-    const result = await Promise.race([
-      apiClient<DMChannelWithUser[]>("/dms", { signal: controller.signal }), timeout,
-    ]);
-    return result ?? { success: false, httpStatus: 408 };
-  } finally {
-    clearTimeout(timer);
-  }
+export function listDMChannels(superseded?: AbortSignal) {
+  return boundedRead<DMChannelWithUser[]>("/dms", superseded);
 }
 
 export function createDMChannel(userId: string) {
@@ -39,11 +23,17 @@ export function createDMChannel(userId: string) {
   });
 }
 
-export function getDMMessages(channelId: string, before?: string, limit = 50) {
+export function getDMMessages(channelId: string, before?: string, limit = 50, superseded?: AbortSignal) {
   const params = new URLSearchParams();
   if (before) params.set("before", before);
   params.set("limit", String(limit));
-  return apiClient<DMMessagePage>(`/dms/${channelId}/messages?${params}`);
+  const path = `/dms/${channelId}/messages?${params}`;
+  return boundedRead<DMMessagePage>(path, superseded);
+}
+
+/** What changed in a DM after a position, new messages included. */
+export function getDMChanges(channelId: string, after: number, superseded?: AbortSignal) {
+  return boundedRead<ChangesOf<DMMessage>>(`/dms/${channelId}/changes?after=${after}&creates=1`, superseded);
 }
 
 /**
@@ -197,7 +187,7 @@ export function unpinDMMessage(messageId: string) {
 }
 
 export function getDMPinnedMessages(channelId: string) {
-  return apiClient<DMMessage[]>(`/dms/${channelId}/pinned`);
+  return boundedRead<DMMessage[]>(`/dms/${channelId}/pinned`);
 }
 
 // ─── DM Settings ───

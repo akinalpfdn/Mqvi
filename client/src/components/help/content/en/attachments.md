@@ -17,7 +17,3 @@ You'll see a preview before sending, so you can confirm or remove it.
 Click an attachment to open the **viewer** without leaving the channel. It handles **images, video, audio, PDFs, and Office documents** (Word, Excel), with zoom for images. From the viewer you can **copy an image** straight to your clipboard or download the file.
 
 ![the file viewer overlay showing an image with the copy/download actions](assets/attachments-2.png)
-
-## On encrypted servers
-
-Where end-to-end encryption is on, attachments are **encrypted before they leave your device** and decrypted only for people in the channel. It just works — see **Privacy & Encryption** for the details.

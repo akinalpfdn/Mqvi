@@ -7,7 +7,6 @@ import (
 
 	"github.com/akinalp/mqvi/database"
 	"github.com/akinalp/mqvi/models"
-	"github.com/akinalp/mqvi/pkg"
 )
 
 type sqliteAttachmentRepo struct {
@@ -46,7 +45,7 @@ func (r *sqliteAttachmentRepo) Create(ctx context.Context, attachment *models.At
 func (r *sqliteAttachmentRepo) GetByMessageID(ctx context.Context, messageID string) ([]models.Attachment, error) {
 	query := `
 		SELECT id, message_id, filename, file_url, file_size, mime_type, created_at, thumb_url, thumb_width, thumb_height, thumb_size
-		FROM attachments WHERE message_id = ? ORDER BY created_at ASC`
+		FROM attachments WHERE message_id = ? ORDER BY created_at, rowid`
 
 	rows, err := r.db.QueryContext(ctx, query, messageID)
 	if err != nil {
@@ -84,7 +83,7 @@ func (r *sqliteAttachmentRepo) GetByMessageIDs(ctx context.Context, messageIDs [
 
 	query := fmt.Sprintf(`
 		SELECT id, message_id, filename, file_url, file_size, mime_type, created_at, thumb_url, thumb_width, thumb_height, thumb_size
-		FROM attachments WHERE message_id IN (%s) ORDER BY created_at ASC`, placeholders)
+		FROM attachments WHERE message_id IN (%s) ORDER BY created_at, rowid`, placeholders)
 
 	args := make([]any, len(messageIDs))
 	for i, id := range messageIDs {
@@ -114,21 +113,4 @@ func (r *sqliteAttachmentRepo) GetByMessageIDs(ctx context.Context, messageIDs [
 	}
 
 	return attachments, nil
-}
-
-func (r *sqliteAttachmentRepo) Delete(ctx context.Context, id string) error {
-	result, err := r.db.ExecContext(ctx, `DELETE FROM attachments WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("failed to delete attachment: %w", err)
-	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to check rows affected: %w", err)
-	}
-	if affected == 0 {
-		return pkg.ErrNotFound
-	}
-
-	return nil
 }

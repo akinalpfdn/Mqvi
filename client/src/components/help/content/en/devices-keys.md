@@ -1,6 +1,6 @@
 # Devices & verification
 
-Encryption is tied to your **devices**, each with its own keys.
+This page is for devices that still hold encryption keys from **older encrypted messages**. On other devices, Settings has no Encryption page.
 
 ## Your devices
 

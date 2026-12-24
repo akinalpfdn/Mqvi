@@ -110,6 +110,8 @@
   "noPermission": "You don't have permission to access this section",
   "logOut": "Log Out",
   "logOutConfirm": "Log out of mqvi? You will leave any voice call and stop receiving notifications until you sign back in.",
+  "logOutUnsent_one": "{{count}} message has not been sent yet and will be deleted.",
+  "logOutUnsent_other": "{{count}} messages have not been sent yet and will be deleted.",
   "roleSaved": "Role updated successfully",
   "roleCreated": "Role created successfully",
   "roleDeleted": "Role deleted successfully",

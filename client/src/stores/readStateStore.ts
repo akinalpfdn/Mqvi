@@ -10,7 +10,7 @@ import { create } from "zustand";
 import * as readStateApi from "../api/readState";
 import { useServerStore } from "./serverStore";
 import { useChannelStore } from "./channelStore";
-import { channelMarkRead } from "./shared/markReadTracking";
+import { channelMarkRead, recountTimers, settleMarkRead } from "./shared/markReadTracking";
 
 export type MentionWatermark = { at: string; messageId: string };
 
@@ -36,14 +36,7 @@ const { timers: markReadTimers, asked: markReadAsked, sent: markReadSent } = cha
 
 function sendChannelMarkRead(serverId: string, channelId: string, messageId: string): void {
   void readStateApi.markRead(serverId, channelId, messageId).then((res) => {
-    if (res.success) {
-      markReadSent[channelId] = messageId;
-      return;
-    }
-    // Forget that we asked, or the dedupe guard blocks every retry and the server goes on
-    // counting the channel unread with nothing left to correct it.
-    delete markReadAsked[channelId];
-    delete markReadSent[channelId];
+    settleMarkRead(channelMarkRead, channelId, messageId, res.success);
   });
 }
 
@@ -60,6 +53,8 @@ type ReadStateState = {
 
   fetchUnreadCounts: (serverId: string) => Promise<void>;
   fetchAllUnreadCounts: () => Promise<void>;
+  /** Messages of a channel were deleted in bulk: asks for its server's counts, once for all its channels. */
+  recountUnread: (channelId: string, delayMs: number) => void;
   markAsRead: (channelId: string, lastMessageId: string) => void;
   incrementUnread: (channelId: string) => void;
   decrementUnread: (channelId: string) => void;
@@ -114,6 +109,7 @@ export const useReadStateStore = create<ReadStateState>((set, get) => ({
       },
     }));
 
+    const confirmed = { ...markReadSent };
     const res = await readStateApi.getUnreadCounts(serverId);
 
     // A newer fetch for this server already superseded us; its answer is the fresher truth.
@@ -148,6 +144,8 @@ export const useReadStateStore = create<ReadStateState>((set, get) => ({
       const mutedChannelIds = useChannelStore.getState().mutedChannelIds;
       const mutedServerIds = useServerStore.getState().mutedServerIds;
       const isServerMuted = mutedServerIds.has(serverId);
+      // Read here since the request went out: the snapshot may not know, and the badge would stay.
+      const readSince = (chId: string) => markReadAsked[chId] !== undefined && markReadAsked[chId] !== confirmed[chId];
 
       set((state) => {
         const nextCounts = { ...state.unreadCounts };
@@ -156,14 +154,14 @@ export const useReadStateStore = create<ReadStateState>((set, get) => ({
 
         for (const [chId, sid] of Object.entries(state.channelServerMap)) {
           if (sid === serverId) {
-            delete nextCounts[chId];
+            if (!readSince(chId)) delete nextCounts[chId];
             delete nextWatermarks[chId];
           }
         }
 
         for (const info of res.data!) {
           nextMap[info.channel_id] = serverId;
-          if (!isServerMuted && !mutedChannelIds.has(info.channel_id)) {
+          if (!isServerMuted && !mutedChannelIds.has(info.channel_id) && !readSince(info.channel_id)) {
             if (info.unread_count > 0) {
               nextCounts[info.channel_id] = info.unread_count;
             }
@@ -193,6 +191,16 @@ export const useReadStateStore = create<ReadStateState>((set, get) => ({
     const servers = useServerStore.getState().servers;
     // Fetch in parallel for all servers
     await Promise.all(servers.map((srv) => get().fetchUnreadCounts(srv.id)));
+  },
+
+  recountUnread: (channelId, delayMs) => {
+    get().noteUnreadRaced(channelId);
+    const serverId = get().channelServerMap[channelId];
+    if (!serverId || !get().unreadCounts[channelId] || recountTimers.has(serverId)) return;
+    recountTimers.set(serverId, setTimeout(() => {
+      recountTimers.delete(serverId);
+      void get().fetchUnreadCounts(serverId);
+    }, delayMs));
   },
 
   markAsRead: (channelId, lastMessageId) => {

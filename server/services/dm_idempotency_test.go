@@ -32,6 +32,13 @@ func (r *nonceDMRepo) GetMessageByAuthorNonce(_ context.Context, _ string, nonce
 	return "", "", pkg.ErrNotFound
 }
 
+func (r *nonceDMRepo) MessageCreatePosition(_ context.Context, channelID, messageID string) (models.ChangePosition, error) {
+	if channelID != "c1" || messageID != "m1" {
+		return models.ChangePosition{}, nil
+	}
+	return models.ChangePosition{ChangeSeq: 41, PrevSeq: ptr(int64(40))}, nil
+}
+
 func (r *nonceDMRepo) GetMessageByID(_ context.Context, id string) (*models.DMMessage, error) {
 	return &models.DMMessage{ID: id, DMChannelID: "c1", UserID: "alice", Content: ptr("hello")}, nil
 }
@@ -73,7 +80,7 @@ func TestDMSend_RetryOfARequestsFirstMessageIsNotRefused(t *testing.T) {
 	t.Run("without a nonce the pending request refuses a second send", func(t *testing.T) {
 		svc, repo := pendingRequestDMService()
 
-		_, _, err := svc.SendMessage(ctx, "alice", "c1", &models.CreateDMMessageRequest{Content: "hello"})
+		_, _, err := svc.SendMessage(ctx, "alice", "c1", &models.CreateDMMessageRequest{Content: "hello"}, nil)
 
 		if !errors.Is(err, pkg.ErrForbidden) || repo.created != 0 {
 			t.Fatalf("err = %v, created %d; want ErrForbidden — the gate this test relies on", err, repo.created)
@@ -83,7 +90,7 @@ func TestDMSend_RetryOfARequestsFirstMessageIsNotRefused(t *testing.T) {
 	t.Run("the retry with the first send's nonce gets the stored message", func(t *testing.T) {
 		svc, repo := pendingRequestDMService()
 
-		msg, repeat, err := svc.SendMessage(ctx, "alice", "c1", &models.CreateDMMessageRequest{Content: "hello", ClientNonce: "nonce-req-01"})
+		msg, repeat, err := svc.SendMessage(ctx, "alice", "c1", &models.CreateDMMessageRequest{Content: "hello", ClientNonce: "nonce-req-01"}, nil)
 
 		if err != nil || !repeat || msg.ID != "m1" || repo.created != 0 {
 			t.Fatalf("got (%v, repeat=%v, %v), created %d; want the stored m1, nothing created", msg, repeat, err, repo.created)
@@ -91,13 +98,16 @@ func TestDMSend_RetryOfARequestsFirstMessageIsNotRefused(t *testing.T) {
 		if msg.ClientNonce == nil || *msg.ClientNonce != "nonce-req-01" || msg.Attachments == nil {
 			t.Fatalf("stored message must come back enriched with its nonce: %+v", msg)
 		}
+		if msg.ChangeSeq != 41 || msg.PrevSeq == nil || *msg.PrevSeq != 40 {
+			t.Fatalf("the stored message is at %d after %v, want where it was created", msg.ChangeSeq, msg.PrevSeq)
+		}
 	})
 
 	t.Run("a nonce used in another conversation is refused", func(t *testing.T) {
 		svc, repo := pendingRequestDMService()
 		repo.stored["nonce-req-01"] = [2]string{"m1", "other"}
 
-		_, _, err := svc.SendMessage(ctx, "alice", "c1", &models.CreateDMMessageRequest{Content: "hello", ClientNonce: "nonce-req-01"})
+		_, _, err := svc.SendMessage(ctx, "alice", "c1", &models.CreateDMMessageRequest{Content: "hello", ClientNonce: "nonce-req-01"}, nil)
 
 		if !errors.Is(err, pkg.ErrConflict) {
 			t.Fatalf("err = %v, want ErrConflict", err)
@@ -112,7 +122,7 @@ func TestDMSend_TheCopyThatLosesTheInsertRaceReturnsTheWinner(t *testing.T) {
 		return repository.ErrDuplicateClientNonce
 	}
 
-	msg, repeat, err := svc.SendMessage(context.Background(), "alice", "c1", &models.CreateDMMessageRequest{Content: "hello", ClientNonce: "nonce-race-dm"})
+	msg, repeat, err := svc.SendMessage(context.Background(), "alice", "c1", &models.CreateDMMessageRequest{Content: "hello", ClientNonce: "nonce-race-dm"}, nil)
 
 	if err != nil || !repeat || msg.ID != "winner" {
 		t.Fatalf("got (%v, repeat=%v, %v), want the winner as a repeat", msg, repeat, err)

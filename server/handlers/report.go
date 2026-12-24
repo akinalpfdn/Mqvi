@@ -140,7 +140,7 @@ func (h *ReportHandler) CreateReport(w http.ResponseWriter, r *http.Request) {
 			func(ctx context.Context, file multipart.File, fh *multipart.FileHeader) (*models.ReportAttachment, error) {
 				return h.reportUploadService.Upload(ctx, report.ID, file, fh)
 			},
-			func(a *models.ReportAttachment) int64 { return storedSize(a.FileSize, nil) },
+			func(a *models.ReportAttachment) int64 { return models.StoredBytes(a.FileSize, nil) },
 			func(filename string, err error) {
 				// %q, not %s: the filename comes from the client and a decoded filename* can carry a
 				// newline, which would let a reporter forge whole log lines.

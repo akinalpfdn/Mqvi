@@ -16,6 +16,12 @@ import { useToastStore } from "../../stores/toastStore";
 
 type PromptView = "main" | "restore" | "setPassword";
 
+const RESTORE_ERRORS = {
+  wrongPassword: "restoreInvalidPassword",
+  noBackup: "restoreNoBackup",
+  failed: "restoreFailed",
+} as const;
+
 function RecoveryPasswordPrompt() {
   const { t } = useTranslation("e2ee");
   const hasRecoveryBackup = useE2EEStore((s) => s.hasRecoveryBackup);
@@ -33,14 +39,15 @@ function RecoveryPasswordPrompt() {
     if (!password.trim() || isLoading) return;
 
     setIsLoading(true);
-    const success = await restoreFromRecovery(password.trim());
+    const outcome = await restoreFromRecovery(password.trim());
     setIsLoading(false);
 
-    if (success) {
+    if (outcome === "superseded") return;
+    if (outcome === "restored") {
       addToast("success", t("restoreSuccess"));
       dismissRecoveryPrompt();
     } else {
-      addToast("error", t("restoreInvalidPassword"));
+      addToast("error", t(RESTORE_ERRORS[outcome]));
     }
   }
 

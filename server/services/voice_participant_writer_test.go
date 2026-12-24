@@ -22,6 +22,7 @@ type fakeDesires struct {
 	muted      bool
 	decided    bool
 	basisReads int // database reads, the cost the writer keeps to one per pass
+	outdated   int // the next desires cannot be told from the basis read: the session changed since
 }
 
 func (f *fakeDesires) set(muted bool) {
@@ -40,6 +41,10 @@ func (f *fakeDesires) participantBasis(context.Context, string, string, string) 
 func (f *fakeDesires) desiredParticipant(_, _ string, basis participantBasis) (participantDesire, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.outdated > 0 {
+		f.outdated--
+		return participantDesire{}, false
+	}
 	return participantDesire{permission: channelPublishPermission(f.muted, basis.perms)}, true
 }
 
@@ -57,11 +62,32 @@ type fakeUpdater struct {
 	maxRun   int
 	duringFn func() // runs inside a write, before it lands
 	delay    time.Duration
-	fail     error // every write answers this
+	fail     error            // every write answers this
+	answers  map[string]error // room -> what its writes answer instead of landing
+	rooms    []string         // the room of every write that landed
 }
 
-func (f *fakeUpdater) updateParticipant(_ context.Context, _, _, _ string, req *livekit.UpdateParticipantRequest) error {
+func (f *fakeUpdater) answer(channelID string, err error) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.answers == nil {
+		f.answers = map[string]error{}
+	}
+	f.answers[channelID] = err
+}
+
+func (f *fakeUpdater) roomsWritten() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.rooms...)
+}
+
+func (f *fakeUpdater) updateParticipant(_ context.Context, _, channelID, _ string, req *livekit.UpdateParticipantRequest) error {
+	f.mu.Lock()
+	if err := f.answers[channelID]; err != nil {
+		f.mu.Unlock()
+		return err
+	}
 	if f.absent > 0 {
 		f.absent--
 		f.mu.Unlock()
@@ -87,6 +113,7 @@ func (f *fakeUpdater) updateParticipant(_ context.Context, _, _, _ string, req *
 	defer f.mu.Unlock()
 	f.running--
 	f.written = append(f.written, !micAllowedBy(req.GetPermission()))
+	f.rooms = append(f.rooms, channelID)
 	return nil
 }
 
@@ -263,10 +290,7 @@ func TestParticipantWriter_ShouldWriteTheNewestStateWhenARequestWakesAnArrivalWa
 
 	w.Sync("srv", "ch", "user")
 	waitFor(t, "the arrival wait", func() bool {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		job := w.jobs["user"]
-		return job != nil && job.absent
+		return w.waitsFor("user", "ch")
 	})
 	d.set(true) // the moderator mutes while the participant is still connecting
 	w.SyncWait(context.Background(), "srv", "ch", "user")
@@ -345,10 +369,7 @@ func TestParticipantWriter_ShouldReadTheBasisAgainForARequestTakenOverWhileWaiti
 
 	w.Sync("srv", "ch", "user")
 	waitFor(t, "the arrival wait", func() bool {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		job := w.jobs["user"]
-		return job != nil && job.absent
+		return w.waitsFor("user", "ch")
 	})
 	w.Sync("srv", "ch", "user") // taken over, and wakes the wait
 	w.waitIdle(t)
@@ -400,5 +421,137 @@ func TestParticipantWriter_ShouldReportAWriteTheSFUKeptRefusing(t *testing.T) {
 	defer mu.Unlock()
 	if !errors.Is(got, refused) || len(reports) != 1 || !errors.Is(reports[0], refused) {
 		t.Fatalf("outcome %v, reports %v: want the refusal, reported once", got, reports)
+	}
+}
+
+// A room that cannot be written yet must not hold up the rooms that can: a user moved on from a channel they
+// had just joined stayed audible in it for as long as the writer waited for them elsewhere (2026-12-23).
+func TestParticipantWriter_ShouldWriteOtherRoomsWhileOneIsWaitedFor(t *testing.T) {
+	for name, held := range map[string]error{"not in the room yet": errParticipantAbsent, "refused for now": errors.New("twirp error unavailable")} {
+		t.Run(name, func(t *testing.T) {
+			d := &fakeDesires{decided: true}
+			u := &fakeUpdater{}
+			u.answer("waited", held)
+			w := newTestWriter(t, d, u)
+			w.absentRetry, w.errorRetry = []time.Duration{time.Hour}, []time.Duration{time.Hour}
+			w.Sync("srv", "waited", "user")
+			waitFor(t, "the wait", func() bool { return w.waitsFor("user", "waited") })
+
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := w.SyncResult(ctx, participantRef{serverID: "srv", channelID: "other", identity: "user"}); err != nil {
+				t.Fatalf("the other room was not written: %v", err)
+			}
+			if !w.waitsFor("user", "waited") {
+				t.Fatal("writing the other room gave up the wait")
+			}
+		})
+	}
+}
+
+func TestParticipantWriter_ShouldStillWriteTheWaitedRoomAfterOthers(t *testing.T) {
+	d := &fakeDesires{decided: true}
+	u := &fakeUpdater{}
+	u.answer("waited", errParticipantAbsent)
+	w := newTestWriter(t, d, u)
+	w.absentRetry = []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond}
+	w.Sync("srv", "waited", "user")
+	waitFor(t, "the wait", func() bool { return w.waitsFor("user", "waited") })
+
+	w.SyncWait(context.Background(), "srv", "other", "user")
+	u.answer("waited", nil) // they connected
+	w.waitIdle(t)
+
+	if got := u.roomsWritten(); len(got) != 2 || got[0] != "other" || got[1] != "waited" {
+		t.Fatalf("rooms written %v, want the other one, then the waited one", got)
+	}
+}
+
+func TestParticipantWriter_ShouldRunOneIdentitysWritesOneAtATimeAcrossRooms(t *testing.T) {
+	d := &fakeDesires{decided: true}
+	u := &fakeUpdater{delay: 3 * time.Millisecond, absent: 4}
+	w := newTestWriter(t, d, u)
+	w.absentRetry = []time.Duration{time.Millisecond, 2 * time.Millisecond, 3 * time.Millisecond, 4 * time.Millisecond}
+
+	for i := 0; i < 24; i++ {
+		w.Sync("srv", fmt.Sprintf("ch-%d", i%4), "user")
+		time.Sleep(time.Millisecond)
+	}
+	w.waitIdle(t)
+
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.maxRun != 1 {
+		t.Fatalf("%d writes of one identity ran at once", u.maxRun)
+	}
+}
+
+// A newer request for a room whose write failed covers the failed one: both callers hear how it ended.
+func TestParticipantWriter_ShouldReleaseTheCallerOfAFailedWriteWithTheNextOne(t *testing.T) {
+	d := &fakeDesires{decided: true}
+	u := &fakeUpdater{}
+	u.answer("ch", errors.New("twirp error unavailable"))
+	w := newTestWriter(t, d, u)
+	w.errorRetry = []time.Duration{time.Hour}
+	ref := participantRef{serverID: "srv", channelID: "ch", identity: "user"}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	first := make(chan error, 1)
+	go func() { first <- w.SyncResult(ctx, ref) }()
+	waitFor(t, "the wait", func() bool { return w.waitsFor("user", "ch") })
+
+	u.answer("ch", nil)
+	if err := w.SyncResult(ctx, ref); err != nil {
+		t.Fatalf("the newer request: %v", err)
+	}
+	if err := <-first; err != nil {
+		t.Fatalf("the older request: %v", err)
+	}
+}
+
+func TestParticipantWriter_ShouldReadTheBasisAgainWhenTheSessionChangedSince(t *testing.T) {
+	d := &fakeDesires{decided: true, muted: true, outdated: 1}
+	u := &fakeUpdater{}
+	w := newTestWriter(t, d, u)
+
+	err := w.SyncResult(context.Background(), participantRef{serverID: "srv", channelID: "ch", identity: "user"})
+
+	if got := u.writes(); err != nil || d.reads() != 2 || len(got) != 1 || !got[0] {
+		t.Fatalf("outcome %v, %d reads, writes %v: want the mute written from a second read", err, d.reads(), got)
+	}
+}
+
+// updaterFunc is an updater made of one function.
+type updaterFunc func() error
+
+func (f updaterFunc) updateParticipant(context.Context, string, string, string, *livekit.UpdateParticipantRequest) error {
+	return f()
+}
+
+// A request made while an older write of the room is failing is not told that write's outcome.
+func TestParticipantWriter_ShouldTellANewerRequestItsOwnOutcome(t *testing.T) {
+	refused := errors.New("twirp error unavailable")
+	arrived, release := make(chan struct{}), make(chan struct{})
+	calls := 0 // one identity's writes never overlap
+	w := newParticipantWriter(&fakeDesires{decided: true}, updaterFunc(func() error {
+		if calls++; calls == 1 {
+			close(arrived)
+			<-release
+			return refused
+		}
+		return nil
+	}), func(string, string, error) {}, make(chan struct{}))
+	w.errorRetry, w.logf = nil, func(string, ...any) {}
+	ref := participantRef{serverID: "srv", channelID: "ch", identity: "user"}
+
+	older, olderOutcome := w.request(ref)
+	<-arrived
+	newer, newerOutcome := w.request(ref)
+	close(release)
+	<-older
+	<-newer
+
+	if !errors.Is(*olderOutcome, refused) || *newerOutcome != nil {
+		t.Fatalf("older %v, newer %v: want the refusal, then nil", *olderOutcome, *newerOutcome)
 	}
 }

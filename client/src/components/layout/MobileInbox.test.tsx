@@ -299,6 +299,17 @@ describe("phone inbox", () => {
     expect(JSON.stringify(safe)).not.toContain("decoded");
   });
 
+  it("should keep the newer of two messages of one second when the older is announced last", () => {
+    mount();
+    const { handleDMMessageCreate, handleDMMessageUpdate } = useDMStore.getState();
+    act(() => handleDMMessageCreate(message({ id: "own", user_id: "me", content: "mine, sent later", change_seq: 8, prev_seq: 7 })));
+    act(() => handleDMMessageUpdate(message({ id: "own", user_id: "me", content: "mine, edited", edited_at: time, change_seq: 9, prev_seq: 8 })));
+    act(() => handleDMMessageCreate(message({ id: "theirs", content: "theirs, sent first", change_seq: 7, prev_seq: 6 })));
+    expect(screen.getByText(/mine, edited/)).toBeInTheDocument();
+    act(() => handleDMMessageCreate(message({ id: "next", content: "the newest", change_seq: 10, prev_seq: 9 })));
+    expect(screen.getByText(/the newest/)).toBeInTheDocument();
+  });
+
   it("keeps a draft ahead of the latest preview and updates badges from another device", () => {
     const mine = message({ user_id: "me", delivered: true });
     useDMStore.setState({ channels: [channel({ is_pinned: true, is_muted: true })],

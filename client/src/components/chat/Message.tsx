@@ -136,7 +136,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
   const userBadges = useUserBadges(message.user_id, showIdentity);
 
   const supportsPins = mode !== "voice" && !!(pinMessage && unpinMessage && (mode === "dm" || mode === "group" || isMessagePinned));
-  const isPinned = mode === "dm" || mode === "group" ? message.is_pinned : isMessagePinned?.(message.id) ?? false;
+  const isPinned = (mode === "dm" || mode === "group" ? message.is_pinned : isMessagePinned?.(message.id)) ?? false;
   const delivery = deliveryState(isOwner, mode, pending, message.delivered);
 
   // Check if current user is mentioned (user mention or role mention)

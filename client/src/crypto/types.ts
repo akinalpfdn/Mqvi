@@ -156,6 +156,8 @@ export type TrustedIdentity = {
  * Enables client-side search since E2EE messages are stored encrypted on server.
  */
 export type CachedDecryptedMessage = {
+  /** Server edit time when known. A delayed original must never replace an edit. */
+  editedAt?: string;
   envelopeHash?: string;
   senderId?: string;
   messageId: string;
@@ -182,6 +184,20 @@ export type RegistrationData = {
   deviceId: string;
   userId: string;
   createdAt: number;
+};
+
+/** What a recovery backup puts on a device. Sessions stay behind: they belong to the old device. */
+export type KeyMaterial = {
+  identity: StoredIdentityKeyPair;
+  signing: StoredSigningKeyPair;
+  registration: RegistrationData;
+  signedPreKeys: StoredSignedPreKey[];
+  preKeys: StoredPreKey[];
+  senderKeys: StoredSenderKey[];
+  trustedIdentities: TrustedIdentity[];
+  messages: CachedDecryptedMessage[];
+  /** Absent in the oldest backups. */
+  nextPrekeyId?: number;
 };
 
 // ──────────────────────────────────

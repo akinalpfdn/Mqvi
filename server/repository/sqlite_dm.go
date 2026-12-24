@@ -485,17 +485,6 @@ func (r *sqliteDMRepo) UpdateChannelStatus(ctx context.Context, channelID, statu
 	return nil
 }
 
-func (r *sqliteDMRepo) SetInitiatedBy(ctx context.Context, channelID, userID string) error {
-	_, err := r.db.ExecContext(ctx,
-		"UPDATE dm_channels SET initiated_by = ? WHERE id = ?",
-		userID, channelID,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to set initiated_by: %w", err)
-	}
-	return nil
-}
-
 func (r *sqliteDMRepo) CountMessagesBySender(ctx context.Context, channelID, userID string) (int, error) {
 	var count int
 	err := r.db.QueryRowContext(ctx,
@@ -508,16 +497,17 @@ func (r *sqliteDMRepo) CountMessagesBySender(ctx context.Context, channelID, use
 	return count, nil
 }
 
+// DeleteChannel removes the conversation with its messages and its change log, in one transaction.
 func (r *sqliteDMRepo) DeleteChannel(ctx context.Context, channelID string) error {
-	_, err := r.db.ExecContext(ctx, "DELETE FROM dm_messages WHERE dm_channel_id = ?", channelID)
-	if err != nil {
-		return fmt.Errorf("failed to delete DM messages: %w", err)
-	}
-	_, err = r.db.ExecContext(ctx, "DELETE FROM dm_channels WHERE id = ?", channelID)
-	if err != nil {
-		return fmt.Errorf("failed to delete DM channel: %w", err)
-	}
-	return nil
+	return database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM dm_messages WHERE dm_channel_id = ?", channelID); err != nil {
+			return fmt.Errorf("failed to delete DM messages: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM dm_channels WHERE id = ?", channelID); err != nil {
+			return fmt.Errorf("failed to delete DM channel: %w", err)
+		}
+		return nil
+	})
 }
 
 func (r *sqliteDMRepo) SetE2EEEnabled(ctx context.Context, channelID string, enabled bool) error {
@@ -540,48 +530,49 @@ func (r *sqliteDMRepo) SetE2EEEnabled(ctx context.Context, channelID string, ena
 
 // ─── Message Operations ───
 
+// dmPageSelect is the projection and joins every page of a DM reads.
+const dmPageSelect = `
+	SELECT m.id, m.dm_channel_id, m.user_id, m.content, m.edited_at, m.created_at,
+	       m.reply_to_id, m.is_pinned,
+	       m.encryption_version, m.ciphertext, m.sender_device_id, m.e2ee_metadata, m.message_type, m.call_meta, m.client_nonce,
+	       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
+	       rm.id, rm.content,
+	       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted
+	FROM dm_messages m
+	LEFT JOIN users u ON m.user_id = u.id
+	LEFT JOIN dm_messages rm ON m.reply_to_id = rm.id
+	LEFT JOIN users ru ON rm.user_id = ru.id`
+
 // GetMessages returns DM messages with cursor-based pagination (DESC order).
 // Reply references loaded via LEFT JOIN, same pattern as channel messages.
 func (r *sqliteDMRepo) GetMessages(ctx context.Context, channelID string, beforeID string, limit int) ([]models.DMMessage, error) {
-	var query string
-	var args []any
-
 	if beforeID == "" {
-		query = `
-			SELECT m.id, m.dm_channel_id, m.user_id, m.content, m.edited_at, m.created_at,
-			       m.reply_to_id, m.is_pinned,
-			       m.encryption_version, m.ciphertext, m.sender_device_id, m.e2ee_metadata, m.message_type, m.call_meta,
-			       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
-			       rm.id, rm.content,
-			       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted
-			FROM dm_messages m
-			LEFT JOIN users u ON m.user_id = u.id
-			LEFT JOIN dm_messages rm ON m.reply_to_id = rm.id
-			LEFT JOIN users ru ON rm.user_id = ru.id
+		return r.queryDMPage(ctx, dmPageSelect+`
 			WHERE m.dm_channel_id = ?
 			ORDER BY m.created_at DESC, m.rowid DESC
-			LIMIT ?`
-		args = []any{channelID, limit}
-	} else {
-		query = `
-			SELECT m.id, m.dm_channel_id, m.user_id, m.content, m.edited_at, m.created_at,
-			       m.reply_to_id, m.is_pinned,
-			       m.encryption_version, m.ciphertext, m.sender_device_id, m.e2ee_metadata, m.message_type, m.call_meta,
-			       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
-			       rm.id, rm.content,
-			       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted
-			FROM dm_messages m
-			LEFT JOIN users u ON m.user_id = u.id
-			LEFT JOIN dm_messages rm ON m.reply_to_id = rm.id
-			LEFT JOIN users ru ON rm.user_id = ru.id
-			WHERE m.dm_channel_id = ?
-			  AND (m.created_at, m.rowid) <
-			      (SELECT created_at, rowid FROM dm_messages WHERE id = ?)
-			ORDER BY m.created_at DESC, m.rowid DESC
-			LIMIT ?`
-		args = []any{channelID, beforeID, limit}
+			LIMIT ?`, channelID, limit)
 	}
+	return r.queryDMPage(ctx, dmPageSelect+`
+		WHERE m.dm_channel_id = ?
+		  AND (m.created_at, m.rowid) <
+		      (SELECT created_at, rowid FROM dm_messages WHERE id = ? AND dm_channel_id = ?)
+		ORDER BY m.created_at DESC, m.rowid DESC
+		LIMIT ?`, channelID, beforeID, channelID, limit)
+}
 
+// MessageInChannel reports whether the message exists in the conversation.
+func (r *sqliteDMRepo) MessageInChannel(ctx context.Context, messageID, channelID string) (bool, error) {
+	var found bool
+	err := r.db.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM dm_messages WHERE id = ? AND dm_channel_id = ?)`, messageID, channelID).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("check message %s in DM %s: %w", messageID, channelID, err)
+	}
+	return found, nil
+}
+
+// queryDMPage runs a page query over dmPageSelect and scans its rows in the order the query gives.
+func (r *sqliteDMRepo) queryDMPage(ctx context.Context, query string, args ...any) ([]models.DMMessage, error) {
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get DM messages: %w", err)
@@ -607,76 +598,16 @@ func (r *sqliteDMRepo) GetMessages(ctx context.Context, channelID string, before
 	return messages, nil
 }
 
+// GetMessageByID reads one DM message as a page reads it (the same projection and scanner, its nonce included).
 func (r *sqliteDMRepo) GetMessageByID(ctx context.Context, id string) (*models.DMMessage, error) {
-	query := `
-		SELECT m.id, m.dm_channel_id, m.user_id, m.content, m.edited_at, m.created_at,
-		       m.reply_to_id, m.is_pinned,
-		       m.encryption_version, m.ciphertext, m.sender_device_id, m.e2ee_metadata, m.message_type, m.call_meta,
-		       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
-		       rm.id, rm.content,
-		       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted
-		FROM dm_messages m
-		LEFT JOIN users u ON m.user_id = u.id
-		LEFT JOIN dm_messages rm ON m.reply_to_id = rm.id
-		LEFT JOIN users ru ON rm.user_id = ru.id
-		WHERE m.id = ?`
-
-	var msg models.DMMessage
-	var callMetaRaw sql.NullString
-	var author models.User
-	var authorID sql.NullString
-	var content sql.NullString
-	var editedAt sql.NullTime
-	var displayName, avatarURL sql.NullString
-	var isPinned int
-
-	var refMsgID, refMsgContent sql.NullString
-	var refAuthorID, refAuthorUsername, refAuthorDisplayName, refAuthorAvatarURL sql.NullString
-	var refAuthorDeletedAt sql.NullTime
-	var refAuthorIsHardDeleted sql.NullBool
-
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
-		&msg.ID, &msg.DMChannelID, &msg.UserID, &content, &editedAt, &msg.CreatedAt,
-		&msg.ReplyToID, &isPinned,
-		&msg.EncryptionVersion, &msg.Ciphertext, &msg.SenderDeviceID, &msg.E2EEMetadata, &msg.MessageType, &callMetaRaw,
-		&authorID, &author.Username, &displayName, &avatarURL, &author.Status, &author.DeletedAt, &author.IsHardDeleted,
-		&refMsgID, &refMsgContent,
-		&refAuthorID, &refAuthorUsername, &refAuthorDisplayName, &refAuthorAvatarURL, &refAuthorDeletedAt, &refAuthorIsHardDeleted,
-	)
-
-	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("%w: DM message not found", pkg.ErrNotFound)
-	}
+	messages, err := r.queryDMPage(ctx, dmPageSelect+` WHERE m.id = ?`, id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get DM message: %w", err)
 	}
-
-	msg.CallMeta = parseCallMeta(callMetaRaw)
-	msg.IsPinned = isPinned == 1
-	if content.Valid {
-		msg.Content = &content.String
+	if len(messages) == 0 {
+		return nil, fmt.Errorf("%w: DM message not found", pkg.ErrNotFound)
 	}
-	if editedAt.Valid {
-		msg.EditedAt = &editedAt.Time
-	}
-	if authorID.Valid {
-		author.ID = authorID.String
-		if displayName.Valid {
-			author.DisplayName = &displayName.String
-		}
-		if avatarURL.Valid {
-			author.AvatarURL = &avatarURL.String
-		}
-		msg.Author = &author
-	}
-
-	msg.ReferencedMessage = buildMessageReference(
-		msg.ReplyToID, refMsgID, refMsgContent,
-		refAuthorID, refAuthorUsername, refAuthorDisplayName, refAuthorAvatarURL,
-		refAuthorDeletedAt, refAuthorIsHardDeleted,
-	)
-
-	return &msg, nil
+	return &messages[0], nil
 }
 
 func (r *sqliteDMRepo) GetMessageByAuthorNonce(ctx context.Context, userID, nonce string) (string, string, error) {
@@ -693,7 +624,51 @@ func (r *sqliteDMRepo) GetMessageByAuthorNonce(ctx context.Context, userID, nonc
 	return id, channelID, nil
 }
 
+// CreateMessage stores the message with its files and records the change, in one transaction. It fills the ID (unless
+// the caller chose it), the creation times and the change position.
 func (r *sqliteDMRepo) CreateMessage(ctx context.Context, msg *models.DMMessage) error {
+	return database.InTx(ctx, r.db, func(tx *sql.Tx) error { return createDMMessage(ctx, tx, msg) })
+}
+
+// CreateRequestMessage turns a never-requested conversation pending with the author as its initiator and stores the
+// message, in one transaction. ErrRequestStarted when the conversation is no longer never-requested: another first
+// message won.
+func (r *sqliteDMRepo) CreateRequestMessage(ctx context.Context, msg *models.DMMessage) error {
+	return database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE dm_channels SET status = ?, initiated_by = ?
+			 WHERE id = ? AND status = ? AND initiated_by IS NULL`,
+			models.DMStatusPending, msg.UserID, msg.DMChannelID, models.DMStatusAccepted)
+		if err != nil {
+			return fmt.Errorf("failed to start the DM request: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to start the DM request: %w", err)
+		}
+		if n == 0 {
+			return ErrRequestStarted
+		}
+		return createDMMessage(ctx, tx, msg)
+	})
+}
+
+func createDMMessage(ctx context.Context, tx *sql.Tx, msg *models.DMMessage) error {
+	if err := insertDMMessage(ctx, tx, msg); err != nil {
+		return err
+	}
+	for i := range msg.Attachments {
+		msg.Attachments[i].DMMessageID = msg.ID
+		if err := insertDMAttachment(ctx, tx, &msg.Attachments[i]); err != nil {
+			return err
+		}
+	}
+	var err error
+	msg.ChangePosition, err = dmChangeLog.record(ctx, tx, msg.ID, changeCreate)
+	return err
+}
+
+func insertDMMessage(ctx context.Context, tx *sql.Tx, msg *models.DMMessage) error {
 	// Content can be nil (file-only message)
 	var contentPtr *string
 	if msg.Content != nil && *msg.Content != "" {
@@ -706,17 +681,19 @@ func (r *sqliteDMRepo) CreateMessage(ctx context.Context, msg *models.DMMessage)
 	}
 	var callMetaJSON *string
 	if msg.CallMeta != nil {
-		if b, mErr := json.Marshal(msg.CallMeta); mErr == nil {
-			s := string(b)
-			callMetaJSON = &s
+		b, err := json.Marshal(msg.CallMeta)
+		if err != nil {
+			return fmt.Errorf("failed to encode the call log: %w", err)
 		}
+		s := string(b)
+		callMetaJSON = &s
 	}
 
-	err := r.db.QueryRowContext(ctx,
-		`INSERT INTO dm_messages (dm_channel_id, user_id, content, reply_to_id,
+	err := tx.QueryRowContext(ctx,
+		`INSERT INTO dm_messages (id, dm_channel_id, user_id, content, reply_to_id,
 			encryption_version, ciphertext, sender_device_id, e2ee_metadata, message_type, call_meta, client_nonce)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, created_at`,
-		msg.DMChannelID, msg.UserID, contentPtr, msg.ReplyToID,
+		 VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(8)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, created_at`,
+		msg.ID, msg.DMChannelID, msg.UserID, contentPtr, msg.ReplyToID,
 		msg.EncryptionVersion, msg.Ciphertext, msg.SenderDeviceID, msg.E2EEMetadata, messageType, callMetaJSON, msg.ClientNonce,
 	).Scan(&msg.ID, &msg.CreatedAt)
 
@@ -731,9 +708,96 @@ func (r *sqliteDMRepo) CreateMessage(ctx context.Context, msg *models.DMMessage)
 	return nil
 }
 
-// UpdateMessage edits a DM message.
+// loadDMMessage reads the message with its files and reactions as the transaction sees it, so what is announced is the
+// state at the change's own position.
+func loadDMMessage(ctx context.Context, tx *sql.Tx, id string, position models.ChangePosition) (*models.DMMessage, error) {
+	r := &sqliteDMRepo{db: tx}
+	msg, err := r.GetMessageByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	attachments, err := r.GetAttachmentsByMessageIDs(ctx, []string{id})
+	if err != nil {
+		return nil, err
+	}
+	if msg.Attachments = attachments[id]; msg.Attachments == nil {
+		msg.Attachments = []models.DMAttachment{}
+	}
+	if msg.Reactions, err = reactionGroups(ctx, tx, dmReactions, id); err != nil {
+		return nil, err
+	}
+	msg.ChangePosition = position
+	return msg, nil
+}
+
+func (r *sqliteDMRepo) MessageCreatePosition(ctx context.Context, channelID, messageID string) (models.ChangePosition, error) {
+	return dmChangeLog.createPosition(ctx, r.db, channelID, messageID)
+}
+
+// MessageChangeLogHead is the DM change log's head: a page read after it holds every change up to it.
+func (r *sqliteDMRepo) MessageChangeLogHead(ctx context.Context) (int64, error) {
+	return dmChangeLog.head(ctx, r.db)
+}
+
+// MessageChanges is MessageRepository.Changes for a DM.
+func (r *sqliteDMRepo) MessageChanges(ctx context.Context, channelID string, after int64, limit int, creates bool) (*models.DMMessageChanges, error) {
+	read, err := dmChangeLog.since(ctx, r.db, channelID, after, limit, creates)
+	if err != nil {
+		return nil, err
+	}
+	changes := &models.DMMessageChanges{
+		Deleted: read.deleted, Seq: read.seq, HasMore: read.hasMore, Complete: read.complete,
+	}
+	if changes.Edited, err = r.byIDs(ctx, channelID, read.edited); err != nil {
+		return nil, err
+	}
+	if creates {
+		created, err := r.byIDs(ctx, channelID, read.created)
+		if err != nil {
+			return nil, err
+		}
+		changes.Created, changes.PinsChanged = &created, &read.pinsChanged
+	}
+	return changes, nil
+}
+
+// byIDs reads the conversation's messages with these ids, oldest first; one deleted meanwhile is left out.
+func (r *sqliteDMRepo) byIDs(ctx context.Context, channelID string, ids []string) ([]models.DMMessage, error) {
+	if len(ids) == 0 {
+		return []models.DMMessage{}, nil
+	}
+	return r.queryDMPage(ctx, dmPageSelect+`
+		WHERE m.dm_channel_id = ? AND m.id IN (`+sqlPlaceholders(len(ids))+`)
+		ORDER BY m.created_at, m.rowid`, append([]any{channelID}, idArgs(ids)...)...)
+}
+
+// UpdateMessage edits a DM message and records the edit, in one transaction; it returns the message as edited.
 // E2EE messages update ciphertext; plaintext messages update content.
-func (r *sqliteDMRepo) UpdateMessage(ctx context.Context, id string, req *models.UpdateDMMessageRequest) error {
+func (r *sqliteDMRepo) UpdateMessage(ctx context.Context, id string, req *models.UpdateDMMessageRequest) (*models.DMMessage, error) {
+	return r.changeMessage(ctx, id, changeEdit, func(tx *sql.Tx) error { return updateDMMessage(ctx, tx, id, req) })
+}
+
+// changeMessage applies a write to one message and records it, in one transaction, and returns the message after it.
+func (r *sqliteDMRepo) changeMessage(ctx context.Context, id, kind string, write func(tx *sql.Tx) error) (*models.DMMessage, error) {
+	var changed *models.DMMessage
+	err := database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		if err := write(tx); err != nil {
+			return err
+		}
+		position, err := dmChangeLog.record(ctx, tx, id, kind)
+		if err != nil {
+			return err
+		}
+		changed, err = loadDMMessage(ctx, tx, id, position)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return changed, nil
+}
+
+func updateDMMessage(ctx context.Context, tx *sql.Tx, id string, req *models.UpdateDMMessageRequest) error {
 	now := time.Now().UTC()
 
 	var result sql.Result
@@ -743,7 +807,7 @@ func (r *sqliteDMRepo) UpdateMessage(ctx context.Context, id string, req *models
 	// stale let a conversation toggled between plaintext and E2EE end up with content on one side
 	// and a version pointing at the other, so the edit read as if it never happened.
 	if req.EncryptionVersion == 1 {
-		result, err = r.db.ExecContext(ctx,
+		result, err = tx.ExecContext(ctx,
 			`UPDATE dm_messages
 			 SET encryption_version = 1, ciphertext = ?, sender_device_id = ?, e2ee_metadata = ?,
 			     content = NULL, edited_at = ?
@@ -751,7 +815,7 @@ func (r *sqliteDMRepo) UpdateMessage(ctx context.Context, id string, req *models
 			req.Ciphertext, req.SenderDeviceID, req.E2EEMetadata, now, id,
 		)
 	} else {
-		result, err = r.db.ExecContext(ctx,
+		result, err = tx.ExecContext(ctx,
 			`UPDATE dm_messages
 			 SET encryption_version = 0, content = ?, ciphertext = NULL, sender_device_id = NULL,
 			     e2ee_metadata = NULL, edited_at = ?
@@ -774,70 +838,27 @@ func (r *sqliteDMRepo) UpdateMessage(ctx context.Context, id string, req *models
 	return nil
 }
 
-func (r *sqliteDMRepo) DeleteMessage(ctx context.Context, id string) error {
-	result, err := r.db.ExecContext(ctx, "DELETE FROM dm_messages WHERE id = ?", id)
-	if err != nil {
-		return fmt.Errorf("failed to delete DM message: %w", err)
-	}
-
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to check rows affected: %w", err)
-	}
-	if rows == 0 {
-		return fmt.Errorf("%w: DM message not found", pkg.ErrNotFound)
-	}
-	return nil
+// DeleteMessage removes a DM message and records the delete, in one transaction.
+func (r *sqliteDMRepo) DeleteMessage(ctx context.Context, id string) (models.ChangePosition, error) {
+	var position models.ChangePosition
+	err := database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		var err error
+		if position, err = dmChangeLog.record(ctx, tx, id, changeDelete); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM dm_messages WHERE id = ?", id); err != nil {
+			return fmt.Errorf("failed to delete DM message: %w", err)
+		}
+		return nil
+	})
+	return position, err
 }
 
 // ─── Reaction Operations ───
 
-// ToggleReaction adds or removes a DM reaction.
-// INSERT OR IGNORE -> if rowsAffected == 0 (UNIQUE hit) -> DELETE. Atomic toggle.
-func (r *sqliteDMRepo) ToggleReaction(ctx context.Context, messageID, userID, emoji string) (bool, error) {
-	insertQuery := `
-		INSERT OR IGNORE INTO dm_reactions (id, dm_message_id, user_id, emoji)
-		VALUES (lower(hex(randomblob(8))), ?, ?, ?)`
-
-	result, err := r.db.ExecContext(ctx, insertQuery, messageID, userID, emoji)
-	if err != nil {
-		return false, fmt.Errorf("toggle DM reaction insert: %w", err)
-	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("toggle DM reaction rows affected: %w", err)
-	}
-
-	if rowsAffected > 0 {
-		return true, nil // added
-	}
-
-	// Already exists -> remove
-	deleteQuery := `DELETE FROM dm_reactions WHERE dm_message_id = ? AND user_id = ? AND emoji = ?`
-	_, err = r.db.ExecContext(ctx, deleteQuery, messageID, userID, emoji)
-	if err != nil {
-		return false, fmt.Errorf("toggle DM reaction delete: %w", err)
-	}
-
-	return false, nil
-}
-
-func (r *sqliteDMRepo) GetReactionsByMessageID(ctx context.Context, messageID string) ([]models.ReactionGroup, error) {
-	query := `
-		SELECT emoji, COUNT(*) as count, GROUP_CONCAT(user_id) as users
-		FROM dm_reactions
-		WHERE dm_message_id = ?
-		GROUP BY emoji
-		ORDER BY MIN(created_at) ASC`
-
-	rows, err := r.db.QueryContext(ctx, query, messageID)
-	if err != nil {
-		return nil, fmt.Errorf("get DM reactions by message: %w", err)
-	}
-	defer rows.Close()
-
-	return scanReactionGroups(rows)
+// ToggleReaction: see ReactionRepository.Toggle.
+func (r *sqliteDMRepo) ToggleReaction(ctx context.Context, messageID, userID, emoji string) (*models.ReactionChange, error) {
+	return toggleReaction(ctx, r.db, dmReactions, messageID, userID, emoji)
 }
 
 // GetReactionsByMessageIDs batch-loads reactions for multiple DM messages (avoids N+1).
@@ -892,86 +913,44 @@ func (r *sqliteDMRepo) GetReactionsByMessageIDs(ctx context.Context, messageIDs 
 
 // ─── Pin Operations ───
 
-func (r *sqliteDMRepo) PinMessage(ctx context.Context, messageID string) error {
-	result, err := r.db.ExecContext(ctx,
-		"UPDATE dm_messages SET is_pinned = 1 WHERE id = ?", messageID,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to pin DM message: %w", err)
-	}
-
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to check rows affected: %w", err)
-	}
-	if rows == 0 {
-		return fmt.Errorf("%w: DM message not found", pkg.ErrNotFound)
-	}
-	return nil
+// PinMessage pins a DM message and records the change, in one transaction; it returns the message as pinned.
+func (r *sqliteDMRepo) PinMessage(ctx context.Context, messageID string) (*models.DMMessage, error) {
+	return r.changeMessage(ctx, messageID, changePin, func(tx *sql.Tx) error {
+		return setDMPinned(ctx, tx, messageID, true)
+	})
 }
 
-func (r *sqliteDMRepo) UnpinMessage(ctx context.Context, messageID string) error {
-	result, err := r.db.ExecContext(ctx,
-		"UPDATE dm_messages SET is_pinned = 0 WHERE id = ?", messageID,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to unpin DM message: %w", err)
-	}
+// UnpinMessage unpins a DM message and records the change, in one transaction.
+func (r *sqliteDMRepo) UnpinMessage(ctx context.Context, messageID string) (models.ChangePosition, error) {
+	var position models.ChangePosition
+	err := database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		if err := setDMPinned(ctx, tx, messageID, false); err != nil {
+			return err
+		}
+		var err error
+		position, err = dmChangeLog.record(ctx, tx, messageID, changePin)
+		return err
+	})
+	return position, err
+}
 
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to check rows affected: %w", err)
-	}
-	if rows == 0 {
-		return fmt.Errorf("%w: DM message not found", pkg.ErrNotFound)
+func setDMPinned(ctx context.Context, tx *sql.Tx, messageID string, pinned bool) error {
+	if _, err := tx.ExecContext(ctx, "UPDATE dm_messages SET is_pinned = ? WHERE id = ?", pinned, messageID); err != nil {
+		return fmt.Errorf("failed to set the pin of a DM message: %w", err)
 	}
 	return nil
 }
 
 func (r *sqliteDMRepo) GetPinnedMessages(ctx context.Context, channelID string) ([]models.DMMessage, error) {
-	query := `
-		SELECT m.id, m.dm_channel_id, m.user_id, m.content, m.edited_at, m.created_at,
-		       m.reply_to_id, m.is_pinned,
-		       m.encryption_version, m.ciphertext, m.sender_device_id, m.e2ee_metadata, m.message_type, m.call_meta,
-		       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
-		       rm.id, rm.content,
-		       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted
-		FROM dm_messages m
-		LEFT JOIN users u ON m.user_id = u.id
-		LEFT JOIN dm_messages rm ON m.reply_to_id = rm.id
-		LEFT JOIN users ru ON rm.user_id = ru.id
+	return r.queryDMPage(ctx, dmPageSelect+`
 		WHERE m.dm_channel_id = ? AND m.is_pinned = 1
-		ORDER BY m.created_at DESC`
-
-	rows, err := r.db.QueryContext(ctx, query, channelID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get pinned DM messages: %w", err)
-	}
-	defer rows.Close()
-
-	var messages []models.DMMessage
-	for rows.Next() {
-		msg, err := scanDMMessageRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		messages = append(messages, *msg)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating pinned DM messages: %w", err)
-	}
-
-	if messages == nil {
-		messages = []models.DMMessage{}
-	}
-	return messages, nil
+		ORDER BY m.created_at DESC`, channelID)
 }
 
 // ─── Attachment Operations ───
 
-func (r *sqliteDMRepo) CreateAttachment(ctx context.Context, attachment *models.DMAttachment) error {
-	err := r.db.QueryRowContext(ctx,
+func insertDMAttachment(ctx context.Context, tx *sql.Tx, attachment *models.DMAttachment) error {
+	err := tx.QueryRowContext(ctx,
 		`INSERT INTO dm_attachments (dm_message_id, filename, file_url, file_size, mime_type, thumb_url, thumb_width, thumb_height, thumb_size)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, created_at`,
 		attachment.DMMessageID, attachment.Filename, attachment.FileURL, attachment.FileSize, attachment.MimeType,
@@ -997,7 +976,7 @@ func (r *sqliteDMRepo) GetAttachmentsByMessageIDs(ctx context.Context, messageID
 		SELECT id, dm_message_id, filename, file_url, file_size, mime_type, created_at, thumb_url, thumb_width, thumb_height, thumb_size
 		FROM dm_attachments
 		WHERE dm_message_id IN (%s)
-		ORDER BY created_at ASC`, placeholders)
+		ORDER BY created_at, rowid`, placeholders)
 
 	args := make([]any, len(messageIDs))
 	for i, id := range messageIDs {
@@ -1063,43 +1042,13 @@ func (r *sqliteDMRepo) SearchMessages(ctx context.Context, channelID string, sea
 	}
 
 	// Paginated results ranked by BM25
-	dataQuery := `
-		SELECT m.id, m.dm_channel_id, m.user_id, m.content, m.edited_at, m.created_at,
-		       m.reply_to_id, m.is_pinned,
-		       m.encryption_version, m.ciphertext, m.sender_device_id, m.e2ee_metadata, m.message_type, m.call_meta,
-		       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
-		       rm.id, rm.content,
-		       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted
-		FROM dm_messages m
-		JOIN dm_messages_fts fts ON fts.rowid = m.rowid
-		LEFT JOIN users u ON m.user_id = u.id
-		LEFT JOIN dm_messages rm ON m.reply_to_id = rm.id
-		LEFT JOIN users ru ON rm.user_id = ru.id
+	messages, err := r.queryDMPage(ctx, strings.Replace(dmPageSelect, "FROM dm_messages m",
+		"FROM dm_messages m JOIN dm_messages_fts fts ON fts.rowid = m.rowid", 1)+`
 		WHERE m.dm_channel_id = ? AND fts.content MATCH ?
 		ORDER BY fts.rank
-		LIMIT ? OFFSET ?`
-
-	rows, err := r.db.QueryContext(ctx, dataQuery, channelID, safeQuery, limit, offset)
+		LIMIT ? OFFSET ?`, channelID, safeQuery, limit, offset)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to search DM messages: %w", err)
-	}
-	defer rows.Close()
-
-	var messages []models.DMMessage
-	for rows.Next() {
-		msg, err := scanDMMessageRow(rows)
-		if err != nil {
-			return nil, 0, err
-		}
-		messages = append(messages, *msg)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("error iterating DM search results: %w", err)
-	}
-
-	if messages == nil {
-		messages = []models.DMMessage{}
 	}
 	return messages, totalCount, nil
 }
@@ -1138,7 +1087,7 @@ func scanDMMessageRow(rows *sql.Rows) (*models.DMMessage, error) {
 	if err := rows.Scan(
 		&msg.ID, &msg.DMChannelID, &msg.UserID, &content, &editedAt, &msg.CreatedAt,
 		&msg.ReplyToID, &isPinned,
-		&msg.EncryptionVersion, &msg.Ciphertext, &msg.SenderDeviceID, &msg.E2EEMetadata, &msg.MessageType, &callMetaRaw,
+		&msg.EncryptionVersion, &msg.Ciphertext, &msg.SenderDeviceID, &msg.E2EEMetadata, &msg.MessageType, &callMetaRaw, &msg.ClientNonce,
 		&authorID, &author.Username, &displayName, &avatarURL, &author.Status, &author.DeletedAt, &author.IsHardDeleted,
 		&refMsgID, &refMsgContent,
 		&refAuthorID, &refAuthorUsername, &refAuthorDisplayName, &refAuthorAvatarURL, &refAuthorDeletedAt, &refAuthorIsHardDeleted,

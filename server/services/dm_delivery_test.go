@@ -25,6 +25,8 @@ type deliveryDMRepo struct {
 
 	markCalls      int
 	deliveredAsked string // whose watermark DeliveredMessageIDs was asked about
+	head           int64
+	changesLimit   int
 }
 
 func (r *deliveryDMRepo) GetChannelByID(_ context.Context, id string) (*models.DMChannel, error) {
@@ -49,6 +51,7 @@ func (r *deliveryDMRepo) DeliveryMark(context.Context, string, string) (*models.
 }
 
 func (r *deliveryDMRepo) GetMessages(context.Context, string, string, int) ([]models.DMMessage, error) {
+	r.head++ // a change lands while the page is read
 	return r.messages, nil
 }
 
@@ -58,6 +61,13 @@ func (r *deliveryDMRepo) GetAttachmentsByMessageIDs(context.Context, []string) (
 
 func (r *deliveryDMRepo) GetReactionsByMessageIDs(context.Context, []string) (map[string][]models.ReactionGroup, error) {
 	return map[string][]models.ReactionGroup{}, nil
+}
+
+func (r *deliveryDMRepo) MessageChangeLogHead(context.Context) (int64, error) { return r.head, nil }
+
+func (r *deliveryDMRepo) MessageChanges(_ context.Context, _ string, after int64, limit int, _ bool) (*models.DMMessageChanges, error) {
+	r.changesLimit = limit
+	return &models.DMMessageChanges{Edited: []models.DMMessage{}, Deleted: []string{}, Seq: after, Complete: true}, nil
 }
 
 func (r *deliveryDMRepo) DeliveredMessageIDs(_ context.Context, userID, _ string, _ []string) (map[string]bool, error) {

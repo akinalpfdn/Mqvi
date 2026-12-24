@@ -1,7 +1,8 @@
-/** Pinned messages popup for DM channels. Uses dmStore instead of pinStore. */
+/** Pinned messages popup for DM channels. Real-time updates via dmPinStore. */
 
-import { useState, useEffect, useCallback } from "react";
+import { useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { useDMPinStore } from "../../stores/dmPinStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useIsMobile } from "../../hooks/useMediaQuery";
@@ -9,6 +10,9 @@ import Avatar from "../shared/Avatar";
 import UserAvatarButton from "../shared/UserAvatarButton";
 import { authorDisplayName, authorAvatarURL } from "../../utils/deletedUser";
 import type { DMMessage } from "../../types";
+
+/** Stable empty ref for the selector */
+const EMPTY_PINS: DMMessage[] = [];
 
 type DMPinnedMessagesProps = {
   channelId: string;
@@ -19,33 +23,18 @@ function DMPinnedMessages({ channelId, onClose }: DMPinnedMessagesProps) {
   const { t } = useTranslation("chat");
   const isMobile = useIsMobile();
   useBackHandler(onClose);
-  const getPinnedMessages = useDMStore((s) => s.getPinnedMessages);
+  const fetchPins = useDMPinStore((s) => s.fetchPins);
+  const pins = useDMPinStore((s) => s.pins[channelId] ?? EMPTY_PINS);
   const unpinMessage = useDMStore((s) => s.unpinMessage);
 
-  const [pins, setPins] = useState<DMMessage[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-
   useEffect(() => {
-    let cancelled = false;
-
-    async function load() {
-      setIsLoading(true);
-      const result = await getPinnedMessages(channelId);
-      if (!cancelled) {
-        setPins(result);
-        setIsLoading(false);
-      }
-    }
-
-    load();
-    return () => { cancelled = true; };
-  }, [channelId, getPinnedMessages]);
+    void fetchPins(channelId);
+  }, [channelId, fetchPins]);
 
   const handleUnpin = useCallback(
     async (messageId: string) => {
+      // The list follows the WS event
       await unpinMessage(channelId, messageId);
-      // Optimistic removal (WS event will also arrive)
-      setPins((prev) => prev.filter((m) => m.id !== messageId));
     },
     [channelId, unpinMessage]
   );
@@ -79,9 +68,7 @@ function DMPinnedMessages({ channelId, onClose }: DMPinnedMessagesProps) {
 
       {/* Pin list */}
       <div className="pinned-list">
-        {isLoading ? (
-          <p className="pinned-empty">{t("noPinnedMessages")}</p>
-        ) : pins.length === 0 ? (
+        {pins.length === 0 ? (
           <p className="pinned-empty">{t("noPinnedMessages")}</p>
         ) : (
           pins.map((msg) => {

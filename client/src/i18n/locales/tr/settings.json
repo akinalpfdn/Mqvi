@@ -110,6 +110,8 @@
   "noPermission": "Bu bölüme erişim yetkiniz yok",
   "logOut": "Çıkış Yap",
   "logOutConfirm": "mqvi'den çıkmak istiyor musun? Sesli görüşmeden ayrılırsın ve tekrar giriş yapana kadar bildirim almazsın.",
+  "logOutUnsent_one": "Henüz gönderilmemiş {{count}} mesajın silinecek.",
+  "logOutUnsent_other": "Henüz gönderilmemiş {{count}} mesajın silinecek.",
   "roleSaved": "Rol başarıyla güncellendi",
   "roleCreated": "Rol başarıyla oluşturuldu",
   "roleDeleted": "Rol başarıyla silindi",

@@ -46,7 +46,7 @@ func (s *GroupChat) History(ctx context.Context, user, group string, q models.Gr
 		return nil, pkg.ErrBadRequest
 	}
 	var out models.GroupHistory
-	err := database.WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err := database.InReadTx(ctx, s.db, func(tx *sql.Tx) error {
 		g, err := repository.NewSQLiteGroupDMWriter(tx).ForMember(ctx, group, user)
 		if err != nil {
 			return err
@@ -121,7 +121,7 @@ func (s *GroupChat) Send(ctx context.Context, user, group string, req models.Sen
 	if len(headers) > 0 {
 		// Reject outsiders and retries before scanning. Repeat both checks after
 		// slow file I/O, under the same writer lock as the insert.
-		err := database.WithTx(ctx, s.db, func(tx *sql.Tx) error {
+		err := database.InReadTx(ctx, s.db, func(tx *sql.Tx) error {
 			g, err := repository.NewSQLiteGroupDMWriter(tx).ForMember(ctx, group, user)
 			if err != nil {
 				return err

@@ -2,6 +2,7 @@
  * Message API — server-scoped message CRUD.
  *
  * - GET    /api/servers/{serverId}/channels/{id}/messages  — cursor-based pagination
+ * - GET    /api/servers/{serverId}/channels/{id}/changes   — what changed after a position
  * - POST   /api/servers/{serverId}/channels/{id}/messages  — send message (JSON or multipart)
  * - PATCH  /api/servers/{serverId}/messages/{id}           — edit message
  * - DELETE /api/servers/{serverId}/messages/{id}           — delete message
@@ -9,13 +10,15 @@
 
 import { apiClient, uploadRequest, appendThumbnails, type UploadOptions } from "./client";
 import type { GeneratedThumbnail } from "../utils/imageEncoding";
-import type { Message, MessagePage } from "../types";
+import type { ChangesOf, Message, MessagePage } from "../types";
+import { boundedRead } from "./boundedRead";
 
 export async function getMessages(
   serverId: string,
   channelId: string,
   before?: string,
-  limit?: number
+  limit?: number,
+  superseded?: AbortSignal
 ) {
   const params = new URLSearchParams();
   if (before) params.set("before", before);
@@ -24,7 +27,14 @@ export async function getMessages(
   const query = params.toString();
   const endpoint = `/servers/${serverId}/channels/${channelId}/messages${query ? `?${query}` : ""}`;
 
-  return apiClient<MessagePage>(endpoint);
+  return boundedRead<MessagePage>(endpoint, superseded);
+}
+
+/** What changed in a channel after a position, new messages included. */
+export function getChanges(serverId: string, channelId: string, after: number, superseded?: AbortSignal) {
+  return boundedRead<ChangesOf<Message>>(
+    `/servers/${serverId}/channels/${channelId}/changes?after=${after}&creates=1`, superseded,
+  );
 }
 
 /**

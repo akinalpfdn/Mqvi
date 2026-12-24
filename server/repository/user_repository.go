@@ -70,12 +70,13 @@ type UserRepository interface {
 	// DeletePlatformBan removes the persistent ban record for a user.
 	DeletePlatformBan(ctx context.Context, userID string) error
 	// DeleteAllMessagesByUser removes all messages (server + DM) and attachments for a user.
-	DeleteAllMessagesByUser(ctx context.Context, userID string) error
+	// It returns the conversations that lost messages, for post-commit invalidation.
+	DeleteAllMessagesByUser(ctx context.Context, userID string) (models.ChangedConversations, error)
 	// HardDeleteUser anonymizes the user (tombstone) — username renamed to deleted_<id>,
 	// personal data wiped, password cleared, all relationships removed. Messages preserved
 	// via tombstone semantics (user row stays so messages.user_id keeps referential integrity).
-	// Return affected group peers for post-commit invalidation.
-	HardDeleteUser(ctx context.Context, userID string, byAdmin bool) ([]string, error)
+	// It returns who has to hear of it, for post-commit invalidation.
+	HardDeleteUser(ctx context.Context, userID string, byAdmin bool) (models.UserDeletion, error)
 	// SoftDelete marks the user deleted_at = NOW. Recoverable via login flow.
 	SoftDelete(ctx context.Context, userID string, byAdmin bool) error
 	// Restore clears soft-delete fields. Caller verifies authorization (e.g., password).

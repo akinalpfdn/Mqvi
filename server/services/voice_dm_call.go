@@ -44,37 +44,18 @@ func (s *voiceService) BeginDMCall(callID, caller, receiver string) {
 	}
 }
 
-type dmDeparture struct{ userID, channelID string }
-
 // A sweep may see the old participant between releasing the voice state and
 // completing the bounded LiveKit removal. Defer only that participant until all removals finish.
 func (s *voiceService) startDMDepartureLocked(serverID, channelID, userID, instanceID string) {
-	if s.dmDepartures == nil {
-		s.dmDepartures = make(map[dmDeparture]int)
-	}
-	key := dmDeparture{userID, channelID}
-	s.dmDepartures[key]++
+	end := s.beginRemovalLocked(userID, channelID)
 	go func() {
+		defer end()
 		s.removeParticipantForDM(serverID, channelID, userID, instanceID)
-		s.mu.Lock()
-		s.dmDepartures[key]--
-		if s.dmDepartures[key] == 0 {
-			delete(s.dmDepartures, key)
-		}
-		s.mu.Unlock()
 	}()
 }
 
-func (s *voiceService) dmDeparturePending(userID, channelID string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.dmDepartures[dmDeparture{userID, channelID}] > 0
-}
-
 func (s *voiceService) removeParticipantForDM(serverID, channelID, userID, instanceID string) {
-	s.removeRoomParticipant(serverID, channelID, userID, instanceID, func() bool {
-		return s.speakStillAsked(userID, channelID)
-	})
+	s.removeRoomParticipant(serverID, channelID, userID, instanceID, true)
 }
 
 func (s *voiceService) EndDMCall(callID, caller, receiver string) {

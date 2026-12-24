@@ -21,23 +21,18 @@ func (s *dmService) ToggleReaction(ctx context.Context, userID, messageID, emoji
 		return err
 	}
 
-	_, err = s.dmRepo.ToggleReaction(ctx, messageID, userID, emoji)
+	change, err := s.dmRepo.ToggleReaction(ctx, messageID, userID, emoji)
 	if err != nil {
 		return fmt.Errorf("failed to toggle DM reaction: %w", err)
 	}
 
-	reactions, err := s.dmRepo.GetReactionsByMessageID(ctx, messageID)
-	if err != nil {
-		return fmt.Errorf("failed to get updated reactions: %w", err)
-	}
-
 	s.broadcastToBothUsers(channel, ws.Event{
 		Op: ws.OpDMReactionUpdate,
-		Data: map[string]any{
+		Data: withPosition(map[string]any{
 			"dm_message_id": messageID,
 			"dm_channel_id": msg.DMChannelID,
-			"reactions":     reactions,
-		},
+			"reactions":     change.Reactions,
+		}, change.ChangePosition),
 	})
 
 	return nil
@@ -54,25 +49,18 @@ func (s *dmService) PinMessage(ctx context.Context, userID, messageID string) er
 		return err
 	}
 
-	if err := s.dmRepo.PinMessage(ctx, messageID); err != nil {
+	pinned, err := s.dmRepo.PinMessage(ctx, messageID)
+	if err != nil {
 		return fmt.Errorf("failed to pin DM message: %w", err)
 	}
 
-	updated, err := s.dmRepo.GetMessageByID(ctx, messageID)
-	if err != nil {
-		return fmt.Errorf("failed to get updated message: %w", err)
-	}
-	enriched := []models.DMMessage{*updated}
-	if err := s.enrichMessages(ctx, enriched); err != nil {
-		return err
-	}
-
+	s.signMessage(pinned)
 	s.broadcastToBothUsers(channel, ws.Event{
 		Op: ws.OpDMMessagePin,
-		Data: map[string]any{
+		Data: withPosition(map[string]any{
 			"dm_channel_id": msg.DMChannelID,
-			"message":       &enriched[0],
-		},
+			"message":       pinned,
+		}, pinned.ChangePosition),
 	})
 
 	return nil
@@ -87,16 +75,17 @@ func (s *dmService) UnpinMessage(ctx context.Context, userID, messageID string) 
 		return err
 	}
 
-	if err := s.dmRepo.UnpinMessage(ctx, messageID); err != nil {
+	position, err := s.dmRepo.UnpinMessage(ctx, messageID)
+	if err != nil {
 		return fmt.Errorf("failed to unpin DM message: %w", err)
 	}
 
 	s.broadcastToBothUsers(channel, ws.Event{
 		Op: ws.OpDMMessageUnpin,
-		Data: map[string]any{
+		Data: withPosition(map[string]any{
 			"dm_channel_id": msg.DMChannelID,
 			"message_id":    messageID,
-		},
+		}, position),
 	})
 
 	return nil
@@ -154,6 +143,10 @@ func (s *dmService) SearchMessages(ctx context.Context, userID, channelID, query
 func (s *dmService) ToggleE2EE(ctx context.Context, userID, channelID string, enabled bool) (*models.DMChannel, error) {
 	channel, err := s.verifyChannelMembership(ctx, userID, channelID)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := rejectEnablingEncryption(enabled); err != nil {
 		return nil, err
 	}
 

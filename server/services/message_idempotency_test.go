@@ -30,6 +30,12 @@ func newNonceSvc(t *testing.T, stored map[string][2]string, perms models.Permiss
 		GetByIDFn: func(_ context.Context, id string) (*models.Message, error) {
 			return &models.Message{ID: id, ChannelID: "ch1", UserID: "u1", Content: ptr("first send")}, nil
 		},
+		CreatePositionFn: func(_ context.Context, channelID, messageID string) (models.ChangePosition, error) {
+			if channelID != "ch1" || messageID != "m9" {
+				return models.ChangePosition{}, nil
+			}
+			return models.ChangePosition{ChangeSeq: 41, PrevSeq: ptr(int64(40))}, nil
+		},
 		CreateFn: func(_ context.Context, m *models.Message) error {
 			repo.created++
 			if createErr != nil {
@@ -61,9 +67,9 @@ func newNonceSvc(t *testing.T, stored map[string][2]string, perms models.Permiss
 	return svc, repo
 }
 
-func ptr(s string) *string { return &s }
+func ptr[T any](v T) *T { return &v }
 
-const sendPerms = models.PermSendMessages | models.PermReadMessages
+const sendPerms = models.PermViewChannel | models.PermSendMessages | models.PermReadMessages
 
 func TestMessageCreate_ClientNonce(t *testing.T) {
 	ctx := context.Background()
@@ -71,7 +77,7 @@ func TestMessageCreate_ClientNonce(t *testing.T) {
 	t.Run("a retry returns the stored message and creates nothing, even after losing the permission", func(t *testing.T) {
 		svc, repo := newNonceSvc(t, map[string][2]string{"nonce-0001": {"m9", "ch1"}}, 0, nil)
 
-		msg, repeat, err := svc.Create(ctx, "ch1", "u1", &models.CreateMessageRequest{Content: "first send", ClientNonce: "nonce-0001"})
+		msg, repeat, err := svc.Create(ctx, "ch1", "u1", &models.CreateMessageRequest{Content: "first send", ClientNonce: "nonce-0001"}, nil)
 
 		if err != nil || !repeat || msg.ID != "m9" {
 			t.Fatalf("got (%v, repeat=%v, %v), want the stored m9 as a repeat", msg, repeat, err)
@@ -82,6 +88,9 @@ func TestMessageCreate_ClientNonce(t *testing.T) {
 		if msg.Attachments == nil || msg.Reactions == nil {
 			t.Fatal("the stored message must come back enriched like a fresh one")
 		}
+		if msg.ChangeSeq != 41 || msg.PrevSeq == nil || *msg.PrevSeq != 40 {
+			t.Fatalf("the stored message is at %d after %v, want where it was created", msg.ChangeSeq, msg.PrevSeq)
+		}
 		if repo.created != 0 {
 			t.Fatalf("created %d messages, want 0", repo.created)
 		}
@@ -90,7 +99,7 @@ func TestMessageCreate_ClientNonce(t *testing.T) {
 	t.Run("a nonce used for another channel is refused", func(t *testing.T) {
 		svc, repo := newNonceSvc(t, map[string][2]string{"nonce-0001": {"m9", "other"}}, sendPerms, nil)
 
-		_, _, err := svc.Create(ctx, "ch1", "u1", &models.CreateMessageRequest{Content: "hi", ClientNonce: "nonce-0001"})
+		_, _, err := svc.Create(ctx, "ch1", "u1", &models.CreateMessageRequest{Content: "hi", ClientNonce: "nonce-0001"}, nil)
 
 		if !errors.Is(err, pkg.ErrConflict) || repo.created != 0 {
 			t.Fatalf("err = %v, created %d; want ErrConflict and nothing created", err, repo.created)
@@ -106,7 +115,7 @@ func TestMessageCreate_ClientNonce(t *testing.T) {
 			return repository.ErrDuplicateClientNonce
 		}
 
-		msg, repeat, err := svc.Create(ctx, "ch1", "u1", &models.CreateMessageRequest{Content: "hi", ClientNonce: "nonce-race-1"})
+		msg, repeat, err := svc.Create(ctx, "ch1", "u1", &models.CreateMessageRequest{Content: "hi", ClientNonce: "nonce-race-1"}, nil)
 
 		if err != nil || !repeat || msg.ID != "winner" {
 			t.Fatalf("got (%v, repeat=%v, %v), want the winner as a repeat", msg, repeat, err)
@@ -123,7 +132,7 @@ func TestMessageCreate_ClientNonce(t *testing.T) {
 			return nil
 		}
 
-		msg, repeat, err := svc.Create(ctx, "ch1", "u1", &models.CreateMessageRequest{Content: "hi", ClientNonce: "nonce-fresh"})
+		msg, repeat, err := svc.Create(ctx, "ch1", "u1", &models.CreateMessageRequest{Content: "hi", ClientNonce: "nonce-fresh"}, nil)
 
 		if err != nil || repeat || msg.ID != "new" || repo.created != 1 {
 			t.Fatalf("got (%v, repeat=%v, %v), created %d; want one new message", msg, repeat, err, repo.created)
@@ -136,7 +145,7 @@ func TestMessageCreate_ClientNonce(t *testing.T) {
 	t.Run("a malformed nonce is a bad request", func(t *testing.T) {
 		svc, repo := newNonceSvc(t, nil, sendPerms, nil)
 
-		_, _, err := svc.Create(ctx, "ch1", "u1", &models.CreateMessageRequest{Content: "hi", ClientNonce: "bad nonce!"})
+		_, _, err := svc.Create(ctx, "ch1", "u1", &models.CreateMessageRequest{Content: "hi", ClientNonce: "bad nonce!"}, nil)
 
 		if !errors.Is(err, pkg.ErrBadRequest) || repo.created != 0 {
 			t.Fatalf("err = %v, created %d; want ErrBadRequest", err, repo.created)

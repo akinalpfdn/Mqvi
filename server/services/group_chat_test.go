@@ -239,6 +239,11 @@ func TestGroupDMConcurrencyPaginationAndIsolation(t *testing.T) {
 	}
 }
 
+// silentNotifier drops the bulk-change hints: these tests are about the group's own events.
+type silentNotifier struct{}
+
+func (silentNotifier) ConversationsChanged(models.ChangedConversations) {}
+
 func TestGroupDMPlatformBanRefreshesCurrentPeers(t *testing.T) {
 	x := newGroupFixture(t)
 	x.create()
@@ -260,7 +265,7 @@ func TestGroupDMPlatformBanRefreshesCurrentPeers(t *testing.T) {
 		peers = append(peers, users...)
 	}
 	admin := services.NewAdminUserService(x.DB, repository.NewSQLiteUserRepo(x.DB), nil, nil, hub, hub, nil,
-		services.NewFileCleanupService(x.DB, nil, nil, nil, nil))
+		services.NewFileCleanupService(x.DB, nil, nil, nil, nil), silentNotifier{})
 	x.check(admin.PlatformBanUser(x.ctx, "e", "b", "", true), nil)
 	slices.Sort(peers)
 	if !slices.Equal(peers, []string{"a", "c"}) {
@@ -280,7 +285,7 @@ func TestGroupDMPlatformBanRollsBackFailedDeletion(t *testing.T) {
 	hub.BroadcastToUsersFn = func([]string, ws.Event) { t.Fatal("published rolled-back moderation") }
 	users := repository.NewSQLiteUserRepo(x.DB)
 	admin := services.NewAdminUserService(x.DB, users, nil, nil, hub, hub, nil,
-		services.NewFileCleanupService(x.DB, nil, nil, nil, nil))
+		services.NewFileCleanupService(x.DB, nil, nil, nil, nil), silentNotifier{})
 	if err := admin.PlatformBanUser(x.ctx, "e", "b", "", true); err == nil {
 		t.Fatal("failed deletion must surface to the admin")
 	}

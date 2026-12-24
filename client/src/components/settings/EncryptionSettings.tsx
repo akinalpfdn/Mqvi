@@ -1,37 +1,31 @@
-/** EncryptionSettings — E2EE status, recovery password, and device management. */
+/** EncryptionSettings — the keys of a device that still holds some. */
 
-import { useSettingsDraft } from "./phoneSettingsNavigation";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useE2EEStore } from "../../stores/e2eeStore";
 import { useToastStore } from "../../stores/toastStore";
 import * as keyStorage from "../../crypto/keyStorage";
 
 function EncryptionSettings() {
+  const hasKeys = useE2EEStore((s) => s.initStatus === "ready");
+  return hasKeys ? <DeviceKeySettings /> : null;
+}
+
+function DeviceKeySettings() {
   const { t } = useTranslation("e2ee");
   const addToast = useToastStore((s) => s.addToast);
 
   // E2EE store state
-  const initStatus = useE2EEStore((s) => s.initStatus);
   const localDeviceId = useE2EEStore((s) => s.localDeviceId);
   const devices = useE2EEStore((s) => s.devices);
-  const hasRecoveryBackup = useE2EEStore((s) => s.hasRecoveryBackup);
   const fetchDevices = useE2EEStore((s) => s.fetchDevices);
   const removeDevice = useE2EEStore((s) => s.removeDevice);
-  const setRecoveryPassword = useE2EEStore((s) => s.setRecoveryPassword);
-
-  // Recovery password form state
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [isSavingPassword, setIsSavingPassword] = useState(false);
-  useSettingsDraft(!!(password || confirmPassword), isSavingPassword);
 
   // Key fingerprint
   const [fingerprint, setFingerprint] = useState<string | null>(null);
 
-  // Fetch device list on mount
   useEffect(() => {
-    fetchDevices();
+    void fetchDevices();
   }, [fetchDevices]);
 
   // Compute fingerprint from identity public key (SHA-256)
@@ -54,33 +48,8 @@ function EncryptionSettings() {
       } catch { /* Device fingerprint is unavailable without a readable local identity. */ }
     }
 
-    if (initStatus === "ready") {
-      loadFingerprint();
-    }
-  }, [initStatus]);
-
-  /** Save recovery password */
-  const handleSaveRecoveryPassword = useCallback(async () => {
-    if (!password.trim()) {
-      addToast("error", t("recoveryPasswordRequired"));
-      return;
-    }
-    if (password !== confirmPassword) {
-      addToast("error", t("recoveryPasswordMismatch"));
-      return;
-    }
-
-    setIsSavingPassword(true);
-    try {
-      await setRecoveryPassword(password.trim());
-      addToast("success", t("recoveryPasswordSet"));
-      setPassword("");
-      setConfirmPassword("");
-    } catch {
-      addToast("error", t("recoveryPasswordSaveError"));
-    }
-    setIsSavingPassword(false);
-  }, [password, confirmPassword, setRecoveryPassword, addToast, t]);
+    void loadFingerprint();
+  }, []);
 
   /** Remove device */
   async function handleRemoveDevice(deviceId: string) {
@@ -113,26 +82,13 @@ function EncryptionSettings() {
     });
   }
 
-  const isReady = initStatus === "ready";
-
   return (
     <div className="settings-section">
       <h2 className="settings-section-title">{t("title")}</h2>
       <p className="settings-hint">{t("description")}</p>
 
-      {/* ═══ E2EE Status ═══ */}
-      <div className="e2ee-status-badge-wrap">
-        <span className={`e2ee-status-badge ${isReady ? "active" : "inactive"}`}>
-          {isReady ? t("encryptionActive") : t("encryptionNotSetup")}
-        </span>
-      </div>
-
-      {!isReady && (
-        <p className="e2ee-setup-warning">{t("setupRequired")}</p>
-      )}
-
       {/* ═══ Key Fingerprint ═══ */}
-      {isReady && fingerprint && (
+      {fingerprint && (
         <>
           <div className="settings-divider" />
           <h3 className="settings-section-subtitle">{t("keyFingerprint")}</h3>
@@ -146,107 +102,45 @@ function EncryptionSettings() {
         </>
       )}
 
-      {/* ═══ Recovery Password ═══ */}
-      {isReady && (
-        <>
-          <div className="settings-divider" />
-          <h3 className="settings-section-subtitle">{t("recoveryPasswordTitle")}</h3>
-          <p className="settings-hint">{t("recoveryPasswordDescription")}</p>
-
-          {!hasRecoveryBackup && (
-            <p className="e2ee-setup-warning">{t("noRecoveryWarning")}</p>
-          )}
-
-          <div className="settings-field">
-            <label htmlFor="recoveryPwd" className="settings-label">
-              {hasRecoveryBackup ? t("changeRecoveryPassword") : t("setRecoveryPassword")}
-            </label>
-            <input
-              id="recoveryPwd"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={t("recoveryPasswordPlaceholder")}
-              className="settings-input"
-              autoComplete="new-password"
-            />
-          </div>
-
-          <div className="settings-field">
-            <label htmlFor="recoveryPwdConfirm" className="settings-label">
-              {t("recoveryPasswordConfirmPlaceholder")}
-            </label>
-            <input
-              id="recoveryPwdConfirm"
-              type="password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder={t("recoveryPasswordConfirmPlaceholder")}
-              className="settings-input"
-              autoComplete="new-password"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") handleSaveRecoveryPassword();
-              }}
-            />
-          </div>
-
-          <div className="mt-3">
-            <button
-              onClick={handleSaveRecoveryPassword}
-              disabled={!password.trim() || isSavingPassword}
-              className="settings-btn"
-            >
-              {isSavingPassword
-                ? (hasRecoveryBackup ? t("changeRecoveryPassword") : t("setRecoveryPassword")) + "..."
-                : hasRecoveryBackup ? t("changeRecoveryPassword") : t("setRecoveryPassword")}
-            </button>
-          </div>
-        </>
-      )}
-
       {/* ═══ Device Management ═══ */}
-      {isReady && (
-        <>
-          <div className="settings-divider" />
-          <h3 className="settings-section-subtitle">{t("devicesTitle")}</h3>
-          <p className="settings-hint">{t("devicesDescription")}</p>
+      <div className="settings-divider" />
+      <h3 className="settings-section-subtitle">{t("devicesTitle")}</h3>
+      <p className="settings-hint">{t("devicesDescription")}</p>
 
-          <div className="e2ee-device-list">
-            {devices.length === 0 ? (
-              <p className="settings-hint">{t("noDevices")}</p>
-            ) : (
-              devices.map((device) => {
-                const isThisDevice = device.device_id === localDeviceId;
+      <div className="e2ee-device-list">
+        {devices.length === 0 ? (
+          <p className="settings-hint">{t("noDevices")}</p>
+        ) : (
+          devices.map((device) => {
+            const isThisDevice = device.device_id === localDeviceId;
 
-                return (
-                  <div key={device.id} className="e2ee-device-item">
-                    <div className="e2ee-device-info">
-                      <span className="e2ee-device-name">
-                        {device.display_name ?? device.device_id.slice(0, 8)}
-                        {isThisDevice && (
-                          <span className="e2ee-device-this"> ({t("thisDevice")})</span>
-                        )}
-                      </span>
-                      <span className="e2ee-device-meta">
-                        {t("lastSeen", { time: formatDate(device.last_seen_at) })}
-                      </span>
-                    </div>
-
-                    {!isThisDevice && (
-                      <button
-                        onClick={() => handleRemoveDevice(device.device_id)}
-                        className="settings-btn settings-btn-danger e2ee-device-remove"
-                      >
-                        {t("removeDevice")}
-                      </button>
+            return (
+              <div key={device.id} className="e2ee-device-item">
+                <div className="e2ee-device-info">
+                  <span className="e2ee-device-name">
+                    {device.display_name ?? device.device_id.slice(0, 8)}
+                    {isThisDevice && (
+                      <span className="e2ee-device-this"> ({t("thisDevice")})</span>
                     )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </>
-      )}
+                  </span>
+                  <span className="e2ee-device-meta">
+                    {t("lastSeen", { time: formatDate(device.last_seen_at) })}
+                  </span>
+                </div>
+
+                {!isThisDevice && (
+                  <button
+                    onClick={() => handleRemoveDevice(device.device_id)}
+                    className="settings-btn settings-btn-danger e2ee-device-remove"
+                  >
+                    {t("removeDevice")}
+                  </button>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
     </div>
   );
 }

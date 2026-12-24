@@ -203,6 +203,11 @@ export function getOpenConversations(): OpenConversation[] {
   return open;
 }
 
+/** A channel can be open in more than one place. */
+export function isConversationOnScreen(type: OpenConversation["type"], channelId: string): boolean {
+  return getOpenConversations().some((tab) => tab.type === type && tab.channelId === channelId && tab.isOnScreen);
+}
+
 /** Find a channel across all panels (enforces single-open rule). */
 function findTabAcrossPanels(
   panels: Record<string, Panel>,

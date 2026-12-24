@@ -7,7 +7,7 @@ mqvi, kendi sunucunda barındırabileceğin bir sohbet platformudur. Burada mesa
 - **Konuş** — metin kanalları, direkt mesajlar ve yüksek kaliteli sesli/görüntülü aramalar
 - **Paylaş** — dosyalar, görseller ve ekranın (sistem sesiyle)
 - **Düzenle** — sunucular, kanallar, roller ve izinler
-- **Gizliliğini koru** — DM’lerde ve kanallarda mesajlar ve dosyalar için uçtan uca şifrelemeyi etkinleştir.
+- **Kontrol sende** — reklam ve takip yok, istersen kendi sunucunu kurarsın.
 
 > **İpucu:** Her şeyi okuman gerekmez. Soldaki kategorilere göz at, neyin mevcut olduğunu *gör* — işine yarayanı al, gerisini geç.
 

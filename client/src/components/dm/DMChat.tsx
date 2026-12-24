@@ -8,6 +8,7 @@ import { useState, useEffect, useLayoutEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useDMStore } from "../../stores/dmStore";
 import { useE2EEStore } from "../../stores/e2eeStore";
+import { isE2EESettled } from "../../stores/shared/e2eeStatus";
 import { isAppInForeground, useAppFocusStore } from "../../stores/appFocusStore";
 import { whenChatVisible } from "../../stores/shared/chatEntrance";
 import { authorDisplayName, isAuthorDeleted } from "../../utils/deletedUser";
@@ -95,7 +96,7 @@ function DMChatContent({
   const isForeground = useAppFocusStore((s) => s.isForeground);
   const toggleE2EE = useDMStore((s) => s.toggleE2EE);
   // Boolean, not the raw status: this must not re-run on uninitialized -> initializing.
-  const e2eeReady = useE2EEStore((s) => s.initStatus === "ready");
+  const e2eeSettled = useE2EEStore((s) => isE2EESettled(s.initStatus));
   const channels = useDMStore((s) => s.channels);
   const dmE2EEEnabled = channels.find((ch) => ch.id === channelId)?.e2ee_enabled ?? false;
   const addToast = useToastStore((s) => s.addToast);
@@ -136,7 +137,7 @@ function DMChatContent({
   // isForeground, not document.hasFocus(): on Android that can be false while the app is in front.
   // null means the native app state has not answered yet — claim nothing until it does.
   //
-  // e2eeReady is a dependency, not a condition. markDMReadUpTo refuses to claim anything while
+  // e2eeSettled is a dependency, not a condition. markDMReadUpTo refuses to claim anything while
   // E2EE is still coming up, and a plaintext conversation now renders during that window — so
   // without re-running here, the user reads it and the badge stays up until the next message.
   useLayoutEffect(() => {
@@ -144,7 +145,7 @@ function DMChatContent({
     return whenChatVisible(channelId, () => {
       if (isAppInForeground()) markDMReadUpTo(channelId);
     });
-  }, [channelId, heldMessages, isForeground, e2eeReady, markDMReadUpTo]);
+  }, [channelId, heldMessages, isForeground, e2eeSettled, markDMReadUpTo]);
 
   // The "E2EE just became ready, refetch what was cached without keys" effect used to live here.
   // It only ever covered the open DM, so a conversation cached before init stayed unreadable, and
@@ -182,35 +183,33 @@ function DMChatContent({
     setShowSearch((prev) => !prev);
   }, []);
 
-  const e2eeLabel = dmE2EEEnabled ? tE2EE("disableE2EE") : tE2EE("enableE2EE");
+  // Off only: message encryption cannot be turned on until its replacement ships.
+  const canDisableE2EE = dmE2EEEnabled && !otherUserDeleted;
 
-  const handleToggleE2EE = useCallback(async () => {
-    const newState = !dmE2EEEnabled;
+  const handleDisableE2EE = useCallback(async () => {
     const confirmed = await confirm({
-      title: newState ? tE2EE("enableE2EE") : tE2EE("disableE2EE"),
-      message: newState ? tE2EE("enableE2EEConfirmDM") : tE2EE("disableE2EEConfirmDM"),
-      confirmLabel: newState ? tE2EE("enableE2EE") : tE2EE("disableE2EE"),
-      danger: !newState,
+      title: tE2EE("disableE2EE"),
+      message: tE2EE("disableE2EEConfirmDM"),
+      confirmLabel: tE2EE("disableE2EE"),
+      danger: true,
     });
     if (!confirmed) return;
 
-    const ok = await toggleE2EE(channelId, newState);
-    addToast(ok ? "success" : "error", ok
-      ? (newState ? tE2EE("e2eeEnabled") : tE2EE("e2eeDisabled"))
-      : tE2EE("e2eeToggleFailed"));
-  }, [dmE2EEEnabled, confirm, tE2EE, toggleE2EE, channelId, addToast]);
+    const ok = await toggleE2EE(channelId, false);
+    addToast(ok ? "success" : "error", tE2EE(ok ? "e2eeDisabled" : "e2eeToggleFailed"));
+  }, [confirm, tE2EE, toggleE2EE, channelId, addToast]);
 
   const handleOpenOverflow = useCallback(
     (e: React.MouseEvent<HTMLElement>) => {
       openMenuAt(e, [
         { label: t("pinnedMessages"), onClick: handleTogglePins },
         { label: t("searchMessages"), onClick: handleToggleSearch },
-        ...(otherUserDeleted
-          ? []
-          : [{ label: e2eeLabel, onClick: () => void handleToggleE2EE(), separator: true }]),
+        ...(canDisableE2EE
+          ? [{ label: tE2EE("disableE2EE"), onClick: () => void handleDisableE2EE(), separator: true }]
+          : []),
       ]);
     },
-    [openMenuAt, t, handleTogglePins, handleToggleSearch, otherUserDeleted, e2eeLabel, handleToggleE2EE]
+    [openMenuAt, t, handleTogglePins, handleToggleSearch, canDisableE2EE, tE2EE, handleDisableE2EE]
   );
 
   // ─── Drag-drop ───
@@ -244,13 +243,13 @@ function DMChatContent({
                     onSelect: (anchor: DOMRect) => openProfileCard(otherUser, anchor),
                   }]
                 : []),
-              ...(otherUserDeleted
-                ? []
-                : [{
+              ...(canDisableE2EE
+                ? [{
                     key: "e2ee",
-                    label: e2eeLabel,
-                    onSelect: () => void handleToggleE2EE(),
-                  }]),
+                    label: tE2EE("disableE2EE"),
+                    onSelect: () => void handleDisableE2EE(),
+                  }]
+                : []),
               {
                 key: "pins",
                 label: t("pinnedMessages"),
@@ -269,24 +268,12 @@ function DMChatContent({
       <PanelHeaderActions>
           <FriendAvatar user={otherUser} label={channelName} className="panel-tab-action-avatar"
             size={24} showStatus={dmChannel?.status === "accepted"} />
-          {/* E2EE toggle — hidden when recipient is deleted (no negotiation possible). */}
-          {!otherUserDeleted && !isNarrow && (
-            <button
-              className={dmE2EEEnabled ? "active" : ""}
-              onClick={handleToggleE2EE}
-              title={e2eeLabel}
-            >
-              {dmE2EEEnabled ? (
-                <svg style={{ width: 16, height: 16 }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                  <path d="M7 11V7a5 5 0 0110 0v4" />
-                </svg>
-              ) : (
-                <svg style={{ width: 16, height: 16 }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                  <path d="M7 11V7a5 5 0 019.9-1" />
-                </svg>
-              )}
+          {canDisableE2EE && !isNarrow && (
+            <button className="active" onClick={handleDisableE2EE} title={tE2EE("disableE2EE")}>
+              <svg style={{ width: 16, height: 16 }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                <path d="M7 11V7a5 5 0 0110 0v4" />
+              </svg>
             </button>
           )}
           {/* Voice + video call — hidden if other party is deleted (cannot be reached). */}

@@ -2,13 +2,13 @@
 
 import { useEffect, useMemo, useCallback, useRef, type ReactNode } from "react";
 import { usePhoneReply } from "../../hooks/usePhoneReply";
+import { useShownMessages } from "../../hooks/useShownMessages";
 import { ChatContext, TypingProvider, type ChatContextValue, type ChatMessage } from "../../hooks/useChatContext";
 import { useDMStore } from "../../stores/dmStore";
 import type { UploadOptions } from "../../api/client";
 import { noteConversationOpened } from "../../cache/conversationCache";
 import type { DMMessage, MemberWithRoles, User } from "../../types";
 
-const EMPTY_MESSAGES: ChatMessage[] = [];
 const EMPTY_MEMBERS: MemberWithRoles[] = [];
 const EMPTY_STRINGS: string[] = [];
 
@@ -28,11 +28,12 @@ function DMChatProvider({
   children,
 }: DMChatProviderProps) {
   // ─── Store selectors ───
-  const messages = useDMStore(
-    (s) => (channelId ? s.messagesByChannel[channelId] : undefined) as ChatMessage[] | undefined
-  ) ?? EMPTY_MESSAGES;
+  const history = useDMStore((s) => s.messagesByChannel[channelId]);
+  const arrived = useDMStore((s) => s.arrivedByChannel[channelId]);
+  const messages = useShownMessages(history, arrived);
   const isLoading = useDMStore((s) => !!s.loadingByChannel[channelId]);
   const isLoadingMore = useDMStore((s) => !!s.loadingMoreByChannel[channelId]);
+  const loadFailed = useDMStore((s) => !!s.failedByChannel[channelId]);
   const hasMore = useDMStore((s) =>
     channelId ? s.hasMoreByChannel[channelId] ?? false : false
   );
@@ -164,6 +165,7 @@ function DMChatProvider({
       isLoading,
       isLoadingMore,
       hasMore,
+      loadFailed,
       replyingTo,
       scrollToMessageId,
       sendMessage,
@@ -187,7 +189,7 @@ function DMChatProvider({
       addFilesRef,
     }),
     [
-      channelId, channelName, messages, isLoading, isLoadingMore, hasMore,
+      channelId, channelName, messages, isLoading, isLoadingMore, hasMore, loadFailed,
       replyingTo, scrollToMessageId,
       sendMessage, retryPending, discardPending, editMessage, deleteMessage, fetchMessages, fetchOlderMessages,
       toggleReaction, setReplyingTo, setScrollToMessageId, sendTyping,

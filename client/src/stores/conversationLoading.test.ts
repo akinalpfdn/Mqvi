@@ -4,7 +4,7 @@
  * re-reads the whole held window (up to the server's page cap) so a delete anywhere in it is seen.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { DMMessage, Message } from "../types";
+import type { DMChannelWithUser, DMMessage, Message, User } from "../types";
 
 const messageApi = vi.hoisted(() => ({ getMessages: vi.fn() }));
 vi.mock("../api/messages", () => messageApi);
@@ -18,8 +18,11 @@ vi.mock("../i18n", () => ({ default: { t: (k: string) => k } }));
 const { useUIStore, getOpenConversations } = await import("./uiStore");
 const { useMessageStore } = await import("./messageStore");
 const { useDMStore } = await import("./dmStore");
+const { channelSync } = await import("./channelSync");
+const { conversationsInterrupted } = await import("./shared/openConversations");
 const { useServerStore } = await import("./serverStore");
 const { useE2EEStore } = await import("./e2eeStore");
+const { useAuthStore } = await import("./authStore");
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -74,6 +77,42 @@ describe("per-conversation loading", () => {
     await useDMStore.getState().fetchMessages("d1");
 
     expect(useDMStore.getState().loadingByChannel).toEqual({});
+  });
+
+  it("should not fall back to the skeleton while a DM known to be empty is checked again", async () => {
+    vi.useFakeTimers();
+    try {
+      useAuthStore.setState({ user: { id: "me" } as User });
+      useUIStore.getState().openTab("d1", "dm", "DM");
+      useDMStore.setState({ channels: [{ id: "d1" } as DMChannelWithUser], messagesByChannel: { d1: [] } });
+      const pending = deferred<unknown>();
+      dmApi.getDMMessages.mockReturnValueOnce(pending.promise);
+      const checking = useDMStore.getState().resyncChannel("d1");
+      expect(useDMStore.getState().loadingByChannel).toEqual({});
+      // Offline: the retry backoff must not hide the conversation either.
+      pending.resolve({ success: false, httpStatus: 0 });
+      await checking;
+      expect(useDMStore.getState().loadingByChannel).toEqual({});
+    } finally {
+      useDMStore.getState().invalidateFetchCache();
+      useUIStore.setState(useUIStore.getInitialState());
+      useAuthStore.setState({ user: null });
+      useDMStore.setState({ channels: [] });
+      vi.useRealTimers();
+    }
+  });
+
+  it("should show an empty DM as loading once the inbox knows of a message in it", async () => {
+    const last_message = { id: "m1", kind: "text", user_id: "peer", edited_at: null };
+    useDMStore.setState({ channels: [{ id: "d1", last_message } as DMChannelWithUser], messagesByChannel: { d1: [] } });
+    const pending = deferred<unknown>();
+    dmApi.getDMMessages.mockReturnValueOnce(pending.promise);
+    const loading = useDMStore.getState().resyncChannel("d1");
+    expect(useDMStore.getState().loadingByChannel).toEqual({ d1: true });
+    pending.resolve(page([dmMsg("m1", 1)]));
+    await loading;
+    expect(useDMStore.getState().loadingByChannel).toEqual({});
+    useDMStore.setState({ channels: [] });
   });
 
   it("should fetch a DM's first page once when two views ask at the same time", async () => {
@@ -204,7 +243,7 @@ describe("resync window", () => {
 
     await useDMStore.getState().resyncChannel("d1");
 
-    expect(dmApi.getDMMessages).toHaveBeenCalledWith("d1", undefined, want);
+    expect(dmApi.getDMMessages).toHaveBeenCalledWith("d1", undefined, want, expect.any(AbortSignal));
   });
 
   it("should drop a message deleted deep in the held window while the socket was down", async () => {
@@ -215,7 +254,7 @@ describe("resync window", () => {
 
     await useMessageStore.getState().resyncChannel("c1", "s1");
 
-    expect(messageApi.getMessages).toHaveBeenCalledWith("s1", "c1", undefined, 80);
+    expect(messageApi.getMessages).toHaveBeenCalledWith("s1", "c1", undefined, 80, expect.any(AbortSignal));
     expect(useMessageStore.getState().messagesByChannel["c1"].some((m) => m.id === "m10")).toBe(false);
   });
 });
@@ -228,6 +267,21 @@ describe("row keys survive replacement", () => {
     const { messages } = mergeLatestPage(held, [chMsg("m1", 1)]);
 
     expect(messages[0].client_nonce).toBe("n1");
+  });
+
+  it("should keep it when a deletion makes the newest DM page start above the held window", async () => {
+    const held = Array.from({ length: 50 }, (_, i) => dmMsg(`m${i + 1}`, i + 1));
+    held[49] = { ...held[49], client_nonce: "n50" };
+    useDMStore.setState({ messagesByChannel: { d1: held }, hasMoreByChannel: { d1: true } });
+    useDMStore.getState().handleDMMessageDelete({ id: "m20", dm_channel_id: "d1" });
+    const latest = Array.from({ length: 51 }, (_, i) => dmMsg(`m${i}`, i)).filter((m) => m.id !== "m20");
+    dmApi.getDMMessages.mockResolvedValue(page(latest, true));
+
+    await useDMStore.getState().resyncChannel("d1");
+
+    const rows = useDMStore.getState().messagesByChannel.d1;
+    expect(rows.map((m) => m.id)).toEqual(latest.map((m) => m.id));
+    expect(rows.at(-1)?.client_nonce).toBe("n50");
   });
 
   it("should keep it through an edit", () => {
@@ -295,6 +349,8 @@ it("does not apply an older snapshot after a newer one has committed", async () 
   messageApi.getMessages.mockReturnValueOnce(old.promise).mockResolvedValueOnce(page([chMsg("new", 2)]));
   const store = useMessageStore.getState();
   const first = store.resyncChannel("c1", "s1");
+  // Callers share the read in flight; a new connection starts its own.
+  channelSync.interrupted();
   await store.resyncChannel("c1", "s1");
   old.resolve(page([chMsg("old", 1)]));
   await first;
@@ -308,6 +364,9 @@ it.each([403, 404])("rejects both late conversation reads after %i", async (http
   }
   const read = () => Promise.all([useMessageStore.getState().resyncChannel("c1", "s1"), useDMStore.getState().resyncChannel("d1")]);
   const first = read();
+  // Within a single connection the two callers now share one read.
+  // Force the new connection whose 403/404 must retire the previous one.
+  conversationsInterrupted();
   await read();
   old.resolve(page([chMsg("old", 1)]));
   await first;

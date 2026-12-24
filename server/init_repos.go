@@ -23,6 +23,7 @@ type Repositories struct {
 	ReadState         repository.ReadStateRepository
 	Mention           repository.MentionRepository
 	DM                repository.DMRepository
+	ChangeLog         repository.ChangeLogPruner
 	GroupDM           repository.GroupDMRepository
 	Reaction          repository.ReactionRepository
 	ChannelPermission repository.ChannelPermissionRepository
@@ -74,6 +75,7 @@ func initRepositories(conn *sql.DB) *Repositories {
 		ReadState:         repository.NewSQLiteReadStateRepo(conn),
 		Mention:           repository.NewSQLiteMentionRepo(conn),
 		DM:                repository.NewSQLiteDMRepo(conn),
+		ChangeLog:         repository.NewSQLiteChangeLogPruner(conn),
 		GroupDM:           repository.NewSQLiteGroupDMRepo(conn),
 		Reaction:          repository.NewSQLiteReactionRepo(conn),
 		ChannelPermission: repository.NewSQLiteChannelPermRepo(conn),

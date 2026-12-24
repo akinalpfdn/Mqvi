@@ -24,5 +24,6 @@ export async function updatePreferences(data: Record<string, unknown>, signal: A
     body: { data },
     signal,
     canRetry: () => !signal.aborted,
+    outlivesSession: true,
   });
 }

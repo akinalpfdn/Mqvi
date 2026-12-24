@@ -104,6 +104,9 @@ type DMMessage struct {
 	// Delivered is set on the requester's own messages in a page: the other participant's app has
 	// received it. Nil on everyone else's messages.
 	Delivered *bool `json:"delivered,omitempty"`
+
+	// ChangePosition: see Message.ChangePosition.
+	ChangePosition
 }
 
 type DMAttachment struct {
@@ -231,6 +234,9 @@ type DMDeliveryMark struct {
 type DMMessagePage struct {
 	Messages []DMMessage `json:"messages"`
 	HasMore  bool        `json:"has_more"`
+	// CursorMissing, ChangesSeq: see MessagePage.
+	CursorMissing bool  `json:"cursor_missing"`
+	ChangesSeq    int64 `json:"changes_seq"`
 }
 
 type DMSearchResult struct {

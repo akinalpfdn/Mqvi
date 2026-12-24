@@ -43,7 +43,8 @@ beforeEach(() => {
   useAuthStore.setState({ user: { id: ME, username: "me" } as never });
   // No active tab → the channel is not being viewed → a normal message raises unread.
   useUIStore.setState({ panels: {}, activePanelId: "none" } as never);
-  useMessageStore.setState({ messagesByChannel: {} } as never);
+  // Opened before: a live message joins the history already held.
+  useMessageStore.setState({ messagesByChannel: { [CHANNEL]: [] } });
   useReadStateStore.setState({ unreadCounts: {} } as never);
   useBlockStore.setState({ blockedUserIds: [] });
 });

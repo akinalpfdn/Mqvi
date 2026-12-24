@@ -284,6 +284,9 @@ export function useWebSocket() {
     []
   );
 
+  /** False while a reconnect is due or under way. Reads the live socket, so it never lags a render. */
+  const isSocketOpen = useCallback(() => wsRef.current?.readyState === WebSocket.OPEN, []);
+
   const pendingCallOpsRef = useRef<QueuedCallOp[]>([]);
 
   /**
@@ -636,5 +639,5 @@ export function useWebSocket() {
     };
   }, [updateStatus]);
 
-  return { sendTyping, sendDMTyping, sendPresenceUpdate, sendVoiceJoin, sendVoiceLeave, sendVoiceStateUpdate, sendWS, connectionStatus, reconnectAttempt };
+  return { sendTyping, sendDMTyping, sendPresenceUpdate, sendVoiceJoin, sendVoiceLeave, sendVoiceStateUpdate, sendWS, isSocketOpen, connectionStatus, reconnectAttempt };
 }

@@ -12,5 +12,4 @@ type AttachmentRepository interface {
 	Create(ctx context.Context, attachment *models.Attachment) error
 	GetByMessageID(ctx context.Context, messageID string) ([]models.Attachment, error)
 	GetByMessageIDs(ctx context.Context, messageIDs []string) ([]models.Attachment, error)
-	Delete(ctx context.Context, id string) error
 }

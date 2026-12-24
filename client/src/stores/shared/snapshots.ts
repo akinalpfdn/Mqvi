@@ -9,6 +9,7 @@ export function snapshots<T>() {
     cancel(key: string) {
       for (const read of pending) if (read.key === key) pending.delete(read);
     },
+    cancelAll: () => pending.clear(),
     record(key: string, change: Change<T> | undefined, id?: string, page?: string) {
       for (const read of pending) {
         if (read.key !== key || (page !== undefined && read.page !== page)) continue;

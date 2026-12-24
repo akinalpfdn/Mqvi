@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useUIStore } from "../../stores/uiStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useE2EEStore } from "../../stores/e2eeStore";
+import { isE2EESettled } from "../../stores/shared/e2eeStatus";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import Avatar from "../shared/Avatar";
 import UserAvatarButton from "../shared/UserAvatarButton";
@@ -43,7 +44,7 @@ export default function MessageSearch({
   const owner = useAuthStore((s) => s.user?.id);
   const phone = useUIStore((s) => s.singleConversation);
   useBackHandler(onClose);
-  const ready = useE2EEStore((s) => s.initStatus === "ready");
+  const ready = useE2EEStore((s) => isE2EESettled(s.initStatus));
   const [query, setQuery] = useState(initialQuery);
   const [offset, setOffset] = useState(0);
   const [results, setResults] = useState<SearchState | "error" | null>(null);

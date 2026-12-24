@@ -21,14 +21,49 @@ func NewSQLiteMessageRepo(db database.TxQuerier) MessageRepository {
 	return &sqliteMessageRepo{db: db}
 }
 
+// Create stores the message with its files and mentions, raises the unread count of every reader of its channel and
+// records the change, in one transaction: a reader sees all of it or none. It fills the ID (unless the caller chose it),
+// the creation times and the change position. ErrDuplicateClientNonce when its author already used its nonce.
 func (r *sqliteMessageRepo) Create(ctx context.Context, message *models.Message) error {
+	return database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		if err := insertMessage(ctx, tx, message); err != nil {
+			return err
+		}
+		attachments := NewSQLiteAttachmentRepo(tx)
+		for i := range message.Attachments {
+			message.Attachments[i].MessageID = message.ID
+			if err := attachments.Create(ctx, &message.Attachments[i]); err != nil {
+				return err
+			}
+		}
+		if err := saveMentions(ctx, tx, message); err != nil {
+			return err
+		}
+		if err := NewSQLiteReadStateRepo(tx).IncrementUnreadCounts(ctx, message.ChannelID, message.UserID); err != nil {
+			return err
+		}
+		var err error
+		message.ChangePosition, err = channelChangeLog.record(ctx, tx, message.ID, changeCreate)
+		return err
+	})
+}
+
+func saveMentions(ctx context.Context, tx *sql.Tx, message *models.Message) error {
+	if err := NewSQLiteMentionRepo(tx).SaveMentions(ctx, message.ID, message.Mentions); err != nil {
+		return err
+	}
+	return NewSQLiteRoleMentionRepo(tx).SaveRoleMentions(ctx, message.ID, message.RoleMentions)
+}
+
+func insertMessage(ctx context.Context, tx *sql.Tx, message *models.Message) error {
 	query := `
 		INSERT INTO messages (id, channel_id, user_id, content, reply_to_id,
 			encryption_version, ciphertext, sender_device_id, e2ee_metadata, client_nonce)
-		VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(8)))), ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		RETURNING id, created_at`
 
-	err := r.db.QueryRowContext(ctx, query,
+	err := tx.QueryRowContext(ctx, query,
+		message.ID,
 		message.ChannelID,
 		message.UserID,
 		message.Content,
@@ -70,101 +105,117 @@ func isClientNonceViolation(err error) bool {
 	return isUniqueViolation(err) && strings.Contains(err.Error(), "client_nonce")
 }
 
-func (r *sqliteMessageRepo) GetByID(ctx context.Context, id string) (*models.Message, error) {
-	// LEFT JOIN: message stays visible even if author is deleted.
-	// Reply reference (rm/ru) loaded via LEFT JOIN.
-	query := `
-		SELECT m.id, m.channel_id, m.user_id, m.content, m.edited_at, m.created_at, m.reply_to_id,
-		       m.encryption_version, m.ciphertext, m.sender_device_id, m.e2ee_metadata,
-		       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
-		       rm.id, rm.content,
-		       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted
-		FROM messages m
-		LEFT JOIN users u ON m.user_id = u.id
-		LEFT JOIN messages rm ON m.reply_to_id = rm.id
-		LEFT JOIN users ru ON rm.user_id = ru.id
-		WHERE m.id = ?`
-
-	msg := &models.Message{}
-	var author models.User
-	var authorID sql.NullString
-
-	var refMsgID, refMsgContent sql.NullString
-	var refAuthorID, refAuthorUsername, refAuthorDisplayName, refAuthorAvatarURL sql.NullString
-	var refAuthorDeletedAt sql.NullTime
-	var refAuthorIsHardDeleted sql.NullBool
-
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
-		&msg.ID, &msg.ChannelID, &msg.UserID, &msg.Content, &msg.EditedAt, &msg.CreatedAt, &msg.ReplyToID,
-		&msg.EncryptionVersion, &msg.Ciphertext, &msg.SenderDeviceID, &msg.E2EEMetadata,
-		&authorID, &author.Username, &author.DisplayName, &author.AvatarURL, &author.Status, &author.DeletedAt, &author.IsHardDeleted,
-		&refMsgID, &refMsgContent,
-		&refAuthorID, &refAuthorUsername, &refAuthorDisplayName, &refAuthorAvatarURL, &refAuthorDeletedAt, &refAuthorIsHardDeleted,
-	)
-
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, pkg.ErrNotFound
+// InChannel reports whether the message exists in the channel.
+func (r *sqliteMessageRepo) InChannel(ctx context.Context, messageID, channelID string) (bool, error) {
+	var found bool
+	err := r.db.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM messages WHERE id = ? AND channel_id = ?)`, messageID, channelID).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("check message %s in channel %s: %w", messageID, channelID, err)
 	}
+	return found, nil
+}
+
+// GetByID reads one message as a page reads it (the same projection: its author, its reply, its nonce); a deleted
+// author's message stays readable.
+func (r *sqliteMessageRepo) GetByID(ctx context.Context, id string) (*models.Message, error) {
+	messages, err := r.queryPage(ctx, messagePageSelect+` WHERE m.id = ?`, id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get message by id: %w", err)
 	}
-
-	if authorID.Valid {
-		author.ID = authorID.String
-		author.PasswordHash = "" // never expose password hash
-		msg.Author = &author
+	if len(messages) == 0 {
+		return nil, pkg.ErrNotFound
 	}
-
-	msg.ReferencedMessage = buildMessageReference(msg.ReplyToID, refMsgID, refMsgContent, refAuthorID, refAuthorUsername, refAuthorDisplayName, refAuthorAvatarURL, refAuthorDeletedAt, refAuthorIsHardDeleted)
-
-	return msg, nil
+	return &messages[0], nil
 }
+
+// messagePageSelect is the projection and joins every page of a channel reads: the message, its author, and the message
+// it replies to with that message's author.
+const messagePageSelect = `
+	SELECT m.id, m.channel_id, m.user_id, m.content, m.edited_at, m.created_at, m.reply_to_id,
+	       m.encryption_version, m.ciphertext, m.sender_device_id, m.e2ee_metadata, m.client_nonce,
+	       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
+	       rm.id, rm.content,
+	       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted
+	FROM messages m
+	LEFT JOIN users u ON m.user_id = u.id
+	LEFT JOIN messages rm ON m.reply_to_id = rm.id
+	LEFT JOIN users ru ON rm.user_id = ru.id`
 
 // GetByChannelID returns messages with cursor-based pagination.
 // Reply references are loaded via LEFT JOIN (max 1 per message, so JOIN is preferred over batch).
 // Results are DESC-ordered (frontend reverses for display).
 func (r *sqliteMessageRepo) GetByChannelID(ctx context.Context, channelID string, beforeID string, limit int) ([]models.Message, error) {
-	var query string
-	var args []any
-
 	if beforeID == "" {
-		query = `
-			SELECT m.id, m.channel_id, m.user_id, m.content, m.edited_at, m.created_at, m.reply_to_id,
-			       m.encryption_version, m.ciphertext, m.sender_device_id, m.e2ee_metadata,
-			       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
-			       rm.id, rm.content,
-			       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted
-			FROM messages m
-			LEFT JOIN users u ON m.user_id = u.id
-			LEFT JOIN messages rm ON m.reply_to_id = rm.id
-			LEFT JOIN users ru ON rm.user_id = ru.id
+		return r.queryPage(ctx, messagePageSelect+`
 			WHERE m.channel_id = ?
 			ORDER BY m.created_at DESC, m.rowid DESC
-			LIMIT ?`
-		args = []any{channelID, limit}
-	} else {
-		// Cursor pagination: messages strictly before the cursor in (created_at, rowid) order.
-		// created_at is second-precision (CURRENT_TIMESTAMP), so comparing it alone skipped every
-		// message written in the cursor's own second — they were neither on this page nor the next.
-		// rowid breaks the tie in insertion order; dm_messages has done the same since 958a37b.
-		query = `
-			SELECT m.id, m.channel_id, m.user_id, m.content, m.edited_at, m.created_at, m.reply_to_id,
-			       m.encryption_version, m.ciphertext, m.sender_device_id, m.e2ee_metadata,
-			       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
-			       rm.id, rm.content,
-			       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted
-			FROM messages m
-			LEFT JOIN users u ON m.user_id = u.id
-			LEFT JOIN messages rm ON m.reply_to_id = rm.id
-			LEFT JOIN users ru ON rm.user_id = ru.id
-			WHERE m.channel_id = ?
-			  AND (m.created_at, m.rowid) <
-			      (SELECT created_at, rowid FROM messages WHERE id = ?)
-			ORDER BY m.created_at DESC, m.rowid DESC
-			LIMIT ?`
-		args = []any{channelID, beforeID, limit}
+			LIMIT ?`, channelID, limit)
 	}
+	// Cursor pagination: messages strictly before the cursor in (created_at, rowid) order.
+	// created_at is second-precision (CURRENT_TIMESTAMP), so comparing it alone skipped every
+	// message written in the cursor's own second — they were neither on this page nor the next.
+	// rowid breaks the tie in insertion order; dm_messages has done the same since 958a37b.
+	return r.queryPage(ctx, messagePageSelect+`
+		WHERE m.channel_id = ?
+		  AND (m.created_at, m.rowid) <
+		      (SELECT created_at, rowid FROM messages WHERE id = ? AND channel_id = ?)
+		ORDER BY m.created_at DESC, m.rowid DESC
+		LIMIT ?`, channelID, beforeID, channelID, limit)
+}
 
+func (r *sqliteMessageRepo) CreatePosition(ctx context.Context, channelID, messageID string) (models.ChangePosition, error) {
+	return channelChangeLog.createPosition(ctx, r.db, channelID, messageID)
+}
+
+// ChangeLogHead is the channel change log's head: a page read after it holds every change up to it.
+func (r *sqliteMessageRepo) ChangeLogHead(ctx context.Context) (int64, error) {
+	return channelChangeLog.head(ctx, r.db)
+}
+
+// Changes returns what changed in a channel after a sequence, at most limit log rows: the changed messages as they are
+// now, the ids deleted, the sequence reached, whether more follow, and whether the log still reaches back to `after`.
+// With creates it also tells new messages, reactions and pins (changeLog.since).
+func (r *sqliteMessageRepo) Changes(ctx context.Context, channelID string, after int64, limit int, creates bool) (*models.MessageChanges, error) {
+	read, err := channelChangeLog.since(ctx, r.db, channelID, after, limit, creates)
+	if err != nil {
+		return nil, err
+	}
+	changes := &models.MessageChanges{
+		Deleted: read.deleted, Seq: read.seq, HasMore: read.hasMore, Complete: read.complete,
+	}
+	if changes.Edited, err = r.byIDs(ctx, channelID, read.edited); err != nil {
+		return nil, err
+	}
+	if creates {
+		created, err := r.byIDs(ctx, channelID, read.created)
+		if err != nil {
+			return nil, err
+		}
+		changes.Created, changes.PinsChanged = &created, &read.pinsChanged
+	}
+	return changes, nil
+}
+
+// byIDs reads the channel's messages with these ids, oldest first; one deleted meanwhile is left out.
+func (r *sqliteMessageRepo) byIDs(ctx context.Context, channelID string, ids []string) ([]models.Message, error) {
+	if len(ids) == 0 {
+		return []models.Message{}, nil
+	}
+	messages, err := r.queryPage(ctx, messagePageSelect+`
+		WHERE m.channel_id = ? AND m.id IN (`+sqlPlaceholders(len(ids))+`)
+		ORDER BY m.created_at, m.rowid`, append([]any{channelID}, idArgs(ids)...)...)
+	if err != nil {
+		return nil, err
+	}
+	if messages == nil {
+		messages = []models.Message{}
+	}
+	return messages, nil
+}
+
+// queryPage runs a page query over messagePageSelect and scans its rows in the order the query gives.
+func (r *sqliteMessageRepo) queryPage(ctx context.Context, query string, args ...any) ([]models.Message, error) {
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get messages by channel: %w", err)
@@ -184,7 +235,7 @@ func (r *sqliteMessageRepo) GetByChannelID(ctx context.Context, channelID string
 
 		if err := rows.Scan(
 			&msg.ID, &msg.ChannelID, &msg.UserID, &msg.Content, &msg.EditedAt, &msg.CreatedAt, &msg.ReplyToID,
-			&msg.EncryptionVersion, &msg.Ciphertext, &msg.SenderDeviceID, &msg.E2EEMetadata,
+			&msg.EncryptionVersion, &msg.Ciphertext, &msg.SenderDeviceID, &msg.E2EEMetadata, &msg.ClientNonce,
 			&authorID, &author.Username, &author.DisplayName, &author.AvatarURL, &author.Status, &author.DeletedAt, &author.IsHardDeleted,
 			&refMsgID, &refMsgContent,
 			&refAuthorID, &refAuthorUsername, &refAuthorDisplayName, &refAuthorAvatarURL, &refAuthorDeletedAt, &refAuthorIsHardDeleted,
@@ -210,7 +261,59 @@ func (r *sqliteMessageRepo) GetByChannelID(ctx context.Context, channelID string
 	return messages, nil
 }
 
+// Update edits the message, replaces its mentions and records the edit, in one transaction; it fills message with what
+// the row holds at that change.
 func (r *sqliteMessageRepo) Update(ctx context.Context, message *models.Message) error {
+	var changed *models.Message
+	err := database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		if err := updateMessage(ctx, tx, message); err != nil {
+			return err
+		}
+		if err := NewSQLiteMentionRepo(tx).DeleteByMessageID(ctx, message.ID); err != nil {
+			return err
+		}
+		if err := NewSQLiteRoleMentionRepo(tx).DeleteByMessageID(ctx, message.ID); err != nil {
+			return err
+		}
+		if err := saveMentions(ctx, tx, message); err != nil {
+			return err
+		}
+		position, err := channelChangeLog.record(ctx, tx, message.ID, changeEdit)
+		if err != nil {
+			return err
+		}
+		if changed, err = loadMessage(ctx, tx, message.ID); err != nil {
+			return err
+		}
+		changed.Mentions, changed.RoleMentions, changed.ChangePosition = message.Mentions, message.RoleMentions, position
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	*message = *changed
+	return nil
+}
+
+// loadMessage reads a message with its files and reactions, mentions aside.
+func loadMessage(ctx context.Context, tx *sql.Tx, id string) (*models.Message, error) {
+	message, err := NewSQLiteMessageRepo(tx).GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if message.Attachments, err = NewSQLiteAttachmentRepo(tx).GetByMessageID(ctx, id); err != nil {
+		return nil, err
+	}
+	if message.Attachments == nil {
+		message.Attachments = []models.Attachment{}
+	}
+	if message.Reactions, err = reactionGroups(ctx, tx, channelReactions, id); err != nil {
+		return nil, err
+	}
+	return message, nil
+}
+
+func updateMessage(ctx context.Context, tx *sql.Tx, message *models.Message) error {
 	now := time.Now()
 
 	// The version the caller wants the row to end up at — which is not necessarily the one it has.
@@ -220,7 +323,7 @@ func (r *sqliteMessageRepo) Update(ctx context.Context, message *models.Message)
 	var result sql.Result
 	var err error
 	if message.EncryptionVersion == 1 {
-		result, err = r.db.ExecContext(ctx,
+		result, err = tx.ExecContext(ctx,
 			`UPDATE messages
 			 SET encryption_version = 1, ciphertext = ?, sender_device_id = ?, e2ee_metadata = ?,
 			     content = NULL, edited_at = ?
@@ -228,7 +331,7 @@ func (r *sqliteMessageRepo) Update(ctx context.Context, message *models.Message)
 			message.Ciphertext, message.SenderDeviceID, message.E2EEMetadata, now, message.ID,
 		)
 	} else {
-		result, err = r.db.ExecContext(ctx,
+		result, err = tx.ExecContext(ctx,
 			`UPDATE messages
 			 SET encryption_version = 0, content = ?, ciphertext = NULL, sender_device_id = NULL,
 			     e2ee_metadata = NULL, edited_at = ?
@@ -247,28 +350,28 @@ func (r *sqliteMessageRepo) Update(ctx context.Context, message *models.Message)
 	if affected == 0 {
 		return pkg.ErrNotFound
 	}
-
-	message.EditedAt = &now
 	return nil
 }
 
-func (r *sqliteMessageRepo) Delete(ctx context.Context, id string) error {
-	// Attachments CASCADE-deleted. Reply references preserved (no FK):
-	// reply_to_id stays, LEFT JOIN returns NULL -> frontend shows "deleted message".
-	result, err := r.db.ExecContext(ctx, `DELETE FROM messages WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("failed to delete message: %w", err)
-	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to check rows affected: %w", err)
-	}
-	if affected == 0 {
-		return pkg.ErrNotFound
-	}
-
-	return nil
+// Delete removes the message, takes it off every reader's unread count and read mark and records the delete, in one
+// transaction; it fills the change position.
+func (r *sqliteMessageRepo) Delete(ctx context.Context, message *models.Message) error {
+	return database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		position, err := channelChangeLog.record(ctx, tx, message.ID, changeDelete)
+		if err != nil {
+			return err
+		}
+		if err := NewSQLiteReadStateRepo(tx).PrepareMessageDelete(ctx, message.ID); err != nil {
+			return err
+		}
+		// Attachments CASCADE-deleted. Reply references preserved (no FK):
+		// reply_to_id stays, LEFT JOIN returns NULL -> frontend shows "deleted message".
+		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE id = ?`, message.ID); err != nil {
+			return fmt.Errorf("failed to delete message: %w", err)
+		}
+		message.ChangePosition = position
+		return nil
+	})
 }
 
 // buildMessageReference builds a MessageReference from LEFT JOIN results.

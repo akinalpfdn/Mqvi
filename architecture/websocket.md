@@ -89,6 +89,9 @@ Three scoping rules were each a security or performance fix:
   of every connected client (`perf(presence)`, 07-31). The entitlement is dropped when a
   relationship ends.
 
+`users.status` (what others see) is written by the presence callbacks in `init_callbacks.go` only. Signing in or out does
+not touch it: an account is offline until its first socket and again after its last. `pref_status` is the user's own pick.
+
 `invisibleUsers` tracks connected users whose status is "offline".
 
 ## Events
@@ -98,9 +101,10 @@ event Event)` populated in `init()` — not a switch. That was PHASE-001's refac
 is one map entry.
 
 Every outbound event carries a monotonic `seq` stamped by the hub (`seq atomic.Int64`).
-**`seq` is currently consumed by nobody.** There is no replay: recovery is two steps — the `ready`
-payload does a full state resync, then `resyncOpenTabs` re-fetches messages for open tabs. `seq`
-exists so replay *could* be written later.
+**`seq` is currently consumed by nobody** and the socket does not replay. On reconnect the `ready`
+payload resyncs everything but messages. Channel and DM messages recover through the change log
+instead: their events carry `change_seq` and `prev_seq`, and `GET …/changes?after=` answers what came
+after a position. See `client-state.md`, "Message lists".
 
 Inbound ops from the client are a small subset: `heartbeat`, `typing`, `presence_update`,
 `voice_join`, `voice_leave`, `voice_state_update`, `voice_admin_state_update`, `voice_move_user`,

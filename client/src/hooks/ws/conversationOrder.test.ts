@@ -96,6 +96,19 @@ describe("dispatchInConversationOrder", () => {
     await decrypting;
   });
 
+  it("should not give an event that was waiting at the sign-out to the next account", async () => {
+    const waiting = vi.fn(async () => {});
+    const done = [
+      dispatchInConversationOrder(encryptedCreate("m1"), route), dispatchInConversationOrder(deleted("m1"), waiting),
+    ];
+    await flush();
+    useAuthStore.setState({ user: { id: "someone else" } as User });
+    decrypt.release.forEach((release) => release());
+    await Promise.all(done);
+
+    expect(waiting).not.toHaveBeenCalled();
+  });
+
   it("should let a conversation move on when a decryption never finishes", async () => {
     vi.useFakeTimers();
     try {

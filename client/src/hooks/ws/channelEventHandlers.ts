@@ -13,6 +13,7 @@ import { isChatEntering } from "../../stores/shared/chatEntrance";
 import { useUIStore } from "../../stores/uiStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { usePinStore } from "../../stores/pinStore";
+import { accessMayHaveChanged, changedInBulk, channelSync } from "../../stores/channelSync";
 import { useChannelPermissionStore } from "../../stores/channelPermissionStore";
 import { useE2EEStore } from "../../stores/e2eeStore";
 import { decryptChannelMessage } from "../../crypto/channelEncryption";
@@ -21,6 +22,7 @@ import { playNotificationSound } from "../../utils/sounds";
 import { useGuideStore } from "../../stores/guideStore";
 import type {
   WSMessage,
+  ChangePosition,
   Channel,
   Category,
   Message,
@@ -39,6 +41,7 @@ function hasOpenTab(channelId: string): boolean {
  * Older servers name no server; the one on screen is assumed, as before.
  */
 function refreshAfterOverrideChange(eventServerId: string | undefined, channelId: string) {
+  accessMayHaveChanged(channelId);
   const serverId = eventServerId ?? useServerStore.getState().activeServerId;
   if (!serverId) return;
   const onScreen = serverId === useServerStore.getState().activeServerId;
@@ -177,11 +180,12 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
     }
 
     case "message_delete": {
-      const delData = msg.d as { id: string; channel_id: string };
+      const delData = msg.d as { id: string; channel_id: string } & ChangePosition;
 
       const unreadCount = useReadStateStore.getState().unreadCounts[delData.channel_id] ?? 0;
       if (unreadCount > 0) {
-        const channelMessages = useMessageStore.getState().messagesByChannel[delData.channel_id];
+        const { messagesByChannel, arrivedByChannel } = useMessageStore.getState();
+        const channelMessages = messagesByChannel[delData.channel_id] ?? arrivedByChannel[delData.channel_id];
         const deletedMsg = channelMessages?.find((m) => m.id === delData.id);
         const myId = useAuthStore.getState().user?.id;
         const isOwnMessage = deletedMsg?.user_id === myId || deletedMsg?.author?.id === myId;
@@ -201,18 +205,32 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
       return true;
     }
 
-    case "message_pin":
-      usePinStore.getState().handleMessagePin(msg.d as PinnedMessage);
+    // The rows do not show pins, but the change log counts them.
+    case "message_pin": {
+      const pin = msg.d as PinnedMessage & ChangePosition;
+      usePinStore.getState().handleMessagePin(pin);
+      channelSync.changed(pin.channel_id, pin, (rows) => rows);
       return true;
-    case "message_unpin":
-      usePinStore.getState().handleMessageUnpin(msg.d as { message_id: string; channel_id: string });
+    }
+    case "message_unpin": {
+      const unpin = msg.d as { message_id: string; channel_id: string } & ChangePosition;
+      usePinStore.getState().handleMessageUnpin(unpin);
+      channelSync.changed(unpin.channel_id, unpin, (rows) => rows);
       return true;
+    }
+
+    case "conversation_changed": {
+      const data = msg.d as { channel_id?: string; change_seq: number };
+      if (!data.channel_id) return false;
+      changedInBulk(data.channel_id, data.change_seq);
+      return true;
+    }
 
     case "reaction_update": {
       const reactionData = msg.d as {
         message_id: string; channel_id: string; reactions: ReactionGroup[];
         actor_id: string; message_author_id: string; added: boolean;
-      };
+      } & ChangePosition;
       useMessageStore.getState().handleReactionUpdate(reactionData);
 
       if (reactionData.added) {

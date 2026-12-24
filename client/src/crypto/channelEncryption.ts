@@ -25,13 +25,11 @@
 import * as senderKeyProtocol from "./senderKeyProtocol.js";
 import * as e2eeApi from "../api/e2ee.js";
 import * as keyStorage from "./keyStorage.js";
-import { fromBase64 } from "./signalProtocol.js";
-import { withSessionLock, senderKeyLockKey } from "./sessionLock.js";
 import { decodePayload, type E2EEPayload } from "./e2eePayload.js";
 import { useE2EEStore } from "../stores/e2eeStore.js";
 import { useServerStore } from "../stores/serverStore.js";
 import type { SenderKeyMessage, SenderKeyDistributionData } from "./types.js";
-import type { Message } from "../types/index.js";
+import type { ChannelGroupSessionResponse, Message } from "../types/index.js";
 
 // ──────────────────────────────────
 // Encryption (Sender Side)
@@ -119,13 +117,15 @@ async function createAndUploadDistribution(
  * @param channelId - Channel ID
  * @param ciphertext - JSON string SenderKeyMessage
  * @param senderDeviceId - Sender device ID
+ * @param findDistribution - Shared by the messages of one page, so they cost one request
  * @returns Decrypted payload (content + file_keys) or null
  */
 export async function decryptChannelMessage(
   senderUserId: string,
   channelId: string,
   ciphertext: string,
-  senderDeviceId: string
+  senderDeviceId: string,
+  findDistribution: DistributionLookup = createDistributionLookup(channelId)
 ): Promise<E2EEPayload | null> {
   // Parse the Sender Key message
   let senderKeyMsg: SenderKeyMessage;
@@ -136,124 +136,56 @@ export async function decryptChannelMessage(
     return null;
   }
 
-  // If we don't have the sender's sender key, fetch it from the server
+  const open = (published?: senderKeyProtocol.PublishedDistribution) =>
+    senderKeyProtocol.decryptGroupMessage(channelId, senderUserId, senderDeviceId, senderKeyMsg, published);
+
+  let plaintext: string;
   try {
-    await ensureSenderKeyForDecryption(
-      channelId,
-      senderUserId,
-      senderDeviceId,
-      senderKeyMsg.distributionId
-    );
+    plaintext = await open();
   } catch (err) {
-    console.error(
-      `[channelEncryption] Failed to fetch sender key for ${senderUserId}:${senderDeviceId}:`,
-      err
-    );
-    return null;
+    if (!(err instanceof senderKeyProtocol.DistributionNeededError)) throw err;
+    const published = await findDistribution(senderUserId, senderDeviceId, senderKeyMsg.distributionId);
+    if (!published) throw err;
+    plaintext = await open(published);
   }
-
-  // Decrypt with Sender Key
-  const plaintext = await senderKeyProtocol.decryptGroupMessage(
-    channelId,
-    senderUserId,
-    senderDeviceId,
-    senderKeyMsg
-  );
-
-  if (plaintext === null) return null;
 
   // Parse structured payload — separate content + file_keys
   return decodePayload(plaintext);
 }
 
-/**
- * Ensures the sender's sender key is available.
- * If missing, fetches the distribution from the server and processes it.
- *
- * Also performs initialChainKey migration: For old-format sender keys
- * (no initialChainKey), the original chainKey is taken from the distribution
- * and set as initialChainKey. This allows out-of-order messages
- * (older iterations arriving via fetchMessages) to be decrypted.
- */
-async function ensureSenderKeyForDecryption(
-  channelId: string,
+type DistributionLookup = (
   senderUserId: string,
   senderDeviceId: string,
   distributionId: string
-): Promise<void> {
-  // Check whether a sender key exists and matches the correct distribution
-  const existingKey = await keyStorage.getSenderKey(
-    channelId,
-    senderUserId,
-    senderDeviceId
-  );
+) => Promise<senderKeyProtocol.PublishedDistribution | null>;
 
-  const needsKey = !existingKey || senderKeyProtocol.needsRotationCheck(existingKey);
+/** Finds published distributions of a channel. The server is asked once, on first use; a failure is not kept. */
+function createDistributionLookup(channelId: string): DistributionLookup {
+  let sessions: ChannelGroupSessionResponse[] | null = null;
 
-  // Migration is needed if initialChainKey is missing — will be taken from the distribution
-  const needsInitialKeyMigration =
-    existingKey &&
-    !existingKey.initialChainKey &&
-    existingKey.distributionId === distributionId;
+  return async (senderUserId, senderDeviceId, distributionId) => {
+    if (!sessions) {
+      const serverId = useServerStore.getState().activeServerId;
+      if (!serverId) return null;
+      const res = await e2eeApi.fetchGroupSessions(serverId, channelId);
+      if (!res.success || !res.data) return null;
+      sessions = res.data;
+    }
 
-  if (!needsKey && !needsInitialKeyMigration) return;
-
-  // Fetch distributions from the server
-  const serverId = useServerStore.getState().activeServerId;
-  if (!serverId) return;
-
-  const res = await e2eeApi.fetchGroupSessions(serverId, channelId);
-  if (!res.success || !res.data) return;
-
-  // Find this sender's distribution and process it
-  for (const session of res.data) {
-    if (
-      session.sender_user_id === senderUserId &&
-      session.sender_device_id === senderDeviceId
-    ) {
+    // The server lists the newest first.
+    const ofSender = sessions.filter(
+      (s) => s.sender_user_id === senderUserId && s.sender_device_id === senderDeviceId
+    );
+    for (const [index, session] of ofSender.entries()) {
       try {
-        const distribution: SenderKeyDistributionData = JSON.parse(
-          session.session_data
-        );
-
-        if (distribution.distributionId === distributionId) {
-          if (needsInitialKeyMigration && existingKey) {
-            // Migration: add initialChainKey, preserving iteration/chainKey.
-            //
-            // Re-read under the lock rather than writing `existingKey` back. That copy was loaded
-            // before the server round trip above, and this function runs precisely because a
-            // decrypt wants the key — a decrypt landing in that window advances the chain, and
-            // saving the pre-fetch copy would silently undo it.
-            await withSessionLock(
-              senderKeyLockKey(channelId, senderUserId, senderDeviceId),
-              async () => {
-                const current = await keyStorage.getSenderKey(
-                  channelId,
-                  senderUserId,
-                  senderDeviceId
-                );
-                if (!current || current.distributionId !== distributionId) return;
-                current.initialChainKey = fromBase64(distribution.chainKey);
-                await keyStorage.saveSenderKey(current);
-              }
-            );
-          } else if (needsKey) {
-            await senderKeyProtocol.processDistribution(
-              channelId,
-              senderUserId,
-              senderDeviceId,
-              distribution
-            );
-          }
-          return;
-        }
+        const data: SenderKeyDistributionData = JSON.parse(session.session_data);
+        if (data.distributionId === distributionId) return { data, isLatest: index === 0 };
       } catch {
-        console.error(
-          "[channelEncryption] Failed to parse distribution data"
-        );
+        console.error("[channelEncryption] Failed to parse distribution data");
       }
     }
-  }
+    return null;
+  };
 }
 
 /**
@@ -283,6 +215,7 @@ export async function decryptChannelMessages(
   }
 
   const result: Message[] = [];
+  const lookups = new Map<string, DistributionLookup>();
   const toCache: import("./types").CachedDecryptedMessage[] = [];
 
   for (const msg of messages) {
@@ -291,12 +224,15 @@ export async function decryptChannelMessages(
       msg.ciphertext &&
       msg.sender_device_id
     ) {
+      const findDistribution = lookups.get(msg.channel_id) ?? createDistributionLookup(msg.channel_id);
+      lookups.set(msg.channel_id, findDistribution);
       try {
         const payload = await decryptChannelMessage(
           msg.user_id,
           msg.channel_id,
           msg.ciphertext,
-          msg.sender_device_id
+          msg.sender_device_id,
+          findDistribution
         );
 
         result.push({

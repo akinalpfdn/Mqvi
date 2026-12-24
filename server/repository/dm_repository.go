@@ -2,9 +2,13 @@ package repository
 
 import (
 	"context"
+	"errors"
 
 	"github.com/akinalp/mqvi/models"
 )
+
+// ErrRequestStarted is returned by CreateRequestMessage when the conversation is no longer never-requested.
+var ErrRequestStarted = errors.New("dm request already started")
 
 // DMRepository defines data access for direct messages.
 type DMRepository interface {
@@ -14,7 +18,6 @@ type DMRepository interface {
 	ListChannels(ctx context.Context, userID string) ([]models.DMChannelWithUser, error)
 	CreateChannel(ctx context.Context, channel *models.DMChannel) error
 	UpdateChannelStatus(ctx context.Context, channelID, status string) error
-	SetInitiatedBy(ctx context.Context, channelID, userID string) error
 	CountMessagesBySender(ctx context.Context, channelID, userID string) (int, error)
 	DeleteChannel(ctx context.Context, channelID string) error
 	SetE2EEEnabled(ctx context.Context, channelID string, enabled bool) error
@@ -60,27 +63,35 @@ type DMRepository interface {
 	// Message operations
 	GetMessages(ctx context.Context, channelID string, beforeID string, limit int) ([]models.DMMessage, error)
 	GetMessageByID(ctx context.Context, id string) (*models.DMMessage, error)
-	// CreateMessage stores the message; ErrDuplicateClientNonce when its author already used its
-	// nonce.
+	MessageInChannel(ctx context.Context, messageID, channelID string) (bool, error)
+	// CreateMessage stores the message with its Attachments, all or nothing; ErrDuplicateClientNonce when its author
+	// already used its nonce.
 	CreateMessage(ctx context.Context, msg *models.DMMessage) error
+	// CreateRequestMessage turns a never-requested DM pending (the author initiates) and stores the message, in one
+	// transaction; ErrRequestStarted when another first message already did.
+	CreateRequestMessage(ctx context.Context, msg *models.DMMessage) error
 	// GetMessageByAuthorNonce returns the id and DM channel of the author's message with that
 	// nonce, or pkg.ErrNotFound.
 	GetMessageByAuthorNonce(ctx context.Context, userID, nonce string) (id, channelID string, err error)
-	UpdateMessage(ctx context.Context, id string, req *models.UpdateDMMessageRequest) error
-	DeleteMessage(ctx context.Context, id string) error
+	// MessageCreatePosition is MessageRepository.CreatePosition for a DM.
+	MessageCreatePosition(ctx context.Context, channelID, messageID string) (models.ChangePosition, error)
+	// UpdateMessage and PinMessage return the message as it is right after the change, files and reactions included.
+	UpdateMessage(ctx context.Context, id string, req *models.UpdateDMMessageRequest) (*models.DMMessage, error)
+	DeleteMessage(ctx context.Context, id string) (models.ChangePosition, error)
+	// MessageChangeLogHead is a position no DM has changed after; read it before the page it belongs to.
+	MessageChangeLogHead(ctx context.Context) (int64, error)
+	MessageChanges(ctx context.Context, channelID string, after int64, limit int, creates bool) (*models.DMMessageChanges, error)
 
 	// Reaction operations
-	ToggleReaction(ctx context.Context, messageID, userID, emoji string) (added bool, err error)
-	GetReactionsByMessageID(ctx context.Context, messageID string) ([]models.ReactionGroup, error)
+	ToggleReaction(ctx context.Context, messageID, userID, emoji string) (*models.ReactionChange, error)
 	GetReactionsByMessageIDs(ctx context.Context, messageIDs []string) (map[string][]models.ReactionGroup, error)
 
 	// Pin operations
-	PinMessage(ctx context.Context, messageID string) error
-	UnpinMessage(ctx context.Context, messageID string) error
+	PinMessage(ctx context.Context, messageID string) (*models.DMMessage, error)
+	UnpinMessage(ctx context.Context, messageID string) (models.ChangePosition, error)
 	GetPinnedMessages(ctx context.Context, channelID string) ([]models.DMMessage, error)
 
 	// Attachment operations
-	CreateAttachment(ctx context.Context, attachment *models.DMAttachment) error
 	GetAttachmentsByMessageIDs(ctx context.Context, messageIDs []string) (map[string][]models.DMAttachment, error)
 
 	// Search operations (FTS5 full-text search with pagination)

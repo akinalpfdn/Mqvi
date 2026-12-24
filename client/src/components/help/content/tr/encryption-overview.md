@@ -1,16 +1,11 @@
 # Şifreleme nasıl çalışır
 
-**Uçtan uca şifreleme (E2EE)** açıkken cihazın mesajları ve dosyaları göndermeden önce şifreler. İçerikleri yalnızca alıcıların cihazları çözebilir. Sunucu bu içerikleri okuyamaz.
+Gönderdiğin her şey şifreli bir bağlantı üzerinden iletilir. Yeni mesajlar, dosyalar, görüşmeler ve ekran paylaşımları **uçtan uca şifrelenmez**; yani kullandığın sunucu sakladığı mesajları okuyabilir.
 
-## Neler kapsanıyor
+## Eski şifreli mesajlar
 
-- **Mesajlar** — şifreli DM'lerdeki ve kanallardaki metin
-- **Dosyalar** — ekler, cihazından ayrılmadan önce şifrelenir
+mqvi eskiden DM'ler ve sunucular için isteğe bağlı **uçtan uca şifreleme (E2EE)** sunuyordu. Artık açılamıyor.
 
-Sesli ve görüntülü görüşmeler ile ekran paylaşımları LiveKit üzerinden iletilir. Sohbet için E2EE’yi açsan bile bu yayınlar uçtan uca şifrelenmez.
-
-## Açma
-
-E2EE **DM bazında** ya da **sunucu bazında** (sahibi tarafından) etkinleştirilebilir. Açık olduğunda bir **şifreleme göstergesi** görürsün. Sunucu şifreli mesajları okuyamadığı için, **arama bunun yerine senin cihazında yerel olarak çalışır**.
-
-> 📸 **Ekran görüntüsü:** `assets/encryption-overview-1.webp` — şifreli bir kanaldaki ya da DM'deki şifreleme göstergesi.
+- O dönemde şifreli gönderilen mesajlar şifreli kalır. Sunucu onları hâlâ okuyamaz.
+- Yalnızca o dönemin anahtarlarını taşıyan cihazlarda açılırlar. Diğer cihazlar bu mesajları okunamaz olarak gösterir.
+- Uygulama verilerini silmek ya da cihazda başka bir hesaba giriş yapmak bu anahtarları siler. Yeni bir cihazda geri yüklenemezler.

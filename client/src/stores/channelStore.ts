@@ -7,6 +7,7 @@ import * as channelApi from "../api/channels";
 import { useServerStore } from "./serverStore";
 import { useUIStore } from "./uiStore";
 import { useVoiceStore } from "./voiceStore";
+import { accessReturned, serverAccessMayHaveChanged } from "./channelSync";
 import type {
   Channel,
   Category,
@@ -143,6 +144,11 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
         ...(stillActive ? { categories: res.data, isLoading: false, selectedChannelId } : {}),
       });
       reconcilePhoneTab(serverId, res.data);
+      const before = state.categoriesByServer[serverId];
+      if (before) {
+        const seen = new Set(before.flatMap((cg) => cg.channels.map((ch) => ch.id)));
+        accessReturned(allVisible.filter((ch) => !seen.has(ch.id)).map((ch) => ch.id));
+      }
     } else {
       const denied = res.httpStatus === 403 || res.httpStatus === 404;
       if (denied) {
@@ -543,6 +549,8 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
   },
 
   evictServerCache: (serverId) => {
+    // Without the tree, a channel hidden and shown again could not be told apart.
+    serverAccessMayHaveChanged(serverId);
     set((state) => {
       const next = { ...state.categoriesByServer };
       const requests = { ...state.treeRequests };

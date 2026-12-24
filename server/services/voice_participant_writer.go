@@ -25,7 +25,8 @@ import (
 //
 // A participant not in the room yet (a websocket join ahead of its LiveKit connect, an iOS app suspended)
 // is tried again for a few seconds in the background; whoever waits is released at once, since its join
-// webhook and the sweep check the connection when it comes. A request arriving meanwhile wakes that wait.
+// webhook and the sweep check the connection when it comes. A room waiting for its next try holds up no
+// other room of the identity, and a new request for it is tried at once.
 type participantWriter struct {
 	desires participantDesires
 	sfu     participantUpdater
@@ -91,23 +92,26 @@ type participantRef struct {
 
 func (r participantRef) key() writerKey { return writerKey{r.serverID, r.channelID, r.instanceID} }
 
-// writerJob is one identity's queue. Guarded by participantWriter.mu.
+// writerJob is one identity's queue; it exists while run drains it. Guarded by participantWriter.mu.
 type writerJob struct {
-	running bool
 	seq     uint64                          // numbers requests
 	pending map[writerKey]uint64            // room -> the latest request not yet taken by a pass
 	bases   map[writerKey]*participantBasis // room -> the basis that request brought, if any
 	waiters map[writerKey][]writerWaiter
+	waiting map[writerKey]*writerPass // room -> its pass between two tries
+	wake    chan struct{}             // a request came: ends the queue's sleep (buffered 1)
+}
 
-	// The pass in progress.
-	passKey writerKey
-	passSeq uint64        // the latest request it covers
-	absent  bool          // waiting for the participant to arrive: a request for passKey is taken over
-	wake    chan struct{} // ends that wait early (buffered 1)
-	// A request taken over while waiting: the pass uses its basis, or reads one anew (a role change may
-	// be what it is about), on its next try.
-	rebase      bool
-	rebaseBasis *participantBasis
+// writerPass is the writing of one room, over as many tries as it takes. Only run touches it.
+type writerPass struct {
+	key         writerKey
+	seq         uint64            // the latest request it covers
+	basis       *participantBasis // nil: read before the next write
+	reads       int
+	absentTries int
+	errorTries  int
+	absent      bool // waits for the participant to arrive, not for a transient error to pass
+	due         time.Time
 }
 
 type writerWaiter struct {
@@ -125,8 +129,8 @@ var (
 const (
 	// maxDesireChanges bounds the writes of one pass while the desired state keeps changing under it.
 	maxDesireChanges = 3
-	// maxBasisReads bounds the database reads of one pass: the first, one after the session changed
-	// shape, one after a request taken over while waiting.
+	// maxBasisReads bounds the database reads of one pass: the first, and one each time the session
+	// changed in a way the basis did not read for.
 	maxBasisReads = 3
 	// writerSlots bounds the passes talking to the SFU at once (LiveKit calls and the permission reads).
 	writerSlots = 32
@@ -201,76 +205,96 @@ func (w *participantWriter) request(r participantRef) (<-chan struct{}, *error) 
 	outcome := new(error)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	job := w.jobs[r.identity]
-	if job == nil {
+	job, running := w.jobs[r.identity]
+	if !running {
 		job = &writerJob{
 			pending: map[writerKey]uint64{}, bases: map[writerKey]*participantBasis{},
-			waiters: map[writerKey][]writerWaiter{}, wake: make(chan struct{}, 1),
+			waiters: map[writerKey][]writerWaiter{}, waiting: map[writerKey]*writerPass{}, wake: make(chan struct{}, 1),
 		}
 		w.jobs[r.identity] = job
 	}
 	job.seq++
-	if job.running && job.absent && job.passKey == key {
-		// The pass waiting for this participant takes the request over: it reads the desired state
-		// afresh on its next try, which this wakes. The participant is not there, so nobody waits.
-		job.passSeq = job.seq
-		job.rebase, job.rebaseBasis = true, r.basis
-		*outcome = errParticipantAbsent
-		close(ch)
-		select {
-		case job.wake <- struct{}{}:
-		default:
-		}
-		return ch, outcome
-	}
 	job.pending[key] = job.seq
 	job.bases[key] = r.basis
 	job.waiters[key] = append(job.waiters[key], writerWaiter{seq: job.seq, ch: ch, outcome: outcome})
-	if !job.running {
-		job.running = true
+	if !running {
 		go w.run(r.identity, job)
+		return ch, outcome
+	}
+	select {
+	case job.wake <- struct{}{}:
+	default:
 	}
 	return ch, outcome
 }
 
-// run drains one identity's queue, one room at a time; it ends when nothing is pending.
+// run drains one identity's queue, one write at a time; it ends when no room is pending or waiting.
 func (w *participantWriter) run(identity string, job *writerJob) {
 	for {
 		w.mu.Lock()
-		var key writerKey
-		var seq uint64
-		found := false
-		for k, s := range job.pending {
-			key, seq, found = k, s, true
-			break
-		}
-		if !found {
-			job.running = false
+		p, wait := job.nextLocked(time.Now())
+		if p == nil && wait == 0 {
 			delete(w.jobs, identity)
 			w.mu.Unlock()
 			return
 		}
-		basis := job.bases[key]
-		delete(job.pending, key)
-		delete(job.bases, key)
-		job.passKey, job.passSeq = key, seq
-		job.rebase, job.rebaseBasis = false, nil
 		w.mu.Unlock()
 
-		outcome := w.pass(identity, key, job, basis)
+		if p == nil {
+			if !w.sleep(wait, job.wake) {
+				w.mu.Lock()
+				delete(w.jobs, identity) // whoever waits sees the stop themselves
+				w.mu.Unlock()
+				return
+			}
+			continue
+		}
+
+		retry, outcome := w.try(identity, p)
 
 		w.mu.Lock()
-		w.releaseLocked(job, key, outcome)
-		job.passKey = writerKey{}
+		if retry > 0 {
+			p.due = time.Now().Add(retry)
+			job.waiting[p.key] = p
+		}
+		if retry == 0 || p.absent {
+			job.releaseLocked(p, outcome)
+		}
 		w.mu.Unlock()
 	}
 }
 
-// releaseLocked lets go of the waiters the pass in progress covers, with how it ended. Caller holds w.mu.
-func (w *participantWriter) releaseLocked(job *writerJob, key writerKey, outcome error) {
+// nextLocked takes the next room to write: one just asked for, whose request replaces its waiting pass,
+// or one whose wait is over. With none, how long until there is; zero when nothing is left. Caller holds w.mu.
+func (j *writerJob) nextLocked(now time.Time) (*writerPass, time.Duration) {
+	for key, seq := range j.pending {
+		p := &writerPass{key: key, seq: seq, basis: j.bases[key]}
+		delete(j.pending, key)
+		delete(j.bases, key)
+		delete(j.waiting, key)
+		return p, 0
+	}
+	var first *writerPass
+	for _, p := range j.waiting {
+		if first == nil || p.due.Before(first.due) {
+			first = p
+		}
+	}
+	if first == nil {
+		return nil, 0
+	}
+	if wait := first.due.Sub(now); wait > 0 {
+		return nil, wait
+	}
+	delete(j.waiting, first.key)
+	return first, 0
+}
+
+// releaseLocked lets go of the waiters p covers, with how it ended. Caller holds w.mu.
+func (j *writerJob) releaseLocked(p *writerPass, outcome error) {
 	var still []writerWaiter
-	for _, waiter := range job.waiters[key] {
-		if waiter.seq <= job.passSeq {
+	for _, waiter := range j.waiters[p.key] {
+		if waiter.seq <= p.seq {
 			*waiter.outcome = outcome
 			close(waiter.ch)
 		} else {
@@ -278,113 +302,82 @@ func (w *participantWriter) releaseLocked(job *writerJob, key writerKey, outcome
 		}
 	}
 	if len(still) == 0 {
-		delete(job.waiters, key)
+		delete(j.waiters, p.key)
 	} else {
-		job.waiters[key] = still
+		j.waiters[p.key] = still
 	}
 }
 
-// pass writes what identity should hold in the room, computed just before each write, until a read
-// after the write finds nothing new to write. The database is read for the basis once (or not at all
-// when the request brought one), again only when the session changed shape or a request was taken over.
-// Returns how it ended (SyncResult).
-func (w *participantWriter) pass(identity string, key writerKey, job *writerJob, provided *participantBasis) error {
+// try writes what identity should hold in p's room, computed just before each write, until a read after
+// the write finds nothing new to write. The basis is read from the database once (or not at all when the
+// request brought one), again only when the session changed shape. Returns how it ended (SyncResult) and,
+// when it is worth another try, after how long.
+func (w *participantWriter) try(identity string, p *writerPass) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	var basis participantBasis
-	reads := 0
-	readBasis := func() error {
-		if reads >= maxBasisReads {
-			return errBasisUnavailable
-		}
-		if !w.acquire() {
-			return errWriterStopped
-		}
-		b, ok := w.desires.participantBasis(ctx, key.serverID, key.channelID, identity)
-		w.releaseSlot()
-		reads++
-		basis = b
-		if !ok {
-			return errBasisUnavailable
-		}
-		return nil
-	}
-	if provided != nil {
-		basis = *provided
-	} else if err := readBasis(); err != nil {
-		return err
-	}
-
 	var written *participantDesire
-	absentTries, errorTries := 0, 0
 	for changes := 0; changes < maxDesireChanges; {
-		desire, ok := w.desires.desiredParticipant(key.channelID, identity, basis)
-		if !ok {
-			if err := readBasis(); err != nil {
-				return err
+		if p.basis == nil {
+			if err := w.readBasis(ctx, identity, p); err != nil {
+				return 0, err
 			}
+		}
+		desire, ok := w.desires.desiredParticipant(p.key.channelID, identity, *p.basis)
+		if !ok {
+			p.basis = nil
 			continue
 		}
 		if written != nil && written.equal(desire) {
-			return nil
+			return 0, nil
 		}
 		if !w.acquire() {
-			return errWriterStopped
+			return 0, errWriterStopped
 		}
-		err := w.sfu.updateParticipant(ctx, key.serverID, key.channelID, key.instanceID, &livekit.UpdateParticipantRequest{
+		err := w.sfu.updateParticipant(ctx, p.key.serverID, p.key.channelID, p.key.instanceID, &livekit.UpdateParticipantRequest{
 			Identity: identity, Permission: desire.permission, Attributes: desire.attributes,
 		})
 		w.releaseSlot()
+		p.absent = errors.Is(err, errParticipantAbsent)
 		switch {
 		case err == nil:
 			written = &desire
 			changes++
-		case errors.Is(err, errParticipantAbsent):
-			if absentTries >= len(w.absentRetry) || !w.waitForArrival(job, key, w.absentRetry[absentTries]) {
+		case p.absent:
+			if p.absentTries >= len(w.absentRetry) {
 				// Not there: its join webhook, or the next sweep, checks the connection when it comes.
-				return errParticipantAbsent
+				return 0, errParticipantAbsent
 			}
-			absentTries++
-			w.mu.Lock()
-			rebase, given := job.rebase, job.rebaseBasis
-			job.rebase, job.rebaseBasis = false, nil
-			w.mu.Unlock()
-			if rebase {
-				if given != nil {
-					basis = *given
-				} else if err := readBasis(); err != nil {
-					return err
-				}
-			}
+			p.absentTries++
+			return w.absentRetry[p.absentTries-1], errParticipantAbsent
 		default:
-			if errorTries >= len(w.errorRetry) || !w.sleep(w.errorRetry[errorTries], nil) {
-				w.logf("[voice] participant write failed identity=%s channel=%s: %v", identity, key.channelID, err)
-				w.reportFailure(identity, key.channelID, err)
-				return err
+			if p.errorTries >= len(w.errorRetry) {
+				w.logf("[voice] participant write failed identity=%s channel=%s: %v", identity, p.key.channelID, err)
+				w.reportFailure(identity, p.key.channelID, err)
+				return 0, err
 			}
-			errorTries++
+			p.errorTries++
+			return w.errorRetry[p.errorTries-1], err
 		}
 	}
-	return nil
+	return 0, nil
 }
 
-// waitForArrival releases the waiters of the pass (the participant is not there), then waits d or until
-// a new request for the room wakes it. False when the service stopped.
-func (w *participantWriter) waitForArrival(job *writerJob, key writerKey, d time.Duration) bool {
-	w.mu.Lock()
-	w.releaseLocked(job, key, errParticipantAbsent)
-	job.absent = true
-	select { // a wake left from an earlier wait is not a new request
-	case <-job.wake:
-	default:
+func (w *participantWriter) readBasis(ctx context.Context, identity string, p *writerPass) error {
+	if p.reads >= maxBasisReads {
+		return errBasisUnavailable
 	}
-	w.mu.Unlock()
-	ok := w.sleep(d, job.wake)
-	w.mu.Lock()
-	job.absent = false
-	w.mu.Unlock()
-	return ok
+	if !w.acquire() {
+		return errWriterStopped
+	}
+	basis, ok := w.desires.participantBasis(ctx, p.key.serverID, p.key.channelID, identity)
+	w.releaseSlot()
+	p.reads++
+	if !ok {
+		return errBasisUnavailable
+	}
+	p.basis = &basis
+	return nil
 }
 
 func (w *participantWriter) acquire() bool {

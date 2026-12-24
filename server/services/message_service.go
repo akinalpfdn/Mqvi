@@ -19,10 +19,13 @@ var roleMentionRegex = regexp.MustCompile(`<@&([a-z0-9]+)>`)
 
 type MessageService interface {
 	GetByChannelID(ctx context.Context, channelID string, userID string, beforeID string, limit int) (*models.MessagePage, error)
-	// Create stores a message. With a client nonce already used by this author in this channel it
-	// returns the stored message and repeat=true instead: nothing is created, counted or broadcast.
-	Create(ctx context.Context, channelID string, userID string, req *models.CreateMessageRequest) (msg *models.Message, repeat bool, err error)
-	BroadcastCreate(message *models.Message)
+	// GetChanges returns what changed in the channel after a position, for its readers only. creates adds new messages
+	// and pins to the answer; reactions then arrive as edits.
+	GetChanges(ctx context.Context, channelID string, userID string, after int64, limit int, creates bool) (*models.MessageChanges, error)
+	// Create stores a message with its files (storeFiles, nil without any) and announces it. With a client nonce already
+	// used by this author in this channel it returns the stored message and repeat=true instead: nothing is created,
+	// counted or announced. When it does not store a new message, the files storeFiles stored are deleted again.
+	Create(ctx context.Context, channelID string, userID string, req *models.CreateMessageRequest, storeFiles StoreFiles[models.Attachment]) (msg *models.Message, repeat bool, err error)
 	Update(ctx context.Context, serverID string, id string, userID string, req *models.UpdateMessageRequest) (*models.Message, error)
 	Delete(ctx context.Context, serverID string, id string, userID string, userPermissions models.Permission) error
 	// DeleteAsModerator removes a message for platform moderation; no membership or permission check.
@@ -38,7 +41,6 @@ type messageService struct {
 	roleMentionRepo repository.RoleMentionRepository
 	roleRepo        repository.RoleRepository
 	reactionRepo    repository.ReactionRepository
-	readStateRepo   repository.ReadStateRepository
 	hub             ws.BroadcastAndOnline
 	permResolver    ChannelPermAudienceResolver
 	urlSigner       FileURLSigner
@@ -62,7 +64,6 @@ func NewMessageService(
 	roleMentionRepo repository.RoleMentionRepository,
 	roleRepo repository.RoleRepository,
 	reactionRepo repository.ReactionRepository,
-	readStateRepo repository.ReadStateRepository,
 	hub ws.BroadcastAndOnline,
 	permResolver ChannelPermAudienceResolver,
 	urlSigner FileURLSigner,
@@ -79,7 +80,6 @@ func NewMessageService(
 		roleMentionRepo: roleMentionRepo,
 		roleRepo:        roleRepo,
 		reactionRepo:    reactionRepo,
-		readStateRepo:   readStateRepo,
 		hub:             hub,
 		permResolver:    permResolver,
 		urlSigner:       urlSigner,
@@ -126,24 +126,40 @@ func (s *messageService) enforceServerEncryptionPolicy(ctx context.Context, serv
 }
 
 // GetByChannelID returns messages with cursor-based pagination.
-// Checks per-channel ReadMessages permission (override-aware).
+// Needs ViewChannel and ReadMessages in the channel (override-aware): hiding a channel denies the first alone.
 func (s *messageService) GetByChannelID(ctx context.Context, channelID string, userID string, beforeID string, limit int) (*models.MessagePage, error) {
 	channelPerms, err := s.permResolver.ResolveChannelPermissions(ctx, userID, channelID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve channel permissions: %w", err)
 	}
-	if !channelPerms.Has(models.PermReadMessages) {
-		return nil, fmt.Errorf("%w: missing read messages permission for this channel", pkg.ErrForbidden)
+	if !hasAllPermissions(channelPerms, models.PermViewChannel|models.PermReadMessages) {
+		return nil, fmt.Errorf("%w: missing view channel or read messages permission for this channel", pkg.ErrForbidden)
 	}
 
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
 
+	// Read before the page: a change landing between the two is then asked for again, never skipped.
+	head, err := s.messageRepo.ChangeLogHead(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the channel's change position: %w", err)
+	}
+
 	// Fetch limit+1 to determine if more pages exist
 	messages, err := s.messageRepo.GetByChannelID(ctx, channelID, beforeID, limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get messages: %w", err)
+	}
+
+	// Nothing older than a message that is gone is not the start of the channel.
+	cursorMissing := false
+	if beforeID != "" && len(messages) == 0 {
+		found, err := s.messageRepo.InChannel(ctx, beforeID, channelID)
+		if err != nil {
+			return nil, err
+		}
+		cursorMissing = !found
 	}
 
 	hasMore := len(messages) > limit
@@ -166,33 +182,74 @@ func (s *messageService) GetByChannelID(ctx context.Context, channelID string, u
 	}
 
 	return &models.MessagePage{
-		Messages: messages,
-		HasMore:  hasMore,
+		Messages:      messages,
+		HasMore:       hasMore,
+		CursorMissing: cursorMissing,
+		ChangesSeq:    head,
 	}, nil
 }
 
-// Create creates a new message. Checks per-channel SendMessages permission.
-// WS broadcast is NOT done here — handler calls BroadcastCreate after file uploads.
-func (s *messageService) Create(ctx context.Context, channelID string, userID string, req *models.CreateMessageRequest) (*models.Message, bool, error) {
+// maxChangeRows caps one answer of the change feed.
+const maxChangeRows = 200
+
+func (s *messageService) GetChanges(ctx context.Context, channelID string, userID string, after int64, limit int, creates bool) (*models.MessageChanges, error) {
+	channelPerms, err := s.permResolver.ResolveChannelPermissions(ctx, userID, channelID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve channel permissions: %w", err)
+	}
+	// Exactly the audience of the live events (readersOf).
+	if !hasAllPermissions(channelPerms, models.PermViewChannel|models.PermReadMessages) {
+		return nil, fmt.Errorf("%w: missing view channel or read messages permission for this channel", pkg.ErrForbidden)
+	}
+	if limit <= 0 || limit > maxChangeRows {
+		limit = maxChangeRows
+	}
+	changes, err := s.messageRepo.Changes(ctx, channelID, after, limit, creates)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the channel's changes: %w", err)
+	}
+	if err := s.enrichMessages(ctx, changes.Edited); err != nil {
+		return nil, err
+	}
+	if changes.Created != nil {
+		if err := s.enrichMessages(ctx, *changes.Created); err != nil {
+			return nil, err
+		}
+	}
+	return changes, nil
+}
+
+func (s *messageService) Create(ctx context.Context, channelID string, userID string, req *models.CreateMessageRequest, storeFiles StoreFiles[models.Attachment]) (*models.Message, bool, error) {
 	if err := req.Validate(); err != nil {
 		return nil, false, fmt.Errorf("%w: %s", pkg.ErrBadRequest, err.Error())
 	}
 
-	// A retry of a send that already went through: answer with the stored message before anything
-	// else runs, so a check that has changed since (a permission removed, say) cannot turn a
+	channel, err := s.channelRepo.GetByID(ctx, channelID)
+	if err != nil {
+		return nil, false, err
+	}
+	if channel == nil {
+		return nil, false, fmt.Errorf("%w: channel not found", pkg.ErrNotFound)
+	}
+
+	// A retry of a send that already went through: answer with the stored message before any other check,
+	// so one that has changed since (a permission removed, say) cannot turn a
 	// message the user did send into an error, and nothing is counted twice.
 	if req.ClientNonce != "" {
-		if stored, err := s.storedByNonce(ctx, channelID, userID, req.ClientNonce); err != nil || stored != nil {
+		if stored, err := s.storedByNonce(ctx, channel, userID, req.ClientNonce); err != nil || stored != nil {
 			return stored, stored != nil, err
 		}
 	}
 
-	msg, err := s.create(ctx, channelID, userID, req)
+	msg, err := s.create(ctx, channel, userID, req, storeFiles)
 	// Two copies of one send raced past the lookup; the index let one in. This is the other.
 	if errors.Is(err, repository.ErrDuplicateClientNonce) {
-		stored, lookupErr := s.storedByNonce(ctx, channelID, userID, req.ClientNonce)
-		if lookupErr != nil || stored == nil {
+		stored, lookupErr := s.storedByNonce(ctx, channel, userID, req.ClientNonce)
+		if lookupErr != nil {
 			return nil, false, fmt.Errorf("failed to load the message stored under this client nonce: %w", lookupErr)
+		}
+		if stored == nil {
+			return nil, false, errors.New("the message stored under this client nonce is gone")
 		}
 		return stored, true, nil
 	}
@@ -202,7 +259,7 @@ func (s *messageService) Create(ctx context.Context, channelID string, userID st
 // storedByNonce returns the author's message already stored under this nonce, or nil when there is
 // none. The nonce is per author, not per channel: reused for another channel it is a client bug,
 // refused rather than answered with a message from somewhere else.
-func (s *messageService) storedByNonce(ctx context.Context, channelID, userID, nonce string) (*models.Message, error) {
+func (s *messageService) storedByNonce(ctx context.Context, channel *models.Channel, userID, nonce string) (*models.Message, error) {
 	id, storedChannel, err := s.messageRepo.GetByAuthorNonce(ctx, userID, nonce)
 	if errors.Is(err, pkg.ErrNotFound) {
 		return nil, nil
@@ -210,7 +267,7 @@ func (s *messageService) storedByNonce(ctx context.Context, channelID, userID, n
 	if err != nil {
 		return nil, err
 	}
-	if storedChannel != channelID {
+	if storedChannel != channel.ID {
 		return nil, fmt.Errorf("%w: client_nonce was already used for another channel", pkg.ErrConflict)
 	}
 	stored, err := s.messageRepo.GetByID(ctx, id)
@@ -222,73 +279,87 @@ func (s *messageService) storedByNonce(ctx context.Context, channelID, userID, n
 		return nil, err
 	}
 	messages[0].ClientNonce = &nonce
+	messages[0].ServerID = channel.ServerID
+	// Without it the sender could not tell an old message from a new one.
+	if messages[0].ChangePosition, err = s.messageRepo.CreatePosition(ctx, channel.ID, id); err != nil {
+		return nil, err
+	}
 	return &messages[0], nil
 }
 
-func (s *messageService) create(ctx context.Context, channelID string, userID string, req *models.CreateMessageRequest) (*models.Message, error) {
-	channel, err := s.channelRepo.GetByID(ctx, channelID)
+// authorizeSend checks that the user may send this to the channel now.
+func (s *messageService) authorizeSend(ctx context.Context, channel *models.Channel, userID string, encryptionVersion int) error {
+	channelPerms, err := s.permResolver.ResolveChannelPermissions(ctx, userID, channel.ID)
+	if err != nil {
+		return fmt.Errorf("failed to resolve channel permissions: %w", err)
+	}
+	if !hasAllPermissions(channelPerms, models.PermViewChannel|models.PermSendMessages) {
+		return fmt.Errorf("%w: missing view channel or send messages permission for this channel", pkg.ErrForbidden)
+	}
+	return s.enforceServerEncryptionPolicy(ctx, channel.ServerID, encryptionVersion)
+}
+
+// create stores and announces a new message. Everything the announcement needs is read before the commit: once stored,
+// a message is always announced, whatever happens to the request that sent it.
+func (s *messageService) create(ctx context.Context, channel *models.Channel, userID string, req *models.CreateMessageRequest, storeFiles StoreFiles[models.Attachment]) (*models.Message, error) {
+	if err := s.authorizeSend(ctx, channel, userID, req.EncryptionVersion); err != nil {
+		return nil, err
+	}
+	message, err := s.newMessage(ctx, channel, userID, req)
 	if err != nil {
 		return nil, err
 	}
-	// The result used to be discarded; it is now read for the server's encryption policy, so a
-	// not-found that comes back as a nil channel must not reach that dereference.
-	if channel == nil {
-		return nil, fmt.Errorf("%w: channel not found", pkg.ErrNotFound)
+	if storeFiles != nil {
+		if message.ID, err = newMessageID(); err != nil {
+			return nil, err
+		}
+		message.Attachments, err = storeFiles(ctx, message.ID)
+		if err == nil {
+			// Scanning files takes time: the right to send may be gone by now.
+			err = s.authorizeSend(ctx, channel, userID, req.EncryptionVersion)
+		}
 	}
-
-	channelPerms, err := s.permResolver.ResolveChannelPermissions(ctx, userID, channelID)
+	if err == nil {
+		err = s.messageRepo.Create(ctx, message)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to resolve channel permissions: %w", err)
-	}
-	if !channelPerms.Has(models.PermSendMessages) {
-		return nil, fmt.Errorf("%w: missing send messages permission for this channel", pkg.ErrForbidden)
-	}
-
-	if err := s.enforceServerEncryptionPolicy(ctx, channel.ServerID, req.EncryptionVersion); err != nil {
+		for _, a := range message.Attachments {
+			deleteStoredFile(s.fileDeleter, a.FileURL, a.ThumbURL)
+		}
 		return nil, err
 	}
 
+	s.signMessage(message)
+	s.announce(message.ChannelID, ws.OpMessageCreate, message)
+	return message, nil
+}
+
+// newMessage builds the message a request asks for, with its author, the message it answers and its mentions.
+func (s *messageService) newMessage(ctx context.Context, channel *models.Channel, userID string, req *models.CreateMessageRequest) (*models.Message, error) {
 	message := &models.Message{
-		ChannelID:         channelID,
+		ChannelID:         channel.ID,
 		UserID:            userID,
 		EncryptionVersion: req.EncryptionVersion,
 		Ciphertext:        req.Ciphertext,
 		SenderDeviceID:    req.SenderDeviceID,
 		E2EEMetadata:      req.E2EEMetadata,
+		Attachments:       []models.Attachment{},
+		Reactions:         []models.ReactionGroup{},
+		Mentions:          []string{},
+		RoleMentions:      []string{},
+		// Set transient server_id so clients can route cross-server notifications
+		ServerID: channel.ServerID,
 	}
 	if req.ClientNonce != "" {
 		message.ClientNonce = &req.ClientNonce
 	}
 
-	// E2EE messages have nil Content — payload is in Ciphertext
-	if req.EncryptionVersion == 0 {
-		message.Content = &req.Content
-	}
-
-	// Reply validation — referenced message must be in the same channel
 	if req.ReplyToID != nil && *req.ReplyToID != "" {
-		refMsg, err := s.messageRepo.GetByID(ctx, *req.ReplyToID)
+		reference, err := s.replyReference(ctx, channel.ID, *req.ReplyToID)
 		if err != nil {
-			return nil, fmt.Errorf("%w: referenced message not found", pkg.ErrBadRequest)
-		}
-		if refMsg.ChannelID != channelID {
-			return nil, fmt.Errorf("%w: cannot reply to a message in a different channel", pkg.ErrBadRequest)
-		}
-		message.ReplyToID = req.ReplyToID
-	}
-
-	if err := s.messageRepo.Create(ctx, message); err != nil {
-		if errors.Is(err, repository.ErrDuplicateClientNonce) {
 			return nil, err
 		}
-		return nil, fmt.Errorf("failed to create message: %w", err)
-	}
-
-	// Bump denormalized unread_count for every user with a read-state row in
-	// this channel (author excluded). Non-fatal: unread badges may briefly
-	// diverge but the message itself is already persisted and delivered.
-	if err := s.readStateRepo.IncrementUnreadCounts(ctx, channelID, userID); err != nil {
-		log.Printf("[message] failed to increment unread counts for channel %s: %v", channelID, err)
+		message.ReplyToID, message.ReferencedMessage = req.ReplyToID, reference
 	}
 
 	author, err := s.userRepo.GetByID(ctx, userID)
@@ -296,73 +367,46 @@ func (s *messageService) create(ctx context.Context, channelID string, userID st
 		return nil, fmt.Errorf("failed to get message author: %w", err)
 	}
 	author.PasswordHash = ""
-	author.AvatarURL = s.urlSigner.SignURLPtr(author.AvatarURL)
 	message.Author = author
-	message.Attachments = []models.Attachment{}
-	message.Reactions = []models.ReactionGroup{}
 
-	// Load reply reference for API response / WS broadcast
-	if message.ReplyToID != nil {
-		refMsg, err := s.messageRepo.GetByID(ctx, *message.ReplyToID)
-		if err == nil && refMsg != nil {
-			if refMsg.Author != nil {
-				refMsg.Author.AvatarURL = s.urlSigner.SignURLPtr(refMsg.Author.AvatarURL)
-			}
-			message.ReferencedMessage = &models.MessageReference{
-				ID:      refMsg.ID,
-				Author:  refMsg.Author,
-				Content: refMsg.Content,
-			}
-		}
-		// If deleted, ReferencedMessage stays nil
-	}
-
-	// Parse and save mentions (server can't read E2EE content)
+	// E2EE messages have nil Content — payload is in Ciphertext, and the server cannot read its mentions.
 	if req.EncryptionVersion == 0 {
-		channel, _ := s.channelRepo.GetByID(ctx, channelID)
-		serverID := ""
-		if channel != nil {
-			serverID = channel.ServerID
+		message.Content = &req.Content
+		if err := s.setMentions(ctx, message, channel.ServerID); err != nil {
+			return nil, err
 		}
-
-		mentionedIDs := s.extractMentions(ctx, req.Content)
-		if len(mentionedIDs) > 0 {
-			if err := s.mentionRepo.SaveMentions(ctx, message.ID, mentionedIDs); err != nil {
-				fmt.Printf("[mention] failed to save mentions for message %s: %v\n", message.ID, err)
-			}
-		}
-		message.Mentions = mentionedIDs
-
-		roleMentionIDs := s.extractRoleMentions(ctx, req.Content, serverID)
-		if len(roleMentionIDs) > 0 {
-			if err := s.roleMentionRepo.SaveRoleMentions(ctx, message.ID, roleMentionIDs); err != nil {
-				fmt.Printf("[mention] failed to save role mentions for message %s: %v\n", message.ID, err)
-			}
-		}
-		message.RoleMentions = roleMentionIDs
-	} else {
-		message.Mentions = []string{}
-		message.RoleMentions = []string{}
 	}
-
 	return message, nil
 }
 
-// allowedViewers returns online user IDs that have both ViewChannel and ReadMessages
-// permission on the given channel. Used to filter all channel-scoped WS broadcasts.
-// Scoped to the channel's server members so permission checks don't iterate every
-// user on the platform.
-func (s *messageService) allowedViewers(channelID string) []string {
-	return readersOf(s.channelRepo, s.hub, s.permResolver, channelID)
+// replyReference reads the message a reply answers; it must be in the same channel.
+func (s *messageService) replyReference(ctx context.Context, channelID, replyToID string) (*models.MessageReference, error) {
+	refMsg, err := s.messageRepo.GetByID(ctx, replyToID)
+	if errors.Is(err, pkg.ErrNotFound) {
+		return nil, fmt.Errorf("%w: referenced message not found", pkg.ErrBadRequest)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the referenced message: %w", err)
+	}
+	if refMsg.ChannelID != channelID {
+		return nil, fmt.Errorf("%w: cannot reply to a message in a different channel", pkg.ErrBadRequest)
+	}
+	return &models.MessageReference{ID: refMsg.ID, Author: refMsg.Author, Content: refMsg.Content}, nil
 }
 
-// BroadcastCreate sends the message via WS after file uploads complete.
-// Only sends to users with ViewChannel + ReadMessages permission on the channel.
-func (s *messageService) BroadcastCreate(message *models.Message) {
-	s.hub.BroadcastToUsers(s.allowedViewers(message.ChannelID), ws.Event{
-		Op:   ws.OpMessageCreate,
-		Data: message,
-	})
+// setMentions fills the message's mentions from its content.
+func (s *messageService) setMentions(ctx context.Context, message *models.Message, serverID string) (err error) {
+	if message.Mentions, err = s.extractMentions(ctx, *message.Content); err != nil {
+		return err
+	}
+	message.RoleMentions, err = s.extractRoleMentions(ctx, *message.Content, serverID)
+	return err
+}
+
+// announce sends a stored change to everyone who may read the channel. It takes no context on purpose: the change is
+// committed, and a sender who hung up must not keep it from the others.
+func (s *messageService) announce(channelID, op string, data any) {
+	s.hub.BroadcastToUsers(readersOf(s.channelRepo, s.hub, s.permResolver, channelID), ws.Event{Op: op, Data: data})
 }
 
 // Update edits a message. Only the message owner can edit.
@@ -397,8 +441,8 @@ func (s *messageService) Update(ctx context.Context, serverID string, id string,
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve channel permissions: %w", err)
 	}
-	if !channelPerms.Has(models.PermSendMessages) {
-		return nil, fmt.Errorf("%w: missing send messages permission for this channel", pkg.ErrForbidden)
+	if !hasAllPermissions(channelPerms, models.PermViewChannel|models.PermSendMessages) {
+		return nil, fmt.Errorf("%w: missing view channel or send messages permission for this channel", pkg.ErrForbidden)
 	}
 	// An edit writes `content` without touching encryption_version or ciphertext, so a plaintext
 	// edit of an encrypted message leaves readable text beside the ciphertext the UI still shows.
@@ -411,6 +455,7 @@ func (s *messageService) Update(ctx context.Context, serverID string, id string,
 	// wrote the wrong side: a plaintext message edited after E2EE was switched on had its content
 	// nulled and no ciphertext saved.
 	message.EncryptionVersion = req.EncryptionVersion
+	message.Mentions, message.RoleMentions = []string{}, []string{}
 	if req.EncryptionVersion == 1 {
 		message.Ciphertext = req.Ciphertext
 		message.SenderDeviceID = req.SenderDeviceID
@@ -421,61 +466,17 @@ func (s *messageService) Update(ctx context.Context, serverID string, id string,
 		message.Ciphertext = nil
 		message.SenderDeviceID = nil
 		message.E2EEMetadata = nil
+		if err := s.setMentions(ctx, message, channel.ServerID); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := s.messageRepo.Update(ctx, message); err != nil {
 		return nil, err
 	}
 
-	s.signMessageAvatars(message)
-
-	attachments, err := s.attachmentRepo.GetByMessageID(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get attachments: %w", err)
-	}
-	for i := range attachments {
-		SignAttachmentURLs(s.urlSigner, &attachments[i])
-	}
-	message.Attachments = attachments
-	if message.Attachments == nil {
-		message.Attachments = []models.Attachment{}
-	}
-
-	// Re-parse mentions (server can't read E2EE content)
-	if req.EncryptionVersion == 0 {
-		serverID := channel.ServerID
-
-		if err := s.mentionRepo.DeleteByMessageID(ctx, id); err != nil {
-			fmt.Printf("[mention] failed to delete old mentions for message %s: %v\n", id, err)
-		}
-		mentionedIDs := s.extractMentions(ctx, req.Content)
-		if len(mentionedIDs) > 0 {
-			if err := s.mentionRepo.SaveMentions(ctx, id, mentionedIDs); err != nil {
-				fmt.Printf("[mention] failed to save mentions for message %s: %v\n", id, err)
-			}
-		}
-		message.Mentions = mentionedIDs
-
-		if err := s.roleMentionRepo.DeleteByMessageID(ctx, id); err != nil {
-			fmt.Printf("[mention] failed to delete old role mentions for message %s: %v\n", id, err)
-		}
-		roleMentionIDs := s.extractRoleMentions(ctx, req.Content, serverID)
-		if len(roleMentionIDs) > 0 {
-			if err := s.roleMentionRepo.SaveRoleMentions(ctx, id, roleMentionIDs); err != nil {
-				fmt.Printf("[mention] failed to save role mentions for message %s: %v\n", id, err)
-			}
-		}
-		message.RoleMentions = roleMentionIDs
-	} else {
-		message.Mentions = []string{}
-		message.RoleMentions = []string{}
-	}
-
-	s.hub.BroadcastToUsers(s.allowedViewers(message.ChannelID), ws.Event{
-		Op:   ws.OpMessageUpdate,
-		Data: message,
-	})
-
+	s.signMessage(message)
+	s.announce(message.ChannelID, ws.OpMessageUpdate, message)
 	return message, nil
 }
 
@@ -512,61 +513,35 @@ func (s *messageService) DeleteAsModerator(ctx context.Context, id string) error
 	return s.deleteMessage(ctx, message)
 }
 
-// deleteMessage is the shared core: files, row, quota, unread counters, broadcast.
+// deleteMessage is the shared core: row and unread counts, announcement, files, quota. The files go last: a delete that
+// fails must not leave a message without them.
 func (s *messageService) deleteMessage(ctx context.Context, message *models.Message) error {
-	id := message.ID
-
-	// Collect attachment info before delete (CASCADE removes attachment rows)
-	var attachmentBytes int64
-	atts, attErr := s.attachmentRepo.GetByMessageID(ctx, id)
-	if attErr != nil {
-		log.Printf("[message] failed to fetch attachments for message %s (orphan files may remain): %v", id, attErr)
+	// Read before the delete: the attachment rows go with the message.
+	attachments, err := s.attachmentRepo.GetByMessageID(ctx, message.ID)
+	if err != nil {
+		return fmt.Errorf("failed to get attachments: %w", err)
 	}
-	for _, a := range atts {
-		s.fileDeleter.DeleteFromURL(a.FileURL)
-		// The companion thumbnail is a separate file; without this it outlives its original until
-		// the orphan sweep. It carries no quota, so only the original counts toward the release.
-		if a.ThumbURL != nil {
-			s.fileDeleter.DeleteFromURL(*a.ThumbURL)
-		}
-		if a.FileSize != nil {
-			attachmentBytes += *a.FileSize
-		}
-		// The thumbnail was charged at upload, so it has to be given back here too.
-		if a.ThumbSize != nil {
-			attachmentBytes += *a.ThumbSize
-		}
-	}
-
-	if err := s.messageRepo.Delete(ctx, id); err != nil {
+	if err := s.messageRepo.Delete(ctx, message); err != nil {
 		return err
 	}
+	s.announce(message.ChannelID, ws.OpMessageDelete, withPosition(map[string]any{
+		"id":         message.ID,
+		"channel_id": message.ChannelID,
+	}, message.ChangePosition))
 
-	// Release storage quota for deleted attachments
-	if attachmentBytes > 0 {
-		if err := s.storageService.Release(ctx, message.UserID, attachmentBytes); err != nil {
+	var released int64
+	for _, a := range attachments {
+		deleteStoredFile(s.fileDeleter, a.FileURL, a.ThumbURL)
+		released += models.StoredBytes(a.FileSize, a.ThumbSize)
+	}
+	if released > 0 {
+		if err := s.storageService.Release(context.WithoutCancel(ctx), message.UserID, released); err != nil {
 			log.Printf("[message] failed to release storage quota for user %s: %v", message.UserID, err)
 		}
 	}
-
-	// Decrement unread_count for every user who had this message as unread.
-	// Uses the message's CreatedAt (captured before delete) as the watermark.
-	if err := s.readStateRepo.DecrementUnreadForDeleted(ctx, message.ChannelID, message.UserID, message.CreatedAt); err != nil {
-		log.Printf("[message] failed to decrement unread counts on delete for channel %s: %v", message.ChannelID, err)
-	}
-
-	s.hub.BroadcastToUsers(s.allowedViewers(message.ChannelID), ws.Event{
-		Op: ws.OpMessageDelete,
-		Data: map[string]string{
-			"id":         id,
-			"channel_id": message.ChannelID,
-		},
-	})
-
 	return nil
 }
 
-// signMessageAvatars signs all avatar URLs embedded in a message (author + referenced message author).
 // enrichMessages loads attachments, mentions, role mentions and reactions for a page in one query
 // each (avoid N+1), signs avatar and attachment URLs, and turns nil lists into empty ones.
 func (s *messageService) enrichMessages(ctx context.Context, messages []models.Message) error {
@@ -627,6 +602,15 @@ func (s *messageService) enrichMessages(ctx context.Context, messages []models.M
 	return nil
 }
 
+// signMessage signs every URL of a message that was just written. Only after the write: the database keeps them unsigned.
+func (s *messageService) signMessage(msg *models.Message) {
+	s.signMessageAvatars(msg)
+	for i := range msg.Attachments {
+		SignAttachmentURLs(s.urlSigner, &msg.Attachments[i])
+	}
+}
+
+// signMessageAvatars signs all avatar URLs embedded in a message (author + referenced message author).
 func (s *messageService) signMessageAvatars(msg *models.Message) {
 	if msg.Author != nil {
 		msg.Author.AvatarURL = s.urlSigner.SignURLPtr(msg.Author.AvatarURL)
@@ -638,20 +622,16 @@ func (s *messageService) signMessageAvatars(msg *models.Message) {
 
 // extractRoleMentions parses <@&roleId> tokens from content and returns role IDs.
 // Only includes roles that exist in the server and are mentionable.
-func (s *messageService) extractRoleMentions(ctx context.Context, content string, serverID string) []string {
-	if serverID == "" {
-		return []string{}
-	}
-
+func (s *messageService) extractRoleMentions(ctx context.Context, content string, serverID string) ([]string, error) {
 	matches := roleMentionRegex.FindAllStringSubmatch(content, -1)
 	if len(matches) == 0 {
-		return []string{}
+		return []string{}, nil
 	}
 
 	// Load all server roles to validate IDs and check mentionable flag
 	roles, err := s.roleRepo.GetAllByServer(ctx, serverID)
 	if err != nil {
-		return []string{}
+		return nil, fmt.Errorf("failed to read the roles a message mentions: %w", err)
 	}
 
 	roleByID := make(map[string]*models.Role, len(roles))
@@ -660,7 +640,7 @@ func (s *messageService) extractRoleMentions(ctx context.Context, content string
 	}
 
 	seen := make(map[string]bool)
-	var roleIDs []string
+	roleIDs := []string{}
 
 	for _, match := range matches {
 		roleID := match[1]
@@ -676,22 +656,19 @@ func (s *messageService) extractRoleMentions(ctx context.Context, content string
 		roleIDs = append(roleIDs, roleID)
 	}
 
-	if roleIDs == nil {
-		roleIDs = []string{}
-	}
-	return roleIDs
+	return roleIDs, nil
 }
 
 // extractMentions parses <@userId> tokens from content and returns valid user IDs.
 // Validates that each user ID exists. Deduplicates results.
-func (s *messageService) extractMentions(ctx context.Context, content string) []string {
+func (s *messageService) extractMentions(ctx context.Context, content string) ([]string, error) {
 	matches := userMentionRegex.FindAllStringSubmatch(content, -1)
 	if len(matches) == 0 {
-		return []string{}
+		return []string{}, nil
 	}
 
 	seen := make(map[string]bool)
-	var userIDs []string
+	userIDs := []string{}
 
 	for _, match := range matches {
 		userID := match[1]
@@ -702,14 +679,14 @@ func (s *messageService) extractMentions(ctx context.Context, content string) []
 
 		// Validate user exists
 		_, err := s.userRepo.GetByID(ctx, userID)
-		if err != nil {
+		if errors.Is(err, pkg.ErrNotFound) {
 			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to read a user a message mentions: %w", err)
 		}
 		userIDs = append(userIDs, userID)
 	}
 
-	if userIDs == nil {
-		userIDs = []string{}
-	}
-	return userIDs
+	return userIDs, nil
 }

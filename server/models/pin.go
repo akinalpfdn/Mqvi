@@ -9,6 +9,9 @@ type PinnedMessage struct {
 	ChannelID string    `json:"channel_id"`
 	PinnedBy  string    `json:"pinned_by"`
 	CreatedAt time.Time `json:"created_at"`
+
+	// ChangePosition is set by the pin itself; the pin list does not carry it.
+	ChangePosition
 }
 
 // PinnedMessageWithDetails includes the full message and who pinned it.
