@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>Açık kaynaklı bir iletişim platformu — ses, video ve metin — çağrılarda her zaman açık şifrelemeyle.</b><br/>
+  <b>Ses, video ve metin için açık kaynaklı bir iletişim platformu.</b><br/>
   <a href="https://mqvi.net">mqvi.net</a>'te hesap açıp konuşmaya başlayın, ya da tamamını kendi sunucunuzda çalıştırın.
 </p>
 
@@ -45,10 +45,6 @@
 
 ## Özellikler
 
-- ✅ **Ses ve video, her çağrıda uçtan uca şifreli** — açıp kapattığınız bir mod değil, ve sadece
-  DM'lerde değil. Oda başına SFrame anahtarı, hem bizim sunucumuzda hem sizinkinde.
-- 🔜 **Uçtan uca şifreli mesajlaşma** — Signal protokolü tasarımına dayanan ilk sürüm, yerine MLS
-  gelene kadar kapalı. Yeni mesajlar şu anda uçtan uca şifrelenmiyor.
 - ✅ **FPS'inize mal olmayan ekran paylaşımı** — Windows'ta yerel bir Rust hattı Windows Graphics
   Capture ile yakalayıp Media Foundation üzerinden GPU'da kodluyor ve doğrudan SFU'ya yayınlıyor;
   işi tarayıcıya yaptırmıyor.
@@ -61,6 +57,9 @@
   devreye giren yetki değişiklikleri.
 - ✅ **Telefon ve kimlik asla istenmiyor** — e-posta bile isteğe bağlı.
 - ✅ **Tek komutla self-host** — aynı platform, kendi makinenizde, kurulacak hiçbir runtime olmadan.
+- 🔜 **Uçtan uca şifreleme** — şu anda ne mesajlarda ne çağrılarda açık. Mesajlar için Signal
+  protokolü tasarımına dayanan ilk sürüm, yerine MLS gelene kadar kapalı. Ses ve video için
+  planlanıyor.
 - 🚧 **Eklenti ve bot API'si** — planlanan.
 
 <p align="center">
@@ -91,8 +90,9 @@ E-posta isteğe bağlı. Takip yok, analytics SDK'sı yok, hiçbir şey satılm�
 Mesajlar şu anda uçtan uca şifrelenmiyor, yani sunucu onları okuyabilir. Daha önce şifreleme açıkken
 gönderilenler şifreli kalıyor ve sunucu onları hâlâ okuyamıyor.
 
-**Ses ve video** için asterisk gerekmiyor: her çağrıda, her sunucuda, kim çalıştırırsa çalıştırsın
-uçtan uca şifreli.
+**Ses ve video**, ses sunucusuna giderken ve oradan çağrıdaki diğer kişilere ulaşırken şifreli.
+Uçtan uca şifreli değil; yani o ses sunucusunu çalıştıran kişi onlara erişebilir. Sunucunuzu kendi ses
+sunucunuza bağlamadıysanız bu biziz.
 
 Hiçbirinin bizim makinelerimize uğramasını istemiyorsanız o seçenek tek komut uzağınızda — ve bu
 seçeneğin var olması, yukarıdakileri bir vaat olmaktan çıkarıp **kontrol edilebilir** yapan şey.
@@ -150,15 +150,17 @@ Ağustos 2026'da kontrol edildi. Rakip daha iyiyse tablo bunu da yazıyor.
 | Açık kaynak | ✓ AGPL-3.0 | ✗ | ✓ | ✓ AGPL-3.0 |
 | Self-host edilebilir | ✓ | ✗ | ✓ | ✓ |
 | Kendi sunucunu kurmak | tek komut | — | zahmetli | Docker Compose |
-| Ses ve video E2EE | ✓ her çağrıda | ✓ her çağrıda | ✓ (Element Call) | ✗ planlanan |
+| Ses ve video E2EE | ✗ planlanan | ✓ her çağrıda | ✓ (Element Call) | ✗ planlanan |
 | Mesaj E2EE | ✗ yerine MLS geliyor | ✗ | ✓ DM'lerde varsayılan | ✗ planlanan |
 | Kayıt için telefon/kimlik | asla | sıklıkla | asla | asla |
 | Federasyon | ✗ | ✗ | ✓ | ✗ |
 | Bot ve üçüncü parti uygulamalar | ✗ planlanan | ✓ devasa ekosistem | ✓ | — |
 | Bağımsız kripto denetimi | ✗ | ✓ | ✓ | — |
 
-Son üç satır mqvi'nin kaybettikleri, ve başka bir şey seçmek için dürüst sebepler:
+İki E2EE satırı ve son üç satır mqvi'nin kaybettikleri, ve başka bir şey seçmek için dürüst sebepler:
 
+- **Şu anda uçtan uca şifreleme yok.** Discord çağrıları, Matrix hem çağrıları hem DM'leri böyle
+  şifreliyor. mqvi şu anda ikisini de yapmıyor.
 - **Federasyon yok.** Matrix'in bütün varlık sebebi sunucuların birbiriyle konuşması. mqvi'ninkiler
   konuşmuyor, ve yol haritasında da yok.
 - **Bot veya uygulama ekosistemi yok.** Discord'unki devasa ve on yıllık. mqvi'de hiç yok.
@@ -168,8 +170,7 @@ Son üç satır mqvi'nin kaybettikleri, ve başka bir şey seçmek için dürüs
   Matrix'in vodozemac'ı da denetlendi. Tehdit modeliniz ciddiyse bu fark önemlidir ve buna
   güvenmeden önce bilmeniz gerekir.
 
-mqvi'nin diğerlerinde olmayanı: platformun **tamamının** gerçekten tek komutla kurulması, ve baştan
-sona okuyabileceğiniz bir yığın üzerinde her zaman açık çağrı şifrelemesi.
+mqvi'nin diğerlerinde olmayanı: platformun **tamamının** gerçekten tek komutla kurulması.
 
 ## Teknoloji
 
@@ -180,7 +181,7 @@ sona okuyabileceğiniz bir yığın üzerinde her zaman açık çağrı şifrele
 | Frontend | React + TypeScript + Vite, Zustand, tema token'lı elle yazılmış CSS |
 | Masaüstü | Electron |
 | Mobil | Capacitor (iOS + Android) |
-| Ses/Video | LiveKit, kendi barındırdığınız, SFrame E2EE ile |
+| Ses/Video | LiveKit, kendi barındırdığınız |
 | Mesaj E2EE | MLS gelene kadar kapalı; eski mesajlar Signal Protokolü, Sender Key, `@noble/curves` kullanır |
 | Yerel kod | GPU ekran yakalama için Rust + Media Foundation + Windows Graphics Capture |
 | Kimlik | JWT access + refresh |
