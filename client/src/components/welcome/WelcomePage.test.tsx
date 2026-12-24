@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
@@ -11,6 +11,7 @@ import WelcomeMobilePage from "./WelcomeMobilePage";
 import WelcomePage from "./WelcomePage";
 
 let story: Story;
+const PART = 15;
 vi.mock("./useStory", async (original) => ({ ...await original<typeof import("./useStory")>(), useStory: () => story }));
 
 function at({ frames }: StoryPlan, index: number): Story {
@@ -18,7 +19,15 @@ function at({ frames }: StoryPlan, index: number): Story {
 }
 const page = (Page: () => React.ReactNode) => <MemoryRouter><Page /></MemoryRouter>;
 
+/** Neither inert parts nor the layout exist in jsdom: the click lands on the stage and the page asks what is there. */
+function clickOn(stage: Element, target: Element) {
+  document.elementFromPoint = () => target;
+  fireEvent.click(stage);
+}
+
 beforeAll(async () => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
   await i18n.changeLanguage("en");
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
 });
@@ -37,18 +46,42 @@ describe.each([
     expect(container.querySelector(".welcome-bar a[href='/login']")).toBeInTheDocument();
   });
 
-  it.each(plan.chapters)("should draw the %s chapter with something under every press", (chapter) => {
+  // A few pictures at a time: all of them in one test take longer than a test may on a busy machine.
+  it.each(plan.frames.map((_frame, index) => index).filter((index) => index % PART === 0))("should have something under every press from picture %i on", (first) => {
     const missing: Frame["spot"][] = [];
-    const pictures = plan.frames.map((_frame, index) => index).filter((index) => plan.chapterAt(index) === chapter);
-    story = at(plan, pictures[0]);
+    story = at(plan, first);
     const view = render(page(Page));
-    for (const index of pictures) {
-      story = at(plan, index);
+    plan.frames.slice(first, first + PART).forEach(({ spot, isPressed }, index) => {
+      story = at(plan, first + index);
       view.rerender(page(Page));
-      const { spot, isPressed } = plan.frames[index];
       if (isPressed && !view.container.querySelector(`[data-spot="${spot}"], #spot-${spot}`)) missing.push(spot);
-    }
+    });
     expect(missing).toEqual([]);
+  });
+
+  it("should invite to sign up when a drawn button is clicked", () => {
+    const { container } = render(page(Page));
+    const notice = container.querySelector("dialog")!;
+    const stage = container.querySelector(".welcome-stage")!;
+    const sleeping = container.querySelectorAll("[inert]").length;
+
+    clickOn(stage, container.querySelector(`${home} .messages-scroll`)!);
+    expect(notice.open).toBe(false);
+    clickOn(stage, container.querySelector(`${home} .composer-attach`)!);
+    expect(notice.open).toBe(true);
+    expect(notice.querySelector("a[href='/register']")).toHaveTextContent(en.signUp);
+    expect(container.querySelectorAll("[inert]")).toHaveLength(sleeping);
+
+    fireEvent.click(within(notice).getByText(en.demo.stay));
+    expect(notice.open).toBe(false);
+  });
+
+  it("should leave the page's own buttons and the invitation alone", () => {
+    story = at(plan, plan.frames.length - 1);
+    const { container } = render(page(Page));
+    const stage = container.querySelector(".welcome-stage")!;
+    for (const own of [".welcome-bar button", ".welcome-bar a", ".invite-card a"]) clickOn(stage, container.querySelector(own)!);
+    expect(container.querySelector("dialog")!.open).toBe(false);
   });
 
   it("should give screen readers the whole conversation", () => {

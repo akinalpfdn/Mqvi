@@ -8,8 +8,6 @@
 .welcome-mobile .welcome-stage::before { background: radial-gradient(120% 60% at 80% 24%, color-mix(in srgb, var(--primary) 52%, #000), transparent 72%); }
 
 .welcome-mobile .welcome-bar {
-  display: flex;
-  justify-content: space-between;
   gap: 8px;
   padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
 }

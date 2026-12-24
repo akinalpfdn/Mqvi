@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import "../layout/PanelDrag.css";
 import "../layout/SidebarTabs.css";
 import Computer from "./Computer";
+import DemoNotice from "./DemoNotice";
 import Glyph from "./Glyph";
 import Hand from "./Hand";
 import MobileBar from "./MobileBar";
@@ -24,6 +25,7 @@ import "./welcome-phone.css";
 import "./welcome-stream.css";
 import "./welcome-mobile.css";
 import "./welcome-motion.css";
+import "./welcome-demo.css";
 
 export default function WelcomeMobilePage() {
   const { t, i18n } = useTranslation("welcome");
@@ -52,6 +54,7 @@ export default function WelcomeMobilePage() {
             <PhoneApp isFull story={story} />
           </div>
           <Hand stage={stage} story={story} />
+          <DemoNotice stage={stage} />
           <p className="welcome-scroll" data-shown={story.index === OPENING}><Glyph name="down" size={18} />{t("scroll")}</p>
         </div>
       </section>

@@ -58,15 +58,6 @@
     "fill": "Fill",
     "preview": "Preview"
   },
-  "chapterList": "Chapters",
-  "chapters": {
-    "chat": "Chat",
-    "theme": "Theme",
-    "voice": "Voice",
-    "stream": "Stream",
-    "phone": "Phone",
-    "join": "Join"
-  },
   "changeLanguage": "Türkçeye geç",
   "register": "Create an account",
   "signUp": "Sign Up",
@@ -81,5 +72,10 @@
   "join": {
     "title": "Your turn.",
     "text": "Create your account and bring your friends. Free and open source."
+  },
+  "demo": {
+    "title": "This is just a demo",
+    "text": "Curious about the real thing? Come and join us.",
+    "stay": "Back to the demo"
   }
 }

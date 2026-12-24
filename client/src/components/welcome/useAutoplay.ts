@@ -28,7 +28,7 @@ export function useAutoplay(section: RefObject<HTMLElement | null>, plan: StoryP
     const play = () => {
       // The end of the story is the end of it: the page below is the visitor's.
       if (positionIn(node, plan) >= plan.end - 1) return;
-      if (document.hidden || document.querySelector("[aria-modal='true']")) return wait();
+      if (document.hidden || document.querySelector("[aria-modal='true'], dialog[open]")) return wait();
       let time = timeline.timeAt(positionIn(node, plan));
       let last = performance.now();
       const step = (now: number) => {

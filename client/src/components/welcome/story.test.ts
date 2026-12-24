@@ -44,8 +44,4 @@ describe.each([["computer", desktopStory, "app"], ["phone", phoneStory, "phone"]
     expect(story.pictureAt(story.end)).toEqual({ index: frames.length - 1, share: 1 });
     expect(story.pictureAt(-5)).toEqual({ index: 0, share: 0 });
   });
-
-  it("should land on a picture of the chapter it was asked for", () => {
-    for (const chapter of story.chapters) expect(story.chapterAt(story.pictureAt(story.landingOf(chapter)).index)).toBe(chapter);
-  });
 });

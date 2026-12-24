@@ -58,7 +58,7 @@ export type Frame = {
 };
 
 /** `length` is how far the page scrolls (in hundredths of the window's height) before the change. */
-type Beat = { length: number; change: (frame: Frame) => Partial<Frame> };
+export type Beat = { length: number; change: (frame: Frame) => Partial<Frame> };
 
 /** Room for a new line, window or page to finish coming in. */
 export const ENTER = 12;
@@ -86,10 +86,6 @@ export function press(spot: Spot, change: Partial<Frame>, length = ENTER): Beat[
   return [set(length, { spot }), set(14, { isPressed: true }), set(4, { isPressed: false, ...change })];
 }
 
-export type Chapter = "chat" | "theme" | "voice" | "stream" | "phone" | "computer" | "join";
-/** `landing` is the picture the chapter's name in the top bar leads to. */
-export type ChapterPlan = { chapter: Chapter; landing: (frame: Frame) => boolean; beats: Beat[] };
-
 /** The share of a picture in which what is new in it comes in. */
 export const ENTER_SHARE = 0.85;
 /** The picture with the friend's first line. It arrives by itself. */
@@ -100,7 +96,6 @@ const LAST_LENGTH = 40;
 /** Everything a story's page needs to know. Positions are in hundredths of the window's height. */
 export type StoryPlan = {
   frames: Frame[];
-  chapters: Chapter[];
   /** Everything said in it, in order. */
   lines: LineId[];
   /** The unscrolled page rests here and scrolling takes over. */
@@ -109,43 +104,33 @@ export type StoryPlan = {
   startOf: (index: number) => number;
   /** The picture at a position, and how far the page is through it. */
   pictureAt: (position: number) => { index: number; share: number };
-  chapterAt: (index: number) => Chapter;
-  landingOf: (chapter: Chapter) => number;
 };
 
 /** Plays the script through from its first picture. */
-export function tell(first: Frame, script: ChapterPlan[]): StoryPlan {
+export function tell(first: Frame, script: Beat[]): StoryPlan {
   const frames = [first];
   const starts = [0];
-  const parts = [script[0].chapter];
   const lines: LineId[] = [];
-  for (const { chapter, beats } of script) {
-    for (const { length, change } of beats) {
-      const last = frames[frames.length - 1];
-      const next = { ...last, ...change(last) };
-      for (const list of ["lines", "roomLines"] as const) {
-        if (next[list].length > last[list].length) lines.push(next[list][next[list].length - 1].id);
-      }
-      frames.push(next);
-      starts.push(starts[starts.length - 1] + length);
-      parts.push(chapter);
+  for (const { length, change } of script) {
+    const last = frames[frames.length - 1];
+    const next = { ...last, ...change(last) };
+    for (const list of ["lines", "roomLines"] as const) {
+      if (next[list].length > last[list].length) lines.push(next[list][next[list].length - 1].id);
     }
+    frames.push(next);
+    starts.push(starts[starts.length - 1] + length);
   }
   const end = starts[starts.length - 1] + LAST_LENGTH;
   const lengthOf = (index: number) => (starts[index + 1] ?? end) - starts[index];
-  const settled = (index: number) => starts[index] + lengthOf(index) * ENTER_SHARE;
 
   return {
     frames, lines, end,
-    chapters: script.map(({ chapter }) => chapter),
-    rest: settled(OPENING),
+    rest: starts[OPENING] + lengthOf(OPENING) * ENTER_SHARE,
     startOf: (index) => starts[index],
     pictureAt: (position) => {
       let index = starts.length - 1;
       while (index > 0 && starts[index] > position) index--;
       return { index, share: Math.min(1, Math.max(0, (position - starts[index]) / lengthOf(index))) };
     },
-    chapterAt: (index) => parts[index],
-    landingOf: (chapter) => settled(frames.findIndex(script.find((plan) => plan.chapter === chapter)!.landing)),
   };
 }

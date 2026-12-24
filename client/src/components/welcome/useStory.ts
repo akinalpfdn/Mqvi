@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { reducedMotion } from "../layout/useNavigationMotion";
-import { OPENING, type Chapter, type Frame, type StoryPlan } from "./story";
+import { OPENING, type Frame, type StoryPlan } from "./story";
 
 /** The picture follows the scroll with this delay, so a wheel's steps become one movement. */
 const FOLLOW_MS = 170;
@@ -120,9 +120,4 @@ export function positionIn(section: HTMLElement, { rest, end }: StoryPlan): numb
 export function scrollTopOf(section: HTMLElement, { rest, end }: StoryPlan, position: number): number {
   const room = section.offsetHeight - window.innerHeight;
   return window.scrollY + section.getBoundingClientRect().top + (room * (position - rest)) / (end - rest);
-}
-
-/** Scrolls to where a chapter shows what it is about. */
-export function scrollToChapter(section: HTMLElement, plan: StoryPlan, chapter: Chapter): void {
-  window.scrollTo({ top: scrollTopOf(section, plan, plan.landingOf(chapter)), behavior: reducedMotion() ? "auto" : "smooth" });
 }

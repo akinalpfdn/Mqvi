@@ -58,15 +58,6 @@
     "fill": "Dolgu",
     "preview": "Önizleme"
   },
-  "chapterList": "Bölümler",
-  "chapters": {
-    "chat": "Sohbet",
-    "theme": "Tema",
-    "voice": "Ses",
-    "stream": "Yayın",
-    "phone": "Telefon",
-    "join": "Katıl"
-  },
   "changeLanguage": "Switch to English",
   "register": "Hesap oluştur",
   "signUp": "Kaydol",
@@ -81,5 +72,10 @@
   "join": {
     "title": "Sıra sende.",
     "text": "Hesabını oluştur, arkadaşlarını çağır. Ücretsiz ve açık kaynak."
+  },
+  "demo": {
+    "title": "Bu sadece bir demo",
+    "text": "Gerçeğini merak ediyorsan sen de aramıza katıl.",
+    "stay": "Demoya devam et"
   }
 }
