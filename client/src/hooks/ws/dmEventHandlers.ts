@@ -179,6 +179,8 @@ function applyDMEvent(msg: WSMessage): boolean {
       const data = msg.d as { dm_channel_id?: string; change_seq: number };
       if (!data.dm_channel_id) return false;
       dmSync.hinted(data.dm_channel_id, data.change_seq);
+      // The log does not tell the unread count, nor the preview of a DM whose rows are not held.
+      void useDMStore.getState().fetchChannels();
       return true;
     }
 

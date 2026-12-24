@@ -87,6 +87,7 @@ beforeEach(async () => {
     retire: (id) => { retired.push(id); sync.forget(id); },
     agrees: () => agrees,
     hasUnseen: () => false,
+    caughtUp: () => {},
     received: () => {},
     edited: () => {},
     deleted: () => {},

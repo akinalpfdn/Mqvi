@@ -9,7 +9,8 @@ const dmApi = vi.hoisted(() => ({ listDMChannels: vi.fn(async () => ({ success: 
 vi.mock("../api/dm", () => dmApi);
 const pins = vi.hoisted(() => ({ getPins: vi.fn(async () => ({ success: true, data: [] as unknown[] })) }));
 vi.mock("../api/pins", () => pins);
-vi.mock("../api/readState", () => ({ markRead: vi.fn(async () => ({ success: true })) }));
+const reads = vi.hoisted(() => ({ markRead: vi.fn(async () => ({ success: true })), getUnreadCounts: vi.fn() }));
+vi.mock("../api/readState", () => reads);
 const trees = vi.hoisted(() => ({ getChannels: vi.fn() }));
 vi.mock("../api/channels", () => trees);
 vi.mock("../utils/sounds", () => ({ playNotificationSound: vi.fn() }));
@@ -27,6 +28,7 @@ import { useMessageStore } from "./messageStore";
 import { usePinStore } from "./pinStore";
 import { useReadStateStore } from "./readStateStore";
 import { useServerStore } from "./serverStore";
+import { resetMarkReadTracking } from "./shared/markReadTracking";
 import { useUIStore } from "./uiStore";
 
 const at = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString();
@@ -390,5 +392,55 @@ describe("requests and reading", () => {
     expect(useReadStateStore.getState().unreadCounts.d).toBe(1);
     await socket("message_delete", { id: own.id, channel_id: "d", ...server.remove("d", own.id) });
     expect(useReadStateStore.getState().unreadCounts.d).toBe(1);
+  });
+});
+
+describe("channel badges after a bulk deletion", () => {
+  const badges = () => useReadStateStore.getState().unreadCounts;
+  const hint = (id: string) => socket("conversation_changed", { channel_id: id, change_seq: server.head });
+  /** Longer than the reads are spread over. */
+  const settled = () => vi.advanceTimersByTimeAsync(10_000);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    reads.getUnreadCounts.mockReset().mockResolvedValue({ success: true, data: [{ channel_id: "a", unread_count: 2 }] });
+    useReadStateStore.setState({ unreadCounts: { a: 9, b: 4 }, channelServerMap: { a: "s", b: "s", c: "s", x: "other" } });
+  });
+  afterEach(() => {
+    resetMarkReadTracking();
+    vi.useRealTimers();
+  });
+
+  it("should ask once for a server however many of its channels changed", async () => {
+    await hint("a");
+    await hint("b");
+    await settled();
+    expect(badges()).toEqual({ a: 2 });
+    expect(reads.getUnreadCounts.mock.calls).toEqual([["s"]]);
+  });
+
+  it("should not ask for a channel without a badge", async () => {
+    await hint("c");
+    await settled();
+    expect(reads.getUnreadCounts).not.toHaveBeenCalled();
+  });
+
+  it("should not paint counts from before the deletion", async () => {
+    useReadStateStore.setState({ unreadCounts: {} });
+    let answer: (counts: unknown) => void = () => {};
+    reads.getUnreadCounts.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const reading = useReadStateStore.getState().fetchUnreadCounts("s");
+    await hint("a");
+    answer({ success: true, data: [{ channel_id: "a", unread_count: 9 }] });
+    await reading;
+    await settled();
+    expect(badges()).toEqual({ a: 2 });
+  });
+
+  it("should not ask for the next account", async () => {
+    await hint("a");
+    resetMarkReadTracking();
+    await settled();
+    expect(reads.getUnreadCounts).not.toHaveBeenCalled();
   });
 });

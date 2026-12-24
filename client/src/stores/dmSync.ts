@@ -62,6 +62,7 @@ export const dmSync: ConversationSync<DMMessage> = createConversationSync<DMMess
   mustWait: (messages) =>
     !isE2EESettled(useE2EEStore.getState().initStatus) && messages.some((m) => m.encryption_version === 1),
   retire: retireConversation,
+  caughtUp: (id, rows, deleted) => useDMStore.getState().followRows(id, rows, deleted),
   // Checked on every answer, live changes included: a deletion replaces or clears the preview waited for.
   agrees: (id, rows) => {
     const latest = inboxPreview(id);

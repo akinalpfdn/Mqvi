@@ -25,6 +25,9 @@ function newTracker(): MarkReadTracker {
 export const dmMarkRead = newTracker();
 export const channelMarkRead = newTracker();
 
+/** serverId → a count of its unread messages that is due; see readStateStore.recountUnread. */
+export const recountTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
 function clear(t: MarkReadTracker): void {
   for (const k of Object.keys(t.timers)) {
     clearTimeout(t.timers[k]);
@@ -38,4 +41,6 @@ function clear(t: MarkReadTracker): void {
 export function resetMarkReadTracking(): void {
   clear(dmMarkRead);
   clear(channelMarkRead);
+  for (const timer of recountTimers.values()) clearTimeout(timer);
+  recountTimers.clear();
 }

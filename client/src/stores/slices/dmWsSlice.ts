@@ -1,7 +1,7 @@
 import { updateDraftReply } from "../shared/draftReply";
 import { snapshots } from "../shared/snapshots";
 import type { StateCreator } from "zustand";
-import type { ChangePosition, DMChannelWithUser, DMDeliveryMark, DMMessage, ReactionGroup } from "../../types";
+import type { ChangePosition, DMChannelWithUser, DMDeliveryMark, DMMessage, DMPreview, ReactionGroup } from "../../types";
 import { useUIStore } from "../uiStore";
 import { createTypingHandler } from "../shared/messageUtils";
 import { patchedAuthor, pinned, removed } from "../shared/rowChanges";
@@ -25,6 +25,8 @@ export type DMWsSlice = {
   handleDMMessageCreate: (message: DMMessage) => void;
   handleDMMessageUpdate: (message: DMMessage) => void;
   handleDMMessageDelete: (data: { id: string; dm_channel_id: string } & ChangePosition) => void;
+  /** Rows a read just brought up to date: the preview follows them, unless it names a message they do not have yet. */
+  followRows: (channelId: string, rows: DMMessage[], deleted: string[]) => void;
   handleDMReactionUpdate: (data: { dm_message_id: string; dm_channel_id: string; reactions: ReactionGroup[] } & ChangePosition) => void;
   handleDMTypingStart: (channelId: string, username: string) => void;
   handleDMMessagePin: (data: { dm_channel_id: string; message: DMMessage } & ChangePosition) => void;
@@ -48,6 +50,15 @@ type PreviewTie = {
   seen: Set<string>;
 };
 const previewTies = new WeakMap<NonNullable<DMChannelWithUser["last_message"]>, PreviewTie>();
+
+/** Whether these rows hold something newer than the preview: a later message, or a later edit of it. */
+function isOutdated(preview: DMPreview, rows: DMMessage[]) {
+  const at = rows.findIndex((m) => m.id === preview.id);
+  if (at === -1) return false;
+  if (at < rows.length - 1) return true;
+  const { edited_at: edited } = rows[at];
+  return !!edited && (!preview.edited_at || Date.parse(edited) > Date.parse(preview.edited_at));
+}
 
 /** Double tick on this account's messages the other app reported to have. */
 function ticked(mark: DMDeliveryMark, me: string | undefined) {
@@ -169,6 +180,20 @@ export const createDMWsSlice: StateCreator<
     dmSync.removed(channelId, data.id, data);
     // An unopened conversation has no local predecessor. Refresh the list, never its history.
     if (wasLast && !previous) void get().fetchChannels();
+  },
+
+  followRows: (channelId, rows, deleted) => {
+    const { channels } = get();
+    const channel = channels.find((ch) => ch.id === channelId);
+    if (!channel) return;
+    const last = channel.last_message;
+    const newest = rows.at(-1);
+    if (last ? !deleted.includes(last.id) && !isOutdated(last, rows) : !newest) return;
+    set({
+      channels: sortChannelsByActivity(channels.map((ch) => ch === channel
+        ? { ...ch, last_message: newest && previewOf(newest), last_message_at: newest?.created_at ?? null }
+        : ch)),
+    });
   },
 
   handleDMReactionUpdate: (data) => {

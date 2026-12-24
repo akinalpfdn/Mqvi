@@ -139,4 +139,26 @@ describe("fetchUnreadCounts", () => {
     expect(getUnreadCounts).toHaveBeenCalledTimes(1);
     expect(useReadStateStore.getState().unreadCounts[CHANNEL]).toBe(3);
   });
+
+  it("should not badge the channel on screen for a message read while the snapshot was on its way", async () => {
+    getUnreadCounts.mockResolvedValueOnce({ success: true, data: [{ channel_id: CHANNEL, unread_count: 1 }] });
+
+    const fetching = useReadStateStore.getState().fetchUnreadCounts(SERVER);
+    // It arrived on screen: no badge, only the mark, which the snapshot may not know yet.
+    useReadStateStore.getState().markAsRead(CHANNEL, "m1");
+    await fetching;
+
+    expect(useReadStateStore.getState().unreadCounts[CHANNEL]).toBeUndefined();
+    expect(getUnreadCounts).toHaveBeenCalledTimes(1);
+  });
+
+  it("should believe a snapshot asked for after the mark was confirmed", async () => {
+    useReadStateStore.getState().markAsRead(CHANNEL, "m1");
+    await Promise.resolve();
+    getUnreadCounts.mockResolvedValueOnce({ success: true, data: [{ channel_id: CHANNEL, unread_count: 2 }] });
+
+    await useReadStateStore.getState().fetchUnreadCounts(SERVER);
+
+    expect(useReadStateStore.getState().unreadCounts[CHANNEL]).toBe(2);
+  });
 });

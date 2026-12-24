@@ -317,9 +317,9 @@ export class Story {
 
   // ─── The end of a round ───
 
-  /** One of the three ways a device learns what it missed. */
+  /** One of the ways a device learns what it missed. */
   private async calmDown() {
-    const ending = this.random.pick(["reconnect", "resume", "one more event"] as const);
+    const ending = this.random.pick(["reconnect", "resume", "one more event", "a ban"] as const);
     this.log(`calm, then ${ending}`);
     for (const holder of this.holders) {
       const { device } = holder;
@@ -331,20 +331,29 @@ export class Story {
     await this.world.advance(QUIET_MS);
     for (const holder of this.holders) if (!holder.device.app?.signedInAs) this.signIn(holder);
     await this.world.advance(QUIET_MS);
+    const conversations: Conversation[] = [
+      ...CHANNELS.map((id) => ({ kind: "channel" as const, id })), ...DMS.map((id) => ({ kind: "dm" as const, id })),
+    ];
     for (const { device } of this.holders) {
       const { app } = device;
-      if (!app) continue;
+      if (!app || ending === "one more event" || ending === "a ban") continue;
       if (ending === "resume" && device.isPhone) {
         app.freeze("emptied");
         await this.world.advance(2 * SECOND);
         app.thaw();
-      } else if (ending !== "one more event") {
+      } else {
         app.cutSocket(0);
       }
     }
     if (ending === "one more event") {
-      for (const conversation of [...CHANNELS.map((id) => ({ kind: "channel" as const, id })), ...DMS.map((id) => ({ kind: "dm" as const, id }))]) {
-        this.fill(conversation, 1);
+      for (const conversation of conversations) this.fill(conversation, 1);
+    }
+    if (ending === "a ban") {
+      for (const { kind, id } of conversations) {
+        const banned = this.random.pick(kind === "channel" ? USERS : membersOf(id));
+        // At least one, or no hint goes out.
+        this.fill({ kind, id }, 1, banned);
+        this.server.purge(kind, id, banned);
       }
     }
     await this.world.advance(QUIET_MS);

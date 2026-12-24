@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/akinalp/mqvi/database"
@@ -56,71 +57,105 @@ func (r *sqliteReadStateRepo) IncrementUnreadCounts(ctx context.Context, channel
 	return nil
 }
 
-// doomed selects the messages a delete is about to remove, on the given alias; its key is bound as ?1.
-type doomed func(alias string) string
+// doomedMessages selects what a delete is about to remove, for the condition on the messages' alias (its key is ?1). Per
+// channel the messages are numbered in the order they are read, (created_at, rowid), so how many of them lie between two
+// places is the difference of two numbers. survivor is the newest message before one that stays: in a row of doomed
+// messages, the one before the first of them.
+func doomedMessages(condition func(alias string) string) string {
+	return `
+		SELECT channel_id, created_at, seq, id, n, MAX(survivor) OVER (PARTITION BY channel_id, streak) AS survivor
+		FROM (
+		    SELECT d.channel_id, d.created_at, d.seq, d.id, d.n,
+		           CASE WHEN NOT (` + condition("b") + `) THEN b.id END AS survivor,
+		           SUM(b.id IS NULL OR NOT (` + condition("b") + `)) OVER (PARTITION BY d.channel_id ORDER BY d.n) AS streak
+		    FROM (
+		        SELECT m.channel_id, m.created_at, m.rowid AS seq, m.id,
+		               ROW_NUMBER() OVER (PARTITION BY m.channel_id ORDER BY m.created_at, m.rowid) AS n,
+		               (SELECT p.rowid FROM messages p
+		                WHERE p.channel_id = m.channel_id AND (p.created_at, p.rowid) < (m.created_at, m.rowid)
+		                ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1) AS before
+		        FROM messages m WHERE ` + condition("m") + `
+		    ) d LEFT JOIN messages b ON b.rowid = d.before
+		)`
+}
 
-func doomedMessage(alias string) string { return alias + ".id = ?1" }
-func doomedAuthor(alias string) string  { return alias + ".user_id = ?1" }
+func isMessage(alias string) string  { return alias + ".id = ?1" }
+func isByAuthor(alias string) string { return alias + ".user_id = ?1" }
 
 // PrepareMessageDelete takes the message about to be deleted off every unread count and read mark.
 func (r *sqliteReadStateRepo) PrepareMessageDelete(ctx context.Context, messageID string) error {
-	return r.prepareDelete(ctx, doomedMessage, messageID)
+	return prepareDelete(ctx, r.db, `WITH doomed AS MATERIALIZED (`+doomedMessages(isMessage)+`)`, messageID)
 }
 
 // PrepareAuthorMessagesDelete takes every channel message of the author off every unread count and read mark.
 func (r *sqliteReadStateRepo) PrepareAuthorMessagesDelete(ctx context.Context, authorID string) error {
-	return r.prepareDelete(ctx, doomedAuthor, authorID)
+	return database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		// A table, not a WITH: each reader is looked up in it, and only a table has an index. A rollback takes it away too.
+		if _, err := tx.ExecContext(ctx, `
+			CREATE TEMP TABLE doomed (
+			    channel_id TEXT, created_at TEXT, seq INTEGER, id TEXT UNIQUE, n INTEGER, survivor TEXT,
+			    PRIMARY KEY (channel_id, created_at, seq)
+			) WITHOUT ROWID`); err != nil {
+			return fmt.Errorf("create the list of messages to delete: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO doomed `+doomedMessages(isByAuthor), authorID); err != nil {
+			return fmt.Errorf("list the messages to delete: %w", err)
+		}
+		if err := prepareDelete(ctx, tx, ""); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DROP TABLE temp.doomed`); err != nil {
+			return fmt.Errorf("drop the list of messages to delete: %w", err)
+		}
+		return nil
+	})
 }
 
-// prepareDelete runs inside the deleting transaction, before the DELETE: the doomed messages and the read marks still
-// exist, so "counted for this reader" is decided as the counter does — after the mark in (created_at, rowid)
-// order, written by someone else, its author not blocked by the reader (#44). A mark whose message was deleted before
-// marks were moved off doomed messages falls back to the mark's clock time.
+// prepareDelete runs inside the deleting transaction, before the DELETE, with the messages it removes in `doomed`. They
+// and the read marks still exist, so "counted for this reader" is decided as the counter does — after the mark in
+// (created_at, rowid) order, written by someone else, its author not blocked by the reader (#44). A mark whose message
+// was deleted before marks were moved off doomed messages falls back to the mark's clock time.
 //
 // Blocks: messages.created_at is whole seconds while a block carries sub-second precision, so a block inside the
 // message's second counts as "before" (the counter never rose and is not lowered). Blocks are written from Go as a UTC
-// time.Time, which the driver stores as time.String() ("2006-01-02 15:04:05.999999999 +0000 UTC") — a layout datetime()
-// cannot read — so its first 19 characters are compared with the message's second. Known drift, accepted: an unblock
-// deletes the friendship row, so a message hidden at arrival and later deleted lowers a counter it never raised. It heals
-// on the next mark-as-read.
+// time.Time, which the driver stores as time.String() ("2006-01-02 15:04:05.999999999 +0000 UTC"), so its first 19
+// characters are compared with the message's second. Known drift, accepted: an unblock deletes the friendship row, so a
+// message hidden at arrival and later deleted lowers a counter it never raised. It heals on the next mark-as-read.
 //
 // Read marks on doomed messages then move to the latest surviving message before them (none: no mark, which counts
 // everything — the same set), so later deletes still know the reader's position.
-func (r *sqliteReadStateRepo) prepareDelete(ctx context.Context, which doomed, key string) error {
-	uncount := `
+func prepareDelete(ctx context.Context, db database.TxQuerier, with string, args ...any) error {
+	// One author per delete. The far date stands for "no limit"; it must not look like a number to SQLite.
+	uncount := with + `
 		UPDATE channel_reads AS cr
-		SET unread_count = MAX(0, cr.unread_count - (
-		    SELECT COUNT(*) FROM messages m
-		    WHERE m.channel_id = cr.channel_id
-		      AND ` + which("m") + `
-		      AND m.user_id != cr.user_id
-		      AND (cr.last_read_message_id IS NULL
-		           OR (m.created_at, m.rowid) >
-		              (SELECT p.created_at, p.rowid FROM messages p WHERE p.id = cr.last_read_message_id)
-		           OR (NOT EXISTS (SELECT 1 FROM messages p WHERE p.id = cr.last_read_message_id)
-		               AND m.created_at > cr.last_read_at))
-		      AND NOT EXISTS (
-		          SELECT 1 FROM friendships f
-		          WHERE f.user_id = cr.user_id AND f.friend_id = m.user_id AND f.status = 'blocked'
-		            AND substr(f.created_at, 1, 19) < datetime(m.created_at, '+1 second'))))
+		SET unread_count = MAX(0, cr.unread_count - MAX(0,
+		    COALESCE((SELECT d.n FROM doomed d
+		              WHERE d.channel_id = cr.channel_id
+		                AND d.created_at < COALESCE((SELECT MIN(substr(f.created_at, 1, 19)) FROM friendships f
+		                                             WHERE f.user_id = cr.user_id AND f.friend_id = author.id
+		                                               AND f.status = 'blocked'), '9999-12-31')
+		              ORDER BY d.created_at DESC, d.seq DESC LIMIT 1), 0)
+		    - COALESCE((SELECT d.n FROM doomed d
+		                WHERE d.channel_id = cr.channel_id
+		                  AND (d.created_at, d.seq) <= (
+		                      SELECT COALESCE(p.created_at, cr.last_read_at, '9999-12-31'), COALESCE(p.rowid, 9223372036854775807)
+		                      FROM (SELECT cr.last_read_message_id AS id) mark LEFT JOIN messages p ON p.id = mark.id
+		                      WHERE mark.id IS NOT NULL)
+		                ORDER BY d.created_at DESC, d.seq DESC LIMIT 1), 0)))
+		FROM (SELECT user_id AS id FROM messages WHERE id = (SELECT id FROM doomed LIMIT 1)) author
 		WHERE cr.unread_count > 0
-		  AND cr.channel_id IN (SELECT m.channel_id FROM messages m WHERE ` + which("m") + `)`
-	if _, err := r.db.ExecContext(ctx, uncount, key); err != nil {
+		  AND cr.user_id != author.id
+		  AND cr.channel_id IN (SELECT channel_id FROM doomed)`
+	if _, err := db.ExecContext(ctx, uncount, args...); err != nil {
 		return fmt.Errorf("failed to lower unread counts before a delete: %w", err)
 	}
 
-	moveMarks := `
+	moveMarks := with + `
 		UPDATE channel_reads AS cr
-		SET last_read_message_id = (
-		    SELECT s.id FROM messages s, messages p
-		    WHERE p.id = cr.last_read_message_id
-		      AND s.channel_id = p.channel_id
-		      AND NOT (` + which("s") + `)
-		      AND (s.created_at, s.rowid) < (p.created_at, p.rowid)
-		    ORDER BY s.created_at DESC, s.rowid DESC
-		    LIMIT 1)
-		WHERE cr.last_read_message_id IN (SELECT m.id FROM messages m WHERE ` + which("m") + `)`
-	if _, err := r.db.ExecContext(ctx, moveMarks, key); err != nil {
+		SET last_read_message_id = (SELECT d.survivor FROM doomed d WHERE d.id = cr.last_read_message_id)
+		WHERE cr.channel_id IN (SELECT channel_id FROM doomed)
+		  AND cr.last_read_message_id IN (SELECT id FROM doomed)`
+	if _, err := db.ExecContext(ctx, moveMarks, args...); err != nil {
 		return fmt.Errorf("failed to move read marks before a delete: %w", err)
 	}
 	return nil

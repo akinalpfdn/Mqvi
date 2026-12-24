@@ -13,7 +13,7 @@ import { isChatEntering } from "../../stores/shared/chatEntrance";
 import { useUIStore } from "../../stores/uiStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { usePinStore } from "../../stores/pinStore";
-import { accessMayHaveChanged, channelSync } from "../../stores/channelSync";
+import { accessMayHaveChanged, changedInBulk, channelSync } from "../../stores/channelSync";
 import { useChannelPermissionStore } from "../../stores/channelPermissionStore";
 import { useE2EEStore } from "../../stores/e2eeStore";
 import { decryptChannelMessage } from "../../crypto/channelEncryption";
@@ -222,7 +222,7 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
     case "conversation_changed": {
       const data = msg.d as { channel_id?: string; change_seq: number };
       if (!data.channel_id) return false;
-      channelSync.hinted(data.channel_id, data.change_seq);
+      changedInBulk(data.channel_id, data.change_seq);
       return true;
     }
 

@@ -80,6 +80,8 @@ export type ConversationPort<T extends SyncedMessage> = {
   agrees: (id: string, rows: T[]) => boolean;
   /** Something else says the conversation has messages although none are held. */
   hasUnseen: (id: string) => boolean;
+  /** A read brought the rows up to the server; what else shows the newest one can follow. Asked before `agrees`. */
+  caughtUp: (id: string, rows: T[], deleted: string[]) => void;
   received: (id: string, rows: T[]) => void;
   /** For what else shows these messages, however the change became known. */
   edited: (id: string, messages: T[]) => void;
@@ -341,11 +343,15 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
   }
 
   /** `reached` is undefined for a server without the log. */
-  function settle(id: string, held: Conversation<T>, read: Read<T>, rows: T[], reached: number | undefined, hasMore?: boolean) {
+  function settle(
+    id: string, held: Conversation<T>, read: Read<T>, rows: T[], reached: number | undefined,
+    { hasMore, deleted = [] }: { hasMore?: boolean; deleted?: string[] } = {},
+  ) {
     held.ahead = [...new Set([...held.ahead, ...read.changes.filter(isPlaced)])];
     held.position = reached;
     advance(held);
     show(id, rows, hasMore);
+    port.caughtUp(id, rows, deleted);
     if (port.agrees(id, rows)) {
       held.behind = false;
       held.disputed = 0;
@@ -427,7 +433,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
     // An older page still on its way was read before this answer.
     held.older?.changes.push({ seq: answer.seq, apply: caughtUp<T>([], changed, answer.deleted) });
     const rows = replayed(caughtUp(news, changed, answer.deleted, createdAfter(read.changes, answer.seq))(rowsOf(id) ?? []), read.changes, answer.seq);
-    settle(id, held, read, rows, answer.seq);
+    settle(id, held, read, rows, answer.seq, { deleted: answer.deleted });
     // The feed gives no position per message; each is as of the whole answer.
     if (changed.length > 0) port.edited(id, changed.map((message) => ({ ...message, change_seq: answer.seq })));
     if (answer.deleted.length > 0) port.deleted(id, answer.deleted);
@@ -470,7 +476,7 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
     // A page does not tell whether pins changed since the rows it replaces, or since a first try.
     const pinsInDoubt = !!known || held.behind;
     held.aged = false;
-    settle(id, held, read, rows, page.changes_seq, hasMore);
+    settle(id, held, read, rows, page.changes_seq, { hasMore });
     if (pinsInDoubt) port.pinsChanged(id);
     return rows.filter((m) => ids.has(m.id)).map((m) => m.id);
   }

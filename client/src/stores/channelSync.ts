@@ -69,6 +69,7 @@ export const channelSync: ConversationSync<Message> = createConversationSync<Mes
   // Nothing else on this device says what a channel's newest message is.
   agrees: () => true,
   hasUnseen: () => false,
+  caughtUp: () => {},
   received,
   edited: (id, messages) => usePinStore.getState().updatePins(id, messages),
   // A deleted message takes its pin with it, and the server announces only the delete.
@@ -89,6 +90,12 @@ export function accessMayHaveChanged(channelId: string) {
 
 export function serverAccessMayHaveChanged(serverId: string) {
   for (const id of heldChannels()) if (serverOf(id) === serverId) channelSync.markBehind(id);
+}
+
+/** Messages of the channel were deleted in bulk. Its rows follow the change log, its badge only the server's count. */
+export function changedInBulk(id: string, seq: number) {
+  channelSync.hinted(id, seq);
+  useReadStateStore.getState().recountUnread(id, Math.random() * HINT_SPREAD_MS);
 }
 
 /** Channels this user can see again; the ones on screen cannot wait for the next visit. */
