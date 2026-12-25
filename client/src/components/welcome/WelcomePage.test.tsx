@@ -7,18 +7,20 @@ import { INFO_IDS } from "./infoChats";
 import { desktopStory } from "./desktopStory";
 import { phoneStory } from "./phoneStory";
 import { OPENING, type Frame, type StoryPlan } from "./story";
-import type { Story } from "./useStory";
+import { sceneAt, settledAt, type Scene } from "./scenes";
+import type { ScrolledStory } from "./useStory";
 import WelcomeMobilePage from "./WelcomeMobilePage";
 import WelcomePage from "./WelcomePage";
 
-let story: Story;
+let story: ScrolledStory;
+const skip = vi.fn();
 const PART = 15;
 /** The friend has written, and the conversations are listed beside or under that. */
 const LIST_AT = OPENING;
 vi.mock("./useStory", async (original) => ({ ...await original<typeof import("./useStory")>(), useStory: () => story }));
 
-function at({ frames }: StoryPlan, index: number): Story {
-  return { frame: frames[index], before: frames[Math.max(0, index - 1)], index, head: { share: 0.5, subscribe: () => () => {} } };
+function at({ frames }: StoryPlan, index: number): ScrolledStory {
+  return { frame: frames[index], before: frames[Math.max(0, index - 1)], index, head: { share: 0.5, subscribe: () => () => {} }, skip };
 }
 const page = (Page: () => React.ReactNode) => <MemoryRouter><Page /></MemoryRouter>;
 
@@ -39,7 +41,10 @@ describe.each([
   ["WelcomePage", WelcomePage, desktopStory, ".welcome-app", ".welcome-phone"],
   ["WelcomeMobilePage", WelcomeMobilePage, phoneStory, ".welcome-phone", ".welcome-app"],
 ] as const)("%s", (_, Page, plan, home, other) => {
-  beforeEach(() => { story = at(plan, OPENING); });
+  beforeEach(() => {
+    skip.mockClear();
+    story = at(plan, OPENING);
+  });
 
   it("should open on the app itself, with no other call than the top bar's", () => {
     const { container } = render(page(Page));
@@ -62,7 +67,7 @@ describe.each([
     expect(missing).toEqual([]);
   });
 
-  it("should invite to sign up when a drawn button is clicked", () => {
+  it("should invite to sign up when a click takes an account", () => {
     const { container } = render(page(Page));
     const notice = container.querySelector("dialog")!;
     const stage = container.querySelector(".welcome-stage")!;
@@ -70,13 +75,32 @@ describe.each([
 
     clickOn(stage, container.querySelector(home)!);
     expect(notice.open).toBe(false);
-    clickOn(stage, container.querySelector(`${home} :is(.composer-attach, .phone-nav button)`)!);
+    clickOn(stage, container.querySelector(`${home} :is(.composer-attach, .phone-nav [data-spot="phone-friends"])`)!);
     expect(notice.open).toBe(true);
     expect(notice.querySelector("a[href='/register']")).toHaveTextContent(en.signUp);
     expect(container.querySelectorAll("[inert]")).toHaveLength(sleeping);
 
     fireEvent.click(within(notice).getByText(en.demo.stay));
     expect(notice.open).toBe(false);
+  });
+
+  it("should take the visitor to the scene a drawn button stands for", () => {
+    const scene: Scene = home === ".welcome-app" ? "servers" : "phone-servers";
+    const { container } = render(page(Page));
+    const stage = container.querySelector(".welcome-stage")!;
+    clickOn(stage, container.querySelector(`${home} [data-go="why"]`)!);
+    clickOn(stage, container.querySelector(`${home} :is(#spot-${scene}, [data-spot="${scene}"])`)!);
+    const index = sceneAt(plan, OPENING, scene)!;
+    expect(skip).toHaveBeenCalledExactlyOnceWith(plan.startOf(index), settledAt(plan, index));
+    expect(stage).not.toHaveAttribute("data-view");
+    expect(container.querySelector("dialog")!.open).toBe(false);
+  });
+
+  it("should do nothing for a button the story has no scene for", () => {
+    const { container } = render(page(Page));
+    clickOn(container.querySelector(".welcome-stage")!, container.querySelector(`${home} :is(.members-fab, .phone-pref-profile, .phone-home h1)`)!);
+    expect(skip).not.toHaveBeenCalled();
+    expect(container.querySelector("dialog")!.open).toBe(false);
   });
 
   it.each(INFO_IDS)("should open the %s conversation whole, and go back to the friend", (id) => {

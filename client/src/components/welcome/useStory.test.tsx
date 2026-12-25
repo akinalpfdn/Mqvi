@@ -4,7 +4,7 @@ import { desktopStory } from "./desktopStory";
 import { OPENING } from "./story";
 import { useStory } from "./useStory";
 
-const { frames, rest, end, pictureAt } = desktopStory;
+const { frames, rest, end, pictureAt, startOf } = desktopStory;
 const WINDOW = 800;
 const ROOM = 7000;
 let top = 0;
@@ -73,6 +73,24 @@ describe("useStory", () => {
     const { result } = renderHook(() => useStory(ref, desktopStory));
     wait(40);
     expect(result.current.index).toBe(indexAt(0.5));
+  });
+
+  it("should play from the picture it skips to, without the ones between", () => {
+    const { result } = renderHook(() => useStory(ref, desktopStory));
+    scrollTo(0.1);
+    const goal = indexAt(0.5);
+    const seen = new Set<number>();
+    const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {
+      top = -ROOM * 0.5;
+      window.dispatchEvent(new Event("scroll"));
+    });
+    const stop = result.current.head.subscribe(() => seen.add(result.current.index));
+    act(() => result.current.skip(startOf(goal), rest + 0.5 * (end - rest)));
+    wait(3000);
+    stop();
+    scroll.mockRestore();
+    expect(result.current.index).toBe(goal);
+    expect([...seen].filter((index) => index !== indexAt(0.1) && index !== goal)).toEqual([]);
   });
 
   it("should show finished pictures only when motion is reduced", () => {

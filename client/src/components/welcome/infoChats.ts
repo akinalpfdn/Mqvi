@@ -27,8 +27,8 @@ export const TOLD_IDS = ["why", "features", "selfHost"] as const;
 export const INFO: Record<(typeof TOLD_IDS)[number], InfoMessage[]> = {
   why: [
     { id: "what" },
-    { id: "few" },
-    { id: "design" },
+    { id: "small" },
+    { id: "space" },
     { id: "start" },
     { id: "open", art: "numbers", link: { label: "GitHub", url: REPO_URL } },
     { id: "privacy" },

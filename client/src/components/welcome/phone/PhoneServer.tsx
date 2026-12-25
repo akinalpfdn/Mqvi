@@ -49,7 +49,7 @@ export default function PhoneServer({ story, motion }: { story: Story; motion?: 
           <div className="ch-tree-voice-user speaking">
             <Avatar name={t("friend")} size={28} /><span className="ch-tree-vu-name">{t("friend")}</span>
             <span className="ch-tree-vu-icons">
-              <button type="button" className="ch-tree-vu-icon ch-tree-vu-stream"><Glyph name="watch" /></button>
+              <button type="button" className="ch-tree-vu-icon ch-tree-vu-stream" data-go="phone-watch"><Glyph name="watch" /></button>
             </span>
           </div>
           {joined && (

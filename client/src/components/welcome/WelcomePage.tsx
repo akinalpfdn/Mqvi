@@ -37,7 +37,7 @@ export default function WelcomePage() {
   const section = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const story = useStory(section, desktopStory);
-  const chats = useVisitorChats(section, desktopStory, story);
+  const chats = useVisitorChats(desktopStory, story);
   useAutoplay(section, desktopStory);
   const { layout } = story.frame;
   useEntrances(page, story, "app");

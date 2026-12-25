@@ -39,7 +39,7 @@ export default function WelcomeMobilePage() {
   const section = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const story = useStory(section, phoneStory);
-  const chats = useVisitorChats(section, phoneStory, story);
+  const chats = useVisitorChats(phoneStory, story);
   useAutoplay(section, phoneStory);
   const { frame, before } = story;
   useEntrances(page, story, "phone");

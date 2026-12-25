@@ -1,11 +1,12 @@
 import { createContext, useContext } from "react";
 import type { ThemeId } from "../../styles/themes";
 import type { InfoId } from "./infoChats";
+import type { Scene } from "./scenes";
 
 /** What the visitor has opened over the story: one of Mqvi's own conversations, or the phone's list of them. */
 export type View = InfoId | "list";
-/** `story` goes on with the friend, `back` is the phone's back button, `start` is the top of the page. */
-export type Target = View | "story" | "back" | "start";
+/** `story` goes on with the friend, `back` is the phone's back button, `start` is the top of the page. A scene moves the story. */
+export type Target = View | "story" | "back" | "start" | Scene;
 
 export type Chats = {
   view: View | null;

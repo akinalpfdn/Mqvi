@@ -1,11 +1,10 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { useChats, type Target } from "./chatsContext";
-import { drawnControlAt } from "./drawnControl";
+import { useChats } from "./chatsContext";
+import { drawnActionAt } from "./drawnAction";
 
-/** The answer to a click on the drawn apps. The conversations open; for everything else they are a demo, and the real one
- *  is a sign-up away. */
+/** The answer to a click on the drawn apps. What the story tells opens; what takes an account is a sign-up away. */
 export default function DemoNotice({ stage }: { stage: RefObject<HTMLElement | null> }) {
   const { t } = useTranslation("welcome");
   const dialog = useRef<HTMLDialogElement>(null);
@@ -18,10 +17,9 @@ export default function DemoNotice({ stage }: { stage: RefObject<HTMLElement | n
     const click = (event: MouseEvent) => {
       // The story clicks inside the inert app itself. A visitor's click never gets there.
       if (dialog.current?.open || (event.target as Element).closest("[inert]")) return;
-      const control = drawnControlAt(node, event.clientX, event.clientY);
-      const target = control?.closest<HTMLElement>("[data-go]")?.dataset.go;
-      if (target) return go?.(target as Target);
-      if (!control) return;
+      const action = drawnActionAt(node, event.clientX, event.clientY);
+      if (!action) return;
+      if (action !== "account") return go?.(action);
       dialog.current?.showModal();
       // Otherwise the browser rings the first button, as if the visitor had come with the keyboard.
       dialog.current?.focus();
@@ -30,7 +28,7 @@ export default function DemoNotice({ stage }: { stage: RefObject<HTMLElement | n
       if (request || pointerType !== "mouse") return;
       request = requestAnimationFrame(() => {
         request = 0;
-        node.toggleAttribute("data-pointing", !!drawnControlAt(node, clientX, clientY));
+        node.toggleAttribute("data-pointing", !!drawnActionAt(node, clientX, clientY));
       });
     };
     node.addEventListener("click", click);

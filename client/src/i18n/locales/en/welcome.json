@@ -70,9 +70,9 @@
     "text": "Create your account and bring your friends. Mqvi is open source."
   },
   "demo": {
-    "title": "This is just a demo",
-    "text": "Curious about the real thing? Come and join us.",
-    "stay": "Back to the demo"
+    "title": "Want to try it with your own friends?",
+    "text": "Create an account and share your invite link. Your friends can join from their browser too.",
+    "stay": "Keep exploring"
   },
   "info": {
     "copy": "Copy the command",
@@ -89,35 +89,35 @@
       "title": "Why Mqvi?",
       "preview": "Simple, reliable and open source",
       "what": {
-        "title": "What is Mqvi for?",
-        "text": "You write, talk with voice or video, and show your screen. With your family, your friends, your class or your team at work, whoever you like."
+        "title": "You shouldn't have to learn an app to talk to your friends",
+        "text": "That is the idea we designed Mqvi around. Your chats, your friends and your voice rooms are all easy to reach, whether it's just the two of you or a whole community."
       },
-      "few": {
-        "title": "Few features, so that they work",
-        "text": "We are not trying to be the app that does everything. We put in what you will use every day, and spend our time on making that solid. If your connection drops, the call reconnects by itself. Unplug your headset and plug it back in, and your microphone returns. Move to another device, and your chat is waiting there."
+      "small": {
+        "title": "We thought a lot about the small things",
+        "text": "Writing, talking or sharing your screen, nothing should get in your way. We kept the menus simple and put the things you use every day within easy reach. Start a chat on your computer and carry on from your phone. If your internet comes and goes, Mqvi reconnects by itself and you keep talking."
       },
-      "design": {
-        "title": "A design that stays out of your way",
-        "text": "Your chats on one side, the conversation on the other. What you look for is a click or two away, and it works the same way on the phone and on the computer. The screen you are looking at is the app's own design, and the same one greets you inside."
+      "space": {
+        "title": "A place of your own",
+        "text": "Pick your colors, use your own wallpaper, open your chats side by side. Make Mqvi a place where you feel at home."
       },
       "start": {
-        "title": "We ask for little to begin",
+        "title": "You can start with a username",
         "text": "A username and a password are enough, and the email is optional. Send your friend an invite link, and they can join from the browser without installing anything."
       },
       "open": {
-        "title": "Open source",
-        "text": "The code of both the app and the server is open to everyone. Instead of hearing from us what we do with your data, you can read it yourself, report a bug when you find one, and contribute if you like:"
+        "title": "No ads, and open source",
+        "text": "We don't ask for your contacts. We don't sell your data. If you wonder how it all works, our source code is open to everyone:"
       },
       "privacy": {
-        "title": "Your data",
-        "text": "There are no ads. We don't ask for your contacts, we don't track you and we don't sell your data. Voice and video travel encrypted over the network. There is no end-to-end encryption right now, so messages on mqvi.net are stored on our server in a readable form. We are working on it for messages."
+        "text": "Voice and video travel encrypted over the network. There is no end-to-end encryption right now, so messages on mqvi.net are stored on our server in a readable form. We are working on it for messages."
       },
       "yours": {
         "title": "It runs on your own server too",
         "text": "If you want your data to stay with you, you can install all of Mqvi on your own server. It is also a good way for your school, club or company."
       },
       "join": {
-        "text": "If that answers your question, create an account and try it."
+        "title": "Bring your friends along",
+        "text": "Create your account, then send them an invite link."
       }
     },
     "features": {

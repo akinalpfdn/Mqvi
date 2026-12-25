@@ -70,9 +70,9 @@
     "text": "Hesabını oluştur, arkadaşlarını çağır. Mqvi açık kaynak."
   },
   "demo": {
-    "title": "Bu sadece bir demo",
-    "text": "Gerçeğini merak ediyorsan sen de aramıza katıl.",
-    "stay": "Demoya devam et"
+    "title": "Kendi arkadaşlarınla denemek ister misin?",
+    "text": "Hesabını oluştur, davet linkini paylaş. Arkadaşların tarayıcıdan da katılabilir.",
+    "stay": "Keşfetmeye devam et"
   },
   "info": {
     "copy": "Komutu kopyala",
@@ -89,35 +89,35 @@
       "title": "Neden Mqvi?",
       "preview": "Sade ve açık kaynak bir sohbet uygulaması",
       "what": {
-        "title": "Mqvi nedir?",
-        "text": "Mqvi; mesajlaşabildiğin, sesli ve görüntülü konuşabildiğin, ekranını paylaşabildiğin bir sohbet uygulaması. Ailenle, arkadaşlarınla, okulda ya da işte birlikte çalıştığın insanlarla kullanabilirsin."
+        "title": "Arkadaşlarınla konuşmak için bir uygulamayı öğrenmek zorunda kalmamalısın",
+        "text": "Mqvi'yi bu düşünceyle tasarladık. Sohbetlerin, arkadaşların ve ses odaların kolayca ulaşabileceğin bir yerde. İster iki kişi olun, ister kalabalık bir topluluk."
       },
-      "few": {
-        "title": "Az ama düzgün çalışan özellikler",
-        "text": "Akla gelen her özelliği eklemek yerine, her gün kullanılanların düzgün çalışması için uğraşıyoruz. İnternetin gidip gelirse arama kendiliğinden yeniden bağlanıyor. Kulaklığını çıkarıp yeniden taktığında mikrofonunu baştan ayarlaman gerekmiyor. Bilgisayarda başladığın sohbete telefondan devam edebiliyorsun."
+      "small": {
+        "title": "Küçük şeyleri çok düşündük",
+        "text": "Yazışırken, konuşurken, ekranını paylaşırken hiçbir şey seni uğraştırmasın istedik. Menüleri sade tuttuk, her gün kullandığın şeyleri elinin altına koyduk. Bilgisayarda başladığın sohbete telefonundan devam edersin. İnternetin gidip gelirse Mqvi kendisi yeniden bağlanır, sen kaldığın yerden konuşursun."
       },
-      "design": {
-        "title": "Sade ve kullanışlı tasarım",
-        "text": "Karmaşık menüler yok. Sohbetlerin, sunucuların ve arkadaşların hep aynı yerde; telefonda da bilgisayarda da aradığını kolayca bulursun. Bu sayfada gördüğün tasarım, uygulamayı açtığında karşına çıkacak olanla aynı."
+      "space": {
+        "title": "Sana ait bir alan",
+        "text": "Renklerini seç, kendi duvar kâğıdını kullan, sohbetlerini yan yana aç. Mqvi'yi kendini rahat hissedeceğin bir yere dönüştür."
       },
       "start": {
-        "title": "Kaydolmak kolay",
+        "title": "Bir kullanıcı adıyla başlayabilirsin",
         "text": "Kaydolmak için kullanıcı adı ve parola belirlemen yeterli, e-posta adresini istersen eklersin. Arkadaşlarını davet linkiyle çağırabilirsin. Uygulamayı indirmek istemeyen tarayıcıdan da girebilir."
       },
       "open": {
-        "title": "Açık kaynak",
-        "text": "Uygulamanın da sunucunun da kaynak kodu herkese açık. Mqvi'nin nasıl çalıştığını ve verilerinle ne yaptığını inceleyebilir, hata bildirebilir ya da geliştirilmesine katkıda bulunabilirsin:"
+        "title": "Reklamsız ve açık kaynak",
+        "text": "Rehberini istemiyoruz. Verilerini satmıyoruz. Nasıl çalıştığımızı merak edersen kaynak kodumuz herkese açık:"
       },
       "privacy": {
-        "title": "Verilerin",
-        "text": "Reklam yok. Rehberine erişmiyoruz, seni takip etmiyoruz, verilerini satmıyoruz. Sesli ve görüntülü görüşmeler şifreli bağlantı üzerinden iletiliyor. Uçtan uca şifreleme ise henüz yok; mqvi.net'te yazdığın mesajlar sunucumuzda okunabilir biçimde saklanıyor. Mesajlara uçtan uca şifreleme getirmek için çalışıyoruz."
+        "text": "Sesli ve görüntülü görüşmeler şifreli bağlantı üzerinden iletiliyor. Uçtan uca şifreleme ise henüz yok; mqvi.net'te yazdığın mesajlar sunucumuzda okunabilir biçimde saklanıyor. Mesajlara uçtan uca şifreleme getirmek için çalışıyoruz."
       },
       "yours": {
         "title": "İstersen kendi sunucuna kur",
         "text": "Verilerinin kendi sunucunda durmasını istiyorsan Mqvi'yi oraya kurabilirsin. Hesaplar, mesajlar ve dosyalar sende kalır. Okullar, dernekler ve şirketler de bu şekilde kullanabilir."
       },
       "join": {
-        "text": "Denemek istersen hesap açman yeterli."
+        "title": "Arkadaşlarını da getir",
+        "text": "Hesabını aç, sonra onlara davet linkini gönder."
       }
     },
     "features": {

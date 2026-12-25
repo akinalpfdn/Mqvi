@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { reducedMotion } from "../layout/useNavigationMotion";
 import { OPENING, type Frame, type StoryPlan } from "./story";
@@ -15,11 +15,14 @@ const OPENING_MS = [900, 1800, 350];
 /** How far the page is through the picture shown now. It changes on every step of the scroll, without a render. */
 export type Playhead = { readonly share: number; subscribe: (listener: () => void) => () => void };
 export type Story = { frame: Frame; before: Frame; index: number; head: Playhead };
+/** `skip` leaves out everything up to `from` and plays from there to `to`. */
+export type ScrolledStory = Story & { skip: (from: number, to: number) => void };
 
 /** The page's scroll position is the story's position, in both directions. */
-export function useStory(section: RefObject<HTMLElement | null>, plan: StoryPlan): Story {
+export function useStory(section: RefObject<HTMLElement | null>, plan: StoryPlan): ScrolledStory {
   const [index, setIndex] = useState(0);
   const [{ head, moveTo }] = useState(createHead);
+  const skipped = useRef<number | null>(null);
 
   useLayoutEffect(() => {
     const node = section.current;
@@ -47,6 +50,11 @@ export function useStory(section: RefObject<HTMLElement | null>, plan: StoryPlan
       const gone = Math.min(100, now - last);
       last = now;
       const target = positionNow();
+      if (skipped.current !== null) {
+        position = skipped.current;
+        skipped.current = null;
+        isOpening = false;
+      }
       if (isOpening && target <= start) {
         openedFor += gone;
         position = openingAt(plan, openedFor);
@@ -76,7 +84,12 @@ export function useStory(section: RefObject<HTMLElement | null>, plan: StoryPlan
     };
   }, [section, plan, moveTo]);
 
-  return { frame: plan.frames[index], before: plan.frames[Math.max(0, index - 1)], index, head };
+  const skip = (from: number, to: number) => {
+    if (!section.current) return;
+    skipped.current = from;
+    window.scrollTo({ top: scrollTopOf(section.current, plan, to), behavior: "instant" });
+  };
+  return { frame: plan.frames[index], before: plan.frames[Math.max(0, index - 1)], index, head, skip };
 }
 
 function createHead() {

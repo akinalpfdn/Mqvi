@@ -52,7 +52,7 @@ export default function ServerTree({ story }: { story: Story }) {
               <span className="ch-tree-vu-name">{t("friend")}</span>
               {frame.isSharing && (
                 <span className="ch-tree-vu-icons">
-                  <button type="button" className={`ch-tree-vu-icon ch-tree-vu-stream${frame.isWatching ? " watching" : ""}`}>
+                  <button type="button" className={`ch-tree-vu-icon ch-tree-vu-stream${frame.isWatching ? " watching" : ""}`} data-go="watch">
                     <Glyph name="watch" size={15} />
                   </button>
                 </span>
