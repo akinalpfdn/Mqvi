@@ -7,12 +7,15 @@ const FIRST: Frame = {
   layout: "phone", lines: [], roomLines: [], isFriendTyping: false, draft: null, theme: DEFAULT_THEME,
   settings: null, atThemes: false, sidebar: "chats", tab: "dm", inVoice: false, isSharing: true,
   isWatching: false, isSplit: false, design: 0, spot: null, isPressed: false, isDragging: false,
-  phone: "conversation", isRoomChatOpen: false, camera: "whole", isClosing: false,
+  phone: "chats", isRoomChatOpen: false, camera: "whole", isClosing: false,
 };
 
 const SCRIPT: Beat[] = [
   // The first words
-  ...friend("arrived"), ...you("hereNow"), ...friend("toldYou"), ...you("soEasy"),
+  ...friend("arrived"),
+  ...press("phone-friend", { phone: "conversation" }, 18),
+  set(18, { spot: null }),
+  ...you("hereNow", "lines", 6), ...friend("toldYou"), ...you("soEasy"),
   // The gold theme
   ...friend("tryTheme"), ...you("hangOn"),
   ...press("phone-leave", { phone: "chats" }),

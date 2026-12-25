@@ -11,6 +11,7 @@
  *   ## vX.Y.Z                   (title — version is taken from the filename)
  *   ### Section Heading
  *   - **scope**: description
+ *     (a long one goes on in the next lines)
  */
 
 export type ReleaseItem = { scope: string | null; text: string };
@@ -20,7 +21,7 @@ export type ReleaseNote = { version: string; date: string | null; sections: Rele
 const DATE_RE = /<!--\s*date:\s*([\d-]+)\s*-->/i;
 const ITEM_RE = /^-\s+(?:\*\*(.+?)\*\*:\s*)?(.*)$/;
 
-function parseRelease(version: string, raw: string): ReleaseNote {
+export function parseRelease(version: string, raw: string): ReleaseNote {
   let date: string | null = null;
   const sections: ReleaseSection[] = [];
   let current: ReleaseSection | null = null;
@@ -50,6 +51,9 @@ function parseRelease(version: string, raw: string): ReleaseNote {
         sections.push(current);
       }
       current.items.push({ scope: im[1] ?? null, text: im[2].trim() });
+    } else if (current?.items.length) {
+      // A long item is wrapped over several lines.
+      current.items[current.items.length - 1].text += ` ${trimmed}`;
     }
   }
 

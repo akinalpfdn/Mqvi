@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import "../layout/PanelDrag.css";
 import "../layout/SidebarTabs.css";
+import { ChatsContext } from "./chatsContext";
 import DemoNotice from "./DemoNotice";
 import DesktopApp from "./desktop/DesktopApp";
 import { desktopStory } from "./desktopStory";
@@ -19,11 +20,13 @@ import { useStoryTheme } from "./useStoryTheme";
 import WelcomeBar from "./WelcomeBar";
 import WelcomeCopy from "./WelcomeCopy";
 import WelcomeFooter from "./WelcomeFooter";
+import { useVisitorChats } from "./useVisitorChats";
 import "./welcome.css";
 import "./welcome-phone.css";
 import "./welcome-stream.css";
 import "./welcome-motion.css";
 import "./welcome-demo.css";
+import "./welcome-info.css";
 
 export default function WelcomePage() {
   const { t, i18n } = useTranslation("welcome");
@@ -31,29 +34,32 @@ export default function WelcomePage() {
   const section = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const story = useStory(section, desktopStory);
+  const chats = useVisitorChats(section, desktopStory, story);
   useAutoplay(section, desktopStory);
-  const { layout, theme } = story.frame;
+  const { layout } = story.frame;
   useEntrances(page, story, "app");
-  useStoryTheme(page, theme);
+  useStoryTheme(page, chats.theme);
 
   return (
-    <main className="welcome" lang={i18n.language} ref={page}>
-      <h1 className="welcome-unseen">{t("title")}</h1>
-      <section className="welcome-story" ref={section}>
-        <div className="welcome-stage" data-layout={layout} data-theme={theme} ref={stage}>
-          <WelcomeBar />
-          <div className="welcome-body">
-            <WelcomeCopy story={story} />
-            <DesktopApp story={story} />
-            <PhoneApp story={story} />
+    <ChatsContext value={chats}>
+      <main className="welcome" lang={i18n.language} ref={page}>
+        <h1 className="welcome-unseen">{t("title")}</h1>
+        <section className="welcome-story" ref={section}>
+          <div className="welcome-stage" data-layout={layout} data-theme={chats.theme} data-view={chats.view ?? undefined} ref={stage}>
+            <WelcomeBar />
+            <div className="welcome-body">
+              <WelcomeCopy story={story} />
+              <DesktopApp story={story} />
+              <PhoneApp story={story} />
+            </div>
+            <Hand stage={stage} story={story} />
+            <DemoNotice stage={stage} />
+            <p className="welcome-scroll" data-shown={story.index === OPENING}><Glyph name="down" size={18} />{t("scroll")}</p>
           </div>
-          <Hand stage={stage} story={story} />
-          <DemoNotice stage={stage} />
-          <p className="welcome-scroll" data-shown={story.index === OPENING}><Glyph name="down" size={18} />{t("scroll")}</p>
-        </div>
-      </section>
-      <Transcript lines={desktopStory.lines} />
-      <WelcomeFooter />
-    </main>
+        </section>
+        <Transcript lines={desktopStory.lines} />
+        <WelcomeFooter />
+      </main>
+    </ChatsContext>
   );
 }

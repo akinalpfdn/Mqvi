@@ -4,16 +4,6 @@
   "friend": "Deniz",
   "you": "Sen",
   "username": "sen",
-  "people": {
-    "first": "Ege",
-    "second": "Selin",
-    "third": "Mert"
-  },
-  "previews": {
-    "first": "akşam giriyor muyuz",
-    "second": "fotoğrafları attım",
-    "third": "tamamdır, görüşürüz"
-  },
   "server": "Atölye",
   "textChannels": "Metin kanalları",
   "voiceChannels": "Ses kanalları",
@@ -71,11 +61,201 @@
   },
   "join": {
     "title": "Sıra sende.",
-    "text": "Hesabını oluştur, arkadaşlarını çağır. Ücretsiz ve açık kaynak."
+    "text": "Hesabını oluştur, arkadaşlarını çağır. Mqvi açık kaynak."
   },
   "demo": {
     "title": "Bu sadece bir demo",
     "text": "Gerçeğini merak ediyorsan sen de aramıza katıl.",
     "stay": "Demoya devam et"
+  },
+  "info": {
+    "copy": "Komutu kopyala",
+    "people": {
+      "second": "Ege",
+      "third": "Selin"
+    },
+    "numbers": {
+      "commits": "commit",
+      "releases": "sürüm",
+      "tests": "otomatik test"
+    },
+    "why": {
+      "title": "Neden Mqvi?",
+      "preview": "Sade, düzgün çalışan ve açık kaynak",
+      "what": {
+        "title": "Mqvi ne işe yarar?",
+        "text": "Yazışırsın, sesli ya da görüntülü konuşursun, ekranını gösterirsin. Ailenle, arkadaşlarınla, sınıfınla ya da iş yerindeki ekibinle, kiminle istersen."
+      },
+      "few": {
+        "title": "Az özellik, düzgün çalışsın diye",
+        "text": "Her şeyi yapan bir uygulama olmaya çalışmıyoruz. Her gün kullanacağın şeyleri koyduk ve zamanımızı onları sağlamlaştırmaya harcıyoruz. Bağlantın koparsa arama kendi yeniden bağlanır. Kulaklığını çıkarıp takınca mikrofonun geri gelir. Başka bir cihaza geçtiğinde sohbetin orada seni bekler."
+      },
+      "design": {
+        "title": "Tasarım işini kolaylaştırsın diye",
+        "text": "Sohbetlerin bir yanda, konuşma öbür yanda. Aradığın şey bir iki tıklama uzakta, telefonda da bilgisayarda da aynı mantıkla. Şu an baktığın ekran uygulamanın kendi tasarımı, içeride seni aynısı karşılar."
+      },
+      "start": {
+        "title": "Başlamak için az şey istiyoruz",
+        "text": "Bir kullanıcı adı ve parola yeter. Telefon numarası sormuyoruz, e-posta isteğe bağlı. Arkadaşına davet linki gönderirsin, isterse hiçbir şey kurmadan tarayıcıdan katılır."
+      },
+      "open": {
+        "title": "Açık kaynak",
+        "text": "Uygulamanın da sunucunun da kodu herkese açık. Verinle ne yaptığımızı bizden duymak yerine kendin okuyabilir, hata bulursan bildirebilir, istersen katkı verebilirsin:"
+      },
+      "privacy": {
+        "title": "Verilerin",
+        "text": "Rehberini istemiyoruz, seni takip etmiyoruz, verini satmıyoruz. Ses ve görüntü ağda şifreli taşınır. Uçtan uca şifreleme şu an yok, yani mqvi.net'teki mesajlar sunucumuzda okunabilir halde durur. Mesajlar için üzerinde çalışıyoruz."
+      },
+      "yours": {
+        "title": "Kendi sunucunda da çalışır",
+        "text": "Verilerin sende dursun istiyorsan Mqvi'nin tamamını kendi sunucuna kurabilirsin. Okulun, derneğin ya da şirketin için de uygun bir yol."
+      },
+      "join": {
+        "text": "Sorunun cevabını bulduysan bir hesap aç ve dene."
+      }
+    },
+    "features": {
+      "title": "Özellikler",
+      "preview": "Yazışma, arama, ses odaları ve ekran paylaşımı",
+      "chat": {
+        "title": "Mesajlaşma",
+        "text": "Birebir, grupta ya da bir kanalda yazışırsın. Fotoğraf, dosya ve sesli mesaj gönderirsin.",
+        "points": [
+          {
+            "name": "Arama.",
+            "text": "Eski bir mesajı bulur, tıklayınca yazıldığı yere gidersin."
+          },
+          {
+            "name": "Dosyalar.",
+            "text": "PDF, Word ve Excel dosyalarını indirmeden uygulamada açarsın."
+          },
+          {
+            "name": "Yanıt, tepki ve sabitleme.",
+            "text": "Önemli mesaj kalabalıkta kaybolmaz."
+          }
+        ]
+      },
+      "calls": {
+        "title": "Sesli ve görüntülü arama",
+        "text": "Bir kişiyi ya da 32 kişiye kadar bir grubu ararsın. Telefonun kilitliyken de çalar. Konuşurken mesajlarına bakabilirsin, görüntü küçük bir pencerede devam eder."
+      },
+      "rooms": {
+        "title": "Ses odaları",
+        "text": "Arama yapmadan buluşmak için. Oda açık durur, isteyen girer, işi biten çıkar. Birlikte ders çalışırken, iş yaparken ya da sadece laflarken.",
+        "points": [
+          {
+            "name": "Gürültü azaltma.",
+            "text": "Klavye, fan ve arka plan sesini süzer."
+          },
+          {
+            "name": "Kişiye özel ses.",
+            "text": "Sesi az gelen birini yalnız kendin için açarsın."
+          }
+        ]
+      },
+      "screen": {
+        "title": "Ekran paylaşımı",
+        "text": "Bir sunumu, tasarımı ya da videoyu sesiyle birlikte gösterirsin.",
+        "points": [
+          {
+            "name": "Neyi göstereceğini seçersin.",
+            "text": "Bütün ekran ya da yalnız bir pencere."
+          },
+          {
+            "name": "Keskin ya da akıcı.",
+            "text": "Yazı okunacaksa keskin, görüntü hareketliyse akıcı."
+          },
+          {
+            "name": "Telefonda da var.",
+            "text": "Telefonunun ekranını paylaşabilir, başkasınınkini izleyebilirsin."
+          }
+        ]
+      },
+      "servers": {
+        "title": "Topluluklar",
+        "text": "Sınıfın, kulübün ya da ekibin için bir sunucu açar, konuları kanallara ayırırsın.",
+        "points": [
+          {
+            "name": "Roller.",
+            "text": "Kimin neyi görüp yapabileceğini belirler, istersen tek bir kanal için değiştirirsin."
+          },
+          {
+            "name": "Davet linki.",
+            "text": "Süre ve kullanım sınırı koyabilir, yeni gelenleri onaydan geçirebilirsin."
+          }
+        ]
+      },
+      "looks": {
+        "title": "Görünüm",
+        "text": "Açık ve koyu 14 tema var. Kendi renklerini ve duvar kâğıdını da seçebilirsin. Koyu temalar aşağıda, birine tıkla ve bu ekranda dene:"
+      },
+      "devices": {
+        "title": "Cihazlar",
+        "text": "Windows, macOS, Linux, iPhone ve Android uygulaması var. Tarayıcıdan da girersin. Hepsinde aynı hesap, aynı sohbetler."
+      }
+    },
+    "selfHost": {
+      "title": "Kendi sunucun",
+      "preview": "Kurulum tek komut",
+      "open": "Kendi sunucunu kur",
+      "ways": {
+        "title": "Mqvi'yi kendi sunucunda çalıştır",
+        "text": "İki yolu var, ne kadarını üstlenmek istediğine göre seçersin.",
+        "points": [
+          {
+            "name": "Her şey sende.",
+            "text": "Hesaplar, mesajlar, dosyalar ve ses. mqvi.net'ten tamamen bağımsız."
+          },
+          {
+            "name": "Yalnız ses sende.",
+            "text": "mqvi.net hesabın ve arkadaşların aynı kalır, ses ve görüntü senin makinenden geçer."
+          }
+        ]
+      },
+      "full": {
+        "title": "Her şey sende",
+        "text": "Linux sunucunda bu satırı çalıştır, gerisini kurulum halleder:",
+        "points": [
+          {
+            "name": "Hazır gelir.",
+            "text": "Uygulama tek dosya. Go, Node ya da Docker kurman gerekmez."
+          },
+          {
+            "name": "HTTPS dahil.",
+            "text": "Sertifikayı kendi alır. Alan adın yoksa ücretsiz bir adres ayarlar."
+          },
+          {
+            "name": "Ses sunucusu dahil.",
+            "text": "LiveKit de kurulur, güvenlik duvarı ve gizli anahtarlar ayarlanır."
+          },
+          {
+            "name": "Güncellemesi kolay.",
+            "text": "Aynı komutu yeniden çalıştırıp servisi yeniden başlatırsın, ayarların korunur."
+          }
+        ]
+      },
+      "fullNeeds": {
+        "text": "Ubuntu 22.04 ya da Debian 12 ve üstü, 2 çekirdek ve 4 GB RAM yeter. İlk kaydolan hesap sunucunun sahibi olur. Masaüstü ve telefon uygulamaları da ayarlardan senin sunucuna bağlanır."
+      },
+      "voiceOnly": {
+        "title": "Yalnız ses sende",
+        "text": "Aramaların bizim altyapımıza uğramasın istiyorsan en kolay yol bu. 1 GB RAM'li küçük bir sunucu yeter:"
+      },
+      "voiceOnlyWindows": {
+        "text": "Sunucun yoksa evdeki Windows 10 ya da 11 bilgisayarın da olur. PowerShell'i yönetici olarak aç:"
+      },
+      "connect": {
+        "title": "Mqvi'ye bağla",
+        "text": "Kurulum bitince üç değer verir: URL, API Key ve API Secret. Mqvi'de sunucu oluştururken \"Kendi Sunucun\" seçeneğine bunları gir, hepsi bu. Adres ws:// ile başlıyorsa ses tarayıcıda çalışmaz, masaüstü uygulamasında çalışır."
+      },
+      "guide": {
+        "text": "Portlar, yedekleme ve sorun giderme tam rehberde:"
+      }
+    },
+    "releases": {
+      "title": "Sürüm notları",
+      "preview": "Son sürümde neler değişti",
+      "older": "Daha eski sürümler GitHub'da:"
+    }
   }
 }

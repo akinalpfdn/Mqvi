@@ -1,4 +1,5 @@
 import type { Motion } from "../useEntrances";
+import { infoIn, useChats } from "../chatsContext";
 import type { Story } from "../useStory";
 import "../../chat/PhoneChat.css";
 import "../../layout/MobileInbox.css";
@@ -9,6 +10,7 @@ import PhoneAppearance from "./PhoneAppearance";
 import PhoneCallBar from "./PhoneCallBar";
 import PhoneConversation from "./PhoneConversation";
 import PhoneHome from "./PhoneHome";
+import PhoneInfo from "./PhoneInfo";
 import PhoneRoom from "./PhoneRoom";
 import PhoneServer from "./PhoneServer";
 
@@ -25,16 +27,20 @@ const MOVES: Record<string, { home?: Motion; server?: Motion; room?: Motion; con
 };
 
 /** Mqvi on a phone, as the story has it now. On a phone itself it fills the page and needs no status bar of its own. */
-export default function PhoneApp({ story, isFull }: { story: Story; isFull?: boolean }) {
+export default function PhoneApp({ story: told, isFull }: { story: Story; isFull?: boolean }) {
+  const view = useChats()?.view;
+  const isVisiting = !!view && told.frame.layout === "phone";
+  const story = isVisiting ? atList(told) : told;
+  const info = isVisiting ? infoIn(view) : null;
   const { frame, before } = story;
   const { phone } = frame;
   const move = MOVES[`${before.phone}>${phone}`] ?? {};
   const isMinimized = phone !== "room" && frame.roomLines.length > 0;
-  const isHomeCovered = (phone === "server" || phone === "room" || phone === "conversation" || phone === "appearance") && !move.home;
+  const isHomeCovered = !!info || (phone === "server" || phone === "room" || phone === "conversation" || phone === "appearance") && !move.home;
   // It stands beside the computer until the page goes closer to that.
   const isAway = frame.layout === "app" && before.camera !== "whole";
   const isLeaving = !isAway && frame.camera !== before.camera;
-  const isOpen = frame.isClosing && frame.layout === "phone";
+  const isOpen = (frame.isClosing && frame.layout === "phone") || !!info;
 
   return (
     <div className="welcome-phone" data-fold data-away={isAway} data-fresh={isLeaving ? "fade-out" : undefined}
@@ -50,12 +56,19 @@ export default function PhoneApp({ story, isFull }: { story: Story; isFull?: boo
               {(phone === "room" || move.room) && <PhoneRoom story={story} motion={move.room} />}
               {(phone === "appearance" || move.appearance) && <PhoneAppearance story={story} motion={move.appearance} />}
               {(phone === "conversation" || move.conversation) && <PhoneConversation story={story} motion={move.conversation} />}
+              {info && <PhoneInfo id={info} />}
             </div>
           </div>
         </div>
       </div>
     </div>
   );
+}
+
+/** The visitor has left the story's screen for the list of conversations. */
+function atList(story: Story): Story {
+  const frame = { ...story.frame, phone: "chats" as const, spot: null };
+  return { ...story, frame, before: frame };
 }
 
 function PhoneStatus() {

@@ -4,13 +4,18 @@ import SidebarHeader from "../../layout/SidebarHeader";
 import { sidebarRoots, type SidebarRoot } from "../../layout/sidebarNavigation";
 import SidebarTabs from "../../layout/SidebarTabs";
 import Avatar from "../../shared/Avatar";
+import { useChats } from "../chatsContext";
+import { INFO_IDS, type InfoId } from "../infoChats";
 import type { Story } from "../useStory";
+import InfoAvatar from "../InfoAvatar";
 import DesktopUserBar from "./DesktopUserBar";
 import ServerTree from "./ServerTree";
 
-const FRIENDS = ["friend", "people.first", "people.second", "people.third"] as const;
+/** `info` is the conversation of Mqvi's own that is open instead of the friend's. */
+type Props = { story: Story; info: InfoId | null };
 
-export default function DesktopSidebar({ story }: { story: Story }) {
+export default function DesktopSidebar({ story, info }: Props) {
+  const chats = useChats();
   const { frame, before } = story;
   const { t } = useTranslation("welcome");
   const node = useRef<HTMLDivElement>(null);
@@ -37,13 +42,17 @@ export default function DesktopSidebar({ story }: { story: Story }) {
                       <span className="ch-tree-icon">+</span>
                       <span className="ch-tree-label">{t("dm:groupNew")}</span>
                     </button>
-                    {FRIENDS.map((name, index) => (
-                      <button type="button" key={name} className={`ch-tree-item ch-tree-dm${index ? "" : " active"}`}>
-                        <span className="user-avatar-btn friend-avatar">
-                          <Avatar name={t(name)} size={24} />
-                          <span className={`member-status ${index === 2 ? "status-idle" : "status-on"}`} />
-                        </span>
-                        <span className="ch-tree-label">{t(name)}</span>
+                    <button type="button" className={`ch-tree-item ch-tree-dm${info ? "" : " active"}`} data-go={chats ? "story" : undefined}>
+                      <span className="user-avatar-btn friend-avatar">
+                        <Avatar name={t("friend")} size={24} /><span className="member-status status-on" />
+                      </span>
+                      <span className="ch-tree-label">{t("friend")}</span>
+                    </button>
+                    {INFO_IDS.map((id) => (
+                      <button type="button" key={id} className={`ch-tree-item ch-tree-dm${id === info ? " active" : ""}`} data-go={chats ? id : undefined}>
+                        <InfoAvatar size={24} />
+                        <span className="ch-tree-label">{t(`info.${id}.title`)}</span>
+                        {!chats?.seen.has(id) && <span className="ch-tree-badge">1</span>}
                       </button>
                     ))}
                   </div>

@@ -9,5 +9,6 @@ export function drawnControlAt(stage: HTMLElement, x: number, y: number): Elemen
   const hit = document.elementFromPoint(x, y);
   inert.forEach((node) => node.setAttribute("inert", ""));
   const control = hit?.closest(CONTROLS);
-  return control?.closest(".welcome-app, .welcome-phone") ? control : null;
+  // `data-real` marks what works by itself.
+  return control?.closest(".welcome-app, .welcome-phone") && !control.closest("[data-real]") ? control : null;
 }

@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import en from "../../i18n/locales/en/welcome.json";
+import { INFO_IDS } from "./infoChats";
 import { desktopStory } from "./desktopStory";
 import { phoneStory } from "./phoneStory";
 import { OPENING, type Frame, type StoryPlan } from "./story";
@@ -12,6 +13,8 @@ import WelcomePage from "./WelcomePage";
 
 let story: Story;
 const PART = 15;
+/** The friend has written, and the conversations are listed beside or under that. */
+const LIST_AT = OPENING;
 vi.mock("./useStory", async (original) => ({ ...await original<typeof import("./useStory")>(), useStory: () => story }));
 
 function at({ frames }: StoryPlan, index: number): Story {
@@ -65,15 +68,62 @@ describe.each([
     const stage = container.querySelector(".welcome-stage")!;
     const sleeping = container.querySelectorAll("[inert]").length;
 
-    clickOn(stage, container.querySelector(`${home} .messages-scroll`)!);
+    clickOn(stage, container.querySelector(home)!);
     expect(notice.open).toBe(false);
-    clickOn(stage, container.querySelector(`${home} .composer-attach`)!);
+    clickOn(stage, container.querySelector(`${home} :is(.composer-attach, .phone-nav button)`)!);
     expect(notice.open).toBe(true);
     expect(notice.querySelector("a[href='/register']")).toHaveTextContent(en.signUp);
     expect(container.querySelectorAll("[inert]")).toHaveLength(sleeping);
 
     fireEvent.click(within(notice).getByText(en.demo.stay));
     expect(notice.open).toBe(false);
+  });
+
+  it.each(INFO_IDS)("should open the %s conversation whole, and go back to the friend", (id) => {
+    story = at(plan, LIST_AT);
+    const { container } = render(page(Page));
+    const stage = container.querySelector(".welcome-stage")!;
+    clickOn(stage, container.querySelector(`${home} [data-go="${id}"]`)!);
+
+    const log = within(container.querySelector<HTMLElement>(home)!).getByRole("log", { name: en.info[id].title });
+    expect(stage).toHaveAttribute("data-view", id);
+    expect(log.closest("[inert]")).toBeNull();
+    expect(log.querySelectorAll(".msg-body").length).toBeGreaterThan(4);
+    expect(log).not.toHaveTextContent("info.");
+    expect(container.querySelector("dialog")!.open).toBe(false);
+
+    fireEvent.click(container.querySelector(".welcome-info-end button")!);
+    expect(stage).not.toHaveAttribute("data-view");
+    expect(container.querySelector(`${home} [data-go="${id}"] .ch-tree-badge`)).toBeNull();
+  });
+
+  it("should try a theme on the page in a conversation, and give the story its own back", () => {
+    story = at(plan, LIST_AT);
+    const { container } = render(page(Page));
+    const stage = container.querySelector(".welcome-stage")!;
+    clickOn(stage, container.querySelector(`${home} [data-go="features"]`)!);
+    fireEvent.click(container.querySelectorAll(".welcome-art-themes button")[2]);
+    expect(stage).toHaveAttribute("data-theme", "aurora");
+    fireEvent.click(container.querySelector(".welcome-info-end button")!);
+    expect(stage).toHaveAttribute("data-theme", "midnight");
+  });
+
+  it("should lead from one conversation to another, and to an account", () => {
+    story = at(plan, LIST_AT);
+    const { container } = render(page(Page));
+    const stage = container.querySelector(".welcome-stage")!;
+    clickOn(stage, container.querySelector(`${home} [data-go="why"]`)!);
+    expect(container.querySelector("a.welcome-info-action")).toHaveAttribute("href", "/register");
+    fireEvent.click(container.querySelector("button.welcome-info-action")!);
+    expect(stage).toHaveAttribute("data-view", "selfHost");
+  });
+
+  it("should open a conversation from the foot of the page", () => {
+    window.scrollTo = vi.fn();
+    const { container } = render(page(Page));
+    fireEvent.click(within(container.querySelector("footer")!).getByText(en.info.selfHost.title));
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
+    expect(container.querySelector(".welcome-command code")).toHaveTextContent("curl -fsSL https://");
   });
 
   it("should leave the page's own buttons and the invitation alone", () => {
@@ -113,5 +163,43 @@ describe.each([
     render(page(Page));
     expect(screen.getByRole("main").style.getPropertyValue("--primary")).not.toBe("");
     expect(document.documentElement.getAttribute("style")).toBe(before);
+  });
+});
+
+describe("the back button of the phone", () => {
+  beforeEach(() => { story = at(phoneStory, phoneStory.frames.findIndex(({ lines }) => lines.length === 3)); });
+
+  it("should go to the list from the friend, and back to the list from a conversation", () => {
+    const { container } = render(page(WelcomeMobilePage));
+    const stage = container.querySelector(".welcome-stage")!;
+    const phone = () => container.querySelector(".welcome-phone")!;
+    clickOn(stage, phone().querySelector("[data-go='list']")!);
+    expect(stage).toHaveAttribute("data-view", "list");
+    clickOn(stage, phone().querySelector("[data-go='why']")!);
+    fireEvent.click(phone().querySelector(".welcome-info-page header button")!);
+    expect(stage).toHaveAttribute("data-view", "list");
+    clickOn(stage, phone().querySelector("[data-go='story']")!);
+    expect(stage).not.toHaveAttribute("data-view");
+    expect(phone().querySelector(".welcome-info-page, .phone-home[data-covered='false']")).toBeNull();
+  });
+
+  it("should show the friend's message as read after the conversation was open", () => {
+    story = at(phoneStory, phoneStory.frames.findIndex(({ phone, lines }) => phone === "conversation" && lines.at(-1)?.id === "arrived") + 1);
+    const { container } = render(page(WelcomeMobilePage));
+    clickOn(container.querySelector(".welcome-stage")!, container.querySelector(".welcome-phone [data-go='list']")!);
+    expect(container.querySelector(".welcome-phone [data-spot='phone-friend'] .ch-tree-badge")).toBeNull();
+  });
+
+  it("should leave the list when the page is scrolled, but not a conversation", () => {
+    const { container } = render(page(WelcomeMobilePage));
+    const stage = container.querySelector(".welcome-stage")!;
+    clickOn(stage, container.querySelector(".welcome-phone [data-go='list']")!);
+    fireEvent.scroll(window);
+    expect(stage).not.toHaveAttribute("data-view");
+    clickOn(stage, container.querySelector(".welcome-phone [data-go='why']")!);
+    fireEvent.scroll(window);
+    expect(stage).toHaveAttribute("data-view", "why");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(stage).not.toHaveAttribute("data-view");
   });
 });

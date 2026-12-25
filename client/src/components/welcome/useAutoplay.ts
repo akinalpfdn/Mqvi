@@ -8,6 +8,8 @@ import { positionIn, scrollTopOf } from "./useStory";
 const START_MS = 4000;
 /** The same after the visitor did something, in either direction. */
 const RESUME_MS = 7500;
+/** Something the visitor has opened over the story. */
+const BUSY = "[aria-modal='true'], dialog[open], .welcome-stage[data-view]:not([data-view='list'])";
 /** Browsers round the scroll position. Further away than this, somebody else scrolled. */
 const ROUNDING = 2;
 
@@ -28,7 +30,7 @@ export function useAutoplay(section: RefObject<HTMLElement | null>, plan: StoryP
     const play = () => {
       // The end of the story is the end of it: the page below is the visitor's.
       if (positionIn(node, plan) >= plan.end - 1) return;
-      if (document.hidden || document.querySelector("[aria-modal='true'], dialog[open]")) return wait();
+      if (document.hidden || document.querySelector(BUSY)) return wait();
       let time = timeline.timeAt(positionIn(node, plan));
       let last = performance.now();
       const step = (now: number) => {

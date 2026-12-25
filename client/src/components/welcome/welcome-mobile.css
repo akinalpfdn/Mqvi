@@ -16,7 +16,7 @@
 .welcome-mobile .welcome-bar-end { gap: 2px; }
 .welcome-mobile :is(.welcome-language, .welcome-link) { padding: 12px 9px; }
 .welcome-mobile .welcome-button-small { min-height: 40px; min-width: 40px; margin-left: 4px; padding: 0 11px; }
-.welcome-mobile .welcome-scroll { bottom: 196px; padding: 10px 16px; white-space: nowrap; }
+.welcome-mobile .welcome-scroll { bottom: calc(92px + env(safe-area-inset-bottom)); padding: 10px 16px; white-space: nowrap; }
 
 /* The phone is the page itself. When the computer comes it becomes a phone again and stands beside it. */
 .welcome-mobile .welcome-phone {
@@ -63,8 +63,13 @@
   .welcome-mobile .welcome-brand span { display: none; }
   .welcome-mobile .welcome-phone .vcb-inner { zoom: .88; }
 }
-/* A low screen keeps its height for the stream. */
+/* A low screen keeps its height for the conversations and the stream. */
+@media (max-height: 659px) {
+  .welcome-mobile :is(.welcome-scroll, .welcome-phone .inbox-search) { display: none; }
+}
 @media (max-height: 500px) {
+  .welcome-mobile .welcome-phone .inbox-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 8px; }
+  .welcome-mobile .welcome-phone .inbox-line time { display: none; }
   .welcome-mobile .welcome-phone .voice-grid-strip { display: none; }
 }
 

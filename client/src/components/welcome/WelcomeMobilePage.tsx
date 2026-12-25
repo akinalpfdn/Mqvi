@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import "../layout/PanelDrag.css";
 import "../layout/SidebarTabs.css";
 import Computer from "./Computer";
+import { ChatsContext } from "./chatsContext";
 import DemoNotice from "./DemoNotice";
 import Glyph from "./Glyph";
 import Hand from "./Hand";
@@ -20,12 +21,14 @@ import { useEntrances } from "./useEntrances";
 import { useStory } from "./useStory";
 import { useStoryTheme } from "./useStoryTheme";
 import WelcomeFooter from "./WelcomeFooter";
+import { useVisitorChats } from "./useVisitorChats";
 import "./welcome.css";
 import "./welcome-phone.css";
 import "./welcome-stream.css";
 import "./welcome-mobile.css";
 import "./welcome-motion.css";
 import "./welcome-demo.css";
+import "./welcome-info.css";
 
 export default function WelcomeMobilePage() {
   const { t, i18n } = useTranslation("welcome");
@@ -33,39 +36,42 @@ export default function WelcomeMobilePage() {
   const section = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const story = useStory(section, phoneStory);
+  const chats = useVisitorChats(section, phoneStory, story);
   useAutoplay(section, phoneStory);
   const { frame, before } = story;
   useEntrances(page, story, "phone");
-  useStoryTheme(page, frame.theme);
+  useStoryTheme(page, chats.theme);
   const isWhole = frame.layout === "app" && before.camera === "whole";
 
   return (
-    <main className="welcome welcome-mobile" lang={i18n.language} ref={page}>
-      <h1 className="welcome-unseen">{t("title")}</h1>
-      <section className="welcome-story" ref={section}>
-        <div className="welcome-stage" data-layout={frame.layout} data-theme={frame.theme} ref={stage}>
-          <MobileBar />
-          <div className="welcome-body">
-            <Computer story={story} />
-            <div className="welcome-words" data-fold data-away={!isWhole} data-fresh={frame.camera !== before.camera ? "fade-out" : undefined}>
-              <h2>{t("computer.title")}</h2>
-              <p>{t("computer.text")}</p>
+    <ChatsContext value={chats}>
+      <main className="welcome welcome-mobile" lang={i18n.language} ref={page}>
+        <h1 className="welcome-unseen">{t("title")}</h1>
+        <section className="welcome-story" ref={section}>
+          <div className="welcome-stage" data-layout={frame.layout} data-theme={chats.theme} data-view={chats.view ?? undefined} ref={stage}>
+            <MobileBar />
+            <div className="welcome-body">
+              <Computer story={story} />
+              <div className="welcome-words" data-fold data-away={!isWhole} data-fresh={frame.camera !== before.camera ? "fade-out" : undefined}>
+                <h2>{t("computer.title")}</h2>
+                <p>{t("computer.text")}</p>
+              </div>
+              <PhoneApp isFull story={story} />
             </div>
-            <PhoneApp isFull story={story} />
+            <Hand stage={stage} story={story} />
+            <DemoNotice stage={stage} />
+            <p className="welcome-scroll" data-shown={story.index === OPENING}><Glyph name="down" size={18} />{t("scroll")}</p>
           </div>
-          <Hand stage={stage} story={story} />
-          <DemoNotice stage={stage} />
-          <p className="welcome-scroll" data-shown={story.index === OPENING}><Glyph name="down" size={18} />{t("scroll")}</p>
-        </div>
-      </section>
-      <section className="welcome-join">
-        <h2>{t("join.title")}</h2>
-        <p>{t("join.text")}</p>
-        <Link className="welcome-button" to="/register">{t("register")}</Link>
-        <Stores />
-      </section>
-      <Transcript lines={phoneStory.lines} />
-      <WelcomeFooter />
-    </main>
+        </section>
+        <section className="welcome-join">
+          <h2>{t("join.title")}</h2>
+          <p>{t("join.text")}</p>
+          <Link className="welcome-button" to="/register">{t("register")}</Link>
+          <Stores />
+        </section>
+        <Transcript lines={phoneStory.lines} />
+        <WelcomeFooter />
+      </main>
+    </ChatsContext>
   );
 }

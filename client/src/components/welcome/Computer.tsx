@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import { ChatsContext } from "./chatsContext";
 import DesktopApp from "./desktop/DesktopApp";
 import type { Camera } from "./story";
 import { easeInOut } from "./useEntrances";
@@ -66,7 +67,8 @@ export default function Computer({ story }: { story: Story }) {
   return (
     <div className="welcome-computer" ref={page} data-fold data-away={frame.layout === "phone"}>
       <div className="welcome-machine" ref={machine}>
-        <div className="welcome-machine-screen"><DesktopApp story={story} /></div>
+        {/* From here it is only a picture: a conversation opened in it would be too small to read. */}
+        <ChatsContext value={null}><div className="welcome-machine-screen"><DesktopApp story={story} /></div></ChatsContext>
         <div className="welcome-machine-base" />
       </div>
     </div>

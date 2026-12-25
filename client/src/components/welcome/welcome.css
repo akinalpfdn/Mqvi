@@ -246,9 +246,9 @@ html:has(.welcome), body:has(.welcome), body:has(.welcome) #root { height: auto;
   color: var(--t2);
   font-size: 14px;
 }
-.welcome-footer nav { display: flex; gap: 24px; }
-.welcome-footer a { color: var(--t1); text-decoration: none; }
-.welcome-footer a:hover { color: var(--t0); }
+.welcome-footer nav { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.welcome-footer :is(a, button) { padding: 0; border: 0; background: none; color: var(--t1); font: inherit; text-decoration: none; cursor: pointer; }
+.welcome-footer :is(a, button):hover { color: var(--t0); }
 
 @media (max-width: 1240px) {
   .welcome-second .panel-tab-actions > :nth-last-child(-n + 3) { display: none; }

@@ -4,16 +4,6 @@
   "friend": "Sam",
   "you": "You",
   "username": "you",
-  "people": {
-    "first": "Maya",
-    "second": "Leo",
-    "third": "Nora"
-  },
-  "previews": {
-    "first": "are we on tonight",
-    "second": "sent you the photos",
-    "third": "alright, see you"
-  },
   "server": "Studio",
   "textChannels": "Text channels",
   "voiceChannels": "Voice channels",
@@ -71,11 +61,201 @@
   },
   "join": {
     "title": "Your turn.",
-    "text": "Create your account and bring your friends. Free and open source."
+    "text": "Create your account and bring your friends. Mqvi is open source."
   },
   "demo": {
     "title": "This is just a demo",
     "text": "Curious about the real thing? Come and join us.",
     "stay": "Back to the demo"
+  },
+  "info": {
+    "copy": "Copy the command",
+    "people": {
+      "second": "Alex",
+      "third": "Mia"
+    },
+    "numbers": {
+      "commits": "commits",
+      "releases": "releases",
+      "tests": "automated tests"
+    },
+    "why": {
+      "title": "Why Mqvi?",
+      "preview": "Simple, reliable and open source",
+      "what": {
+        "title": "What is Mqvi for?",
+        "text": "You write, talk with voice or video, and show your screen. With your family, your friends, your class or your team at work, whoever you like."
+      },
+      "few": {
+        "title": "Few features, so that they work",
+        "text": "We are not trying to be the app that does everything. We put in what you will use every day, and spend our time on making that solid. If your connection drops, the call reconnects by itself. Unplug your headset and plug it back in, and your microphone returns. Move to another device, and your chat is waiting there."
+      },
+      "design": {
+        "title": "A design that stays out of your way",
+        "text": "Your chats on one side, the conversation on the other. What you look for is a click or two away, and it works the same way on the phone and on the computer. The screen you are looking at is the app's own design, and the same one greets you inside."
+      },
+      "start": {
+        "title": "We ask for little to begin",
+        "text": "A username and a password are enough. We don't ask for a phone number, and the email is optional. Send your friend an invite link, and they can join from the browser without installing anything."
+      },
+      "open": {
+        "title": "Open source",
+        "text": "The code of both the app and the server is open to everyone. Instead of hearing from us what we do with your data, you can read it yourself, report a bug when you find one, and contribute if you like:"
+      },
+      "privacy": {
+        "title": "Your data",
+        "text": "We don't ask for your contacts, we don't track you and we don't sell your data. Voice and video travel encrypted over the network. There is no end-to-end encryption right now, so messages on mqvi.net are stored on our server in a readable form. We are working on it for messages."
+      },
+      "yours": {
+        "title": "It runs on your own server too",
+        "text": "If you want your data to stay with you, you can install all of Mqvi on your own server. It is also a good way for your school, club or company."
+      },
+      "join": {
+        "text": "If that answers your question, create an account and try it."
+      }
+    },
+    "features": {
+      "title": "Features",
+      "preview": "Chat, calls, voice rooms and screen sharing",
+      "chat": {
+        "title": "Messaging",
+        "text": "Write one to one, in a group or in a channel. Send photos, files and voice messages.",
+        "points": [
+          {
+            "name": "Search.",
+            "text": "It finds an old message, and a click takes you to where it was written."
+          },
+          {
+            "name": "Files.",
+            "text": "Open PDF, Word and Excel files in the app without downloading them."
+          },
+          {
+            "name": "Replies, reactions and pins.",
+            "text": "The message that matters doesn't get lost in the crowd."
+          }
+        ]
+      },
+      "calls": {
+        "title": "Voice and video calls",
+        "text": "Call one person, or a group of up to 32. It rings while your phone is locked too. You can look at your messages while you talk, and the picture goes on in a small window."
+      },
+      "rooms": {
+        "title": "Voice rooms",
+        "text": "For meeting without a call. The room stays open: whoever wants to walks in, and leaves when they are done. While you study together, work, or just talk.",
+        "points": [
+          {
+            "name": "Noise suppression.",
+            "text": "It filters out keyboards, fans and background noise."
+          },
+          {
+            "name": "A volume for each person.",
+            "text": "If somebody is too quiet, turn them up just for yourself."
+          }
+        ]
+      },
+      "screen": {
+        "title": "Screen sharing",
+        "text": "Show a presentation, a design or a video, with its sound.",
+        "points": [
+          {
+            "name": "You choose what to show.",
+            "text": "The whole screen, or just one window."
+          },
+          {
+            "name": "Sharp or smooth.",
+            "text": "Sharp when there is text to read, smooth when the picture moves."
+          },
+          {
+            "name": "On the phone too.",
+            "text": "You can share your phone's screen, and watch somebody else's."
+          }
+        ]
+      },
+      "servers": {
+        "title": "Communities",
+        "text": "Open a server for your class, your club or your team, and sort the topics into channels.",
+        "points": [
+          {
+            "name": "Roles.",
+            "text": "They decide who can see and do what, and you can change that for a single channel."
+          },
+          {
+            "name": "Invite links.",
+            "text": "You can set an expiry and a number of uses, and approve newcomers yourself."
+          }
+        ]
+      },
+      "looks": {
+        "title": "Looks",
+        "text": "There are 14 themes, light and dark. You can also pick your own colours and wallpaper. The dark ones are below, click one and try it on this screen:"
+      },
+      "devices": {
+        "title": "Devices",
+        "text": "There are apps for Windows, macOS, Linux, iPhone and Android, and you can use the browser too. The same account and the same chats in all of them."
+      }
+    },
+    "selfHost": {
+      "title": "Self-hosting",
+      "preview": "One command to install",
+      "open": "Set up your own server",
+      "ways": {
+        "title": "Run Mqvi on your own server",
+        "text": "There are two ways, depending on how much you want to take on.",
+        "points": [
+          {
+            "name": "All of it is yours.",
+            "text": "Accounts, messages, files and voice, completely independent of mqvi.net."
+          },
+          {
+            "name": "Only voice is yours.",
+            "text": "Your mqvi.net account and friends stay as they are, and voice and video go through your machine."
+          }
+        ]
+      },
+      "full": {
+        "title": "All of it is yours",
+        "text": "Run this line on your Linux server, and the installer does the rest:",
+        "points": [
+          {
+            "name": "Ready to run.",
+            "text": "The app is a single file. You don't need to install Go, Node or Docker."
+          },
+          {
+            "name": "HTTPS included.",
+            "text": "It gets its own certificate. Without a domain it sets up a free address."
+          },
+          {
+            "name": "Voice server included.",
+            "text": "LiveKit is installed too, and the firewall and the secrets are set up."
+          },
+          {
+            "name": "Easy to update.",
+            "text": "Run the same command again and restart the service. Your settings stay."
+          }
+        ]
+      },
+      "fullNeeds": {
+        "text": "Ubuntu 22.04 or Debian 12 and later, 2 cores and 4 GB of RAM are enough. The first account to register becomes the owner. The desktop and phone apps can connect to your server from their settings."
+      },
+      "voiceOnly": {
+        "title": "Only voice is yours",
+        "text": "If you want your calls to stay off our infrastructure, this is the easiest way. A small server with 1 GB of RAM is enough:"
+      },
+      "voiceOnlyWindows": {
+        "text": "No server? Your Windows 10 or 11 computer at home will do. Open PowerShell as administrator:"
+      },
+      "connect": {
+        "title": "Connect it to Mqvi",
+        "text": "At the end the installer gives you three values: URL, API Key and API Secret. Enter them in Mqvi when you create a server and choose \"Self-Hosted\", and that's it. If the address starts with ws://, voice doesn't work in the browser, only in the desktop app."
+      },
+      "guide": {
+        "text": "Ports, backups and troubleshooting are in the full guide:"
+      }
+    },
+    "releases": {
+      "title": "Release notes",
+      "preview": "What changed in the latest version",
+      "older": "Older releases are on GitHub:"
+    }
   }
 }

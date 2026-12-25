@@ -3,14 +3,17 @@ import { useTranslation } from "react-i18next";
 import DeliveryMark from "../../chat/DeliveryMark";
 import { sidebarRoots } from "../../layout/sidebarNavigation";
 import Avatar from "../../shared/Avatar";
+import { useChats } from "../chatsContext";
 import Glyph from "../Glyph";
+import InfoAvatar from "../InfoAvatar";
+import { INFO_IDS, type InfoId } from "../infoChats";
 import { LINES, type PhoneScreen } from "../story";
 import type { Motion } from "../useEntrances";
 import type { Story } from "../useStory";
 import PhoneSettings from "./PhoneSettings";
 
-/** The other conversations, and how many minutes ago their last message came. */
-const OTHERS = [{ id: "first", ago: 24 }, { id: "second", ago: 97 }, { id: "third", ago: 163 }] as const;
+/** How many minutes ago the last messages of Mqvi's own conversations came. */
+const AGO: Record<InfoId, number> = { why: 24, features: 41, selfHost: 97, releases: 163 };
 const TABS = [...sidebarRoots.map(({ id, path }) => ({ id, path })), {
   id: "settings", path: "M3 7h4m6 0h8M3 17h8m6 0h4M13 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM17 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
 }] as const;
@@ -33,7 +36,10 @@ export default function PhoneHome({ story, isCovered, motion }: Props) {
   const from = Number(tabBefore !== "chats");
   const neighbour = tab === "chats" ? tabBefore : tab;
   const last = frame.lines.at(-1);
-  const isUnread = last?.id === "joinUs" && frame.phone !== "conversation";
+  const chats = useChats();
+  const isUnread = (last?.id === "arrived" || last?.id === "joinUs") && before.phone !== "conversation" && frame.phone !== "conversation"
+    && !chats?.isFriendRead;
+  const unread = Number(isUnread) + INFO_IDS.filter((id) => !chats?.seen.has(id)).length;
   const [opened] = useState(() => Date.now());
   const clock = new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" });
 
@@ -49,25 +55,28 @@ export default function PhoneHome({ story, isCovered, motion }: Props) {
             </header>
             <Search label={t("dm:searchChats")} />
             <div className="ch-tree inbox-list">
-              <div className="inbox-row" data-unread={isUnread} data-spot="phone-friend">
+              <div className="inbox-row" data-unread={isUnread} data-spot="phone-friend" data-go={chats ? "story" : undefined}>
                 <Friend name={t("friend")} />
                 <button type="button" className="inbox-cell">
                   <span className="inbox-line"><strong>{t("friend")}</strong><time>{clock.format(opened)}</time></span>
                   <span className="inbox-line">
                     {last && LINES[last.id] === "you" && !frame.isFriendTyping && <DeliveryMark state="delivered" />}
                     <span className="inbox-preview">
-                      {frame.isFriendTyping ? t("chat:typing", { user: t("friend") }) : last && t(`lines.${last.id}`)}
+                      {frame.isFriendTyping ? t("chat:typing", { user: t("friend") }) : last ? t(`lines.${last.id}`) : "\u00a0"}
                     </span>
                     {isUnread && <span className="ch-tree-badge">1</span>}
                   </span>
                 </button>
               </div>
-              {OTHERS.map(({ id, ago }) => (
-                <div className="inbox-row" data-unread="false" key={id}>
-                  <Friend name={t(`people.${id}`)} isAway={id === "second"} />
+              {INFO_IDS.map((id) => (
+                <div className="inbox-row" data-unread={!chats?.seen.has(id)} data-go={chats ? id : undefined} key={id}>
+                  <InfoAvatar size={48} />
                   <button type="button" className="inbox-cell">
-                    <span className="inbox-line"><strong>{t(`people.${id}`)}</strong><time>{clock.format(opened - ago * 60_000)}</time></span>
-                    <span className="inbox-line"><span className="inbox-preview">{t(`previews.${id}`)}</span></span>
+                    <span className="inbox-line"><strong>{t(`info.${id}.title`)}</strong><time>{clock.format(opened - AGO[id] * 60_000)}</time></span>
+                    <span className="inbox-line">
+                      <span className="inbox-preview">{t(`info.${id}.preview`)}</span>
+                      {!chats?.seen.has(id) && <span className="ch-tree-badge">1</span>}
+                    </span>
                   </button>
                 </div>
               ))}
@@ -113,7 +122,7 @@ export default function PhoneHome({ story, isCovered, motion }: Props) {
           <button type="button" key={id} aria-current={id === tab ? "page" : undefined} data-spot={`phone-${id}`}>
             <span className="phone-nav-icon">
               <svg width="23" height="23" viewBox="0 0 24 24" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d={path} /></svg>
-              {id === "chats" && isUnread && <b className="ch-tree-badge">1</b>}
+              {id === "chats" && unread > 0 && <b className="ch-tree-badge">{unread}</b>}
             </span>
             {labels[id]}
           </button>
@@ -132,11 +141,11 @@ function Search({ label }: { label: string }) {
   );
 }
 
-function Friend({ name, isAway }: { name: string; isAway?: boolean }) {
+function Friend({ name }: { name: string }) {
   return (
     <span className="user-avatar-btn friend-avatar">
       <Avatar name={name} size={48} />
-      <span className={`member-status ${isAway ? "status-idle" : "status-on"}`} />
+      <span className="member-status status-on" />
     </span>
   );
 }

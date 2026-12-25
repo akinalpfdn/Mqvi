@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { easeInOut } from "./useEntrances";
 import type { Story } from "./useStory";
@@ -17,6 +17,8 @@ const ORIGIN = [286, 142];
  *  `--drawn` counts the steps: 0 to 1 the line, to 2 its thickness, to 3 its colour. */
 export default function LogoStream({ story }: { story: Story }) {
   const { t } = useTranslation("welcome");
+  // The page can show the stream twice, and each needs paints of its own.
+  const paint = useId();
   const node = useRef<SVGSVGElement>(null);
   const line = useRef<SVGPathElement>(null);
   const pointer = useRef<SVGGElement>(null);
@@ -41,10 +43,10 @@ export default function LogoStream({ story }: { story: Story }) {
   return (
     <svg className="logo-stream" ref={node} viewBox="0 0 1280 800">
       <defs>
-        <linearGradient id="welcome-mark" gradientUnits="userSpaceOnUse" x1="40" y1="120" x2="470" y2="400">
+        <linearGradient id={`${paint}mark`} gradientUnits="userSpaceOnUse" x1="40" y1="120" x2="470" y2="400">
           <stop offset="0" stopColor="#3ed3d6" /><stop offset=".5" stopColor="#0b8fb0" /><stop offset="1" stopColor="#35c3cc" />
         </linearGradient>
-        <pattern id="welcome-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+        <pattern id={`${paint}grid`} width="32" height="32" patternUnits="userSpaceOnUse">
           <path className="ls-grid" d="M32 0H0v32" />
         </pattern>
       </defs>
@@ -68,10 +70,10 @@ export default function LogoStream({ story }: { story: Story }) {
 
       <g transform="translate(262 118)">
         <rect className="ls-board" width="560" height="560" rx="4" />
-        <rect width="560" height="560" fill="url(#welcome-grid)" />
+        <rect width="560" height="560" fill={`url(#${paint}grid)`} />
         <g transform="translate(24 24)">
           <path className="ls-body" d={MARK} />
-          <path className="ls-colour" d={MARK} stroke="url(#welcome-mark)" />
+          <path className="ls-colour" d={MARK} stroke={`url(#${paint}mark)`} />
           <path className="ls-line" ref={line} d={MARK} pathLength="1" />
           <g className="ls-anchors">
             {ANCHORS.map(([x, y]) => <rect key={x} x={x - 6} y={y - 6} width="12" height="12" rx="2" />)}
@@ -96,8 +98,8 @@ export default function LogoStream({ story }: { story: Story }) {
       <text className="ls-head" x="1044" y="328">{t("logo.fill")}</text>
       <rect className="ls-field" x="1044" y="344" width="212" height="36" rx="8" />
       <g className="ls-late">
-        <rect x="1044" y="344" width="212" height="36" rx="8" fill="url(#welcome-fill)" />
-        <linearGradient id="welcome-fill"><stop stopColor="#3ed3d6" /><stop offset=".5" stopColor="#0b8fb0" /><stop offset="1" stopColor="#35c3cc" /></linearGradient>
+        <rect x="1044" y="344" width="212" height="36" rx="8" fill={`url(#${paint}fill)`} />
+        <linearGradient id={`${paint}fill`}><stop stopColor="#3ed3d6" /><stop offset=".5" stopColor="#0b8fb0" /><stop offset="1" stopColor="#35c3cc" /></linearGradient>
         {["#3ed3d6", "#0b8fb0", "#35c3cc"].map((colour, index) => (
           <g key={colour} transform={`translate(1044 ${402 + index * 34})`}>
             <rect width="20" height="20" rx="5" fill={colour} />
@@ -109,7 +111,7 @@ export default function LogoStream({ story }: { story: Story }) {
           <g key={size} transform={`translate(${1044 + [0, 100, 168][index]} ${576 + 84 - size})`}>
             <rect className="ls-board" width={size} height={size} rx={size * 0.24} />
             <svg x={size * 0.14} y={size * 0.14} width={size * 0.72} height={size * 0.72} viewBox="0 0 512 512">
-              <path d={MARK} fill="none" stroke="url(#welcome-mark)" strokeWidth="62" strokeLinecap="round" strokeLinejoin="round" />
+              <path d={MARK} fill="none" stroke={`url(#${paint}mark)`} strokeWidth="62" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </g>
         ))}

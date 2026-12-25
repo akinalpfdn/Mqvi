@@ -5,10 +5,12 @@ import { OPENING, type Frame, type StoryPlan } from "./story";
 
 /** The picture follows the scroll with this delay, so a wheel's steps become one movement. */
 const FOLLOW_MS = 170;
+/** Further than this in one step is a jump, and the picture jumps with it. */
+const JUMP = 400;
 /** How much of the story one window's height of scrolling plays. */
 const SPEED = 1.5;
 /** How long the friend's first line takes: nothing yet, typing, coming in. */
-const OPENING_MS = [800, 1300, 350];
+const OPENING_MS = [900, 1800, 350];
 
 /** How far the page is through the picture shown now. It changes on every step of the scroll, without a render. */
 export type Playhead = { readonly share: number; subscribe: (listener: () => void) => () => void };
@@ -52,7 +54,7 @@ export function useStory(section: RefObject<HTMLElement | null>, plan: StoryPlan
       } else {
         isOpening = false;
         const rest = target - position;
-        position = reducedMotion() || Math.abs(rest) < 0.02 ? target : position + rest * (1 - Math.exp(-gone / FOLLOW_MS));
+        position = reducedMotion() || Math.abs(rest) < 0.02 || Math.abs(rest) > JUMP ? target : position + rest * (1 - Math.exp(-gone / FOLLOW_MS));
       }
       show(position);
       if (isOpening || position !== target) request = requestAnimationFrame(step);
