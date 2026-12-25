@@ -2,9 +2,8 @@
 //
 // Its only consumer is push notification content, which resolves the language from the recipient's
 // users.language column. Nothing localizes an HTTP response: pkg.Error returns the sentinel error's
-// own English text, and no handler builds a Localizer. Incoming Accept-Language headers are not
-// read anywhere — a DetectLanguage helper existed here from the package's first commit until
-// 2026-08-01 and never had a caller.
+// own English text, and no handler builds a Localizer. The Accept-Language header only picks which
+// prebuilt public page is sent (public_pages.go in package main).
 package i18n
 
 import (

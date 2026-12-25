@@ -74,7 +74,8 @@ export const isTurkishAddress = (pathname: string) => /^\/tr\/?$/i.test(pathname
 const languageDetector = new LanguageDetector();
 languageDetector.addDetector({ name: "address", lookup: () => (isTurkishAddress(window.location.pathname) ? "tr" : undefined) });
 
-// The server sends the page in the browser's language. Uppercase letters and screen readers go by this one.
+// The server sends the page in the browser's language. Uppercase letters and screen readers go by this one,
+// so names people wrote carry lang="" where CSS capitalises them, and English texts lang="en".
 i18n.on("languageChanged", (language) => {
   document.documentElement.lang = resolveLanguage(language);
 });

@@ -112,9 +112,7 @@ function renderFaviconWithBadge(
 }
 
 function setFavicon(href: string): void {
-  const existing = document.querySelector(
-    'link[rel="icon"][type="image/svg+xml"], link[rel="icon"]',
-  ) as HTMLLinkElement | null;
+  const existing = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
 
   if (existing) {
     existing.href = href;

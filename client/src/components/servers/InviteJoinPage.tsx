@@ -82,9 +82,9 @@ function InviteJoinPage() {
       {/* Logo + Title */}
       <div className="invite-join-header">
         {/* Web serves this deep route (/invite/:code), where a relative asset path resolves
-            to /invite/mqvi-icon.svg and 404s → use an origin-absolute path on the web. */}
+            to /invite/mqvi-icon-128.png and 404s → use an origin-absolute path on the web. */}
         <img
-          src={isElectron() ? publicAsset("mqvi-icon.svg") : "/mqvi-icon.svg"}
+          src={isElectron() ? publicAsset("mqvi-icon-128.png") : "/mqvi-icon-128.png"}
           alt="mqvi"
           className="invite-join-logo"
         />

@@ -19,7 +19,7 @@ function SidebarHeader({ onCollapse }: { onCollapse: () => void }) {
   return (
     <div className="sb-header">
       <div className="sb-header-brand">
-        <img src={publicAsset("mqvi-icon.svg")} alt="mqvi" className="sb-logo" />
+        <img src={publicAsset("mqvi-icon-128.png")} alt="mqvi" className="sb-logo" />
         <span className="sb-brand-name">{t("appName")}</span>
       </div>
 

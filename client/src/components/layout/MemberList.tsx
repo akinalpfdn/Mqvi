@@ -256,7 +256,7 @@ const MemberDirectory = memo(function MemberDirectory({
                     <svg className={`member-label-chevron${isCollapsed ? " collapsed" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
                     </svg>
-                    {group.role.name} — {group.members.length}
+                    <span><span lang="">{group.role.name}</span> — {group.members.length}</span>
                   </button>
                   {!isCollapsed && group.members.map((member) => (
                     <MemberItem phone={phone}

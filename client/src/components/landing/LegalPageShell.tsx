@@ -26,7 +26,7 @@ function LegalPageShell({ ns, children }: LegalPageShellProps) {
       <div className="lp-content">
         <nav className="lp-nav">
           <img
-            src="/mqvi-icon.svg"
+            src="/mqvi-icon-128.png"
             alt="mqvi"
             className="lp-nav-logo-img lp-nav-home"
             onClick={() => navigate("/")}
@@ -52,7 +52,7 @@ function LegalPageShell({ ns, children }: LegalPageShellProps) {
 
         <footer className="lp-footer">
           <div className="lp-footer-left">
-            <img src="/mqvi-icon.svg" alt="mqvi" className="lp-footer-logo-img" />
+            <img src="/mqvi-icon-128.png" alt="mqvi" className="lp-footer-logo-img" />
             <span className="lp-footer-copy">{t("footerCopy")}</span>
           </div>
           <div className="lp-footer-links">

@@ -312,7 +312,7 @@ function AddServerModal({ onClose, onEntered }: AddServerModalProps) {
               {createStep === 3 && hostType === "self_hosted" && (
                 <>
                   <div className="add-server-field">
-                    <label className="add-server-label">{t("livekitUrl")}</label>
+                    <label className="add-server-label" lang="en">{t("livekitUrl")}</label>
                     <input
                       type="text"
                       value={livekitUrl}

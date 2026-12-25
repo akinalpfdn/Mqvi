@@ -20,7 +20,7 @@ export default function ReleaseMessages() {
           <InfoBubble isFirst isLast>
             <strong className="rn-version">{version}</strong>
             {sections.map(({ heading, items }, at) => (
-              <span className="rn-section" key={at}>
+              <span className="rn-section" lang="en" key={at}>
                 {heading && <span className="rn-section-heading">{heading}</span>}
                 {items.map(({ scope, text }, item) => (
                   <span className="rn-item" key={item}>{scope && <span className="rn-scope">{scope}</span>}<Text>{text}</Text></span>
