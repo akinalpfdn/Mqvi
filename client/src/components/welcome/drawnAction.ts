@@ -6,7 +6,19 @@ const CONTROLS = "button, .input-box, .inbox-row, .panel-tab";
 /** What only somebody with an account can do: write, call, and bring people together. */
 const ACCOUNT = ".input-box, .sidebar-add-action, .ch-tree-add-server, .inbox-requests, .phone-home .panel-tab-nav-btn, #spot-friends, [data-spot='phone-friends']";
 
-/** What a press on the drawn apps does at a point of the window: it opens something, or it takes an account. */
+const PRESSABLE = `:is(.welcome-app, .welcome-phone) :is([data-go], .sb-header-brand, ${CONTROLS})`;
+
+/** The parts of the drawn apps a press at this point could reach. What lies over them is not asked here, so this costs
+ *  next to nothing. */
+export function pressableAt(stage: HTMLElement, x: number, y: number): Element[] {
+  return [...stage.querySelectorAll(PRESSABLE)].filter((node) => {
+    const { left, right, top, bottom } = node.getBoundingClientRect();
+    return x >= left && x < right && y >= top && y < bottom;
+  });
+}
+
+/** What a press on the drawn apps does at a point of the window: it opens something, or it takes an account.
+ *  Restyles both apps, so it is not for every step of the mouse. */
 export function drawnActionAt(stage: HTMLElement, x: number, y: number): Target | "account" | null {
   // The apps are inert, and an inert part is not there for the pointer. It is let in for the length of the question.
   const inert = stage.querySelectorAll("[inert]");

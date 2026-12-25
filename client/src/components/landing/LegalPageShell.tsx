@@ -7,18 +7,22 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
+import { usePageTitle } from "../../hooks/usePageTitle";
 import { changeLanguage, type Language } from "../../i18n";
+import { publicTitle } from "../../utils/pageTitle";
 import "../../styles/landing.css";
 
 type LegalPageShellProps = {
   /** i18n namespace providing footerCopy */
   ns: "privacy" | "terms";
+  title: string;
   children: ReactNode;
 };
 
-function LegalPageShell({ ns, children }: LegalPageShellProps) {
+function LegalPageShell({ ns, title, children }: LegalPageShellProps) {
   const { t, i18n } = useTranslation(ns);
   const navigate = useNavigate();
+  usePageTitle(publicTitle(title));
   const currentLang: Language = i18n.language?.startsWith("tr") ? "tr" : "en";
 
   return (

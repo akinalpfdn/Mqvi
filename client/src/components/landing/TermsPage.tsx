@@ -7,7 +7,7 @@ function TermsPage() {
   const { t } = useTranslation("terms");
 
   return (
-    <LegalPageShell ns="terms">
+    <LegalPageShell ns="terms" title={t("title")}>
       <h1>{t("title")}</h1>
       <p className="privacy-updated">{t("lastUpdated")}</p>
 

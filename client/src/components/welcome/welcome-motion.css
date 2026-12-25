@@ -33,3 +33,9 @@
 .welcome [data-fresh="room-out"] { opacity: calc((1 - var(--p)) * 2); transform: scale(calc(1 - .78 * var(--p))); }
 .welcome [data-fresh="under-room"] { opacity: calc(1 - var(--p) * 2); }
 .welcome [data-fresh="under-room-out"] { opacity: calc(var(--p) * 2 - 1); }
+
+/* While the theme changes (useStoryTheme.ts) only what is large enough to see it fades. The rest takes its new colour at once. */
+.welcome-recolouring :is(.msg-body, .theme-card, .settings-btn, .welcome-button),
+.welcome-recolouring .msg-body::after {
+  transition: background-color .35s ease, border-color .35s ease;
+}

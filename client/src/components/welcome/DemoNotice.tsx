@@ -2,13 +2,23 @@ import { useEffect, useRef, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { useChats } from "./chatsContext";
-import { drawnActionAt } from "./drawnAction";
+import { drawnActionAt, pressableAt } from "./drawnAction";
+
+/** `picture` is the story's current one. */
+type Props = { stage: RefObject<HTMLElement | null>; picture: number };
 
 /** The answer to a click on the drawn apps. What the story tells opens; what takes an account is a sign-up away. */
-export default function DemoNotice({ stage }: { stage: RefObject<HTMLElement | null> }) {
+export default function DemoNotice({ stage, picture }: Props) {
   const { t } = useTranslation("welcome");
   const dialog = useRef<HTMLDialogElement>(null);
-  const go = useChats()?.go;
+  const chats = useChats();
+  const go = chats?.go;
+  const view = chats?.view;
+  /** What the mouse was over when the drawn apps were last asked. */
+  const asked = useRef<Element[]>([]);
+
+  // Something else may lie under a resting mouse now.
+  useEffect(() => { asked.current = []; }, [picture, view]);
 
   useEffect(() => {
     const node = stage.current;
@@ -28,7 +38,11 @@ export default function DemoNotice({ stage }: { stage: RefObject<HTMLElement | n
       if (request || pointerType !== "mouse") return;
       request = requestAnimationFrame(() => {
         request = 0;
-        node.toggleAttribute("data-pointing", !!drawnActionAt(node, clientX, clientY));
+        const under = pressableAt(node, clientX, clientY);
+        const isSame = under.length === asked.current.length && under.every((part, index) => part === asked.current[index]);
+        if (under.length && isSame) return;
+        asked.current = under;
+        node.toggleAttribute("data-pointing", under.length > 0 && !!drawnActionAt(node, clientX, clientY));
       });
     };
     node.addEventListener("click", click);

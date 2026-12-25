@@ -8,6 +8,7 @@ import trPrivacy from "../i18n/locales/tr/privacy.json";
 import trTerms from "../i18n/locales/tr/terms.json";
 import trWelcome from "../i18n/locales/tr/welcome.json";
 import { INFO, REPO_URL, TOLD_IDS, type InfoWords } from "../components/welcome/infoChats";
+import { publicTitle } from "../utils/pageTitle";
 import { APP_STORE_URL, PLAY_STORE_URL } from "../utils/storeLinks";
 
 /** Written into every build: a self-hosted server shows the same page, and this is where it belongs. */
@@ -87,7 +88,7 @@ function legalPage(name: keyof typeof LEGAL, lang: Lang): Page {
   const own = entries.slice(0, entries.findIndex(([key]) => key === "footerCopy"));
   const [, intro] = own.find(([key]) => key.endsWith("Desc"))!;
   return {
-    title: `${LEGAL[name][lang].title} | Mqvi`,
+    title: publicTitle(LEGAL[name][lang].title),
     description: intro,
     url: `${SITE}/${name}`,
     head: "",

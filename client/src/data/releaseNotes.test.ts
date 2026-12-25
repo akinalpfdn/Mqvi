@@ -16,6 +16,12 @@ describe("parseRelease", () => {
 });
 
 it("should list the releases newest first", () => {
-  expect(releaseNotes.length).toBeGreaterThan(10);
+  const versions = releaseNotes.map(({ version }) => version);
+  const newestFirst = [...versions].sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+  expect(versions.length).toBeGreaterThan(10);
+  expect(versions).toEqual(newestFirst);
+});
+
+it("should find something to read in every release", () => {
   expect(releaseNotes.every(({ sections }) => sections.some(({ items }) => items.length))).toBe(true);
 });

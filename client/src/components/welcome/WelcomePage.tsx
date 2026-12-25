@@ -16,7 +16,7 @@ import { OPENING } from "./story";
 import Transcript from "./Transcript";
 import { useAutoplay } from "./useAutoplay";
 import { useEntrances } from "./useEntrances";
-import { usePageTitle } from "./usePageTitle";
+import { usePageTitle } from "../../hooks/usePageTitle";
 import { useStory } from "./useStory";
 import { useStoryTheme } from "./useStoryTheme";
 import WelcomeBar from "./WelcomeBar";
@@ -32,7 +32,7 @@ import "./welcome-info.css";
 
 export default function WelcomePage() {
   const { t, i18n } = useTranslation("welcome");
-  usePageTitle();
+  usePageTitle(t("seo.title"));
   const page = useRef<HTMLElement>(null);
   const section = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -56,7 +56,7 @@ export default function WelcomePage() {
               <PhoneApp story={story} />
             </div>
             <Hand stage={stage} story={story} />
-            <DemoNotice stage={stage} />
+            <DemoNotice stage={stage} picture={story.index} />
             <p className="welcome-scroll" data-shown={story.index === OPENING}><Glyph name="down" size={18} />{t("scroll")}</p>
           </div>
         </section>

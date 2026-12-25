@@ -12,12 +12,12 @@ import { useEffect, useRef } from "react";
 import { useReadStateStore } from "../stores/readStateStore";
 import { useDMStore } from "../stores/dmStore";
 import { useServerStore } from "../stores/serverStore";
+import { BASE_TITLE } from "../utils/pageTitle";
 
 const BADGE_COLOR = "#ED4245";
 const BADGE_TEXT_COLOR = "#FFFFFF";
 const OVERLAY_ICON_SIZE = 16;
 const FAVICON_SIZE = 32;
-const BASE_TITLE = "mqvi";
 
 // ─── Electron Overlay Badge ───
 
