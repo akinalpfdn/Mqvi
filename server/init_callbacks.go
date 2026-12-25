@@ -271,54 +271,44 @@ func registerHubCallbacks(
 	// Only from someone who can post in the channel; to its online readers (ViewChannel +
 	// ReadMessages), not the typist.
 
-	hub.OnChannelTyping(func(senderUserID, senderUsername, channelID string) {
-		recipients, err := channelTyping.TypingRecipients(context.Background(), senderUserID, channelID)
+	hub.OnChannelTyping(func(user ws.TypingUser, channelID string) {
+		recipients, err := channelTyping.TypingRecipients(context.Background(), user.UserID, channelID)
 		if err != nil {
 			return
 		}
 
 		hub.BroadcastToUsers(recipients, ws.Event{
-			Op: ws.OpTypingStart,
-			Data: ws.TypingStartData{
-				UserID:    senderUserID,
-				Username:  senderUsername,
-				ChannelID: channelID,
-			},
+			Op:   ws.OpTypingStart,
+			Data: ws.TypingStartData{TypingUser: user, ChannelID: channelID},
 		})
 	})
 
 	// Never route a voice chat keystroke to the server's text channel readers.
-	hub.OnVoiceTyping(func(senderID, username, channelID string) {
+	hub.OnVoiceTyping(func(user ws.TypingUser, channelID string) {
 		var recipients []string
 		present := false
 		for _, participant := range voiceService.GetChannelParticipants(channelID) {
-			if participant.UserID == senderID {
+			if participant.UserID == user.UserID {
 				present = true
 				continue
 			}
 			recipients = append(recipients, participant.UserID)
 		}
 		if present && len(recipients) > 0 {
-			hub.BroadcastToUsers(recipients, ws.Event{Op: ws.OpTypingStart, Data: ws.TypingStartData{
-				UserID: senderID, Username: username, ChannelID: channelID,
-			}})
+			hub.BroadcastToUsers(recipients, ws.Event{Op: ws.OpTypingStart, Data: ws.TypingStartData{TypingUser: user, ChannelID: channelID}})
 		}
 	})
 
 	// ─── DM Typing Callback ───
 
-	hub.OnDMTyping(func(senderUserID, senderUsername, dmChannelID string) {
-		otherUserID, err := dmTyping.TypingRecipient(context.Background(), senderUserID, dmChannelID)
+	hub.OnDMTyping(func(user ws.TypingUser, dmChannelID string) {
+		otherUserID, err := dmTyping.TypingRecipient(context.Background(), user.UserID, dmChannelID)
 		if err != nil {
 			return
 		}
 		hub.BroadcastToUser(otherUserID, ws.Event{
-			Op: ws.OpDMTypingStart,
-			Data: ws.DMTypingStartData{
-				UserID:      senderUserID,
-				Username:    senderUsername,
-				DMChannelID: dmChannelID,
-			},
+			Op:   ws.OpDMTypingStart,
+			Data: ws.DMTypingStartData{TypingUser: user, DMChannelID: dmChannelID},
 		})
 	})
 }

@@ -7,6 +7,7 @@ import { buildAttachmentPreview } from "../utils/attachmentPreview";
 import { mapWithConcurrency } from "../utils/concurrency";
 import { PREVIEW_CONCURRENCY } from "../utils/constants";
 import type { DMChannelWithUser, DMMessage, MessageReference } from "../types";
+import type { TypingUser } from "./shared/messageUtils";
 import { withoutPreviewBody } from "./shared/dmPreview";
 import { sortChannelsByActivity } from "./shared/dmSort";
 import { getOpenConversations, useUIStore } from "./uiStore";
@@ -51,7 +52,7 @@ let listRead: AbortController | undefined;
 
 const EMPTY_CHANNELS: DMChannelWithUser[] = [];
 const EMPTY_MESSAGES: DMMessage[] = [];
-const EMPTY_STRINGS: string[] = [];
+const EMPTY_TYPING: TypingUser[] = [];
 
 type DMCoreState = {
   channels: DMChannelWithUser[];
@@ -76,7 +77,7 @@ type DMCoreState = {
   replyingTo: DMMessage | null;
   scrollToMessageId: string | null;
 
-  typingUsers: Record<string, string[]>;
+  typingUsers: Record<string, TypingUser[]>;
 
   fetchChannels: (source?: "ready") => Promise<void>;
   selectDM: (channelId: string | null) => void;
@@ -114,7 +115,7 @@ type DMCoreState = {
   toggleE2EE: (channelId: string, enabled: boolean) => Promise<boolean>;
 
   getMessagesForChannel: (channelId: string) => DMMessage[];
-  getTypingUsers: (channelId: string) => string[];
+  getTypingUsers: (channelId: string) => TypingUser[];
   invalidateFetchCache: () => void;
   /** Same as messageStore.hydrateConversation. */
   hydrateConversation: (channelId: string, messages: DMMessage[], hasMore: boolean, position?: number) => void;
@@ -557,7 +558,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   },
 
   getTypingUsers: (channelId) => {
-    return get().typingUsers[channelId] ?? EMPTY_STRINGS;
+    return get().typingUsers[channelId] ?? EMPTY_TYPING;
   },
 
   invalidateFetchCache: () => {

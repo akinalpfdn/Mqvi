@@ -40,6 +40,25 @@ func (x *groupFixture) post(chat *services.GroupChat, user, nonce, body, reply s
 	return msg
 }
 
+// The list shows the last message on one line and holds no roster: the names of those it mentions come with it.
+func TestGroupDMIndexNamesThoseTheLastMessageMentions(t *testing.T) {
+	x := newGroupFixture(t)
+	x.create()
+	x.exec(`UPDATE users SET display_name='Deniz' WHERE id='b'`)
+	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, groupGate{}, nil, 0, nil)
+	if x.post(chat, "a", "nonce-0001", "hello all", ""); len(x.index("c")[0].LastMessage.Mentions) != 0 {
+		t.Fatal("named someone the message does not mention")
+	}
+
+	// d is in no group: its name stays unknown here, as in the open chat.
+	x.post(chat, "a", "nonce-0002", "<@b> and <@d> look", "")
+
+	named := x.index("c")[0].LastMessage.Mentions
+	if len(named) != 1 || named[0].ID != "b" || named[0].DisplayName == nil || *named[0].DisplayName != "Deniz" || named[0].Username == "" {
+		t.Fatalf("mentions %+v", named)
+	}
+}
+
 func TestGroupDMHistoryReceiptsAndRejoin(t *testing.T) {
 	x := newGroupFixture(t)
 	x.create()

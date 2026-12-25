@@ -3,7 +3,7 @@ import { snapshots } from "../shared/snapshots";
 import type { StateCreator } from "zustand";
 import type { ChangePosition, DMChannelWithUser, DMDeliveryMark, DMMessage, DMPreview, ReactionGroup } from "../../types";
 import { useUIStore } from "../uiStore";
-import { createTypingHandler } from "../shared/messageUtils";
+import { createTypingHandler, type TypingUser } from "../shared/messageUtils";
 import { patchedAuthor, pinned, removed } from "../shared/rowChanges";
 import { previewOf, resolvePreview } from "../shared/dmPreview";
 import { sortChannelsByActivity } from "../shared/dmSort";
@@ -28,7 +28,7 @@ export type DMWsSlice = {
   /** Rows a read just brought up to date: the preview follows them, unless it names a message they do not have yet. */
   followRows: (channelId: string, rows: DMMessage[], deleted: string[]) => void;
   handleDMReactionUpdate: (data: { dm_message_id: string; dm_channel_id: string; reactions: ReactionGroup[] } & ChangePosition) => void;
-  handleDMTypingStart: (channelId: string, username: string) => void;
+  handleDMTypingStart: (channelId: string, user: TypingUser) => void;
   handleDMMessagePin: (data: { dm_channel_id: string; message: DMMessage } & ChangePosition) => void;
   handleDMMessageUnpin: (data: { dm_channel_id: string; message_id: string } & ChangePosition) => void;
   handleDMSettingsUpdate: (data: { dm_channel_id: string; action: string }) => void;
@@ -131,7 +131,7 @@ export const createDMWsSlice: StateCreator<
       const typingUsers = { ...state.typingUsers };
       if (typingUsers[message.dm_channel_id]) {
         typingUsers[message.dm_channel_id] = typingUsers[message.dm_channel_id].filter(
-          (u) => u !== message.author?.username
+          (u) => u.id !== message.user_id
         );
       }
 

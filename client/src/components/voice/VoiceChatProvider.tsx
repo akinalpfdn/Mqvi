@@ -9,10 +9,11 @@ import { useMemberStore } from "../../stores/memberStore";
 import { useMessageStore } from "../../stores/messageStore";
 import { useToastStore } from "../../stores/toastStore";
 import type { MemberWithRoles, VoiceMessage } from "../../types";
+import type { TypingUser } from "../../stores/shared/messageUtils";
 
 const EMPTY_VOICE: VoiceMessage[] = [];
 const EMPTY_MEMBERS: MemberWithRoles[] = [];
-const EMPTY_TYPING: string[] = [];
+const EMPTY_TYPING: TypingUser[] = [];
 
 type Props = { channelId: string; channelName: string; children: ReactNode };
 

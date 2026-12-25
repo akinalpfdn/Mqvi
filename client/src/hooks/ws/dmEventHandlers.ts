@@ -17,6 +17,7 @@ import { reportDMDelivered } from "../../stores/shared/dmDeliveryReports";
 import * as keyStorage from "../../crypto/keyStorage";
 import { playNotificationSound } from "../../utils/sounds";
 import type { WSMessage, ChangePosition, DMChannelWithUser, DMMessage, ReactionGroup, DMDeliveryMark } from "../../types";
+import { typingUserOf, type TypingEvent } from "../../stores/shared/messageUtils";
 
 // History may already have consumed this envelope while the event waited.
 // Recheck the stored revision under the same lock before using the ratchet.
@@ -162,9 +163,9 @@ function applyDMEvent(msg: WSMessage): boolean {
     }
 
     case "dm_typing_start": {
-      const data = msg.d as { user_id: string; username: string; dm_channel_id: string };
+      const data = msg.d as TypingEvent & { dm_channel_id: string };
       if (useBlockStore.getState().isBlocked(data.user_id)) return true;
-      useDMStore.getState().handleDMTypingStart(data.dm_channel_id, data.username);
+      useDMStore.getState().handleDMTypingStart(data.dm_channel_id, typingUserOf(data));
       return true;
     }
 

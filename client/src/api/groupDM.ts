@@ -1,9 +1,11 @@
+import type { MentionMember } from "../utils/mentions";
 import { apiClient } from "./client";
 
 export type GroupProfile = { username: string; display_name: string | null; avatar_url: string | null; deleted_at?: string };
 export type GroupDMEntry = { id: string; name: string } & (
   | { membership_id: string; revision: number; avatar_url?: string | null; created_at?: string; muted?: boolean; unread?: number;
-      last_message?: { author_name?: string; seq: number; user_id: string; kind: string; content: string; created_at: string } }
+      last_message?: { author_name?: string; seq: number; user_id: string; kind: string; content: string; created_at: string;
+        mentions?: MentionMember[] } }
   | { invitation_id: string; invited_by: string }
 );
 

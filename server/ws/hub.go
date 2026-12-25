@@ -199,13 +199,13 @@ type P2PCallAdoptCallback func(userID, sessionID, instanceID, deviceID string, d
 
 // ChannelTypingCallback — typing indicator in a server channel.
 // Wired in main.go: only from someone who can post in the channel, to its online readers.
-type ChannelTypingCallback func(senderUserID, senderUsername, channelID string)
+type ChannelTypingCallback func(user TypingUser, channelID string)
 
 // ─── DM Callback Types ───
 
 // DMTypingCallback — typing indicator in a DM channel.
 // Wired in main.go: looks up DM channel member, broadcasts to the other user.
-type DMTypingCallback func(senderUserID, senderUsername, dmChannelID string)
+type DMTypingCallback func(user TypingUser, dmChannelID string)
 
 // cachedUserInfo holds user info cached at WS connect time.
 // Avoids DB lookups for typing/voice broadcasts.
@@ -1020,10 +1020,9 @@ func (h *Hub) SetUserInfo(userID, username, displayName, avatarURL string) {
 	}
 }
 
-func (h *Hub) getUserUsername(userID string) string {
-	h.userMu.RLock()
-	defer h.userMu.RUnlock()
-	return h.userInfos[userID].Username
+func (h *Hub) typingUser(userID string) TypingUser {
+	info := h.getUserInfo(userID)
+	return TypingUser{UserID: userID, Username: info.Username, DisplayName: info.DisplayName}
 }
 
 func (h *Hub) getUserInfo(userID string) cachedUserInfo {

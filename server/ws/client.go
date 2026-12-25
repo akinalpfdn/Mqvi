@@ -368,8 +368,7 @@ func (c *Client) handleTyping(event Event) {
 		callback = c.hub.onVoiceTyping
 	}
 	if callback != nil {
-		username := c.hub.getUserUsername(c.userID)
-		callback(c.userID, username, typing.ChannelID)
+		callback(c.hub.typingUser(c.userID), typing.ChannelID)
 	}
 }
 
@@ -393,8 +392,7 @@ func (c *Client) handleDMTyping(event Event) {
 	}
 
 	if c.hub.onDMTyping != nil {
-		username := c.hub.getUserUsername(c.userID)
-		c.hub.onDMTyping(c.userID, username, data.DMChannelID)
+		c.hub.onDMTyping(c.hub.typingUser(c.userID), data.DMChannelID)
 	}
 }
 

@@ -2,8 +2,10 @@
 
 import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import type { ChatMessage } from "../../hooks/useChatContext";
+import { useChatContext, type ChatMessage } from "../../hooks/useChatContext";
+import { useRolesForServer } from "../../stores/roleStore";
 import { authorDisplayName } from "../../utils/deletedUser";
+import { mentionsToText } from "../../utils/mentions";
 
 type ReplyBarProps = {
   message: ChatMessage;
@@ -12,6 +14,8 @@ type ReplyBarProps = {
 
 function ReplyBar({ message, onCancel }: ReplyBarProps) {
   const { t } = useTranslation("chat");
+  const { members, serverId } = useChatContext();
+  const roles = useRolesForServer(serverId);
 
   const bar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -34,7 +38,7 @@ function ReplyBar({ message, onCancel }: ReplyBarProps) {
   const authorName = authorDisplayName(message.author, t("unknownUser"));
 
   /** Content preview — shows "noContent" for file-only messages */
-  const previewText = message.content ?? t("noContent");
+  const previewText = message.content == null ? t("noContent") : mentionsToText(message.content, members, roles);
 
   return (
     <div ref={bar} className="reply-bar">

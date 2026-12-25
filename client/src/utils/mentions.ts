@@ -13,7 +13,7 @@
  * message it previews must not disagree about who was mentioned.
  */
 
-type MentionMember = { id: string; username: string; display_name: string | null };
+export type MentionMember = { id: string; username: string; display_name: string | null };
 type MentionRole = { id: string; name: string };
 
 /** Same token shapes renderContent parses. Legacy bare `@name` needs no resolution — it is already

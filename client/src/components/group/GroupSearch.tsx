@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { groupHistory, type GroupMessage, type GroupTarget } from "../../api/groupChat";
+import { useChatContext } from "../../hooks/useChatContext";
 import { useBlockStore } from "../../stores/blockStore";
 import { authorDisplayName } from "../../utils/deletedUser";
+import { mentionsToText } from "../../utils/mentions";
 import FriendAvatar from "../shared/FriendAvatar";
 import GroupDialog from "./GroupDialog";
 import { groupUser } from "./groupMessages";
@@ -11,6 +13,7 @@ export default function GroupSearch({ entry, initial, pins, close, jump }: {
   entry: GroupTarget; initial: string; pins: boolean; close: () => void; jump: (id: string) => void;
 }) {
   const { t } = useTranslation("dm");
+  const { members } = useChatContext();
   const [query, setQuery] = useState(initial);
   const [before, setBefore] = useState<number>();
   const [rows, setRows] = useState<GroupMessage[]>([]);
@@ -47,7 +50,7 @@ export default function GroupSearch({ entry, initial, pins, close, jump }: {
         <FriendAvatar user={groupUser(m.user_id, m.author)} label={label} size={36} showStatus />
         <button className="group-result" onClick={() => { jump(m.id); close(); }}>
           <strong dir="auto">{label}</strong>
-          <small dir="auto">{!known || blocked.includes(m.user_id) ? t("chat:blockedMessageReply") : m.content || t("previewFile")}</small>
+          <small dir="auto">{!known || blocked.includes(m.user_id) ? t("chat:blockedMessageReply") : mentionsToText(m.content, members, []) || t("previewFile")}</small>
         </button>
       </div>;
     })}

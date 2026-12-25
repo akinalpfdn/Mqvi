@@ -37,6 +37,7 @@ import {
   encryptFilesForE2EE,
   encryptedEditPayload, plaintextEditLosesFiles,
   createTypingHandler,
+  type TypingUser,
 } from "./shared/messageUtils";
 
 type MessageState = {
@@ -54,7 +55,7 @@ type MessageState = {
   /** The newest live messages of channels whose history is not held. Not a history: there may be gaps. */
   arrivedByChannel: Record<string, Message[]>;
   /** channelId -> username[] */
-  typingUsers: Record<string, string[]>;
+  typingUsers: Record<string, TypingUser[]>;
 
   // ─── Reply State ───
   replyingTo: Message | null;
@@ -98,7 +99,7 @@ type MessageState = {
   handleMessageCreate: (message: Message) => void;
   handleMessageUpdate: (message: Message) => void;
   handleMessageDelete: (data: { id: string; channel_id: string } & ChangePosition) => void;
-  handleTypingStart: (channelId: string, username: string) => void;
+  handleTypingStart: (channelId: string, user: TypingUser) => void;
   handleReactionUpdate: (data: { message_id: string; channel_id: string; reactions: ReactionGroup[] } & ChangePosition) => void;
   /** Update author info across all cached messages (display_name, avatar change). */
   handleAuthorUpdate: (userId: string, patch: { display_name?: string | null; avatar_url?: string | null }) => void;
@@ -362,10 +363,10 @@ export const useMessageStore = create<MessageState>((set, get) => ({
   // ─── WebSocket Event Handlers ───
 
   handleMessageCreate: (message) => {
-    const { channel_id: channelId, author } = message;
+    const { channel_id: channelId, user_id: userId } = message;
     if (get().typingUsers[channelId]) {
       set((state) => ({
-        typingUsers: { ...state.typingUsers, [channelId]: state.typingUsers[channelId].filter((u) => u !== author?.username) },
+        typingUsers: { ...state.typingUsers, [channelId]: state.typingUsers[channelId].filter((u) => u.id !== userId) },
       }));
     }
     channelSync.created(channelId, message);

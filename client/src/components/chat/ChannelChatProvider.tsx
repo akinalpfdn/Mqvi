@@ -14,8 +14,9 @@ import { useChannelPermissions } from "../../hooks/useChannelPermissions";
 import { hasPermission, Permissions } from "../../utils/permissions";
 import { noteConversationOpened } from "../../cache/conversationCache";
 import type { Message, MemberWithRoles } from "../../types";
+import type { TypingUser } from "../../stores/shared/messageUtils";
 
-const EMPTY_STRINGS: string[] = [];
+const EMPTY_TYPING: TypingUser[] = [];
 const EMPTY_MEMBERS: MemberWithRoles[] = [];
 
 type ChannelChatProviderProps = {
@@ -48,7 +49,7 @@ function ChannelChatProvider({
   const replyingTo = phoneReply ? phoneReply.reply : desktopReply;
   const scrollToMessageId = useMessageStore((s) => s.scrollToMessageId);
   const typingUsers = useMessageStore((s) =>
-    channelId ? s.typingUsers[channelId] ?? EMPTY_STRINGS : EMPTY_STRINGS
+    channelId ? s.typingUsers[channelId] ?? EMPTY_TYPING : EMPTY_TYPING
   );
 
   const storeSetReplyingTo = useMessageStore((s) => s.setReplyingTo);

@@ -5,6 +5,7 @@ import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useUIStore } from "../../stores/uiStore";
+import { mentionsToText } from "../../utils/mentions";
 import { prepareTabFlight } from "../layout/useTabFlight";
 import GroupPhoto from "./GroupPhoto";
 
@@ -35,7 +36,7 @@ export default function GroupRow({ entry, time, tabbed }: { entry: JoinedGroup; 
   );
   const name = last?.author_name || t("groupMember");
   const preview = !last ? t("noMessages") : !known ? t("previewMessage") : hidden ? t("chat:blockedMessageReply")
-    : last.kind === "message" ? [name, last.content.replace(/\s+/g, " ").trim() || t("previewFile")].join(" · ")
+    : last.kind === "message" ? [name, mentionsToText(last.content, last.mentions ?? [], []).replace(/\s+/g, " ").trim() || t("previewFile")].join(" · ")
     : last.kind === "joined" ? t("groupJoined", { name }) : last.kind === "left" ? t("groupLeft", { name }) : t("groupRemoved", { name });
   return <button className="inbox-row group-row" data-unread={important} onClick={() => open(entry)}>
     <GroupPhoto url={entry.avatar_url} />
