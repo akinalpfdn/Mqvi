@@ -3,7 +3,7 @@
  * Explains Windows SmartScreen warning with annotated screenshots.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 type Props = {
@@ -19,6 +19,17 @@ const PAGES = [
 function SmartScreenGuide({ onClose, downloadUrl }: Props) {
   const { t } = useTranslation("landing");
   const [page, setPage] = useState(0);
+
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onClose();
+    };
+    // Captured, so it is answered before what lies under the guide hears it.
+    window.addEventListener("keydown", press, true);
+    return () => window.removeEventListener("keydown", press, true);
+  }, [onClose]);
 
   const current = PAGES[page];
   const isLast = page === PAGES.length - 1;

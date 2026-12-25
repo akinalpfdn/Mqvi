@@ -46,3 +46,34 @@ func TestPublicPages_ShouldAnswerInTheReadersLanguage(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicPages_ShouldRedirectATrailingSlashToThePageItself(t *testing.T) {
+	pages := loadPublicPages(fstest.MapFS{})
+
+	tests := []struct {
+		name, target, want string
+	}{
+		{"turkish address", "/tr/", "/tr"},
+		{"legal page with a query", "/privacy/?ref=mail", "/privacy?ref=mail"},
+		{"start page", "/", ""},
+		{"two slashes", "//", ""},
+		{"address of another site", "//example.com/", ""},
+		{"screen of the app", "/channels/", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.URL.Path, req.URL.RawQuery, _ = strings.Cut(tc.target, "?")
+			rec := httptest.NewRecorder()
+			if served := pages.serve(rec, req); served != (tc.want != "") {
+				t.Fatalf("served = %v, want %v", served, tc.want != "")
+			}
+			if got := rec.Header().Get("Location"); got != tc.want {
+				t.Fatalf("Location = %q, want %q", got, tc.want)
+			}
+			if tc.want != "" && rec.Code != http.StatusMovedPermanently {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusMovedPermanently)
+			}
+		})
+	}
+}

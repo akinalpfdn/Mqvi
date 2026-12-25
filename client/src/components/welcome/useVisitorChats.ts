@@ -36,7 +36,10 @@ export function useVisitorChats(plan: StoryPlan, { frame, index, skip }: Scrolle
   useEffect(() => {
     if (!view) return;
     const close = () => setView(null);
-    const press = (event: KeyboardEvent) => event.key === "Escape" && close();
+    const press = (event: KeyboardEvent) => {
+      // What is open over the conversation takes the key for itself.
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) close();
+    };
     window.addEventListener("keydown", press);
     // The list is a stop on the way: scrolling goes on with the story. A conversation keeps the page still.
     if (view === "list") window.addEventListener("scroll", close, { passive: true });

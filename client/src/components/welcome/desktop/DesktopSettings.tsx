@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import AppVersion from "../../shared/AppVersion";
 import Avatar from "../../shared/Avatar";
 import Appearance from "../Appearance";
 import type { Motion } from "../useEntrances";
@@ -28,7 +29,7 @@ export default function DesktopSettings({ story, motion }: Props) {
         ))}
         <div className="settings-nav-divider settings-nav-divider-push" />
         <button type="button" className="settings-nav-item settings-nav-logout">{t("logOut")}</button>
-        <p className="settings-nav-version">mqvi v3.0.0</p>
+        <AppVersion />
       </nav>
       <div className="settings-panel">
         <button type="button" className="settings-close" data-spot="close-settings">✕</button>

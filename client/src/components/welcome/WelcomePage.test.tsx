@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import en from "../../i18n/locales/en/welcome.json";
 import { INFO_IDS } from "./infoChats";
@@ -9,6 +9,7 @@ import { phoneStory } from "./phoneStory";
 import { OPENING, type Frame, type StoryPlan } from "./story";
 import { sceneAt, settledAt, type Scene } from "./scenes";
 import type { ScrolledStory } from "./useStory";
+import LanguageButton from "./LanguageButton";
 import WelcomeMobilePage from "./WelcomeMobilePage";
 import WelcomePage from "./WelcomePage";
 
@@ -225,6 +226,57 @@ describe("the back button of the phone", () => {
     expect(stage).toHaveAttribute("data-view", "why");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(stage).not.toHaveAttribute("data-view");
+  });
+});
+
+describe("Escape over an open conversation", () => {
+  const openFeatures = () => {
+    story = at(desktopStory, LIST_AT);
+    const { container } = render(page(WelcomePage));
+    const stage = container.querySelector(".welcome-stage")!;
+    clickOn(stage, container.querySelector('.welcome-app [data-go="features"]')!);
+    return { container, stage };
+  };
+
+  it("should leave the conversation open under the invitation to sign up", () => {
+    const { container, stage } = openFeatures();
+    clickOn(stage, container.querySelector(".welcome-app .composer-attach, .welcome-app .sidebar-add-action")!);
+    expect(container.querySelector("dialog")!.open).toBe(true);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(stage).toHaveAttribute("data-view", "features");
+  });
+
+  it("should close the download guide first, then the conversation", () => {
+    const browser = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    const { container, stage } = openFeatures();
+    browser.mockRestore();
+    fireEvent.click(container.querySelector(".welcome-app button.welcome-info-action")!);
+    expect(screen.getByRole("dialog")).toHaveClass("ss-modal");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(stage).toHaveAttribute("data-view", "features");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(stage).not.toHaveAttribute("data-view");
+  });
+});
+
+describe("the language button", () => {
+  const Address = () => <output>{useLocation().pathname}</output>;
+  afterEach(async () => { await act(() => i18n.changeLanguage("en")); });
+
+  it.each(["/tr", "/tr/"])("should leave %s when the visitor chooses English there", async (address) => {
+    await act(() => i18n.changeLanguage("tr"));
+    render(<MemoryRouter initialEntries={[address]}><LanguageButton /><Address /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button"));
+    expect(screen.getByRole("status")).toHaveTextContent(/^\/$/);
+    expect(i18n.language).toBe("en");
+  });
+
+  it("should stay at any other address", () => {
+    render(<MemoryRouter initialEntries={["/"]}><LanguageButton /><Address /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button"));
+    expect(screen.getByRole("status")).toHaveTextContent(/^\/$/);
+    expect(i18n.language).toBe("tr");
   });
 });
 

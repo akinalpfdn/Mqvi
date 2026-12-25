@@ -331,8 +331,6 @@ func initRoutes(
 	// LiveKit Webhook — no auth middleware, verified via HMAC signature
 	mux.HandleFunc("POST /api/livekit/webhook", h.LiveKitWebhook.HandleWebhook)
 
-	// Stats — public
-	mux.HandleFunc("GET /api/stats", h.Stats.GetPublicStats)
 	mux.HandleFunc("GET /api/client-policy", h.ClientPolicy.Get)
 	// Optional auth: a signed-in client's reports carry its user; signed-out ones are still taken.
 	mux.Handle("POST /api/client-errors", authMw.Optional(http.HandlerFunc(h.ClientError.Report)))

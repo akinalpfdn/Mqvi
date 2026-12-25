@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"golang.org/x/text/language"
 )
@@ -55,7 +57,7 @@ func webPaths(html []byte) []byte {
 func (p publicPages) serve(w http.ResponseWriter, r *http.Request) bool {
 	page, ok := publicRoutes[r.URL.Path]
 	if !ok {
-		return false
+		return redirectToPublicRoute(w, r)
 	}
 	lang := language.Turkish
 	if r.URL.Path != "/tr" {
@@ -69,6 +71,18 @@ func (p publicPages) serve(w http.ResponseWriter, r *http.Request) bool {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write(body)
+	return true
+}
+
+// redirectToPublicRoute sends an address with a slash too many to the page itself.
+func redirectToPublicRoute(w http.ResponseWriter, r *http.Request) bool {
+	path := strings.TrimSuffix(r.URL.Path, "/")
+	// "//" would become the start page's own "/".
+	if _, ok := publicRoutes[path]; !ok || path == "/" {
+		return false
+	}
+	target := url.URL{Path: path, RawQuery: r.URL.RawQuery}
+	http.Redirect(w, r, target.String(), http.StatusMovedPermanently)
 	return true
 }
 

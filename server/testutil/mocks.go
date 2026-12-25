@@ -26,7 +26,6 @@ type MockUserRepo struct {
 	ResetPasswordWithTokenFn   func(ctx context.Context, userID, resetTokenID, newPasswordHash string) (int, error)
 	UpdateEmailFn              func(ctx context.Context, userID string, email *string) error
 	GetByEmailFn               func(ctx context.Context, email string) (*models.User, error)
-	CountFn                    func(ctx context.Context) (int, error)
 	DeleteFn                   func(ctx context.Context, id string) error
 	ListAdminUsersPagedFn      func(ctx context.Context, params models.AdminListPageParams, defaultQuotaBytes int64, activeVoiceUserIDs []string) (models.AdminUserListPage, error)
 	UpdateLastVoiceActivityFn  func(ctx context.Context, userID string) error
@@ -109,12 +108,6 @@ func (m *MockUserRepo) GetByEmail(ctx context.Context, email string) (*models.Us
 		return m.GetByEmailFn(ctx, email)
 	}
 	return nil, nil
-}
-func (m *MockUserRepo) Count(ctx context.Context) (int, error) {
-	if m.CountFn != nil {
-		return m.CountFn(ctx)
-	}
-	return 0, nil
 }
 func (m *MockUserRepo) Delete(ctx context.Context, id string) error {
 	if m.DeleteFn != nil {

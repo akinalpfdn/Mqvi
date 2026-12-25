@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useSettingsStore } from "../../stores/settingsStore";
 import ConnectionsModal from "./ConnectionsModal";
+import AppVersion from "../shared/AppVersion";
 import { useAuthStore } from "../../stores/authStore";
 import { useE2EEStore } from "../../stores/e2eeStore";
 import { useActiveMembers } from "../../stores/memberStore";
@@ -219,9 +220,7 @@ function SettingsNav({ account, drawerOpen = false, onNavigate, standalone = fal
       </button>
 
       {/* App Version — desktop only */}
-      {!isMobile && (
-        <p className="settings-nav-version">mqvi v3.0.0</p>
-      )}
+      {!isMobile && <AppVersion />}
     </nav>
     <ConnectionsModal isOpen={showConnections} onClose={() => setShowConnections(false)} />
     </>

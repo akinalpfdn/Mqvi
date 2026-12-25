@@ -68,9 +68,16 @@ export function resolveLanguage(raw?: string | null): Language {
   return base in SUPPORTED_LANGUAGES ? (base as Language) : DEFAULT_LANGUAGE;
 }
 
-/** The public page's Turkish address. A language the visitor has chosen before stays. */
+/** The public page's own address in Turkish. The router takes it with a slash at the end too. */
+export const isTurkishAddress = (pathname: string) => /^\/tr\/?$/i.test(pathname);
+
 const languageDetector = new LanguageDetector();
-languageDetector.addDetector({ name: "address", lookup: () => (window.location.pathname === "/tr" ? "tr" : undefined) });
+languageDetector.addDetector({ name: "address", lookup: () => (isTurkishAddress(window.location.pathname) ? "tr" : undefined) });
+
+// The server sends the page in the browser's language. Uppercase letters and screen readers go by this one.
+i18n.on("languageChanged", (language) => {
+  document.documentElement.lang = resolveLanguage(language);
+});
 
 i18n
   .use(languageDetector)
@@ -131,9 +138,11 @@ i18n
     },
 
     detection: {
-      order: ["localStorage", "address", "navigator"],
+      // A shared Turkish link opens in Turkish, whatever was chosen before.
+      order: ["address", "localStorage", "navigator"],
       lookupLocalStorage: "language",
-      caches: ["localStorage"],
+      // Only a choice is kept (changeLanguage below), never a guess.
+      caches: [],
     },
   });
 

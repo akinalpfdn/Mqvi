@@ -379,15 +379,6 @@ func (r *sqliteUserRepo) GetByEmail(ctx context.Context, email string) (*models.
 	return user, nil
 }
 
-func (r *sqliteUserRepo) Count(ctx context.Context) (int, error) {
-	var count int
-	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&count)
-	if err != nil {
-		return 0, fmt.Errorf("failed to count users: %w", err)
-	}
-	return count, nil
-}
-
 func (r *sqliteUserRepo) Delete(ctx context.Context, id string) error {
 	query := `DELETE FROM users WHERE id = ?`
 
