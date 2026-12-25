@@ -9,6 +9,9 @@ export type InfoId = (typeof INFO_IDS)[number];
 /** The pictures in the messages, drawn with the app's own parts. */
 export type ArtId = "share" | "numbers" | "room" | "voiceMessage" | "permissions" | "themes";
 
+/** The text of a message, as the translations hold it. */
+export type InfoWords = { title?: string; text: string; points?: { name: string; text: string }[] };
+
 /** `id` names the text of the message: a title, a paragraph, and points under it. The rest stands with that text. */
 export type InfoMessage = {
   id: string;
@@ -19,7 +22,9 @@ export type InfoMessage = {
   action?: InfoId | "register" | "download";
 };
 
-export const INFO: Record<Exclude<InfoId, "releases">, InfoMessage[]> = {
+/** The conversations with a text of their own: the release notes come from the releases. */
+export const TOLD_IDS = ["why", "features", "selfHost"] as const;
+export const INFO: Record<(typeof TOLD_IDS)[number], InfoMessage[]> = {
   why: [
     { id: "what" },
     { id: "few" },

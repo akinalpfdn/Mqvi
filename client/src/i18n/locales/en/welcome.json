@@ -1,5 +1,10 @@
 {
   "title": "Mqvi: messages, voice and screen sharing with your friends, all in one place",
+  "seo": {
+    "title": "Mqvi: chat, voice and video calls, screen sharing",
+    "description": "Messaging and talking, kept simple. Chat, call with voice or video, share your screen. Start on your computer, carry on from your phone. Open source.",
+    "imageAlt": "Mqvi on a computer in a voice room with a friend. In front of it the chat with the same friend on a phone."
+  },
   "scroll": "Scroll down, the chat goes on",
   "toStart": "mqvi, back to the start",
   "friend": "Sam",

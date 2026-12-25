@@ -1,5 +1,10 @@
 {
   "title": "Mqvi: arkadaşlarınla mesaj, ses ve ekran paylaşımı tek yerde",
+  "seo": {
+    "title": "Mqvi: mesajlaşma, sesli ve görüntülü arama, ekran paylaşımı",
+    "description": "Mesajlaşmanın ve konuşmanın sade hâli. Arkadaşlarınla yazış, sesli ve görüntülü ara, ekranını paylaş. Bilgisayarda başla, telefonda devam et. Açık kaynak.",
+    "imageAlt": "Mqvi bilgisayarda sesli bir odada: Deniz ve sen. Önünde telefonda aynı arkadaşla sohbet."
+  },
   "scroll": "Aşağı kaydır, sohbet devam ediyor",
   "toStart": "mqvi, başa dön",
   "friend": "Deniz",

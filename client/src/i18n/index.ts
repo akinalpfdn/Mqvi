@@ -68,8 +68,12 @@ export function resolveLanguage(raw?: string | null): Language {
   return base in SUPPORTED_LANGUAGES ? (base as Language) : DEFAULT_LANGUAGE;
 }
 
+/** The public page's Turkish address. A language the visitor has chosen before stays. */
+const languageDetector = new LanguageDetector();
+languageDetector.addDetector({ name: "address", lookup: () => (window.location.pathname === "/tr" ? "tr" : undefined) });
+
 i18n
-  .use(LanguageDetector)
+  .use(languageDetector)
   .use(initReactI18next)
   .init({
     resources: {
@@ -127,7 +131,7 @@ i18n
     },
 
     detection: {
-      order: ["localStorage", "navigator"],
+      order: ["localStorage", "address", "navigator"],
       lookupLocalStorage: "language",
       caches: ["localStorage"],
     },

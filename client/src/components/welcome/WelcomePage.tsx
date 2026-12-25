@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import "../layout/PanelDrag.css";
 import "../layout/SidebarTabs.css";
+import AboutText from "./AboutText";
 import { ChatsContext } from "./chatsContext";
 import DemoNotice from "./DemoNotice";
 import DesktopApp from "./desktop/DesktopApp";
@@ -15,6 +16,7 @@ import { OPENING } from "./story";
 import Transcript from "./Transcript";
 import { useAutoplay } from "./useAutoplay";
 import { useEntrances } from "./useEntrances";
+import { usePageTitle } from "./usePageTitle";
 import { useStory } from "./useStory";
 import { useStoryTheme } from "./useStoryTheme";
 import WelcomeBar from "./WelcomeBar";
@@ -30,6 +32,7 @@ import "./welcome-info.css";
 
 export default function WelcomePage() {
   const { t, i18n } = useTranslation("welcome");
+  usePageTitle();
   const page = useRef<HTMLElement>(null);
   const section = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -58,6 +61,7 @@ export default function WelcomePage() {
           </div>
         </section>
         <Transcript lines={desktopStory.lines} />
+        <AboutText />
         <WelcomeFooter />
       </main>
     </ChatsContext>

@@ -109,23 +109,23 @@ function App() {
   // Fed to the toast stack from here, so the shared stack knows nothing of voice.
   const streamFocusHint = isStreamFocusHintVisible ? <StreamFocusHint /> : null;
 
+  // Native apps (Electron/Capacitor) skip the public page and go to login.
+  const welcome =
+    user ? (
+      <Navigate to="/channels" replace />
+    ) : isNativeApp() ? (
+      <Navigate to="/login" replace />
+    ) : (
+      <Suspense fallback={<div className="app-loading"><LoadingIndicator /></div>}>
+        {hasWelcome ? <WelcomePage /> : <WelcomeMobilePage />}
+      </Suspense>
+    );
+
   const routes = (
     <Routes>
-      {/* Landing — native apps (Electron/Capacitor) skip to login directly */}
-      <Route
-        path="/"
-        element={
-          user ? (
-            <Navigate to="/channels" replace />
-          ) : isNativeApp() ? (
-            <Navigate to="/login" replace />
-          ) : (
-            <Suspense fallback={<div className="app-loading"><LoadingIndicator /></div>}>
-              {hasWelcome ? <WelcomePage /> : <WelcomeMobilePage />}
-            </Suspense>
-          )
-        }
-      />
+      {/* The same page has its own address in Turkish, for search engines and shared links. */}
+      <Route path="/" element={welcome} />
+      <Route path="/tr" element={welcome} />
 
       {/* Auth pages — unauthenticated only */}
       <Route

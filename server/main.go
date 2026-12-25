@@ -224,10 +224,12 @@ func main() {
 	// Rewrite relative paths in index.html for web serving.
 	// Vite builds with base "./" for Electron file:// compat, but web needs "/".
 	var indexHTMLWeb []byte
+	var pages publicPages
 	if hasFrontend {
+		pages = loadPublicPages(frontendFS)
 		raw, readErr := fs.ReadFile(frontendFS, "index.html")
 		if readErr == nil {
-			indexHTMLWeb = []byte(strings.ReplaceAll(string(raw), `"./`, `"/`))
+			indexHTMLWeb = webPaths(raw)
 		}
 	}
 
@@ -261,6 +263,10 @@ func main() {
 			}
 		}
 
+		if pages.serve(w, r) {
+			return
+		}
+
 		// Try static file first
 		path := strings.TrimPrefix(r.URL.Path, "/")
 		if path == "" {
@@ -277,6 +283,7 @@ func main() {
 			http.NotFound(w, r)
 			return
 		}
+		keepOutOfSearch(w)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(indexHTMLWeb)
 	})
@@ -681,6 +688,7 @@ func serveInviteOG(w http.ResponseWriter, r *http.Request, inviteSvc services.In
 		return false
 	}
 	code := matches[1]
+	keepOutOfSearch(w)
 
 	preview, err := inviteSvc.GetPreview(r.Context(), code)
 	if err != nil {

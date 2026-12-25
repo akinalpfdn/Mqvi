@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import "../layout/PanelDrag.css";
 import "../layout/SidebarTabs.css";
+import AboutText from "./AboutText";
 import Computer from "./Computer";
 import { ChatsContext } from "./chatsContext";
 import DemoNotice from "./DemoNotice";
@@ -18,6 +19,7 @@ import { OPENING } from "./story";
 import Transcript from "./Transcript";
 import { useAutoplay } from "./useAutoplay";
 import { useEntrances } from "./useEntrances";
+import { usePageTitle } from "./usePageTitle";
 import { useStory } from "./useStory";
 import { useStoryTheme } from "./useStoryTheme";
 import WelcomeFooter from "./WelcomeFooter";
@@ -32,6 +34,7 @@ import "./welcome-info.css";
 
 export default function WelcomeMobilePage() {
   const { t, i18n } = useTranslation("welcome");
+  usePageTitle();
   const page = useRef<HTMLElement>(null);
   const section = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -70,6 +73,7 @@ export default function WelcomeMobilePage() {
           <Stores />
         </section>
         <Transcript lines={phoneStory.lines} />
+        <AboutText />
         <WelcomeFooter />
       </main>
     </ChatsContext>
