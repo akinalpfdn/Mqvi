@@ -4,8 +4,8 @@ import type { InfoId } from "./infoChats";
 
 /** What the visitor has opened over the story: one of Mqvi's own conversations, or the phone's list of them. */
 export type View = InfoId | "list";
-/** `story` goes on with the friend, `back` is the phone's back button. */
-export type Target = View | "story" | "back";
+/** `story` goes on with the friend, `back` is the phone's back button, `start` is the top of the page. */
+export type Target = View | "story" | "back" | "start";
 
 export type Chats = {
   view: View | null;

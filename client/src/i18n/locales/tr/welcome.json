@@ -1,6 +1,7 @@
 {
   "title": "Mqvi: arkadaşlarınla mesaj, ses ve ekran paylaşımı tek yerde",
   "scroll": "Aşağı kaydır, sohbet devam ediyor",
+  "toStart": "mqvi, başa dön",
   "friend": "Deniz",
   "you": "Sen",
   "username": "sen",
@@ -81,117 +82,149 @@
     },
     "why": {
       "title": "Neden Mqvi?",
-      "preview": "Sade, düzgün çalışan ve açık kaynak",
+      "preview": "Sade ve açık kaynak bir sohbet uygulaması",
       "what": {
-        "title": "Mqvi ne işe yarar?",
-        "text": "Yazışırsın, sesli ya da görüntülü konuşursun, ekranını gösterirsin. Ailenle, arkadaşlarınla, sınıfınla ya da iş yerindeki ekibinle, kiminle istersen."
+        "title": "Mqvi nedir?",
+        "text": "Mqvi; mesajlaşabildiğin, sesli ve görüntülü konuşabildiğin, ekranını paylaşabildiğin bir sohbet uygulaması. Ailenle, arkadaşlarınla, okulda ya da işte birlikte çalıştığın insanlarla kullanabilirsin."
       },
       "few": {
-        "title": "Az özellik, düzgün çalışsın diye",
-        "text": "Her şeyi yapan bir uygulama olmaya çalışmıyoruz. Her gün kullanacağın şeyleri koyduk ve zamanımızı onları sağlamlaştırmaya harcıyoruz. Bağlantın koparsa arama kendi yeniden bağlanır. Kulaklığını çıkarıp takınca mikrofonun geri gelir. Başka bir cihaza geçtiğinde sohbetin orada seni bekler."
+        "title": "Az ama düzgün çalışan özellikler",
+        "text": "Akla gelen her özelliği eklemek yerine, her gün kullanılanların düzgün çalışması için uğraşıyoruz. İnternetin gidip gelirse arama kendiliğinden yeniden bağlanıyor. Kulaklığını çıkarıp yeniden taktığında mikrofonunu baştan ayarlaman gerekmiyor. Bilgisayarda başladığın sohbete telefondan devam edebiliyorsun."
       },
       "design": {
-        "title": "Tasarım işini kolaylaştırsın diye",
-        "text": "Sohbetlerin bir yanda, konuşma öbür yanda. Aradığın şey bir iki tıklama uzakta, telefonda da bilgisayarda da aynı mantıkla. Şu an baktığın ekran uygulamanın kendi tasarımı, içeride seni aynısı karşılar."
+        "title": "Sade ve kullanışlı tasarım",
+        "text": "Karmaşık menüler yok. Sohbetlerin, sunucuların ve arkadaşların hep aynı yerde; telefonda da bilgisayarda da aradığını kolayca bulursun. Bu sayfada gördüğün tasarım, uygulamayı açtığında karşına çıkacak olanla aynı."
       },
       "start": {
-        "title": "Başlamak için az şey istiyoruz",
-        "text": "Bir kullanıcı adı ve parola yeter. Telefon numarası sormuyoruz, e-posta isteğe bağlı. Arkadaşına davet linki gönderirsin, isterse hiçbir şey kurmadan tarayıcıdan katılır."
+        "title": "Kaydolmak kolay",
+        "text": "Kaydolmak için kullanıcı adı ve parola belirlemen yeterli, e-posta adresini istersen eklersin. Arkadaşlarını davet linkiyle çağırabilirsin. Uygulamayı indirmek istemeyen tarayıcıdan da girebilir."
       },
       "open": {
         "title": "Açık kaynak",
-        "text": "Uygulamanın da sunucunun da kodu herkese açık. Verinle ne yaptığımızı bizden duymak yerine kendin okuyabilir, hata bulursan bildirebilir, istersen katkı verebilirsin:"
+        "text": "Uygulamanın da sunucunun da kaynak kodu herkese açık. Mqvi'nin nasıl çalıştığını ve verilerinle ne yaptığını inceleyebilir, hata bildirebilir ya da geliştirilmesine katkıda bulunabilirsin:"
       },
       "privacy": {
         "title": "Verilerin",
-        "text": "Rehberini istemiyoruz, seni takip etmiyoruz, verini satmıyoruz. Ses ve görüntü ağda şifreli taşınır. Uçtan uca şifreleme şu an yok, yani mqvi.net'teki mesajlar sunucumuzda okunabilir halde durur. Mesajlar için üzerinde çalışıyoruz."
+        "text": "Reklam yok. Rehberine erişmiyoruz, seni takip etmiyoruz, verilerini satmıyoruz. Sesli ve görüntülü görüşmeler şifreli bağlantı üzerinden iletiliyor. Uçtan uca şifreleme ise henüz yok; mqvi.net'te yazdığın mesajlar sunucumuzda okunabilir biçimde saklanıyor. Mesajlara uçtan uca şifreleme getirmek için çalışıyoruz."
       },
       "yours": {
-        "title": "Kendi sunucunda da çalışır",
-        "text": "Verilerin sende dursun istiyorsan Mqvi'nin tamamını kendi sunucuna kurabilirsin. Okulun, derneğin ya da şirketin için de uygun bir yol."
+        "title": "İstersen kendi sunucuna kur",
+        "text": "Verilerinin kendi sunucunda durmasını istiyorsan Mqvi'yi oraya kurabilirsin. Hesaplar, mesajlar ve dosyalar sende kalır. Okullar, dernekler ve şirketler de bu şekilde kullanabilir."
       },
       "join": {
-        "text": "Sorunun cevabını bulduysan bir hesap aç ve dene."
+        "text": "Denemek istersen hesap açman yeterli."
       }
     },
     "features": {
       "title": "Özellikler",
-      "preview": "Yazışma, arama, ses odaları ve ekran paylaşımı",
-      "chat": {
-        "title": "Mesajlaşma",
-        "text": "Birebir, grupta ya da bir kanalda yazışırsın. Fotoğraf, dosya ve sesli mesaj gönderirsin.",
+      "preview": "Bilgisayarda başla, telefonda devam et",
+      "devices": {
+        "title": "Bilgisayarda başla, telefonda devam et",
+        "text": "Bilgisayar başında konuşurken dışarı çıkman mı gerekti? Telefonundan aynı odaya gir, konuşman telefonuna geçsin. Mesajların zaten orada.",
         "points": [
           {
-            "name": "Arama.",
-            "text": "Eski bir mesajı bulur, tıklayınca yazıldığı yere gidersin."
+            "name": "Hangisi yakınsa ondan aç:",
+            "text": "Biri aradığında telefonun da bilgisayarın da çalar. Birinden açınca öteki susar."
           },
           {
-            "name": "Dosyalar.",
-            "text": "PDF, Word ve Excel dosyalarını indirmeden uygulamada açarsın."
-          },
-          {
-            "name": "Yanıt, tepki ve sabitleme.",
-            "text": "Önemli mesaj kalabalıkta kaybolmaz."
-          }
-        ]
-      },
-      "calls": {
-        "title": "Sesli ve görüntülü arama",
-        "text": "Bir kişiyi ya da 32 kişiye kadar bir grubu ararsın. Telefonun kilitliyken de çalar. Konuşurken mesajlarına bakabilirsin, görüntü küçük bir pencerede devam eder."
-      },
-      "rooms": {
-        "title": "Ses odaları",
-        "text": "Arama yapmadan buluşmak için. Oda açık durur, isteyen girer, işi biten çıkar. Birlikte ders çalışırken, iş yaparken ya da sadece laflarken.",
-        "points": [
-          {
-            "name": "Gürültü azaltma.",
-            "text": "Klavye, fan ve arka plan sesini süzer."
-          },
-          {
-            "name": "Kişiye özel ses.",
-            "text": "Sesi az gelen birini yalnız kendin için açarsın."
+            "name": "Aynı bildirime iki kez bakma:",
+            "text": "Bilgisayarda okuduğun sohbet telefonunda da okunmuş olur, bildirimi kendiliğinden silinir."
           }
         ]
       },
       "screen": {
-        "title": "Ekran paylaşımı",
-        "text": "Bir sunumu, tasarımı ya da videoyu sesiyle birlikte gösterirsin.",
+        "title": "Anlatma, göster",
+        "text": "Arkadaşlarınla film izle, ekibine tasarımını göster, sınıfa sunum yap. Görüntüsüyle, sesiyle herkes aynı anda aynı şeye baksın.",
         "points": [
           {
-            "name": "Neyi göstereceğini seçersin.",
-            "text": "Bütün ekran ya da yalnız bir pencere."
+            "name": "Bilgisayarını yormaz:",
+            "text": "Akıcı Görüntü'de asıl işi ekran kartı yapar. Sen işine devam ederken karşıdakiler akıcı izler."
           },
           {
-            "name": "Keskin ya da akıcı.",
-            "text": "Yazı okunacaksa keskin, görüntü hareketliyse akıcı."
+            "name": "Gerisi sende kalır:",
+            "text": "Tek bir pencere seçersen karşıdakiler yalnız onu görür, yalnız onun sesini duyar."
           },
           {
-            "name": "Telefonda da var.",
-            "text": "Telefonunun ekranını paylaşabilir, başkasınınkini izleyebilirsin."
+            "name": "Telefondan da olur:",
+            "text": "Birine telefonda bir şeyi nasıl yapacağını anlatmak yerine ekranını paylaşırsın."
           }
         ]
       },
-      "servers": {
-        "title": "Topluluklar",
-        "text": "Sınıfın, kulübün ya da ekibin için bir sunucu açar, konuları kanallara ayırırsın.",
+      "calls": {
+        "title": "Telefon gibi çalar",
+        "text": "Arkadaşın aradığında telefonun kilitli olsa da çalar. Görüntülü konuşurken mesajlarına dönebilirsin, arkadaşın küçük bir pencerede yanında kalır.",
         "points": [
           {
-            "name": "Roller.",
-            "text": "Kimin neyi görüp yapabileceğini belirler, istersen tek bir kanal için değiştirirsin."
+            "name": "Bütün aile aynı aramada:",
+            "text": "32 kişiye kadar sesli ya da görüntülü buluşabilirsiniz."
           },
           {
-            "name": "Davet linki.",
-            "text": "Süre ve kullanım sınırı koyabilir, yeni gelenleri onaydan geçirebilirsin."
+            "name": "İnternet gidip gelirse:",
+            "text": "Mqvi kendisi yeniden bağlanır, baştan aramakla uğraşmazsın."
+          }
+        ]
+      },
+      "rooms": {
+        "title": "Odaya gir, kim varsa konuş",
+        "text": "Birlikte ders çalışırken, iş yaparken ya da akşam laflarken kimseyi tek tek araman gerekmez. Oda hep açık, uğrayan sohbete katılır.",
+        "points": [
+          {
+            "name": "Seni duyarlar, klavyeni değil:",
+            "text": "Güçlü gürültü azaltma klavye sesini, fanı ve arkadaki konuşmaları bastırır."
+          },
+          {
+            "name": "\"Sesim geliyor mu?\" diye sormazsın:",
+            "text": "Kulaklığını çıkarıp taktıktan sonra mikrofonun susarsa Mqvi sana söyler, tek tuşla yeniden açarsın."
+          },
+          {
+            "name": "Kısık geleni aç, bağıranı kıs:",
+            "text": "Herkesin sesini kendine göre ayarlarsın, başkaları için bir şey değişmez."
+          }
+        ]
+      },
+      "chat": {
+        "title": "Metroda yazdığın mesaj da gider",
+        "text": "İnternet çekmiyorsa da yaz, gönder. Mesajın bekler, bağlantı gelince kendiliğinden yola çıkar.",
+        "points": [
+          {
+            "name": "Yazmaya üşendiğinde:",
+            "text": "Sesli mesaj bırak."
+          },
+          {
+            "name": "Dosyayı indirmeden aç:",
+            "text": "PDF, Word ve Excel dosyalarına sohbetten çıkmadan bakarsın."
+          },
+          {
+            "name": "\"Nerede yazmıştık bunu?\"",
+            "text": "Bir kelimesini ara, o mesajın yazıldığı yere dön."
+          }
+        ]
+      },
+      "split": {
+        "title": "Bir yanda ekran, öbür yanda sohbet",
+        "text": "Bilgisayarda bir sekmeyi kenara sürükle, ekran ikiye bölünsün. Sunumu izlerken yazışır, iki sohbeti yan yana takip edersin."
+      },
+      "servers": {
+        "title": "Sınıfına, kulübüne, ekibine ayrı bir yer",
+        "text": "Her şeyin tek bir grupta birbirine karışması yerine bir sunucu aç. Duyurular bir kanalda, sohbet başka bir kanalda, toplantı ses odasında olsun.",
+        "points": [
+          {
+            "name": "Kim neyi görsün, sen seç:",
+            "text": "Yöneticilerin kanalını yalnız yöneticiler görsün, duyuruları herkes okusun ama yalnız sen yaz."
+          },
+          {
+            "name": "Davet tek link:",
+            "text": "Gönder, gelsinler. İstersen linkin süresi dolsun, yeni gelenleri önce sen onayla."
           }
         ]
       },
       "looks": {
-        "title": "Görünüm",
-        "text": "Açık ve koyu 14 tema var. Kendi renklerini ve duvar kâğıdını da seçebilirsin. Koyu temalar aşağıda, birine tıkla ve bu ekranda dene:"
+        "title": "Mqvi'yi kendine benzet",
+        "text": "14 hazır tema var. Hiçbiri sana göre değilse renklerini kendin seç, arkaya da kendi fotoğrafını koy. Denemek için aşağıdan birine tıkla, bu ekran değişsin:"
       },
-      "devices": {
-        "title": "Cihazlar",
-        "text": "Windows, macOS, Linux, iPhone ve Android uygulaması var. Tarayıcıdan da girersin. Hepsinde aynı hesap, aynı sohbetler."
+      "get": {
+        "title": "Telefonuna da kur, bilgisayarına da",
+        "text": "Windows, macOS, Linux, iPhone ve Android uygulamaları hazır. Önce bir bakayım dersen tarayıcıdan da açılır."
       }
     },
     "selfHost": {

@@ -22,6 +22,11 @@ export function useVisitorChats(section: RefObject<HTMLElement | null>, plan: St
   const go = (target: Target) => {
     if (target === "story") return view || !isAtList ? setView(null) : enterConversation();
     if (target === "back") return setView(frame.layout === "app" || isAtList ? null : "list");
+    if (target === "start") {
+      setView(null);
+      // At once: a smooth way back would play the whole story in reverse.
+      return window.scrollTo({ top: 0, behavior: "instant" });
+    }
     setView(target);
     if (target !== "list") setSeen((ids) => new Set(ids).add(target));
   };

@@ -203,3 +203,18 @@ describe("the back button of the phone", () => {
     expect(stage).not.toHaveAttribute("data-view");
   });
 });
+
+describe("the name in the phone's top bar", () => {
+  it("should go back to the start of the story from an open conversation", () => {
+    story = at(phoneStory, phoneStory.frames.findIndex(({ lines }) => lines.length === 3));
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const { container } = render(page(WelcomeMobilePage));
+    const stage = container.querySelector(".welcome-stage")!;
+    clickOn(stage, container.querySelector(".welcome-phone [data-go='list']")!);
+    clickOn(stage, container.querySelector(".welcome-phone [data-go='why']")!);
+    fireEvent.click(screen.getByRole("button", { name: en.toStart }));
+    expect(stage).not.toHaveAttribute("data-view");
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: "instant" });
+    scrollTo.mockRestore();
+  });
+});

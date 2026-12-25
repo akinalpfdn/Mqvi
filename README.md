@@ -55,7 +55,7 @@
 - ✅ **Voice that behaves** — push-to-talk or voice activity detection, per-user volume, two
   noise-suppression engines, AFK disconnect, and permission changes that take effect mid-call rather
   than at the next join.
-- ✅ **No phone number and no ID, ever** — email is optional.
+- ✅ **No ID, ever** — email is optional.
 - ✅ **Self-hostable in one command** — the same platform, on your own machine, with no runtime to
   install.
 - 🔜 **End-to-end encryption** — not on today, for messages or for calls. The first version for
@@ -84,7 +84,7 @@
 
 Being precise about this is worth more than a slogan.
 
-**Never collected** — phone numbers, government ID, contact lists, advertising or behavioural
+**Never collected** — government ID, contact lists, advertising or behavioural
 profiles. Email is optional. No tracking, no analytics SDK, nothing sold or shared with anyone.
 
 **Held on mqvi.net** — your account, friend list, server memberships and messages. Messages are not

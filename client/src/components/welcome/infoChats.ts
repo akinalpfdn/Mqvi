@@ -31,13 +31,15 @@ export const INFO: Record<Exclude<InfoId, "releases">, InfoMessage[]> = {
     { id: "join", action: "register" },
   ],
   features: [
-    { id: "chat", art: "voiceMessage" },
+    { id: "devices" },
+    { id: "screen", art: "share" },
     { id: "calls" },
     { id: "rooms", art: "room" },
-    { id: "screen", art: "share" },
+    { id: "chat", art: "voiceMessage" },
+    { id: "split" },
     { id: "servers", art: "permissions" },
     { id: "looks", art: "themes" },
-    { id: "devices", action: "download" },
+    { id: "get", action: "download" },
   ],
   selfHost: [
     { id: "ways" },

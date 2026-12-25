@@ -55,7 +55,7 @@
 - ✅ **Düzgün çalışan ses** — bas-konuş ya da ses algılama, kullanıcı başına ses seviyesi, iki
   gürültü engelleme motoru, AFK'da düşürme, ve bir sonraki katılımda değil **çağrının ortasında**
   devreye giren yetki değişiklikleri.
-- ✅ **Telefon ve kimlik asla istenmiyor** — e-posta bile isteğe bağlı.
+- ✅ **Kimlik asla istenmiyor** — e-posta bile isteğe bağlı.
 - ✅ **Tek komutla self-host** — aynı platform, kendi makinenizde, kurulacak hiçbir runtime olmadan.
 - 🔜 **Uçtan uca şifreleme** — şu anda ne mesajlarda ne çağrılarda açık. Mesajlar için Signal
   protokolü tasarımına dayanan ilk sürüm, yerine MLS gelene kadar kapalı. Ses ve video için
@@ -83,7 +83,7 @@
 
 Bu konuda net olmak, slogandan daha değerli.
 
-**Hiç toplanmayanlar** — telefon numarası, devlet kimliği, rehber, reklam veya davranış profili.
+**Hiç toplanmayanlar** — devlet kimliği, rehber, reklam veya davranış profili.
 E-posta isteğe bağlı. Takip yok, analytics SDK'sı yok, hiçbir şey satılmıyor veya paylaşılmıyor.
 
 **mqvi.net'te duranlar** — hesabınız, arkadaş listeniz, sunucu üyelikleriniz ve mesajlarınız.

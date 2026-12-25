@@ -1,6 +1,7 @@
 {
   "title": "Mqvi: messages, voice and screen sharing with your friends, all in one place",
   "scroll": "Scroll down, the chat goes on",
+  "toStart": "mqvi, back to the start",
   "friend": "Sam",
   "you": "You",
   "username": "you",
@@ -96,7 +97,7 @@
       },
       "start": {
         "title": "We ask for little to begin",
-        "text": "A username and a password are enough. We don't ask for a phone number, and the email is optional. Send your friend an invite link, and they can join from the browser without installing anything."
+        "text": "A username and a password are enough, and the email is optional. Send your friend an invite link, and they can join from the browser without installing anything."
       },
       "open": {
         "title": "Open source",
@@ -104,7 +105,7 @@
       },
       "privacy": {
         "title": "Your data",
-        "text": "We don't ask for your contacts, we don't track you and we don't sell your data. Voice and video travel encrypted over the network. There is no end-to-end encryption right now, so messages on mqvi.net are stored on our server in a readable form. We are working on it for messages."
+        "text": "There are no ads. We don't ask for your contacts, we don't track you and we don't sell your data. Voice and video travel encrypted over the network. There is no end-to-end encryption right now, so messages on mqvi.net are stored on our server in a readable form. We are working on it for messages."
       },
       "yours": {
         "title": "It runs on your own server too",
@@ -116,82 +117,114 @@
     },
     "features": {
       "title": "Features",
-      "preview": "Chat, calls, voice rooms and screen sharing",
-      "chat": {
-        "title": "Messaging",
-        "text": "Write one to one, in a group or in a channel. Send photos, files and voice messages.",
+      "preview": "Start on the computer, carry on from your phone",
+      "devices": {
+        "title": "Start on the computer, carry on from your phone",
+        "text": "Talking at your desk and it's time to go out? Join the same room from your phone, and the conversation moves over to it. Your messages are already there.",
         "points": [
           {
-            "name": "Search.",
-            "text": "It finds an old message, and a click takes you to where it was written."
+            "name": "Pick up whichever is closer:",
+            "text": "When somebody calls, your phone and your computer both ring. Answer on one and the other goes quiet."
           },
           {
-            "name": "Files.",
-            "text": "Open PDF, Word and Excel files in the app without downloading them."
-          },
-          {
-            "name": "Replies, reactions and pins.",
-            "text": "The message that matters doesn't get lost in the crowd."
-          }
-        ]
-      },
-      "calls": {
-        "title": "Voice and video calls",
-        "text": "Call one person, or a group of up to 32. It rings while your phone is locked too. You can look at your messages while you talk, and the picture goes on in a small window."
-      },
-      "rooms": {
-        "title": "Voice rooms",
-        "text": "For meeting without a call. The room stays open: whoever wants to walks in, and leaves when they are done. While you study together, work, or just talk.",
-        "points": [
-          {
-            "name": "Noise suppression.",
-            "text": "It filters out keyboards, fans and background noise."
-          },
-          {
-            "name": "A volume for each person.",
-            "text": "If somebody is too quiet, turn them up just for yourself."
+            "name": "No notification twice:",
+            "text": "A chat you read on the computer is read on your phone too, and its notification clears itself."
           }
         ]
       },
       "screen": {
-        "title": "Screen sharing",
-        "text": "Show a presentation, a design or a video, with its sound.",
+        "title": "Don't explain it, show it",
+        "text": "Watch a film with your friends, show your team a design, give a presentation to the class. Picture and sound, everybody looking at the same thing.",
         "points": [
           {
-            "name": "You choose what to show.",
-            "text": "The whole screen, or just one window."
+            "name": "Easy on your computer:",
+            "text": "With Smooth Video the graphics card does the heavy lifting. You carry on with your work while the others watch it run smoothly."
           },
           {
-            "name": "Sharp or smooth.",
-            "text": "Sharp when there is text to read, smooth when the picture moves."
+            "name": "The rest stays with you:",
+            "text": "Choose a single window, and they see only that window and hear only its sound."
           },
           {
-            "name": "On the phone too.",
-            "text": "You can share your phone's screen, and watch somebody else's."
+            "name": "From your phone too:",
+            "text": "Instead of explaining to somebody how to do a thing on the phone, share your screen."
           }
         ]
       },
-      "servers": {
-        "title": "Communities",
-        "text": "Open a server for your class, your club or your team, and sort the topics into channels.",
+      "calls": {
+        "title": "It rings like a phone",
+        "text": "When a friend calls, your phone rings even while it is locked. You can go back to your messages during a video call, and your friend stays with you in a small window.",
         "points": [
           {
-            "name": "Roles.",
-            "text": "They decide who can see and do what, and you can change that for a single channel."
+            "name": "The whole family in one call:",
+            "text": "Up to 32 people can meet, with voice or video."
           },
           {
-            "name": "Invite links.",
-            "text": "You can set an expiry and a number of uses, and approve newcomers yourself."
+            "name": "When the internet comes and goes:",
+            "text": "Mqvi reconnects by itself, so you don't have to start the call again."
+          }
+        ]
+      },
+      "rooms": {
+        "title": "Walk in and talk to whoever is there",
+        "text": "Studying together, working, or just chatting in the evening, you don't have to call people one by one. The room is always open, and whoever drops by joins in.",
+        "points": [
+          {
+            "name": "They hear you, not your keyboard:",
+            "text": "Strong noise reduction pushes down keyboards, fans and people talking behind you."
+          },
+          {
+            "name": "No more \"can you hear me?\"",
+            "text": "If your microphone goes silent after you take your headset off and put it back on, Mqvi tells you, and one button opens it again."
+          },
+          {
+            "name": "Turn up the quiet, turn down the loud:",
+            "text": "Set everybody's volume the way you like it. Nothing changes for the others."
+          }
+        ]
+      },
+      "chat": {
+        "title": "Even the message you write on the metro gets there",
+        "text": "No signal? Write it and send it anyway. Your message waits, and leaves by itself when the connection is back.",
+        "points": [
+          {
+            "name": "When you don't feel like typing:",
+            "text": "Leave a voice message."
+          },
+          {
+            "name": "Open files without downloading:",
+            "text": "Look at PDF, Word and Excel files without leaving the chat."
+          },
+          {
+            "name": "\"Where did we write that?\"",
+            "text": "Search for one word of it, and go back to where the message was written."
+          }
+        ]
+      },
+      "split": {
+        "title": "The screen on one side, the chat on the other",
+        "text": "On the computer, drag a tab to the edge and the view splits in two. Write while you watch a presentation, or follow two chats side by side."
+      },
+      "servers": {
+        "title": "A place of its own for your class, club or team",
+        "text": "Instead of everything getting mixed up in a single group, open a server. Announcements in one channel, chat in another, meetings in a voice room.",
+        "points": [
+          {
+            "name": "You choose who sees what:",
+            "text": "Let only the admins see the admin channel. Let everybody read the announcements, and only you write them."
+          },
+          {
+            "name": "One link to invite:",
+            "text": "Send it and they come. If you like, let the link expire, and approve newcomers yourself first."
           }
         ]
       },
       "looks": {
-        "title": "Looks",
-        "text": "There are 14 themes, light and dark. You can also pick your own colours and wallpaper. The dark ones are below, click one and try it on this screen:"
+        "title": "Make Mqvi look like you",
+        "text": "There are 14 ready themes. If none of them is for you, pick your own colours and put your own photo behind it all. Click one below to try it, and this screen changes:"
       },
-      "devices": {
-        "title": "Devices",
-        "text": "There are apps for Windows, macOS, Linux, iPhone and Android, and you can use the browser too. The same account and the same chats in all of them."
+      "get": {
+        "title": "On your phone and on your computer",
+        "text": "The apps for Windows, macOS, Linux, iPhone and Android are ready. If you'd like a look first, it opens in the browser too."
       }
     },
     "selfHost": {
