@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useAuthStore } from "./stores/authStore";
 import { useSettingsStore } from "./stores/settingsStore";
@@ -8,7 +8,6 @@ import ForgotPasswordPage from "./components/auth/ForgotPasswordPage";
 import ResetPasswordPage from "./components/auth/ResetPasswordPage";
 import ConnectingScreen from "./components/auth/ConnectingScreen";
 import AppLayout from "./components/layout/AppLayout";
-import LandingPage from "./components/landing/LandingPage";
 import PrivacyPage from "./components/landing/PrivacyPage";
 import TermsPage from "./components/landing/TermsPage";
 import DeleteAccountPage from "./components/landing/DeleteAccountPage";
@@ -24,8 +23,14 @@ import { useStreamFocusStore } from "./stores/streamFocusStore";
 import { useDeepLinks } from "./hooks/useDeepLinks";
 import { useFileTokenFreshness } from "./hooks/useFileTokenFreshness";
 import { useResetOnSignOut } from "./hooks/useResetOnSignOut";
+import { useMediaQuery } from "./hooks/useMediaQuery";
 import { isElectron, isNativeApp } from "./utils/constants";
 import { restoreFromCache } from "./cache/cacheBoot";
+
+const WelcomePage = lazy(() => import("./components/welcome/WelcomePage"));
+const WelcomeMobilePage = lazy(() => import("./components/welcome/WelcomeMobilePage"));
+/** Room for the drawn desktop app. On smaller screens the story starts in the phone. */
+const WELCOME_QUERY = "(min-width: 1024px) and (min-height: 600px)";
 
 /**
  * App — Root component. Handles routing and auth initialization.
@@ -36,6 +41,7 @@ function App() {
   const initialize = useAuthStore((s) => s.initialize);
   const isInitialized = useAuthStore((s) => s.isInitialized);
   const user = useAuthStore((s) => s.user);
+  const hasWelcome = useMediaQuery(WELCOME_QUERY);
   const isServerUnreachable = useAuthStore((s) => s.isServerUnreachable);
   const blurEnabled = useSettingsStore((s) => s.blurEnabled);
   const transparentBackground = useSettingsStore((s) => s.transparentBackground);
@@ -103,21 +109,23 @@ function App() {
   // Fed to the toast stack from here, so the shared stack knows nothing of voice.
   const streamFocusHint = isStreamFocusHintVisible ? <StreamFocusHint /> : null;
 
+  // Native apps (Electron/Capacitor) skip the public page and go to login.
+  const welcome =
+    user ? (
+      <Navigate to="/channels" replace />
+    ) : isNativeApp() ? (
+      <Navigate to="/login" replace />
+    ) : (
+      <Suspense fallback={<div className="app-loading"><LoadingIndicator /></div>}>
+        {hasWelcome ? <WelcomePage /> : <WelcomeMobilePage />}
+      </Suspense>
+    );
+
   const routes = (
     <Routes>
-      {/* Landing — native apps (Electron/Capacitor) skip to login directly */}
-      <Route
-        path="/"
-        element={
-          user ? (
-            <Navigate to="/channels" replace />
-          ) : isNativeApp() ? (
-            <Navigate to="/login" replace />
-          ) : (
-            <LandingPage />
-          )
-        }
-      />
+      {/* The same page has its own address in Turkish, for search engines and shared links. */}
+      <Route path="/" element={welcome} />
+      <Route path="/tr" element={welcome} />
 
       {/* Auth pages — unauthenticated only */}
       <Route

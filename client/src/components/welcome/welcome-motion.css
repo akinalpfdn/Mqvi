@@ -1,0 +1,41 @@
+/* Every movement of the drawn app. useEntrances.ts runs --p from 0 to 1 as the page scrolls through a picture and
+   --fold as the app becomes the phone. Neither is inherited, so a step of the scroll restyles only what moves. */
+@property --p { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --fold { syntax: "<number>"; inherits: false; initial-value: 0; }
+
+/* The app's own entrances run on a clock. Here the scroll is the clock. */
+.welcome :is(.phone-page, .voice-room, .screen-share-view, .settings-overlay, .vr-mobile-chat, .ub-voice-row, [data-fresh]) {
+  animation: none;
+  transition: none;
+}
+
+.welcome [data-fresh="fade"] { opacity: calc(var(--p) * 2.5); }
+.welcome [data-fresh="fade-late"] { opacity: calc(var(--p) * 2.5 - .8); }
+.welcome [data-fresh="fade-out"] { opacity: calc(1 - var(--p) * 2.5); }
+.welcome [data-fresh="rise"] { opacity: calc(var(--p) * 2.5); transform: translateY(calc((1 - var(--p)) * 14px)); }
+.welcome [data-fresh="pop"] { opacity: calc(var(--p) * 2.5); transform: scale(calc(.92 + .08 * var(--p))); }
+.welcome [data-fresh="pop-out"] { opacity: calc(1 - var(--p) * 2); transform: scale(calc(1 - .08 * var(--p))); }
+.welcome [data-fresh="side"] { opacity: calc(var(--p) * 2.5); transform: translateX(calc((1 - var(--p)) * 60px)); }
+
+/* A new line comes up from the message box and lifts the older ones. */
+.welcome [data-fresh="list"] { transform: translateY(calc((1 - var(--p)) * var(--row, 0px))); }
+.welcome [data-fresh="bubble"] { opacity: calc(var(--p) * 2.5); transform: scale(calc(.7 + .3 * var(--p))); transform-origin: 0 100%; }
+.welcome [data-side="out"] [data-fresh="bubble"] { transform-origin: 100% 100%; }
+
+/* The phone's screens are see-through, so the one below shows only where the upper one is not. */
+.welcome [data-fresh="page"] { transform: translateX(calc((1 - var(--p)) * 100%)); }
+.welcome [data-fresh="page-out"] { transform: translateX(calc(var(--p) * 100%)); }
+.welcome .phone-stack > [data-fresh="under-page"][data-covered] { clip-path: inset(0 calc(var(--p) * 100%) 0 0); }
+.welcome .phone-stack > [data-fresh="under-page-out"][data-covered] { clip-path: inset(0 calc((1 - var(--p)) * 100%) 0 0); }
+.welcome [data-fresh="sheet"] { transform: translateY(calc((1 - var(--p)) * 100%)); }
+.welcome [data-fresh="sheet-out"] { transform: translateY(calc(var(--p) * 100%)); }
+.welcome [data-fresh="room"] { opacity: calc(var(--p) * 2); transform: scale(calc(.22 + .78 * var(--p))); }
+.welcome [data-fresh="room-out"] { opacity: calc((1 - var(--p)) * 2); transform: scale(calc(1 - .78 * var(--p))); }
+.welcome [data-fresh="under-room"] { opacity: calc(1 - var(--p) * 2); }
+.welcome [data-fresh="under-room-out"] { opacity: calc(var(--p) * 2 - 1); }
+
+/* While the theme changes (useStoryTheme.ts) only what is large enough to see it fades. The rest takes its new colour at once. */
+.welcome-recolouring :is(.msg-body, .theme-card, .settings-btn, .welcome-button),
+.welcome-recolouring .msg-body::after {
+  transition: background-color .35s ease, border-color .35s ease;
+}

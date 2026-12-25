@@ -3,6 +3,9 @@
 # ========================
 server/mqvi
 server/mqvi.exe
+server/mqvi-server
+server/mqvi-server.exe
+server/server.exe
 server/tmp/
 server/data/
 *.db

@@ -1,0 +1,268 @@
+/* The page scrolls as a document. Everywhere else the app fills the window and never does. */
+html:has(.welcome), body:has(.welcome), body:has(.welcome) #root { height: auto; overflow: visible; }
+
+/* The drawn app keeps the dark glass look whatever theme and blur setting this browser has saved. */
+.welcome {
+  color-scheme: dark;
+  --bar: 60px;
+  --ease: cubic-bezier(.3, .7, .1, 1);
+  --panel-border: rgba(255, 255, 255, .1);
+  --panel-inset: inset 0 1px 0 rgba(255, 255, 255, .1);
+  --panel-shadow: 0 20px 60px rgba(0, 0, 0, .35);
+  --glass-bg: linear-gradient(180deg, rgba(255, 255, 255, .08) 0%, rgba(255, 255, 255, .035) 100%);
+  --glass-backdrop: blur(28px) saturate(170%);
+  --glass-picker: rgba(17, 17, 18, .86);
+  --panel-bg: var(--glass-bg);
+  --panel-backdrop: var(--glass-backdrop);
+  --picker-bg: var(--glass-picker);
+  --input-bg: rgba(255, 255, 255, .05);
+  --input-border: rgba(255, 255, 255, .1);
+  --wallpaper-opacity: 0;
+  --default-wallpaper: url("../../assets/aksam-koyu.svg") 68% center / cover no-repeat;
+  position: relative;
+  color: var(--t0);
+  background: #05060b;
+}
+
+/* useStory.ts sets the length from the story's own beats. */
+.welcome-story { height: calc(100lvh + var(--story-length, 1000) * 1svh); }
+.welcome-stage {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--default-wallpaper);
+}
+/* The light on the wallpaper takes the theme's colour. */
+.welcome-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(90% 80% at 72% 42%, color-mix(in srgb, var(--primary) 52%, #000), transparent 72%);
+  mix-blend-mode: color-dodge;
+  opacity: 0;
+  transition: opacity .4s ease;
+}
+.welcome-stage:not([data-theme="midnight"])::before { opacity: 1; }
+
+/* Top bar */
+.welcome-bar {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  height: var(--bar);
+  padding: 0 20px;
+}
+.welcome-brand { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px 0 0; border: 0; background: none; color: inherit; font-size: 18px; font-weight: 700; opacity: var(--fold); cursor: pointer; }
+.welcome-brand:disabled { cursor: default; }
+/* The app's own header carries the name while it is on the page. */
+.welcome-brand img { width: 30px; height: 30px; }
+.welcome-bar-end { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.welcome-language, .welcome-link {
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--t1);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.welcome-language:hover, .welcome-link:hover { color: var(--t0); background: rgba(255, 255, 255, .08); }
+.welcome-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 48px;
+  padding: 0 24px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: var(--primary);
+  color: var(--t-on-primary);
+  font-size: 16px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .2s, transform .15s var(--ease);
+}
+.welcome-button:hover { background: var(--primary-h); color: var(--t-on-primary-h); }
+.welcome-button:active { transform: scale(.97); }
+.welcome-button-quiet { background: rgba(255, 255, 255, .07); border-color: rgba(255, 255, 255, .14); color: var(--t0); }
+.welcome-button-quiet:hover { background: rgba(255, 255, 255, .13); color: var(--t0); }
+.welcome-button-small { min-height: 38px; margin-left: 6px; padding: 0 16px; border-radius: 11px; font-size: 14px; }
+.welcome :is(a, button):focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+
+/* Words beside the phone */
+/* Its own layer, so nothing the app opens can cover the hand. */
+.welcome-body { position: relative; flex: 1; min-height: 0; isolation: isolate; }
+/* The words lie over the whole page. Only they themselves take a click, not the phone beside them. */
+.welcome-words { position: absolute; inset: 0; z-index: 3; opacity: calc((var(--fold) - .65) * 3); pointer-events: none; }
+.welcome :is(.welcome-app, .welcome-phone, .welcome-words)[data-away="true"] { visibility: hidden; }
+.welcome-copy {
+  pointer-events: auto;
+  position: absolute;
+  left: max(48px, calc(50% - 640px));
+  top: 0;
+  bottom: 24px;
+  width: min(500px, calc(50% - 84px));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+}
+.welcome-copy h2 {
+  font-size: clamp(36px, 3.6vw, 54px);
+  font-weight: 800;
+  line-height: 1.04;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+}
+.welcome-copy > p { margin-top: 20px; color: var(--t1); font-size: clamp(17px, 1.35vw, 20px); line-height: 1.5; text-wrap: pretty; }
+.welcome-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+.welcome-stores { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 26px; }
+.welcome-stores a { color: var(--t0); font-size: 16px; font-weight: 600; text-decoration: underline; text-decoration-color: var(--primary); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.welcome-scroll {
+  position: absolute;
+  left: 50%;
+  bottom: 212px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--glass-picker);
+  color: var(--t1);
+  font-size: 14px;
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity .3s;
+}
+.welcome-scroll[data-shown="true"] { opacity: 1; }
+
+/* The app on a computer. It folds to the phone's own outline first, and then the phone covers it. */
+.welcome-app { position: absolute; inset: 0; }
+.welcome-app .mqvi-app { padding-top: 0; }
+.welcome-app .mqvi-app[data-covered="true"]:not([data-fresh]) { opacity: 0; }
+.welcome-app .sidebar { width: 240px; }
+[data-layout="phone"] .welcome-app {
+  clip-path: inset(
+    calc((50% - var(--phone-h) / 2) * min(1, var(--fold) * 1.25))
+    calc((50% - var(--phone-x) - var(--phone-w)) * min(1, var(--fold) * 1.25))
+    calc((50% - var(--phone-h) / 2) * min(1, var(--fold) * 1.25))
+    calc((50% + var(--phone-x)) * min(1, var(--fold) * 1.25))
+    round calc(54px * min(1, var(--fold) * 1.25))
+  );
+  opacity: calc((.96 - var(--fold)) * 25);
+}
+.welcome :is(.messages-scroll, .ch-tree, .settings-content, .voice-room-grid, .voice-grid-strip) { overflow: hidden; }
+.welcome-chat-viewport { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.welcome-typing { flex: none; height: 18px; }
+
+/* One panel, then two. The voice room keeps the larger part. */
+.welcome-first { inset: 0; }
+.welcome-first, .welcome-second { min-width: 0; }
+.split-container[data-split="true"] .welcome-first { right: calc((36% + var(--panel-gap)) * var(--p, 1)); }
+.welcome-second { inset: 0 0 0 64%; }
+.welcome-handle { left: calc(64% - var(--panel-gap)); width: var(--panel-gap); }
+.welcome-drop-point { position: absolute; left: 76%; top: 46%; width: 1px; height: 1px; }
+.welcome-app .panel-tab-bar { padding-right: 2px; }
+
+/* Settings open over the app, inside the page rather than over the window. */
+.welcome-app .settings-overlay { position: absolute; inset: 0; padding-top: 0; }
+.welcome-app .settings-panel { max-width: min(75vw, 980px); }
+.welcome-theme-title { margin-top: 24px; }
+
+/* The visitor's hand */
+.welcome-hand {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 20;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.welcome-arrow {
+  position: absolute;
+  left: -3px;
+  top: -2px;
+  overflow: visible;
+  fill: #fff;
+  stroke: #101014;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .45));
+  transform-origin: 3px 2px;
+  transition: transform .14s ease;
+}
+.welcome-hand[data-pressed="true"] .welcome-arrow { transform: scale(.84); }
+.welcome-finger {
+  position: absolute;
+  inset: -21px auto auto -21px;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .24);
+  border: 1.5px solid rgba(255, 255, 255, .6);
+  transform: scale(.72);
+  transition: transform .16s ease, background .16s;
+}
+.welcome-hand[data-pressed="true"] .welcome-finger { transform: scale(1); background: rgba(255, 255, 255, .45); }
+.welcome-drag-card.panel-lifted {
+  position: absolute;
+  left: -140px;
+  top: -24px;
+  z-index: -1;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--bg-1) 92%, transparent);
+  animation: welcome-lift .24s var(--ease);
+}
+
+/* Somebody speaking: the ring comes and goes like a voice does. */
+.welcome-speaking { animation: welcome-speaking 4.6s linear infinite; }
+
+.welcome-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.welcome-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 32px;
+  padding: 28px max(20px, calc(50% - 640px));
+  color: var(--t2);
+  font-size: 14px;
+}
+.welcome-footer nav { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.welcome-footer :is(a, button) { padding: 0; border: 0; background: none; color: var(--t1); font: inherit; text-decoration: none; cursor: pointer; }
+.welcome-footer :is(a, button):hover { color: var(--t0); }
+
+@media (max-width: 1240px) {
+  .welcome-second .panel-tab-actions > :nth-last-child(-n + 3) { display: none; }
+}
+
+@keyframes welcome-lift { from { transform: scale(.4); opacity: 0; } }
+@keyframes welcome-speaking {
+  0%, 12%, 34%, 40%, 63%, 88%, 100% { box-shadow: 0 0 0 0 transparent, 0 0 0 0 transparent; }
+  14%, 32%, 42%, 61%, 90%, 98% { box-shadow: 0 0 0 calc(var(--ring) / 2) var(--bg-2), 0 0 0 var(--ring) var(--green); }
+}
+.welcome .voice-participant-avatar { --ring: 6px; }
+.welcome .voice-participant-compact .voice-participant-avatar { --ring: 3px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome *, .welcome *::before, .welcome *::after { animation: none !important; transition: none !important; }
+}

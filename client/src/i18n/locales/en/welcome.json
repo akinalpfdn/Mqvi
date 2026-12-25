@@ -1,0 +1,278 @@
+{
+  "title": "Mqvi: messages, voice and screen sharing with your friends, all in one place",
+  "seo": {
+    "title": "Mqvi: chat, voice and video calls, screen sharing",
+    "description": "Messaging and talking, kept simple. Chat, call with voice or video, share your screen. Start on your computer, carry on from your phone. Open source.",
+    "imageAlt": "Mqvi on a computer in a voice room with a friend. In front of it the chat with the same friend on a phone."
+  },
+  "scroll": "Scroll down, the chat goes on",
+  "toStart": "mqvi, back to the start",
+  "friend": "Sam",
+  "you": "You",
+  "username": "you",
+  "server": "Studio",
+  "textChannels": "Text channels",
+  "voiceChannels": "Voice channels",
+  "channels": {
+    "general": "general",
+    "design": "design",
+    "games": "games",
+    "voice": "Hangout"
+  },
+  "lines": {
+    "arrived": "oh you finally made it",
+    "hereNow": "I'm here, I'm here",
+    "toldYou": "told you, takes no time at all",
+    "soEasy": "yeah that was really easy",
+    "tryTheme": "ok then. change the theme first if you want, I know you like gold tones",
+    "hangOn": "hang on",
+    "lovely": "there, love it",
+    "perfect": "perfect",
+    "comeToVoice": "now, the reason I called you. I want to show you something, come to voice",
+    "cannotTalk": "can't talk right now but I'm coming",
+    "howIsLogo": "how does this logo I'm working on look",
+    "looksGood": "looks really good to me, where are you going to use it",
+    "newProject": "in my new project, where else",
+    "keepSecret": "don't say its name. anyway, I have to head out now",
+    "usePhone": "ok then, just carry on from your phone",
+    "switching": "wait, really? great, switching now",
+    "myGame": "and this is the game I'm working on",
+    "greatWork": "this is so good, nice work",
+    "amOutside": "I'm out, can't talk but I'm coming",
+    "thisGame": "this is the game I'm working on",
+    "gotHome": "anyway, I just got home",
+    "useComputer": "ok, just carry on from your computer",
+    "alsoLogo": "there's also this logo I'm working on, how is it",
+    "noName": "don't tell me the name",
+    "joinUs": "come here too, everyone's in"
+  },
+  "logo": {
+    "layers": "Layers",
+    "mark": "Logo",
+    "grid": "Grid",
+    "stroke": "Stroke",
+    "fill": "Fill",
+    "preview": "Preview"
+  },
+  "changeLanguage": "Türkçeye geç",
+  "register": "Create an account",
+  "signUp": "Sign Up",
+  "phone": {
+    "title": "Carry on from your phone.",
+    "text": "Your chats, servers and voice rooms are with you on iPhone and Android too."
+  },
+  "computer": {
+    "title": "Carry on from your computer.",
+    "text": "Your chats, servers and voice rooms are with you on Windows, macOS and Linux too."
+  },
+  "join": {
+    "title": "Your turn.",
+    "text": "Create your account and bring your friends. Mqvi is open source."
+  },
+  "demo": {
+    "title": "Want to try it with your own friends?",
+    "text": "Create an account and share your invite link. Your friends can join from their browser too.",
+    "stay": "Keep exploring"
+  },
+  "info": {
+    "copy": "Copy the command",
+    "people": {
+      "second": "Alex",
+      "third": "Mia"
+    },
+    "numbers": {
+      "commits": "commits",
+      "releases": "releases",
+      "tests": "automated tests"
+    },
+    "why": {
+      "title": "Why Mqvi?",
+      "preview": "Simple, reliable and open source",
+      "what": {
+        "title": "You shouldn't have to learn an app to talk to your friends",
+        "text": "That is the idea we designed Mqvi around. Your chats, your friends and your voice rooms are all easy to reach, whether it's just the two of you or a whole community."
+      },
+      "small": {
+        "title": "We thought a lot about the small things",
+        "text": "Writing, talking or sharing your screen, nothing should get in your way. We kept the menus simple and put the things you use every day within easy reach. Start a chat on your computer and carry on from your phone. If your internet comes and goes, Mqvi reconnects by itself and you keep talking."
+      },
+      "space": {
+        "title": "A place of your own",
+        "text": "Pick your colors, use your own wallpaper, open your chats side by side. Make Mqvi a place where you feel at home."
+      },
+      "start": {
+        "title": "You can start with a username",
+        "text": "A username and a password are enough, and the email is optional. Send your friend an invite link, and they can join from the browser without installing anything."
+      },
+      "open": {
+        "title": "No ads, and open source",
+        "text": "We don't ask for your contacts. We don't sell your data. If you wonder how it all works, our source code is open to everyone:"
+      },
+      "privacy": {
+        "text": "Voice and video travel encrypted over the network. There is no end-to-end encryption right now, so messages on mqvi.net are stored on our server in a readable form. We are working on it for messages."
+      },
+      "yours": {
+        "title": "It runs on your own server too",
+        "text": "If you want your data to stay with you, you can install all of Mqvi on your own server. It is also a good way for your school, club or company."
+      },
+      "join": {
+        "title": "Bring your friends along",
+        "text": "Create your account, then send them an invite link."
+      }
+    },
+    "features": {
+      "title": "Features",
+      "preview": "Start on the computer, carry on from your phone",
+      "devices": {
+        "title": "Start on the computer, carry on from your phone",
+        "text": "Talking at your desk and it's time to go out? Join the same room from your phone, and the conversation moves over to it. Your messages are already there.",
+        "points": [
+          {
+            "name": "Pick up whichever is closer:",
+            "text": "When somebody calls, your phone and your computer both ring. Answer on one and the other goes quiet."
+          },
+          {
+            "name": "No notification twice:",
+            "text": "A chat you read on the computer is read on your phone too, and its notification clears itself."
+          }
+        ]
+      },
+      "screen": {
+        "title": "Don't explain it, show it",
+        "text": "Watch a film with your friends, show your team a design, give a presentation to the class. Picture and sound, everybody looking at the same thing.",
+        "points": [
+          {
+            "name": "Easy on your computer:",
+            "text": "With Smooth Video the graphics card does the heavy lifting. You carry on with your work while the others watch it run smoothly."
+          },
+          {
+            "name": "The rest stays with you:",
+            "text": "Choose a single window, and they see only that window and hear only its sound."
+          },
+          {
+            "name": "From your phone too:",
+            "text": "Instead of explaining to somebody how to do a thing on the phone, share your screen."
+          }
+        ]
+      },
+      "calls": {
+        "title": "It rings like a phone",
+        "text": "When a friend calls, your phone rings even while it is locked. You can go back to your messages during a video call, and your friend stays with you in a small window.",
+        "points": [
+          {
+            "name": "The whole family in one call:",
+            "text": "Up to 32 people can meet, with voice or video."
+          },
+          {
+            "name": "When the internet comes and goes:",
+            "text": "Mqvi reconnects by itself, so you don't have to start the call again."
+          }
+        ]
+      },
+      "rooms": {
+        "title": "Walk in and talk to whoever is there",
+        "text": "Studying together, working, or just chatting in the evening, you don't have to call people one by one. The room is always open, and whoever drops by joins in.",
+        "points": [
+          {
+            "name": "They hear you, not your keyboard:",
+            "text": "Strong noise reduction pushes down keyboards, fans and people talking behind you."
+          },
+          {
+            "name": "No more \"can you hear me?\"",
+            "text": "If your microphone goes silent after you take your headset off and put it back on, Mqvi tells you, and one button opens it again."
+          },
+          {
+            "name": "Turn up the quiet, turn down the loud:",
+            "text": "Set everybody's volume the way you like it. Nothing changes for the others."
+          }
+        ]
+      },
+      "chat": {
+        "title": "Even the message you write on the metro gets there",
+        "text": "No signal? Write it and send it anyway. Your message waits, and leaves by itself when the connection is back.",
+        "points": [
+          {
+            "name": "When you don't feel like typing:",
+            "text": "Leave a voice message."
+          },
+          {
+            "name": "Open files without downloading:",
+            "text": "Look at PDF, Word and Excel files without leaving the chat."
+          },
+          {
+            "name": "\"Where did we write that?\"",
+            "text": "Search for one word of it, and go back to where the message was written."
+          }
+        ]
+      },
+      "split": {
+        "title": "The screen on one side, the chat on the other",
+        "text": "On the computer, drag a tab to the edge and the view splits in two. Write while you watch a presentation, or follow two chats side by side."
+      },
+      "servers": {
+        "title": "A place of its own for your class, club or team",
+        "text": "Instead of everything getting mixed up in a single group, open a server. Announcements in one channel, chat in another, meetings in a voice room.",
+        "points": [
+          {
+            "name": "You choose who sees what:",
+            "text": "Let only the admins see the admin channel. Let everybody read the announcements, and only you write them."
+          },
+          {
+            "name": "One link to invite:",
+            "text": "Send it and they come. If you like, let the link expire, and approve newcomers yourself first."
+          }
+        ]
+      },
+      "looks": {
+        "title": "Make Mqvi look like you",
+        "text": "There are 14 ready themes. If none of them is for you, pick your own colours and put your own photo behind it all. Click one below to try it, and this screen changes:"
+      },
+      "get": {
+        "title": "On your phone and on your computer",
+        "text": "The apps for Windows, macOS, Linux, iPhone and Android are ready. If you'd like a look first, it opens in the browser too."
+      }
+    },
+    "selfHost": {
+      "title": "Self-hosting",
+      "preview": "One command to install",
+      "open": "Set up your own server",
+      "own": {
+        "title": "Run Mqvi on your own server",
+        "text": "Accounts, messages, files and voice all stay with you, completely independent of mqvi.net."
+      },
+      "full": {
+        "title": "All of it is yours",
+        "text": "Run this line on your Linux server, and the installer does the rest:",
+        "points": [
+          {
+            "name": "Ready to run.",
+            "text": "The app is a single file. You don't need to install Go, Node or Docker."
+          },
+          {
+            "name": "HTTPS included.",
+            "text": "It gets its own certificate. Without a domain it sets up a free address."
+          },
+          {
+            "name": "Voice server included.",
+            "text": "LiveKit is installed too, and the firewall and the secrets are set up."
+          },
+          {
+            "name": "Easy to update.",
+            "text": "Run the same command again and restart the service. Your settings stay."
+          }
+        ]
+      },
+      "fullNeeds": {
+        "text": "Ubuntu 22.04 or Debian 12 and later, 2 cores and 4 GB of RAM are enough. The first account to register becomes the owner. The desktop and phone apps can connect to your server from their settings."
+      },
+      "guide": {
+        "text": "Ports, backups and troubleshooting are in the full guide:"
+      }
+    },
+    "releases": {
+      "title": "Release notes",
+      "preview": "What changed in the latest version",
+      "older": "Older releases are on GitHub:"
+    }
+  }
+}

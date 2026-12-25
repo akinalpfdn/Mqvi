@@ -135,7 +135,6 @@ export const HELP_CATEGORIES: HelpCategory[] = [
     icon: "server",
     articles: [
       { slug: "self-host-overview", titleKey: "art_self-host-overview" },
-      { slug: "voice-livekit", titleKey: "art_voice-livekit" },
       { slug: "full-server", titleKey: "art_full-server" },
       { slug: "connections", titleKey: "art_connections" },
     ],

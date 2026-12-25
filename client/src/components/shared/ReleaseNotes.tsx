@@ -1,7 +1,6 @@
 /**
  * ReleaseNotes — collapsible list of releases (newest first), latest expanded.
- * Shared by the in-app info modal and the public landing page; renders the
- * structured data from data/releaseNotes (no markdown dependency).
+ * Renders the structured data from data/releaseNotes (no markdown dependency). The notes are English only.
  */
 
 import { useState } from "react";
@@ -46,7 +45,7 @@ function ReleaseNotes() {
             </button>
 
             {isOpen && (
-              <div className="rn-body">
+              <div className="rn-body" lang="en">
                 {release.sections.map((section, si) => (
                   <div key={si} className="rn-section">
                     {section.heading && <h4 className="rn-section-heading">{section.heading}</h4>}

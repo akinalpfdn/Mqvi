@@ -10,7 +10,7 @@ function DeleteAccountPage() {
   const { t } = useTranslation("privacy");
 
   return (
-    <LegalPageShell ns="privacy">
+    <LegalPageShell ns="privacy" title={t("delTitle")}>
       <h1>{t("delTitle")}</h1>
       <p className="privacy-updated">{t("lastUpdated")}</p>
 

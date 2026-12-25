@@ -1,7 +1,9 @@
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { defineConfig } from "vite";
 import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import { publicFiles } from "./src/seo/publicPages";
 
 // The desktop/web release version (root package.json), stamped into client error reports. A
 // build context of client/ alone (docker-compose.dev.yml) has no root package.json: no version.
@@ -38,6 +40,23 @@ function micTracePlugin(): Plugin {
   };
 }
 
+// The pages the server sends to visitors and crawlers instead of the empty shell. The desktop and
+// mobile apps go on opening index.html.
+function publicPagesPlugin(): Plugin {
+  return {
+    name: "mqvi-public-pages",
+    apply: "build",
+    writeBundle({ dir }) {
+      const out = dir ?? "dist";
+      const files = publicFiles(readFileSync(join(out, "index.html"), "utf8"));
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(out, name)), { recursive: true });
+        writeFileSync(join(out, name), text);
+      }
+    },
+  };
+}
+
 // https://vite.dev/config/
 // command: "serve" → dev server (vite dev), "build" → production build (vite build)
 //
@@ -50,7 +69,7 @@ function micTracePlugin(): Plugin {
 //   Electron file:// and Capacitor capacitor:// use relative paths.
 //   Absolute "/" → wrong path resolution. Relative "./" works correctly.
 export default defineConfig(({ command }) => ({
-  plugins: [react(), micTracePlugin()],
+  plugins: [react(), micTracePlugin(), publicPagesPlugin()],
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
     __MIC_TRACE__: JSON.stringify(command === "serve" && micTraceFile !== ""),

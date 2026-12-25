@@ -1,0 +1,27 @@
+/* The drawn apps answer the mouse like the real ones. */
+.welcome-stage[data-pointing] { cursor: pointer; }
+
+/* The page behind stays where it is. */
+html:has(.welcome-demo[open]) { overflow: hidden; scrollbar-gutter: stable; }
+.welcome-demo {
+  width: min(400px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--panel-border);
+  border-radius: 24px;
+  background: linear-gradient(var(--picker-bg), var(--picker-bg)) var(--bg-1);
+  box-shadow: var(--panel-inset), var(--panel-shadow);
+  color: var(--t0);
+  outline: none;
+}
+.welcome-demo[open] { animation: welcome-demo .22s var(--ease); }
+.welcome-demo::backdrop { background: rgba(0, 0, 0, .6); }
+.welcome-demo-card { display: flex; flex-direction: column; align-items: center; padding: 32px 28px 24px; text-align: center; }
+.welcome-demo-card img { width: 56px; height: 56px; }
+.welcome-demo-card h2 { margin-top: 16px; font-size: 24px; font-weight: 800; letter-spacing: -.02em; text-wrap: balance; }
+.welcome-demo-card p { margin: 8px 0 24px; color: var(--t1); font-size: 16px; line-height: 1.5; text-wrap: balance; }
+.welcome-demo-card .welcome-button { align-self: stretch; }
+.welcome-demo-card .welcome-button + .welcome-button { margin-top: 10px; }
+
+@keyframes welcome-demo { from { opacity: 0; transform: translateY(10px) scale(.97); } }

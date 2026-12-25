@@ -501,7 +501,7 @@ function ServerGeneralSettings() {
                 <>
                   {/* LiveKit URL */}
                   <div className="settings-field">
-                    <label htmlFor="lkUrl" className="settings-label">
+                    <label htmlFor="lkUrl" className="settings-label" lang="en">
                       {t("livekitUrl")}
                     </label>
                     <input

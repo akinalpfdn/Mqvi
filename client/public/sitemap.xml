@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://mqvi.net/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://mqvi.net/" />
+    <xhtml:link rel="alternate" hreflang="tr" href="https://mqvi.net/tr" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://mqvi.net/" />
+  </url>
+  <url>
+    <loc>https://mqvi.net/tr</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://mqvi.net/" />
+    <xhtml:link rel="alternate" hreflang="tr" href="https://mqvi.net/tr" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://mqvi.net/" />
+  </url>
+  <url><loc>https://mqvi.net/privacy</loc></url>
+  <url><loc>https://mqvi.net/terms</loc></url>
+</urlset>

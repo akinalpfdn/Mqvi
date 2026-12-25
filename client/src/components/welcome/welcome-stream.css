@@ -1,0 +1,27 @@
+/* The friend's drawing program. It is another app on another screen, so it keeps its own colours. */
+.logo-stream { --drawn: 0; display: block; width: 100%; height: 100%; background: #17181c; font-family: var(--f-ui); }
+.logo-stream .ls-desk { fill: #17181c; }
+.logo-stream .ls-bar { fill: #24252b; }
+.logo-stream .ls-side { fill: #1f2025; }
+.logo-stream .ls-tab { fill: #17181c; }
+.logo-stream .ls-red { fill: #ff5f57; }
+.logo-stream .ls-amber { fill: #febc2e; }
+.logo-stream .ls-lime { fill: #28c840; }
+.logo-stream .ls-picked { fill: #33353d; }
+.logo-stream .ls-field { fill: #2a2b32; }
+.logo-stream .ls-thumb { fill: #44464f; }
+.logo-stream .ls-tool { fill: none; stroke: #c3c5cd; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.logo-stream .ls-board { fill: #fff; }
+.logo-stream .ls-grid { fill: none; stroke: #e8eaef; stroke-width: 1; }
+.logo-stream .ls-text { fill: #e6e7eb; font-size: 16px; font-weight: 500; }
+.logo-stream .ls-dim { fill: #8d909b; font-size: 15px; }
+.logo-stream .ls-head { fill: #9a9da8; font-size: 15px; font-weight: 700; }
+
+.logo-stream :is(.ls-body, .ls-colour, .ls-line) { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.logo-stream .ls-body { stroke: #2b2d35; stroke-width: calc(2px + 60px * clamp(0, var(--drawn) - 1, 1)); opacity: calc((var(--drawn) - 1) * 6); }
+.logo-stream .ls-colour { stroke-width: 62; opacity: calc(var(--drawn) - 2); }
+.logo-stream .ls-line { stroke: #2f8cff; stroke-width: 2.5; stroke-dasharray: 1; stroke-dashoffset: calc(1 - min(1, var(--drawn))); opacity: calc((2.6 - var(--drawn)) * 2.5); }
+.logo-stream .ls-anchors { opacity: min(calc((var(--drawn) - .8) * 5), calc((2.6 - var(--drawn)) * 2.5)); }
+.logo-stream .ls-anchors rect { fill: #fff; stroke: #2f8cff; stroke-width: 2.5; }
+.logo-stream .ls-late { opacity: calc((var(--drawn) - 2.3) * 2); }
+.logo-stream .ls-hand { fill: #fff; stroke: #16171b; stroke-width: 1.5; }

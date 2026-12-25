@@ -4,14 +4,11 @@ A server is your own space — channels, members, roles, the lot.
 
 ## Make one
 
-Click the **+** to add a server, give it a **name**, and choose how voice is hosted:
-
-- **mqvi-hosted** — voice just works, nothing to set up
-- **Self-hosted** — bring your own voice server (LiveKit) for full control (see **Self-Hosting**)
+Click the **+** to add a server, choose **Mqvi Hosted**, and give it a **name**. Voice just works, there is nothing to set up.
 
 You can add a **server icon** and description in **Server Settings**.
 
-> 📸 **Screenshot:** `assets/create-server-1.webp` — the Create Server wizard with the host-type choice.
+> 📸 **Screenshot:** `assets/create-server-1.webp` — the Create Server wizard.
 
 ## Manage & leave
 

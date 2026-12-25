@@ -36,7 +36,6 @@ type UserRepository interface {
 	UpdateEmail(ctx context.Context, userID string, email *string) error
 	UpdateWallpaper(ctx context.Context, userID string, wallpaperURL *string) error
 	GetByEmail(ctx context.Context, email string) (*models.User, error)
-	Count(ctx context.Context) (int, error)
 	// Delete removes a user. FK cascade handles user_roles, sessions, etc.
 	Delete(ctx context.Context, id string) error
 

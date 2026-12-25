@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useAuthStore } from "../../stores/authStore";
 import { useToastStore } from "../../stores/toastStore";
 import * as profileApi from "../../api/profile";
-import { resolveLanguage } from "../../i18n";
+import { changeLanguage, resolveLanguage } from "../../i18n";
 import AvatarUpload from "./AvatarUpload";
 import LanguageSelector from "./LanguageSelector";
 import StorageUsageBar from "./StorageUsage";
@@ -119,7 +119,7 @@ function ProfileSettings() {
         if (useAuthStore.getState().user?.id !== user?.id) return;
         if (res.success && res.data) {
           if (pendingLanguage !== storedLanguage) {
-            i18n.changeLanguage(pendingLanguage);
+            changeLanguage(resolveLanguage(pendingLanguage));
           }
           updateUser({
             username: res.data.username,

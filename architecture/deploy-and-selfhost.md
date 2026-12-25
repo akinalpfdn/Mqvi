@@ -2,14 +2,9 @@
 
 Verified against `main` at 2026-08-27, and against release **v2.24.0**.
 
-## Two self-host modes
+## Self-hosting is the full server
 
-**Voice server only.** Use the hosted mqvi.net account normally; only voice/video traffic goes
-through your own LiveKit. `deploy/livekit-setup.sh` (Linux) / `livekit-setup.ps1` (Windows) downloads
-LiveKit, opens firewall ports, generates credentials, writes `livekit.yaml`, installs a service. The
-operator then pastes URL + API key + secret into "Self-Hosted" when creating a server.
-
-**Full server.** One command:
+One command:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/akinalpfdn/Mqvi/main/deploy/install.sh | sudo bash
@@ -17,6 +12,10 @@ curl -fsSL https://raw.githubusercontent.com/akinalpfdn/Mqvi/main/deploy/install
 
 Note it fetches from **`main`**, not from the release asset — the identical file is also attached to
 releases, but the advertised path is the branch.
+
+Running only a LiveKit of one's own next to a mqvi.net account is no longer offered (DECISIONS.md,
+2026-12-25). The code still takes it: the `self_hosted` host type when a server is created.
+`deploy/livekit-setup.sh` / `.ps1` stay as the way to get a LiveKit for development.
 
 ## What `install.sh` actually does (630 lines)
 

@@ -137,7 +137,7 @@ function CategoryItem({
                 </button>
               </div>
             ) : (
-              <span className="ch-tree-category-name">{category.name}</span>
+              <span className="ch-tree-category-name" lang="">{category.name}</span>
             )}
             {phone && !expanded && <ChannelUnread count={unread} />}
           </button>

@@ -1,0 +1,5 @@
+# Everyone may read the public pages, AI assistants included.
+User-agent: *
+Allow: /
+
+Sitemap: https://mqvi.net/sitemap.xml

@@ -1,4 +1,4 @@
-# Full server (everything yourself)
+# Installing your server
 
 Run the entire mqvi platform on your own server — accounts, messages, files, and voice — fully independent of mqvi.net.
 

@@ -1,0 +1,64 @@
+/* Mqvi's own conversations, opened over the story. The page keeps still and only their messages scroll. */
+html:has(.welcome-stage[data-view]:not([data-view="list"])) { overflow: hidden; scrollbar-gutter: stable; }
+.welcome-stage[data-view] > :is(.welcome-hand, .welcome-scroll) { visibility: hidden; }
+
+.welcome .welcome-info-scroll { overflow-y: auto; overscroll-behavior: contain; outline: none; }
+.welcome .welcome-info-page { animation: welcome-info .22s var(--ease); }
+.welcome-info-avatar { flex: none; background: var(--bg-0); }
+.welcome-app button.panel-tab { font: inherit; }
+.welcome-info-end { flex: none; display: flex; justify-content: center; padding: 10px 0; }
+.welcome-info-end .welcome-button { margin: 0; }
+.welcome-phone .welcome-info-end { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+
+/* A command in a message */
+.welcome-command { display: block; margin-top: 8px; border-radius: 10px; background: rgba(0, 0, 0, .35); }
+.welcome-command-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 0 12px; color: var(--t2); font-size: 13px; }
+.welcome-command-head button { display: grid; place-items: center; width: 40px; height: 36px; border: 0; border-radius: 8px; background: none; color: var(--t1); cursor: pointer; }
+.welcome-command-head button:hover { background: rgba(255, 255, 255, .1); color: var(--t0); }
+.welcome .msg-text .welcome-command code { display: block; padding: 0 12px 12px; border: 0; background: none; color: var(--t0); line-height: 1.5; overflow-wrap: anywhere; }
+
+/* A release in a message */
+.welcome-release .msg-text > :is(.rn-version, .rn-section, .rn-section .rn-item) { display: block; }
+.welcome-release .rn-section { margin-top: 12px; }
+.welcome-release :is(.rn-item, .rn-section-heading) { display: block; }
+.welcome-release .rn-item + .rn-item, .welcome-release .rn-section-heading + .rn-item { margin-top: 6px; }
+
+/* What a message says */
+.welcome-info-scroll .msg-text { white-space: normal; }
+.welcome-info-title { margin: 2px 0 6px; font-size: 18px; font-weight: 700; line-height: 1.25; text-wrap: balance; }
+.welcome-info-scroll .msg-text > p { margin: 0; line-height: 1.45; }
+.welcome-info-points { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.welcome-info-points li { position: relative; padding-left: 16px; color: var(--t1); line-height: 1.4; }
+.welcome-info-points li::before { content: ""; position: absolute; left: 2px; top: .55em; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); }
+.welcome-info-points strong { color: var(--t0); font-weight: 650; }
+.welcome-info-scroll .msg-link { white-space: nowrap; }
+.welcome-button.welcome-info-action { display: flex; width: fit-content; min-height: 44px; margin-top: 12px; }
+.welcome-info-scroll .welcome-stores { margin-top: 12px; }
+
+/* The drawings in the messages */
+.welcome-art { margin: 8px 0 10px; }
+.welcome-art-room { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 18px 8px 14px; border-radius: 14px; background: rgba(0, 0, 0, .28); }
+.welcome-art-room .voice-participant { width: auto; min-width: 0; padding: 0; gap: 8px; }
+.welcome-art-room .voice-participant-avatar { width: 56px; height: 56px; font-size: 22px; }
+.welcome-art-room .voice-participant-name { font-size: 14px; }
+.welcome-art-share { position: relative; overflow: hidden; aspect-ratio: 16 / 10; border-radius: 14px; }
+.welcome-art-share .screen-share-panel-label { position: absolute; left: 10px; bottom: 10px; }
+.welcome-art .bubble-audio { width: min(100%, 320px); }
+.welcome-numbers { display: grid; grid-template-columns: repeat(3, auto); gap: 12px; margin: 8px 0 12px; padding: 14px; border-radius: 14px; background: rgba(0, 0, 0, .28); }
+.welcome-numbers div { min-width: 0; }
+.welcome-numbers dd { margin: 0; color: var(--primary); font-size: 22px; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.welcome-numbers dt { color: var(--t1); font-size: 13px; }
+.welcome-art-themes { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 2px; }
+.welcome-art-themes button { flex: 1 1 104px; display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 64px; padding: 8px 6px; border: 2px solid transparent; border-radius: 12px; background: rgba(0, 0, 0, .28); color: var(--t0); font: inherit; font-size: 14px; text-align: center; cursor: pointer; }
+.welcome-art-themes button:hover { background: rgba(0, 0, 0, .42); }
+.welcome-art-themes button[aria-pressed="true"] { border-color: var(--primary); }
+.welcome-art-themes .theme-swatches { gap: 0; }
+.welcome-art-themes .theme-swatch { width: 18px; height: 18px; }
+.welcome-art-themes .theme-swatch + .theme-swatch { margin-left: -6px; }
+
+@media (max-width: 599px) {
+  .welcome-info-scroll .msg-body { max-width: 92%; }
+  .welcome-art-room .voice-participant-avatar { width: 46px; height: 46px; font-size: 19px; }
+}
+
+@keyframes welcome-info { from { transform: translateX(100%); } }

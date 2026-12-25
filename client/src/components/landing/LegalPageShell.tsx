@@ -7,18 +7,22 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
+import { usePageTitle } from "../../hooks/usePageTitle";
 import { changeLanguage, type Language } from "../../i18n";
+import { publicTitle } from "../../utils/pageTitle";
 import "../../styles/landing.css";
 
 type LegalPageShellProps = {
   /** i18n namespace providing footerCopy */
   ns: "privacy" | "terms";
+  title: string;
   children: ReactNode;
 };
 
-function LegalPageShell({ ns, children }: LegalPageShellProps) {
+function LegalPageShell({ ns, title, children }: LegalPageShellProps) {
   const { t, i18n } = useTranslation(ns);
   const navigate = useNavigate();
+  usePageTitle(publicTitle(title));
   const currentLang: Language = i18n.language?.startsWith("tr") ? "tr" : "en";
 
   return (
@@ -26,7 +30,7 @@ function LegalPageShell({ ns, children }: LegalPageShellProps) {
       <div className="lp-content">
         <nav className="lp-nav">
           <img
-            src="/mqvi-icon.svg"
+            src="/mqvi-icon-128.png"
             alt="mqvi"
             className="lp-nav-logo-img lp-nav-home"
             onClick={() => navigate("/")}
@@ -52,7 +56,7 @@ function LegalPageShell({ ns, children }: LegalPageShellProps) {
 
         <footer className="lp-footer">
           <div className="lp-footer-left">
-            <img src="/mqvi-icon.svg" alt="mqvi" className="lp-footer-logo-img" />
+            <img src="/mqvi-icon-128.png" alt="mqvi" className="lp-footer-logo-img" />
             <span className="lp-footer-copy">{t("footerCopy")}</span>
           </div>
           <div className="lp-footer-links">

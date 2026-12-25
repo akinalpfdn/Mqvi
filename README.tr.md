@@ -55,7 +55,7 @@
 - ✅ **Düzgün çalışan ses** — bas-konuş ya da ses algılama, kullanıcı başına ses seviyesi, iki
   gürültü engelleme motoru, AFK'da düşürme, ve bir sonraki katılımda değil **çağrının ortasında**
   devreye giren yetki değişiklikleri.
-- ✅ **Telefon ve kimlik asla istenmiyor** — e-posta bile isteğe bağlı.
+- ✅ **Kimlik asla istenmiyor** — e-posta bile isteğe bağlı.
 - ✅ **Tek komutla self-host** — aynı platform, kendi makinenizde, kurulacak hiçbir runtime olmadan.
 - 🔜 **Uçtan uca şifreleme** — şu anda ne mesajlarda ne çağrılarda açık. Mesajlar için Signal
   protokolü tasarımına dayanan ilk sürüm, yerine MLS gelene kadar kapalı. Ses ve video için
@@ -83,7 +83,7 @@
 
 Bu konuda net olmak, slogandan daha değerli.
 
-**Hiç toplanmayanlar** — telefon numarası, devlet kimliği, rehber, reklam veya davranış profili.
+**Hiç toplanmayanlar** — devlet kimliği, rehber, reklam veya davranış profili.
 E-posta isteğe bağlı. Takip yok, analytics SDK'sı yok, hiçbir şey satılmıyor veya paylaşılmıyor.
 
 **mqvi.net'te duranlar** — hesabınız, arkadaş listeniz, sunucu üyelikleriniz ve mesajlarınız.
@@ -101,12 +101,7 @@ seçeneğin var olması, yukarıdakileri bir vaat olmaktan çıkarıp **kontrol 
 
 ## Kendi sunucunuzda
 
-Ne kadarını çalıştırmak istediğinize göre iki yol var.
-
-**Sadece ses sunucusu sizin, hesaplar bizde.** mqvi.net'i normal kullanmaya devam edersiniz; yalnızca
-ses ve video trafiği sizin makinenize taşınır. Tek satır, ve 1 GB RAM yeterli.
-
-**Platformun tamamı.** Hesaplar, mesajlar, dosyalar, ses — hepsi sizde:
+Platformun tamamı kendi sunucunuzda. Hesaplar, mesajlar, dosyalar, ses — hepsi sizde:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/akinalpfdn/Mqvi/main/deploy/install.sh | sudo bash
@@ -118,26 +113,25 @@ yerleştirir ve Caddy'yi otomatik HTTPS ile yapılandırır. Go, Node.js veya Do
 da gerekmez — yoksa ücretsiz bir `sslip.io` adresine düşer ve yine gerçek bir sertifika alır, çünkü
 tarayıcılar HTTPS olmadan mikrofonu ve ekran paylaşımını engeller.
 
-İki mod, yedekleme, portlar ve yapılandırmayla birlikte: **[SELF-HOSTING.md](SELF-HOSTING.md)**.
+Gereksinimler, yedekleme, portlar ve yapılandırma: **[SELF-HOSTING.md](SELF-HOSTING.md)**.
 
 ---
 
 ## Nasıl çalışır
 
 ```
-   BARINDIRILAN  (olağan yol)                 TAMAMEN KENDİ SUNUCUNUZDA
+   BARINDIRILAN  (olağan yol)                 KENDİ SUNUCUNUZDA
 
    mqvi.net ── hesaplar, arkadaşlar, DM'ler   sizin sunucunuz
         │                                     ├── hesaplar
         ├── sunucularınız ve kanallarınız     ├── kanallar ve mesajlar
         │                                     ├── ses — sizin SFU'nuz
-        └── ses ── bizimki, ya da sizin       └── dosyalar
-                   kendi SFU'nuz
+        └── ses                               └── dosyalar
 ```
 
 mqvi.net'teki tek hesabınız kimliğinizi, arkadaşlarınızı ve üyeliklerinizi taşır; kullanmaya
-başlamak için kurulacak bir şey yok. Kanalların ve sesin yaşadığı **sunucular** ise ya bizde ya
-sizde barınır — ikisini karıştırabilirsiniz de.
+başlamak için kurulacak bir şey yok. Kendi sunucunuza kurduğunuz mqvi ise kendi hesapları olan ayrı
+bir platformdur.
 
 ---
 

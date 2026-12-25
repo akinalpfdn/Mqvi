@@ -3,7 +3,7 @@
  * Explains Windows SmartScreen warning with annotated screenshots.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 type Props = {
@@ -20,13 +20,24 @@ function SmartScreenGuide({ onClose, downloadUrl }: Props) {
   const { t } = useTranslation("landing");
   const [page, setPage] = useState(0);
 
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onClose();
+    };
+    // Captured, so it is answered before what lies under the guide hears it.
+    window.addEventListener("keydown", press, true);
+    return () => window.removeEventListener("keydown", press, true);
+  }, [onClose]);
+
   const current = PAGES[page];
   const isLast = page === PAGES.length - 1;
   const isFirst = page === 0;
 
   return (
     <div className="ss-overlay" onClick={onClose}>
-      <div className="ss-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="ss-modal" role="dialog" aria-modal="true" aria-label={t("ss_title")} onClick={(e) => e.stopPropagation()}>
         <button className="ss-close" onClick={onClose} aria-label={t("close", { ns: "common" })}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
             <path d="M18.3 5.7a1 1 0 0 0-1.4 0L12 10.6 7.1 5.7a1 1 0 0 0-1.4 1.4L10.6 12l-4.9 4.9a1 1 0 1 0 1.4 1.4L12 13.4l4.9 4.9a1 1 0 0 0 1.4-1.4L13.4 12l4.9-4.9a1 1 0 0 0 0-1.4z" />

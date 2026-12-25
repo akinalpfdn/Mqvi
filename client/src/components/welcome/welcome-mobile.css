@@ -1,0 +1,126 @@
+/* The page on a small screen. The phone fills it; the computer comes after and is looked at up close. */
+.welcome-mobile {
+  --bar: 52px;
+  /* Everything stands on one soft wallpaper, so a blur would cost much and show nothing. */
+  --glass-backdrop: none;
+}
+.welcome-mobile .welcome-stage { background: url("../../assets/aksam-koyu-mobile.svg") center / 100% 100% no-repeat #08090e; }
+.welcome-mobile .welcome-stage::before { background: radial-gradient(120% 60% at 80% 24%, color-mix(in srgb, var(--primary) 52%, #000), transparent 72%); }
+
+.welcome-mobile .welcome-bar {
+  gap: 8px;
+  padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+}
+.welcome-mobile .welcome-brand { gap: 8px; opacity: 1; }
+.welcome-mobile .welcome-brand img { width: 28px; height: 28px; }
+.welcome-mobile .welcome-bar-end { gap: 2px; }
+.welcome-mobile :is(.welcome-language, .welcome-link) { padding: 12px 9px; }
+.welcome-mobile .welcome-button-small { min-height: 40px; min-width: 40px; margin-left: 4px; padding: 0 11px; }
+.welcome-mobile .welcome-scroll { bottom: calc(92px + env(safe-area-inset-bottom)); padding: 10px 16px; white-space: nowrap; }
+
+/* The phone is the page itself. When the computer comes it becomes a phone again and stands beside it. */
+.welcome-mobile .welcome-phone {
+  inset: 0;
+  z-index: 3;
+  width: auto;
+  height: auto;
+  padding: 0;
+  border-radius: calc(var(--fold) * 70px);
+  background: none;
+  box-shadow: 0 0 0 calc(var(--fold) * 14px) #24262d, 0 0 0 calc(var(--fold) * 18px) #5a5d67;
+  transform: translate(calc(var(--fold) * 32%), calc(var(--fold) * 22%)) scale(calc(1 - .79 * var(--fold)));
+}
+.welcome-mobile .welcome-phone:not([data-fresh]) { opacity: 1; }
+.welcome-mobile .welcome-phone-screen { border-radius: inherit; background: none; }
+.welcome-mobile [data-layout="app"] .welcome-phone-screen {
+  background: radial-gradient(120% 60% at 80% 24%, color-mix(in srgb, var(--primary) 30%, transparent), transparent 70%), url("../../assets/aksam-koyu-mobile.svg") center / 100% 100% no-repeat #08090e;
+}
+.welcome-mobile .phone-nav { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+
+/* The words over the computer */
+.welcome-mobile .welcome-words {
+  inset: 0 0 auto;
+  padding: clamp(16px, 7dvh, 64px) 24px 0;
+  text-align: center;
+}
+.welcome-mobile .welcome-words:not([data-fresh]) { opacity: calc((var(--fold) - .6) * 3); }
+.welcome-mobile .welcome-words h2, .welcome-join h2 {
+  font-size: clamp(28px, 8.2vw, 40px);
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -.03em;
+  text-wrap: balance;
+}
+.welcome-mobile .welcome-words p { max-width: 460px; margin: 12px auto 0; color: var(--t1); font-size: 16px; line-height: 1.45; text-wrap: pretty; }
+
+@media (orientation: landscape) {
+  .welcome-mobile .welcome-words { inset: 0 54% 0 0; display: flex; flex-direction: column; justify-content: center; padding: 0 0 0 max(24px, env(safe-area-inset-left)); text-align: left; }
+  .welcome-mobile .welcome-words h2 { font-size: clamp(26px, 4vw, 44px); }
+  .welcome-mobile .welcome-words p { margin-inline: 0; }
+  .welcome-mobile .welcome-phone { transform: translate(calc(var(--fold) * 38%), calc(var(--fold) * 30%)) scale(calc(1 - .82 * var(--fold))); }
+}
+@media (max-width: 349px) {
+  .welcome-mobile .welcome-brand span { display: none; }
+  .welcome-mobile .welcome-phone .vcb-inner { zoom: .88; }
+}
+/* A low screen keeps its height for the conversations and the stream. */
+@media (max-height: 659px) {
+  .welcome-mobile :is(.welcome-scroll, .welcome-phone .inbox-search) { display: none; }
+}
+@media (max-height: 500px) {
+  .welcome-mobile .welcome-phone .inbox-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 8px; }
+  .welcome-mobile .welcome-phone .inbox-line time { display: none; }
+  .welcome-mobile .welcome-phone .voice-grid-strip { display: none; }
+}
+
+/* The computer, drawn at its own size */
+.welcome-computer { position: absolute; inset: 0; overflow: hidden; opacity: calc((var(--fold) - .25) * 3); }
+/* Only the device on the page costs anything. */
+:is(.welcome-computer, .welcome-mobile .welcome-phone)[data-away="true"] > * { display: none; }
+.welcome-machine { position: absolute; left: 0; top: 0; width: 1280px; height: 800px; transform-origin: 0 0; }
+.welcome-machine-screen {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 0 0 14px #15161a, 0 0 0 17px #54565f;
+  background: radial-gradient(90% 80% at 72% 42%, color-mix(in srgb, var(--primary) 30%, transparent), transparent 72%), var(--default-wallpaper);
+}
+.welcome-machine-base {
+  position: absolute;
+  left: -110px;
+  right: -110px;
+  top: 817px;
+  height: 34px;
+  border-radius: 4px 4px 26px 26px;
+  background: linear-gradient(#8b8e98, #3a3c44 40%, #1d1e23);
+}
+
+.welcome-machine .mqvi-app { padding-top: var(--panel-gap); }
+
+/* The app grows its buttons and shrinks its voice room in a narrow window. This one is drawn at a computer's width. */
+:where(.welcome-machine) .ch-tree-item { min-height: 0; padding: 5px 8px 5px 28px; }
+:where(.welcome-machine) .sb-header-btn { width: 30px; height: 30px; }
+:where(.welcome-machine) .ub-ctrl { width: 34px; height: 34px; }
+:where(.welcome-machine) .input-area { position: relative; padding-bottom: 0; }
+.welcome-machine .voice-room-grid { gap: 16px; padding: 24px; }
+.welcome-machine .voice-room-grid .voice-participant { width: auto; padding: 12px; gap: 8px; }
+.welcome-machine .voice-room-grid .voice-participant-avatar { width: 128px; height: 128px; font-size: 40px; }
+.welcome-machine .voice-room-grid .voice-participant-name { font-size: 22px; }
+.welcome-machine .screen-share-panel-overlay { opacity: 0; }
+.welcome-machine .vcb .p2p-ctrl-btn { width: 44px; height: 44px; }
+.welcome-machine .vcb .p2p-ctrl-btn.end-call { width: 52px; height: 52px; }
+.welcome-machine .vcb .vcb-chevron { width: 20px; height: 44px; }
+
+/* What the hand carries is as small as the screen it is carried over. */
+.welcome-mobile .welcome-drag-card.panel-lifted { zoom: .42; }
+/* A fingertip's room around the button. */
+.welcome-machine .invite-card-btn { width: 104px; min-height: 44px; border: 6px solid transparent; }
+
+/* The end of the page */
+.welcome-join { display: flex; flex-direction: column; align-items: center; padding: 88px 24px 72px; text-align: center; background: linear-gradient(color-mix(in srgb, var(--primary) 12%, #05060b), #05060b); }
+.welcome-join > p { max-width: 420px; margin-top: 14px; color: var(--t1); font-size: 17px; line-height: 1.5; text-wrap: pretty; }
+.welcome-join .welcome-button { width: min(100%, 320px); margin-top: 28px; }
+.welcome-join .welcome-stores { justify-content: center; gap: 4px 24px; margin-top: 18px; }
+.welcome-join .welcome-stores a { padding: 12px 0; }
+.welcome-mobile .welcome-footer { justify-content: center; text-align: center; }

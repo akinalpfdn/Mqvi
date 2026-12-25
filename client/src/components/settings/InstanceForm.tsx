@@ -78,7 +78,7 @@ function InstanceForm({
       </h2>
 
       <div className="settings-field">
-        <label className="settings-label">{t("platformInstanceUrl")}</label>
+        <label className="settings-label" lang="en">{t("platformInstanceUrl")}</label>
         <input
           className="settings-input"
           value={formUrl}

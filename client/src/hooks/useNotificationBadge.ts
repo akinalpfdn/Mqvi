@@ -12,12 +12,12 @@ import { useEffect, useRef } from "react";
 import { useReadStateStore } from "../stores/readStateStore";
 import { useDMStore } from "../stores/dmStore";
 import { useServerStore } from "../stores/serverStore";
+import { BASE_TITLE } from "../utils/pageTitle";
 
 const BADGE_COLOR = "#ED4245";
 const BADGE_TEXT_COLOR = "#FFFFFF";
 const OVERLAY_ICON_SIZE = 16;
 const FAVICON_SIZE = 32;
-const BASE_TITLE = "mqvi";
 
 // ─── Electron Overlay Badge ───
 
@@ -112,9 +112,7 @@ function renderFaviconWithBadge(
 }
 
 function setFavicon(href: string): void {
-  const existing = document.querySelector(
-    'link[rel="icon"][type="image/svg+xml"], link[rel="icon"]',
-  ) as HTMLLinkElement | null;
+  const existing = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
 
   if (existing) {
     existing.href = href;

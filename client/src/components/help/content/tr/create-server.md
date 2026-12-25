@@ -4,14 +4,11 @@ Sunucu senin kendi alanın — kanallar, üyeler, roller, hepsi.
 
 ## Bir tane oluştur
 
-Sunucu eklemek için **+** simgesine tıkla, ona bir **isim** ver ve sesin nasıl barındırılacağını seç:
-
-- **mqvi-hosted** — ses kendiliğinden çalışır, kuracak bir şey yok
-- **Self-hosted** — tam kontrol için kendi ses sunucunu (LiveKit) getir (bkz. **Self-Hosting**)
+Sunucu eklemek için **+** simgesine tıkla, **mqvi Üzerinden** seçeneğini seç ve ona bir **isim** ver. Ses kendiliğinden çalışır, kuracak bir şey yok.
 
 **Sunucu Ayarları**'ndan bir **sunucu simgesi** ve açıklama ekleyebilirsin.
 
-> 📸 **Ekran görüntüsü:** `assets/create-server-1.webp` — barındırma türü seçimiyle Sunucu Oluştur sihirbazı.
+> 📸 **Ekran görüntüsü:** `assets/create-server-1.webp` — Sunucu Oluştur sihirbazı.
 
 ## Yönet & ayrıl
 

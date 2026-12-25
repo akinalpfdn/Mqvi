@@ -7,7 +7,7 @@ function PrivacyPage() {
   const { t } = useTranslation("privacy");
 
   return (
-    <LegalPageShell ns="privacy">
+    <LegalPageShell ns="privacy" title={t("title")}>
       <h1>{t("title")}</h1>
       <p className="privacy-updated">{t("lastUpdated")}</p>
 
