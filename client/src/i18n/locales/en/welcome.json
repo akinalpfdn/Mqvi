@@ -236,19 +236,9 @@
       "title": "Self-hosting",
       "preview": "One command to install",
       "open": "Set up your own server",
-      "ways": {
+      "own": {
         "title": "Run Mqvi on your own server",
-        "text": "There are two ways, depending on how much you want to take on.",
-        "points": [
-          {
-            "name": "All of it is yours.",
-            "text": "Accounts, messages, files and voice, completely independent of mqvi.net."
-          },
-          {
-            "name": "Only voice is yours.",
-            "text": "Your mqvi.net account and friends stay as they are, and voice and video go through your machine."
-          }
-        ]
+        "text": "Accounts, messages, files and voice all stay with you, completely independent of mqvi.net."
       },
       "full": {
         "title": "All of it is yours",
@@ -274,17 +264,6 @@
       },
       "fullNeeds": {
         "text": "Ubuntu 22.04 or Debian 12 and later, 2 cores and 4 GB of RAM are enough. The first account to register becomes the owner. The desktop and phone apps can connect to your server from their settings."
-      },
-      "voiceOnly": {
-        "title": "Only voice is yours",
-        "text": "If you want your calls to stay off our infrastructure, this is the easiest way. A small server with 1 GB of RAM is enough:"
-      },
-      "voiceOnlyWindows": {
-        "text": "No server? Your Windows 10 or 11 computer at home will do. Open PowerShell as administrator:"
-      },
-      "connect": {
-        "title": "Connect it to Mqvi",
-        "text": "At the end the installer gives you three values: URL, API Key and API Secret. Enter them in Mqvi when you create a server and choose \"Self-Hosted\", and that's it. If the address starts with ws://, voice doesn't work in the browser, only in the desktop app."
       },
       "guide": {
         "text": "Ports, backups and troubleshooting are in the full guide:"

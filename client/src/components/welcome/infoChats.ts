@@ -47,12 +47,9 @@ export const INFO: Record<(typeof TOLD_IDS)[number], InfoMessage[]> = {
     { id: "get", action: "download" },
   ],
   selfHost: [
-    { id: "ways" },
+    { id: "own" },
     { id: "full", command: { shell: "Linux", line: `curl -fsSL ${SCRIPTS}/install.sh | sudo bash` } },
     { id: "fullNeeds" },
-    { id: "voiceOnly", command: { shell: "Linux", line: `curl -fsSL ${SCRIPTS}/livekit-setup.sh | sudo bash` } },
-    { id: "voiceOnlyWindows", command: { shell: "Windows PowerShell", line: `irm ${SCRIPTS}/livekit-setup.ps1 | iex` } },
-    { id: "connect" },
     { id: "guide", link: { label: "SELF-HOSTING.md", url: `${REPO_URL}/blob/main/SELF-HOSTING.md` } },
   ],
 };

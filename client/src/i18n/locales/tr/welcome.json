@@ -236,19 +236,9 @@
       "title": "Kendi sunucun",
       "preview": "Kurulum tek komut",
       "open": "Kendi sunucunu kur",
-      "ways": {
+      "own": {
         "title": "Mqvi'yi kendi sunucunda çalıştır",
-        "text": "İki yolu var, ne kadarını üstlenmek istediğine göre seçersin.",
-        "points": [
-          {
-            "name": "Her şey sende.",
-            "text": "Hesaplar, mesajlar, dosyalar ve ses. mqvi.net'ten tamamen bağımsız."
-          },
-          {
-            "name": "Yalnız ses sende.",
-            "text": "mqvi.net hesabın ve arkadaşların aynı kalır, ses ve görüntü senin makinenden geçer."
-          }
-        ]
+        "text": "Hesaplar, mesajlar, dosyalar ve ses sende durur. mqvi.net'ten tamamen bağımsız çalışır."
       },
       "full": {
         "title": "Her şey sende",
@@ -274,17 +264,6 @@
       },
       "fullNeeds": {
         "text": "Ubuntu 22.04 ya da Debian 12 ve üstü, 2 çekirdek ve 4 GB RAM yeter. İlk kaydolan hesap sunucunun sahibi olur. Masaüstü ve telefon uygulamaları da ayarlardan senin sunucuna bağlanır."
-      },
-      "voiceOnly": {
-        "title": "Yalnız ses sende",
-        "text": "Aramaların bizim altyapımıza uğramasın istiyorsan en kolay yol bu. 1 GB RAM'li küçük bir sunucu yeter:"
-      },
-      "voiceOnlyWindows": {
-        "text": "Sunucun yoksa evdeki Windows 10 ya da 11 bilgisayarın da olur. PowerShell'i yönetici olarak aç:"
-      },
-      "connect": {
-        "title": "Mqvi'ye bağla",
-        "text": "Kurulum bitince üç değer verir: URL, API Key ve API Secret. Mqvi'de sunucu oluştururken \"Kendi Sunucun\" seçeneğine bunları gir, hepsi bu. Adres ws:// ile başlıyorsa ses tarayıcıda çalışmaz, masaüstü uygulamasında çalışır."
       },
       "guide": {
         "text": "Portlar, yedekleme ve sorun giderme tam rehberde:"

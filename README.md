@@ -102,12 +102,7 @@ fact that it exists is what makes the rest of this checkable rather than a promi
 
 ## Self-hosting
 
-Two ways, depending on how much you want to run.
-
-**Your own voice server, our accounts.** Keep using mqvi.net normally; only voice and video traffic
-moves to your machine. One line, and 1 GB of RAM is enough.
-
-**The whole platform.** Accounts, messages, files, voice — all yours:
+The whole platform on your own server. Accounts, messages, files, voice — all yours:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/akinalpfdn/Mqvi/main/deploy/install.sh | sudo bash
@@ -119,26 +114,24 @@ systemd units, and configures Caddy with automatic HTTPS. No Go, Node.js or Dock
 domain required either — it falls back to a free `sslip.io` hostname and still gets a real
 certificate, because browsers block microphone and screen share without HTTPS.
 
-Both modes, with backups, ports and configuration: **[SELF-HOSTING.md](SELF-HOSTING.md)**.
+Requirements, backups, ports and configuration: **[SELF-HOSTING.md](SELF-HOSTING.md)**.
 
 ---
 
 ## How it works
 
 ```
-   HOSTED  (the usual way)                    FULL SELF-HOST
+   HOSTED  (the usual way)                    SELF-HOSTED
 
    mqvi.net ── accounts, friends, DMs         your server
         │                                     ├── accounts
         ├── your servers & channels           ├── channels & messages
         │                                     ├── voice — your SFU
-        └── voice ── ours, or point it        └── files
-                     at your own SFU
+        └── voice                             └── files
 ```
 
 One account on mqvi.net carries your identity, friends and memberships, so there is nothing to set
-up to start using mqvi. **Servers** — where channels and voice live — can be hosted by us or by you,
-and you can mix the two.
+up to start using mqvi. A self-hosted mqvi is a separate platform with accounts of its own.
 
 ---
 

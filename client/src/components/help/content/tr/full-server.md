@@ -1,4 +1,4 @@
-# Tam sunucu (her şeyi kendin)
+# Sunucunu kurma
 
 Tüm mqvi platformunu kendi sunucunda çalıştır — hesaplar, mesajlar, dosyalar ve ses — mqvi.net'ten tamamen bağımsız.
 

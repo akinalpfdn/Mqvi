@@ -3,7 +3,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import en from "../../i18n/locales/en/welcome.json";
-import { INFO_IDS } from "./infoChats";
+import { INFO, INFO_IDS } from "./infoChats";
 import { desktopStory } from "./desktopStory";
 import { phoneStory } from "./phoneStory";
 import { OPENING, type Frame, type StoryPlan } from "./story";
@@ -113,7 +113,7 @@ describe.each([
     const log = within(container.querySelector<HTMLElement>(home)!).getByRole("log", { name: en.info[id].title });
     expect(stage).toHaveAttribute("data-view", id);
     expect(log.closest("[inert]")).toBeNull();
-    expect(log.querySelectorAll(".msg-body").length).toBeGreaterThan(4);
+    expect(log.querySelectorAll(".msg-body").length).toBeGreaterThanOrEqual(id === "releases" ? 5 : INFO[id].length);
     expect(log).not.toHaveTextContent("info.");
     expect(container.querySelector("dialog")!.open).toBe(false);
 
