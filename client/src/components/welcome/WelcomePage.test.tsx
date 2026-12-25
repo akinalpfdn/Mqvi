@@ -228,6 +228,29 @@ describe("the back button of the phone", () => {
   });
 });
 
+describe("the name on a computer", () => {
+  const scrollTo = vi.spyOn(window, "scrollTo");
+  beforeEach(() => { scrollTo.mockReset(); });
+
+  it("should go back to the start from the drawn app's own header", () => {
+    story = at(desktopStory, desktopStory.frames.findIndex(({ inVoice }) => inVoice));
+    const { container } = render(page(WelcomePage));
+    clickOn(container.querySelector(".welcome-stage")!, container.querySelector(".welcome-app .sb-logo")!);
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 0, behavior: "instant" });
+    expect(container.querySelector(".welcome-brand")).toBeDisabled();
+  });
+
+  it("should go back to the start from the top bar once the app is gone", () => {
+    story = at(desktopStory, desktopStory.frames.length - 1);
+    render(page(WelcomePage));
+    const name = screen.getByRole("button", { name: en.toStart });
+    // The click reaches the stage too, which asks what is there.
+    document.elementFromPoint = () => name;
+    fireEvent.click(name);
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 0, behavior: "instant" });
+  });
+});
+
 describe("the name in the phone's top bar", () => {
   it("should go back to the start of the story from an open conversation", () => {
     story = at(phoneStory, phoneStory.frames.findIndex(({ lines }) => lines.length === 3));

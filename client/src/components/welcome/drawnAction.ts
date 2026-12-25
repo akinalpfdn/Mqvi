@@ -15,6 +15,7 @@ export function drawnActionAt(stage: HTMLElement, x: number, y: number): Target 
   inert.forEach((node) => node.setAttribute("inert", ""));
   // `data-real` marks what works by itself.
   if (!hit?.closest(".welcome-app, .welcome-phone") || hit.closest("[data-real]")) return null;
+  if (hit.closest(".sb-header-brand")) return "start";
   const target = hit.closest<HTMLElement>("[data-go]")?.dataset.go;
   if (target) return target as Target;
   const control = hit.closest<HTMLElement>(CONTROLS);

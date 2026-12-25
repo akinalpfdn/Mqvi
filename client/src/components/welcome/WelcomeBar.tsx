@@ -1,13 +1,15 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
+import Brand from "./Brand";
 import DownloadButton from "./DownloadButton";
 import LanguageButton from "./LanguageButton";
 
-export default function WelcomeBar() {
+/** `hasApp` is while the drawn app is on the page: its own header carries the name then. */
+export default function WelcomeBar({ hasApp }: { hasApp: boolean }) {
   const { t } = useTranslation("welcome");
   return (
     <header className="welcome-bar">
-      <div className="welcome-brand" data-fold><img src="/mqvi-icon-128.png" alt="" /><span>mqvi</span></div>
+      <Brand isHidden={hasApp} />
       <div className="welcome-bar-end">
         <LanguageButton />
         <Link className="welcome-link" to="/login">{t("landing:nav_login")}</Link>

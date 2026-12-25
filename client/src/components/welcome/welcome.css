@@ -61,7 +61,8 @@ html:has(.welcome), body:has(.welcome), body:has(.welcome) #root { height: auto;
   height: var(--bar);
   padding: 0 20px;
 }
-.welcome-brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 700; opacity: var(--fold); }
+.welcome-brand { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px 0 0; border: 0; background: none; color: inherit; font-size: 18px; font-weight: 700; opacity: var(--fold); cursor: pointer; }
+.welcome-brand:disabled { cursor: default; }
 /* The app's own header carries the name while it is on the page. */
 .welcome-brand img { width: 30px; height: 30px; }
 .welcome-bar-end { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }

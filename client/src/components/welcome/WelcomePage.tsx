@@ -49,7 +49,7 @@ export default function WelcomePage() {
         <h1 className="welcome-unseen">{t("title")}</h1>
         <section className="welcome-story" ref={section}>
           <div className="welcome-stage" data-layout={layout} data-theme={chats.theme} data-view={chats.view ?? undefined} ref={stage}>
-            <WelcomeBar />
+            <WelcomeBar hasApp={layout === "app"} />
             <div className="welcome-body">
               <WelcomeCopy story={story} />
               <DesktopApp story={story} />
