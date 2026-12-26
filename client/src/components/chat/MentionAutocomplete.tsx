@@ -6,12 +6,7 @@ import { useRoleStore } from "../../stores/roleStore";
 import { useServerStore } from "../../stores/serverStore";
 import Avatar from "../shared/Avatar";
 import type { MemberWithRoles, Role } from "../../types";
-
-export type MentionSelection = {
-  id: string;
-  name: string;
-  type: "user" | "role";
-};
+import type { MentionSelection } from "../../utils/mentions";
 
 type MentionAutocompleteProps = {
   /** Search text after @ (e.g. "ali" -> @ali) */

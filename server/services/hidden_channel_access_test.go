@@ -68,7 +68,7 @@ func TestHiddenChannel_IsClosedToWhoeverCannotSeeIt(t *testing.T) {
 			return files.Check(ctx, &models.User{ID: userID}, "/api/files/messages/"+written("admin", channelID)+"/a.png")
 		}, fileacl.ErrAccessDenied},
 		{"report a message", func(userID, channelID string) error {
-			reports := NewReportService(&stubReportRepo{}, nil, users, nil, messageRepo, nil, nil, perms, nil, nil, nil)
+			reports := NewReportService(&stubReportRepo{}, nil, users, nil, nil, messageRepo, nil, nil, perms, nil, nil, nil)
 			_, err := reports.CreateReport(ctx, userID, "muted", &models.CreateReportRequest{
 				Reason: "harassment", Description: "long enough text", MessageID: written("muted", channelID),
 			})

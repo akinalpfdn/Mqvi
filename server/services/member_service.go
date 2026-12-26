@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
@@ -68,6 +69,7 @@ type memberService struct {
 	voiceEnforcer   VoiceUserPermissionEnforcer // set post-construction, may be nil
 	permInvalidator PermissionCacheInvalidator  // set post-construction, may be nil
 	urlSigner       FileURLSigner
+	profileMu       sync.Mutex // orders profile saves with their announcements
 }
 
 func (s *memberService) SetVoiceEnforcer(enforcer VoiceUserPermissionEnforcer) {
@@ -149,68 +151,38 @@ func (s *memberService) UpdateProfile(ctx context.Context, userID string, req *m
 		return nil, fmt.Errorf("%w: %v", pkg.ErrBadRequest, err)
 	}
 
-	user, err := s.userRepo.GetByID(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-
-	if req.Username != nil && !strings.EqualFold(*req.Username, user.Username) {
-		existing, existErr := s.userRepo.GetByUsername(ctx, *req.Username)
-		if existErr == nil && existing.ID != userID {
-			return nil, fmt.Errorf("%w: username is already taken", pkg.ErrAlreadyExists)
+	change := *req
+	if change.Username != nil {
+		user, err := s.userRepo.GetByID(ctx, userID)
+		if err != nil {
+			return nil, err
 		}
-		if existErr != nil && !errors.Is(existErr, pkg.ErrNotFound) {
-			return nil, fmt.Errorf("failed to check username availability: %w", existErr)
-		}
-		banned, banErr := s.userRepo.IsUsernamePlatformBanned(ctx, *req.Username)
-		if banErr != nil {
-			return nil, fmt.Errorf("failed to check username ban: %w", banErr)
-		}
-		if banned {
-			return nil, fmt.Errorf("%w: this username is not allowed", pkg.ErrForbidden)
-		}
-		user.Username = *req.Username
-	}
-	if req.DisplayName != nil {
-		if *req.DisplayName == "" {
-			user.DisplayName = nil
-		} else {
-			user.DisplayName = req.DisplayName
+		if strings.EqualFold(*change.Username, user.Username) {
+			change.Username = nil
+		} else if err := s.checkUsernameFree(ctx, userID, *change.Username); err != nil {
+			return nil, err
 		}
 	}
-	if req.AvatarURL != nil {
+	if change.AvatarURL != nil {
 		// Lock avatar_url to a path the user actually owns. Without this gate
 		// any caller of PATCH /users/me/profile could point their avatar at an
 		// arbitrary /api/files/... URL — including private DM attachments —
 		// and the server would happily sign and serve it on every egress.
 		// Empty string clears the avatar; non-empty must be the canonical
 		// /api/files/avatars/<userID>/... path the upload handler produces.
-		clean, err := normalizeOwnAvatarURL(*req.AvatarURL, userID)
+		clean, err := normalizeOwnAvatarURL(*change.AvatarURL, userID)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", pkg.ErrBadRequest, err)
 		}
-		if clean == "" {
-			user.AvatarURL = nil
-		} else {
-			user.AvatarURL = &clean
-		}
-	}
-	if req.CustomStatus != nil {
-		if *req.CustomStatus == "" {
-			user.CustomStatus = nil
-		} else {
-			user.CustomStatus = req.CustomStatus
-		}
-	}
-	if req.Language != nil {
-		user.Language = *req.Language
-	}
-	if req.DMPrivacy != nil {
-		user.DMPrivacy = *req.DMPrivacy
+		change.AvatarURL = &clean
 	}
 
-	if err := s.userRepo.Update(ctx, user); err != nil {
-		return nil, fmt.Errorf("failed to update user profile: %w", err)
+	// Held until everyone has heard: the profile announced last must be the one stored last.
+	s.profileMu.Lock()
+	defer s.profileMu.Unlock()
+	user, err := s.userRepo.UpdateProfile(ctx, userID, &change)
+	if err != nil {
+		return nil, err
 	}
 
 	display := ""
@@ -244,6 +216,24 @@ func (s *memberService) UpdateProfile(ctx context.Context, userID string, req *m
 	}
 
 	return &member, nil
+}
+
+func (s *memberService) checkUsernameFree(ctx context.Context, userID, username string) error {
+	existing, err := s.userRepo.GetByUsername(ctx, username)
+	if err == nil && existing.ID != userID {
+		return fmt.Errorf("%w: username is already taken", pkg.ErrAlreadyExists)
+	}
+	if err != nil && !errors.Is(err, pkg.ErrNotFound) {
+		return fmt.Errorf("failed to check username availability: %w", err)
+	}
+	banned, err := s.userRepo.IsUsernamePlatformBanned(ctx, username)
+	if err != nil {
+		return fmt.Errorf("failed to check username ban: %w", err)
+	}
+	if banned {
+		return fmt.Errorf("%w: this username is not allowed", pkg.ErrForbidden)
+	}
+	return nil
 }
 
 func (s *memberService) ModifyRoles(ctx context.Context, serverID, actorID, targetID string, roleIDs []string) (*models.MemberWithRoles, error) {

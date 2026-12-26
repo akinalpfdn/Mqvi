@@ -468,7 +468,16 @@ func (s *pushService) deliverDM(recipientID, senderName, content string, encrypt
 		// Plaintext shows content; E2EE can't be read by the server -> generic.
 		body := loc.T("push.newMessage")
 		if !encrypted && content != "" {
-			body = truncateRunes(content, pushBodyMaxLen)
+			body = truncateRunes(mentionsToText(content, func(id string) string {
+				if id != recipientID && id != senderID {
+					return ""
+				}
+				u, err := s.users.GetByID(ctx, id)
+				if err != nil || u == nil {
+					return ""
+				}
+				return pushDisplayName(u)
+			}, func(string) string { return "" }), pushBodyMaxLen)
 		}
 
 		data := map[string]string{

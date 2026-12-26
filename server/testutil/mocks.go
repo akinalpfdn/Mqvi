@@ -20,7 +20,7 @@ type MockUserRepo struct {
 	GetByUsernameFn            func(ctx context.Context, username string) (*models.User, error)
 	GetAllFn                   func(ctx context.Context) ([]models.User, error)
 	GetServerMembersFn         func(ctx context.Context, serverID string) ([]models.User, error)
-	UpdateFn                   func(ctx context.Context, user *models.User) error
+	UpdateProfileFn            func(ctx context.Context, userID string, change *models.UpdateProfileRequest) (*models.User, error)
 	UpdateStatusFn             func(ctx context.Context, userID string, status models.UserStatus) error
 	UpdatePasswordFn           func(ctx context.Context, userID, oldPasswordHash, newPasswordHash string) (int, error)
 	ResetPasswordWithTokenFn   func(ctx context.Context, userID, resetTokenID, newPasswordHash string) (int, error)
@@ -70,11 +70,11 @@ func (m *MockUserRepo) GetServerMembers(ctx context.Context, serverID string) ([
 	}
 	return nil, nil
 }
-func (m *MockUserRepo) Update(ctx context.Context, user *models.User) error {
-	if m.UpdateFn != nil {
-		return m.UpdateFn(ctx, user)
+func (m *MockUserRepo) UpdateProfile(ctx context.Context, userID string, change *models.UpdateProfileRequest) (*models.User, error) {
+	if m.UpdateProfileFn != nil {
+		return m.UpdateProfileFn(ctx, userID, change)
 	}
-	return nil
+	return nil, nil
 }
 func (m *MockUserRepo) UpdateStatus(ctx context.Context, userID string, status models.UserStatus) error {
 	if m.UpdateStatusFn != nil {

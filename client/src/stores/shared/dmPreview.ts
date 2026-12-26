@@ -1,4 +1,8 @@
 import type { DMChannelWithUser, DMMessage, DMPreview } from "../../types";
+import { mentionsToText, type MentionMember } from "../../utils/mentions";
+
+/** How much of a message a preview holds, here and from the server. */
+const PREVIEW_LENGTH = 140;
 
 function kindForFile(mime?: string | null): DMPreview["kind"] {
   const family = mime?.split("/")[0];
@@ -11,11 +15,17 @@ export function previewOf(message: DMMessage): DMPreview {
   if (message.encryption_version === 1 && message.content == null) return { ...base, kind: "encrypted" };
   if (message.message_type === "call") return { ...base, kind: "call", call_meta: message.call_meta };
   const content = message.content?.trim().replace(/\s+/g, " ");
-  if (content) return { ...base, kind: "text", content: Array.from(content).slice(0, 140).join("") };
+  if (content) return { ...base, kind: "text", content: Array.from(content).slice(0, PREVIEW_LENGTH).join("") };
   const file = message.attachments?.[0];
   const key = message.e2ee_file_keys?.[0];
   if (key || file) return { ...base, kind: kindForFile(key?.mimeType ?? file?.mime_type) };
   return { ...base, kind: "message" };
+}
+
+/** A text preview on one line, with names. The cut can fall inside a mention: the piece left of it says nothing. */
+export function previewLine(content: string, people: readonly MentionMember[]): string {
+  const whole = Array.from(content).length < PREVIEW_LENGTH ? content : content.replace(/<(@&?[a-z0-9]*)?$/i, "");
+  return mentionsToText(whole, people, []).replace(/\s+/g, " ").trim();
 }
 
 /** The shell cache must not become a second message archive. Keep only a revision to match

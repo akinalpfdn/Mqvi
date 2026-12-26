@@ -130,3 +130,32 @@ it("should not offer a deleted account for a mention", () => {
   expect(screen.queryByText("@leaver")).toBeNull();
   expect(screen.getByText("@can")).toBeInTheDocument();
 });
+
+it("should keep the mention when a change to its name is undone", async () => {
+  const field = edit("<@d1> hi");
+  type(field, "@Deni hi", 5);
+  type(field, "@Den hi", 4);
+  type(field, "@Deniz hi", 6);
+  type(field, "@Deniz hi!");
+  await submit(field);
+  expect(editMessage).toHaveBeenCalledWith("m", "<@d1> hi!");
+});
+
+it("should keep every mention when clearing the text is undone", async () => {
+  const field = edit("<@d1> <@d2> hi");
+  type(field, "");
+  // The browser may leave the cursor at the end of what it brought back.
+  type(field, "@Deniz @Deniz hi");
+  type(field, "@Deniz @Deniz hi!");
+  await submit(field);
+  expect(editMessage).toHaveBeenCalledWith("m", "<@d1> <@d2> hi!");
+});
+
+it("should keep the person who is left when the same text once named another", async () => {
+  const field = edit("<@d1> <@d2>");
+  type(field, "@Deniz");
+  type(field, "@Deniz @Deniz");
+  type(field, "@Deniz", 0);
+  await submit(field);
+  expect(editMessage).toHaveBeenCalledWith("m", "<@d2>");
+});

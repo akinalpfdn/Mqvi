@@ -22,6 +22,9 @@ type MentionRole = { id: string; name: string };
  *  readable — so it is deliberately not matched here. */
 const MENTION_TOKEN = /<@(&?)([a-z0-9]+)>/gi;
 
+/** Who a picker was asked to mention. */
+export type MentionSelection = { id: string; name: string; type: "user" | "role" };
+
 /** Where a readable text holds a mention, and the token it stands for. */
 export type MentionRange = { start: number; end: number; token: string };
 
@@ -49,6 +52,9 @@ export function readableMentions(
   return { text: readable + text.slice(from), mentions };
 }
 
+/** A text being written, who it mentions, and the earlier texts an undo can bring back. */
+export type MentionText = { text: string; mentions: MentionRange[]; before?: MentionText };
+
 export function mentionsToText(text: string, members: readonly MentionMember[], roles: readonly MentionRole[]): string {
   return readableMentions(text, members, roles).text;
 }
@@ -68,6 +74,48 @@ export function moveMentions(mentions: readonly MentionRange[], before: string, 
     if (m.end <= start) return [m];
     return m.start >= end ? [{ ...m, start: m.start + shift, end: m.end + shift }] : [];
   });
+}
+
+/** What an undo can return to. A text that mentioned nobody has nothing to bring back. */
+const undoable = (written: MentionText) => (written.mentions.length ? written : written.before);
+
+function holdsAll(held: readonly MentionRange[], wanted: readonly MentionRange[]) {
+  const tokens = held.map((m) => m.token);
+  return wanted.every(({ token }) => {
+    const at = tokens.indexOf(token);
+    if (at >= 0) tokens.splice(at, 1);
+    return at >= 0;
+  });
+}
+
+/** The written text after an edit. A text that comes back, by undo or by hand, has its mentions back too. */
+export function editMentions(written: MentionText, text: string, cursor: number): MentionText {
+  const before = undoable(written);
+  const moved = moveMentions(written.mentions, written.text, text, cursor);
+  // The same text can have named someone else before: who is still mentioned decides.
+  let past = before;
+  while (past && !(past.text === text && holdsAll(past.mentions, moved))) past = past.before;
+  return { text, mentions: past?.mentions ?? moved, before };
+}
+
+/** Puts the picked name in place of what was typed from `start` to `cursor`. */
+export function pickMention(written: MentionText, start: number, cursor: number, picked: MentionSelection) {
+  const name = `@${picked.name}`;
+  const end = start + name.length;
+  const text = `${written.text.slice(0, start)}${name} ${written.text.slice(cursor)}`;
+  const mention = { start, end, token: picked.type === "role" ? `<@&${picked.id}>` : `<@${picked.id}>` };
+  const mentions = [...moveMentions(written.mentions, written.text, text, end + 1), mention];
+  return { written: { text, mentions, before: undoable(written) }, cursor: end + 1 };
+}
+
+/** The name being typed at the cursor. A mention that already stands is not being typed. */
+export function mentionBeingTyped({ text, mentions }: MentionText, cursor: number): { start: number; query: string } | null {
+  const typed = text.slice(0, cursor);
+  const start = typed.lastIndexOf("@");
+  if (start < 0 || mentions.some((m) => m.start === start)) return null;
+  if (start > 0 && typed[start - 1] !== " " && typed[start - 1] !== "\n") return null;
+  const query = typed.slice(start + 1);
+  return query.includes("\n") ? null : { start, query };
 }
 
 /** The text as it is stored: a token again wherever a mention stands. */

@@ -46,7 +46,7 @@ export type MessageActions = Pick<ChatContextValue,
   "mode" | "serverId" | "supportsRepliesAndReactions" | "editMessage" |
   "deleteMessage" | "toggleReaction" | "setReplyingTo" | "setScrollToMessageId" |
   "pinMessage" | "unpinMessage" | "isMessagePinned" | "canSend" |
-  "canManageMessages" | "showRoleColors" | "members">;
+  "canManageMessages" | "showRoleColors" | "members" | "participants">;
 
 type MessageProps = {
   actions: MessageActions;
@@ -549,7 +549,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
             ...(mode === "group" ? { kind: "group" as const, membershipId: message.groupMembership ?? "" }
               : { kind: mode === "dm" ? "dm" as const : mode === "voice" ? "voice" as const : "channel" as const }),
             id: message.id,
-            excerpt: (message.content ?? "").slice(0, REPORT_EXCERPT_MAX),
+            excerpt: mentionsToText(message.content ?? "", members, roles).slice(0, REPORT_EXCERPT_MAX),
             encrypted: message.encryption_version === 1,
           }}
           onClose={() => setReportOpen(false)}

@@ -1,0 +1,117 @@
+/** Who a message written in the composer mentions, and who a command offers. */
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import "../../i18n";
+import { ChatContext, type ChatContextValue } from "../../hooks/useChatContext";
+import { ChatCommandActionsProvider } from "../../hooks/useChatCommandActions";
+import { useAuthStore } from "../../stores/authStore";
+import { useMemberStore } from "../../stores/memberStore";
+import { useMobileStore } from "../../stores/mobileStore";
+import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { useRoleStore } from "../../stores/roleStore";
+import { useToastStore } from "../../stores/toastStore";
+import { useUIStore } from "../../stores/uiStore";
+import type { MemberWithRoles, User } from "../../types";
+import MessageInput from "./MessageInput";
+
+const member = (id: string, username: string, over = {}) =>
+  ({ id, username, display_name: null, roles: [], ...over }) as unknown as MemberWithRoles;
+const members = [member("c1", "can"), member("c2", "candan"), member("x1", "leaver", { deleted_at: "2026-12-25T10:00:00Z" })];
+const sendMessage = vi.fn<ChatContextValue["sendMessage"]>();
+
+function open(mode: "channel" | "group") {
+  const value = {
+    mode, channelId: "ch", serverId: mode === "channel" ? "s" : undefined, members, participants: mode === "group" ? members : undefined,
+    canSend: true, sendMessage, sendTyping: vi.fn(), setReplyingTo: vi.fn(), replyingTo: null, addFilesRef: { current: null }, messages: [],
+  } as unknown as ChatContextValue;
+  render(<ChatContext.Provider value={value}>
+    <ChatCommandActionsProvider value={{ sendPresenceUpdate: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }}>
+      <MessageInput openSearch={vi.fn()} />
+    </ChatCommandActionsProvider>
+  </ChatContext.Provider>);
+  return screen.getByRole<HTMLTextAreaElement>("textbox");
+}
+function type(field: HTMLTextAreaElement, value: string, cursor = value.length) {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+  field.setSelectionRange(cursor, cursor);
+  fireEvent.input(field);
+}
+const pick = (name: string) => fireEvent.mouseDown(screen.getByText(name, { selector: ".mention-item-username" }));
+const submit = (field: HTMLTextAreaElement) => act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
+const sent = () => sendMessage.mock.calls.map(([content]) => content);
+
+beforeEach(() => {
+  sendMessage.mockReset().mockResolvedValue(true);
+  // A desktop pointer: Enter sends.
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  useAuthStore.setState({ user: { id: "me", username: "me" } as User });
+  useUIStore.setState({ singleConversation: false });
+  useMobileStore.setState({ drafts: {} });
+  useMemberStore.setState({ membersByServer: { s: members } });
+  useRoleStore.setState({ rolesByServer: { s: [] } });
+  useToastStore.setState({ toasts: [] });
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it.each(["channel", "group"] as const)("should mention only who was picked, not a longer name or an address (%s)", async (mode) => {
+  const field = open(mode);
+  type(field, "@can");
+  pick("@can");
+  type(field, "@can @candan x@can.com");
+  await submit(field);
+  expect(sent()).toEqual(["<@c1> @candan x@can.com"]);
+});
+
+it.each(["channel", "group"] as const)("should keep the mention when a change to it is undone (%s)", async (mode) => {
+  const field = open(mode);
+  type(field, "@can");
+  pick("@can");
+  type(field, "@ca ", 3);
+  type(field, "");
+  type(field, "@can ");
+  type(field, "@can hi");
+  await submit(field);
+  expect(sent()).toEqual(["<@c1> hi"]);
+});
+
+it("should start the next message without the last one's mentions", async () => {
+  const field = open("group");
+  type(field, "@can");
+  pick("@can");
+  await submit(field);
+  type(field, "@can ");
+  await submit(field);
+  expect(sent()).toEqual(["<@c1>", "@can"]);
+});
+
+it("should keep the mentions of what was typed while the message was being sent", async () => {
+  let done!: (ok: boolean) => void;
+  sendMessage.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+  const field = open("channel");
+  type(field, "first");
+  await submit(field);
+  type(field, "first @candan");
+  pick("@candan");
+  await act(async () => { done(true); });
+  expect(field.value).toBe("@candan ");
+  await submit(field);
+  expect(sent()).toEqual(["first", "<@c2>"]);
+});
+
+it("should not offer a deleted account to a command", () => {
+  const field = open("group");
+  type(field, "/dm @");
+  expect(screen.getByText("@can")).toBeInTheDocument();
+  expect(screen.queryByText("@leaver")).toBeNull();
+});
+
+it("should not find a deleted account by its old name", async () => {
+  const call = vi.fn(() => true);
+  useP2PCallStore.setState({ initiateCall: call });
+  const field = open("group");
+  type(field, "/call @leaver");
+  fireEvent.keyDown(field, { key: "Escape" });
+  await submit(field);
+  expect(call).not.toHaveBeenCalled();
+  expect(useToastStore.getState().toasts[0]?.message).toContain("leaver");
+});

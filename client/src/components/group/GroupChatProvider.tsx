@@ -56,7 +56,7 @@ export default function GroupChatProvider({ entry, me }: { entry: JoinedGroup; m
   </div>;
   const canPin = group.owner_id === me || group.members.some((m) => m.id === entry.membership_id && m.is_admin);
   const value: ChatContextValue = {
-    mode: "group", channelId: id, channelName: group.name, members, messages: rows,
+    mode: "group", channelId: id, channelName: group.name, members, participants: members, messages: rows,
     isLoading: false, isLoadingMore: loadingMore, hasMore: history.more, scrollToMessageId: jump, setScrollToMessageId: setJump,
     replyingTo: rows.find((m) => m.id === draft.reply?.id) ?? draft.reply, setReplyingTo: draft.select,
     canSend: true, canManageMessages: canPin, showRoleColors: false, addFilesRef,

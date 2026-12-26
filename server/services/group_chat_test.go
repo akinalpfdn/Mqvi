@@ -345,7 +345,7 @@ func TestGroupDMReportAndModeration(t *testing.T) {
 	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, nil, nil, 0, nil)
 	m := x.post(chat, "a", "nonce-0001", "actual text", "")
 	repo := repository.NewSQLiteReportRepo(x.DB)
-	svc := services.NewReportService(repo, nil, repository.NewSQLiteUserRepo(x.DB), nil, nil, nil, nil, nil, nil, nil, nil)
+	svc := services.NewReportService(repo, nil, repository.NewSQLiteUserRepo(x.DB), nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	req := &models.CreateReportRequest{GroupDMMessageID: m.ID, GroupMembershipID: x.actor("b").Membership, Reason: "spam", Description: "unwanted messages", MessageExcerpt: "forged"}
 	_, err := svc.CreateReport(ctx, "e", "a", req)
 	x.check(err, pkg.ErrNotFound)

@@ -7,7 +7,7 @@
 
 import { create } from "zustand";
 import type { ChatMessage } from "../hooks/useChatContext";
-import type { MentionSelection } from "../components/chat/MentionAutocomplete";
+import type { MentionRange } from "../utils/mentions";
 
 export function draftKey(owner: string, mode: "channel" | "dm" | "group" | "voice", id: string) {
   return JSON.stringify([owner, mode, id]);
@@ -18,7 +18,7 @@ type Draft = {
   identity: symbol;
   text: string;
   reply: ChatMessage | null;
-  mentions: MentionSelection[];
+  mentions: MentionRange[];
 };
 
 export type MobileRoot = "chats" | "servers" | "friends" | "settings";

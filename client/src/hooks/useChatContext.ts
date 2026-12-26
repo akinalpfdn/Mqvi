@@ -121,7 +121,10 @@ export type ChatContextValue = {
   supportsRepliesAndReactions?: boolean;
   canManageMessages: boolean;
   showRoleColors: boolean;
+  /** Everyone a message here can name. */
   members: MemberWithRoles[];
+  /** Who can be addressed here, where the server's member list does not say it. */
+  participants?: MemberWithRoles[];
 };
 
 // ─── Context ───

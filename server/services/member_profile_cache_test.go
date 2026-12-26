@@ -31,6 +31,9 @@ func TestUpdateProfile_RefreshesTheProfileTheHubCarriesInEvents(t *testing.T) {
 		GetByIDFn: func(_ context.Context, id string) (*models.User, error) {
 			return &models.User{ID: id, Username: "old_name"}, nil
 		},
+		UpdateProfileFn: func(_ context.Context, id string, change *models.UpdateProfileRequest) (*models.User, error) {
+			return &models.User{ID: id, Username: *change.Username, DisplayName: change.DisplayName, AvatarURL: change.AvatarURL}, nil
+		},
 		GetByUsernameFn:            func(context.Context, string) (*models.User, error) { return nil, pkg.ErrNotFound },
 		IsUsernamePlatformBannedFn: func(context.Context, string) (bool, error) { return false, nil },
 	}

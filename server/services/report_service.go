@@ -33,6 +33,7 @@ type reportService struct {
 	serverReportRepo repository.ServerReportRepository
 	userRepo         repository.UserRepository
 	serverRepo       repository.ServerRepository
+	roleRepo         repository.RoleRepository
 	messageRepo      repository.MessageRepository
 	dmRepo           repository.DMRepository
 	voiceMsgRepo     repository.VoiceMessageRepository
@@ -47,6 +48,7 @@ func NewReportService(
 	serverReportRepo repository.ServerReportRepository,
 	userRepo repository.UserRepository,
 	serverRepo repository.ServerRepository,
+	roleRepo repository.RoleRepository,
 	messageRepo repository.MessageRepository,
 	dmRepo repository.DMRepository,
 	voiceMsgRepo repository.VoiceMessageRepository,
@@ -60,6 +62,7 @@ func NewReportService(
 		serverReportRepo: serverReportRepo,
 		userRepo:         userRepo,
 		serverRepo:       serverRepo,
+		roleRepo:         roleRepo,
 		messageRepo:      messageRepo,
 		dmRepo:           dmRepo,
 		voiceMsgRepo:     voiceMsgRepo,
@@ -347,6 +350,35 @@ func (s *reportService) notifyAdmins(report *models.Report) {
 	}()
 }
 
+func (s *reportService) userNameOf(ctx context.Context) func(id string) string {
+	return func(id string) string {
+		user, err := s.userRepo.GetByID(ctx, id)
+		if err != nil {
+			logLookup("user", id, err)
+			return ""
+		}
+		return user.Username
+	}
+}
+
+func (s *reportService) roleNameOf(ctx context.Context) func(id string) string {
+	return func(id string) string {
+		role, err := s.roleRepo.GetByID(ctx, id)
+		if err != nil {
+			logLookup("role", id, err)
+			return ""
+		}
+		return role.Name
+	}
+}
+
+// logLookup reports a failed lookup. An id nobody has is an ordinary answer.
+func logLookup(kind, id string, err error) {
+	if !errors.Is(err, pkg.ErrNotFound) {
+		log.Printf("[report] look up mentioned %s %s: %v", kind, id, err)
+	}
+}
+
 // ListReports returns reports with attachments. Filters by status if provided.
 // N+1 query for attachments — acceptable since admin panel has limited report count (max 100).
 func (s *reportService) ListReports(ctx context.Context, status string, limit, offset int) ([]models.ReportWithUsers, int, error) {
@@ -364,8 +396,12 @@ func (s *reportService) ListReports(ctx context.Context, status string, limit, o
 		return nil, 0, fmt.Errorf("failed to list reports: %w", err)
 	}
 
-	// Populate attachments for each report
 	for i := range reports {
+		// The stored excerpt stays as it was written: names change, the evidence does not.
+		if excerpt := reports[i].MessageExcerpt; excerpt != nil {
+			readable := mentionsToText(*excerpt, s.userNameOf(ctx), s.roleNameOf(ctx))
+			reports[i].MessageExcerpt = &readable
+		}
 		attachments, attErr := s.reportRepo.GetAttachmentsByReportID(ctx, reports[i].ID)
 		if attErr != nil {
 			reports[i].Attachments = []models.ReportAttachment{}

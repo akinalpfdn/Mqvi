@@ -12,7 +12,9 @@ import { useUIStore } from "../../stores/uiStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useIsTouch } from "../../hooks/useMediaQuery";
 import { useUploadProgress } from "../../hooks/useUploadProgress";
-import { convertMentionTokens } from "../../utils/mentionTokens";
+import {
+  editMentions, mentionBeingTyped, mentionsToTokens, moveMentions, pickMention, type MentionSelection, type MentionText,
+} from "../../utils/mentions";
 import { textLeftAfterSend } from "../../utils/composerText";
 import { MAX_MESSAGE_LENGTH } from "../../utils/constants";
 import {
@@ -28,7 +30,7 @@ import GifPicker from "../shared/GifPicker";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
 import UploadProgress from "../shared/UploadProgress";
 import FilePreview from "./FilePreview";
-import MentionAutocomplete, { type MentionSelection } from "./MentionAutocomplete";
+import MentionAutocomplete from "./MentionAutocomplete";
 import CommandAutocomplete from "./CommandAutocomplete";
 import ReplyBar from "./ReplyBar";
 import VoiceRecordButton, { MicrophoneIcon } from "./VoiceRecordButton";
@@ -46,6 +48,14 @@ const MAX_INPUT_RATIO = 0.5; // and never taller than half the viewport
 // measure-then-write reflow. Where it isn't supported we fall back to the JS measure.
 const SUPPORTS_FIELD_SIZING =
   typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content") === true;
+
+const NOTHING_WRITTEN: MentionText = { text: "", mentions: [] };
+
+function leftAfterSend({ text, mentions }: MentionText, sent: string): MentionText {
+  const left = textLeftAfterSend(text, sent);
+  // Only the front was taken off, as an edit with the cursor there.
+  return { text: left, mentions: moveMentions(mentions, text, left, 0) };
+}
 
 function MessageInput(props: MessageInputProps) {
   const { mode, channelId } = useChatContext();
@@ -69,7 +79,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     replyingTo,
     setReplyingTo,
     sendTyping,
-    members,
+    participants,
   } = useChatContext();
   const addToast = useToastStore((s) => s.addToast);
   const isTouch = useIsTouch();
@@ -77,15 +87,21 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const phoneComposer = useUIStore((s) => s.singleConversation);
   const owner = useAuthStore((s) => s.user?.id);
   const draft = useMobileStore((s) => draftId ? s.drafts[draftId] : undefined);
-  const [localText, setLocalText] = useState("");
-  const content = draftId ? draft?.text ?? "" : localText;
-  const mentionSelectionsRef = useRef<MentionSelection[]>(draft?.mentions ?? []);
-  function setContent(text: string) {
-    if (!draftId) return setLocalText(text);
-    if (useAuthStore.getState().user?.id !== owner) return;
-    if (!text) mentionSelectionsRef.current = [];
-    const mentions = mentionSelectionsRef.current;
-    useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, text, mentions }));
+  const [local, setLocal] = useState<MentionText>(NOTHING_WRITTEN);
+  const { text: content, mentions } = draftId ? draft ?? NOTHING_WRITTEN : local;
+  // Kept out of the draft: the field's own undo goes no further back than this mount.
+  const undoRef = useRef<MentionText>(undefined);
+  function write(next: MentionText) {
+    if (draftId && useAuthStore.getState().user?.id !== owner) return;
+    undoRef.current = next.before;
+    const { text, mentions } = next;
+    if (draftId) useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, text, mentions }));
+    else setLocal({ text, mentions });
+  }
+  function edit(text: string, cursor: number) {
+    const edited = editMentions({ text: content, mentions, before: undoRef.current }, text, cursor);
+    write(edited);
+    return edited;
   }
   const [isSending, setIsSending] = useState(false);
   const sending = useRef(false);
@@ -168,19 +184,19 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
       // A GIF is sent independently of any text and files in the composer.
       useMobileStore.getState().updateDraft(draftId, (current) => {
         if (current.identity !== draft?.identity) return current;
-        const text = gif ? current.text : textLeftAfterSend(current.text, sentContent);
+        const left = gif ? current : leftAfterSend(current, sentContent);
         const reply = current.reply?.id === replyingTo?.id ? null : current.reply;
-        return { ...current, text, reply, mentions: text ? current.mentions : [] };
+        return { ...current, ...left, reply };
       });
       if (gif) return;
     } else {
       setReplyingTo(null);
       if (gif) return;
-      setLocalText((current) => textLeftAfterSend(current, sentContent));
+      setLocal((current) => leftAfterSend(current, sentContent));
     }
+    undoRef.current = undefined;
     clearSentFiles();
     setCommandQuery(null);
-    if (!draftId || !useMobileStore.getState().drafts[draftId]?.text) mentionSelectionsRef.current = [];
   }
 
   async function handleSend() {
@@ -206,7 +222,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     const messageContent =
       commandResult?.ok && "content" in commandResult
         ? commandResult.content
-        : convertMentionTokens(content.trim(), mentionSelectionsRef.current);
+        : mentionsToTokens(content, mentions).trim();
 
     await submit(messageContent, files);
   }
@@ -249,33 +265,17 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
 
   function handleChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const value = e.target.value;
-    setContent(value);
+    const cursorPos = e.target.selectionStart ?? value.length;
+    const edited = edit(value, cursorPos);
     setCommandQuery(getCommandQuery(value));
 
     if (channelId && value.length > 0) {
       sendTyping();
     }
 
-    const cursorPos = e.target.selectionStart ?? value.length;
-    const textBeforeCursor = value.slice(0, cursorPos);
-    const atIndex = textBeforeCursor.lastIndexOf("@");
-
-    if (!isChatCommand(value) && atIndex >= 0) {
-      const charBeforeAt = atIndex > 0 ? textBeforeCursor[atIndex - 1] : " ";
-      if (charBeforeAt === " " || charBeforeAt === "\n" || atIndex === 0) {
-        const query = textBeforeCursor.slice(atIndex + 1);
-        if (!query.includes("\n")) {
-          mentionStartRef.current = atIndex;
-          setMentionQuery(query);
-        } else {
-          setMentionQuery(null);
-        }
-      } else {
-        setMentionQuery(null);
-      }
-    } else {
-      setMentionQuery(null);
-    }
+    const typing = isChatCommand(value) ? null : mentionBeingTyped(edited, cursorPos);
+    if (typing) mentionStartRef.current = typing.start;
+    setMentionQuery(typing?.query ?? null);
   }
 
   function handleResizeStart(e: React.PointerEvent<HTMLDivElement>) {
@@ -312,23 +312,16 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     const start = mentionStartRef.current;
     if (start < 0) return;
 
-    mentionSelectionsRef.current = [...mentionSelectionsRef.current, mention];
-
     const cursorPos = textareaRef.current?.selectionStart ?? content.length;
-    const before = content.slice(0, start);
-    const after = content.slice(cursorPos);
-    const displayText = `@${mention.name}`;
-    const newContent = `${before}${displayText} ${after}`;
-
-    setContent(newContent);
+    const picked = pickMention({ text: content, mentions, before: undoRef.current }, start, cursorPos, mention);
+    write(picked.written);
     setMentionQuery(null);
     mentionStartRef.current = -1;
 
     requestAnimationFrame(() => {
       if (textareaRef.current) {
-        const pos = start + displayText.length + 1;
-        textareaRef.current.selectionStart = pos;
-        textareaRef.current.selectionEnd = pos;
+        textareaRef.current.selectionStart = picked.cursor;
+        textareaRef.current.selectionEnd = picked.cursor;
         textareaRef.current.focus();
       }
     });
@@ -340,7 +333,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   }
 
   function handleCommandSelect(usage: string) {
-    setContent(usage);
+    edit(usage, usage.length);
     setCommandQuery(null);
 
     requestAnimationFrame(() => {
@@ -359,7 +352,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     const cursorPos = textareaRef.current?.selectionStart ?? content.length;
     const end = textareaRef.current?.selectionEnd ?? cursorPos;
     const newContent = content.slice(0, cursorPos) + emoji + content.slice(end);
-    setContent(newContent);
+    edit(newContent, cursorPos + emoji.length);
     setShowEmojiPicker(false);
 
     requestAnimationFrame(() => {
@@ -438,7 +431,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
       {mentionQuery !== null && mode !== "dm" && (
         <MentionAutocomplete
           query={mentionQuery}
-          participants={mode === "voice" || mode === "group" ? members : undefined}
+          participants={participants}
           serverId={serverId}
           onSelect={handleMentionSelect}
           onClose={handleMentionClose}

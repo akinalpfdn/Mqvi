@@ -177,27 +177,32 @@ func (r *sqliteUserRepo) GetServerMembers(ctx context.Context, serverID string) 
 	return users, nil
 }
 
-func (r *sqliteUserRepo) Update(ctx context.Context, user *models.User) error {
+func (r *sqliteUserRepo) UpdateProfile(ctx context.Context, userID string, change *models.UpdateProfileRequest) (*models.User, error) {
+	// One statement: two saves of one account each keep what the other changed.
 	query := `
-		UPDATE users SET username = ?, display_name = ?, avatar_url = ?, custom_status = ?, language = ?, dm_privacy = ?
-		WHERE id = ?`
+		UPDATE users SET
+			username = COALESCE(?1, username),
+			display_name = IIF(?2 IS NULL, display_name, NULLIF(?2, '')),
+			avatar_url = IIF(?3 IS NULL, avatar_url, NULLIF(?3, '')),
+			custom_status = IIF(?4 IS NULL, custom_status, NULLIF(?4, '')),
+			language = COALESCE(?5, language),
+			dm_privacy = COALESCE(?6, dm_privacy)
+		WHERE id = ?7 AND deleted_at IS NULL
+		RETURNING ` + userColumns
 
-	result, err := r.db.ExecContext(ctx, query,
-		user.Username, user.DisplayName, user.AvatarURL, user.CustomStatus, user.Language, user.DMPrivacy, user.ID,
-	)
+	user, err := scanUser(r.db.QueryRowContext(ctx, query,
+		change.Username, change.DisplayName, change.AvatarURL, change.CustomStatus, change.Language, change.DMPrivacy, userID,
+	))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, pkg.ErrNotFound
+	}
+	if isUniqueViolation(err) {
+		return nil, fmt.Errorf("%w: username is already taken", pkg.ErrAlreadyExists)
+	}
 	if err != nil {
-		return fmt.Errorf("failed to update user: %w", err)
+		return nil, fmt.Errorf("failed to update profile: %w", err)
 	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to check rows affected: %w", err)
-	}
-	if affected == 0 {
-		return pkg.ErrNotFound
-	}
-
-	return nil
+	return user, nil
 }
 
 func (r *sqliteUserRepo) UpdateStatus(ctx context.Context, userID string, status models.UserStatus) error {

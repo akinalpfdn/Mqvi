@@ -280,7 +280,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	voiceModerationService := services.NewVoiceModerationService(repos.VoiceModeration, repos.Role, repos.Server, voiceService, hub)
 	channelMuteService := services.NewChannelMuteService(repos.ChannelMute)
 	groupChat := services.NewGroupChat(db, hub, pushService, uploadPipeline, cfg.Upload.MaxSize, storageService)
-	reportService := services.NewReportService(repos.Report, repos.ServerReport, repos.User, repos.Server, repos.Message, repos.DM, repos.VoiceMessage, channelPermService, voiceService, urlSigner, emailSender)
+	reportService := services.NewReportService(repos.Report, repos.ServerReport, repos.User, repos.Server, repos.Role, repos.Message, repos.DM, repos.VoiceMessage, channelPermService, voiceService, urlSigner, emailSender)
 	reportUploadService := services.NewReportUploadService(repos.Report, uploadPipeline, cfg.Upload.MaxSize)
 	serverReportUploadService := services.NewServerReportUploadService(repos.ServerReport, uploadPipeline, cfg.Upload.MaxSize)
 
