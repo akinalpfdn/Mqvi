@@ -72,6 +72,7 @@ function MentionAutocomplete({ query, serverId, participants, onSelect, onClose 
 
     // Then users
     for (const m of members) {
+      if (m.deleted_at) continue;
       if (
         m.username.toLowerCase().includes(q) ||
         (m.display_name?.toLowerCase().includes(q) ?? false)

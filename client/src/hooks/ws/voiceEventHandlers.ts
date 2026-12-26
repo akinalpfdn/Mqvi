@@ -7,6 +7,7 @@ import { useToastStore } from "../../stores/toastStore";
  */
 
 import { useVoiceStore } from "../../stores/voiceStore";
+import { useMessageStore } from "../../stores/messageStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
@@ -199,6 +200,7 @@ export async function handleVoiceEvent(
       const d = msg.d as VoiceMessage;
       const { currentVoiceChannelId, currentVoiceServerId } = useVoiceStore.getState();
       if (currentVoiceChannelId !== d.channel_id) return true;
+      useMessageStore.getState().stopTyping(d.channel_id, d.user_id);
       const chat = useVoiceMessageStore.getState();
       const me = useAuthStore.getState().user?.id;
       const notify = me && d.user_id !== me && d.author?.id !== me &&

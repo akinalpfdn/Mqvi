@@ -59,6 +59,22 @@ func TestGroupDMIndexNamesThoseTheLastMessageMentions(t *testing.T) {
 	}
 }
 
+// An account in its restore period is still a member. The list marks it as deleted, as the open chat does, without its name.
+func TestGroupDMIndexMarksAMentionedDeletedAccount(t *testing.T) {
+	x := newGroupFixture(t)
+	x.create()
+	x.exec(`UPDATE users SET display_name='Deniz' WHERE id='b'`)
+	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, groupGate{}, nil, 0, nil)
+	x.post(chat, "a", "nonce-0001", "<@b> look", "")
+	x.exec(`UPDATE users SET deleted_at=CURRENT_TIMESTAMP WHERE id='b'`)
+
+	named := x.index("c")[0].LastMessage.Mentions
+
+	if len(named) != 1 || named[0].ID != "b" || named[0].DeletedAt == nil || named[0].Username != "" || named[0].DisplayName != nil {
+		t.Fatalf("mentions %+v", named)
+	}
+}
+
 func TestGroupDMHistoryReceiptsAndRejoin(t *testing.T) {
 	x := newGroupFixture(t)
 	x.create()

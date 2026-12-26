@@ -292,8 +292,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 
 	// Fetch user info before upgrade — reject banned users early. The token's username predates any
 	// rename made during its lifetime, so the account's own is preferred.
-	username := claims.Username
-	var displayName, avatarURL string
+	profile := cachedUserInfo{Username: claims.Username, changes: h.hub.getUserInfo(claims.UserID).changes}
 	var dbPrefStatus models.UserStatus
 	if h.userInfoProvider != nil {
 		user, err := h.userInfoProvider.GetByID(r.Context(), claims.UserID)
@@ -326,12 +325,12 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "token revoked", http.StatusUnauthorized)
 			return
 		}
-		username = user.Username
+		profile.Username = user.Username
 		if user.DisplayName != nil {
-			displayName = *user.DisplayName
+			profile.DisplayName = *user.DisplayName
 		}
 		if user.AvatarURL != nil {
-			avatarURL = *user.AvatarURL
+			profile.AvatarURL = *user.AvatarURL
 		}
 		dbPrefStatus = user.PrefStatus
 	}
@@ -398,7 +397,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 		prefStatus:    prefStatus,
 		eventLimiter:  ratelimit.NewTokenBucket(eventBurst, eventRefillPerSec),
 	}
-	h.hub.SetUserInfo(claims.UserID, username, displayName, avatarURL)
+	h.hub.cacheConnectingUser(claims.UserID, profile)
 
 	// Set invisible BEFORE the ready payload is built: GetVisibleAudienceFor filters invisible
 	// users, so a late SetInvisible would list this user as online to everyone in their audience.

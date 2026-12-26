@@ -213,6 +213,7 @@ type cachedUserInfo struct {
 	Username    string
 	DisplayName string
 	AvatarURL   string
+	changes     uint64 // profile changes heard since startup, see cacheConnectingUser
 }
 
 // Hub manages all WebSocket connections (Observer pattern).
@@ -1009,7 +1010,7 @@ func (h *Hub) SetInvisible(userID string, invisible bool) {
 	}
 }
 
-// SetUserInfo caches user profile data, at WS connect time and on every profile change.
+// SetUserInfo caches a changed user profile.
 func (h *Hub) SetUserInfo(userID, username, displayName, avatarURL string) {
 	h.userMu.Lock()
 	defer h.userMu.Unlock()
@@ -1017,6 +1018,17 @@ func (h *Hub) SetUserInfo(userID, username, displayName, avatarURL string) {
 		Username:    username,
 		DisplayName: displayName,
 		AvatarURL:   avatarURL,
+		changes:     h.userInfos[userID].changes + 1,
+	}
+}
+
+// cacheConnectingUser caches the profile a connection read. A change that landed after the read (info.changes was taken
+// before it) is newer and stays.
+func (h *Hub) cacheConnectingUser(userID string, info cachedUserInfo) {
+	h.userMu.Lock()
+	defer h.userMu.Unlock()
+	if h.userInfos[userID].changes == info.changes {
+		h.userInfos[userID] = info
 	}
 }
 

@@ -3,6 +3,7 @@ import { useAppFocusStore } from "../../stores/appFocusStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useChannelStore } from "../../stores/channelStore";
+import { useMessageStore } from "../../stores/messageStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
 import { useVoiceStore } from "../../stores/voiceStore";
@@ -88,4 +89,11 @@ it("does not count an initial history row or a duplicate after the panel closes"
   await incoming("next");
   expect(chat().unread?.ids.size).toBe(1);
   expect(playNotificationSound).toHaveBeenCalledOnce();
+});
+
+it("should stop showing someone as typing once their voice chat message arrives", async () => {
+  useMessageStore.getState().handleTypingStart("vc", { id: "peer", name: "Peer" });
+  useMessageStore.getState().handleTypingStart("vc", { id: "other", name: "Other" });
+  await incoming("typed");
+  expect(useMessageStore.getState().typingUsers.vc).toEqual([{ id: "other", name: "Other" }]);
 });

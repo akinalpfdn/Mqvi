@@ -57,3 +57,36 @@ func TestHandleConnection_CachesTheProfileFromTheAccountNotTheToken(t *testing.T
 		t.Fatalf("cached %+v, want %+v", got, want)
 	}
 }
+
+// renamedWhileConnecting answers with the profile as it was, and the account is renamed right after the read.
+type renamedWhileConnecting struct{ hub *Hub }
+
+func (r renamedWhileConnecting) GetByID(context.Context, string) (*models.User, error) {
+	defer r.hub.SetUserInfo("u1", "newest_name", "Newest", "")
+	return &models.User{ID: "u1", Username: "old_name"}, nil
+}
+
+func TestHandleConnection_KeepsAProfileChangedWhileItConnected(t *testing.T) {
+	h := NewHub()
+	h.register = make(chan *Client, 1)
+	h.unregister = make(chan *Client, 1)
+	handler := &Handler{hub: h, tokenValidator: staleNameToken{}, userInfoProvider: renamedWhileConnecting{h}, urlSigner: plainSigner{}}
+	server := httptest.NewServer(http.HandlerFunc(handler.HandleConnection))
+	defer server.Close()
+
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"?token=test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	select {
+	case client := <-h.register:
+		defer client.markClosed()
+	case <-time.After(2 * time.Second):
+		t.Fatal("client was not registered")
+	}
+
+	if got := h.typingUser("u1"); got.Username != "newest_name" || got.DisplayName != "Newest" {
+		t.Fatalf("cached %+v, want the name given while it connected", got)
+	}
+}

@@ -65,11 +65,12 @@ type SendGroupMessage struct {
 	ReplyTo      string `json:"reply_to"`
 }
 
-// GroupMention names a member that a previewed message mentions.
+// GroupMention names a member that a previewed message mentions. A deleted account comes without its names.
 type GroupMention struct {
 	ID          string  `json:"id"`
 	Username    string  `json:"username"`
 	DisplayName *string `json:"display_name"`
+	DeletedAt   *string `json:"deleted_at,omitempty"`
 }
 
 type GroupPreview struct {

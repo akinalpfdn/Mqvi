@@ -22,8 +22,10 @@ func (r *sqliteGroupDMRepo) List(ctx context.Context, userID, after string) (*mo
                coalesce(last.seq,0),coalesce(last.user_id,''),coalesce(last.content,''),coalesce(last.kind,''),last.created_at,g.created_at,
                iif(author.deleted_at IS NULL,coalesce(nullif(author.display_name,''),author.username,''),''),g.avatar_url,
                iif(last.kind='message' AND instr(last.content,'<@')>0,
-                   (SELECT json_group_array(json_object('id',named.id,'username',named.username,'display_name',nullif(named.display_name,'')))
-                      FROM group_dm_members m JOIN users named ON named.id=m.user_id AND named.deleted_at IS NULL
+                   (SELECT json_group_array(json_object('id',named.id,'deleted_at',named.deleted_at,
+                             'username',iif(named.deleted_at IS NULL,named.username,''),
+                             'display_name',iif(named.deleted_at IS NULL,nullif(named.display_name,''),NULL)))
+                      FROM group_dm_members m JOIN users named ON named.id=m.user_id
                      WHERE m.group_id=g.id AND instr(last.content,'<@'||m.user_id||'>')>0),NULL)
           FROM group_dm_members me JOIN group_dms g ON g.id=me.group_id
           JOIN users u ON u.id=me.user_id

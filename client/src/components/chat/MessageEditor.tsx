@@ -1,8 +1,9 @@
 import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
-import { convertMentionTokens } from "../../utils/mentionTokens";
+import { mentionsToTokens, moveMentions, readableMentions } from "../../utils/mentions";
 import type { ChatMessage } from "../../hooks/useChatContext";
+import type { Role } from "../../types";
 import type { MessageActions } from "./Message";
 import EmojiPicker from "../shared/EmojiPicker";
 import MentionAutocomplete, { type MentionSelection } from "./MentionAutocomplete";
@@ -16,18 +17,19 @@ function autoGrowEdit(el: HTMLTextAreaElement) {
 type Props = {
   message: ChatMessage;
   actions: MessageActions;
+  roles: Role[];
   isTouch: boolean;
   onClose: () => void;
 };
 
-export default function MessageEditor({ message, actions, isTouch, onClose }: Props) {
+export default function MessageEditor({ message, actions, roles, isTouch, onClose }: Props) {
   const { t } = useTranslation("chat");
   const { serverId, mode, members, editMessage } = actions;
   const [saving, setSaving] = useState(false);
-  const [editContent, setEditContent] = useState(message.content ?? "");
+  // The text is edited with names. Where each mention stands is followed along: a name alone cannot say who is meant.
+  const [{ text: editContent, mentions }, setEdit] = useState(() => readableMentions(message.content ?? "", members, roles));
   const [editMentionQuery, setEditMentionQuery] = useState<string | null>(null);
   const editMentionStartRef = useRef<number>(-1);
-  const editMentionSelectionsRef = useRef<MentionSelection[]>([]);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
   // Callback ref: size the textarea to its content as soon as edit mode opens.
   const setEditTextareaRef = useCallback((el: HTMLTextAreaElement | null) => {
@@ -36,9 +38,15 @@ export default function MessageEditor({ message, actions, isTouch, onClose }: Pr
   }, []);
   const [editEmojiOpen, setEditEmojiOpen] = useState(false);
 
+  function changeText(text: string, cursor: number) {
+    const moved = moveMentions(mentions, editContent, text, cursor);
+    setEdit({ text, mentions: moved });
+    return moved;
+  }
+
   /** Save edit on Enter */
   async function handleEditSave() {
-    const tokenized = convertMentionTokens(editContent.trim(), editMentionSelectionsRef.current);
+    const tokenized = mentionsToTokens(editContent, mentions).trim();
     if (tokenized && tokenized !== message.content) {
       if (saving) return;
       setSaving(true);
@@ -51,13 +59,11 @@ export default function MessageEditor({ message, actions, isTouch, onClose }: Pr
         setSaving(false);
       }
     }
-    editMentionSelectionsRef.current = [];
     onClose();
   }
 
   /** Cancel edit on Escape */
   function handleEditCancel() {
-    setEditContent(message.content ?? "");
     setEditMentionQuery(null);
     onClose();
   }
@@ -65,14 +71,15 @@ export default function MessageEditor({ message, actions, isTouch, onClose }: Pr
   /** Detect @mention while editing */
   function handleEditChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const value = e.target.value;
-    setEditContent(value);
+    const cursorPos = e.target.selectionStart ?? value.length;
+    const held = changeText(value, cursorPos);
     autoGrowEdit(e.target);
 
-    const cursorPos = e.target.selectionStart ?? value.length;
     const textBeforeCursor = value.slice(0, cursorPos);
     const atIndex = textBeforeCursor.lastIndexOf("@");
 
-    if (atIndex >= 0) {
+    // A mention that already stands is not being written.
+    if (atIndex >= 0 && !held.some((m) => m.start === atIndex)) {
       const charBeforeAt = atIndex > 0 ? textBeforeCursor[atIndex - 1] : " ";
       if (charBeforeAt === " " || charBeforeAt === "\n" || atIndex === 0) {
         const query = textBeforeCursor.slice(atIndex + 1);
@@ -95,15 +102,16 @@ export default function MessageEditor({ message, actions, isTouch, onClose }: Pr
     const start = editMentionStartRef.current;
     if (start < 0) return;
 
-    editMentionSelectionsRef.current.push(mention);
-
     const cursorPos = editTextareaRef.current?.selectionStart ?? editContent.length;
     const before = editContent.slice(0, start);
     const after = editContent.slice(cursorPos);
     const displayText = `@${mention.name}`;
     const newContent = `${before}${displayText} ${after}`;
 
-    setEditContent(newContent);
+    const picked = {
+      start, end: start + displayText.length, token: mention.type === "role" ? `<@&${mention.id}>` : `<@${mention.id}>`,
+    };
+    setEdit({ text: newContent, mentions: [...moveMentions(mentions, editContent, newContent, picked.end + 1), picked] });
     setEditMentionQuery(null);
     editMentionStartRef.current = -1;
 
@@ -120,7 +128,7 @@ export default function MessageEditor({ message, actions, isTouch, onClose }: Pr
   /** Insert an emoji at the cursor while editing */
   function handleEditEmojiSelect(emoji: string) {
     const cursorPos = editTextareaRef.current?.selectionStart ?? editContent.length;
-    setEditContent(editContent.slice(0, cursorPos) + emoji + editContent.slice(cursorPos));
+    changeText(editContent.slice(0, cursorPos) + emoji + editContent.slice(cursorPos), cursorPos + emoji.length);
     setEditEmojiOpen(false);
     requestAnimationFrame(() => {
       const el = editTextareaRef.current;

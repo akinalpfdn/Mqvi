@@ -1,8 +1,11 @@
 import { useAuthStore } from "../../stores/authStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useDMStore } from "../../stores/dmStore";
+import { useMemberStore } from "../../stores/memberStore";
 import { useMessageStore } from "../../stores/messageStore";
+import { useRoleStore } from "../../stores/roleStore";
 import type { Tab } from "../../stores/uiStore";
+import { mentionsToText } from "../../utils/mentions";
 import { reducedMotion } from "./useNavigationMotion";
 import "./PanelDrag.css";
 
@@ -25,12 +28,16 @@ function backgroundCard(tab: Tab, button: HTMLElement) {
     const messages = tab.type === "text" ? useMessageStore.getState().messagesByChannel[tab.channelId]
       : channel?.status === "accepted" && !channel.other_user.deleted_at && !blocks.isBlocked(channel.other_user.id)
         ? dm.messagesByChannel[tab.channelId] : undefined;
+    const server = tab.serverInfo?.serverId ?? "";
+    const members = tab.type === "text" ? useMemberStore.getState().membersByServer[server] ?? [] : channel ? [channel.other_user] : [];
+    const roles = useRoleStore.getState().rolesByServer[server] ?? [];
     for (const message of messages?.slice(-4) ?? []) {
       if (!message.content || blocks.isBlocked(message.user_id) || message.content.includes("||")) continue;
       const bubble = document.createElement("span");
       bubble.dir = "auto";
       bubble.dataset.side = message.user_id === me ? "out" : "in";
-      bubble.textContent = message.content.slice(0, 100);
+      // Names first: a cut could split a token.
+      bubble.textContent = mentionsToText(message.content, members, roles).slice(0, 100);
       card.append(bubble);
     }
   }
