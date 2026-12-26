@@ -15,12 +15,13 @@ import type { ChatCommandResult } from "../../utils/chatCommands";
 export function useComposerCommands(openSearch: (query: string) => void) {
   const { t } = useTranslation("chat");
   const { sendPresenceUpdate, toggleMute, toggleDeafen } = useChatCommandActions();
-  const { members, sendMessage, replyingTo } = useChatContext();
+  const { members, participants = members, sendMessage, replyingTo } = useChatContext();
   const addToast = useToastStore((s) => s.addToast);
 
   function findMemberByTarget(target: string): MemberWithRoles | null {
     const normalized = target.replace(/^@/, "").toLowerCase();
-    return members.find((member) => {
+    return participants.find((member) => {
+      if (member.deleted_at) return false;
       const username = member.username.toLowerCase();
       const displayName = member.display_name?.toLowerCase();
       return username === normalized || displayName === normalized;

@@ -21,6 +21,7 @@ type CategoryService interface {
 type categoryService struct {
 	categoryRepo repository.CategoryRepository
 	hub          ws.Broadcaster
+	saves        saveOrder
 }
 
 func NewCategoryService(
@@ -70,6 +71,9 @@ func (s *categoryService) Update(ctx context.Context, serverID string, id string
 		return nil, fmt.Errorf("%w: %s", pkg.ErrBadRequest, err.Error())
 	}
 
+	// The read too: it is what everyone is told.
+	ctx, done := s.saves.begin(ctx)
+	defer done()
 	category, err := s.categoryRepo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err

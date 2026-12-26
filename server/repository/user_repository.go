@@ -19,10 +19,14 @@ type UserRepository interface {
 	GetByUsername(ctx context.Context, username string) (*models.User, error)
 	// GetActiveByUsername returns the user only if deleted_at IS NULL.
 	GetActiveByUsername(ctx context.Context, username string) (*models.User, error)
+	// GetUsernames returns the names of the given users, deleted ones too. An id nobody has is absent.
+	GetUsernames(ctx context.Context, ids []string) (map[string]string, error)
 	// GetServerMembers returns the active members of one server, ordered by username.
 	// Only the columns a member roster renders — notably not password_hash.
 	GetServerMembers(ctx context.Context, serverID string) ([]models.User, error)
-	Update(ctx context.Context, user *models.User) error
+	// UpdateProfile writes only the fields the change carries and returns the row as stored. nil leaves a field as it is;
+	// an empty display name, avatar or custom status clears it. A deleted account is not found, a taken name already exists.
+	UpdateProfile(ctx context.Context, userID string, change *models.UpdateProfileRequest) (*models.User, error)
 	UpdateStatus(ctx context.Context, userID string, status models.UserStatus) error
 	UpdatePrefStatus(ctx context.Context, userID string, prefStatus models.UserStatus) error
 	// UpdatePassword writes the password, bumps token_version, and revokes all sessions.

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MessageLog } from "../../test/messageLog";
-import type { DMMessage, User, WSMessage } from "../../types";
+import type { DMChannelWithUser, DMMessage, User, WSMessage } from "../../types";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -137,4 +137,11 @@ it("should read the pins again when they changed before the first list arrived",
   await reconnect();
   await act(async () => answer({ success: true, data: before }));
   expect(shown()).toEqual(["text 4", "text 2", "text 1"]);
+});
+
+it("should name a mentioned person instead of showing the id", async () => {
+  useDMStore.setState({ channels: [{ id: "d", other_user: { id: "b0b", username: "bob", display_name: "Bob" } } as unknown as DMChannelWithUser] });
+  api.getDMPinnedMessages.mockResolvedValueOnce({ success: true, data: [{ ...make("d", 9), content: "<@b0b> and <@f00>" }] });
+  await openPanel();
+  expect(screen.getByText("@Bob and @unknown-user")).toBeInTheDocument();
 });

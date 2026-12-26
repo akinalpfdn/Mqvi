@@ -8,9 +8,10 @@ import { useDMStore } from "../../stores/dmStore";
 import type { UploadOptions } from "../../api/client";
 import { noteConversationOpened } from "../../cache/conversationCache";
 import type { DMMessage, MemberWithRoles, User } from "../../types";
+import type { TypingUser } from "../../stores/shared/messageUtils";
 
 const EMPTY_MEMBERS: MemberWithRoles[] = [];
-const EMPTY_STRINGS: string[] = [];
+const EMPTY_TYPING: TypingUser[] = [];
 
 type DMChatProviderProps = {
   channelId: string;
@@ -44,7 +45,7 @@ function DMChatProvider({
   const replyingTo = phoneReply ? phoneReply.reply : desktopReply;
   const scrollToMessageId = useDMStore((s) => s.scrollToMessageId);
   const typingUsers = useDMStore((s) =>
-    channelId ? s.typingUsers[channelId] ?? EMPTY_STRINGS : EMPTY_STRINGS
+    channelId ? s.typingUsers[channelId] ?? EMPTY_TYPING : EMPTY_TYPING
   );
 
   const storeSetReplyingTo = useDMStore((s) => s.setReplyingTo);

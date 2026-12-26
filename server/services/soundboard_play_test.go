@@ -56,9 +56,11 @@ func (r *sbRepo) ListByServer(context.Context, string) ([]models.SoundboardSound
 func (r *sbRepo) ListForUser(context.Context, string) ([]models.SoundboardSound, error) {
 	return nil, nil
 }
-func (r *sbRepo) Update(context.Context, *models.SoundboardSound) error { return nil }
-func (r *sbRepo) Delete(context.Context, string) error                  { return nil }
-func (r *sbRepo) CountByServer(context.Context, string) (int, error)    { return 0, nil }
+func (r *sbRepo) Update(context.Context, string, *models.UpdateSoundboardSoundRequest) error {
+	return nil
+}
+func (r *sbRepo) Delete(context.Context, string) error               { return nil }
+func (r *sbRepo) CountByServer(context.Context, string) (int, error) { return 0, nil }
 
 type sbVoice struct{ state *models.VoiceState }
 

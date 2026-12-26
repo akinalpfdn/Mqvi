@@ -70,6 +70,7 @@ type channelService struct {
 	fileCleanup   FileCleanupService
 	online        ServerOnlineLister
 	audience      ChannelAudienceFilter
+	saves         saveOrder
 }
 
 func NewChannelService(
@@ -221,26 +222,18 @@ func (s *channelService) Update(ctx context.Context, serverID string, id string,
 		return nil, fmt.Errorf("%w: channel does not belong to this server", pkg.ErrForbidden)
 	}
 
-	if req.Name != nil {
-		channel.Name = *req.Name
-	}
-	if req.Topic != nil {
-		channel.Topic = req.Topic
-	}
-	if req.CategoryID != nil {
-		if *req.CategoryID == "" {
-			channel.CategoryID = nil
-		} else {
-			// The target category must exist AND live in the same server.
-			cat, err := s.categoryRepo.GetByID(ctx, *req.CategoryID)
-			if err != nil || cat == nil || cat.ServerID != serverID {
-				return nil, fmt.Errorf("%w: category not found", pkg.ErrBadRequest)
-			}
-			channel.CategoryID = req.CategoryID
+	if req.CategoryID != nil && *req.CategoryID != "" {
+		// The target category must exist AND live in the same server.
+		cat, err := s.categoryRepo.GetByID(ctx, *req.CategoryID)
+		if err != nil || cat == nil || cat.ServerID != serverID {
+			return nil, fmt.Errorf("%w: category not found", pkg.ErrBadRequest)
 		}
 	}
 
-	if err := s.channelRepo.Update(ctx, channel); err != nil {
+	ctx, done := s.saves.begin(ctx)
+	defer done()
+	channel, err = s.channelRepo.Update(ctx, id, req)
+	if err != nil {
 		return nil, err
 	}
 

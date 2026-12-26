@@ -106,18 +106,18 @@ function useMessageActions() {
     mode, serverId, supportsRepliesAndReactions, editMessage,
     deleteMessage, toggleReaction, setReplyingTo, setScrollToMessageId,
     pinMessage, unpinMessage, isMessagePinned, canSend,
-    canManageMessages, showRoleColors, members,
+    canManageMessages, showRoleColors, members, participants,
   } = useChatContext();
   return useMemo<MessageActions>(() => ({
     mode, serverId, supportsRepliesAndReactions, editMessage,
     deleteMessage, toggleReaction, setReplyingTo, setScrollToMessageId,
     pinMessage, unpinMessage, isMessagePinned, canSend,
-    canManageMessages, showRoleColors, members,
+    canManageMessages, showRoleColors, members, participants,
   }), [
     mode, serverId, supportsRepliesAndReactions, editMessage,
     deleteMessage, toggleReaction, setReplyingTo, setScrollToMessageId,
     pinMessage, unpinMessage, isMessagePinned, canSend,
-    canManageMessages, showRoleColors, members,
+    canManageMessages, showRoleColors, members, participants,
   ]);
 }
 

@@ -19,7 +19,8 @@ type ServerRepository interface {
 	// IsE2EEEnabled reads just the encryption flag. Every message send consults it, so it must not
 	// pull the whole server row.
 	IsE2EEEnabled(ctx context.Context, serverID string) (bool, error)
-	Update(ctx context.Context, server *models.Server) error
+	// Update writes only what the change carries and returns the row as stored.
+	Update(ctx context.Context, serverID string, change *models.ServerChange) (*models.Server, error)
 	// SetDiscoveryFlag flips a single admin discovery flag (verified/featured/discovery_blocked).
 	// The column is resolved from a whitelist, so `flag` cannot inject SQL.
 	SetDiscoveryFlag(ctx context.Context, serverID, flag string, value bool) error
@@ -44,8 +45,14 @@ type ServerRepository interface {
 	// ─── Membership ───
 
 	GetUserServers(ctx context.Context, userID string) ([]models.ServerListItem, error)
+	// AddMember stores the membership together with the server's default role, once it has one, and no other role.
+	// Returns ErrAlreadyExists for someone who is a member.
 	AddMember(ctx context.Context, serverID, userID string) error
+	// RemoveMember removes the membership and every role that came with it. Returns ErrNotFound for someone who is not a
+	// member.
 	RemoveMember(ctx context.Context, serverID, userID string) error
+	// BanMember stores the ban and removes the membership, if there is one: neither stands without the other.
+	BanMember(ctx context.Context, ban *models.Ban) (wasMember bool, err error)
 	IsMember(ctx context.Context, serverID, userID string) (bool, error)
 	GetMemberCount(ctx context.Context, serverID string) (int, error)
 	// GetMemberUserIDs returns all member user IDs for a server. Used by server

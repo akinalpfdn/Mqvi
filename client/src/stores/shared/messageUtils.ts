@@ -201,6 +201,16 @@ export function encryptionFailureOutcome(err: unknown, logTag: string): Exclude<
 
 const TYPING_TIMEOUT = 5_000;
 
+/** Who types, by the name the chat shows them under. */
+export type TypingUser = { id: string; name: string };
+/** The typing events' payload; an older server sends no display name. */
+export type TypingEvent = { user_id: string; username: string; display_name?: string };
+type Typing = { typingUsers: Record<string, TypingUser[]> };
+
+export function typingUserOf(event: TypingEvent): TypingUser {
+  return { id: event.user_id, name: event.display_name || event.username };
+}
+
 /**
  * Creates a typing handler with its own timer map.
  * Both messageStore and dmStore use identical typing logic.
@@ -208,28 +218,25 @@ const TYPING_TIMEOUT = 5_000;
  * @param set - Zustand set function with typingUsers field
  */
 export function createTypingHandler(
-  set: (
-    fn: (state: { typingUsers: Record<string, string[]> }) => {
-      typingUsers: Record<string, string[]>;
-    }
-  ) => void
+  set: (fn: (state: Typing) => Typing) => void
 ) {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  return (channelId: string, username: string) => {
+  return (channelId: string, user: TypingUser) => {
     set((state) => {
       const current = state.typingUsers[channelId] ?? [];
-      if (current.includes(username)) return state as { typingUsers: Record<string, string[]> };
+      const held = current.find((u) => u.id === user.id);
+      if (held?.name === user.name) return state;
 
       return {
         typingUsers: {
           ...state.typingUsers,
-          [channelId]: [...current, username],
+          [channelId]: held ? current.map((u) => (u === held ? user : u)) : [...current, user],
         },
       };
     });
 
-    const key = `${channelId}:${username}`;
+    const key = `${channelId}:${user.id}`;
     const existingTimer = timers.get(key);
     if (existingTimer) clearTimeout(existingTimer);
 
@@ -240,7 +247,7 @@ export function createTypingHandler(
           typingUsers: {
             ...state.typingUsers,
             [channelId]: (state.typingUsers[channelId] ?? []).filter(
-              (u) => u !== username
+              (u) => u.id !== user.id
             ),
           },
         }));

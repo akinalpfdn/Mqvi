@@ -14,7 +14,7 @@ import { inboxLatest } from "../../stores/dmSync";
 import { useFriendStore } from "../../stores/friendStore";
 import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useOpenDirectChat } from "../../hooks/useOpenDirectChat";
-import { resolvePreview } from "../../stores/shared/dmPreview";
+import { previewLine, resolvePreview } from "../../stores/shared/dmPreview";
 import { friendToUser } from "../../utils/friendUser";
 import { authorDisplayName } from "../../utils/deletedUser";
 import type { DMChannelWithUser, DMPreview } from "../../types";
@@ -71,10 +71,10 @@ function useInboxTime() {
   }, [i18n.language, now, t]);
 }
 
-function PreviewText({ preview }: { preview: DMPreview }) {
+function PreviewText({ preview, user }: { preview: DMPreview; user: DMChannelWithUser["other_user"] }) {
   const { t } = useTranslation("dm");
   switch (preview.kind) {
-    case "text": return preview.content?.replace(/\s+/g, " ").trim() || t("previewMessage");
+    case "text": return previewLine(preview.content ?? "", [user]) || t("previewMessage");
     case "image": return t("previewPhoto");
     case "video": return t("previewVideo");
     case "audio": return t("previewAudio");
@@ -122,7 +122,7 @@ function InboxRow({ channel, time, onOpen, onMenu }: InboxActions & { channel: D
             {draft ? <><span className="inbox-draft">{t("draft")} · </span>{draft}</>
               : blocked ? chat("blockedMessageReply") : channel.status === "pending"
               ? (channel.initiated_by === me ? t("dmRequestWaiting") : t("messageRequests"))
-              : preview ? <PreviewText preview={preview} /> : channel.last_message_at
+              : preview ? <PreviewText preview={preview} user={user} /> : channel.last_message_at
                 ? t(channel.e2ee_enabled ? "previewEncrypted" : "previewMessage") : t("noMessages")}
           </span>
           {channel.is_pinned && <svg className="inbox-status" viewBox="0 0 24 24" role="img" aria-label={t("pinned")}>

@@ -102,3 +102,11 @@ it("paginates plain results and distinguishes network errors from zero matches",
   expect(search).toHaveBeenLastCalledWith("d", "one", 25, 25);
   expect(screen.getByText("Search failed. Try again.")).toBeInTheDocument();
 });
+
+it("should name a mentioned person in a found message", async () => {
+  useDMStore.setState({ channels: [{ ...channel(false), other_user: { id: "b0b", username: "bob", display_name: "Bob" } } as DMChannelWithUser] });
+  search.mockResolvedValueOnce({ total_count: 1, messages: [{ id: "x", content: "<@b0b> hello", created_at: "2026-12-13T15:00:00Z" } as DMMessage] });
+  render(<DMSearchPanel channelId="d" onClose={close} />);
+  await type("zzz");
+  expect(screen.getByText("@Bob hello")).toBeInTheDocument();
+});

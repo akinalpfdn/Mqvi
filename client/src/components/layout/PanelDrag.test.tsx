@@ -6,7 +6,9 @@ import { useMessageStore } from "../../stores/messageStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useAuthStore } from "../../stores/authStore";
-import type { Message, User } from "../../types";
+import { useMemberStore } from "../../stores/memberStore";
+import { useRoleStore } from "../../stores/roleStore";
+import type { MemberWithRoles, Message, Role, User } from "../../types";
 import SplitPaneContainer from "./SplitPaneContainer";
 
 vi.mock("./ChatArea", () => ({ default: ({ channelId }: { channelId: string }) => <div>view-{channelId}</div> }));
@@ -110,6 +112,25 @@ it("previews a background tab without activating it until a successful drop", ()
   expect(hosts()).toHaveLength(2);
   expect(hosts()[1]).toHaveTextContent("view-a");
   expect(hosts()[1].dataset.panelId).toBe(ui().activePanelId);
+});
+
+it("should name who a previewed message mentions, also where the preview cuts the text", () => {
+  const long = "x".repeat(90) + " <@d1> after the cut";
+  useMemberStore.setState({ membersByServer: { s: [{ id: "d1", username: "deniz99", display_name: "Deniz" } as MemberWithRoles] } });
+  useRoleStore.setState({ rolesByServer: { s: [{ id: "r1", name: "Crew" } as Role] } });
+  useMessageStore.setState({ messagesByChannel: { a: [
+    { content: "<@d1> and <@&r1>", user_id: "other" } as Message, { content: long, user_id: "other" } as Message,
+  ] } });
+  useUIStore.setState(useUIStore.getInitialState());
+  ui().openTab("a", "text", "Alpha", { serverId: "s", serverName: "S", serverIconUrl: null });
+  ui().openTab("b", "text", "Beta");
+  render(<Workspace />);
+  hold("Alpha");
+  expect(screen.getByText("@Deniz and @Crew")).toBeInTheDocument();
+  expect(document.querySelector(".panel-preview-card")).toHaveTextContent("x".repeat(90) + " @Deniz a");
+  expect(document.querySelector(".panel-preview-card")?.textContent).not.toContain("<@");
+  fireEvent.keyDown(window, { key: "Escape" });
+  release();
 });
 
 it.each(["bar", "center"])("merges through the %s and removes an empty source", (zone) => {

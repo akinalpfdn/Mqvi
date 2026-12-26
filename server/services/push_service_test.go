@@ -315,6 +315,7 @@ func TestNotifyDM_SendsAnywayWhenTheReadCheckFails(t *testing.T) {
 type recordingFCM struct {
 	mu       sync.Mutex
 	notifs   int
+	body     string
 	data     []push.DataMessage
 	failWith error
 	sent     chan struct{}
@@ -324,9 +325,10 @@ type recordingFCM struct {
 
 func (r *recordingFCM) Enabled() bool { return true }
 
-func (r *recordingFCM) Send(context.Context, []string, push.Notification) ([]string, error) {
+func (r *recordingFCM) Send(_ context.Context, _ []string, n push.Notification) ([]string, error) {
 	r.mu.Lock()
 	r.notifs++
+	r.body = n.Body
 	r.mu.Unlock()
 	if r.onSend != nil {
 		r.onSend()

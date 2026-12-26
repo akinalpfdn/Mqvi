@@ -6,12 +6,7 @@ import { useRoleStore } from "../../stores/roleStore";
 import { useServerStore } from "../../stores/serverStore";
 import Avatar from "../shared/Avatar";
 import type { MemberWithRoles, Role } from "../../types";
-
-export type MentionSelection = {
-  id: string;
-  name: string;
-  type: "user" | "role";
-};
+import type { MentionSelection } from "../../utils/mentions";
 
 type MentionAutocompleteProps = {
   /** Search text after @ (e.g. "ali" -> @ali) */
@@ -72,6 +67,7 @@ function MentionAutocomplete({ query, serverId, participants, onSelect, onClose 
 
     // Then users
     for (const m of members) {
+      if (m.deleted_at) continue;
       if (
         m.username.toLowerCase().includes(q) ||
         (m.display_name?.toLowerCase().includes(q) ?? false)

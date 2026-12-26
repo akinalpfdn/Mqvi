@@ -25,6 +25,7 @@ type AdminHandler struct {
 	metricsHistoryService   services.MetricsHistoryService
 	adminUserService        services.AdminUserService
 	adminServerService      services.AdminServerService
+	discoveryFlags          services.DiscoveryFlagSetter
 	reportService           services.ReportService
 	reportModerationService services.ReportModerationService
 	appLogService           services.AppLogService
@@ -37,6 +38,7 @@ func NewAdminHandler(
 	metricsHistoryService services.MetricsHistoryService,
 	adminUserService services.AdminUserService,
 	adminServerService services.AdminServerService,
+	discoveryFlags services.DiscoveryFlagSetter,
 	reportService services.ReportService,
 	reportModerationService services.ReportModerationService,
 	appLogService services.AppLogService,
@@ -48,6 +50,7 @@ func NewAdminHandler(
 		metricsHistoryService:   metricsHistoryService,
 		adminUserService:        adminUserService,
 		adminServerService:      adminServerService,
+		discoveryFlags:          discoveryFlags,
 		reportService:           reportService,
 		reportModerationService: reportModerationService,
 		appLogService:           appLogService,
@@ -288,7 +291,7 @@ func (h *AdminHandler) SetServerDiscoveryFlag(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	server, err := h.adminServerService.SetDiscoveryFlag(r.Context(), serverID, req.Flag, req.Value)
+	server, err := h.discoveryFlags.SetDiscoveryFlag(r.Context(), serverID, req.Flag, req.Value)
 	if err != nil {
 		pkg.Error(w, err)
 		return

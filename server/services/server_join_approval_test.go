@@ -72,16 +72,6 @@ func (s *stubJoinReqRepo) ListByServer(_ context.Context, _ string) ([]models.Se
 	return nil, nil
 }
 
-type stubRoleRepo struct{ repository.RoleRepository }
-
-func (stubRoleRepo) GetDefaultByServer(_ context.Context, _ string) (*models.Role, error) {
-	return &models.Role{ID: "role-default"}, nil
-}
-func (stubRoleRepo) AssignToUser(_ context.Context, _, _, _ string) error { return nil }
-func (stubRoleRepo) GetByUserIDAndServer(_ context.Context, _, _ string) ([]models.Role, error) {
-	return nil, nil
-}
-
 type stubUserRepo struct{ repository.UserRepository }
 
 func (stubUserRepo) GetByID(_ context.Context, id string) (*models.User, error) {
@@ -98,6 +88,22 @@ type stubVoiceSync struct{}
 
 func (stubVoiceSync) SyncServerStatesToUser(_, _ string) {}
 
+// recordedJoins stands in for the member service.
+type recordedJoins struct {
+	servers repository.ServerRepository
+	joined  []string
+}
+
+func (r *recordedJoins) Join(ctx context.Context, server *models.Server, userID string) error {
+	r.joined = append(r.joined, userID+"@"+server.ID)
+	if r.servers == nil {
+		return nil
+	}
+	return r.servers.AddMember(ctx, server.ID, userID)
+}
+
+func (r *recordedJoins) Leave(context.Context, string, string) error { return nil }
+
 type stubSigner struct{}
 
 func (stubSigner) SignURL(u string) string      { return u }
@@ -105,8 +111,8 @@ func (stubSigner) SignURLPtr(u *string) *string { return u }
 
 func newTestServerService(sr repository.ServerRepository, ban repository.BanRepository, jr repository.JoinRequestRepository, inv InviteService) ServerService {
 	return NewServerService(
-		nil, sr, nil, stubRoleRepo{}, nil, nil, stubUserRepo{},
-		ban, jr, inv, stubHub{}, stubVoiceSync{}, nil, nil, stubSigner{}, nil,
+		nil, sr, nil, nil, nil, stubUserRepo{},
+		ban, jr, inv, stubHub{}, nil, nil, stubSigner{}, nil, &recordedJoins{servers: sr},
 	)
 }
 

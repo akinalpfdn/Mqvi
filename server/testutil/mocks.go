@@ -19,8 +19,9 @@ type MockUserRepo struct {
 	GetByIDFn                  func(ctx context.Context, id string) (*models.User, error)
 	GetByUsernameFn            func(ctx context.Context, username string) (*models.User, error)
 	GetAllFn                   func(ctx context.Context) ([]models.User, error)
+	GetUsernamesFn             func(ctx context.Context, ids []string) (map[string]string, error)
 	GetServerMembersFn         func(ctx context.Context, serverID string) ([]models.User, error)
-	UpdateFn                   func(ctx context.Context, user *models.User) error
+	UpdateProfileFn            func(ctx context.Context, userID string, change *models.UpdateProfileRequest) (*models.User, error)
 	UpdateStatusFn             func(ctx context.Context, userID string, status models.UserStatus) error
 	UpdatePasswordFn           func(ctx context.Context, userID, oldPasswordHash, newPasswordHash string) (int, error)
 	ResetPasswordWithTokenFn   func(ctx context.Context, userID, resetTokenID, newPasswordHash string) (int, error)
@@ -64,17 +65,23 @@ func (m *MockUserRepo) GetAll(ctx context.Context) ([]models.User, error) {
 	}
 	return nil, nil
 }
+func (m *MockUserRepo) GetUsernames(ctx context.Context, ids []string) (map[string]string, error) {
+	if m.GetUsernamesFn != nil {
+		return m.GetUsernamesFn(ctx, ids)
+	}
+	return nil, nil
+}
 func (m *MockUserRepo) GetServerMembers(ctx context.Context, serverID string) ([]models.User, error) {
 	if m.GetServerMembersFn != nil {
 		return m.GetServerMembersFn(ctx, serverID)
 	}
 	return nil, nil
 }
-func (m *MockUserRepo) Update(ctx context.Context, user *models.User) error {
-	if m.UpdateFn != nil {
-		return m.UpdateFn(ctx, user)
+func (m *MockUserRepo) UpdateProfile(ctx context.Context, userID string, change *models.UpdateProfileRequest) (*models.User, error) {
+	if m.UpdateProfileFn != nil {
+		return m.UpdateProfileFn(ctx, userID, change)
 	}
-	return nil
+	return nil, nil
 }
 func (m *MockUserRepo) UpdateStatus(ctx context.Context, userID string, status models.UserStatus) error {
 	if m.UpdateStatusFn != nil {
@@ -359,10 +366,11 @@ type MockRoleRepo struct {
 	GetDefaultByServerFn   func(ctx context.Context, serverID string) (*models.Role, error)
 	GetByUserIDAndServerFn func(ctx context.Context, userID, serverID string) ([]models.Role, error)
 	GetByServerGroupedByUserFn func(ctx context.Context, serverID string) (map[string][]models.Role, error)
+	GetNamesFn                 func(ctx context.Context, ids []string) (map[string]string, error)
 	GetByUsersAndServerFn      func(ctx context.Context, serverID string, userIDs []string) (map[string][]models.Role, error)
 	GetMaxPositionFn       func(ctx context.Context, serverID string) (int, error)
 	CreateFn               func(ctx context.Context, role *models.Role) error
-	UpdateFn               func(ctx context.Context, role *models.Role) error
+	UpdateFn               func(ctx context.Context, roleID string, change *models.UpdateRoleRequest) (*models.Role, error)
 	DeleteFn               func(ctx context.Context, id string) error
 	UpdatePositionsFn      func(ctx context.Context, items []models.PositionUpdate) error
 	AssignToUserFn         func(ctx context.Context, userID, roleID, serverID string) error
@@ -399,6 +407,12 @@ func (m *MockRoleRepo) GetByServerGroupedByUser(ctx context.Context, serverID st
 	}
 	return nil, nil
 }
+func (m *MockRoleRepo) GetNames(ctx context.Context, ids []string) (map[string]string, error) {
+	if m.GetNamesFn != nil {
+		return m.GetNamesFn(ctx, ids)
+	}
+	return nil, nil
+}
 func (m *MockRoleRepo) GetByUsersAndServer(ctx context.Context, serverID string, userIDs []string) (map[string][]models.Role, error) {
 	if m.GetByUsersAndServerFn != nil {
 		return m.GetByUsersAndServerFn(ctx, serverID, userIDs)
@@ -417,11 +431,11 @@ func (m *MockRoleRepo) Create(ctx context.Context, role *models.Role) error {
 	}
 	return nil
 }
-func (m *MockRoleRepo) Update(ctx context.Context, role *models.Role) error {
+func (m *MockRoleRepo) Update(ctx context.Context, roleID string, change *models.UpdateRoleRequest) (*models.Role, error) {
 	if m.UpdateFn != nil {
-		return m.UpdateFn(ctx, role)
+		return m.UpdateFn(ctx, roleID, change)
 	}
-	return nil
+	return &models.Role{ID: roleID}, nil
 }
 func (m *MockRoleRepo) Delete(ctx context.Context, id string) error {
 	if m.DeleteFn != nil {
@@ -503,7 +517,7 @@ type MockChannelRepo struct {
 	GetAllByServerFn  func(ctx context.Context, serverID string) ([]models.Channel, error)
 	GetByCategoryIDFn func(ctx context.Context, categoryID string) ([]models.Channel, error)
 	CreateFn          func(ctx context.Context, channel *models.Channel) error
-	UpdateFn          func(ctx context.Context, channel *models.Channel) error
+	UpdateFn          func(ctx context.Context, channelID string, change *models.UpdateChannelRequest) (*models.Channel, error)
 	DeleteFn          func(ctx context.Context, id string) error
 	GetMaxPositionFn  func(ctx context.Context, categoryID string) (int, error)
 	UpdatePositionsFn func(ctx context.Context, items []models.PositionUpdate) error
@@ -533,11 +547,11 @@ func (m *MockChannelRepo) Create(ctx context.Context, channel *models.Channel) e
 	}
 	return nil
 }
-func (m *MockChannelRepo) Update(ctx context.Context, channel *models.Channel) error {
+func (m *MockChannelRepo) Update(ctx context.Context, channelID string, change *models.UpdateChannelRequest) (*models.Channel, error) {
 	if m.UpdateFn != nil {
-		return m.UpdateFn(ctx, channel)
+		return m.UpdateFn(ctx, channelID, change)
 	}
-	return nil
+	return &models.Channel{ID: channelID}, nil
 }
 func (m *MockChannelRepo) Delete(ctx context.Context, id string) error {
 	if m.DeleteFn != nil {

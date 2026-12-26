@@ -28,7 +28,9 @@ import MessageReactions from "./MessageReactions";
 import MobileMessageActions from "./MobileMessageActions";
 import PendingMessageStatus from "./PendingMessageStatus";
 import DeliveryMark from "./DeliveryMark";
+import { authorDisplayName } from "../../utils/deletedUser";
 import { deliveryState } from "../../utils/deliveryState";
+import { mentionsToText } from "../../utils/mentions";
 import ReportModal from "../shared/ReportModal";
 import { REPORT_EXCERPT_MAX } from "../../api/report";
 import { useUserBadges } from "../../hooks/useUserBadges";
@@ -44,7 +46,7 @@ export type MessageActions = Pick<ChatContextValue,
   "mode" | "serverId" | "supportsRepliesAndReactions" | "editMessage" |
   "deleteMessage" | "toggleReaction" | "setReplyingTo" | "setScrollToMessageId" |
   "pinMessage" | "unpinMessage" | "isMessagePinned" | "canSend" |
-  "canManageMessages" | "showRoleColors" | "members">;
+  "canManageMessages" | "showRoleColors" | "members" | "participants">;
 
 type MessageProps = {
   actions: MessageActions;
@@ -223,7 +225,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
     isPinned,
     onReply: supportsRepliesAndReactions && canSend ? handleReply : undefined,
     onReaction: supportsRepliesAndReactions ? handleReaction : undefined,
-    onCopy: message.content ? () => copy(message.content ?? "") : undefined,
+    onCopy: message.content ? () => copy(mentionsToText(message.content ?? "", members, roles)) : undefined,
     onPinToggle: supportsPins && canManageMessages ? handlePinToggle : undefined,
     onEdit: isOwner ? startEdit : undefined,
     onDelete: isOwner || (canManageMessages && mode !== "group") ? deleteConfirmed : undefined,
@@ -319,7 +321,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
         if (member) {
           return (
             <span key={i} className="msg-mention">
-              @{member.display_name ?? member.username}
+              @{authorDisplayName(member)}
             </span>
           );
         }
@@ -345,7 +347,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
         if (mentionedMember) {
           return (
             <span key={i} className="msg-mention">
-              @{mentionedMember.display_name ?? mentionedMember.username}
+              @{authorDisplayName(mentionedMember)}
             </span>
           );
         }
@@ -473,7 +475,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
 
           {/* Content */}
           {isEditing ? (
-            <MessageEditor message={message} actions={actions} isTouch={isTouch} onClose={() => setIsEditing(false)} />
+            <MessageEditor message={message} actions={actions} roles={roles} isTouch={isTouch} onClose={() => setIsEditing(false)} />
           ) : (
             <div className={emojiOnly ? "msg-text bubble-emoji" : "msg-text"}>
               {locked ? <span className="bubble-locked">{t("encryptedMessage", { ns: "e2ee" })}</span>
@@ -547,7 +549,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
             ...(mode === "group" ? { kind: "group" as const, membershipId: message.groupMembership ?? "" }
               : { kind: mode === "dm" ? "dm" as const : mode === "voice" ? "voice" as const : "channel" as const }),
             id: message.id,
-            excerpt: (message.content ?? "").slice(0, REPORT_EXCERPT_MAX),
+            excerpt: mentionsToText(message.content ?? "", members, roles).slice(0, REPORT_EXCERPT_MAX),
             encrypted: message.encryption_version === 1,
           }}
           onClose={() => setReportOpen(false)}

@@ -209,7 +209,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		hub, channelPermService, urlSigner, fileLocator, storageService, repos.Server,
 	)
 	uploadService := services.NewUploadService(uploadPipeline, cfg.Upload.MaxSize)
-	memberService := services.NewMemberService(repos.User, repos.Role, repos.Ban, repos.Server, hub, voiceService, voiceService, urlSigner)
+	memberService := services.NewMemberService(repos.User, repos.Role, repos.Ban, repos.Server, hub, voiceService, voiceService, voiceService, urlSigner)
 	roleService := services.NewRoleService(repos.Role, repos.User, hub)
 
 	// Wire live mid-call voice permission enforcement (S3). Post-construction because
@@ -223,10 +223,9 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	roleService.SetPermCacheInvalidator(channelPermService)
 	memberService.SetPermCacheInvalidator(channelPermService)
 	serverService := services.NewServerService(
-		db, repos.Server, repos.LiveKit, repos.Role, repos.Channel,
-		repos.Category, repos.User, repos.Ban, repos.JoinRequest, inviteService, hub, voiceService, voiceService, encryptionKey, urlSigner, fileCleanupService,
+		db, repos.Server, repos.LiveKit, repos.Channel,
+		repos.Category, repos.User, repos.Ban, repos.JoinRequest, inviteService, hub, voiceService, encryptionKey, urlSigner, fileCleanupService, memberService,
 	)
-	serverService.SetPermCacheInvalidator(channelPermService)
 	livekitAdminService := services.NewLiveKitAdminService(
 		repos.LiveKit, repos.Server, repos.User, repos.Channel,
 		voiceService, encryptionKey, cfg.HetznerAPIToken, urlSigner,
@@ -280,7 +279,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	voiceModerationService := services.NewVoiceModerationService(repos.VoiceModeration, repos.Role, repos.Server, voiceService, hub)
 	channelMuteService := services.NewChannelMuteService(repos.ChannelMute)
 	groupChat := services.NewGroupChat(db, hub, pushService, uploadPipeline, cfg.Upload.MaxSize, storageService)
-	reportService := services.NewReportService(repos.Report, repos.ServerReport, repos.User, repos.Server, repos.Message, repos.DM, repos.VoiceMessage, channelPermService, voiceService, urlSigner, emailSender)
+	reportService := services.NewReportService(repos.Report, repos.ServerReport, repos.User, repos.Server, repos.Role, repos.Message, repos.DM, repos.VoiceMessage, channelPermService, voiceService, urlSigner, emailSender)
 	reportUploadService := services.NewReportUploadService(repos.Report, uploadPipeline, cfg.Upload.MaxSize)
 	serverReportUploadService := services.NewServerReportUploadService(repos.ServerReport, uploadPipeline, cfg.Upload.MaxSize)
 
@@ -291,7 +290,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 
 	adminUserService := services.NewAdminUserService(db, repos.User, repos.Session, repos.Server, hub, voiceService, emailSender, fileCleanupService,
 		services.NewConversationNotifier(hub, repos.Channel, channelPermService, repos.DM))
-	adminServerService := services.NewAdminServerService(repos.Server, repos.User, repos.LiveKit, hub, voiceService, emailSender, fileCleanupService, urlSigner)
+	adminServerService := services.NewAdminServerService(repos.Server, repos.User, repos.LiveKit, hub, voiceService, emailSender, fileCleanupService)
 	discoveryService := services.NewDiscoveryService(repos.Discovery, hub, urlSigner)
 	guideService := services.NewGuideService(repos.Guide)
 

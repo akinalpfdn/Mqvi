@@ -20,6 +20,7 @@ import { decryptChannelMessage } from "../../crypto/channelEncryption";
 import * as keyStorage from "../../crypto/keyStorage";
 import { playNotificationSound } from "../../utils/sounds";
 import { useGuideStore } from "../../stores/guideStore";
+import { typingUserOf, type TypingEvent } from "../../stores/shared/messageUtils";
 import type {
   WSMessage,
   ChangePosition,
@@ -200,8 +201,8 @@ export async function handleChannelEvent(msg: WSMessage): Promise<boolean> {
     }
 
     case "typing_start": {
-      const data = msg.d as { channel_id: string; username: string };
-      useMessageStore.getState().handleTypingStart(data.channel_id, data.username);
+      const data = msg.d as TypingEvent & { channel_id: string };
+      useMessageStore.getState().handleTypingStart(data.channel_id, typingUserOf(data));
       return true;
     }
 

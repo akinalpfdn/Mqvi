@@ -21,6 +21,7 @@ type MemberService interface {
 	GetByID(ctx context.Context, serverID, userID string) (*models.MemberWithRoles, error)
 	UpdateProfile(ctx context.Context, userID string, req *models.UpdateProfileRequest) (*models.MemberWithRoles, error)
 	ModifyRoles(ctx context.Context, serverID, actorID, targetID string, roleIDs []string) (*models.MemberWithRoles, error)
+	Memberships
 	Kick(ctx context.Context, serverID, actorID, targetID string) error
 	Ban(ctx context.Context, serverID, actorID, targetID, reason string) error
 	Unban(ctx context.Context, serverID, userID string) error
@@ -31,6 +32,16 @@ type MemberService interface {
 	// SetPermCacheInvalidator wires the permission-cache invalidator post-construction.
 	SetPermCacheInvalidator(inv PermissionCacheInvalidator)
 }
+
+// Memberships is the one way into and out of a server (ISP). The row, the roles, the socket's subscription and what
+// everyone is told change together, in one line with everything else that changes or announces a member.
+type Memberships interface {
+	// Join refuses someone who is banned, and answers errAlreadyMember for a member.
+	Join(ctx context.Context, server *models.Server, userID string) error
+	Leave(ctx context.Context, serverID, userID string) error
+}
+
+var errAlreadyMember = fmt.Errorf("%w: already a member of this server", pkg.ErrBadRequest)
 
 // VoiceDisconnecter disconnects a user from voice everywhere — platform-level removal (ISP).
 // actorID banned or deleted the account; empty when its time ran out.
@@ -68,6 +79,8 @@ type memberService struct {
 	voiceEnforcer   VoiceUserPermissionEnforcer // set post-construction, may be nil
 	permInvalidator PermissionCacheInvalidator  // set post-construction, may be nil
 	urlSigner       FileURLSigner
+	voiceSync       VoiceStateSyncer
+	members         saveOrder // profiles, roles and memberships: all of them are announced as the same member
 }
 
 func (s *memberService) SetVoiceEnforcer(enforcer VoiceUserPermissionEnforcer) {
@@ -86,6 +99,7 @@ func NewMemberService(
 	hub ws.BroadcastAndManage,
 	voiceKick VoiceServerLeaver,
 	voiceProfile VoiceProfileSyncer,
+	voiceSync VoiceStateSyncer,
 	urlSigner FileURLSigner,
 ) MemberService {
 	return &memberService{
@@ -96,6 +110,7 @@ func NewMemberService(
 		hub:          hub,
 		voiceKick:    voiceKick,
 		voiceProfile: voiceProfile,
+		voiceSync:    voiceSync,
 		urlSigner:    urlSigner,
 	}
 }
@@ -149,68 +164,37 @@ func (s *memberService) UpdateProfile(ctx context.Context, userID string, req *m
 		return nil, fmt.Errorf("%w: %v", pkg.ErrBadRequest, err)
 	}
 
-	user, err := s.userRepo.GetByID(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-
-	if req.Username != nil && !strings.EqualFold(*req.Username, user.Username) {
-		existing, existErr := s.userRepo.GetByUsername(ctx, *req.Username)
-		if existErr == nil && existing.ID != userID {
-			return nil, fmt.Errorf("%w: username is already taken", pkg.ErrAlreadyExists)
+	change := *req
+	if change.Username != nil {
+		user, err := s.userRepo.GetByID(ctx, userID)
+		if err != nil {
+			return nil, err
 		}
-		if existErr != nil && !errors.Is(existErr, pkg.ErrNotFound) {
-			return nil, fmt.Errorf("failed to check username availability: %w", existErr)
-		}
-		banned, banErr := s.userRepo.IsUsernamePlatformBanned(ctx, *req.Username)
-		if banErr != nil {
-			return nil, fmt.Errorf("failed to check username ban: %w", banErr)
-		}
-		if banned {
-			return nil, fmt.Errorf("%w: this username is not allowed", pkg.ErrForbidden)
-		}
-		user.Username = *req.Username
-	}
-	if req.DisplayName != nil {
-		if *req.DisplayName == "" {
-			user.DisplayName = nil
-		} else {
-			user.DisplayName = req.DisplayName
+		if strings.EqualFold(*change.Username, user.Username) {
+			change.Username = nil
+		} else if err := s.checkUsernameFree(ctx, userID, *change.Username); err != nil {
+			return nil, err
 		}
 	}
-	if req.AvatarURL != nil {
+	if change.AvatarURL != nil {
 		// Lock avatar_url to a path the user actually owns. Without this gate
 		// any caller of PATCH /users/me/profile could point their avatar at an
 		// arbitrary /api/files/... URL — including private DM attachments —
 		// and the server would happily sign and serve it on every egress.
 		// Empty string clears the avatar; non-empty must be the canonical
 		// /api/files/avatars/<userID>/... path the upload handler produces.
-		clean, err := normalizeOwnAvatarURL(*req.AvatarURL, userID)
+		clean, err := normalizeOwnAvatarURL(*change.AvatarURL, userID)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", pkg.ErrBadRequest, err)
 		}
-		if clean == "" {
-			user.AvatarURL = nil
-		} else {
-			user.AvatarURL = &clean
-		}
-	}
-	if req.CustomStatus != nil {
-		if *req.CustomStatus == "" {
-			user.CustomStatus = nil
-		} else {
-			user.CustomStatus = req.CustomStatus
-		}
-	}
-	if req.Language != nil {
-		user.Language = *req.Language
-	}
-	if req.DMPrivacy != nil {
-		user.DMPrivacy = *req.DMPrivacy
+		change.AvatarURL = &clean
 	}
 
-	if err := s.userRepo.Update(ctx, user); err != nil {
-		return nil, fmt.Errorf("failed to update user profile: %w", err)
+	ctx, done := s.members.begin(ctx)
+	defer done()
+	user, err := s.userRepo.UpdateProfile(ctx, userID, &change)
+	if err != nil {
+		return nil, err
 	}
 
 	display := ""
@@ -233,20 +217,97 @@ func (s *memberService) UpdateProfile(ctx context.Context, userID string, req *m
 	// Broadcast to all servers the user belongs to (not BroadcastToAll)
 	member := models.ToMemberWithRoles(user, nil)
 	member.AvatarURL = s.urlSigner.SignURLPtr(member.AvatarURL)
-	servers, srvErr := s.serverRepo.GetUserServers(ctx, userID)
-	if srvErr == nil {
-		for _, srv := range servers {
-			s.hub.BroadcastToServer(srv.ID, ws.Event{
-				Op:   ws.OpMemberUpdate,
-				Data: &member,
-			})
-		}
+	servers, err := s.serverRepo.GetUserServers(ctx, userID)
+	if err != nil {
+		// The save stands; the servers catch up when they next read their members.
+		log.Printf("[member] profile of %s saved but not announced: %v", userID, err)
+	}
+	for _, srv := range servers {
+		s.hub.BroadcastToServer(srv.ID, ws.Event{
+			Op:   ws.OpMemberUpdate,
+			Data: &member,
+		})
 	}
 
 	return &member, nil
 }
 
+// announceMember tells a server about one member as stored now. The caller holds the turn.
+func (s *memberService) announceMember(ctx context.Context, op, serverID, userID string) (*models.MemberWithRoles, error) {
+	member, err := s.GetByID(ctx, serverID, userID)
+	if err != nil {
+		return nil, err
+	}
+	s.hub.BroadcastToServer(serverID, ws.Event{Op: op, Data: member})
+	return member, nil
+}
+
+func (s *memberService) Join(ctx context.Context, server *models.Server, userID string) error {
+	ctx, done := s.members.begin(ctx)
+	defer done()
+	// Here and not only before: a ban can land while the join is on its way.
+	banned, err := s.banRepo.Exists(ctx, server.ID, userID)
+	if err != nil {
+		return fmt.Errorf("failed to check ban: %w", err)
+	}
+	if banned {
+		return fmt.Errorf("%w: banned from this server", pkg.ErrForbidden)
+	}
+	if err := s.serverRepo.AddMember(ctx, server.ID, userID); err != nil {
+		if errors.Is(err, pkg.ErrAlreadyExists) {
+			return errAlreadyMember
+		}
+		return err
+	}
+
+	// What was cached while they were outside says they may do nothing.
+	if s.permInvalidator != nil {
+		s.permInvalidator.InvalidateUserPermissions(userID)
+	}
+	s.hub.AddClientServerID(userID, server.ID)
+	s.hub.BroadcastToUser(userID, ws.Event{Op: ws.OpServerCreate, Data: serverListItemSigned(s.urlSigner, server)})
+	// Push in-progress voice participants so the newcomer sees active calls immediately.
+	if s.voiceSync != nil {
+		s.voiceSync.SyncServerStatesToUser(userID, server.ID)
+	}
+	if _, err := s.announceMember(ctx, ws.OpMemberJoin, server.ID, userID); err != nil {
+		// The join stands; the others catch up when they next read the members.
+		log.Printf("[member] %s joined %s but was not announced: %v", userID, server.ID, err)
+	}
+	return nil
+}
+
+func (s *memberService) Leave(ctx context.Context, serverID, userID string) error {
+	ctx, done := s.members.begin(ctx)
+	defer done()
+	if err := s.serverRepo.RemoveMember(ctx, serverID, userID); err != nil {
+		return fmt.Errorf("failed to remove member: %w", err)
+	}
+	s.afterRemoval(serverID, userID, leaveWhy{reason: models.VoiceLeaveLeftServer})
+	return nil
+}
+
+func (s *memberService) checkUsernameFree(ctx context.Context, userID, username string) error {
+	existing, err := s.userRepo.GetByUsername(ctx, username)
+	if err == nil && existing.ID != userID {
+		return fmt.Errorf("%w: username is already taken", pkg.ErrAlreadyExists)
+	}
+	if err != nil && !errors.Is(err, pkg.ErrNotFound) {
+		return fmt.Errorf("failed to check username availability: %w", err)
+	}
+	banned, err := s.userRepo.IsUsernamePlatformBanned(ctx, username)
+	if err != nil {
+		return fmt.Errorf("failed to check username ban: %w", err)
+	}
+	if banned {
+		return fmt.Errorf("%w: this username is not allowed", pkg.ErrForbidden)
+	}
+	return nil
+}
+
 func (s *memberService) ModifyRoles(ctx context.Context, serverID, actorID, targetID string, roleIDs []string) (*models.MemberWithRoles, error) {
+	ctx, done := s.members.begin(ctx)
+	defer done()
 	actorRoles, err := s.roleRepo.GetByUserIDAndServer(ctx, actorID, serverID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get actor roles: %w", err)
@@ -283,6 +344,15 @@ func (s *memberService) ModifyRoles(ctx context.Context, serverID, actorID, targ
 		}
 	}
 
+	// A role held by someone who is not a member still passes permission checks.
+	isMember, err := s.serverRepo.IsMember(ctx, serverID, targetID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check membership: %w", err)
+	}
+	if !isMember {
+		return nil, fmt.Errorf("%w: not a member of this server", pkg.ErrNotFound)
+	}
+
 	currentSet := make(map[string]bool, len(targetRoles))
 	for _, r := range targetRoles {
 		currentSet[r.ID] = true
@@ -294,9 +364,9 @@ func (s *memberService) ModifyRoles(ctx context.Context, serverID, actorID, targ
 	}
 
 	// The user's role set changed: drop their stale cached perms so join/send gates see the new set
-	// immediately, enforce it live if they're already in voice (S3), and resync what they may see.
+	// immediately, enforce it live if they're already in voice (S3), resync what they may see, and tell the server.
 	// A write that landed stands even when a later one fails, so a failed save follows it too.
-	followRoles := func() {
+	followRoles := func() (*models.MemberWithRoles, error) {
 		if s.permInvalidator != nil {
 			s.permInvalidator.InvalidateUserPermissions(targetID)
 		}
@@ -304,16 +374,22 @@ func (s *memberService) ModifyRoles(ctx context.Context, serverID, actorID, targ
 			go s.voiceEnforcer.EnforceUserVoicePermissions(targetID)
 			s.voiceEnforcer.ResyncUserVisibility(serverID, targetID)
 		}
+		return s.announceMember(ctx, ws.OpMemberUpdate, serverID, targetID)
 	}
 	written := false
+	failed := func(err error) (*models.MemberWithRoles, error) {
+		if written {
+			if _, followErr := followRoles(); followErr != nil {
+				log.Printf("[member] roles of %s in %s partly saved but not announced: %v", targetID, serverID, followErr)
+			}
+		}
+		return nil, err
+	}
 
 	for _, id := range roleIDs {
 		if !currentSet[id] {
 			if err := s.roleRepo.AssignToUser(ctx, targetID, id, serverID); err != nil {
-				if written {
-					followRoles()
-				}
-				return nil, fmt.Errorf("failed to assign role: %w", err)
+				return failed(fmt.Errorf("failed to assign role: %w", err))
 			}
 			written = true
 		}
@@ -328,30 +404,13 @@ func (s *memberService) ModifyRoles(ctx context.Context, serverID, actorID, targ
 				continue
 			}
 			if err := s.roleRepo.RemoveFromUser(ctx, targetID, r.ID); err != nil {
-				if written {
-					followRoles()
-				}
-				return nil, fmt.Errorf("failed to remove role: %w", err)
+				return failed(fmt.Errorf("failed to remove role: %w", err))
 			}
 			written = true
 		}
 	}
 
-	// Before the read below: the roles are saved, and its failure must not skip what follows them.
-	followRoles()
-
-	member, err := s.GetByID(ctx, serverID, targetID)
-	if err != nil {
-		return nil, err
-	}
-
-	// Role changes are server-scoped — only broadcast to that server
-	s.hub.BroadcastToServer(serverID, ws.Event{
-		Op:   ws.OpMemberUpdate,
-		Data: member,
-	})
-
-	return member, nil
+	return followRoles()
 }
 
 func (s *memberService) Kick(ctx context.Context, serverID, actorID, targetID string) error {
@@ -359,6 +418,8 @@ func (s *memberService) Kick(ctx context.Context, serverID, actorID, targetID st
 		return fmt.Errorf("%w: cannot kick yourself", pkg.ErrBadRequest)
 	}
 
+	ctx, done := s.members.begin(ctx)
+	defer done()
 	if err := s.checkHierarchy(ctx, serverID, actorID, targetID); err != nil {
 		return err
 	}
@@ -367,7 +428,7 @@ func (s *memberService) Kick(ctx context.Context, serverID, actorID, targetID st
 		return fmt.Errorf("failed to kick user: %w", err)
 	}
 
-	s.removeFromServer(serverID, actorID, targetID)
+	s.afterRemoval(serverID, targetID, leaveWhy{reason: models.VoiceLeaveServerRemoved, actorID: actorID})
 	return nil
 }
 
@@ -376,6 +437,8 @@ func (s *memberService) Ban(ctx context.Context, serverID, actorID, targetID, re
 		return fmt.Errorf("%w: cannot ban yourself", pkg.ErrBadRequest)
 	}
 
+	ctx, done := s.members.begin(ctx)
+	defer done()
 	if err := s.checkHierarchy(ctx, serverID, actorID, targetID); err != nil {
 		return err
 	}
@@ -393,22 +456,19 @@ func (s *memberService) Ban(ctx context.Context, serverID, actorID, targetID, re
 		BannedBy: actorID,
 	}
 
-	if err := s.banRepo.Create(ctx, ban); err != nil {
-		return fmt.Errorf("failed to create ban: %w", err)
+	wasMember, err := s.serverRepo.BanMember(ctx, ban)
+	if err != nil {
+		return fmt.Errorf("failed to ban user: %w", err)
 	}
-
-	// Remove membership (best-effort — ban already created)
-	if rmErr := s.serverRepo.RemoveMember(ctx, serverID, targetID); rmErr != nil {
-		log.Printf("[member] failed to remove member after ban server=%s user=%s: %v", serverID, targetID, rmErr)
+	if wasMember {
+		s.afterRemoval(serverID, targetID, leaveWhy{reason: models.VoiceLeaveServerRemoved, actorID: actorID})
 	}
-
-	s.removeFromServer(serverID, actorID, targetID)
 	return nil
 }
 
-// removeFromServer handles post-kick/ban cleanup: voice disconnect, WS broadcasts, subscription removal.
-// Order matters: broadcast before removing subscription so the kicked user receives the events.
-func (s *memberService) removeFromServer(serverID, actorID, targetID string) {
+// afterRemoval is what follows every removal: voice disconnect, WS broadcasts, subscription removal. The caller holds the
+// turn. Order matters: broadcast before removing the subscription so the removed user receives the events.
+func (s *memberService) afterRemoval(serverID, targetID string, why leaveWhy) {
 	// Drop the removed user's cached permissions so a stale entry can't let them pass a
 	// permission check in the ≤30s cache window after they're no longer a member (adjacent
 	// to #6 — a kick/ban is a membership change too).
@@ -418,8 +478,7 @@ func (s *memberService) removeFromServer(serverID, actorID, targetID string) {
 
 	if s.voiceKick != nil {
 		// This server's call only — a member removed here may be in a call on another server.
-		s.voiceKick.DisconnectUserFromServer(targetID, serverID,
-			leaveWhy{reason: models.VoiceLeaveServerRemoved, actorID: actorID})
+		s.voiceKick.DisconnectUserFromServer(targetID, serverID, why)
 	}
 
 	s.hub.BroadcastToServer(serverID, ws.Event{

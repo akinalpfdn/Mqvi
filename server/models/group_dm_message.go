@@ -65,6 +65,14 @@ type SendGroupMessage struct {
 	ReplyTo      string `json:"reply_to"`
 }
 
+// GroupMention names a member that a previewed message mentions. A deleted account comes without its names.
+type GroupMention struct {
+	ID          string  `json:"id"`
+	Username    string  `json:"username"`
+	DisplayName *string `json:"display_name"`
+	DeletedAt   *string `json:"deleted_at,omitempty"`
+}
+
 type GroupPreview struct {
 	AuthorName string    `json:"author_name,omitempty"`
 	Seq        int64     `json:"seq"`
@@ -72,4 +80,6 @@ type GroupPreview struct {
 	Content    string    `json:"content"`
 	Kind       string    `json:"kind"`
 	CreatedAt  time.Time `json:"created_at"`
+	// Mentions: the current members the content mentions, for a list that holds no roster.
+	Mentions []GroupMention `json:"mentions,omitempty"`
 }

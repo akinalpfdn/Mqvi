@@ -122,16 +122,26 @@ func (r *sqliteSoundboardRepo) ListForUser(ctx context.Context, userID string) (
 	return sounds, rows.Err()
 }
 
-func (r *sqliteSoundboardRepo) Update(ctx context.Context, sound *models.SoundboardSound) error {
+func (r *sqliteSoundboardRepo) Update(ctx context.Context, id string, change *models.UpdateSoundboardSoundRequest) error {
 	_, err := r.db.ExecContext(ctx,
-		`UPDATE soundboard_sounds SET name = ?, emoji = ? WHERE id = ?`,
-		sound.Name, sound.Emoji, sound.ID)
+		`UPDATE soundboard_sounds SET name = COALESCE(?, name), emoji = COALESCE(?, emoji) WHERE id = ?`,
+		change.Name, change.Emoji, id)
 	return err
 }
 
 func (r *sqliteSoundboardRepo) Delete(ctx context.Context, id string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM soundboard_sounds WHERE id = ?`, id)
-	return err
+	result, err := r.db.ExecContext(ctx, `DELETE FROM soundboard_sounds WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	deleted, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if deleted == 0 {
+		return pkg.ErrNotFound
+	}
+	return nil
 }
 
 func (r *sqliteSoundboardRepo) CountByServer(ctx context.Context, serverID string) (int, error) {

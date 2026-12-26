@@ -11,6 +11,7 @@ import { createContext, useContext, type RefObject } from "react";
 import type { User, ReactionGroup, MessageReference, MemberWithRoles, CallMeta } from "../types";
 import type { UploadOptions } from "../api/client";
 import type { OlderPageResult } from "../stores/shared/conversationSync";
+import type { TypingUser } from "../stores/shared/messageUtils";
 import type { EncryptedFileMeta } from "../crypto/fileEncryption";
 
 // ─── ChatMessage — Common message type ───
@@ -120,7 +121,10 @@ export type ChatContextValue = {
   supportsRepliesAndReactions?: boolean;
   canManageMessages: boolean;
   showRoleColors: boolean;
+  /** Everyone a message here can name. */
   members: MemberWithRoles[];
+  /** Who can be addressed here, where the server's member list does not say it. */
+  participants?: MemberWithRoles[];
 };
 
 // ─── Context ───
@@ -136,12 +140,12 @@ const ChatContext = createContext<ChatContextValue | null>(null);
  *
  * Keep it that way: adding a frequently-changing field to ChatContextValue puts the cost back.
  */
-const TypingContext = createContext<string[]>([]);
+const TypingContext = createContext<TypingUser[]>([]);
 
 export const TypingProvider = TypingContext.Provider;
 
-/** Usernames currently typing in this conversation. Empty outside a provider. */
-export function useTypingUsers(): string[] {
+/** Who is currently typing in this conversation. Empty outside a provider. */
+export function useTypingUsers(): TypingUser[] {
   return useContext(TypingContext);
 }
 

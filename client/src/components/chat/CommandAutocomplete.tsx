@@ -23,7 +23,7 @@ type CommandAutocompleteProps = {
 
 function CommandAutocomplete({ query, onSelect, onClose }: CommandAutocompleteProps) {
   const { t } = useTranslation("chat");
-  const { members } = useChatContext();
+  const { members, participants = members } = useChatContext();
   const currentUserId = useAuthStore((s) => s.user?.id);
   const [selectedIndex, setSelectedIndex] = useState(0);
 
@@ -32,8 +32,8 @@ function CommandAutocomplete({ query, onSelect, onClose }: CommandAutocompletePr
       const context = getCommandOptionContext(query);
       const memberOptions =
         context.type === "member"
-          ? members
-              .filter((member) => member.id !== currentUserId)
+          ? participants
+              .filter((member) => member.id !== currentUserId && !member.deleted_at)
               .filter((member) => {
                 const username = member.username.toLowerCase();
                 const displayName = member.display_name?.toLowerCase() ?? "";
@@ -76,7 +76,7 @@ function CommandAutocomplete({ query, onSelect, onClose }: CommandAutocompletePr
         })),
       ];
     },
-    [query, members, currentUserId]
+    [query, participants, currentUserId]
   );
 
   useEffect(() => {

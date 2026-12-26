@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { useAuthStore } from "../../stores/authStore";
 import { useDMStore } from "../../stores/dmStore";
 import { searchCachedDMMessages } from "../../crypto/keyStorage";
+import { mentionsToText } from "../../utils/mentions";
 import MessageSearch from "../chat/MessageSearch";
 
 function heldMessages(id: string) {
@@ -17,6 +18,7 @@ type DMSearchPanelProps = {
 function DMSearchPanel(props: DMSearchPanelProps) {
   const owner = useAuthStore((s) => s.user?.id);
   const encrypted = useDMStore((s) => s.channels.find((c) => c.id === props.channelId)?.e2ee_enabled);
+  const peer = useDMStore((s) => s.channels.find((c) => c.id === props.channelId)?.other_user);
   // A new account, conversation or encryption policy must not inherit the query.
   const scope = JSON.stringify([owner, props.channelId, encrypted]);
   const [initialScope] = useState(scope);
@@ -29,7 +31,8 @@ function DMSearchPanel(props: DMSearchPanelProps) {
 
   return <MessageSearch key={scope} {...props} initialQuery={scope === initialScope ? props.initialQuery : ""}
     encrypted={owner ? encrypted : undefined} searchRemote={searchRemote} searchLocal={searchCachedDMMessages}
-    heldMessages={heldMessages} onSelect={select} />;
+    heldMessages={heldMessages} onSelect={select}
+    formatContent={(text) => mentionsToText(text, peer ? [peer] : [], [])} />;
 }
 
 export default DMSearchPanel;

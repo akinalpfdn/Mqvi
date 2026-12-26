@@ -37,6 +37,7 @@ import {
   encryptFilesForE2EE,
   encryptedEditPayload, plaintextEditLosesFiles,
   createTypingHandler,
+  type TypingUser,
 } from "./shared/messageUtils";
 
 type MessageState = {
@@ -53,8 +54,8 @@ type MessageState = {
   failedByChannel: Record<string, true>;
   /** The newest live messages of channels whose history is not held. Not a history: there may be gaps. */
   arrivedByChannel: Record<string, Message[]>;
-  /** channelId -> username[] */
-  typingUsers: Record<string, string[]>;
+  /** channelId -> who types there, a voice channel's chat included */
+  typingUsers: Record<string, TypingUser[]>;
 
   // ─── Reply State ───
   replyingTo: Message | null;
@@ -98,7 +99,9 @@ type MessageState = {
   handleMessageCreate: (message: Message) => void;
   handleMessageUpdate: (message: Message) => void;
   handleMessageDelete: (data: { id: string; channel_id: string } & ChangePosition) => void;
-  handleTypingStart: (channelId: string, username: string) => void;
+  handleTypingStart: (channelId: string, user: TypingUser) => void;
+  /** Their message arrived. */
+  stopTyping: (channelId: string, userId: string) => void;
   handleReactionUpdate: (data: { message_id: string; channel_id: string; reactions: ReactionGroup[] } & ChangePosition) => void;
   /** Update author info across all cached messages (display_name, avatar change). */
   handleAuthorUpdate: (userId: string, patch: { display_name?: string | null; avatar_url?: string | null }) => void;
@@ -362,12 +365,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
   // ─── WebSocket Event Handlers ───
 
   handleMessageCreate: (message) => {
-    const { channel_id: channelId, author } = message;
-    if (get().typingUsers[channelId]) {
-      set((state) => ({
-        typingUsers: { ...state.typingUsers, [channelId]: state.typingUsers[channelId].filter((u) => u !== author?.username) },
-      }));
-    }
+    const { channel_id: channelId, user_id: userId } = message;
+    get().stopTyping(channelId, userId);
     channelSync.created(channelId, message);
 
     // This device's own send is stored now — its pending copy goes, whichever of response and
@@ -389,6 +388,12 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
   /** Auto-cleared after 5s if no new typing event arrives. */
   handleTypingStart: createTypingHandler(set),
+
+  stopTyping: (channelId, userId) => {
+    const typing = get().typingUsers[channelId];
+    if (!typing?.some((u) => u.id === userId)) return;
+    set((state) => ({ typingUsers: { ...state.typingUsers, [channelId]: typing.filter((u) => u.id !== userId) } }));
+  },
 
   /** Backend sends full reaction list after each toggle — direct replace, no client merge. */
   handleReactionUpdate: (data) =>

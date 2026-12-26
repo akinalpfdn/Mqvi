@@ -42,7 +42,7 @@ func rosterService(users []models.User, roles map[string][]models.Role) MemberSe
 	}
 	return NewMemberService(
 		userRepo, roleRepo, rosterBanRepo{}, rosterServerRepo{},
-		rosterHub{}, nil, nil, rosterSigner{},
+		rosterHub{}, nil, nil, nil, rosterSigner{},
 	)
 }
 

@@ -243,15 +243,20 @@ type TypingData struct {
 	ChannelID string `json:"channel_id"`
 }
 
+// TypingUser is who types, as the readers know them.
+type TypingUser struct {
+	UserID      string `json:"user_id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name,omitempty"` // empty when the user has set none
+}
+
 type TypingStartData struct {
-	UserID    string `json:"user_id"`
-	Username  string `json:"username"`
+	TypingUser
 	ChannelID string `json:"channel_id"`
 }
 
 type DMTypingStartData struct {
-	UserID      string `json:"user_id"`
-	Username    string `json:"username"`
+	TypingUser
 	DMChannelID string `json:"dm_channel_id"`
 }
 

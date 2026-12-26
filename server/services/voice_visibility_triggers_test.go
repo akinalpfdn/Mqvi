@@ -144,6 +144,11 @@ func (r *memberServerRepo) RemoveMember(_ context.Context, serverID, userID stri
 	return nil
 }
 
+func (r *memberServerRepo) IsMember(context.Context, string, string) (bool, error) { return true, nil }
+func (r *memberServerRepo) BanMember(ctx context.Context, ban *models.Ban) (bool, error) {
+	return true, r.RemoveMember(ctx, ban.ServerID, ban.UserID)
+}
+
 func hierarchyRoles() *testutil.MockRoleRepo {
 	return &testutil.MockRoleRepo{
 		GetByUserIDAndServerFn: func(_ context.Context, userID, serverID string) ([]models.Role, error) {
@@ -261,18 +266,12 @@ func TestKickAndBan_DisconnectOnlyThisServersVoice(t *testing.T) {
 	requireOnly(t, "kick log reasons", hooks.leftWhy, "server_removed by actor")
 
 	hooks = &voiceHooks{}
-	m := memberUnderTest(hooks)
-	m.banRepo = banRepoAccepting{}
-	if err := m.Ban(ctx, "srv", "actor", "target", "spam"); err != nil {
+	if err := memberUnderTest(hooks).Ban(ctx, "srv", "actor", "target", "spam"); err != nil {
 		t.Fatalf("Ban: %v", err)
 	}
 	requireOnly(t, "ban voice disconnects", hooks.leftServer, "target@srv")
 	requireOnly(t, "ban log reasons", hooks.leftWhy, "server_removed by actor")
 }
-
-type banRepoAccepting struct{ repository.BanRepository }
-
-func (banRepoAccepting) Create(context.Context, *models.Ban) error { return nil }
 
 // ─── Leaving a server ───
 
@@ -286,8 +285,10 @@ func (i *invalidations) InvalidateAllPermissions()               {}
 func TestLeaveServer_EndsTheCallOnThatServerAndDropsCachedPermissions(t *testing.T) {
 	hooks := &voiceHooks{}
 	inv := &invalidations{}
+	members := memberUnderTest(hooks)
+	members.permInvalidator = inv
 	repo := &memberServerRepo{server: &models.Server{ID: "srv", OwnerID: "owner"}}
-	svc := &serverService{serverRepo: repo, hub: &testutil.MockEventPublisher{}, voiceDisc: hooks, permInvalidator: inv}
+	svc := &serverService{serverRepo: repo, hub: &testutil.MockEventPublisher{}, memberships: members}
 
 	if err := svc.LeaveServer(context.Background(), "srv", "leaver"); err != nil {
 		t.Fatalf("LeaveServer: %v", err)

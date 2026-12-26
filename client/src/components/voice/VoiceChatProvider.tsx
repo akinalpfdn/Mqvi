@@ -5,14 +5,15 @@ import { ChatContext, TypingProvider, type ChatContextValue, type ChatMessage } 
 import { loadVoiceHistory, useVoiceMessageStore, voiceChatMessage } from "../../stores/voiceMessageStore";
 import { usePhoneReply } from "../../hooks/usePhoneReply";
 import { useVoiceStore } from "../../stores/voiceStore";
-import { useMemberStore } from "../../stores/memberStore";
+import { useMembersForServer } from "../../stores/memberStore";
 import { useMessageStore } from "../../stores/messageStore";
 import { useToastStore } from "../../stores/toastStore";
 import type { MemberWithRoles, VoiceMessage } from "../../types";
+import type { TypingUser } from "../../stores/shared/messageUtils";
 
 const EMPTY_VOICE: VoiceMessage[] = [];
 const EMPTY_MEMBERS: MemberWithRoles[] = [];
-const EMPTY_TYPING: string[] = [];
+const EMPTY_TYPING: TypingUser[] = [];
 
 type Props = { channelId: string; channelName: string; children: ReactNode };
 
@@ -22,12 +23,13 @@ export default function VoiceChatProvider({ channelId, channelName, children }: 
   const session = useVoiceMessageStore((s) => s.sessions[channelId]);
   const serverId = useVoiceStore((s) => s.currentVoiceServerId ?? undefined);
   const states = useVoiceStore((s) => s.voiceStates[channelId]);
-  const all = useMemberStore((s) => serverId ? s.membersByServer[serverId] : undefined);
-  const members = useMemo(() => {
-    if (!all || !states) return EMPTY_MEMBERS;
+  // Everyone on the server: a mentioned person can leave the channel and keeps their name.
+  const members = useMembersForServer(serverId);
+  const participants = useMemo(() => {
+    if (!states) return EMPTY_MEMBERS;
     const ids = new Set(states.map((s) => s.user_id));
-    return all.filter((member) => ids.has(member.id));
-  }, [all, states]);
+    return members.filter((member) => ids.has(member.id));
+  }, [members, states]);
   const typing = useMessageStore((s) => s.typingUsers[channelId] ?? EMPTY_TYPING);
   const lastTyping = useRef(0);
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
@@ -63,7 +65,7 @@ export default function VoiceChatProvider({ channelId, channelName, children }: 
     useVoiceMessageStore.getState().edit(channelId, id, content), [channelId]);
   const deleteMessage = useCallback((id: string) => useVoiceMessageStore.getState().del(channelId, id), [channelId]);
   const value = useMemo<ChatContextValue>(() => ({
-    mode: "voice", channelId, channelName, serverId, members, messages, addFilesRef,
+    mode: "voice", channelId, channelName, serverId, members, participants, messages, addFilesRef,
     isLoading: loading, isLoadingMore: !loading && !!session?.loading, hasMore: !!session?.before,
     replyingTo: setPhoneReply ? draftReply ?? null : messages.find((m) => m.id === desktopReply) ?? null,
     setReplyingTo: setPhoneReply ?? selectReply,
@@ -83,7 +85,7 @@ export default function VoiceChatProvider({ channelId, channelName, children }: 
     },
     sendsInBackground: false,
     canSend: !!session?.ready, canManageMessages: !!session?.canManage, showRoleColors: true,
-  }), [channelId, channelName, serverId, members, messages, loading, session, draftReply, setPhoneReply, desktopReply, target, jump,
+  }), [channelId, channelName, serverId, members, participants, messages, loading, session, draftReply, setPhoneReply, desktopReply, target, jump,
     fetchOlderMessages, toggleReaction, t, editMessage, deleteMessage, selectReply]);
 
   return (

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -21,7 +22,14 @@ type LiveKitSettings struct {
 	IsPlatformManaged bool   `json:"is_platform_managed"`
 }
 
+// DiscoveryFlagSetter flips a single admin discovery flag (verified/featured/discovery_blocked) and tells the members
+// about the updated server (ISP).
+type DiscoveryFlagSetter interface {
+	SetDiscoveryFlag(ctx context.Context, serverID, flag string, value bool) (*models.Server, error)
+}
+
 type ServerService interface {
+	DiscoveryFlagSetter
 	CreateServer(ctx context.Context, ownerID string, req *models.CreateServerRequest) (*models.Server, error)
 	GetServer(ctx context.Context, serverID string) (*models.Server, error)
 	// GetServerRaw returns the server without signing file URLs. Used for internal
@@ -53,8 +61,6 @@ type ServerService interface {
 	GetLiveKitSettings(ctx context.Context, serverID string) (*LiveKitSettings, error)
 	// ReorderServers updates the user's personal server list order. No WS broadcast.
 	ReorderServers(ctx context.Context, userID string, req *models.ReorderServersRequest) ([]models.ServerListItem, error)
-	// SetPermCacheInvalidator wires the permission-cache invalidator post-construction.
-	SetPermCacheInvalidator(inv PermissionCacheInvalidator)
 }
 
 // MaxMqviHostedServersPerUser caps how many mqvi-hosted servers a single
@@ -82,7 +88,6 @@ type serverService struct {
 	db            *sql.DB // for WithTx in CreateServer
 	serverRepo    repository.ServerRepository
 	livekitRepo   repository.LiveKitRepository
-	roleRepo      repository.RoleRepository
 	channelRepo   repository.ChannelRepository
 	categoryRepo  repository.CategoryRepository
 	userRepo        repository.UserRepository
@@ -90,19 +95,18 @@ type serverService struct {
 	joinRequestRepo repository.JoinRequestRepository
 	inviteService   InviteService
 	hub             ws.BroadcastAndManage
-	voiceSync       VoiceStateSyncer
 	voiceDisc       VoiceServerDisconnector
-	permInvalidator PermissionCacheInvalidator // set post-construction, may be nil
 	encryptionKey   []byte                     // AES-256-GCM for LiveKit credentials
 	urlSigner       FileURLSigner
 	fileCleanup     FileCleanupService
+	memberships     Memberships
+	saves           saveOrder
 }
 
 func NewServerService(
 	db *sql.DB,
 	serverRepo repository.ServerRepository,
 	livekitRepo repository.LiveKitRepository,
-	roleRepo repository.RoleRepository,
 	channelRepo repository.ChannelRepository,
 	categoryRepo repository.CategoryRepository,
 	userRepo repository.UserRepository,
@@ -110,17 +114,16 @@ func NewServerService(
 	joinRequestRepo repository.JoinRequestRepository,
 	inviteService InviteService,
 	hub ws.BroadcastAndManage,
-	voiceSync VoiceStateSyncer,
 	voiceDisc VoiceServerDisconnector,
 	encryptionKey []byte,
 	urlSigner FileURLSigner,
 	fileCleanup FileCleanupService,
+	memberships Memberships,
 ) ServerService {
 	return &serverService{
 		db:              db,
 		serverRepo:      serverRepo,
 		livekitRepo:     livekitRepo,
-		roleRepo:        roleRepo,
 		channelRepo:     channelRepo,
 		categoryRepo:    categoryRepo,
 		userRepo:        userRepo,
@@ -128,11 +131,11 @@ func NewServerService(
 		joinRequestRepo: joinRequestRepo,
 		inviteService:   inviteService,
 		hub:             hub,
-		voiceSync:       voiceSync,
 		voiceDisc:       voiceDisc,
 		encryptionKey:   encryptionKey,
 		urlSigner:       urlSigner,
 		fileCleanup:     fileCleanup,
+		memberships:     memberships,
 	}
 }
 
@@ -382,122 +385,87 @@ func (s *serverService) UpdateServer(ctx context.Context, serverID string, req *
 		}
 	}
 
+	// First, because it can be refused: an error must not leave the other settings changed.
+	if req.HasLiveKitUpdate() {
+		if err := s.updateOwnLiveKit(ctx, serverID, req); err != nil {
+			return nil, err
+		}
+	}
+
+	return s.saveServer(ctx, serverID, &models.ServerChange{
+		Name: req.Name, Description: req.Description, Category: req.Category,
+		IsPublic: req.IsPublic, E2EEEnabled: req.E2EEEnabled, ApprovalRequired: req.ApprovalRequired,
+		AFKTimeoutMinutes: req.AFKTimeoutMinutes,
+	})
+}
+
+// updateOwnLiveKit changes the credentials of a server's own LiveKit instance (self-hosted only).
+func (s *serverService) updateOwnLiveKit(ctx context.Context, serverID string, req *models.UpdateServerRequest) error {
 	server, err := s.serverRepo.GetByID(ctx, serverID)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	if server.LiveKitInstanceID == nil {
+		return fmt.Errorf("%w: this server has no LiveKit instance", pkg.ErrBadRequest)
+	}
+	instance, err := s.livekitRepo.GetByID(ctx, *server.LiveKitInstanceID)
+	if err != nil {
+		return fmt.Errorf("failed to get livekit instance: %w", err)
+	}
+	if instance.IsPlatformManaged {
+		return fmt.Errorf("%w: cannot modify platform-managed LiveKit instance", pkg.ErrForbidden)
 	}
 
-	if req.Name != nil {
-		server.Name = *req.Name
+	encKey, err := crypto.Encrypt(*req.LiveKitKey, s.encryptionKey)
+	if err != nil {
+		return fmt.Errorf("failed to encrypt livekit key: %w", err)
 	}
-	if req.IsPublic != nil {
-		server.IsPublic = *req.IsPublic
+	encSecret, err := crypto.Encrypt(*req.LiveKitSecret, s.encryptionKey)
+	if err != nil {
+		return fmt.Errorf("failed to encrypt livekit secret: %w", err)
 	}
-	if req.E2EEEnabled != nil {
-		server.E2EEEnabled = *req.E2EEEnabled
+	change := &models.UpdateLiveKitInstanceRequest{URL: req.LiveKitURL, APIKey: &encKey, APISecret: &encSecret}
+	if err := s.livekitRepo.Update(ctx, instance.ID, change); err != nil {
+		return fmt.Errorf("failed to update livekit instance: %w", err)
 	}
-	if req.ApprovalRequired != nil {
-		server.ApprovalRequired = *req.ApprovalRequired
-	}
-	if req.Description != nil {
-		server.Description = nilIfEmpty(*req.Description)
-	}
-	if req.Category != nil {
-		server.Category = nilIfEmpty(*req.Category)
-	}
-	if req.AFKTimeoutMinutes != nil {
-		server.AFKTimeoutMinutes = *req.AFKTimeoutMinutes
-	}
-
-	if err := s.serverRepo.Update(ctx, server); err != nil {
-		return nil, fmt.Errorf("failed to update server: %w", err)
-	}
-
-	// LiveKit credential update (self-hosted only)
-	if req.HasLiveKitUpdate() {
-		if server.LiveKitInstanceID == nil {
-			return nil, fmt.Errorf("%w: this server has no LiveKit instance", pkg.ErrBadRequest)
-		}
-
-		instance, err := s.livekitRepo.GetByID(ctx, *server.LiveKitInstanceID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get livekit instance: %w", err)
-		}
-		if instance.IsPlatformManaged {
-			return nil, fmt.Errorf("%w: cannot modify platform-managed LiveKit instance", pkg.ErrForbidden)
-		}
-
-		encKey, err := crypto.Encrypt(*req.LiveKitKey, s.encryptionKey)
-		if err != nil {
-			return nil, fmt.Errorf("failed to encrypt livekit key: %w", err)
-		}
-		encSecret, err := crypto.Encrypt(*req.LiveKitSecret, s.encryptionKey)
-		if err != nil {
-			return nil, fmt.Errorf("failed to encrypt livekit secret: %w", err)
-		}
-
-		instance.URL = *req.LiveKitURL
-		instance.APIKey = encKey
-		instance.APISecret = encSecret
-
-		if err := s.livekitRepo.Update(ctx, instance); err != nil {
-			return nil, fmt.Errorf("failed to update livekit instance: %w", err)
-		}
-
-		log.Printf("[server] livekit credentials updated for server %s", serverID)
-	}
-
-	server.IconURL = s.urlSigner.SignURLPtr(server.IconURL)
-	server.BannerURL = s.urlSigner.SignURLPtr(server.BannerURL)
-	s.hub.BroadcastToServer(serverID, ws.Event{
-		Op:   ws.OpServerUpdate,
-		Data: server,
-	})
-
-	return server, nil
+	log.Printf("[server] livekit credentials updated for server %s", serverID)
+	return nil
 }
 
 func (s *serverService) UpdateIcon(ctx context.Context, serverID, iconURL string) (*models.Server, error) {
-	server, err := s.serverRepo.GetByID(ctx, serverID)
-	if err != nil {
-		return nil, err
-	}
-
-	server.IconURL = &iconURL
-
-	if err := s.serverRepo.Update(ctx, server); err != nil {
-		return nil, fmt.Errorf("failed to update server icon: %w", err)
-	}
-
-	server.IconURL = s.urlSigner.SignURLPtr(server.IconURL)
-	server.BannerURL = s.urlSigner.SignURLPtr(server.BannerURL)
-	s.hub.BroadcastToServer(serverID, ws.Event{
-		Op:   ws.OpServerUpdate,
-		Data: server,
-	})
-
-	return server, nil
+	return s.saveServer(ctx, serverID, &models.ServerChange{IconURL: &iconURL})
 }
 
 func (s *serverService) UpdateBanner(ctx context.Context, serverID, bannerURL string) (*models.Server, error) {
-	server, err := s.serverRepo.GetByID(ctx, serverID)
+	return s.saveServer(ctx, serverID, &models.ServerChange{BannerURL: &bannerURL})
+}
+
+func (s *serverService) saveServer(ctx context.Context, serverID string, change *models.ServerChange) (*models.Server, error) {
+	return s.announceServer(ctx, serverID, func(ctx context.Context) (*models.Server, error) {
+		return s.serverRepo.Update(ctx, serverID, change)
+	})
+}
+
+func (s *serverService) SetDiscoveryFlag(ctx context.Context, serverID, flag string, value bool) (*models.Server, error) {
+	return s.announceServer(ctx, serverID, func(ctx context.Context) (*models.Server, error) {
+		if err := s.serverRepo.SetDiscoveryFlag(ctx, serverID, flag, value); err != nil {
+			return nil, err
+		}
+		return s.serverRepo.GetByID(ctx, serverID)
+	})
+}
+
+// announceServer runs a save and tells the members about the server it answers with.
+func (s *serverService) announceServer(ctx context.Context, serverID string, save func(context.Context) (*models.Server, error)) (*models.Server, error) {
+	ctx, done := s.saves.begin(ctx)
+	defer done()
+	server, err := save(ctx)
 	if err != nil {
 		return nil, err
 	}
-
-	server.BannerURL = &bannerURL
-
-	if err := s.serverRepo.Update(ctx, server); err != nil {
-		return nil, fmt.Errorf("failed to update server banner: %w", err)
-	}
-
 	server.IconURL = s.urlSigner.SignURLPtr(server.IconURL)
 	server.BannerURL = s.urlSigner.SignURLPtr(server.BannerURL)
-	s.hub.BroadcastToServer(serverID, ws.Event{
-		Op:   ws.OpServerUpdate,
-		Data: server,
-	})
-
+	s.hub.BroadcastToServer(serverID, ws.Event{Op: ws.OpServerUpdate, Data: server})
 	return server, nil
 }
 
@@ -541,10 +509,6 @@ func disconnectServerVoiceParticipants(vd VoiceServerDisconnector, serverID, act
 	for _, p := range vd.GetServerParticipants(serverID) {
 		vd.DisconnectUserFromServer(p.UserID, serverID, leaveWhy{reason: models.VoiceLeaveServerDeleted, actorID: actorID})
 	}
-}
-
-func (s *serverService) SetPermCacheInvalidator(inv PermissionCacheInvalidator) {
-	s.permInvalidator = inv
 }
 
 // RestoreServer un-soft-deletes a server. Owner can only restore servers they soft-deleted
@@ -710,7 +674,7 @@ func (s *serverService) JoinServer(ctx context.Context, userID, inviteCode strin
 		return nil, fmt.Errorf("failed to check membership: %w", err)
 	}
 	if isMember {
-		return nil, fmt.Errorf("%w: already a member of this server", pkg.ErrBadRequest)
+		return nil, errAlreadyMember
 	}
 
 	server, err := s.serverRepo.GetActiveByID(ctx, serverID)
@@ -772,7 +736,7 @@ func (s *serverService) JoinPublicServer(ctx context.Context, userID, serverID s
 		return nil, fmt.Errorf("failed to check membership: %w", err)
 	}
 	if isMember {
-		return nil, fmt.Errorf("%w: already a member of this server", pkg.ErrBadRequest)
+		return nil, errAlreadyMember
 	}
 
 	// Approval required → queue a request instead of joining (no invite to record).
@@ -802,12 +766,14 @@ func (s *serverService) JoinPublicServer(ctx context.Context, userID, serverID s
 }
 
 // promoteToMember runs the full "become a member" sequence: (optionally) consume the invite,
-// add membership, assign the default role, subscribe the socket, and broadcast join events.
+// join, and clear a request that is still waiting.
 // consumeInvite is true for direct joins and false for admin approvals (admin is the gate).
 // The invite use is consumed only AFTER the atomic max_uses guard, and released back if the
 // membership add then fails (compensation). Returns the server with a signed icon URL.
 func (s *serverService) promoteToMember(ctx context.Context, server *models.Server, userID, inviteCode string, consumeInvite bool) (*models.Server, error) {
 	serverID := server.ID
+	// From the first write on: a client that hangs up must not leave a half-done join or a spent invite.
+	ctx = context.WithoutCancel(ctx)
 
 	if consumeInvite {
 		if err := s.inviteService.Consume(ctx, inviteCode); err != nil {
@@ -815,13 +781,13 @@ func (s *serverService) promoteToMember(ctx context.Context, server *models.Serv
 		}
 	}
 
-	if err := s.serverRepo.AddMember(ctx, serverID, userID); err != nil {
+	if err := s.memberships.Join(ctx, server, userID); err != nil {
 		if consumeInvite {
 			if relErr := s.inviteService.ReleaseUse(ctx, inviteCode); relErr != nil {
-				log.Printf("[server] failed to release invite use after add failure (code=%s): %v", inviteCode, relErr)
+				log.Printf("[server] failed to release invite use after a failed join (code=%s): %v", inviteCode, relErr)
 			}
 		}
-		return nil, fmt.Errorf("failed to add member: %w", err)
+		return nil, err
 	}
 
 	// A member never keeps a pending join request. Clears any lingering request whether the user
@@ -829,42 +795,6 @@ func (s *serverService) promoteToMember(ctx context.Context, server *models.Serv
 	// in the approval path (ApproveRequest already claimed the row via its own delete).
 	if _, err := s.joinRequestRepo.Delete(ctx, serverID, userID); err != nil {
 		log.Printf("[server] failed to clear join request after join (server=%s user=%s): %v", serverID, userID, err)
-	}
-
-	// Assign default role
-	defaultRole, err := s.roleRepo.GetDefaultByServer(ctx, serverID)
-	if err != nil {
-		log.Printf("[server] failed to get default role for server %s: %v", serverID, err)
-	} else {
-		if err := s.roleRepo.AssignToUser(ctx, userID, defaultRole.ID, serverID); err != nil {
-			log.Printf("[server] failed to assign default role: %v", err)
-		}
-	}
-
-	// Add server to user's WS subscription list
-	s.hub.AddClientServerID(userID, serverID)
-
-	// Notify user: server added to their list
-	s.hub.BroadcastToUser(userID, ws.Event{
-		Op: ws.OpServerCreate,
-		Data: serverListItemSigned(s.urlSigner, server),
-	})
-
-	// Push in-progress voice participants so the newcomer sees active calls immediately.
-	s.voiceSync.SyncServerStatesToUser(userID, serverID)
-
-	// Notify server members: new member joined (full MemberWithRoles for frontend)
-	user, err := s.userRepo.GetByID(ctx, userID)
-	if err != nil {
-		log.Printf("[server] failed to get user %s for member_join broadcast: %v", userID, err)
-	} else {
-		roles, _ := s.roleRepo.GetByUserIDAndServer(ctx, userID, serverID)
-		member := models.ToMemberWithRoles(user, roles)
-		member.AvatarURL = s.urlSigner.SignURLPtr(member.AvatarURL)
-		s.hub.BroadcastToServer(serverID, ws.Event{
-			Op:   ws.OpMemberJoin,
-			Data: member,
-		})
 	}
 
 	log.Printf("[server] user %s became a member of server %s", userID, serverID)
@@ -882,6 +812,7 @@ func (s *serverService) ApproveRequest(ctx context.Context, serverID, targetUser
 		return fmt.Errorf("failed to get server: %w", err)
 	}
 
+	ctx = context.WithoutCancel(ctx) // the claim has to be followed through, or given back
 	claimed, err := s.joinRequestRepo.Delete(ctx, serverID, targetUserID)
 	if err != nil {
 		return err
@@ -890,7 +821,8 @@ func (s *serverService) ApproveRequest(ctx context.Context, serverID, targetUser
 		return fmt.Errorf("%w: no pending join request", pkg.ErrNotFound)
 	}
 
-	if _, err := s.promoteToMember(ctx, server, targetUserID, "", false); err != nil {
+	// Someone who became a member meanwhile needs no approval any more: the request is answered.
+	if _, err := s.promoteToMember(ctx, server, targetUserID, "", false); err != nil && !errors.Is(err, errAlreadyMember) {
 		// Compensation: we claimed (deleted) the request but couldn't add the member —
 		// restore it so the request isn't silently lost.
 		if reErr := s.joinRequestRepo.Create(ctx, serverID, targetUserID, ""); reErr != nil {
@@ -963,36 +895,9 @@ func (s *serverService) LeaveServer(ctx context.Context, serverID, userID string
 		return fmt.Errorf("%w: server owner cannot leave; transfer ownership first", pkg.ErrForbidden)
 	}
 
-	if err := s.serverRepo.RemoveMember(ctx, serverID, userID); err != nil {
-		return fmt.Errorf("failed to remove member: %w", err)
+	if err := s.memberships.Leave(ctx, serverID, userID); err != nil {
+		return err
 	}
-
-	// The same cleanup a kick does. Leaving is a client request, and a client that left without
-	// hanging up would otherwise stay a participant: still in the room, still sent its events.
-	if s.permInvalidator != nil {
-		s.permInvalidator.InvalidateUserPermissions(userID)
-	}
-	if s.voiceDisc != nil {
-		s.voiceDisc.DisconnectUserFromServer(userID, serverID, leaveWhy{reason: models.VoiceLeaveLeftServer})
-	}
-
-	// Notify server members (broadcast before removing subscription)
-	s.hub.BroadcastToServer(serverID, ws.Event{
-		Op: ws.OpMemberLeave,
-		Data: map[string]string{
-			"server_id": serverID,
-			"user_id":   userID,
-		},
-	})
-
-	// Notify user: server removed from their list
-	s.hub.BroadcastToUser(userID, ws.Event{
-		Op:   ws.OpServerDelete,
-		Data: map[string]string{"id": serverID},
-	})
-
-	// Remove from WS subscription list
-	s.hub.RemoveClientServerID(userID, serverID)
 
 	log.Printf("[server] user %s left server %s", userID, serverID)
 	return nil

@@ -244,7 +244,7 @@ func TestCreateReport_MessageContext(t *testing.T) {
 				perms.perms["u-reporter"] = models.PermViewChannel | models.PermReadMessages
 				voice.inChannel["u-reporter"] = "vc1"
 			}
-			svc := NewReportService(repo, nil, stubActiveUserRepo{}, nil,
+			svc := NewReportService(repo, nil, stubActiveUserRepo{}, nil, nil,
 				stubMessageRepo{msg: tt.msg}, stubDMRepoForReport{msg: tt.dmMsg, ch: tt.dmCh},
 				stubVoiceMessageRepo{msg: tt.voiceMsg}, perms, voice, nil, nil)
 

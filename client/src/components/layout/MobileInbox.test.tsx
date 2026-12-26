@@ -396,3 +396,13 @@ it("updates the quoted DM without losing a draft when its parent disappears", ()
   dm.handleDMMessageDelete({ id: "m", dm_channel_id: "d" });
   expect(useMobileStore.getState().drafts[key]).toMatchObject({ text: "unsent", reply: null });
 });
+
+it.each([
+  ["a name", `<@${user.id}> hi`, `@${user.display_name ?? user.username} hi`],
+  ["nothing for a token the preview's length cut", "a".repeat(135) + "<@abc", "a".repeat(135)],
+  ["what looks like one in a short message", "press <@", "press <@"],
+])("should show %s in the last message", (_what, content, shown) => {
+  useDMStore.setState({ channels: [channel({ last_message: { id: "m", user_id: user.id, edited_at: null, kind: "text", content } })] });
+  mount();
+  expect(document.querySelector(".inbox-preview")!.textContent).toBe(shown);
+});

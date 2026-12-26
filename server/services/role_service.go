@@ -37,6 +37,7 @@ type roleService struct {
 	hub            ws.Broadcaster
 	voiceEnforcer  VoiceServerPermissionEnforcer // set post-construction, may be nil
 	permInvalidator PermissionCacheInvalidator   // set post-construction, may be nil
+	saves           saveOrder
 }
 
 func NewRoleService(
@@ -85,6 +86,8 @@ func (s *roleService) Create(ctx context.Context, serverID, actorID string, req 
 		return nil, fmt.Errorf("%w: %v", pkg.ErrBadRequest, err)
 	}
 
+	ctx, done := s.saves.begin(ctx)
+	defer done()
 	// Permission escalation check
 	actorPerms, permErr := s.getActorEffectivePermissions(ctx, actorID, serverID)
 	if permErr != nil {
@@ -149,6 +152,8 @@ func (s *roleService) Update(ctx context.Context, serverID, actorID, roleID stri
 		return nil, fmt.Errorf("%w: %v", pkg.ErrBadRequest, err)
 	}
 
+	ctx, done := s.saves.begin(ctx)
+	defer done()
 	role, err := s.roleRepo.GetByID(ctx, roleID)
 	if err != nil {
 		return nil, err
@@ -170,23 +175,7 @@ func (s *roleService) Update(ctx context.Context, serverID, actorID, roleID stri
 		if req.Permissions != nil {
 			return nil, fmt.Errorf("%w: Owner role permissions cannot be changed", pkg.ErrForbidden)
 		}
-		if req.Name != nil {
-			role.Name = *req.Name
-		}
-		if req.Color != nil {
-			role.Color = *req.Color
-		}
-		if req.Mentionable != nil {
-			role.Mentionable = *req.Mentionable
-		}
-		if err := s.roleRepo.Update(ctx, role); err != nil {
-			return nil, fmt.Errorf("failed to update role: %w", err)
-		}
-		s.hub.BroadcastToServer(serverID, ws.Event{
-			Op:   ws.OpRoleUpdate,
-			Data: role,
-		})
-		return role, nil
+		return s.save(ctx, serverID, roleID, req)
 	}
 
 	actorMaxPos, err := s.getActorMaxPosition(ctx, actorID, serverID)
@@ -212,21 +201,13 @@ func (s *roleService) Update(ctx context.Context, serverID, actorID, roleID stri
 		}
 	}
 
-	if req.Name != nil {
-		role.Name = *req.Name
-	}
-	if req.Color != nil {
-		role.Color = *req.Color
-	}
-	if req.Permissions != nil {
-		role.Permissions = *req.Permissions
-	}
-	if req.Mentionable != nil {
-		role.Mentionable = *req.Mentionable
-	}
+	return s.save(ctx, serverID, roleID, req)
+}
 
-	if err := s.roleRepo.Update(ctx, role); err != nil {
-		return nil, fmt.Errorf("failed to update role: %w", err)
+func (s *roleService) save(ctx context.Context, serverID, roleID string, req *models.UpdateRoleRequest) (*models.Role, error) {
+	role, err := s.roleRepo.Update(ctx, roleID, req)
+	if err != nil {
+		return nil, err
 	}
 
 	// A permissions change can revoke ConnectVoice/Speak for anyone holding this role —
@@ -247,6 +228,8 @@ func (s *roleService) Update(ctx context.Context, serverID, actorID, roleID stri
 }
 
 func (s *roleService) Delete(ctx context.Context, serverID, actorID, roleID string) error {
+	ctx, done := s.saves.begin(ctx)
+	defer done()
 	role, err := s.roleRepo.GetByID(ctx, roleID)
 	if err != nil {
 		return err
@@ -295,6 +278,8 @@ func (s *roleService) ReorderRoles(ctx context.Context, serverID, actorID string
 		return nil, fmt.Errorf("%w: items cannot be empty", pkg.ErrBadRequest)
 	}
 
+	ctx, done := s.saves.begin(ctx)
+	defer done()
 	actorRoles, err := s.roleRepo.GetByUserIDAndServer(ctx, actorID, serverID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get actor roles: %w", err)

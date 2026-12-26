@@ -9,6 +9,7 @@ import { useIsMobile } from "../../hooks/useMediaQuery";
 import Avatar from "../shared/Avatar";
 import UserAvatarButton from "../shared/UserAvatarButton";
 import { authorDisplayName, authorAvatarURL } from "../../utils/deletedUser";
+import { mentionsToText } from "../../utils/mentions";
 import type { DMMessage } from "../../types";
 
 /** Stable empty ref for the selector */
@@ -25,6 +26,7 @@ function DMPinnedMessages({ channelId, onClose }: DMPinnedMessagesProps) {
   useBackHandler(onClose);
   const fetchPins = useDMPinStore((s) => s.fetchPins);
   const pins = useDMPinStore((s) => s.pins[channelId] ?? EMPTY_PINS);
+  const peer = useDMStore((s) => s.channels.find((c) => c.id === channelId)?.other_user);
   const unpinMessage = useDMStore((s) => s.unpinMessage);
 
   useEffect(() => {
@@ -93,7 +95,7 @@ function DMPinnedMessages({ channelId, onClose }: DMPinnedMessagesProps) {
                 </div>
 
                 <div className="pinned-item-content">
-                  {msg.content ?? ""}
+                  {mentionsToText(msg.content ?? "", peer ? [peer] : [], [])}
                 </div>
 
                 <button

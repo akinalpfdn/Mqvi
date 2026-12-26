@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
@@ -33,6 +35,7 @@ type reportService struct {
 	serverReportRepo repository.ServerReportRepository
 	userRepo         repository.UserRepository
 	serverRepo       repository.ServerRepository
+	roleRepo         repository.RoleRepository
 	messageRepo      repository.MessageRepository
 	dmRepo           repository.DMRepository
 	voiceMsgRepo     repository.VoiceMessageRepository
@@ -47,6 +50,7 @@ func NewReportService(
 	serverReportRepo repository.ServerReportRepository,
 	userRepo repository.UserRepository,
 	serverRepo repository.ServerRepository,
+	roleRepo repository.RoleRepository,
 	messageRepo repository.MessageRepository,
 	dmRepo repository.DMRepository,
 	voiceMsgRepo repository.VoiceMessageRepository,
@@ -60,6 +64,7 @@ func NewReportService(
 		serverReportRepo: serverReportRepo,
 		userRepo:         userRepo,
 		serverRepo:       serverRepo,
+		roleRepo:         roleRepo,
 		messageRepo:      messageRepo,
 		dmRepo:           dmRepo,
 		voiceMsgRepo:     voiceMsgRepo,
@@ -347,6 +352,52 @@ func (s *reportService) notifyAdmins(report *models.Report) {
 	}()
 }
 
+// halfMention is what a cut leaves of a mention at the end. Not every cut marks itself with "…".
+var halfMention = regexp.MustCompile(`<(@&?[a-z0-9]*)?…?$`)
+
+func withoutHalfMention(excerpt string) string {
+	if utf8.RuneCountInString(excerpt) < models.MaxReportExcerptLength {
+		return excerpt // never cut: the writer's own words
+	}
+	return halfMention.ReplaceAllString(excerpt, "…")
+}
+
+// nameMentions puts names in the excerpts of a page. The stored ones stay as they were written: names change, the
+// evidence does not.
+func (s *reportService) nameMentions(ctx context.Context, reports []models.ReportWithUsers) error {
+	var userIDs, roleIDs []string
+	for _, report := range reports {
+		if report.MessageExcerpt == nil {
+			continue
+		}
+		for _, match := range userMentionRegex.FindAllStringSubmatch(*report.MessageExcerpt, -1) {
+			userIDs = append(userIDs, match[1])
+		}
+		for _, match := range roleMentionRegex.FindAllStringSubmatch(*report.MessageExcerpt, -1) {
+			roleIDs = append(roleIDs, match[1])
+		}
+	}
+	var users, roles map[string]string
+	var err error
+	if len(userIDs) > 0 {
+		if users, err = s.userRepo.GetUsernames(ctx, userIDs); err != nil {
+			return fmt.Errorf("failed to name the users reported messages mention: %w", err)
+		}
+	}
+	if len(roleIDs) > 0 {
+		if roles, err = s.roleRepo.GetNames(ctx, roleIDs); err != nil {
+			return fmt.Errorf("failed to name the roles reported messages mention: %w", err)
+		}
+	}
+	for i := range reports {
+		if excerpt := reports[i].MessageExcerpt; excerpt != nil {
+			readable := mentionsToText(withoutHalfMention(*excerpt), func(id string) string { return users[id] }, func(id string) string { return roles[id] })
+			reports[i].MessageExcerpt = &readable
+		}
+	}
+	return nil
+}
+
 // ListReports returns reports with attachments. Filters by status if provided.
 // N+1 query for attachments — acceptable since admin panel has limited report count (max 100).
 func (s *reportService) ListReports(ctx context.Context, status string, limit, offset int) ([]models.ReportWithUsers, int, error) {
@@ -362,6 +413,10 @@ func (s *reportService) ListReports(ctx context.Context, status string, limit, o
 
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to list reports: %w", err)
+	}
+
+	if err := s.nameMentions(ctx, reports); err != nil {
+		return nil, 0, err
 	}
 
 	// Populate attachments for each report

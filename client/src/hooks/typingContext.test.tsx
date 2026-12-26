@@ -16,6 +16,7 @@ import {
   useTypingUsers,
   type ChatContextValue,
 } from "./useChatContext";
+import type { TypingUser } from "../stores/shared/messageUtils";
 
 let chatRenders = 0;
 let typingRenders = 0;
@@ -29,7 +30,7 @@ function MessageRowStandIn() {
 function TypingStandIn() {
   typingRenders++;
   const typing = useTypingUsers();
-  return <div data-testid="typing">{typing.join(",")}</div>;
+  return <div data-testid="typing">{typing.map((user) => user.name).join(",")}</div>;
 }
 
 /**
@@ -47,9 +48,9 @@ function ProviderWithTyping({
   stableValue: ChatContextValue;
   children: React.ReactNode;
 }) {
-  const [typing, setTyping] = useState<string[]>([]);
+  const [typing, setTyping] = useState<TypingUser[]>([]);
   useEffect(() => {
-    startTyping = () => setTyping(["ada"]);
+    startTyping = () => setTyping([{ id: "u1", name: "ada" }]);
   }, []);
   return (
     <ChatContext.Provider value={stableValue}>
