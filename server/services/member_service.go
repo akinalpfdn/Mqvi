@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
@@ -22,6 +23,7 @@ type MemberService interface {
 	GetByID(ctx context.Context, serverID, userID string) (*models.MemberWithRoles, error)
 	UpdateProfile(ctx context.Context, userID string, req *models.UpdateProfileRequest) (*models.MemberWithRoles, error)
 	ModifyRoles(ctx context.Context, serverID, actorID, targetID string, roleIDs []string) (*models.MemberWithRoles, error)
+	MemberJoinAnnouncer
 	Kick(ctx context.Context, serverID, actorID, targetID string) error
 	Ban(ctx context.Context, serverID, actorID, targetID, reason string) error
 	Unban(ctx context.Context, serverID, userID string) error
@@ -31,6 +33,12 @@ type MemberService interface {
 	SetVoiceEnforcer(enforcer VoiceUserPermissionEnforcer)
 	// SetPermCacheInvalidator wires the permission-cache invalidator post-construction.
 	SetPermCacheInvalidator(inv PermissionCacheInvalidator)
+}
+
+// MemberJoinAnnouncer tells a server that someone became its member (ISP). Everything that announces a member's profile
+// goes through the member service, which keeps the announcements in the order the profile was stored.
+type MemberJoinAnnouncer interface {
+	AnnounceJoin(ctx context.Context, serverID, userID string) error
 }
 
 // VoiceDisconnecter disconnects a user from voice everywhere — platform-level removal (ISP).
@@ -69,7 +77,7 @@ type memberService struct {
 	voiceEnforcer   VoiceUserPermissionEnforcer // set post-construction, may be nil
 	permInvalidator PermissionCacheInvalidator  // set post-construction, may be nil
 	urlSigner       FileURLSigner
-	profileMu       sync.Mutex // orders profile saves with their announcements
+	profileMu       sync.Mutex // orders profile saves with everything that announces a profile
 }
 
 func (s *memberService) SetVoiceEnforcer(enforcer VoiceUserPermissionEnforcer) {
@@ -180,6 +188,8 @@ func (s *memberService) UpdateProfile(ctx context.Context, userID string, req *m
 	// Held until everyone has heard: the profile announced last must be the one stored last.
 	s.profileMu.Lock()
 	defer s.profileMu.Unlock()
+	ctx, cancel := saveContext(ctx)
+	defer cancel()
 	user, err := s.userRepo.UpdateProfile(ctx, userID, &change)
 	if err != nil {
 		return nil, err
@@ -205,17 +215,47 @@ func (s *memberService) UpdateProfile(ctx context.Context, userID string, req *m
 	// Broadcast to all servers the user belongs to (not BroadcastToAll)
 	member := models.ToMemberWithRoles(user, nil)
 	member.AvatarURL = s.urlSigner.SignURLPtr(member.AvatarURL)
-	servers, srvErr := s.serverRepo.GetUserServers(ctx, userID)
-	if srvErr == nil {
-		for _, srv := range servers {
-			s.hub.BroadcastToServer(srv.ID, ws.Event{
-				Op:   ws.OpMemberUpdate,
-				Data: &member,
-			})
-		}
+	servers, err := s.serverRepo.GetUserServers(ctx, userID)
+	if err != nil {
+		// The save stands; the servers catch up when they next read their members.
+		log.Printf("[member] profile of %s saved but not announced: %v", userID, err)
+	}
+	for _, srv := range servers {
+		s.hub.BroadcastToServer(srv.ID, ws.Event{
+			Op:   ws.OpMemberUpdate,
+			Data: &member,
+		})
 	}
 
 	return &member, nil
+}
+
+// saveTimeout bounds a save and its announcement, which others wait for behind profileMu.
+const saveTimeout = 10 * time.Second
+
+// saveContext outlives the request: a client that hangs up must not leave a change saved but never announced.
+func saveContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+}
+
+// announceMember tells a server about one member as stored now. The read is under the lock too: a profile saved after it
+// is also announced after it.
+func (s *memberService) announceMember(ctx context.Context, op, serverID, userID string) (*models.MemberWithRoles, error) {
+	s.profileMu.Lock()
+	defer s.profileMu.Unlock()
+	ctx, cancel := saveContext(ctx)
+	defer cancel()
+	member, err := s.GetByID(ctx, serverID, userID)
+	if err != nil {
+		return nil, err
+	}
+	s.hub.BroadcastToServer(serverID, ws.Event{Op: op, Data: member})
+	return member, nil
+}
+
+func (s *memberService) AnnounceJoin(ctx context.Context, serverID, userID string) error {
+	_, err := s.announceMember(ctx, ws.OpMemberJoin, serverID, userID)
+	return err
 }
 
 func (s *memberService) checkUsernameFree(ctx context.Context, userID, username string) error {
@@ -284,9 +324,9 @@ func (s *memberService) ModifyRoles(ctx context.Context, serverID, actorID, targ
 	}
 
 	// The user's role set changed: drop their stale cached perms so join/send gates see the new set
-	// immediately, enforce it live if they're already in voice (S3), and resync what they may see.
+	// immediately, enforce it live if they're already in voice (S3), resync what they may see, and tell the server.
 	// A write that landed stands even when a later one fails, so a failed save follows it too.
-	followRoles := func() {
+	followRoles := func() (*models.MemberWithRoles, error) {
 		if s.permInvalidator != nil {
 			s.permInvalidator.InvalidateUserPermissions(targetID)
 		}
@@ -294,16 +334,22 @@ func (s *memberService) ModifyRoles(ctx context.Context, serverID, actorID, targ
 			go s.voiceEnforcer.EnforceUserVoicePermissions(targetID)
 			s.voiceEnforcer.ResyncUserVisibility(serverID, targetID)
 		}
+		return s.announceMember(ctx, ws.OpMemberUpdate, serverID, targetID)
 	}
 	written := false
+	failed := func(err error) (*models.MemberWithRoles, error) {
+		if written {
+			if _, followErr := followRoles(); followErr != nil {
+				log.Printf("[member] roles of %s in %s partly saved but not announced: %v", targetID, serverID, followErr)
+			}
+		}
+		return nil, err
+	}
 
 	for _, id := range roleIDs {
 		if !currentSet[id] {
 			if err := s.roleRepo.AssignToUser(ctx, targetID, id, serverID); err != nil {
-				if written {
-					followRoles()
-				}
-				return nil, fmt.Errorf("failed to assign role: %w", err)
+				return failed(fmt.Errorf("failed to assign role: %w", err))
 			}
 			written = true
 		}
@@ -318,30 +364,13 @@ func (s *memberService) ModifyRoles(ctx context.Context, serverID, actorID, targ
 				continue
 			}
 			if err := s.roleRepo.RemoveFromUser(ctx, targetID, r.ID); err != nil {
-				if written {
-					followRoles()
-				}
-				return nil, fmt.Errorf("failed to remove role: %w", err)
+				return failed(fmt.Errorf("failed to remove role: %w", err))
 			}
 			written = true
 		}
 	}
 
-	// Before the read below: the roles are saved, and its failure must not skip what follows them.
-	followRoles()
-
-	member, err := s.GetByID(ctx, serverID, targetID)
-	if err != nil {
-		return nil, err
-	}
-
-	// Role changes are server-scoped — only broadcast to that server
-	s.hub.BroadcastToServer(serverID, ws.Event{
-		Op:   ws.OpMemberUpdate,
-		Data: member,
-	})
-
-	return member, nil
+	return followRoles()
 }
 
 func (s *memberService) Kick(ctx context.Context, serverID, actorID, targetID string) error {

@@ -23,3 +23,16 @@ func mentionsToText(text string, userName, roleName func(id string) string) stri
 		return "@" + unknown
 	})
 }
+
+// remembered asks a lookup once for each id, for a text that can name the same person many times.
+func remembered(lookup func(id string) string) func(id string) string {
+	names := map[string]string{}
+	return func(id string) string {
+		name, known := names[id]
+		if !known {
+			name = lookup(id)
+			names[id] = name
+		}
+		return name
+	}
+}

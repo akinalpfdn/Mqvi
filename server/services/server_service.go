@@ -96,6 +96,7 @@ type serverService struct {
 	encryptionKey   []byte                     // AES-256-GCM for LiveKit credentials
 	urlSigner       FileURLSigner
 	fileCleanup     FileCleanupService
+	joins           MemberJoinAnnouncer
 }
 
 func NewServerService(
@@ -115,6 +116,7 @@ func NewServerService(
 	encryptionKey []byte,
 	urlSigner FileURLSigner,
 	fileCleanup FileCleanupService,
+	joins MemberJoinAnnouncer,
 ) ServerService {
 	return &serverService{
 		db:              db,
@@ -133,6 +135,7 @@ func NewServerService(
 		encryptionKey:   encryptionKey,
 		urlSigner:       urlSigner,
 		fileCleanup:     fileCleanup,
+		joins:           joins,
 	}
 }
 
@@ -853,18 +856,8 @@ func (s *serverService) promoteToMember(ctx context.Context, server *models.Serv
 	// Push in-progress voice participants so the newcomer sees active calls immediately.
 	s.voiceSync.SyncServerStatesToUser(userID, serverID)
 
-	// Notify server members: new member joined (full MemberWithRoles for frontend)
-	user, err := s.userRepo.GetByID(ctx, userID)
-	if err != nil {
-		log.Printf("[server] failed to get user %s for member_join broadcast: %v", userID, err)
-	} else {
-		roles, _ := s.roleRepo.GetByUserIDAndServer(ctx, userID, serverID)
-		member := models.ToMemberWithRoles(user, roles)
-		member.AvatarURL = s.urlSigner.SignURLPtr(member.AvatarURL)
-		s.hub.BroadcastToServer(serverID, ws.Event{
-			Op:   ws.OpMemberJoin,
-			Data: member,
-		})
+	if err := s.joins.AnnounceJoin(ctx, serverID, userID); err != nil {
+		log.Printf("[server] user %s joined server %s but was not announced: %v", userID, serverID, err)
 	}
 
 	log.Printf("[server] user %s became a member of server %s", userID, serverID)

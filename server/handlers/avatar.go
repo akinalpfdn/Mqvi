@@ -5,6 +5,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -71,11 +72,12 @@ func (h *AvatarHandler) UploadUserAvatar(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	h.locator.DeleteFromURL(derefStr(user.AvatarURL))
-
-	// Update via MemberService to get WS broadcast for free
-	member, err := h.memberService.UpdateProfile(r.Context(), user.ID, &models.UpdateProfileRequest{
-		AvatarURL: &fileURL,
+	var member *models.MemberWithRoles
+	err = h.replaceFile(r.Context(), fileURL, func(ctx context.Context) (*string, error) {
+		// Update via MemberService to get WS broadcast for free
+		var err error
+		member, err = h.memberService.UpdateProfile(ctx, user.ID, &models.UpdateProfileRequest{AvatarURL: &fileURL})
+		return user.AvatarURL, err
 	})
 	if err != nil {
 		pkg.Error(w, err)
@@ -102,9 +104,10 @@ func (h *AvatarHandler) UploadUserWallpaper(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	h.locator.DeleteFromURL(derefStr(user.WallpaperURL))
-
-	if err := h.userRepo.UpdateWallpaper(r.Context(), user.ID, &fileURL); err != nil {
+	err = h.replaceFile(r.Context(), fileURL, func(ctx context.Context) (*string, error) {
+		return user.WallpaperURL, h.userRepo.UpdateWallpaper(ctx, user.ID, &fileURL)
+	})
+	if err != nil {
 		pkg.Error(w, err)
 		return
 	}
@@ -121,9 +124,10 @@ func (h *AvatarHandler) DeleteUserWallpaper(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	h.locator.DeleteFromURL(derefStr(user.WallpaperURL))
-
-	if err := h.userRepo.UpdateWallpaper(r.Context(), user.ID, nil); err != nil {
+	err := h.replaceFile(r.Context(), "", func(ctx context.Context) (*string, error) {
+		return user.WallpaperURL, h.userRepo.UpdateWallpaper(ctx, user.ID, nil)
+	})
+	if err != nil {
 		pkg.Error(w, err)
 		return
 	}
@@ -147,15 +151,16 @@ func (h *AvatarHandler) UploadServerIcon(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	currentServer, err := h.serverService.GetServerRaw(r.Context(), serverID)
-	if err != nil {
-		pkg.Error(w, err)
-		return
-	}
-
-	h.locator.DeleteFromURL(derefStr(currentServer.IconURL))
-
-	server, err := h.serverService.UpdateIcon(r.Context(), serverID, fileURL)
+	var server *models.Server
+	err = h.replaceFile(r.Context(), fileURL, func(ctx context.Context) (*string, error) {
+		current, err := h.serverService.GetServerRaw(ctx, serverID)
+		if err != nil {
+			return nil, err
+		}
+		old := current.IconURL
+		server, err = h.serverService.UpdateIcon(ctx, serverID, fileURL)
+		return old, err
+	})
 	if err != nil {
 		pkg.Error(w, err)
 		return
@@ -181,15 +186,16 @@ func (h *AvatarHandler) UploadServerBanner(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	currentServer, err := h.serverService.GetServerRaw(r.Context(), serverID)
-	if err != nil {
-		pkg.Error(w, err)
-		return
-	}
-
-	h.locator.DeleteFromURL(derefStr(currentServer.BannerURL))
-
-	server, err := h.serverService.UpdateBanner(r.Context(), serverID, fileURL)
+	var server *models.Server
+	err = h.replaceFile(r.Context(), fileURL, func(ctx context.Context) (*string, error) {
+		current, err := h.serverService.GetServerRaw(ctx, serverID)
+		if err != nil {
+			return nil, err
+		}
+		old := current.BannerURL
+		server, err = h.serverService.UpdateBanner(ctx, serverID, fileURL)
+		return old, err
+	})
 	if err != nil {
 		pkg.Error(w, err)
 		return
@@ -197,6 +203,18 @@ func (h *AvatarHandler) UploadServerBanner(w http.ResponseWriter, r *http.Reques
 
 	// BannerURL already signed by serverService.UpdateBanner
 	pkg.JSON(w, http.StatusOK, server)
+}
+
+// replaceFile saves a new file URL ("" for none) and deletes the file no longer in use: the old one the save answers with,
+// or the new one when it could not be saved. A client that hangs up cannot cut the save, which would leave that unknown.
+func (h *AvatarHandler) replaceFile(ctx context.Context, uploaded string, save func(context.Context) (old *string, err error)) error {
+	old, err := save(context.WithoutCancel(ctx))
+	if err != nil {
+		h.locator.DeleteFromURL(uploaded)
+		return err
+	}
+	h.locator.DeleteFromURL(derefStr(old))
+	return nil
 }
 
 // processUpload parses the multipart form, validates the file, saves it via the

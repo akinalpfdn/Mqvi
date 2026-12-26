@@ -19,6 +19,7 @@ type MockUserRepo struct {
 	GetByIDFn                  func(ctx context.Context, id string) (*models.User, error)
 	GetByUsernameFn            func(ctx context.Context, username string) (*models.User, error)
 	GetAllFn                   func(ctx context.Context) ([]models.User, error)
+	GetUsernamesFn             func(ctx context.Context, ids []string) (map[string]string, error)
 	GetServerMembersFn         func(ctx context.Context, serverID string) ([]models.User, error)
 	UpdateProfileFn            func(ctx context.Context, userID string, change *models.UpdateProfileRequest) (*models.User, error)
 	UpdateStatusFn             func(ctx context.Context, userID string, status models.UserStatus) error
@@ -61,6 +62,12 @@ func (m *MockUserRepo) GetByUsername(ctx context.Context, username string) (*mod
 func (m *MockUserRepo) GetAll(ctx context.Context) ([]models.User, error) {
 	if m.GetAllFn != nil {
 		return m.GetAllFn(ctx)
+	}
+	return nil, nil
+}
+func (m *MockUserRepo) GetUsernames(ctx context.Context, ids []string) (map[string]string, error) {
+	if m.GetUsernamesFn != nil {
+		return m.GetUsernamesFn(ctx, ids)
 	}
 	return nil, nil
 }
@@ -359,6 +366,7 @@ type MockRoleRepo struct {
 	GetDefaultByServerFn   func(ctx context.Context, serverID string) (*models.Role, error)
 	GetByUserIDAndServerFn func(ctx context.Context, userID, serverID string) ([]models.Role, error)
 	GetByServerGroupedByUserFn func(ctx context.Context, serverID string) (map[string][]models.Role, error)
+	GetNamesFn                 func(ctx context.Context, ids []string) (map[string]string, error)
 	GetByUsersAndServerFn      func(ctx context.Context, serverID string, userIDs []string) (map[string][]models.Role, error)
 	GetMaxPositionFn       func(ctx context.Context, serverID string) (int, error)
 	CreateFn               func(ctx context.Context, role *models.Role) error
@@ -396,6 +404,12 @@ func (m *MockRoleRepo) GetByUserIDAndServer(ctx context.Context, userID, serverI
 func (m *MockRoleRepo) GetByServerGroupedByUser(ctx context.Context, serverID string) (map[string][]models.Role, error) {
 	if m.GetByServerGroupedByUserFn != nil {
 		return m.GetByServerGroupedByUserFn(ctx, serverID)
+	}
+	return nil, nil
+}
+func (m *MockRoleRepo) GetNames(ctx context.Context, ids []string) (map[string]string, error) {
+	if m.GetNamesFn != nil {
+		return m.GetNamesFn(ctx, ids)
 	}
 	return nil, nil
 }

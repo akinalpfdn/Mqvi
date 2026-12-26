@@ -234,23 +234,28 @@ func (s *feedbackService) DeleteTicket(ctx context.Context, id, userID string) e
 		return fmt.Errorf("%w: you can only delete your own feedback", pkg.ErrForbidden)
 	}
 
-	// Delete physical files and release quota before CASCADE removes rows
-	if atts, err := s.feedbackRepo.GetAttachmentsByTicketID(ctx, id); err == nil {
-		var totalBytes int64
-		for _, a := range atts {
-			s.fileDeleter.DeleteFromURL(a.FileURL)
-			if a.FileSize != nil {
-				totalBytes += *a.FileSize
-			}
-		}
-		if totalBytes > 0 {
-			if err := s.storageService.Release(ctx, userID, totalBytes); err != nil {
-				log.Printf("[feedback] failed to release storage quota for user %s: %v", userID, err)
-			}
-		}
+	// Read first: the ticket takes its attachment rows with it.
+	atts, err := s.feedbackRepo.GetAttachmentsByTicketID(ctx, id)
+	if err != nil {
+		return fmt.Errorf("list the files of feedback %s: %w", id, err)
+	}
+	if err := s.feedbackRepo.DeleteTicket(ctx, id); err != nil {
+		return err
 	}
 
-	return s.feedbackRepo.DeleteTicket(ctx, id)
+	var totalBytes int64
+	for _, a := range atts {
+		s.fileDeleter.DeleteFromURL(a.FileURL)
+		if a.FileSize != nil {
+			totalBytes += *a.FileSize
+		}
+	}
+	if totalBytes > 0 {
+		if err := s.storageService.Release(context.WithoutCancel(ctx), userID, totalBytes); err != nil {
+			log.Printf("[feedback] failed to release storage quota for user %s: %v", userID, err)
+		}
+	}
+	return nil
 }
 
 func (s *feedbackService) UpdateStatus(ctx context.Context, ticketID string, req *models.UpdateFeedbackStatusRequest) error {

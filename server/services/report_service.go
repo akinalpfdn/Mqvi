@@ -350,33 +350,40 @@ func (s *reportService) notifyAdmins(report *models.Report) {
 	}()
 }
 
-func (s *reportService) userNameOf(ctx context.Context) func(id string) string {
-	return func(id string) string {
-		user, err := s.userRepo.GetByID(ctx, id)
-		if err != nil {
-			logLookup("user", id, err)
-			return ""
+// nameMentions puts names in the excerpts of a page. The stored ones stay as they were written: names change, the
+// evidence does not.
+func (s *reportService) nameMentions(ctx context.Context, reports []models.ReportWithUsers) error {
+	var userIDs, roleIDs []string
+	for _, report := range reports {
+		if report.MessageExcerpt == nil {
+			continue
 		}
-		return user.Username
-	}
-}
-
-func (s *reportService) roleNameOf(ctx context.Context) func(id string) string {
-	return func(id string) string {
-		role, err := s.roleRepo.GetByID(ctx, id)
-		if err != nil {
-			logLookup("role", id, err)
-			return ""
+		for _, match := range userMentionRegex.FindAllStringSubmatch(*report.MessageExcerpt, -1) {
+			userIDs = append(userIDs, match[1])
 		}
-		return role.Name
+		for _, match := range roleMentionRegex.FindAllStringSubmatch(*report.MessageExcerpt, -1) {
+			roleIDs = append(roleIDs, match[1])
+		}
 	}
-}
-
-// logLookup reports a failed lookup. An id nobody has is an ordinary answer.
-func logLookup(kind, id string, err error) {
-	if !errors.Is(err, pkg.ErrNotFound) {
-		log.Printf("[report] look up mentioned %s %s: %v", kind, id, err)
+	var users, roles map[string]string
+	var err error
+	if len(userIDs) > 0 {
+		if users, err = s.userRepo.GetUsernames(ctx, userIDs); err != nil {
+			return fmt.Errorf("failed to name the users reported messages mention: %w", err)
+		}
 	}
+	if len(roleIDs) > 0 {
+		if roles, err = s.roleRepo.GetNames(ctx, roleIDs); err != nil {
+			return fmt.Errorf("failed to name the roles reported messages mention: %w", err)
+		}
+	}
+	for i := range reports {
+		if excerpt := reports[i].MessageExcerpt; excerpt != nil {
+			readable := mentionsToText(*excerpt, func(id string) string { return users[id] }, func(id string) string { return roles[id] })
+			reports[i].MessageExcerpt = &readable
+		}
+	}
+	return nil
 }
 
 // ListReports returns reports with attachments. Filters by status if provided.
@@ -396,12 +403,12 @@ func (s *reportService) ListReports(ctx context.Context, status string, limit, o
 		return nil, 0, fmt.Errorf("failed to list reports: %w", err)
 	}
 
+	if err := s.nameMentions(ctx, reports); err != nil {
+		return nil, 0, err
+	}
+
+	// Populate attachments for each report
 	for i := range reports {
-		// The stored excerpt stays as it was written: names change, the evidence does not.
-		if excerpt := reports[i].MessageExcerpt; excerpt != nil {
-			readable := mentionsToText(*excerpt, s.userNameOf(ctx), s.roleNameOf(ctx))
-			reports[i].MessageExcerpt = &readable
-		}
 		attachments, attErr := s.reportRepo.GetAttachmentsByReportID(ctx, reports[i].ID)
 		if attErr != nil {
 			reports[i].Attachments = []models.ReportAttachment{}

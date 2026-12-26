@@ -10,6 +10,8 @@ import (
 type RoleRepository interface {
 	// ─── Read ───
 	GetByID(ctx context.Context, id string) (*models.Role, error)
+	// GetNames returns the names of the given roles. An id no role has is absent.
+	GetNames(ctx context.Context, ids []string) (map[string]string, error)
 	GetAllByServer(ctx context.Context, serverID string) ([]models.Role, error)
 	GetDefaultByServer(ctx context.Context, serverID string) (*models.Role, error)
 	GetByUserIDAndServer(ctx context.Context, userID, serverID string) ([]models.Role, error)

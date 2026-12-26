@@ -19,6 +19,8 @@ type UserRepository interface {
 	GetByUsername(ctx context.Context, username string) (*models.User, error)
 	// GetActiveByUsername returns the user only if deleted_at IS NULL.
 	GetActiveByUsername(ctx context.Context, username string) (*models.User, error)
+	// GetUsernames returns the names of the given users, deleted ones too. An id nobody has is absent.
+	GetUsernames(ctx context.Context, ids []string) (map[string]string, error)
 	// GetServerMembers returns the active members of one server, ordered by username.
 	// Only the columns a member roster renders — notably not password_hash.
 	GetServerMembers(ctx context.Context, serverID string) ([]models.User, error)

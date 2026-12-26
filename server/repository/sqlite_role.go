@@ -131,6 +131,10 @@ func (r *sqliteRoleRepo) GetByServerGroupedByUser(ctx context.Context, serverID 
 	return byUser, nil
 }
 
+func (r *sqliteRoleRepo) GetNames(ctx context.Context, ids []string) (map[string]string, error) {
+	return namesByID(ctx, r.db, `SELECT id, name FROM roles WHERE id IN (SELECT value FROM json_each(?))`, ids)
+}
+
 // roleUserChunk keeps each IN list well under SQLite's bound-parameter limit.
 const roleUserChunk = 500
 

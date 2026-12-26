@@ -356,11 +356,10 @@ func (s *soundboardService) Delete(ctx context.Context, serverID string, id stri
 		return fmt.Errorf("%w: sound does not belong to this server", pkg.ErrForbidden)
 	}
 
-	s.pipeline.DeleteFromURL(sound.FileURL)
-
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("delete sound: %w", err)
 	}
+	s.pipeline.DeleteFromURL(sound.FileURL)
 
 	// Release storage quota for the deleted sound file
 	if sound.FileSize > 0 {
