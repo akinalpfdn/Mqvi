@@ -25,7 +25,8 @@ type RoleRepository interface {
 
 	// ─── Write ───
 	Create(ctx context.Context, role *models.Role) error
-	Update(ctx context.Context, role *models.Role) error
+	// Update writes only what the change carries and returns the row as stored.
+	Update(ctx context.Context, roleID string, change *models.UpdateRoleRequest) (*models.Role, error)
 	Delete(ctx context.Context, id string) error
 
 	// UpdatePositions atomically updates position values for multiple roles.

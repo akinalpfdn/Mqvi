@@ -168,6 +168,7 @@ type soundboardService struct {
 	maxSize        int64
 	urlSigner      FileURLSigner
 	storageService StorageService
+	saves          saveOrder
 }
 
 func NewSoundboardService(
@@ -315,24 +316,26 @@ func (s *soundboardService) Update(ctx context.Context, serverID string, id stri
 		return nil, fmt.Errorf("%w: sound does not belong to this server", pkg.ErrForbidden)
 	}
 
-	if req.Name != nil {
-		name := strings.TrimSpace(*req.Name)
+	change := *req
+	if change.Name != nil {
+		name := strings.TrimSpace(*change.Name)
 		if name == "" {
 			return nil, fmt.Errorf("%w: name cannot be empty", pkg.ErrBadRequest)
 		}
-		sound.Name = name
-	}
-	if req.Emoji != nil {
-		sound.Emoji = req.Emoji
+		change.Name = &name
 	}
 
-	if err := s.repo.Update(ctx, sound); err != nil {
+	ctx, done := s.saves.begin(ctx)
+	defer done()
+	if err := s.repo.Update(ctx, id, &change); err != nil {
 		return nil, fmt.Errorf("update sound: %w", err)
 	}
-
-	updated, _ := s.repo.GetByID(ctx, id)
+	updated, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("read the updated sound: %w", err)
+	}
 	if updated == nil {
-		updated = sound
+		return nil, fmt.Errorf("%w: sound was deleted", pkg.ErrNotFound)
 	}
 
 	// Sign for broadcast

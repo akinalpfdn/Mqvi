@@ -56,9 +56,8 @@ func TestLiveKitRepo_CreateGetUpdateRoundTrip(t *testing.T) {
 		t.Errorf("round trip lost fields: %+v", got)
 	}
 
-	got.Region = models.RegionUSEast
-	got.MaxServers = 20
-	if err := repo.Update(ctx, got); err != nil {
+	region, maxServers := models.RegionUSEast, 20
+	if err := repo.Update(ctx, inst.ID, &models.UpdateLiveKitInstanceRequest{Region: &region, MaxServers: &maxServers}); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	after, err := repo.GetByID(ctx, inst.ID)

@@ -223,7 +223,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	roleService.SetPermCacheInvalidator(channelPermService)
 	memberService.SetPermCacheInvalidator(channelPermService)
 	serverService := services.NewServerService(
-		db, repos.Server, repos.LiveKit, repos.Role, repos.Channel,
+		db, repos.Server, repos.LiveKit, repos.Channel,
 		repos.Category, repos.User, repos.Ban, repos.JoinRequest, inviteService, hub, voiceService, voiceService, encryptionKey, urlSigner, fileCleanupService, memberService,
 	)
 	serverService.SetPermCacheInvalidator(channelPermService)
@@ -291,7 +291,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 
 	adminUserService := services.NewAdminUserService(db, repos.User, repos.Session, repos.Server, hub, voiceService, emailSender, fileCleanupService,
 		services.NewConversationNotifier(hub, repos.Channel, channelPermService, repos.DM))
-	adminServerService := services.NewAdminServerService(repos.Server, repos.User, repos.LiveKit, hub, voiceService, emailSender, fileCleanupService, urlSigner)
+	adminServerService := services.NewAdminServerService(repos.Server, repos.User, repos.LiveKit, hub, voiceService, emailSender, fileCleanupService)
 	discoveryService := services.NewDiscoveryService(repos.Discovery, hub, urlSigner)
 	guideService := services.NewGuideService(repos.Guide)
 

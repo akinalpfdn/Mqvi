@@ -259,25 +259,23 @@ func (r *sqliteRoleRepo) Create(ctx context.Context, role *models.Role) error {
 	return nil
 }
 
-func (r *sqliteRoleRepo) Update(ctx context.Context, role *models.Role) error {
-	query := `UPDATE roles SET name = ?, color = ?, permissions = ?, mentionable = ? WHERE id = ?`
+func (r *sqliteRoleRepo) Update(ctx context.Context, roleID string, change *models.UpdateRoleRequest) (*models.Role, error) {
+	// One statement: a rename must not bring back a permission someone else is taking away.
+	query := `
+		UPDATE roles SET
+			name = COALESCE(?, name), color = COALESCE(?, color),
+			permissions = COALESCE(?, permissions), mentionable = COALESCE(?, mentionable)
+		WHERE id = ?
+		RETURNING ` + roleColumns
 
-	result, err := r.db.ExecContext(ctx, query,
-		role.Name, role.Color, role.Permissions, role.Mentionable, role.ID,
-	)
+	role, err := scanRole(r.db.QueryRowContext(ctx, query, change.Name, change.Color, change.Permissions, change.Mentionable, roleID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, pkg.ErrNotFound
+	}
 	if err != nil {
-		return fmt.Errorf("failed to update role: %w", err)
+		return nil, fmt.Errorf("failed to update role: %w", err)
 	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to check rows affected: %w", err)
-	}
-	if affected == 0 {
-		return pkg.ErrNotFound
-	}
-
-	return nil
+	return role, nil
 }
 
 func (r *sqliteRoleRepo) Delete(ctx context.Context, id string) error {

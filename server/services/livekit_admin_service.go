@@ -169,35 +169,27 @@ func (s *livekitAdminService) UpdateInstance(ctx context.Context, instanceID str
 		return nil, fmt.Errorf("%w: only platform-managed instances can be updated via admin API", pkg.ErrForbidden)
 	}
 
-	if req.URL != nil {
-		inst.URL = *req.URL
-	}
-	if req.APIKey != nil {
-		encKey, encErr := crypto.Encrypt(*req.APIKey, s.encryptionKey)
+	change := *req
+	if change.APIKey != nil {
+		encKey, encErr := crypto.Encrypt(*change.APIKey, s.encryptionKey)
 		if encErr != nil {
 			return nil, fmt.Errorf("failed to encrypt api key: %w", encErr)
 		}
-		inst.APIKey = encKey
+		change.APIKey = &encKey
 	}
-	if req.APISecret != nil {
-		encSecret, encErr := crypto.Encrypt(*req.APISecret, s.encryptionKey)
+	if change.APISecret != nil {
+		encSecret, encErr := crypto.Encrypt(*change.APISecret, s.encryptionKey)
 		if encErr != nil {
 			return nil, fmt.Errorf("failed to encrypt api secret: %w", encErr)
 		}
-		inst.APISecret = encSecret
-	}
-	if req.MaxServers != nil {
-		inst.MaxServers = *req.MaxServers
-	}
-	if req.HetznerServerID != nil {
-		inst.HetznerServerID = *req.HetznerServerID
-	}
-	if req.Region != nil {
-		inst.Region = *req.Region
+		change.APISecret = &encSecret
 	}
 
-	if err := s.livekitRepo.Update(ctx, inst); err != nil {
-		return nil, fmt.Errorf("failed to update livekit instance: %w", err)
+	if err := s.livekitRepo.Update(ctx, instanceID, &change); err != nil {
+		return nil, err
+	}
+	if inst, err = s.livekitRepo.GetByID(ctx, instanceID); err != nil {
+		return nil, err
 	}
 
 	view := toAdminView(inst)

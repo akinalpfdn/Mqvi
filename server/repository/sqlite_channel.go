@@ -124,25 +124,27 @@ func (r *sqliteChannelRepo) GetByCategoryID(ctx context.Context, categoryID stri
 	return channels, nil
 }
 
-func (r *sqliteChannelRepo) Update(ctx context.Context, channel *models.Channel) error {
+func (r *sqliteChannelRepo) Update(ctx context.Context, channelID string, change *models.UpdateChannelRequest) (*models.Channel, error) {
+	// One statement: two saves of one channel each keep what the other changed.
 	query := `
-		UPDATE channels SET name = ?, topic = ?, category_id = ?
-		WHERE id = ?`
+		UPDATE channels SET
+			name = COALESCE(?1, name), topic = COALESCE(?2, topic),
+			category_id = IIF(?3 IS NULL, category_id, NULLIF(?3, ''))
+		WHERE id = ?4
+		RETURNING id, server_id, name, type, category_id, topic, position, user_limit, bitrate, created_at`
 
-	result, err := r.db.ExecContext(ctx, query, channel.Name, channel.Topic, channel.CategoryID, channel.ID)
+	ch := &models.Channel{}
+	err := r.db.QueryRowContext(ctx, query, change.Name, change.Topic, change.CategoryID, channelID).Scan(
+		&ch.ID, &ch.ServerID, &ch.Name, &ch.Type, &ch.CategoryID, &ch.Topic,
+		&ch.Position, &ch.UserLimit, &ch.Bitrate, &ch.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, pkg.ErrNotFound
+	}
 	if err != nil {
-		return fmt.Errorf("failed to update channel: %w", err)
+		return nil, fmt.Errorf("failed to update channel: %w", err)
 	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to check rows affected: %w", err)
-	}
-	if affected == 0 {
-		return pkg.ErrNotFound
-	}
-
-	return nil
+	return ch, nil
 }
 
 func (r *sqliteChannelRepo) Delete(ctx context.Context, id string) error {

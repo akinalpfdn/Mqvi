@@ -209,12 +209,15 @@ func (r *sqliteLiveKitRepo) DecrementServerCount(ctx context.Context, instanceID
 	return nil
 }
 
-func (r *sqliteLiveKitRepo) Update(ctx context.Context, instance *models.LiveKitInstance) error {
-	query := `UPDATE livekit_instances SET url = ?, api_key = ?, api_secret = ?, max_servers = ?, hetzner_server_id = ?, region = ? WHERE id = ?`
+func (r *sqliteLiveKitRepo) Update(ctx context.Context, instanceID string, change *models.UpdateLiveKitInstanceRequest) error {
+	query := `
+		UPDATE livekit_instances SET
+			url = COALESCE(?, url), api_key = COALESCE(?, api_key), api_secret = COALESCE(?, api_secret),
+			max_servers = COALESCE(?, max_servers), hetzner_server_id = COALESCE(?, hetzner_server_id), region = COALESCE(?, region)
+		WHERE id = ?`
 
 	result, err := r.db.ExecContext(ctx, query,
-		instance.URL, instance.APIKey, instance.APISecret, instance.MaxServers, instance.HetznerServerID,
-		instance.Region, instance.ID,
+		change.URL, change.APIKey, change.APISecret, change.MaxServers, change.HetznerServerID, change.Region, instanceID,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to update livekit instance: %w", err)

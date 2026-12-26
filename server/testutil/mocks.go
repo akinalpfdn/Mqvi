@@ -370,7 +370,7 @@ type MockRoleRepo struct {
 	GetByUsersAndServerFn      func(ctx context.Context, serverID string, userIDs []string) (map[string][]models.Role, error)
 	GetMaxPositionFn       func(ctx context.Context, serverID string) (int, error)
 	CreateFn               func(ctx context.Context, role *models.Role) error
-	UpdateFn               func(ctx context.Context, role *models.Role) error
+	UpdateFn               func(ctx context.Context, roleID string, change *models.UpdateRoleRequest) (*models.Role, error)
 	DeleteFn               func(ctx context.Context, id string) error
 	UpdatePositionsFn      func(ctx context.Context, items []models.PositionUpdate) error
 	AssignToUserFn         func(ctx context.Context, userID, roleID, serverID string) error
@@ -431,11 +431,11 @@ func (m *MockRoleRepo) Create(ctx context.Context, role *models.Role) error {
 	}
 	return nil
 }
-func (m *MockRoleRepo) Update(ctx context.Context, role *models.Role) error {
+func (m *MockRoleRepo) Update(ctx context.Context, roleID string, change *models.UpdateRoleRequest) (*models.Role, error) {
 	if m.UpdateFn != nil {
-		return m.UpdateFn(ctx, role)
+		return m.UpdateFn(ctx, roleID, change)
 	}
-	return nil
+	return &models.Role{ID: roleID}, nil
 }
 func (m *MockRoleRepo) Delete(ctx context.Context, id string) error {
 	if m.DeleteFn != nil {
@@ -517,7 +517,7 @@ type MockChannelRepo struct {
 	GetAllByServerFn  func(ctx context.Context, serverID string) ([]models.Channel, error)
 	GetByCategoryIDFn func(ctx context.Context, categoryID string) ([]models.Channel, error)
 	CreateFn          func(ctx context.Context, channel *models.Channel) error
-	UpdateFn          func(ctx context.Context, channel *models.Channel) error
+	UpdateFn          func(ctx context.Context, channelID string, change *models.UpdateChannelRequest) (*models.Channel, error)
 	DeleteFn          func(ctx context.Context, id string) error
 	GetMaxPositionFn  func(ctx context.Context, categoryID string) (int, error)
 	UpdatePositionsFn func(ctx context.Context, items []models.PositionUpdate) error
@@ -547,11 +547,11 @@ func (m *MockChannelRepo) Create(ctx context.Context, channel *models.Channel) e
 	}
 	return nil
 }
-func (m *MockChannelRepo) Update(ctx context.Context, channel *models.Channel) error {
+func (m *MockChannelRepo) Update(ctx context.Context, channelID string, change *models.UpdateChannelRequest) (*models.Channel, error) {
 	if m.UpdateFn != nil {
-		return m.UpdateFn(ctx, channel)
+		return m.UpdateFn(ctx, channelID, change)
 	}
-	return nil
+	return &models.Channel{ID: channelID}, nil
 }
 func (m *MockChannelRepo) Delete(ctx context.Context, id string) error {
 	if m.DeleteFn != nil {

@@ -7,8 +7,6 @@ import (
 	"log"
 	"net/url"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
@@ -77,7 +75,7 @@ type memberService struct {
 	voiceEnforcer   VoiceUserPermissionEnforcer // set post-construction, may be nil
 	permInvalidator PermissionCacheInvalidator  // set post-construction, may be nil
 	urlSigner       FileURLSigner
-	profileMu       sync.Mutex // orders profile saves with everything that announces a profile
+	profiles        saveOrder // shared with everything that announces a profile
 }
 
 func (s *memberService) SetVoiceEnforcer(enforcer VoiceUserPermissionEnforcer) {
@@ -185,11 +183,8 @@ func (s *memberService) UpdateProfile(ctx context.Context, userID string, req *m
 		change.AvatarURL = &clean
 	}
 
-	// Held until everyone has heard: the profile announced last must be the one stored last.
-	s.profileMu.Lock()
-	defer s.profileMu.Unlock()
-	ctx, cancel := saveContext(ctx)
-	defer cancel()
+	ctx, done := s.profiles.begin(ctx)
+	defer done()
 	user, err := s.userRepo.UpdateProfile(ctx, userID, &change)
 	if err != nil {
 		return nil, err
@@ -230,21 +225,10 @@ func (s *memberService) UpdateProfile(ctx context.Context, userID string, req *m
 	return &member, nil
 }
 
-// saveTimeout bounds a save and its announcement, which others wait for behind profileMu.
-const saveTimeout = 10 * time.Second
-
-// saveContext outlives the request: a client that hangs up must not leave a change saved but never announced.
-func saveContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-}
-
-// announceMember tells a server about one member as stored now. The read is under the lock too: a profile saved after it
-// is also announced after it.
+// announceMember tells a server about one member as stored now.
 func (s *memberService) announceMember(ctx context.Context, op, serverID, userID string) (*models.MemberWithRoles, error) {
-	s.profileMu.Lock()
-	defer s.profileMu.Unlock()
-	ctx, cancel := saveContext(ctx)
-	defer cancel()
+	ctx, done := s.profiles.begin(ctx)
+	defer done()
 	member, err := s.GetByID(ctx, serverID, userID)
 	if err != nil {
 		return nil, err

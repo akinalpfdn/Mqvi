@@ -141,6 +141,14 @@ type UpdateServerRequest struct {
 	LiveKitSecret     *string `json:"livekit_secret,omitempty"`
 }
 
+// ServerChange is what a save changes on the server row. nil leaves a field as it is; an empty description or category
+// clears it.
+type ServerChange struct {
+	Name, IconURL, BannerURL, Description, Category *string
+	IsPublic, E2EEEnabled, ApprovalRequired         *bool
+	AFKTimeoutMinutes                               *int
+}
+
 func (r *UpdateServerRequest) HasLiveKitUpdate() bool {
 	return r.LiveKitURL != nil || r.LiveKitKey != nil || r.LiveKitSecret != nil
 }

@@ -31,8 +31,7 @@ func TestServerUpdate_PersistsTheEncryptionFlag(t *testing.T) {
 		t.Fatal("the fixture seeded an unencrypted server but it reads as encrypted")
 	}
 
-	server.E2EEEnabled = true
-	if err := repo.Update(ctx, server); err != nil {
+	if _, err := repo.Update(ctx, id, &models.ServerChange{E2EEEnabled: dbtest.Ptr(true)}); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 
@@ -45,8 +44,7 @@ func TestServerUpdate_PersistsTheEncryptionFlag(t *testing.T) {
 	}
 
 	// And back off again: a one-way write would pass the check above.
-	reloaded.E2EEEnabled = false
-	if err := repo.Update(ctx, reloaded); err != nil {
+	if _, err := repo.Update(ctx, id, &models.ServerChange{E2EEEnabled: dbtest.Ptr(false)}); err != nil {
 		t.Fatalf("update back: %v", err)
 	}
 	final, err := repo.GetByID(ctx, id)
@@ -79,10 +77,10 @@ func TestRoleUpdate_PersistsPermissions(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 
-	role.Permissions = models.PermReadMessages | models.PermManageMessages
-	role.Name = "Senior Moderator"
-	role.Mentionable = false
-	if err := repo.Update(ctx, role); err != nil {
+	if _, err := repo.Update(ctx, role.ID, &models.UpdateRoleRequest{
+		Name: dbtest.Ptr("Senior Moderator"), Mentionable: dbtest.Ptr(false),
+		Permissions: dbtest.Ptr(models.PermReadMessages | models.PermManageMessages),
+	}); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 

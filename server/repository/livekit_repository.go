@@ -43,7 +43,8 @@ type LiveKitRepository interface {
 	SetChannelRoomName(ctx context.Context, channelID, roomName string) error
 	IncrementServerCount(ctx context.Context, instanceID string) error
 	DecrementServerCount(ctx context.Context, instanceID string) error
-	Update(ctx context.Context, instance *models.LiveKitInstance) error
+	// Update writes only what the change carries. The credentials in it are already encrypted.
+	Update(ctx context.Context, instanceID string, change *models.UpdateLiveKitInstanceRequest) error
 	Delete(ctx context.Context, id string) error
 	ListPlatformInstances(ctx context.Context) ([]models.LiveKitInstance, error)
 	// ListAllInstances returns all LiveKit instances (both platform-managed and self-hosted).
