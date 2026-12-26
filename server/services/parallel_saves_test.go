@@ -359,3 +359,44 @@ func TestSave_ShouldClearWhatIsSentEmptyAndLeaveTheRest(t *testing.T) {
 		t.Fatalf("channel %s, want %s", got, want)
 	}
 }
+
+type listedRoles struct {
+	repository.RoleRepository
+	listed *meanwhile
+}
+
+func (r listedRoles) GetAllByServer(ctx context.Context, serverID string) ([]models.Role, error) {
+	roles, err := r.RoleRepository.GetAllByServer(ctx, serverID)
+	r.listed.run()
+	return roles, err
+}
+
+// A reorder tells everyone the whole list, which replaces what they hold.
+func TestReorderRoles_ShouldNotBringBackARoleDeletedMeanwhile(t *testing.T) {
+	ctx, f := context.Background(), seedSaves(t)
+	f.ExecWithoutForeignKeys(`INSERT INTO roles (id, server_id, name, color, position, permissions, is_default, is_owner, mentionable)
+		VALUES ('gone', 'srv', 'Gone', '#fff', 6, 0, 0, 0, 1)`)
+	var mu sync.Mutex
+	var ops []string
+	hub := savesHub{heard: func(e ws.Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		ops = append(ops, e.Op)
+	}}
+	var svc RoleService
+	deletion := &meanwhile{done: make(chan struct{}), do: func() {
+		if err := svc.Delete(ctx, "srv", "owner", "gone"); err != nil {
+			t.Errorf("delete: %v", err)
+		}
+	}}
+	svc = NewRoleService(listedRoles{repository.NewSQLiteRoleRepo(f.DB), deletion}, nil, hub)
+
+	if _, err := svc.ReorderRoles(ctx, "srv", "owner", []models.PositionUpdate{{ID: "mod", Position: 7}}); err != nil {
+		t.Fatal(err)
+	}
+	<-deletion.done
+
+	if ops[len(ops)-1] != ws.OpRoleDelete {
+		t.Fatalf("heard %v: the list with the deleted role came last", ops)
+	}
+}

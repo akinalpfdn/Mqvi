@@ -325,14 +325,27 @@ func (r *sqliteServerRepo) GetUserServers(ctx context.Context, userID string) ([
 func (r *sqliteServerRepo) AddMember(ctx context.Context, serverID, userID string) error {
 	return database.InTx(ctx, r.db, func(tx *sql.Tx) error {
 		// New member appended at end: position = max + 1 (atomic via subquery).
-		if _, err := tx.ExecContext(ctx, `
-			INSERT OR IGNORE INTO server_members (server_id, user_id, position)
-			VALUES (?1, ?2, COALESCE((SELECT MAX(position) FROM server_members WHERE user_id = ?2), -1) + 1)`, serverID, userID); err != nil {
+		result, err := tx.ExecContext(ctx, `
+			INSERT INTO server_members (server_id, user_id, position)
+			VALUES (?1, ?2, COALESCE((SELECT MAX(position) FROM server_members WHERE user_id = ?2), -1) + 1)
+			ON CONFLICT DO NOTHING`, serverID, userID)
+		if err != nil {
 			return fmt.Errorf("failed to add server member: %w", err)
+		}
+		added, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to check rows affected: %w", err)
+		}
+		if added == 0 {
+			return pkg.ErrAlreadyExists
+		}
+		// A role held from an earlier membership must not come back with the person.
+		if err := removeMemberRoles(ctx, tx, serverID, userID); err != nil {
+			return err
 		}
 		// A member without it can see and do nothing. A server being created has none yet and assigns it itself.
 		if _, err := tx.ExecContext(ctx, `
-			INSERT OR IGNORE INTO user_roles (user_id, role_id, server_id)
+			INSERT INTO user_roles (user_id, role_id, server_id)
 			SELECT ?2, id, server_id FROM roles WHERE server_id = ?1 AND is_default = 1`, serverID, userID); err != nil {
 			return fmt.Errorf("failed to give a new member the default role: %w", err)
 		}
@@ -341,30 +354,47 @@ func (r *sqliteServerRepo) AddMember(ctx context.Context, serverID, userID strin
 }
 
 func (r *sqliteServerRepo) RemoveMember(ctx context.Context, serverID, userID string) error {
-	result, err := r.db.ExecContext(ctx,
-		`DELETE FROM server_members WHERE server_id = ? AND user_id = ?`,
-		serverID, userID)
+	return database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		return removeMember(ctx, tx, serverID, userID)
+	})
+}
+
+func (r *sqliteServerRepo) BanMember(ctx context.Context, ban *models.Ban) (wasMember bool, err error) {
+	err = database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		if err := NewSQLiteBanRepo(tx).Create(ctx, ban); err != nil {
+			return err
+		}
+		err := removeMember(ctx, tx, ban.ServerID, ban.UserID)
+		if errors.Is(err, pkg.ErrNotFound) {
+			return nil
+		}
+		wasMember = err == nil
+		return err
+	})
+	return wasMember && err == nil, err
+}
+
+func removeMember(ctx context.Context, tx *sql.Tx, serverID, userID string) error {
+	result, err := tx.ExecContext(ctx, `DELETE FROM server_members WHERE server_id = ? AND user_id = ?`, serverID, userID)
 	if err != nil {
 		return fmt.Errorf("failed to remove server member: %w", err)
 	}
-
-	affected, err := result.RowsAffected()
+	removed, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to check rows affected: %w", err)
 	}
-	if affected == 0 {
+	if removed == 0 {
 		return pkg.ErrNotFound
 	}
+	return removeMemberRoles(ctx, tx, serverID, userID)
+}
 
-	// Hard-delete all role assignments for this user in this server.
-	// Without this, leftover user_roles let the user pass permission checks
-	// (e.g. allowedViewers) and keep receiving broadcasts after leaving.
-	if _, err := r.db.ExecContext(ctx,
-		`DELETE FROM user_roles WHERE user_id = ? AND server_id = ?`,
-		userID, serverID); err != nil {
-		return fmt.Errorf("failed to clean up user roles on member removal: %w", err)
+// removeMemberRoles takes every role of one server from a user. A role without a membership still passes permission
+// checks (allowedViewers) and keeps the server's broadcasts coming.
+func removeMemberRoles(ctx context.Context, tx *sql.Tx, serverID, userID string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM user_roles WHERE user_id = ? AND server_id = ?`, userID, serverID); err != nil {
+		return fmt.Errorf("failed to remove a member's roles: %w", err)
 	}
-
 	return nil
 }
 

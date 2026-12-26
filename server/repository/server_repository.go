@@ -45,9 +45,14 @@ type ServerRepository interface {
 	// ─── Membership ───
 
 	GetUserServers(ctx context.Context, userID string) ([]models.ServerListItem, error)
-	// AddMember stores the membership together with the server's default role, once it has one.
+	// AddMember stores the membership together with the server's default role, once it has one, and no other role.
+	// Returns ErrAlreadyExists for someone who is a member.
 	AddMember(ctx context.Context, serverID, userID string) error
+	// RemoveMember removes the membership and every role that came with it. Returns ErrNotFound for someone who is not a
+	// member.
 	RemoveMember(ctx context.Context, serverID, userID string) error
+	// BanMember stores the ban and removes the membership, if there is one: neither stands without the other.
+	BanMember(ctx context.Context, ban *models.Ban) (wasMember bool, err error)
 	IsMember(ctx context.Context, serverID, userID string) (bool, error)
 	GetMemberCount(ctx context.Context, serverID string) (int, error)
 	// GetMemberUserIDs returns all member user IDs for a server. Used by server

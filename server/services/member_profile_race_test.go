@@ -15,7 +15,7 @@ import (
 )
 
 func profileService(users repository.UserRepository, hub *testutil.MockEventPublisher) MemberService {
-	return NewMemberService(users, &testutil.MockRoleRepo{}, rosterBanRepo{}, memberlessServers{}, hub, nil, nil, rosterSigner{})
+	return NewMemberService(users, &testutil.MockRoleRepo{}, rosterBanRepo{}, memberlessServers{}, hub, nil, nil, nil, rosterSigner{})
 }
 
 // readThen runs once, right after the first read of the user a save makes.

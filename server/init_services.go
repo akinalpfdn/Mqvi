@@ -209,7 +209,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		hub, channelPermService, urlSigner, fileLocator, storageService, repos.Server,
 	)
 	uploadService := services.NewUploadService(uploadPipeline, cfg.Upload.MaxSize)
-	memberService := services.NewMemberService(repos.User, repos.Role, repos.Ban, repos.Server, hub, voiceService, voiceService, urlSigner)
+	memberService := services.NewMemberService(repos.User, repos.Role, repos.Ban, repos.Server, hub, voiceService, voiceService, voiceService, urlSigner)
 	roleService := services.NewRoleService(repos.Role, repos.User, hub)
 
 	// Wire live mid-call voice permission enforcement (S3). Post-construction because
@@ -224,9 +224,8 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	memberService.SetPermCacheInvalidator(channelPermService)
 	serverService := services.NewServerService(
 		db, repos.Server, repos.LiveKit, repos.Channel,
-		repos.Category, repos.User, repos.Ban, repos.JoinRequest, inviteService, hub, voiceService, voiceService, encryptionKey, urlSigner, fileCleanupService, memberService,
+		repos.Category, repos.User, repos.Ban, repos.JoinRequest, inviteService, hub, voiceService, encryptionKey, urlSigner, fileCleanupService, memberService,
 	)
-	serverService.SetPermCacheInvalidator(channelPermService)
 	livekitAdminService := services.NewLiveKitAdminService(
 		repos.LiveKit, repos.Server, repos.User, repos.Channel,
 		voiceService, encryptionKey, cfg.HetznerAPIToken, urlSigner,

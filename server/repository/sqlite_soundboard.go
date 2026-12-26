@@ -130,8 +130,18 @@ func (r *sqliteSoundboardRepo) Update(ctx context.Context, id string, change *mo
 }
 
 func (r *sqliteSoundboardRepo) Delete(ctx context.Context, id string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM soundboard_sounds WHERE id = ?`, id)
-	return err
+	result, err := r.db.ExecContext(ctx, `DELETE FROM soundboard_sounds WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	deleted, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if deleted == 0 {
+		return pkg.ErrNotFound
+	}
+	return nil
 }
 
 func (r *sqliteSoundboardRepo) CountByServer(ctx context.Context, serverID string) (int, error) {

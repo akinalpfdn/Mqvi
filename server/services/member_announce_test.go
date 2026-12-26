@@ -65,6 +65,10 @@ func (r *renamedAfterRead) GetActiveByID(ctx context.Context, id string) (*model
 	return user, err
 }
 
+type nobodyBanned struct{ repository.BanRepository }
+
+func (nobodyBanned) Exists(context.Context, string, string) (bool, error) { return false, nil }
+
 type memberFixture struct {
 	*dbtest.Fixture
 	server, target string
@@ -82,7 +86,7 @@ func newMemberFixture(t *testing.T) *memberFixture {
 }
 
 func (f *memberFixture) service(users repository.UserRepository, roles repository.RoleRepository) MemberService {
-	return NewMemberService(users, roles, rosterBanRepo{}, f.servers, f.heard.hub(), nil, nil, rosterSigner{})
+	return NewMemberService(users, roles, nobodyBanned{}, f.servers, f.heard.hub(), nil, nil, nil, rosterSigner{})
 }
 
 func (f *memberFixture) renaming(t *testing.T, svc *MemberService) *renamedAfterRead {
@@ -110,13 +114,14 @@ func TestModifyRoles_ShouldNotAnnounceTheOldNameAfterARename(t *testing.T) {
 	}
 }
 
-func TestAnnounceJoin_ShouldNotAnnounceTheOldNameAfterARename(t *testing.T) {
+func TestJoin_ShouldNotAnnounceTheOldNameAfterARename(t *testing.T) {
 	f := newMemberFixture(t)
+	f.ExecWithoutForeignKeys(`DELETE FROM server_members WHERE user_id = ?`, f.target)
 	var svc MemberService
 	users := f.renaming(t, &svc)
 	svc = f.service(users, hierarchyRoles())
 
-	if err := svc.AnnounceJoin(context.Background(), f.server, f.target); err != nil {
+	if err := svc.Join(context.Background(), &models.Server{ID: f.server}, f.target); err != nil {
 		t.Fatal(err)
 	}
 	<-users.done
@@ -132,7 +137,7 @@ func TestAnnounceJoin_ShouldNotAnnounceTheOldNameAfterARename(t *testing.T) {
 func TestJoinServer_ShouldAnnounceTheNewMember(t *testing.T) {
 	joins := &recordedJoins{}
 	svc := newTestServerService(&stubServerRepo{server: &models.Server{ID: "s1"}}, &stubBanRepo{}, &stubJoinReqRepo{}, &stubInvite{serverID: "s1"})
-	svc.(*serverService).joins = joins
+	svc.(*serverService).memberships = joins
 
 	if _, err := svc.JoinServer(context.Background(), "u1", "code"); err != nil {
 		t.Fatal(err)

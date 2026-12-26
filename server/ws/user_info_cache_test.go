@@ -90,3 +90,44 @@ func TestHandleConnection_KeepsAProfileChangedWhileItConnected(t *testing.T) {
 		t.Fatalf("cached %+v, want the name given while it connected", got)
 	}
 }
+
+// movedWhileConnecting answers with the servers as they were; right after the read the user is kicked from one and
+// joins another.
+type movedWhileConnecting struct{ hub *Hub }
+
+func (m movedWhileConnecting) GetUserServers(context.Context, string) ([]models.ServerListItem, error) {
+	defer m.hub.AddClientServerID("u1", "joined")
+	defer m.hub.RemoveClientServerID("u1", "kicked")
+	return []models.ServerListItem{{ID: "kept"}, {ID: "kicked"}}, nil
+}
+
+func TestHandleConnection_FollowsAServerLeftOrJoinedWhileItConnected(t *testing.T) {
+	h := NewHub()
+	h.register = make(chan *Client, 1)
+	h.unregister = make(chan *Client, 1)
+	handler := &Handler{hub: h, tokenValidator: staleNameToken{}, serverListProvider: movedWhileConnecting{h}, urlSigner: plainSigner{}}
+	server := httptest.NewServer(http.HandlerFunc(handler.HandleConnection))
+	defer server.Close()
+
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"?token=test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var client *Client
+	select {
+	case client = <-h.register:
+		defer client.markClosed()
+	case <-time.After(2 * time.Second):
+		t.Fatal("client was not registered")
+	}
+	h.addClient(client)
+
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for id, want := range map[string]bool{"kept": true, "kicked": false, "joined": true} {
+		if got := h.serverClients[id][client]; got != want {
+			t.Errorf("hears %s: %v, want %v", id, got, want)
+		}
+	}
+}

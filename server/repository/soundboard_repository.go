@@ -14,6 +14,7 @@ type SoundboardRepository interface {
 	ListForUser(ctx context.Context, userID string) ([]models.SoundboardSound, error)
 	// Update writes only what the change carries.
 	Update(ctx context.Context, id string, change *models.UpdateSoundboardSoundRequest) error
+	// Delete returns ErrNotFound when the sound is already gone.
 	Delete(ctx context.Context, id string) error
 	CountByServer(ctx context.Context, serverID string) (int, error)
 }

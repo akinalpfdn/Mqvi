@@ -7,6 +7,7 @@ import (
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/repository"
+	"github.com/akinalp/mqvi/testutil"
 	"github.com/akinalp/mqvi/testutil/dbtest"
 )
 
@@ -40,9 +41,11 @@ func joinFixture(t *testing.T, approval bool, fail error) (f *dbtest.Fixture, sv
 	t.Cleanup(hangUp)
 	servers := repository.NewSQLiteServerRepo(f.DB)
 	invites := NewInviteService(repository.NewSQLiteInviteRepo(f.DB), servers, stubSigner{})
-	svc = NewServerService(f.DB, leavesAfterJoining{servers, hangUp, fail}, nil, nil, nil,
-		repository.NewSQLiteUserRepo(f.DB), repository.NewSQLiteBanRepo(f.DB), repository.NewSQLiteJoinRequestRepo(f.DB), invites,
-		stubHub{}, stubVoiceSync{}, nil, nil, stubSigner{}, nil, &recordedJoins{}).(*serverService)
+	joining := leavesAfterJoining{servers, hangUp, fail}
+	users, bans := repository.NewSQLiteUserRepo(f.DB), repository.NewSQLiteBanRepo(f.DB)
+	members := NewMemberService(users, repository.NewSQLiteRoleRepo(f.DB), bans, joining, &testutil.MockEventPublisher{}, nil, nil, nil, stubSigner{})
+	svc = NewServerService(f.DB, joining, nil, nil, nil, users, bans, repository.NewSQLiteJoinRequestRepo(f.DB), invites,
+		stubHub{}, nil, nil, stubSigner{}, nil, members).(*serverService)
 	return f, svc, ctx
 }
 

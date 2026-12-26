@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -60,8 +61,6 @@ type ServerService interface {
 	GetLiveKitSettings(ctx context.Context, serverID string) (*LiveKitSettings, error)
 	// ReorderServers updates the user's personal server list order. No WS broadcast.
 	ReorderServers(ctx context.Context, userID string, req *models.ReorderServersRequest) ([]models.ServerListItem, error)
-	// SetPermCacheInvalidator wires the permission-cache invalidator post-construction.
-	SetPermCacheInvalidator(inv PermissionCacheInvalidator)
 }
 
 // MaxMqviHostedServersPerUser caps how many mqvi-hosted servers a single
@@ -96,13 +95,11 @@ type serverService struct {
 	joinRequestRepo repository.JoinRequestRepository
 	inviteService   InviteService
 	hub             ws.BroadcastAndManage
-	voiceSync       VoiceStateSyncer
 	voiceDisc       VoiceServerDisconnector
-	permInvalidator PermissionCacheInvalidator // set post-construction, may be nil
 	encryptionKey   []byte                     // AES-256-GCM for LiveKit credentials
 	urlSigner       FileURLSigner
 	fileCleanup     FileCleanupService
-	joins           MemberJoinAnnouncer
+	memberships     Memberships
 	saves           saveOrder
 }
 
@@ -117,12 +114,11 @@ func NewServerService(
 	joinRequestRepo repository.JoinRequestRepository,
 	inviteService InviteService,
 	hub ws.BroadcastAndManage,
-	voiceSync VoiceStateSyncer,
 	voiceDisc VoiceServerDisconnector,
 	encryptionKey []byte,
 	urlSigner FileURLSigner,
 	fileCleanup FileCleanupService,
-	joins MemberJoinAnnouncer,
+	memberships Memberships,
 ) ServerService {
 	return &serverService{
 		db:              db,
@@ -135,12 +131,11 @@ func NewServerService(
 		joinRequestRepo: joinRequestRepo,
 		inviteService:   inviteService,
 		hub:             hub,
-		voiceSync:       voiceSync,
 		voiceDisc:       voiceDisc,
 		encryptionKey:   encryptionKey,
 		urlSigner:       urlSigner,
 		fileCleanup:     fileCleanup,
-		joins:           joins,
+		memberships:     memberships,
 	}
 }
 
@@ -516,10 +511,6 @@ func disconnectServerVoiceParticipants(vd VoiceServerDisconnector, serverID, act
 	}
 }
 
-func (s *serverService) SetPermCacheInvalidator(inv PermissionCacheInvalidator) {
-	s.permInvalidator = inv
-}
-
 // RestoreServer un-soft-deletes a server. Owner can only restore servers they soft-deleted
 // themselves; admin-deleted servers (deleted_by_admin=1) are not restorable by the owner.
 func (s *serverService) RestoreServer(ctx context.Context, serverID, userID string) error {
@@ -683,7 +674,7 @@ func (s *serverService) JoinServer(ctx context.Context, userID, inviteCode strin
 		return nil, fmt.Errorf("failed to check membership: %w", err)
 	}
 	if isMember {
-		return nil, fmt.Errorf("%w: already a member of this server", pkg.ErrBadRequest)
+		return nil, errAlreadyMember
 	}
 
 	server, err := s.serverRepo.GetActiveByID(ctx, serverID)
@@ -745,7 +736,7 @@ func (s *serverService) JoinPublicServer(ctx context.Context, userID, serverID s
 		return nil, fmt.Errorf("failed to check membership: %w", err)
 	}
 	if isMember {
-		return nil, fmt.Errorf("%w: already a member of this server", pkg.ErrBadRequest)
+		return nil, errAlreadyMember
 	}
 
 	// Approval required → queue a request instead of joining (no invite to record).
@@ -775,7 +766,7 @@ func (s *serverService) JoinPublicServer(ctx context.Context, userID, serverID s
 }
 
 // promoteToMember runs the full "become a member" sequence: (optionally) consume the invite,
-// add membership with the default role, subscribe the socket, and broadcast join events.
+// join, and clear a request that is still waiting.
 // consumeInvite is true for direct joins and false for admin approvals (admin is the gate).
 // The invite use is consumed only AFTER the atomic max_uses guard, and released back if the
 // membership add then fails (compensation). Returns the server with a signed icon URL.
@@ -790,13 +781,13 @@ func (s *serverService) promoteToMember(ctx context.Context, server *models.Serv
 		}
 	}
 
-	if err := s.serverRepo.AddMember(ctx, serverID, userID); err != nil {
+	if err := s.memberships.Join(ctx, server, userID); err != nil {
 		if consumeInvite {
 			if relErr := s.inviteService.ReleaseUse(ctx, inviteCode); relErr != nil {
-				log.Printf("[server] failed to release invite use after add failure (code=%s): %v", inviteCode, relErr)
+				log.Printf("[server] failed to release invite use after a failed join (code=%s): %v", inviteCode, relErr)
 			}
 		}
-		return nil, fmt.Errorf("failed to add member: %w", err)
+		return nil, err
 	}
 
 	// A member never keeps a pending join request. Clears any lingering request whether the user
@@ -804,22 +795,6 @@ func (s *serverService) promoteToMember(ctx context.Context, server *models.Serv
 	// in the approval path (ApproveRequest already claimed the row via its own delete).
 	if _, err := s.joinRequestRepo.Delete(ctx, serverID, userID); err != nil {
 		log.Printf("[server] failed to clear join request after join (server=%s user=%s): %v", serverID, userID, err)
-	}
-
-	// Add server to user's WS subscription list
-	s.hub.AddClientServerID(userID, serverID)
-
-	// Notify user: server added to their list
-	s.hub.BroadcastToUser(userID, ws.Event{
-		Op: ws.OpServerCreate,
-		Data: serverListItemSigned(s.urlSigner, server),
-	})
-
-	// Push in-progress voice participants so the newcomer sees active calls immediately.
-	s.voiceSync.SyncServerStatesToUser(userID, serverID)
-
-	if err := s.joins.AnnounceJoin(ctx, serverID, userID); err != nil {
-		log.Printf("[server] user %s joined server %s but was not announced: %v", userID, serverID, err)
 	}
 
 	log.Printf("[server] user %s became a member of server %s", userID, serverID)
@@ -846,7 +821,8 @@ func (s *serverService) ApproveRequest(ctx context.Context, serverID, targetUser
 		return fmt.Errorf("%w: no pending join request", pkg.ErrNotFound)
 	}
 
-	if _, err := s.promoteToMember(ctx, server, targetUserID, "", false); err != nil {
+	// Someone who became a member meanwhile needs no approval any more: the request is answered.
+	if _, err := s.promoteToMember(ctx, server, targetUserID, "", false); err != nil && !errors.Is(err, errAlreadyMember) {
 		// Compensation: we claimed (deleted) the request but couldn't add the member —
 		// restore it so the request isn't silently lost.
 		if reErr := s.joinRequestRepo.Create(ctx, serverID, targetUserID, ""); reErr != nil {
@@ -919,36 +895,9 @@ func (s *serverService) LeaveServer(ctx context.Context, serverID, userID string
 		return fmt.Errorf("%w: server owner cannot leave; transfer ownership first", pkg.ErrForbidden)
 	}
 
-	if err := s.serverRepo.RemoveMember(ctx, serverID, userID); err != nil {
-		return fmt.Errorf("failed to remove member: %w", err)
+	if err := s.memberships.Leave(ctx, serverID, userID); err != nil {
+		return err
 	}
-
-	// The same cleanup a kick does. Leaving is a client request, and a client that left without
-	// hanging up would otherwise stay a participant: still in the room, still sent its events.
-	if s.permInvalidator != nil {
-		s.permInvalidator.InvalidateUserPermissions(userID)
-	}
-	if s.voiceDisc != nil {
-		s.voiceDisc.DisconnectUserFromServer(userID, serverID, leaveWhy{reason: models.VoiceLeaveLeftServer})
-	}
-
-	// Notify server members (broadcast before removing subscription)
-	s.hub.BroadcastToServer(serverID, ws.Event{
-		Op: ws.OpMemberLeave,
-		Data: map[string]string{
-			"server_id": serverID,
-			"user_id":   userID,
-		},
-	})
-
-	// Notify user: server removed from their list
-	s.hub.BroadcastToUser(userID, ws.Event{
-		Op:   ws.OpServerDelete,
-		Data: map[string]string{"id": serverID},
-	})
-
-	// Remove from WS subscription list
-	s.hub.RemoveClientServerID(userID, serverID)
 
 	log.Printf("[server] user %s left server %s", userID, serverID)
 	return nil

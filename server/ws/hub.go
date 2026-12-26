@@ -228,6 +228,9 @@ type Hub struct {
 	// Protected by mu (same lock as clients).
 	serverClients map[string]map[*Client]bool
 
+	// handshakes: connections not registered yet, with the servers their user joined (true) or left (false) meanwhile
+	handshakes map[string]map[*Client]map[string]bool
+
 	mu sync.RWMutex
 
 	draining bool // protected by mu, closes admission before waiting for upgraded sockets
@@ -317,6 +320,7 @@ func NewHub() *Hub {
 		unregister:     make(chan *Client),
 		connectionLogs: make(chan connectionLog, 256),
 		userInfos:      make(map[string]cachedUserInfo),
+		handshakes:     make(map[string]map[*Client]map[string]bool),
 		invisibleUsers: make(map[string]bool),
 		manualStatus:   make(map[string]string),
 	}
@@ -367,6 +371,7 @@ func (h *Hub) Run() {
 // the caller closes it.
 func (h *Hub) addClient(client *Client) bool {
 	h.mu.Lock()
+	h.endHandshakeLocked(client)
 	if h.draining {
 		h.mu.Unlock()
 		return false
@@ -1360,10 +1365,52 @@ func (h *Hub) BroadcastToServerExcept(serverID, excludeUserID string, event Even
 	}
 }
 
+// beginHandshake is called before a connection reads its servers. It is not registered yet, so a server joined or left
+// from here on is kept for it until addClient.
+func (h *Hub) beginHandshake(client *Client) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.handshakes[client.userID] == nil {
+		h.handshakes[client.userID] = make(map[*Client]map[string]bool)
+	}
+	h.handshakes[client.userID][client] = make(map[string]bool)
+}
+
+func (h *Hub) noteHandshakesLocked(userID, serverID string, member bool) {
+	for _, moved := range h.handshakes[userID] {
+		moved[serverID] = member
+	}
+}
+
+// endHandshakeLocked brings the servers the connection read up to date with what moved since.
+func (h *Hub) endHandshakeLocked(client *Client) {
+	moved := h.handshakes[client.userID][client]
+	delete(h.handshakes[client.userID], client)
+	if len(h.handshakes[client.userID]) == 0 {
+		delete(h.handshakes, client.userID)
+	}
+	if len(moved) == 0 {
+		return
+	}
+	servers := make([]string, 0, len(client.serverIDs)+len(moved))
+	for _, id := range client.serverIDs {
+		if _, changed := moved[id]; !changed {
+			servers = append(servers, id)
+		}
+	}
+	for id, member := range moved {
+		if member {
+			servers = append(servers, id)
+		}
+	}
+	client.serverIDs = servers
+}
+
 // AddClientServerID adds a server ID to all connections of a user (on server join).
 func (h *Hub) AddClientServerID(userID, serverID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.noteHandshakesLocked(userID, serverID, true)
 
 	if clients, ok := h.clients[userID]; ok {
 		for client := range clients {
@@ -1379,6 +1426,7 @@ func (h *Hub) AddClientServerID(userID, serverID string) {
 func (h *Hub) RemoveClientServerID(userID, serverID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.noteHandshakesLocked(userID, serverID, false)
 
 	if clients, ok := h.clients[userID]; ok {
 		for client := range clients {

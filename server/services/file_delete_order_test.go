@@ -6,8 +6,10 @@ import (
 	"testing"
 
 	"github.com/akinalp/mqvi/models"
+	"github.com/akinalp/mqvi/pkg"
 	"github.com/akinalp/mqvi/repository"
 	"github.com/akinalp/mqvi/testutil"
+	"github.com/akinalp/mqvi/ws"
 )
 
 // A file may only go once nothing points to it: a row that outlives its file is broken for good.
@@ -79,5 +81,29 @@ func TestDeleteFeedback_ShouldKeepFilesAndQuotaWhenTheTicketCouldNotBeDeleted(t 
 				t.Fatalf("deleted %v and released %d", deleted, released)
 			}
 		})
+	}
+}
+
+// Two requests can both have read the sound before either deletes it. One file gives its bytes back once.
+func TestDeleteSound_ShouldReleaseTheQuotaOnceWhenAskedTwice(t *testing.T) {
+	f := seedSaves(t)
+	var released int64
+	service := func(hook *betweenReadAndWrite) *soundboardService {
+		return &soundboardService{repo: hookedSounds{repository.NewSQLiteSoundboardRepo(f.DB), hook}, pipeline: &deletingUploads{},
+			hub:            savesHub{heard: func(ws.Event) {}},
+			storageService: &testutil.MockStorageService{ReleaseFn: func(ctx context.Context, _ string, n int64) error { released += n; return ctx.Err() }}}
+	}
+	twin := &betweenReadAndWrite{then: func() {
+		if err := service(nil).Delete(context.Background(), "srv", "snd"); err != nil {
+			t.Errorf("the first to finish: %v", err)
+		}
+	}}
+
+	if err := service(twin).Delete(context.Background(), "srv", "snd"); !errors.Is(err, pkg.ErrNotFound) {
+		t.Fatalf("got %v, want ErrNotFound", err)
+	}
+
+	if released != 1 {
+		t.Fatalf("released %d bytes of a 1 byte file", released)
 	}
 }

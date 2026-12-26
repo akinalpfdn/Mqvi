@@ -88,12 +88,21 @@ type stubVoiceSync struct{}
 
 func (stubVoiceSync) SyncServerStatesToUser(_, _ string) {}
 
-type recordedJoins struct{ joined []string }
-
-func (r *recordedJoins) AnnounceJoin(_ context.Context, serverID, userID string) error {
-	r.joined = append(r.joined, userID+"@"+serverID)
-	return nil
+// recordedJoins stands in for the member service.
+type recordedJoins struct {
+	servers repository.ServerRepository
+	joined  []string
 }
+
+func (r *recordedJoins) Join(ctx context.Context, server *models.Server, userID string) error {
+	r.joined = append(r.joined, userID+"@"+server.ID)
+	if r.servers == nil {
+		return nil
+	}
+	return r.servers.AddMember(ctx, server.ID, userID)
+}
+
+func (r *recordedJoins) Leave(context.Context, string, string) error { return nil }
 
 type stubSigner struct{}
 
@@ -103,7 +112,7 @@ func (stubSigner) SignURLPtr(u *string) *string { return u }
 func newTestServerService(sr repository.ServerRepository, ban repository.BanRepository, jr repository.JoinRequestRepository, inv InviteService) ServerService {
 	return NewServerService(
 		nil, sr, nil, nil, nil, stubUserRepo{},
-		ban, jr, inv, stubHub{}, stubVoiceSync{}, nil, nil, stubSigner{}, nil, &recordedJoins{},
+		ban, jr, inv, stubHub{}, nil, nil, stubSigner{}, nil, &recordedJoins{servers: sr},
 	)
 }
 

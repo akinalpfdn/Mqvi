@@ -21,7 +21,7 @@ type MemberService interface {
 	GetByID(ctx context.Context, serverID, userID string) (*models.MemberWithRoles, error)
 	UpdateProfile(ctx context.Context, userID string, req *models.UpdateProfileRequest) (*models.MemberWithRoles, error)
 	ModifyRoles(ctx context.Context, serverID, actorID, targetID string, roleIDs []string) (*models.MemberWithRoles, error)
-	MemberJoinAnnouncer
+	Memberships
 	Kick(ctx context.Context, serverID, actorID, targetID string) error
 	Ban(ctx context.Context, serverID, actorID, targetID, reason string) error
 	Unban(ctx context.Context, serverID, userID string) error
@@ -33,11 +33,15 @@ type MemberService interface {
 	SetPermCacheInvalidator(inv PermissionCacheInvalidator)
 }
 
-// MemberJoinAnnouncer tells a server that someone became its member (ISP). Everything that announces a member's profile
-// goes through the member service, which keeps the announcements in the order the profile was stored.
-type MemberJoinAnnouncer interface {
-	AnnounceJoin(ctx context.Context, serverID, userID string) error
+// Memberships is the one way into and out of a server (ISP). The row, the roles, the socket's subscription and what
+// everyone is told change together, in one line with everything else that changes or announces a member.
+type Memberships interface {
+	// Join refuses someone who is banned, and answers errAlreadyMember for a member.
+	Join(ctx context.Context, server *models.Server, userID string) error
+	Leave(ctx context.Context, serverID, userID string) error
 }
+
+var errAlreadyMember = fmt.Errorf("%w: already a member of this server", pkg.ErrBadRequest)
 
 // VoiceDisconnecter disconnects a user from voice everywhere — platform-level removal (ISP).
 // actorID banned or deleted the account; empty when its time ran out.
@@ -75,7 +79,8 @@ type memberService struct {
 	voiceEnforcer   VoiceUserPermissionEnforcer // set post-construction, may be nil
 	permInvalidator PermissionCacheInvalidator  // set post-construction, may be nil
 	urlSigner       FileURLSigner
-	profiles        saveOrder // shared with everything that announces a profile
+	voiceSync       VoiceStateSyncer
+	members         saveOrder // profiles, roles and memberships: all of them are announced as the same member
 }
 
 func (s *memberService) SetVoiceEnforcer(enforcer VoiceUserPermissionEnforcer) {
@@ -94,6 +99,7 @@ func NewMemberService(
 	hub ws.BroadcastAndManage,
 	voiceKick VoiceServerLeaver,
 	voiceProfile VoiceProfileSyncer,
+	voiceSync VoiceStateSyncer,
 	urlSigner FileURLSigner,
 ) MemberService {
 	return &memberService{
@@ -104,6 +110,7 @@ func NewMemberService(
 		hub:          hub,
 		voiceKick:    voiceKick,
 		voiceProfile: voiceProfile,
+		voiceSync:    voiceSync,
 		urlSigner:    urlSigner,
 	}
 }
@@ -183,7 +190,7 @@ func (s *memberService) UpdateProfile(ctx context.Context, userID string, req *m
 		change.AvatarURL = &clean
 	}
 
-	ctx, done := s.profiles.begin(ctx)
+	ctx, done := s.members.begin(ctx)
 	defer done()
 	user, err := s.userRepo.UpdateProfile(ctx, userID, &change)
 	if err != nil {
@@ -225,10 +232,8 @@ func (s *memberService) UpdateProfile(ctx context.Context, userID string, req *m
 	return &member, nil
 }
 
-// announceMember tells a server about one member as stored now.
+// announceMember tells a server about one member as stored now. The caller holds the turn.
 func (s *memberService) announceMember(ctx context.Context, op, serverID, userID string) (*models.MemberWithRoles, error) {
-	ctx, done := s.profiles.begin(ctx)
-	defer done()
 	member, err := s.GetByID(ctx, serverID, userID)
 	if err != nil {
 		return nil, err
@@ -237,9 +242,49 @@ func (s *memberService) announceMember(ctx context.Context, op, serverID, userID
 	return member, nil
 }
 
-func (s *memberService) AnnounceJoin(ctx context.Context, serverID, userID string) error {
-	_, err := s.announceMember(ctx, ws.OpMemberJoin, serverID, userID)
-	return err
+func (s *memberService) Join(ctx context.Context, server *models.Server, userID string) error {
+	ctx, done := s.members.begin(ctx)
+	defer done()
+	// Here and not only before: a ban can land while the join is on its way.
+	banned, err := s.banRepo.Exists(ctx, server.ID, userID)
+	if err != nil {
+		return fmt.Errorf("failed to check ban: %w", err)
+	}
+	if banned {
+		return fmt.Errorf("%w: banned from this server", pkg.ErrForbidden)
+	}
+	if err := s.serverRepo.AddMember(ctx, server.ID, userID); err != nil {
+		if errors.Is(err, pkg.ErrAlreadyExists) {
+			return errAlreadyMember
+		}
+		return err
+	}
+
+	// What was cached while they were outside says they may do nothing.
+	if s.permInvalidator != nil {
+		s.permInvalidator.InvalidateUserPermissions(userID)
+	}
+	s.hub.AddClientServerID(userID, server.ID)
+	s.hub.BroadcastToUser(userID, ws.Event{Op: ws.OpServerCreate, Data: serverListItemSigned(s.urlSigner, server)})
+	// Push in-progress voice participants so the newcomer sees active calls immediately.
+	if s.voiceSync != nil {
+		s.voiceSync.SyncServerStatesToUser(userID, server.ID)
+	}
+	if _, err := s.announceMember(ctx, ws.OpMemberJoin, server.ID, userID); err != nil {
+		// The join stands; the others catch up when they next read the members.
+		log.Printf("[member] %s joined %s but was not announced: %v", userID, server.ID, err)
+	}
+	return nil
+}
+
+func (s *memberService) Leave(ctx context.Context, serverID, userID string) error {
+	ctx, done := s.members.begin(ctx)
+	defer done()
+	if err := s.serverRepo.RemoveMember(ctx, serverID, userID); err != nil {
+		return fmt.Errorf("failed to remove member: %w", err)
+	}
+	s.afterRemoval(serverID, userID, leaveWhy{reason: models.VoiceLeaveLeftServer})
+	return nil
 }
 
 func (s *memberService) checkUsernameFree(ctx context.Context, userID, username string) error {
@@ -261,6 +306,8 @@ func (s *memberService) checkUsernameFree(ctx context.Context, userID, username 
 }
 
 func (s *memberService) ModifyRoles(ctx context.Context, serverID, actorID, targetID string, roleIDs []string) (*models.MemberWithRoles, error) {
+	ctx, done := s.members.begin(ctx)
+	defer done()
 	actorRoles, err := s.roleRepo.GetByUserIDAndServer(ctx, actorID, serverID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get actor roles: %w", err)
@@ -295,6 +342,15 @@ func (s *memberService) ModifyRoles(ctx context.Context, serverID, actorID, targ
 		if role.Position >= actorMaxPos {
 			return nil, fmt.Errorf("%w: cannot assign role '%s' with equal or higher position", pkg.ErrForbidden, role.Name)
 		}
+	}
+
+	// A role held by someone who is not a member still passes permission checks.
+	isMember, err := s.serverRepo.IsMember(ctx, serverID, targetID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check membership: %w", err)
+	}
+	if !isMember {
+		return nil, fmt.Errorf("%w: not a member of this server", pkg.ErrNotFound)
 	}
 
 	currentSet := make(map[string]bool, len(targetRoles))
@@ -362,6 +418,8 @@ func (s *memberService) Kick(ctx context.Context, serverID, actorID, targetID st
 		return fmt.Errorf("%w: cannot kick yourself", pkg.ErrBadRequest)
 	}
 
+	ctx, done := s.members.begin(ctx)
+	defer done()
 	if err := s.checkHierarchy(ctx, serverID, actorID, targetID); err != nil {
 		return err
 	}
@@ -370,7 +428,7 @@ func (s *memberService) Kick(ctx context.Context, serverID, actorID, targetID st
 		return fmt.Errorf("failed to kick user: %w", err)
 	}
 
-	s.removeFromServer(serverID, actorID, targetID)
+	s.afterRemoval(serverID, targetID, leaveWhy{reason: models.VoiceLeaveServerRemoved, actorID: actorID})
 	return nil
 }
 
@@ -379,6 +437,8 @@ func (s *memberService) Ban(ctx context.Context, serverID, actorID, targetID, re
 		return fmt.Errorf("%w: cannot ban yourself", pkg.ErrBadRequest)
 	}
 
+	ctx, done := s.members.begin(ctx)
+	defer done()
 	if err := s.checkHierarchy(ctx, serverID, actorID, targetID); err != nil {
 		return err
 	}
@@ -396,22 +456,19 @@ func (s *memberService) Ban(ctx context.Context, serverID, actorID, targetID, re
 		BannedBy: actorID,
 	}
 
-	if err := s.banRepo.Create(ctx, ban); err != nil {
-		return fmt.Errorf("failed to create ban: %w", err)
+	wasMember, err := s.serverRepo.BanMember(ctx, ban)
+	if err != nil {
+		return fmt.Errorf("failed to ban user: %w", err)
 	}
-
-	// Remove membership (best-effort — ban already created)
-	if rmErr := s.serverRepo.RemoveMember(ctx, serverID, targetID); rmErr != nil {
-		log.Printf("[member] failed to remove member after ban server=%s user=%s: %v", serverID, targetID, rmErr)
+	if wasMember {
+		s.afterRemoval(serverID, targetID, leaveWhy{reason: models.VoiceLeaveServerRemoved, actorID: actorID})
 	}
-
-	s.removeFromServer(serverID, actorID, targetID)
 	return nil
 }
 
-// removeFromServer handles post-kick/ban cleanup: voice disconnect, WS broadcasts, subscription removal.
-// Order matters: broadcast before removing subscription so the kicked user receives the events.
-func (s *memberService) removeFromServer(serverID, actorID, targetID string) {
+// afterRemoval is what follows every removal: voice disconnect, WS broadcasts, subscription removal. The caller holds the
+// turn. Order matters: broadcast before removing the subscription so the removed user receives the events.
+func (s *memberService) afterRemoval(serverID, targetID string, why leaveWhy) {
 	// Drop the removed user's cached permissions so a stale entry can't let them pass a
 	// permission check in the ≤30s cache window after they're no longer a member (adjacent
 	// to #6 — a kick/ban is a membership change too).
@@ -421,8 +478,7 @@ func (s *memberService) removeFromServer(serverID, actorID, targetID string) {
 
 	if s.voiceKick != nil {
 		// This server's call only — a member removed here may be in a call on another server.
-		s.voiceKick.DisconnectUserFromServer(targetID, serverID,
-			leaveWhy{reason: models.VoiceLeaveServerRemoved, actorID: actorID})
+		s.voiceKick.DisconnectUserFromServer(targetID, serverID, why)
 	}
 
 	s.hub.BroadcastToServer(serverID, ws.Event{

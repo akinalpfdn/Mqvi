@@ -39,7 +39,7 @@ func TestUpdateProfile_RefreshesTheProfileTheHubCarriesInEvents(t *testing.T) {
 	}
 	svc := NewMemberService(
 		users, &testutil.MockRoleRepo{}, rosterBanRepo{}, memberlessServers{},
-		hub, nil, nil, rosterSigner{},
+		hub, nil, nil, nil, rosterSigner{},
 	)
 	username, display, avatar := "new_name", "New Name", "/api/files/avatars/u1/new.png"
 

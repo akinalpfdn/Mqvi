@@ -359,6 +359,9 @@ func (s *soundboardService) Delete(ctx context.Context, serverID string, id stri
 		return fmt.Errorf("%w: sound does not belong to this server", pkg.ErrForbidden)
 	}
 
+	ctx, done := s.saves.begin(ctx)
+	defer done()
+	// Whoever removes the row settles its file and quota: a second request finds nothing to remove.
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("delete sound: %w", err)
 	}

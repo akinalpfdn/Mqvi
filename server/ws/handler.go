@@ -407,6 +407,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Load user's server list for ready event + BroadcastToServer filtering
+	h.hub.beginHandshake(client)
 	var readyServers []models.ServerListItem
 	var serverIDs []string
 	if h.serverListProvider != nil {

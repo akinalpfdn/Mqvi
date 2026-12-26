@@ -86,6 +86,8 @@ func (s *roleService) Create(ctx context.Context, serverID, actorID string, req 
 		return nil, fmt.Errorf("%w: %v", pkg.ErrBadRequest, err)
 	}
 
+	ctx, done := s.saves.begin(ctx)
+	defer done()
 	// Permission escalation check
 	actorPerms, permErr := s.getActorEffectivePermissions(ctx, actorID, serverID)
 	if permErr != nil {
@@ -150,6 +152,8 @@ func (s *roleService) Update(ctx context.Context, serverID, actorID, roleID stri
 		return nil, fmt.Errorf("%w: %v", pkg.ErrBadRequest, err)
 	}
 
+	ctx, done := s.saves.begin(ctx)
+	defer done()
 	role, err := s.roleRepo.GetByID(ctx, roleID)
 	if err != nil {
 		return nil, err
@@ -201,8 +205,6 @@ func (s *roleService) Update(ctx context.Context, serverID, actorID, roleID stri
 }
 
 func (s *roleService) save(ctx context.Context, serverID, roleID string, req *models.UpdateRoleRequest) (*models.Role, error) {
-	ctx, done := s.saves.begin(ctx)
-	defer done()
 	role, err := s.roleRepo.Update(ctx, roleID, req)
 	if err != nil {
 		return nil, err
@@ -226,6 +228,8 @@ func (s *roleService) save(ctx context.Context, serverID, roleID string, req *mo
 }
 
 func (s *roleService) Delete(ctx context.Context, serverID, actorID, roleID string) error {
+	ctx, done := s.saves.begin(ctx)
+	defer done()
 	role, err := s.roleRepo.GetByID(ctx, roleID)
 	if err != nil {
 		return err
@@ -274,6 +278,8 @@ func (s *roleService) ReorderRoles(ctx context.Context, serverID, actorID string
 		return nil, fmt.Errorf("%w: items cannot be empty", pkg.ErrBadRequest)
 	}
 
+	ctx, done := s.saves.begin(ctx)
+	defer done()
 	actorRoles, err := s.roleRepo.GetByUserIDAndServer(ctx, actorID, serverID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get actor roles: %w", err)
@@ -311,8 +317,6 @@ func (s *roleService) ReorderRoles(ctx context.Context, serverID, actorID string
 		}
 	}
 
-	ctx, done := s.saves.begin(ctx)
-	defer done()
 	if err := s.roleRepo.UpdatePositions(ctx, items); err != nil {
 		return nil, fmt.Errorf("failed to update role positions: %w", err)
 	}
