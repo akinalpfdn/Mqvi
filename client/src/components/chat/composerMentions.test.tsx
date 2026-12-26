@@ -1,6 +1,6 @@
 /** Who a message written in the composer mentions, and who a command offers. */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../i18n";
 import { ChatContext, type ChatContextValue } from "../../hooks/useChatContext";
 import { ChatCommandActionsProvider } from "../../hooks/useChatCommandActions";
@@ -31,10 +31,10 @@ function open(mode: "channel" | "group") {
   </ChatContext.Provider>);
   return screen.getByRole<HTMLTextAreaElement>("textbox");
 }
-function type(field: HTMLTextAreaElement, value: string, cursor = value.length) {
+function type(field: HTMLTextAreaElement, value: string, inputType = "insertText") {
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
-  field.setSelectionRange(cursor, cursor);
-  fireEvent.input(field);
+  field.setSelectionRange(value.length, value.length);
+  fireEvent.input(field, { inputType });
 }
 const pick = (name: string) => fireEvent.mouseDown(screen.getByText(name, { selector: ".mention-item-username" }));
 const submit = (field: HTMLTextAreaElement) => act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
@@ -66,9 +66,9 @@ it.each(["channel", "group"] as const)("should keep the mention when a change to
   const field = open(mode);
   type(field, "@can");
   pick("@can");
-  type(field, "@ca ", 3);
+  type(field, "@ca");
   type(field, "");
-  type(field, "@can ");
+  type(field, "@can ", "historyUndo");
   type(field, "@can hi");
   await submit(field);
   expect(sent()).toEqual(["<@c1> hi"]);
@@ -114,4 +114,37 @@ it("should not find a deleted account by its old name", async () => {
   await submit(field);
   expect(call).not.toHaveBeenCalled();
   expect(useToastStore.getState().toasts[0]?.message).toContain("leaver");
+});
+
+/** One row per way a picked "@can" can go on; candan is someone else. */
+describe.each(["channel", "group"] as const)("after picking can in a %s", (mode) => {
+  const PICK_CANDAN = "pick candan";
+  it.each([
+    ["corrected to the longer name", ["@can", "@ca", "@can", "@cand", PICK_CANDAN], "<@c2>"],
+    ["continued into the longer name", ["@can", "@cand", PICK_CANDAN], "<@c2>"],
+    ["corrected by hand without picking", ["@can", "@ca", "@can", "@cand", "@canda", "@candan"], "@candan"],
+    ["continued by hand without picking", ["@can", "@cand", "@canda", "@candan"], "@candan"],
+    ["continued by hand past the longer name", ["@can", "@cand", "@canda", "@candan", "@candana"], "@candana"],
+    ["continued by a paste", ["@can", "@candan geldi"], "@candan geldi"],
+    ["written again by hand", ["@can", "@ca", "@can", "@can hi"], "@can hi"],
+    ["given a suffix after an apostrophe", ["@can", "@can'", "@can'a"], "<@c1>'a"],
+    ["given a suffix that names nobody", ["@can", "@canı", "@canın"], "<@c1>ın"],
+    ["left without its space", ["@can"], "<@c1>"],
+    ["broken and undone", ["@can", "@ca", "undo:@can", "undo:@can "], "<@c1>"],
+    ["continued into the longer name and undone", ["@can", "@cand", "@canda", "@candan", "undo:@can", "@can hi"], "<@c1> hi"],
+    ["continued into the longer name, undone and redone", ["@can", "@candan", "undo:@can", "redo:@candan"], "@candan"],
+  ])("should send who the text names when it is %s", async (_how, steps, expected) => {
+    const field = open(mode);
+    type(field, "@can");
+    pick("@can");
+    for (const step of steps) {
+      if (step === PICK_CANDAN) pick("@candan");
+      else if (step.startsWith("undo:")) type(field, step.slice(5), "historyUndo");
+      else if (step.startsWith("redo:")) type(field, step.slice(5), "historyRedo");
+      else type(field, step);
+    }
+    fireEvent.keyDown(field, { key: "Escape" });
+    await submit(field);
+    expect(sent()).toEqual([expected]);
+  });
 });

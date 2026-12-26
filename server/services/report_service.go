@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
@@ -350,6 +352,16 @@ func (s *reportService) notifyAdmins(report *models.Report) {
 	}()
 }
 
+// halfMention is what a cut leaves of a mention at the end. Not every cut marks itself with "…".
+var halfMention = regexp.MustCompile(`<(@&?[a-z0-9]*)?…?$`)
+
+func withoutHalfMention(excerpt string) string {
+	if utf8.RuneCountInString(excerpt) < models.MaxReportExcerptLength {
+		return excerpt // never cut: the writer's own words
+	}
+	return halfMention.ReplaceAllString(excerpt, "…")
+}
+
 // nameMentions puts names in the excerpts of a page. The stored ones stay as they were written: names change, the
 // evidence does not.
 func (s *reportService) nameMentions(ctx context.Context, reports []models.ReportWithUsers) error {
@@ -379,7 +391,7 @@ func (s *reportService) nameMentions(ctx context.Context, reports []models.Repor
 	}
 	for i := range reports {
 		if excerpt := reports[i].MessageExcerpt; excerpt != nil {
-			readable := mentionsToText(*excerpt, func(id string) string { return users[id] }, func(id string) string { return roles[id] })
+			readable := mentionsToText(withoutHalfMention(*excerpt), func(id string) string { return users[id] }, func(id string) string { return roles[id] })
 			reports[i].MessageExcerpt = &readable
 		}
 	}

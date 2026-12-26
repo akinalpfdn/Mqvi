@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
 import {
-  editMentions, mentionBeingTyped, mentionsToTokens, pickMention, readableMentions, type MentionSelection, type MentionText,
+  editMentions, isUndo, mentionBeingTyped, mentionsToTokens, pickMention, readableMentions, type MentionSelection, type MentionText,
 } from "../../utils/mentions";
 import type { ChatMessage } from "../../hooks/useChatContext";
 import type { Role } from "../../types";
@@ -69,7 +69,7 @@ export default function MessageEditor({ message, actions, roles, isTouch, onClos
   function handleEditChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const value = e.target.value;
     const cursorPos = e.target.selectionStart ?? value.length;
-    const edited = editMentions(written, value, cursorPos);
+    const edited = editMentions(written, { text: value, cursor: cursorPos, undone: isUndo(e.nativeEvent) }, { members, roles });
     setWritten(edited);
     autoGrowEdit(e.target);
 
@@ -102,7 +102,7 @@ export default function MessageEditor({ message, actions, roles, isTouch, onClos
   function handleEditEmojiSelect(emoji: string) {
     const cursorPos = editTextareaRef.current?.selectionStart ?? editContent.length;
     const text = editContent.slice(0, cursorPos) + emoji + editContent.slice(cursorPos);
-    setWritten(editMentions(written, text, cursorPos + emoji.length));
+    setWritten(editMentions(written, { text, cursor: cursorPos + emoji.length }, { members, roles }));
     setEditEmojiOpen(false);
     requestAnimationFrame(() => {
       const el = editTextareaRef.current;

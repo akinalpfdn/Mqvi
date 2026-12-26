@@ -135,6 +135,10 @@ func (r *sqliteUserRepo) GetActiveByUsername(ctx context.Context, username strin
 	return user, nil
 }
 
+func (r *sqliteUserRepo) GetUsernames(ctx context.Context, ids []string) (map[string]string, error) {
+	return namesByID(ctx, r.db, `SELECT id, username FROM users WHERE id IN (SELECT value FROM json_each(?))`, ids)
+}
+
 // GetServerMembers scopes the roster to one server's membership.
 //
 // The member list used to be built by loading every user on the platform and asking IsMember
@@ -143,10 +147,6 @@ func (r *sqliteUserRepo) GetActiveByUsername(ctx context.Context, username strin
 //
 // Deliberately narrow: a roster renders nine fields, so there is no reason to read the other
 // seventeen, and password_hash has no business leaving the database for this.
-func (r *sqliteUserRepo) GetUsernames(ctx context.Context, ids []string) (map[string]string, error) {
-	return namesByID(ctx, r.db, `SELECT id, username FROM users WHERE id IN (SELECT value FROM json_each(?))`, ids)
-}
-
 func (r *sqliteUserRepo) GetServerMembers(ctx context.Context, serverID string) ([]models.User, error) {
 	query := `
 		SELECT u.id, u.username, u.display_name, u.avatar_url, u.status, u.custom_status,

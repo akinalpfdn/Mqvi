@@ -10,10 +10,12 @@ import { useToastStore } from "../../stores/toastStore";
 import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useAuthStore } from "../../stores/authStore";
+import { useRolesForServer } from "../../stores/roleStore";
 import { useIsTouch } from "../../hooks/useMediaQuery";
 import { useUploadProgress } from "../../hooks/useUploadProgress";
 import {
-  editMentions, mentionBeingTyped, mentionsToTokens, moveMentions, pickMention, type MentionSelection, type MentionText,
+  editMentions, isUndo, mentionBeingTyped, mentionsToTokens, moveMentions, pickMention,
+  type MentionSelection, type MentionText, type TextEdit,
 } from "../../utils/mentions";
 import { textLeftAfterSend } from "../../utils/composerText";
 import { MAX_MESSAGE_LENGTH } from "../../utils/constants";
@@ -79,8 +81,10 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     replyingTo,
     setReplyingTo,
     sendTyping,
+    members,
     participants,
   } = useChatContext();
+  const roles = useRolesForServer(serverId);
   const addToast = useToastStore((s) => s.addToast);
   const isTouch = useIsTouch();
 
@@ -98,8 +102,8 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     if (draftId) useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, text, mentions }));
     else setLocal({ text, mentions });
   }
-  function edit(text: string, cursor: number) {
-    const edited = editMentions({ text: content, mentions, before: undoRef.current }, text, cursor);
+  function edit(change: TextEdit) {
+    const edited = editMentions({ text: content, mentions, before: undoRef.current }, change, { members, roles });
     write(edited);
     return edited;
   }
@@ -266,7 +270,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   function handleChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const value = e.target.value;
     const cursorPos = e.target.selectionStart ?? value.length;
-    const edited = edit(value, cursorPos);
+    const edited = edit({ text: value, cursor: cursorPos, undone: isUndo(e.nativeEvent) });
     setCommandQuery(getCommandQuery(value));
 
     if (channelId && value.length > 0) {
@@ -333,7 +337,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   }
 
   function handleCommandSelect(usage: string) {
-    edit(usage, usage.length);
+    edit({ text: usage, cursor: usage.length });
     setCommandQuery(null);
 
     requestAnimationFrame(() => {
@@ -352,7 +356,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     const cursorPos = textareaRef.current?.selectionStart ?? content.length;
     const end = textareaRef.current?.selectionEnd ?? cursorPos;
     const newContent = content.slice(0, cursorPos) + emoji + content.slice(end);
-    edit(newContent, cursorPos + emoji.length);
+    edit({ text: newContent, cursor: cursorPos + emoji.length });
     setShowEmojiPicker(false);
 
     requestAnimationFrame(() => {

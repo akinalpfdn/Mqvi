@@ -19,7 +19,7 @@ func TestReportListShouldNameWhoTheReportedMessageMentions(t *testing.T) {
 	f.ExecWithoutForeignKeys(`INSERT INTO roles (id, server_id, name, color, position, permissions, is_default, is_owner, mentionable)
 		VALUES ('r1', ?, 'Crew', '#fff', 1, 0, 0, 0, 1)`, server)
 	reports := repository.NewSQLiteReportRepo(f.DB)
-	excerpt := "<@reporter> <@&r1> <@nobody> <@&gone> <@repor…"
+	excerpt := "<@reporter> <@&r1> <@nobody> <@&gone>"
 	if err := reports.Create(ctx, &models.Report{ID: "rep1", ReporterID: reporter, ReportedUserID: reported, Reason: "spam", Description: "unwanted",
 		MessageExcerpt: &excerpt}); err != nil {
 		t.Fatal(err)
@@ -36,7 +36,7 @@ func TestReportListShouldNameWhoTheReportedMessageMentions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "@" + user.Username + " @Crew @unknown-user @unknown-role …"; *list[0].MessageExcerpt != want {
+	if want := "@" + user.Username + " @Crew @unknown-user @unknown-role"; *list[0].MessageExcerpt != want {
 		t.Fatalf("excerpt %q, want %q", *list[0].MessageExcerpt, want)
 	}
 	stored, err := reports.GetByID(ctx, list[0].ID)
@@ -135,5 +135,35 @@ func TestNotifyDM_ShouldLookUpAMentionedPersonOnce(t *testing.T) {
 
 	if once, often := lookups("<@rcv>"), lookups(strings.Repeat("<@rcv>", 100)); often != once {
 		t.Fatalf("%d lookups for a hundred mentions of one person, %d for one", often, once)
+	}
+}
+
+// A cut excerpt can end inside a mention, whichever way it was cut. Text that only looks like one is the writer's own.
+func TestReportListShouldNotShowHalfAMention(t *testing.T) {
+	long := strings.Repeat("a", models.MaxReportExcerptLength-4)
+	for name, tc := range map[string]struct{ stored, want string }{
+		"cut in the database":  {long + "<@ab", long + "…"},
+		"cut with an ellipsis": {long + "<@ab…", long + "…"},
+		"cut at the bracket":   {long + "bbb<", long + "bbb…"},
+		"cut in a role":        {long + "<@&a", long + "…"},
+		"cut elsewhere":        {long + "bbbb", long + "bbbb"},
+		"short and whole":      {"press <@", "press <@"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, f := context.Background(), dbtest.New(t)
+			reporter, reported := f.User("reporter"), f.User("reported")
+			reports := repository.NewSQLiteReportRepo(f.DB)
+			if err := reports.Create(ctx, &models.Report{ID: "rep1", ReporterID: reporter, ReportedUserID: reported, Reason: "spam",
+				Description: "unwanted", MessageExcerpt: &tc.stored}); err != nil {
+				t.Fatal(err)
+			}
+			svc := NewReportService(reports, nil, repository.NewSQLiteUserRepo(f.DB), nil, repository.NewSQLiteRoleRepo(f.DB), nil, nil, nil, nil, nil, rosterSigner{}, nil)
+
+			list, _, err := svc.ListReports(ctx, "", 10, 0)
+
+			if err != nil || *list[0].MessageExcerpt != tc.want {
+				t.Fatalf("shown %q (%v), want %q", *list[0].MessageExcerpt, err, tc.want)
+			}
+		})
 	}
 }

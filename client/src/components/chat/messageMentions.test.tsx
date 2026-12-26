@@ -19,7 +19,7 @@ vi.mock("../../hooks/useUserBadges", () => ({ useUserBadges: () => [] }));
 const member = (id: string, username: string, display_name: string | null, over = {}) =>
   ({ id, username, display_name, roles: [], ...over }) as unknown as MemberWithRoles;
 const members = [
-  member("d1", "deniz99", "Deniz"), member("d2", "deniz00", "Deniz"), member("c1", "can", null),
+  member("d1", "deniz99", "Deniz"), member("d2", "deniz00", "Deniz"), member("c1", "can", null), member("l1", "candan", null),
   member("x1", "leaver", "Leaver", { deleted_at: "2026-12-25T10:00:00Z" }),
 ];
 const editMessage = vi.fn(async () => true);
@@ -46,11 +46,12 @@ function edit(content: string) {
   return document.querySelector<HTMLTextAreaElement>(".msg-edit-textarea")!;
 }
 /** Types as a browser does: the new text with the cursor behind what was typed. */
-function type(field: HTMLTextAreaElement, value: string, cursor = value.length) {
+function type(field: HTMLTextAreaElement, value: string, cursor = value.length, inputType = "insertText") {
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
   field.setSelectionRange(cursor, cursor);
-  fireEvent.input(field);
+  fireEvent.input(field, { inputType });
 }
+const undo = (field: HTMLTextAreaElement, value: string, cursor?: number) => type(field, value, cursor, "historyUndo");
 const cancel = (field: HTMLTextAreaElement) => act(async () => { fireEvent.keyDown(field, { key: "Escape" }); });
 const submit = (field: HTMLTextAreaElement) => act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
 
@@ -135,7 +136,7 @@ it("should keep the mention when a change to its name is undone", async () => {
   const field = edit("<@d1> hi");
   type(field, "@Deni hi", 5);
   type(field, "@Den hi", 4);
-  type(field, "@Deniz hi", 6);
+  undo(field, "@Deniz hi", 6);
   type(field, "@Deniz hi!");
   await submit(field);
   expect(editMessage).toHaveBeenCalledWith("m", "<@d1> hi!");
@@ -145,7 +146,7 @@ it("should keep every mention when clearing the text is undone", async () => {
   const field = edit("<@d1> <@d2> hi");
   type(field, "");
   // The browser may leave the cursor at the end of what it brought back.
-  type(field, "@Deniz @Deniz hi");
+  undo(field, "@Deniz @Deniz hi");
   type(field, "@Deniz @Deniz hi!");
   await submit(field);
   expect(editMessage).toHaveBeenCalledWith("m", "<@d1> <@d2> hi!");
@@ -154,8 +155,34 @@ it("should keep every mention when clearing the text is undone", async () => {
 it("should keep the person who is left when the same text once named another", async () => {
   const field = edit("<@d1> <@d2>");
   type(field, "@Deniz");
-  type(field, "@Deniz @Deniz");
+  undo(field, "@Deniz @Deniz");
   type(field, "@Deniz", 0);
   await submit(field);
   expect(editMessage).toHaveBeenCalledWith("m", "<@d2>");
+});
+
+it("should offer the longer name when an edited mention is continued, and mention who is picked", async () => {
+  const field = edit("<@c1> hi");
+  type(field, "@cand hi", 5);
+  fireEvent.mouseDown(screen.getByText("@candan", { selector: ".mention-item-username" }));
+  await submit(field);
+  expect(editMessage).toHaveBeenCalledWith("m", "<@l1>  hi");
+});
+
+it("should not mention the shorter name when an edited one was written on to the longer", async () => {
+  const field = edit("<@c1> hi");
+  type(field, "@candan hi", 7);
+  fireEvent.keyDown(field, { key: "Escape" });
+  cleanup();
+  const again = edit("<@c1> hi");
+  type(again, "@candan hi there");
+  await submit(again);
+  expect(editMessage).toHaveBeenCalledWith("m", "@candan hi there");
+});
+
+it("should not change a stored mention when only the text elsewhere is edited", async () => {
+  const field = edit("<@c1>dan hi");
+  type(field, "@candan hi!");
+  await submit(field);
+  expect(editMessage).toHaveBeenCalledWith("m", "<@c1>dan hi!");
 });
