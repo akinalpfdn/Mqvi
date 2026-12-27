@@ -47,24 +47,6 @@ final class CameraVisibilityTests: XCTestCase {
         XCTAssertEqual(camera.events, ["mute", "unmute"])
     }
 
-    func testShouldCallTheCameraPausedOnlyWhileItWillComeBack() async {
-        update(foreground: true)
-        XCTAssertFalse(visibility.isPaused)
-        update()
-        XCTAssertFalse(camera.isMuted)
-        await visibility.settled()
-        XCTAssertTrue(visibility.isPaused)
-        update(foreground: true)
-        await visibility.settled()
-        XCTAssertFalse(visibility.isPaused)
-        update()
-        await visibility.settled()
-        camera.fail = true
-        update(foreground: true)
-        await visibility.settled()
-        XCTAssertFalse(visibility.isPaused, "a camera that could not resume does not come back by itself")
-    }
-
     func testLatePictureStartWhilePauseInFlightAndLockDuringResume() async {
         camera.beforeChange = { self.update(picture: true) }
         update()
@@ -153,5 +135,34 @@ final class CameraVisibilityTests: XCTestCase {
         update(foreground: true)
         await visibility.settled()
         XCTAssertEqual(camera.events, ["mute", "stop"])
+    }
+
+    func testReportsACameraThatCouldNotComeBack() async {
+        var lost = 0
+        visibility.onLost = { lost += 1 }
+        update()
+        await visibility.settled()
+        XCTAssertEqual(lost, 0)
+        camera.fail = true
+        update(foreground: true)
+        await visibility.settled()
+        XCTAssertEqual(lost, 1)
+        XCTAssertEqual(camera.events, ["mute", "unmute", "stop"])
+    }
+
+    func testLeavesTheDecisionToAChangeTheUserIsMaking() async {
+        var lost = 0
+        visibility.onLost = { lost += 1 }
+        update()
+        await visibility.settled()
+        camera.fail = true
+        var change: Task<Void, Never>?
+        camera.beforeChange = { change = Task { await self.visibility.beginManualChange() } }
+        update(foreground: true)
+        await visibility.settled()
+        await change?.value
+        XCTAssertEqual(camera.events, ["mute", "unmute", "stop"])
+        XCTAssertEqual(lost, 0)
+        visibility.endManualChange()
     }
 }

@@ -69,7 +69,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             switch event {
             case .failed:
                 self?.notifyListeners("nativeCameraEffect", data: ["kind": "failed"])
-                Task { await self?.cameras.effectFailed() }
+                Task { await self?.cameras.turnOff() }
             case let .slow(averageMs):
                 self?.notifyListeners("nativeCameraEffect", data: ["kind": "slow", "averageMs": averageMs])
             }
@@ -891,7 +891,6 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
         updatePicture()
         updateShareVisibility()
-        if foreground { cameras.returned() }
     }
 
     @MainActor private func updateShareVisibility() {

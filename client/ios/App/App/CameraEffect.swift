@@ -158,28 +158,3 @@ extension LocalVideoTrack {
         return track
     }
 }
-
-extension PreviewCapture where Track == VideoTrack {
-    /// Draws into the background picker's own layer.
-    static func camera(failed: @escaping () -> Void) -> PreviewCapture {
-        PreviewCapture(
-            start: { front in
-                guard UIApplication.shared.applicationState == .active,
-                      await AVCaptureDevice.requestAccess(for: .video) else { throw CameraUnavailable() }
-                let track = await LocalVideoTrack.createEffectCamera(position: front ? .front : .back)
-                do {
-                    try await track.start()
-                } catch {
-                    try? await track.stop()
-                    throw error
-                }
-                return track
-            },
-            stop: { try? await ($0 as? LocalVideoTrack)?.stop() },
-            show: { NativeShareVideo.preview.setTrack($0, for: "preview") },
-            failed: failed
-        )
-    }
-}
-
-private struct CameraUnavailable: Error {}

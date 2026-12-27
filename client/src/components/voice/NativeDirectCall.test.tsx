@@ -265,7 +265,7 @@ it("keeps the camera off when the app cannot take the background", async () => {
   useCameraEffectStore.setState({ effect: "blur" });
   await openCamera();
   await waitFor(() => expect(toast).toHaveBeenCalled());
-  expect(h.camera).not.toHaveBeenCalled();
+  expect(h.camera).not.toHaveBeenCalledWith(expect.objectContaining({ enabled: true }));
   h.effect.mockResolvedValue({ needsImages: false });
 });
 
@@ -288,10 +288,9 @@ it("turns a camera off that was still starting when its background was refused",
   await waitFor(() => expect(h.camera).toHaveBeenCalledOnce());
   h.effect.mockRejectedValueOnce(new Error("no room on the phone"));
   act(() => useCameraEffectStore.getState().setEffect("blur"));
-  await waitFor(() => expect(useToastStore.getState().addToast).toHaveBeenCalled());
-  expect(h.camera).toHaveBeenCalledOnce();
-  await act(async () => started());
+  // Not after the start: the app puts the two in order itself.
   await waitFor(() => expect(h.camera).toHaveBeenLastCalledWith({ generation: 2, enabled: false, flip: false }));
+  await act(async () => started());
 });
 
 it("says why the app turned the camera off", async () => {
@@ -301,4 +300,16 @@ it("says why the app turned the camera off", async () => {
   expect(toast).toHaveBeenCalledWith("error", expect.stringContaining("your camera stays off"));
   act(() => h.effectEvent({ kind: "slow", averageMs: 80 }));
   expect(toast).toHaveBeenCalledWith("warning", expect.any(String), expect.any(Number));
+});
+
+it("does not turn the camera on after all when the background it waited for was refused", async () => {
+  vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+  let refuse!: (error: Error) => void;
+  useCameraEffectStore.setState({ effect: "blur" });
+  h.effect.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+  await openCamera();
+  await waitFor(() => expect(h.effect).toHaveBeenCalled());
+  await act(async () => refuse(new Error("no room on the phone")));
+  await waitFor(() => expect(h.camera).toHaveBeenLastCalledWith({ generation: 2, enabled: false, flip: false }));
+  expect(h.camera).not.toHaveBeenCalledWith(expect.objectContaining({ enabled: true }));
 });

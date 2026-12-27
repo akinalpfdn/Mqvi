@@ -150,6 +150,7 @@ describe("camera publication in a JS room", () => {
     capture.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
     render(view());
     fireEvent.click(await button());
+    await waitFor(() => expect(capture).toHaveBeenCalledOnce());
     await act(async () => {
       useVoiceStore.setState({ voiceTarget: { kind: "channel", channelId: "other", serverId: "s" } });
       resolve(stream);

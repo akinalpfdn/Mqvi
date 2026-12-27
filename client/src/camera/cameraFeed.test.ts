@@ -232,6 +232,79 @@ describe("CameraFeed", () => {
     feed.stop();
   });
 
+  it("should not lose the camera over an effect that was given up while it downloaded", async () => {
+    let fail!: (error: Error) => void;
+    const feed = (await open().opening)!;
+    const { options } = open();
+    download.mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+    useCameraEffectStore.getState().setEffect("seaside");
+    await settle();
+    useCameraEffectStore.getState().setEffect("none");
+    fail(new Error("offline"));
+    await settle();
+    expect(raw.stop).not.toHaveBeenCalled();
+    expect(options.onEffectFailed).not.toHaveBeenCalled();
+    feed.stop();
+  });
+
+  it("should follow the next choice at once instead of waiting for a slow download", async () => {
+    const { feed, options } = await openWith("blur");
+    download.mockImplementation(() => new Promise(() => {}));
+    useCameraEffectStore.getState().setEffect("mountains");
+    await settle();
+    useCameraEffectStore.getState().setEffect("none");
+    await vi.waitFor(() => expect(pkg.stopProcessor).toHaveBeenCalledOnce());
+    expect(pkg.switchTo).not.toHaveBeenCalled();
+    expect(options.onEffectFailed).not.toHaveBeenCalled();
+    feed.stop();
+  });
+
+  it("should open without waiting for an effect given up before the camera started", async () => {
+    download.mockImplementation(() => new Promise(() => {}));
+    useCameraEffectStore.getState().setEffect("mountains");
+    const { opening } = open();
+    await settle();
+    useCameraEffectStore.getState().setEffect("none");
+    const feed = await opening;
+    expect(feed).not.toBeNull();
+    expect(pkg.setProcessor).not.toHaveBeenCalled();
+    feed!.stop();
+  });
+
+  it("should not wait for a download when the camera is turned off meanwhile", async () => {
+    download.mockImplementation(() => new Promise(() => {}));
+    useCameraEffectStore.getState().setEffect("library");
+    const { opening, abort } = open();
+    await settle();
+    abort.abort();
+    await expect(opening).resolves.toBeNull();
+    expect(capture).not.toHaveBeenCalled();
+  });
+
+  it("should take an effect off that failed to start after it was given up", async () => {
+    const attempt = open();
+    const feed = (await attempt.opening)!;
+    let fail!: (error: Error) => void;
+    pkg.setProcessor.mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+    useCameraEffectStore.getState().setEffect("blur");
+    await vi.waitFor(() => expect(pkg.setProcessor).toHaveBeenCalled());
+    useCameraEffectStore.getState().setEffect("none");
+    fail(new Error("no graphics memory"));
+    await vi.waitFor(() => expect(pkg.stopProcessor).toHaveBeenCalledOnce());
+    expect(attempt.options.onEffectFailed).not.toHaveBeenCalled();
+    expect(raw.stop).not.toHaveBeenCalled();
+    feed.stop();
+  });
+
+  it("should still turn the camera off when the effect that failed is the chosen one", async () => {
+    const attempt = open();
+    const feed = (await attempt.opening)!;
+    pkg.setProcessor.mockRejectedValue(new Error("no graphics memory"));
+    useCameraEffectStore.getState().setEffect("blur");
+    await vi.waitFor(() => expect(attempt.options.onEffectFailed).toHaveBeenCalledOnce());
+    feed.stop();
+  });
+
   it("should report a frozen picture", async () => {
     const { feed, options } = await openWith("blur");
     await vi.advanceTimersByTimeAsync(8_000);

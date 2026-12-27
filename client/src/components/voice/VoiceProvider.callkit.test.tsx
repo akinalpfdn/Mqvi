@@ -26,6 +26,7 @@ vi.mock("../../utils/nativePlugins", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/nativePlugins")>()),
   NativeVoice: {
     addListener: vi.fn(async () => ({ remove: vi.fn() })),
+    setCameraEffect: vi.fn(async () => ({ needsImages: false })),
     getCameraState: vi.fn(async () => ({})),
   },
   usesNativeVoice: () => true,

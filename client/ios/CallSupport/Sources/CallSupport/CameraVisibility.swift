@@ -18,6 +18,8 @@ final class CameraVisibility {
     private var manual = false
     private var job: Task<Void, Never>?
     private var revision = 0
+    /// A camera could not be paused or brought back. Its capture is stopped, so it must go off.
+    var onLost: (() -> Void)?
 
     func update(_ camera: CameraPublication?, permitted: Bool, foreground: Bool, picture: Bool, unlocked: Bool) {
         if current !== camera { revoked = false }
@@ -42,7 +44,11 @@ final class CameraVisibility {
                 } catch {
                     // Never leave capture running after a failed visibility transition.
                     await target.stopCapture()
-                    if revision == self.revision, self.current === target { self.paused = nil }
+                    if revision == self.revision, self.current === target {
+                        self.paused = nil
+                        // A change the user is making right now decides instead.
+                        if !self.manual { self.onLost?() }
+                    }
                     return
                 }
                 guard revision == self.revision, self.current === target else {
@@ -83,9 +89,6 @@ final class CameraVisibility {
         current = nil
         paused = nil
     }
-
-    /// The camera is off only until the app can be seen again.
-    var isPaused: Bool { paused != nil }
 
     func settled() async { await job?.value }
 }

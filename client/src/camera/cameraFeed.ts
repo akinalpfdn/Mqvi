@@ -1,5 +1,6 @@
 import { LocalVideoTrack } from "livekit-client";
 import { useCameraEffectStore } from "../stores/cameraEffectStore";
+import { chosenEffect, whileChosen } from "./cameraChoice";
 import type { CameraEffect } from "./cameraEffects";
 import { CameraEffectError, CameraEffectSession, prepareCameraEffect } from "./effectSession";
 
@@ -17,7 +18,14 @@ export type CameraFeedOptions = {
   onEffectSlow: (averageMs: number) => void;
 };
 
-const chosenEffect = () => useCameraEffectStore.getState().effect;
+/** The chosen effect once it can start. Preparing changes nothing yet, so a choice given up meanwhile costs nothing. */
+async function preparedChoice(signal: AbortSignal): Promise<CameraEffect> {
+  for (;;) {
+    const effect = chosenEffect();
+    if (effect === "none" || signal.aborted) return effect;
+    if (await whileChosen(effect, prepareCameraEffect(effect), signal)) return effect;
+  }
+}
 
 /**
  * An open camera that always wears the chosen effect, for a room or for the preview. It is handed
@@ -29,11 +37,12 @@ export class CameraFeed {
   private readonly options: CameraFeedOptions;
   private readonly unsubscribe: () => void;
   private effect: CameraEffect = "none";
-  private session: { running: CameraEffectSession; abort: AbortController } | null = null;
-  private starting: AbortController | null = null;
+  private session: CameraEffectSession | null = null;
+  /** Ends the effect that starts or runs. */
+  private effectAbort: AbortController | null = null;
+  private readonly ended = new AbortController();
   private matching = false;
   private opened = false;
-  private stopped = false;
 
   private constructor(raw: MediaStreamTrack, constraints: MediaTrackConstraints, options: CameraFeedOptions) {
     this.raw = raw;
@@ -48,11 +57,8 @@ export class CameraFeed {
   /** Null when the camera is not wanted any more. Throws CameraEffectError when only the effect failed. */
   static async open(options: CameraFeedOptions): Promise<CameraFeed | null> {
     const wanted = () => !options.signal.aborted && options.isWanted();
-    const effect = chosenEffect();
-    if (effect !== "none") {
-      await prepareCameraEffect(effect);
-      if (!wanted()) return null;
-    }
+    await preparedChoice(options.signal);
+    if (!wanted()) return null;
     const constraints: MediaTrackConstraints = {
       width: { ideal: 1280, max: 1280 },
       height: { ideal: 720, max: 720 },
@@ -87,18 +93,17 @@ export class CameraFeed {
       feed.stop();
       return null;
     }
-    if (feed.stopped) throw new Error("the camera ended while it was opening");
+    if (feed.ended.signal.aborted) throw new Error("the camera ended while it was opening");
     feed.opened = true;
     return feed;
   }
 
   stop() {
-    if (this.stopped) return;
-    this.stopped = true;
+    if (this.ended.signal.aborted) return;
+    this.ended.abort();
     this.unsubscribe();
     this.raw.removeEventListener("ended", this.handleEnded);
-    this.starting?.abort();
-    this.session?.abort.abort();
+    this.effectAbort?.abort();
     this.track.stop();
   }
 
@@ -109,18 +114,25 @@ export class CameraFeed {
 
   private followChoice() {
     this.matchChoice().catch((error: unknown) => {
-      if (this.stopped) return;
+      if (this.ended.signal.aborted) return;
       this.options.onEffectFailed(error instanceof CameraEffectError ? error : new CameraEffectError("failed", error));
     });
   }
 
-  /** One change at a time; the loop reads the choice again, so the last one always wins. */
+  /** One change at a time. The loop reads the choice again, so the last one always wins. */
   private async matchChoice() {
     if (this.matching) return;
     this.matching = true;
     try {
-      for (let effect = chosenEffect(); !this.stopped && effect !== this.effect; effect = chosenEffect()) {
-        await this.apply(effect);
+      while (chosenEffect() !== this.effect) {
+        const effect = await preparedChoice(this.ended.signal);
+        if (this.ended.signal.aborted) return;
+        try {
+          await this.apply(effect);
+        } catch (error) {
+          // How far it got is not known. Taking it off is the only choice that is still safe.
+          if (this.ended.signal.aborted || chosenEffect() !== "none") throw error;
+        }
         this.effect = effect;
       }
     } finally {
@@ -129,20 +141,18 @@ export class CameraFeed {
   }
 
   private async apply(effect: CameraEffect) {
+    if (effect === this.effect) return;
     if (effect === "none") {
-      this.session?.abort.abort();
+      this.effectAbort?.abort();
       this.session = null;
       await this.track.stopProcessor();
       return;
     }
-    if (this.session) {
-      await this.session.running.switchTo(effect);
-      return;
-    }
+    if (this.session) return this.session.switchTo(effect);
     const abort = new AbortController();
-    this.starting = abort;
+    this.effectAbort = abort;
     try {
-      const running = await CameraEffectSession.start({
+      this.session = await CameraEffectSession.start({
         track: this.track,
         raw: this.raw,
         effect,
@@ -150,12 +160,9 @@ export class CameraFeed {
         onFailed: (error) => this.options.onEffectFailed(error),
         onSlow: (averageMs) => this.options.onEffectSlow(averageMs),
       });
-      this.session = { running, abort };
     } catch (error) {
       abort.abort();
       throw error;
-    } finally {
-      this.starting = null;
     }
   }
 }
