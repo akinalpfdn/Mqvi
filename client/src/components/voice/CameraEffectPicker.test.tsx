@@ -7,10 +7,12 @@ import CameraEffectPicker from "./CameraEffectPicker";
 import CameraEffectPreview from "./CameraEffectPreview";
 import CameraControl from "./controls/CameraControl";
 
-const { feed, state } = vi.hoisted(() => ({
+const { feed, state, reportMedia } = vi.hoisted(() => ({
+  reportMedia: vi.fn(),
   feed: { open: vi.fn(), stop: vi.fn(), track: { attach: vi.fn(), detach: vi.fn() } },
   state: { blocker: null as "gpu" | null, cameraTrack: undefined as unknown },
 }));
+vi.mock("../../errorReporting", () => ({ reportMedia }));
 vi.mock("../../camera/cameraFeed", () => ({ CameraFeed: { open: feed.open } }));
 vi.mock("../../camera/effectSupport", () => ({ cameraEffectBlocker: () => state.blocker }));
 vi.mock("@livekit/components-react", () => ({
@@ -67,6 +69,7 @@ it("should explain a failed preview and start over on request or on another choi
   feed.open.mockRejectedValue(new CameraEffectError("failed"));
   render(<CameraEffectPicker preview={<CameraEffectPreview />} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("your camera stays off");
+  expect(reportMedia).toHaveBeenCalledWith("video.effect.failed", { scope: undefined });
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(feed.open).toHaveBeenCalledTimes(2));
   await screen.findByRole("alert");

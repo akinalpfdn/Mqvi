@@ -608,8 +608,8 @@ func initFrontendFS() (fs.FS, bool) {
 	return frontendFS, hasFrontend
 }
 
-// cameraEffectPrefix holds the camera background runtime, in a folder named after its version
-// (client/vite.config.ts). It is megabytes and never changes under one name.
+// cameraEffectPrefix holds the camera background runtime, in a folder named after its
+// contents (client/vite.config.ts). It is megabytes and never changes under one name.
 const cameraEffectPrefix = "camera-effects/"
 
 // serveFrontendFile answers a path the client build has a file for and reports whether it did.

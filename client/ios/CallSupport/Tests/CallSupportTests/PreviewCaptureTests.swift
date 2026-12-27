@@ -39,7 +39,7 @@ final class PreviewCaptureTests: XCTestCase {
         waits = true
         let opening = Task { try await preview.open(published: nil, front: true) }
         await settle()
-        preview.follow(published: nil)
+        preview.follow(published: nil, returns: false)
         await settle()
         gate?.resume()
         try await opening.value
@@ -70,7 +70,7 @@ final class PreviewCaptureTests: XCTestCase {
 
     func testShouldCaptureItselfWhenThePublishedCameraGoesOff() async throws {
         try await preview.open(published: "room", front: true)
-        preview.follow(published: nil)
+        preview.follow(published: nil, returns: false)
         await settle()
         XCTAssertEqual(shown, "own1")
         XCTAssertEqual(failures, 0)
@@ -79,7 +79,7 @@ final class PreviewCaptureTests: XCTestCase {
     func testShouldSaySoWhenThePictureCannotBeBroughtBack() async throws {
         try await preview.open(published: "room", front: true)
         refuses = true
-        preview.follow(published: nil)
+        preview.follow(published: nil, returns: false)
         await settle()
         XCTAssertEqual(failures, 1)
     }
@@ -87,11 +87,32 @@ final class PreviewCaptureTests: XCTestCase {
     func testShouldNotCallAClosedPreviewAFailure() async throws {
         try await preview.open(published: "room", front: true)
         waits = true
-        preview.follow(published: nil)
+        preview.follow(published: nil, returns: false)
         await settle()
         preview.close()
         gate?.resume()
         await settle()
         XCTAssertEqual(failures, 0)
+    }
+
+    /// Leaving the app pauses the room's camera; nothing could be captured then.
+    func testShouldWaitForACameraTheRoomOnlyPaused() async throws {
+        try await preview.open(published: "room", front: true)
+        preview.follow(published: nil, returns: true)
+        await settle()
+        XCTAssertEqual(started, 0)
+        XCTAssertNil(shown)
+        preview.follow(published: "room", returns: false)
+        XCTAssertEqual(shown, "room")
+        XCTAssertEqual(failures, 0)
+    }
+
+    func testShouldCaptureItselfWhenThePausedCameraDoesNotComeBack() async throws {
+        try await preview.open(published: "room", front: true)
+        preview.follow(published: nil, returns: true)
+        preview.follow(published: nil, returns: false)
+        await settle()
+        XCTAssertEqual(started, 1)
+        XCTAssertEqual(shown, "own1")
     }
 }

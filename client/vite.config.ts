@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,16 +60,18 @@ function publicPagesPlugin(): Plugin {
 }
 
 // The runtime and model behind camera backgrounds, served by our own build instead of the package's
-// default CDNs. The runtime loads its second file by name, so these keep theirs; the version in the
-// folder is what lets the server mark them immutable (server/main.go).
+// default CDNs. The runtime loads its second file by name, so these keep theirs; the folder, named
+// after what is in it, is what lets the server mark them immutable (server/main.go).
 const visionDir = fileURLToPath(new URL("./node_modules/@mediapipe/tasks-vision/", import.meta.url));
 const visionVersion = (JSON.parse(readFileSync(join(visionDir, "package.json"), "utf8")) as { version: string }).version;
-const cameraEffectDir = `camera-effects/${visionVersion}`;
 const cameraEffectFiles = [
   join(visionDir, "wasm/vision_wasm_internal.js"),
   join(visionDir, "wasm/vision_wasm_internal.wasm"),
   fileURLToPath(new URL("./src/camera/selfie_segmenter.tflite", import.meta.url)),
 ];
+const cameraEffectHash = createHash("sha256");
+for (const file of cameraEffectFiles) cameraEffectHash.update(readFileSync(file));
+const cameraEffectDir = `camera-effects/${visionVersion}-${cameraEffectHash.digest("hex").slice(0, 8)}`;
 function cameraEffectPlugin(): Plugin {
   const types: Record<string, string> = { ".js": "text/javascript", ".wasm": "application/wasm" };
   return {

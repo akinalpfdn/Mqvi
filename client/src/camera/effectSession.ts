@@ -4,12 +4,15 @@ import type { ActiveCameraEffect } from "./cameraEffects";
 import { effectAssetBase, loadEffectImage, loadEffectRuntime, MODEL_FILE } from "./effectAssets";
 import { EffectLoadMeter } from "./effectLoadMeter";
 import { cameraEffectBlocker, type EffectBlocker } from "./effectSupport";
+import { createGuardedProcessor } from "./guardedProcessor";
 
 const START_TIMEOUT_MS = 30_000;
 const FIRST_FRAME_TIMEOUT_MS = 10_000;
 const FRAME_CHECK_MS = 2_000;
 /** Counted in checks, not time: a sleeping computer runs none. */
 const SILENT_CHECKS = 5;
+/** The same patience as the phones have with a model that keeps failing. */
+const REFUSED_MS = 3_000;
 
 /** The effect cannot run or stopped running. The camera must not go on without it. */
 export class CameraEffectError extends Error {
@@ -26,7 +29,7 @@ export async function prepareCameraEffect(effect: ActiveCameraEffect) {
   if (blocker) throw new CameraEffectError(blocker);
   try {
     const [library, image] = await Promise.all([loadEffectRuntime(), loadEffectImage(effect)]);
-    return { library, mode: modeFor(image) };
+    return { library, image };
   } catch (error) {
     throw new CameraEffectError("failed", error);
   }
@@ -84,25 +87,31 @@ export class CameraEffectSession {
   }
 
   /**
-   * Resolves once a processed frame has come out. The package lets the very first frame through
-   * untouched, so a track published any earlier would show the room.
+   * Resolves once a processed frame has come out, so that nothing is published before it.
    */
   static async start({ track, raw, effect, signal, onFailed, onSlow }: EffectSessionOptions) {
-    const { library, mode } = await prepareCameraEffect(effect);
+    const { library, image } = await prepareCameraEffect(effect);
     const meter = new EffectLoadMeter(performance.now(), onSlow);
     let frames = 0;
     let firstFrame = () => {};
     const first = new Promise<void>((resolve) => { firstFrame = resolve; });
     const base = effectAssetBase();
-    const processor = library.BackgroundProcessor({
-      ...mode,
+    let refusedSince: number | null = null;
+    let refuse = () => {};
+    const processor = createGuardedProcessor(library, {
+      background: image ? { imagePath: image } : { blurRadius: BLUR_RADIUS },
       assetPaths: { tasksVisionFileSet: base, modelAssetPath: `${base}/${MODEL_FILE}` },
-      onFrameProcessed: ({ filterTimeMs }) => {
+      onFrame: (durationMs) => {
         if (signal.aborted) return;
+        refusedSince = null;
         frames++;
         firstFrame();
-        // filterTimeMs already contains the segmentation; processingTimeMs counts it twice.
-        meter.frame(filterTimeMs, performance.now(), deliveredFrames(raw));
+        meter.frame(durationMs, performance.now(), deliveredFrames(raw));
+      },
+      onRefused: () => {
+        const now = performance.now();
+        refusedSince ??= now;
+        if (now - refusedSince >= REFUSED_MS) refuse();
       },
     });
     const attached = starting.then(() => {
@@ -125,11 +134,14 @@ export class CameraEffectSession {
 
     let seen = frames;
     let silent = 0;
+    let failed = false;
     const fail = (reason: string) => {
-      if (signal.aborted) return;
+      if (signal.aborted || failed) return;
+      failed = true;
       clearInterval(watch);
       onFailed(new CameraEffectError("failed", reason));
     };
+    refuse = () => fail("no person mask");
     // A failed pipeline does not end the track: viewers would be left with a frozen picture.
     const watch = setInterval(() => {
       silent = frames !== seen || raw.muted ? 0 : silent + 1;
@@ -144,8 +156,8 @@ export class CameraEffectSession {
 
   /** Changes the running effect. A new processor would put the bare camera on the wire in between. */
   async switchTo(effect: ActiveCameraEffect) {
-    const { mode } = await prepareCameraEffect(effect);
-    await this.processor.switchTo(mode);
+    const { image } = await prepareCameraEffect(effect);
+    await this.processor.switchTo(modeFor(image));
   }
 }
 

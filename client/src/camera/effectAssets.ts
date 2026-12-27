@@ -36,14 +36,20 @@ export function loadEffectRuntime() {
   return runtime;
 }
 
-/** The package only logs an image it could not load, so it is given one that is already here. */
+/** Downloaded and proved to be an image before the camera starts: the package only logs one it cannot read. */
+async function loadImage(url: string): Promise<string> {
+  const blob = await download(url);
+  (await createImageBitmap(blob)).close();
+  return URL.createObjectURL(blob);
+}
+
 export async function loadEffectImage(effect: ActiveCameraEffect): Promise<string | null> {
   if (effect === "blur") return null;
   const background = CAMERA_BACKGROUNDS.find(({ id }) => id === effect);
   if (!background) throw new Error("unknown camera background");
   let image = images.get(effect);
   if (!image) {
-    image = download(background.image).then((blob) => URL.createObjectURL(blob));
+    image = loadImage(background.image);
     images.set(effect, image);
     image.catch(() => images.delete(effect));
   }

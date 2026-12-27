@@ -141,6 +141,15 @@ final class RoomCameras: NSObject, TrackDelegate {
         try await preview.open(published: ownCamera, front: own?.cameraCapture?.position != .back)
     }
 
+    /// The app is on the screen again. A paused camera that could not come back leaves an open preview
+    /// to start its own.
+    func returned() {
+        Task {
+            await visibility.settled()
+            if let room { refresh(room) }
+        }
+    }
+
     func closePreview() {
         preview.close()
         NativeShareVideo.preview.teardown()
@@ -186,7 +195,7 @@ final class RoomCameras: NSObject, TrackDelegate {
             NativeShareVideo.cameras.setTrack(track, for: id)
         }
         tracks = visible
-        preview.follow(published: ownCamera)
+        preview.follow(published: ownCamera, returns: visibility.isPaused)
         state = ["generation": generation, "localId": localId, "allowed": permitted,
                  "front": publication(local)?.cameraCapture?.position != .back, "ratios": ratios,
                  "cameras": cameras, "muted": muted, "reconnecting": room.connectionState == .reconnecting]

@@ -14,6 +14,8 @@ final class PreviewCapture<Track> {
     private var own: Track?
     private var stopping: Task<Void, Never>?
     private var showsPublished = false
+    /// The room only paused its camera and will bring it back.
+    private var awaitsReturn = false
     private var front = true
 
     init(start: @escaping (Bool) async throws -> Track, stop: @escaping (Track) async -> Void,
@@ -26,6 +28,7 @@ final class PreviewCapture<Track> {
 
     func open(published: Track?, front: Bool) async throws {
         isOpen = true
+        awaitsReturn = false
         self.front = front
         await release()
         let current = revision
@@ -42,6 +45,7 @@ final class PreviewCapture<Track> {
 
     func close() {
         isOpen = false
+        awaitsReturn = false
         drop()
         present(nil, isPublished: false)
     }
@@ -65,12 +69,18 @@ final class PreviewCapture<Track> {
         }
     }
 
-    /// The room's camera went on or off under an open preview.
-    func follow(published: Track?) {
+    /// The room's camera went on or off under an open preview. `returns`: it is only paused, as in an
+    /// app that left the screen, where no capture of its own could start either.
+    func follow(published: Track?, returns: Bool) {
         guard isOpen, own == nil else { return }
-        if let published { return present(published, isPublished: true) }
-        guard showsPublished else { return }
+        if let published {
+            awaitsReturn = false
+            return present(published, isPublished: true)
+        }
+        guard showsPublished || awaitsReturn else { return }
         present(nil, isPublished: false)
+        awaitsReturn = returns
+        if returns { return }
         Task {
             do { try await open(published: nil, front: front) }
             catch where !(error is CancellationError) { failed() }

@@ -8,9 +8,14 @@ export function effectFailureText(reason: CameraEffectError["reason"]): string {
   return i18n.t(`voice:cameraEffectError_${reason}`);
 }
 
-export function reportEffectFailure(error: CameraEffectError, scope: MediaDetails["scope"]) {
+/** For a screen that shows the failure itself. */
+export function recordEffectFailure(error: CameraEffectError, scope: MediaDetails["scope"]) {
   // A device below the minimum is an answer, not a fault to look into.
   if (error.reason === "failed") reportMedia("video.effect.failed", { scope });
+}
+
+export function reportEffectFailure(error: CameraEffectError, scope: MediaDetails["scope"]) {
+  recordEffectFailure(error, scope);
   useToastStore.getState().addToast("error", effectFailureText(error.reason));
 }
 

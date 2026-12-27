@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import i18n from "../i18n";
 import { useCameraEffectStore } from "../stores/cameraEffectStore";
 import { CameraFeed } from "./cameraFeed";
-import { effectFailureText, reportSlowEffect } from "./effectNotices";
+import { effectFailureText, recordEffectFailure, reportSlowEffect } from "./effectNotices";
 import { CameraEffectError } from "./effectSession";
 
 type PreviewState = { status: "loading" | "live" } | { status: "error"; message: string };
@@ -25,6 +25,8 @@ export function useCameraPreview(enabled: boolean, deviceId: string) {
       feed = null;
       if (abort.signal.aborted) return;
       failed = true;
+      // The first place an effect is tried, so also where a broken build shows first.
+      if (error instanceof CameraEffectError) recordEffectFailure(error, undefined);
       const message = error instanceof CameraEffectError
         ? effectFailureText(error.reason) : i18n.t("common:callCameraFailed");
       setState({ status: "error", message });

@@ -4,9 +4,12 @@ import { useCameraEffectStore } from "../stores/cameraEffectStore";
 import { CameraFeed, type CameraFeedOptions } from "./cameraFeed";
 import { CameraEffectError } from "./effectSession";
 
-type FrameStats = { filterTimeMs: number };
+type FakeTransformer = { transform: (frame: unknown, controller: { enqueue: (frame: unknown) => void }) => Promise<void> };
 const pkg = vi.hoisted(() => ({
   options: [] as Record<string, unknown>[],
+  transformer: null as unknown,
+  /** The model finds the person in every frame. */
+  finds: true,
   switchTo: vi.fn(async () => {}),
   destroy: vi.fn(async () => {}),
   setProcessor: vi.fn(async () => {}),
@@ -14,10 +17,30 @@ const pkg = vi.hoisted(() => ({
   blocker: null as "browser" | "gpu" | null,
   canvas: new EventTarget(),
 }));
+// As the package does it: a frame comes out and is reported whether or not the model worked.
 vi.mock("@livekit/track-processors", () => ({
-  BackgroundProcessor: (options: Record<string, unknown>) => {
-    pkg.options.push(options);
-    return { switchTo: pkg.switchTo, transformer: { destroy: pkg.destroy }, canvas: pkg.canvas };
+  BackgroundTransformer: class {
+    options: Record<string, unknown>;
+    gl = {};
+    destroy = pkg.destroy;
+    segmentationResults: unknown;
+    constructor(options: Record<string, unknown>) {
+      this.options = options;
+      pkg.options.push(options);
+      pkg.transformer = this;
+    }
+    async loadAndSetBackground() {}
+    async transform(_: unknown, controller: { enqueue: (frame: unknown) => void }) {
+      if (pkg.finds) this.segmentationResults = {};
+      controller.enqueue({ close() {} });
+      (this.options.onFrameProcessed as (stats: { filterTimeMs: number }) => void)({ filterTimeMs: 5 });
+    }
+  },
+  BackgroundProcessorWrapper: class {
+    transformer: unknown;
+    switchTo = pkg.switchTo;
+    canvas = pkg.canvas;
+    constructor(transformer: unknown) { this.transformer = transformer; }
   },
 }));
 vi.mock("./effectSupport", () => ({ cameraEffectBlocker: () => pkg.blocker }));
@@ -34,7 +57,7 @@ vi.mock("livekit-client", () => ({
 const raw = Object.assign(new EventTarget(), { stop: vi.fn(), muted: false });
 const capture = vi.fn();
 const download = vi.fn();
-const frame = () => (pkg.options.at(-1)!.onFrameProcessed as (stats: FrameStats) => void)({ filterTimeMs: 5 });
+const frame = () => void (pkg.transformer as FakeTransformer).transform({}, { enqueue: () => {} });
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 function open(overrides: Partial<CameraFeedOptions> = {}) {
@@ -55,6 +78,8 @@ async function openWith(effect: "blur" | "office") {
   const attempt = open();
   await vi.waitFor(() => expect(pkg.setProcessor).toHaveBeenCalled());
   await settle();
+  await (pkg.transformer as { loadAndSetBackground: (path: unknown) => Promise<void> })
+    .loadAndSetBackground(pkg.options.at(-1)!.imagePath);
   frame();
   return { ...attempt, feed: (await attempt.opening)! };
 }
@@ -64,12 +89,14 @@ beforeEach(() => {
   vi.clearAllMocks();
   pkg.options.length = 0;
   pkg.blocker = null;
+  pkg.finds = true;
   pkg.setProcessor.mockImplementation(async () => {});
   raw.muted = false;
   capture.mockResolvedValue({ getVideoTracks: () => [raw] });
   download.mockImplementation(async () => new Response("file", { headers: { "content-type": "application/wasm" } }));
   vi.stubGlobal("fetch", download);
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: capture } });
+  vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ close() {} })));
   URL.createObjectURL = vi.fn(() => "blob:background");
   useCameraEffectStore.getState().setEffect("none");
 });
@@ -96,7 +123,7 @@ describe("CameraFeed", () => {
     const feed = await opening;
     expect(feed).toBeInstanceOf(CameraFeed);
     // The package's own default leaves the room readable.
-    expect(pkg.options[0]).toMatchObject({ mode: "background-blur", blurRadius: 40 });
+    expect(pkg.options[0]).toMatchObject({ blurRadius: 40 });
     feed!.stop();
   });
 
@@ -179,6 +206,29 @@ describe("CameraFeed", () => {
     useCameraEffectStore.getState().setEffect("office");
     useCameraEffectStore.getState().setEffect("none");
     await vi.waitFor(() => expect(pkg.stopProcessor).toHaveBeenCalledOnce());
+    feed.stop();
+  });
+
+  it("should not touch the camera when the picture for behind the user cannot be read", async () => {
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => { throw new DOMException("not an image"); }));
+    useCameraEffectStore.getState().setEffect("library");
+    await expect(open().opening).rejects.toMatchObject({ reason: "failed" });
+    expect(capture).not.toHaveBeenCalled();
+  });
+
+  it("should give up on a model that keeps failing, but forgive a short failure", async () => {
+    const { feed, options } = await openWith("blur");
+    const fail = async (ms: number) => {
+      pkg.finds = false;
+      for (let at = 0; at < ms; at += 100) { frame(); await vi.advanceTimersByTimeAsync(100); }
+    };
+    await fail(2_000);
+    pkg.finds = true;
+    frame();
+    await fail(2_000);
+    expect(options.onEffectFailed).not.toHaveBeenCalled();
+    await fail(1_200);
+    expect(options.onEffectFailed).toHaveBeenCalledOnce();
     feed.stop();
   });
 

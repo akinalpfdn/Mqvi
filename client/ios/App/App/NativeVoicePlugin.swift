@@ -891,6 +891,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
         updatePicture()
         updateShareVisibility()
+        if foreground { cameras.returned() }
     }
 
     @MainActor private func updateShareVisibility() {

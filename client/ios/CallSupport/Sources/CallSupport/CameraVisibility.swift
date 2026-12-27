@@ -84,5 +84,8 @@ final class CameraVisibility {
         paused = nil
     }
 
+    /// The camera is off only until the app can be seen again.
+    var isPaused: Bool { paused != nil }
+
     func settled() async { await job?.value }
 }

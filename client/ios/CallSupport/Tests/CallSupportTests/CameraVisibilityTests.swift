@@ -47,6 +47,24 @@ final class CameraVisibilityTests: XCTestCase {
         XCTAssertEqual(camera.events, ["mute", "unmute"])
     }
 
+    func testShouldCallTheCameraPausedOnlyWhileItWillComeBack() async {
+        update(foreground: true)
+        XCTAssertFalse(visibility.isPaused)
+        update()
+        XCTAssertFalse(camera.isMuted)
+        await visibility.settled()
+        XCTAssertTrue(visibility.isPaused)
+        update(foreground: true)
+        await visibility.settled()
+        XCTAssertFalse(visibility.isPaused)
+        update()
+        await visibility.settled()
+        camera.fail = true
+        update(foreground: true)
+        await visibility.settled()
+        XCTAssertFalse(visibility.isPaused, "a camera that could not resume does not come back by itself")
+    }
+
     func testLatePictureStartWhilePauseInFlightAndLockDuringResume() async {
         camera.beforeChange = { self.update(picture: true) }
         update()
