@@ -18,6 +18,13 @@ const IDLE_INTERVAL_MS = 250;
 const WAKE_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "scroll", "resize", "orientationchange", "load"];
 
 export type Rect = { x: number; y: number; width: number; height: number } | null;
+/** What native cuts out of the video: a rectangle, or with a radius the round control in it. */
+export type Hole = NonNullable<Rect> & { radius?: number };
+/**
+ * A round control that stands on a video and moves with it. It is measured with the video, every frame:
+ * found by the slower hit tests, its hole would trail behind a dragged one.
+ */
+const CONTROL_CLASS = "over-video";
 
 function rectOf(element: HTMLElement | null): Rect {
   if (!element) return null;
@@ -125,7 +132,8 @@ export function coverings(
         const x = columns === 1 ? left : left + ((right - left) * i) / (columns - 1);
         const y = rows === 1 ? top : top + ((bottom - top) * j) / (rows - 1);
         const hit = document.elementFromPoint(x, y);
-        if (!hit || boxes.some((box) => box !== null && (box === hit || box.contains(hit)))) continue;
+        if (!hit || hit.closest(`.${CONTROL_CLASS}`)) continue;
+        if (boxes.some((box) => box !== null && (box === hit || box.contains(hit)))) continue;
         // A box's ancestor (its panel) is drawn under the box, never over it: cutting it out
         // removed the whole video (measured on Android, 2026-12-08).
         if (boxes.some((box) => box !== null && hit.contains(box))) continue;
@@ -161,8 +169,7 @@ function sameRects(a: readonly Rect[], b: readonly Rect[]): boolean {
 
 // Even-odd native masks fill overlapping holes back in. Subtract existing
 // holes instead of merging a thin border and a label into a large blank box.
-type Hole = NonNullable<Rect>;
-function subtractHole(r: Hole, cut: Hole): Hole[] {
+function subtractHole(r: NonNullable<Rect>, cut: NonNullable<Rect>): NonNullable<Rect>[] {
   if (!overlaps(r, cut)) return [r];
   const top = Math.max(r.y, cut.y);
   const bottom = Math.min(r.y + r.height, cut.y + cut.height);
@@ -177,10 +184,10 @@ function subtractHole(r: Hole, cut: Hole): Hole[] {
 
 // The label and outline must pass pointer events through to the drop target.
 // Track them directly at frame speed, independently of the slower hit tests.
-function withDragFeedback(base: Hole[], clip: Rect, rects: Rect[], label: HTMLElement | undefined) {
+function withDragFeedback(base: Hole[], clip: Rect, rects: Rect[], label: HTMLElement | undefined): Hole[] {
   if (!label || !clip) return base;
   const holes = [...base];
-  const add = (r: Hole) => {
+  const add = (r: NonNullable<Rect>) => {
     if (!overlaps(clip, r) || !rects.some((box) => box && overlaps(box, r))) return;
     let parts = [r];
     for (const hole of holes) parts = parts.flatMap((part) => subtractHole(part, hole));
@@ -201,6 +208,26 @@ function withDragFeedback(base: Hole[], clip: Rect, rects: Rect[], label: HTMLEl
   return holes;
 }
 
+/** The controls that can be seen: one under another video or a sheet must not be cut through to. */
+function withControls(base: Hole[], clip: Rect, rects: Rect[], controls: HTMLCollectionOf<Element>): Hole[] {
+  if (!clip || !controls.length) return base;
+  const holes = [...base];
+  for (const control of controls) {
+    const r = control instanceof HTMLElement ? rectOf(control) : null;
+    if (!r || !overlaps(clip, r) || !rects.some((box) => box && overlaps(box, r))) continue;
+    const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!top || !control.contains(top)) continue;
+    const covering = holes.filter((hole) => overlaps(hole, r));
+    if (covering.length === 0) holes.push({ ...r, radius: Math.min(r.width, r.height) / 2 });
+    else {
+      let parts = [r];
+      for (const hole of covering) parts = parts.flatMap((part) => subtractHole(part, hole));
+      holes.push(...parts);
+    }
+  }
+  return holes;
+}
+
 /** Geometry filter before a grid of hit tests. Ignore the feeds and their ancestors;
  * other elements may cover them, including portals and children of pass-through containers.
  * Only evaluated after invalidation, never on every idle tick.
@@ -212,7 +239,7 @@ function overlayCandidates(
   const candidates: Element[] = [];
   const visited = new Set<Element>();
   const visit = (element: Element) => {
-    if (visited.has(element) || boxes.some((box) => box?.contains(element))) return;
+    if (visited.has(element) || element.classList.contains(CONTROL_CLASS) || boxes.some((box) => box?.contains(element))) return;
     visited.add(element);
     const style = getComputedStyle(element);
     if (style.display === "none") return;
@@ -241,7 +268,7 @@ export type OverlayLayout = {
   clip: Rect;
   /** Every box, by key; null when it has no size on screen. */
   rects: Record<string, Rect>;
-  holes: NonNullable<Rect>[];
+  holes: Hole[];
 };
 
 /**
@@ -306,7 +333,8 @@ export function useNativeOverlayLayout(options: {
     let wasMovingOverVideo = false;
     const dragLabels = document.getElementsByClassName("media-drag-label");
     let staticHoles: NonNullable<Rect>[] = [];
-    let lastHoles: NonNullable<Rect>[] = [];
+    let lastHoles: Hole[] = [];
+    const controls = document.getElementsByClassName(CONTROL_CLASS);
 
     const publishIfChanged = (now: number) => {
       const clip = visibleClip(clipEl);
@@ -332,7 +360,8 @@ export function useNativeOverlayLayout(options: {
         staticHoles = candidates.size ? coverings(rects, clip, elements) : [];
       }
       const label = dragLabels[0];
-      const holes = withDragFeedback(staticHoles, clip, rects, label instanceof HTMLElement ? label : undefined);
+      const holes = withDragFeedback(withControls(staticHoles, clip, rects, controls), clip, rects,
+        label instanceof HTMLElement ? label : undefined);
       if (!first && !layoutChanged && sameRects(holes, lastHoles)) return;
       first = false;
       lastHoles = holes;

@@ -16,6 +16,7 @@ import VoiceControlBar from "./VoiceControlBar";
 import VoiceActionsProvider from "./VoiceActionsProvider";
 import { DirectCallContext } from "./directCall";
 import { useNativeAudioRouteStore } from "../../stores/nativeAudioRouteStore";
+import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import type { P2PCall } from "../../types";
 
@@ -77,6 +78,18 @@ describe("sharing the screen from the phone app's call bar", () => {
     expect(row.getByRole("button", { name: "Deafen. Audio device: Speaker" })).toBeInTheDocument();
     expect(row.queryByRole("button", { name: "Share Screen" })).toBeNull();
     act(() => useNativeAudioRouteStore.setState(useNativeAudioRouteStore.getInitialState()));
+  });
+
+  // It stands on the user's own video (CameraFlip).
+  it("should leave the camera flip out of the more menu", () => {
+    const controls = { on: true, busy: false, deviceId: "front", devices: [], toggle: vi.fn(), select: vi.fn() };
+    useRoomCameraStore.setState({ controls, native: {
+      generation: 1, localId: "me", front: true, allowed: true, cameras: ["me"], muted: [], reconnecting: false,
+    } });
+    fireEvent.click(renderCallBar(true).getByRole("button", { name: "More options" }));
+    expect(screen.getByRole("button", { name: "Camera background" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Switch camera" })).toBeNull();
+    act(() => useRoomCameraStore.setState({ controls: null, native: null }));
   });
 
   it("should offer the share quality beside it", () => {

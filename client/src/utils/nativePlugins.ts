@@ -297,7 +297,8 @@ export type NativeScreenShareLayout = {
   clip: ScreenRect;
   /** Keyed by user id; null when the box has no size on screen. */
   shares: Record<string, ScreenRect>;
-  holes: NonNullable<ScreenRect>[];
+  /** With a radius, the round control inside the rectangle. */
+  holes: (NonNullable<ScreenRect> & { radius?: number })[];
   cornerRadius: number;
 };
 

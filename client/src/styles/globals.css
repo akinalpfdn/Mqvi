@@ -2924,7 +2924,7 @@ dialog.desktop-update {
 .camera-picker { position:relative; }
 /* The focus frame fills the room. Anchor the selector to the visible feed. */
 .camera-surface { display:contents;border-radius:inherit; }
-.voice-camera-focus > .voice-participant .camera-surface:has(.camera-options) {
+.voice-camera-focus > .voice-participant .camera-surface:has(.camera-options,.camera-flip) {
   display:block;position:relative;max-width:100%;
 }
 .voice-camera-frame .camera-options {
@@ -2935,6 +2935,25 @@ dialog.desktop-update {
 .voice-camera-frame:hover .camera-options, .voice-camera-frame .camera-options:focus-within {
   opacity:1;pointer-events:auto;
 }
+/* The app cuts a round hole for it in the native video (useNativeOverlayLayout), so its edge must be solid
+   and its box must not change size. The left corner: the mute sign has the right one. */
+.camera-flip {
+  position:absolute;left:8px;bottom:8px;z-index:1;width:36px;height:36px;padding:0;
+  display:grid;place-items:center;border:none;border-radius:50%;background:var(--bg-4);color:var(--t0);cursor:pointer;
+}
+.camera-flip::before { content:"";position:absolute;inset:-4px; }
+.camera-flip:focus-visible { outline:2px solid var(--primary);outline-offset:-2px; }
+.camera-flip:disabled svg { opacity:.5; }
+.camera-flip[data-back] svg { rotate:180deg; }
+.share-camera-stage[data-split] .voice-participant:has(.camera-flip) .voice-participant-caption { left:52px;max-width:calc(100% - 116px); }
+/* A crowded wide room can shrink a video below the button. */
+@container (max-height:110px) { .camera-flip { display:none; } }
+@media (prefers-reduced-motion:no-preference) {
+  .camera-flip { animation:camera-flip-in .2s ease-out; }
+  .camera-flip svg { transition:rotate .45s cubic-bezier(.3,1.4,.5,1),scale .15s,opacity .15s; }
+  .camera-flip:active svg { scale:.86; }
+}
+@keyframes camera-flip-in { from { opacity:0; } }
 .camera-picker:focus-within { outline:2px solid var(--primary); }
 .camera-picker select { position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer; }
 .voice-room-grid:not(.crowded):has(.call-camera) { align-content:safe center;align-items:center; }
@@ -3044,7 +3063,7 @@ dialog.desktop-update {
   .media-drag-preview canvas + .media-drag-label { animation:media-label-in .1s .12s backwards; }
 }
 @keyframes media-label-in { from { opacity:0; } }
-[data-media-source] :is(.camera-options,.voice-participant-overlay,.screen-share-panel-overlay) { visibility:hidden; }
+[data-media-source] :is(.camera-options,.camera-flip,.voice-participant-overlay,.screen-share-panel-overlay) { visibility:hidden; }
 [data-media-source]::after {
   content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
   background:color-mix(in srgb,var(--bg-1) 60%,transparent);

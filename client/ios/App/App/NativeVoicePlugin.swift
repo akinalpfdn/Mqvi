@@ -731,7 +731,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         for (userId, value) in call.getObject("shares") ?? [:] {
             if let rect = Self.rect(from: value as? JSObject) { rects[userId] = rect }
         }
-        let holes = (call.getArray("holes") ?? []).compactMap { Self.rect(from: $0 as? JSObject) }
+        let holes = (call.getArray("holes") ?? []).compactMap { value -> NativeShareVideo.Hole? in
+            guard let hole = value as? JSObject, let rect = Self.rect(from: hole) else { return nil }
+            return .init(rect: rect, radius: CGFloat((hole["radius"] as? NSNumber)?.doubleValue ?? 0))
+        }
         let radius = CGFloat(call.getDouble("cornerRadius") ?? 0)
         // Preserve bridge order across a tab's hide and its replacement's first layout.
         DispatchQueue.main.async {

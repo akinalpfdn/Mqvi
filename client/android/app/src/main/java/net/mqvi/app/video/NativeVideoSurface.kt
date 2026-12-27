@@ -31,6 +31,9 @@ class NativeVideoSurface(private val webView: View) {
     /** A rectangle in the page's CSS px. */
     data class PageRect(val x: Float, val y: Float, val width: Float, val height: Float)
 
+    /** A part of the page that shows through: a rectangle, or with a radius the round control in it. */
+    data class PageHole(val rect: PageRect, val radius: Float)
+
     /** Where a feed goes and how it is drawn there. */
     data class Box(val rect: PageRect, val cornerRadius: Float = 0f, val mirrored: Boolean = false)
 
@@ -97,7 +100,7 @@ class NativeVideoSurface(private val webView: View) {
      * from [boxes] or null there is not drawn. [holes] are cut out (the page merges overlapping
      * ones). Smaller boxes are drawn over larger ones, like the picture-in-picture over the call.
      */
-    fun layout(clip: PageRect?, boxes: Map<String, Box?>, holes: List<PageRect>) {
+    fun layout(clip: PageRect?, boxes: Map<String, Box?>, holes: List<PageHole>) {
         if (clip == null || clip.width <= 1 || clip.height <= 1) {
             hide()
             return
@@ -110,7 +113,7 @@ class NativeVideoSurface(private val webView: View) {
         val toLocal = { r: PageRect ->
             RectF(r.x * density - clipLeft, r.y * density - clipTop, (r.x + r.width) * density - clipLeft, (r.y + r.height) * density - clipTop)
         }
-        clipView.setHoles(holes.map(toLocal))
+        clipView.setHoles(holes.map { Hole(toLocal(it.rect), it.radius * density) })
 
         for (key in boxes.keys) {
             if (key !in views) {
@@ -296,10 +299,12 @@ class NativeVideoSurface(private val webView: View) {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
 
+    private data class Hole(val rect: RectF, val radius: Float)
+
     /** Draws its children with the page's overlays cut out. */
     private class HoleClipLayout(context: Context) : FrameLayout(context) {
         private val path = Path()
-        private var holes: List<RectF> = emptyList()
+        private var holes: List<Hole> = emptyList()
 
         init {
             ignoreSystemBars()
@@ -308,7 +313,7 @@ class NativeVideoSurface(private val webView: View) {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
 
-        fun setHoles(next: List<RectF>) {
+        fun setHoles(next: List<Hole>) {
             if (next == holes) return
             holes = next
             invalidate()
@@ -318,7 +323,7 @@ class NativeVideoSurface(private val webView: View) {
             var area = bounds.width() * bounds.height()
             for (hole in holes) {
                 val overlap = RectF(bounds)
-                if (overlap.intersect(hole)) area -= overlap.width() * overlap.height()
+                if (overlap.intersect(hole.rect)) area -= overlap.width() * overlap.height()
             }
             return area
         }
@@ -331,7 +336,7 @@ class NativeVideoSurface(private val webView: View) {
             path.reset()
             path.fillType = Path.FillType.EVEN_ODD
             path.addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
-            for (hole in holes) path.addRect(hole, Path.Direction.CW)
+            for ((rect, radius) in holes) path.addRoundRect(rect, radius, radius, Path.Direction.CW)
             val saved = canvas.save()
             canvas.clipPath(path)
             super.dispatchDraw(canvas)

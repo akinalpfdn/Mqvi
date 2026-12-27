@@ -3,6 +3,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useVoiceStore } from "../../stores/voiceStore";
+import CameraFlip from "./CameraFlip";
 import { cameraGeometry } from "./cameraGeometry";
 import { useCameraPreview } from "./privateView";
 import VoiceParticipantTile from "./VoiceParticipantTile";
@@ -38,10 +39,14 @@ export default function NativeVoiceParticipant({
     <VoiceParticipantTile userId={userId} rawSpeaking={rawSpeaking} compact={compact}
       callMedia={direct ? { muted, streaming } : undefined} cameraAvailable={camera}
       camera={camera && !hidden && (
-        <button ref={ref} type="button" className="voice-camera-button" aria-pressed={focused} style={cameraGeometry(ratio)}
-          aria-label={t(focused ? "exitCameraFocus" : "focusCamera")} onClick={onFocus} {...preview}>
-          <span className="call-camera native" />
-        </button>
+        <div className="camera-surface">
+          <button ref={ref} type="button" className="voice-camera-button" aria-pressed={focused} style={cameraGeometry(ratio)}
+            aria-label={t(focused ? "exitCameraFocus" : "focusCamera")} onClick={onFocus} {...preview}>
+            <span className="call-camera native" />
+          </button>
+          {/* A strip's video is smaller than a finger; opened large it has the button. */}
+          {!compact && <CameraFlip userId={userId} />}
+        </div>
       )} />
   );
 }

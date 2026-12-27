@@ -2,7 +2,7 @@
  * On iOS voice runs in the native room and the page's LiveKit room never connects, so listing that
  * room showed one nameless icon. There the grid lists the server's voice states instead.
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { ResizeObserverStub } from "../../test/resizeObserverStub";
 
@@ -706,4 +706,83 @@ it("keeps both group names after the original caller leaves, even with two camer
   expect(tileOf("Third")).toBeTruthy();
   expect(tileOf("Me")).toBeTruthy();
   expect(screen.queryByText("Peer")).toBeNull();
+});
+
+describe("the camera flip on the user's own video", () => {
+  const select = vi.fn();
+  const controls = { on: true, busy: false, deviceId: "front", devices: [], toggle: vi.fn(), select };
+  const native = {
+    generation: 1, localId: "me", front: true, allowed: true, cameras: ["me", "peer"], muted: [], reconnecting: false,
+  };
+  const flip = () => screen.queryByRole("button", { name: "switchCamera" });
+
+  beforeEach(() => {
+    select.mockReset();
+    useRoomCameraStore.setState({ native, controls });
+  });
+  afterEach(() => {
+    act(() => useRoomCameraStore.setState({ native: null, controls: null }));
+  });
+
+  function renderCall() {
+    return render(<DirectCallContext.Provider value={{ ...privateCall, layout: "one-to-one" }}>
+      <VoiceParticipantGrid />
+    </DirectCallContext.Provider>);
+  }
+
+  it("should stand beside the user's own video only, small or large", () => {
+    renderCall();
+    expect(screen.getAllByRole("button", { name: "switchCamera" })).toHaveLength(1);
+    const self = screen.getByRole("group", { name: "Me" });
+    expect(self).toContainElement(flip());
+    expect(flip()?.closest(".voice-camera-button")).toBeNull();
+
+    fireEvent.click(within(self).getByRole("button", { name: "swapCameras" }));
+    expect(screen.getByRole("group", { name: "Peer" })).toHaveAttribute("data-preview");
+    expect(screen.getByRole("group", { name: "Me" })).toContainElement(flip());
+  });
+
+  it("should turn to the other camera, without swapping or moving the video", () => {
+    const { container } = renderCall();
+    const button = flip()!;
+    fireEvent.pointerDown(button, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(button, { clientX: 60, clientY: 60 });
+    fireEvent.pointerUp(button);
+    fireEvent.click(button);
+
+    expect(select).toHaveBeenCalledExactlyOnceWith("back");
+    expect(screen.getByRole("group", { name: "Me" })).toHaveAttribute("data-preview");
+    expect(container.querySelector<HTMLElement>("[data-private]")?.style.getPropertyValue("--pip-x")).toBe("");
+
+    act(() => useRoomCameraStore.setState({ controls: { ...controls, deviceId: "back" } }));
+    fireEvent.click(button);
+    expect(select).toHaveBeenLastCalledWith("front");
+  });
+
+  it("should wait while the camera is turning, and go with it", () => {
+    renderCall();
+    act(() => useRoomCameraStore.setState({ controls: { ...controls, busy: true } }));
+    expect(flip()).toBeDisabled();
+    act(() => useRoomCameraStore.setState({ native: { ...native, cameras: ["peer"] }, controls: { ...controls, on: false } }));
+    expect(flip()).toBeNull();
+  });
+
+  it("should leave the strip under a share, where a finger is bigger than the video", () => {
+    useVoiceStore.setState({
+      voiceStates: { ch: [state("me", "Me"), state("peer", "Peer")] }, watchingScreenShares: {},
+    });
+    render(<VoiceParticipantGrid />);
+    expect(flip()).not.toBeNull();
+    act(() => useVoiceStore.setState({ watchingScreenShares: { peer: true } }));
+    expect(flip()).toBeNull();
+  });
+
+  it("should not be offered in a browser, which lists lenses instead", () => {
+    nativeVoice.current = false;
+    useRoomCameraStore.setState({ native: null });
+    roomParticipants.current = [{ identity: "peer" }, { identity: "me", isLocal: true }];
+    cameras.current = roomParticipants.current.map((participant) => ({ participant, publication: { isMuted: false } }));
+    renderCall();
+    expect(flip()).toBeNull();
+  });
 });
