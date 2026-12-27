@@ -14,7 +14,8 @@ final class RoomCameras: NSObject, TrackDelegate {
     private(set) var hidden = Set<String>()
     private(set) var state: [String: Any] = [:]
     var onChange: (([String: Any]) -> Void)?
-    let preview = CameraPreview()
+    var onPreviewFailed: (() -> Void)?
+    private lazy var preview = PreviewCapture<VideoTrack>.camera { [weak self] in self?.onPreviewFailed?() }
 
     func attach(_ room: Room) {
         generation += 1
@@ -26,7 +27,7 @@ final class RoomCameras: NSObject, TrackDelegate {
         publishing?.cancel()
         publishing = nil
         visibility.detach()
-        preview.close()
+        closePreview()
         room = nil
         changing = false
         hidden.removeAll()
@@ -138,6 +139,11 @@ final class RoomCameras: NSObject, TrackDelegate {
     func openPreview() async throws {
         let own = room.flatMap { publication($0.localParticipant) }
         try await preview.open(published: ownCamera, front: own?.cameraCapture?.position != .back)
+    }
+
+    func closePreview() {
+        preview.close()
+        NativeShareVideo.preview.teardown()
     }
 
     private var ownCamera: VideoTrack? {

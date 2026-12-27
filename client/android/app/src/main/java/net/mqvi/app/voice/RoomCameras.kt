@@ -46,7 +46,13 @@ internal class RoomCameras(
     private var operations = Mutex()
     private var previewJob: Job? = null
     private var previewRequest = 0
-    private val preview = CameraPreview(::createCamera, listener::onPreviewVideo)
+    private val camera = RoomCameraTrack(::createCamera, ::discard)
+    private val preview = CameraPreview<VideoTrack>(
+        create = ::createCamera,
+        start = { (it as LocalVideoTrack).startCapture() },
+        discard = { discard(it as LocalVideoTrack) },
+        show = listener::onPreviewVideo,
+    )
     var state: State? = null
         private set
 
@@ -70,8 +76,11 @@ internal class RoomCameras(
 
     fun detach() {
         closePreview()
+        val published = room?.localParticipant?.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack
         room = null
         feeds.keys.toList().forEach { listener.onCameraVideo(it, null) }
+        // Its renderers are gone now.
+        camera.leave(published)
         feeds.clear()
         hidden = emptySet()
         front = true
@@ -115,14 +124,15 @@ internal class RoomCameras(
      * The only way this app makes a camera track. The SDK's setCameraEnabled(true) would make one of
      * its own, which knows nothing about the chosen background.
      */
-    private suspend fun createCamera(current: Room): LocalVideoTrack {
+    private suspend fun createCamera(): LocalVideoTrack {
+        val current = checkNotNull(room)
         // Reads the stored images the first time.
         val effect = withContext(Dispatchers.IO) { CameraEffect.get(context) }
         check(current === room)
         val local = current.localParticipant
         return local.createVideoTrack(
             options = local.videoTrackCaptureDefaults.copy(),
-            videoProcessor = CameraEffectProcessor(context, effect, ::onEffect),
+            videoProcessor = CameraEffectProcessor(context, effect::background, ::onEffect),
         )
     }
 
@@ -136,24 +146,33 @@ internal class RoomCameras(
             existing.startCapture()
             return
         }
-        val track = createCamera(current)
+        val track = camera.get()
         var published = false
         try {
             check(current === room && allowed(local.permissions))
+            // A track used before was stopped when the room let go of it.
+            track.start()
             track.startCapture()
             published = local.publishVideoTrack(track)
             check(published)
         } finally {
-            if (!published) CameraPreview.discard(track)
+            if (!published && camera.isKept(track)) track.stop()
         }
+    }
+
+    /** For a track the room does not hold: nothing else frees its camera and memory. */
+    private fun discard(track: LocalVideoTrack) {
+        track.stop()
+        track.dispose()
     }
 
     /** Viewers must not be left with a frozen picture, and must not see the room instead. */
     private fun onEffect(event: EffectHealth.Event) {
-        listener.onCameraEffect(event)
-        if (event != EffectHealth.Event.Failed) return
-        val current = generation
+        // Reported on the effect's own thread.
         scope.launch {
+            listener.onCameraEffect(event)
+            if (event != EffectHealth.Event.Failed) return@launch
+            val current = generation
             try {
                 change(current, enabled = false, flip = false)
             } catch (_: Exception) {
@@ -170,7 +189,7 @@ internal class RoomCameras(
         operations.withLock {
             // Closed or replaced while the camera itself was changing.
             check(request == previewRequest && current === room)
-            preview.open(current, ownCamera(current))
+            preview.open(ownCamera(current))
         }
     }
 
@@ -193,8 +212,7 @@ internal class RoomCameras(
         val localId = local.identity?.value ?: return
         val permitted = allowed(local.permissions)
         val own = local.getTrackPublication(Track.Source.CAMERA)
-        val revoked = if (permitted) null else own?.track as? LocalVideoTrack
-        revoked?.let { local.unpublishTrack(it) }
+        if (!permitted) own?.track?.let { local.unpublishTrack(it) }
         val cameras = mutableListOf<String>()
         val muted = mutableListOf<String>()
         val visible = mutableMapOf<String, VideoTrack>()
@@ -219,15 +237,13 @@ internal class RoomCameras(
         feeds.clear()
         feeds.putAll(visible)
         val replacePreview = preview.follow(if (permitted) ownCamera(current) else null)
-        // Its renderers are gone now.
-        revoked?.dispose()
         if (replacePreview && permitted && previewJob?.isActive != true) {
             previewJob = scope.launch {
                 try {
-                    operations.withLock { if (ownCamera(current) == null) preview.open(current, null) }
+                    operations.withLock { if (current === room && ownCamera(current) == null) preview.open(null) }
                 } catch (e: Exception) {
                     currentCoroutineContext().ensureActive()
-                    listener.onCameraEffect(EffectHealth.Event.Failed)
+                    listener.onPreviewFailed()
                 }
             }
         }

@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.opengl.GLES20
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.livekit.android.LiveKit
 import livekit.org.webrtc.EglBase
 import livekit.org.webrtc.GlTextureFrameBuffer
 import livekit.org.webrtc.JavaI420Buffer
@@ -40,6 +41,8 @@ class BackgroundRendererTest {
 
     @Before
     fun open() {
+        // Frames live in WebRTC's own memory.
+        LiveKit.init(InstrumentationRegistry.getInstrumentation().targetContext)
         egl = EglBase.create(null, EglBase.CONFIG_PIXEL_BUFFER).apply {
             createDummyPbufferSurface()
             makeCurrent()

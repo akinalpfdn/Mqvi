@@ -4,8 +4,8 @@ import LiveKit
 import ObjectiveC
 import UIKit
 
-/// The background the user chose for their camera. Kept on the phone, because a call answered from
-/// the lock screen can turn the camera on before the page is there to say what was chosen.
+/// The background the user chose for their camera. Kept on the phone, because a call that moves to
+/// another room turns its camera on again while the page may be suspended.
 final class CameraEffect: @unchecked Sendable {
     static let shared = CameraEffect()
 
@@ -159,80 +159,27 @@ extension LocalVideoTrack {
     }
 }
 
-/// The user's own camera for the background picker: the published one while it is on, else a capture
-/// of its own that is never published.
-@MainActor
-final class CameraPreview {
-    private static let id = "preview"
-    private var isOpen = false
-    /// Counts openings and releases, so that a capture that finishes starting late knows it is not wanted.
-    private var revision = 0
-    private var own: LocalVideoTrack?
-    private var stopping: Task<Void, Never>?
-    private var showsPublished = false
-    private var front = true
-
-    func open(published: VideoTrack?, front: Bool) async throws {
-        isOpen = true
-        self.front = front
-        await release()
-        let current = revision
-        guard isOpen else { throw CancellationError() }
-        if let published { return show(published, isPublished: true) }
-        guard UIApplication.shared.applicationState == .active, await AVCaptureDevice.requestAccess(for: .video),
-              isOpen, current == revision else { throw CancellationError() }
-        let track = await LocalVideoTrack.createEffectCamera(position: front ? .front : .back)
-        do {
-            try await track.start()
-        } catch {
-            try? await track.stop()
-            throw error
-        }
-        guard isOpen, current == revision else {
-            try? await track.stop()
-            throw CancellationError()
-        }
-        own = track
-        show(track, isPublished: false)
-    }
-
-    func close() {
-        isOpen = false
-        drop()
-        showsPublished = false
-        NativeShareVideo.preview.teardown()
-    }
-
-    /// Gives the camera up. Waits for it: two captures of one camera interrupt each other.
-    func release() async {
-        drop()
-        await stopping?.value
-    }
-
-    /// Takes the capture away at once, so that a preview opened right after a close is not the one stopped.
-    private func drop() {
-        revision += 1
-        guard let track = own else { return }
-        own = nil
-        show(nil, isPublished: false)
-        let before = stopping
-        stopping = Task {
-            await before?.value
-            try? await track.stop()
-        }
-    }
-
-    /// The room's camera went on or off under an open preview.
-    func follow(published: VideoTrack?) {
-        guard isOpen, own == nil else { return }
-        if let published { return show(published, isPublished: true) }
-        guard showsPublished else { return }
-        show(nil, isPublished: false)
-        Task { try? await open(published: nil, front: front) }
-    }
-
-    private func show(_ track: VideoTrack?, isPublished: Bool) {
-        showsPublished = isPublished
-        NativeShareVideo.preview.setTrack(track, for: Self.id)
+extension PreviewCapture where Track == VideoTrack {
+    /// Draws into the background picker's own layer.
+    static func camera(failed: @escaping () -> Void) -> PreviewCapture {
+        PreviewCapture(
+            start: { front in
+                guard UIApplication.shared.applicationState == .active,
+                      await AVCaptureDevice.requestAccess(for: .video) else { throw CameraUnavailable() }
+                let track = await LocalVideoTrack.createEffectCamera(position: front ? .front : .back)
+                do {
+                    try await track.start()
+                } catch {
+                    try? await track.stop()
+                    throw error
+                }
+                return track
+            },
+            stop: { try? await ($0 as? LocalVideoTrack)?.stop() },
+            show: { NativeShareVideo.preview.setTrack($0, for: "preview") },
+            failed: failed
+        )
     }
 }
+
+private struct CameraUnavailable: Error {}

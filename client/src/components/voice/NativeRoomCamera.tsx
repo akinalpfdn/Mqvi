@@ -22,10 +22,13 @@ export default function NativeRoomCamera() {
     let disposed = false;
     let received = false;
     let busy = false;
+    /** The camera must go off as soon as what it is doing is done. */
+    let mustStop = false;
     let state: NativeCameraState | null = null;
     const scope = target.kind === "call" ? "dm" : "channel";
     let requested = target.kind === "call" && useP2PCallStore.getState().isVideoOn;
     const current = () => !disposed && useVoiceStore.getState().voiceTarget === target;
+    const isOn = () => !!state?.cameras.includes(state.localId);
     const hidden = () => {
       if (!state || !current()) return;
       void NativeVoice.setHiddenCameras({
@@ -36,15 +39,23 @@ export default function NativeRoomCamera() {
       if (next.hidden !== prev.hidden) hidden();
     });
 
+    /** For a background the app did not take: a busy camera is stopped after its change, not left on. */
+    function stopCamera() {
+      if (busy) mustStop = true;
+      else if (isOn()) void change(false);
+    }
+
     async function change(enabled: boolean, flip = false) {
       if (!state?.allowed || !current() || busy) return;
       busy = true;
       sync();
+      let started = false;
       try {
         // The app must know the chosen background before it captures anything.
         if (enabled) await syncNativeCameraEffect();
         if (!state || !current()) return;
         await NativeVoice.changeCamera({ generation: state.generation, enabled, flip });
+        started = enabled;
       } catch (error) {
         if (!current()) return;
         if (error instanceof CameraEffectError) {
@@ -56,12 +67,15 @@ export default function NativeRoomCamera() {
       } finally {
         busy = false;
         sync();
+        const stopNow = mustStop && (started || isOn());
+        mustStop = false;
+        if (stopNow) void change(false);
       }
     }
 
     function sync() {
       if (!current()) return;
-      const on = !!state?.cameras.includes(state.localId);
+      const on = isOn();
       const before = useRoomCameraStore.getState().publishingIn;
       const publishingIn = on && target?.kind === "channel" ? target.channelId : null;
       useRoomCameraStore.setState({
@@ -97,7 +111,7 @@ export default function NativeRoomCamera() {
         if (!current() || !(error instanceof CameraEffectError)) return;
         reportEffectFailure(error, scope);
         // The app still shows the previous choice, which may be no background at all.
-        if (state?.cameras.includes(state.localId)) void change(false);
+        stopCamera();
       }
     }
     void followEffect();
@@ -107,7 +121,7 @@ export default function NativeRoomCamera() {
     const effects = NativeVoice.addListener("nativeCameraEffect", (event) => {
       if (!current()) return;
       if (event.kind === "slow") reportSlowEffect(event.averageMs, scope);
-      else reportEffectFailure(new CameraEffectError("failed"), scope);
+      else if (event.kind === "failed") reportEffectFailure(new CameraEffectError("failed"), scope);
     });
 
     const listener = NativeVoice.addListener("nativeCameraState", receive);

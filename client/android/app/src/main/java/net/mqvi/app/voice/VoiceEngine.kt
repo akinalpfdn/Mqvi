@@ -64,6 +64,9 @@ internal class VoiceEngine(
         /** The user's own camera for the background picker, null when there is nothing to show. */
         fun onPreviewVideo(track: VideoTrack?)
 
+        /** An open preview lost its picture and could not get it back. */
+        fun onPreviewFailed()
+
         /** The chosen background stopped working, which turned the camera off, or slows the phone down. */
         fun onCameraEffect(event: EffectHealth.Event)
         fun onActiveSpeakers(identities: List<String>)

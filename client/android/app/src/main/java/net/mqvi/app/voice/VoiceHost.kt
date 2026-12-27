@@ -364,6 +364,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     }
 
     override fun onPreviewVideo(track: VideoTrack?) { page?.onPreviewVideo(track) }
+    override fun onPreviewFailed() { page?.onPreviewFailed() }
     override fun onCameraEffect(event: EffectHealth.Event) { page?.onCameraEffect(event) }
 
     override fun onCameraVideo(userId: String, track: VideoTrack?) {

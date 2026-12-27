@@ -280,6 +280,20 @@ it("turns a running camera off when another background cannot be taken", async (
   await waitFor(() => expect(h.camera).toHaveBeenCalledExactlyOnceWith({ generation: 2, enabled: false, flip: false }));
 });
 
+it("turns a camera off that was still starting when its background was refused", async () => {
+  vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+  let started!: () => void;
+  h.camera.mockImplementationOnce(() => new Promise<void>((resolve) => { started = resolve; }));
+  await openCamera();
+  await waitFor(() => expect(h.camera).toHaveBeenCalledOnce());
+  h.effect.mockRejectedValueOnce(new Error("no room on the phone"));
+  act(() => useCameraEffectStore.getState().setEffect("blur"));
+  await waitFor(() => expect(useToastStore.getState().addToast).toHaveBeenCalled());
+  expect(h.camera).toHaveBeenCalledOnce();
+  await act(async () => started());
+  await waitFor(() => expect(h.camera).toHaveBeenLastCalledWith({ generation: 2, enabled: false, flip: false }));
+});
+
 it("says why the app turned the camera off", async () => {
   const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
   await openCamera();

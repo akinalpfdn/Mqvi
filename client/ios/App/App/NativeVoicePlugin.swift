@@ -62,6 +62,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             self?.notifyListeners("nativeCameraState", data: state)
             self?.updatePicture()
         }
+        controller.onPreviewFailed = { [weak self] in
+            self?.notifyListeners("nativeCameraEffect", data: ["kind": "previewFailed"])
+        }
         CameraEffect.shared.onEvent = { [weak self] event in
             switch event {
             case .failed:
@@ -652,7 +655,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 
     @objc func closeCameraPreview(_ call: CAPPluginCall) {
         Task { @MainActor in
-            self.cameras.preview.close()
+            self.cameras.closePreview()
             call.resolve()
         }
     }

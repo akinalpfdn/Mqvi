@@ -230,7 +230,7 @@ interface NativeVoicePluginInterface {
   closeCameraPreview(): Promise<void>;
   setCameraPreviewLayout(opts: NativeScreenShareLayout): Promise<void>;
   /** The app has already turned a published camera off when the effect failed. */
-  addListener(event: "nativeCameraEffect", handler: (data: { kind: "failed" } | { kind: "slow"; averageMs: number }) => void): Promise<{ remove: () => void }>;
+  addListener(event: "nativeCameraEffect", handler: (data: { kind: "failed" | "previewFailed" } | { kind: "slow"; averageMs: number }) => void): Promise<{ remove: () => void }>;
   addListener(event: "nativeMediaReport", handler: (data: { event: string }) => void): Promise<{ remove: () => void }>;
   addListener(event: "nativeCameraState", handler: (state: NativeCameraState | { generation?: undefined }) => void): Promise<{ remove: () => void }>;
   addListener(event: "nativeDirectCall", handler: (data:

@@ -7,13 +7,12 @@ import android.opengl.EGLContext
 import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
-import android.os.Looper
 import android.util.Log
-import io.livekit.android.room.track.video.NoDropVideoProcessor
 import livekit.org.webrtc.EglBase
 import livekit.org.webrtc.GlTextureFrameBuffer
 import livekit.org.webrtc.TextureBufferImpl
 import livekit.org.webrtc.VideoFrame
+import livekit.org.webrtc.VideoProcessor
 import livekit.org.webrtc.VideoSink
 import livekit.org.webrtc.YuvConverter
 import java.util.concurrent.atomic.AtomicBoolean
@@ -21,18 +20,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Puts the chosen background on one camera's frames. A frame it cannot do is dropped, never passed
  * on. Its thread and graphics memory live from the first such frame until the camera stops.
+ *
+ * Not LiveKit's NoDropVideoProcessor: that one sends on, in full size, the very frames WebRTC wants
+ * left out, and this processor sits on every camera, with a background or without.
  */
 internal class CameraEffectProcessor(
     private val context: Context,
-    private val effect: CameraEffect,
+    private val background: () -> CameraBackground?,
     private val onEvent: (EffectHealth.Event) -> Unit,
-) : NoDropVideoProcessor() {
+) : VideoProcessor {
     @Volatile
     private var sink: VideoSink? = null
     private val lock = Any()
     private var capturing = false
     private var worker: Worker? = null
-    private val main = Handler(Looper.getMainLooper())
 
     override fun setSink(sink: VideoSink?) {
         this.sink = sink
@@ -48,7 +49,7 @@ internal class CameraEffectProcessor(
 
     /** On the camera's thread, whose GL context the frame belongs to. */
     override fun onFrameCaptured(frame: VideoFrame) {
-        val background = effect.background
+        val background = background()
         if (background == null) {
             sink?.onFrame(frame)
             return
@@ -82,8 +83,8 @@ internal class CameraEffectProcessor(
                     }
                     converter = YuvConverter()
                     renderer = BackgroundRenderer(ModelSegmenter(context))
-                } catch (e: Exception) {
-                    // Every frame now fails, which turns the camera off.
+                } catch (e: Throwable) {
+                    // Also a native library that will not load. Every frame now fails, which turns the camera off.
                     Log.e(TAG, "could not start: ${e.message}")
                 }
             }
@@ -123,7 +124,7 @@ internal class CameraEffectProcessor(
                 false
             }
             val now = System.nanoTime()
-            health.frame(drawn, (now - start) / 1e6, now / 1e9)?.let { event -> main.post { onEvent(event) } }
+            health.frame(drawn, (now - start) / 1e6, now / 1e9)?.let(onEvent)
             if (!drawn) return
             output.lent = true
             val buffer = TextureBufferImpl(output.picture.width, output.picture.height, VideoFrame.TextureBuffer.Type.RGB,

@@ -42,6 +42,7 @@ export default function NativeCameraPreview() {
     syncNativeCameraEffect().then(() => closed ? undefined : NativeVoice.openCameraPreview()).catch(fail);
     const listener = NativeVoice.addListener("nativeCameraEffect", (event) => {
       if (event.kind === "failed") fail(new CameraEffectError("failed"));
+      else if (event.kind === "previewFailed") fail(null);
     });
     // Another choice starts a failed preview over; a live one changes by itself.
     const unsubscribe = useCameraEffectStore.subscribe((next, previous) => {

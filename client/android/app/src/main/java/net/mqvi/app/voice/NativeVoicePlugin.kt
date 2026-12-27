@@ -454,6 +454,10 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         setFeed(previewSurface, "preview", track)
     }
 
+    override fun onPreviewFailed() {
+        notifyListeners("nativeCameraEffect", JSObject().put("kind", "previewFailed"))
+    }
+
     override fun onCameraEffect(event: EffectHealth.Event) {
         notifyListeners("nativeCameraEffect", when (event) {
             EffectHealth.Event.Failed -> JSObject().put("kind", "failed")
@@ -479,6 +483,13 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     override fun handleOnStart() {
         super.handleOnStart()
         picture?.start()
+        if (previewWanted && host.page === this) scope.launch {
+            try {
+                engine.cameras.openPreview()
+            } catch (_: Exception) {
+                if (previewWanted) onPreviewFailed()
+            }
+        }
     }
 
     override fun handleOnResume() {
@@ -498,6 +509,8 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
 
     override fun handleOnStop() {
         picture?.stop()
+        // Nobody can see it, and Android may take the camera from an app off the screen.
+        if (previewWanted && host.page === this) engine.cameras.closePreview()
         super.handleOnStop()
     }
 

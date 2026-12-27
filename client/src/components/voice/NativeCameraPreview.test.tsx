@@ -6,7 +6,7 @@ import NativeCameraPreview from "./NativeCameraPreview";
 
 const h = vi.hoisted(() => ({
   open: vi.fn(), close: vi.fn(async () => {}), sync: vi.fn(async () => {}),
-  event: (() => {}) as (event: { kind: "failed" }) => void,
+  event: (() => {}) as (event: { kind: "failed" | "previewFailed" }) => void,
 }));
 vi.mock("../../camera/nativeCameraEffect", () => ({ syncNativeCameraEffect: h.sync }));
 vi.mock("../../hooks/useNativeOverlayLayout", () => ({ useNativeOverlayLayout: () => {} }));
@@ -49,4 +49,12 @@ it("should release the camera on a failure and start over on request or on anoth
   act(() => useCameraEffectStore.getState().setEffect("blur"));
   await waitFor(() => expect(h.open).toHaveBeenCalledTimes(3));
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("should say that the camera is gone, not that the background failed", async () => {
+  render(<NativeCameraPreview />);
+  await waitFor(() => expect(h.open).toHaveBeenCalledOnce());
+  act(() => h.event({ kind: "previewFailed" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not change the camera state.");
+  expect(h.close).toHaveBeenCalled();
 });
