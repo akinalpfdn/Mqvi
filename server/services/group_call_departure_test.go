@@ -40,7 +40,7 @@ func TestGroupCallLeaveWhileRejoining(t *testing.T) {
 	name := callRoomNameFor(b.RoomID)
 	release := make(chan struct{})
 	f.rooms.removeFn = func(ctx context.Context, room callRoom, user string) error {
-		if user != "b" || room != (callRoom{"west", name}) {
+		if base, _ := SplitParticipantIdentity(user); base != "b" || room != (callRoom{"west", name}) {
 			return errors.New("wrong participant or room")
 		}
 		select {
@@ -255,7 +255,7 @@ func TestGroupCallWebhookDetectsReturnWithoutJoin(t *testing.T) {
 	f.calls.rooms = mustCallRooms(t, localCallFleet{callFleet{store}, inst}, voice.encryptionKey)
 	f.do(t, "b", "leave", id)
 	f.waitDeparture(t, id, "b")
-	if got := sfu.removedIDs(); !slices.Equal(got, []string{"b"}) {
+	if got := sfu.removedIDs(); !slices.Equal(got, []string{"b", "b_ss"}) {
 		t.Fatalf("wrong participant removed: %v", got)
 	}
 	if current, ok := f.CheckRoom(id, c.RejoinKey, callRoomNameFor(c.RoomID)); !current || !ok {

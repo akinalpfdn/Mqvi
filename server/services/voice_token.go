@@ -16,7 +16,6 @@ import (
 	"github.com/akinalp/mqvi/pkg/ctxkeys"
 
 	"github.com/livekit/protocol/auth"
-	"github.com/livekit/protocol/livekit"
 )
 
 func (s *voiceService) GenerateToken(ctx context.Context, userID, username, displayName, channelID string) (*models.VoiceTokenResponse, error) {
@@ -440,10 +439,6 @@ func (s *voiceService) GenerateScreenShareToken(ctx context.Context, userID, use
 		return nil, err
 	}
 
-	canPublish := true
-	canSubscribe := false   // screen share participant doesn't need to subscribe
-	canPublishData := false // no data channel needed
-
 	roomName, err := s.roomNameFor(ctx, channel.ServerID, channelID)
 	if err != nil {
 		s.logScreenShareRefusal(models.LogLevelError, userID, channelID, "room_name_unavailable", map[string]string{"server_id": channel.ServerID, "error": err.Error()})
@@ -452,37 +447,18 @@ func (s *voiceService) GenerateScreenShareToken(ctx context.Context, userID, use
 
 	s.awaitRemovals(ctx, userID, channelID) // of an earlier share, or of the user before they came back
 
-	at := auth.NewAccessToken(room.APIKey, room.APISecret)
-
-	grant := &auth.VideoGrant{
-		RoomJoin:       true,
-		Room:           roomName,
-		CanPublish:     &canPublish,
-		CanSubscribe:   &canSubscribe,
-		CanPublishData: &canPublishData,
-	}
-	// A screen-share identity publishes the screen and its audio, nothing else. Without this it could
-	// publish a microphone track — a second voice that skips Speak and server-mute on the main one.
-	grant.SetCanPublishSources(screenShareSources())
-
-	// Identity suffix "_ss" marks this as a screen share sub-participant
-	ssIdentity := userID + "_ss"
 	participantName := username + " (Screen)"
 	if displayName != "" {
 		participantName = displayName + " (Screen)"
 	}
-
-	at.AddGrant(grant).
-		SetIdentity(ssIdentity).
-		SetName(participantName).
-		SetValidFor(4 * time.Hour)
+	var attributes map[string]string
 	if state.MovedIn {
 		// The share is judged by its owner; it carries the owner's mark for when the owner's own
 		// participant is gone from the listing.
-		at.SetAttributes(map[string]string{movedInAttribute: "1"})
+		attributes = map[string]string{movedInAttribute: "1"}
 	}
 
-	token, err := at.ToJWT()
+	token, err := signScreenShareToken(room, roomName, userID, participantName, attributes)
 	if err != nil {
 		s.logScreenShareRefusal(models.LogLevelError, userID, channelID, "jwt_sign_failed", nil)
 		return nil, fmt.Errorf("failed to generate screen share token: %w", err)
@@ -508,10 +484,4 @@ func (s *voiceService) GenerateScreenShareToken(ctx context.Context, userID, use
 		ChannelID:      channelID,
 		E2EEPassphrase: passphrase,
 	}, nil
-}
-
-// screenShareSources is everything the "_ss" sub-participant may publish. The desktop helper, iOS
-// broadcast extension and Android MediaProjection paths all publish only SCREEN_SHARE.
-func screenShareSources() []livekit.TrackSource {
-	return []livekit.TrackSource{livekit.TrackSource_SCREEN_SHARE, livekit.TrackSource_SCREEN_SHARE_AUDIO}
 }

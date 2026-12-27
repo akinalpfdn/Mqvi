@@ -27,9 +27,7 @@ func (g *GroupCalls) retireRoomLocked(c *groupCall) {
 	}
 	delete(g.byRoom, c.roomID)
 	for _, d := range c.departures {
-		if d.pending {
-			close(d.done)
-		}
+		d.finishLocked()
 	}
 	g.calls.scheduleRoomDelete(callRoom{instanceID: c.instance, name: callRoomNameFor(c.roomID)})
 }

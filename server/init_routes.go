@@ -271,6 +271,7 @@ func initRoutes(
 
 	mux.HandleFunc("POST /api/calls/{id}/notification/{action}", h.CallNotification.Respond)
 	mux.Handle("GET /api/calls/{id}/token", auth(h.CallMedia.Token))
+	mux.Handle("GET /api/calls/{id}/screen-token", auth(h.CallMedia.ScreenShareToken))
 
 	// No session: sent by the iOS native layer while the page is suspended; the per-call key
 	// authorizes it (see P2PCall.CallerEndKey).

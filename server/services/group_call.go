@@ -59,7 +59,7 @@ type groupPeer struct {
 	user, member, socket, app, device, sid, endKey, rejoinKey string
 	lastRejoin                                                time.Time
 	grace                                                     *time.Timer
-	grantedRoom                                               string
+	grantedRoom, sharedRoom                                   string
 }
 
 // Each recipient gets a distinct notification ID and cancellation gate.

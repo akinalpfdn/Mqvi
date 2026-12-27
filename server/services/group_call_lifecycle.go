@@ -136,9 +136,10 @@ func (g *GroupCalls) leaveLocked(c *groupCall, p *groupPeer, reason groupDepartu
 	g.releaseLocked(c, p)
 	if reason == accessRevoked {
 		g.rotateLocked(c)
-	} else if prev := c.departures[p.user]; p.grantedRoom == c.roomID || (prev != nil && !prev.pending) {
+	} else if p.grantedRoom == c.roomID || c.departures[p.user] != nil {
 		// An earlier visit may still have a usable token even if this
-		// visit ended before requesting a new one.
+		// visit ended before requesting a new one. A pending removal may
+		// cover only an old share, so it does not stand in for this one.
 		g.removeDepartedLocked(c, p.user)
 	}
 	if len(c.peers) == 1 {

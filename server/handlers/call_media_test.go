@@ -17,6 +17,10 @@ import (
 
 type testMediaIssuer struct{ id string }
 
+func (i testMediaIssuer) ScreenShareTokenForCall(ctx context.Context, userID, id, app, sid string) (*models.CallMediaToken, error) {
+	return i.TokenForCall(ctx, userID, id, app, sid)
+}
+
 func (i testMediaIssuer) TokenForCall(ctx context.Context, userID, id, app, sid string) (*models.CallMediaToken, error) {
 	if userID != "user" || id != i.id || app != "app" || sid != "signed" {
 		return nil, pkg.ErrForbidden
@@ -25,10 +29,26 @@ func (i testMediaIssuer) TokenForCall(ctx context.Context, userID, id, app, sid 
 }
 
 func TestCallMediaHandler(t *testing.T) {
+	for _, share := range []bool{false, true} {
+		t.Run(map[bool]string{false: "call", true: "screen share"}[share], func(t *testing.T) { testCallGrant(t, share) })
+	}
+}
+
+func testCallGrant(t *testing.T, share bool) {
 	id := uuid.NewString()
 	limiter := ratelimit.NewMessageRateLimiter(2, time.Minute, time.Minute)
 	t.Cleanup(limiter.Stop)
-	h := NewCallMediaHandler(testMediaIssuer{id}, limiter)
+	// The other route's budget is already spent: neither may use up the other's.
+	spent := ratelimit.NewMessageRateLimiter(1, time.Minute, time.Minute)
+	t.Cleanup(spent.Stop)
+	spent.Allow("user")
+	spent.Allow("user")
+	h := NewCallMediaHandler(testMediaIssuer{id}, limiter, spent)
+	serve := h.Token
+	if share {
+		h = NewCallMediaHandler(testMediaIssuer{id}, spent, limiter)
+		serve = h.ScreenShareToken
+	}
 	for _, tc := range []struct {
 		id, app, sid string
 		status       int
@@ -42,7 +62,7 @@ func TestCallMediaHandler(t *testing.T) {
 		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/calls/"+tc.id+"/token?instance_id="+tc.app, nil)
 		r.SetPathValue("id", tc.id)
 		w := httptest.NewRecorder()
-		h.Token(w, r)
+		serve(w, r)
 		if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("status %d, want %d with no-store", w.Code, tc.status)
 		}

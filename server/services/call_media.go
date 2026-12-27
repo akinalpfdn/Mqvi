@@ -15,6 +15,7 @@ import (
 
 type CallMediaService interface {
 	TokenForCall(ctx context.Context, userID, callID, instanceID, authSessionID string) (*models.CallMediaToken, error)
+	ScreenShareTokenForCall(ctx context.Context, userID, callID, instanceID, authSessionID string) (*models.CallMediaToken, error)
 }
 
 // A connection ID is ephemeral. Bind media to its authenticated login as well as

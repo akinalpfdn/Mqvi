@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 
@@ -13,15 +14,28 @@ import (
 )
 
 type CallMediaHandler struct {
-	calls   services.CallMediaService
-	limiter *ratelimit.MessageRateLimiter
+	calls        services.CallMediaService
+	limiter      *ratelimit.MessageRateLimiter
+	shareLimiter *ratelimit.MessageRateLimiter
 }
 
-func NewCallMediaHandler(calls services.CallMediaService, limiter *ratelimit.MessageRateLimiter) *CallMediaHandler {
-	return &CallMediaHandler{calls: calls, limiter: limiter}
+func NewCallMediaHandler(calls services.CallMediaService, limiter, shareLimiter *ratelimit.MessageRateLimiter) *CallMediaHandler {
+	return &CallMediaHandler{calls: calls, limiter: limiter, shareLimiter: shareLimiter}
 }
 
 func (h *CallMediaHandler) Token(w http.ResponseWriter, r *http.Request) {
+	h.grant(w, r, h.limiter, h.calls.TokenForCall)
+}
+
+// ScreenShareToken has its own budget: repeated share attempts must not use up the tokens the call
+// itself needs to reconnect.
+func (h *CallMediaHandler) ScreenShareToken(w http.ResponseWriter, r *http.Request) {
+	h.grant(w, r, h.shareLimiter, h.calls.ScreenShareTokenForCall)
+}
+
+type callGrant func(ctx context.Context, userID, callID, instanceID, authSessionID string) (*models.CallMediaToken, error)
+
+func (h *CallMediaHandler) grant(w http.ResponseWriter, r *http.Request, limiter *ratelimit.MessageRateLimiter, issue callGrant) {
 	w.Header().Set("Cache-Control", "no-store")
 	user, _ := r.Context().Value(ctxkeys.User).(*models.User)
 	sid, _ := r.Context().Value(ctxkeys.AuthSessionID).(string)
@@ -36,12 +50,12 @@ func (h *CallMediaHandler) Token(w http.ResponseWriter, r *http.Request) {
 		pkg.Error(w, pkg.ErrBadRequest)
 		return
 	}
-	if !h.limiter.Allow(user.ID) {
-		w.Header().Set("Retry-After", strconv.Itoa(h.limiter.CooldownSeconds(user.ID)))
+	if !limiter.Allow(user.ID) {
+		w.Header().Set("Retry-After", strconv.Itoa(limiter.CooldownSeconds(user.ID)))
 		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many call token requests")
 		return
 	}
-	resp, err := h.calls.TokenForCall(r.Context(), user.ID, id, app, sid)
+	resp, err := issue(r.Context(), user.ID, id, app, sid)
 	if err != nil {
 		pkg.Error(w, err)
 		return

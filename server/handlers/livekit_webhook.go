@@ -52,7 +52,7 @@ type VoiceConnectionChecker interface {
 }
 
 type GroupConnectionChecker interface {
-	CheckGroupParticipant(roomID, userID string)
+	CheckGroupParticipant(roomID, identity string)
 }
 
 // disconnectClass is what a participant_left reason would mean for voice state if anything acted
