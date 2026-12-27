@@ -27,6 +27,8 @@ const events = [
   "mic.remote.speaking_while_muted",
   "mic.switch.failed",
   "video.camera.failed",
+  "video.effect.failed",
+  "video.effect.slow",
   "video.layout.failed",
   "video.renderer.unavailable",
   "video.renderer.no_frames",

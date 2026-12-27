@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  define: { __CAMERA_EFFECT_DIR__: JSON.stringify("camera-effects/test") },
   test: {
     environment: "jsdom",
     globals: true,

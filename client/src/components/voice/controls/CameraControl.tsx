@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { useCameraEffectStore } from "../../../stores/cameraEffectStore";
 import { useRoomCameraStore } from "../../../stores/roomCameraStore";
 import { isCapacitor } from "../../../utils/constants";
 import { useContextMenu } from "../../../hooks/useContextMenu";
@@ -14,6 +15,7 @@ type CameraControlProps = {
 
 export default function CameraControl({ variant, options = "arrow" }: CameraControlProps) {
   const { t } = useTranslation("common");
+  const { t: tv } = useTranslation("voice");
   const { controls, denied } = useRoomCameraStore();
 
   const { menuState, openMenu, closeMenu } = useContextMenu();
@@ -29,10 +31,13 @@ export default function CameraControl({ variant, options = "arrow" }: CameraCont
         id: device.deviceId, label: device.label || t("cameraDevice", { number: i + 1 }),
       })),
     ];
-    openMenu(event, choices.map(({ id, label }) => ({
-      label: controls.deviceId === id ? `✓ ${label}` : label,
-      onClick: () => controls.select(id),
-    })));
+    openMenu(event, [
+      ...choices.map(({ id, label }) => ({
+        label: controls.deviceId === id ? `✓ ${label}` : label,
+        onClick: () => controls.select(id),
+      })),
+      { label: tv("cameraBackgroundOpen"), separator: true, onClick: useCameraEffectStore.getState().openPicker },
+    ]);
   }
   return (
     <div className={classes.group + " camera-control"} aria-hidden={denied}

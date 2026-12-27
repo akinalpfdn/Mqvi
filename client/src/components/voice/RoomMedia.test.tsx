@@ -7,6 +7,8 @@ import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { useToastStore } from "../../stores/toastStore";
 import type { P2PCall } from "../../types";
+import { CameraFeed, type CameraFeedOptions } from "../../camera/cameraFeed";
+import { CameraEffectError } from "../../camera/effectSession";
 import RoomMedia from "./RoomMedia";
 import CameraControl from "./controls/CameraControl";
 
@@ -209,5 +211,41 @@ describe("camera publication in a JS room", () => {
     expect(raw.stop).toHaveBeenCalledOnce();
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     expect(toggle.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("turns the camera off and says so when its background effect stops", async () => {
+    const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+    const open = vi.spyOn(CameraFeed, "open");
+    render(view());
+    const toggle = await button();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-pressed")).toBe("true"));
+    const options: CameraFeedOptions = open.mock.calls[0][0];
+    await act(async () => { options.onEffectFailed(new CameraEffectError("failed")); });
+    expect(raw.stop).toHaveBeenCalledOnce();
+    expect(participant.unpublishTrack).toHaveBeenCalledOnce();
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toast).toHaveBeenCalledOnce();
+  });
+
+  it("publishes nothing when the background effect cannot start", async () => {
+    const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+    vi.spyOn(CameraFeed, "open").mockRejectedValueOnce(new CameraEffectError("gpu"));
+    render(view());
+    const toggle = await button();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toast).toHaveBeenCalledOnce());
+    expect(participant.publishTrack).not.toHaveBeenCalled();
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("aborts a camera that is still opening when the room is left", async () => {
+    let options!: CameraFeedOptions;
+    vi.spyOn(CameraFeed, "open").mockImplementationOnce((given) => { options = given; return new Promise(() => {}); });
+    const { unmount } = render(view());
+    fireEvent.click(await button());
+    expect(options.signal.aborted).toBe(false);
+    unmount();
+    expect(options.signal.aborted).toBe(true);
   });
 });

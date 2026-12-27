@@ -267,14 +267,7 @@ func main() {
 			return
 		}
 
-		// Try static file first
-		path := strings.TrimPrefix(r.URL.Path, "/")
-		if path == "" {
-			path = "index.html"
-		}
-		if f, openErr := frontendFS.Open(path); openErr == nil {
-			f.Close()
-			http.FileServer(http.FS(frontendFS)).ServeHTTP(w, r)
+		if serveFrontendFile(w, r, frontendFS) {
 			return
 		}
 
@@ -613,6 +606,28 @@ func initFrontendFS() (fs.FS, bool) {
 	}
 
 	return frontendFS, hasFrontend
+}
+
+// cameraEffectPrefix holds the camera background runtime, in a folder named after its version
+// (client/vite.config.ts). It is megabytes and never changes under one name.
+const cameraEffectPrefix = "camera-effects/"
+
+// serveFrontendFile answers a path the client build has a file for and reports whether it did.
+func serveFrontendFile(w http.ResponseWriter, r *http.Request, frontend fs.FS) bool {
+	path := strings.TrimPrefix(r.URL.Path, "/")
+	if path == "" {
+		path = "index.html"
+	}
+	f, err := frontend.Open(path)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	if strings.HasPrefix(path, cameraEffectPrefix) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
+	http.FileServer(http.FS(frontend)).ServeHTTP(w, r)
+	return true
 }
 
 func initCORS(cfg *config.Config) (*cors.Cors, []string) {

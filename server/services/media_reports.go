@@ -39,6 +39,8 @@ var mediaEvents = map[string]models.LogCategory{
 	"mic.remote.speaking_while_muted":   models.LogCategoryMic,
 	"mic.switch.failed":                 models.LogCategoryMic,
 	"video.camera.failed":               models.LogCategoryVideo,
+	"video.effect.failed":               models.LogCategoryVideo,
+	"video.effect.slow":                 models.LogCategoryVideo,
 	"video.layout.failed":               models.LogCategoryVideo,
 	"video.renderer.unavailable":        models.LogCategoryVideo,
 	"video.renderer.no_frames":          models.LogCategoryVideo,
