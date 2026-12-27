@@ -1,5 +1,6 @@
 package net.mqvi.app.voice
 
+import android.content.Context
 import io.livekit.android.room.Room
 import io.livekit.android.room.participant.ParticipantPermission
 import io.livekit.android.room.track.CameraPosition
@@ -8,13 +9,25 @@ import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.VideoCaptureParameter
 import io.livekit.android.room.track.VideoTrack
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import net.mqvi.app.camera.CameraEffect
+import net.mqvi.app.camera.CameraEffectProcessor
+import net.mqvi.app.camera.EffectHealth
 
 /** The room owns capture. A page can only control the room it observed before a permission prompt. */
-internal class RoomCameras(private val listener: VoiceEngine.Listener) {
+internal class RoomCameras(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val listener: VoiceEngine.Listener,
+) {
     data class State(
         val generation: Int,
         val localId: String,
@@ -31,6 +44,9 @@ internal class RoomCameras(private val listener: VoiceEngine.Listener) {
     private val feeds = mutableMapOf<String, VideoTrack>()
     private var front = true
     private var operations = Mutex()
+    private var previewJob: Job? = null
+    private var previewRequest = 0
+    private val preview = CameraPreview(::createCamera, listener::onPreviewVideo)
     var state: State? = null
         private set
 
@@ -53,6 +69,7 @@ internal class RoomCameras(private val listener: VoiceEngine.Listener) {
     }
 
     fun detach() {
+        closePreview()
         room = null
         feeds.keys.toList().forEach { listener.onCameraVideo(it, null) }
         feeds.clear()
@@ -82,7 +99,7 @@ internal class RoomCameras(private val listener: VoiceEngine.Listener) {
                 track.switchCamera(position = desired)
                 front = !front
             } else {
-                check(local.setCameraEnabled(enabled))
+                if (enabled) enable(current) else check(local.setCameraEnabled(false))
                 check(current === room && expected == generation)
                 if (enabled && !allowed(local.permissions)) {
                     local.setCameraEnabled(false)
@@ -94,13 +111,90 @@ internal class RoomCameras(private val listener: VoiceEngine.Listener) {
         }
     }
 
+    /**
+     * The only way this app makes a camera track. The SDK's setCameraEnabled(true) would make one of
+     * its own, which knows nothing about the chosen background.
+     */
+    private suspend fun createCamera(current: Room): LocalVideoTrack {
+        // Reads the stored images the first time.
+        val effect = withContext(Dispatchers.IO) { CameraEffect.get(context) }
+        check(current === room)
+        val local = current.localParticipant
+        return local.createVideoTrack(
+            options = local.videoTrackCaptureDefaults.copy(),
+            videoProcessor = CameraEffectProcessor(context, effect, ::onEffect),
+        )
+    }
+
+    private suspend fun enable(current: Room) {
+        val local = current.localParticipant
+        preview.release()
+        val publication = local.getTrackPublication(Track.Source.CAMERA)
+        val existing = publication?.track as? LocalVideoTrack
+        if (publication != null && existing != null) {
+            publication.muted = false
+            existing.startCapture()
+            return
+        }
+        val track = createCamera(current)
+        var published = false
+        try {
+            check(current === room && allowed(local.permissions))
+            track.startCapture()
+            published = local.publishVideoTrack(track)
+            check(published)
+        } finally {
+            if (!published) CameraPreview.discard(track)
+        }
+    }
+
+    /** Viewers must not be left with a frozen picture, and must not see the room instead. */
+    private fun onEffect(event: EffectHealth.Event) {
+        listener.onCameraEffect(event)
+        if (event != EffectHealth.Event.Failed) return
+        val current = generation
+        scope.launch {
+            try {
+                change(current, enabled = false, flip = false)
+            } catch (_: Exception) {
+                // The room is gone, and its camera with it.
+            }
+        }
+    }
+
+    /** Throws when the camera cannot be opened. */
+    suspend fun openPreview() {
+        val current = checkNotNull(room)
+        previewJob?.cancel()
+        val request = ++previewRequest
+        operations.withLock {
+            // Closed or replaced while the camera itself was changing.
+            check(request == previewRequest && current === room)
+            preview.open(current, ownCamera(current))
+        }
+    }
+
+    fun closePreview() {
+        previewRequest++
+        previewJob?.cancel()
+        previewJob = null
+        preview.close()
+    }
+
+    private fun ownCamera(current: Room): VideoTrack? {
+        val local = current.localParticipant
+        if (!local.isCameraEnabled) return null
+        return local.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack
+    }
+
     fun refresh(current: Room, subscribe: Boolean = false) {
         if (room !== current) return
         val local = current.localParticipant
         val localId = local.identity?.value ?: return
         val permitted = allowed(local.permissions)
         val own = local.getTrackPublication(Track.Source.CAMERA)
-        if (!permitted) own?.track?.let { local.unpublishTrack(it) }
+        val revoked = if (permitted) null else own?.track as? LocalVideoTrack
+        revoked?.let { local.unpublishTrack(it) }
         val cameras = mutableListOf<String>()
         val muted = mutableListOf<String>()
         val visible = mutableMapOf<String, VideoTrack>()
@@ -124,6 +218,19 @@ internal class RoomCameras(private val listener: VoiceEngine.Listener) {
         for ((id, track) in visible) if (feeds[id] !== track) listener.onCameraVideo(id, track)
         feeds.clear()
         feeds.putAll(visible)
+        val replacePreview = preview.follow(if (permitted) ownCamera(current) else null)
+        // Its renderers are gone now.
+        revoked?.dispose()
+        if (replacePreview && permitted && previewJob?.isActive != true) {
+            previewJob = scope.launch {
+                try {
+                    operations.withLock { if (ownCamera(current) == null) preview.open(current, null) }
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    listener.onCameraEffect(EffectHealth.Event.Failed)
+                }
+            }
+        }
         val next = State(generation, localId, permitted, front, cameras, muted, current.state == Room.State.RECONNECTING)
         if (next != state) {
             state = next

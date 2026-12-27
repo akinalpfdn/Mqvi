@@ -6,7 +6,6 @@
 
 import { useCameraEffectStore } from "../../../stores/cameraEffectStore";
 import { useRoomCameraStore } from "../../../stores/roomCameraStore";
-import { offersCameraEffects } from "../../../camera/effectSupport";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import MobileBottomSheet from "../../shared/MobileBottomSheet";
@@ -32,7 +31,7 @@ function MoreControl({ variant, nativeCall = false }: MoreControlProps) {
   const [sheet, setSheet] = useState<SheetView | null>(null);
   const [isDeviceListOpen, setIsDeviceListOpen] = useState(false);
   const camera = useRoomCameraStore((s) => s.native ? s.controls : null);
-  const hasBackgrounds = useRoomCameraStore((s) => !!s.controls && offersCameraEffects());
+  const hasBackgrounds = useRoomCameraStore((s) => !!s.controls);
   const classes = VOICE_CONTROL_CLASSES[variant];
 
   const closeSheet = () => setSheet(null);

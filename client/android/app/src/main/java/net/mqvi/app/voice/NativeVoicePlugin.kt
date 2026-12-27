@@ -23,6 +23,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import net.mqvi.app.camera.CameraEffect
+import net.mqvi.app.camera.EffectHealth
 import net.mqvi.app.voice.dsp.NoiseReduction
 import org.json.JSONObject
 
@@ -47,6 +49,8 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
 
     private lateinit var host: VoiceHost
     private lateinit var cameraSurface: NativeVideoSurface
+    /** The background picker's own picture, seen by nobody else. */
+    private lateinit var previewSurface: NativeVideoSurface
     private var answerCover: CallLoadingView? = null
     private var coverTimeout: Job? = null
     private var picture: VideoPictureInPicture? = null
@@ -61,6 +65,8 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             picture?.videoSize(cameraSurface.feed(key), width, height)
             onCameraState(engine.cameras.state)
         }
+        previewSurface = NativeVideoSurface(bridge.webView)
+        previewSurface.onRenderFailure = { onMediaReport("video.renderer.$it") }
         shareSurface = NativeVideoSurface(bridge.webView)
         shareSurface.onRenderFailure = { onMediaReport("screen_share.renderer.$it") }
         shareSurface.onVideoSize = { key, width, height ->
@@ -314,8 +320,66 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             if (surface === cameraSurface && state != null && state.front) {
                 shares[state.localId]?.let { shares[state.localId] = it.copy(mirrored = true) }
             }
+            if (surface === previewSurface && state?.front != false) {
+                shares.replaceAll { _, box -> box?.copy(mirrored = true) }
+            }
             surface.layout(clip, shares, holes)
             picture?.refresh()
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun setCameraPreviewLayout(call: PluginCall) = layout(call, previewSurface)
+
+    /**
+     * Expects { key, kind: "none" | "blur" | "image", landscape?, portrait? } with base64 images.
+     * Resolves { needsImages: true } when it does not hold the images of that key yet.
+     */
+    @PluginMethod
+    fun setCameraEffect(call: PluginCall) {
+        val key = call.getString("key")
+        val kind = call.getString("kind")
+        if (key == null || kind == null) return call.reject("Missing camera effect")
+        // Already off the main thread.
+        when (CameraEffect.get(context).choose(key, kind, call.getString("landscape"), call.getString("portrait"))) {
+            CameraEffect.Choice.CHOSEN -> call.resolve(JSObject().put("needsImages", false))
+            CameraEffect.Choice.NEEDS_IMAGES -> call.resolve(JSObject().put("needsImages", true))
+            CameraEffect.Choice.UNUSABLE -> call.reject("Camera effect unavailable")
+        }
+    }
+
+    /** The picker can close while the permission question is still on the screen. */
+    @Volatile
+    private var previewWanted = false
+
+    @PluginMethod
+    fun openCameraPreview(call: PluginCall) {
+        previewWanted = true
+        if (hasCameraPermission()) previewPermissionResult(call)
+        else requestPermissionForAlias("camera", call, "previewPermissionResult")
+    }
+
+    @com.getcapacitor.annotation.PermissionCallback
+    private fun previewPermissionResult(call: PluginCall) {
+        if (!hasCameraPermission()) return call.reject("Camera permission denied")
+        scope.launch {
+            try {
+                check(previewWanted)
+                engine.cameras.openPreview()
+                call.resolve()
+            } catch (_: Exception) {
+                call.reject("Camera unavailable")
+            }
+        }
+    }
+
+    @PluginMethod
+    fun closeCameraPreview(call: PluginCall) {
+        previewWanted = false
+        scope.launch {
+            engine.cameras.closePreview()
+            previewSurface.hide()
             call.resolve()
         }
     }
@@ -386,6 +450,17 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         setFeed(cameraSurface, userId, track)
     }
 
+    override fun onPreviewVideo(track: VideoTrack?) {
+        setFeed(previewSurface, "preview", track)
+    }
+
+    override fun onCameraEffect(event: EffectHealth.Event) {
+        notifyListeners("nativeCameraEffect", when (event) {
+            EffectHealth.Event.Failed -> JSObject().put("kind", "failed")
+            is EffectHealth.Event.Slow -> JSObject().put("kind", "slow").put("averageMs", event.averageMs)
+        })
+    }
+
     private fun setFeed(surface: NativeVideoSurface, userId: String, track: VideoTrack?) {
         surface.setFeed(
             userId,
@@ -434,6 +509,9 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         cameraSurface.onVideoSize = null
         shareSurface.onVideoSize = null
         cameraSurface.teardown()
+        // The renderer first: it lets go of the track that closing the preview frees.
+        previewSurface.teardown()
+        engine.cameras.closePreview()
         shareSurface.teardown()
         scope.cancel()
         super.handleOnDestroy()

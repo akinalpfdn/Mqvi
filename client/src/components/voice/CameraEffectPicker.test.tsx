@@ -12,7 +12,7 @@ const { feed, state } = vi.hoisted(() => ({
   state: { blocker: null as "gpu" | null, cameraTrack: undefined as unknown },
 }));
 vi.mock("../../camera/cameraFeed", () => ({ CameraFeed: { open: feed.open } }));
-vi.mock("../../camera/effectSupport", () => ({ cameraEffectBlocker: () => state.blocker, offersCameraEffects: () => true }));
+vi.mock("../../camera/effectSupport", () => ({ cameraEffectBlocker: () => state.blocker }));
 vi.mock("@livekit/components-react", () => ({
   useLocalParticipant: () => ({ localParticipant: { identity: "me" }, cameraTrack: state.cameraTrack }),
   VideoTrack: () => <div data-testid="published" />,

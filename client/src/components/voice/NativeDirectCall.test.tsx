@@ -243,9 +243,8 @@ it("binds a group callback and recovery to the membership, not the caller's DM",
   })));
 });
 
-/** The room camera alone, on an iPhone, with a call that starts with video. */
-async function openIOSCamera() {
-  h.ios = true;
+/** The room camera alone, with a call that starts with video. */
+async function openCamera() {
   useP2PCallStore.setState({ isVideoOn: true });
   const view = render(<NativeRoomCamera />);
   await waitFor(() => expect(h.snapshot).toHaveBeenCalled());
@@ -254,7 +253,7 @@ async function openIOSCamera() {
 
 it("tells the app the chosen background before the camera starts", async () => {
   useCameraEffectStore.setState({ effect: "blur" });
-  await openIOSCamera();
+  await openCamera();
   await waitFor(() => expect(h.camera).toHaveBeenCalled());
   expect(h.effect).toHaveBeenCalledWith({ key: "blur", kind: "blur" });
   expect(h.effect.mock.invocationCallOrder[0]).toBeLessThan(h.camera.mock.invocationCallOrder[0]);
@@ -264,7 +263,7 @@ it("keeps the camera off when the app cannot take the background", async () => {
   const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
   h.effect.mockRejectedValue(new Error("unusable"));
   useCameraEffectStore.setState({ effect: "blur" });
-  await openIOSCamera();
+  await openCamera();
   await waitFor(() => expect(toast).toHaveBeenCalled());
   expect(h.camera).not.toHaveBeenCalled();
   h.effect.mockResolvedValue({ needsImages: false });
@@ -274,7 +273,7 @@ it("turns a running camera off when another background cannot be taken", async (
   vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
   h.snapshot.mockResolvedValue({ generation: 2, localId: "me", front: true, allowed: true,
     cameras: ["me"], muted: [], reconnecting: false });
-  await openIOSCamera();
+  await openCamera();
   await waitFor(() => expect(useRoomCameraStore.getState().controls?.on).toBe(true));
   h.effect.mockRejectedValueOnce(new Error("unusable"));
   act(() => useCameraEffectStore.getState().setEffect("blur"));
@@ -283,16 +282,9 @@ it("turns a running camera off when another background cannot be taken", async (
 
 it("says why the app turned the camera off", async () => {
   const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
-  await openIOSCamera();
+  await openCamera();
   act(() => h.effectEvent({ kind: "failed" }));
   expect(toast).toHaveBeenCalledWith("error", expect.stringContaining("your camera stays off"));
   act(() => h.effectEvent({ kind: "slow", averageMs: 80 }));
   expect(toast).toHaveBeenCalledWith("warning", expect.any(String), expect.any(Number));
-});
-
-it("asks nothing of the Android app, which has no backgrounds yet", async () => {
-  useP2PCallStore.setState({ isVideoOn: true });
-  render(<NativeRoomCamera />);
-  await waitFor(() => expect(h.camera).toHaveBeenCalled());
-  expect(h.effect).not.toHaveBeenCalled();
 });

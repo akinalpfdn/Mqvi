@@ -30,6 +30,7 @@ import livekit.LivekitModels
 import livekit.org.webrtc.FrameCryptor
 import livekit.org.webrtc.FrameCryptorAlgorithm
 import livekit.org.webrtc.FrameCryptorFactory
+import net.mqvi.app.camera.EffectHealth
 import net.mqvi.app.voice.dsp.MicProcessor
 import net.mqvi.app.voice.dsp.NoiseReduction
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +60,12 @@ internal class VoiceEngine(
         /** Everyone speaking now, this device included, sent whole on every change. */
         fun onCameraVideo(userId: String, track: VideoTrack?)
         fun onCameraState(state: RoomCameras.State?)
+
+        /** The user's own camera for the background picker, null when there is nothing to show. */
+        fun onPreviewVideo(track: VideoTrack?)
+
+        /** The chosen background stopped working, which turned the camera off, or slows the phone down. */
+        fun onCameraEffect(event: EffectHealth.Event)
         fun onActiveSpeakers(identities: List<String>)
 
         /** The room dropped by itself: the SDK's reconnects ran out or the server removed us. */
@@ -90,7 +97,7 @@ internal class VoiceEngine(
     // Join, subscription and move traces name users: debug builds only.
     private val traces = appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
-    val cameras = RoomCameras(listener)
+    val cameras = RoomCameras(appContext, scope, listener)
     val roomName get() = room?.name
     val micEnabled get() = mic.wanted
     val deafened get() = isDeafened

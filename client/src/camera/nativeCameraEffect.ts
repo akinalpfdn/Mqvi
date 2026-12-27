@@ -3,7 +3,6 @@ import { NativeVoice } from "../utils/nativePlugins";
 import { CAMERA_BACKGROUNDS, type CameraEffect } from "./cameraEffects";
 import { download } from "./effectAssets";
 import { CameraEffectError } from "./effectSession";
-import { offersCameraEffects } from "./effectSupport";
 
 async function base64(url: string): Promise<string> {
   const blob = await download(url);
@@ -36,7 +35,6 @@ let sending: Promise<void> = Promise.resolve();
  * the last choice is the last one to arrive. Rejects with CameraEffectError when the app refused it.
  */
 export function syncNativeCameraEffect(): Promise<void> {
-  if (!offersCameraEffects()) return Promise.resolve();
   const sent = sending.then(() => send(useCameraEffectStore.getState().effect));
   sending = sent.catch(() => {});
   return sent.catch((error: unknown) => { throw new CameraEffectError("failed", error); });

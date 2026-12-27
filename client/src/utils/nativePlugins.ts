@@ -223,13 +223,13 @@ interface NativeVoicePluginInterface {
   setHiddenCameras(opts: { generation: number; userIds: string[] }): Promise<void>;
   setCameraLayout(opts: NativeScreenShareLayout): Promise<void>;
   hideCameras(): Promise<void>;
-  /** iOS only. Resolves needsImages when the app does not hold the images of that key yet. */
+  /** Resolves needsImages when the app does not hold the images of that key yet. */
   setCameraEffect(opts: { key: string; kind: "none" | "blur" | "image"; landscape?: string; portrait?: string }): Promise<{ needsImages: boolean }>;
-  /** iOS only. The user's own camera, drawn on the preview layout and sent nowhere. */
+  /** The user's own camera, drawn on the preview layout and sent nowhere. */
   openCameraPreview(): Promise<void>;
   closeCameraPreview(): Promise<void>;
   setCameraPreviewLayout(opts: NativeScreenShareLayout): Promise<void>;
-  /** iOS only. The app has already turned a published camera off when the effect failed. */
+  /** The app has already turned a published camera off when the effect failed. */
   addListener(event: "nativeCameraEffect", handler: (data: { kind: "failed" } | { kind: "slow"; averageMs: number }) => void): Promise<{ remove: () => void }>;
   addListener(event: "nativeMediaReport", handler: (data: { event: string }) => void): Promise<{ remove: () => void }>;
   addListener(event: "nativeCameraState", handler: (state: NativeCameraState | { generation?: undefined }) => void): Promise<{ remove: () => void }>;

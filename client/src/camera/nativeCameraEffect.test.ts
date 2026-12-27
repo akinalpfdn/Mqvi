@@ -4,12 +4,10 @@ import { CameraEffectError } from "./effectSession";
 import { syncNativeCameraEffect } from "./nativeCameraEffect";
 
 type Sent = { key: string; kind: string; landscape?: string; portrait?: string };
-const h = vi.hoisted(() => ({ set: vi.fn(), offered: true }));
+const h = vi.hoisted(() => ({ set: vi.fn() }));
 vi.mock("../utils/nativePlugins", () => ({ NativeVoice: { setCameraEffect: h.set } }));
-vi.mock("./effectSupport", () => ({ offersCameraEffects: () => h.offered, cameraEffectBlocker: () => null }));
 
 beforeEach(() => {
-  h.offered = true;
   h.set.mockReset().mockResolvedValue({ needsImages: false });
   vi.stubGlobal("fetch", async () => ({
     ok: true, headers: new Headers({ "content-type": "image/webp" }), blob: async () => new Blob(["image"]),

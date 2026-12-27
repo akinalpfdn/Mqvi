@@ -1,6 +1,5 @@
 import { reportEffectFailure, reportSlowEffect } from "../../camera/effectNotices";
 import { CameraEffectError } from "../../camera/effectSession";
-import { offersCameraEffects } from "../../camera/effectSupport";
 import { syncNativeCameraEffect } from "../../camera/nativeCameraEffect";
 import { reportMedia } from "../../errorReporting";
 import { useEffect } from "react";
@@ -105,11 +104,11 @@ export default function NativeRoomCamera() {
     const unfollow = useCameraEffectStore.subscribe((next, previous) => {
       if (next.effect !== previous.effect) void followEffect();
     });
-    const effects = offersCameraEffects() ? NativeVoice.addListener("nativeCameraEffect", (event) => {
+    const effects = NativeVoice.addListener("nativeCameraEffect", (event) => {
       if (!current()) return;
       if (event.kind === "slow") reportSlowEffect(event.averageMs, scope);
       else reportEffectFailure(new CameraEffectError("failed"), scope);
-    }) : null;
+    });
 
     const listener = NativeVoice.addListener("nativeCameraState", receive);
     void listener.then(async () => {
@@ -123,7 +122,7 @@ export default function NativeRoomCamera() {
       unsubscribe();
       unfollow();
       useCameraEffectStore.getState().closePicker();
-      void effects?.then((handle) => handle.remove()).catch(() => {});
+      void effects.then((handle) => handle.remove()).catch(() => {});
       void listener.then((handle) => handle.remove()).catch(() => {});
       useRoomCameraStore.setState({ native: null, controls: null, denied: false, publishingIn: null, hidden: new Set() });
     };

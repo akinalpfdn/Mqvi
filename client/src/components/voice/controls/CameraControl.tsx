@@ -1,7 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useCameraEffectStore } from "../../../stores/cameraEffectStore";
 import { useRoomCameraStore } from "../../../stores/roomCameraStore";
-import { offersCameraEffects } from "../../../camera/effectSupport";
 import { isCapacitor } from "../../../utils/constants";
 import { useContextMenu } from "../../../hooks/useContextMenu";
 import ContextMenu from "../../shared/ContextMenu";
@@ -55,7 +54,7 @@ export default function CameraControl({ variant, options = "arrow" }: CameraCont
         <CameraPicker className={classes.chevron} />
       )}
       {/* A tablet has no more menu, and its camera list is the flip button's job. */}
-      {options === "arrow" && isCapacitor() && offersCameraEffects() && (
+      {options === "arrow" && isCapacitor() && (
         <button type="button" className={classes.chevron} disabled={disabled} title={tv("cameraBackground")}
           aria-label={tv("cameraBackground")} onClick={useCameraEffectStore.getState().openPicker}>
           <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><path d="M2 3l3 4 3-4H2z" /></svg>

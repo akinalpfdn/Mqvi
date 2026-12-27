@@ -1,9 +1,4 @@
-import { getCapacitorPlatform, isCapacitor } from "../utils/constants";
-
-/** Android captures the camera itself and has no effects yet; iOS does both natively (CameraEffect.swift). */
-export function offersCameraEffects(): boolean {
-  return !isCapacitor() || getCapacitorPlatform() === "ios";
-}
+import { isCapacitor } from "../utils/constants";
 
 /** Why this device cannot separate the background: the browser lacks an API, or there is no usable graphics card. */
 export type EffectBlocker = "browser" | "gpu";
