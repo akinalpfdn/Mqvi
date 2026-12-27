@@ -8,6 +8,10 @@ Mikrofonunu ve hoparlörlerini ayarla — **Ayarlar → Ses**'i aç.
 
 ![Ses ayarlarındaki giriş/çıkış cihazı açılır menüleri](assets/audio-setup-1.png)
 
+### Telefonda
+
+Aramada veya ses kanalındayken arama çubuğundaki **ses cihazı** düğmesi küçük bir tekerlektir: yukarı veya aşağı kaydırarak ahize, hoparlör ve kulaklığın arasında geçiş yap. Dokununca büyür ve cihazın adını gösterir. **Otomatik** seçiliyken cihaza telefonun karar verir.
+
 ## Giriş ses seviyesi & mikrofon testi
 
 **Giriş ses seviyeni** ayarla, ardından **mikrofon testini** çalıştırarak seviyeni izle ve kendini geri dinle — böylece başkalarının seni net duyacağından emin olursun.

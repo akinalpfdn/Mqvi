@@ -227,7 +227,11 @@ Per-room SFrame passphrase, 32 bytes from `crypto/rand`, base64url, **in memory 
 same emptiness check that releases the binding. Both tokens (`GenerateToken` and
 `GenerateScreenShareToken`) return it; the client refuses a token without one.
 
-**Server-side recording is incompatible with this.** Anything that must read the media — Egress,
+**It does not make a call end-to-end encrypted.** Only the desktop capture helper encrypts with it;
+microphones, cameras and every other share are published unencrypted (see `e2ee.md`). The rooms of DM
+and group calls have no passphrase.
+
+**Server-side recording is incompatible with encrypted media.** Anything that must read it — Egress,
 transcription — cannot decrypt SFrame. That is an architectural fork, not a detail.
 
 ## Server mute

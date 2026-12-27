@@ -1,7 +1,7 @@
 /**
- * MoreControl — the phone row's ⋯ button. It holds what does not fit on a phone: the microphone,
- * output and share quality options and the soundboard, each a page of the sheet with a back button
- * to the list. Pages, not popups: a popup anchored to a button at the screen's edge ran off it.
+ * MoreControl — the phone row's ⋯ button. It holds what does not fit on a phone: the screen share, and
+ * the microphone, output and share quality options and the soundboard, each a page of the sheet with a
+ * back button to the list. Pages, not popups: a popup anchored to a button at the screen's edge ran off it.
  */
 
 import { useVoiceStore } from "../../../stores/voiceStore";
@@ -10,8 +10,6 @@ import { useRoomCameraStore } from "../../../stores/roomCameraStore";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import MobileBottomSheet from "../../shared/MobileBottomSheet";
-import NativeAudioDevices from "../../layout/NativeAudioDevices";
-import { usesNativeVoice } from "../../../utils/nativePlugins";
 import AudioDeviceOptions from "../../layout/AudioDeviceOptions";
 import ScreenShareQualityOptions from "../../layout/ScreenShareQualityOptions";
 import SoundboardPanel from "../../soundboard/SoundboardPanel";
@@ -20,22 +18,23 @@ import { VOICE_CONTROL_CLASSES, controlClass, type VoiceControlVariant } from ".
 type MoreControlProps = {
   variant: VoiceControlVariant;
   nativeCall?: boolean;
-  /** Given when the row has no share button of its own: the sheet starts and stops the share. */
-  onToggleScreenShare?: () => void;
+  onToggleScreenShare: () => void;
 };
 
-type SheetView = "menu" | "route" | "input" | "output" | "quality" | "soundboard";
+type SheetView = "menu" | "input" | "output" | "quality" | "soundboard";
 
 function MoreControl({ variant, nativeCall = false, onToggleScreenShare }: MoreControlProps) {
   const { t } = useTranslation("voice");
-  const { t: ts } = useTranslation("settings");
   const { t: tSb } = useTranslation("soundboard");
   const { t: tc } = useTranslation("common");
   const [sheet, setSheet] = useState<SheetView | null>(null);
   const [isDeviceListOpen, setIsDeviceListOpen] = useState(false);
   const camera = useRoomCameraStore((s) => s.native ? s.controls : null);
   const hasBackgrounds = useRoomCameraStore((s) => !!s.controls);
-  const isSharing = useVoiceStore((s) => s.isStreaming) && !!onToggleScreenShare;
+  // A narrow desktop window has this row too, and there the helper can carry the share.
+  const isNativeCapturing = useVoiceStore((s) => s.isNativeCapturing);
+  const stopNativeCapture = useVoiceStore((s) => s.stopNativeCapture);
+  const isSharing = useVoiceStore((s) => s.isStreaming) || isNativeCapturing;
   const classes = VOICE_CONTROL_CLASSES[variant];
 
   const closeSheet = () => setSheet(null);
@@ -47,7 +46,6 @@ function MoreControl({ variant, nativeCall = false, onToggleScreenShare }: MoreC
   const goBack = () => (sheet === "menu" ? closeSheet() : openPage("menu"));
 
   const pageTitle: Record<Exclude<SheetView, "menu">, string> = {
-    route: ts("audioRoute.title"),
     input: t("micOptions"),
     output: t("outputOptions"),
     quality: t("screenShareOptions"),
@@ -82,7 +80,6 @@ function MoreControl({ variant, nativeCall = false, onToggleScreenShare }: MoreC
               </button>
               <span className="more-sheet-title">{pageTitle[sheet]}</span>
             </div>
-            {sheet === "route" && <NativeAudioDevices hideTitle />}
             {sheet === "soundboard" && <SoundboardPanel />}
             {(sheet === "input" || sheet === "output") && (
               <AudioDeviceOptions
@@ -97,17 +94,15 @@ function MoreControl({ variant, nativeCall = false, onToggleScreenShare }: MoreC
           </div>
         ) : (
           <div className="mobile-bs-actions-list">
-            {onToggleScreenShare && (
-              <button type="button" className="mobile-bs-action"
-                onClick={() => { closeSheet(); onToggleScreenShare(); }}>
-                <span className="mobile-bs-action-icon">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <path d="M3 4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h6v2H7a1 1 0 1 0 0 2h10a1 1 0 1 0 0-2h-2v-2h6a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H3zm9 4a1 1 0 0 1 1 1v2h2a1 1 0 1 1 0 2h-2v2a1 1 0 1 1-2 0v-2H9a1 1 0 1 1 0-2h2V9a1 1 0 0 1 1-1z" />
-                  </svg>
-                </span>
-                {t(isSharing ? "stopScreenShare" : "screenShare")}
-              </button>
-            )}
+            <button type="button" className="mobile-bs-action"
+              onClick={() => { closeSheet(); if (isNativeCapturing) stopNativeCapture(); else onToggleScreenShare(); }}>
+              <span className="mobile-bs-action-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M3 4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h6v2H7a1 1 0 1 0 0 2h10a1 1 0 1 0 0-2h-2v-2h6a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H3zm9 4a1 1 0 0 1 1 1v2h2a1 1 0 1 1 0 2h-2v2a1 1 0 1 1-2 0v-2H9a1 1 0 1 1 0-2h2V9a1 1 0 0 1 1-1z" />
+                </svg>
+              </span>
+              {t(isSharing ? "stopScreenShare" : "screenShare")}
+            </button>
             {camera?.on && (
               <button type="button" className="mobile-bs-action" disabled={camera.busy}
                 onClick={() => { closeSheet(); camera.select(camera.deviceId === "front" ? "back" : "front"); }}>
@@ -128,17 +123,6 @@ function MoreControl({ variant, nativeCall = false, onToggleScreenShare }: MoreC
                   </svg>
                 </span>
                 {t("cameraBackground")}
-              </button>
-            )}
-            {usesNativeVoice() && (
-              <button type="button" className="mobile-bs-action" onClick={() => openPage("route")}>
-                <span className="mobile-bs-action-icon">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                    strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M11 5 6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12" />
-                  </svg>
-                </span>
-                {pageTitle.route}
               </button>
             )}
             {!nativeCall && (

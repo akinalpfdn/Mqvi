@@ -3,8 +3,8 @@
 How mqvi is put together, for people who want to work on it. If you only want to run it, see the
 [README](README.md).
 
-mqvi is a self-hostable communication platform: text channels, DMs, voice and video, screen sharing,
-with end-to-end encryption. A Go backend serves a React frontend, real-time state travels over one
+mqvi is a self-hostable communication platform: text channels, DMs, voice and video, screen sharing.
+End-to-end encryption is planned and not on today. A Go backend serves a React frontend, real-time state travels over one
 WebSocket, and voice/video runs through a self-hosted [LiveKit](https://livekit.io) SFU. The same
 frontend ships as a web app, an Electron desktop app, and a Capacitor mobile app.
 
@@ -17,8 +17,8 @@ frontend ships as a web app, an Electron desktop app, and a Capacitor mobile app
 | Frontend | React + TypeScript + Vite, Zustand for state |
 | Desktop | Electron 42 |
 | Mobile | Capacitor 8 (iOS + Android) |
-| Voice/Video | LiveKit SFU, self-hosted, SFrame E2EE |
-| Messaging E2EE | X3DH + Double Ratchet (DMs), Sender Keys (channels) |
+| Voice/Video | LiveKit SFU, self-hosted; not end-to-end encrypted |
+| Messaging E2EE | Switched off until MLS; older messages use X3DH + Double Ratchet (DMs), Sender Keys (channels) |
 | Auth | JWT access + refresh |
 | Deploy | systemd + Caddy, or Docker |
 
@@ -145,14 +145,20 @@ that server so leaving, rejoining or reconnecting does not shed it.
 
 **Message encryption is switched off until MLS replaces it.** The server refuses to enable it, clients
 create no keys, and a device that already holds keys still reads the older encrypted messages. The DM
-and channel parts below describe that older data; voice is a separate path.
+and channel parts below describe that older data.
+
+**Voice and video are not end-to-end encrypted either**, in channels or in calls. The pieces are there
+(a per-room passphrase, LiveKit's SFrame worker), but no app turns them on for what it publishes. The
+one exception is the desktop capture helper: its shares in a voice channel are encrypted with the
+room's passphrase, and every app decrypts them. The rooms of DM and group calls have no passphrase.
 
 Three separate systems, deliberately:
 
 - **DMs** — X3DH + Double Ratchet, per-device sessions
 - **Channels** — Sender Keys: encrypt once, all members decrypt; rotated on member removal, every
   100 messages, or every 7 days
-- **Voice** — SFrame with a per-room passphrase
+- **Voice** — SFrame with a per-room passphrase from the server, today only for the capture helper's
+  shares in channels
 
 Primitives are X25519, Ed25519, HKDF-SHA-256, HMAC-SHA-256 and AES-256-GCM, via `@noble/curves`
 (Electron's Chrome build lacked Web Crypto X25519). Keys live in IndexedDB and never reach the

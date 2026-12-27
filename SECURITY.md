@@ -48,7 +48,7 @@ release notes so operators can judge urgency.
 - The clients (`client/`, `electron/`, mobile shells) — including anything that would let a
   malicious server or peer compromise a client
 - The end-to-end encryption implementation (`client/src/crypto/`), which still opens older encrypted
-  messages, and the voice E2EE path
+  messages, and the encryption of the desktop app's screen shares described below
 - The self-host installer and deployment scripts (`deploy/`)
 - Cross-tenant issues: reaching another server's, channel's or user's data
 
@@ -68,14 +68,17 @@ These are deliberate, documented properties rather than vulnerabilities. Reports
 exists will be closed as intended behaviour — but a report that one of them is **not actually true**
 in the code is very much in scope.
 
-- **Voice E2EE keys come from the server.** The per-room SFrame passphrase is generated server-side
-  and handed to participants. This protects media from the SFU operator, not from the mqvi server.
+- **Voice and video are not end-to-end encrypted**, in channels or in calls. They are encrypted on the
+  way to the voice server and from there to the others, so whoever runs that voice server could access
+  them. One exception: in a voice channel, the desktop app's Smooth Video and HDR screen shares are
+  also encrypted with a per-room key. The mqvi server generates that key and hands it to participants,
+  so it protects those shares from the voice server's operator, not from the mqvi server.
 - **Messaging E2EE is switched off** until its replacement (MLS) ships. New messages are not
   end-to-end encrypted, and the server refuses to turn it on. Messages encrypted earlier stay
   encrypted; the server holds no key that opens them.
 - **Metadata is not encrypted.** Who talks to whom, when, and in which channel is visible to the
   server.
-- **Self-hosted servers are trusted by their members** for anything not covered by E2EE.
+- **Self-hosted servers are trusted by their members** with everything except messages encrypted earlier.
 - **A file token is long-lived by design** so in-app rendering survives a signed URL expiring. It is
   audience-scoped and cannot be replayed against the API — if you find a way to do so, that is a
   real vulnerability.

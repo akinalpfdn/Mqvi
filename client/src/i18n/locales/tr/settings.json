@@ -226,6 +226,8 @@
   "micSensitivity": "Mikrofon Hassasiyeti",
   "audioRoute": {
     "title": "Ses cihazı",
+    "control": "Ses cihazı: {{device}}",
+    "automaticUsing": "Otomatik, kullanılan {{device}}",
     "automatic": "Otomatik",
     "speaker": "Hoparlör",
     "earpiece": "Ahize",

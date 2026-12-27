@@ -1,10 +1,14 @@
-/** In the phone app's DM and group calls the share button sits behind ⋯; a tablet's row has room for it. */
+/** On a phone the share button sits behind ⋯ and the output wheel in the row; a tablet's row has room for it. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 vi.mock("../../utils/constants", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/constants")>()),
   isCapacitor: () => true,
+}));
+vi.mock("../../utils/nativePlugins", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/nativePlugins")>()),
+  usesNativeVoice: () => true,
 }));
 vi.mock("../soundboard/SoundboardPanel", () => ({ default: () => null }));
 
@@ -16,7 +20,7 @@ import type { P2PCall } from "../../types";
 
 const toggleScreenShare = vi.fn();
 
-function renderCallBar(isPhone: boolean) {
+function renderCallBar(isPhone: boolean, call: P2PCall | null = { id: "call-1", status: "active" } as P2PCall) {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: isPhone && query.includes("max-width: 768px"),
     media: query,
@@ -25,7 +29,7 @@ function renderCallBar(isPhone: boolean) {
   }));
   render(
     <VoiceActionsProvider value={{ toggleMute: () => {}, toggleDeafen: () => {}, toggleScreenShare, leaveVoice: () => {} }}>
-      <DirectCallContext.Provider value={{ id: "call-1", status: "active" } as P2PCall}>
+      <DirectCallContext.Provider value={call}>
         <VoiceControlBar floats={false} />
       </DirectCallContext.Provider>
     </VoiceActionsProvider>
@@ -62,6 +66,14 @@ describe("sharing the screen from the phone app's call bar", () => {
     expect(toggleScreenShare).toHaveBeenCalledTimes(2);
   });
 
+  it("should fit the row in a channel as in a call: the wheel in, the share out", () => {
+    const row = renderCallBar(true, null);
+    expect(row.getByRole("button", { name: "Audio device" })).toBeInTheDocument();
+    expect(row.queryByRole("button", { name: "Share Screen" })).toBeNull();
+    // Seven at most, or a 360 px wide phone cuts the row off; the chat button makes the seventh.
+    expect(row.getAllByRole("button")).toHaveLength(6);
+  });
+
   it("should offer the share quality beside it", () => {
     fireEvent.click(renderCallBar(true).getByRole("button", { name: "More options" }));
     fireEvent.click(screen.getByRole("button", { name: "Screen share options" }));
@@ -72,6 +84,7 @@ describe("sharing the screen from the phone app's call bar", () => {
 
   it("should keep the button in the row on a tablet", () => {
     const row = renderCallBar(false);
+    expect(row.queryByRole("button", { name: "Audio device" })).toBeNull();
 
     fireEvent.click(row.getByRole("button", { name: "Share Screen" }));
     expect(toggleScreenShare).toHaveBeenCalledTimes(1);

@@ -226,6 +226,8 @@
   "micSensitivity": "Mic Sensitivity",
   "audioRoute": {
     "title": "Audio device",
+    "control": "Audio device: {{device}}",
+    "automaticUsing": "Automatic, {{device}} in use",
     "automatic": "Automatic",
     "speaker": "Speaker",
     "earpiece": "Earpiece",

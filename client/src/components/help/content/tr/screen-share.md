@@ -1,12 +1,14 @@
 # Ekran paylaşımı
 
-Tüm ekranını veya tek bir pencereyi sesli kanaldaki herkesle paylaş.
+Tüm ekranını veya tek bir pencereyi sesli kanaldaki veya aramadaki herkesle paylaş.
 
 ## Paylaşımı başlat
 
 **Ekran paylaşımı**'na tıkla, ardından bir **ekran** veya **pencere** seç. Ayrıca **sistem sesini** de dahil edebilirsin — bir videoyu veya müziği doğru sesle paylaşmak için mükemmel.
 
 ![Ekranları, pencereleri ve "ses paylaş" seçeneğini gösteren ekran seçici](assets/screen-share-1.png)
+
+**Telefonda** arama çubuğundaki **⋯** menüsünü aç ve **Ekran Paylaş**'a dokun. Telefon sesini değil, yalnızca görüntüsünü paylaşır.
 
 ## Kalite
 
