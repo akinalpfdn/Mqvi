@@ -32,8 +32,14 @@ export async function prepareCameraEffect(effect: ActiveCameraEffect) {
   }
 }
 
+/**
+ * The package cuts its kernel short: its default of 10 spreads by about 5 pixels and leaves the room
+ * readable, 40 by about 22. More only widens the glow around the person.
+ */
+const BLUR_RADIUS = 40;
+
 function modeFor(image: string | null): SwitchBackgroundProcessorOptions {
-  return image ? { mode: "virtual-background", imagePath: image } : { mode: "background-blur" };
+  return image ? { mode: "virtual-background", imagePath: image } : { mode: "background-blur", blurRadius: BLUR_RADIUS };
 }
 
 /** Rejects on the timeout or the abort, whichever comes first. The work itself cannot be cancelled. */

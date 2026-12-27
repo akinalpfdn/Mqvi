@@ -13,9 +13,13 @@ it("should remember the choice on this device", async () => {
   expect((await load()).getState().effect).toBe("library");
 });
 
-it("should start without an effect when the saved one is unknown", async () => {
-  localStorage.setItem("mqvi_camera_effect", "removed-background");
+it("should start without an effect when none was ever chosen", async () => {
   expect((await load()).getState().effect).toBe("none");
+});
+
+it("should keep the room hidden when the saved background no longer exists", async () => {
+  localStorage.setItem("mqvi_camera_effect", "removed-background");
+  expect((await load()).getState().effect).toBe("blur");
 });
 
 it.each([["en", en], ["tr", tr]])("should name every effect in %s", (_, texts) => {

@@ -7,7 +7,9 @@ const STORAGE_KEY = "mqvi_camera_effect";
 function loadEffect(): CameraEffect {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    return isCameraEffect(saved) ? saved : "none";
+    if (!saved) return "none";
+    // A background this version does not have was still chosen to hide the room.
+    return isCameraEffect(saved) ? saved : "blur";
   } catch {
     return "none";
   }

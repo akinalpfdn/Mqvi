@@ -95,6 +95,8 @@ describe("CameraFeed", () => {
     frame();
     const feed = await opening;
     expect(feed).toBeInstanceOf(CameraFeed);
+    // The package's own default leaves the room readable.
+    expect(pkg.options[0]).toMatchObject({ mode: "background-blur", blurRadius: 40 });
     feed!.stop();
   });
 
