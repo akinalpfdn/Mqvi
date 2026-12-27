@@ -113,20 +113,20 @@ func (r *sqliteDMRepo) IsChannelMuted(ctx context.Context, userID, channelID str
 // already-read. It needs the newest message in the entire table deleted plus a reply landing in
 // that same second. Closing it fully needs a monotonic seq column on dm_messages.
 //
-// The watermark is read as a correlated scalar so it is a constant when dm_messages is seeked.
-// Joined, the planner puts dm_messages in the outer loop and `created_at >= ...` cannot
-// constrain the index — it walks every message in the channel instead of seeking to the unread
-// tail. Both call sites use this one predicate; they must not diverge.
+// The watermark is read as a scalar of the channel row dc, never of the message row m: only then is
+// it known before dm_messages is seeked. Joined, or looked up by m.dm_channel_id, `created_at >= ...`
+// cannot constrain the index, and it walks every message in the channel instead of seeking to the
+// unread tail. Both call sites bring dc and use this one predicate; they must not diverge.
 const dmUnreadPredicate = `
 	m.user_id != ?
 	AND m.message_type != 'call'
 	AND m.created_at >= COALESCE((SELECT last_read_at FROM dm_reads
-	                               WHERE user_id = ? AND dm_channel_id = m.dm_channel_id), '')
+	                               WHERE user_id = ? AND dm_channel_id = dc.id), '')
 	AND (m.created_at, m.rowid) >
 	    (COALESCE((SELECT last_read_at  FROM dm_reads
-	                WHERE user_id = ? AND dm_channel_id = m.dm_channel_id), ''),
+	                WHERE user_id = ? AND dm_channel_id = dc.id), ''),
 	     COALESCE((SELECT last_read_seq FROM dm_reads
-	                WHERE user_id = ? AND dm_channel_id = m.dm_channel_id), 0))`
+	                WHERE user_id = ? AND dm_channel_id = dc.id), 0))`
 
 // MarkRead moves the user's watermark up to the given message, in one statement so two
 // devices marking read at once cannot interleave into a lost update. The WHERE on the
@@ -224,6 +224,14 @@ func shareRead(ctx context.Context, tx *sql.Tx, userID, channelID string) (*mode
 	return &receipt, nil
 }
 
+// countUnreadQuery is the statement behind CountUnread. CROSS JOIN keeps the channel row first, where dmUnreadPredicate
+// needs it.
+const countUnreadQuery = `
+		SELECT COUNT(*)
+		FROM dm_channels dc CROSS JOIN dm_messages m
+		WHERE dc.id = ? AND m.dm_channel_id = dc.id
+		  AND ` + dmUnreadPredicate
+
 // CountUnread counts what the other participant has sent since the user's watermark.
 // Call logs are not messages — a finished call must not leave a badge behind.
 //
@@ -232,11 +240,7 @@ func shareRead(ctx context.Context, tx *sql.Tx, userID, channelID string) (*mode
 // between makes the count report messages the user has already read.
 func (r *sqliteDMRepo) CountUnread(ctx context.Context, userID, channelID string) (int, error) {
 	var count int
-	err := r.db.QueryRowContext(ctx, `
-		SELECT COUNT(*)
-		FROM dm_messages m
-		WHERE m.dm_channel_id = ?
-		  AND `+dmUnreadPredicate,
+	err := r.db.QueryRowContext(ctx, countUnreadQuery,
 		channelID, userID, userID, userID, userID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("failed to count unread DMs: %w", err)
@@ -399,11 +403,9 @@ func newestCovered(watermark string) string {
 				ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1`
 }
 
-// ListChannels returns a user's DM channels with the other user's info.
-// Joins user_dm_settings to filter hidden channels and include pin/mute state.
-// Sorted: pinned first (by activity), then unpinned by activity.
-func (r *sqliteDMRepo) ListChannels(ctx context.Context, userID string) ([]models.DMChannelWithUser, error) {
-	query := `
+// listChannelsQuery is the statement behind ListChannels, on its own so a test can ask for its plan.
+func listChannelsQuery() string {
+	return `
 		SELECT dc.id, dc.e2ee_enabled, dc.status, dc.initiated_by, dc.created_at, dc.last_message_at,
 			u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
 			COALESCE(ds.is_pinned, 0),
@@ -437,9 +439,14 @@ func (r *sqliteDMRepo) ListChannels(ctx context.Context, userID string) ([]model
 		  AND COALESCE(ds.is_hidden, 0) = 0
 		ORDER BY COALESCE(ds.is_pinned, 0) DESC,
 		         COALESCE(dc.last_message_at, dc.created_at) DESC`
+}
 
+// ListChannels returns a user's DM channels with the other user's info.
+// Joins user_dm_settings to filter hidden channels and include pin/mute state.
+// Sorted: pinned first (by activity), then unpinned by activity.
+func (r *sqliteDMRepo) ListChannels(ctx context.Context, userID string) ([]models.DMChannelWithUser, error) {
 	// 4 for the unread predicate (it reads the watermark itself), then the joins and the filter.
-	rows, err := r.db.QueryContext(ctx, query,
+	rows, err := r.db.QueryContext(ctx, listChannelsQuery(),
 		userID, userID, userID, userID, // dmUnreadPredicate
 		userID,         // other-user CASE
 		userID,         // requester block list

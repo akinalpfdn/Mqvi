@@ -43,6 +43,7 @@ import {
 import { createCredentialStore, removeCredentialFiles } from "./credentialStore";
 import { createRedactor } from "./redact";
 import { isRoomKey } from "./roomKey";
+import { createHelperSlot } from "./helperSlot";
 import { createOutputTracker } from "./helperOutput";
 import { hdrActiveFrom, runProbe, smoothSupportFrom, type ProbeAnswer } from "./helperProbe";
 import {
@@ -158,11 +159,8 @@ let captureProcess: ChildProcess | null = null;
  */
 let captureGeneration = 0;
 
-// Native game capture helper (WGC + hardware encode → LiveKit, published as {userId}_ss).
-let gameCaptureProcess: ChildProcess | null = null;
-
-/** Same purpose as captureGeneration: a superseded helper's exit must not clear the live one. */
-let gameCaptureGeneration = 0;
+/** Native game capture helper (WGC + hardware encode → LiveKit, published as {userId}_ss). */
+const gameCapture = createHelperSlot<ChildProcess>(endGameCapture);
 
 /** The helper prints this once its track is published — see native/game-capture/src/main.rs. */
 const GAME_CAPTURE_READY = "MQVI-READY";
@@ -1526,13 +1524,7 @@ function setupIPC(): void {
       if (!engine) return { started: false, error: "invalid engine or bitrate" };
       if (!isRoomKey(opts.e2eePassphrase)) return { started: false, error: "no room key" };
 
-      if (gameCaptureProcess) {
-        const previous = gameCaptureProcess;
-        gameCaptureProcess = null;
-        gameCaptureGeneration++; // its exit is expected — don't report it as a helper death
-        await endGameCapture(previous);
-      }
-      const thisGen = ++gameCaptureGeneration;
+      const turn = await gameCapture.begin();
 
       let target: string[];
       try {
@@ -1543,7 +1535,7 @@ function setupIPC(): void {
         console.error(`[main] Game capture target for '${opts.sourceId ?? ""}' failed:`, err);
         return { started: false, error: err instanceof Error ? err.message : String(err) };
       }
-      if (thisGen !== gameCaptureGeneration) return { started: false, error: "superseded" };
+      if (!turn.isCurrent()) return { started: false, error: "superseded" };
 
       const exePath = gameCaptureExePath();
 
@@ -1564,7 +1556,7 @@ function setupIPC(): void {
       } catch (err) {
         return { started: false, error: err instanceof Error ? err.message : String(err) };
       }
-      gameCaptureProcess = child;
+      turn.hold(child);
 
       // Not the environment: on Windows any process running as this user can read another's
       // environment block without elevation, and the passphrase decrypts the whole room's audio
@@ -1628,7 +1620,7 @@ function setupIPC(): void {
         // end the share that took its place.
         let announced = false;
         const announceStopped = (code: number | null) => {
-          if (announced || thisGen !== gameCaptureGeneration) return;
+          if (announced || !turn.isCurrent()) return;
           announced = true;
           mainWindow?.webContents.send("game-capture-stopped", code, output.said());
         };
@@ -1636,9 +1628,7 @@ function setupIPC(): void {
         child.on("exit", (code) => {
           console.log(`[main] Game capture exited code=${code}`);
           // A superseded helper must not clear the live one's handle (it would become unkillable).
-          if (thisGen === gameCaptureGeneration) {
-            gameCaptureProcess = null;
-          }
+          turn.release();
           // Deliberately not reporting or announcing yet. The helper's last act is to print why it
           // is dying, and `exit` can fire while that line is still in the pipe — which is exactly
           // how the first production report came back as a bare exit code. `close` is the event
@@ -1656,23 +1646,18 @@ function setupIPC(): void {
 
         child.on("error", (err) => {
           console.error("[main] Game capture spawn error:", err);
-          if (thisGen === gameCaptureGeneration) {
-            gameCaptureProcess = null;
+          if (turn.isCurrent()) {
+            turn.release();
             mainWindow?.webContents.send("game-capture-stopped", -1);
           }
           settle({ started: false, error: err.message });
         });
 
         timer = setTimeout(() => {
-          // Same bookkeeping as every other path that ends a helper: drop the handle and retire
-          // the generation, so this one's exit isn't reported to the renderer as a live helper
-          // dying. It may already be capturing (and drawing the border) even though it never
-          // published, so it still gets asked to stop rather than terminated.
-          if (thisGen === gameCaptureGeneration) {
-            gameCaptureProcess = null;
-            gameCaptureGeneration++;
-          }
-          void endGameCapture(child);
+          // Stopped like any other, so its exit isn't reported to the renderer as a live helper dying.
+          // It may already be capturing (and drawing the border) even though it never published, so it
+          // is asked to stop rather than terminated. An overtaken one was already asked.
+          if (turn.isCurrent()) void gameCapture.stop();
           // Carries how far it got. "Timed out" alone cannot distinguish a helper stuck connecting
           // from one that never found the window.
           const said = output.said();
@@ -1688,15 +1673,10 @@ function setupIPC(): void {
   );
 
   ipcMain.handle("stop-game-capture", async () => {
-    // This exit is expected: bump the generation so its handler doesn't report "stopped" to the
-    // renderer as if the helper had died on its own.
-    gameCaptureGeneration++;
-    const child = gameCaptureProcess;
-    gameCaptureProcess = null;
-    if (child) {
-      console.log("[main] Stopping game capture");
-      await endGameCapture(child);
-    }
+    // This exit is expected: the stop takes the turn, so the helper's handlers don't report it to the
+    // renderer as if it had died on its own.
+    if (gameCapture.isLive()) console.log("[main] Stopping game capture");
+    await gameCapture.stop();
   });
 
   // ─── Credential Storage (Remember Me) ───
@@ -1942,7 +1922,7 @@ app.on("before-quit", (e) => {
   muteShortcut = null;
   deafenShortcut = null;
 
-  if ((!captureProcess && !gameCaptureProcess) || cleanupDone) {
+  if ((!captureProcess && !gameCapture.isLive()) || cleanupDone) {
     // Nothing to wait for — let quit proceed
     return;
   }
@@ -1957,10 +1937,7 @@ app.on("before-quit", (e) => {
 
   // The game-capture helper gets the same graceful stop as anywhere else: terminating it would
   // leave its capture border on the shared screen and a ghost share in the room.
-  const gameChild = gameCaptureProcess;
-  gameCaptureGeneration++;
-  gameCaptureProcess = null;
-  const gameStopped = gameChild ? endGameCapture(gameChild) : Promise.resolve();
+  const gameStopped = gameCapture.stop();
 
   const finish = () => {
     proc?.removeAllListeners("exit");
