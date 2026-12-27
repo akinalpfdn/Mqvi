@@ -159,16 +159,16 @@ function MoreControl({ variant, nativeCall = false, onToggleScreenShare }: MoreC
                   </span>
                   {t("outputOptions")}
                 </button>
-                <button type="button" className="mobile-bs-action" onClick={() => openPage("quality")}>
-                  <span className="mobile-bs-action-icon">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M3 4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h6v2H7a1 1 0 1 0 0 2h10a1 1 0 1 0 0-2h-2v-2h6a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H3z" />
-                    </svg>
-                  </span>
-                  {t("screenShareOptions")}
-                </button>
               </>
             )}
+            <button type="button" className="mobile-bs-action" onClick={() => openPage("quality")}>
+              <span className="mobile-bs-action-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M3 4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h6v2H7a1 1 0 1 0 0 2h10a1 1 0 1 0 0-2h-2v-2h6a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H3z" />
+                </svg>
+              </span>
+              {t("screenShareOptions")}
+            </button>
             <button type="button" className="mobile-bs-action" onClick={() => openPage("soundboard")}>
               <span className="mobile-bs-action-icon">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">

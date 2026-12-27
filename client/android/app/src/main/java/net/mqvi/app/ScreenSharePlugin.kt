@@ -3,7 +3,10 @@ package net.mqvi.app
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.hardware.display.DisplayManager
 import android.media.projection.MediaProjectionManager
+import android.util.DisplayMetrics
+import android.view.Display
 import androidx.activity.result.ActivityResult
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
@@ -14,10 +17,15 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
+import io.livekit.android.RoomOptions
 import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
+import io.livekit.android.room.participant.VideoTrackPublishDefaults
+import io.livekit.android.room.track.LocalVideoTrackOptions
+import io.livekit.android.room.track.VideoCaptureParameter
+import io.livekit.android.room.track.VideoEncoding
 import io.livekit.android.room.track.screencapture.ScreenCaptureParams
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +34,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import net.mqvi.app.voice.ShareLease
+import net.mqvi.app.voice.ShareSize
 import net.mqvi.app.voice.VoiceHost
+
+private const val SHARE_FPS = 30
 
 /**
  * Capacitor plugin for Android screen sharing via MediaProjection + LiveKit.
@@ -35,7 +46,7 @@ import net.mqvi.app.voice.VoiceHost
  * MediaProjection API and publish the screen capture track through a
  * separate LiveKit room connection (same pattern as iOS ReplayKit).
  *
- * JS calls start({ url, token }) -> native permission dialog -> LiveKit publish.
+ * JS calls start({ url, token, shortSide, maxBitrate }) -> native permission dialog -> LiveKit publish.
  * JS calls stop() -> disconnect room -> release MediaProjection.
  * The system ending the capture (the user's "stop" in the notification or status bar, or the
  * projection being revoked) -> cleanup -> "screenShareStopped" event, as on iOS.
@@ -59,7 +70,7 @@ class ScreenSharePlugin : Plugin() {
     private var shareCallId: String? = null
 
     /** A start waiting on the system prompt. */
-    private class Pending(val url: String, val token: String, val start: Int)
+    private class Pending(val url: String, val token: String, val shortSide: Int, val maxBitrate: Int, val start: Int)
     private var pending: Pending? = null
     /** Set while stop() tears the share down, so the projection ending then is not reported as the user's. */
     @Volatile private var stoppingByRequest = false
@@ -83,6 +94,12 @@ class ScreenSharePlugin : Plugin() {
         }
 
         val callId = call.getString("callId")
+        val shortSide = call.getInt("shortSide")
+        val maxBitrate = call.getInt("maxBitrate")
+        if (shortSide == null || maxBitrate == null) {
+            call.reject("shortSide and maxBitrate are required")
+            return
+        }
         scope.launch {
             val callRoom = callId?.let { host.callRoom(it) }
             if (callId != null && callRoom == null) {
@@ -90,7 +107,7 @@ class ScreenSharePlugin : Plugin() {
                 call.reject("The call is not connected", "CALL_NOT_READY")
                 return@launch
             }
-            pending = Pending(url, token, lease.begin(callRoom))
+            pending = Pending(url, token, shortSide, maxBitrate, lease.begin(callRoom))
             shareCallId = callId
 
             val projectionManager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
@@ -129,6 +146,7 @@ class ScreenSharePlugin : Plugin() {
                 // done by a second room, that rewrites the call's audio under it.
                 val startedRoom = LiveKit.create(
                     context,
+                    options = shareOptions(wanted),
                     overrides = LiveKitOverrides(
                         audioOptions = AudioOptions(
                             audioHandler = NoAudioHandler(),
@@ -168,6 +186,26 @@ class ScreenSharePlugin : Plugin() {
                 }
             }
         }
+    }
+
+    /** The size and rate the user picked. The SDK would send the whole screen at whatever rate it settles on. */
+    private fun shareOptions(wanted: Pending): RoomOptions {
+        val screen = DisplayMetrics()
+        val displays = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        @Suppress("DEPRECATION") // the whole screen, which is what is captured, on every supported version
+        displays.getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(screen)
+        val size = ShareSize.of(screen.widthPixels, screen.heightPixels, wanted.shortSide)
+        return RoomOptions(
+            screenShareTrackCaptureDefaults = LocalVideoTrackOptions(
+                isScreencast = true,
+                // Long side first: the SDK turns it with the screen.
+                captureParams = VideoCaptureParameter(size.long, size.short, SHARE_FPS, adaptOutputToDimensions = false),
+            ),
+            screenShareTrackPublishDefaults = VideoTrackPublishDefaults(
+                videoEncoding = VideoEncoding(wanted.maxBitrate, SHARE_FPS),
+                simulcast = false,
+            ),
+        )
     }
 
     @PluginMethod

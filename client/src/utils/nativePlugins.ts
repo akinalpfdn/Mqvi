@@ -125,9 +125,12 @@ export async function initAppLifecycle(): Promise<void> {
 
 // ─── Screen Share Plugin (iOS + Android) ───
 
+/** The most a phone's share sends. The picture keeps the screen's shape: shortSide is its smaller side in px. */
+export type NativeShareLimits = { shortSide: number; maxBitrate: number };
+
 interface ScreenSharePluginInterface {
   /** callId ties the share to that call's own connection: it ends with it, the page awake or not. */
-  start(opts: { url: string; token: string; callId?: string }): Promise<{ started: boolean }>;
+  start(opts: { url: string; token: string; callId?: string } & NativeShareLimits): Promise<{ started: boolean }>;
   stop(): Promise<{ stopped: boolean }>;
   isActive(): Promise<{ active: boolean; callId?: string }>;
   addListener(event: "screenShareStopped", handler: () => void): Promise<{ remove: () => void }>;
@@ -143,9 +146,9 @@ const ScreenShareNative = registerPlugin<ScreenSharePluginInterface>("ScreenShar
  * Android: MediaProjection + LiveKit Android SDK.
  * Both connect as a separate LiveKit room identity ("{userId}_ss").
  */
-export async function startNativeScreenShare(url: string, token: string, callId?: string): Promise<boolean> {
+export async function startNativeScreenShare(url: string, token: string, limits: NativeShareLimits, callId?: string): Promise<boolean> {
   if (!isCapacitor()) return false;
-  const result = await ScreenShareNative.start({ url, token, callId });
+  const result = await ScreenShareNative.start({ url, token, callId, ...limits });
   return result.started;
 }
 

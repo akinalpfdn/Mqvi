@@ -62,6 +62,14 @@ describe("sharing the screen from the phone app's call bar", () => {
     expect(toggleScreenShare).toHaveBeenCalledTimes(2);
   });
 
+  it("should offer the share quality beside it", () => {
+    fireEvent.click(renderCallBar(true).getByRole("button", { name: "More options" }));
+    fireEvent.click(screen.getByRole("button", { name: "Screen share options" }));
+    fireEvent.click(screen.getByRole("button", { name: "1080p 30fps" }));
+
+    expect(useVoiceStore.getState().screenShareQuality).toBe("1080p");
+  });
+
   it("should keep the button in the row on a tablet", () => {
     const row = renderCallBar(false);
 

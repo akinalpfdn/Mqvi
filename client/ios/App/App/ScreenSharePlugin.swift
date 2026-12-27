@@ -4,6 +4,22 @@ import Combine
 import LiveKit
 import ReplayKit
 
+/// Scales the frames of one share. Called on the capturer's own queue, one frame at a time.
+private final class ShareSizeProcessor: NSObject, VideoProcessor, @unchecked Sendable {
+    private let scaler: ShareScaler
+
+    init(shortSide: Int) { scaler = ShareScaler(shortSide: shortSide) }
+
+    func process(frame: VideoFrame) -> VideoFrame? {
+        guard let input = (frame.buffer as? CVPixelVideoBuffer)?.pixelBuffer,
+              let output = scaler.scale(input) else { return frame }
+        return VideoFrame(dimensions: Dimensions(width: Int32(CVPixelBufferGetWidth(output)),
+                                                 height: Int32(CVPixelBufferGetHeight(output))),
+                          rotation: frame.rotation, timeStampNs: frame.timeStampNs,
+                          buffer: CVPixelVideoBuffer(pixelBuffer: output))
+    }
+}
+
 /// Capacitor plugin for iOS native screen share via ReplayKit + LiveKit Swift SDK.
 ///
 /// Flow:
@@ -28,6 +44,7 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         CAPPluginMethod(name: "isActive", returnType: CAPPluginReturnPromise)
     ]
 
+    private static let framesPerSecond = 30
     /// How long after the picker closes a broadcast may still start: past it, the picker was dismissed.
     private static let pickerDismissGrace: UInt64 = 5_000_000_000
     /// How long a start waits for the broadcast a stop ended to report it stopped.
@@ -38,6 +55,8 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Main actor only. The call the current share belongs to and its connection; nil in a channel.
     private var shareCallId: String?
     private weak var callRoom: Room?
+    /// Main actor only. Held here: the SDK's track keeps only a weak reference to its processor.
+    private var sizeProcessor: ShareSizeProcessor?
     private var isScreenSharing = false
     /// Main actor only. The start waiting for the broadcast: the picker is up, or its broadcast has not
     /// started yet. It resolves once the share's track is published (measured 2026-12-13: resolving when
@@ -75,11 +94,13 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
 
     /// Start screen share: connect the share room and present the broadcast picker, or publish a broadcast
     /// already running. Resolves once the share is published.
-    /// Expects: { url: string, token: string, callId?: string }
+    /// Expects: { url: string, token: string, shortSide: number, maxBitrate: number, callId?: string }
     @objc func start(_ call: CAPPluginCall) {
         guard let url = call.getString("url"),
-              let token = call.getString("token") else {
-            call.reject("url and token are required")
+              let token = call.getString("token"),
+              let shortSide = call.getInt("shortSide"),
+              let maxBitrate = call.getInt("maxBitrate") else {
+            call.reject("url, token, shortSide and maxBitrate are required")
             return
         }
 
@@ -100,6 +121,7 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             self.room = room
             self.shareCallId = callId
             self.callRoom = callRoom
+            self.sizeProcessor = ShareSizeProcessor(shortSide: shortSide)
             if let previous { await self.close(previous) }
             // A broadcast asked to stop (by the release above, or a stop just before) still reports itself
             // running until the extension ends it: started now, the share would publish that broadcast and
@@ -119,11 +141,18 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             do {
                 // Broadcast capture through the ReplayKit extension on every iOS. On iOS 27 the SDK would
                 // otherwise capture in-process with ScreenCaptureKit instead (DECISIONS.md, 2026-12-12).
+                let screen = UIScreen.main.nativeBounds.size
+                let size = ShareScaler.size(width: Int(screen.width), height: Int(screen.height), shortSide: shortSide)
                 let roomOptions = RoomOptions(
                     defaultScreenShareCaptureOptions: ScreenShareCaptureOptions(
+                        dimensions: Dimensions(width: Int32(size.width), height: Int32(size.height)),
+                        fps: Self.framesPerSecond,
                         appAudio: true,
                         useBroadcastExtension: true,
                         useScreenCaptureKit: false
+                    ),
+                    defaultVideoPublishOptions: VideoPublishOptions(
+                        screenShareEncoding: VideoEncoding(maxBitrate: maxBitrate, maxFps: Self.framesPerSecond)
                     )
                 )
 
@@ -175,6 +204,7 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         guard publication.source == .screenShareVideo else { return }
         Task { @MainActor [weak self] in
             guard let self, self.room === room else { return }
+            (publication.track as? LocalVideoTrack)?.processor = self.sizeProcessor
             self.isScreenSharing = true
             self.dismissCheck?.cancel()
             self.pendingStart?.resolve(["started": true])
@@ -288,6 +318,7 @@ public class ScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         self.room = nil
         shareCallId = nil
         callRoom = nil
+        sizeProcessor = nil
         isScreenSharing = false
         return room
     }

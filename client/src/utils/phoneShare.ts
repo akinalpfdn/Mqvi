@@ -7,10 +7,16 @@ import { useP2PCallStore } from "../stores/p2pCallStore";
 import { useServerStore } from "../stores/serverStore";
 import { useVoiceStore } from "../stores/voiceStore";
 import { INSTANCE_ID } from "./deviceId";
-import { startNativeScreenShare } from "./nativePlugins";
+import type { ScreenShareQuality } from "../stores/slices/voiceSettingsSlice";
+import { startNativeScreenShare, type NativeShareLimits } from "./nativePlugins";
 
 /** The plugin's code for a call whose own connection is not up. */
 const CALL_NOT_READY = "CALL_NOT_READY";
+/** The rates LiveKit suggests for a 30 fps screen share at each size. */
+const LIMITS: Record<ScreenShareQuality, NativeShareLimits> = {
+  "720p": { shortSide: 720, maxBitrate: 2_000_000 },
+  "1080p": { shortSide: 1080, maxBitrate: 5_000_000 },
+};
 const CALL_RETRY_DELAYS_MS = [500, 1_000, 2_000, 3_000];
 
 /** True once the share is on the wire, false when cancelled before it got there. Throws when it cannot start. */
@@ -27,7 +33,7 @@ export async function startPhoneShare(isCancelled: () => boolean): Promise<boole
   const response = await voiceApi.getScreenShareToken(serverId, currentVoiceChannelId);
   if (isCancelled()) return false;
   if (!response.success || !response.data) throw refused(response.error);
-  return started(await startNativeScreenShare(response.data.url, response.data.token));
+  return started(await startNativeScreenShare(response.data.url, response.data.token, limits()));
 }
 
 /**
@@ -57,11 +63,15 @@ async function tryCallShare(callId: string, isCancelled: () => boolean): Promise
   // The phone's share is sent unencrypted: never into a room that expects a key.
   if (response.data.e2ee_enabled !== false) throw new Error("The call's room is encrypted");
   try {
-    return started(await startNativeScreenShare(response.data.url, response.data.token, callId));
+    return started(await startNativeScreenShare(response.data.url, response.data.token, limits(), callId));
   } catch (err: unknown) {
     if (typeof err === "object" && err !== null && "code" in err && err.code === CALL_NOT_READY) return { waitingFor: "no native room" };
     throw err;
   }
+}
+
+function limits(): NativeShareLimits {
+  return LIMITS[useVoiceStore.getState().screenShareQuality];
 }
 
 function refused(error: string | undefined): Error {

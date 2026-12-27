@@ -48,6 +48,7 @@ import { INSTANCE_ID } from "../../utils/deviceId";
 import { CALL_END_GRACE_MS } from "../../utils/sharePresence";
 
 const wsSend = vi.fn();
+const limits720 = { shortSide: 720, maxBitrate: 2_000_000 };
 const callGrant = { success: true, data: { url: "wss://call", token: "call-tok", e2ee_enabled: false } };
 
 beforeEach(() => {
@@ -136,8 +137,17 @@ describe("starting a phone share", () => {
   it("should ask the voice channel's server for the share's token", async () => {
     share(async () => true);
 
-    await waitFor(() => expect(h.startNativeScreenShare).toHaveBeenCalledWith("wss://lk", "tok"));
+    await waitFor(() => expect(h.startNativeScreenShare).toHaveBeenCalledWith("wss://lk", "tok", limits720));
     expect(h.getScreenShareToken).toHaveBeenCalledWith("s1", "c1");
+  });
+
+  // The choice used to change only the label viewers saw.
+  it("should start at the chosen quality", async () => {
+    useVoiceStore.setState({ screenShareQuality: "1080p" });
+    share(async () => true);
+
+    await waitFor(() => expect(h.startNativeScreenShare).toHaveBeenCalledWith(
+      "wss://lk", "tok", { shortSide: 1080, maxBitrate: 5_000_000 }));
   });
 
   // The button used to stay lit with nothing shared.
@@ -199,7 +209,7 @@ describe("a broadcast started from Control Center", () => {
 
     act(() => h.nativeShareStartedBySystem?.());
 
-    await waitFor(() => expect(h.startNativeScreenShare).toHaveBeenCalledWith("wss://lk", "tok"));
+    await waitFor(() => expect(h.startNativeScreenShare).toHaveBeenCalledWith("wss://lk", "tok", limits720));
     expect(useVoiceStore.getState().isStreaming).toBe(true);
   });
 
@@ -238,7 +248,7 @@ describe("a phone share in a DM or group call", () => {
   it("should share into the call's room, tied to the call, without telling a channel", async () => {
     share(async () => true);
 
-    await waitFor(() => expect(h.startNativeScreenShare).toHaveBeenCalledWith("wss://call", "call-tok", "call-1"));
+    await waitFor(() => expect(h.startNativeScreenShare).toHaveBeenCalledWith("wss://call", "call-tok", limits720, "call-1"));
     expect(h.getCallScreenShareToken).toHaveBeenCalledWith("call-1", INSTANCE_ID);
     expect(h.getScreenShareToken).not.toHaveBeenCalled();
     await act(async () => {});
@@ -331,7 +341,7 @@ describe("a phone share in a DM or group call", () => {
 
     act(() => h.nativeShareStartedBySystem?.());
 
-    await waitFor(() => expect(h.startNativeScreenShare).toHaveBeenCalledWith("wss://call", "call-tok", "call-1"));
+    await waitFor(() => expect(h.startNativeScreenShare).toHaveBeenCalledWith("wss://call", "call-tok", limits720, "call-1"));
     expect(h.stopNativeScreenShare).not.toHaveBeenCalled();
   });
 
