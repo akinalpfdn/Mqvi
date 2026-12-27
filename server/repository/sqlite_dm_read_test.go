@@ -128,15 +128,15 @@ func TestDMUnread_CountsAndMarks(t *testing.T) {
 		t.Fatalf("unread = %d, want 3 (our own message must not count)", n)
 	}
 
-	moved, err := repo.MarkRead(ctx, "me", "c1", m2)
-	if err != nil || !moved {
-		t.Fatalf("MarkRead: moved=%v err=%v", moved, err)
+	read, err := repo.MarkRead(ctx, "me", "c1", m2)
+	if err != nil || !read.Moved {
+		t.Fatalf("MarkRead: moved=%v err=%v", read.Moved, err)
 	}
 	if n, _ := repo.CountUnread(ctx, "me", "c1"); n != 1 {
 		t.Errorf("unread after reading to b = %d, want 1", n)
 	}
 
-	if moved, _ := repo.MarkReadLatest(ctx, "me", "c1"); !moved {
+	if read, _ := repo.MarkReadLatest(ctx, "me", "c1"); !read.Moved {
 		t.Error("MarkReadLatest should have moved the watermark")
 	}
 	if n, _ := repo.CountUnread(ctx, "me", "c1"); n != 0 {
@@ -152,16 +152,16 @@ func TestDMMarkRead_ReportsWhetherItMoved(t *testing.T) {
 
 	m1 := send(t, repo, "friend", "a")
 
-	moved, _ := repo.MarkRead(ctx, "me", "c1", m1)
-	if !moved {
+	read, _ := repo.MarkRead(ctx, "me", "c1", m1)
+	if !read.Moved {
 		t.Fatal("first mark must move the watermark")
 	}
-	moved, _ = repo.MarkRead(ctx, "me", "c1", m1)
-	if moved {
+	read, _ = repo.MarkRead(ctx, "me", "c1", m1)
+	if read.Moved {
 		t.Error("re-marking the same message must report no movement")
 	}
-	moved, _ = repo.MarkReadLatest(ctx, "me", "c1")
-	if moved {
+	read, _ = repo.MarkReadLatest(ctx, "me", "c1")
+	if read.Moved {
 		t.Error("marking an already-read conversation must report no movement")
 	}
 }
@@ -178,7 +178,7 @@ func TestDMMarkRead_IsMonotonic(t *testing.T) {
 	if _, err := repo.MarkReadLatest(ctx, "me", "c1"); err != nil { // desktop reads it all
 		t.Fatal(err)
 	}
-	if moved, _ := repo.MarkRead(ctx, "me", "c1", m1); moved { // phone: a stale mark
+	if read, _ := repo.MarkRead(ctx, "me", "c1", m1); read.Moved { // phone: a stale mark
 		t.Error("a stale mark must not move the watermark backwards")
 	}
 	if n, _ := repo.CountUnread(ctx, "me", "c1"); n != 0 {
@@ -197,7 +197,7 @@ func TestDMMarkRead_RejectsForeignMessage(t *testing.T) {
 	}
 	send(t, repo, "friend", "a")
 
-	if moved, _ := repo.MarkRead(ctx, "me", "c1", other.ID); moved {
+	if read, _ := repo.MarkRead(ctx, "me", "c1", other.ID); read.Moved {
 		t.Error("a message id from another channel must not move this channel's watermark")
 	}
 	if n, _ := repo.CountUnread(ctx, "me", "c1"); n != 1 {

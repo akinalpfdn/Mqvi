@@ -109,7 +109,7 @@ func TestUpdateProfile_ShouldChangeOnlyWhatWasSentAndClearWhatWasSentEmpty(t *te
 	users := repository.NewSQLiteUserRepo(f.DB)
 	svc := profileService(users, &testutil.MockEventPublisher{})
 	name, display, avatar := "somebody", "Some Body", "/api/files/avatars/"+id+"/a.png"
-	status, language, privacy, empty := "busy", "tr", "friends_only", ""
+	status, language, privacy, empty, receipts := "busy", "tr", "friends_only", "", false
 	save := func(req models.UpdateProfileRequest) *models.User {
 		t.Helper()
 		if _, err := svc.UpdateProfile(ctx, id, &req); err != nil {
@@ -122,10 +122,10 @@ func TestUpdateProfile_ShouldChangeOnlyWhatWasSentAndClearWhatWasSentEmpty(t *te
 		return user
 	}
 
-	save(models.UpdateProfileRequest{Username: &name, DisplayName: &display, AvatarURL: &avatar, CustomStatus: &status, Language: &language, DMPrivacy: &privacy})
+	save(models.UpdateProfileRequest{Username: &name, DisplayName: &display, AvatarURL: &avatar, CustomStatus: &status, Language: &language, DMPrivacy: &privacy, ReadReceipts: &receipts})
 	user := save(models.UpdateProfileRequest{})
 	if user.Username != name || *user.DisplayName != display || *user.AvatarURL != avatar || *user.CustomStatus != status ||
-		user.Language != language || user.DMPrivacy != privacy {
+		user.Language != language || user.DMPrivacy != privacy || user.ReadReceipts {
 		t.Fatalf("an empty save changed the profile: %+v", user)
 	}
 	user = save(models.UpdateProfileRequest{DisplayName: &empty, AvatarURL: &empty, CustomStatus: &empty})

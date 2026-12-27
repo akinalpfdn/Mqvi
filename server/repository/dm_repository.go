@@ -28,14 +28,14 @@ type DMRepository interface {
 	// Read state
 	//
 	// MarkRead advances the user's read watermark to the given message and reports whether
-	// it actually moved. Never moves backwards, so a late mark from a second device cannot
+	// it actually moved, with the receipt the other participant may see (DMReadResult). Never moves backwards, so a late mark from a second device cannot
 	// resurrect messages the user has already read. A message id that isn't in this channel
 	// is a no-op. The "moved" result gates the broadcast and the retraction push — without
 	// it, clicking through the sidebar wakes every device of the user for nothing.
-	MarkRead(ctx context.Context, userID, channelID, messageID string) (moved bool, err error)
+	MarkRead(ctx context.Context, userID, channelID, messageID string) (models.DMReadResult, error)
 	// MarkReadLatest marks the whole conversation as read. The client often clears a DM it
 	// has not loaded — from the sidebar, or "mark as read" — so it has no message to name.
-	MarkReadLatest(ctx context.Context, userID, channelID string) (moved bool, err error)
+	MarkReadLatest(ctx context.Context, userID, channelID string) (models.DMReadResult, error)
 	// CountUnread returns the messages in the channel the user has not read, written by
 	// the other participant. Read back AFTER a MarkRead rather than assumed to be zero —
 	// a message can land between the client picking a watermark and the write landing.
@@ -54,11 +54,13 @@ type DMRepository interface {
 	// just connected and learned of new messages it has not downloaded yet.
 	MarkDeliveredLatest(ctx context.Context, userID, channelID string) (moved bool, err error)
 	// DeliveryMark is how far the user's app has received the conversation; nil before any report.
-	// Reads deliberately play no part: a tick that followed reading would tell the sender when
-	// their message was read, which the double tick must not.
+	// Reads deliberately play no part: the double tick must not tell the sender that their message
+	// was read. The blue tick does, from ReadMessageIDs, and only for reads both sides share.
 	DeliveryMark(ctx context.Context, userID, channelID string) (*models.DMDeliveryMark, error)
 	// DeliveredMessageIDs returns which of messageIDs the user's app has received.
 	DeliveredMessageIDs(ctx context.Context, userID, channelID string, messageIDs []string) (map[string]bool, error)
+	// ReadMessageIDs returns which of messageIDs the user has read and lets the other participant know about.
+	ReadMessageIDs(ctx context.Context, userID, channelID string, messageIDs []string) (map[string]bool, error)
 
 	// Message operations
 	GetMessages(ctx context.Context, channelID string, beforeID string, limit int) ([]models.DMMessage, error)

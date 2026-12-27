@@ -277,7 +277,7 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 
 	user.AvatarURL = h.urlSigner.SignURLPtr(user.AvatarURL)
 	user.WallpaperURL = h.urlSigner.SignURLPtr(user.WallpaperURL)
-	pkg.JSON(w, http.StatusOK, user)
+	pkg.JSON(w, http.StatusOK, models.NewOwnUser(user))
 }
 
 // signTokenURLs signs avatar and wallpaper URLs in the token response user.

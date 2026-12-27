@@ -82,6 +82,7 @@ func TestGroupDMHistoryReceiptsAndRejoin(t *testing.T) {
 	gate := groupGate{}
 	chat := services.NewGroupChat(x.DB, &testutil.MockBroadcaster{}, gate, nil, 0, nil)
 	a, b := x.actor("a"), x.actor("b")
+	x.exec(`UPDATE users SET read_receipts = 0`) // the 1:1 setting: groups show reads whatever it says
 	m := x.post(chat, "a", "nonce-0001", "merhaba ekip", "")
 	roster, err := x.service.Get(ctx, "b", g)
 	x.check(err, nil)
@@ -110,6 +111,11 @@ func TestGroupDMHistoryReceiptsAndRejoin(t *testing.T) {
 	x.check(chat.Acknowledge(ctx, b, m.ID, false), nil)
 	checkGate(true)
 	x.check(chat.Acknowledge(ctx, b, m.ID, true), nil)
+	seen, err := chat.History(ctx, "a", g, models.GroupPageQuery{})
+	x.check(err, nil)
+	if !slices.ContainsFunc(seen.Receipts, func(r models.GroupReceipt) bool { return r.UserID == "b" && r.Read == m.Seq }) {
+		t.Fatalf("receipts %+v, want b at %d", seen.Receipts, m.Seq)
+	}
 	checkGate(false)
 	x.check(chat.Pin(ctx, b, m.ID, true), pkg.ErrForbidden)
 	x.check(chat.Pin(ctx, a, m.ID, true), nil)

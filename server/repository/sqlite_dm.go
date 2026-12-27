@@ -138,54 +138,90 @@ const dmUnreadPredicate = `
 //
 // Returns whether the watermark actually moved. A no-op mark must not broadcast or push:
 // merely clicking through the sidebar would otherwise wake every device of the user.
-func (r *sqliteDMRepo) MarkRead(ctx context.Context, userID, channelID, messageID string) (bool, error) {
-	res, err := r.db.ExecContext(ctx, `
-		INSERT INTO dm_reads (user_id, dm_channel_id, last_read_message_id, last_read_at, last_read_seq)
+func (r *sqliteDMRepo) MarkRead(ctx context.Context, userID, channelID, messageID string) (models.DMReadResult, error) {
+	return r.markRead(ctx, userID, channelID, `
 		SELECT ?, ?, m.id, m.created_at, m.rowid
 		FROM dm_messages m
-		WHERE m.id = ? AND m.dm_channel_id = ?
-		ON CONFLICT(user_id, dm_channel_id) DO UPDATE SET
-			last_read_message_id = excluded.last_read_message_id,
-			last_read_at = excluded.last_read_at,
-			last_read_seq = excluded.last_read_seq
-		WHERE (excluded.last_read_at, excluded.last_read_seq)
-		    > (dm_reads.last_read_at, dm_reads.last_read_seq)`,
+		WHERE m.id = ? AND m.dm_channel_id = ?`,
 		userID, channelID, messageID, channelID)
-	if err != nil {
-		return false, fmt.Errorf("failed to mark DM read: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("failed to mark DM read: %w", err)
-	}
-	return n > 0, nil
 }
 
 // MarkReadLatest points the watermark at the newest message in the channel. Same monotonic
 // guard as MarkRead, same "did it move" contract.
-func (r *sqliteDMRepo) MarkReadLatest(ctx context.Context, userID, channelID string) (bool, error) {
-	res, err := r.db.ExecContext(ctx, `
-		INSERT INTO dm_reads (user_id, dm_channel_id, last_read_message_id, last_read_at, last_read_seq)
+func (r *sqliteDMRepo) MarkReadLatest(ctx context.Context, userID, channelID string) (models.DMReadResult, error) {
+	return r.markRead(ctx, userID, channelID, `
 		SELECT ?, ?, m.id, m.created_at, m.rowid
 		FROM dm_messages m
 		WHERE m.dm_channel_id = ?
 		ORDER BY m.created_at DESC, m.rowid DESC
-		LIMIT 1
+		LIMIT 1`,
+		userID, channelID, channelID)
+}
+
+// markRead moves the private watermark to the row the source selects and, only when that moved, the shared one with it:
+// a read made while it may not be shown is never shown by a later report of the same message.
+func (r *sqliteDMRepo) markRead(ctx context.Context, userID, channelID, source string, args ...any) (models.DMReadResult, error) {
+	var result models.DMReadResult
+	err := database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO dm_reads (user_id, dm_channel_id, last_read_message_id, last_read_at, last_read_seq)`+source+`
+			ON CONFLICT(user_id, dm_channel_id) DO UPDATE SET
+				last_read_message_id = excluded.last_read_message_id,
+				last_read_at = excluded.last_read_at,
+				last_read_seq = excluded.last_read_seq
+			WHERE (excluded.last_read_at, excluded.last_read_seq)
+			    > (dm_reads.last_read_at, dm_reads.last_read_seq)`, args...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		result.Moved = true
+		result.Receipt, err = shareRead(ctx, tx, userID, channelID)
+		return err
+	})
+	if err != nil {
+		return models.DMReadResult{}, fmt.Errorf("failed to mark DM read: %w", err)
+	}
+	return result, nil
+}
+
+// shareRead copies the user's read watermark to the one the other participant sees, and returns it. Nil when it may not
+// be shown: a setting off on either side, a request not accepted, a block in either direction, or a DM with oneself.
+// Checked in the write itself, so a setting or a block that changes meanwhile is either before this read or after it.
+func shareRead(ctx context.Context, tx *sql.Tx, userID, channelID string) (*models.DMReadReceipt, error) {
+	var receipt models.DMReadReceipt
+	err := tx.QueryRowContext(ctx, `
+		INSERT INTO dm_read_receipts (user_id, dm_channel_id, last_read_message_id, last_read_at, last_read_seq)
+		SELECT own.user_id, own.dm_channel_id, own.last_read_message_id, own.last_read_at, own.last_read_seq
+		FROM dm_reads own
+		JOIN dm_channels c ON c.id = own.dm_channel_id
+		JOIN users reader ON reader.id = own.user_id
+		JOIN users peer ON peer.id = IIF(c.user1_id = reader.id, c.user2_id, c.user1_id)
+		WHERE own.user_id = ? AND own.dm_channel_id = ?
+		  AND peer.id <> reader.id
+		  AND c.status = ?
+		  AND reader.read_receipts = 1 AND peer.read_receipts = 1
+		  AND NOT EXISTS (
+			SELECT 1 FROM friendships f
+			WHERE f.status = 'blocked'
+			  AND ((f.user_id = reader.id AND f.friend_id = peer.id) OR (f.user_id = peer.id AND f.friend_id = reader.id))
+		  )
 		ON CONFLICT(user_id, dm_channel_id) DO UPDATE SET
 			last_read_message_id = excluded.last_read_message_id,
 			last_read_at = excluded.last_read_at,
 			last_read_seq = excluded.last_read_seq
-		WHERE (excluded.last_read_at, excluded.last_read_seq)
-		    > (dm_reads.last_read_at, dm_reads.last_read_seq)`,
-		userID, channelID, channelID)
-	if err != nil {
-		return false, fmt.Errorf("failed to mark DM fully read: %w", err)
+		RETURNING last_read_message_id, last_read_at`,
+		userID, channelID, models.DMStatusAccepted).Scan(&receipt.MessageID, &receipt.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	n, err := res.RowsAffected()
 	if err != nil {
-		return false, fmt.Errorf("failed to mark DM fully read: %w", err)
+		return nil, fmt.Errorf("share the read: %w", err)
 	}
-	return n > 0, nil
+	return &receipt, nil
 }
 
 // CountUnread counts what the other participant has sent since the user's watermark.
@@ -297,9 +333,28 @@ func (r *sqliteDMRepo) DeliveryMark(ctx context.Context, userID, channelID strin
 // DeliveredMessageIDs returns which of messageIDs sit at or before the user's delivery watermark.
 // Compared on (created_at, rowid) in SQL, where same-second messages are still ordered.
 func (r *sqliteDMRepo) DeliveredMessageIDs(ctx context.Context, userID, channelID string, messageIDs []string) (map[string]bool, error) {
-	delivered := make(map[string]bool)
+	covered, err := r.coveredMessageIDs(ctx, `SELECT last_delivered_at, last_delivered_seq FROM dm_deliveries`, userID, channelID, messageIDs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read DM delivery state: %w", err)
+	}
+	return covered, nil
+}
+
+// ReadMessageIDs returns which of messageIDs sit at or before the read watermark the user shares.
+func (r *sqliteDMRepo) ReadMessageIDs(ctx context.Context, userID, channelID string, messageIDs []string) (map[string]bool, error) {
+	covered, err := r.coveredMessageIDs(ctx, `SELECT last_read_at, last_read_seq FROM dm_read_receipts`, userID, channelID, messageIDs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read DM read receipts: %w", err)
+	}
+	return covered, nil
+}
+
+// coveredMessageIDs returns which of messageIDs sit at or before the user's watermark. The watermark is a SELECT of its
+// time and sequence, without a WHERE.
+func (r *sqliteDMRepo) coveredMessageIDs(ctx context.Context, watermark, userID, channelID string, messageIDs []string) (map[string]bool, error) {
+	covered := make(map[string]bool)
 	if len(messageIDs) == 0 {
-		return delivered, nil
+		return covered, nil
 	}
 
 	placeholders := strings.Repeat("?,", len(messageIDs))
@@ -308,8 +363,7 @@ func (r *sqliteDMRepo) DeliveredMessageIDs(ctx context.Context, userID, channelI
 	query := fmt.Sprintf(`
 		SELECT m.id FROM dm_messages m
 		WHERE m.dm_channel_id = ? AND m.id IN (%s)
-		  AND (m.created_at, m.rowid) <= (SELECT last_delivered_at, last_delivered_seq FROM dm_deliveries
-		                                   WHERE user_id = ? AND dm_channel_id = ?)`, placeholders)
+		  AND (m.created_at, m.rowid) <= (%s WHERE user_id = ? AND dm_channel_id = ?)`, placeholders, watermark)
 
 	args := make([]any, 0, len(messageIDs)+3)
 	args = append(args, channelID)
@@ -320,20 +374,20 @@ func (r *sqliteDMRepo) DeliveredMessageIDs(ctx context.Context, userID, channelI
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read DM delivery state: %w", err)
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("failed to scan DM delivery state: %w", err)
+			return nil, err
 		}
-		delivered[id] = true
+		covered[id] = true
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("failed to read DM delivery state: %w", err)
+		return nil, err
 	}
-	return delivered, nil
+	return covered, nil
 }
 
 // ListChannels returns a user's DM channels with the other user's info.

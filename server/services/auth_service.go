@@ -83,10 +83,10 @@ func (e *AccountDeletedError) Error() string {
 }
 
 type AuthTokens struct {
-	AccessToken  string      `json:"access_token"`
-	RefreshToken string      `json:"refresh_token"`
-	FileToken    string      `json:"file_token"`
-	User         models.User `json:"user"`
+	AccessToken  string         `json:"access_token"`
+	RefreshToken string         `json:"refresh_token"`
+	FileToken    string         `json:"file_token"`
+	User         models.OwnUser `json:"user"`
 }
 
 type authService struct {
@@ -911,7 +911,7 @@ func (s *authService) issueTokens(user *models.User, sid, refreshToken string) (
 		AccessToken:  accessString,
 		RefreshToken: refreshToken,
 		FileToken:    fileString,
-		User:         *user,
+		User:         models.NewOwnUser(user),
 	}, nil
 }
 

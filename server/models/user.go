@@ -24,18 +24,20 @@ const (
 )
 
 type User struct {
-	ID                    string     `json:"id"`
-	Username              string     `json:"username"`
-	DisplayName           *string    `json:"display_name"`
-	AvatarURL             *string    `json:"avatar_url"`
-	WallpaperURL          *string    `json:"wallpaper_url"`
-	PasswordHash          string     `json:"-"`
-	Status                UserStatus `json:"status"`
-	PrefStatus            UserStatus `json:"pref_status"`
-	CustomStatus          *string    `json:"custom_status"`
-	Email                 *string    `json:"email"`
-	Language              string     `json:"language"`
-	DMPrivacy             string     `json:"dm_privacy"`
+	ID           string     `json:"id"`
+	Username     string     `json:"username"`
+	DisplayName  *string    `json:"display_name"`
+	AvatarURL    *string    `json:"avatar_url"`
+	WallpaperURL *string    `json:"wallpaper_url"`
+	PasswordHash string     `json:"-"`
+	Status       UserStatus `json:"status"`
+	PrefStatus   UserStatus `json:"pref_status"`
+	CustomStatus *string    `json:"custom_status"`
+	Email        *string    `json:"email"`
+	Language     string     `json:"language"`
+	DMPrivacy    string     `json:"dm_privacy"`
+	// ReadReceipts is never sent with a User: rows of other people go out as one. OwnUser carries it.
+	ReadReceipts          bool       `json:"-"`
 	IsPlatformAdmin       bool       `json:"is_platform_admin"`
 	IsPlatformBanned      bool       `json:"is_platform_banned"`
 	HasSeenDownloadPrompt bool       `json:"has_seen_download_prompt"`
@@ -54,6 +56,16 @@ type User struct {
 	FeedbackLastSeenAt *time.Time `json:"-"`
 	ReportsLastSeenAt  *time.Time `json:"-"`
 	CreatedAt          time.Time  `json:"created_at"`
+}
+
+// OwnUser is an account as its owner sees it.
+type OwnUser struct {
+	User
+	ReadReceipts bool `json:"read_receipts"`
+}
+
+func NewOwnUser(user *User) OwnUser {
+	return OwnUser{User: *user, ReadReceipts: user.ReadReceipts}
 }
 
 type CreateUserRequest struct {

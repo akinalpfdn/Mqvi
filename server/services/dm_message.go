@@ -67,7 +67,7 @@ func (s *dmService) GetMessages(ctx context.Context, userID, channelID string, b
 		messages = []models.DMMessage{}
 	}
 
-	if err := s.markOwnDelivered(ctx, channel, userID, messages); err != nil {
+	if err := s.markOwnTicks(ctx, channel, userID, messages); err != nil {
 		return nil, err
 	}
 
@@ -99,20 +99,17 @@ func (s *dmService) GetMessageChanges(ctx context.Context, userID, channelID str
 		if err := s.enrichMessages(ctx, messages); err != nil {
 			return nil, err
 		}
-		if err := s.markOwnDelivered(ctx, channel, userID, messages); err != nil {
+		if err := s.markOwnTicks(ctx, channel, userID, messages); err != nil {
 			return nil, err
 		}
 	}
 	return changes, nil
 }
 
-// markOwnDelivered sets Delivered on the requester's own messages: whether the other participant
-// has received each one, so a reload shows the same ticks the live events built.
-func (s *dmService) markOwnDelivered(ctx context.Context, channel *models.DMChannel, userID string, messages []models.DMMessage) error {
-	peerID := channel.User1ID
-	if peerID == userID {
-		peerID = channel.User2ID
-	}
+// markOwnTicks sets Delivered and Read on the requester's own messages: whether the other participant has received and
+// read each one, so a reload shows the same ticks the live events built.
+func (s *dmService) markOwnTicks(ctx context.Context, channel *models.DMChannel, userID string, messages []models.DMMessage) error {
+	peerID := otherParticipant(channel, userID)
 	var own []string
 	for _, m := range messages {
 		if m.UserID == userID {
@@ -126,10 +123,14 @@ func (s *dmService) markOwnDelivered(ctx context.Context, channel *models.DMChan
 	if err != nil {
 		return err
 	}
+	read, err := s.dmRepo.ReadMessageIDs(ctx, peerID, channel.ID, own)
+	if err != nil {
+		return err
+	}
 	for i := range messages {
 		if messages[i].UserID == userID {
-			d := delivered[messages[i].ID]
-			messages[i].Delivered = &d
+			d, seen := delivered[messages[i].ID], read[messages[i].ID]
+			messages[i].Delivered, messages[i].Read = &d, &seen
 		}
 	}
 	return nil

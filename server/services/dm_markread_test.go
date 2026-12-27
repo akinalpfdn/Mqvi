@@ -29,15 +29,15 @@ func (r *stubDMRepo) GetChannelByID(context.Context, string) (*models.DMChannel,
 	return r.channel, nil
 }
 
-func (r *stubDMRepo) MarkRead(_ context.Context, _, _, messageID string) (bool, error) {
+func (r *stubDMRepo) MarkRead(_ context.Context, _, _, messageID string) (models.DMReadResult, error) {
 	r.markReadCalls++
 	r.markedMessageID = messageID
-	return r.moved, nil
+	return models.DMReadResult{Moved: r.moved}, nil
 }
 
-func (r *stubDMRepo) MarkReadLatest(context.Context, string, string) (bool, error) {
+func (r *stubDMRepo) MarkReadLatest(context.Context, string, string) (models.DMReadResult, error) {
 	r.latestCalls++
-	return r.moved, nil
+	return models.DMReadResult{Moved: r.moved}, nil
 }
 
 func (r *stubDMRepo) CountUnread(context.Context, string, string) (int, error) {
@@ -108,10 +108,10 @@ func TestMarkRead_TellsOnlyTheReaderTheirOwnNewCount(t *testing.T) {
 		t.Errorf("dm_read carried %v, want unread_count=2 dm_channel_id=c1", data)
 	}
 
-	// The other participant's unread is their own business — telling them would be a leak of
-	// when their message was read, and would corrupt their badge.
-	if n := len(hub.eventsFor("bob", ws.OpDMRead)); n != 0 {
-		t.Errorf("the other participant got %d dm_read events", n)
+	// The other participant's unread is their own business, and dm_read would corrupt their badge. That the
+	// message was read reaches them only as a receipt, and this read shares none (dm_receipt_test.go).
+	if n := len(hub.eventsFor("bob", ws.OpDMRead)) + len(hub.eventsFor("bob", ws.OpDMReadReceipt)); n != 0 {
+		t.Errorf("the other participant got %d events", n)
 	}
 }
 

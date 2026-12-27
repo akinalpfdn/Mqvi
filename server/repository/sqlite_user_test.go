@@ -115,3 +115,33 @@ func TestSQLiteUserRepo_HardDeleteShouldRemoveThePushTokens(t *testing.T) {
 		t.Fatal("push token survived the account's hard delete")
 	}
 }
+
+// The tombstone keeps the row, so the shared read positions have to go by hand and the setting returns to its default.
+func TestSQLiteUserRepo_HardDeleteShouldRemoveTheReadReceipts(t *testing.T) {
+	ctx := context.Background()
+	f := dbtest.New(t)
+	gone, other := f.User(""), f.User("")
+	channel := f.DMChannel("", gone, other)
+	message := f.DMMessage(dbtest.DMMessageSeed{DMChannelID: channel, UserID: other, Content: dbtest.Ptr("x")})
+	for _, reader := range []string{gone, other} {
+		if _, err := f.DB.Exec(`INSERT INTO dm_read_receipts SELECT ?, dm_channel_id, id, created_at, rowid FROM dm_messages WHERE id = ?`, reader, message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.DB.Exec(`UPDATE users SET read_receipts = 0 WHERE id = ?`, gone); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := NewSQLiteUserRepo(f.DB).HardDeleteUser(ctx, gone, false); err != nil {
+		t.Fatalf("hard delete: %v", err)
+	}
+
+	var left string
+	var setting bool
+	if err := f.DB.QueryRow(`SELECT group_concat(user_id), (SELECT read_receipts FROM users WHERE id = ?) FROM dm_read_receipts`, gone).Scan(&left, &setting); err != nil {
+		t.Fatal(err)
+	}
+	if left != other || !setting {
+		t.Fatalf("receipts left for %q, setting %v; want only %q and the default", left, setting, other)
+	}
+}
