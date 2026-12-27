@@ -1,4 +1,6 @@
+import { useId } from "react";
 import type { NativeAudioRoute } from "../../../utils/nativePlugins";
+import "./MediaToggleIcon.css";
 
 export type AudioRouteKind = NativeAudioRoute["devices"][number]["kind"];
 
@@ -13,11 +15,19 @@ const SHAPES: Record<AudioRouteKind, React.ReactNode> = {
   other: <><path d="M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1" /><path d="m12 15 5 6H7z" /></>,
 };
 
-export default function AudioRouteIcon({ kind }: { kind: AudioRouteKind }) {
+/** `off` crosses it out, as the other call buttons' icons (MediaToggleIcon). */
+export default function AudioRouteIcon({ kind, off = false }: { kind: AudioRouteKind; off?: boolean }) {
+  const id = useId();
+  const slash = <path className="media-slash" d="M3 3 21 21" pathLength="1" />;
   return (
-    <svg className="route-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+    <svg className="route-icon media-toggle" data-off={off} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {SHAPES[kind]}
+      <mask id={id}>
+        <rect width="24" height="24" stroke="none" />
+        <g strokeWidth="6">{slash}</g>
+      </mask>
+      <g mask={`url(#${id})`}>{SHAPES[kind]}</g>
+      {slash}
     </svg>
   );
 }

@@ -4,12 +4,16 @@
  */
 
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { wheelIndex, wheelOffset, wheelPull, wheelRest } from "../utils/wheel";
+import { wheelIndex, wheelPull, wheelRest } from "../utils/wheel";
 
 /** One option's height in px: a pull of this much moves the wheel by one. Also --slot in AudioRouteControl.css. */
 export const WHEEL_SLOT = 52;
 /** A finger that moved less than this has tapped. */
 const TAP_SLOP = 6;
+/** A finger that stays this long has not tapped either. */
+const HOLD_MS = 450;
+/** The click of a press comes this soon after it, if at all. */
+const CLICK_WAIT_MS = 400;
 /** Only the last moments of a pull say how fast it was let go. */
 const FLICK_WINDOW_MS = 80;
 /** How quickly a released wheel closes on its resting place. */
@@ -24,8 +28,6 @@ type Motion = {
   /** The option the finger first took it from. */
   from: string;
   grab: Grab | null;
-  /** Follows a change made elsewhere: nothing was chosen here. */
-  silent?: boolean;
 };
 
 const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -42,8 +44,10 @@ export function useWheel({ ids, restId, onPull, onRest }: {
   const [position, setPosition] = useState<number | null>(null);
   const motion = useRef<Motion | null>(null);
   const frame = useRef(0);
-  const shown = useRef(restId);
-  const pulledLast = useRef(false);
+  const notTap = useRef(false);
+  /** Until when a click still belongs to a press that was no tap. */
+  const clickUntil = useRef(0);
+  const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
   const rest = useEffectEvent(onRest);
   const pull = useEffectEvent(onPull);
 
@@ -58,8 +62,7 @@ export function useWheel({ ids, restId, onPull, onRest }: {
     if (!m || m.target === null) return;
     const id = m.ids[wheelIndex(m.target, m.ids.length)];
     stop();
-    shown.current = id;
-    if (!m.silent) rest(id, m.from);
+    rest(id, m.from);
   });
 
   const glide = useEffectEvent(() => {
@@ -84,7 +87,8 @@ export function useWheel({ ids, restId, onPull, onRest }: {
     if (!m || !grab || event.pointerId !== grab.pointerId) return;
     if (!grab.pulled) {
       if (Math.abs(event.clientY - grab.y) < TAP_SLOP) return;
-      pulledLast.current = true;
+      clearTimeout(hold.current);
+      notTap.current = true;
       pull();
     }
     // Counted from where the finger became a pull, so the wheel does not jump by the slop.
@@ -100,6 +104,8 @@ export function useWheel({ ids, restId, onPull, onRest }: {
     const grab = m?.grab;
     if (!m || !grab || event.pointerId !== grab.pointerId) return;
     m.grab = null;
+    clearTimeout(hold.current);
+    if (notTap.current) clickUntil.current = Date.now() + CLICK_WAIT_MS;
     // Taken by the system, or only touched while still.
     if (event.type === "pointercancel" || (!grab.pulled && position === null)) return stop();
     const recent = grab.trail.filter((p) => event.timeStamp - p.at < FLICK_WINDOW_MS);
@@ -121,6 +127,7 @@ export function useWheel({ ids, restId, onPull, onRest }: {
       window.removeEventListener("pointerup", onEnd);
       window.removeEventListener("pointercancel", onEnd);
       cancelAnimationFrame(frame.current);
+      clearTimeout(hold.current);
     };
   }, []);
 
@@ -140,32 +147,24 @@ export function useWheel({ ids, restId, onPull, onRest }: {
   const key = ids.join("\n");
   useLayoutEffect(() => follow(), [key]);
 
-  // The output changed elsewhere (a headset, the system's own menu): the wheel turns to it.
-  const turn = useEffectEvent(() => {
-    const before = shown.current;
-    if (motion.current && !motion.current.silent) return;
-    shown.current = restId;
-    const from = ids.indexOf(before);
-    const to = ids.indexOf(restId);
-    if (before === restId || from < 0 || to < 0 || reducedMotion()) return;
-    const start = motion.current?.position ?? from;
-    motion.current = { ids, position: start, target: start + wheelOffset(to, start, ids.length), from: before, grab: null, silent: true };
-    setPosition(start);
-    glide();
-  });
-  useLayoutEffect(() => turn(), [restId]);
-
-  function grabWheel(event: ReactPointerEvent) {
-    pulledLast.current = false;
+  /** With onHold, a finger that rests without pulling runs it, and its click is no tap. */
+  function grabWheel(event: ReactPointerEvent, onHold?: () => void) {
+    notTap.current = false;
+    clickUntil.current = 0;
     if (event.button !== 0 || !event.isPrimary || motion.current?.grab) return;
     cancelAnimationFrame(frame.current);
-    const m = motion.current?.silent ? null : motion.current;
+    const m = motion.current;
     const at = m?.position ?? Math.max(0, ids.indexOf(restId));
-    if (motion.current?.silent) setPosition(null);
     motion.current = {
       ids, position: at, target: null, from: m?.from ?? restId,
       grab: { pointerId: event.pointerId, y: event.clientY, position: at, pulled: false, trail: [] },
     };
+    clearTimeout(hold.current);
+    if (!onHold) return;
+    hold.current = setTimeout(() => {
+      notTap.current = true;
+      onHold();
+    }, HOLD_MS);
   }
 
   return {
@@ -173,7 +172,14 @@ export function useWheel({ ids, restId, onPull, onRest }: {
     isMoving: position !== null,
     grab: grabWheel,
     stop,
-    /** Whether the press that is ending now was a pull: its click is not a tap. */
-    wasPull: () => pulledLast.current,
+    /**
+     * Whether this click ends a pull or a hold, so it is no tap. Asked once per click: the next one may
+     * come from a screen reader, with no press before it.
+     */
+    endsPull: () => {
+      const ends = Date.now() < clickUntil.current;
+      clickUntil.current = 0;
+      return ends;
+    },
   };
 }

@@ -1,11 +1,13 @@
 /**
- * AudioRouteControl — the audio output in the phone app's call bar: one button that is a vertical wheel.
- * It shows the device playing with its neighbours; a pull turns it and opens the wheel large above the
- * bar, a tap only opens it. The output changes when the wheel comes to rest, not on the way.
+ * AudioRouteControl — the phone app's deafen button, which is also a vertical wheel of audio outputs. A tap
+ * deafens, as on every other layout. A pull turns the wheel and opens it large above the bar; holding
+ * opens it too, for whoever cannot pull. It shows the device playing, with the one before and the one
+ * after peeking out from behind it. The output changes when the wheel comes to rest, not on the way.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useActiveDeafened } from "../../../hooks/useActiveAudio";
 import { useWheel } from "../../../hooks/useWheel";
 import { useNativeAudioRouteStore } from "../../../stores/nativeAudioRouteStore";
 import { useToastStore } from "../../../stores/toastStore";
@@ -13,6 +15,7 @@ import type { NativeAudioRoute } from "../../../utils/nativePlugins";
 import { wheelIndex, wheelOffset } from "../../../utils/wheel";
 import AudioRouteIcon from "./AudioRouteIcon";
 import AudioRoutePopup from "./AudioRoutePopup";
+import DeafenControl from "./DeafenControl";
 import { VOICE_CONTROL_CLASSES, controlClass } from "./voiceControlClasses";
 import "./AudioRouteControl.css";
 
@@ -22,44 +25,21 @@ const AUTOMATIC = "automatic";
 
 type RouteOption = NativeAudioRoute["devices"][number];
 
-export default function AudioRouteControl() {
+type AudioRouteControlProps = { onToggleDeafen: () => void; locked: boolean };
+
+export default function AudioRouteControl(props: AudioRouteControlProps) {
   const route = useNativeAudioRouteStore((s) => s.route);
   const options = useMemo(() => route?.status === "active" ? route.devices.filter((d) => d.selectable) : [], [route]);
   // One wheel per room: a choice made for the last one must not reach this one.
   return route && options.length > 0
-    ? <RouteWheel key={route.generation} route={route} options={options} />
-    : <RouteUnavailable />;
+    ? <RouteWheel key={route.generation} route={route} options={options} {...props} />
+    : <DeafenControl variant="room" showOptions={false} {...props} />;
 }
 
-/** Before there is audio, or when the phone's outputs could not be read. */
-function RouteUnavailable() {
+function RouteWheel({ route, options, onToggleDeafen, locked }: AudioRouteControlProps & { route: NativeAudioRoute; options: RouteOption[] }) {
   const { t } = useTranslation("settings");
-  const { route, error, refresh } = useNativeAudioRouteStore();
-  const [button, setButton] = useState<HTMLButtonElement | null>(null);
-  const [isOpen, setIsOpen] = useState(false);
-  const reason = error === "read" ? "audioRoute.retry" : route ? "audioRoute.waiting" : "loading";
-  const { group, button: base, on } = VOICE_CONTROL_CLASSES.room;
-  return (
-    <div className={group}>
-      <button ref={setButton} type="button" className={controlClass(base, on, isOpen)} data-unavailable=""
-        aria-label={t("audioRoute.title")} title={t("audioRoute.title")} aria-expanded={isOpen}
-        onClick={() => {
-          if (error === "read") void refresh();
-          setIsOpen((open) => error === "read" || !open);
-        }}>
-        <AudioRouteIcon kind="speaker" />
-      </button>
-      {isOpen && button && (
-        <AudioRoutePopup anchorEl={button} onClose={() => setIsOpen(false)}>
-          <p className="route-reason" role="status">{t(reason)}</p>
-        </AudioRoutePopup>
-      )}
-    </div>
-  );
-}
-
-function RouteWheel({ route, options }: { route: NativeAudioRoute; options: RouteOption[] }) {
-  const { t } = useTranslation("settings");
+  const { t: tv } = useTranslation("voice");
+  const isDeafened = useActiveDeafened() || locked;
   const error = useNativeAudioRouteStore((s) => s.error);
   const select = useNativeAudioRouteStore((s) => s.select);
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
@@ -86,12 +66,13 @@ function RouteWheel({ route, options }: { route: NativeAudioRoute; options: Rout
     setChosen({ id, revision: route.revision });
     select(id, route.generation);
   };
+  const open = () => {
+    setIsOpen(true);
+    setHasRested(false);
+  };
   const wheel = useWheel({
     ids, restId,
-    onPull: () => {
-      setIsOpen(true);
-      setHasRested(false);
-    },
+    onPull: open,
     onRest: (id, from) => {
       setHasRested(true);
       if (id !== from) choose(id);
@@ -120,44 +101,58 @@ function RouteWheel({ route, options }: { route: NativeAudioRoute; options: Rout
   const inUse = playing && t("audioRoute.current", { device: nameOf(playing) });
   const showsAutomatic = middle.kind === AUTOMATIC && !pendingId && !wheel.isMoving;
   const value = showsAutomatic && playing ? t("audioRoute.automaticUsing", { device: nameOf(playing) }) : nameOf(middle);
-  const { group, button: base, on } = VOICE_CONTROL_CLASSES.room;
+  const deafen = tv(locked ? "serverDeafened" : isDeafened ? "undeafen" : "deafen");
+  const { group, button: base, on, off } = VOICE_CONTROL_CLASSES.room;
 
-  // At rest the button shows what is heard, whoever chose it.
-  const heard = !wheel.isMoving && !pendingId && playing ? playing.kind : middle.kind;
+  // Still, the button is about what is heard, whoever chose it: only real outputs, around the one playing.
+  // Automatic is a choice, not an output, and shows only while the wheel turns.
+  const pending = options.find((option) => option.id === pendingId && option.kind !== AUTOMATIC);
+  const heard = pending ?? playing ?? options.find((option) => option.kind !== AUTOMATIC);
+  const outputs = route.devices.filter((d) => d.kind !== AUTOMATIC && (d.selectable || d === heard));
+  const heardAt = heard ? outputs.indexOf(heard) : -1;
+  const slots = wheel.isMoving || heardAt < 0
+    ? options.map((option, i) => ({ key: option.id, option, at: wheelOffset(i, wheel.position, options.length), isMiddle: option === middle }))
+    : outputs.map((option, i) => ({ key: option.id, option, at: wheelOffset(i, heardAt, outputs.length), isMiddle: option === heard }));
+  // Of two outputs the other one is both before and after.
+  if (!wheel.isMoving && slots.length === 2) {
+    const other = slots.find((slot) => !slot.isMiddle);
+    if (other) slots.push({ ...other, key: `${other.key}-again`, at: -other.at });
+  }
 
   return (
     <div className={group}>
-      <button ref={setButton} type="button" className={`${controlClass(base, on, isOpen)} route-button`}
-        data-pending={pendingId ? "" : undefined} aria-expanded={isOpen} title={t("audioRoute.title")}
-        aria-label={t("audioRoute.control", { device: value })}
-        onPointerDown={wheel.grab}
+      <button ref={setButton} type="button" className={`${controlClass(controlClass(base, off, isDeafened), on, isOpen)} route-button`}
+        data-still={wheel.isMoving ? undefined : ""} data-pending={pendingId ? "" : undefined} aria-expanded={isOpen} aria-pressed={isDeafened} disabled={locked}
+        title={deafen} aria-label={`${deafen}. ${t("audioRoute.control", { device: value })}`}
+        onPointerDown={(event) => wheel.grab(event, open)}
         // The page behind follows sideways pulls that start on it.
         onTouchStart={(event) => event.stopPropagation()}
         onClick={() => {
-          if (wheel.wasPull()) return;
-          setHasRested(false);
+          if (wheel.endsPull()) return;
           if (isOpen) close();
-          else setIsOpen(true);
+          else onToggleDeafen();
         }}>
-        <WheelItems options={options} position={wheel.position}
-          iconOf={(option) => option === middle ? heard : option.kind} />
-        {showsAutomatic && <span className="route-auto"><AudioRouteIcon kind={AUTOMATIC} /></span>}
+        {slots.map(({ key, option, at, isMiddle }) => (
+          <span key={key} className="route-item" data-device={option.kind} data-middle={isMiddle || undefined} style={slotStyle(at)}>
+            <AudioRouteIcon kind={option.kind} off={isMiddle && isDeafened} />
+          </span>
+        ))}
       </button>
       {isOpen && button && (
-        <AudioRoutePopup anchorEl={button} onClose={close} onPointerDown={wheel.grab}>
-          <div className="route-wheel" role="radiogroup" aria-label={t("audioRoute.title")}>
-            <WheelItems options={options} position={wheel.position} iconOf={(option) => option.kind}
-              wrap={(option, content, style) => (
-                <button key={option.id} type="button" role="radio" className="route-option" style={style}
-                  aria-checked={option.id === restId} aria-label={nameOf(option)}
-                  onClick={() => {
-                    if (wheel.wasPull()) return;
-                    choose(option.id);
-                    close();
-                  }}>
-                  {content}
-                </button>
-              )} />
+        <AudioRoutePopup anchorEl={button} onClose={close} onPointerDown={(event) => wheel.grab(event)}>
+          <div className="route-wheel" data-still={wheel.isMoving ? undefined : ""} role="radiogroup" aria-label={t("audioRoute.title")}>
+            {options.map((option, i) => (
+              <button key={option.id} type="button" role="radio" className="route-option"
+                data-middle={option === middle || undefined} style={slotStyle(wheelOffset(i, wheel.position, options.length))}
+                aria-checked={option.id === restId} aria-label={nameOf(option)}
+                onClick={() => {
+                  if (wheel.endsPull()) return;
+                  choose(option.id);
+                  close();
+                }}>
+                <AudioRouteIcon kind={option.kind} />
+              </button>
+            ))}
           </div>
           <div className="route-text">
             <span className="route-name">{nameOf(middle)}</span>
@@ -172,18 +167,7 @@ function RouteWheel({ route, options }: { route: NativeAudioRoute; options: Rout
   );
 }
 
-type SlotStyle = React.CSSProperties & { "--at": string };
-
-/** Every option at its distance from the middle, in slots. */
-function WheelItems({ options, position, iconOf, wrap }: {
-  options: RouteOption[];
-  position: number;
-  iconOf: (option: RouteOption) => RouteOption["kind"];
-  wrap?: (option: RouteOption, icon: React.ReactNode, style: SlotStyle) => React.ReactNode;
-}) {
-  return options.map((option, index) => {
-    const style: SlotStyle = { "--at": wheelOffset(index, position, options.length).toFixed(3) };
-    const icon = <AudioRouteIcon kind={iconOf(option)} />;
-    return wrap ? wrap(option, icon, style) : <span key={option.id} className="route-item" style={style}>{icon}</span>;
-  });
+/** An option's distance from the middle, in slots, for the stylesheet. */
+function slotStyle(at: number): React.CSSProperties & { "--at": string } {
+  return { "--at": at.toFixed(3) };
 }

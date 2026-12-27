@@ -1,4 +1,4 @@
-/** On a phone the share button sits behind ⋯ and the output wheel in the row; a tablet's row has room for it. */
+/** On a phone the share button sits behind ⋯ and the deafen button picks the output; a tablet's row has room for it. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
@@ -15,6 +15,7 @@ vi.mock("../soundboard/SoundboardPanel", () => ({ default: () => null }));
 import VoiceControlBar from "./VoiceControlBar";
 import VoiceActionsProvider from "./VoiceActionsProvider";
 import { DirectCallContext } from "./directCall";
+import { useNativeAudioRouteStore } from "../../stores/nativeAudioRouteStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import type { P2PCall } from "../../types";
 
@@ -66,12 +67,16 @@ describe("sharing the screen from the phone app's call bar", () => {
     expect(toggleScreenShare).toHaveBeenCalledTimes(2);
   });
 
-  it("should fit the row in a channel as in a call: the wheel in, the share out", () => {
+  it("should pick the output from the deafen button, not from one of its own", () => {
     const row = renderCallBar(true, null);
-    expect(row.getByRole("button", { name: "Audio device" })).toBeInTheDocument();
+    act(() => useNativeAudioRouteStore.setState({ route: {
+      generation: 1, revision: 1, status: "active", currentId: "s", pendingId: null, preferred: { kind: "speaker", id: "s" },
+      devices: [{ id: "automatic", kind: "automatic", selectable: true }, { id: "s", kind: "speaker", selectable: true }],
+    } }));
+    expect(row.getAllByRole("button", { name: /Deafen|Audio device/ })).toHaveLength(1);
+    expect(row.getByRole("button", { name: "Deafen. Audio device: Speaker" })).toBeInTheDocument();
     expect(row.queryByRole("button", { name: "Share Screen" })).toBeNull();
-    // Seven at most, or a 360 px wide phone cuts the row off; the chat button makes the seventh.
-    expect(row.getAllByRole("button")).toHaveLength(6);
+    act(() => useNativeAudioRouteStore.setState(useNativeAudioRouteStore.getInitialState()));
   });
 
   it("should offer the share quality beside it", () => {
@@ -84,7 +89,8 @@ describe("sharing the screen from the phone app's call bar", () => {
 
   it("should keep the button in the row on a tablet", () => {
     const row = renderCallBar(false);
-    expect(row.queryByRole("button", { name: "Audio device" })).toBeNull();
+    expect(row.getByRole("button", { name: "Deafen" })).toBeInTheDocument();
+    expect(row.getByRole("button", { name: "Output options" })).toBeInTheDocument();
 
     fireEvent.click(row.getByRole("button", { name: "Share Screen" }));
     expect(toggleScreenShare).toHaveBeenCalledTimes(1);

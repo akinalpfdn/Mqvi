@@ -10,7 +10,7 @@ Mikrofonunu ve hoparlörlerini ayarla — **Ayarlar → Ses**'i aç.
 
 ### Telefonda
 
-Aramada veya ses kanalındayken arama çubuğundaki **ses cihazı** düğmesi küçük bir tekerlektir: yukarı veya aşağı kaydırarak ahize, hoparlör ve kulaklığın arasında geçiş yap. Dokununca büyür ve cihazın adını gösterir. **Otomatik** seçiliyken cihaza telefonun karar verir.
+Aramada veya ses kanalındayken arama çubuğundaki **hoparlör** düğmesi aynı zamanda küçük bir tekerlektir: yukarı veya aşağı kaydırarak ahize, hoparlör ve kulaklığın arasında geçiş yap. Basılı tutunca tekerlek açılır; dokunmak yine sesi kapatır. **Otomatik** seçiliyken cihaza telefonun karar verir.
 
 ## Giriş ses seviyesi & mikrofon testi
 

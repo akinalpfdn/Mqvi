@@ -4,6 +4,8 @@ import { createPortal } from "react-dom";
 import { useBackHandler } from "../../../hooks/useBackHandler";
 
 const MARGIN = 8;
+/** Clear of the neighbour that peeks out above the button. */
+const ABOVE = 26;
 
 type AudioRoutePopupProps = {
   anchorEl: HTMLElement;
@@ -30,7 +32,7 @@ export default function AudioRoutePopup({ anchorEl, onClose, onPointerDown, chil
       const left = isMirrored ? middle + column / 2 - width : middle - column / 2;
       el.toggleAttribute("data-mirrored", isMirrored);
       el.style.left = `${Math.max(MARGIN, Math.min(left, window.innerWidth - width - MARGIN))}px`;
-      el.style.bottom = `${window.innerHeight - anchor.top + MARGIN}px`;
+      el.style.bottom = `${window.innerHeight - anchor.top + ABOVE}px`;
     };
     place();
     window.addEventListener("resize", place);

@@ -8,6 +8,7 @@ import "../../../i18n";
 import AudioRouteControl from "./AudioRouteControl";
 import { WHEEL_SLOT } from "../../../hooks/useWheel";
 import { useNativeAudioRouteStore } from "../../../stores/nativeAudioRouteStore";
+import { useVoiceStore } from "../../../stores/voiceStore";
 import { useToastStore } from "../../../stores/toastStore";
 import { handleBack } from "../../../utils/backStack";
 import type { NativeAudioRoute } from "../../../utils/nativePlugins";
@@ -25,6 +26,7 @@ const base: NativeAudioRoute = {
 };
 const select = vi.fn();
 const refresh = vi.fn(async () => {});
+const toggleDeafen = vi.fn();
 let clock = 0;
 
 function show(route: Partial<NativeAudioRoute> | null, error: "read" | "select" | null = null) {
@@ -32,12 +34,14 @@ function show(route: Partial<NativeAudioRoute> | null, error: "read" | "select" 
 }
 function start(route: Partial<NativeAudioRoute> | null = {}, error: "read" | "select" | null = null) {
   useNativeAudioRouteStore.setState({ route: route && { ...base, ...route }, error, select, refresh });
-  render(<AudioRouteControl />);
+  render(<AudioRouteControl onToggleDeafen={toggleDeafen} locked={false} />);
 }
-const bar = () => screen.getByRole("button", { name: /^Audio device/ });
+const bar = () => screen.getByRole("button", { name: /Audio device/ });
 const wheel = () => screen.queryByRole("radiogroup", { name: "Audio device" });
 const middleName = () => document.querySelector(".route-name")?.textContent;
-const icons = () => bar().querySelectorAll(".route-item");
+/** What the button shows: every device's place, in slots below the middle. */
+const shown = () => [...bar().querySelectorAll<HTMLElement>(".route-item")]
+  .map((item) => `${item.dataset.device}:${Math.round(Number(item.style.getPropertyValue("--at")))}`);
 
 function pointer(target: Element | Window, type: string, y: number, after = 100) {
   clock += after;
@@ -58,6 +62,12 @@ function letGo() {
   pointer(window, "pointerup", 0);
   fireEvent.click(bar()); // the browser's click after any press
 }
+/** A finger resting on the button opens the wheel. */
+function hold() {
+  pointer(bar(), "pointerdown", 500);
+  wait(500);
+  letGo();
+}
 /** In steps: a timer set by an effect starts only once React has run it. */
 function wait(ms: number) {
   for (let left = ms; left > 0; left -= 100) act(() => { vi.advanceTimersByTime(Math.min(left, 100)); });
@@ -67,6 +77,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   clock = 1_000;
   select.mockReset();
+  toggleDeafen.mockReset();
+  useVoiceStore.setState({ isDeafened: false });
   refresh.mockClear();
   useToastStore.setState({ toasts: [] });
 });
@@ -99,7 +111,7 @@ describe("choosing with the wheel", () => {
     show({ revision: 3, currentId: "e", preferred: { kind: "earpiece", id: "e" } });
     wait(1_000);
     expect(wheel()).toBeNull();
-    expect(bar()).toHaveAccessibleName("Audio device: Earpiece");
+    expect(bar()).toHaveAccessibleName("Deafen. Audio device: Earpiece");
   });
 
   it("should choose nothing when brought back to where it began", () => {
@@ -124,9 +136,9 @@ describe("choosing with the wheel", () => {
     expect(select).toHaveBeenCalledWith("automatic", 1);
   });
 
-  it("should open on a tap without choosing, then choose with a tap and close", () => {
+  it("should open while held without choosing, then choose with a tap and close", () => {
     start();
-    fireEvent.click(bar());
+    hold();
     wait(5_000);
     expect(wheel()).not.toBeNull();
     expect(screen.getByRole("radio", { name: "Speaker" })).toBeChecked();
@@ -137,12 +149,11 @@ describe("choosing with the wheel", () => {
   });
 
   it.each([
-    ["the button", () => fireEvent.click(bar())],
     ["a press elsewhere", () => pointer(document.body, "pointerdown", 0)],
     ["Android's back", () => { handleBack(); }],
   ])("should close with %s and choose nothing", (_, leave) => {
     start();
-    fireEvent.click(bar());
+    hold();
     act(() => { leave(); });
     expect(wheel()).toBeNull();
     expect(select).not.toHaveBeenCalled();
@@ -154,8 +165,7 @@ describe("choosing with the wheel", () => {
     pointer(window, "pointermove", 503);
     expect(wheel()).toBeNull();
     letGo();
-    expect(wheel()).not.toBeNull();
-    expect(middleName()).toBe("Speaker");
+    expect(toggleDeafen).toHaveBeenCalledOnce();
   });
 
   it("should choose nothing when the system takes the finger away", () => {
@@ -170,7 +180,6 @@ describe("choosing with the wheel", () => {
 
   it("should end instead of looping with two options", () => {
     start({ devices: [AUTO, SPEAKER] });
-    expect(icons()).toHaveLength(2);
     pull(2);
     letGo();
     wait(600);
@@ -191,21 +200,57 @@ describe("choosing with the wheel", () => {
 });
 
 describe("what the wheel shows", () => {
+  it("should show the playing device between the one before and the one after", () => {
+    start({ devices: [AUTO, EAR, SPEAKER, BUDS] });
+    expect(shown()).toEqual(["earpiece:-1", "speaker:0", "bluetooth:1"]);
+  });
+
+  // Automatic is a choice, not an output: still, the button is about what is heard.
+  it.each([["chosen", { kind: "automatic", id: "automatic" }], ["not chosen", base.preferred]] as const)(
+    "should show Automatic only while the wheel turns, %s", (_, preferred) => {
+      start({ preferred });
+      expect(shown()).toEqual(["earpiece:-1", "speaker:0", "earpiece:1"]);
+
+      pull(1);
+      expect(shown().map((item) => item.split(":")[0])).toContain("automatic");
+      pointer(window, "pointermove", 490);
+      letGo();
+      wait(600);
+      expect(shown()).toEqual(["earpiece:-1", "speaker:0", "earpiece:1"]);
+    });
+
+  it("should have no neighbours when only one output plays", () => {
+    start({ devices: [AUTO, SPEAKER] });
+    expect(shown()).toEqual(["speaker:0"]);
+  });
+
+  it("should show the device being switched to, with the others around it", () => {
+    start({ pendingId: "e" });
+    expect(shown()).toEqual(["earpiece:0", "speaker:1", "speaker:-1"]);
+  });
+
+  it("should show an output only the system can choose while it plays", () => {
+    start({ devices: [AUTO, EAR, SPEAKER, device("x", "other", undefined, false)], currentId: "x" });
+    expect(shown()).toContain("other:0");
+    cleanup();
+    start({ devices: [AUTO, EAR, SPEAKER, device("x", "other", undefined, false)] });
+    expect(shown().join()).not.toContain("other");
+  });
+
   it("should tell what Automatic is playing through", () => {
     start({ preferred: { kind: "automatic", id: "automatic" } });
-    expect(bar()).toHaveAccessibleName("Audio device: Automatic, Speaker in use");
-    expect(bar().querySelector(".route-auto")).not.toBeNull();
+    expect(bar()).toHaveAccessibleName("Deafen. Audio device: Automatic, Speaker in use");
 
-    fireEvent.click(bar());
+    hold();
     expect(middleName()).toBe("Automatic");
     expect(screen.getByText("In use · Speaker")).toBeInTheDocument();
   });
 
   it("should say the saved device is missing, and keep it saved when the wheel comes back", () => {
     start({ preferred: { kind: "bluetooth", id: null } });
-    fireEvent.click(bar());
+    hold();
     expect(screen.getByText(/Saved device unavailable/)).toBeInTheDocument();
-    fireEvent.click(bar());
+    pointer(document.body, "pointerdown", 0);
 
     pull(1);
     pointer(window, "pointermove", 490);
@@ -218,7 +263,7 @@ describe("what the wheel shows", () => {
     start();
     show({ revision: 2, devices: [AUTO, EAR, SPEAKER, BUDS], currentId: "b", preferred: { kind: "bluetooth", id: "b" } });
     wait(600);
-    expect(bar()).toHaveAccessibleName("Audio device: Buds");
+    expect(bar()).toHaveAccessibleName("Deafen. Audio device: Buds");
     expect(select).not.toHaveBeenCalled();
     expect(wheel()).toBeNull();
   });
@@ -229,7 +274,7 @@ describe("what the wheel shows", () => {
     start();
     show({ revision: 2, currentId: "e" });
     wait(600);
-    expect(bar()).toHaveAccessibleName("Audio device: Earpiece");
+    expect(bar()).toHaveAccessibleName("Deafen. Audio device: Earpiece");
     expect(select).not.toHaveBeenCalled();
   });
 
@@ -252,7 +297,7 @@ describe("what the wheel shows", () => {
     letGo();
     wait(600);
     expect(select).not.toHaveBeenCalled();
-    expect(bar()).toHaveAccessibleName("Audio device: Speaker");
+    expect(bar()).toHaveAccessibleName("Deafen. Audio device: Speaker");
   });
 
   it("should close and drop the choice when the room changes", () => {
@@ -275,7 +320,7 @@ describe("when switching fails", () => {
     show({ revision: 2 }, "select");
     wait(3_000);
     expect(screen.getByRole("alert")).toHaveTextContent("Couldn't switch devices");
-    expect(bar()).toHaveAccessibleName("Audio device: Speaker");
+    expect(bar()).toHaveAccessibleName("Deafen. Audio device: Speaker");
     expect(useToastStore.getState().toasts).toHaveLength(0);
   });
 
@@ -284,7 +329,7 @@ describe("when switching fails", () => {
     show({}, "select");
     expect(useToastStore.getState().toasts).toHaveLength(0);
     show({});
-    fireEvent.click(bar());
+    hold();
     fireEvent.click(screen.getByRole("radio", { name: "Earpiece" }));
     show({ revision: 2, pendingId: "e" });
     expect(useToastStore.getState().toasts).toHaveLength(0);
@@ -293,17 +338,59 @@ describe("when switching fails", () => {
   });
 });
 
-describe("without outputs", () => {
-  it("should say it waits for audio", () => {
-    start({ status: "waiting", devices: [], currentId: null });
-    fireEvent.click(bar());
-    expect(screen.getByRole("status")).toHaveTextContent("Waiting for audio…");
+describe("as the deafen button", () => {
+  it("should deafen with a tap, and never with a pull or a hold", () => {
+    start();
+    pointer(bar(), "pointerdown", 500);
+    letGo();
+    expect(toggleDeafen).toHaveBeenCalledOnce();
+    expect(wheel()).toBeNull();
+
+    pull(1);
+    letGo();
+    wait(600);
+    expect(toggleDeafen).toHaveBeenCalledOnce();
+
+    pointer(document.body, "pointerdown", 0);
+    hold();
+    expect(wheel()).not.toBeNull();
+    expect(toggleDeafen).toHaveBeenCalledOnce();
   });
 
-  it("should read again on a tap when reading failed", () => {
-    start(null, "read");
-    fireEvent.click(bar());
-    expect(refresh).toHaveBeenCalledOnce();
-    expect(screen.getByRole("status")).toHaveTextContent("Couldn't load devices");
+  it("should close the open wheel with a tap instead of deafening", () => {
+    start();
+    hold();
+    pointer(bar(), "pointerdown", 500);
+    letGo();
+    expect(wheel()).toBeNull();
+    expect(toggleDeafen).not.toHaveBeenCalled();
+  });
+
+  it("should cross out the device while deafened, and still switch it", () => {
+    start();
+    act(() => useVoiceStore.setState({ isDeafened: true }));
+    expect(bar()).toHaveAttribute("aria-pressed", "true");
+    expect(bar()).toHaveAccessibleName("Undeafen. Audio device: Speaker");
+    expect([...bar().querySelectorAll(".route-icon")].filter((icon) => icon.getAttribute("data-off") === "true")).toHaveLength(1);
+    pull(-1);
+    letGo();
+    wait(600);
+    expect(select).toHaveBeenCalledWith("e", 1);
+  });
+
+  it.each<[string, Partial<NativeAudioRoute> | null]>([
+    ["there is no audio yet", { status: "waiting", devices: [], currentId: null }], ["the outputs could not be read", null],
+  ])(
+    "should stay a plain deafen button when %s", (_, route) => {
+      start(route, route ? null : "read");
+      fireEvent.click(screen.getByRole("button", { name: "Deafen" }));
+      expect(toggleDeafen).toHaveBeenCalledOnce();
+    });
+
+  it("should be locked by a server deafen", () => {
+    start();
+    cleanup();
+    render(<AudioRouteControl onToggleDeafen={toggleDeafen} locked />);
+    expect(screen.getByRole("button", { name: /^Server Deafened/ })).toBeDisabled();
   });
 });

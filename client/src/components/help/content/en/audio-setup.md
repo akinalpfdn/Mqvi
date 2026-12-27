@@ -10,7 +10,7 @@ Choose your **input** (microphone) and **output** (speaker or headset) devices. 
 
 ### On your phone
 
-During a call or in a voice channel, the **audio device** button in the call bar is a small wheel: slide it up or down to switch between the earpiece, the speaker and your headset. Tap it to see it larger, with the device's name. **Automatic** leaves the choice to your phone.
+During a call or in a voice channel, the **speaker** button in the call bar is also a small wheel: slide it up or down to switch between the earpiece, the speaker and your headset. Hold it to open the wheel; a tap still deafens you. **Automatic** leaves the choice to your phone.
 
 ## Input volume & mic test
 
