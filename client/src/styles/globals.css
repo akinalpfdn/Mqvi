@@ -2942,6 +2942,10 @@ dialog.desktop-update {
   display:grid;place-items:center;border:none;border-radius:50%;background:var(--bg-4);color:var(--t0);cursor:pointer;
 }
 .camera-flip::before { content:"";position:absolute;inset:-4px; }
+/* 30% smaller on the small video; the tap area stays 44px. */
+.voice-room-grid[data-private] > [data-preview] .camera-flip { width:25px;height:25px; }
+.voice-room-grid[data-private] > [data-preview] .camera-flip::before { inset:-9.5px; }
+.voice-room-grid[data-private] > [data-preview] .camera-flip svg { width:14px;height:14px; }
 .camera-flip:focus-visible { outline:2px solid var(--primary);outline-offset:-2px; }
 .camera-flip:disabled svg { opacity:.5; }
 .camera-flip[data-back] svg { rotate:180deg; }
