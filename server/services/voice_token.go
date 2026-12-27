@@ -342,18 +342,18 @@ func logShareStop(logger P2PAppLogger, userID, placeKey, placeID, engine, reason
 //
 // Warn, not Error: the user is still sharing. Something worked.
 func (s *voiceService) RecordScreenShareFallback(userID, channelID, engine, reason, detail string) {
-	extra := map[string]string{"fell_back_to": "sharp", "engine": engine}
-	if detail != "" {
-		extra["detail"] = detail
-	}
 	if s.appLogger != nil {
-		metadata := map[string]string{"reason": reason, "channel_id": channelID}
-		for k, v := range extra {
-			metadata[k] = v
-		}
-		s.appLogger.Log(models.LogLevelWarn, models.LogCategoryScreenShare, &userID,
-			nil, screenShareFallbackMessage(engine)+reason, metadata)
+		logShareFallback(s.appLogger, userID, "channel_id", channelID, engine, reason, detail)
 	}
+}
+
+// logShareFallback writes the row for a share in a channel or a call; placeKey names which.
+func logShareFallback(logger P2PAppLogger, userID, placeKey, placeID, engine, reason, detail string) {
+	metadata := map[string]string{"reason": reason, placeKey: placeID, "fell_back_to": "sharp", "engine": engine}
+	if detail != "" {
+		metadata["detail"] = detail
+	}
+	logger.Log(models.LogLevelWarn, models.LogCategoryScreenShare, &userID, nil, screenShareFallbackMessage(engine)+reason, metadata)
 }
 
 // screenShareFallbackMessage names what fell back, so the two engines read apart in the log. The

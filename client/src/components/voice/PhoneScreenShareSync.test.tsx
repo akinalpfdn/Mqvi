@@ -45,7 +45,7 @@ import PhoneScreenShareSync from "./PhoneScreenShareSync";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { INSTANCE_ID } from "../../utils/deviceId";
-import { CALL_END_GRACE_MS } from "../../utils/sharePresence";
+import { CALL_END_GRACE_MS } from "../../utils/callShareEnd";
 
 const wsSend = vi.fn();
 const limits720 = { shortSide: 720, maxBitrate: 2_000_000 };

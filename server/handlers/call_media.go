@@ -40,13 +40,35 @@ func (h *CallMediaHandler) ScreenShareStop(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	id := r.PathValue("id")
-	if parsed, err := uuid.Parse(id); err != nil || parsed.String() != id {
-		pkg.Error(w, pkg.ErrBadRequest)
+	id, ok := callIDFromPath(w, r)
+	if !ok {
 		return
 	}
 	h.calls.RecordCallShareStop(userID, id, req.Engine, req.Reason, req.Detail, req.AliveMs)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ScreenShareFallback is VoiceHandler.ScreenShareFallback for a share in a call.
+func (h *CallMediaHandler) ScreenShareFallback(w http.ResponseWriter, r *http.Request) {
+	userID, req, ok := readShareFallback(w, r, h.shareLimiter)
+	if !ok {
+		return
+	}
+	id, ok := callIDFromPath(w, r)
+	if !ok {
+		return
+	}
+	h.calls.RecordCallShareFallback(userID, id, req.Engine, req.Reason, req.Detail)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func callIDFromPath(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := r.PathValue("id")
+	if parsed, err := uuid.Parse(id); err != nil || parsed.String() != id {
+		pkg.Error(w, pkg.ErrBadRequest)
+		return "", false
+	}
+	return id, true
 }
 
 type callGrant func(ctx context.Context, userID, callID, instanceID, authSessionID string) (*models.CallMediaToken, error)

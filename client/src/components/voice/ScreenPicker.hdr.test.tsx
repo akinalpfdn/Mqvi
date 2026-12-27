@@ -102,6 +102,17 @@ describe("ScreenPicker sharing sharp", () => {
     await waitFor(() => expect(sendScreenPickerResult).toHaveBeenCalledWith(null));
   });
 
+  // A call shares with the same choices as a channel; it used to be held to the browser.
+  it("should do the same in a DM or group call", async () => {
+    useVoiceStore.setState({ voiceTarget: { kind: "call", callId: "call-1" } });
+    await mountAndOpen(true, true);
+    expect(screen.getByRole("button", { name: /screenModeSmooth/ })).toBeEnabled();
+    await pick();
+
+    await waitFor(() => expect(startNativeCapture).toHaveBeenCalledWith("screen:1:0", "sharp_hdr"));
+    useVoiceStore.setState({ voiceTarget: null });
+  });
+
   it("should keep the browser on an SDR display", async () => {
     await mountAndOpen(true, false);
     await pick();
@@ -115,8 +126,7 @@ describe("ScreenPicker sharing sharp", () => {
       ok: false,
       engine: "sharp_hdr",
       reason: "helper_failed",
-      serverId: "s1",
-      channelId: "c1",
+      place: { serverId: "s1", channelId: "c1" },
     } as const;
     startNativeCapture.mockResolvedValue(failure);
     await mountAndOpen(true, true);

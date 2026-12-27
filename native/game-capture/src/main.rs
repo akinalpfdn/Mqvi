@@ -11,7 +11,8 @@
 //! client that set the same passphrase decrypts and renders this pattern.
 //!
 //! Connection inputs (url, token, e2ee-key) come straight from the server's
-//! POST /api/servers/{serverId}/voice/screen-token response {url, token, e2eePassphrase}.
+//! POST /api/servers/{serverId}/voice/screen-token response {url, token, e2eePassphrase}. The rooms
+//! of DM and group calls have no key: there the app says so explicitly and the share is not encrypted.
 //! The identity baked into that token is "{userId}_ss", the screen-share sub-participant.
 
 use std::future::Future;
@@ -112,7 +113,8 @@ const MAX_SILENT_REPORTS: u32 = 3;
 #[derive(Parser, Debug)]
 #[command(name = "mqvi-game-capture", version, about)]
 struct Args {
-    /// Read the connection secrets as a JSON line on stdin — `{"url","token","e2eePassphrase"}` —
+    /// Read the connection secrets as a JSON line on stdin — `{"url","token","e2eePassphrase"}`,
+    /// the passphrase null for a room without a key (see RoomKey) —
     /// instead of from the flags/env below. This is how the app runs us: on Windows any process
     /// under the same user can read another's environment block without elevation, and the
     /// passphrase decrypts the entire room. The flags stay for local runs.
@@ -140,8 +142,12 @@ struct Args {
 
     /// Room E2EE passphrase (screen-token `e2eePassphrase`). Must equal what the
     /// app clients passed to ExternalE2EEKeyProvider.setKey for this room.
-    #[arg(long, env = "LK_E2EE_KEY", required_unless_present_any = ["config_stdin", "probe_encoders", "probe_hdr"])]
+    #[arg(long, env = "LK_E2EE_KEY", required_unless_present_any = ["config_stdin", "probe_encoders", "probe_hdr", "no_e2ee"])]
     e2ee_key: Option<String>,
+
+    /// The room has no key: publish unencrypted. Refused together with a key.
+    #[arg(long)]
+    no_e2ee: bool,
 
     /// Frame width (kept even for I420 chroma subsampling).
     #[arg(long, default_value_t = 1280)]
@@ -300,7 +306,42 @@ async fn parent_asked_to_stop() {
 struct Connection {
     url: String,
     token: String,
-    e2ee_key: String,
+    key: RoomKey,
+}
+
+/// How the room's media is protected. Unencrypted is only ever asked for in so many words: a key that
+/// is missing or empty is an error, never a share sent in the clear into a room that expects one.
+#[derive(Debug, PartialEq)]
+enum RoomKey {
+    Encrypted(String),
+    Unencrypted,
+}
+
+impl RoomKey {
+    fn from_config(value: Option<&serde_json::Value>) -> Result<Self> {
+        match value {
+            Some(serde_json::Value::Null) => Ok(Self::Unencrypted),
+            Some(serde_json::Value::String(key)) if !key.is_empty() => Ok(Self::Encrypted(key.clone())),
+            _ => bail!("config line has no usable 'e2eePassphrase'"),
+        }
+    }
+
+    fn from_flags(key: Option<&str>, no_e2ee: bool) -> Result<Self> {
+        match (key, no_e2ee) {
+            (Some(key), false) if !key.is_empty() => Ok(Self::Encrypted(key.to_owned())),
+            (None, true) => Ok(Self::Unencrypted),
+            (Some(_), true) => bail!("--no-e2ee was given together with a key"),
+            _ => bail!("--e2ee-key is required"),
+        }
+    }
+
+    /// Seeded with the room passphrase, the SDK's defaults give salt="LKFrameEncryptionKey" + PBKDF2,
+    /// matching the JS ExternalE2EEKeyProvider.
+    fn into_options(self) -> Option<E2eeOptions> {
+        let Self::Encrypted(key) = self else { return None };
+        let key_provider = KeyProvider::with_shared_key(KeyProviderOptions::default(), key.into_bytes());
+        Some(E2eeOptions { encryption_type: EncryptionType::Gcm, key_provider })
+    }
 }
 
 impl Connection {
@@ -309,7 +350,7 @@ impl Connection {
             return Ok(Self {
                 url: args.url.clone().context("--url is required")?,
                 token: args.token.clone().context("--token is required")?,
-                e2ee_key: args.e2ee_key.clone().context("--e2ee-key is required")?,
+                key: RoomKey::from_flags(args.e2ee_key.as_deref(), args.no_e2ee)?,
             });
         }
 
@@ -329,7 +370,7 @@ impl Connection {
         Ok(Self {
             url: field("url")?,
             token: field("token")?,
-            e2ee_key: field("e2eePassphrase")?,
+            key: RoomKey::from_config(v.get("e2eePassphrase"))?,
         })
     }
 }
@@ -678,13 +719,9 @@ async fn connect_room(
     conn: Connection,
     stop: Pin<&mut impl Future<Output = ()>>,
 ) -> Result<Option<(Room, mpsc::UnboundedReceiver<RoomEvent>)>> {
-    // E2EE: shared-key provider seeded with the room passphrase. Defaults give
-    // salt="LKFrameEncryptionKey" + PBKDF2, matching the JS ExternalE2EEKeyProvider.
-    let key_provider =
-        KeyProvider::with_shared_key(KeyProviderOptions::default(), conn.e2ee_key.into_bytes());
-
+    log::info!("room media: {}", if conn.key == RoomKey::Unencrypted { "not encrypted" } else { "E2EE/GCM" });
     let mut room_options = RoomOptions::default();
-    room_options.encryption = Some(E2eeOptions { encryption_type: EncryptionType::Gcm, key_provider });
+    room_options.encryption = conn.key.into_options();
     // We only publish; no need to subscribe to anyone in this spike.
     room_options.auto_subscribe = false;
 
@@ -797,7 +834,7 @@ async fn publish_share(local: &LocalParticipant, plan: &StreamPlan) -> Result<(L
         .await
         .context("publish_track failed")?;
     log::info!(
-        "published track '{track_name}' ({}x{}@{}, codec={:?}, encoder={}, capture={}, degradation={}, E2EE/GCM)",
+        "published track '{track_name}' ({}x{}@{}, codec={:?}, encoder={}, capture={}, degradation={})",
         plan.width,
         plan.height,
         plan.fps,
@@ -1427,6 +1464,35 @@ async fn frame_pump(source: NativeVideoSource, width: u32, height: u32, fps: u32
 #[cfg(test)]
 mod tests {
     use super::canvas_for;
+
+    /// A call's room has no key and a channel's always does. Everything between the two is a mistake
+    /// somewhere, and must stop the share rather than send it in the clear.
+    #[test]
+    fn should_publish_unencrypted_only_when_told_so_explicitly() {
+        use super::RoomKey;
+        let from = |line: &str| {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            RoomKey::from_config(v.get("e2eePassphrase")).ok()
+        };
+        assert_eq!(from(r#"{"e2eePassphrase":"pass"}"#), Some(RoomKey::Encrypted("pass".into())));
+        assert_eq!(from(r#"{"e2eePassphrase":null}"#), Some(RoomKey::Unencrypted));
+        for broken in [r#"{}"#, r#"{"e2eePassphrase":""}"#, r#"{"e2eePassphrase":false}"#, r#"{"e2eePassphrase":0}"#] {
+            assert_eq!(from(broken), None, "{broken}");
+        }
+
+        assert_eq!(RoomKey::from_flags(Some("pass"), false).ok(), Some(RoomKey::Encrypted("pass".into())));
+        assert_eq!(RoomKey::from_flags(None, true).ok(), Some(RoomKey::Unencrypted));
+        for (key, no_e2ee) in [(None, false), (Some(""), false), (Some("pass"), true)] {
+            assert!(RoomKey::from_flags(key, no_e2ee).is_err(), "{key:?} {no_e2ee}");
+        }
+    }
+
+    #[test]
+    fn should_encrypt_exactly_the_rooms_that_have_a_key() {
+        use super::RoomKey;
+        assert!(RoomKey::Encrypted("pass".into()).into_options().is_some());
+        assert!(RoomKey::Unencrypted.into_options().is_none());
+    }
 
     /// The app shows no error for this exit and an error for every other — so the source going away
     /// must be recognised however much context was wrapped around it on the way out.

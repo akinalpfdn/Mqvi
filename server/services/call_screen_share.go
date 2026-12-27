@@ -139,3 +139,9 @@ func (s *P2PCallService) RecordCallShareStop(userID, callID, engine, reason, det
 		logShareStop(s.appLogger, userID, "call_id", callID, engine, reason, detail, aliveMs)
 	}
 }
+
+func (s *P2PCallService) RecordCallShareFallback(userID, callID, engine, reason, detail string) {
+	if s.appLogger != nil {
+		logShareFallback(s.appLogger, userID, "call_id", callID, engine, reason, detail)
+	}
+}

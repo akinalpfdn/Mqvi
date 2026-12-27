@@ -76,7 +76,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   startGameCapture: (opts: {
     url: string;
     token: string;
-    e2eePassphrase: string;
+    /** Null only for a call's room, which has no key: the share is then not encrypted. */
+    e2eePassphrase: string | null;
     sourceId: string;
     maxHeight: number;
     engine?: "smooth" | "sharp";

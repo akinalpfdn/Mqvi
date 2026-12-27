@@ -303,7 +303,9 @@ function VoiceProvider({ children }: VoiceProviderProps) {
         voice.markVoiceReconnecting();
         useP2PCallStore.setState({ mediaStatus: "reconnecting" });
         // A full SFU disconnect retires the old publications. Never start a
-        // new screen capture without another explicit source selection.
+        // new screen capture without another explicit source selection. The desktop helper has a
+        // connection of its own, but its sound goes through this one: it ends too.
+        voice.stopNativeCapture();
         useVoiceStore.setState({
           voiceTarget: { ...callTarget }, // a new attempt even if the SFU issues an identical grant
           livekitToken: null, livekitUrl: null, isStreaming: false,

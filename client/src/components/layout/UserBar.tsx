@@ -213,7 +213,7 @@ function UserBar({
           <MicSilentRow />
           {/* The game you're playing, if any — one click, no picker. Renders nothing otherwise. */}
           <GameShareRow
-            isInVoice={!!currentVoiceChannelId}
+            isInVoice={isInVoice}
             isSharing={isSharing}
             onFallbackShare={onToggleScreenShare}
           />

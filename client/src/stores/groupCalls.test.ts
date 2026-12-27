@@ -150,10 +150,11 @@ it("shows an ongoing call without ringing a muted member, joins with camera off 
   await vi.waitFor(() => expect(join).toHaveBeenCalledOnce());
   expect(calls().activeCall?.call_type).toBe("voice");
   expect(useGroupCalls.getState().rooms.team).not.toHaveProperty("end_key");
-  useVoiceStore.setState({ voiceTarget: { kind: "call", callId: "group-call" } });
+  useVoiceStore.setState({ voiceTarget: { kind: "call", callId: "group-call" }, isNativeCapturing: true });
   state = { ...active, participants: ["me", "third"], room_id: "r2" };
   syncGroupCall("team");
   await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(useVoiceStore.getState().isNativeCapturing).toBe(false); // the helper was in the old room
   expect(calls().activeCall?.group?.participants.map((m) => m.user_id)).toEqual(["me", "third"]);
   expect(calls().activeCall?.group?.rejoinKey).toBe("rejoin");
   expect(calls().activeCall?.call_type).toBe("voice");

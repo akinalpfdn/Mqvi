@@ -213,6 +213,19 @@ export function getCallScreenShareToken(callId: string, instanceId: string) {
   ));
 }
 
+/** reportScreenShareFallback for a share in a DM or group call. */
+export async function reportCallScreenShareFallback(
+  callId: string,
+  engine: NativeEngine,
+  reason: ScreenShareFallbackReason,
+  detail?: string
+) {
+  return apiClient<void>(`/calls/${encodeURIComponent(callId)}/screen-share-fallback`, {
+    method: "POST",
+    body: { engine, reason, detail },
+  });
+}
+
 /** reportScreenShareStop for a share in a DM or group call. */
 export async function reportCallScreenShareStop(
   callId: string,

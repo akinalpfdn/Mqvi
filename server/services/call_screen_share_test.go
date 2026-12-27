@@ -354,3 +354,19 @@ func TestCallShareStop_ShouldBeLoggedWithItsCall(t *testing.T) {
 		t.Fatal("a call was logged as a channel")
 	}
 }
+
+func TestCallShareFallback_ShouldBeLoggedWithItsCall(t *testing.T) {
+	logs := &captureLogger{}
+	s := &P2PCallService{}
+	s.RecordCallShareFallback("u", "c", "smooth", "helper_failed", "") // no logger yet
+	s.SetAppLogger(logs)
+	s.RecordCallShareFallback("u", "c", "smooth", "helper_failed", "no encoder")
+
+	got := logs.screenShare()
+	if len(got) != 1 || got[0].level != models.LogLevelWarn || got[0].message != "smooth capture fell back to sharp: helper_failed" {
+		t.Fatalf("logged %+v", got)
+	}
+	if m := got[0].metadata; m["call_id"] != "c" || m["channel_id"] != "" || m["detail"] != "no encoder" || m["fell_back_to"] != "sharp" {
+		t.Fatalf("metadata %v", m)
+	}
+}

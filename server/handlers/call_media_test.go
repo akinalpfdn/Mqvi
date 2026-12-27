@@ -25,6 +25,10 @@ func (i testMediaIssuer) RecordCallShareStop(userID, callID, engine, reason, det
 	*i.stops = append(*i.stops, fmt.Sprint(userID, " ", callID, " ", engine, " ", reason, " ", len(detail), " ", aliveMs))
 }
 
+func (i testMediaIssuer) RecordCallShareFallback(userID, callID, engine, reason, detail string) {
+	*i.stops = append(*i.stops, fmt.Sprint(userID, " ", callID, " ", engine, " ", reason, " ", len(detail)))
+}
+
 func (i testMediaIssuer) ScreenShareTokenForCall(ctx context.Context, userID, id, app, sid string) (*models.CallMediaToken, error) {
 	return i.TokenForCall(ctx, userID, id, app, sid)
 }
@@ -125,6 +129,52 @@ func TestCallShareStop_ShouldRecordOnlyABoundedReportFromASignedInUser(t *testin
 				t.Fatalf("recorded %q, want %q", got, tc.want)
 			}
 			if !tc.anonymous && (send() != http.StatusTooManyRequests || strings.Join(stops, "|") != tc.want) {
+				t.Fatal("reports are not rate limited")
+			}
+		})
+	}
+}
+
+func TestCallShareFallback_ShouldRecordOnlyABoundedReportFromASignedInUser(t *testing.T) {
+	id := uuid.NewString()
+	long := strings.Repeat("d", models.ScreenShareFallbackDetailMax+50)
+	for _, tc := range []struct {
+		name, id, body string
+		anonymous      bool
+		status         int
+		want           string
+	}{
+		{name: "helper failed", id: id, body: `{"engine":"sharp_hdr","reason":"helper_failed","detail":"` + long + `"}`,
+			status: 204, want: fmt.Sprintf("user %s sharp_hdr helper_failed %d", id, models.ScreenShareFallbackDetailMax)},
+		{name: "no engine means smooth", id: id, body: `{"reason":"no_token"}`, status: 204, want: "user " + id + " smooth no_token 0"},
+		{name: "anonymous", id: id, body: `{"reason":"no_token"}`, anonymous: true, status: 401},
+		{name: "not a call id", id: "x", body: `{"reason":"no_token"}`, status: 400},
+		{name: "unknown reason", id: id, body: `{"reason":"<b>"}`, status: 400},
+		{name: "unknown engine", id: id, body: `{"reason":"no_token","engine":"browser"}`, status: 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limiter := ratelimit.NewMessageRateLimiter(1, time.Minute, time.Minute)
+			t.Cleanup(limiter.Stop)
+			var rows []string
+			h := NewCallMediaHandler(testMediaIssuer{id: id, stops: &rows}, nil, limiter, nil)
+			send := func() int {
+				ctx := t.Context()
+				if !tc.anonymous {
+					ctx = context.WithValue(ctx, ctxkeys.User, &models.User{ID: "user"})
+				}
+				r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(tc.body))
+				r.SetPathValue("id", tc.id)
+				w := httptest.NewRecorder()
+				h.ScreenShareFallback(w, r)
+				return w.Code
+			}
+			if got := send(); got != tc.status {
+				t.Fatalf("status %d, want %d", got, tc.status)
+			}
+			if got := strings.Join(rows, "|"); got != tc.want {
+				t.Fatalf("recorded %q, want %q", got, tc.want)
+			}
+			if !tc.anonymous && send() != http.StatusTooManyRequests {
 				t.Fatal("reports are not rate limited")
 			}
 		})

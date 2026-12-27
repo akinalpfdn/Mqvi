@@ -107,6 +107,8 @@ $env:LK_E2EE_KEY = "the-passphrase" # e2ee_passphrase
 .\target\debug\mqvi-game-capture.exe
 ```
 Flags also work (`--url … --token … --e2ee-key …`); optional `--width/--height/--fps`.
+The room of a DM or group call has no key: pass `--no-e2ee` instead of `--e2ee-key`. A missing or empty
+key is an error, never an unencrypted share.
 `$env:RUST_LOG="livekit=debug"` shows the SDK connect/E2EE internals.
 
 ### 4. Watch with the viewer page (account A's voice token)

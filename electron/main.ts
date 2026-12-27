@@ -42,6 +42,7 @@ import {
 } from "./gameDetect";
 import { createCredentialStore, removeCredentialFiles } from "./credentialStore";
 import { createRedactor } from "./redact";
+import { isRoomKey } from "./roomKey";
 import { createOutputTracker } from "./helperOutput";
 import { hdrActiveFrom, runProbe, smoothSupportFrom, type ProbeAnswer } from "./helperProbe";
 import {
@@ -1510,7 +1511,7 @@ function setupIPC(): void {
       opts: {
         url: string;
         token: string;
-        e2eePassphrase: string;
+        e2eePassphrase: string | null;
         sourceId?: string;
         maxHeight?: number;
         engine?: CaptureEngine;
@@ -1523,6 +1524,7 @@ function setupIPC(): void {
       }
       const engine = engineArgs(opts.engine, opts.maxBitrate);
       if (!engine) return { started: false, error: "invalid engine or bitrate" };
+      if (!isRoomKey(opts.e2eePassphrase)) return { started: false, error: "no room key" };
 
       if (gameCaptureProcess) {
         const previous = gameCaptureProcess;
@@ -1598,7 +1600,7 @@ function setupIPC(): void {
         // Redacted by exact value: the helper is handed a LiveKit token and the room's E2EE
         // passphrase on stdin, and its text now reaches the operator's log and any screenshot of
         // it. The helper prints neither today — this is so a line added later cannot.
-        const redact = createRedactor([opts.token, opts.e2eePassphrase]);
+        const redact = createRedactor([opts.token, opts.e2eePassphrase ?? undefined]);
 
         const forward = (d: Buffer) => {
           // Not trimmed before the tracker sees it: leading whitespace is how an anyhow cause line
