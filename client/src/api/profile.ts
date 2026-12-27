@@ -13,6 +13,7 @@ type UpdateProfileRequest = {
   custom_status?: string | null;
   language?: string;
   dm_privacy?: string;
+  read_receipts?: boolean;
 };
 
 export async function updateProfile(data: UpdateProfileRequest) {

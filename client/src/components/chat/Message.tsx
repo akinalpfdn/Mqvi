@@ -21,7 +21,7 @@ import InviteCard from "./InviteCard";
 import LinkPreviewCard from "./LinkPreviewCard";
 import MemberCard from "../members/MemberCard";
 import { OpenMedia } from "../viewers/mediaContext";
-import { KLIPY_REGEX } from "./sharedItems";
+import { isGifLink } from "../../utils/messageText";
 import MessageAttachments from "./MessageAttachments";
 import MessageHoverActions from "./MessageHoverActions";
 import MessageReactions from "./MessageReactions";
@@ -139,7 +139,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
 
   const supportsPins = mode !== "voice" && !!(pinMessage && unpinMessage && (mode === "dm" || mode === "group" || isMessagePinned));
   const isPinned = (mode === "dm" || mode === "group" ? message.is_pinned : isMessagePinned?.(message.id)) ?? false;
-  const delivery = deliveryState(isOwner, mode, pending, message.delivered);
+  const delivery = deliveryState(isOwner, mode, pending, message);
 
   // Check if current user is mentioned (user mention or role mention)
   const currentMember = currentUser && memberById.get(currentUser.id);
@@ -282,7 +282,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
 
     // Entire message is a single Klipy GIF URL — render as inline image
     const trimmed = text.trim();
-    if (KLIPY_REGEX.test(trimmed)) {
+    if (isGifLink(trimmed)) {
       if (openMedia && !pending) return (
         <button className="msg-attachment-imgbtn" onClick={() => openMedia(message.id, "GIF", "image/gif")}>
           <img src={trimmed} alt="GIF" className="msg-gif-embed" loading="lazy" />
@@ -379,12 +379,12 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
 
     const unique = [...new Set(matches)];
     return unique
-      .filter((u) => !INVITE_REGEX.test(u) && !KLIPY_REGEX.test(u))
+      .filter((u) => !INVITE_REGEX.test(u) && !isGifLink(u))
       .slice(0, 5);
   }, [message.content]);
 
   const locked = bubbleTime && message.encryption_version === 1 && message.content == null && !message.e2ee_file_keys?.length;
-  const gif = KLIPY_REGEX.test(message.content?.trim() ?? "");
+  const gif = isGifLink(message.content);
   const media = bubbleTime && !isEditing && !locked && (gif || message.attachments?.some((att, index) => {
     const file = message.e2ee_file_keys?.[index];
     const mime = file?.mimeType ?? att.mime_type;
@@ -396,7 +396,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
     <span className="bubble-stamp">
       {message.edited_at && <span>{t("edited")}</span>}
       <time dateTime={message.created_at} title={formatFullDate(message.created_at)}>{bubbleTime}</time>
-      {delivery && <DeliveryMark state={delivery} read={message.readByAll} />}
+      {delivery && <DeliveryMark state={delivery} isGroup={mode === "group"} />}
     </span>
   );
   const msgClass = `msg${!isCompact ? " first-of-group" : " grouped"}${pickerSource ? " picker-open" : ""}${isMentioned ? " msg-mentioned" : ""}${isEditing ? " editing" : ""}`;
@@ -492,7 +492,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
                   {t("edited")}
                 </span>
               )}
-              {!bubbleTime && delivery && <DeliveryMark state={delivery} read={message.readByAll} />}
+              {!bubbleTime && delivery && <DeliveryMark state={delivery} isGroup={mode === "group"} />}
               {bubbleTime && !message.attachments?.length && stamp}
               {!bubbleTime && isCompact && (
                 <span className="msg-gtime" title={formatFullDate(message.created_at)}>

@@ -390,6 +390,15 @@ func (r *sqliteDMRepo) coveredMessageIDs(ctx context.Context, watermark, userID,
 	return covered, nil
 }
 
+// newestCovered selects the newest message of channel dc at or before user u's watermark. The one the watermark names may
+// be deleted, and a client cannot place a message it cannot see among those of the same second.
+func newestCovered(watermark string) string {
+	return `SELECT m.rowid FROM dm_messages m
+				WHERE m.dm_channel_id = dc.id
+				  AND (m.created_at, m.rowid) <= (` + watermark + ` WHERE user_id = u.id AND dm_channel_id = dc.id)
+				ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1`
+}
+
 // ListChannels returns a user's DM channels with the other user's info.
 // Joins user_dm_settings to filter hidden channels and include pin/mute state.
 // Sorted: pinned first (by activity), then unpinned by activity.
@@ -408,7 +417,8 @@ func (r *sqliteDMRepo) ListChannels(ctx context.Context, userID string) ([]model
 			CASE WHEN latest.encryption_version = 0 AND COALESCE(trim(latest.content), '') = '' THEN
 				(SELECT COALESCE(a.mime_type, '') FROM dm_attachments a
 				WHERE a.dm_message_id = latest.id ORDER BY a.rowid LIMIT 1)
-			END
+			END,
+			received.id, received.created_at, seen.id, seen.created_at
 		FROM dm_channels dc
 		JOIN users u ON u.id = CASE
 			WHEN dc.user1_id = ? THEN dc.user2_id
@@ -421,6 +431,8 @@ func (r *sqliteDMRepo) ListChannels(ctx context.Context, userID string) ([]model
 			AND NOT EXISTS (SELECT 1 FROM friendships f
 							WHERE f.user_id = ? AND f.friend_id = u.id AND f.status = 'blocked')
 		LEFT JOIN user_dm_settings ds ON ds.user_id = ? AND ds.dm_channel_id = dc.id
+		LEFT JOIN dm_messages received ON received.rowid = (` + newestCovered(`SELECT last_delivered_at, last_delivered_seq FROM dm_deliveries`) + `)
+		LEFT JOIN dm_messages seen ON seen.rowid = (` + newestCovered(`SELECT last_read_at, last_read_seq FROM dm_read_receipts`) + `)
 		WHERE (dc.user1_id = ? OR dc.user2_id = ?)
 		  AND COALESCE(ds.is_hidden, 0) = 0
 		ORDER BY COALESCE(ds.is_pinned, 0) DESC,
@@ -448,12 +460,15 @@ func (r *sqliteDMRepo) ListChannels(ctx context.Context, userID string) ([]model
 		var id, sender, messageType, content, call, mime sql.NullString
 		var edited sql.NullTime
 		var encryption sql.NullInt64
+		var receivedID, readID sql.NullString
+		var receivedAt, readAt sql.NullTime
 
 		if err := rows.Scan(
 			&ch.ID, &ch.E2EEEnabled, &ch.Status, &initiatedBy, &ch.CreatedAt, &lastMsgAt,
 			&user.ID, &user.Username, &displayName, &avatarURL, &user.Status, &user.DeletedAt, &user.IsHardDeleted,
 			&isPinned, &isMuted, &ch.UnreadCount,
 			&id, &sender, &edited, &encryption, &messageType, &content, &call, &mime,
+			&receivedID, &receivedAt, &readID, &readAt,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan DM channel: %w", err)
 		}
@@ -494,6 +509,13 @@ func (r *sqliteDMRepo) ListChannels(ctx context.Context, userID string) ([]model
 		}
 		if initiatedBy.Valid {
 			ch.InitiatedBy = &initiatedBy.String
+		}
+
+		if receivedID.Valid && user.ID != userID {
+			ch.PeerDelivered = &models.DMDeliveryMark{MessageID: receivedID.String, CreatedAt: receivedAt.Time}
+		}
+		if readID.Valid && user.ID != userID {
+			ch.PeerRead = &models.DMReadReceipt{MessageID: readID.String, CreatedAt: readAt.Time}
 		}
 
 		ch.OtherUser = &user

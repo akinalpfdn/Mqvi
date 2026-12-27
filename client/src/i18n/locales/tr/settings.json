@@ -98,6 +98,8 @@
   "dmPrivacyMessageRequest": "Herkes (mesaj isteğiyle)",
   "dmPrivacyFriendsOnly": "Sadece arkadaşlar",
   "dmPrivacyHint": "Seninle direkt mesaj başlatabilecek kişileri belirler",
+  "readReceipts": "Okundu bilgisi",
+  "readReceiptsHint": "Mesaj okununca tikleri mavi olur. Bunu kapatırsan direkt mesajlarda karşındaki senin okuduğunu görmez, sen de onun okuduğunu göremezsin. Grup sohbetlerinde her zaman görünür.",
   "profileSaved": "Profil başarıyla güncellendi",
   "profileSaveError": "Profil güncellenirken hata oluştu",
   "avatarUploaded": "Avatar güncellendi",

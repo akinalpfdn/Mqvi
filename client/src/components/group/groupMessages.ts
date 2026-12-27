@@ -39,7 +39,7 @@ export function chatRows(history: GroupHistory, me: string, t: TFunction<"dm">):
         id: q.id, author: q.deleted ? null : groupUser(q.user_id, q.author), content: q.deleted ? null : q.content,
       } : null,
       delivered: own && recipients.every((r) => r.delivered_seq >= m.seq),
-      readByAll: own && recipients.every((r) => r.read_seq >= m.seq),
+      read: own && recipients.every((r) => r.read_seq >= m.seq),
     };
   });
 }

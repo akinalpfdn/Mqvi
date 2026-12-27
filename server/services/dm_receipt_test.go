@@ -225,6 +225,18 @@ func TestReadReceipt_ADMWithOneselfHasNobodyToTell(t *testing.T) {
 	if n := len(f.hub.eventsFor("alice", ws.OpDMReadReceipt)); n != 0 {
 		t.Errorf("%d receipts, want none", n)
 	}
+	if err := f.svc.MarkDelivered(f.ctx, "alice", "notes", note); err != nil {
+		t.Fatal(err)
+	}
+	list, err := f.svc.ListChannels(f.ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, channel := range list {
+		if channel.PeerDelivered != nil || channel.PeerRead != nil {
+			t.Errorf("%s carries marks", channel.ID)
+		}
+	}
 }
 
 func TestReadReceipt_TheChangeFeedCarriesItToo(t *testing.T) {
@@ -247,6 +259,57 @@ func TestReadReceipt_TheChangeFeedCarriesItToo(t *testing.T) {
 		if got := strings.Contains(string(raw), `"read":`); got != (want != "") || !strings.Contains(string(raw), want) {
 			t.Errorf("%s gets %s, want %q", reader, raw, want)
 		}
+	}
+}
+
+// An app that was not connected missed the events; the list it reads on connecting says how far things are.
+func TestReadReceipt_TheListSaysHowFarTheOtherSideIs(t *testing.T) {
+	f := newReceiptFixture(t)
+	m1, m2, m3 := f.send("m1"), f.send("m2"), f.send("m3")
+	marks := func(user string) (delivered, read string) {
+		t.Helper()
+		list, err := f.svc.ListChannels(f.ctx, user)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("%s's list: %+v, %v", user, list, err)
+		}
+		if mark := list[0].PeerDelivered; mark != nil {
+			delivered = mark.MessageID
+		}
+		if mark := list[0].PeerRead; mark != nil {
+			if mark.CreatedAt.IsZero() {
+				t.Error("the read mark has no time")
+			}
+			read = mark.MessageID
+		}
+		return delivered, read
+	}
+
+	if delivered, read := marks("alice"); delivered != "" || read != "" {
+		t.Fatalf("before anything: %q, %q", delivered, read)
+	}
+	if err := f.svc.MarkDelivered(f.ctx, "bob", "c1", m2); err != nil {
+		t.Fatal(err)
+	}
+	f.read("bob", m1)
+	if delivered, read := marks("alice"); delivered != m2 || read != m1 {
+		t.Errorf("alice sees delivered %q, read %q; want %q, %q", delivered, read, m2, m1)
+	}
+	if delivered, read := marks("bob"); delivered != "" || read != "" {
+		t.Errorf("bob is shown his own position as the other side's: %q, %q", delivered, read)
+	}
+
+	f.setting("bob", false)
+	f.read("bob", m3)
+	if _, read := marks("alice"); read != m1 {
+		t.Errorf("a read made with the setting off is in the list: %q", read)
+	}
+
+	// All three are of one second: only the server knows that m1 came before the deleted m2.
+	if err := f.svc.DeleteMessage(f.ctx, "alice", m2); err != nil {
+		t.Fatal(err)
+	}
+	if delivered, _ := marks("alice"); delivered != m1 {
+		t.Errorf("after deleting %s the list names %q, want the newest one left before it", m2, delivered)
 	}
 }
 

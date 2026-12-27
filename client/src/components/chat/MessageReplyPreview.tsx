@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useBlockStore } from "../../stores/blockStore";
-import { mentionsToText } from "../../utils/mentions";
+import { plainText } from "../../utils/messageText";
 import type { ChatMessage } from "../../hooks/useChatContext";
 import type { MemberWithRoles, Role } from "../../types";
 
@@ -36,7 +36,7 @@ export default function MessageReplyPreview({ message, members, roles, onJump }:
             </span>
             <span className="msg-reply-content">
               {message.referenced_message.content
-                ? mentionsToText(message.referenced_message.content, members, roles)
+                ? plainText(message.referenced_message.content, members, roles)
                 : t("noContent")}
             </span>
           </>

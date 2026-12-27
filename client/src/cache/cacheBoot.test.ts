@@ -107,6 +107,15 @@ beforeEach(async () => {
 });
 
 describe("cold start from the cache", () => {
+  it("should know how far the other side of a DM had got", async () => {
+    const mark = { message_id: "m", created_at: at(1) };
+    await seed();
+    await backend.putShell({ ...shell(), dmPeerMarks: { delivered: { d1: mark }, read: { d1: mark } } }, yes);
+    expect(await restoreFromCache(backend)).toBe(true);
+    const { useDMStore } = await import("../stores/dmStore");
+    expect(useDMStore.getState()).toMatchObject({ deliveredMarks: { d1: mark }, readMarks: { d1: mark } });
+  });
+
   it("should open on the cached user, conversation, tabs and unsent messages", async () => {
     await seed();
 

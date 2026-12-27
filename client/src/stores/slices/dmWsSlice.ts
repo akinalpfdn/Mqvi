@@ -1,10 +1,11 @@
 import { updateDraftReply } from "../shared/draftReply";
 import { snapshots } from "../shared/snapshots";
 import type { StateCreator } from "zustand";
-import type { ChangePosition, DMChannelWithUser, DMDeliveryMark, DMMessage, DMPreview, ReactionGroup } from "../../types";
+import type { ChangePosition, DMChannelWithUser, DMMessage, DMPeerMark, DMPeerMarkEvent, DMPreview, ReactionGroup } from "../../types";
 import { useUIStore } from "../uiStore";
 import { createTypingHandler, type TypingUser } from "../shared/messageUtils";
 import { patchedAuthor, pinned, removed } from "../shared/rowChanges";
+import { isCovered, ticked, type Tick } from "../shared/peerMarks";
 import { previewOf, resolvePreview } from "../shared/dmPreview";
 import { sortChannelsByActivity } from "../shared/dmSort";
 import { useAuthStore } from "../authStore";
@@ -15,12 +16,17 @@ import type { DMStore } from "../dmStore";
 
 export type DMWsSlice = {
   /**
-   * The latest dm_delivered per conversation. Kept, not just applied: the other app can report
-   * before this device's own send is confirmed, and that message is marked when it lands.
+   * How far the other participant has received and read each conversation. Kept, not just applied: the other app can
+   * report before this device's own send is confirmed, and the inbox shows conversations whose messages are not held.
    */
-  deliveredMarks: Record<string, DMDeliveryMark>;
+  deliveredMarks: Record<string, DMPeerMark>;
+  readMarks: Record<string, DMPeerMark>;
   /** The other participant's app received the conversation this far: double tick on own messages. */
-  handleDMDelivered: (mark: DMDeliveryMark) => void;
+  handleDMDelivered: (mark: DMPeerMarkEvent) => void;
+  /** They read it this far, and both sides share their reads: blue tick on own messages. */
+  handleDMReadReceipt: (mark: DMPeerMarkEvent) => void;
+  /** The same from the conversation list, for what was reported while this app was not connected. */
+  takePeerMarks: (channels: DMChannelWithUser[]) => void;
   handleDMChannelCreate: (channel: DMChannelWithUser) => void;
   handleDMMessageCreate: (message: DMMessage) => void;
   handleDMMessageUpdate: (message: DMMessage) => void;
@@ -60,23 +66,21 @@ function isOutdated(preview: DMPreview, rows: DMMessage[]) {
   return !!edited && (!preview.edited_at || Date.parse(edited) > Date.parse(preview.edited_at));
 }
 
-/** Double tick on this account's messages the other app reported to have. */
-function ticked(mark: DMDeliveryMark, me: string | undefined) {
-  const markTime = Date.parse(mark.created_at);
-  return (rows: DMMessage[]) => {
-    const markIndex = rows.findIndex((m) => m.id === mark.message_id);
-    let changed = false;
-    const next = rows.map((m, i) => {
-      if (m.user_id !== me || m.delivered) return m;
-      // Held: everything up to it. Not held: strictly older only — a same-second message may
-      // come after the mark, and the next page says for certain.
-      const reached = markIndex !== -1 ? i <= markIndex : Date.parse(m.created_at) < markTime;
-      if (!reached) return m;
-      changed = true;
-      return { ...m, delivered: true };
-    });
-    return changed ? next : rows;
-  };
+const MARKS = { delivered: "deliveredMarks", read: "readMarks" } as const;
+
+/** Marks can come out of order; an older one still ticks the rows it covers. */
+function takeMarks(tick: Tick, marks: DMPeerMarkEvent[], set: (change: (state: DMStore) => Partial<DMStore>) => void) {
+  if (marks.length === 0) return;
+  set((state) => {
+    const latest = { ...state[MARKS[tick]] };
+    for (const { dm_channel_id: id, message_id, created_at } of marks) {
+      if (latest[id] && Date.parse(latest[id].created_at) > Date.parse(created_at)) continue;
+      latest[id] = { message_id, created_at };
+    }
+    return { [MARKS[tick]]: latest };
+  });
+  const me = useAuthStore.getState().user?.id;
+  for (const mark of marks) dmSync.decorate(mark.dm_channel_id, ticked(mark, tick, me));
 }
 
 export const createDMWsSlice: StateCreator<
@@ -86,10 +90,13 @@ export const createDMWsSlice: StateCreator<
   DMWsSlice
 > = (set, get) => ({
   deliveredMarks: {},
+  readMarks: {},
 
-  handleDMDelivered: (mark) => {
-    set((state) => ({ deliveredMarks: { ...state.deliveredMarks, [mark.dm_channel_id]: mark } }));
-    dmSync.decorate(mark.dm_channel_id, ticked(mark, useAuthStore.getState().user?.id));
+  handleDMDelivered: (mark) => takeMarks("delivered", [mark], set),
+  handleDMReadReceipt: (mark) => takeMarks("read", [mark], set),
+  takePeerMarks: (channels) => {
+    takeMarks("delivered", channels.flatMap(({ id, peer_delivered: mark }) => mark ? { ...mark, dm_channel_id: id } : []), set);
+    takeMarks("read", channels.flatMap(({ id, peer_read: mark }) => mark ? { ...mark, dm_channel_id: id } : []), set);
   },
 
   handleDMChannelCreate: (channel) => {
@@ -101,11 +108,13 @@ export const createDMWsSlice: StateCreator<
 
   handleDMMessageCreate: (incoming) => {
     // This device's own send, confirmed after the other app already reported it.
-    const mark = get().deliveredMarks[incoming.dm_channel_id];
-    const message =
-      mark?.message_id === incoming.id && incoming.user_id === useAuthStore.getState().user?.id
-        ? { ...incoming, delivered: true }
-        : incoming;
+    const id = incoming.dm_channel_id;
+    const own = incoming.user_id === useAuthStore.getState().user?.id;
+    const message = {
+      ...incoming,
+      ...(own && isCovered(incoming, get().deliveredMarks[id]) ? { delivered: true } : {}),
+      ...(own && isCovered(incoming, get().readMarks[id]) ? { read: true } : {}),
+    };
     // The preview looks at the rows before this message is one of them.
     set((state) => {
       const updatedChannels = state.channels.map((ch) => {

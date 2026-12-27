@@ -310,6 +310,31 @@ describe("phone inbox", () => {
     expect(screen.getByText(/the newest/)).toBeInTheDocument();
   });
 
+  it("should name a GIF in the preview instead of its address", () => {
+    const gif = message({ content: "https://static.klipy.com/ii/abc/cat.gif" });
+    useDMStore.setState({ channels: [channel({ last_message: previewOf(gif) })] });
+    mount();
+    expect(screen.getByText("GIF")).toBeInTheDocument();
+    expect(screen.queryByText(/klipy/)).toBeNull();
+  });
+
+  it("should show how far the other side got with an own message whose history is not held", () => {
+    const at = (s: number) => `2026-12-12T10:00:0${s}Z`;
+    const last = previewOf(message({ id: "mine", user_id: "me" }));
+    useDMStore.setState({ channels: [channel({ last_message: last, last_message_at: at(2) })] });
+    mount();
+    const { handleDMDelivered, handleDMReadReceipt } = useDMStore.getState();
+    expect(screen.getByLabelText("Sent")).toBeInTheDocument();
+    act(() => handleDMDelivered({ dm_channel_id: "d", message_id: "mine", created_at: at(2) }));
+    expect(screen.getByLabelText("Delivered")).toBeInTheDocument();
+    act(() => handleDMReadReceipt({ dm_channel_id: "d", message_id: "before", created_at: at(1) }));
+    expect(screen.getByLabelText("Delivered")).toBeInTheDocument();
+    act(() => handleDMReadReceipt({ dm_channel_id: "d", message_id: "mine", created_at: at(2) }));
+    expect(screen.getByLabelText("Read")).toBeInTheDocument();
+    act(() => useDMStore.setState({ channels: [channel({ last_message: { ...last, id: "next" }, last_message_at: at(3) })] }));
+    expect(screen.getByLabelText("Sent")).toBeInTheDocument();
+  });
+
   it("keeps a draft ahead of the latest preview and updates badges from another device", () => {
     const mine = message({ user_id: "me", delivered: true });
     useDMStore.setState({ channels: [channel({ is_pinned: true, is_muted: true })],

@@ -37,6 +37,7 @@ const DM_OPS = new Set([
   "dm_message_pin",
   "dm_message_unpin",
   "dm_delivered",
+  "dm_read_receipt",
   "dm_read",
   "conversation_changed",
 ]);

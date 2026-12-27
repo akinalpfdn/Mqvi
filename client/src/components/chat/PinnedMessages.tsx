@@ -6,7 +6,7 @@ import { usePinStore } from "../../stores/pinStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useMembersForServer } from "../../stores/memberStore";
 import { useRolesForServer } from "../../stores/roleStore";
-import { mentionsToText } from "../../utils/mentions";
+import { plainText } from "../../utils/messageText";
 import { hasPermission, Permissions } from "../../utils/permissions";
 import { useAuthStore } from "../../stores/authStore";
 import { useBackHandler } from "../../hooks/useBackHandler";
@@ -111,7 +111,7 @@ function PinnedMessages({ channelId, serverId, onClose }: PinnedMessagesProps) {
 
                 {/* Message content */}
                 <div className="pinned-item-content">
-                  {pin.message?.content ? mentionsToText(pin.message.content, members, roles) : ""}
+                  {pin.message?.content ? plainText(pin.message.content, members, roles) : ""}
                 </div>
 
                 {/* Unpin button — requires ManageMessages */}

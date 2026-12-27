@@ -11,10 +11,12 @@ import { useAuthStore } from "../../stores/authStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useDMStore } from "../../stores/dmStore";
 import { inboxLatest } from "../../stores/dmSync";
+import { isCovered } from "../../stores/shared/peerMarks";
 import { useFriendStore } from "../../stores/friendStore";
 import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useOpenDirectChat } from "../../hooks/useOpenDirectChat";
 import { previewLine, resolvePreview } from "../../stores/shared/dmPreview";
+import { deliveryState } from "../../utils/deliveryState";
 import { friendToUser } from "../../utils/friendUser";
 import { authorDisplayName } from "../../utils/deletedUser";
 import type { DMChannelWithUser, DMPreview } from "../../types";
@@ -97,7 +99,8 @@ function InboxRow({ channel, time, onOpen, onMenu }: InboxActions & { channel: D
   const name = authorDisplayName(user);
   const unread = useDMStore((s) => s.dmUnreadCounts[id] ?? 0);
   const latest = useDMStore((s) => inboxLatest(s, channel));
-  const delivered = useDMStore((s) => s.deliveredMarks[id]?.message_id);
+  const deliveredMark = useDMStore((s) => s.deliveredMarks[id]);
+  const readMark = useDMStore((s) => s.readMarks[id]);
   const blocked = useBlockStore((s) => s.blockedUserIds.includes(user.id));
   const known = useBlockStore((s) => s.hasLoaded);
   const longPress = useLongPressContextMenu();
@@ -105,7 +108,11 @@ function InboxRow({ channel, time, onOpen, onMenu }: InboxActions & { channel: D
   const preview = known && !blocked && !user.deleted_at && channel.status === "accepted"
     ? resolvePreview(channel, latest) : undefined;
   const own = preview && preview.user_id === me && preview.kind !== "call";
-  const tick = preview && (preview.id === delivered || (preview.id === latest?.id && latest.delivered));
+  const held = preview && preview.id === latest?.id ? latest : undefined;
+  const sent = preview && { id: preview.id, created_at: held?.created_at ?? channel.last_message_at ?? "" };
+  const tick = sent && deliveryState(true, "dm", undefined, {
+    delivered: held?.delivered || isCovered(sent, deliveredMark), read: held?.read || isCovered(sent, readMark),
+  });
   const important = !!unread && !channel.is_muted;
   return (
     <div className="inbox-row" data-unread={important}
@@ -117,7 +124,7 @@ function InboxRow({ channel, time, onOpen, onMenu }: InboxActions & { channel: D
           {time && <time dateTime={channel.last_message_at ?? undefined}>{time}</time>}
         </span>
         <span className="inbox-line">
-          {own && !draft && <DeliveryMark state={tick ? "delivered" : "sent"} />}
+          {own && !draft && tick && <DeliveryMark state={tick} />}
           <span className="inbox-preview" dir="auto">
             {draft ? <><span className="inbox-draft">{t("draft")} · </span>{draft}</>
               : blocked ? chat("blockedMessageReply") : channel.status === "pending"

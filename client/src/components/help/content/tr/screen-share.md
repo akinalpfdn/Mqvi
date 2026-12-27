@@ -8,7 +8,7 @@ Tüm ekranını veya tek bir pencereyi sesli kanaldaki veya aramadaki herkesle p
 
 ![Ekranları, pencereleri ve "ses paylaş" seçeneğini gösteren ekran seçici](assets/screen-share-1.png)
 
-**Telefonda** arama çubuğundaki **⋯** menüsünü aç ve **Ekran Paylaş**'a dokun. Telefon sesini değil, yalnızca görüntüsünü paylaşır.
+**Telefonda** arama çubuğundaki **⋯** menüsünü aç ve **Ekran Paylaş**'a dokun. Android telefon sesini değil, yalnızca görüntüsünü paylaşır.
 
 ## Kalite
 

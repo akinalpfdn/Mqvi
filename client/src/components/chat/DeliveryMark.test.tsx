@@ -21,6 +21,16 @@ describe("deliveryState", () => {
   ] as const)("should show the right mark for %s", (_, isOwn, mode, p, want) => {
     expect(deliveryState(isOwn, mode, p)).toBe(want);
   });
+
+  it.each([
+    ["dm", { delivered: true }, "delivered"],
+    ["dm", { delivered: true, read: true }, "read"],
+    ["dm", { delivered: false, read: true }, "read"],
+    ["group", { delivered: true, read: true }, "read"],
+    ["channel", { delivered: true, read: true }, "sent"],
+  ] as const)("should show in a %s what became of %o", (mode, ticks, want) => {
+    expect(deliveryState(true, mode, undefined, ticks)).toBe(want);
+  });
 });
 
 describe("DeliveryMark", () => {
@@ -30,5 +40,11 @@ describe("DeliveryMark", () => {
 
     rerender(<DeliveryMark state="sent" />);
     expect(screen.getByRole("img", { name: "messageSent" })).toBeTruthy();
+
+    rerender(<DeliveryMark state="read" />);
+    expect(screen.getByRole("img", { name: "messageRead" })).toHaveClass("read");
+
+    rerender(<DeliveryMark state="read" isGroup />);
+    expect(screen.getByRole("img", { name: "dm:groupRead" })).toHaveClass("read");
   });
 });

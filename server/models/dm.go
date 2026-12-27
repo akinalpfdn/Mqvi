@@ -38,6 +38,10 @@ type DMChannelWithUser struct {
 	IsPinned      bool       `json:"is_pinned"`
 	IsMuted       bool       `json:"is_muted"`
 	UnreadCount   int        `json:"unread_count"`
+	// PeerDelivered and PeerRead are how far the other participant has received and read the conversation: what
+	// dm_delivered and dm_read_receipt said while this app was not connected. Only the channel list carries them.
+	PeerDelivered *DMDeliveryMark `json:"peer_delivered,omitempty"`
+	PeerRead      *DMReadReceipt  `json:"peer_read,omitempty"`
 }
 
 // DMPreview is the bounded inbox projection. Encrypted messages carry identity

@@ -39,7 +39,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetDMDeliveryReports();
   useAuthStore.setState({ user: { id: "me" } as User });
-  useDMStore.setState({ messagesByChannel: {}, deliveredMarks: {}, channels: [] });
+  useDMStore.setState({ messagesByChannel: {}, deliveredMarks: {}, readMarks: {}, channels: [] });
 });
 
 describe("sender: applying dm_delivered", () => {
@@ -66,6 +66,75 @@ describe("sender: applying dm_delivered", () => {
     useDMStore.getState().handleDMMessageCreate(dm("late", "me", 2));
 
     expect(delivered()).toEqual({ a: true, late: true });
+  });
+});
+
+describe("sender: applying dm_read_receipt", () => {
+  const read = () => Object.fromEntries((useDMStore.getState().messagesByChannel["d1"] ?? []).map((m) => [m.id, !!m.read]));
+  const mark = (id: string, s: number) => ({ dm_channel_id: "d1", message_id: id, created_at: at(s) });
+
+  it("should mark own messages up to the read one, and nobody else's", () => {
+    useDMStore.setState({ messagesByChannel: { d1: [dm("a", "me", 1), dm("b", "them", 2), dm("c", "me", 3), dm("d", "me", 3)] } });
+
+    useDMStore.getState().handleDMReadReceipt(mark("c", 3));
+
+    expect(read()).toEqual({ a: true, b: false, c: true, d: false });
+    expect(delivered()).toEqual({ a: false, b: false, c: false, d: false });
+  });
+
+  it("should keep the latest position when an older report comes late", () => {
+    useDMStore.getState().handleDMReadReceipt(mark("late", 5));
+    useDMStore.getState().handleDMReadReceipt(mark("old", 2));
+
+    useDMStore.setState({ messagesByChannel: { d1: [] } });
+    useDMStore.getState().handleDMMessageCreate(dm("earlier", "me", 4));
+    useDMStore.getState().handleDMMessageCreate(dm("late", "me", 5));
+    useDMStore.getState().handleDMMessageCreate(dm("new", "me", 6));
+
+    expect(read()).toEqual({ earlier: true, late: true, new: false });
+  });
+
+  it("should put no tick on the other side's message, however late it comes", () => {
+    useDMStore.setState({ messagesByChannel: { d1: [] } });
+    useDMStore.getState().handleDMReadReceipt(mark("theirs", 5));
+    useDMStore.getState().handleDMDelivered(mark("theirs", 5));
+
+    useDMStore.getState().handleDMMessageCreate(dm("theirs", "them", 5));
+
+    expect([read(), delivered()]).toEqual([{ theirs: false }, { theirs: false }]);
+  });
+
+  it("should survive an edit, which says nothing about the ticks", () => {
+    useDMStore.setState({ messagesByChannel: { d1: [dm("a", "me", 1)] } });
+    useDMStore.getState().handleDMReadReceipt(mark("a", 1));
+
+    useDMStore.getState().handleDMMessageUpdate({ ...dm("a", "me", 1), content: "v2" });
+
+    expect(useDMStore.getState().messagesByChannel.d1[0]).toMatchObject({ content: "v2", read: true });
+  });
+
+  it("should learn from the list what was received and read while this app was away", async () => {
+    useDMStore.setState({ messagesByChannel: { d1: [dm("a", "me", 1), dm("b", "me", 2), dm("c", "me", 3)] } });
+    dmApi.listDMChannels.mockResolvedValue({ success: true, data: [{
+      id: "d1", last_message_at: at(3), unread_count: 0,
+      peer_delivered: { message_id: "b", created_at: at(2) }, peer_read: { message_id: "a", created_at: at(1) },
+    } as DMChannelWithUser] });
+
+    await useDMStore.getState().fetchChannels();
+
+    expect(delivered()).toEqual({ a: true, b: true, c: false });
+    expect(read()).toEqual({ a: true, b: false, c: false });
+  });
+
+  it("should not go back when the list was read before the last receipt", async () => {
+    let answer: (value: unknown) => void = () => {};
+    dmApi.listDMChannels.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const list = useDMStore.getState().fetchChannels();
+    useDMStore.getState().handleDMReadReceipt(mark("c", 3));
+    answer({ success: true, data: [{ id: "d1", unread_count: 0, peer_read: { message_id: "a", created_at: at(1) } } as DMChannelWithUser] });
+    await list;
+
+    expect(useDMStore.getState().readMarks.d1.message_id).toBe("c");
   });
 });
 
@@ -135,9 +204,9 @@ describe("recipient: reporting", () => {
 
 describe("deliveryState", () => {
   it("should show the double tick in a DM only", () => {
-    expect(deliveryState(true, "dm", undefined, true)).toBe("delivered");
-    expect(deliveryState(true, "channel", undefined, true)).toBe("sent");
-    expect(deliveryState(true, "dm", undefined, false)).toBe("sent");
+    expect(deliveryState(true, "dm", undefined, { delivered: true })).toBe("delivered");
+    expect(deliveryState(true, "channel", undefined, { delivered: true })).toBe("sent");
+    expect(deliveryState(true, "dm", undefined, { delivered: false })).toBe("sent");
   });
 });
 

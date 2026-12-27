@@ -8,7 +8,7 @@ Click **screen share**, then pick a **screen** or **window**. You can also inclu
 
 ![the screen picker showing screens, windows, and the "share audio" option](assets/screen-share-1.png)
 
-On your **phone**, open the **⋯** menu in the call bar and tap **Share Screen**. A phone shares its picture, not its sound.
+On your **phone**, open the **⋯** menu in the call bar and tap **Share Screen**. An Android phone shares its picture, not its sound.
 
 ## Quality
 

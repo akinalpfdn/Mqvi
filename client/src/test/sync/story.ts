@@ -5,6 +5,8 @@
 import { Device, type App, type Conversation, type SocketFate } from "./device";
 import { CHANNELS, DMS, ModelServer, SERVER_ID, USERS, membersOf } from "./server";
 import { World } from "./world";
+import type { DMMessage } from "../../types";
+import { isCovered } from "../../stores/shared/peerMarks";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -200,6 +202,12 @@ export class Story {
     const who = this.random.pick(people);
     const rows = this.stored({ kind, id });
     const action = this.random.next();
+    if (kind === "dm" && rows.length > 0 && this.random.chance(0.35)) {
+      const { id: upTo } = this.random.pick(rows.slice(-20));
+      const tick = this.random.chance(0.7) ? "read" : "delivered";
+      this.log(`${who} has ${tick} up to ${upTo}`);
+      return this.server.reach(tick, id, who, upTo);
+    }
     if (rows.length === 0 || action < 0.5) return this.fill({ kind, id }, this.random.int(1, 6), who);
     const { id: target } = this.random.pick(this.random.chance(0.8) ? rows.slice(-10) : rows);
     if (action < 0.62) {
@@ -356,6 +364,10 @@ export class Story {
         this.server.purge(kind, id, banned);
       }
     }
+    // Nothing says that a receipt was lost; the list or the next receipt makes up for it.
+    if (ending === "one more event" || ending === "a ban") {
+      for (const dm of DMS) for (const who of membersOf(dm)) for (const tick of ["delivered", "read"] as const) this.server.reach(tick, dm, who);
+    }
     await this.world.advance(QUIET_MS);
     this.checkSends(ending === "reconnect");
   }
@@ -429,11 +441,24 @@ export class Story {
         `\nmissing: ${missing.join("\n  ") || "–"}\nextra: ${extra.join("\n  ") || "–"}` +
         `\nfrom row ${at}: ${shown.slice(at, at + 6).map((m) => m.id).join(" ")}, server ${expected.slice(at, at + 6).map((m) => `${m.id} ${m.created_at.slice(11, 19)}`).join(" ")}`);
     }
-    if (kind !== "channel") return;
+    if (kind === "dm") return this.checkTicks(name, app, id, shown as DMMessage[]);
     const pins = (app.modules.usePinStore.getState().pins[id] ?? []).map((pin) => [pin.message_id, pin.message?.content]);
     const wanted = this.server.pinsOf(kind, id).map((messageId) => [messageId, all.find((m: Row) => m.id === messageId)?.content]);
     if (JSON.stringify(pins) !== JSON.stringify(wanted)) {
       this.fail(`${name} shows other pins in ${id}: ${JSON.stringify(pins)}, server ${JSON.stringify(wanted)}`);
+    }
+  }
+
+  private checkTicks(name: string, app: App, id: string, shown: DMMessage[]) {
+    for (const m of shown) {
+      if (m.user_id !== app.signedInAs) {
+        if (m.delivered || m.read) this.fail(`${name} puts a tick on ${m.id}, which somebody else wrote`);
+        continue;
+      }
+      const { delivered, read } = this.server.ticks(m);
+      if (!!m.delivered !== delivered || !!m.read !== read) {
+        this.fail(`${name} shows ${m.id} in ${id} as ${JSON.stringify([!!m.delivered, !!m.read])}, server ${JSON.stringify([delivered, read])}`);
+      }
     }
   }
 
@@ -449,12 +474,22 @@ export class Story {
   }
 
   private checkInbox(name: string, app: App, me: string) {
-    const { channels } = app.modules.useDMStore.getState();
+    const { channels, deliveredMarks, readMarks, messagesByChannel } = app.modules.useDMStore.getState();
     for (const id of DMS.filter((dm) => membersOf(dm).includes(me))) {
       const preview = channels.find((dm) => dm.id === id)?.last_message;
       const latest = this.server.dms.all(id).at(-1);
       if (preview?.id !== latest?.id || (preview && preview.content !== latest?.content)) {
         this.fail(`${name}: the inbox shows ${preview?.id} for ${id}, the server's newest is ${latest?.id}`);
+      }
+      if (latest?.user_id !== me) continue;
+      // As the inbox row decides it.
+      const held = messagesByChannel[id]?.find((m) => m.id === latest.id);
+      const shown = {
+        delivered: !!held?.delivered || isCovered(latest, deliveredMarks[id]), read: !!held?.read || isCovered(latest, readMarks[id]),
+      };
+      const { delivered, read } = this.server.ticks(latest);
+      if (shown.delivered !== delivered || shown.read !== read) {
+        this.fail(`${name}: the inbox shows ${latest.id} as ${JSON.stringify(shown)}, server ${JSON.stringify({ delivered, read })}`);
       }
     }
   }

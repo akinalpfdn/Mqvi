@@ -336,6 +336,7 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
       for (const id of before.keys()) if (!visible.has(id)) useUIStore.getState().closeDMTab(id);
     }
     get().applyServerUnread(serverKnows ? counts : null, gen);
+    get().takePeerMarks(list);
     for (const open of getOpenConversations()) {
       if (open.type === "dm" && missed.has(open.channelId)) void get().fetchMessages(open.channelId);
     }

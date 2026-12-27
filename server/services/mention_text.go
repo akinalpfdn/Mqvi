@@ -1,6 +1,9 @@
 package services
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 // mentionToken matches a mention as it is stored.
 var mentionToken = regexp.MustCompile(`<@(&?)([a-z0-9]+)>`)
@@ -32,4 +35,16 @@ func remembered(lookup func(id string) string) func(id string) string {
 		}
 		return name
 	}
+}
+
+// gifLink matches a message that is nothing but a GIF: the address the picker sends, shown as a picture in the chat.
+// Same rule as isGifLink in client/src/utils/messageText.ts.
+var gifLink = regexp.MustCompile(`^https?://static\.klipy\.com/\S+$`)
+
+// plainText is a message as a notification shows it: names for mentions, and "GIF" for a GIF's address.
+func plainText(text string, userName, roleName func(id string) string) string {
+	if gifLink.MatchString(strings.TrimSpace(text)) {
+		return "GIF"
+	}
+	return mentionsToText(text, userName, roleName)
 }

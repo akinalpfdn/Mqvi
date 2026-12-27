@@ -117,6 +117,9 @@ function snapshotConversation(w: Writer, key: string, ref: ConversationRef): Cac
 function snapshotShell(w: Writer): CachedShell | null {
   const user = useAuthStore.getState().user;
   if (!user) return null;
+  const dm = useDMStore.getState();
+  const ofListed = <V,>(marks: Record<string, V>) =>
+    Object.fromEntries(dm.channels.flatMap(({ id }) => marks[id] ? [[id, marks[id]]] : []));
   const ui = useUIStore.getState();
   const panels = Object.fromEntries(
     Object.entries(ui.panels).map(([id, panel]) => [
@@ -130,10 +133,11 @@ function snapshotShell(w: Writer): CachedShell | null {
     user,
     servers: useServerStore.getState().servers,
     categoriesByServer: useChannelStore.getState().categoriesByServer,
-    dmChannels: useDMStore.getState().channels.map(withoutPreviewBody),
+    dmChannels: dm.channels.map(withoutPreviewBody),
     unreadCounts: useReadStateStore.getState().unreadCounts,
     channelServerMap: useReadStateStore.getState().channelServerMap,
-    dmUnreadCounts: useDMStore.getState().dmUnreadCounts,
+    dmUnreadCounts: dm.dmUnreadCounts,
+    dmPeerMarks: { delivered: ofListed(dm.deliveredMarks), read: ofListed(dm.readMarks) },
     ui: { panels, layout: ui.layout, activePanelId: ui.activePanelId },
   };
 }
@@ -189,7 +193,10 @@ function watchShell(w: Writer): () => void {
     useAuthStore.subscribe((s, p) => { if (s.user !== p.user) mark(); }),
     useServerStore.subscribe((s, p) => { if (s.servers !== p.servers) mark(); }),
     useChannelStore.subscribe((s, p) => { if (s.categoriesByServer !== p.categoriesByServer) mark(); }),
-    useDMStore.subscribe((s, p) => { if (s.channels !== p.channels || s.dmUnreadCounts !== p.dmUnreadCounts) mark(); }),
+    useDMStore.subscribe((s, p) => {
+      if (s.channels !== p.channels || s.dmUnreadCounts !== p.dmUnreadCounts ||
+          s.deliveredMarks !== p.deliveredMarks || s.readMarks !== p.readMarks) mark();
+    }),
     useReadStateStore.subscribe((s, p) => {
       if (s.unreadCounts !== p.unreadCounts || s.channelServerMap !== p.channelServerMap) mark();
     }),

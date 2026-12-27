@@ -1,5 +1,6 @@
 import type { DMChannelWithUser, DMMessage, DMPreview } from "../../types";
-import { mentionsToText, type MentionMember } from "../../utils/mentions";
+import type { MentionMember } from "../../utils/mentions";
+import { plainText } from "../../utils/messageText";
 
 /** How much of a message a preview holds, here and from the server. */
 const PREVIEW_LENGTH = 140;
@@ -25,7 +26,7 @@ export function previewOf(message: DMMessage): DMPreview {
 /** A text preview on one line, with names. The cut can fall inside a mention: the piece left of it says nothing. */
 export function previewLine(content: string, people: readonly MentionMember[]): string {
   const whole = Array.from(content).length < PREVIEW_LENGTH ? content : content.replace(/<(@&?[a-z0-9]*)?$/i, "");
-  return mentionsToText(whole, people, []).replace(/\s+/g, " ").trim();
+  return plainText(whole, people, []).replace(/\s+/g, " ").trim();
 }
 
 /** The shell cache must not become a second message archive. Keep only a revision to match

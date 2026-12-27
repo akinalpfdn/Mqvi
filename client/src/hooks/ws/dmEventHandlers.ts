@@ -16,7 +16,7 @@ import { sentPayload } from "../../stores/outboxStore";
 import { reportDMDelivered } from "../../stores/shared/dmDeliveryReports";
 import * as keyStorage from "../../crypto/keyStorage";
 import { playNotificationSound } from "../../utils/sounds";
-import type { WSMessage, ChangePosition, DMChannelWithUser, DMMessage, ReactionGroup, DMDeliveryMark } from "../../types";
+import type { WSMessage, ChangePosition, DMChannelWithUser, DMMessage, ReactionGroup, DMPeerMarkEvent } from "../../types";
 import { typingUserOf, type TypingEvent } from "../../stores/shared/messageUtils";
 
 // History may already have consumed this envelope while the event waited.
@@ -189,11 +189,15 @@ function applyDMEvent(msg: WSMessage): boolean {
       useDMStore.getState().handleDMSettingsUpdate(msg.d as { dm_channel_id: string; action: string });
       return true;
 
-    // Read on another of our own devices — clear the badge and pull back the notification.
     case "dm_delivered":
-      useDMStore.getState().handleDMDelivered(msg.d as DMDeliveryMark);
+      useDMStore.getState().handleDMDelivered(msg.d as DMPeerMarkEvent);
       return true;
 
+    case "dm_read_receipt":
+      useDMStore.getState().handleDMReadReceipt(msg.d as DMPeerMarkEvent);
+      return true;
+
+    // Read on another of our own devices — clear the badge and pull back the notification.
     case "dm_read":
       useDMStore.getState().handleDMRead(msg.d as { dm_channel_id: string; unread_count: number });
       return true;

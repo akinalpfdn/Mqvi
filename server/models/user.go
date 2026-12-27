@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -23,6 +24,7 @@ const (
 	UserStatusOffline UserStatus = "offline"
 )
 
+// User is an account row. As JSON it is what other people may see (MarshalJSON); the owner gets an OwnUser.
 type User struct {
 	ID           string     `json:"id"`
 	Username     string     `json:"username"`
@@ -36,7 +38,7 @@ type User struct {
 	Email        *string    `json:"email"`
 	Language     string     `json:"language"`
 	DMPrivacy    string     `json:"dm_privacy"`
-	// ReadReceipts is never sent with a User: rows of other people go out as one. OwnUser carries it.
+	// ReadReceipts has no place in a User's JSON, not even blank; OwnUser carries it.
 	ReadReceipts          bool       `json:"-"`
 	IsPlatformAdmin       bool       `json:"is_platform_admin"`
 	IsPlatformBanned      bool       `json:"is_platform_banned"`
@@ -58,14 +60,31 @@ type User struct {
 	CreatedAt          time.Time  `json:"created_at"`
 }
 
-// OwnUser is an account as its owner sees it.
-type OwnUser struct {
-	User
-	ReadReceipts bool `json:"read_receipts"`
+// userFields is User without its MarshalJSON.
+type userFields User
+
+// MarshalJSON blanks what only the owner may see. Here and not where a User is sent: message authors and DM partners
+// come from full rows in some paths. The keys stay, blank as history has always sent them, because clients expect them.
+func (u User) MarshalJSON() ([]byte, error) {
+	u.WallpaperURL, u.Email = nil, nil
+	u.PrefStatus, u.Language, u.DMPrivacy = "", "", ""
+	u.IsPlatformAdmin, u.IsPlatformBanned = false, false
+	u.HasSeenDownloadPrompt, u.HasSeenWelcome, u.GuideHidden = false, false, false
+	return json.Marshal(userFields(u))
 }
 
+// OwnUser is an account as its owner sees it, with everything. Send it to nobody else.
+type OwnUser struct{ User }
+
 func NewOwnUser(user *User) OwnUser {
-	return OwnUser{User: *user, ReadReceipts: user.ReadReceipts}
+	return OwnUser{User: *user}
+}
+
+func (u OwnUser) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		userFields
+		ReadReceipts bool `json:"read_receipts"`
+	}{userFields(u.User), u.ReadReceipts})
 }
 
 type CreateUserRequest struct {

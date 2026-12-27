@@ -52,7 +52,7 @@ func (r *sqliteUserRepo) Create(ctx context.Context, user *models.User) error {
 	query := `
 		INSERT INTO users (id, username, display_name, avatar_url, password_hash, status, email, language, is_platform_admin)
 		VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, ?, ?, ?)
-		RETURNING id, read_receipts, created_at`
+		RETURNING id, dm_privacy, read_receipts, created_at`
 
 	err := r.db.QueryRowContext(ctx, query,
 		user.Username,
@@ -63,7 +63,7 @@ func (r *sqliteUserRepo) Create(ctx context.Context, user *models.User) error {
 		user.Email,
 		user.Language,
 		user.IsPlatformAdmin,
-	).Scan(&user.ID, &user.ReadReceipts, &user.CreatedAt)
+	).Scan(&user.ID, &user.DMPrivacy, &user.ReadReceipts, &user.CreatedAt)
 
 	if err != nil {
 		if isUniqueViolation(err) {

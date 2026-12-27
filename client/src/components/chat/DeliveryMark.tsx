@@ -1,14 +1,18 @@
-/** DeliveryMark — clock while the server has not stored the sender's own message, a tick once it has. */
+/**
+ * DeliveryMark — clock while the server has not stored the sender's own message, a tick once it has, two once it was
+ * received, blue once it was read.
+ */
 
 import { useTranslation } from "react-i18next";
 import type { DeliveryState } from "../../utils/deliveryState";
 
-function DeliveryMark({ state, read }: { state: DeliveryState; read?: boolean }) {
+function DeliveryMark({ state, isGroup }: { state: DeliveryState; isGroup?: boolean }) {
   const { t } = useTranslation("chat");
-  const label = read ? t("dm:groupRead") : t(state === "pending" ? "messageSending" : state === "sent" ? "messageSent" : "messageDelivered");
+  const label = state === "pending" ? t("messageSending") : state === "sent" ? t("messageSent")
+    : state === "delivered" ? t("messageDelivered") : t(isGroup ? "dm:groupRead" : "messageRead");
 
   return (
-    <span className={`msg-delivery ${state}` + (read ? " group-read" : "")} role="img" aria-label={label} title={label}>
+    <span className={`msg-delivery ${state === "read" ? "delivered read" : state}`} role="img" aria-label={label} title={label}>
       {state === "pending" ? (
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
           <circle cx="8" cy="8" r="6" />

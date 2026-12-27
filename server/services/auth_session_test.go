@@ -380,6 +380,10 @@ func TestAuthTokens_ShouldCarryTheOwnersReadReceiptSetting(t *testing.T) {
 	if !registered.User.ReadReceipts {
 		t.Error("a new account came back with read receipts off")
 	}
+	// Sent back with the first profile save, which was refused while it was empty.
+	if err := (&models.UpdateProfileRequest{DMPrivacy: &registered.User.DMPrivacy}).Validate(); err != nil {
+		t.Errorf("a new account cannot save its profile: %v", err)
+	}
 
 	if _, err := h.db.Exec(`UPDATE users SET read_receipts = 0 WHERE id = ?`, h.uid); err != nil {
 		t.Fatal(err)

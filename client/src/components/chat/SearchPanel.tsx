@@ -10,7 +10,7 @@ import { useMemberStore } from "../../stores/memberStore";
 import { useMessageStore } from "../../stores/messageStore";
 import { useRoleStore } from "../../stores/roleStore";
 import { selectServerE2EE, useServerStore } from "../../stores/serverStore";
-import { mentionsToText } from "../../utils/mentions";
+import { plainText } from "../../utils/messageText";
 import MessageSearch from "./MessageSearch";
 
 function heldMessages(id: string) {
@@ -83,6 +83,6 @@ export default function SearchPanel({ channelId, serverId, initialQuery, onClose
     <MessageSearch key={scope} channelId={channelId} onClose={onClose} onSelect={selectResult} closeOnSelect={phone} authors={directory}
       encrypted={owner && known ? encrypted : undefined} initialQuery={scope === initialScope ? initialQuery : ""}
       onQueryChange={() => { jump.current++; }} searchLocal={searchCachedMessages} heldMessages={heldMessages} searchRemote={searchRemote}
-      blockedIds={blocked} formatContent={(text) => mentionsToText(text, members ?? [], roles ?? [])} />
+      blockedIds={blocked} formatContent={(text) => plainText(text, members ?? [], roles ?? [])} />
   );
 }
