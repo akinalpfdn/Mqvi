@@ -2795,7 +2795,7 @@ dialog.desktop-update {
 
 /* ─── Camera background picker ─── */
 .camera-effects { display:grid;gap:12px; }
-.camera-effects-preview { position:relative;display:grid;place-items:center;aspect-ratio:16/9;overflow:hidden;border-radius:var(--panel-radius);border:1px solid var(--panel-border);background:var(--bg-0); }
+.camera-effects-preview { position:sticky;top:0;z-index:1;display:grid;place-items:center;aspect-ratio:16/9;overflow:hidden;border-radius:var(--panel-radius);border:1px solid var(--panel-border);background:var(--bg-0); }
 .camera-effects-preview .call-camera[hidden] { display:none; }
 .camera-effects-preview .loading-indicator { width:96px;height:auto; }
 .camera-effects-error { display:grid;justify-items:center;gap:12px;padding:16px;text-align:center;font-size:14px;line-height:1.5;color:var(--t1); }
@@ -2815,7 +2815,11 @@ dialog.desktop-update {
   .camera-effect-tile:hover:not(:disabled) .camera-effect-swatch img { transform:scale(1.06); }
   .camera-effect-tile:active:not(:disabled) .camera-effect-swatch { transform:scale(.96); }
 }
-@media (max-width:480px) { .camera-effects-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (max-width:480px) {
+  .camera-effects-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  /* A phone's own picture is upright; a wide box would leave it a narrow strip. */
+  .camera-effects-preview { aspect-ratio:auto;height:34vh; }
+}
 
 /* ═══════════════════════════════════════
    VOICE ROOM (LiveKit)

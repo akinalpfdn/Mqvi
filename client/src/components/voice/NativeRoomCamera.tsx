@@ -1,12 +1,19 @@
+import { reportEffectFailure, reportSlowEffect } from "../../camera/effectNotices";
+import { CameraEffectError } from "../../camera/effectSession";
+import { offersCameraEffects } from "../../camera/effectSupport";
+import { syncNativeCameraEffect } from "../../camera/nativeCameraEffect";
 import { reportMedia } from "../../errorReporting";
 import { useEffect } from "react";
 import i18n from "../../i18n";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { useCameraEffectStore } from "../../stores/cameraEffectStore";
 import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useToastStore } from "../../stores/toastStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { announceCamera } from "../../utils/cameraPresence";
 import { NativeVoice, type NativeCameraState } from "../../utils/nativePlugins";
+import CameraEffectPicker from "./CameraEffectPicker";
+import NativeCameraPreview from "./NativeCameraPreview";
 
 /** Keep capture independent of the visible tab and of the lifetime of the control bar. */
 export default function NativeRoomCamera() {
@@ -17,6 +24,7 @@ export default function NativeRoomCamera() {
     let received = false;
     let busy = false;
     let state: NativeCameraState | null = null;
+    const scope = target.kind === "call" ? "dm" : "channel";
     let requested = target.kind === "call" && useP2PCallStore.getState().isVideoOn;
     const current = () => !disposed && useVoiceStore.getState().voiceTarget === target;
     const hidden = () => {
@@ -34,10 +42,16 @@ export default function NativeRoomCamera() {
       busy = true;
       sync();
       try {
+        // The app must know the chosen background before it captures anything.
+        if (enabled) await syncNativeCameraEffect();
+        if (!state || !current()) return;
         await NativeVoice.changeCamera({ generation: state.generation, enabled, flip });
-      } catch {
-        if (current()) {
-          reportMedia("video.camera.failed", { scope: target?.kind === "call" ? "dm" : "channel" });
+      } catch (error) {
+        if (!current()) return;
+        if (error instanceof CameraEffectError) {
+          reportEffectFailure(error, scope);
+        } else {
+          reportMedia("video.camera.failed", { scope });
           useToastStore.getState().addToast("error", i18n.t("common:callCameraFailed"));
         }
       } finally {
@@ -77,6 +91,26 @@ export default function NativeRoomCamera() {
       sync();
     }
 
+    async function followEffect() {
+      try {
+        await syncNativeCameraEffect();
+      } catch (error) {
+        if (!current() || !(error instanceof CameraEffectError)) return;
+        reportEffectFailure(error, scope);
+        // The app still shows the previous choice, which may be no background at all.
+        if (state?.cameras.includes(state.localId)) void change(false);
+      }
+    }
+    void followEffect();
+    const unfollow = useCameraEffectStore.subscribe((next, previous) => {
+      if (next.effect !== previous.effect) void followEffect();
+    });
+    const effects = offersCameraEffects() ? NativeVoice.addListener("nativeCameraEffect", (event) => {
+      if (!current()) return;
+      if (event.kind === "slow") reportSlowEffect(event.averageMs, scope);
+      else reportEffectFailure(new CameraEffectError("failed"), scope);
+    }) : null;
+
     const listener = NativeVoice.addListener("nativeCameraState", receive);
     void listener.then(async () => {
       const snapshot = await NativeVoice.getCameraState();
@@ -87,9 +121,14 @@ export default function NativeRoomCamera() {
     return () => {
       disposed = true;
       unsubscribe();
+      unfollow();
+      useCameraEffectStore.getState().closePicker();
+      void effects?.then((handle) => handle.remove()).catch(() => {});
       void listener.then((handle) => handle.remove()).catch(() => {});
       useRoomCameraStore.setState({ native: null, controls: null, denied: false, publishingIn: null, hidden: new Set() });
     };
   }, [target]);
-  return null;
+  const isPickerOpen = useCameraEffectStore((s) => s.isPickerOpen);
+  const allowed = useRoomCameraStore((s) => !!s.controls);
+  return isPickerOpen && allowed ? <CameraEffectPicker preview={<NativeCameraPreview />} /> : null;
 }

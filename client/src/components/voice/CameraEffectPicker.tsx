@@ -1,17 +1,12 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocalParticipant, VideoTrack } from "@livekit/components-react";
-import { Track } from "livekit-client";
 import { CAMERA_BACKGROUNDS, CAMERA_EFFECTS, type CameraEffect } from "../../camera/cameraEffects";
 import { cameraEffectBlocker } from "../../camera/effectSupport";
-import { useCameraPreview } from "../../camera/useCameraPreview";
 import { useCameraEffectStore } from "../../stores/cameraEffectStore";
-import { useRoomCameraStore } from "../../stores/roomCameraStore";
-import LoadingIndicator from "../shared/LoadingIndicator";
 import Modal from "../shared/Modal";
 
-/** What the user looks like before others see it, and the choice of what stands behind them. */
-export default function CameraEffectPicker() {
+/** The choice of what stands behind the user, under `preview`: what they look like before others see it. */
+export default function CameraEffectPicker({ preview }: { preview: ReactNode }) {
   const { t } = useTranslation("voice");
   const close = useCameraEffectStore((s) => s.closePicker);
   const effect = useCameraEffectStore((s) => s.effect);
@@ -21,7 +16,7 @@ export default function CameraEffectPicker() {
   return (
     <Modal isOpen onClose={close} title={t("cameraBackground")}>
       <div className="camera-effects">
-        <CameraEffectPreview />
+        {preview}
         {blocker && <p className="camera-effects-note">{t(`cameraEffectError_${blocker}`)}</p>}
         <div className="camera-effects-grid" role="radiogroup" aria-label={t("cameraBackground")}>
           {CAMERA_EFFECTS.map((option) => (
@@ -32,35 +27,6 @@ export default function CameraEffectPicker() {
         <p className="camera-effects-hint">{t("cameraBackgroundHint")}</p>
       </div>
     </Modal>
-  );
-}
-
-function CameraEffectPreview() {
-  const { t } = useTranslation("voice");
-  const controls = useRoomCameraStore((s) => s.controls);
-  const { localParticipant, cameraTrack } = useLocalParticipant();
-  // A camera already on the air is shown as others see it; a second capture could take it away.
-  const inUse = !controls || controls.on || controls.busy;
-  const { videoRef, state, retry } = useCameraPreview(!inUse, controls?.deviceId ?? "");
-  const published = inUse && controls?.on && cameraTrack?.track ? cameraTrack : null;
-  const error = !inUse && state.status === "error" ? state.message : null;
-  const loading = !error && !published && (inUse || state.status === "loading");
-
-  return (
-    <div className="camera-effects-preview">
-      {published
-        ? <VideoTrack className="call-camera local" muted
-            trackRef={{ participant: localParticipant, publication: published, source: Track.Source.Camera }} />
-        : <video ref={videoRef} className="call-camera local" muted playsInline autoPlay
-            aria-label={t("cameraPreview")} hidden={state.status !== "live"} />}
-      {loading && <LoadingIndicator />}
-      {error && (
-        <div className="camera-effects-error" role="alert">
-          <p>{error}</p>
-          <button type="button" className="settings-btn settings-btn-secondary" onClick={retry}>{t("cameraPreviewRetry")}</button>
-        </div>
-      )}
-    </div>
   );
 }
 

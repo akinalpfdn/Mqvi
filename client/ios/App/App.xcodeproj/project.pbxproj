@@ -15,6 +15,9 @@
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
+		A693273B8E7711CC00AB1002 /* CameraEffect.swift in Sources */ = {isa = PBXBuildFile; fileRef = A693273B8E7711CC00AB1001 /* CameraEffect.swift */; };
+		AE93273B8E7711CC00AB1012 /* BackgroundCompositor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE93273B8E7711CC00AB1011 /* BackgroundCompositor.swift */; };
+		AE93273B8E7711CC00AB1022 /* EffectHealth.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE93273B8E7711CC00AB1021 /* EffectHealth.swift */; };
 		A693273B8E7711CC00AA0002 /* RoomCameras.swift in Sources */ = {isa = PBXBuildFile; fileRef = A693273B8E7711CC00AA0001 /* RoomCameras.swift */; };
 		B5CFF4E18B1249BB0ECA2012 /* AudioRouteSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5CFF4E18B1249BB0ECA2011 /* AudioRouteSession.swift */; };
 		A69CC609012FEC13D8007B44 /* CallRecents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69CC609022FEC13D8007B44 /* CallRecents.swift */; };
@@ -92,6 +95,9 @@
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
+		A693273B8E7711CC00AB1001 /* CameraEffect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraEffect.swift; sourceTree = "<group>"; };
+		AE93273B8E7711CC00AB1011 /* BackgroundCompositor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BackgroundCompositor.swift; path = ../CallSupport/Sources/CallSupport/BackgroundCompositor.swift; sourceTree = SOURCE_ROOT; };
+		AE93273B8E7711CC00AB1021 /* EffectHealth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EffectHealth.swift; path = ../CallSupport/Sources/CallSupport/EffectHealth.swift; sourceTree = SOURCE_ROOT; };
 		A693273B8E7711CC00AA0001 /* RoomCameras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCameras.swift; sourceTree = "<group>"; };
 		B5CFF4E18B1249BB0ECA2011 /* AudioRouteSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRouteSession.swift; sourceTree = "<group>"; };
 		A69CC609022FEC13D8007B44 /* CallRecents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallRecents.swift; path = ../CallSupport/Sources/CallSupport/CallRecents.swift; sourceTree = SOURCE_ROOT; };
@@ -214,6 +220,9 @@
 				F4FC1F6C2FEC13D8007B44CC /* P2PCallPlugin.swift */,
 				F4BE564E2F830F7A001A1477 /* NativeVoicePlugin.swift */,
 				A693273B8E7711CC00AA0001 /* RoomCameras.swift */,
+				A693273B8E7711CC00AB1001 /* CameraEffect.swift */,
+				AE93273B8E7711CC00AB1011 /* BackgroundCompositor.swift */,
+				AE93273B8E7711CC00AB1021 /* EffectHealth.swift */,
 				B5CFF4E18B1249BB0ECA2011 /* AudioRouteSession.swift */,
 				AE93273B8E7711CC00AA0011 /* CallPicture.swift */,
 				AE93273B8E7711CC00AB0011 /* CameraVisibility.swift */,
@@ -410,6 +419,9 @@
 				F424E60D2F78618B0001B5DF /* MqviViewController.swift in Sources */,
 				F4BE564F2F830F7A001A1477 /* NativeVoicePlugin.swift in Sources */,
 				A693273B8E7711CC00AA0002 /* RoomCameras.swift in Sources */,
+				A693273B8E7711CC00AB1002 /* CameraEffect.swift in Sources */,
+				AE93273B8E7711CC00AB1012 /* BackgroundCompositor.swift in Sources */,
+				AE93273B8E7711CC00AB1022 /* EffectHealth.swift in Sources */,
 				B5CFF4E18B1249BB0ECA2012 /* AudioRouteSession.swift in Sources */,
 				AE93273B8E7711CC00AA0012 /* CallPicture.swift in Sources */,
 				AE93273B8E7711CC00AB0012 /* CameraVisibility.swift in Sources */,

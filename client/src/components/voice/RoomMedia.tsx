@@ -6,6 +6,7 @@ import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useCameraEffectStore } from "../../stores/cameraEffectStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import CameraEffectPicker from "./CameraEffectPicker";
+import CameraEffectPreview from "./CameraEffectPreview";
 import { mayPublishCamera, ownRoomCamera } from "./roomCamera";
 
 /** Lives with the JS room, not the tab. A minimized call keeps its camera. */
@@ -50,5 +51,5 @@ export default function RoomMedia() {
     return () => useCameraEffectStore.getState().closePicker();
   }, [canPublish, target]);
 
-  return isPickerOpen && canPublish ? <CameraEffectPicker /> : null;
+  return isPickerOpen && canPublish ? <CameraEffectPicker preview={<CameraEffectPreview />} /> : null;
 }

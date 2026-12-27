@@ -10,6 +10,9 @@ import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
 import { friendToUser } from "../../utils/friendUser";
 import { useVoiceStore } from "../../stores/voiceStore";
+import { useCameraEffectStore } from "../../stores/cameraEffectStore";
+import { useRoomCameraStore } from "../../stores/roomCameraStore";
+import { useToastStore } from "../../stores/toastStore";
 import { useNativeAudioRouteStore } from "../../stores/nativeAudioRouteStore";
 import { INSTANCE_ID } from "../../utils/deviceId";
 
@@ -23,10 +26,13 @@ const h = vi.hoisted(() => ({
   camera: vi.fn(async () => {}),
   service: vi.fn(async () => {}),
   snapshot: vi.fn(),
+  effect: vi.fn(async () => ({ needsImages: false })),
+  effectEvent: (() => {}) as (event: { kind: "failed" } | { kind: "slow"; averageMs: number }) => void,
 }));
 vi.mock("../../utils/constants", async (original) => ({
   ...await original<typeof import("../../utils/constants")>(),
   getCapacitorPlatform: () => h.ios ? "ios" : "android",
+  isCapacitor: () => true,
 }));
 vi.mock("../../utils/devicePermissions", () => ({ ensureMicPermission: h.mic }));
 vi.mock("../../utils/nativePlugins", async (original) => ({
@@ -37,11 +43,13 @@ vi.mock("../../utils/nativePlugins", async (original) => ({
     setRemoteVolumes: h.volumes,
     addListener: async (name: string, listener: typeof h.audio) => {
       if (name === "nativeDirectCall") h.audio = listener;
+      if (name === "nativeCameraEffect") h.effectEvent = listener as unknown as typeof h.effectEvent;
       return { remove: vi.fn() };
     },
     getCameraState: h.snapshot,
     connect: h.connect,
     changeCamera: h.camera,
+    setCameraEffect: h.effect,
   },
 }));
 vi.mock("../../native/callRoom", async (original) => ({
@@ -52,6 +60,8 @@ vi.mock("../../native/callRoom", async (original) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   h.ios = false;
+  vi.restoreAllMocks();
+  useCameraEffectStore.setState({ effect: "none", isPickerOpen: false });
   useAuthStore.setState({ user: friendToUser({ id: "f", user_id: "me", username: "me", status: "accepted",
     display_name: null, avatar_url: null, user_status: "online", user_custom_status: null, created_at: "" }) });
   useVoiceStore.setState({
@@ -120,6 +130,7 @@ it("joins with the end capability and publishes only an explicitly requested cam
     callId: "dm", instanceId: INSTANCE_ID, token: "room", endKey: "end", keepAliveMs: 5000,
     accountId: "me", peerId: "peer", video: true,
   }));
+  await waitFor(() => expect(h.camera).toHaveBeenCalled());
   expect(h.camera).toHaveBeenCalledExactlyOnceWith({ generation: 2, enabled: true, flip: false });
 });
 
@@ -204,6 +215,7 @@ it("adopts CallKit video with the existing microphone and starts the requested c
     callId: "dm", adoptFrom: "ios", peerName: "peer", video: true,
   }));
   expect(h.mic).not.toHaveBeenCalled();
+  await waitFor(() => expect(h.camera).toHaveBeenCalled());
   expect(h.camera).toHaveBeenCalledExactlyOnceWith({ generation: 2, enabled: true, flip: false });
 });
 
@@ -229,4 +241,58 @@ it("binds a group callback and recovery to the membership, not the caller's DM",
   await waitFor(() => expect(h.connect).toHaveBeenCalledWith(expect.objectContaining({
     accountId: "me", peerId: "group:team:m1", groupId: "team", rejoinKey: "media", endKey: "end",
   })));
+});
+
+/** The room camera alone, on an iPhone, with a call that starts with video. */
+async function openIOSCamera() {
+  h.ios = true;
+  useP2PCallStore.setState({ isVideoOn: true });
+  const view = render(<NativeRoomCamera />);
+  await waitFor(() => expect(h.snapshot).toHaveBeenCalled());
+  return view;
+}
+
+it("tells the app the chosen background before the camera starts", async () => {
+  useCameraEffectStore.setState({ effect: "blur" });
+  await openIOSCamera();
+  await waitFor(() => expect(h.camera).toHaveBeenCalled());
+  expect(h.effect).toHaveBeenCalledWith({ key: "blur", kind: "blur" });
+  expect(h.effect.mock.invocationCallOrder[0]).toBeLessThan(h.camera.mock.invocationCallOrder[0]);
+});
+
+it("keeps the camera off when the app cannot take the background", async () => {
+  const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+  h.effect.mockRejectedValue(new Error("unusable"));
+  useCameraEffectStore.setState({ effect: "blur" });
+  await openIOSCamera();
+  await waitFor(() => expect(toast).toHaveBeenCalled());
+  expect(h.camera).not.toHaveBeenCalled();
+  h.effect.mockResolvedValue({ needsImages: false });
+});
+
+it("turns a running camera off when another background cannot be taken", async () => {
+  vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+  h.snapshot.mockResolvedValue({ generation: 2, localId: "me", front: true, allowed: true,
+    cameras: ["me"], muted: [], reconnecting: false });
+  await openIOSCamera();
+  await waitFor(() => expect(useRoomCameraStore.getState().controls?.on).toBe(true));
+  h.effect.mockRejectedValueOnce(new Error("unusable"));
+  act(() => useCameraEffectStore.getState().setEffect("blur"));
+  await waitFor(() => expect(h.camera).toHaveBeenCalledExactlyOnceWith({ generation: 2, enabled: false, flip: false }));
+});
+
+it("says why the app turned the camera off", async () => {
+  const toast = vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => {});
+  await openIOSCamera();
+  act(() => h.effectEvent({ kind: "failed" }));
+  expect(toast).toHaveBeenCalledWith("error", expect.stringContaining("your camera stays off"));
+  act(() => h.effectEvent({ kind: "slow", averageMs: 80 }));
+  expect(toast).toHaveBeenCalledWith("warning", expect.any(String), expect.any(Number));
+});
+
+it("asks nothing of the Android app, which has no backgrounds yet", async () => {
+  useP2PCallStore.setState({ isVideoOn: true });
+  render(<NativeRoomCamera />);
+  await waitFor(() => expect(h.camera).toHaveBeenCalled());
+  expect(h.effect).not.toHaveBeenCalled();
 });

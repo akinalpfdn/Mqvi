@@ -14,6 +14,7 @@ final class RoomCameras: NSObject, TrackDelegate {
     private(set) var hidden = Set<String>()
     private(set) var state: [String: Any] = [:]
     var onChange: (([String: Any]) -> Void)?
+    let preview = CameraPreview()
 
     func attach(_ room: Room) {
         generation += 1
@@ -25,6 +26,7 @@ final class RoomCameras: NSObject, TrackDelegate {
         publishing?.cancel()
         publishing = nil
         visibility.detach()
+        preview.close()
         room = nil
         changing = false
         hidden.removeAll()
@@ -84,7 +86,8 @@ final class RoomCameras: NSObject, TrackDelegate {
             try await camera.switchCameraPosition()
         } else if enabled && publication(local) == nil {
             // Configure before LiveKit starts the AVCaptureSession. Later toggles reuse this track.
-            let track = await LocalVideoTrack.createCameraTrack(options: CameraCaptureOptions(position: front ? .front : .back))
+            await preview.release()
+            let track = await LocalVideoTrack.createEffectCamera(position: front ? .front : .back)
             guard self.room === room, allowed(local), UIApplication.shared.applicationState == .active,
                   publication(local) == nil else { throw CancellationError() }
             if let camera = track.capturer as? CameraCapturer, camera.isMultitaskingAccessSupported {
@@ -109,13 +112,37 @@ final class RoomCameras: NSObject, TrackDelegate {
             publishing = publish
             defer { if self.room === room { publishing = nil } }
             try await publish.value
+        } else if enabled {
+            // Never setCamera(enabled: true): without a publication it would create a camera of its
+            // own, one that knows nothing about the chosen background.
+            await preview.release()
+            guard self.room === room, allowed(local) else { throw CancellationError() }
+            try await publication(local)?.unmute()
         } else {
-            try await local.setCamera(enabled: enabled)
+            try await local.setCamera(enabled: false)
         }
         if enabled && (self.room !== room || !allowed(local)) {
             try await local.setCamera(enabled: false)
             throw CancellationError()
         }
+    }
+
+    /// Viewers must not be left with a frozen picture, and must not see the room instead.
+    func effectFailed() async {
+        guard let local = room?.localParticipant, local.isCameraEnabled() || changing else { return }
+        publishing?.cancel()
+        do { try await change(generation: generation, enabled: false, flip: false) }
+        catch { await publication(local)?.stopCapture() }
+    }
+
+    func openPreview() async throws {
+        let own = room.flatMap { publication($0.localParticipant) }
+        try await preview.open(published: ownCamera, front: own?.cameraCapture?.position != .back)
+    }
+
+    private var ownCamera: VideoTrack? {
+        guard let local = room?.localParticipant, local.isCameraEnabled() else { return nil }
+        return publication(local)?.track as? VideoTrack
     }
 
     func refresh(_ room: Room) {
@@ -153,6 +180,7 @@ final class RoomCameras: NSObject, TrackDelegate {
             NativeShareVideo.cameras.setTrack(track, for: id)
         }
         tracks = visible
+        preview.follow(published: ownCamera)
         state = ["generation": generation, "localId": localId, "allowed": permitted,
                  "front": publication(local)?.cameraCapture?.position != .back, "ratios": ratios,
                  "cameras": cameras, "muted": muted, "reconnecting": room.connectionState == .reconnecting]

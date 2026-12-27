@@ -27,6 +27,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         CAPPluginMethod(name: "setHiddenCameras", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setCameraLayout", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hideCameras", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setCameraEffect", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openCameraPreview", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "closeCameraPreview", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setCameraPreviewLayout", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "adoptableCall", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "discardOrphanedCall", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "connect", returnType: CAPPluginReturnPromise),
@@ -57,6 +61,15 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         controller.onChange = { [weak self] state in
             self?.notifyListeners("nativeCameraState", data: state)
             self?.updatePicture()
+        }
+        CameraEffect.shared.onEvent = { [weak self] event in
+            switch event {
+            case .failed:
+                self?.notifyListeners("nativeCameraEffect", data: ["kind": "failed"])
+                Task { await self?.cameras.effectFailed() }
+            case let .slow(averageMs):
+                self?.notifyListeners("nativeCameraEffect", data: ["kind": "slow", "averageMs": averageMs])
+            }
         }
         return controller
     }()
@@ -607,7 +620,45 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     }
 
     @objc func setCameraLayout(_ call: CAPPluginCall) {
-        layoutVideo(call, camera: true)
+        layoutVideo(call, on: .cameras)
+    }
+
+    /// Expects: { key, kind: "none" | "blur" | "image", landscape?, portrait? } with base64 images.
+    /// Resolves { needsImages: true } when it does not hold the images of that key yet.
+    @objc func setCameraEffect(_ call: CAPPluginCall) {
+        guard let key = call.getString("key"), let kind = call.getString("kind") else {
+            return call.reject("Missing camera effect")
+        }
+        let images = call.getString("landscape").flatMap { landscape in
+            call.getString("portrait").map { (landscape, $0) }
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            switch CameraEffect.shared.choose(key: key, kind: kind, images: images) {
+            case .chosen: call.resolve(["needsImages": false])
+            case .needsImages: call.resolve(["needsImages": true])
+            case .unusable: call.reject("Camera effect unavailable")
+            }
+        }
+    }
+
+    @objc func openCameraPreview(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            do {
+                try await self.cameras.openPreview()
+                call.resolve()
+            } catch { call.reject("Camera unavailable") }
+        }
+    }
+
+    @objc func closeCameraPreview(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            self.cameras.preview.close()
+            call.resolve()
+        }
+    }
+
+    @objc func setCameraPreviewLayout(_ call: CAPPluginCall) {
+        layoutVideo(call, on: .preview)
     }
 
     @objc func hideCameras(_ call: CAPPluginCall) {
@@ -652,10 +703,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     /// Where to draw each watched share, in the page's CSS px (== points).
     /// Expects: { clip, shares: { [userId]: rect | null }, holes: rect[], cornerRadius }
     @objc func setScreenShareLayout(_ call: CAPPluginCall) {
-        layoutVideo(call, camera: false)
+        layoutVideo(call, on: .shared)
     }
 
-    private func layoutVideo(_ call: CAPPluginCall, camera: Bool) {
+    private func layoutVideo(_ call: CAPPluginCall, on layer: NativeShareVideo.Layer) {
         let clip = Self.rect(from: call.getObject("clip"))
         var rects: [String: CGRect] = [:]
         for (userId, value) in call.getObject("shares") ?? [:] {
@@ -665,7 +716,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         let radius = CGFloat(call.getDouble("cornerRadius") ?? 0)
         // Preserve bridge order across a tab's hide and its replacement's first layout.
         DispatchQueue.main.async {
-            let surface = camera ? NativeShareVideo.cameras : NativeShareVideo.shared
+            let surface = layer.surface
             if let webView = self.webView { surface.attach(to: webView) }
             surface.layout(clip: clip, rects: rects, holes: holes, cornerRadius: radius)
             self.updatePicture()
@@ -829,6 +880,7 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     @MainActor
     private func setInForeground(_ foreground: Bool) {
         isInForeground = foreground
+        CameraEffect.shared.setInForeground(foreground)
         if foreground {
             routes.refresh()
             CallTransport.deliverPendingHangups()

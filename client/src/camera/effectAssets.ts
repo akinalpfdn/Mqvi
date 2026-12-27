@@ -14,7 +14,7 @@ export function effectAssetBase(): string {
   return new URL(__CAMERA_EFFECT_DIR__, protocol === "file:" ? href : origin).href;
 }
 
-async function download(url: string): Promise<Blob> {
+export async function download(url: string): Promise<Blob> {
   const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
   // A server without the file answers with the app's page.
   if (!response.ok || response.headers.get("content-type")?.startsWith("text/html")) {

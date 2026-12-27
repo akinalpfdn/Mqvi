@@ -4,6 +4,7 @@ import { CameraEffectError } from "../../camera/effectSession";
 import { useCameraEffectStore } from "../../stores/cameraEffectStore";
 import { useRoomCameraStore, type RoomCameraControls } from "../../stores/roomCameraStore";
 import CameraEffectPicker from "./CameraEffectPicker";
+import CameraEffectPreview from "./CameraEffectPreview";
 import CameraControl from "./controls/CameraControl";
 
 const { feed, state } = vi.hoisted(() => ({
@@ -11,7 +12,7 @@ const { feed, state } = vi.hoisted(() => ({
   state: { blocker: null as "gpu" | null, cameraTrack: undefined as unknown },
 }));
 vi.mock("../../camera/cameraFeed", () => ({ CameraFeed: { open: feed.open } }));
-vi.mock("../../camera/effectSupport", () => ({ cameraEffectBlocker: () => state.blocker }));
+vi.mock("../../camera/effectSupport", () => ({ cameraEffectBlocker: () => state.blocker, offersCameraEffects: () => true }));
 vi.mock("@livekit/components-react", () => ({
   useLocalParticipant: () => ({ localParticipant: { identity: "me" }, cameraTrack: state.cameraTrack }),
   VideoTrack: () => <div data-testid="published" />,
@@ -31,7 +32,7 @@ beforeEach(() => {
 });
 
 it("should preview the selected camera without publishing and release it on close", async () => {
-  const { unmount } = render(<CameraEffectPicker />);
+  const { unmount } = render(<CameraEffectPicker preview={<CameraEffectPreview />} />);
   await waitFor(() => expect(feed.track.attach).toHaveBeenCalledOnce());
   expect(feed.open).toHaveBeenCalledWith(expect.objectContaining({ deviceId: "cam" }));
   unmount();
@@ -41,13 +42,13 @@ it("should preview the selected camera without publishing and release it on clos
 it("should show the published picture instead of a second capture while the camera is on", () => {
   state.cameraTrack = { track: {} };
   useRoomCameraStore.setState({ controls: controls({ on: true }) });
-  render(<CameraEffectPicker />);
+  render(<CameraEffectPicker preview={<CameraEffectPreview />} />);
   expect(screen.getByTestId("published")).toBeInTheDocument();
   expect(feed.open).not.toHaveBeenCalled();
 });
 
 it("should save the picked effect", async () => {
-  render(<CameraEffectPicker />);
+  render(<CameraEffectPicker preview={<CameraEffectPreview />} />);
   await act(async () => { fireEvent.click(screen.getByRole("radio", { name: "Library" })); });
   expect(useCameraEffectStore.getState().effect).toBe("library");
   expect(screen.getByRole("radio", { name: "Library" })).toBeChecked();
@@ -55,7 +56,7 @@ it("should save the picked effect", async () => {
 
 it("should disable the effects and say why on a device below the minimum", async () => {
   state.blocker = "gpu";
-  render(<CameraEffectPicker />);
+  render(<CameraEffectPicker preview={<CameraEffectPreview />} />);
   await act(async () => {});
   expect(screen.getByRole("radio", { name: "Blur" })).toBeDisabled();
   expect(screen.getByRole("radio", { name: "None" })).toBeEnabled();
@@ -64,7 +65,7 @@ it("should disable the effects and say why on a device below the minimum", async
 
 it("should explain a failed preview and start over on request or on another choice", async () => {
   feed.open.mockRejectedValue(new CameraEffectError("failed"));
-  render(<CameraEffectPicker />);
+  render(<CameraEffectPicker preview={<CameraEffectPreview />} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("your camera stays off");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(feed.open).toHaveBeenCalledTimes(2));
