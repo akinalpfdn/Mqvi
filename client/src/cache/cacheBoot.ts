@@ -63,7 +63,10 @@ function hydrateShell(shell: CachedShell): void {
     categoriesByServer: shell.categoriesByServer,
     categories: (activeServerId && shell.categoriesByServer[activeServerId]) || [],
   });
-  useDMStore.setState({ policyPending: true, channels: shell.dmChannels, dmUnreadCounts: shell.dmUnreadCounts });
+  useDMStore.setState({
+    policyPending: true, channels: shell.dmChannels, dmUnreadCounts: shell.dmUnreadCounts,
+    deliveredMarks: shell.dmPeerMarks?.delivered ?? {}, readMarks: shell.dmPeerMarks?.read ?? {},
+  });
   useReadStateStore.setState({ unreadCounts: shell.unreadCounts, channelServerMap: shell.channelServerMap });
 }
 

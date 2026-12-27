@@ -90,7 +90,9 @@ const (
 	OpDMMessageUnpin   = "dm_message_unpin"
 	OpDMRead           = "dm_read"
 	// OpDMDelivered tells a DM's sender how far the other participant has received it.
-	OpDMDelivered           = "dm_delivered"
+	OpDMDelivered = "dm_delivered"
+	// OpDMReadReceipt tells a DM's sender how far the other participant has read it. OpDMRead is the reader's own.
+	OpDMReadReceipt         = "dm_read_receipt"
 	OpDMSettingsUpdate      = "dm_settings_update"
 	OpDMRequestAccept       = "dm_request_accept"
 	OpDMRequestDecline      = "dm_request_decline"

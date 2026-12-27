@@ -27,7 +27,7 @@ func NewSQLiteUserRepo(db database.TxQuerier) UserRepository {
 //
 // Columns only, no SELECT and no FROM: callers append their own WHERE / ORDER BY / LIMIT.
 const userColumns = `id, username, display_name, avatar_url, wallpaper_url, password_hash, status, pref_status, custom_status,
-		email, language, dm_privacy, is_platform_admin, is_platform_banned, has_seen_download_prompt, has_seen_welcome, guide_hidden,
+		email, language, dm_privacy, read_receipts, is_platform_admin, is_platform_banned, has_seen_download_prompt, has_seen_welcome, guide_hidden,
 		platform_ban_reason, platform_banned_by, platform_banned_at,
 		deleted_at, deleted_by_admin, is_hard_deleted, token_version, feedback_last_seen_at, reports_last_seen_at, created_at`
 
@@ -36,7 +36,7 @@ func scanUser(s scanner) (*models.User, error) {
 	err := s.Scan(
 		&u.ID, &u.Username, &u.DisplayName, &u.AvatarURL, &u.WallpaperURL,
 		&u.PasswordHash, &u.Status, &u.PrefStatus, &u.CustomStatus, &u.Email,
-		&u.Language, &u.DMPrivacy, &u.IsPlatformAdmin, &u.IsPlatformBanned, &u.HasSeenDownloadPrompt, &u.HasSeenWelcome, &u.GuideHidden,
+		&u.Language, &u.DMPrivacy, &u.ReadReceipts, &u.IsPlatformAdmin, &u.IsPlatformBanned, &u.HasSeenDownloadPrompt, &u.HasSeenWelcome, &u.GuideHidden,
 		&u.PlatformBanReason, &u.PlatformBannedBy, &u.PlatformBannedAt,
 		&u.DeletedAt, &u.DeletedByAdmin, &u.IsHardDeleted, &u.TokenVersion,
 		&u.FeedbackLastSeenAt, &u.ReportsLastSeenAt,
@@ -52,7 +52,7 @@ func (r *sqliteUserRepo) Create(ctx context.Context, user *models.User) error {
 	query := `
 		INSERT INTO users (id, username, display_name, avatar_url, password_hash, status, email, language, is_platform_admin)
 		VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, ?, ?, ?)
-		RETURNING id, created_at`
+		RETURNING id, dm_privacy, read_receipts, created_at`
 
 	err := r.db.QueryRowContext(ctx, query,
 		user.Username,
@@ -63,7 +63,7 @@ func (r *sqliteUserRepo) Create(ctx context.Context, user *models.User) error {
 		user.Email,
 		user.Language,
 		user.IsPlatformAdmin,
-	).Scan(&user.ID, &user.CreatedAt)
+	).Scan(&user.ID, &user.DMPrivacy, &user.ReadReceipts, &user.CreatedAt)
 
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -190,12 +190,13 @@ func (r *sqliteUserRepo) UpdateProfile(ctx context.Context, userID string, chang
 			avatar_url = IIF(?3 IS NULL, avatar_url, NULLIF(?3, '')),
 			custom_status = IIF(?4 IS NULL, custom_status, NULLIF(?4, '')),
 			language = COALESCE(?5, language),
-			dm_privacy = COALESCE(?6, dm_privacy)
-		WHERE id = ?7 AND deleted_at IS NULL
+			dm_privacy = COALESCE(?6, dm_privacy),
+			read_receipts = COALESCE(?7, read_receipts)
+		WHERE id = ?8 AND deleted_at IS NULL
 		RETURNING ` + userColumns
 
 	user, err := scanUser(r.db.QueryRowContext(ctx, query,
-		change.Username, change.DisplayName, change.AvatarURL, change.CustomStatus, change.Language, change.DMPrivacy, userID,
+		change.Username, change.DisplayName, change.AvatarURL, change.CustomStatus, change.Language, change.DMPrivacy, change.ReadReceipts, userID,
 	))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, pkg.ErrNotFound
@@ -849,6 +850,7 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 			`DELETE FROM user_roles WHERE user_id = ?`,
 			`DELETE FROM sessions WHERE user_id = ?`,
 			`DELETE FROM channel_reads WHERE user_id = ?`,
+			`DELETE FROM dm_read_receipts WHERE user_id = ?`,
 			`DELETE FROM message_mentions WHERE user_id = ?`,
 			`DELETE FROM reactions WHERE user_id = ?`,
 			`DELETE FROM dm_reactions WHERE user_id = ?`,
@@ -951,6 +953,7 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 				pref_status = 'offline',
 				language = 'en',
 				dm_privacy = 'everyone',
+				read_receipts = 1,
 				is_platform_admin = 0,
 				has_seen_download_prompt = 0,
 				has_seen_welcome = 0,

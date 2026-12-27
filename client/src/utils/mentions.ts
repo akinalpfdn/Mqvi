@@ -16,7 +16,7 @@
 import { authorDisplayName } from "./deletedUser";
 
 export type MentionMember = { id: string; username: string; display_name: string | null; deleted_at?: string | null };
-type MentionRole = { id: string; name: string };
+export type MentionRole = { id: string; name: string };
 
 /** Everyone a name in the text can stand for. */
 export type Nameable = { members: readonly MentionMember[]; roles: readonly MentionRole[] };

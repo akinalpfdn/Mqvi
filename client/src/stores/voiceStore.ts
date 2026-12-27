@@ -42,6 +42,7 @@ import { bindChannelActivity } from "../native/channelActivity";
 import { markVoiceActive, clearVoiceRecoveryMark } from "./shared/voiceRecovery";
 import { endP2PCallForVoice, releaseCallReservation } from "./shared/p2pCallControl";
 import { INSTANCE_ID } from "../utils/deviceId";
+import { ifCallOutlives } from "../utils/callShareEnd";
 import { randomId } from "../utils/randomId";
 import {
   createVoiceSettingsSlice,
@@ -114,6 +115,9 @@ function saveMuteState(state: { isMuted: boolean; isDeafened: boolean }): void {
 
 const initialMuteState = loadMuteState();
 
+/** Where a helper's share goes: its room's token, and the log of what went wrong with it, come from here. */
+type SharePlace = { serverId: string; channelId: string } | { callId: string };
+
 /**
  * Why a helper engine did not start, carried back to whoever asked for it.
  *
@@ -130,8 +134,7 @@ export type NativeCaptureFailure =
       engine: NativeEngine;
       reason: voiceApi.ScreenShareFallbackReason;
       detail?: string;
-      serverId: string;
-      channelId: string;
+      place: SharePlace;
     };
 
 export type NativeCaptureResult = { ok: true } | NativeCaptureFailure;
@@ -318,6 +321,41 @@ export type VoiceStore =
 
 // Re-export so legacy direct imports still resolve
 export type { VoiceStateUpdateData };
+
+/** The DM or group call this app is in, null in a channel or outside voice. */
+export function currentCallId(): string | null {
+  const { voiceTarget } = useVoiceStore.getState();
+  return voiceTarget?.kind === "call" ? voiceTarget.callId : null;
+}
+
+/**
+ * The voice channel's server, not the one on screen: someone in voice can be browsing another server,
+ * and a token asked of that one is refused — the share would fall back for no reason.
+ */
+function sharePlace(state: VoiceStore): SharePlace | null {
+  if (state.voiceTarget?.kind === "call") return { callId: state.voiceTarget.callId };
+  const serverId = state.currentVoiceServerId ?? useServerStore.getState().activeServerId;
+  const channelId = state.currentVoiceChannelId;
+  return serverId && channelId ? { serverId, channelId } : null;
+}
+
+type HelperGrant = { url: string; token: string; e2eePassphrase: string | null };
+
+/**
+ * The helper's own connection to the room, as {userId}_ss. A channel's room has a key and a call's has
+ * none; an answer that says anything else is a failure, never a share sent unencrypted by accident.
+ */
+async function helperGrant(place: SharePlace): Promise<HelperGrant | { error?: string }> {
+  if ("callId" in place) {
+    const { success, data, error } = await voiceApi.getCallScreenShareToken(place.callId, INSTANCE_ID);
+    if (!success || !data) return { error };
+    if (data.e2ee_enabled !== false) return { error: "the call's room is encrypted" };
+    return { url: data.url, token: data.token, e2eePassphrase: null };
+  }
+  const { success, data, error } = await voiceApi.getScreenShareToken(place.serverId, place.channelId);
+  if (!success || !data?.e2ee_passphrase) return { error };
+  return { url: data.url, token: data.token, e2eePassphrase: data.e2ee_passphrase };
+}
 
 export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   // ─── Slices ───
@@ -544,7 +582,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   _moveSession: (move) => {
-    const { watchingScreenShares, _wsSend, isNativeCapturing, isStreaming, currentVoiceChannelId, voiceStates } = get();
+    const { watchingScreenShares, _wsSend, isStreaming, currentVoiceChannelId, voiceStates } = get();
     // The old room's shares are gone with it, as on a leave.
     if (_wsSend) {
       for (const streamerId of Object.keys(watchingScreenShares)) {
@@ -552,9 +590,8 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       }
     }
     // A share publishes into the old room (the desktop helper, the phone's own room): a move ends it, as a leave does.
-    if (isNativeCapturing) {
-      void window.electronAPI?.stopGameCapture();
-    }
+    // Asked even with none live: one still coming up would go on into the old room.
+    void window.electronAPI?.stopGameCapture();
     if (isStreaming) {
       stopNativeScreenShare().catch((err: unknown) => {
         console.error("[voiceStore] Failed to stop the native screen share:", err);
@@ -664,10 +701,9 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
       }
     }
 
-    // Stop the helper if a share is running in it (it outlives the JS otherwise).
-    if (get().isNativeCapturing) {
-      void window.electronAPI?.stopGameCapture();
-    }
+    // The helper outlives the JS. Asked even with none live: one still coming up would go on sharing
+    // after the call was left.
+    void window.electronAPI?.stopGameCapture();
     // The phone's share runs in its own native room. PhoneScreenShareSync stops it when isStreaming
     // turns off, but it unmounts in the same update that clears it below, so it never would.
     if (get().isStreaming) {
@@ -762,12 +798,9 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   startNativeCapture: async (sourceId, engine) => {
-    // The voice channel's server, not the one on screen: someone in voice can be browsing another
-    // server, and a token asked of that one is refused — the share would fall back for no reason.
-    const serverId = get().currentVoiceServerId ?? useServerStore.getState().activeServerId;
-    const channelId = get().currentVoiceChannelId;
+    const place = sharePlace(get());
     // Not reportable: nothing was attempted, and no share is routed to the helper without these.
-    if (!serverId || !channelId || !window.electronAPI) return { ok: false };
+    if (!place || !window.electronAPI) return { ok: false };
     // Before the token round-trip, not after: the helper ships only on Windows and macOS, so
     // anywhere else this would mint a screen-share token and hand the room passphrase to a path that
     // only rejects it. Also not reportable: shares are only routed to the helper where it exists, so
@@ -778,22 +811,15 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     set({ _nativeCaptureEpoch: epoch });
     const overtaken = () => get()._nativeCaptureEpoch !== epoch;
 
-    // Screen-token = the {userId}_ss identity + the room's E2EE passphrase; the native helper
-    // publishes with these, so it decrypts on every client exactly like any screen share.
-    const resp = await voiceApi.getScreenShareToken(serverId, channelId);
+    const grant = await helperGrant(place).catch((err: unknown) => ({ error: String(err) }));
     // A stop here finds no helper in main to end; this start must not bring one up after it.
     if (overtaken()) return { ok: false, cancelled: true };
-    if (!resp.success || !resp.data?.e2ee_passphrase) {
-      return { ok: false, engine, reason: "no_token", detail: resp.error, serverId, channelId };
-    }
-    const { url, token, e2ee_passphrase } = resp.data;
+    if (!("token" in grant)) return { ok: false, engine, reason: "no_token", detail: grant.error, place };
     const quality = get().screenShareQuality;
     // Resolves only once the helper is really publishing — a false here means nothing was ever
     // on the wire, so the caller can still fall back to the browser.
     const res = await window.electronAPI.startGameCapture({
-      url,
-      token,
-      e2eePassphrase: e2ee_passphrase,
+      ...grant,
       sourceId,
       // The same setting "Sharp Video" already honours — a cap on the stream, not the capture.
       maxHeight: quality === "720p" ? 720 : 1080,
@@ -804,7 +830,7 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
     // Main ends a helper that a later stop or start overtook; the store must not claim it.
     if (overtaken()) return { ok: false, cancelled: true };
     if (!res.started) {
-      return { ok: false, engine, reason: "helper_failed", detail: res.error, serverId, channelId };
+      return { ok: false, engine, reason: "helper_failed", detail: res.error, place };
     }
     // VoiceStateManager announces the share from isNativeCapturing, so nothing to broadcast here.
     set({ isNativeCapturing: true, nativeCapture: { engine, startedAt: Date.now() } });
@@ -840,13 +866,9 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
         "warning",
         i18n.t(failure.engine === "sharp_hdr" ? "voice:hdrSharpFellBack" : "voice:smoothFellBackToSharp")
       );
-    void voiceApi.reportScreenShareFallback(
-      failure.serverId,
-      failure.channelId,
-      failure.engine,
-      failure.reason,
-      failure.detail
-    );
+    const { place, engine, reason, detail } = failure;
+    if ("callId" in place) void voiceApi.reportCallScreenShareFallback(place.callId, engine, reason, detail);
+    else void voiceApi.reportScreenShareFallback(place.serverId, place.channelId, engine, reason, detail);
   },
 
   stopNativeCapture: () => {
@@ -855,32 +877,36 @@ export const useVoiceStore = create<VoiceStore>((set, get, store) => ({
   },
 
   endNativeCaptureByHelper: (exitCode, said) => {
-    const { isNativeCapturing, nativeCapture, currentVoiceServerId, currentVoiceChannelId } = get();
+    const { isNativeCapturing, nativeCapture } = get();
     if (!isNativeCapturing) return; // we stopped it ourselves
+    const place = sharePlace(get());
     get().stopNativeCapture();
 
     const engine = nativeCapture?.engine ?? "smooth";
     const aliveMs = nativeCapture ? Date.now() - nativeCapture.startedAt : 0;
     const sourceGone = exitCode === HELPER_EXIT_SOURCE_GONE;
-    if (!sourceGone) {
+    const reason = sourceGone ? "track_ended" : "helper_exited";
+    const detail = sourceGone ? undefined : said || `exit ${exitCode}`;
+    const warn = () => {
+      if (sourceGone) return;
       useToastStore
         .getState()
         .addToast(
           "error",
           i18n.t(engine === "sharp_hdr" ? "voice:sharpCaptureStopped" : "voice:smoothCaptureStopped")
         );
-    }
+    };
 
-    const serverId = currentVoiceServerId ?? useServerStore.getState().activeServerId;
-    if (!serverId || !currentVoiceChannelId) return;
-    void voiceApi.reportScreenShareStop(
-      serverId,
-      currentVoiceChannelId,
-      engine,
-      sourceGone ? "track_ended" : "helper_exited",
-      aliveMs,
-      sourceGone ? undefined : said || `exit ${exitCode}`
-    );
+    if (place && "callId" in place) {
+      const { callId } = place;
+      ifCallOutlives(callId, currentCallId, () => {
+        warn();
+        void voiceApi.reportCallScreenShareStop(callId, engine, reason, aliveMs, detail);
+      });
+      return;
+    }
+    warn();
+    if (place) void voiceApi.reportScreenShareStop(place.serverId, place.channelId, engine, reason, aliveMs, detail);
   },
 
   setPickedShareSourceId: (sourceId) => {

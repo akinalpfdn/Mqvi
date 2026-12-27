@@ -19,6 +19,8 @@ export type User = {
   email: string | null;
   language: string;
   dm_privacy: "everyone" | "message_request" | "friends_only";
+  /** Own account only: whether reads in 1:1 DMs are shared, both ways. */
+  read_receipts?: boolean;
   is_platform_admin: boolean;
   has_seen_download_prompt: boolean;
   has_seen_welcome: boolean;
@@ -452,6 +454,9 @@ export type DMChannelWithUser = {
   is_muted: boolean;
   /** Server-side unread, so a badge cleared on one device is cleared on the others too. */
   unread_count: number;
+  /** How far the other participant has received and read it. Only the channel list says so. */
+  peer_delivered?: DMPeerMark;
+  peer_read?: DMPeerMark;
 };
 
 export type CallMeta = {
@@ -487,6 +492,8 @@ export type DMMessage = ChangePosition & {
   client_nonce?: string;
   /** Own messages only: the other participant's app has received it (the double tick). */
   delivered?: boolean;
+  /** Own messages only: the other participant has read it and both share their reads (the blue tick). */
+  read?: boolean;
 };
 
 export type DMAttachment = {
@@ -498,12 +505,14 @@ export type DMAttachment = {
   mime_type: string | null;
 };
 
-/** How far one participant has received a DM conversation (the dm_delivered event). */
-export type DMDeliveryMark = {
-  dm_channel_id: string;
+/** How far one participant has received or read a conversation: every message up to and including this one. */
+export type DMPeerMark = {
   message_id: string;
   created_at: string;
 };
+
+/** The dm_delivered and dm_read_receipt events. */
+export type DMPeerMarkEvent = DMPeerMark & { dm_channel_id: string };
 
 export type DMMessagePage = PageOf<DMMessage>;
 

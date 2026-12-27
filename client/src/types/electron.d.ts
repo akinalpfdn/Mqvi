@@ -81,7 +81,8 @@ interface ElectronAPI {
   startGameCapture: (opts: {
     url: string;
     token: string;
-    e2eePassphrase: string;
+    /** Null only for a call's room, which has no key: the share is then not encrypted. */
+    e2eePassphrase: string | null;
     sourceId: string;
     /** Cap on the stream's height, from the screen-share quality setting. */
     maxHeight: number;

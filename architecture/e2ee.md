@@ -5,7 +5,11 @@ Verified against `main` at 2026-08-27. Landed 2026-03-04 and hardened continuous
 **Message E2EE is switched off (2026-12-23) until MLS replaces it.** `services/encryption_policy.go`
 refuses to enable it, migration 116 cleared every flag, and `e2eeStore.initialize` only loads keys a
 device already has. `initStatus` is `noKeys` for everyone else: start-up over, nothing to decrypt with.
-Voice is untouched.
+
+**Voice and video are not end-to-end encrypted (checked 2026-12-27).** The page gives LiveKit a key and
+a worker but never calls `setE2EEEnabled`, so it publishes everything unencrypted. The iOS and Android
+engines publish unencrypted on purpose and only decrypt. The one encrypted publisher is
+`native/game-capture`, in voice channels. Call rooms have no passphrase.
 
 ## Three separate systems — do not conflate them
 
@@ -13,11 +17,11 @@ Voice is untouched.
 |---|---|---|
 | **DMs (1-1)** | X3DH + Double Ratchet | `client/src/crypto/signalProtocol.ts` |
 | **Channels (group)** | Sender Keys, distributed over 1-1 Signal sessions | `client/src/crypto/senderKeyProtocol.ts` |
-| **Voice** | SFrame, per-room passphrase from the server | `services/voice_e2ee.go`, LiveKit `e2ee-worker` |
+| **Voice** (only the capture helper's shares today) | SFrame, per-room passphrase from the server | `services/voice_e2ee.go`, LiveKit `e2ee-worker` |
 
 Voice E2EE is **not** the same trust model as messaging: the passphrase is generated server-side and
-handed to every participant in the token response. It protects the media path from the SFU operator,
-not from the mqvi server. Messaging keys never leave the client.
+handed to every participant in the token response. What is encrypted with it is protected from the SFU
+operator, not from the mqvi server. Messaging keys never leave the client.
 
 ## Client crypto modules
 
@@ -149,10 +153,9 @@ server like any other upload.
 only**, deleted when the room empties for forward secrecy. Both the join token and the screen-share
 token return it; the client refuses a token without one.
 
-The SFrame worker (`livekit-client/e2ee-worker`) runs **in the renderer**, encrypting every outgoing
-frame and decrypting every incoming one — which is why renderer throttling degrades audio in *both*
-directions (see `packaging-and-release.md`).
+The SFrame worker (`livekit-client/e2ee-worker`) runs **in the renderer**. It decrypts the capture
+helper's shares; the page's own tracks are published unencrypted, because nothing enables encryption.
 
-**Server-side recording and transcription are incompatible with this.** LiveKit Egress cannot
-decrypt SFrame. Any meeting-recording feature must first decide: disable E2EE for recorded rooms and
+**Server-side recording and transcription are incompatible with encrypted media.** LiveKit Egress cannot
+decrypt SFrame. That applies to the helper's shares now, and to everything once voice E2EE is on. Any meeting-recording feature must first decide: disable E2EE for recorded rooms and
 say so in the UI, hand the key to the recorder (no longer end-to-end), or record client-side.

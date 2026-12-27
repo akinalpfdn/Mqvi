@@ -91,7 +91,6 @@ label.group-person, .group-result { cursor: pointer; }
 .group-more, .group-options button { background: transparent; color: var(--t1); }
 .group-action.group-danger, .group-options .group-danger { color: var(--danger); }
 .group-dialog button:disabled { opacity: .55; cursor: default; }
-.group-chat .msg-delivery.group-read { color: var(--primary); }
 .group-file { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; gap: 8px; color: var(--t0); }
 .group-file small { font-size: 13px; color: var(--t2); }
 @media (hover: hover) {

@@ -6,8 +6,9 @@
 import { useContext } from "react";
 import { DirectCallContext } from "./directCall";
 import { Track } from "livekit-client";
-import { useIsSpeaking, useParticipantTracks, type TrackReference } from "@livekit/components-react";
+import { useIsSpeaking, useParticipantTracks, useTracks, type TrackReference } from "@livekit/components-react";
 import type { Participant } from "livekit-client";
+import { resolveUserId } from "../../utils/constants";
 import CameraVideo from "./CameraVideo";
 import VoiceParticipantTile from "./VoiceParticipantTile";
 
@@ -39,16 +40,19 @@ function VoiceParticipant({ participant, compact = false, camera, cameraHidden, 
   return call ? <CallParticipant {...tile} /> : <VoiceParticipantTile {...tile} />;
 }
 
-/** DM rooms have no channel presence. A screen is advertised before anyone watches it. */
+/**
+ * DM rooms have no channel presence. A screen is advertised before anyone watches it, from whichever
+ * connection sends it: a phone and the desktop helper share from their own "{id}_ss".
+ */
 function CallParticipant(props: React.ComponentProps<typeof VoiceParticipantTile>) {
-  const tracks = useParticipantTracks([Track.Source.Microphone, Track.Source.ScreenShare], props.userId);
-  const mic = tracks.find((ref) => ref.source === Track.Source.Microphone);
+  const [mic] = useParticipantTracks([Track.Source.Microphone], props.userId);
+  const shares = useTracks([Track.Source.ScreenShare], { onlySubscribed: false });
   return (
     <VoiceParticipantTile
       {...props}
       callMedia={{
         muted: !mic || mic.publication.isMuted,
-        streaming: tracks.some((ref) => ref.source === Track.Source.ScreenShare),
+        streaming: shares.some((ref) => resolveUserId(ref.participant.identity) === props.userId),
       }}
     />
   );

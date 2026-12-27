@@ -3,12 +3,10 @@ import { useNativeAudioRouteStore } from "../../stores/nativeAudioRouteStore";
 import type { SubmenuSide } from "./AudioDeviceOptions";
 
 type Props = {
-  /** The phone sheet already has its own page title. */
-  hideTitle?: boolean;
   popup?: { open: boolean; toggle: (open: boolean) => void; side: SubmenuSide };
 };
 
-export default function NativeAudioDevices({ hideTitle, popup }: Props) {
+export default function NativeAudioDevices({ popup }: Props) {
   const { t } = useTranslation("settings");
   const { route, error, select, refresh } = useNativeAudioRouteStore();
   const active = route?.status === "active";
@@ -19,7 +17,7 @@ export default function NativeAudioDevices({ hideTitle, popup }: Props) {
     : t("audioRoute.waiting");
   const title = (
     <span className="adp-device-header-text">
-      {!hideTitle && <span className="adp-device-header-title">{t("audioRoute.title")}</span>}
+      <span className="adp-device-header-title">{t("audioRoute.title")}</span>
       {error !== "read" && (
         <span className="adp-device-header-active" aria-live="polite">
           {!route ? t("loading") : route.status === "idle"

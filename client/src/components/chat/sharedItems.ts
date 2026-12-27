@@ -1,5 +1,6 @@
 import type { ChatAttachment, ChatMessage } from "../../hooks/useChatContext";
 import { resolveMime } from "../../hooks/useAttachmentViewer";
+import { isGifLink } from "../../utils/messageText";
 import type { EncryptedFileMeta } from "../../crypto/fileEncryption";
 
 export const sharedTabs = ["sharedMedia", "sharedLinks", "sharedFiles"] as const;
@@ -18,12 +19,10 @@ type Item = { id: string; messageId: string; author: string } & (
 export type SourceMessage = Pick<ChatMessage, "id" | "user_id" | "author" | "message_type" | "created_at"
   | "content" | "attachments" | "encryption_version" | "e2ee_file_keys">;
 
-export const KLIPY_REGEX = /^https?:\/\/static\.klipy\.com\/[^\s]+$/;
-
 export function messageFiles(m: SourceMessage, media: boolean): SharedFile[] {
   const files: SharedFile[] = [];
   const content = m.content?.trim() ?? "";
-  if (media && KLIPY_REGEX.test(content)) {
+  if (media && isGifLink(content)) {
     files.push({ name: "GIF", mime: "image/gif",
       attachment: { id: m.id, filename: "GIF", file_url: content, file_size: null, mime_type: "image/gif" } });
   }
@@ -51,7 +50,7 @@ export function sharedGroups(messages: SourceMessage[], confirmed: Set<string>, 
     const source = { messageId: m.id, author: m.author?.display_name ?? m.author?.username ?? "" };
     const content = m.content?.trim() ?? "";
     if (tab === "sharedLinks") {
-      if (KLIPY_REGEX.test(content)) continue;
+      if (isGifLink(content)) continue;
       const urls = content.match(/https?:\/\/[^\s<]+/gi) ?? [];
       urls.forEach((url, index) => {
         try {

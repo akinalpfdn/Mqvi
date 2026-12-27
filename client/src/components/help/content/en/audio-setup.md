@@ -8,6 +8,10 @@ Choose your **input** (microphone) and **output** (speaker or headset) devices. 
 
 ![the input/output device dropdowns in Voice settings](assets/audio-setup-1.png)
 
+### On your phone
+
+During a call or in a voice channel, the **speaker** button in the call bar is also a small wheel: slide it up or down to switch between the earpiece, the speaker and your headset. Hold it to open the wheel; a tap still deafens you. **Automatic** leaves the choice to your phone.
+
 ## Input volume & mic test
 
 Set your **input volume**, then run the **mic test** to watch your level and hear yourself back — so you know others will hear you clearly.

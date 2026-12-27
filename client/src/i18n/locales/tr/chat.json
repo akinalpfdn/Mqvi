@@ -167,5 +167,6 @@
   "discardMessage": "Sil",
   "messageAttachmentsLost": "Gönderilemedi — ekler saklanamadı, yeniden ekleyin",
   "messageSent": "Gönderildi",
-  "messageDelivered": "İletildi"
+  "messageDelivered": "İletildi",
+  "messageRead": "Okundu"
 }

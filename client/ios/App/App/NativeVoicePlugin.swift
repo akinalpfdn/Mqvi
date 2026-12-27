@@ -76,7 +76,23 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
         return controller
     }()
-    private var room: Room?
+    private var room: Room? {
+        didSet {
+            guard let oldValue, oldValue !== room else { return }
+            MainActor.assumeIsolated { onRoomLeft?(oldValue) }
+        }
+    }
+    /// Told whenever this plugin lets a room go, whatever the reason: a call's screen share goes with it.
+    @MainActor var onRoomLeft: ((Room) -> Void)?
+
+    /// The room this call is in now, nil while it has none.
+    @MainActor func callRoom(_ callId: String) -> Room? { direct.owner?.id == callId ? room : nil }
+
+    /// In a channel or a call, one being joined or rejoined included.
+    @MainActor var isInVoice: Bool {
+        room != nil || direct.occupied || CallManager.shared.channelCall != nil
+    }
+
     @MainActor private let speech = ChannelSpeech()
     @MainActor private var channelActivity: (server: String, key: String)?
 
@@ -715,7 +731,10 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         for (userId, value) in call.getObject("shares") ?? [:] {
             if let rect = Self.rect(from: value as? JSObject) { rects[userId] = rect }
         }
-        let holes = (call.getArray("holes") ?? []).compactMap { Self.rect(from: $0 as? JSObject) }
+        let holes = (call.getArray("holes") ?? []).compactMap { value -> NativeShareVideo.Hole? in
+            guard let hole = value as? JSObject, let rect = Self.rect(from: hole) else { return nil }
+            return .init(rect: rect, radius: CGFloat((hole["radius"] as? NSNumber)?.doubleValue ?? 0))
+        }
         let radius = CGFloat(call.getDouble("cornerRadius") ?? 0)
         // Preserve bridge order across a tab's hide and its replacement's first layout.
         DispatchQueue.main.async {

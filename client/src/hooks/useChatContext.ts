@@ -54,8 +54,9 @@ export type ChatMessage = {
   client_nonce?: string;
   /** Own DM or group message delivered to all eligible recipients. */
   delivered?: boolean;
+  /** Own DM read by the other participant, or own group message read by all eligible recipients. */
+  read?: boolean;
   groupMembership?: string;
-  readByAll?: boolean;
   /** Text by default, or a pair call log or group membership event. */
   message_type?: string;
   call_meta?: CallMeta | null;

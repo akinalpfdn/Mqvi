@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useChatContext, type ChatMessage } from "../../hooks/useChatContext";
 import { useRolesForServer } from "../../stores/roleStore";
 import { authorDisplayName } from "../../utils/deletedUser";
-import { mentionsToText } from "../../utils/mentions";
+import { plainText } from "../../utils/messageText";
 
 type ReplyBarProps = {
   message: ChatMessage;
@@ -38,7 +38,7 @@ function ReplyBar({ message, onCancel }: ReplyBarProps) {
   const authorName = authorDisplayName(message.author, t("unknownUser"));
 
   /** Content preview — shows "noContent" for file-only messages */
-  const previewText = message.content == null ? t("noContent") : mentionsToText(message.content, members, roles);
+  const previewText = message.content == null ? t("noContent") : plainText(message.content, members, roles);
 
   return (
     <div ref={bar} className="reply-bar">

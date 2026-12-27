@@ -38,6 +38,10 @@ type DMChannelWithUser struct {
 	IsPinned      bool       `json:"is_pinned"`
 	IsMuted       bool       `json:"is_muted"`
 	UnreadCount   int        `json:"unread_count"`
+	// PeerDelivered and PeerRead are how far the other participant has received and read the conversation: what
+	// dm_delivered and dm_read_receipt said while this app was not connected. Only the channel list carries them.
+	PeerDelivered *DMDeliveryMark `json:"peer_delivered,omitempty"`
+	PeerRead      *DMReadReceipt  `json:"peer_read,omitempty"`
 }
 
 // DMPreview is the bounded inbox projection. Encrypted messages carry identity
@@ -104,6 +108,8 @@ type DMMessage struct {
 	// Delivered is set on the requester's own messages in a page: the other participant's app has
 	// received it. Nil on everyone else's messages.
 	Delivered *bool `json:"delivered,omitempty"`
+	// Read is set like Delivered: the other participant has read it and shares their reads.
+	Read *bool `json:"read,omitempty"`
 
 	// ChangePosition: see Message.ChangePosition.
 	ChangePosition
@@ -229,6 +235,18 @@ func (r *ToggleDMReactionRequest) Validate() error {
 type DMDeliveryMark struct {
 	MessageID string    `json:"message_id"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// DMReadReceipt is how far one participant lets the other see they have read, in the shape of DMDeliveryMark.
+type DMReadReceipt struct {
+	MessageID string    `json:"message_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// DMReadResult is what a mark-read changed. Receipt is nil when there is nothing to tell the other participant.
+type DMReadResult struct {
+	Moved   bool
+	Receipt *DMReadReceipt
 }
 
 type DMMessagePage struct {

@@ -14,6 +14,12 @@ Bir konuşmayı en üstte tutmak için **sabitle**, **sustur** (1 saat, 8 saat, 
 
 ![sabitle / sustur / ara seçenekli DM sağ tık menüsü](assets/direct-messages-2.png)
 
+## Mesaj tikleri
+
+Tek tik mesajının gönderildiğini, çift tik karşındakinin cihazına ulaştığını gösterir. Mavi olduklarında mesaj okunmuştur.
+
+Okuduğunun görünmesini istemiyorsan **Ayarlar → Profil** içinden **okundu bilgisini** kapat. O zaman sen de karşındakinin okuduğunu göremezsin. **Okundu işaretle** de okumak sayılır. Grup sohbetlerinde herkes okuyunca her zaman görünür.
+
 ## Mesaj istekleri
 
 **Arkadaş olmadığın** kişilerden gelen DM'ler **mesaj isteği** olarak ulaşır — sohbete başlamak için kabul et, ya da reddet. DM gizlilik ayarlarından sana kimin mesaj atabileceğini sen belirlersin.

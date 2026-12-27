@@ -31,3 +31,24 @@ it("should keep a saved language for the next start", async () => {
   expect(i18n.language).toBe("tr");
   expect(localStorage.getItem("language")).toBe("tr");
 });
+
+it("should save read receipts only when the switch was moved", async () => {
+  updateProfile.mockClear();
+  updateProfile.mockResolvedValue({ success: true, data: { username: "sam" } });
+  render(<ProfileSettings />);
+  const receipts = screen.getByRole("switch", { name: en.readReceipts });
+  const save = () => act(async () => { fireEvent.click(screen.getByRole("button", { name: en.saveChanges })); });
+  expect(receipts).toBeChecked();
+  expect(screen.getByTitle(en.readReceiptsHint)).toContainElement(receipts);
+  expect(screen.queryByText(en.readReceiptsHint)).toBeNull();
+
+  fireEvent.change(screen.getByLabelText(en.displayName), { target: { value: "Sam" } });
+  await save();
+  expect(updateProfile.mock.lastCall?.[0]).not.toHaveProperty("read_receipts");
+
+  fireEvent.click(receipts);
+  await save();
+  expect(updateProfile.mock.lastCall?.[0]).toMatchObject({ read_receipts: false });
+  expect(useAuthStore.getState().user?.read_receipts).toBe(false);
+  expect(receipts).not.toBeChecked();
+});

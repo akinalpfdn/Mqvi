@@ -13,7 +13,7 @@ import { useVoiceMessageStore } from "../../stores/voiceMessageStore";
 import { useAppFocusStore } from "../../stores/appFocusStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useFileViewerStore } from "../../stores/fileViewerStore";
-import { mentionsToText } from "../../utils/mentions";
+import { plainText } from "../../utils/messageText";
 import MessageList from "../chat/MessageList";
 import MessageInput from "../chat/MessageInput";
 import MessageSearch from "../chat/MessageSearch";
@@ -62,7 +62,7 @@ function Conversation({ onClose }: Pick<Props, "onClose">) {
   const blocked = useBlockStore((s) => s.blockedUserIds);
   const { isDragging, dragHandlers } = useFileDrop((files) => addFilesRef.current?.(files));
   const roles = useRolesForServer(serverId);
-  const format = useCallback((text: string) => mentionsToText(text, members, roles), [members, roles]);
+  const format = useCallback((text: string) => plainText(text, members, roles), [members, roles]);
   const history = useVoiceMessageStore((s) => s.messagesByChannel[channelId]);
   const failed = useVoiceMessageStore((s) => {
     const session = s.sessions[channelId];

@@ -28,6 +28,7 @@ function ProfileSettings() {
 
   const [pendingLanguage, setPendingLanguage] = useState(storedLanguage);
   const [pendingDMPrivacy, setPendingDMPrivacy] = useState(user?.dm_privacy ?? "message_request");
+  const [pendingReceipts, setPendingReceipts] = useState(user?.read_receipts ?? true);
   const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -40,13 +41,14 @@ function ProfileSettings() {
     setCustomStatus(user?.custom_status ?? "");
     setPendingLanguage(storedLanguage);
     setPendingDMPrivacy(user?.dm_privacy ?? "message_request");
+    setPendingReceipts(user?.read_receipts ?? true);
     setPendingAvatarFile(null);
     if (prevPreviewUrlRef.current) {
       URL.revokeObjectURL(prevPreviewUrlRef.current);
       prevPreviewUrlRef.current = null;
     }
     setAvatarPreviewUrl(null);
-  }, [user?.id, user?.username, user?.display_name, user?.custom_status, storedLanguage, user?.dm_privacy]);
+  }, [user?.id, user?.username, user?.display_name, user?.custom_status, storedLanguage, user?.dm_privacy, user?.read_receipts]);
 
   useEffect(() => {
     return () => {
@@ -62,7 +64,8 @@ function ProfileSettings() {
     customStatus !== (user?.custom_status ?? "") ||
     pendingAvatarFile !== null ||
     pendingLanguage !== storedLanguage ||
-    pendingDMPrivacy !== (user?.dm_privacy ?? "message_request");
+    pendingDMPrivacy !== (user?.dm_privacy ?? "message_request") ||
+    pendingReceipts !== (user?.read_receipts ?? true);
 
   async function handleAvatarSelect(file: File) {
     if (prevPreviewUrlRef.current) {
@@ -105,7 +108,8 @@ function ProfileSettings() {
         displayName !== (user?.display_name ?? "") ||
         customStatus !== (user?.custom_status ?? "") ||
         pendingLanguage !== storedLanguage ||
-        pendingDMPrivacy !== (user?.dm_privacy ?? "message_request");
+        pendingDMPrivacy !== (user?.dm_privacy ?? "message_request") ||
+        pendingReceipts !== (user?.read_receipts ?? true);
 
       if (profileChanged) {
         const res = await profileApi.updateProfile({
@@ -114,6 +118,7 @@ function ProfileSettings() {
           custom_status: customStatus,
           language: pendingLanguage,
           dm_privacy: pendingDMPrivacy,
+          ...(pendingReceipts !== (user?.read_receipts ?? true) ? { read_receipts: pendingReceipts } : {}),
         });
 
         if (useAuthStore.getState().user?.id !== user?.id) return;
@@ -127,6 +132,7 @@ function ProfileSettings() {
             custom_status: res.data.custom_status,
             language: pendingLanguage,
             dm_privacy: pendingDMPrivacy,
+            read_receipts: pendingReceipts,
           });
         } else {
           addToast("error", res.error ?? t("profileSaveError"));
@@ -230,6 +236,23 @@ function ProfileSettings() {
           <option value="friends_only">{t("dmPrivacyFriendsOnly")}</option>
         </select>
         <span className="settings-field-hint">{t("dmPrivacyHint")}</span>
+      </div>
+
+      {/* Read receipts */}
+      <div className="settings-field">
+        <label className="settings-toggle-row settings-field-toggle" title={t("readReceiptsHint")}>
+          <span className="settings-label">{t("readReceipts")}</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={pendingReceipts}
+            aria-description={t("readReceiptsHint")}
+            className={`ub-switch${pendingReceipts ? " active" : ""}`}
+            onClick={() => setPendingReceipts(!pendingReceipts)}
+          >
+            <span className="ub-switch-thumb" />
+          </button>
+        </label>
       </div>
 
       {/* Separator */}

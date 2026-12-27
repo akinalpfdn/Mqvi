@@ -237,6 +237,7 @@ function publish(call: P2PCall) {
   else if (previous?.group?.roomId && previous.group.roomId !== call.group?.roomId && !isCapacitor()) {
     const voice = useVoiceStore.getState();
     if (voice.voiceTarget?.kind !== "call" || voice.voiceTarget.callId !== call.id) return;
+    voice.stopNativeCapture();
     useVoiceStore.setState({ voiceTarget: { ...voice.voiceTarget }, livekitToken: null, livekitUrl: null,
       isStreaming: false, pickedShareSourceId: null, watchingScreenShares: {} });
     void calls().refreshRoom();

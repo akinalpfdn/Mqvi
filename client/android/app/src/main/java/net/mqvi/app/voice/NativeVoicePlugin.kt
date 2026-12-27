@@ -314,7 +314,10 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             shares[key] = rect(sharesObj.optJSONObject(key))?.let { NativeVideoSurface.Box(it, cornerRadius) }
         }
         val holesArray = call.getArray("holes")
-        val holes = (0 until (holesArray?.length() ?: 0)).mapNotNull { rect(holesArray?.optJSONObject(it)) }
+        val holes = (0 until (holesArray?.length() ?: 0)).mapNotNull { i ->
+            val hole = holesArray?.optJSONObject(i)
+            rect(hole)?.let { NativeVideoSurface.PageHole(it, hole?.optDouble("radius", 0.0)?.toFloat() ?: 0f) }
+        }
         scope.launch {
             val state = engine.cameras.state
             if (surface === cameraSurface && state != null && state.front) {

@@ -164,48 +164,52 @@ func truncateRunes(s string, n int) string {
 // per attempt, and spending the token bucket on the reports would lock exactly those users out of
 // sharing — the ones the token bucket is generous for.
 func (h *VoiceHandler) ScreenShareStop(w http.ResponseWriter, r *http.Request) {
-	user, ok := r.Context().Value(ctxkeys.User).(*models.User)
+	userID, req, ok := readShareStop(w, r, h.screenShareStopRL)
 	if !ok {
-		pkg.ErrorWithMessage(w, http.StatusUnauthorized, "user not found in context")
-		return
-	}
-	if h.screenShareStopRL != nil && !h.screenShareStopRL.Allow(user.ID) {
-		retryAfter := h.screenShareStopRL.CooldownSeconds(user.ID)
-		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many screen share reports")
-		return
-	}
-
-	var req models.ScreenShareStopRequest
-	r.Body = http.MaxBytesReader(w, r.Body, models.VoiceReportBodyMax)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		pkg.ErrorWithMessage(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	if !models.ScreenShareStopReasons[req.Reason] {
-		pkg.ErrorWithMessage(w, http.StatusBadRequest, "unknown reason")
-		return
-	}
-	engine := req.Engine
-	if engine == "" {
-		engine = "browser"
-	}
-	if !models.ScreenShareStopEngines[engine] {
-		pkg.ErrorWithMessage(w, http.StatusBadRequest, "unknown engine")
 		return
 	}
 	if len(req.ChannelID) > models.ScreenShareChannelIDMax {
 		pkg.ErrorWithMessage(w, http.StatusBadRequest, "channel_id too long")
 		return
 	}
-	aliveMs := req.AliveMs
-	if aliveMs < 0 {
-		aliveMs = 0
+	h.voiceService.RecordScreenShareStop(userID, req.ChannelID, req.Engine, req.Reason, req.Detail, req.AliveMs)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// readShareStop admits and bounds a stop report, from a channel or a call. It has answered the
+// request when it returns false.
+func readShareStop(w http.ResponseWriter, r *http.Request, limiter *ratelimit.MessageRateLimiter) (string, models.ScreenShareStopRequest, bool) {
+	var req models.ScreenShareStopRequest
+	user, ok := r.Context().Value(ctxkeys.User).(*models.User)
+	if !ok {
+		pkg.ErrorWithMessage(w, http.StatusUnauthorized, "user not found in context")
+		return "", req, false
+	}
+	if limiter != nil && !limiter.Allow(user.ID) {
+		w.Header().Set("Retry-After", strconv.Itoa(limiter.CooldownSeconds(user.ID)))
+		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many screen share reports")
+		return "", req, false
 	}
 
-	h.voiceService.RecordScreenShareStop(user.ID, req.ChannelID, engine, req.Reason,
-		truncateRunes(req.Detail, models.ScreenShareFallbackDetailMax), aliveMs)
-	w.WriteHeader(http.StatusNoContent)
+	r.Body = http.MaxBytesReader(w, r.Body, models.VoiceReportBodyMax)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		pkg.ErrorWithMessage(w, http.StatusBadRequest, "invalid request body")
+		return "", req, false
+	}
+	if !models.ScreenShareStopReasons[req.Reason] {
+		pkg.ErrorWithMessage(w, http.StatusBadRequest, "unknown reason")
+		return "", req, false
+	}
+	if req.Engine == "" {
+		req.Engine = "browser"
+	}
+	if !models.ScreenShareStopEngines[req.Engine] {
+		pkg.ErrorWithMessage(w, http.StatusBadRequest, "unknown engine")
+		return "", req, false
+	}
+	req.AliveMs = max(req.AliveMs, 0)
+	req.Detail = truncateRunes(req.Detail, models.ScreenShareFallbackDetailMax)
+	return user.ID, req, true
 }
 
 // ScreenShareFallback handles POST /api/servers/{serverId}/voice/screen-share-fallback
@@ -216,44 +220,8 @@ func (h *VoiceHandler) ScreenShareStop(w http.ResponseWriter, r *http.Request) {
 // no encoder, the capture target vanished — so without this the operator cannot see it at all,
 // and the user cannot be asked to fetch a log.
 func (h *VoiceHandler) ScreenShareFallback(w http.ResponseWriter, r *http.Request) {
-	user, ok := r.Context().Value(ctxkeys.User).(*models.User)
+	userID, req, ok := readShareFallback(w, r, h.screenShareRL)
 	if !ok {
-		pkg.ErrorWithMessage(w, http.StatusUnauthorized, "user not found in context")
-		return
-	}
-
-	// Shares the screen-token bucket on purpose: one attempt costs one token and, if it fails, one
-	// fallback report. Its own bucket would let a member write twice as many log rows as they can
-	// make attempts.
-	if h.screenShareRL != nil && !h.screenShareRL.Allow(user.ID) {
-		retryAfter := h.screenShareRL.CooldownSeconds(user.ID)
-		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many screen share requests")
-		return
-	}
-
-	var req models.ScreenShareFallbackRequest
-	r.Body = http.MaxBytesReader(w, r.Body, models.VoiceReportBodyMax)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		pkg.ErrorWithMessage(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	// Both member-controlled fields are bounded before anything reaches app_logs; the body cap
-	// above only stops the decoder reading an unbounded body into memory.
-	//
-	// Closed set for the reason: an unvalidated one would let any member write arbitrary content
-	// into the operator's log and make the category unscannable by cause.
-	if !models.ScreenShareFallbackReasons[req.Reason] {
-		pkg.ErrorWithMessage(w, http.StatusBadRequest, "unknown reason")
-		return
-	}
-	engine := req.Engine
-	if engine == "" {
-		engine = "smooth"
-	}
-	if !models.ScreenShareFallbackEngines[engine] {
-		pkg.ErrorWithMessage(w, http.StatusBadRequest, "unknown engine")
 		return
 	}
 	// The channel id has a known shape, so an oversized one is not our client — refuse it rather
@@ -262,15 +230,52 @@ func (h *VoiceHandler) ScreenShareFallback(w http.ResponseWriter, r *http.Reques
 		pkg.ErrorWithMessage(w, http.StatusBadRequest, "channel_id too long")
 		return
 	}
-
-	// Detail has no known shape — it carries the helper's own error, which is the diagnostic value
-	// — so it is bounded by length instead. Cut on a rune boundary: a Windows path can hold
-	// non-ASCII (`C:\Users\akınalp\…`), and slicing bytes would leave a split rune that json turns
-	// into a replacement character.
-	detail := truncateRunes(req.Detail, models.ScreenShareFallbackDetailMax)
-
-	h.voiceService.RecordScreenShareFallback(user.ID, req.ChannelID, engine, req.Reason, detail)
+	h.voiceService.RecordScreenShareFallback(userID, req.ChannelID, req.Engine, req.Reason, req.Detail)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// readShareFallback admits and bounds a fallback report, from a channel or a call. It has answered
+// the request when it returns false.
+//
+// The limiter is the screen-token one on purpose: one attempt costs one token and, if it fails, one
+// fallback report. Its own bucket would let a member write twice as many log rows as they can make
+// attempts.
+func readShareFallback(w http.ResponseWriter, r *http.Request, limiter *ratelimit.MessageRateLimiter) (string, models.ScreenShareFallbackRequest, bool) {
+	var req models.ScreenShareFallbackRequest
+	user, ok := r.Context().Value(ctxkeys.User).(*models.User)
+	if !ok {
+		pkg.ErrorWithMessage(w, http.StatusUnauthorized, "user not found in context")
+		return "", req, false
+	}
+	if limiter != nil && !limiter.Allow(user.ID) {
+		w.Header().Set("Retry-After", strconv.Itoa(limiter.CooldownSeconds(user.ID)))
+		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many screen share requests")
+		return "", req, false
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, models.VoiceReportBodyMax)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		pkg.ErrorWithMessage(w, http.StatusBadRequest, "invalid request body")
+		return "", req, false
+	}
+	// Closed set for the reason: an unvalidated one would let any member write arbitrary content
+	// into the operator's log and make the category unscannable by cause.
+	if !models.ScreenShareFallbackReasons[req.Reason] {
+		pkg.ErrorWithMessage(w, http.StatusBadRequest, "unknown reason")
+		return "", req, false
+	}
+	if req.Engine == "" {
+		req.Engine = "smooth"
+	}
+	if !models.ScreenShareFallbackEngines[req.Engine] {
+		pkg.ErrorWithMessage(w, http.StatusBadRequest, "unknown engine")
+		return "", req, false
+	}
+	// Detail carries the helper's own error, so it has no known shape and is bounded by length. Cut on
+	// a rune boundary: a Windows path can hold non-ASCII, and a split rune becomes a replacement
+	// character in json.
+	req.Detail = truncateRunes(req.Detail, models.ScreenShareFallbackDetailMax)
+	return user.ID, req, true
 }
 
 // NoiseReductionFailure handles POST /api/servers/{serverId}/voice/noise-reduction-failure

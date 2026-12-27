@@ -1,12 +1,14 @@
 # Screen sharing
 
-Share your whole screen or a single window with everyone in the voice channel.
+Share your whole screen or a single window with everyone in the voice channel or the call.
 
 ## Start sharing
 
 Click **screen share**, then pick a **screen** or **window**. You can also include **system audio** — perfect for sharing a video or some music with the right sound.
 
 ![the screen picker showing screens, windows, and the "share audio" option](assets/screen-share-1.png)
+
+On your **phone**, open the **⋯** menu in the call bar and tap **Share Screen**. An Android phone shares its picture, not its sound.
 
 ## Quality
 

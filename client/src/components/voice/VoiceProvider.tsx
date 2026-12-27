@@ -11,7 +11,8 @@
  * Always-mounted children:
  * - RoomAudioRenderer: keeps remote audio playing across tab switches
  * - VoiceStateManager: syncs store <-> LiveKit state (mute/deafen/PTT/volume)
- * - PhoneScreenShareSync: the phone's native screen share, next to the mobile apps' native voice
+ * - PhoneScreenShareSync: the phone's native screen share, next to the mobile apps' native voice.
+ *   It follows the channel or call, not the token: a call keeps its place through a reconnect
  *
  * E2EE: Server generates a random passphrase per voice room.
  * ExternalE2EEKeyProvider.setKey(passphrase) activates SFrame encryption
@@ -185,6 +186,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
   const leaveVoiceChannel = useVoiceStore((s) => s.leaveVoiceChannel);
 
   const callTarget = useVoiceStore((s) => s.voiceTarget?.kind === "call" ? s.voiceTarget : null);
+  const hasVoiceTarget = useVoiceStore((s) => s.voiceTarget !== null);
   const isInVoice = !!livekitUrl && !!livekitToken;
 
   // Mobile apps: the native SDK handles the voice connection — don't connect the JS SDK.
@@ -301,7 +303,9 @@ function VoiceProvider({ children }: VoiceProviderProps) {
         voice.markVoiceReconnecting();
         useP2PCallStore.setState({ mediaStatus: "reconnecting" });
         // A full SFU disconnect retires the old publications. Never start a
-        // new screen capture without another explicit source selection.
+        // new screen capture without another explicit source selection. The desktop helper has a
+        // connection of its own, but its sound goes through this one: it ends too.
+        voice.stopNativeCapture();
         useVoiceStore.setState({
           voiceTarget: { ...callTarget }, // a new attempt even if the SFU issues an identical grant
           livekitToken: null, livekitUrl: null, isStreaming: false,
@@ -551,7 +555,7 @@ function VoiceProvider({ children }: VoiceProviderProps) {
           {isInVoice && <NativeRoomCamera />}
         </>
       )}
-      {isInVoice && !callTarget && isCapacitor() && <PhoneScreenShareSync />}
+      {hasVoiceTarget && isCapacitor() && <PhoneScreenShareSync />}
       {children}
     </LiveKitRoom>
   );

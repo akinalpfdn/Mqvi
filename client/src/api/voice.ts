@@ -195,10 +195,47 @@ export async function getVoiceStates(serverId: string) {
   return voiceRequest((signal) => apiClient<VoiceState[]>(`/servers/${serverId}/voice/states`, { signal }));
 }
 
+type CallTokenResponse = { url: string; token: string; e2ee_enabled: boolean };
+
 /** DM rooms are authorized per app and never carry a channel passphrase. */
 export function getCallToken(callId: string, instanceId: string, signal: AbortSignal) {
-  return apiClient<{ url: string; token: string; e2ee_enabled: boolean }>(
+  return apiClient<CallTokenResponse>(
     `/calls/${encodeURIComponent(callId)}/token?instance_id=${encodeURIComponent(instanceId)}`,
     { signal, callAdmission: true }
   );
+}
+
+/** The share's own connection to a call's room. 409: the call's own connection is not up yet. */
+export function getCallScreenShareToken(callId: string, instanceId: string) {
+  return voiceRequest((signal) => apiClient<CallTokenResponse>(
+    `/calls/${encodeURIComponent(callId)}/screen-token?instance_id=${encodeURIComponent(instanceId)}`,
+    { signal, callAdmission: true }
+  ));
+}
+
+/** reportScreenShareFallback for a share in a DM or group call. */
+export async function reportCallScreenShareFallback(
+  callId: string,
+  engine: NativeEngine,
+  reason: ScreenShareFallbackReason,
+  detail?: string
+) {
+  return apiClient<void>(`/calls/${encodeURIComponent(callId)}/screen-share-fallback`, {
+    method: "POST",
+    body: { engine, reason, detail },
+  });
+}
+
+/** reportScreenShareStop for a share in a DM or group call. */
+export async function reportCallScreenShareStop(
+  callId: string,
+  engine: StopReportEngine,
+  reason: ScreenShareStopReason,
+  aliveMs: number,
+  detail?: string
+) {
+  return apiClient<void>(`/calls/${encodeURIComponent(callId)}/screen-share-stopped`, {
+    method: "POST",
+    body: { engine, reason, alive_ms: Math.max(0, Math.round(aliveMs)), detail },
+  });
 }

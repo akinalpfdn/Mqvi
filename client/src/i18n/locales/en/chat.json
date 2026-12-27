@@ -167,5 +167,6 @@
   "discardMessage": "Delete",
   "messageAttachmentsLost": "Not sent — the attachments could not be kept, add them again",
   "messageSent": "Sent",
-  "messageDelivered": "Delivered"
+  "messageDelivered": "Delivered",
+  "messageRead": "Read"
 }

@@ -52,9 +52,15 @@ final class NativeShareVideo {
         dropIfUnused(userId)
     }
 
+    /// A part of the page that shows through: a rectangle, or with a radius the round control in it.
+    struct Hole {
+        let rect: CGRect
+        let radius: CGFloat
+    }
+
     /// `clip` bounds the shares like the page's `overflow: hidden`; a share missing from `rects` is
     /// not drawn. `holes` are cut out (the page merges overlapping ones, which even-odd filling needs).
-    func layout(clip: CGRect?, rects: [String: CGRect], holes: [CGRect], cornerRadius: CGFloat) {
+    func layout(clip: CGRect?, rects: [String: CGRect], holes: [Hole], cornerRadius: CGFloat) {
         guard let clip, clip.width > 1, clip.height > 1 else {
             hide()
             return
@@ -62,7 +68,7 @@ final class NativeShareVideo {
         let origin = hostView?.frame.origin ?? .zero
         container.frame = clip.offsetBy(dx: origin.x, dy: origin.y)
         layoutTiles = rects.map { id, rect in
-            CallPicture(id: id, share: self === Self.shared, frame: rect, clip: clip, holes: holes)
+            CallPicture(id: id, share: self === Self.shared, frame: rect, clip: clip, holes: holes.map(\.rect))
         }
 
         if holes.isEmpty {
@@ -70,7 +76,8 @@ final class NativeShareVideo {
         } else {
             let path = UIBezierPath(rect: container.bounds)
             for hole in holes {
-                path.append(UIBezierPath(rect: hole.offsetBy(dx: -clip.minX, dy: -clip.minY)))
+                let rect = hole.rect.offsetBy(dx: -clip.minX, dy: -clip.minY)
+                path.append(hole.radius > 0 ? UIBezierPath(roundedRect: rect, cornerRadius: hole.radius) : UIBezierPath(rect: rect))
             }
             let mask = CAShapeLayer()
             mask.path = path.cgPath

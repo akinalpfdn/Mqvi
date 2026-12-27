@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { useAuthStore } from "../../stores/authStore";
 import { useDMStore } from "../../stores/dmStore";
 import { searchCachedDMMessages } from "../../crypto/keyStorage";
-import { mentionsToText } from "../../utils/mentions";
+import { plainText } from "../../utils/messageText";
 import MessageSearch from "../chat/MessageSearch";
 
 function heldMessages(id: string) {
@@ -32,7 +32,7 @@ function DMSearchPanel(props: DMSearchPanelProps) {
   return <MessageSearch key={scope} {...props} initialQuery={scope === initialScope ? props.initialQuery : ""}
     encrypted={owner ? encrypted : undefined} searchRemote={searchRemote} searchLocal={searchCachedDMMessages}
     heldMessages={heldMessages} onSelect={select}
-    formatContent={(text) => mentionsToText(text, peer ? [peer] : [], [])} />;
+    formatContent={(text) => plainText(text, peer ? [peer] : [], [])} />;
 }
 
 export default DMSearchPanel;

@@ -1,12 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "../../i18n";
 import AudioDevicePopup from "./AudioDevicePopup";
 import MoreControl from "../voice/controls/MoreControl";
 import { useAudioDeviceStore } from "../../stores/audioDeviceStore";
 import { startNativeAudioRoutes, useNativeAudioRouteStore } from "../../stores/nativeAudioRouteStore";
 import type { NativeAudioRoute } from "../../utils/nativePlugins";
-import { handleBack } from "../../utils/backStack";
 import { coverings } from "../../hooks/useNativeOverlayLayout";
 import styles from "../../styles/globals.css?raw";
 
@@ -104,18 +103,15 @@ describe("AudioDevicePopup in the mobile apps", () => {
     expect(screen.getByRole("button", { name: "Buds", pressed: false })).toBeInTheDocument();
   });
 
-  it.each([true, false])("shows routes directly on the phone and goes back to the menu (DM %s)", (nativeCall) => {
+  // The call bar's own wheel picks the output on phones (AudioRouteControl).
+  it.each([true, false])("leaves the output out of the phone's more menu (DM %s)", (nativeCall) => {
     native.voice = true;
     useNativeAudioRouteStore.setState({ route: active });
-    render(<MoreControl variant="room" nativeCall={nativeCall} />);
+    render(<MoreControl variant="room" nativeCall={nativeCall} onToggleScreenShare={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "More options" }));
     expect(!!screen.queryByText("Microphone options")).toBe(!nativeCall);
-    fireEvent.click(screen.getByRole("button", { name: "Audio device" }));
-    expect(screen.getByRole("group", { name: "Audio device" })).toHaveClass("inline");
-    expect(screen.getByText("Buds")).toBeInTheDocument();
-    act(() => { handleBack(); });
-    expect(screen.getByRole("button", { name: "Audio device" })).toBeInTheDocument();
-    expect(screen.queryByText("Buds")).toBeNull();
+    expect(screen.getByRole("button", { name: "Share Screen" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Audio device" })).toBeNull();
   });
 
   it("still lists devices on the web and the desktop app", () => {

@@ -1,6 +1,6 @@
 /** The part of the server the message sync depends on: its routes, its events and its change logs. */
 import type {
-  APIResponse, CategoryWithChannels, ChangePosition, DMChannelWithUser, DMMessage, Message, PinnedMessage,
+  APIResponse, CategoryWithChannels, ChangePosition, DMChannelWithUser, DMMessage, DMPeerMark, Message, PinnedMessage,
   ServerListItem, User,
 } from "../../types";
 import { MessageLog } from "../messageLog";
@@ -31,8 +31,12 @@ const user = (id: string): User => ({
 const ok = (data?: unknown): Answer => ({ status: 200, body: { success: true, data } });
 const refused = (status: number): Answer => ({ status, body: { success: false, error: String(status) } });
 
-/** A message's id names its conversation. */
+/** A message's id names its conversation, and its place among all messages. */
 export const conversationOf = (messageId: string) => messageId.slice(0, messageId.lastIndexOf("#"));
+const placeOf = (messageId: string) => Number(messageId.slice(messageId.lastIndexOf("#") + 1));
+
+type Tick = "delivered" | "read";
+const TICK_OPS = { delivered: "dm_delivered", read: "dm_read_receipt" };
 
 export class ModelServer {
   readonly connections = new Set<Connection>();
@@ -47,6 +51,8 @@ export class ModelServer {
   private readonly sent = new Map<string, string[]>();
   private readonly removed = new Set<string>();
   private count = 0;
+  /** `${tick}|${dm}|${userId}` → how far that user has received or read the DM. */
+  private readonly marks = new Map<string, DMPeerMark>();
 
   log(kind: Kind): MessageLog<Message> | MessageLog<DMMessage> {
     return kind === "channel" ? this.channels : this.dms;
@@ -157,6 +163,46 @@ export class ModelServer {
     });
   }
 
+  /** Up to a message, or to the newest one; an older report moves nothing. */
+  reach(tick: Tick, dm: string, userId: string, messageId = this.dms.ids(dm).at(-1)) {
+    const message = this.dms.all(dm).find((m) => m.id === messageId);
+    const key = [tick, dm, userId].join("|");
+    const held = this.marks.get(key);
+    if (!message || (held && placeOf(held.message_id) >= placeOf(message.id))) return;
+    const mark = { message_id: message.id, created_at: message.created_at };
+    this.marks.set(key, mark);
+    const event = { op: TICK_OPS[tick], d: { dm_channel_id: dm, ...mark } };
+    for (const connection of this.connections) {
+      if (connection.userId === this.peerOf(dm, userId)) connection.receive(event);
+    }
+  }
+
+  private peerOf(dm: string, userId: string) {
+    return must(membersOf(dm).find((member) => member !== userId), dm);
+  }
+
+  /** The author's own ticks, as a page and the change feed carry them. */
+  ticks(message: DMMessage): Record<Tick, boolean> {
+    const reached = (tick: Tick) => {
+      const dm = message.dm_channel_id;
+      const mark = this.marks.get([tick, dm, this.peerOf(dm, message.user_id)].join("|"));
+      return !!mark && placeOf(message.id) <= placeOf(mark.message_id);
+    };
+    return { delivered: reached("delivered"), read: reached("read") };
+  }
+
+  /** The newest message still there that the other member's mark covers. */
+  private listed(tick: Tick, dm: string, me: string): DMPeerMark | undefined {
+    const mark = this.marks.get([tick, dm, this.peerOf(dm, me)].join("|"));
+    const covered = mark && this.dms.all(dm).filter((m) => placeOf(m.id) <= placeOf(mark.message_id)).at(-1);
+    return covered && { message_id: covered.id, created_at: covered.created_at };
+  }
+
+  private withTicks<T extends { messages?: DMMessage[]; created?: DMMessage[]; edited?: DMMessage[] }>(answer: T, me: string): T {
+    const own = (rows?: DMMessage[]) => rows?.map((m) => (m.user_id === me ? { ...m, ...this.ticks(m) } : m));
+    return { ...answer, messages: own(answer.messages), created: own(answer.created), edited: own(answer.edited) };
+  }
+
   private pinRow(messageId: string, userId: string): PinnedMessage {
     const id = conversationOf(messageId);
     return {
@@ -203,7 +249,12 @@ export class ModelServer {
     const me = claims.user_id;
     if (route === "/users/me") return ok(user(me));
     if (route === "/dms") return ok(this.inbox(me));
-    if (route === "/dms/delivered" || /\/(read|delivered)$/.test(route)) return ok({ unread_count: 0 });
+    if (route === "/dms/delivered") return ok();
+    const report = /^\/dms\/channels\/([^/]+)\/(read|delivered)$/.exec(route);
+    if (report) {
+      this.reach(report[2] as Tick, decodeURIComponent(report[1]), me, body.message_id ?? body.last_read_message_id);
+      return ok({ unread_count: 0 });
+    }
     if (route === `/servers/${SERVER_ID}/channels`) return ok(this.tree());
 
     const [, first, ...rest] = route.split("/").map(decodeURIComponent);
@@ -242,7 +293,8 @@ export class ModelServer {
     if (!(kind === "channel" ? CHANNELS : DMS.filter((dm) => membersOf(dm).includes(me))).includes(first)) return undefined;
     const log = this.log(kind);
     if (second === "changes") {
-      return ok(log.changes(first, Number(query.get("after"))));
+      const after = Number(query.get("after"));
+      return ok(kind === "dm" ? this.withTicks(this.dms.changes(first, after), me) : log.changes(first, after));
     }
     if (second === "pins") {
       return ok((this.channelPins.get(first) ?? []).map((pin) => ({ ...pin, message: this.pinRow(pin.message_id, pin.pinned_by).message })));
@@ -257,7 +309,8 @@ export class ModelServer {
       // Deleted since: its nonce went with it.
       return ok(message ? { ...message, ...log.createPosition(first, message.id) } : this.send(kind, first, me, body.content, body.client_nonce));
     }
-    return ok(log.page(first, query.get("before") ?? undefined, Number(query.get("limit") ?? 50)));
+    const page = [first, query.get("before") ?? undefined, Number(query.get("limit") ?? 50)] as const;
+    return ok(kind === "dm" ? this.withTicks(this.dms.page(...page), me) : log.page(...page));
   }
 
   private pinRoute(kind: Kind, messageId: string, method: string, me: string): Answer {
@@ -282,6 +335,7 @@ export class ModelServer {
         id, other_user: user(must(membersOf(id).find((member) => member !== me), id)), e2ee_enabled: false, status: "accepted",
         initiated_by: null, created_at: "2026-01-01T00:00:00Z", last_message_at: latest?.created_at ?? null,
         is_pinned: false, is_muted: false, unread_count: 0,
+        peer_delivered: this.listed("delivered", id, me), peer_read: this.listed("read", id, me),
         ...(latest ? {
           last_message: { id: latest.id, user_id: latest.user_id, edited_at: latest.edited_at, kind: "text", content: latest.content ?? "" },
         } : {}),

@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { memoryBackend } from "../test/memoryCacheBackend";
-import type { DMMessage, Message, User } from "../types";
+import type { DMChannelWithUser, DMMessage, Message, User } from "../types";
 
 const platform = vi.hoisted(() => ({ native: true }));
 vi.mock("../utils/constants", async (importOriginal) => ({
@@ -251,6 +251,17 @@ describe("unsent messages", () => {
     await wipeConversationCache(store.backend);
 
     expect(store.outbox.size).toBe(0);
+  });
+});
+
+describe("shell", () => {
+  it("should keep how far the other side got in the listed DMs, without waiting for another change", async () => {
+    const mark = { message_id: "m", created_at: "2026-12-27T10:00:00Z" };
+    useDMStore.setState({ channels: [{ id: "d1" }] as DMChannelWithUser[] });
+    await flushConversationCache();
+    useDMStore.setState({ deliveredMarks: { d1: mark, gone: mark }, readMarks: { d1: mark } });
+    await flushConversationCache();
+    expect([...store.shells.values()][0].dmPeerMarks).toEqual({ delivered: { d1: mark }, read: { d1: mark } });
   });
 });
 

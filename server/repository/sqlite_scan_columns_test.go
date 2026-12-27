@@ -33,13 +33,13 @@ func TestScanUser_EveryColumnLandsInItsOwnField(t *testing.T) {
 	_, err := db.ExecContext(ctx, `
 		INSERT INTO users (
 			id, username, display_name, avatar_url, wallpaper_url, password_hash, status, pref_status,
-			custom_status, email, language, dm_privacy, is_platform_admin, is_platform_banned,
+			custom_status, email, language, dm_privacy, read_receipts, is_platform_admin, is_platform_banned,
 			has_seen_download_prompt, has_seen_welcome, platform_ban_reason, platform_banned_by,
 			platform_banned_at, deleted_at, deleted_by_admin, is_hard_deleted, token_version,
 			feedback_last_seen_at, reports_last_seen_at, created_at
 		) VALUES (
 			'id-1', 'username-1', 'display-1', 'avatar-1', 'wallpaper-1', 'hash-1', 'idle', 'dnd',
-			'custom-1', 'email-1', 'lang-1', 'privacy-1', 1, 1,
+			'custom-1', 'email-1', 'lang-1', 'privacy-1', 0, 1, 1,
 			1, 1, 'reason-1', 'bannedby-1',
 			?, ?, 1, 1, 7,
 			?, ?, ?
@@ -83,6 +83,9 @@ func TestScanUser_EveryColumnLandsInItsOwnField(t *testing.T) {
 		}
 	}
 
+	if user.ReadReceipts {
+		t.Error("ReadReceipts = true, want false")
+	}
 	if user.TokenVersion != 7 {
 		t.Errorf("TokenVersion = %d, want 7", user.TokenVersion)
 	}

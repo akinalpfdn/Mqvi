@@ -68,6 +68,8 @@
   --default-wallpaper:url('../assets/aksam-koyu.svg') var(--wallpaper-fit) no-repeat;
   --glass-picker:rgba(17,17,18,0.86);
   --on-media:#fff;
+  /* The read tick: one blue in every theme, readable on an own bubble tinted with any primary (themes.test.ts). */
+  --tick-read:#75c6ff;
   --viewer-bg:rgba(0,0,0,0.85);
   --viewer-header:rgba(0,0,0,0.55);
 }
@@ -96,6 +98,7 @@
   --input-bg:color-mix(in srgb,var(--t0) 5%,transparent);
   --input-border:var(--b2);
   --purple:#7241A4;
+  --tick-read:#0a5fc0;
   --yellow-s:color-mix(in srgb,var(--yellow) 12%,transparent);
 }
 
@@ -917,6 +920,8 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .msg-delivery { display:inline-flex;vertical-align:-0.15em;width:1em;height:1em;margin-left:6px;font-size:13px;color:var(--t3); }
 .msg-delivery svg { width:100%;height:100%; }
 .msg-delivery.delivered { width:1.25em; }
+.msg-delivery.read { color:var(--tick-read); }
+@media (prefers-reduced-motion:no-preference) { .msg-delivery { transition:color .35s ease-out; } }
 .msg-pending-failed { display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;margin-top:4px;font-size:13px; }
 .msg-pending-failed-text { color:var(--red); }
 .msg-pending-action { font-size:13px;font-weight:500;padding:2px 0;border:none;background:transparent;color:var(--primary);cursor:pointer; }
@@ -2004,6 +2009,9 @@ dialog.desktop-update {
 /* Theme picker (AppearanceSettings) */
 .theme-section-desc { font-size:13px;color:var(--t2);margin-bottom:20px;line-height:1.5; }
 .settings-toggle-row { display:flex;align-items:center;justify-content:space-between;padding:10px 0;font-size:14px;color:var(--t0); }
+/* A switch among form fields: under their labels and no wider than their inputs. */
+.settings-field-toggle { max-width:400px;padding:4px 0; }
+.settings-field-toggle .settings-label { margin:0; }
 .wallpaper-settings { margin-top:24px; }
 .wallpaper-row { display:grid;gap:10px;max-width:480px;margin:8px 0; }
 .wallpaper-preview { position:relative;overflow:hidden;height:136px;border-radius:var(--panel-radius);border:1px solid var(--panel-border);background:var(--bg-0); }
@@ -2924,7 +2932,7 @@ dialog.desktop-update {
 .camera-picker { position:relative; }
 /* The focus frame fills the room. Anchor the selector to the visible feed. */
 .camera-surface { display:contents;border-radius:inherit; }
-.voice-camera-focus > .voice-participant .camera-surface:has(.camera-options) {
+.voice-camera-focus > .voice-participant .camera-surface:has(.camera-options,.camera-flip) {
   display:block;position:relative;max-width:100%;
 }
 .voice-camera-frame .camera-options {
@@ -2935,6 +2943,29 @@ dialog.desktop-update {
 .voice-camera-frame:hover .camera-options, .voice-camera-frame .camera-options:focus-within {
   opacity:1;pointer-events:auto;
 }
+/* The app cuts a round hole for it in the native video (useNativeOverlayLayout), so its edge must be solid
+   and its box must not change size. The left corner: the mute sign has the right one. */
+.camera-flip {
+  position:absolute;left:8px;bottom:8px;z-index:1;width:36px;height:36px;padding:0;
+  display:grid;place-items:center;border:none;border-radius:50%;background:var(--bg-4);color:var(--t0);cursor:pointer;
+}
+.camera-flip::before { content:"";position:absolute;inset:-4px; }
+/* 30% smaller on the small video; the tap area stays 44px. */
+.voice-room-grid[data-private] > [data-preview] .camera-flip { width:25px;height:25px; }
+.voice-room-grid[data-private] > [data-preview] .camera-flip::before { inset:-9.5px; }
+.voice-room-grid[data-private] > [data-preview] .camera-flip svg { width:14px;height:14px; }
+.camera-flip:focus-visible { outline:2px solid var(--primary);outline-offset:-2px; }
+.camera-flip:disabled svg { opacity:.5; }
+.camera-flip[data-back] svg { rotate:180deg; }
+.share-camera-stage[data-split] .voice-participant:has(.camera-flip) .voice-participant-caption { left:52px;max-width:calc(100% - 116px); }
+/* A crowded wide room can shrink a video below the button. */
+@container (max-height:110px) { .camera-flip { display:none; } }
+@media (prefers-reduced-motion:no-preference) {
+  .camera-flip { animation:camera-flip-in .2s ease-out; }
+  .camera-flip svg { transition:rotate .45s cubic-bezier(.3,1.4,.5,1),scale .15s,opacity .15s; }
+  .camera-flip:active svg { scale:.86; }
+}
+@keyframes camera-flip-in { from { opacity:0; } }
 .camera-picker:focus-within { outline:2px solid var(--primary); }
 .camera-picker select { position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer; }
 .voice-room-grid:not(.crowded):has(.call-camera) { align-content:safe center;align-items:center; }
@@ -3044,7 +3075,7 @@ dialog.desktop-update {
   .media-drag-preview canvas + .media-drag-label { animation:media-label-in .1s .12s backwards; }
 }
 @keyframes media-label-in { from { opacity:0; } }
-[data-media-source] :is(.camera-options,.voice-participant-overlay,.screen-share-panel-overlay) { visibility:hidden; }
+[data-media-source] :is(.camera-options,.camera-flip,.voice-participant-overlay,.screen-share-panel-overlay) { visibility:hidden; }
 [data-media-source]::after {
   content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
   background:color-mix(in srgb,var(--bg-1) 60%,transparent);

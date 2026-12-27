@@ -76,7 +76,7 @@ describe("useGameDetection sharing sharp", () => {
 
   it("should fall back to the browser and report it when the HDR engine cannot start", async () => {
     installElectron(true);
-    const failure = { ok: false, engine: "sharp_hdr", reason: "helper_failed", serverId: "s", channelId: "c" } as const;
+    const failure = { ok: false, engine: "sharp_hdr", reason: "helper_failed", place: { serverId: "s", channelId: "c" } } as const;
     startNativeCapture.mockResolvedValue(failure);
     const browserShare = await share();
 

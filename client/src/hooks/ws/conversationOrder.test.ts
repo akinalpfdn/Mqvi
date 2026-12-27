@@ -84,6 +84,19 @@ describe("dispatchInConversationOrder", () => {
     expect(storedIds()).toEqual(["m1", "m2"]);
   });
 
+  it.each(["dm_delivered", "dm_read_receipt"])("should handle %s after the messages before it", async (op) => {
+    const ran: string[] = [];
+    let finish = () => {};
+    const first = dispatchInConversationOrder({ op: "dm_message_create", d: { dm_channel_id: "d" } } as WSMessage,
+      () => new Promise<void>((resolve) => { finish = () => { ran.push("message"); resolve(); }; }));
+    const second = dispatchInConversationOrder({ op, d: { dm_channel_id: "d" } } as WSMessage, async () => { ran.push(op); });
+    await flush();
+    finish();
+    await Promise.all([first, second]);
+
+    expect(ran).toEqual(["message", op]);
+  });
+
   it("should not hold an unrelated event behind a decrypting message", async () => {
     const other = vi.fn(async () => {});
     const decrypting = dispatchInConversationOrder(encryptedCreate("m1"), route);

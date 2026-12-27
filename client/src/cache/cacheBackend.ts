@@ -14,6 +14,7 @@ import type {
   MessageReference,
   DMChannelWithUser,
   DMMessage,
+  DMPeerMark,
   Message,
   ServerListItem,
   User,
@@ -50,6 +51,8 @@ export type CachedShell = {
   /** channel → server, which the per-server unread totals are summed by. */
   channelServerMap: Record<string, string>;
   dmUnreadCounts: Record<string, number>;
+  /** How far the other side of each DM has received and read it. Absent in an older shell. */
+  dmPeerMarks?: { delivered: Record<string, DMPeerMark>; read: Record<string, DMPeerMark> };
   /** Open conversation tabs and the split layout; only channel and DM tabs are kept. */
   ui: CachedLayout;
 };

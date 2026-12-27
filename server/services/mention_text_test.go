@@ -59,6 +59,19 @@ func TestNotifyDM_ShouldNameTheTwoPeopleInsteadOfTheirIDs(t *testing.T) {
 	}
 }
 
+func TestNotifyDM_ShouldNotShowAGifsAddress(t *testing.T) {
+	s, fcm, _ := opsPushService(testPushConfig(0))
+
+	s.NotifyDM("rcv", "Alice", "https://static.klipy.com/ii/abc/cat.gif", false, "c1", "alice", "m1")
+
+	<-fcm.sent
+	fcm.mu.Lock()
+	defer fcm.mu.Unlock()
+	if fcm.body != "GIF" {
+		t.Fatalf("body %q, want GIF", fcm.body)
+	}
+}
+
 type userLookups struct {
 	repository.UserRepository
 	lookups int
@@ -165,5 +178,21 @@ func TestReportListShouldNotShowHalfAMention(t *testing.T) {
 				t.Fatalf("shown %q (%v), want %q", *list[0].MessageExcerpt, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestPlainText_ShouldNameAGifInsteadOfItsAddress(t *testing.T) {
+	nobody := func(string) string { return "" }
+	const gif = "https://static.klipy.com/ii/abc/00/12/cat.gif"
+	for text, want := range map[string]string{
+		gif:                           "GIF",
+		"  " + gif + "\n":             "GIF",
+		"look " + gif:                 "look " + gif,
+		"https://example.com/cat.gif": "https://example.com/cat.gif",
+		"hi <@a1>":                    "hi @unknown-user",
+	} {
+		if got := plainText(text, nobody, nobody); got != want {
+			t.Errorf("%q reads %q, want %q", text, got, want)
+		}
 	}
 }

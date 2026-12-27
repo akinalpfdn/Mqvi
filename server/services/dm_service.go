@@ -27,7 +27,8 @@ type DMService interface {
 
 	// MarkRead advances the user's read watermark and tells their OTHER devices, so a
 	// conversation read on one of them stops showing unread — and stops showing a
-	// notification — on the rest. Returns the unread count left after the write.
+	// notification — on the rest. The other participant gets a read receipt when both sides share
+	// their reads. Returns the unread count left after the write.
 	MarkRead(ctx context.Context, userID, channelID, messageID string) (int, error)
 	// MarkDelivered records that the user's app has received the conversation up to messageID
 	// and, when that moved anything, tells the other participant — the double tick.

@@ -10,11 +10,19 @@ import { liveMessages } from "./liveMessages";
 export type SyncedMessage = Message | DMMessage;
 export type Rows<T> = (rows: T[]) => T[];
 
-const isDelivered = (m: SyncedMessage) => "delivered" in m && m.delivered === true;
+/** The double and the blue tick of an own DM. */
+const TICKS = ["delivered", "read"] as const;
+type Ticks = Partial<Record<(typeof TICKS)[number], boolean>>;
 
-/** The edit event goes to both participants and says nothing about the double tick. */
-const keepTick = <T extends SyncedMessage>(held: T, next: T): T =>
-  isDelivered(held) && !("delivered" in next && next.delivered !== undefined) ? { ...next, delivered: true } : next;
+/** `next` with the ticks the held copy has and `lost` says it is missing. */
+function withTicks<T extends SyncedMessage>(held: T, next: T, lost: (tick: boolean | undefined) => boolean): T {
+  const kept: Ticks = {};
+  for (const tick of TICKS) if ((held as Ticks)[tick] && lost((next as Ticks)[tick])) kept[tick] = true;
+  return Object.keys(kept).length > 0 ? { ...next, ...kept } : next;
+}
+
+/** The edit event goes to both participants and says nothing about the ticks. */
+const keepTicks = <T extends SyncedMessage>(held: T, next: T): T => withTicks(held, next, (tick) => tick === undefined);
 
 function replaceRow<T extends SyncedMessage>(rows: T[], index: number, next: T): T[] {
   if (rows[index] === next) return rows;
@@ -30,7 +38,7 @@ export function fuller<T extends SyncedMessage>(message: T): Rows<T> {
     if (index < 0) return rows;
     const copy = fullerCopy(rows[index], message);
     if (!copy) return rows;
-    return replaceRow(rows, index, isDelivered(rows[index]) ? { ...copy, delivered: true } : copy);
+    return replaceRow(rows, index, withTicks(rows[index], copy, (tick) => !tick));
   };
 }
 
@@ -58,7 +66,7 @@ export function edited<T extends SyncedMessage>(message: T): Rows<T> {
   return (rows) => {
     const index = rows.findIndex((m) => m.id === message.id);
     if (index < 0) return rows;
-    return replaceRow(rows, index, keepTick(rows[index], keepClientNonce(rows[index], message)));
+    return replaceRow(rows, index, keepTicks(rows[index], keepClientNonce(rows[index], message)));
   };
 }
 
@@ -68,7 +76,7 @@ export function refreshed<T extends SyncedMessage>(page: T[]): Rows<T> {
     const copies = new Map(keepReadText(rows, page).map((m) => [m.id, m]));
     return rows.map((held) => {
       const copy = copies.get(held.id);
-      return copy ? keepTick(held, keepClientNonce(held, copy)) : held;
+      return copy ? keepTicks(held, keepClientNonce(held, copy)) : held;
     });
   };
 }

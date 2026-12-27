@@ -2,13 +2,15 @@
  * On iOS voice runs in the native room and the page's LiveKit room never connects, so listing that
  * room showed one nameless icon. There the grid lists the server's voice states instead.
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { ResizeObserverStub } from "../../test/resizeObserverStub";
 
-const { nativeVoice, roomParticipants, cameras } = vi.hoisted(() => ({
+const { nativeVoice, roomParticipants, cameras, shares } = vi.hoisted(() => ({
   nativeVoice: { current: true },
   cameras: { current: [] as { participant: { identity: string }; publication: { isMuted: boolean } }[] },
+  /** Who publishes a screen share: LiveKit identities, as the room has them. */
+  shares: { current: ["peer"] },
   roomParticipants: { current: [] as { identity: string; name?: string; isLocal?: boolean }[] },
 }));
 
@@ -16,12 +18,17 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock("@livekit/components-react", () => ({
   useParticipants: () => roomParticipants.current,
   useIsSpeaking: () => false,
-  useTracks: () => cameras.current,
+  useTracks: ([first]: (string | { source: string })[]) =>
+    (typeof first === "string" ? first : first.source) === "camera" ? cameras.current : shares.current.map(shareOf),
   VideoTrack: ({ className, manageSubscription }: { className: string; manageSubscription: boolean }) =>
     <video className={className} data-managed={manageSubscription} />,
-  useParticipantTracks: (_sources: unknown, id: string) => id === "peer"
-    ? [{ source: "screen_share", publication: { isMuted: false } }] : [],
+  // One identity's own tracks, as the real hook gives them: never those of its "_ss" connection.
+  useParticipantTracks: (sources: string[], id: string) =>
+    sources.includes("screen_share") ? shares.current.filter((identity) => identity === id).map(shareOf) : [],
 }));
+function shareOf(identity: string) {
+  return { source: "screen_share", participant: { identity }, publication: { isMuted: false } };
+}
 vi.mock("../../utils/nativePlugins", () => ({ usesNativeVoice: () => nativeVoice.current }));
 vi.mock("../../stores/p2pCallStore", async () => {
   const { create } = await import("zustand");
@@ -79,6 +86,7 @@ function tileOf(name: string): HTMLElement {
 beforeEach(() => {
   nativeVoice.current = true;
   cameras.current = [];
+  shares.current = ["peer"];
   useRoomCameraStore.setState({ hidden: new Set(), native: null });
   // What the unconnected JS room reports on iOS: the lone local participant, with no name.
   roomParticipants.current = [{ identity: "" }];
@@ -97,6 +105,21 @@ const privateCall: P2PCall = {
   caller_id: "peer", caller_username: "peer", caller_display_name: "Peer", caller_avatar: null,
   receiver_id: "me", receiver_username: "me", receiver_display_name: "Me", receiver_avatar: null,
 };
+
+// A phone and the desktop helper share from a connection of their own, "{id}_ss". The call showed only
+// what the person's own connection published, so nobody could open a phone's share from the web.
+it.each(["peer", "peer_ss"])("offers to watch a share in a call, whichever connection sends it (%s)", (identity) => {
+  nativeVoice.current = false;
+  shares.current = [identity];
+  roomParticipants.current = [{ identity: "peer" }, { identity: "me", isLocal: true }, { identity: "peer_ss" }];
+  render(<DirectCallContext.Provider value={{ ...privateCall, layout: "one-to-one" }}>
+    <VoiceParticipantGrid />
+  </DirectCallContext.Provider>);
+
+  const watch = screen.getAllByRole("button", { name: "watchScreenShare" });
+  expect(watch).toHaveLength(1);
+  expect(screen.getByRole("group", { name: "Peer" })).toContainElement(watch[0]);
+});
 
 it("reports a persistent remote mute mismatch, ignoring local and brief overlaps", () => {
   vi.useFakeTimers();
@@ -683,4 +706,83 @@ it("keeps both group names after the original caller leaves, even with two camer
   expect(tileOf("Third")).toBeTruthy();
   expect(tileOf("Me")).toBeTruthy();
   expect(screen.queryByText("Peer")).toBeNull();
+});
+
+describe("the camera flip on the user's own video", () => {
+  const select = vi.fn();
+  const controls = { on: true, busy: false, deviceId: "front", devices: [], toggle: vi.fn(), select };
+  const native = {
+    generation: 1, localId: "me", front: true, allowed: true, cameras: ["me", "peer"], muted: [], reconnecting: false,
+  };
+  const flip = () => screen.queryByRole("button", { name: "switchCamera" });
+
+  beforeEach(() => {
+    select.mockReset();
+    useRoomCameraStore.setState({ native, controls });
+  });
+  afterEach(() => {
+    act(() => useRoomCameraStore.setState({ native: null, controls: null }));
+  });
+
+  function renderCall() {
+    return render(<DirectCallContext.Provider value={{ ...privateCall, layout: "one-to-one" }}>
+      <VoiceParticipantGrid />
+    </DirectCallContext.Provider>);
+  }
+
+  it("should stand beside the user's own video only, small or large", () => {
+    renderCall();
+    expect(screen.getAllByRole("button", { name: "switchCamera" })).toHaveLength(1);
+    const self = screen.getByRole("group", { name: "Me" });
+    expect(self).toContainElement(flip());
+    expect(flip()?.closest(".voice-camera-button")).toBeNull();
+
+    fireEvent.click(within(self).getByRole("button", { name: "swapCameras" }));
+    expect(screen.getByRole("group", { name: "Peer" })).toHaveAttribute("data-preview");
+    expect(screen.getByRole("group", { name: "Me" })).toContainElement(flip());
+  });
+
+  it("should turn to the other camera, without swapping or moving the video", () => {
+    const { container } = renderCall();
+    const button = flip()!;
+    fireEvent.pointerDown(button, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(button, { clientX: 60, clientY: 60 });
+    fireEvent.pointerUp(button);
+    fireEvent.click(button);
+
+    expect(select).toHaveBeenCalledExactlyOnceWith("back");
+    expect(screen.getByRole("group", { name: "Me" })).toHaveAttribute("data-preview");
+    expect(container.querySelector<HTMLElement>("[data-private]")?.style.getPropertyValue("--pip-x")).toBe("");
+
+    act(() => useRoomCameraStore.setState({ controls: { ...controls, deviceId: "back" } }));
+    fireEvent.click(button);
+    expect(select).toHaveBeenLastCalledWith("front");
+  });
+
+  it("should wait while the camera is turning, and go with it", () => {
+    renderCall();
+    act(() => useRoomCameraStore.setState({ controls: { ...controls, busy: true } }));
+    expect(flip()).toBeDisabled();
+    act(() => useRoomCameraStore.setState({ native: { ...native, cameras: ["peer"] }, controls: { ...controls, on: false } }));
+    expect(flip()).toBeNull();
+  });
+
+  it("should leave the strip under a share, where a finger is bigger than the video", () => {
+    useVoiceStore.setState({
+      voiceStates: { ch: [state("me", "Me"), state("peer", "Peer")] }, watchingScreenShares: {},
+    });
+    render(<VoiceParticipantGrid />);
+    expect(flip()).not.toBeNull();
+    act(() => useVoiceStore.setState({ watchingScreenShares: { peer: true } }));
+    expect(flip()).toBeNull();
+  });
+
+  it("should not be offered in a browser, which lists lenses instead", () => {
+    nativeVoice.current = false;
+    useRoomCameraStore.setState({ native: null });
+    roomParticipants.current = [{ identity: "peer" }, { identity: "me", isLocal: true }];
+    cameras.current = roomParticipants.current.map((participant) => ({ participant, publication: { isMuted: false } }));
+    renderCall();
+    expect(flip()).toBeNull();
+  });
 });

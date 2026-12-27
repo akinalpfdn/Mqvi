@@ -16,7 +16,6 @@ import (
 	"github.com/akinalp/mqvi/pkg/ctxkeys"
 
 	"github.com/livekit/protocol/auth"
-	"github.com/livekit/protocol/livekit"
 )
 
 func (s *voiceService) GenerateToken(ctx context.Context, userID, username, displayName, channelID string) (*models.VoiceTokenResponse, error) {
@@ -311,24 +310,28 @@ func (s *voiceService) logScreenShareRefusal(level models.LogLevel, userID, chan
 // closing the window or game they were sharing. That is recorded at Info, so Warn holds only what
 // is worth reading — see models.ScreenShareShortLivedMs.
 func (s *voiceService) RecordScreenShareStop(userID, channelID, engine, reason, detail string, aliveMs int64) {
-	if s.appLogger == nil {
-		return
+	if s.appLogger != nil {
+		logShareStop(s.appLogger, userID, "channel_id", channelID, engine, reason, detail, aliveMs)
 	}
+}
+
+// logShareStop writes the row for a share in a channel or a call; placeKey names which.
+func logShareStop(logger P2PAppLogger, userID, placeKey, placeID, engine, reason, detail string, aliveMs int64) {
 	metadata := map[string]string{
-		"reason":     reason,
-		"engine":     engine,
-		"channel_id": channelID,
-		"alive_ms":   strconv.FormatInt(aliveMs, 10),
+		"reason":   reason,
+		"engine":   engine,
+		placeKey:   placeID,
+		"alive_ms": strconv.FormatInt(aliveMs, 10),
 	}
 	if detail != "" {
 		metadata["detail"] = detail
 	}
 	if reason == "track_ended" && aliveMs >= models.ScreenShareShortLivedMs {
-		s.appLogger.Log(models.LogLevelInfo, models.LogCategoryScreenShare, &userID, nil,
+		logger.Log(models.LogLevelInfo, models.LogCategoryScreenShare, &userID, nil,
 			fmt.Sprintf("screen share ended with its source after %dms", aliveMs), metadata)
 		return
 	}
-	s.appLogger.Log(models.LogLevelWarn, models.LogCategoryScreenShare, &userID, nil,
+	logger.Log(models.LogLevelWarn, models.LogCategoryScreenShare, &userID, nil,
 		fmt.Sprintf("screen share stopped by itself: %s after %dms", reason, aliveMs), metadata)
 }
 
@@ -339,18 +342,18 @@ func (s *voiceService) RecordScreenShareStop(userID, channelID, engine, reason, 
 //
 // Warn, not Error: the user is still sharing. Something worked.
 func (s *voiceService) RecordScreenShareFallback(userID, channelID, engine, reason, detail string) {
-	extra := map[string]string{"fell_back_to": "sharp", "engine": engine}
-	if detail != "" {
-		extra["detail"] = detail
-	}
 	if s.appLogger != nil {
-		metadata := map[string]string{"reason": reason, "channel_id": channelID}
-		for k, v := range extra {
-			metadata[k] = v
-		}
-		s.appLogger.Log(models.LogLevelWarn, models.LogCategoryScreenShare, &userID,
-			nil, screenShareFallbackMessage(engine)+reason, metadata)
+		logShareFallback(s.appLogger, userID, "channel_id", channelID, engine, reason, detail)
 	}
+}
+
+// logShareFallback writes the row for a share in a channel or a call; placeKey names which.
+func logShareFallback(logger P2PAppLogger, userID, placeKey, placeID, engine, reason, detail string) {
+	metadata := map[string]string{"reason": reason, placeKey: placeID, "fell_back_to": "sharp", "engine": engine}
+	if detail != "" {
+		metadata["detail"] = detail
+	}
+	logger.Log(models.LogLevelWarn, models.LogCategoryScreenShare, &userID, nil, screenShareFallbackMessage(engine)+reason, metadata)
 }
 
 // screenShareFallbackMessage names what fell back, so the two engines read apart in the log. The
@@ -440,10 +443,6 @@ func (s *voiceService) GenerateScreenShareToken(ctx context.Context, userID, use
 		return nil, err
 	}
 
-	canPublish := true
-	canSubscribe := false   // screen share participant doesn't need to subscribe
-	canPublishData := false // no data channel needed
-
 	roomName, err := s.roomNameFor(ctx, channel.ServerID, channelID)
 	if err != nil {
 		s.logScreenShareRefusal(models.LogLevelError, userID, channelID, "room_name_unavailable", map[string]string{"server_id": channel.ServerID, "error": err.Error()})
@@ -452,37 +451,18 @@ func (s *voiceService) GenerateScreenShareToken(ctx context.Context, userID, use
 
 	s.awaitRemovals(ctx, userID, channelID) // of an earlier share, or of the user before they came back
 
-	at := auth.NewAccessToken(room.APIKey, room.APISecret)
-
-	grant := &auth.VideoGrant{
-		RoomJoin:       true,
-		Room:           roomName,
-		CanPublish:     &canPublish,
-		CanSubscribe:   &canSubscribe,
-		CanPublishData: &canPublishData,
-	}
-	// A screen-share identity publishes the screen and its audio, nothing else. Without this it could
-	// publish a microphone track — a second voice that skips Speak and server-mute on the main one.
-	grant.SetCanPublishSources(screenShareSources())
-
-	// Identity suffix "_ss" marks this as a screen share sub-participant
-	ssIdentity := userID + "_ss"
 	participantName := username + " (Screen)"
 	if displayName != "" {
 		participantName = displayName + " (Screen)"
 	}
-
-	at.AddGrant(grant).
-		SetIdentity(ssIdentity).
-		SetName(participantName).
-		SetValidFor(4 * time.Hour)
+	var attributes map[string]string
 	if state.MovedIn {
 		// The share is judged by its owner; it carries the owner's mark for when the owner's own
 		// participant is gone from the listing.
-		at.SetAttributes(map[string]string{movedInAttribute: "1"})
+		attributes = map[string]string{movedInAttribute: "1"}
 	}
 
-	token, err := at.ToJWT()
+	token, err := signScreenShareToken(room, roomName, userID, participantName, attributes)
 	if err != nil {
 		s.logScreenShareRefusal(models.LogLevelError, userID, channelID, "jwt_sign_failed", nil)
 		return nil, fmt.Errorf("failed to generate screen share token: %w", err)
@@ -508,10 +488,4 @@ func (s *voiceService) GenerateScreenShareToken(ctx context.Context, userID, use
 		ChannelID:      channelID,
 		E2EEPassphrase: passphrase,
 	}, nil
-}
-
-// screenShareSources is everything the "_ss" sub-participant may publish. The desktop helper, iOS
-// broadcast extension and Android MediaProjection paths all publish only SCREEN_SHARE.
-func screenShareSources() []livekit.TrackSource {
-	return []livekit.TrackSource{livekit.TrackSource_SCREEN_SHARE, livekit.TrackSource_SCREEN_SHARE_AUDIO}
 }

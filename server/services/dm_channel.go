@@ -137,26 +137,38 @@ func (s *dmService) ListChannels(ctx context.Context, userID string) ([]models.D
 
 // MarkRead records that the user has read this conversation up to messageID (empty means
 // all of it), then tells their other devices so the badge and any delivered notification
-// clear there too. Reading on the desktop is what should silence the phone.
+// clear there too. Reading on the desktop is what should silence the phone. The other participant
+// hears of it only through the receipt, when both sides share their reads.
 //
 // The count is read back from the database rather than assumed to be zero: a message can
 // arrive between the client choosing a watermark and this write landing, and reporting an
 // optimistic zero would hide it.
 func (s *dmService) MarkRead(ctx context.Context, userID, channelID, messageID string) (int, error) {
-	if _, err := s.verifyChannelMembership(ctx, userID, channelID); err != nil {
+	channel, err := s.verifyChannelMembership(ctx, userID, channelID)
+	if err != nil {
 		return 0, err
 	}
 
 	// No message named: the client is clearing a conversation it hasn't loaded.
-	var moved bool
-	var err error
+	var read models.DMReadResult
 	if messageID == "" {
-		moved, err = s.dmRepo.MarkReadLatest(ctx, userID, channelID)
+		read, err = s.dmRepo.MarkReadLatest(ctx, userID, channelID)
 	} else {
-		moved, err = s.dmRepo.MarkRead(ctx, userID, channelID, messageID)
+		read, err = s.dmRepo.MarkRead(ctx, userID, channelID, messageID)
 	}
 	if err != nil {
 		return 0, err
+	}
+	// Right after the write: a repeat of this request moves nothing, so a failure below would lose it.
+	if read.Receipt != nil {
+		s.hub.BroadcastToUser(otherParticipant(channel, userID), ws.Event{
+			Op: ws.OpDMReadReceipt,
+			Data: map[string]any{
+				"dm_channel_id": channelID,
+				"message_id":    read.Receipt.MessageID,
+				"created_at":    read.Receipt.CreatedAt,
+			},
+		})
 	}
 
 	unread, err := s.dmRepo.CountUnread(ctx, userID, channelID)
@@ -167,11 +179,11 @@ func (s *dmService) MarkRead(ctx context.Context, userID, channelID, messageID s
 	// Nothing moved — the conversation was already read this far. Say so and stop: waking
 	// every device of the user, and pushing to their phone, for a no-op is how re-opening a
 	// read DM turns into a burst of FCM traffic.
-	if !moved {
+	if !read.Moved {
 		return unread, nil
 	}
 
-	// Only this user's sessions — the other participant's unread is their own business.
+	// Only this user's sessions — the count is their own business, and so is a read they do not share.
 	s.hub.BroadcastToUser(userID, ws.Event{
 		Op: ws.OpDMRead,
 		Data: map[string]any{

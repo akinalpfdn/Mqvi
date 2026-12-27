@@ -763,7 +763,12 @@ describe("direct call drops", () => {
     } });
     const view = render(<VoiceProvider>{null}</VoiceProvider>);
     const previousDrop = h.room.onDisconnected;
+    // The desktop helper shares over its own connection, but its sound went with this one.
+    const epoch = useVoiceStore.getState()._nativeCaptureEpoch;
+    useVoiceStore.setState({ isNativeCapturing: true, nativeCapture: { engine: "smooth", startedAt: 1 } });
     await act(async () => { previousDrop?.(DisconnectReason.SIGNAL_CLOSE); });
+    expect(useVoiceStore.getState()).toMatchObject({ isNativeCapturing: false, nativeCapture: null });
+    expect(useVoiceStore.getState()._nativeCaptureEpoch).toBeGreaterThan(epoch);
     expect(h.getCallToken).toHaveBeenCalledOnce();
     expect(fetchVoiceToken).not.toHaveBeenCalled();
     expect(wsSend).not.toHaveBeenCalled();

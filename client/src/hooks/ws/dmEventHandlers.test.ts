@@ -262,3 +262,10 @@ describe("dm_message_create — the double tick", () => {
   });
 });
 
+it.each([["dm_delivered", "delivered"], ["dm_read_receipt", "read"]] as const)("should tick an own message on %s", async (op, tick) => {
+  useDMStore.setState({ messagesByChannel: { c1: [msg("m1", ME)] } });
+
+  await handleDMEvent({ op, d: { dm_channel_id: "c1", message_id: "m1", created_at: "2026-07-14 10:00:00" } } as WSMessage);
+
+  expect(useDMStore.getState().messagesByChannel.c1[0][tick]).toBe(true);
+});

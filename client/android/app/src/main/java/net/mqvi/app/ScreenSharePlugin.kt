@@ -3,7 +3,10 @@ package net.mqvi.app
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.hardware.display.DisplayManager
 import android.media.projection.MediaProjectionManager
+import android.util.DisplayMetrics
+import android.view.Display
 import androidx.activity.result.ActivityResult
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
@@ -14,10 +17,15 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
+import io.livekit.android.RoomOptions
 import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
+import io.livekit.android.room.participant.VideoTrackPublishDefaults
+import io.livekit.android.room.track.LocalVideoTrackOptions
+import io.livekit.android.room.track.VideoCaptureParameter
+import io.livekit.android.room.track.VideoEncoding
 import io.livekit.android.room.track.screencapture.ScreenCaptureParams
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +33,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
+import net.mqvi.app.voice.ShareLease
+import net.mqvi.app.voice.ShareSize
+import net.mqvi.app.voice.VoiceHost
+
+private const val SHARE_FPS = 30
 
 /**
  * Capacitor plugin for Android screen sharing via MediaProjection + LiveKit.
@@ -33,12 +46,14 @@ import kotlinx.coroutines.cancel
  * MediaProjection API and publish the screen capture track through a
  * separate LiveKit room connection (same pattern as iOS ReplayKit).
  *
- * JS calls start({ url, token }) -> native permission dialog -> LiveKit publish.
+ * JS calls start({ url, token, shortSide, maxBitrate }) -> native permission dialog -> LiveKit publish.
  * JS calls stop() -> disconnect room -> release MediaProjection.
  * The system ending the capture (the user's "stop" in the notification or status bar, or the
  * projection being revoked) -> cleanup -> "screenShareStopped" event, as on iOS.
  * The server ending the room (the share's identity removed) -> the same: the SDK then stops the
  * capture itself without calling onStop, so the room's Disconnected event is how we hear of it.
+ * A share in a DM or group call ({ callId }) also ends with the call's own connection: the page may be
+ * asleep behind the app being shared when the call ends.
  */
 @CapacitorPlugin(name = "ScreenShare")
 class ScreenSharePlugin : Plugin() {
@@ -48,15 +63,25 @@ class ScreenSharePlugin : Plugin() {
     private var liveRoom: Room? = null
     private var roomEvents: Job? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var pendingUrl: String? = null
-    private var pendingToken: String? = null
+    private lateinit var host: VoiceHost
+    private val lease = ShareLease<Room>()
+    private val onCallRoomLeft: (Room) -> Unit = ::handleCallRoomLeft
+    /** The call the current share belongs to, null in a channel. */
+    private var shareCallId: String? = null
+
+    /** A start waiting on the system prompt. */
+    private class Pending(val url: String, val token: String, val shortSide: Int, val maxBitrate: Int, val start: Int)
+    private var pending: Pending? = null
     /** Set while stop() tears the share down, so the projection ending then is not reported as the user's. */
     @Volatile private var stoppingByRequest = false
-    /** Bumped by stop(), on the main thread: a start still connecting sees it and gives up. */
-    private var startGeneration = 0
 
     /** stop() came while this share was starting. */
     private class StartCancelled : Exception("screen share was stopped before it started")
+
+    override fun load() {
+        host = VoiceHost.get(context)
+        host.engine.onRoomLeft = onCallRoomLeft
+    }
 
     @PluginMethod
     fun start(call: PluginCall) {
@@ -68,14 +93,27 @@ class ScreenSharePlugin : Plugin() {
             return
         }
 
-        pendingUrl = url
-        pendingToken = token
+        val callId = call.getString("callId")
+        val shortSide = call.getInt("shortSide")
+        val maxBitrate = call.getInt("maxBitrate")
+        if (shortSide == null || maxBitrate == null) {
+            call.reject("shortSide and maxBitrate are required")
+            return
+        }
+        scope.launch {
+            val callRoom = callId?.let { host.callRoom(it) }
+            if (callId != null && callRoom == null) {
+                // The page asks again (client/src/utils/phoneShare.ts).
+                call.reject("The call is not connected", "CALL_NOT_READY")
+                return@launch
+            }
+            pending = Pending(url, token, shortSide, maxBitrate, lease.begin(callRoom))
+            shareCallId = callId
 
-        val projectionManager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
-            as MediaProjectionManager
-        val intent = projectionManager.createScreenCaptureIntent()
-
-        startActivityForResult(call, intent, "handleScreenCaptureResult")
+            val projectionManager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+                as MediaProjectionManager
+            startActivityForResult(call, projectionManager.createScreenCaptureIntent(), "handleScreenCaptureResult")
+        }
     }
 
     @ActivityCallback
@@ -84,22 +122,18 @@ class ScreenSharePlugin : Plugin() {
             // Coded, so the app can tell the user saying no from a share that failed to start —
             // the first is not worth reporting (client/src/utils/shareStartFailure.ts).
             call.reject("Screen capture permission denied", "PERMISSION_DENIED")
-            pendingUrl = null
-            pendingToken = null
+            pending = null
             return
         }
 
         val mediaProjectionData = result.data!!
-        val url = pendingUrl
-        val token = pendingToken
-        pendingUrl = null
-        pendingToken = null
-        if (url == null || token == null) {
-            // stop() came while the system prompt was up: there is no share to start any more.
+        val wanted = pending
+        pending = null
+        if (wanted == null || !lease.holds(wanted.start)) {
+            // stop() came, or the call ended, while the system prompt was up: nothing to start any more.
             call.reject("Screen share was stopped before it started", "CANCELLED")
             return
         }
-        val generation = startGeneration
 
         scope.launch {
             var newRoom: Room? = null
@@ -112,6 +146,7 @@ class ScreenSharePlugin : Plugin() {
                 // done by a second room, that rewrites the call's audio under it.
                 val startedRoom = LiveKit.create(
                     context,
+                    options = shareOptions(wanted),
                     overrides = LiveKitOverrides(
                         audioOptions = AudioOptions(
                             audioHandler = NoAudioHandler(),
@@ -127,15 +162,15 @@ class ScreenSharePlugin : Plugin() {
                     }
                 }
 
-                startedRoom.connect(url, token)
-                if (generation != startGeneration) throw StartCancelled()
+                startedRoom.connect(wanted.url, wanted.token)
+                if (!lease.holds(wanted.start)) throw StartCancelled()
 
                 // LiveKit Android SDK handles MediaProjection internally via ScreenCaptureParams.
                 // onStop is how the app learns the capture ended without it: nothing else tells JS,
                 // and the share would stay "live" with nothing on the wire.
                 val params = ScreenCaptureParams(mediaProjectionData, onStop = { handleProjectionStopped() })
                 startedRoom.localParticipant.setScreenShareEnabled(true, params)
-                if (generation != startGeneration) throw StartCancelled()
+                if (!lease.holds(wanted.start)) throw StartCancelled()
                 liveRoom = startedRoom
 
                 val ret = JSObject()
@@ -144,7 +179,7 @@ class ScreenSharePlugin : Plugin() {
             } catch (e: Exception) {
                 // Only this start's room: after a stop and a newer start, `room` is someone else's.
                 if (newRoom != null && room === newRoom) cleanup()
-                if (generation != startGeneration) {
+                if (!lease.holds(wanted.start)) {
                     call.reject("Screen share was stopped before it started", "CANCELLED")
                 } else {
                     call.reject("Failed to start screen share: ${e.message}")
@@ -153,12 +188,31 @@ class ScreenSharePlugin : Plugin() {
         }
     }
 
+    /** The size and rate the user picked. The SDK would send the whole screen at whatever rate it settles on. */
+    private fun shareOptions(wanted: Pending): RoomOptions {
+        val screen = DisplayMetrics()
+        val displays = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        @Suppress("DEPRECATION") // the whole screen, which is what is captured, on every supported version
+        displays.getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(screen)
+        val size = ShareSize.of(screen.widthPixels, screen.heightPixels, wanted.shortSide)
+        return RoomOptions(
+            screenShareTrackCaptureDefaults = LocalVideoTrackOptions(
+                isScreencast = true,
+                // Long side first: the SDK turns it with the screen.
+                captureParams = VideoCaptureParameter(size.long, size.short, SHARE_FPS, adaptOutputToDimensions = false),
+            ),
+            screenShareTrackPublishDefaults = VideoTrackPublishDefaults(
+                videoEncoding = VideoEncoding(wanted.maxBitrate, SHARE_FPS),
+                simulcast = false,
+            ),
+        )
+    }
+
     @PluginMethod
     fun stop(call: PluginCall) {
         scope.launch {
-            startGeneration++
-            pendingUrl = null
-            pendingToken = null
+            lease.end()
+            pending = null
             stoppingByRequest = true
             try {
                 cleanup()
@@ -173,9 +227,23 @@ class ScreenSharePlugin : Plugin() {
 
     @PluginMethod
     fun isActive(call: PluginCall) {
-        val ret = JSObject()
-        ret.put("active", room != null)
-        call.resolve(ret)
+        scope.launch {
+            val ret = JSObject()
+            ret.put("active", liveRoom != null)
+            ret.put("callId", shareCallId)
+            call.resolve(ret)
+        }
+    }
+
+    /** The call ended, dropped or moved to another room: its share, live or still starting, is over. */
+    private fun handleCallRoomLeft(left: Room) {
+        if (!lease.lost(left)) return
+        pending = null
+        val wasLive = liveRoom != null
+        scope.launch {
+            cleanup()
+            if (wasLive) notifyListeners("screenShareStopped", JSObject())
+        }
     }
 
     /** The capture ended without stop(): tear the room down and tell JS, as iOS does. */
@@ -213,7 +281,11 @@ class ScreenSharePlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
-        scope.launch { cleanup() }
+        if (host.engine.onRoomLeft === onCallRoomLeft) host.engine.onRoomLeft = null
+        lease.end()
+        // In the process's scope: a call outlives this activity, and cancelling our own scope would
+        // drop the cleanup before it ran and leave the capture on.
+        host.scope.launch { cleanup() }
         scope.cancel()
         super.handleOnDestroy()
     }

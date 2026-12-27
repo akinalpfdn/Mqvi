@@ -38,21 +38,23 @@ vi.mock("../../utils/voiceConnectWatch", () => ({
   VOICE_CONNECT_FAILURE: "voice_connect_failure",
   watchVoiceConnect: () => ({ connected: () => {}, cancel: () => {} }),
 }));
-vi.mock("../../errorReporting", () => ({ errorReporting: { reportFailure: vi.fn() } }));
+vi.mock("../../errorReporting", () => ({ errorReporting: { reportFailure: vi.fn() }, reportMedia: vi.fn() }));
 vi.mock("../../i18n", () => ({ default: { t: (k: string) => k } }));
 
 import VoiceProvider from "./VoiceProvider";
 import { useVoiceStore } from "../../stores/voiceStore";
 
 beforeEach(() => {
-  useVoiceStore.setState({ livekitUrl: null, livekitToken: null, e2eePassphrase: null });
+  useVoiceStore.setState({ voiceTarget: null, livekitUrl: null, livekitToken: null, e2eePassphrase: null });
 });
 
 function inCall(platform: { capacitor: boolean; nativeVoice: boolean }) {
   h.capacitor = platform.capacitor;
   h.nativeVoice = platform.nativeVoice;
   render(<VoiceProvider>{null}</VoiceProvider>);
-  act(() => useVoiceStore.setState({ livekitUrl: "wss://lk.test", livekitToken: "tok" }));
+  act(() => useVoiceStore.setState({
+    voiceTarget: { kind: "channel", channelId: "c", serverId: "s" }, livekitUrl: "wss://lk.test", livekitToken: "tok",
+  }));
 }
 
 describe("the phone's screen share", () => {
@@ -66,6 +68,19 @@ describe("the phone's screen share", () => {
     inCall({ capacitor: true, nativeVoice: false });
 
     expect(screen.queryByTestId("phone-share")).not.toBeNull();
+  });
+
+  // The token goes for the length of a reconnect; unmounted then, nobody would stop the capture.
+  it("should run in a DM or group call, and through its reconnect", () => {
+    inCall({ capacitor: true, nativeVoice: true });
+    act(() => useVoiceStore.setState({ voiceTarget: { kind: "call", callId: "call-1" } }));
+    expect(screen.queryByTestId("phone-share")).not.toBeNull();
+
+    act(() => useVoiceStore.setState({ voiceTarget: { kind: "call", callId: "call-1" }, livekitUrl: null, livekitToken: null }));
+    expect(screen.queryByTestId("phone-share")).not.toBeNull();
+
+    act(() => useVoiceStore.setState({ voiceTarget: null }));
+    expect(screen.queryByTestId("phone-share")).toBeNull();
   });
 
   it("should not run on desktop", () => {

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -23,19 +24,22 @@ const (
 	UserStatusOffline UserStatus = "offline"
 )
 
+// User is an account row. As JSON it is what other people may see (MarshalJSON); the owner gets an OwnUser.
 type User struct {
-	ID                    string     `json:"id"`
-	Username              string     `json:"username"`
-	DisplayName           *string    `json:"display_name"`
-	AvatarURL             *string    `json:"avatar_url"`
-	WallpaperURL          *string    `json:"wallpaper_url"`
-	PasswordHash          string     `json:"-"`
-	Status                UserStatus `json:"status"`
-	PrefStatus            UserStatus `json:"pref_status"`
-	CustomStatus          *string    `json:"custom_status"`
-	Email                 *string    `json:"email"`
-	Language              string     `json:"language"`
-	DMPrivacy             string     `json:"dm_privacy"`
+	ID           string     `json:"id"`
+	Username     string     `json:"username"`
+	DisplayName  *string    `json:"display_name"`
+	AvatarURL    *string    `json:"avatar_url"`
+	WallpaperURL *string    `json:"wallpaper_url"`
+	PasswordHash string     `json:"-"`
+	Status       UserStatus `json:"status"`
+	PrefStatus   UserStatus `json:"pref_status"`
+	CustomStatus *string    `json:"custom_status"`
+	Email        *string    `json:"email"`
+	Language     string     `json:"language"`
+	DMPrivacy    string     `json:"dm_privacy"`
+	// ReadReceipts has no place in a User's JSON, not even blank; OwnUser carries it.
+	ReadReceipts          bool       `json:"-"`
 	IsPlatformAdmin       bool       `json:"is_platform_admin"`
 	IsPlatformBanned      bool       `json:"is_platform_banned"`
 	HasSeenDownloadPrompt bool       `json:"has_seen_download_prompt"`
@@ -54,6 +58,33 @@ type User struct {
 	FeedbackLastSeenAt *time.Time `json:"-"`
 	ReportsLastSeenAt  *time.Time `json:"-"`
 	CreatedAt          time.Time  `json:"created_at"`
+}
+
+// userFields is User without its MarshalJSON.
+type userFields User
+
+// MarshalJSON blanks what only the owner may see. Here and not where a User is sent: message authors and DM partners
+// come from full rows in some paths. The keys stay, blank as history has always sent them, because clients expect them.
+func (u User) MarshalJSON() ([]byte, error) {
+	u.WallpaperURL, u.Email = nil, nil
+	u.PrefStatus, u.Language, u.DMPrivacy = "", "", ""
+	u.IsPlatformAdmin, u.IsPlatformBanned = false, false
+	u.HasSeenDownloadPrompt, u.HasSeenWelcome, u.GuideHidden = false, false, false
+	return json.Marshal(userFields(u))
+}
+
+// OwnUser is an account as its owner sees it, with everything. Send it to nobody else.
+type OwnUser struct{ User }
+
+func NewOwnUser(user *User) OwnUser {
+	return OwnUser{User: *user}
+}
+
+func (u OwnUser) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		userFields
+		ReadReceipts bool `json:"read_receipts"`
+	}{userFields(u.User), u.ReadReceipts})
 }
 
 type CreateUserRequest struct {

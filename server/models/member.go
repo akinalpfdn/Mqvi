@@ -63,6 +63,7 @@ type UpdateProfileRequest struct {
 	CustomStatus *string `json:"custom_status"`
 	Language     *string `json:"language"`
 	DMPrivacy    *string `json:"dm_privacy"`
+	ReadReceipts *bool   `json:"read_receipts"`
 }
 
 // DefaultUserLanguage backs users.language. The column is NOT NULL DEFAULT 'en', but every

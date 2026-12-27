@@ -75,6 +75,10 @@ func (r *deliveryDMRepo) DeliveredMessageIDs(_ context.Context, userID, _ string
 	return r.delivered, nil
 }
 
+func (r *deliveryDMRepo) ReadMessageIDs(context.Context, string, string, []string) (map[string]bool, error) {
+	return nil, nil
+}
+
 func deliveryService(moved bool) (*dmService, *deliveryDMRepo, *recordingHub) {
 	repo := &deliveryDMRepo{
 		channel: &models.DMChannel{ID: "c1", User1ID: "alice", User2ID: "bob"},
