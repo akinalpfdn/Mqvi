@@ -22,6 +22,10 @@ final class LiveKitInternals {
         return null;
     }
 
+    static boolean isDisposed(Track track) {
+        return track.isDisposed$livekit_android_sdk_release();
+    }
+
     static void replaceDecryptor(Room room, E2EEManager manager, RoomEvent.TrackSubscribed event, FrameCryptor cryptor) {
         manager.removeSubscribedTrack$livekit_android_sdk_release(
                 event.getTrack(), event.getPublication(), event.getParticipant(), room);

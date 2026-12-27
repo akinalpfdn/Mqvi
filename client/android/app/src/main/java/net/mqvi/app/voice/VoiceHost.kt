@@ -26,6 +26,7 @@ import net.mqvi.app.P2PCallPlugin
 import net.mqvi.app.VoiceCallService
 import net.mqvi.app.call.CallKeepAlive
 import net.mqvi.app.call.PendingHangups
+import net.mqvi.app.camera.EffectHealth
 import java.util.function.Consumer
 
 /** One engine per process. A notification can own it before a WebView exists. Main thread only. */
@@ -361,6 +362,10 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         page?.onCameraState(state)
         VoiceCallService.refresh()
     }
+
+    override fun onPreviewVideo(track: VideoTrack?) { page?.onPreviewVideo(track) }
+    override fun onPreviewFailed() { page?.onPreviewFailed() }
+    override fun onCameraEffect(event: EffectHealth.Event) { page?.onCameraEffect(event) }
 
     override fun onCameraVideo(userId: String, track: VideoTrack?) {
         if (track == null) feeds.remove(userId) else feeds[userId] = track

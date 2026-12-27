@@ -8,16 +8,20 @@ final class RoomCameras: NSObject, TrackDelegate {
     private weak var room: Room?
     private var generation = 0
     private var tracks: [String: VideoTrack] = [:]
-    private var changing = false
     private let visibility = CameraVisibility()
     private var publishing: Task<Void, Error>?
     private(set) var hidden = Set<String>()
     private(set) var state: [String: Any] = [:]
     var onChange: (([String: Any]) -> Void)?
+    var onPreviewFailed: (() -> Void)?
+    private var own: OwnCamera<RoomCameras>?
 
     func attach(_ room: Room) {
         generation += 1
         self.room = room
+        own = OwnCamera(device: self, show: { NativeShareVideo.preview.setTrack($0, for: "preview") },
+                        previewLost: { [weak self] in self?.onPreviewFailed?() })
+        visibility.onLost = { [weak self] in Task { await self?.turnOff() } }
         refresh(room)
     }
 
@@ -25,8 +29,10 @@ final class RoomCameras: NSObject, TrackDelegate {
         publishing?.cancel()
         publishing = nil
         visibility.detach()
+        own?.leave()
+        own = nil
+        NativeShareVideo.preview.teardown()
         room = nil
-        changing = false
         hidden.removeAll()
         for track in tracks.values { track.remove(delegate: self) }
         tracks.removeAll()
@@ -60,62 +66,33 @@ final class RoomCameras: NSObject, TrackDelegate {
                           picture: picture, unlocked: unlocked)
     }
 
-    func change(generation: Int, enabled: Bool, flip: Bool, front: Bool = true) async throws {
-        guard let room, self.generation == generation, !changing else { throw CancellationError() }
-        let local = room.localParticipant
-        changing = true
-        defer {
-            if self.room === room {
-                changing = false
-                visibility.endManualChange()
-                refresh(room)
-            }
-        }
-        await visibility.beginManualChange()
-        guard self.room === room else { throw CancellationError() }
-        if enabled {
-            guard allowed(local), UIApplication.shared.applicationState == .active,
-                  await AVCaptureDevice.requestAccess(for: .video),
-                  self.room === room, allowed(local), UIApplication.shared.applicationState == .active
-            else { throw CancellationError() }
-        }
-        if flip {
-            guard enabled, local.isCameraEnabled(), let camera = publication(local)?.cameraCapture else { throw CancellationError() }
-            try await camera.switchCameraPosition()
-        } else if enabled && publication(local) == nil {
-            // Configure before LiveKit starts the AVCaptureSession. Later toggles reuse this track.
-            let track = await LocalVideoTrack.createCameraTrack(options: CameraCaptureOptions(position: front ? .front : .back))
-            guard self.room === room, allowed(local), UIApplication.shared.applicationState == .active,
-                  publication(local) == nil else { throw CancellationError() }
-            if let camera = track.capturer as? CameraCapturer, camera.isMultitaskingAccessSupported {
-                camera.isMultitaskingAccessEnabled = true
-            }
-            let publish = Task<Void, Error> {
-                try Task.checkCancellation()
-                let published = try await withTaskCancellationHandler {
-                    try await local.publish(videoTrack: track)
-                } onCancel: {
-                    Task {
-                        do { try await track.stop() }
-                        catch { print("[NativeVoice] could not stop cancelled camera") }
-                    }
-                }
-                // A server acknowledgement can race cancellation.
-                if Task.isCancelled {
-                    try await Task { try await published.mute() }.value
-                    throw CancellationError()
-                }
-            }
-            publishing = publish
-            defer { if self.room === room { publishing = nil } }
-            try await publish.value
-        } else {
-            try await local.setCamera(enabled: enabled)
-        }
-        if enabled && (self.room !== room || !allowed(local)) {
-            try await local.setCamera(enabled: false)
-            throw CancellationError()
-        }
+    /// `front`: which way a camera that has to be opened looks; nil keeps the way it last did.
+    func change(generation: Int, enabled: Bool, flip: Bool, front: Bool? = nil) async throws {
+        guard let room, let own, self.generation == generation, !enabled || allowed(room.localParticipant)
+        else { throw CancellationError() }
+        defer { if self.room === room { refresh(room) } }
+        if flip { return try await own.flip() }
+        guard enabled else { return await turnOff() }
+        if let front { own.front = front }
+        try await own.goOnAir()
+    }
+
+    /// For the user, and for a camera or background that failed: viewers must not be left with a frozen
+    /// picture, and must not see the room instead. Does not wait for a server that is slow to answer.
+    func turnOff() async {
+        publishing?.cancel()
+        await own?.goOffAir()
+        if let room { refresh(room) }
+    }
+
+    func openPreview() async throws {
+        guard let own else { throw CancellationError() }
+        try await own.openPreview()
+    }
+
+    func closePreview() {
+        own?.closePreview()
+        NativeShareVideo.preview.teardown()
     }
 
     func refresh(_ room: Room) {
@@ -153,8 +130,9 @@ final class RoomCameras: NSObject, TrackDelegate {
             NativeShareVideo.cameras.setTrack(track, for: id)
         }
         tracks = visible
+        own?.roomChanged(allowed: permitted)
         state = ["generation": generation, "localId": localId, "allowed": permitted,
-                 "front": publication(local)?.cameraCapture?.position != .back, "ratios": ratios,
+                 "front": own?.front != false, "ratios": ratios,
                  "cameras": cameras, "muted": muted, "reconnecting": room.connectionState == .reconnecting]
         onChange?(state)
     }
@@ -165,6 +143,90 @@ final class RoomCameras: NSObject, TrackDelegate {
             guard let self, let room = self.room, self.tracks.values.contains(where: { $0 === track }) else { return }
             self.refresh(room)
         }
+    }
+}
+
+/// Every camera track is made here: one the SDK made would know nothing about the chosen background.
+extension RoomCameras: OwnCameraDevice {
+    private func ensureUsable() async throws {
+        guard UIApplication.shared.applicationState == .active, await AVCaptureDevice.requestAccess(for: .video),
+              UIApplication.shared.applicationState == .active else { throw CancellationError() }
+    }
+
+    func open(front: Bool) async throws -> LocalVideoTrack {
+        try await ensureUsable()
+        let track = await LocalVideoTrack.createEffectCamera(position: front ? .front : .back)
+        // Has to be set before the session starts, and this capture may go on the air later.
+        if let camera = track.capturer as? CameraCapturer, camera.isMultitaskingAccessSupported {
+            camera.isMultitaskingAccessEnabled = true
+        }
+        do {
+            try await track.start()
+        } catch {
+            try? await track.stop()
+            throw error
+        }
+        return track
+    }
+
+    func publish(_ track: LocalVideoTrack) async throws {
+        guard let room else { throw CancellationError() }
+        let local = room.localParticipant
+        await visibility.beginManualChange()
+        defer { visibility.endManualChange() }
+        try await ensureUsable()
+        guard self.room === room, allowed(local) else { throw CancellationError() }
+        if !isPublished(track) {
+            let publish = Task<Void, Error> {
+                try Task.checkCancellation()
+                _ = try await withTaskCancellationHandler {
+                    try await local.publish(videoTrack: track)
+                } onCancel: {
+                    // The server may take its time to answer. The camera must not wait for it.
+                    Task { try? await track.stop() }
+                }
+                // A server acknowledgement can race cancellation.
+                try Task.checkCancellation()
+            }
+            publishing = publish
+            defer { publishing = nil }
+            do {
+                try await publish.value
+            } catch where isPublished(track) && !publish.isCancelled {
+                // Refused because a reconnect has just published it again.
+            }
+        }
+        // Paused, or paused when the room last dropped it.
+        if let publication = publication(local), publication.isMuted { try await publication.unmute() }
+        // Stopped by a pause that failed; nothing happens when it runs.
+        try await track.start()
+        guard self.room === room, allowed(local) else { throw CancellationError() }
+    }
+
+    func unpublish(_ track: LocalVideoTrack) async {
+        await takeBack(track)
+        // The room stops what it lets go of.
+        try? await track.start()
+    }
+
+    func isPublished(_ track: LocalVideoTrack) -> Bool {
+        room.flatMap { publication($0.localParticipant) }?.track === track
+    }
+
+    func turn(_ track: LocalVideoTrack, front: Bool) async throws {
+        try await (track.capturer as? CameraCapturer)?.switchCameraPosition()
+    }
+
+    func free(_ track: LocalVideoTrack) async {
+        await takeBack(track)
+        try? await track.stop()
+    }
+
+    private func takeBack(_ track: LocalVideoTrack) async {
+        guard let local = room?.localParticipant, let publication = publication(local), publication.track === track else { return }
+        await visibility.beginManualChange()
+        defer { visibility.endManualChange() }
+        try? await local.unpublish(publication: publication)
     }
 }
 

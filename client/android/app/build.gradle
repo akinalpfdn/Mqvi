@@ -51,6 +51,8 @@ dependencies {
 
     // Native channel voice and screen sharing. DM calls also use its WebRTC runtime.
     implementation 'io.livekit:livekit-android:2.32.0'
+    // Runs the small on-device model behind camera backgrounds (camera/PersonSegmenter.kt).
+    implementation 'com.google.ai.edge.litert:litert:1.4.2'
     // LiveKit's public API exposes protobuf enums (Encryption.Type); the runtime copy comes with LiveKit.
     compileOnly 'com.google.protobuf:protobuf-javalite:3.25.9'
 

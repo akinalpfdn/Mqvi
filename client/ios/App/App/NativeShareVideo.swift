@@ -8,6 +8,20 @@ import UIKit
 final class NativeShareVideo {
     static let shared = NativeShareVideo()
     static let cameras = NativeShareVideo()
+    /// The user's own camera on the background picker, seen by nobody else.
+    static let preview = NativeShareVideo()
+
+    enum Layer {
+        case shared, cameras, preview
+
+        @MainActor var surface: NativeShareVideo {
+            switch self {
+            case .shared: return .shared
+            case .cameras: return .cameras
+            case .preview: return .preview
+            }
+        }
+    }
 
     private let container = UIView()
     private var shares: [String: ShareView] = [:]
@@ -107,7 +121,7 @@ final class NativeShareVideo {
     }
 
     private func makeShare(_ userId: String) -> ShareView {
-        let share = ShareView(isCamera: self === Self.cameras)
+        let share = ShareView(isCamera: self !== Self.shared)
         shares[userId] = share
         container.addSubview(share.box)
         return share

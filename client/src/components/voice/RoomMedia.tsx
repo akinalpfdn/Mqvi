@@ -3,7 +3,10 @@ import { useConnectionState, useLocalParticipantPermissions, useRoomContext } fr
 import { ConnectionState } from "livekit-client";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useRoomCameraStore } from "../../stores/roomCameraStore";
+import { useCameraEffectStore } from "../../stores/cameraEffectStore";
 import { useVoiceStore } from "../../stores/voiceStore";
+import CameraEffectPicker from "./CameraEffectPicker";
+import CameraEffectPreview from "./CameraEffectPreview";
 import { mayPublishCamera, ownRoomCamera } from "./roomCamera";
 
 /** Lives with the JS room, not the tab. A minimized call keeps its camera. */
@@ -40,5 +43,13 @@ export default function RoomMedia() {
     return ownRoomCamera(room, target);
   }, [room, target, active, known, allowed]);
 
-  return null;
+  const isPickerOpen = useCameraEffectStore((s) => s.isPickerOpen);
+  const canPublish = active && allowed;
+  // The picker belongs to this room's camera: it must not reopen by itself in the next one.
+  useEffect(() => {
+    if (!canPublish) return;
+    return () => useCameraEffectStore.getState().closePicker();
+  }, [canPublish, target]);
+
+  return isPickerOpen && canPublish ? <CameraEffectPicker preview={<CameraEffectPreview />} /> : null;
 }

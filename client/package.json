@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "cap:sync": "cap sync",
+    "capacitor:copy:after": "node scripts/drop-camera-effects.mjs",
     "cap:open:ios": "cap open ios",
     "cap:open:android": "cap open android",
     "cap:build": "tsc -b && vite build && cap sync"
@@ -35,6 +36,7 @@
     "@emoji-mart/data": "^1.2.1",
     "@emoji-mart/react": "^1.1.1",
     "@livekit/components-react": "^2.9.26",
+    "@livekit/track-processors": "0.9.1",
     "@noble/curves": "^2.0.1",
     "@noble/hashes": "^2.0.1",
     "@sapphi-red/web-noise-suppressor": "^0.4.0",

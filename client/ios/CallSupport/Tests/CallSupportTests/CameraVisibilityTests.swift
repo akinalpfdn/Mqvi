@@ -136,4 +136,33 @@ final class CameraVisibilityTests: XCTestCase {
         await visibility.settled()
         XCTAssertEqual(camera.events, ["mute", "stop"])
     }
+
+    func testReportsACameraThatCouldNotComeBack() async {
+        var lost = 0
+        visibility.onLost = { lost += 1 }
+        update()
+        await visibility.settled()
+        XCTAssertEqual(lost, 0)
+        camera.fail = true
+        update(foreground: true)
+        await visibility.settled()
+        XCTAssertEqual(lost, 1)
+        XCTAssertEqual(camera.events, ["mute", "unmute", "stop"])
+    }
+
+    func testLeavesTheDecisionToAChangeTheUserIsMaking() async {
+        var lost = 0
+        visibility.onLost = { lost += 1 }
+        update()
+        await visibility.settled()
+        camera.fail = true
+        var change: Task<Void, Never>?
+        camera.beforeChange = { change = Task { await self.visibility.beginManualChange() } }
+        update(foreground: true)
+        await visibility.settled()
+        await change?.value
+        XCTAssertEqual(camera.events, ["mute", "unmute", "stop"])
+        XCTAssertEqual(lost, 0)
+        visibility.endManualChange()
+    }
 }

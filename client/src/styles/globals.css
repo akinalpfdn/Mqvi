@@ -2793,6 +2793,34 @@ dialog.desktop-update {
 .block-confirm-check input[type="checkbox"] { margin-top:3px;width:16px;height:16px;flex-shrink:0;accent-color:var(--primary);cursor:pointer; }
 .block-confirm-hint { display:block;font-size:13px;color:var(--t3); }
 
+/* ─── Camera background picker ─── */
+.camera-effects { display:grid;gap:12px; }
+.camera-effects-preview { position:sticky;top:0;z-index:1;display:grid;place-items:center;aspect-ratio:16/9;overflow:hidden;border-radius:var(--panel-radius);border:1px solid var(--panel-border);background:var(--bg-0); }
+.camera-effects-preview .call-camera[hidden] { display:none; }
+.camera-effects-preview .loading-indicator { width:96px;height:auto; }
+.camera-effects-error { display:grid;justify-items:center;gap:12px;padding:16px;text-align:center;font-size:14px;line-height:1.5;color:var(--t1); }
+.camera-effects-note { font-size:13px;line-height:1.5;color:var(--yellow); }
+.camera-effects-hint { font-size:13px;line-height:1.5;color:var(--t2); }
+.camera-effects-grid { display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px; }
+.camera-effect-tile { display:grid;gap:4px;min-width:0;padding:0;border:none;background:none;color:var(--t2);font-size:13px;cursor:pointer;transition:color .15s; }
+.camera-effect-swatch { position:relative;display:grid;place-items:center;aspect-ratio:16/10;overflow:hidden;border-radius:8px;border:2px solid transparent;background:var(--bg-4) padding-box;transition:border-color .15s,transform .15s; }
+.camera-effect-swatch img { width:100%;height:100%;object-fit:cover;transition:transform .3s ease-out; }
+.camera-effect-name { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.camera-effect-tile:hover:not(:disabled),.camera-effect-tile[aria-checked="true"] { color:var(--t0); }
+.camera-effect-tile[aria-checked="true"] .camera-effect-swatch { border-color:var(--primary); }
+.camera-effect-tile:focus-visible { outline:none; }
+.camera-effect-tile:focus-visible .camera-effect-swatch { outline:2px solid var(--t0);outline-offset:2px; }
+.camera-effect-tile:disabled { opacity:.45;cursor:not-allowed; }
+@media (prefers-reduced-motion:no-preference) {
+  .camera-effect-tile:hover:not(:disabled) .camera-effect-swatch img { transform:scale(1.06); }
+  .camera-effect-tile:active:not(:disabled) .camera-effect-swatch { transform:scale(.96); }
+}
+@media (max-width:480px) {
+  .camera-effects-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  /* A phone's own picture is upright; a wide box would leave it a narrow strip. */
+  .camera-effects-preview { aspect-ratio:auto;height:34vh; }
+}
+
 /* ═══════════════════════════════════════
    VOICE ROOM (LiveKit)
    ═══════════════════════════════════════ */

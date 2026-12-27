@@ -1,4 +1,7 @@
-import { ConnectionState, LocalVideoTrack, Track, VideoPresets, type Room } from "livekit-client";
+import { ConnectionState, Track, VideoPresets, type Room } from "livekit-client";
+import { CameraFeed } from "../../camera/cameraFeed";
+import { reportEffectFailure, reportSlowEffect } from "../../camera/effectNotices";
+import { CameraEffectError } from "../../camera/effectSession";
 import { announceCamera } from "../../utils/cameraPresence";
 import i18n from "../../i18n";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
@@ -19,7 +22,9 @@ export function ownRoomCamera(room: Room, target: VoiceTarget) {
   let deviceId = "";
   let devices: MediaDeviceInfo[] = [];
   let deviceRequest = 0;
-  let camera: LocalVideoTrack | undefined;
+  let camera: CameraFeed | undefined;
+  let opening: AbortController | undefined;
+  const scope = target.kind === "call" ? "dm" : "channel";
 
   const current = () => !disposed && useVoiceStore.getState().voiceTarget === target &&
     (!callId || useP2PCallStore.getState().activeCall?.id === callId) && mayPublishCamera(participant.permissions);
@@ -52,16 +57,18 @@ export function ownRoomCamera(room: Room, target: VoiceTarget) {
   }
 
   async function stop() {
-    const track = camera;
+    const feed = camera;
     camera = undefined;
-    if (!track) return;
-    track.mediaStreamTrack.removeEventListener("ended", ended);
-    track.stop();
-    await participant.unpublishTrack(track);
+    if (!feed) return;
+    feed.stop();
+    await participant.unpublishTrack(feed.track);
   }
 
-  function ended() {
-    if (current()) void change(false);
+  // Viewers must never see the room behind an effect that stopped: the camera goes off with it.
+  function effectFailed(error: CameraEffectError) {
+    if (!current()) return;
+    reportEffectFailure(error, scope);
+    void change(false);
   }
 
   async function change(enable: boolean) {
@@ -69,41 +76,38 @@ export function ownRoomCamera(room: Room, target: VoiceTarget) {
     if (!enable && callId) useP2PCallStore.setState({ isVideoOn: false });
     busy = true;
     sync();
+    let feed: CameraFeed | null = null;
     try {
       if (camera) await stop();
       if (!enable || !current() || room.state !== ConnectionState.Connected) return;
-      const constraints: MediaTrackConstraints = {
-        width: { ideal: 1280, max: 1280 },
-        height: { ideal: 720, max: 720 },
-        frameRate: { ideal: 30, max: 30 },
-        ...(deviceId && { deviceId: { exact: deviceId } }),
-      };
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: constraints });
-      const [raw] = stream.getVideoTracks();
+      opening = new AbortController();
       // A device prompt can outlive a permission, move or call. Never publish into the next room.
-      if (!current() || room.state !== ConnectionState.Connected) {
-        raw.stop();
-        return;
-      }
-      try {
-        camera = new LocalVideoTrack(raw, constraints);
-      } catch (error) {
-        raw.stop();
-        throw error;
-      }
-      raw.addEventListener("ended", ended);
-      await participant.publishTrack(camera, {
+      feed = await CameraFeed.open({
+        deviceId,
+        signal: opening.signal,
+        isWanted: () => current() && room.state === ConnectionState.Connected,
+        onEnded: () => { if (current()) void change(false); },
+        onEffectFailed: effectFailed,
+        onEffectSlow: (averageMs) => reportSlowEffect(averageMs, scope),
+      });
+      if (!feed) return;
+      camera = feed;
+      await participant.publishTrack(feed.track, {
         source: Track.Source.Camera, simulcast: true, videoEncoding: VideoPresets.h720.encoding,
       });
       if (!current()) await stop();
       else refreshDevices();
-    } catch {
-      await stop().catch(() => {});
-      if (current()) {
-        deviceId = "";
-        useToastStore.getState().addToast("error", i18n.t("common:callCameraFailed"));
+    } catch (error) {
+      if (camera === feed) await stop().catch(() => {});
+      if (!current()) return;
+      if (error instanceof CameraEffectError) {
+        reportEffectFailure(error, scope);
+        return;
       }
+      deviceId = "";
+      useToastStore.getState().addToast("error", i18n.t("common:callCameraFailed"));
     } finally {
+      opening = undefined;
       busy = false;
       sync();
     }
@@ -136,6 +140,7 @@ export function ownRoomCamera(room: Room, target: VoiceTarget) {
       useP2PCallStore.setState({ isVideoOn: false });
     }
     disposed = true;
+    opening?.abort();
     navigator.mediaDevices?.removeEventListener("devicechange", refreshDevices);
     const wasPublishing = useRoomCameraStore.getState().publishingIn !== null;
     useRoomCameraStore.setState({ controls: null, publishingIn: null });
