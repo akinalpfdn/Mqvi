@@ -111,8 +111,13 @@ internal class VoiceEngine(
         set(value) {
             speechJob?.cancel()
             speechJob = null
+            val left = field
             field = value
+            if (left != null && left !== value) onRoomLeft?.invoke(left)
         }
+    /** Told whenever the engine lets a room go, whatever the reason: a call's screen share goes with it. */
+    var onRoomLeft: ((Room) -> Unit)? = null
+    val currentRoom: Room? get() = room
     private var roomEvents: Job? = null
     private var isDeafened = false
 

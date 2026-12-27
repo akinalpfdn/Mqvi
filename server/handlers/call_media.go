@@ -17,10 +17,11 @@ type CallMediaHandler struct {
 	calls        services.CallMediaService
 	limiter      *ratelimit.MessageRateLimiter
 	shareLimiter *ratelimit.MessageRateLimiter
+	stopLimiter  *ratelimit.MessageRateLimiter
 }
 
-func NewCallMediaHandler(calls services.CallMediaService, limiter, shareLimiter *ratelimit.MessageRateLimiter) *CallMediaHandler {
-	return &CallMediaHandler{calls: calls, limiter: limiter, shareLimiter: shareLimiter}
+func NewCallMediaHandler(calls services.CallMediaService, limiter, shareLimiter, stopLimiter *ratelimit.MessageRateLimiter) *CallMediaHandler {
+	return &CallMediaHandler{calls: calls, limiter: limiter, shareLimiter: shareLimiter, stopLimiter: stopLimiter}
 }
 
 func (h *CallMediaHandler) Token(w http.ResponseWriter, r *http.Request) {
@@ -31,6 +32,21 @@ func (h *CallMediaHandler) Token(w http.ResponseWriter, r *http.Request) {
 // itself needs to reconnect.
 func (h *CallMediaHandler) ScreenShareToken(w http.ResponseWriter, r *http.Request) {
 	h.grant(w, r, h.shareLimiter, h.calls.ScreenShareTokenForCall)
+}
+
+// ScreenShareStop is VoiceHandler.ScreenShareStop for a share in a call.
+func (h *CallMediaHandler) ScreenShareStop(w http.ResponseWriter, r *http.Request) {
+	userID, req, ok := readShareStop(w, r, h.stopLimiter)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if parsed, err := uuid.Parse(id); err != nil || parsed.String() != id {
+		pkg.Error(w, pkg.ErrBadRequest)
+		return
+	}
+	h.calls.RecordCallShareStop(userID, id, req.Engine, req.Reason, req.Detail, req.AliveMs)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type callGrant func(ctx context.Context, userID, callID, instanceID, authSessionID string) (*models.CallMediaToken, error)

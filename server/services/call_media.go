@@ -16,6 +16,8 @@ import (
 type CallMediaService interface {
 	TokenForCall(ctx context.Context, userID, callID, instanceID, authSessionID string) (*models.CallMediaToken, error)
 	ScreenShareTokenForCall(ctx context.Context, userID, callID, instanceID, authSessionID string) (*models.CallMediaToken, error)
+	// RecordCallShareStop logs a share in a call that ended without the user pressing stop.
+	RecordCallShareStop(userID, callID, engine, reason, detail string, aliveMs int64)
 }
 
 // A connection ID is ephemeral. Bind media to its authenticated login as well as

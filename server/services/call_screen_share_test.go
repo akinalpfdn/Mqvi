@@ -333,3 +333,24 @@ func TestGroupLeaveDuringOldShareRemoval(t *testing.T) {
 		t.Fatalf("removed %v", got)
 	}
 }
+
+func TestCallShareStop_ShouldBeLoggedWithItsCall(t *testing.T) {
+	logs := &captureLogger{}
+	s := &P2PCallService{}
+	s.RecordCallShareStop("u", "c", "mobile", "start_failed", "", 0) // no logger yet
+	s.SetAppLogger(logs)
+	s.RecordCallShareStop("u", "c", "mobile", "start_failed", "no capture", 0)
+	s.RecordCallShareStop("u", "c", "mobile", "track_ended", "", models.ScreenShareShortLivedMs)
+
+	got := logs.screenShare()
+	if len(got) != 2 || got[0].level != models.LogLevelWarn || got[1].level != models.LogLevelInfo {
+		t.Fatalf("logged %+v", got)
+	}
+	m := got[0].metadata
+	if m["call_id"] != "c" || m["engine"] != "mobile" || m["reason"] != "start_failed" || m["detail"] != "no capture" {
+		t.Fatalf("metadata %v", m)
+	}
+	if _, ok := m["channel_id"]; ok {
+		t.Fatal("a call was logged as a channel")
+	}
+}

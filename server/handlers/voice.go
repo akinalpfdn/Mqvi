@@ -164,48 +164,52 @@ func truncateRunes(s string, n int) string {
 // per attempt, and spending the token bucket on the reports would lock exactly those users out of
 // sharing — the ones the token bucket is generous for.
 func (h *VoiceHandler) ScreenShareStop(w http.ResponseWriter, r *http.Request) {
-	user, ok := r.Context().Value(ctxkeys.User).(*models.User)
+	userID, req, ok := readShareStop(w, r, h.screenShareStopRL)
 	if !ok {
-		pkg.ErrorWithMessage(w, http.StatusUnauthorized, "user not found in context")
-		return
-	}
-	if h.screenShareStopRL != nil && !h.screenShareStopRL.Allow(user.ID) {
-		retryAfter := h.screenShareStopRL.CooldownSeconds(user.ID)
-		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many screen share reports")
-		return
-	}
-
-	var req models.ScreenShareStopRequest
-	r.Body = http.MaxBytesReader(w, r.Body, models.VoiceReportBodyMax)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		pkg.ErrorWithMessage(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	if !models.ScreenShareStopReasons[req.Reason] {
-		pkg.ErrorWithMessage(w, http.StatusBadRequest, "unknown reason")
-		return
-	}
-	engine := req.Engine
-	if engine == "" {
-		engine = "browser"
-	}
-	if !models.ScreenShareStopEngines[engine] {
-		pkg.ErrorWithMessage(w, http.StatusBadRequest, "unknown engine")
 		return
 	}
 	if len(req.ChannelID) > models.ScreenShareChannelIDMax {
 		pkg.ErrorWithMessage(w, http.StatusBadRequest, "channel_id too long")
 		return
 	}
-	aliveMs := req.AliveMs
-	if aliveMs < 0 {
-		aliveMs = 0
+	h.voiceService.RecordScreenShareStop(userID, req.ChannelID, req.Engine, req.Reason, req.Detail, req.AliveMs)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// readShareStop admits and bounds a stop report, from a channel or a call. It has answered the
+// request when it returns false.
+func readShareStop(w http.ResponseWriter, r *http.Request, limiter *ratelimit.MessageRateLimiter) (string, models.ScreenShareStopRequest, bool) {
+	var req models.ScreenShareStopRequest
+	user, ok := r.Context().Value(ctxkeys.User).(*models.User)
+	if !ok {
+		pkg.ErrorWithMessage(w, http.StatusUnauthorized, "user not found in context")
+		return "", req, false
+	}
+	if limiter != nil && !limiter.Allow(user.ID) {
+		w.Header().Set("Retry-After", strconv.Itoa(limiter.CooldownSeconds(user.ID)))
+		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many screen share reports")
+		return "", req, false
 	}
 
-	h.voiceService.RecordScreenShareStop(user.ID, req.ChannelID, engine, req.Reason,
-		truncateRunes(req.Detail, models.ScreenShareFallbackDetailMax), aliveMs)
-	w.WriteHeader(http.StatusNoContent)
+	r.Body = http.MaxBytesReader(w, r.Body, models.VoiceReportBodyMax)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		pkg.ErrorWithMessage(w, http.StatusBadRequest, "invalid request body")
+		return "", req, false
+	}
+	if !models.ScreenShareStopReasons[req.Reason] {
+		pkg.ErrorWithMessage(w, http.StatusBadRequest, "unknown reason")
+		return "", req, false
+	}
+	if req.Engine == "" {
+		req.Engine = "browser"
+	}
+	if !models.ScreenShareStopEngines[req.Engine] {
+		pkg.ErrorWithMessage(w, http.StatusBadRequest, "unknown engine")
+		return "", req, false
+	}
+	req.AliveMs = max(req.AliveMs, 0)
+	req.Detail = truncateRunes(req.Detail, models.ScreenShareFallbackDetailMax)
+	return user.ID, req, true
 }
 
 // ScreenShareFallback handles POST /api/servers/{serverId}/voice/screen-share-fallback

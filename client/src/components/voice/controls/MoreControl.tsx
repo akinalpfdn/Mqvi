@@ -4,6 +4,7 @@
  * to the list. Pages, not popups: a popup anchored to a button at the screen's edge ran off it.
  */
 
+import { useVoiceStore } from "../../../stores/voiceStore";
 import { useCameraEffectStore } from "../../../stores/cameraEffectStore";
 import { useRoomCameraStore } from "../../../stores/roomCameraStore";
 import { useState } from "react";
@@ -19,11 +20,13 @@ import { VOICE_CONTROL_CLASSES, controlClass, type VoiceControlVariant } from ".
 type MoreControlProps = {
   variant: VoiceControlVariant;
   nativeCall?: boolean;
+  /** Given when the row has no share button of its own: the sheet starts and stops the share. */
+  onToggleScreenShare?: () => void;
 };
 
 type SheetView = "menu" | "route" | "input" | "output" | "quality" | "soundboard";
 
-function MoreControl({ variant, nativeCall = false }: MoreControlProps) {
+function MoreControl({ variant, nativeCall = false, onToggleScreenShare }: MoreControlProps) {
   const { t } = useTranslation("voice");
   const { t: ts } = useTranslation("settings");
   const { t: tSb } = useTranslation("soundboard");
@@ -32,6 +35,7 @@ function MoreControl({ variant, nativeCall = false }: MoreControlProps) {
   const [isDeviceListOpen, setIsDeviceListOpen] = useState(false);
   const camera = useRoomCameraStore((s) => s.native ? s.controls : null);
   const hasBackgrounds = useRoomCameraStore((s) => !!s.controls);
+  const isSharing = useVoiceStore((s) => s.isStreaming) && !!onToggleScreenShare;
   const classes = VOICE_CONTROL_CLASSES[variant];
 
   const closeSheet = () => setSheet(null);
@@ -54,7 +58,7 @@ function MoreControl({ variant, nativeCall = false }: MoreControlProps) {
     <>
       <button
         type="button"
-        className={controlClass(classes.button, classes.on, sheet !== null)}
+        className={controlClass(classes.button, classes.on, sheet !== null || isSharing)}
         onClick={() => (sheet ? closeSheet() : openPage("menu"))}
         title={t("moreOptions")}
         aria-label={t("moreOptions")}
@@ -93,6 +97,17 @@ function MoreControl({ variant, nativeCall = false }: MoreControlProps) {
           </div>
         ) : (
           <div className="mobile-bs-actions-list">
+            {onToggleScreenShare && (
+              <button type="button" className="mobile-bs-action"
+                onClick={() => { closeSheet(); onToggleScreenShare(); }}>
+                <span className="mobile-bs-action-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M3 4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h6v2H7a1 1 0 1 0 0 2h10a1 1 0 1 0 0-2h-2v-2h6a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H3zm9 4a1 1 0 0 1 1 1v2h2a1 1 0 1 1 0 2h-2v2a1 1 0 1 1-2 0v-2H9a1 1 0 1 1 0-2h2V9a1 1 0 0 1 1-1z" />
+                  </svg>
+                </span>
+                {t(isSharing ? "stopScreenShare" : "screenShare")}
+              </button>
+            )}
             {camera?.on && (
               <button type="button" className="mobile-bs-action" disabled={camera.busy}
                 onClick={() => { closeSheet(); camera.select(camera.deviceId === "front" ? "back" : "front"); }}>

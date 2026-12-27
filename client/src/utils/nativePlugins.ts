@@ -126,9 +126,10 @@ export async function initAppLifecycle(): Promise<void> {
 // ─── Screen Share Plugin (iOS + Android) ───
 
 interface ScreenSharePluginInterface {
-  start(opts: { url: string; token: string }): Promise<{ started: boolean }>;
+  /** callId ties the share to that call's own connection: it ends with it, the page awake or not. */
+  start(opts: { url: string; token: string; callId?: string }): Promise<{ started: boolean }>;
   stop(): Promise<{ stopped: boolean }>;
-  isActive(): Promise<{ active: boolean }>;
+  isActive(): Promise<{ active: boolean; callId?: string }>;
   addListener(event: "screenShareStopped", handler: () => void): Promise<{ remove: () => void }>;
   /** iOS: a broadcast started from Control Center with no share asked for by the page. */
   addListener(event: "screenShareStartedBySystem", handler: () => void): Promise<{ remove: () => void }>;
@@ -142,9 +143,9 @@ const ScreenShareNative = registerPlugin<ScreenSharePluginInterface>("ScreenShar
  * Android: MediaProjection + LiveKit Android SDK.
  * Both connect as a separate LiveKit room identity ("{userId}_ss").
  */
-export async function startNativeScreenShare(url: string, token: string): Promise<boolean> {
+export async function startNativeScreenShare(url: string, token: string, callId?: string): Promise<boolean> {
   if (!isCapacitor()) return false;
-  const result = await ScreenShareNative.start({ url, token });
+  const result = await ScreenShareNative.start({ url, token, callId });
   return result.started;
 }
 
@@ -156,13 +157,11 @@ export async function stopNativeScreenShare(): Promise<void> {
   await ScreenShareNative.stop();
 }
 
-/**
- * Check if native screen share is currently active.
- */
-export async function isNativeScreenShareActive(): Promise<boolean> {
+/** Whether a share is live for this call: it outlives a reload of the page, as the call does. */
+export async function isNativeCallShareActive(callId: string): Promise<boolean> {
   if (!isCapacitor()) return false;
   const result = await ScreenShareNative.isActive();
-  return result.active;
+  return result.active && result.callId === callId;
 }
 
 /**

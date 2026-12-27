@@ -17,10 +17,16 @@ export function announceShare(isLive: boolean): void {
   });
 }
 
+/** How long a call may take to end after its share did, before the share counts as ended on its own. */
+export const CALL_END_GRACE_MS = 3_000;
+
 /**
  * Reports a share started here — the browser's or the phone's — that ended without the stop button.
  * The voice channel's own server, not the one on screen: the user may be browsing another server
  * while in voice. Helper engines report their own — see voiceStore.endNativeCaptureByHelper.
+ *
+ * A call that ends closes its room, and the share can be gone before the end reaches this app: in a
+ * call only a share the call outlives is reported.
  */
 export function reportShareStoppedItself(
   reason: voiceApi.ScreenShareStopReason,
@@ -28,9 +34,18 @@ export function reportShareStoppedItself(
   detail?: string,
   engine: voiceApi.StopReportEngine = "browser"
 ): void {
-  const { currentVoiceServerId, currentVoiceChannelId } = useVoiceStore.getState();
+  const { currentVoiceServerId, currentVoiceChannelId, voiceTarget } = useVoiceStore.getState();
+  const aliveMs = startedAt === null ? 0 : Date.now() - startedAt;
+  if (voiceTarget?.kind === "call") {
+    const { callId } = voiceTarget;
+    setTimeout(() => {
+      const now = useVoiceStore.getState().voiceTarget;
+      if (now?.kind !== "call" || now.callId !== callId) return;
+      void voiceApi.reportCallScreenShareStop(callId, engine, reason, aliveMs, detail);
+    }, CALL_END_GRACE_MS);
+    return;
+  }
   const serverId = currentVoiceServerId ?? useServerStore.getState().activeServerId;
   if (!serverId || !currentVoiceChannelId) return;
-  const aliveMs = startedAt === null ? 0 : Date.now() - startedAt;
   void voiceApi.reportScreenShareStop(serverId, currentVoiceChannelId, engine, reason, aliveMs, detail);
 }

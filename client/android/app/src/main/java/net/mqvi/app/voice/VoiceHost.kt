@@ -11,6 +11,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import io.livekit.android.room.Room
 import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -347,6 +348,9 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
             if (!approved) complete.accept(false)
         }
     }
+
+    /** The room this call is in now, null while it has none. */
+    fun callRoom(callId: String): Room? = if (owner?.callId == callId) engine.currentRoom else null
 
     val ongoingId get() = systemRing?.id ?: answering?.id ?: owner?.callId
     val peerName get() = (systemRing?.peerName ?: answering?.peerName ?: owner?.peerName).orEmpty()

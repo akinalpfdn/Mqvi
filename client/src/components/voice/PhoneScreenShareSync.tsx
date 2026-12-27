@@ -6,14 +6,16 @@
  * the plugin with isStreaming, and tells the server whether the share is live. It cannot live in
  * VoiceStateManager: the call's participant never shows this share, and on iOS the call runs natively
  * and VoiceStateManager is not mounted at all.
+ *
+ * Mounted for as long as there is a channel or a call, a call's reconnects included: a drop turns
+ * isStreaming off, and the capture has to be stopped then.
  */
 
 import { useEffect, useRef, useState } from "react";
 import { useVoiceStore } from "../../stores/voiceStore";
-import { useServerStore } from "../../stores/serverStore";
-import * as voiceApi from "../../api/voice";
+import { startPhoneShare } from "../../utils/phoneShare";
 import {
-  startNativeScreenShare,
+  isNativeCallShareActive,
   stopNativeScreenShare,
   onNativeScreenShareStopped,
   onNativeScreenShareStartedBySystem,
@@ -48,25 +50,13 @@ function PhoneScreenShareSync() {
 
     async function start(isCancelled: () => boolean) {
       try {
-        // The voice channel's server, not the one on screen — a token asked of the server being
-        // browsed is refused.
-        const { currentVoiceServerId, currentVoiceChannelId } = useVoiceStore.getState();
-        const serverId = currentVoiceServerId ?? useServerStore.getState().activeServerId;
-        if (!serverId || !currentVoiceChannelId) throw new Error("Not in a voice channel");
-
-        const response = await voiceApi.getScreenShareToken(serverId, currentVoiceChannelId);
-        if (isCancelled()) return;
-        if (!response.success || !response.data) {
-          throw new Error(`Screen share token refused: ${response.error ?? "no data"}`);
-        }
-
-        const started = await startNativeScreenShare(response.data.url, response.data.token);
+        const isLive = await startPhoneShare(isCancelled);
+        if (!isLive) return;
         if (isCancelled()) {
           // Stopped, or the call left, while the system prompt was up: the stop found no room yet.
           if (!useVoiceStore.getState().isStreaming) await stopNativeScreenShare();
           return;
         }
-        if (!started) throw new Error("Native screen share did not start");
         publishedAtRef.current = Date.now();
         setPublished(true);
       } catch (err: unknown) {
@@ -89,6 +79,28 @@ function PhoneScreenShareSync() {
       cancelled = true;
     };
   }, [isStreaming]);
+
+  // A reloaded page takes the running call over, and the share the old page started runs on with it.
+  // Without this the button would offer to start one while the screen is being sent.
+  const callId = useVoiceStore((s) => s.voiceTarget?.kind === "call" ? s.voiceTarget.callId : null);
+  useEffect(() => {
+    if (!callId) return;
+    let stale = false;
+    isNativeCallShareActive(callId)
+      .then((active) => {
+        if (stale || !active || appliedRef.current) return;
+        appliedRef.current = true;
+        publishedAtRef.current = Date.now();
+        setPublished(true);
+        useVoiceStore.getState().setStreaming(true);
+      })
+      .catch((err: unknown) => {
+        console.error("[PhoneScreenShareSync] Failed to look for a running share:", err);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [callId]);
 
   // Ended outside the app: Control Center on iOS, the system notification on Android, or the server
   // closing the share's room. Stopping it from the app clears isStreaming first, so a share still
@@ -122,8 +134,8 @@ function PhoneScreenShareSync() {
     let unmounted = false;
 
     void onNativeScreenShareStartedBySystem(() => {
-      const { currentVoiceChannelId, isStreaming } = useVoiceStore.getState();
-      if (!currentVoiceChannelId) {
+      const { currentVoiceChannelId, voiceTarget, isStreaming } = useVoiceStore.getState();
+      if (!currentVoiceChannelId && voiceTarget?.kind !== "call") {
         stopNativeScreenShare().catch((err: unknown) => {
           console.error("[PhoneScreenShareSync] Failed to end a broadcast outside a call:", err);
         });

@@ -5,7 +5,8 @@
  * When it floats (see useControlBarFloats) it fades after a few still seconds.
  * Tiled media keeps a separate row so it never covers a panel's controls.
  *
- * On a phone the row has no room for the option arrows and the soundboard: they move behind ⋯.
+ * On a phone the row has no room for the option arrows and the soundboard: they move behind ⋯. In the
+ * phone app's calls the share button does too.
  */
 
 import { isCapacitor } from "../../utils/constants";
@@ -50,6 +51,7 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
   const call = useContext(DirectCallContext);
   const native = isCapacitor();
   const nativeCall = !!call && native;
+  const sharesFromMore = nativeCall && isMobile;
   const mediaOptions = isMobile ? "none" : native ? "arrow" : "context";
   const channel = useVoiceStore((s) => s.currentVoiceChannelId);
   const unread = useVoiceUnread(channel);
@@ -84,11 +86,11 @@ function VoiceControlBar({ floats, chat }: VoiceControlBarProps) {
         <MicControl variant="room" locked={serverMuted} onToggleMute={toggleMute} showOptions={!isMobile} />
         <DeafenControl variant="room" locked={serverDeafened} onToggleDeafen={toggleDeafen} showOptions={!isMobile} />
         <CameraControl variant="room" options={mediaOptions} />
-        {!nativeCall && <ScreenShareControl variant="room" onToggleScreenShare={toggleScreenShare} options={mediaOptions} />}
+        {!sharesFromMore && <ScreenShareControl variant="room" onToggleScreenShare={toggleScreenShare} options={mediaOptions} />}
         {call && <DirectChatControl />}
         {!isMobile && <SoundboardControl variant="room" />}
         {chat && <ChatControl variant="room" unread={unread} isOpen={chat.isOpen} onToggle={chat.onToggle} />}
-        {isMobile && <MoreControl variant="room" nativeCall={nativeCall} />}
+        {isMobile && <MoreControl variant="room" nativeCall={nativeCall} onToggleScreenShare={sharesFromMore ? toggleScreenShare : undefined} />}
         <EndCallControl variant="room" onDisconnect={call ? () => useP2PCallStore.getState().endCall() : leaveVoice} />
       </div>
     </div>

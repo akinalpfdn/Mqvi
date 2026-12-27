@@ -310,24 +310,28 @@ func (s *voiceService) logScreenShareRefusal(level models.LogLevel, userID, chan
 // closing the window or game they were sharing. That is recorded at Info, so Warn holds only what
 // is worth reading — see models.ScreenShareShortLivedMs.
 func (s *voiceService) RecordScreenShareStop(userID, channelID, engine, reason, detail string, aliveMs int64) {
-	if s.appLogger == nil {
-		return
+	if s.appLogger != nil {
+		logShareStop(s.appLogger, userID, "channel_id", channelID, engine, reason, detail, aliveMs)
 	}
+}
+
+// logShareStop writes the row for a share in a channel or a call; placeKey names which.
+func logShareStop(logger P2PAppLogger, userID, placeKey, placeID, engine, reason, detail string, aliveMs int64) {
 	metadata := map[string]string{
-		"reason":     reason,
-		"engine":     engine,
-		"channel_id": channelID,
-		"alive_ms":   strconv.FormatInt(aliveMs, 10),
+		"reason":   reason,
+		"engine":   engine,
+		placeKey:   placeID,
+		"alive_ms": strconv.FormatInt(aliveMs, 10),
 	}
 	if detail != "" {
 		metadata["detail"] = detail
 	}
 	if reason == "track_ended" && aliveMs >= models.ScreenShareShortLivedMs {
-		s.appLogger.Log(models.LogLevelInfo, models.LogCategoryScreenShare, &userID, nil,
+		logger.Log(models.LogLevelInfo, models.LogCategoryScreenShare, &userID, nil,
 			fmt.Sprintf("screen share ended with its source after %dms", aliveMs), metadata)
 		return
 	}
-	s.appLogger.Log(models.LogLevelWarn, models.LogCategoryScreenShare, &userID, nil,
+	logger.Log(models.LogLevelWarn, models.LogCategoryScreenShare, &userID, nil,
 		fmt.Sprintf("screen share stopped by itself: %s after %dms", reason, aliveMs), metadata)
 }
 

@@ -76,7 +76,23 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
         return controller
     }()
-    private var room: Room?
+    private var room: Room? {
+        didSet {
+            guard let oldValue, oldValue !== room else { return }
+            MainActor.assumeIsolated { onRoomLeft?(oldValue) }
+        }
+    }
+    /// Told whenever this plugin lets a room go, whatever the reason: a call's screen share goes with it.
+    @MainActor var onRoomLeft: ((Room) -> Void)?
+
+    /// The room this call is in now, nil while it has none.
+    @MainActor func callRoom(_ callId: String) -> Room? { direct.owner?.id == callId ? room : nil }
+
+    /// In a channel or a call, one being joined or rejoined included.
+    @MainActor var isInVoice: Bool {
+        room != nil || direct.occupied || CallManager.shared.channelCall != nil
+    }
+
     @MainActor private let speech = ChannelSpeech()
     @MainActor private var channelActivity: (server: String, key: String)?
 

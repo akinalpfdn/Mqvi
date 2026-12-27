@@ -133,3 +133,9 @@ func (s *P2PCallService) logShareRefusal(userID, callID string, err error) {
 	s.appLogger.Log(level, models.LogCategoryScreenShare, &userID, nil, "screen share token refused: "+reason,
 		map[string]string{"reason": reason, "call_id": callID, "error": err.Error()})
 }
+
+func (s *P2PCallService) RecordCallShareStop(userID, callID, engine, reason, detail string, aliveMs int64) {
+	if s.appLogger != nil {
+		logShareStop(s.appLogger, userID, "call_id", callID, engine, reason, detail, aliveMs)
+	}
+}
