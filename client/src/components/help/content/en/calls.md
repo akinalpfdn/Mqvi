@@ -16,7 +16,7 @@ Toggle your **mic** and **camera**, or **share your screen**. Make the other per
 
 ## Continue on another device
 
-To move a call to your other device, open the same **DM** or **group** there and press **Continue on this device**. The call goes on and the first device leaves it. Your **camera** and **screen share** start off on the new device.
+To move a call to your other device, open the same **DM** or **group** there and press **Continue**. The call goes on and the first device leaves it. Your **camera** and **screen share** start off on the new device.
 
 ## Swap the view
 

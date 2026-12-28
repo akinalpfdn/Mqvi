@@ -6,6 +6,7 @@ import { continueGroupCallHere, useCallMove } from "../../stores/callMove";
 import { useAuthStore } from "../../stores/authStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useUIStore } from "../../stores/uiStore";
+import CallStrip from "../dm/CallStrip";
 import DMCallButtons from "../dm/DMCallButtons";
 import PanelHeaderActions from "../layout/PanelHeaderActions";
 
@@ -33,11 +34,9 @@ export default function GroupCallActions({ entry }: { entry: JoinedGroup }) {
     else if (elsewhere) void continueGroupCallHere(entry, callId);
     else startGroupCall(entry, "voice", callId);
   }
-  return <div className="group-call-strip">
-    <span>{t("groupCallParticipants", { count: room?.participants?.length ?? 0 })}</span>
-    <button className="group-primary" type="button" disabled={pending || moving || (!!current && !here)}
-      onClick={() => open(id)}>
-      {t(here ? "returnGroupCall" : elsewhere ? "continueCallHere" : "joinGroupCall")}
-    </button>
-  </div>;
+  return <CallStrip title={t("groupCallParticipants", { count: room?.participants?.length ?? 0 })}
+    detail={t(elsewhere ? "callOnOtherDevice" : "groupCall")}
+    action={t(here ? "returnGroupCall" : elsewhere ? "continueCall" : "joinGroupCall")}
+    actionHint={elsewhere ? t("continueCallHere") : undefined}
+    disabled={pending || moving || (!!current && !here)} onAction={() => open(id)} />;
 }

@@ -16,7 +16,7 @@ Bir **DM**'den ya da bir arkadaşın **profilinden** **sesli arama** veya **gör
 
 ## Başka cihazdan devam et
 
-Görüşmeyi diğer cihazına taşımak için orada aynı **DM**'yi ya da **grubu** aç ve **Bu cihazdan devam et** düğmesine bas. Görüşme sürer, ilk cihaz ayrılır. **Kameran** ve **ekran paylaşımın** yeni cihazda kapalı başlar.
+Görüşmeyi diğer cihazına taşımak için orada aynı **DM**'yi ya da **grubu** aç ve **Devam et** düğmesine bas. Görüşme sürer, ilk cihaz ayrılır. **Kameran** ve **ekran paylaşımın** yeni cihazda kapalı başlar.
 
 ## Görünümü değiştir
 
