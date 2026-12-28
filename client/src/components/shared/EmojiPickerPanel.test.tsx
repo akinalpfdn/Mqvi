@@ -1,10 +1,12 @@
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { useRef, useState } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import "../../i18n";
 import EmojiPickerPanel from "./EmojiPickerPanel";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -15,7 +17,7 @@ it("focuses the emoji-mart search only on request and clears the filter on Back"
     disconnect() {}
   });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 360, 300));
-  const props = { docked: true, onSelect: vi.fn(), onClose: vi.fn() };
+  const props = { docked: true as const, onSelect: vi.fn(), onClose: vi.fn() };
   const { container, rerender } = render(<EmojiPickerPanel {...props} />);
   const root = container.querySelector("em-emoji-picker")!.shadowRoot!;
   const input = await waitFor(() => {
@@ -32,4 +34,43 @@ it("focuses the emoji-mart search only on request and clears the filter on Back"
   expect(input.value).toBe("");
   expect(root.activeElement).not.toBe(input);
   await waitFor(() => expect(root.querySelector(".search .delete")).toBeNull());
+});
+
+describe("the button that opened it", () => {
+  /** In the chat column the button and the picker share a wrapper; elsewhere the place says which button it is. */
+  function Place({ column }: { column: boolean }) {
+    const [isOpen, setIsOpen] = useState(false);
+    const toggle = useRef<HTMLButtonElement>(null);
+    const props = { onSelect: vi.fn(), onClose: () => setIsOpen(false) };
+    return <>
+      <div>
+        <button ref={toggle} onClick={() => setIsOpen((open) => !open)}><svg data-testid="icon" /></button>
+        {isOpen && column && <EmojiPickerPanel {...props} column />}
+      </div>
+      {isOpen && !column && <div><EmojiPickerPanel {...props} toggle={toggle} /></div>}
+      <p>elsewhere</p>
+    </>;
+  }
+  const press = (el: Element) => { fireEvent.mouseDown(el); fireEvent.click(el); };
+  const isOpen = () => !!document.querySelector(".emoji-picker");
+  function open(column: boolean) {
+    vi.useFakeTimers();
+    vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+    render(<Place column={column} />);
+    press(screen.getByTestId("icon"));
+    act(() => { vi.advanceTimersByTime(0); });
+    expect(isOpen()).toBe(true);
+  }
+
+  it.each([true, false])("should close it on a second press (in the chat column: %s)", (column) => {
+    open(column);
+    press(screen.getByTestId("icon"));
+    expect(isOpen()).toBe(false);
+  });
+
+  it.each([true, false])("should not keep it open for a press anywhere else (in the chat column: %s)", (column) => {
+    open(column);
+    fireEvent.mouseDown(screen.getByText("elsewhere"));
+    expect(isOpen()).toBe(false);
+  });
 });

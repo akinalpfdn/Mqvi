@@ -8,12 +8,12 @@ import type { MessageMenu } from "./messageMenu";
 
 type MessageHoverActionsProps = MessageMenu & {
   pickerSource: "bar" | "hover" | null;
-  onPickerOpen: () => void;
+  onPickerToggle: () => void;
   onPickerClose: () => void;
 };
 
 function MessageHoverActions({
-  isPinned, pickerSource, onReply, onReaction, onPickerOpen, onPickerClose,
+  isPinned, pickerSource, onReply, onReaction, onPickerToggle, onPickerClose,
   onPinToggle, onEdit, onDelete, onReport,
 }: MessageHoverActionsProps) {
   const { t } = useTranslation("chat");
@@ -29,7 +29,7 @@ function MessageHoverActions({
       )}
       {onReaction && (
         <div className="msg-reaction-add-wrap">
-          <button onClick={onPickerOpen} title={t("addReaction")}>
+          <button onClick={onPickerToggle} title={t("addReaction")}>
             <svg style={{ width: 14, height: 14 }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>

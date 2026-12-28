@@ -126,6 +126,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
   const [isEditing, setIsEditing] = useState(false);
   const startEdit = () => setIsEditing(true);
   const [pickerSource, setPickerSource] = useState<"bar" | "hover" | null>(null);
+  const togglePicker = (source: "bar" | "hover") => setPickerSource((held) => (held === source ? null : source));
   const [reportOpen, setReportOpen] = useState(false);
   const [stickerOpen, setStickerOpen] = useState(false);
   const { sticker } = message;
@@ -530,7 +531,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
             <MessageReactions
               message={message}
               pickerSource={pickerSource}
-              onPickerOpen={() => setPickerSource("bar")}
+              onPickerToggle={() => togglePicker("bar")}
               onPickerClose={() => setPickerSource(null)}
               onReaction={handleReaction}
             />
@@ -541,7 +542,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
           <MessageHoverActions
             {...menu}
             pickerSource={pickerSource}
-            onPickerOpen={() => setPickerSource("hover")}
+            onPickerToggle={() => togglePicker("hover")}
             onPickerClose={() => setPickerSource(null)}
           />
         )}

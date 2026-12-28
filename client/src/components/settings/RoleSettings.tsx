@@ -1,6 +1,6 @@
 /** RoleSettings — Role management panel with drag-and-drop reordering and hierarchy enforcement. */
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useRoleStore, useActiveRoles } from "../../stores/roleStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -80,6 +80,7 @@ function RoleSettings() {
   const [editMentionable, setEditMentionable] = useState(true);
   const [hasChanges, setHasChanges] = useState(false);
   const [showRoleEmojiPicker, setShowRoleEmojiPicker] = useState(false);
+  const roleEmojiButtonRef = useRef<HTMLButtonElement>(null);
 
   const isOwnerRole = selectedRole?.is_owner ?? false;
   const isDefaultRole = selectedRole?.is_default ?? false;
@@ -383,6 +384,7 @@ function RoleSettings() {
                 {(canEditSelected || canEditOwnerAppearance) && (
                   <>
                     <button
+                      ref={roleEmojiButtonRef}
                       type="button"
                       className="name-emoji-btn"
                       onClick={() => setShowRoleEmojiPicker((p) => !p)}
@@ -398,6 +400,7 @@ function RoleSettings() {
                     {showRoleEmojiPicker && (
                       <div className="name-emoji-picker-wrap">
                         <EmojiPicker
+                          toggle={roleEmojiButtonRef}
                           onSelect={(emoji) => {
                             setEditName((prev) => {
                               const next = prev + emoji;

@@ -45,6 +45,7 @@ function CreateChannelModal({
   const [createdChannel, setCreatedChannel] = useState<Channel | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const emojiButtonRef = useRef<HTMLButtonElement>(null);
 
   const overlayRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -212,6 +213,7 @@ function CreateChannelModal({
                     }}
                   />
                   <button
+                    ref={emojiButtonRef}
                     type="button"
                     className="name-emoji-btn"
                     onClick={() => setShowEmojiPicker((p) => !p)}
@@ -227,6 +229,7 @@ function CreateChannelModal({
                   {showEmojiPicker && (
                     <div className="name-emoji-picker-wrap">
                       <EmojiPicker
+                        toggle={emojiButtonRef}
                         onSelect={(emoji) => {
                           setName((prev) => {
                             const next = prev + emoji;

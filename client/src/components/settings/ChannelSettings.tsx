@@ -1,7 +1,7 @@
 /** ChannelSettings — Channel and category management (two-tab panel). */
 
 import { useSettingsDraft } from "./phoneSettingsNavigation";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useChannelStore } from "../../stores/channelStore";
 import { useToastStore } from "../../stores/toastStore";
@@ -63,7 +63,9 @@ function ChannelSettings() {
 
   // ─── Emoji picker state ───
   const [showChEmojiPicker, setShowChEmojiPicker] = useState(false);
+  const chEmojiButtonRef = useRef<HTMLButtonElement>(null);
   const [showCatEmojiPicker, setShowCatEmojiPicker] = useState(false);
+  const catEmojiButtonRef = useRef<HTMLButtonElement>(null);
 
   // ─── Categories Tab State ───
   const [categoryId, setCategoryId] = useState<string | null>(null);
@@ -305,6 +307,7 @@ function ChannelSettings() {
                       maxLength={50}
                     />
                     <button
+                      ref={chEmojiButtonRef}
                       type="button"
                       className="name-emoji-btn"
                       onClick={() => setShowChEmojiPicker((p) => !p)}
@@ -320,6 +323,7 @@ function ChannelSettings() {
                     {showChEmojiPicker && (
                       <div className="name-emoji-picker-wrap">
                         <EmojiPicker
+                          toggle={chEmojiButtonRef}
                           onSelect={(emoji) => {
                             setEditName((prev) => {
                               const next = (prev ?? editName) + emoji;
@@ -396,6 +400,7 @@ function ChannelSettings() {
                       maxLength={50}
                     />
                     <button
+                      ref={catEmojiButtonRef}
                       type="button"
                       className="name-emoji-btn"
                       onClick={() => setShowCatEmojiPicker((p) => !p)}
@@ -411,6 +416,7 @@ function ChannelSettings() {
                     {showCatEmojiPicker && (
                       <div className="name-emoji-picker-wrap">
                         <EmojiPicker
+                          toggle={catEmojiButtonRef}
                           onSelect={(emoji) => {
                             setEditCatName((prev) => {
                               const next = (prev ?? editCatName) + emoji;

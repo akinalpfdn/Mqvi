@@ -130,6 +130,7 @@ function SoundUploadForm({ onClose }: Props) {
   const notifyRejected = useFileRejectionNotice();
   const [error, setError] = useState("");
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const emojiButtonRef = useRef<HTMLButtonElement>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
@@ -375,7 +376,7 @@ function SoundUploadForm({ onClose }: Props) {
 
         <label className="sb-label">{t("emoji")}</label>
         <div className="sb-emoji-row">
-          <button type="button" className="sb-emoji-btn" onClick={() => setShowEmojiPicker((v) => !v)}>
+          <button ref={emojiButtonRef} type="button" className="sb-emoji-btn" onClick={() => setShowEmojiPicker((v) => !v)}>
             {emoji || t("emojiPlaceholder")}
           </button>
           {emoji && (
@@ -387,6 +388,7 @@ function SoundUploadForm({ onClose }: Props) {
           )}
           {showEmojiPicker && (
             <EmojiPicker
+              toggle={emojiButtonRef}
               onSelect={(native) => { setEmoji(native); setShowEmojiPicker(false); }}
               onClose={() => setShowEmojiPicker(false)}
             />
