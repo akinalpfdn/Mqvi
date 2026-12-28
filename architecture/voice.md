@@ -273,6 +273,13 @@ owner or the key too.**
 - `ready` says `call_move` when the server can do this.
 - Client: `stores/callMove.ts`. Letting a moved call go is `cleanup()` without an end. Anything new that ends a
   call after a refusal must ask `letGoIfMoved` first, or the old device reports an error for a call that is fine.
+- A phone with a sleeping page gets no `call_moved`. Its native layer learns it from the room (pushed out with
+  `DUPLICATE_IDENTITY`) or from a 403 on `/alive`, which the server gives only for a 1:1 call that moved. It then
+  ends the system call as answered elsewhere and tells the page `moved`, never `ended`: `ended` hangs up.
+  `CallDrop` (`CallDrop.kt`, `CallAdmission.swift`) decides what a lost room means; keep the two alike.
+- The device a call left can come back online with its old token and push the new one out. An awake page rejoins
+  by itself; a sleeping phone does it with `rejoin_key` (`POST /api/calls/{id}/rejoin`), which only the answer to
+  a move carries. It must never go in an event: those reach all of the user's devices.
 
 ## Known reachable states worth remembering
 

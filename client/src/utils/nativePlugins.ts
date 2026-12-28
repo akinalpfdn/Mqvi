@@ -236,7 +236,7 @@ interface NativeVoicePluginInterface {
   addListener(event: "nativeMediaReport", handler: (data: { event: string }) => void): Promise<{ remove: () => void }>;
   addListener(event: "nativeCameraState", handler: (state: NativeCameraState | { generation?: undefined }) => void): Promise<{ remove: () => void }>;
   addListener(event: "nativeDirectCall", handler: (data:
-    | { kind: "adopt" | "ended" | "dropped"; callId: string }
+    | { kind: "adopt" | "ended" | "dropped" | "moved"; callId: string }
     | { kind: "audio"; callId: string; muted: boolean }
   ) => void): Promise<{ remove: () => void }>;
   /** e2eePassphrase decrypts the tracks published encrypted (the desktop's smooth shares). */

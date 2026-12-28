@@ -1178,13 +1178,15 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             self.room = nil
             self.detachRoomMedia()
             if let owner = self.direct.owner {
-                if owner.groupId != nil && owner.rejoinKey != nil {
-                    await self.recoverGroup(owner, video: video, front: camera["front"] as? Bool ?? true)
-                    return
-                }
-                if owner.awaitingPage || UIApplication.shared.applicationState != .active {
+                switch CallDrop.of(pushedOut: error?.type == .duplicateIdentity, owner: owner,
+                                   foreground: UIApplication.shared.applicationState == .active) {
+                case .rejoin:
+                    await self.recoverRoom(owner, video: video, front: camera["front"] as? Bool ?? true)
+                case .moved:
+                    await self.finishDirect(owner.id, reason: Self.movedReason, moved: true)
+                case .end:
                     await self.finishDirect(owner.id, reason: "failed")
-                } else {
+                case .page:
                     self.direct.awaitRejoin { [weak self] id in
                         await self?.finishDirect(id, reason: "failed")
                     }
@@ -1425,11 +1427,11 @@ private extension NativeVoicePlugin {
         guard let owner = DirectOwner(id: id, server: server, instance: instance, caller: call.getBool("isCaller") ?? false,
                                       endKey: call.getString("endKey") ?? previous?.endKey,
                                       interval: call.getInt("keepAliveMs") ?? previous?.interval,
-                                      groupId: call.getString("groupId"), rejoinKey: call.getString("rejoinKey")),
+                                      groupId: call.getString("groupId"), rejoinKey: call.getString("rejoinKey") ?? previous?.rejoinKey),
               direct.claim(owner) else { return call.reject("Call owner changed") }
         let generation = direct.generation
         do {
-            if owner.groupId != nil { direct.startHeartbeat(video: false, pulse: CallTransport.keepAlive) }
+            direct.startHeartbeat(video: false, pulse: CallTransport.keepAlive)
             try CallManager.shared.startDirectCall(id, name: call.getString("peerName") ?? "mqvi",
                                                    peer: call.getString("peerId"), server: server,
                                                    scope: call.getString("accountId").map(P2PCallPlugin.accountScope),
@@ -1447,7 +1449,7 @@ private extension NativeVoicePlugin {
 
     // No new CallKit transaction. The same participant follows a replacement room
     // even while the page and its socket are suspended.
-    func recoverGroup(_ owner: DirectOwner, video: Bool, front: Bool) async {
+    func recoverRoom(_ owner: DirectOwner, video: Bool, front: Bool) async {
         let generation = direct.generation
         for delay in [100, 500, 1500] {
             do {
@@ -1461,6 +1463,11 @@ private extension NativeVoicePlugin {
                     try? await cameras.change(generation: camera, enabled: true, flip: false, front: front)
                 }
                 if direct.generation == generation && owner.awaitingPage { offerDirectCall() }
+                return
+            } catch CallTransport.RoomCheck.ended {
+                if direct.generation == generation {
+                    await finishDirect(owner.id, reason: Self.movedReason, moved: true)
+                }
                 return
             } catch {
                 if direct.generation != generation || Task.isCancelled { return }
@@ -1483,13 +1490,17 @@ private extension NativeVoicePlugin {
                        e2eePassphrase: nil, directID: owner.id)
     }
 
-    func finishDirect(_ id: String, reason: String?, report: Bool = true) async {
+    /// The nearest CallKit has to a call that goes on, on another device.
+    static let movedReason = "answeredElsewhere"
+
+    /// moved: the call goes on, on another device of the user. The page then does not hang it up.
+    func finishDirect(_ id: String, reason: String?, report: Bool = true, moved: Bool = false) async {
         guard direct.pending == id || direct.owner?.id == id else { return }
         let owner = direct.end(id)
         if let reason, CallManager.shared.holds(callId: id) {
             CallManager.shared.endCall(callId: id, reason: reason)
         }
-        directEvent("ended", id)
+        directEvent(moved ? "moved" : "ended", id)
         guard let owner else { return }
         if report, let key = owner.endKey { CallTransport.hangup(id: id, key: key, server: owner.server) }
         joinGeneration += 1
@@ -1503,14 +1514,15 @@ private extension NativeVoicePlugin {
 
 extension NativeVoicePlugin {
     @MainActor func groupRoom(_ owner: DirectOwner) -> String? {
-        guard let key = owner.rejoinKey, direct.owner?.rejoinKey == key, room?.connectionState == .connected
+        guard owner.groupId != nil, let key = owner.rejoinKey, direct.owner?.rejoinKey == key,
+              room?.connectionState == .connected
         else { return nil }
         return room?.name
     }
 
     @MainActor func groupRoomChanged(_ owner: DirectOwner, roomName: String, check: CallTransport.RoomCheck) async {
         guard groupRoom(owner) == roomName, let old = room, let current = direct.owner else { return }
-        if check == .ended { return await finishDirect(owner.id, reason: "remoteEnded", report: false) }
+        if check == .ended { return await finishDirect(owner.id, reason: Self.movedReason, report: false, moved: true) }
         let video = old.localParticipant.isCameraEnabled()
         let front = cameras.state["front"] as? Bool ?? true
         let generation = direct.generation
@@ -1518,7 +1530,13 @@ extension NativeVoicePlugin {
         detachRoomMedia()
         await old.disconnect()
         guard generation == direct.generation else { return }
-        await recoverGroup(current, video: video, front: front)
+        await recoverRoom(current, video: video, front: front)
+    }
+
+    /// The server refused this call's key. A late refusal of keys the call no longer has here is not about it.
+    @MainActor func callMovedAway(_ owner: DirectOwner) async {
+        guard let current = direct.owner, current.id == owner.id, current.endKey == owner.endKey else { return }
+        await finishDirect(owner.id, reason: Self.movedReason, report: false, moved: true)
     }
 
     @MainActor func endDirectSession() async {

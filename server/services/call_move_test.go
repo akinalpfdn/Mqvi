@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -203,8 +204,9 @@ func TestTheOldDeviceCannotTouchAMovedCall(t *testing.T) {
 			_ = s.AdoptCall("caller", "caller-sess", "app1-next", "device", "x", "app1")
 		},
 		"keep-alive": func(t *testing.T, s *P2PCallService) {
-			if err := s.KeepCallAlive("x", "key"); !errors.Is(err, pkg.ErrNotFound) {
-				t.Fatal("the old key still keeps the call")
+			// A sleeping phone learns only here that it is no longer in the call.
+			if err := s.KeepCallAlive("x", "key"); !errors.Is(err, pkg.ErrForbidden) {
+				t.Fatalf("the old key: %v", err)
 			}
 		},
 		"resume": func(t *testing.T, s *P2PCallService) { _ = s.ResumeCall("caller", "caller-sess", "app1", "x") },
@@ -271,6 +273,64 @@ func TestTheNewDeviceOwnsItsSide(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestAWrongKeyIsNotToldAboutACallThatNeverMoved(t *testing.T) {
+	s, _, _ := moveFixture(time.Minute)
+	if err := s.KeepCallAlive("x", "guess"); errors.Is(err, pkg.ErrForbidden) {
+		t.Fatal("a call that never moved must answer as if there were none")
+	}
+	mustMove(t, s, "caller", "laptop-login", "laptop")
+	if err := s.KeepCallAlive("x", "rcv-key"); err != nil {
+		t.Fatalf("the side that stayed was refused: %v", err)
+	}
+	if err := s.KeepCallAlive("over", "key"); errors.Is(err, pkg.ErrForbidden) {
+		t.Fatal("a call that is over is not one that moved")
+	}
+}
+
+func TestOnlyTheDeviceACallMovedToGetsBackIntoTheRoom(t *testing.T) {
+	s, hub, _ := moveFixture(time.Minute)
+	for _, key := range []string{"", "key", "rcv-key"} {
+		if _, err := s.RejoinCall(t.Context(), "x", key); !errors.Is(err, pkg.ErrForbidden) {
+			t.Fatalf("a call that never moved gave a token for %q: %v", key, err)
+		}
+	}
+	first := mustMove(t, s, "caller", "laptop-login", "laptop")
+	if first.RejoinKey == "" || first.RejoinKey == first.EndKey {
+		t.Fatalf("no key of its own: %+v", first)
+	}
+	if again := mustMove(t, s, "caller", "laptop-login", "laptop"); again.RejoinKey != first.RejoinKey {
+		t.Fatal("a repeated answer changed the key")
+	}
+	if grant, err := s.RejoinCall(t.Context(), "x", first.RejoinKey); err != nil || grant.Token == "" {
+		t.Fatalf("rejoin: %v", err)
+	}
+	// The end key reaches all of the user's devices, so it must not open the room.
+	for _, key := range []string{"", first.EndKey} {
+		if _, err := s.RejoinCall(t.Context(), "x", key); !errors.Is(err, pkg.ErrForbidden) {
+			t.Fatalf("%q opened the room: %v", key, err)
+		}
+	}
+	second := mustMove(t, s, "caller", "tablet-login", "tablet")
+	if _, err := s.RejoinCall(t.Context(), "x", first.RejoinKey); !errors.Is(err, pkg.ErrForbidden) {
+		t.Fatalf("the device it left got back in: %v", err)
+	}
+	if now, err := s.CurrentCall(t.Context(), "caller"); err != nil || now.RejoinKey != "" {
+		t.Fatalf("every device can read the key: %+v %v", now, err)
+	}
+	_ = s.ResumeCall("caller", "tablet", "tablet-app", "x")
+	for _, e := range hub.sent {
+		if data, ok := e.event.Data.(map[string]string); ok && slices.Contains(slices.Collect(maps.Values(data)), second.RejoinKey) {
+			t.Fatalf("an event to all devices carries the key: %+v", e)
+		}
+	}
+	if err := s.EndCallWithKey("x", second.EndKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RejoinCall(t.Context(), "x", second.RejoinKey); !errors.Is(err, pkg.ErrForbidden) {
+		t.Fatalf("a call that is over gave a token: %v", err)
+	}
 }
 
 func TestAnOldAppAskingToResumeIsToldTheCallMoved(t *testing.T) {

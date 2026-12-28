@@ -196,3 +196,64 @@ extension CallAdmissionTests {
         XCTAssertTrue(playback.watched.isEmpty)
     }
 }
+
+extension CallAdmissionTests {
+    func testWhatBecomesOfACallWhoseRoomIsGone() throws {
+        func owner(group: String? = nil, rejoin: String? = nil, awaitingPage: Bool = false) throws -> DirectOwner {
+            try XCTUnwrap(DirectOwner(id: id, server: server, instance: "app", caller: true, endKey: "key",
+                                      interval: 5000, awaitingPage: awaitingPage, groupId: group, rejoinKey: rejoin))
+        }
+        let stayed = try owner(), movedHere = try owner(rejoin: "rejoin")
+        // Asleep and pushed out by the user's other device.
+        XCTAssertEqual(CallDrop.of(pushedOut: true, owner: stayed, foreground: false), .moved)
+        XCTAssertEqual(CallDrop.of(pushedOut: true, owner: movedHere, foreground: false), .rejoin)
+        for call in [stayed, movedHere] {
+            XCTAssertEqual(CallDrop.of(pushedOut: false, owner: call, foreground: false), .end)
+            XCTAssertEqual(CallDrop.of(pushedOut: true, owner: call, foreground: true), .page)
+            XCTAssertEqual(CallDrop.of(pushedOut: false, owner: call, foreground: true), .page)
+        }
+        // Answered on the lock screen, the page has not taken it over yet.
+        XCTAssertEqual(CallDrop.of(pushedOut: true, owner: try owner(awaitingPage: true), foreground: true), .moved)
+        for pushedOut in [true, false] {
+            let team = try owner(group: "team", rejoin: "rejoin")
+            XCTAssertEqual(CallDrop.of(pushedOut: pushedOut, owner: team, foreground: true), .rejoin)
+        }
+    }
+
+    @MainActor func testEveryHeldCallKeepsAskingUntilItEnds() async throws {
+        let session = DirectCallCoordinator()
+        let ring = try XCTUnwrap(DirectOwner(id: id, server: server, instance: "native", caller: false,
+                                             endKey: "key", interval: 5000, awaitingPage: true))
+        XCTAssertTrue(session.begin(id))
+        XCTAssertTrue(session.claim(ring))
+        let started = expectation(description: "heartbeat")
+        let stopped = expectation(description: "stopped with the call")
+        var adopted = false
+        session.startHeartbeat(video: true) { owner in
+            XCTAssertEqual(owner.endKey, "key")
+            started.fulfill()
+            while !Task.isCancelled { try? await Task.sleep(nanoseconds: 1_000_000) }
+            XCTAssertTrue(adopted)
+            stopped.fulfill()
+        }
+        await fulfillment(of: [started], timeout: 1)
+        // The page takes over; asleep, it would never hear that the call moved.
+        XCTAssertTrue(session.adopt(id: id, server: server, from: "native", instance: "page"))
+        XCTAssertFalse(session.pendingVideo)
+        try await Task.sleep(nanoseconds: 20_000_000)
+        adopted = true
+        XCTAssertNotNil(session.end(id))
+        await fulfillment(of: [stopped], timeout: 1)
+    }
+
+    @MainActor func testAPagesOwnCallAsksToo() async throws {
+        let session = DirectCallCoordinator()
+        let page = try XCTUnwrap(DirectOwner(id: id, server: server, instance: "page", caller: true,
+                                             endKey: "key", interval: 5000))
+        XCTAssertTrue(session.claim(page))
+        let started = expectation(description: "heartbeat")
+        session.startHeartbeat(video: true) { _ in started.fulfill() }
+        XCTAssertFalse(session.pendingVideo)
+        await fulfillment(of: [started], timeout: 1)
+    }
+}

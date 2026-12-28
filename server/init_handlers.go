@@ -122,7 +122,7 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		VoiceMessage:      handlers.NewVoiceMessageHandler(svcs.VoiceMessage, svcs.UploadPipeline, limiters.Message, cfg.Upload.MaxSize),
 		CallNotification:  handlers.NewCallNotificationHandler(svcs.P2PCall, limiters.AliveIP),
 		CallMedia:         handlers.NewCallMediaHandler(svcs.P2PCall, limiters.CallMedia, limiters.ScreenShare, limiters.ScreenShareStop),
-		CallMove:          handlers.NewCallMoveHandler(svcs.P2PCall, limiters.CallMove, limiters.CallCurrent),
+		CallMove:          handlers.NewCallMoveHandler(svcs.P2PCall, limiters.CallMove, limiters.CallCurrent, limiters.AliveIP),
 		P2PHangup:         handlers.NewP2PHangupHandler(svcs.P2PCall, limiters.Hangup),
 		P2PAlive:          handlers.NewP2PAliveHandler(svcs.P2PCall, limiters.AliveIP),
 		PushToken:         handlers.NewPushTokenHandler(svcs.PushToken),

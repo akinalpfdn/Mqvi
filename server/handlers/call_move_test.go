@@ -31,6 +31,13 @@ func (m testCallMover) CurrentCall(_ context.Context, user string) (*models.P2PC
 	return &models.P2PCallBroadcast{ID: m.id}, nil
 }
 
+func (m testCallMover) RejoinCall(_ context.Context, id, key string) (*models.CallMediaToken, error) {
+	if id != m.id || key != "rejoin" {
+		return nil, pkg.ErrForbidden
+	}
+	return &models.CallMediaToken{URL: "wss://room", Token: "fresh"}, nil
+}
+
 func TestCallMoveHandler(t *testing.T) {
 	id := uuid.NewString()
 	limit := func(n int) *ratelimit.MessageRateLimiter {
@@ -42,6 +49,7 @@ func TestCallMoveHandler(t *testing.T) {
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /api/calls/current", h.Current)
 		mux.HandleFunc("POST /api/calls/{id}/move", h.Move)
+		mux.HandleFunc("POST /api/calls/{id}/rejoin", h.Rejoin)
 		method := http.MethodPost
 		if body == "" {
 			method = http.MethodGet
@@ -56,6 +64,7 @@ func TestCallMoveHandler(t *testing.T) {
 		return w
 	}
 	move, socket := "/api/calls/"+id+"/move", `{"socket_id":"socket"}`
+	rejoin := "/api/calls/" + id + "/rejoin"
 	for _, tc := range []struct {
 		name, user, sid, path, body string
 		status                      int
@@ -72,14 +81,18 @@ func TestCallMoveHandler(t *testing.T) {
 		{"current", "user", "signed", "/api/calls/current", "", 200, `"id":"` + id + `"`},
 		{"no current call", "other", "signed", "/api/calls/current", "", 200, `"call":null`},
 		{"current without a user", "", "", "/api/calls/current", "", 401, ""},
+		{"rejoins with the key alone", "", "", rejoin, `{"key":"rejoin"}`, 200, `"token":"fresh"`},
+		{"rejoin with another key", "user", "signed", rejoin, `{"key":"secret"}`, 403, ""},
+		{"rejoin without a key", "", "", rejoin, `{}`, 400, ""},
+		{"rejoin with a bad id", "", "", "/api/calls/x/rejoin", `{"key":"rejoin"}`, 400, ""},
 	} {
-		w := serve(NewCallMoveHandler(testCallMover{id}, limit(5), limit(5)), tc.user, tc.sid, tc.path, tc.body)
+		w := serve(NewCallMoveHandler(testCallMover{id}, limit(5), limit(5), limit(5)), tc.user, tc.sid, tc.path, tc.body)
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.has) || w.Header().Get("Cache-Control") != "no-store" {
 			t.Errorf("%s: %d %s", tc.name, w.Code, w.Body.String())
 		}
 	}
 
-	h := NewCallMoveHandler(testCallMover{id}, limit(1), limit(1))
+	h := NewCallMoveHandler(testCallMover{id}, limit(1), limit(1), limit(1))
 	for range 2 {
 		serve(h, "user", "signed", "/api/calls/current", "")
 	}
@@ -88,5 +101,11 @@ func TestCallMoveHandler(t *testing.T) {
 	}
 	if w := serve(h, "user", "signed", move, socket); w.Code != 429 {
 		t.Fatalf("moves are not limited: %d", w.Code)
+	}
+	if w := serve(h, "", "", rejoin, `{"key":"rejoin"}`); w.Code != 200 {
+		t.Fatalf("rejoin: %d", w.Code)
+	}
+	if w := serve(h, "", "", rejoin, `{"key":"rejoin"}`); w.Code != 429 {
+		t.Fatalf("rejoins are not limited: %d", w.Code)
 	}
 }

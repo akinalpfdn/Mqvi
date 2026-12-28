@@ -589,6 +589,8 @@ export type P2PCall = {
   accepted_at?: string;
   /** Goes with end_key: which of the call's moves gave it to this app. Absent when it never moved. */
   move_seq?: number;
+  /** In the answer to a move only: the native layer's key back into the room while the page sleeps. */
+  rejoin_key?: string;
 };
 
 

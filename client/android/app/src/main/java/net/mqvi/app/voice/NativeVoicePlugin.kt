@@ -170,7 +170,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
                     call.getDouble("keepAliveMs")?.toLong() ?: previous?.interval,
                     peerName = call.getString("peerName").orEmpty().trim().take(100)
                         .ifBlank { previous?.peerName.orEmpty() },
-                    groupId = call.getString("groupId"), rejoinKey = call.getString("rejoinKey"),
+                    groupId = call.getString("groupId"), rejoinKey = call.getString("rejoinKey") ?: previous?.rejoinKey,
                     redial = CallRecents.target(server, call.getString("accountId"), call.getString("peerId"),
                         call.getBoolean("video") == true))
             } else null
@@ -538,6 +538,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     }
 
     fun callEnded(id: String) = direct("ended", id)
+    fun callMoved(id: String) = direct("moved", id)
     fun onSystemMute(id: String, muted: Boolean) {
         notifyListeners("nativeDirectCall", JSObject().put("kind", "audio").put("callId", id)
             .put("muted", muted))

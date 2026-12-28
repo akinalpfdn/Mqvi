@@ -101,16 +101,22 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
             }
         }
     } else null
-    private val keepAlive = CallKeepAlive(scope, roomChanged = ::onRoomChanged)
+    private val keepAlive = CallKeepAlive(scope, refused = ::onRefused)
 
-    private fun onRoomChanged(target: CallKeepAlive.Target, status: Int) {
+    private fun onRefused(target: CallKeepAlive.Target, status: Int) {
         val dm = owner ?: return
-        if (dm.callId != target.callId || dm.rejoinKey != target.key || target.room != engine.roomName) return
-        if (status == 403) return end(dm.callId)
+        if (dm.callId != target.callId) return
+        if (target.room == null) {
+            // A late answer about keys the call no longer has here says nothing about the new ones.
+            if (dm.endKey == target.key) end(dm.callId, moved = true)
+            return
+        }
+        if (dm.rejoinKey != target.key || target.room != engine.roomName) return
+        if (status == 403) return end(dm.callId, moved = true)
         if (recovery != null) return
         val camera = engine.cameras.state
         engine.disconnect()
-        recoverGroup(dm, target.key, camera)
+        recoverRoom(dm, target.key, camera)
     }
 
     private fun heartbeat(dm: Owner, room: String?) {
@@ -256,7 +262,9 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
         return hangups.report(PendingHangups.Hangup(ended.callId, key, ended.server, System.currentTimeMillis()))
     }
 
-    fun end(callId: String) {
+    /** moved: the call goes on, on another device of the user. The page then does not hang it up. */
+    @JvmOverloads
+    fun end(callId: String, moved: Boolean = false) {
         if (answering?.id == callId || systemRing?.id == callId) {
             calls?.end(callId)
             systemRing = null
@@ -276,7 +284,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
             recording.join()
             stop.run()
         }
-        page?.callEnded(callId)
+        if (moved) page?.callMoved(callId) else page?.callEnded(callId)
     }
 
     fun disconnect() {
@@ -382,37 +390,39 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     }
 
     override fun onDisconnected(error: String, camera: RoomCameras.State?) {
-        val dm = owner
-        if (dm == null) page?.onDisconnected(error)
-        else if (dm.groupId != null && dm.rejoinKey != null) recoverGroup(dm, dm.rejoinKey, camera)
-        else if (!MainActivity.isAppForeground || page == null || dm.fromRing ||
-            error == "ROOM_DELETED" || error == "PARTICIPANT_REMOVED") end(dm.callId)
-        else {
+        val dm = owner ?: run { page?.onDisconnected(error); return }
+        when (CallDrop.of(error, dm, MainActivity.isAppForeground && page != null && !dm.fromRing)) {
+            CallDrop.REJOIN -> dm.rejoinKey?.let { recoverRoom(dm, it, camera) }
+            CallDrop.MOVED -> end(dm.callId, moved = true)
+            CallDrop.END -> end(dm.callId)
             // Keep the end capability through the page's bounded rejoin. An
             // adopted page never received that secret through the socket.
-            page?.callDropped(dm.callId)
+            CallDrop.PAGE -> page?.callDropped(dm.callId)
         }
     }
 
     // The web view may be suspended. Only the room changes, Telecom still owns the call.
-    private fun recoverGroup(dm: Owner, key: String, camera: RoomCameras.State?) {
+    private fun recoverRoom(dm: Owner, key: String, camera: RoomCameras.State?) {
         recovery?.cancel()
         heartbeat(dm, null)
         val video = camera != null && camera.localId in camera.cameras
         startingCamera = video
         VoiceCallService.refresh()
+        val action = if (dm.groupId != null) "group-rejoin" else "rejoin"
         val job = scope.launch {
+            var moved = false
             for (wait in listOf(100L, 500L, 1500L)) {
                 delay(wait)
                 if (owner !== dm) return@launch
                 var grant: Pair<String, String>? = null
                 val status = withContext(Dispatchers.IO) {
-                    CallKeyRequest.post(dm.server, dm.callId, "group-rejoin", key, 5000) {
+                    CallKeyRequest.post(dm.server, dm.callId, action, key, 5000) {
                         if (!it.getBoolean("e2ee_enabled")) grant = it.getString("url") to it.getString("token")
                     }
                 }
                 if (owner !== dm) return@launch
-                if (status == 403 || status == 404) break
+                moved = status == 403
+                if (moved || status == 404) break
                 val (url, token) = grant ?: continue
                 try {
                     connectDirect(dm, url, token, !engine.micEnabled, engine.deafened, video)
@@ -433,7 +443,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
                     // A second departure may have retired this room during the join.
                 }
             }
-            if (owner === dm) end(dm.callId)
+            if (owner === dm) end(dm.callId, moved)
         }
         recovery = job
         job.invokeOnCompletion { if (recovery === job) recovery = null }

@@ -55,6 +55,11 @@ type P2PCall struct {
 	// How often each side moved to another of its user's devices.
 	CallerMoves   int `json:"-"`
 	ReceiverMoves int `json:"-"`
+
+	// Only a side that moved has one: its app's native layer gets a new room token with it while the
+	// page sleeps, after the device the call left came back and pushed it out of the room.
+	CallerRejoinKey   string `json:"-"`
+	ReceiverRejoinKey string `json:"-"`
 }
 
 // P2PCallBroadcast — broadcast payload carrying both caller and receiver info.
@@ -91,6 +96,8 @@ type P2PCallBroadcast struct {
 	// MoveSeq goes with EndKey to the app a call moved to. A call_moved notice with a lower or equal
 	// number is about an earlier move and must not make this app let go.
 	MoveSeq int `json:"move_seq,omitempty"`
+	// RejoinKey goes only in the answer to a move, never in an event: the user's other devices get those.
+	RejoinKey string `json:"rejoin_key,omitempty"`
 }
 
 // OwnCall is a user's running 1:1 call as any of their devices may see it; null when there is none.

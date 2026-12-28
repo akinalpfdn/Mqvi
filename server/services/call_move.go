@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log"
@@ -22,6 +23,7 @@ import (
 type CallMoveService interface {
 	MoveCall(ctx context.Context, userID, authSessionID, socketID, callID string) (*models.P2PCallBroadcast, error)
 	CurrentCall(ctx context.Context, userID string) (*models.P2PCallBroadcast, error)
+	RejoinCall(ctx context.Context, callID, key string) (*models.CallMediaToken, error)
 }
 
 const (
@@ -32,16 +34,16 @@ const (
 
 // callSide is one participant's half of a 1:1 call.
 type callSide struct {
-	socket, login, app, device, endKey *string
-	moves                              *int
+	socket, login, app, device, endKey, rejoinKey *string
+	moves                                         *int
 }
 
 func sideOf(c *models.P2PCall, userID string) (callSide, bool) {
 	switch userID {
 	case c.CallerID:
-		return callSide{&c.CallerSessionID, &c.CallerAuthSessionID, &c.CallerInstanceID, &c.CallerDeviceID, &c.CallerEndKey, &c.CallerMoves}, true
+		return callSide{&c.CallerSessionID, &c.CallerAuthSessionID, &c.CallerInstanceID, &c.CallerDeviceID, &c.CallerEndKey, &c.CallerRejoinKey, &c.CallerMoves}, true
 	case c.ReceiverID:
-		return callSide{&c.ReceiverSessionID, &c.ReceiverAuthSessionID, &c.ReceiverInstanceID, &c.ReceiverDeviceID, &c.ReceiverEndKey, &c.ReceiverMoves}, true
+		return callSide{&c.ReceiverSessionID, &c.ReceiverAuthSessionID, &c.ReceiverInstanceID, &c.ReceiverDeviceID, &c.ReceiverEndKey, &c.ReceiverRejoinKey, &c.ReceiverMoves}, true
 	}
 	return callSide{}, false
 }
@@ -100,7 +102,7 @@ func (s *P2PCallService) moveCall(ctx context.Context, userID, sid, socketID, ca
 	} else {
 		old := *side.app
 		*side.socket, *side.login, *side.app, *side.device = socketID, sid, app, device
-		*side.endKey = newEndKey()
+		*side.endKey, *side.rejoinKey = newEndKey(), newEndKey()
 		*side.moves++
 		s.stopGraceTimer(callID, userID)
 		s.tellMovedLocked(userID, old, app, callID, *side.moves)
@@ -110,7 +112,28 @@ func (s *P2PCallService) moveCall(ctx context.Context, userID, sid, socketID, ca
 	}
 	out := s.runningCall(call, caller, receiver)
 	out.EndKey, out.KeepAliveMs, out.MoveSeq = *side.endKey, s.keepAliveInterval(), *side.moves
+	out.RejoinKey = *side.rejoinKey
 	return out, nil
+}
+
+// RejoinCall is a new room token for the app a 1:1 call moved to, asked for by its native layer. The
+// device the call left can come back with its old token and push this one out of the room.
+func (s *P2PCallService) RejoinCall(ctx context.Context, callID, key string) (*models.CallMediaToken, error) {
+	s.mu.RLock()
+	var userID, app, login string
+	if call := s.activeCalls[callID]; call != nil && key != "" {
+		for _, user := range []string{call.CallerID, call.ReceiverID} {
+			side, _ := sideOf(call, user) // both are participants
+			if subtle.ConstantTimeCompare([]byte(*side.rejoinKey), []byte(key)) == 1 {
+				userID, app, login = user, *side.app, *side.login
+			}
+		}
+	}
+	s.mu.RUnlock()
+	if userID == "" {
+		return nil, pkg.ErrForbidden
+	}
+	return s.TokenForCall(ctx, userID, callID, app, login)
 }
 
 // CurrentCall is the user's answered 1:1 call as any of their devices may see it, or nil. It carries no

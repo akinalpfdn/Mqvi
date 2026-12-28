@@ -10,6 +10,7 @@ import { moveCall, readOwnCall } from "../api/callMove";
 import { readGroupCall } from "../api/groupCalls";
 import type { GroupTarget } from "../api/groupChat";
 import i18n from "../i18n";
+import { dismissIncomingCallUI } from "../native/callNotifications";
 import type { P2PCall } from "../types";
 import { canUseMicForCall } from "../utils/devicePermissions";
 import { useAuthStore } from "./authStore";
@@ -182,11 +183,23 @@ export function handleCallMoved({ call_id, move_seq }: { call_id: string; move_s
 
 /** Leaves the room and closes the call here without hanging up: it runs on elsewhere. */
 function letGo(call: P2PCall): void {
+  // First, so the system's call list does not record it as hung up or failed.
+  dismissIncomingCallUI(call.id, "answeredElsewhere");
   if (call.group) dropMovedGroupCall();
   calls().cleanup();
   toast("info", "voice:voiceMovedToAnotherDevice");
   if (call.group) syncGroupCall(call.group.id);
   else syncOwnCall();
+}
+
+/** The native side lost its place in the call, perhaps while this page slept, and has left the room. */
+export async function handleMovedNatively(callId: string): Promise<void> {
+  const { activeCall, _adoptCandidate, abandonAdoption } = calls();
+  if (_adoptCandidate?.callId === callId) void abandonAdoption();
+  if (activeCall?.id !== callId) return;
+  if (!activeCall.group) return letGo(activeCall);
+  // In a group the same refusal means that the call is over or that the user was taken out of it.
+  if (!await letGoIfMoved(activeCall)) calls().endCall();
 }
 
 /** Whether this app was already told that the call left it. */

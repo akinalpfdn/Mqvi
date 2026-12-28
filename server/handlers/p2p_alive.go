@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/akinalp/mqvi/pkg"
@@ -50,7 +51,11 @@ func (h *P2PAliveHandler) Alive(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// As for the hang-up: the same answer whether the key matched or not.
-	_ = h.calls.KeepCallAlive(callID, key) // outcome deliberately not revealed
+	// A phone with a sleeping page has no other way to learn that its call moved to another device.
+	// Any other outcome is not revealed, as for the hang-up.
+	if err := h.calls.KeepCallAlive(callID, key); errors.Is(err, pkg.ErrForbidden) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -2,16 +2,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
-  read: vi.fn(), move: vi.fn(), token: vi.fn(), group: vi.fn(), mic: vi.fn(), toast: vi.fn(), ws: vi.fn(),
+  read: vi.fn(), move: vi.fn(), token: vi.fn(), group: vi.fn(), mic: vi.fn(), toast: vi.fn(), ws: vi.fn(), system: vi.fn(),
 }));
 vi.mock("../api/callMove", () => ({ readOwnCall: h.read, moveCall: h.move }));
 vi.mock("../api/groupCalls", () => ({ readGroupCall: h.group, sendGroupCall: vi.fn(), hangupGroupCall: vi.fn(async () => ({ success: true })) }));
 vi.mock("../api/voice", () => ({ getCallToken: h.token }));
 vi.mock("../utils/devicePermissions", () => ({ canUseMicForCall: h.mic, ensureMicPermission: async () => true }));
+vi.mock("../native/callNotifications", async (load) => ({
+  ...await load<typeof import("../native/callNotifications")>(), dismissIncomingCallUI: h.system,
+}));
 vi.mock("../i18n", () => ({ default: { t: (key: string) => key } }));
 vi.mock("./toastStore", () => ({ useToastStore: { getState: () => ({ addToast: h.toast }) } }));
 
-import { continueCallHere, handleCallMoved, readyCallMove, useCallMove } from "./callMove";
+import { continueCallHere, handleCallMoved, handleMovedNatively, readyCallMove, useCallMove } from "./callMove";
 import { useAuthStore } from "./authStore";
 import { useP2PCallStore } from "./p2pCallStore";
 import { useVoiceStore } from "./voiceStore";
@@ -48,6 +51,44 @@ afterEach(() => {
   calls().cleanup();
   readyCallMove(false);
   vi.useRealTimers();
+});
+
+describe("a phone whose native side left the call while the page slept", () => {
+  const group = { ...running, end_key: "k", group: { id: "team", membership_id: "m", name: "Team", participants: [] } } as unknown as P2PCall;
+
+  it("should let the call go, offer it again and not hang it up", async () => {
+    useP2PCallStore.setState({ activeCall: { ...running, end_key: "k" } });
+    await handleMovedNatively("dm");
+    await flush();
+    expect(calls().activeCall).toBeNull();
+    expect(ended()).toEqual([]);
+    expect(calls()._endedHere).toEqual({});
+    expect(useCallMove.getState().own?.id).toBe("dm");
+    expect(toasts()).toEqual(["voice:voiceMovedToAnotherDevice"]);
+    expect(h.system).toHaveBeenCalledWith("dm", "answeredElsewhere");
+  });
+
+  it("should leave another call alone", async () => {
+    useP2PCallStore.setState({ activeCall: { ...running, id: "next", end_key: "k" } });
+    await handleMovedNatively("dm");
+    expect(calls().activeCall?.id).toBe("next");
+    calls().cleanup();
+  });
+
+  it("should ask first in a group, where the refusal can also mean it is over", async () => {
+    useP2PCallStore.setState({ activeCall: group });
+    h.group.mockResolvedValue(ok({ call_id: "dm", participants: ["me", "peer"] }));
+    await handleMovedNatively("dm");
+    expect(toasts()).toEqual(["voice:voiceMovedToAnotherDevice"]);
+
+    h.toast.mockClear();
+    useP2PCallStore.setState({ activeCall: group });
+    h.group.mockResolvedValue(ok({ active: false }));
+    await handleMovedNatively("dm");
+    await flush();
+    expect(calls().activeCall).toBeNull();
+    expect(toasts()).not.toContain("voice:voiceMovedToAnotherDevice");
+  });
 });
 
 describe("the device the call comes to", () => {

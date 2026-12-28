@@ -283,6 +283,7 @@ func initRoutes(
 	// No session: Android's native call engine while its page is frozen in the background.
 	mux.HandleFunc("POST /api/calls/{id}/group-rejoin", h.GroupCalls.Rejoin)
 	mux.HandleFunc("POST /api/calls/{id}/alive", h.P2PAlive.Alive)
+	mux.HandleFunc("POST /api/calls/{id}/rejoin", h.CallMove.Rejoin)
 
 	// Platform Admin — LiveKit
 	mux.Handle("GET /api/admin/livekit-regions", authAdmin(h.Admin.ListLiveKitRegions))

@@ -6,6 +6,7 @@ import (
 
 	"github.com/akinalp/mqvi/models"
 	"github.com/akinalp/mqvi/pkg"
+	"github.com/akinalp/mqvi/pkg/clientip"
 	"github.com/akinalp/mqvi/pkg/ctxkeys"
 	"github.com/akinalp/mqvi/pkg/ratelimit"
 	"github.com/akinalp/mqvi/services"
@@ -16,11 +17,37 @@ type CallMoveHandler struct {
 	calls services.CallMoveService
 	moves *ratelimit.MessageRateLimiter
 	reads *ratelimit.MessageRateLimiter
+	keyed *ratelimit.MessageRateLimiter
 }
 
-// NewCallMoveHandler takes two budgets: reading the current call must not use up the moves.
-func NewCallMoveHandler(calls services.CallMoveService, moves, reads *ratelimit.MessageRateLimiter) *CallMoveHandler {
-	return &CallMoveHandler{calls: calls, moves: moves, reads: reads}
+// NewCallMoveHandler takes a budget each: reading the current call must not use up the moves. keyed is
+// per address, for the request without a session.
+func NewCallMoveHandler(calls services.CallMoveService, moves, reads, keyed *ratelimit.MessageRateLimiter) *CallMoveHandler {
+	return &CallMoveHandler{calls: calls, moves: moves, reads: reads, keyed: keyed}
+}
+
+// Rejoin has no session: a phone's native layer sends it while its page sleeps, and the key from the
+// move is the credential. The same refusal whether the key is wrong or the call is over.
+func (h *CallMoveHandler) Rejoin(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if h.keyed != nil && !h.keyed.Allow(clientip.LimitKey(r)) {
+		pkg.ErrorWithMessage(w, http.StatusTooManyRequests, "too many requests")
+		return
+	}
+	id, ok := callIDFromPath(w, r)
+	if !ok {
+		return
+	}
+	key, ok := decodeCallKey(w, r)
+	if !ok {
+		return
+	}
+	grant, err := h.calls.RejoinCall(r.Context(), id, key)
+	if err != nil {
+		pkg.Error(w, err)
+		return
+	}
+	pkg.JSON(w, http.StatusOK, grant)
 }
 
 // Move answers the asking app only, with the key to its side of the call.

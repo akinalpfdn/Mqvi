@@ -3,7 +3,7 @@ import { continueCallHere, useCallElsewhere, useCallMove } from "../../stores/ca
 import CallStrip from "./CallStrip";
 
 /** Above a DM whose call runs on another of the user's devices. */
-export default function DMCallStrip({ otherUserId }: { otherUserId?: string }) {
+export default function DMCallStrip({ otherUserId, onContinue }: { otherUserId?: string; onContinue?: () => void }) {
   const { t } = useTranslation("dm");
   const call = useCallElsewhere(otherUserId);
   const pending = useCallMove((s) => s.pending);
@@ -12,6 +12,6 @@ export default function DMCallStrip({ otherUserId }: { otherUserId?: string }) {
   return (
     <CallStrip isVideo={isVideo} title={t(isVideo ? "chat:callVideo" : "chat:callVoice")} detail={t("callOnOtherDevice")}
       action={t("continueCall")} actionHint={t("continueCallHere")} disabled={pending}
-      onAction={() => void continueCallHere(call)} />
+      onAction={() => { onContinue?.(); void continueCallHere(call); }} />
   );
 }
