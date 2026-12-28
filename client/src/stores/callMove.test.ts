@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   read: vi.fn(), move: vi.fn(), token: vi.fn(), group: vi.fn(), mic: vi.fn(), toast: vi.fn(), ws: vi.fn(), system: vi.fn(),
+  discard: vi.fn(async () => {}),
 }));
 vi.mock("../api/callMove", () => ({ readOwnCall: h.read, moveCall: h.move }));
 vi.mock("../api/groupCalls", () => ({ readGroupCall: h.group, sendGroupCall: vi.fn(), hangupGroupCall: vi.fn(async () => ({ success: true })) }));
@@ -10,6 +11,9 @@ vi.mock("../api/voice", () => ({ getCallToken: h.token }));
 vi.mock("../utils/devicePermissions", () => ({ canUseMicForCall: h.mic, ensureMicPermission: async () => true }));
 vi.mock("../native/callNotifications", async (load) => ({
   ...await load<typeof import("../native/callNotifications")>(), dismissIncomingCallUI: h.system,
+}));
+vi.mock("../utils/nativePlugins", async (load) => ({
+  ...await load<typeof import("../utils/nativePlugins")>(), NativeVoice: { discardOrphanedCall: h.discard },
 }));
 vi.mock("../i18n", () => ({ default: { t: (key: string) => key } }));
 vi.mock("./toastStore", () => ({ useToastStore: { getState: () => ({ addToast: h.toast }) } }));
@@ -19,6 +23,7 @@ import { useAuthStore } from "./authStore";
 import { useP2PCallStore } from "./p2pCallStore";
 import { useVoiceStore } from "./voiceStore";
 import { INSTANCE_ID } from "../utils/deviceId";
+import type { AdoptableCall } from "../native/callRoom";
 import type { P2PCall, User } from "../types";
 
 const running: P2PCall = {
@@ -66,6 +71,16 @@ describe("a phone whose native side left the call while the page slept", () => {
     expect(useCallMove.getState().own?.id).toBe("dm");
     expect(toasts()).toEqual(["voice:voiceMovedToAnotherDevice"]);
     expect(h.system).toHaveBeenCalledWith("dm", "answeredElsewhere");
+  });
+
+  it.each(["notice", "native"])("should still offer a call that moved before the page took it over (%s)", async (told) => {
+    useP2PCallStore.setState({ _adoptCandidate: { callId: "dm", instanceId: "native" } as AdoptableCall });
+    if (told === "notice") handleCallMoved({ call_id: "dm", move_seq: 1 });
+    else await handleMovedNatively("dm");
+    await flush();
+    expect(h.discard).toHaveBeenCalledWith({ callId: "dm", instanceId: "native" });
+    expect(calls()._adoptCandidate).toBeNull();
+    expect(useCallMove.getState().own?.id).toBe("dm");
   });
 
   it("should leave another call alone", async () => {

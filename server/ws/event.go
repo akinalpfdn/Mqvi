@@ -233,7 +233,7 @@ type ReadyData struct {
 	GroupCalls     bool `json:"group_calls"`
 	// CallMove: a running DM or group call can be moved to another of the user's devices.
 	CallMove bool `json:"call_move"`
-	GroupDMs       bool `json:"group_dms"`
+	GroupDMs bool `json:"group_dms"`
 }
 
 type PresenceData struct {

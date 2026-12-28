@@ -173,12 +173,23 @@ export async function continueGroupCallHere(target: GroupTarget, callId: string)
 /** `call_moved`: another device of this user holds the call now. */
 export function handleCallMoved({ call_id, move_seq }: { call_id: string; move_seq: number }): void {
   movedTo.set(call_id, Math.max(move_seq, movedTo.get(call_id) ?? 0));
-  const { activeCall, _adoptCandidate, abandonAdoption } = calls();
-  if (_adoptCandidate?.callId === call_id) void abandonAdoption();
+  dropMovedCandidate(call_id);
+  const { activeCall } = calls();
   // Only the holder of an answered call has something to let go of, and not for an earlier move.
   if (activeCall?.id === call_id && activeCall.status === "active" && (activeCall.move_seq ?? 0) < move_seq) {
     letGo(activeCall);
   }
+}
+
+/** A call answered on the system screen moved before this page had taken it over. */
+function dropMovedCandidate(callId: string): void {
+  if (calls()._adoptCandidate?.callId !== callId) return;
+  void calls().abandonAdoption();
+  // Giving it up counts as ending it here, and that would hide the call from this device.
+  const ended = { ...calls()._endedHere };
+  delete ended[callId];
+  useP2PCallStore.setState({ _endedHere: ended });
+  syncOwnCall();
 }
 
 /** Leaves the room and closes the call here without hanging up: it runs on elsewhere. */
@@ -194,8 +205,8 @@ function letGo(call: P2PCall): void {
 
 /** The native side lost its place in the call, perhaps while this page slept, and has left the room. */
 export async function handleMovedNatively(callId: string): Promise<void> {
-  const { activeCall, _adoptCandidate, abandonAdoption } = calls();
-  if (_adoptCandidate?.callId === callId) void abandonAdoption();
+  dropMovedCandidate(callId);
+  const { activeCall } = calls();
   if (activeCall?.id !== callId) return;
   if (!activeCall.group) return letGo(activeCall);
   // In a group the same refusal means that the call is over or that the user was taken out of it.

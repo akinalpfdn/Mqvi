@@ -44,11 +44,20 @@ class CallKeepAliveTest {
     @Test
     fun `should say nothing about a refusal that arrives after new keys`() = runTest {
         val refusals = mutableListOf<Int>()
-        val ticker = CallKeepAlive(backgroundScope, StandardTestDispatcher(testScheduler),
-            refused = { _, status -> refusals += status }) { request, _ -> if (request.key == "key") 403 else 204 }
+        val sent = mutableListOf<String>()
+        lateinit var ticker: CallKeepAlive
+        ticker = CallKeepAlive(backgroundScope, StandardTestDispatcher(testScheduler),
+            refused = { _, status -> refusals += status }) { request, _ ->
+            sent += request.key
+            if (request.key != "key") return@CallKeepAlive 204
+            // The call moves back here while the old key's answer is on its way.
+            ticker.start(target.copy(key = "new"), 5000)
+            403
+        }
         ticker.start(target, 5000)
-        ticker.start(target.copy(key = "new"), 5000)
         advanceTimeBy(20_000)
+        assertEquals("key", sent.first())
+        assertTrue("new" in sent)
         assertTrue(refusals.isEmpty())
     }
 

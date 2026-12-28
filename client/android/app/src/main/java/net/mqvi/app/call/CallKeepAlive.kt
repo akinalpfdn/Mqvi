@@ -20,8 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * one, and a failed attempt is retried at once instead of waiting a whole interval: one or two lost
  * requests still leave a live one inside the window.
  *
- * A refusal ends the schedule's reason to run: the call moved to another device (403), or a group call
- * has another room now (409).
+ * [refused] hears that the call moved to another device (403) or that a group call has another room (409).
  */
 class CallKeepAlive(
     private val scope: CoroutineScope,
