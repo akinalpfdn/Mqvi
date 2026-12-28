@@ -15,6 +15,7 @@ import { useServerStore } from "../../stores/serverStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useAuthStore } from "../../stores/authStore";
 import { readyGroupCalls, syncGroupCall } from "../../stores/groupCalls";
+import { handleCallMoved, readyCallMove } from "../../stores/callMove";
 import { useGroupDMStore } from "../../stores/groupDMStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useFriendStore } from "../../stores/friendStore";
@@ -166,6 +167,7 @@ export async function handleSystemEvent(
         voice_ownership?: boolean;
         group_dms?: boolean;
         group_calls?: boolean;
+        call_move?: boolean;
       };
 
       // Identifies this connection among the user's other devices — see handleCallAccept.
@@ -173,6 +175,7 @@ export async function handleSystemEvent(
       // A call we are still in outlived the socket that was carrying it. The server gave it a
       // grace window and is counting down; claim it back before it expires. Must run AFTER
       // setSessionId — the server binds the call to THIS connection.
+      readyCallMove(data.call_move === true, data.session_id);
       readyGroupCalls(data.group_calls === true, data.session_id);
       useP2PCallStore.getState().resumeCallAfterReconnect();
       if (data.servers) useServerStore.getState().setServersFromReady(data.servers);
@@ -397,6 +400,9 @@ export async function handleSystemEvent(
       return true;
     case "p2p_call_adopted":
       useP2PCallStore.getState().handleCallAdopted(msg.d as P2PCall);
+      return true;
+    case "call_moved":
+      handleCallMoved(msg.d as { call_id: string; move_seq: number });
       return true;
     case "p2p_call_busy":
       useP2PCallStore.getState().handleCallBusy(msg.d as { receiver_id: string });

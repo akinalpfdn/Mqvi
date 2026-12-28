@@ -27,6 +27,7 @@ import TypingIndicator from "../chat/TypingIndicator";
 import DMPinnedMessages from "./DMPinnedMessages";
 import DMSearchPanel from "./DMSearchPanel";
 import DMCallButtons from "./DMCallButtons";
+import DMCallStrip from "./DMCallStrip";
 import FileDropOverlay from "../shared/FileDropOverlay";
 import FriendAvatar from "../shared/FriendAvatar";
 import BlockConfirmDialog from "../shared/BlockConfirmDialog";
@@ -225,6 +226,8 @@ function DMChatContent({
     <div className="chat-area" {...dragHandlers}>
       {/* ─── File Drop Overlay ─── */}
       {isDragging && <FileDropOverlay />}
+
+      {!otherUserDeleted && <DMCallStrip otherUserId={otherUser?.id} />}
 
       {/* ─── Header buttons, in the tab row (no header row of its own) ───
            The other party's avatar leads them: it opens their profile card. */}

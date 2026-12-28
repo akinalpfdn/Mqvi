@@ -66,6 +66,23 @@ export async function requestCameraPermission(): Promise<boolean> {
 }
 
 /**
+ * Whether a call may be brought to this device: asks for the microphone now, so a refusal comes before
+ * the call moves. A device without a microphone may still listen.
+ */
+export async function canUseMicForCall(): Promise<boolean> {
+  if (isCapacitor()) return ensureMicPermission();
+  const status = await checkMicPermission();
+  if (status !== "prompt") return status === "granted";
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((t) => t.stop());
+    return true;
+  } catch (err) {
+    return !(err instanceof DOMException && err.name === "NotAllowedError");
+  }
+}
+
+/**
  * Ensure microphone permission is granted before joining voice.
  * On Capacitor, pre-requests to show native dialog early.
  * On web/Electron, getUserMedia will prompt automatically — this is a no-op.

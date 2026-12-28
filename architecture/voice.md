@@ -271,6 +271,8 @@ owner or the key too.**
 - `GET /api/calls/current` shows a user's answered 1:1 call to any of their devices, without keys. The
   accept and end events, which reach all of them, are the hint to read it.
 - `ready` says `call_move` when the server can do this.
+- Client: `stores/callMove.ts`. Letting a moved call go is `cleanup()` without an end. Anything new that ends a
+  call after a refusal must ask `letGoIfMoved` first, or the old device reports an error for a call that is fine.
 
 ## Known reachable states worth remembering
 

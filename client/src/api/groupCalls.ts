@@ -15,10 +15,11 @@ export type GroupCallState = {
   end_key?: string;
   rejoin_key?: string;
   keep_alive_ms?: string;
+  move_seq?: number;
 };
 
 export type GroupCommand = {
-  action: "start" | "join" | "accept" | "decline" | "leave" | "resume" | "adopt";
+  action: "start" | "join" | "accept" | "decline" | "leave" | "resume" | "adopt" | "move";
   membership_id: string;
   socket_id: string;
   call_id?: string;
