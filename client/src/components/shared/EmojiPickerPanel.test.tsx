@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import "../../i18n";
+import i18n from "../../i18n";
 import EmojiPickerPanel from "./EmojiPickerPanel";
 
 afterEach(() => {
@@ -34,6 +34,24 @@ it("focuses the emoji-mart search only on request and clears the filter on Back"
   expect(input.value).toBe("");
   expect(root.activeElement).not.toBe(input);
   await waitFor(() => expect(root.querySelector(".search .delete")).toBeNull());
+});
+
+it.each(["en", "tr"])("should have its content before the first paint, asking no other server for its texts (%s)", async (language) => {
+  const request = vi.fn(() => new Promise(() => {}));
+  vi.stubGlobal("fetch", request);
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  await i18n.changeLanguage(language);
+  // Only what runs before the browser gets to paint: no timer, no frame, no network answer.
+  vi.useFakeTimers();
+  try {
+    render(<EmojiPickerPanel column onSelect={vi.fn()} onClose={vi.fn()} />);
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    expect(document.querySelector("em-emoji-picker")!.shadowRoot!.querySelector("#root")).toBeTruthy();
+    expect(request).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    await i18n.changeLanguage("en");
+  }
 });
 
 describe("the button that opened it", () => {

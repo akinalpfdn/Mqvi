@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import Picker from "@emoji-mart/react";
 import data from "@emoji-mart/data";
+import turkish from "@emoji-mart/data/i18n/tr.json";
 import { useNarrowChat } from "../../hooks/useNarrowChat";
 import { useAnchoredPicker } from "../../hooks/useAnchoredPicker";
 import { selectThemeScheme, useSettingsStore } from "../../stores/settingsStore";
@@ -192,6 +193,8 @@ function EmojiPickerPanel({ onSelect, onClose, column, docked, toggle, searching
         autoFocus={docked && searching}
         onEmojiSelect={handleEmojiSelect}
         locale={i18n.language === "tr" ? "tr" : "en"}
+        // Without this emoji-mart downloads them from a CDN, and shows an empty box until they arrive.
+        i18n={i18n.language === "tr" ? turkish : undefined}
         theme={scheme}
         set="native"
         previewPosition="none"
