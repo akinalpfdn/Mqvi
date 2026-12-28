@@ -130,55 +130,51 @@ function StickerCutter({ url, size, limits, onCancel, onCut }: StickerCutterProp
   const percent = (part: number, whole: number) => `${(part / whole) * 100}%`;
 
   return createPortal(
-    <div className="crop-modal-backdrop">
-      <div className="crop-modal sticker-cutter" role="dialog" aria-modal="true" aria-label={t("stickerCut")}>
-        <div className="crop-modal-header">
-          <h3 className="crop-modal-title">{t("stickerCut")}</h3>
-          <button type="button" className="crop-modal-close" aria-label={t("common:close")} onClick={onCancel}>
-            <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
+    <div className="modal-backdrop modal-backdrop-confirm">
+      <div className="modal-card modal-card-framed sticker-cutter" role="dialog" aria-modal="true" aria-label={t("stickerCut")}>
+        <div className="modal-header">
+          <h2 className="modal-title">{t("stickerCut")}</h2>
+          <button type="button" className="toast-close" aria-label={t("common:close")} onClick={onCancel}>✕</button>
         </div>
 
-        <div className="sticker-cut-area">
-          <div ref={stage} className="sticker-cut-stage" data-shape={shape}
-            style={{ "--cut-ratio": size.width / size.height } as CSSProperties}
-            onPointerDown={handlePointerDown} onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerEnd} onPointerCancel={handlePointerEnd}>
-            <img src={url} alt="" draggable={false} onLoad={(e) => setSource(smallCopy(e.currentTarget, size))} />
-            {shape !== "whole" && (
-              <svg viewBox={`0 0 ${size.width} ${size.height}`} preserveAspectRatio="none" aria-hidden="true">
-                {path && !line && <path className="sticker-cut-outside" fillRule="evenodd" d={`M0 0h${size.width}v${size.height}h${-size.width}Z${path}`} />}
-                {path && <path className="sticker-cut-line" d={path} />}
-              </svg>
-            )}
-            {(cut.shape !== "whole" && cut.shape !== "freehand") && (
-              <div className="sticker-cut-box" tabIndex={0} role="group" aria-label={t("stickerCutBoxLabel")}
-                onKeyDown={(e) => handleKeyDown(e, cut.shape)}
-                style={{ left: percent(box.x, size.width), top: percent(box.y, size.height),
-                  width: percent(box.width, size.width), height: percent(box.height, size.height) }}>
-                {[...CORNERS, ...(isEven(cut.shape) ? [] : SIDES)].map((handle) => <span key={handle} data-handle={handle} />)}
-              </div>
-            )}
+        <div className="modal-body">
+          <div className="sticker-cut-area">
+            <div ref={stage} className="sticker-cut-stage" data-shape={shape}
+              style={{ "--cut-ratio": size.width / size.height } as CSSProperties}
+              onPointerDown={handlePointerDown} onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerEnd} onPointerCancel={handlePointerEnd}>
+              <img src={url} alt="" draggable={false} onLoad={(e) => setSource(smallCopy(e.currentTarget, size))} />
+              {shape !== "whole" && (
+                <svg viewBox={`0 0 ${size.width} ${size.height}`} preserveAspectRatio="none" aria-hidden="true">
+                  {path && !line && <path className="sticker-cut-outside" fillRule="evenodd" d={`M0 0h${size.width}v${size.height}h${-size.width}Z${path}`} />}
+                  {path && <path className="sticker-cut-line" d={path} />}
+                </svg>
+              )}
+              {(cut.shape !== "whole" && cut.shape !== "freehand") && (
+                <div className="sticker-cut-box" tabIndex={0} role="group" aria-label={t("stickerCutBoxLabel")}
+                  onKeyDown={(e) => handleKeyDown(e, cut.shape)}
+                  style={{ left: percent(box.x, size.width), top: percent(box.y, size.height),
+                    width: percent(box.width, size.width), height: percent(box.height, size.height) }}>
+                  {[...CORNERS, ...(isEven(cut.shape) ? [] : SIDES)].map((handle) => <span key={handle} data-handle={handle} />)}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
 
-        <div className="sticker-cut-choices">
-          <div className="sticker-cut-shapes" role="group" aria-label={t("stickerCutShapes")}>
-            {SHAPES.map((option) => (
-              <button type="button" key={option.shape} aria-pressed={shape === option.shape} onClick={() => handleShape(option.shape)}>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={option.icon} /></svg>
-                {t(option.label)}
-              </button>
-            ))}
+          <div className="sticker-cut-choices">
+            <div className="sticker-cut-shapes" role="group" aria-label={t("stickerCutShapes")}>
+              {SHAPES.map((option) => (
+                <button type="button" key={option.shape} aria-pressed={shape === option.shape} onClick={() => handleShape(option.shape)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d={option.icon} /></svg>
+                  {t(option.label)}
+                </button>
+              ))}
+            </div>
+            <CutPreview source={source} cut={cut} size={size} isShown={isUsable} />
           </div>
-          <CutPreview source={source} cut={cut} size={size} isShown={isUsable} />
-        </div>
 
-        <div className="crop-modal-footer">
           <p className="sticker-cut-hint" role="status">{t(hint)}</p>
-          <div className="crop-modal-actions">
+          <div className="modal-actions">
             {shape === "freehand" && outlines.length > 0 && (
               <button type="button" className="settings-btn settings-btn-secondary" onClick={() => setOutlines(outlines.slice(0, -1))}>
                 {t("stickerCutUndo")}

@@ -63,8 +63,8 @@
   --glass-backdrop:blur(28px) saturate(170%);
   --input-bg:rgba(255,255,255,0.05);
   --input-border:rgba(255,255,255,0.10);
-  /* Picker surface: more opaque than --panel-bg so emoji/GIF grids stay readable over the
-     busy message list (their content is transparent, so a faint frost shows straight through). */
+  /* For what floats inside a panel that is frosted already: --panel-bg has nothing left to blur there and all but
+     disappears. What is portalled to <body> takes --panel-bg, the chat's pickers included. */
   --picker-bg:var(--bg-1);
   --app-canvas:var(--wallpaper-shade),var(--bg-0);
   --canvas-shade:rgba(5,6,11,0.55);
@@ -1027,6 +1027,7 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .emoji-picker em-emoji-picker {
   --em-color-border:var(--b1);
   --em-color-border-over:var(--b2);
+  /* In settings and dialogs the picker sits inside a frosted panel. */
   background:var(--picker-bg);
   backdrop-filter:var(--panel-backdrop);
   -webkit-backdrop-filter:var(--panel-backdrop);
@@ -1035,6 +1036,13 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
   box-shadow:var(--panel-shadow),var(--panel-inset);
   /* Set by the panel from the room its chosen side has; unset until measured. */
   max-height:var(--emoji-picker-max-h,none);
+}
+/* Portalled to <body>: the same glass as every other panel. */
+:is(.emoji-picker-anchored,.emoji-picker-sheet,.ch-tree-rename-picker-portal > .emoji-picker) em-emoji-picker { background:var(--panel-bg); }
+/* Read inside emoji-mart's shadow root: its category labels stay put while the emojis scroll under them. */
+body.blur-enabled :is(.emoji-picker-anchored,.emoji-picker-sheet,.ch-tree-rename-picker-portal > .emoji-picker) em-emoji-picker {
+  --emoji-label-bg:color-mix(in srgb,var(--bg-1) 35%,transparent);
+  --emoji-label-backdrop:blur(16px);
 }
 
 /* Reaction picker as a centered bottom sheet (narrow column) — portaled to <body>, so it
@@ -1052,16 +1060,16 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .gif-picker.gif-picker-sheet { position:fixed !important;left:50% !important;right:auto !important;bottom:16px !important;top:auto !important;transform:translateX(-50%);margin:0 !important;width:min(500px,94vw) !important;max-height:70vh;z-index:60; }
 
 /* ─── GIF Picker ─── */
-.gif-picker { position:absolute;bottom:100%;left:0;width:500px;background:var(--picker-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:10px;box-shadow:var(--panel-inset),0 8px 24px rgba(0,0,0,0.5);z-index:100;overflow:hidden;margin-bottom:6px;display:flex;flex-direction:column;max-height:var(--picker-panel-height); }
+.gif-picker { position:absolute;bottom:100%;left:0;width:500px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:var(--panel-radius);box-shadow:var(--panel-shadow),var(--panel-inset);z-index:100;overflow:hidden;margin-bottom:6px;display:flex;flex-direction:column;max-height:var(--picker-panel-height); }
 /* Wide chat column: portaled to <body> and positioned from JS — same reason as the emoji picker. */
 .gif-picker.gif-picker-anchored { position:fixed !important;right:auto !important;bottom:auto !important;margin:0 !important;z-index:60;max-height:min(var(--picker-panel-height),var(--gif-picker-max-h,100vh)); }
 .gif-picker-header { padding:8px;border-bottom:1px solid var(--b1); }
-.gif-picker-search { width:100%;padding:8px 12px;background:var(--bg-4);border:1px solid var(--b1);border-radius:6px;color:var(--t0);font-size:16px;outline:none;transition:border-color .15s; }
+.gif-picker-search { width:100%;padding:8px 12px;background:var(--input-bg);border:1px solid var(--input-border);border-radius:6px;color:var(--t0);font-size:16px;outline:none;transition:border-color .15s; }
 .gif-picker-search::placeholder { color:var(--t3); }
 .gif-picker-search:focus { border-color:var(--primary); }
 .gif-picker-body { flex:1;overflow-y:auto;min-height:200px; }
 .gif-picker-grid { display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:10px; }
-.gif-picker-item { display:block;width:100%;border:none;background:var(--bg-4);cursor:pointer;border-radius:8px;overflow:hidden;padding:0;transition:opacity .1s;height:140px; }
+.gif-picker-item { display:block;width:100%;border:none;background:var(--input-bg);cursor:pointer;border-radius:8px;overflow:hidden;padding:0;transition:opacity .1s;height:140px; }
 .gif-picker-item:hover { opacity:0.8; }
 .gif-picker-item img { width:100%;height:100%;display:block;object-fit:cover; }
 .gif-picker-empty { display:flex;align-items:center;justify-content:center;height:200px;color:var(--t3);font-size:14px; }

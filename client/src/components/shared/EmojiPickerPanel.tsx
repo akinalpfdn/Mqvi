@@ -130,9 +130,16 @@ function EmojiPickerPanel({ onSelect, onClose, column, docked, toggle, searching
     const el = pickerRef.current.querySelector("em-emoji-picker");
     if (!el?.shadowRoot) return;
     const style = document.createElement("style");
-    // Grid stays transparent (frosted host shows through), but category headers need an opaque
-    // fill so emojis scrolling underneath don't bleed through the label.
-    style.textContent = "#root { background-color: transparent !important; } .sticky { background-color: var(--bg-1) !important; }";
+    // Grid stays transparent (frosted host shows through), but category headers need a fill, or frost of
+    // their own, so emojis scrolling underneath don't bleed through the label.
+    style.textContent = `
+      #root { background-color: transparent !important; }
+      .sticky {
+        background-color: var(--emoji-label-bg, var(--bg-1)) !important;
+        -webkit-backdrop-filter: var(--emoji-label-backdrop, none);
+        backdrop-filter: var(--emoji-label-backdrop, none);
+      }
+    `;
     // Keep the native search and skin-tone controls. The drawer supplies the
     // back button in the leading space when the search row is revealed.
     if (docked) style.textContent += `
