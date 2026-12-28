@@ -92,6 +92,9 @@ type RateLimiters struct {
 	Report    *ratelimit.MessageRateLimiter
 	CallMedia *ratelimit.MessageRateLimiter
 	CallSound *ratelimit.MessageRateLimiter
+	// Moving a running call to another device, and reading the running call (each accept and connect).
+	CallMove    *ratelimit.MessageRateLimiter
+	CallCurrent *ratelimit.MessageRateLimiter
 	// Keyed call hang-ups, per IP: the route has no session to limit by.
 	Hangup *ratelimit.MessageRateLimiter
 	// Anonymous native upgrade checks have their own IP budget.
@@ -448,6 +451,8 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		Report:          reportLimiter,
 		CallSound:       ratelimit.NewMessageRateLimiter(5, 5*time.Second, 5*time.Second),
 		CallMedia:       ratelimit.NewMessageRateLimiter(30, time.Minute, 30*time.Second),
+		CallMove:        ratelimit.NewMessageRateLimiter(10, time.Minute, 15*time.Second),
+		CallCurrent:     ratelimit.NewMessageRateLimiter(60, time.Minute, 15*time.Second),
 		Hangup:          hangupLimiter,
 		SessionProof:    ratelimit.NewLoginRateLimiter(120, time.Minute),
 		AliveIP:         aliveIPLimiter,

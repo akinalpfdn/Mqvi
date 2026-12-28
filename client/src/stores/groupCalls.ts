@@ -7,6 +7,7 @@ import type { P2PCall, P2PCallType } from "../types";
 import { useAuthStore } from "./authStore";
 import { useP2PCallStore } from "./p2pCallStore";
 import { callClock } from "./shared/callClock";
+import { letGoIfMoved, wasMovedAway } from "./callMove";
 import { confirmCallEnd, trackCallEnd } from "./shared/p2pCallControl";
 import { useToastStore } from "./toastStore";
 import { useVoiceStore } from "./voiceStore";
@@ -15,7 +16,7 @@ import { isCapacitor } from "../utils/constants";
 type View = { supported: boolean; pending: boolean; rooms: Record<string, GroupCallState> };
 export const useGroupCalls = create<View>(() => ({ supported: false, pending: false, rooms: {} }));
 const calls = () => useP2PCallStore.getState();
-const fail = () => useToastStore.getState().addToast("error", i18n.t("common:callFailed"));
+const fail = (key = "common:callFailed") => useToastStore.getState().addToast("error", i18n.t(key));
 
 // A change is a hint. Coalesce reads per group, never let an older read undo
 // an answer, a local hangup or a change of account.
@@ -172,6 +173,7 @@ function present(state: GroupCallState, group: GroupDM, me: string, previous?: P
     receiver_username: group.name, receiver_display_name: group.name, receiver_avatar: group.avatar_url,
     call_type: previous?.status === "active" ? previous.call_type : state.call_type, status: state.ring_id || !state.active ? "ringing" : "active",
     created_at: previous?.created_at ?? new Date().toISOString(),
+    move_seq: state.move_seq ?? previous?.move_seq,
     end_key: state.end_key ?? previous?.end_key, keep_alive_ms: state.keep_alive_ms ?? previous?.keep_alive_ms,
   };
 }
@@ -270,8 +272,9 @@ async function request(target: GroupTarget, command: Action, recoveredType?: P2P
       if (res.httpStatus && res.httpStatus < 500 && res.httpStatus !== 429 && res.httpStatus !== 408) {
         refused = true;
         if (command.action === "adopt") await calls().abandonAdoption();
-        if (command.action === "resume" && calls().activeCall?.id === command.call_id) calls().cleanup();
         uncertain = undefined;
+        if (command.action === "resume" && await lostToAnotherDevice(command.call_id)) return;
+        if (command.action === "resume" && calls().activeCall?.id === command.call_id) calls().cleanup();
       }
       throw new Error("command");
     }
@@ -297,11 +300,11 @@ async function request(target: GroupTarget, command: Action, recoveredType?: P2P
     if (version !== epoch) return;
     if (!granted && sending && !refused) uncertain = sending;
     if (granted?.call_id && granted.end_key) {
-      if (command.action === "resume" || command.action === "adopt") uncertain = sending;
+      if (command.action === "resume" || command.action === "adopt" || command.action === "move") uncertain = sending;
       else release(granted.call_id, granted.end_key);
     }
     useP2PCallStore.setState({ _acceptSentFor: null });
-    fail();
+    fail(command.action === "move" ? "dm:continueCallFailed" : undefined);
   } finally {
     if (version === epoch) {
       sending = undefined;
@@ -335,8 +338,41 @@ export function answerGroup(call: P2PCall) {
   void request(call.group, { action: "accept", call_id: call.id });
 }
 
+/** Brings the user's place in a running group call here from their other device, camera off. */
+export function moveGroupCall(target: GroupTarget, callId: string): Promise<void> {
+  return request(target, { action: "move", call_id: callId }, "voice");
+}
+
+/** The refused app's place may only have moved. True when the call was let go for that reason. */
+async function lostToAnotherDevice(callId: string | undefined): Promise<boolean> {
+  if (!callId) return false;
+  if (wasMovedAway(callId)) return true;
+  const call = calls().activeCall;
+  return call?.id === callId && letGoIfMoved(call);
+}
+
+/** Another device holds the call: forget this app's place in it without giving the place up. */
+export function dropMovedGroupCall() {
+  ++epoch;
+  sending = undefined;
+  uncertain = undefined;
+  clearTimeout(ringTimer);
+  useGroupCalls.setState({ pending: false });
+}
+
+/** The user just left here; until the server says so the list would offer to continue on this device. */
+function forgetMyPlace(groupId: string) {
+  const me = useAuthStore.getState().user?.id;
+  useGroupCalls.setState((s) => {
+    const room = s.rooms[groupId];
+    if (!room?.participants) return s;
+    return { rooms: { ...s.rooms, [groupId]: { ...room, participants: room.participants.filter((id) => id !== me) } } };
+  });
+}
+
 export function leaveGroupCall(call: P2PCall) {
   if (!call.group) return;
+  forgetMyPlace(call.group.id);
   ++epoch;
   sending = undefined;
   clearTimeout(ringTimer);

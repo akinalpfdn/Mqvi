@@ -5,6 +5,7 @@
  */
 
 import { useTranslation } from "react-i18next";
+import { useCallElsewhere } from "../../stores/callMove";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 
 type DMCallButtonsProps = {
@@ -17,6 +18,7 @@ type DMCallButtonsProps = {
 
 function DMCallButtons({ otherUserId, iconSize, onCall, startGroup, disabled }: DMCallButtonsProps) {
   const { t } = useTranslation("common");
+  const elsewhere = useCallElsewhere(startGroup ? undefined : otherUserId);
 
   function call(type: "voice" | "video") {
     if (startGroup) return startGroup(type);
@@ -24,6 +26,9 @@ function DMCallButtons({ otherUserId, iconSize, onCall, startGroup, disabled }: 
     onCall?.();
     useP2PCallStore.getState().initiateCall(otherUserId, type);
   }
+
+  // Already on a call with them from another device: the DM offers to continue it instead (DMCallStrip).
+  if (elsewhere) return null;
 
   return (
     <>

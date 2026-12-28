@@ -47,12 +47,23 @@ func (s *P2PCallService) callShareGrant(ctx context.Context, userID, callID, app
 	if err != nil {
 		return nil, err
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.mediaOwnerLocked(userID, callID, app, sid) != call {
-		return nil, pkg.ErrForbidden
+	for {
+		s.mu.RLock()
+		owner, removal := s.mediaOwnerLocked(userID, callID, app, sid), s.shareRemovals[graceKey(callID, userID)]
+		s.mu.RUnlock()
+		if owner != call {
+			return nil, pkg.ErrForbidden
+		}
+		if removal == nil {
+			return grant, nil
+		}
+		// The share of the device this call moved from is still on its way out, under the same identity.
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-removal:
+		}
 	}
-	return grant, nil
 }
 
 func (s *P2PCallService) signCallShare(ctx context.Context, instance, room, userID string) (*models.CallMediaToken, error) {

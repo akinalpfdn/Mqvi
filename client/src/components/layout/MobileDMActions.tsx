@@ -4,6 +4,7 @@ import type { ContextMenuItem } from "../../hooks/useContextMenu";
 import type { DMChannelWithUser } from "../../types";
 import { authorDisplayName, isAuthorDeleted } from "../../utils/deletedUser";
 import DMCallButtons from "../dm/DMCallButtons";
+import DMCallStrip from "../dm/DMCallStrip";
 import { DMMuteOptions } from "../dm/DMMuteDurationPicker";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
 import { InboxSheetHeader } from "./MobileInbox";
@@ -65,6 +66,7 @@ export default function MobileDMActions({ channel, quickActions, more, onClose }
                 </div>
               )}
             </header>
+            {!isAuthorDeleted(user) && <DMCallStrip otherUserId={user.id} onContinue={onClose} />}
             <div className="inbox-shortcuts">
               {shortcut(quick.pin, t(pinned ? "quickUnpin" : "quickPin"),
                 pinned ? <path d="M3 3l18 18M10 6l5-3 6 6-4 2M6 9l-2 2 9 9 2-2M9 15l-6 6" />

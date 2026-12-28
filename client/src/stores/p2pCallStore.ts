@@ -2,6 +2,7 @@
 import { currentCallTarget, claimCallRoom, refreshCallRoom, releaseCallRoom } from "./shared/callRoom";
 import { answerGroup, leaveGroupCall, syncGroupCall } from "./groupCalls";
 import { callClock } from "./shared/callClock";
+import { forgetOwnCall, letGoIfMoved, syncOwnCall } from "./callMove";
 import { create } from "zustand";
 import i18n from "../i18n";
 import { decideAndroidRing, dismissIncomingCallUI } from "../native/callNotifications";
@@ -107,7 +108,8 @@ export type P2PCallStore = {
   toggleMute: () => void;
   toggleDeafen: () => void;
   refreshRoom: () => Promise<void>;
-  joinCallRoom: () => Promise<void>;
+  /** camera: whether a video call starts with it on. Off for a call brought from another device. */
+  joinCallRoom: (camera?: boolean) => Promise<void>;
   cleanup: () => void;
 
   // ─── WS Event Handlers ───
@@ -309,19 +311,22 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
   refreshRoom: async () => {
     const call = get().activeCall;
     if (call?.status !== "active") return;
-    await refreshCallRoom(call.id, () => {
+    await refreshCallRoom(call.id, async (forbidden) => {
+      if (get().activeCall?.id !== call.id) return;
+      // Pushed out of the room by the user's other device before its notice got here.
+      if (forbidden && await letGoIfMoved(call)) return;
       if (get().activeCall?.id !== call.id) return;
       useToastStore.getState().addToast("error", i18n.t("voice:livekitConnectionError"));
       get().endCall("failed");
     });
   },
 
-  joinCallRoom: async () => {
+  joinCallRoom: async (camera = true) => {
     const { activeCall } = get();
     if (activeCall?.status !== "active") return;
     leaveVoiceForCall();
     claimCallRoom(activeCall.id);
-    set({ mediaStatus: "connecting", isVideoOn: activeCall.call_type === "video" });
+    set({ mediaStatus: "connecting", isVideoOn: camera && activeCall.call_type === "video" });
     return get().refreshRoom();
   },
 
@@ -333,7 +338,10 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
       // If the page lost admission, retire only the original native owner.
       void NativeVoice.discardOrphanedCall({ callId: call.id, instanceId: adoption.instanceId }).catch(() => {});
     }
-    if (call) releaseCallRoom(call.id);
+    if (call) {
+      releaseCallRoom(call.id);
+      forgetOwnCall(call.id);
+    }
     const { _durationInterval } = get();
 
     // Release the mic foreground service this call may have started. The "p2p" holder is
@@ -401,6 +409,8 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
       get().abandonAdoption();
       return;
     }
+    // Answered on another of this user's devices, which this one can take it over from.
+    if (activeCall?.id !== data.call_id) syncOwnCall();
     if (!activeCall || activeCall.id !== data.call_id) return;
     // A resumed call can now belong to another app. Retire our room without
     // sending a hangup to its new owner.
@@ -408,6 +418,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
         activeCall.receiver_id === useAuthStore.getState().user?.id &&
         data.accepted_by_instance && data.accepted_by_instance !== INSTANCE_ID) {
       get().cleanup();
+      syncOwnCall();
       return;
     }
     // A repeated accept started a second duration timer and leaked the first.
@@ -426,6 +437,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
     if (!isCaller && namesAnotherApp(data.accepted_by, data.accepted_by_instance, _sessionId)) {
       dismissIncomingCallUI(data.call_id, "answeredElsewhere");
       get().cleanup();
+      syncOwnCall();
       return;
     }
 
@@ -463,6 +475,7 @@ export const useP2PCallStore = create<P2PCallStore>((set, get) => ({
 
   handleCallEnd: (data) => {
     confirmCallEnd(data.call_id);
+    forgetOwnCall(data.call_id);
     const { activeCall, incomingCall, _adoptCandidate } = get();
     if (_adoptCandidate?.callId === data.call_id) {
       get().abandonAdoption();

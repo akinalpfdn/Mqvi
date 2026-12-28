@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { findAdoptableNativeCall } from "../../native/callRoom";
 import { useAuthStore } from "../../stores/authStore";
+import { handleMovedNatively } from "../../stores/callMove";
 import { useNativeAudioRouteStore } from "../../stores/nativeAudioRouteStore";
 import { keepAliveMsOf, useP2PCallStore } from "../../stores/p2pCallStore";
 import { useVoiceStore } from "../../stores/voiceStore";
@@ -52,6 +53,7 @@ export default function NativeDirectCall({ connected, dropped }: { connected: ()
       const { kind, callId } = event;
       const store = useP2PCallStore.getState();
       if (kind === "adopt") void adopt();
+      if (kind === "moved") return void handleMovedNatively(callId);
       if (kind === "ended" && store._adoptCandidate?.callId === callId) void store.abandonAdoption();
       if (store.activeCall?.id !== callId) return;
       if (event.kind === "audio" && store.activeCall.status === "active") {
@@ -95,6 +97,7 @@ export default function NativeDirectCall({ connected, dropped }: { connected: ()
           peerId: `group:${call.group.id}:${call.group.membership_id}`,
         }),
         peerName: isCaller ? call.receiver_display_name || call.receiver_username : call.caller_display_name || call.caller_username,
+        ...(!call.group && call.rejoin_key && { rejoinKey: call.rejoin_key }),
         endKey: call.end_key, keepAliveMs: keepAliveMsOf(call.keep_alive_ms), adoptFrom,
       });
       if (!current()) return;

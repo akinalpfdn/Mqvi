@@ -71,3 +71,24 @@ func TestCallRevocationClosesAdmissionBeforeSocketFlush(t *testing.T) {
 	h.RevokeAuthSessions("owner", []string{"old"})
 	unregistered(h, 1)
 }
+
+func TestCallSocketNamesTheDeviceOfThatLoginOnly(t *testing.T) {
+	h := NewHub()
+	h.clients["user"] = map[*Client]bool{
+		{sessionID: "live", authSessionID: "login", instanceID: "app", deviceID: "device"}:                    true,
+		{sessionID: "revoked", authSessionID: "login", instanceID: "app2", deviceID: "d2", authRevoked: true}: true,
+		{sessionID: "bare", instanceID: "app3", deviceID: "d3"}:                                               true,
+	}
+	for _, tc := range []struct{ user, socket, login, app, device string }{
+		{"user", "live", "login", "app", "device"},
+		{"user", "live", "other-login", "", ""},
+		{"user", "", "login", "", ""},
+		{"user", "revoked", "login", "", ""},
+		{"user", "bare", "", "", ""},
+		{"other", "live", "login", "", ""},
+	} {
+		if app, device := h.CallSocket(tc.user, tc.socket, tc.login); app != tc.app || device != tc.device {
+			t.Errorf("%+v: got %q %q", tc, app, device)
+		}
+	}
+}

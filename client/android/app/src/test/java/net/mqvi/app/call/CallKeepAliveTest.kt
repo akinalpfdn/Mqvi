@@ -16,7 +16,7 @@ class CallKeepAliveTest {
     fun onlyTheCurrentGroupRoomTriggersRecovery() = runTest {
         val changes = mutableListOf<Int>()
         val ticker = CallKeepAlive(backgroundScope, StandardTestDispatcher(testScheduler),
-            roomChanged = { _, status -> changes += status }) { request, _ -> if (request.room == null) 204 else 409 }
+            refused = { _, status -> changes += status }) { request, _ -> if (request.room == null) 204 else 409 }
         ticker.start(target, 5000)
         runCurrent()
         assertTrue(changes.isEmpty())
@@ -26,6 +26,52 @@ class CallKeepAliveTest {
         ticker.stop()
         advanceTimeBy(6000)
         assertEquals(1, changes.size)
+    }
+
+    @Test
+    fun `should report a call that moved away once and not retry it`() = runTest {
+        val refusals = mutableListOf<Pair<CallKeepAlive.Target, Int>>()
+        var sent = 0
+        lateinit var ticker: CallKeepAlive
+        ticker = CallKeepAlive(backgroundScope, StandardTestDispatcher(testScheduler),
+            refused = { at, status -> refusals += at to status; ticker.stop() }) { _, _ -> sent++; 403 }
+        ticker.start(target, 5000)
+        advanceTimeBy(20_000)
+        assertEquals(listOf(target to 403), refusals)
+        assertEquals(1, sent)
+    }
+
+    @Test
+    fun `should say nothing about a refusal that arrives after new keys`() = runTest {
+        val refusals = mutableListOf<Int>()
+        val sent = mutableListOf<String>()
+        lateinit var ticker: CallKeepAlive
+        ticker = CallKeepAlive(backgroundScope, StandardTestDispatcher(testScheduler),
+            refused = { _, status -> refusals += status }) { request, _ ->
+            sent += request.key
+            if (request.key != "key") return@CallKeepAlive 204
+            // The call moves back here while the old key's answer is on its way.
+            ticker.start(target.copy(key = "new"), 5000)
+            403
+        }
+        ticker.start(target, 5000)
+        advanceTimeBy(20_000)
+        assertEquals("key", sent.first())
+        assertTrue("new" in sent)
+        assertTrue(refusals.isEmpty())
+    }
+
+    @Test
+    fun `should keep trying a call the server answers 409 or 500 about`() = runTest {
+        for (status in listOf(409, 500)) {
+            var sent = 0
+            val ticker = CallKeepAlive(backgroundScope, StandardTestDispatcher(testScheduler),
+                refused = { _, _ -> throw AssertionError("let go on $status") }, warn = {}) { _, _ -> sent++; status }
+            ticker.start(target, 5000)
+            advanceTimeBy(5_500)
+            assertTrue(sent >= 3)
+            ticker.stop()
+        }
     }
 
     private val target = CallKeepAlive.Target("c1", "key", "https://example.invalid")

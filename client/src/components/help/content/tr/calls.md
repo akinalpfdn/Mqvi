@@ -14,6 +14,10 @@ Bir **DM**'den ya da bir arkadaşın **profilinden** **sesli arama** veya **gör
 
 > 📸 **Ekran görüntüsü:** `assets/calls-2.webp` — mikrofon/kamera/ekran paylaşımı kontrolleriyle aktif bir görüntülü arama.
 
+## Başka cihazdan devam et
+
+Görüşmeyi diğer cihazına taşımak için orada aynı **DM**'yi ya da **grubu** aç ve **Devam et** düğmesine bas. Görüşme sürer, ilk cihaz ayrılır. **Kameran** ve **ekran paylaşımın** yeni cihazda kapalı başlar.
+
 ## Görünümü değiştir
 
 İkiniz de kameranızı açtığınızda, **küçük yüzen kendi görüntünüze dokunarak** ana görünümle yerini değiştir — tıpkı bir telefon görüşmesindeki gibi.

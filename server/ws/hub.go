@@ -1484,6 +1484,22 @@ func (h *Hub) CallAuthSession(userID, socketID string) string {
 	return ""
 }
 
+// CallSocket resolves the app and device behind one live connection of the user's login. It never
+// trusts an app id sent in a request.
+func (h *Hub) CallSocket(userID, socketID, authSessionID string) (app, device string) {
+	if socketID == "" || authSessionID == "" {
+		return "", ""
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients[userID] {
+		if c.sessionID == socketID && c.authSessionID == authSessionID && !c.authRevoked {
+			return c.instanceID, c.deviceID
+		}
+	}
+	return "", ""
+}
+
 // SendToSocket targets one connection. Ephemeral call sounds must not be
 // replayed to other devices or a replacement connection after a disconnect.
 func (h *Hub) SendToSocket(userID, socketID string, event Event) {

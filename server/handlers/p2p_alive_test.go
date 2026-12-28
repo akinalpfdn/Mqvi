@@ -8,14 +8,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/akinalp/mqvi/pkg"
 	"github.com/akinalp/mqvi/pkg/ratelimit"
 )
 
-type recordingKeeper struct{ callID, key string }
+type recordingKeeper struct {
+	callID, key string
+	err         error
+}
 
 func (r *recordingKeeper) KeepCallAlive(callID, key string) error {
 	r.callID, r.key = callID, key
-	return nil
+	return r.err
 }
 
 const callC1 = "7e60f52f-5988-4271-98cb-42ff4056fe0c"
@@ -54,6 +58,22 @@ func TestP2PAlive_OneCallIsNeverCappedOnItsOwn(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		if rec := aliveFor(h, callN(1), `{"key":"wrong"}`); rec.Code != http.StatusNoContent {
 			t.Fatalf("request %d on one call id got %d", i, rec.Code)
+		}
+	}
+}
+
+func TestP2PAlive_OnlyAMovedCallIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{nil, http.StatusNoContent},
+		{fmt.Errorf("%w: no such call", pkg.ErrNotFound), http.StatusNoContent},
+		{pkg.ErrUnauthorized, http.StatusNoContent},
+		{fmt.Errorf("%w: moved", pkg.ErrForbidden), http.StatusForbidden},
+	} {
+		if rec := alive(NewP2PAliveHandler(&recordingKeeper{err: tc.err}, nil), `{"key":"k"}`); rec.Code != tc.want {
+			t.Errorf("%v: got %d, want %d", tc.err, rec.Code, tc.want)
 		}
 	}
 }

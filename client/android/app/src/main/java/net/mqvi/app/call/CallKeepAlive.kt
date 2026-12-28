@@ -19,11 +19,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * Every attempt runs on its own, so a request stuck in DNS or a slow network never delays the next
  * one, and a failed attempt is retried at once instead of waiting a whole interval: one or two lost
  * requests still leave a live one inside the window.
+ *
+ * [refused] hears that the call moved to another device (403) or that a group call has another room (409).
  */
 class CallKeepAlive(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val roomChanged: (Target, Int) -> Unit = { _, _ -> },
+    private val refused: (Target, Int) -> Unit = { _, _ -> },
+    private val warn: (String) -> Unit = { Log.w("CallKeepAlive", it) },
     /** Blocking request: the HTTP status, or 0 when it did not get through. */
     private val post: (Target, timeoutMs: Int) -> Int = { target, timeout ->
         val action = if (target.room == null) "alive" else "group-rejoin"
@@ -69,13 +72,13 @@ class CallKeepAlive(
                 inFlight.decrementAndGet()
             }
             if (status in 200..299) return@launch
-            if (target.room != null && (status == 409 || status == 403)) {
+            if (status == 403 || (target.room != null && status == 409)) {
                 scope.launch {
-                    if (owner === ticker && owner?.isActive == true) roomChanged(target, status)
+                    if (owner === ticker && owner?.isActive == true) refused(target, status)
                 }
                 return@launch
             }
-            if (status != 0) Log.w(TAG, "keep-alive not accepted (status $status)")
+            if (status != 0) warn("keep-alive not accepted (status $status)")
             if (retryOnFailure && ticker === owner && owner?.isActive == true) {
                 delay(RETRY_DELAY_MS)
                 if (ticker === owner && owner.isActive) attempt(target, intervalMs, retryOnFailure = false)
@@ -84,7 +87,6 @@ class CallKeepAlive(
     }
 
     private companion object {
-        const val TAG = "CallKeepAlive"
         const val MAX_IN_FLIGHT = 2
         const val RETRY_DELAY_MS = 1_000L
         const val MIN_TIMEOUT_MS = 1_000L

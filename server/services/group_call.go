@@ -53,6 +53,7 @@ type groupCall struct {
 	opened            bool
 	opening           chan struct{}
 	departures        map[string]*groupDeparture
+	moves             map[string]int // per user, over the whole call
 }
 
 type groupPeer struct {
@@ -155,6 +156,7 @@ func (g *GroupCalls) viewLocked(c *groupCall, user, member string, owner *groupP
 			out.EndKey = p.endKey
 			out.RejoinKey = p.rejoinKey
 			out.KeepAliveMs = g.calls.keepAliveInterval()
+			out.MoveSeq = c.moves[user]
 		}
 	}
 	return out
@@ -173,14 +175,18 @@ func (g *GroupCalls) Command(ctx context.Context, user, sid, group string, cmd m
 		if cmd.CallID != "" || (cmd.CallType != models.P2PCallTypeVoice && cmd.CallType != models.P2PCallTypeVideo) {
 			return empty, pkg.ErrBadRequest
 		}
-	case "accept", "join", "decline", "leave", "resume", "adopt":
+	case "accept", "join", "decline", "leave", "resume", "adopt", "move":
 		if cmd.CallID == "" {
 			return empty, pkg.ErrBadRequest
 		}
 	default:
 		return empty, pkg.ErrBadRequest
 	}
-	return g.act(ctx, group, cmd, &groupPeer{user: user, sid: sid, socket: cmd.SocketID, member: cmd.Membership}, nil, nil)
+	state, err := g.act(ctx, group, cmd, &groupPeer{user: user, sid: sid, socket: cmd.SocketID, member: cmd.Membership}, nil, nil)
+	if err != nil && cmd.Action == "move" {
+		g.calls.logMoveRefusal(ctx, user, cmd.CallID, err)
+	}
+	return state, err
 }
 
 func (g *GroupCalls) act(ctx context.Context, group string, cmd models.GroupCallCommand, p *groupPeer, ring *GroupRing, proof *ringAuthorization) (models.GroupCallState, error) {
@@ -265,6 +271,9 @@ func (g *GroupCalls) act(ctx context.Context, group string, cmd models.GroupCall
 			me.app = p.app
 		}
 		if !me.owns(p) {
+			if me != nil && c.moves[p.user] > 0 {
+				g.calls.tellMovedLocked(p.user, p.app, me.app, c.id, c.moves[p.user])
+			}
 			return empty, pkg.ErrForbidden
 		}
 		if me.grace != nil {
@@ -273,6 +282,21 @@ func (g *GroupCalls) act(ctx context.Context, group string, cmd models.GroupCall
 		}
 		me.socket = p.socket
 		return g.viewLocked(c, p.user, p.member, me), nil
+	case "move":
+		// Not in the call any more, or it still rings: joining and answering have their own actions.
+		if me == nil || !c.active || me.member != p.member {
+			return empty, pkg.ErrConflict
+		}
+		if me.owns(p) {
+			if me.grace != nil {
+				me.grace.Stop()
+				me.grace = nil
+			}
+			me.socket = p.socket
+			return g.viewLocked(c, p.user, p.member, me), nil
+		}
+		g.moveLocked(c, me, p)
+		return g.viewLocked(c, p.user, p.member, p), nil
 	}
 	if me != nil {
 		if me.owns(p) && me.socket == p.socket {

@@ -175,7 +175,7 @@ func (h *Handler) SetPresencePeerProvider(p PresencePeerProvider) {
 	h.presencePeers = p
 }
 
-// EnableGroupCalls advertises the independent call protocol only when media is available.
+// EnableGroupCalls advertises group calls, and moving a call between devices, only when media is available.
 func (h *Handler) EnableGroupCalls() { h.groupCalls = true }
 
 // SetIncomingCallProvider wires the (optional) provider used to re-deliver a ringing
@@ -485,6 +485,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 			VoiceOwnership:  true,
 			GroupDMs:        true,
 			GroupCalls:      h.groupCalls,
+			CallMove:        h.groupCalls,
 		},
 	})
 

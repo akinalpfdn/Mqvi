@@ -14,6 +14,10 @@ Toggle your **mic** and **camera**, or **share your screen**. Make the other per
 
 > 📸 **Screenshot:** `assets/calls-2.webp` — an active video call with the mic/camera/screen-share controls.
 
+## Continue on another device
+
+To move a call to your other device, open the same **DM** or **group** there and press **Continue**. The call goes on and the first device leaves it. Your **camera** and **screen share** start off on the new device.
+
 ## Swap the view
 
 When you both have your camera on, **tap the small floating self-view** to swap it with the main view — just like a phone call.

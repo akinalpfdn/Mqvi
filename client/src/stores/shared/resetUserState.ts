@@ -11,6 +11,7 @@
 import { useUIStore } from "../uiStore";
 import { useMessageStore } from "../messageStore";
 import { readyGroupCalls } from "../groupCalls";
+import { readyCallMove } from "../callMove";
 import { useGroupDMStore } from "../groupDMStore";
 import { useDMStore } from "../dmStore";
 import { channelPages, dmPages } from "./messagePages";
@@ -49,6 +50,7 @@ export function resetUserState(): void {
   // First: a request this account started must not answer into the stores after they are reset.
   abortSessionRequests();
   readyGroupCalls(false);
+  readyCallMove(false);
   useGroupDMStore.getState().ready(false);
 
   // What the sync knows about each conversation goes first, or a read for the next account would

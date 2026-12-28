@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
   connect: vi.fn(async () => ({ connected: true })),
   camera: vi.fn(async () => {}),
   service: vi.fn(async () => {}),
+  release: vi.fn(),
+  system: vi.fn(),
   snapshot: vi.fn(),
   effect: vi.fn(async () => ({ needsImages: false })),
   effectEvent: (() => {}) as (event: { kind: "failed" } | { kind: "slow"; averageMs: number }) => void,
@@ -38,6 +40,7 @@ vi.mock("../../utils/devicePermissions", () => ({ ensureMicPermission: h.mic }))
 vi.mock("../../utils/nativePlugins", async (original) => ({
   ...await original<typeof import("../../utils/nativePlugins")>(),
   startVoiceCallService: h.service,
+  stopNativeVoiceSession: h.release,
   NativeVoice: {
     setCallPreferences: h.preferences,
     setRemoteVolumes: h.volumes,
@@ -51,6 +54,9 @@ vi.mock("../../utils/nativePlugins", async (original) => ({
     changeCamera: h.camera,
     setCameraEffect: h.effect,
   },
+}));
+vi.mock("../../native/callNotifications", async (original) => ({
+  ...await original<typeof import("../../native/callNotifications")>(), dismissIncomingCallUI: h.system,
 }));
 vi.mock("../../native/callRoom", async (original) => ({
   ...await original<typeof import("../../native/callRoom")>(),
@@ -132,6 +138,27 @@ it("joins with the end capability and publishes only an explicitly requested cam
   }));
   await waitFor(() => expect(h.camera).toHaveBeenCalled());
   expect(h.camera).toHaveBeenCalledExactlyOnceWith({ generation: 2, enabled: true, flip: false });
+});
+
+it("gives the native side the key a moved call came with, and none to a call that never moved", async () => {
+  const { unmount } = render(<NativeDirectCall connected={vi.fn()} dropped={vi.fn()} />);
+  await waitFor(() => expect(h.connect).toHaveBeenCalledOnce());
+  expect(h.connect.mock.calls[0]).not.toEqual([expect.objectContaining({ rejoinKey: expect.anything() })]);
+  unmount();
+  useP2PCallStore.setState((s) => ({ activeCall: s.activeCall && { ...s.activeCall, rejoin_key: "back" } }));
+  render(<NativeDirectCall connected={vi.fn()} dropped={vi.fn()} />);
+  await waitFor(() => expect(h.connect).toHaveBeenCalledTimes(2));
+  expect(h.connect).toHaveBeenLastCalledWith(expect.objectContaining({ endKey: "end", rejoinKey: "back" }));
+});
+
+it("lets go without hanging up when the native side says the call moved", async () => {
+  const ws = vi.fn();
+  useP2PCallStore.setState({ _sendWS: ws });
+  render(<NativeDirectCall connected={vi.fn()} dropped={vi.fn()} />);
+  await act(async () => (h.audio as unknown as (event: object) => void)({ kind: "moved", callId: "dm" }));
+  expect(useP2PCallStore.getState().activeCall).toBeNull();
+  expect(ws).not.toHaveBeenCalledWith("p2p_call_end", expect.anything());
+  expect(h.release).toHaveBeenCalledWith("dm");
 });
 
 it("applies Android's mute replay on claim when the resume event preceded adoption", async () => {

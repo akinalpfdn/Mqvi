@@ -257,6 +257,30 @@ Before enforcing, `applyVoiceModeration` re-resolves the target's permissions **
 because a role change that just revoked Speak may not have invalidated the cache and re-asserting
 publish off a stale value would clobber live permission enforcement.
 
+## Moving a DM or group call to another device
+
+`services/call_move.go`. A call side belongs to one app (socket, login, app instance, device, keys). A move
+replaces all of them at once, so nothing the old device still sends can touch the call: its stored
+hang-up, its keep-alive, its grace timer, its sign-out. **A new way of acting on a call must check the
+owner or the key too.**
+
+- `call_moved` goes to the old app only, and again when that app asks to resume. It carries `move_seq`; the
+  holder got its own number with its keys and ignores a notice that is not newer.
+- The main connection is never removed: the new device pushes it out under the same identity. The
+  `{id}_ss` share is a separate participant and is removed, and a new share grant waits for that.
+- `GET /api/calls/current` shows a user's answered 1:1 call to any of their devices, without keys. The
+  accept and end events, which reach all of them, are the hint to read it.
+- `ready` says `call_move` when the server can do this.
+- Client: `stores/callMove.ts`. Letting a moved call go is `cleanup()` without an end. Anything new that ends a
+  call after a refusal must ask `letGoIfMoved` first, or the old device reports an error for a call that is fine.
+- A phone with a sleeping page gets no `call_moved`. Its native layer learns it from the room (pushed out with
+  `DUPLICATE_IDENTITY`) or from a 403 on `/alive`, which the server gives only for a 1:1 call that moved. It then
+  ends the system call as answered elsewhere and tells the page `moved`, never `ended`: `ended` hangs up.
+  `CallDrop` (`CallDrop.kt`, `CallAdmission.swift`) decides what a lost room means; keep the two alike.
+- The device a call left can come back online with its old token and push the new one out. An awake page rejoins
+  by itself; a sleeping phone does it with `rejoin_key` (`POST /api/calls/{id}/rejoin`), which only the answer to
+  a move carries. It must never go in an event: those reach all of the user's devices.
+
 ## Known reachable states worth remembering
 
 **Occupied but unbound.** A channel can have participants in `s.states` with no instance binding:

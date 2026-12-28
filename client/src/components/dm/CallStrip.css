@@ -1,0 +1,62 @@
+/* The composer's surface at the other end of the chat; the button is the user bar's (.ub-game-btn). */
+.call-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  background: var(--panel-bg);
+  backdrop-filter: var(--panel-backdrop);
+  -webkit-backdrop-filter: var(--panel-backdrop);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--panel-radius);
+  box-shadow: var(--panel-inset);
+}
+.call-strip-icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--green-s);
+  color: var(--green);
+}
+.call-strip-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.call-strip-title, .call-strip-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-strip-title { color: var(--t0); font-size: 14px; font-weight: 600; line-height: 1.35; }
+.call-strip-detail { color: var(--t2); font-size: 13px; line-height: 1.35; }
+.call-strip-btn {
+  flex: none;
+  min-height: 32px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--action-pill-radius);
+  background: var(--green);
+  color: var(--on-media);
+  font: 600 13px var(--f-ui);
+  cursor: pointer;
+  transition: filter .15s, transform .15s;
+}
+.call-strip-btn:disabled { opacity: .6; cursor: default; }
+@media (hover: hover) {
+  .call-strip-btn:enabled:hover { filter: brightness(1.1); }
+}
+@media (pointer: coarse) {
+  .call-strip-btn { position: relative; min-height: 36px; font-size: 14px; }
+  /* A full touch target around the smaller pill. */
+  .call-strip-btn::after { content: ""; position: absolute; inset: -4px 0; }
+}
+/* Glass on phones too, as the message box is there. */
+.mobile .call-strip {
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-backdrop);
+  -webkit-backdrop-filter: var(--glass-backdrop);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .call-strip { animation: call-strip-in .26s cubic-bezier(.22, 1, .36, 1); }
+  .call-strip-btn:enabled:active { transform: scale(.95); }
+}
+@keyframes call-strip-in { from { opacity: 0; transform: translateY(-8px) scale(.98); } }

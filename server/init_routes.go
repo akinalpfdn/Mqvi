@@ -271,6 +271,8 @@ func initRoutes(
 
 	mux.HandleFunc("POST /api/calls/{id}/notification/{action}", h.CallNotification.Respond)
 	mux.Handle("GET /api/calls/{id}/token", auth(h.CallMedia.Token))
+	mux.Handle("GET /api/calls/current", auth(h.CallMove.Current))
+	mux.Handle("POST /api/calls/{id}/move", auth(h.CallMove.Move))
 	mux.Handle("GET /api/calls/{id}/screen-token", auth(h.CallMedia.ScreenShareToken))
 	mux.Handle("POST /api/calls/{id}/screen-share-stopped", auth(h.CallMedia.ScreenShareStop))
 	mux.Handle("POST /api/calls/{id}/screen-share-fallback", auth(h.CallMedia.ScreenShareFallback))
@@ -281,6 +283,7 @@ func initRoutes(
 	// No session: Android's native call engine while its page is frozen in the background.
 	mux.HandleFunc("POST /api/calls/{id}/group-rejoin", h.GroupCalls.Rejoin)
 	mux.HandleFunc("POST /api/calls/{id}/alive", h.P2PAlive.Alive)
+	mux.HandleFunc("POST /api/calls/{id}/rejoin", h.CallMove.Rejoin)
 
 	// Platform Admin — LiveKit
 	mux.Handle("GET /api/admin/livekit-regions", authAdmin(h.Admin.ListLiveKitRegions))

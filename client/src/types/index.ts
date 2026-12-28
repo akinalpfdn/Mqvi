@@ -585,8 +585,12 @@ export type P2PCall = {
   end_key?: string;
   /** Goes with end_key: milliseconds between the native layer's keep-alives (string on the wire). */
   keep_alive_ms?: string;
-  /** Sent only to a page adopting an answered call, to carry its duration on. */
+  /** When an answered call began. Sent to an app adopting it, taking it over or reading where it runs. */
   accepted_at?: string;
+  /** Goes with end_key: which of the call's moves gave it to this app. Absent when it never moved. */
+  move_seq?: number;
+  /** In the answer to a move only: the native layer's key back into the room while the page sleeps. */
+  rejoin_key?: string;
 };
 
 

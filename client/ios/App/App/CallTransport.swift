@@ -71,8 +71,8 @@ enum CallTransport {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["key": key])
         let (data, response) = try await session.data(for: request)
-        if let http = response as? HTTPURLResponse, room != nil {
-            if http.statusCode == 409 { throw RoomCheck.changed }
+        if let http = response as? HTTPURLResponse, !operation.hasPrefix("notification/") {
+            if http.statusCode == 409 && room != nil { throw RoomCheck.changed }
             if http.statusCode == 403 { throw RoomCheck.ended }
         }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
@@ -124,7 +124,7 @@ enum CallTransport {
         }
         struct Reply: Decodable { let data: Media }
         guard let key = owner.rejoinKey else { throw CancellationError() }
-        let data = try await post(owner.server, owner.id, "group-rejoin", key)
+        let data = try await post(owner.server, owner.id, owner.groupId != nil ? "group-rejoin" : "rejoin", key)
         let media = try JSONDecoder().decode(Reply.self, from: data).data
         guard !media.e2ee_enabled, !media.token.isEmpty,
               URLComponents(string: media.url)?.scheme?.lowercased() == "wss" else { throw URLError(.badServerResponse) }
@@ -140,12 +140,17 @@ enum CallTransport {
                     _ = try await post(owner.server, owner.id, "group-rejoin", mediaKey, room: room)
                 } catch let check as RoomCheck {
                     if Task.isCancelled { return }
-                    await NativeVoicePlugin.shared.groupRoomChanged(owner, roomName: room, check: check)
+                    // Its own task: ending the call cancels this one, and the room must still be closed.
+                    await Task { await NativeVoicePlugin.shared.groupRoomChanged(owner, roomName: room, check: check) }.value
                 } catch { /* The next pulse can still renew the grace window. */ }
                 continue
             }
-            // One missed pulse is recoverable within the server's grace window.
-            _ = try? await post(owner.server, owner.id, "alive", key)
+            do {
+                _ = try await post(owner.server, owner.id, "alive", key)
+            } catch RoomCheck.ended {
+                if Task.isCancelled { return }
+                await Task { await NativeVoicePlugin.shared.callMovedAway(owner) }.value
+            } catch { /* One missed pulse is recoverable within the server's grace window. */ }
         }
     }
 

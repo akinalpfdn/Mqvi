@@ -145,9 +145,10 @@ edges were genuinely racy. Run `go test -race ./ws` for anything here.
 ## Traps
 
 - **Ghost pointer on reconnect.** A stale `Client` struct left in the hub map received an event after
-  the user had reconnected and disconnected the live session. This is why `handleVoiceJoin` does
-  *not* broadcast a `voice_replaced` event — the SFU's `DUPLICATE_IDENTITY` disconnect already
-  signals handover, and the client handles it in `VoiceProvider.handleDisconnected`.
+  the user had reconnected and disconnected the live session. This is why `handleVoiceJoin` itself never
+  sends `voice_replaced`, and nothing may send it to all of the user's connections. The voice service
+  decides a takeover and tells only the app that lost the call (`OwnerApp`), an app and not a connection,
+  so a reconnecting app is never taken for another device.
 - **Send on closed channel.** Fixed at `fix(ws): prevent send-on-closed-channel panic on client
   teardown` (07-02); `client.markClosed()` and the write mutex are what keep it closed.
 - **A refused WebSocket must look like any other outage to the client** — see the 2026-08-03 entry in

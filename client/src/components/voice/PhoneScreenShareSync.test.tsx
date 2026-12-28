@@ -131,6 +131,16 @@ describe("presence of a phone share", () => {
     await waitFor(() => expect(announced(false)).toBe(true));
     expect(useVoiceStore.getState().isStreaming).toBe(false);
   });
+
+  it.each(["user", "system"])("should tell the server once per start and stop (%s)", async (by) => {
+    share(async () => true);
+    await waitFor(() => expect(announced(true)).toBe(true));
+
+    act(() => (by === "user" ? useVoiceStore.setState({ isStreaming: false }) : h.nativeShareStopped?.()));
+    await act(async () => {});
+
+    expect(wsSend.mock.calls.map(([, d]) => (d as { is_streaming: boolean }).is_streaming)).toEqual([true, false]);
+  });
 });
 
 describe("starting a phone share", () => {

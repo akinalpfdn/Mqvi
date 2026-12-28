@@ -98,20 +98,6 @@ label.group-person, .group-result { cursor: pointer; }
   .group-primary:enabled:hover { background: var(--primary-h); color: var(--t-on-primary-h); }
 }
 
-.group-call-strip {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 6px var(--panel-gap);
-  background: var(--primary-s);
-  color: var(--t0);
-  font-size: 14px;
-}
-.group-call-strip button:disabled { opacity: .55; cursor: default; }
-
 .group-avatar .group-photo {
   width: 100%;
   height: 100%;

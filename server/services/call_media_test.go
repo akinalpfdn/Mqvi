@@ -82,6 +82,14 @@ type testCallSessions map[string]string
 
 func (m testCallSessions) CallAuthSession(userID, socket string) string { return m[socket] }
 
+// CallSocket names the app and device after the socket, for a socket signed in as sid.
+func (m testCallSessions) CallSocket(_, socket, sid string) (string, string) {
+	if sid == "" || m[socket] != sid {
+		return "", ""
+	}
+	return socket + "-app", socket + "-device"
+}
+
 func mediaFixture() (*P2PCallService, *testCallRooms) {
 	s, _ := activeCallService(0)
 	rooms := &testCallRooms{}

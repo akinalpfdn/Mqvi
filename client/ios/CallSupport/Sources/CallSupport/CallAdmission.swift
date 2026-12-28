@@ -97,6 +97,26 @@ struct DirectOwner {
     }
 }
 
+/// What becomes of a DM or group call whose room is gone. Mirrors Android's CallDrop.kt.
+enum CallDrop {
+    /// Ask the server for a new token: it knows whether the call is still here.
+    case rejoin
+    /// Another device of the user has the call.
+    case moved
+    case end
+    /// The page is awake and rejoins by itself.
+    case page
+
+    static func of(pushedOut: Bool, owner: DirectOwner, foreground: Bool) -> CallDrop {
+        if owner.groupId != nil && owner.rejoinKey != nil { return .rejoin }
+        if foreground && !owner.awaitingPage { return .page }
+        guard pushedOut else { return .end }
+        // Pushed out by the same user. Only a call that was moved here has a key to come back with:
+        // the device it left may have returned with its old token.
+        return owner.rejoinKey != nil ? .rejoin : .moved
+    }
+}
+
 /// Device-level settings must be available to PushKit before a WebView exists.
 struct CallAudioPreferences: Equatable {
     private static let key = "mqvi.call.switches"
@@ -188,7 +208,7 @@ final class DirectCallCoordinator {
     var callID: String? { owner?.id ?? pending }
 
     func startHeartbeat(video: Bool, pulse: @escaping (DirectOwner) async -> Void) {
-        guard let owner, owner.awaitingPage || owner.groupId != nil else { return }
+        guard let owner else { return }
         pendingVideo = owner.awaitingPage && video
         heartbeat?.cancel()
         heartbeat = Task { await pulse(owner) }
@@ -230,7 +250,7 @@ final class DirectCallCoordinator {
 
     func adopt(id: String, server: String, from: String, instance: String) -> Bool {
         guard recovery == nil, owner?.adopt(id: id, server: server, from: from, instance: instance) == true else { return false }
-        if owner?.groupId == nil { stopWaitingForPage() }
+        // The heartbeat goes on: with the page asleep, only its refusal says that the call moved.
         pendingVideo = false
         return true
     }

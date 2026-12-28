@@ -168,6 +168,9 @@ const (
 	OpP2PCallAdopted = "p2p_call_adopted"
 	// OpP2PCallError — sent to the connection that dialled when no call started, with the reason.
 	OpP2PCallError = "p2p_call_error"
+	// OpCallMoved tells the app that held a call, 1:1 or group, that another device of its user took it
+	// over (CallMovedData). It lets go without hanging up.
+	OpCallMoved = "call_moved"
 )
 
 // OpP2PCallRung tells the receiver's apps which devices CallKit is ringing (P2PCallRungData).
@@ -228,7 +231,9 @@ type ReadyData struct {
 	// and replayable leaves, /api/voice/self). A client only relies on those when this is set.
 	VoiceOwnership bool `json:"voice_ownership"`
 	GroupCalls     bool `json:"group_calls"`
-	GroupDMs       bool `json:"group_dms"`
+	// CallMove: a running DM or group call can be moved to another of the user's devices.
+	CallMove bool `json:"call_move"`
+	GroupDMs bool `json:"group_dms"`
 }
 
 type PresenceData struct {
@@ -492,6 +497,12 @@ type P2PCallResumeData struct {
 type P2PCallAdoptData struct {
 	CallID     string `json:"call_id"`
 	InstanceID string `json:"instance_id"`
+}
+
+// CallMovedData names the call and which of its moves this was: an app holding a later one ignores it.
+type CallMovedData struct {
+	CallID  string `json:"call_id"`
+	MoveSeq int    `json:"move_seq"`
 }
 
 // P2PCallErrorData says why a p2p_call_initiate started no call.

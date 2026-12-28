@@ -100,8 +100,10 @@ type P2PCallService struct {
 	graceTimers map[string]*time.Timer // callID|userID -> teardown timer
 	// nativeAbsent marks the grace entries whose socket carried native media (callID|userID).
 	nativeAbsent map[string]bool
-	graceWindow  time.Duration
-	mu           sync.RWMutex
+	// shareRemovals are the old device's screen shares on their way out after a move (callID|userID).
+	shareRemovals map[string]chan struct{}
+	graceWindow   time.Duration
+	mu            sync.RWMutex
 }
 
 // nativeMediaAbsenceCeiling bounds a call whose iOS side has been out of reach (page suspended)
@@ -1040,6 +1042,10 @@ func (s *P2PCallService) ResumeCall(userID, sessionID, instanceID, callID string
 		s.stopGraceTimer(callID, userID)
 	}
 	state := *call
+	// The state below names only the receiver's app, so a caller's app could not tell it lost the call.
+	if side, _ := sideOf(call, userID); !isOwner && *side.moves > 0 {
+		s.tellMovedLocked(userID, instanceID, owner, callID, *side.moves)
+	}
 	s.mu.Unlock()
 
 	// Whatever the app missed while cut off (an answer, above all), it gets the call as it is now.
@@ -1159,7 +1165,8 @@ const minKeepAliveInterval = time.Second
 // freezes a page in the background, and the frozen page's socket dies while the call goes on. The
 // key restarts that side's grace window, so the call lasts as long as these keep coming and ends
 // one window after they stop. It cannot open a window, shorten a native-media ceiling, or reach a
-// side or a call whose key it is not.
+// side or a call whose key it is not. ErrForbidden means the call runs on after a move and this key is
+// no longer in it.
 func (s *P2PCallService) KeepCallAlive(callID, key string) error {
 	if key == "" {
 		return fmt.Errorf("%w: no key", pkg.ErrUnauthorized)
@@ -1179,6 +1186,8 @@ func (s *P2PCallService) KeepCallAlive(callID, key string) error {
 		userID, sessionID = call.CallerID, call.CallerSessionID
 	case subtle.ConstantTimeCompare([]byte(call.ReceiverEndKey), []byte(key)) == 1:
 		userID, sessionID = call.ReceiverID, call.ReceiverSessionID
+	case call.CallerMoves+call.ReceiverMoves > 0:
+		return fmt.Errorf("%w: the call moved to another device", pkg.ErrForbidden)
 	default:
 		return fmt.Errorf("%w: no such call", pkg.ErrNotFound)
 	}

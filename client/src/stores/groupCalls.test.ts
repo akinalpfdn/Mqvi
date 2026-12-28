@@ -4,11 +4,14 @@ import { hangupGroupCall, readGroupCall, sendGroupCall, type GroupCallState } fr
 import { useAuthStore } from "./authStore";
 import { useP2PCallStore } from "./p2pCallStore";
 import { useVoiceStore } from "./voiceStore";
+import { useToastStore } from "./toastStore";
+import { continueGroupCallHere, handleCallMoved, readyCallMove } from "./callMove";
 import { readyGroupCalls, redialGroup, startGroupCall, syncGroupCall, useGroupCalls, watchGroupCall } from "./groupCalls";
 
 vi.mock("../api/groupCalls", () => ({
   readGroupCall: vi.fn(), sendGroupCall: vi.fn(), hangupGroupCall: vi.fn(),
 }));
+vi.mock("../api/callMove", () => ({ readOwnCall: vi.fn(async () => ({ success: true, data: { call: null } })), moveCall: vi.fn() }));
 vi.mock("../api/groupDM", async (load) => ({ ...await load<typeof import("../api/groupDM")>(), getGroupDM: vi.fn() }));
 
 const target = { id: "team", membership_id: "m-me" };
@@ -49,6 +52,7 @@ beforeEach(() => {
 afterEach(() => {
   stop();
   readyGroupCalls(false);
+  readyCallMove(false);
   vi.useRealTimers();
   useVoiceStore.setState({ voiceTarget: null });
   useP2PCallStore.setState({ _adoptCandidate: null });
@@ -271,4 +275,75 @@ it("resumes the owner immediately even if a previous roster read is still blocke
   }
   await vi.waitFor(() => expect(useGroupCalls.getState().pending).toBe(false));
   expect(join).toHaveBeenCalledOnce();
+});
+
+it("brings a group call here from the user's other device with the camera off", async () => {
+  readyCallMove(true, "socket");
+  state = active;
+  syncGroupCall(target.id);
+  await vi.waitFor(() => expect(useGroupCalls.getState().rooms.team?.call_id).toBe("group-call"));
+  vi.mocked(sendGroupCall).mockResolvedValueOnce(ok({ ...grant, move_seq: 1 }));
+
+  await continueGroupCallHere(target, "group-call");
+
+  expect(sendGroupCall).toHaveBeenCalledWith("team",
+    expect.objectContaining({ action: "move", call_id: "group-call", socket_id: "socket" }), expect.anything());
+  expect(calls().activeCall).toMatchObject({ id: "group-call", status: "active", call_type: "voice", move_seq: 1 });
+  expect(join).toHaveBeenCalled();
+});
+
+it("asks where the group call is instead of hanging up when the answer to a move is lost", async () => {
+  vi.useFakeTimers();
+  readyCallMove(true, "socket");
+  await vi.advanceTimersByTimeAsync(0);
+  state = active;
+  vi.mocked(sendGroupCall).mockRejectedValueOnce(new Error("timeout"));
+  const done = continueGroupCallHere(target, "group-call");
+  await vi.advanceTimersByTimeAsync(3_000);
+  await done;
+  expect(vi.mocked(sendGroupCall).mock.calls.map(([, c]) => c.action)).toEqual(["move", "resume"]);
+  expect(calls().activeCall?.id).toBe("group-call");
+  expect(hangupGroupCall).not.toHaveBeenCalled();
+});
+
+it("keeps a group call that got here when the group itself cannot be read", async () => {
+  vi.useFakeTimers();
+  readyCallMove(true, "socket");
+  await vi.advanceTimersByTimeAsync(0);
+  vi.mocked(getGroupDM).mockRejectedValueOnce(new Error("offline"));
+  const done = continueGroupCallHere(target, "group-call");
+  await vi.advanceTimersByTimeAsync(3_000);
+  await done;
+  expect(hangupGroupCall).not.toHaveBeenCalled();
+  expect(calls().activeCall?.id).toBe("group-call");
+});
+
+it.each(["notice", "resume"])("lets a group call go without hanging up on %s", async (how) => {
+  readyCallMove(true, "socket");
+  const toast = vi.spyOn(useToastStore.getState(), "addToast");
+  startGroupCall(target, "voice", "group-call");
+  await vi.waitFor(() => expect(calls().activeCall?.status).toBe("active"));
+  if (how === "notice") handleCallMoved({ call_id: "group-call", move_seq: 1 });
+  else {
+    vi.mocked(sendGroupCall).mockResolvedValueOnce({ success: false, httpStatus: 403 });
+    readyGroupCalls(true, "socket-2");
+  }
+  await vi.waitFor(() => expect(calls().activeCall).toBeNull());
+  await vi.waitFor(() => expect(useGroupCalls.getState().pending).toBe(false));
+  expect(hangupGroupCall).not.toHaveBeenCalled();
+  expect(toast.mock.calls.map(([kind]) => kind)).toEqual(["info"]);
+  expect(useGroupCalls.getState().rooms.team?.participants).toContain("me");
+  toast.mockRestore();
+});
+
+it("does not offer to continue a group call the user has just left", async () => {
+  startGroupCall(target, "voice", "group-call");
+  await vi.waitFor(() => expect(useGroupCalls.getState().rooms.team?.participants).toContain("me"));
+  const seen: (string[] | undefined)[] = [];
+  const stopWatching = useGroupCalls.subscribe((s) => seen.push(s.rooms.team?.participants));
+  state = { ...active, participants: ["other", "third"] };
+  calls().endCall();
+  await vi.waitFor(() => expect(hangupGroupCall).toHaveBeenCalled());
+  stopWatching();
+  expect(seen.some((p) => p?.includes("me"))).toBe(false);
 });
