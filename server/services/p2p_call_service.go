@@ -100,7 +100,9 @@ type P2PCallService struct {
 	graceTimers map[string]*time.Timer // callID|userID -> teardown timer
 	// nativeAbsent marks the grace entries whose socket carried native media (callID|userID).
 	nativeAbsent map[string]bool
-	graceWindow  time.Duration
+	// shareRemovals are the old device's screen shares on their way out after a move (callID|userID).
+	shareRemovals map[string]chan struct{}
+	graceWindow   time.Duration
 	mu           sync.RWMutex
 }
 
@@ -1040,6 +1042,10 @@ func (s *P2PCallService) ResumeCall(userID, sessionID, instanceID, callID string
 		s.stopGraceTimer(callID, userID)
 	}
 	state := *call
+	// The state below names only the receiver's app, so a caller's app could not tell it lost the call.
+	if side, _ := sideOf(call, userID); !isOwner && *side.moves > 0 {
+		s.tellMovedLocked(userID, instanceID, owner, callID, *side.moves)
+	}
 	s.mu.Unlock()
 
 	// Whatever the app missed while cut off (an answer, above all), it gets the call as it is now.

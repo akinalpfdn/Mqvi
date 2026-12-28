@@ -26,6 +26,7 @@ type CallMediaService interface {
 // its app instance, since other devices see instance IDs on call events.
 type CallSessionReader interface {
 	CallAuthSession(userID, socketID string) string
+	CallSocket(userID, socketID, authSessionID string) (app, device string)
 }
 
 type callRoom struct {

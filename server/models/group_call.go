@@ -28,4 +28,6 @@ type GroupCallState struct {
 	RejoinKey    string      `json:"rejoin_key,omitempty"`
 	EndKey       string      `json:"end_key,omitempty"`
 	KeepAliveMs  string      `json:"keep_alive_ms,omitempty"`
+	// MoveSeq is P2PCallBroadcast.MoveSeq for a group call.
+	MoveSeq int `json:"move_seq,omitempty"`
 }

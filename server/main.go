@@ -140,6 +140,8 @@ func main() {
 	defer limiters.GroupDM.Stop()
 	defer limiters.GroupActions.Stop()
 	defer limiters.CallMedia.Stop()
+	defer limiters.CallMove.Stop()
+	defer limiters.CallCurrent.Stop()
 	defer limiters.CallSound.Stop()
 
 	// 10b. Wire structured app logger into Hub and services

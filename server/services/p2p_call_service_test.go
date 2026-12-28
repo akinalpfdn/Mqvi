@@ -432,6 +432,8 @@ func (fixtureLogins) CallAuthSession(userID, socket string) string {
 	return userID + "-login"
 }
 
+func (fixtureLogins) CallSocket(string, string, string) (string, string) { return "", "" }
+
 func ringingCallService() (*P2PCallService, *recordingHub, *recordingPush) {
 	hub := &recordingHub{}
 	push := &recordingPush{}
