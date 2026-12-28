@@ -486,6 +486,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 			GroupDMs:        true,
 			GroupCalls:      h.groupCalls,
 			CallMove:        h.groupCalls,
+			Stickers:        true,
 		},
 	})
 

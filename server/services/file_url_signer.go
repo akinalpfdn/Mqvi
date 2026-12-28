@@ -44,6 +44,13 @@ func SignDMAttachmentURLs(signer FileURLSigner, a *models.DMAttachment) {
 	a.ThumbURL = signer.SignURLPtr(a.ThumbURL)
 }
 
+// SignMessageSticker signs a message's sticker, if it is one. A removed sticker has no address.
+func SignMessageSticker(signer FileURLSigner, sticker *models.MessageSticker) {
+	if sticker != nil {
+		sticker.FileURL = signer.SignURL(sticker.FileURL)
+	}
+}
+
 // FileDeleter removes a file from disk given its stored URL.
 // ISP interface wrapping files.Locator delete methods.
 type FileDeleter interface {

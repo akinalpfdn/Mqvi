@@ -19,7 +19,7 @@ func (r *sqliteGroupDMRepo) List(ctx context.Context, userID, after string) (*mo
         SELECT g.id,g.name,me.id,g.revision,'','',me.muted,
                (SELECT count(*) FROM group_dm_messages x WHERE x.group_id=g.id AND x.deleted=0
                     AND x.kind='message' AND x.user_id<>me.user_id AND x.seq>max(me.start_seq,me.read_seq)),
-               coalesce(last.seq,0),coalesce(last.user_id,''),coalesce(last.content,''),coalesce(last.kind,''),last.created_at,g.created_at,
+               coalesce(last.seq,0),coalesce(last.user_id,''),coalesce(last.content,''),coalesce(last.kind,''),last.sticker_id IS NOT NULL,last.created_at,g.created_at,
                iif(author.deleted_at IS NULL,coalesce(nullif(author.display_name,''),author.username,''),''),g.avatar_url,
                iif(last.kind='message' AND instr(last.content,'<@')>0,
                    (SELECT json_group_array(json_object('id',named.id,'deleted_at',named.deleted_at,
@@ -34,7 +34,7 @@ func (r *sqliteGroupDMRepo) List(ctx context.Context, userID, after string) (*mo
           LEFT JOIN users author ON author.id=last.user_id
          WHERE me.user_id=?1 AND me.group_id>?2 AND u.deleted_at IS NULL AND u.is_platform_banned=0
         UNION ALL
-        SELECT g.id,g.name,'',0,i.id,m.user_id,0,0,0,'','','',NULL,NULL,'',NULL,NULL
+        SELECT g.id,g.name,'',0,i.id,m.user_id,0,0,0,'','','',0,NULL,NULL,'',NULL,NULL
           FROM group_dm_returns i JOIN group_dms g ON g.id=i.group_id
           JOIN group_dm_members m ON m.id=i.sender_member_id AND m.group_id=g.id
           JOIN users u ON u.id=i.user_id
@@ -57,7 +57,7 @@ func (r *sqliteGroupDMRepo) List(ctx context.Context, userID, after string) (*mo
 		var created sql.NullTime
 		var mentions sql.NullString
 		if err := rows.Scan(&item.ID, &item.Name, &item.MembershipID, &item.Revision, &item.InvitationID, &item.InvitedBy,
-			&item.Muted, &item.Unread, &preview.Seq, &preview.UserID, &preview.Content, &preview.Kind, &created, &item.CreatedAt, &preview.AuthorName, &item.AvatarURL, &mentions); err != nil {
+			&item.Muted, &item.Unread, &preview.Seq, &preview.UserID, &preview.Content, &preview.Kind, &preview.Sticker, &created, &item.CreatedAt, &preview.AuthorName, &item.AvatarURL, &mentions); err != nil {
 			return nil, fmt.Errorf("scan group index: %w", err)
 		}
 		if mentions.Valid {

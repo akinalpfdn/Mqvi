@@ -2,6 +2,8 @@ package signedurl
 
 import (
 	"errors"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -231,5 +233,31 @@ func TestSignIfNeeded_StripsExtraQueryBeforeSigning(t *testing.T) {
 	}
 	if strings.Contains(out, "foo=bar") || strings.Contains(out, "baz=qux") {
 		t.Fatalf("stray query params survived signing: %q", out)
+	}
+}
+
+func TestSignShared_SameURLWithinAWindowAndNeverShortLived(t *testing.T) {
+	s := NewSigner([]byte("0123456789abcdef0123456789abcdef"), nil)
+	const window = time.Hour
+
+	before := time.Now().Truncate(window)
+	first, second := s.SignShared("/api/files/stickers/ab/x.png", window), s.SignShared("/api/files/stickers/ab/x.png", window)
+	if time.Now().Truncate(window).Equal(before) && first != second {
+		t.Fatalf("%s and %s", first, second)
+	}
+
+	if err := s.VerifyURL(first); err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exp, err := strconv.ParseInt(u.Query().Get("exp"), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := time.Until(time.Unix(exp, 0)); left < window-time.Second || left > 2*window {
+		t.Fatalf("lives for %s", left)
 	}
 }

@@ -107,7 +107,7 @@ func (s *GroupChat) changeAndNotify(ctx context.Context, a GroupActor, event ws.
 }
 
 func (s *GroupChat) Send(ctx context.Context, user, group string, req models.SendGroupMessage, headers []*multipart.FileHeader) (*models.GroupMessage, bool, error) {
-	check := models.CreateDMMessageRequest{ClientNonce: req.ClientNonce, Content: req.Content, HasFiles: len(headers) > 0}
+	check := models.CreateDMMessageRequest{ClientNonce: req.ClientNonce, Content: req.Content, HasFiles: len(headers) > 0, StickerID: req.StickerID}
 	if req.ClientNonce == "" || len(req.ReplyTo) > 64 || strings.ContainsRune(req.Content, 0) || !utf8.ValidString(req.Content) || check.Validate() != nil {
 		return nil, false, pkg.ErrBadRequest
 	}
@@ -222,6 +222,9 @@ func (s *GroupChat) Edit(ctx context.Context, a GroupActor, id, content string) 
 		}
 		if m.UserID != a.User || m.Kind != "message" {
 			return false, pkg.ErrForbidden
+		}
+		if m.Sticker != nil {
+			return false, errStickerEdit()
 		}
 		return true, repo.Edit(ctx, id, check.Content)
 	})

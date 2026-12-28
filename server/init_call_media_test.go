@@ -12,7 +12,7 @@ import (
 
 func TestInitCallMedia(t *testing.T) {
 	f := dbtest.New(t)
-	repos := initRepositories(f.DB)
+	repos := initRepositories(f.DB, 1<<30)
 	grace := 20 * time.Second
 	key := make([]byte, 32)
 	encrypted, err := crypto.Encrypt("test-credential", key)

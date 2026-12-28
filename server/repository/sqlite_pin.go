@@ -26,9 +26,11 @@ func (r *sqlitePinRepo) GetByChannelID(ctx context.Context, channelID string) ([
 		SELECT p.id, p.message_id, p.channel_id, p.pinned_by, p.created_at,
 		       m.id, m.channel_id, m.user_id, m.content, m.edited_at, m.created_at,
 		       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
-		       pb.id, pb.username, pb.display_name, pb.avatar_url, pb.deleted_at, pb.is_hard_deleted
+		       pb.id, pb.username, pb.display_name, pb.avatar_url, pb.deleted_at, pb.is_hard_deleted,
+		       ` + messageStickerColumns + `
 		FROM pinned_messages p
 		LEFT JOIN messages m ON p.message_id = m.id
+		` + messageStickerJoin + `
 		LEFT JOIN users u ON m.user_id = u.id
 		LEFT JOIN users pb ON p.pinned_by = pb.id
 		WHERE p.channel_id = ?
@@ -48,13 +50,14 @@ func (r *sqlitePinRepo) GetByChannelID(ctx context.Context, channelID string) ([
 		var authorID sql.NullString
 		var pinnedByUser models.User
 		var pinnedByID sql.NullString
+		var sticker scannedSticker
 
-		if err := rows.Scan(
+		if err := rows.Scan(append([]any{
 			&pin.ID, &pin.MessageID, &pin.ChannelID, &pin.PinnedBy, &pin.CreatedAt,
 			&msg.ID, &msg.ChannelID, &msg.UserID, &msg.Content, &msg.EditedAt, &msg.CreatedAt,
 			&authorID, &author.Username, &author.DisplayName, &author.AvatarURL, &author.Status, &author.DeletedAt, &author.IsHardDeleted,
 			&pinnedByID, &pinnedByUser.Username, &pinnedByUser.DisplayName, &pinnedByUser.AvatarURL, &pinnedByUser.DeletedAt, &pinnedByUser.IsHardDeleted,
-		); err != nil {
+		}, sticker.dest()...)...); err != nil {
 			return nil, fmt.Errorf("failed to scan pinned message row: %w", err)
 		}
 
@@ -64,6 +67,7 @@ func (r *sqlitePinRepo) GetByChannelID(ctx context.Context, channelID string) ([
 			msg.Author = &author
 		}
 		msg.Attachments = []models.Attachment{} // empty slice, not null
+		msg.Sticker = sticker.sticker()
 		pin.Message = &msg
 
 		if pinnedByID.Valid {

@@ -173,6 +173,9 @@ const (
 	OpCallMoved = "call_moved"
 )
 
+// OpStickersChanged tells every device of a user that their sticker packs changed; it reads them again. No payload.
+const OpStickersChanged = "stickers_changed"
+
 // OpP2PCallRung tells the receiver's apps which devices CallKit is ringing (P2PCallRungData).
 const OpP2PCallRung = "p2p_call_rung"
 
@@ -234,6 +237,8 @@ type ReadyData struct {
 	// CallMove: a running DM or group call can be moved to another of the user's devices.
 	CallMove bool `json:"call_move"`
 	GroupDMs bool `json:"group_dms"`
+	// Stickers: this server takes sticker_id in a send and has /api/stickers.
+	Stickers bool `json:"stickers"`
 }
 
 type PresenceData struct {

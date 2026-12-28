@@ -26,6 +26,9 @@ func NewSQLiteMessageRepo(db database.TxQuerier) MessageRepository {
 // the creation times and the change position. ErrDuplicateClientNonce when its author already used its nonce.
 func (r *sqliteMessageRepo) Create(ctx context.Context, message *models.Message) error {
 	return database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		if err := claimSticker(ctx, tx, message.UserID, message.Sticker); err != nil {
+			return err
+		}
 		if err := insertMessage(ctx, tx, message); err != nil {
 			return err
 		}
@@ -58,8 +61,8 @@ func saveMentions(ctx context.Context, tx *sql.Tx, message *models.Message) erro
 func insertMessage(ctx context.Context, tx *sql.Tx, message *models.Message) error {
 	query := `
 		INSERT INTO messages (id, channel_id, user_id, content, reply_to_id,
-			encryption_version, ciphertext, sender_device_id, e2ee_metadata, client_nonce)
-		VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(8)))), ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			encryption_version, ciphertext, sender_device_id, e2ee_metadata, client_nonce, sticker_id)
+		VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(8)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		RETURNING id, created_at`
 
 	err := tx.QueryRowContext(ctx, query,
@@ -73,6 +76,7 @@ func insertMessage(ctx context.Context, tx *sql.Tx, message *models.Message) err
 		message.SenderDeviceID,
 		message.E2EEMetadata,
 		message.ClientNonce,
+		stickerID(message.Sticker),
 	).Scan(&message.ID, &message.CreatedAt)
 
 	if err != nil {
@@ -135,9 +139,11 @@ const messagePageSelect = `
 	SELECT m.id, m.channel_id, m.user_id, m.content, m.edited_at, m.created_at, m.reply_to_id,
 	       m.encryption_version, m.ciphertext, m.sender_device_id, m.e2ee_metadata, m.client_nonce,
 	       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
-	       rm.id, rm.content,
-	       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted
+	       rm.id, rm.content, rm.sticker_id IS NOT NULL,
+	       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted,
+	       ` + messageStickerColumns + `
 	FROM messages m
+	` + messageStickerJoin + `
 	LEFT JOIN users u ON m.user_id = u.id
 	LEFT JOIN messages rm ON m.reply_to_id = rm.id
 	LEFT JOIN users ru ON rm.user_id = ru.id`
@@ -232,14 +238,16 @@ func (r *sqliteMessageRepo) queryPage(ctx context.Context, query string, args ..
 		var refAuthorID, refAuthorUsername, refAuthorDisplayName, refAuthorAvatarURL sql.NullString
 		var refAuthorDeletedAt sql.NullTime
 		var refAuthorIsHardDeleted sql.NullBool
+		var refIsSticker bool
+		var sticker scannedSticker
 
-		if err := rows.Scan(
+		if err := rows.Scan(append([]any{
 			&msg.ID, &msg.ChannelID, &msg.UserID, &msg.Content, &msg.EditedAt, &msg.CreatedAt, &msg.ReplyToID,
 			&msg.EncryptionVersion, &msg.Ciphertext, &msg.SenderDeviceID, &msg.E2EEMetadata, &msg.ClientNonce,
 			&authorID, &author.Username, &author.DisplayName, &author.AvatarURL, &author.Status, &author.DeletedAt, &author.IsHardDeleted,
-			&refMsgID, &refMsgContent,
+			&refMsgID, &refMsgContent, &refIsSticker,
 			&refAuthorID, &refAuthorUsername, &refAuthorDisplayName, &refAuthorAvatarURL, &refAuthorDeletedAt, &refAuthorIsHardDeleted,
-		); err != nil {
+		}, sticker.dest()...)...); err != nil {
 			return nil, fmt.Errorf("failed to scan message row: %w", err)
 		}
 
@@ -249,7 +257,8 @@ func (r *sqliteMessageRepo) queryPage(ctx context.Context, query string, args ..
 			msg.Author = &author
 		}
 
-		msg.ReferencedMessage = buildMessageReference(msg.ReplyToID, refMsgID, refMsgContent, refAuthorID, refAuthorUsername, refAuthorDisplayName, refAuthorAvatarURL, refAuthorDeletedAt, refAuthorIsHardDeleted)
+		msg.Sticker = sticker.sticker()
+		msg.ReferencedMessage = buildMessageReference(msg.ReplyToID, refMsgID, refMsgContent, refIsSticker, refAuthorID, refAuthorUsername, refAuthorDisplayName, refAuthorAvatarURL, refAuthorDeletedAt, refAuthorIsHardDeleted)
 
 		messages = append(messages, msg)
 	}
@@ -383,6 +392,7 @@ func (r *sqliteMessageRepo) Delete(ctx context.Context, message *models.Message)
 func buildMessageReference(
 	replyToID *string,
 	refMsgID, refMsgContent sql.NullString,
+	refIsSticker bool,
 	refAuthorID, refAuthorUsername, refAuthorDisplayName, refAuthorAvatarURL sql.NullString,
 	refAuthorDeletedAt sql.NullTime,
 	refAuthorIsHardDeleted sql.NullBool,
@@ -396,6 +406,7 @@ func buildMessageReference(
 	}
 
 	if refMsgID.Valid {
+		ref.Sticker = refIsSticker
 		if refMsgContent.Valid {
 			ref.Content = &refMsgContent.String
 		}

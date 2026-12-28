@@ -25,7 +25,8 @@ func NewGroupChatHandler(chat *services.GroupChat, sends, actions *ratelimit.Mes
 	return &GroupChatHandler{chat: chat, sends: sends, actions: actions, maxFile: maxFile, urlSigner: urlSigner}
 }
 
-func (h *GroupChatHandler) signAuthors(msg *models.GroupMessage) {
+func (h *GroupChatHandler) signMessage(msg *models.GroupMessage) {
+	services.SignMessageSticker(h.urlSigner, msg.Sticker)
 	services.SignGroupAvatar(h.urlSigner, msg.UserID, &msg.Author)
 	if reply := msg.Reply; reply != nil && !reply.Deleted {
 		services.SignGroupAvatar(h.urlSigner, reply.UserID, &reply.Author)
@@ -64,7 +65,7 @@ func (h *GroupChatHandler) History(w http.ResponseWriter, r *http.Request) {
 	out, err := h.chat.History(r.Context(), user, r.PathValue("groupId"), models.GroupPageQuery{Before: before, After: after, Search: q.Get("q"), Pinned: q.Get("pinned") == "1"})
 	if err == nil {
 		for i := range out.Messages {
-			h.signAuthors(&out.Messages[i])
+			h.signMessage(&out.Messages[i])
 		}
 	}
 	groupResult(w, out, err)
@@ -114,7 +115,7 @@ func (h *GroupChatHandler) Send(w http.ResponseWriter, r *http.Request) {
 		pkg.Error(w, err)
 		return
 	}
-	h.signAuthors(msg)
+	h.signMessage(msg)
 	if created {
 		pkg.JSON(w, http.StatusCreated, msg)
 		return

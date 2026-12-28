@@ -154,6 +154,9 @@ func (s *dmService) newMessage(ctx context.Context, author *models.User, channel
 	if req.ClientNonce != "" {
 		msg.ClientNonce = &req.ClientNonce
 	}
+	if req.StickerID != "" {
+		msg.Sticker = &models.MessageSticker{ID: req.StickerID}
+	}
 	if req.ReplyToID == nil || *req.ReplyToID == "" {
 		return msg, nil
 	}
@@ -169,7 +172,7 @@ func (s *dmService) newMessage(ctx context.Context, author *models.User, channel
 		return nil, fmt.Errorf("%w: referenced message is not in this DM channel", pkg.ErrBadRequest)
 	}
 	msg.ReplyToID = req.ReplyToID
-	msg.ReferencedMessage = &models.MessageReference{ID: refMsg.ID, Content: refMsg.Content, Author: refMsg.Author}
+	msg.ReferencedMessage = &models.MessageReference{ID: refMsg.ID, Content: refMsg.Content, Author: refMsg.Author, Sticker: refMsg.Sticker != nil}
 	return msg, nil
 }
 

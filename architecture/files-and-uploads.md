@@ -109,6 +109,28 @@ other and uploads silently diverge from the rest of the API.
 Related: **HTTP/3 (QUIC) is disabled at Cloudflare** (2026-07-20 decision) — read that entry before
 re-enabling it.
 
+## Stickers
+
+Every user keeps their own packs (`services/sticker_service.go`, `repository/sqlite_sticker.go`,
+migration `126_stickers.sql`). A message is a sticker when its row has a `sticker_id`; its stored text is
+the fixed word `Sticker`, which older apps, push and lists show.
+
+- **One picture, one row, one file** (`sticker_files`, unique by hash), however many people keep it. A row
+  goes when no pack and no message uses it: the nightly sweep drops the row, then the orphan walk the file.
+  A new place that refers to a sticker must be added to `DeleteUnused`.
+- **A row with `removed_at` stays** without its file. Its hash is what stops the same bytes coming back.
+- **Quota is charged to everyone who keeps it**, per pack item. The charge is in the insert's transaction,
+  and a trigger on `sticker_pack_items` gives it back, so cascades are covered.
+- **Who may send it is checked in the transaction that stores the message** (`claimSticker`), for channel,
+  DM and group alike. A refusal is a 400: clients read 403/404 on a send as having lost the conversation.
+- **Saving a received one names the message**, not the sticker, and the server checks that the user can
+  read that message.
+- Type, size and length come from the file's own bytes (`pkg/imageinfo`), never from its name or header.
+- **Its signed address is the same for an hour** (`SignShared`), so a sticker shown many times is
+  downloaded once. Every other file still gets a new address in each answer.
+
+Not in voice-channel chat, and refused in encrypted conversations.
+
 ## Deletion and cleanup
 
 Soft delete with 30-day recovery for accounts and servers; tombstone hard-delete preserves message

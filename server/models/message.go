@@ -17,6 +17,8 @@ type MessageReference struct {
 	ID      string  `json:"id"`
 	Author  *User   `json:"author,omitempty"`
 	Content *string `json:"content"`
+	// Sticker: the message is a sticker, and Content only its stand-in text.
+	Sticker bool `json:"sticker,omitempty"`
 }
 
 type Message struct {
@@ -36,6 +38,8 @@ type Message struct {
 	RoleMentions []string        `json:"role_mentions"`
 	Reactions   []ReactionGroup `json:"reactions"`
 	ReferencedMessage *MessageReference `json:"referenced_message,omitempty"`
+	// Sticker: the message is this sticker, and Content only its stand-in text.
+	Sticker *MessageSticker `json:"sticker,omitempty"`
 
 	// E2EE fields — when encryption_version > 0, Content is nil
 	// and the payload is in Ciphertext (opaque base64 blob).
@@ -89,6 +93,8 @@ type CreateMessageRequest struct {
 	// ClientNonce makes the send idempotent: a repeat with the same nonce returns the stored
 	// message instead of creating a second one.
 	ClientNonce string `json:"client_nonce,omitempty"`
+	// StickerID sends a sticker the sender keeps, as the whole message.
+	StickerID string `json:"sticker_id,omitempty"`
 
 	EncryptionVersion int     `json:"encryption_version"`
 	Ciphertext        *string `json:"ciphertext,omitempty"`
@@ -98,6 +104,11 @@ type CreateMessageRequest struct {
 
 func (r *CreateMessageRequest) Validate() error {
 	if err := validateClientNonce(r.ClientNonce); err != nil {
+		return err
+	}
+	if r.StickerID != "" {
+		text, err := stickerMessageText(r.StickerID, r.Content, r.HasFiles, r.EncryptionVersion)
+		r.Content = text
 		return err
 	}
 	r.Content = strings.TrimSpace(r.Content)

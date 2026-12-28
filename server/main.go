@@ -103,7 +103,7 @@ func main() {
 	}
 
 	// 5. Repository layer
-	repos := initRepositories(db.Conn)
+	repos := initRepositories(db.Conn, cfg.Upload.DefaultQuotaBytes)
 
 	// 6. Encryption key
 	encryptionKey, err := crypto.DeriveKey(cfg.EncryptionKey)
@@ -143,6 +143,8 @@ func main() {
 	defer limiters.CallMove.Stop()
 	defer limiters.CallCurrent.Stop()
 	defer limiters.CallSound.Stop()
+	defer limiters.StickerUpload.Stop()
+	defer limiters.StickerChange.Stop()
 
 	// 10b. Wire structured app logger into Hub and services
 	hub.SetAppLogger(svcs.AppLog)
@@ -383,11 +385,19 @@ type fileSignerAdapter struct {
 }
 
 func (a *fileSignerAdapter) SignURL(fileURL string) string {
+	// Stickers are shown over and over, so their address must not change with every answer.
+	if strings.HasPrefix(fileURL, a.prefix+"/"+string(files.KindSticker)+"/") && !strings.Contains(fileURL, "?") {
+		return a.signer.SignShared(fileURL, a.ttl)
+	}
 	return a.signer.SignIfNeeded(fileURL, a.prefix, a.ttl)
 }
 
 func (a *fileSignerAdapter) SignURLPtr(fileURL *string) *string {
-	return a.signer.SignPtr(fileURL, a.prefix, a.ttl)
+	if fileURL == nil || *fileURL == "" {
+		return fileURL
+	}
+	signed := a.SignURL(*fileURL)
+	return &signed
 }
 
 // runStartupCleanup handles one-time DB cleanup and seeding at boot.

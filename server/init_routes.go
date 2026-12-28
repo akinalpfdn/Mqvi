@@ -475,6 +475,18 @@ func initRoutes(
 	mux.Handle("PATCH /api/voice-channels/{channelId}/messages/{messageId}", auth(h.VoiceMessage.Update))
 	mux.Handle("DELETE /api/voice-channels/{channelId}/messages/{messageId}", auth(h.VoiceMessage.Delete))
 
+	// Stickers: each user's own packs
+	mux.Handle("GET /api/stickers", auth(h.Sticker.List))
+	mux.Handle("PUT /api/stickers/order", auth(h.Sticker.OrderPacks))
+	mux.Handle("POST /api/stickers/packs", auth(h.Sticker.CreatePack))
+	mux.Handle("PATCH /api/stickers/packs/{packId}", auth(h.Sticker.RenamePack))
+	mux.Handle("DELETE /api/stickers/packs/{packId}", auth(h.Sticker.DeletePack))
+	mux.Handle("PUT /api/stickers/packs/{packId}/order", auth(h.Sticker.OrderStickers))
+	mux.Handle("POST /api/stickers/packs/{packId}/stickers", auth(h.Sticker.Upload))
+	mux.Handle("POST /api/stickers/packs/{packId}/saved", auth(h.Sticker.Save))
+	mux.Handle("POST /api/stickers/packs/{packId}/stickers/{stickerId}/move", auth(h.Sticker.Move))
+	mux.Handle("DELETE /api/stickers/packs/{packId}/stickers/{stickerId}", auth(h.Sticker.Remove))
+
 	// Soundboard
 	mux.Handle("GET /api/servers/{serverId}/soundboard/sounds", authServer(h.Soundboard.List))
 	mux.Handle("POST /api/servers/{serverId}/soundboard/sounds", authServerPerm(models.PermManageSoundboard, h.Soundboard.Create))

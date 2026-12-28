@@ -53,6 +53,8 @@ type DMPreview struct {
 	Kind     string     `json:"kind"`
 	Content  string     `json:"content,omitempty"`
 	CallMeta *CallMeta  `json:"call_meta,omitempty"`
+	// Sticker: see MessageReference.Sticker.
+	Sticker bool `json:"sticker,omitempty"`
 }
 
 // DM message types.
@@ -90,6 +92,8 @@ type DMMessage struct {
 	// is a normal/E2EE message; "call" is a plaintext P2P call-log entry.
 	MessageType string    `json:"message_type"`
 	CallMeta    *CallMeta `json:"call_meta,omitempty"`
+	// Sticker: see Message.Sticker.
+	Sticker *MessageSticker `json:"sticker,omitempty"`
 
 	// E2EE — same pattern as Message: Content is nil, payload in Ciphertext
 	EncryptionVersion int     `json:"encryption_version"` // 0=plaintext, 1=E2EE
@@ -140,6 +144,8 @@ type CreateDMMessageRequest struct {
 	HasFiles  bool    `json:"-"`
 	// ClientNonce: see CreateMessageRequest.ClientNonce.
 	ClientNonce string `json:"client_nonce,omitempty"`
+	// StickerID: see CreateMessageRequest.StickerID.
+	StickerID string `json:"sticker_id,omitempty"`
 
 	EncryptionVersion int     `json:"encryption_version"`
 	Ciphertext        *string `json:"ciphertext,omitempty"`
@@ -149,6 +155,11 @@ type CreateDMMessageRequest struct {
 
 func (r *CreateDMMessageRequest) Validate() error {
 	if err := validateClientNonce(r.ClientNonce); err != nil {
+		return err
+	}
+	if r.StickerID != "" {
+		text, err := stickerMessageText(r.StickerID, r.Content, r.HasFiles, r.EncryptionVersion)
+		r.Content = text
 		return err
 	}
 	r.Content = strings.TrimSpace(r.Content)

@@ -34,7 +34,8 @@ func (r *sqliteSearchRepo) Search(ctx context.Context, query string, serverID st
 		return &SearchResult{Messages: []models.Message{}, TotalCount: 0}, nil
 	}
 
-	where := `WHERE messages_fts MATCH ? AND ch.server_id = ? AND m.channel_id IN (` +
+	// A sticker's text is a stand-in nobody wrote.
+	where := `WHERE messages_fts MATCH ? AND m.sticker_id IS NULL AND ch.server_id = ? AND m.channel_id IN (` +
 		strings.TrimSuffix(strings.Repeat("?,", len(channelIDs)), ",") + `)`
 	whereArgs := make([]any, 0, len(channelIDs)+2)
 	whereArgs = append(whereArgs, safeQuery, serverID)

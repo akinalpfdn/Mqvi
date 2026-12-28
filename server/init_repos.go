@@ -47,6 +47,8 @@ type Repositories struct {
 	AppLog            repository.AppLogRepository
 	Feedback          repository.FeedbackRepository
 	Soundboard        repository.SoundboardRepository
+	Sticker           repository.StickerRepository
+	UnusedStickers    repository.UnusedStickerSweeper
 	Storage           repository.StorageRepository
 	Cleanup           repository.CleanupRepository
 	ScanHashCache     repository.ScanHashCacheRepository
@@ -57,8 +59,10 @@ type Repositories struct {
 	ServerReport      repository.ServerReportRepository
 }
 
-// initRepositories creates all repositories from the shared DB connection pool.
-func initRepositories(conn *sql.DB) *Repositories {
+// initRepositories creates all repositories from the shared DB connection pool. defaultQuota is the storage a user starts
+// with.
+func initRepositories(conn *sql.DB, defaultQuota int64) *Repositories {
+	stickers := repository.NewSQLiteStickerRepo(conn, defaultQuota)
 	return &Repositories{
 		User:              repository.NewSQLiteUserRepo(conn),
 		Session:           repository.NewSQLiteSessionRepo(conn),
@@ -99,6 +103,8 @@ func initRepositories(conn *sql.DB) *Repositories {
 		AppLog:            repository.NewSQLiteAppLogRepo(conn),
 		Feedback:          repository.NewSQLiteFeedbackRepo(conn),
 		Soundboard:        repository.NewSQLiteSoundboardRepo(conn),
+		Sticker:           stickers,
+		UnusedStickers:    stickers,
 		Storage:           repository.NewSQLiteStorageRepo(conn),
 		Cleanup:           repository.NewSQLiteCleanupRepo(conn),
 		ScanHashCache:     repository.NewSQLiteScanHashCacheRepo(conn),

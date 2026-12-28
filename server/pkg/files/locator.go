@@ -13,6 +13,7 @@
 //	server-icons/<serverID>/<filename>
 //	feedback/<ticketID>/<filename>
 //	reports/<reportID>/<filename>
+//	stickers/<first characters of the sticker's id>/<filename>
 //
 // URL format (relative, suitable for DB storage):
 //
@@ -57,6 +58,7 @@ const (
 	KindReport       Kind = "reports"
 	KindServerReport Kind = "server-reports"
 	KindVoiceMsg     Kind = "voice-messages"
+	KindSticker      Kind = "stickers"
 )
 
 // validKinds is used by the serve endpoint to reject unknown path segments.
@@ -74,6 +76,7 @@ var validKinds = map[Kind]bool{
 	KindReport:       true,
 	KindServerReport: true,
 	KindVoiceMsg:     true,
+	KindSticker:      true,
 }
 
 // IsValidKind reports whether s is a recognized upload kind.
