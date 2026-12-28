@@ -48,6 +48,8 @@
   --panel-gap:14px;
   --panel-radius:14px;
   --action-pill-radius:999px;
+  /* The GIF and sticker pickers, as high as the emoji picker comes. */
+  --picker-panel-height:435px;
   /* Stickers: in a message, on the card it opens, and the least a grid cell gets. */
   --sticker-size:160px;
   --sticker-size-large:256px;
@@ -1050,9 +1052,9 @@ button.ch-tree-vu-stream svg { width:21px;height:21px; }
 .gif-picker.gif-picker-sheet { position:fixed !important;left:50% !important;right:auto !important;bottom:16px !important;top:auto !important;transform:translateX(-50%);margin:0 !important;width:min(500px,94vw) !important;max-height:70vh;z-index:60; }
 
 /* ─── GIF Picker ─── */
-.gif-picker { position:absolute;bottom:100%;left:0;width:500px;background:var(--picker-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:10px;box-shadow:var(--panel-inset),0 8px 24px rgba(0,0,0,0.5);z-index:100;overflow:hidden;margin-bottom:6px;display:flex;flex-direction:column;max-height:520px; }
+.gif-picker { position:absolute;bottom:100%;left:0;width:500px;background:var(--picker-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:10px;box-shadow:var(--panel-inset),0 8px 24px rgba(0,0,0,0.5);z-index:100;overflow:hidden;margin-bottom:6px;display:flex;flex-direction:column;max-height:var(--picker-panel-height); }
 /* Wide chat column: portaled to <body> and positioned from JS — same reason as the emoji picker. */
-.gif-picker.gif-picker-anchored { position:fixed !important;right:auto !important;bottom:auto !important;margin:0 !important;z-index:60;max-height:var(--gif-picker-max-h,520px); }
+.gif-picker.gif-picker-anchored { position:fixed !important;right:auto !important;bottom:auto !important;margin:0 !important;z-index:60;max-height:min(var(--picker-panel-height),var(--gif-picker-max-h,100vh)); }
 .gif-picker-header { padding:8px;border-bottom:1px solid var(--b1); }
 .gif-picker-search { width:100%;padding:8px 12px;background:var(--bg-4);border:1px solid var(--b1);border-radius:6px;color:var(--t0);font-size:16px;outline:none;transition:border-color .15s; }
 .gif-picker-search::placeholder { color:var(--t3); }
