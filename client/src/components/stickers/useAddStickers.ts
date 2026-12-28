@@ -3,28 +3,30 @@ import { useTranslation } from "react-i18next";
 import { useStickerStore } from "../../stores/stickerStore";
 import { useToastStore } from "../../stores/toastStore";
 import { mapWithConcurrency } from "../../utils/concurrency";
-import { encodeSticker, readPicture } from "../../utils/stickerImage";
+import { isLargeEnough, type Cut } from "../../utils/stickerCut";
+import { encodeSticker, readPicture, type StillPicture } from "../../utils/stickerImage";
 import type { StickerLibrary } from "../../types";
 
 const CONCURRENCY = 3;
 /** Refusals that meet every picture after this one too. */
 const FINAL = new Set(["stickerPackFull", "stickerLimit", "stickerQuota", "stickerTooFast"]);
 
-/** Adds pictures to a pack: a single one that needs work is framed by hand first, several are taken whole. */
+/** Adds pictures to a pack: a single still one is cut by hand first, several are taken whole. */
 export function useAddStickers(limits: StickerLibrary["limits"] | undefined) {
   const { t } = useTranslation("chat");
   const upload = useStickerStore((s) => s.upload);
   /** Pictures on their way, per pack. */
   const [adding, setAdding] = useState<Record<string, number>>({});
-  const [framing, setFraming] = useState<{ packId: string; url: string } | null>(null);
+  const [cutting, setCutting] = useState<{ packId: string; url: string; picture: StillPicture } | null>(null);
 
   const count = (packId: string, change: number) =>
     setAdding((held) => ({ ...held, [packId]: (held[packId] ?? 0) + change }));
 
-  async function send(packId: string, picture: Blob, isReady: boolean): Promise<string | null> {
+  async function send(packId: string, picture: Blob | StillPicture, cut: Cut = { shape: "whole" }): Promise<string | null> {
     if (!limits) return "stickerFailed";
+    if (!(picture instanceof Blob) && !isLargeEnough(cut, picture, limits)) return "stickerDimensions";
     try {
-      const sticker = isReady ? picture : await encodeSticker(picture, limits);
+      const sticker = picture instanceof Blob ? picture : await encodeSticker(picture, limits, cut);
       return sticker ? await upload(packId, sticker) : "stickerTooLarge";
     } catch {
       return "stickerInvalidImage";
@@ -47,11 +49,11 @@ export function useAddStickers(limits: StickerLibrary["limits"] | undefined) {
       if (stopped) return stopped;
       const picture = await readPicture(file, limits).catch(() => ({ refused: "stickerInvalidImage" }));
       if ("refused" in picture) return picture.refused;
-      if ("frame" in picture && files.length === 1) {
-        setFraming({ packId, url: URL.createObjectURL(picture.frame) });
+      if ("still" in picture && files.length === 1) {
+        setCutting({ packId, picture, url: URL.createObjectURL(picture.still) });
         return null;
       }
-      const reason = "upload" in picture ? await send(packId, picture.upload, true) : await send(packId, picture.frame, false);
+      const reason = await send(packId, "still" in picture ? picture : picture.moving);
       if (reason && FINAL.has(reason)) stopped = reason;
       return reason;
     });
@@ -59,20 +61,20 @@ export function useAddStickers(limits: StickerLibrary["limits"] | undefined) {
     report(results.filter((reason): reason is string => !!reason), files.length);
   }
 
-  // Every way out of the crop window ends here, closing the editor included.
-  const url = framing?.url;
+  // Every way out of the cutting screen ends here, closing the editor included.
+  const url = cutting?.url;
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
-  const stopFraming = useCallback(() => setFraming(null), []);
+  const stopCutting = useCallback(() => setCutting(null), []);
 
-  async function addFramed(picture: Blob) {
-    if (!framing) return;
-    const { packId } = framing;
-    stopFraming();
+  async function addCut(cut: Cut) {
+    if (!cutting) return;
+    const { packId, picture } = cutting;
+    stopCutting();
     count(packId, 1);
-    const reason = await send(packId, picture, false);
+    const reason = await send(packId, picture, cut);
     count(packId, -1);
     if (reason) report([reason], 1);
   }
 
-  return { add, adding, framing, addFramed, stopFraming };
+  return { add, adding, cutting, addCut, stopCutting };
 }

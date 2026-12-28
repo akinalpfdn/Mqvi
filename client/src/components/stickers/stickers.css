@@ -98,3 +98,51 @@ button.msg-sticker { cursor: pointer; }
   .sticker-arrives { animation: vpIn .22s cubic-bezier(.22, 1, .36, 1); }
 }
 @keyframes sticker-page { from { opacity: 0; } }
+
+/* ─── The cutting screen ─── */
+.sticker-drop-area { display: contents; }
+.sticker-cutter { display: flex; flex-direction: column; max-height: calc(100dvh - 24px); overflow-y: auto; background: var(--bg-1); }
+.sticker-cutter .crop-modal-footer { border-top: 1px solid var(--b1); }
+.sticker-cutter .crop-modal-close:hover { background: var(--bg-h); }
+.sticker-cut-area { display: grid; place-items: center; padding: 14px 20px; background: var(--bg-0); }
+.sticker-cut-stage {
+  --cut-height: min(44dvh, 360px);
+  position: relative;
+  width: min(100%, calc(var(--cut-height) * var(--cut-ratio)));
+  aspect-ratio: var(--cut-ratio);
+  user-select: none;
+}
+.sticker-cut-stage:not([data-shape="whole"]) { touch-action: none; }
+.sticker-cut-stage[data-shape="freehand"] { cursor: crosshair; }
+.sticker-cut-stage > :is(img, svg) { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sticker-cut-stage > svg { pointer-events: none; }
+.sticker-cut-outside { fill: var(--canvas-shade); }
+.sticker-cut-line { fill: none; stroke: var(--primary); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.sticker-cut-box { position: absolute; cursor: move; }
+.sticker-cut-box:focus-visible { outline: 2px dashed var(--on-media); outline-offset: 4px; }
+/* The square shown is small, the one that can be caught is not. */
+.sticker-cut-box > span { position: absolute; display: grid; place-items: center; width: 28px; height: 28px; translate: -50% -50%; }
+.sticker-cut-box > span::after { content: ""; width: 10px; height: 10px; border-radius: 3px; border: 2px solid var(--primary); background: var(--on-media); }
+.sticker-cut-box > [data-handle^="n"] { top: 0; }
+.sticker-cut-box > [data-handle^="s"] { top: 100%; }
+.sticker-cut-box > [data-handle$="w"] { left: 0; }
+.sticker-cut-box > [data-handle$="e"] { left: 100%; }
+.sticker-cut-box > :is([data-handle="n"], [data-handle="s"]) { left: 50%; cursor: ns-resize; }
+.sticker-cut-box > :is([data-handle="e"], [data-handle="w"]) { top: 50%; cursor: ew-resize; }
+.sticker-cut-box > :is([data-handle="nw"], [data-handle="se"]) { cursor: nwse-resize; }
+.sticker-cut-box > :is([data-handle="ne"], [data-handle="sw"]) { cursor: nesw-resize; }
+.sticker-cut-choices { display: flex; align-items: center; gap: 14px; padding: 12px 20px; }
+.sticker-cut-shapes { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.sticker-cut-shapes > button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px; border: none; border-radius: 10px; background: none; color: var(--t2); font-size: 13px; font-weight: 600; cursor: pointer; }
+.sticker-cut-shapes > button:hover { background: var(--bg-h); color: var(--t0); }
+.sticker-cut-shapes > button[aria-pressed="true"] { background: var(--primary-m); color: var(--t0); }
+.sticker-cut-shapes svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+/* Squares behind the result show where it is transparent. */
+.sticker-cut-preview { flex: none; display: grid; place-items: center; width: 112px; height: 112px; border-radius: 10px; background: repeating-conic-gradient(var(--bg-3) 0 25%, var(--bg-5) 0 50%) 0 0 / 16px 16px; }
+.sticker-cut-preview > canvas { max-width: 100%; max-height: 100%; }
+.sticker-cut-hint { flex: 1; min-width: 0; padding-right: 12px; color: var(--t2); font-size: 13px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .sticker-cutter { animation: vpIn .15s ease-out; }
+  .sticker-cut-shapes > button { transition: background .15s, color .15s; }
+}

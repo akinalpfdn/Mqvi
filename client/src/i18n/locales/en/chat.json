@@ -207,5 +207,21 @@
   "stickerFailed": "That didn't work. Please try again.",
   "stickersNotAdded_one": "1 picture was not added. {{reason}}",
   "stickersNotAdded_other": "{{count}} pictures were not added. {{reason}}",
-  "stickerNotEncrypted": "Stickers can't be sent in an encrypted conversation."
+  "stickerNotEncrypted": "Stickers can't be sent in an encrypted conversation.",
+  "stickerCut": "Cut the picture",
+  "stickerCutShapes": "How to cut",
+  "stickerCutWhole": "As it is",
+  "stickerCutSquare": "1:1",
+  "stickerCutRectangle": "Rectangle",
+  "stickerCutCircle": "Circle",
+  "stickerCutEllipse": "Ellipse",
+  "stickerCutFreehand": "Freehand",
+  "stickerCutWholeHint": "The whole picture is added.",
+  "stickerCutBoxHint": "Drag to move it, pull the edges to resize it.",
+  "stickerCutBoxLabel": "Part of the picture. Arrow keys move it, Shift with arrow keys resizes it.",
+  "stickerCutFreehandHint": "Draw around the part you want to keep.",
+  "stickerCutThin": "This part is too small or too thin for a sticker.",
+  "stickerCutUndo": "Undo",
+  "stickerCutPreview": "How the sticker will look",
+  "stickerCutAdd": "Add"
 }

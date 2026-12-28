@@ -207,5 +207,21 @@
   "stickerFailed": "Olmadı. Tekrar dene.",
   "stickersNotAdded_one": "1 resim eklenmedi. {{reason}}",
   "stickersNotAdded_other": "{{count}} resim eklenmedi. {{reason}}",
-  "stickerNotEncrypted": "Şifreli sohbette sticker gönderilemez."
+  "stickerNotEncrypted": "Şifreli sohbette sticker gönderilemez.",
+  "stickerCut": "Resmi kes",
+  "stickerCutShapes": "Kesme şekli",
+  "stickerCutWhole": "Olduğu gibi",
+  "stickerCutSquare": "1:1",
+  "stickerCutRectangle": "Dikdörtgen",
+  "stickerCutCircle": "Daire",
+  "stickerCutEllipse": "Elips",
+  "stickerCutFreehand": "Serbest",
+  "stickerCutWholeHint": "Resmin tamamı eklenir.",
+  "stickerCutBoxHint": "Taşımak için sürükle, boyutlandırmak için kenarlarından çek.",
+  "stickerCutBoxLabel": "Resmin seçilen kısmı. Ok tuşları taşır, Shift ile ok tuşları boyutlandırır.",
+  "stickerCutFreehandHint": "Kalmasını istediğin kısmın çevresini çiz.",
+  "stickerCutThin": "Bu kısım sticker için çok küçük ya da çok ince.",
+  "stickerCutUndo": "Geri al",
+  "stickerCutPreview": "Stickerın görünümü",
+  "stickerCutAdd": "Ekle"
 }

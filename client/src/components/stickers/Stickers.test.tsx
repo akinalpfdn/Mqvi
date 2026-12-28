@@ -28,11 +28,6 @@ vi.mock("../../api/stickers", () => api);
 const pictures = vi.hoisted(() => ({ readPicture: vi.fn(), encodeSticker: vi.fn() }));
 vi.mock("../../utils/stickerImage", () => pictures);
 vi.mock("../../hooks/useUserBadges", () => ({ useUserBadges: () => [] }));
-vi.mock("../shared/ImageCropModal", () => ({
-  default: ({ onApply, onCancel }: { onApply: (blob: Blob) => void; onCancel: () => void }) => <div data-testid="crop">
-    <button onClick={() => onApply(new Blob(["cropped"]))}>apply</button><button onClick={onCancel}>cancel crop</button>
-  </div>,
-}));
 
 const me = { id: "me", username: "Ada" } as User;
 const bob = { id: "bob", username: "Mert" } as User;
@@ -302,33 +297,46 @@ describe("the pack editor", () => {
     pictures.encodeSticker.mockResolvedValue(new Blob(["small"]));
   });
 
-  it("should add a fitting picture as it is, and frame a single one that does not fit", async () => {
+  const still = (file: File, over = {}) => ({ still: file, width: 400, height: 200, fits: false, ...over });
+
+  it("should add a moving picture as it is, and ask how to cut a single still one", async () => {
     open();
-    const fits = picture("fits");
-    pictures.readPicture.mockResolvedValueOnce({ upload: fits });
-    await choose(fits);
-    expect(api.uploadSticker).toHaveBeenCalledWith("p1", fits);
-    pictures.readPicture.mockResolvedValueOnce({ frame: picture("large") });
+    const moving = picture("moving");
+    pictures.readPicture.mockResolvedValueOnce({ moving });
+    await choose(moving);
+    expect(api.uploadSticker).toHaveBeenCalledWith("p1", moving);
+    const large = still(picture("large"));
+    pictures.readPicture.mockResolvedValueOnce(large);
     await choose(picture("large"));
     expect(api.uploadSticker).toHaveBeenCalledTimes(1);
-    await act(async () => { fireEvent.click(screen.getByText("apply")); });
-    expect(pictures.encodeSticker).toHaveBeenCalledTimes(1);
-    expect(shown()).toEqual(["/f/a", "/f/b", "/f/fits", "/f/framed"]);
+    expect(screen.getByRole("button", { name: "As it is", pressed: true })).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add" })); });
+    expect(pictures.encodeSticker).toHaveBeenCalledWith(large, library().limits, { shape: "whole" });
+    expect(shown()).toEqual(["/f/a", "/f/b", "/f/moving", "/f/framed"]);
+    expect(screen.queryByRole("dialog", { name: "Cut the picture" })).toBeNull();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:x");
   });
 
-  it("should take several at once without framing, and tell once why some were left out", async () => {
+  it("should take several at once without asking, and tell once why some were left out", async () => {
     open();
-    pictures.readPicture.mockImplementation(async (file: File) => file.name.startsWith("bad") ? { refused: "stickerInvalidImage" } : { frame: file });
+    pictures.readPicture.mockImplementation(async (file: File) => file.name.startsWith("bad") ? { refused: "stickerInvalidImage" } : still(file));
     await choose(picture("bad1"), picture("one"), picture("bad2"));
-    expect(screen.queryByTestId("crop")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Cut the picture" })).toBeNull();
     expect(api.uploadSticker).toHaveBeenCalledTimes(1);
     expect(toasts()).toEqual(["2 pictures were not added. This file can't be a sticker. Use a picture."]);
   });
 
+  it("should say of a picture far wider than high that its size is wrong, not that it is too large", async () => {
+    open();
+    pictures.readPicture.mockImplementation(async (file: File) => still(file, { width: 8000, height: 100 }));
+    await choose(picture("one"), picture("two"));
+    expect(api.uploadSticker).not.toHaveBeenCalled();
+    expect(toasts()).toEqual(["2 pictures were not added. This picture's width or height doesn't suit a sticker."]);
+  });
+
   it("should stop asking once the pack is full", async () => {
     open();
-    pictures.readPicture.mockImplementation(async (file: File) => ({ upload: file }));
+    pictures.readPicture.mockImplementation(async (file: File) => ({ moving: file }));
     api.uploadSticker.mockResolvedValue({ success: false, httpStatus: 400, code: "sticker_pack_full" });
     await choose(...Array.from({ length: 30 }, (_, i) => picture(String(i))));
     expect(api.uploadSticker.mock.calls.length).toBeLessThan(5);
@@ -338,10 +346,17 @@ describe("the pack editor", () => {
   it("should take dropped and pasted pictures without the chat behind it seeing them", async () => {
     const behind = vi.fn();
     render(<div onDrop={behind}><StickerPacksModal packId="p1" onClose={onClose} /></div>);
-    pictures.readPicture.mockImplementation(async (file: File) => ({ upload: file }));
-    await act(async () => { fireEvent.drop(document.querySelector(".sticker-editor")!, { dataTransfer: { files: [picture("dropped")], types: ["Files"] } }); });
+    pictures.readPicture.mockImplementation(async (file: File) => ({ moving: file }));
+    const drop = (at: string) => act(async () => {
+      fireEvent.drop(document.querySelector(at)!, { dataTransfer: { files: [picture("dropped")], types: ["Files"] } });
+    });
+    await drop(".modal-title");
     await act(async () => { fireEvent.paste(document.body, { clipboardData: { files: [picture("pasted")] } }); });
     expect(shown()).toEqual(["/f/a", "/f/b", "/f/dropped", "/f/pasted"]);
+    pictures.readPicture.mockResolvedValue(still(picture("large")));
+    await choose(picture("large"));
+    await drop(".sticker-cutter");
+    expect(pictures.readPicture).toHaveBeenCalledTimes(3);
     expect(behind).not.toHaveBeenCalled();
   });
 
@@ -385,12 +400,12 @@ describe("the pack editor", () => {
     expect(screen.getByRole("button", { name: "Create" })).toBeTruthy();
   });
 
-  it("should leave the crop window first on Escape, then close", async () => {
+  it("should leave the cutting screen first on Escape, then close", async () => {
     open();
-    pictures.readPicture.mockResolvedValueOnce({ frame: picture("large") });
+    pictures.readPicture.mockResolvedValueOnce(still(picture("large")));
     await choose(picture("large"));
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByTestId("crop")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Cut the picture" })).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);

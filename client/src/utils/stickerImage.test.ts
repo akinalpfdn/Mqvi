@@ -19,13 +19,20 @@ const file = (bytes: Uint8Array, size = bytes.length) => {
   return new File([padded], "picture");
 };
 
+const large = (width: number, height: number) => ({ still: new Blob(), width, height, fits: false });
+
 let picture: { width: number; height: number };
 const drawn: { width: number; height: number }[] = [];
+const clip = vi.fn();
 beforeEach(() => {
   picture = { width: 200, height: 100 };
   drawn.length = 0;
+  clip.mockClear();
   vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ ...picture, close: vi.fn() })));
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as never);
+  vi.stubGlobal("Path2D", class { d: string; constructor(d: string) { this.d = d; } });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+    return { canvas: this, save: vi.fn(), restore: vi.fn(), scale: vi.fn(), translate: vi.fn(), clip, drawImage: vi.fn() } as never;
+  } as never);
   encode.mockReset().mockImplementation(async (canvas: HTMLCanvasElement) => {
     drawn.push({ width: canvas.width, height: canvas.height });
     return new Blob(["x"]);
@@ -49,7 +56,7 @@ describe("a moving picture", () => {
 
   it("should go up as it is, since a canvas would keep one frame of it", async () => {
     const moving = file(sample("moving.webp"));
-    expect(await readPicture(moving, limits)).toEqual({ upload: moving });
+    expect(await readPicture(moving, limits)).toEqual({ moving });
   });
 
   it("should be refused over its size limit, before any upload", async () => {
@@ -58,19 +65,32 @@ describe("a moving picture", () => {
 });
 
 describe("a still picture", () => {
-  it("should keep its bytes when it already fits", async () => {
+  const read = async (source: File) => {
+    const result = await readPicture(source, limits);
+    if (!("still" in result)) throw new Error("not a still picture");
+    return result;
+  };
+
+  it("should keep its bytes when it already fits and is taken whole", async () => {
     const still = file(sample("still.png"));
-    expect(await readPicture(still, limits)).toEqual({ upload: still });
+    const result = await read(still);
+    expect(result).toEqual({ still, width: 200, height: 100, fits: true });
+    expect(await encodeSticker(result, limits)).toBe(still);
+    expect(encode).not.toHaveBeenCalled();
   });
 
-  it("should be framed when it is too large in pixels, in bytes, or of a kind the server does not take", async () => {
-    const heavy = file(sample("still.png"), 1001);
-    expect(await readPicture(heavy, limits)).toEqual({ frame: heavy });
-    const photo = file(new Uint8Array([0xff, 0xd8, 0xff]));
-    expect(await readPicture(photo, limits)).toEqual({ frame: photo });
+  it("should be encoded when it is too large in pixels, in bytes, or of a kind the server does not take", async () => {
+    const small = [file(sample("still.png"), 1001), file(new Uint8Array([0xff, 0xd8, 0xff]))];
+    for (const source of small) expect((await read(source)).fits).toBe(false);
     picture = { width: 4000, height: 3000 };
-    const wide = file(sample("still.png"));
-    expect(await readPicture(wide, limits)).toEqual({ frame: wide });
+    expect((await read(file(sample("still.png")))).fits).toBe(false);
+  });
+
+  it("should be encoded when it is cut, even one that fits, with only the part and its shape drawn", async () => {
+    const result = await read(file(sample("still.png")));
+    await encodeSticker(result, limits, { shape: "circle", box: { x: 10, y: 20, width: 50, height: 50 } });
+    expect(drawn).toEqual([{ width: 50, height: 50 }]);
+    expect(clip.mock.calls[0][0].d).toBe("M10 45a25 25 0 1 1 50 0a25 25 0 1 1 -50 0Z");
   });
 
   it("should be refused when nothing can read it, or it is too small to see", async () => {
@@ -81,18 +101,21 @@ describe("a still picture", () => {
   });
 
   it("should be scaled into the box with its shape, and asked for with transparency", async () => {
-    picture = { width: 4000, height: 2000 };
-    expect(await encodeSticker(new Blob(), limits)).toBeInstanceOf(Blob);
+    expect(await encodeSticker(large(4000, 2000), limits)).toBeInstanceOf(Blob);
     expect(drawn).toEqual([{ width: 512, height: 256 }]);
     expect(encode.mock.calls[0][1]).toEqual({ alpha: true });
   });
 
   it("should lose pixels until it is small enough, and give up rather than go over", async () => {
-    picture = { width: 2000, height: 2000 };
+    const square = large(2000, 2000);
     encode.mockResolvedValueOnce(new Blob(["x".repeat(1001)]));
-    expect((await encodeSticker(new Blob(), limits))?.size).toBe(1);
+    expect((await encodeSticker(square, limits))?.size).toBe(1);
     expect(drawn).toEqual([{ width: 384, height: 384 }]);
     encode.mockResolvedValue(new Blob(["x".repeat(1001)]));
-    expect(await encodeSticker(new Blob(), limits)).toBeNull();
+    expect(await encodeSticker(square, limits)).toBeNull();
+    // 512 by 26 may still be tried, 192 by 10 is thinner than the server takes.
+    encode.mockClear();
+    expect(await encodeSticker(large(2000, 100), limits)).toBeNull();
+    expect(encode).toHaveBeenCalledTimes(2);
   });
 });

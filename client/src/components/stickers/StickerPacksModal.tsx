@@ -1,7 +1,6 @@
 /** StickerPacksModal — the user makes and edits their own packs: names, pictures, order. */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useContextMenu, type ContextMenuItem } from "../../hooks/useContextMenu";
@@ -10,12 +9,12 @@ import { useConfirmStore } from "../../stores/confirmStore";
 import { useStickerStore } from "../../stores/stickerStore";
 import type { Sticker, StickerLibrary, StickerPack } from "../../types";
 import ContextMenu from "../shared/ContextMenu";
-import ImageCropModal from "../shared/ImageCropModal";
 import LoadingIndicator from "../shared/LoadingIndicator";
 import Modal from "../shared/Modal";
 import PackNameForm, { MAX_PACK_NAME } from "./PackNameForm";
 import { Sortable, SortableItem } from "./Sortable";
 import { PackIcon } from "./StickerPicker";
+import StickerCutter from "./StickerCutter";
 import StickerPicture from "./StickerPicture";
 import { useAddStickers } from "./useAddStickers";
 import "./stickers.css";
@@ -32,15 +31,15 @@ function StickerPacksModal({ packId, onClose }: StickerPacksModalProps) {
   const load = useStickerStore((s) => s.load);
   const orderPacks = useStickerStore((s) => s.orderPacks);
   const [selected, setSelected] = useState(packId);
-  const { add, adding, framing, addFramed, stopFraming } = useAddStickers(library?.limits);
+  const { add, adding, cutting, addCut, stopCutting } = useAddStickers(library?.limits);
   const { menuState, openMenu, closeMenu } = useContextMenu();
   useEffect(() => load(), [load]);
 
   const pack = library?.packs.find((p) => p.id === selected);
-  const { isDragging, dragHandlers } = useFileDrop((files) => { if (pack) void add(pack.id, files); });
+  const { isDragging, dragHandlers } = useFileDrop((files) => { if (pack && !cutting) void add(pack.id, files); });
 
   useEffect(() => {
-    if (!pack || framing) return;
+    if (!pack || cutting) return;
     const handlePaste = (e: ClipboardEvent) => {
       const files = Array.from(e.clipboardData?.files ?? []);
       if (files.length === 0) return;
@@ -56,18 +55,19 @@ function StickerPacksModal({ packId, onClose }: StickerPacksModalProps) {
   const isMenuOpen = menuState.isOpen;
   const handleClose = useCallback(() => {
     if (useConfirmStore.getState().options || isMenuOpen) return;
-    if (framing) stopFraming();
+    if (cutting) stopCutting();
     else onClose();
-  }, [isMenuOpen, framing, stopFraming, onClose]);
+  }, [isMenuOpen, cutting, stopCutting, onClose]);
 
-  // React hands events of a portal to the chat it was opened from, which would take the files for a message.
+  // React hands events of the dialog, a portal, to the chat it was opened from, which would take the files for a message.
+  // Caught around all of it: a drop beside the grid, or on the cutting screen, must not end up there either.
   const keepDrag = (handler: (e: React.DragEvent) => void) => (e: React.DragEvent) => { e.stopPropagation(); handler(e); };
 
   return (
+    <div className="sticker-drop-area" onDragEnter={keepDrag(dragHandlers.onDragEnter)} onDragOver={keepDrag(dragHandlers.onDragOver)}
+      onDragLeave={keepDrag(dragHandlers.onDragLeave)} onDrop={keepDrag(dragHandlers.onDrop)}>
     <Modal isOpen onClose={handleClose} title={t("stickerPacks")}>
-      <div className="sticker-editor" data-drop={(pack && isDragging) || undefined}
-        onDragEnter={keepDrag(dragHandlers.onDragEnter)} onDragOver={keepDrag(dragHandlers.onDragOver)}
-        onDragLeave={keepDrag(dragHandlers.onDragLeave)} onDrop={keepDrag(dragHandlers.onDrop)}>
+      <div className="sticker-editor" data-drop={(pack && isDragging) || undefined}>
         {!library ? <LoadingIndicator /> : <>
           <div className="sticker-tabs">
             <div className="sticker-tab-row">
@@ -94,12 +94,12 @@ function StickerPacksModal({ packId, onClose }: StickerPacksModalProps) {
         </>}
       </div>
       <ContextMenu state={menuState} onClose={closeMenu} />
-      {framing && library && createPortal(
-        <ImageCropModal image={framing.url} aspect={1} maxWidth={library.limits.max_edge} maxHeight={library.limits.max_edge}
-          onCancel={stopFraming} onApply={(blob) => void addFramed(blob)} />,
-        document.body,
-      )}
     </Modal>
+      {cutting && library && (
+        <StickerCutter key={cutting.url} url={cutting.url} size={cutting.picture} limits={library.limits}
+          onCancel={stopCutting} onCut={(cut) => void addCut(cut)} />
+      )}
+    </div>
   );
 }
 
