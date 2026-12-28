@@ -152,7 +152,7 @@ it("marks delivery before foreground read and drops both messages and drafts on 
   fireEvent.change(box, { target: { value: "Sounds great" } });
   fireEvent.keyDown(box, { key: "Enter" });
   await waitFor(() => expect(box).toHaveValue(""));
-  expect(chat.sendGroupMessage).toHaveBeenCalledWith(target, expect.any(String), "Sounds great", undefined, [], undefined);
+  expect(chat.sendGroupMessage).toHaveBeenCalledWith(target, expect.any(String), "Sounds great", undefined, [], undefined, undefined);
   fireEvent.change(box, { target: { value: "Draft" } });
   expect(Object.keys(useMobileStore.getState().drafts)).toHaveLength(1);
   vi.mocked(api.listGroupDMs).mockResolvedValue({ success: true, data: { items: [] } });

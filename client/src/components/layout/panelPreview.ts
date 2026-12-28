@@ -5,7 +5,7 @@ import { useMemberStore } from "../../stores/memberStore";
 import { useMessageStore } from "../../stores/messageStore";
 import { useRoleStore } from "../../stores/roleStore";
 import type { Tab } from "../../stores/uiStore";
-import { plainText } from "../../utils/messageText";
+import { messageLine } from "../../utils/messageText";
 import { reducedMotion } from "./useNavigationMotion";
 import "./PanelDrag.css";
 
@@ -37,7 +37,7 @@ function backgroundCard(tab: Tab, button: HTMLElement) {
       bubble.dir = "auto";
       bubble.dataset.side = message.user_id === me ? "out" : "in";
       // Names first: a cut could split a token.
-      bubble.textContent = plainText(message.content, members, roles).slice(0, 100);
+      bubble.textContent = messageLine(message, members, roles).slice(0, 100);
       card.append(bubble);
     }
   }

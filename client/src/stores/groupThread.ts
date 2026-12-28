@@ -2,7 +2,9 @@ import { createStore } from "zustand/vanilla";
 import { getGroupDM, type GroupDM } from "../api/groupDM";
 import { groupHistory, sendGroupMessage, updateGroupMessage, type GroupTarget, type GroupHistory, type GroupAction } from "../api/groupChat";
 import type { UploadOptions } from "../api/client";
+import type { Sticker } from "../types";
 import { randomId } from "../utils/randomId";
+import { useStickerStore } from "./stickerStore";
 import type { OlderPageResult } from "./shared/conversationSync";
 import { joined, mergeGroupChange, useGroupDMStore, type GroupChange } from "./groupDMStore";
 
@@ -24,7 +26,7 @@ export function groupThread(target: GroupTarget, owner: string) {
   let current: AbortController | undefined;
   let dirty: GroupChange | undefined;
   let queuedPage: ((result: OlderPageResult | PromiseLike<OlderPageResult>) => void) | undefined;
-  let last: { text: string; files: File[]; reply?: string; nonce: string } | undefined;
+  let last: { text: string; files: File[]; reply?: string; sticker?: string; nonce: string } | undefined;
 
   async function load(older = false, change: GroupChange = "full"): Promise<OlderPageResult> {
     if (!mounted || !active()) return "skipped";
@@ -156,20 +158,32 @@ export function groupThread(target: GroupTarget, owner: string) {
     };
   }
 
-  async function send(text: string, files: File[] = [], reply?: string, upload?: UploadOptions) {
-    if (!mounted || !active()) return false;
-    if (!last || last.text !== text || last.reply !== reply || last.files.length !== files.length ||
-        files.some((f, i) => f !== last?.files[i])) {
-      last = { text, files, reply, nonce: randomId() };
+  /** The server's answer; nothing when the thread is closed or no longer the user's. */
+  async function post(text: string, files: File[], reply?: string, upload?: UploadOptions, sticker?: string) {
+    if (!mounted || !active()) return undefined;
+    // The same send again keeps its nonce: the answer to the first may only have been lost.
+    if (!last || last.text !== text || last.reply !== reply || last.sticker !== sticker ||
+        last.files.length !== files.length || files.some((f, i) => f !== last?.files[i])) {
+      last = { text, files, reply, sticker, nonce: randomId() };
     }
-    const result = await sendGroupMessage(target, last.nonce, text, reply, files, upload);
+    const result = await sendGroupMessage(target, last.nonce, text, reply, files, upload, sticker);
     if (!result.success) {
       if (active() && [403, 404].includes(result.httpStatus ?? 0)) index().invalidate();
-      return false;
+      return result;
     }
     last = undefined;
     if (active()) index().changed(id, "append");
-    return true;
+    return result;
+  }
+
+  async function send(text: string, files: File[] = [], reply?: string, upload?: UploadOptions) {
+    return !!(await post(text, files, reply, upload))?.success;
+  }
+
+  async function sendSticker(sticker: Sticker, reply?: string) {
+    const result = await post("", [], reply, undefined, sticker.id);
+    if (result?.success) useStickerStore.getState().used(sticker.id);
+    return result;
   }
 
   async function modify(message: string, action: GroupAction) {
@@ -182,5 +196,5 @@ export function groupThread(target: GroupTarget, owner: string) {
     return result.success;
   }
 
-  return { store, mount, send, modify, load };
+  return { store, mount, send, sendSticker, modify, load };
 }

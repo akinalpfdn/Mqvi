@@ -8,7 +8,7 @@
  */
 
 import { createContext, useContext, type RefObject } from "react";
-import type { User, ReactionGroup, MessageReference, MemberWithRoles, CallMeta } from "../types";
+import type { User, ReactionGroup, MessageReference, MemberWithRoles, CallMeta, MessageSticker, Sticker } from "../types";
 import type { UploadOptions } from "../api/client";
 import type { OlderPageResult } from "../stores/shared/conversationSync";
 import type { TypingUser } from "../stores/shared/messageUtils";
@@ -41,6 +41,8 @@ export type ChatMessage = {
   author: User;
   attachments: ChatAttachment[];
   reactions: ReactionGroup[];
+  /** The message is this sticker, and its content only stand-in text. */
+  sticker?: MessageSticker;
   referenced_message: MessageReference | null;
   /** User IDs mentioned in this message */
   mentions?: string[];
@@ -83,6 +85,8 @@ export type ChatContextValue = {
 
   // ─── Message Actions ───
   sendMessage: (content: string, files?: File[], replyToId?: string, upload?: UploadOptions) => Promise<boolean>;
+  /** Sends a sticker as a message of its own. Absent where the conversation takes none. */
+  sendSticker?: (sticker: Sticker, replyToId?: string) => Promise<boolean>;
   /**
    * True when sendMessage only queues the message and the bubble reports how delivery went — the
    * composer clears at once and shows no upload bar of its own. False: sendMessage resolves when

@@ -592,3 +592,77 @@ describe("encrypted DM own echo", () => {
     expect(pendingIn("d1")).toEqual([]);
   });
 });
+
+describe("stickers", () => {
+  const sticker = { id: "st1", file_url: "/f/st1?sig=1", width: 100, height: 80, animated: false };
+  // sticker_id is the 9th argument of the channel send and the 8th of the DM one; the nonce comes right before it.
+  const sends = {
+    channel: { id: "c1", api: messageApi.sendMessage, at: 8, send: (reply?: string) => useMessageStore.getState().sendSticker("c1", sticker, reply),
+      retry: () => useMessageStore.getState().retryFailedSends() },
+    dm: { id: "d1", api: dmApi.sendDMMessage, at: 7, send: (reply?: string) => useDMStore.getState().sendSticker("d1", sticker, reply),
+      retry: () => useDMStore.getState().retryFailedSends() },
+  };
+
+  it.each(["channel", "dm"] as const)("should repeat the same sticker under the same nonce after a lost answer (%s)", async (kind) => {
+    const { id, api, at, send, retry } = sends[kind];
+    api.mockResolvedValueOnce({ success: false, httpStatus: 0 });
+    expect(await send("parent")).toBe(true);
+    expect(pendingIn(id)[0]).toMatchObject({ sticker, content: "", replyToId: "parent", sendMode: "plaintext" });
+    await flush();
+    const nonce = pendingIn(id)[0].nonce;
+    api.mockResolvedValueOnce({ success: true, data: { ...stored("m1", nonce), dm_channel_id: "d1", sticker } });
+    retry();
+    await flush();
+    expect(api.mock.calls.map((call) => [call[at - 1], call[at]])).toEqual([[nonce, "st1"], [nonce, "st1"]]);
+    expect(pendingIn(id)).toEqual([]);
+  });
+
+  it.each(["channel", "dm"] as const)("should not name a sticker in a text send (%s)", async (kind) => {
+    const { api, at } = sends[kind];
+    api.mockResolvedValue({ success: false, httpStatus: 0 });
+    if (kind === "channel") await useMessageStore.getState().sendMessage("c1", "hi");
+    else await useDMStore.getState().sendMessage("d1", "hi");
+    await flush();
+    expect(api.mock.calls[0][at]).toBeUndefined();
+  });
+
+  it.each(["channel", "dm"] as const)("should say why and wait for the user when it left their packs meanwhile (%s)", async (kind) => {
+    const { id, api, send, retry } = sends[kind];
+    api.mockResolvedValue({ success: false, httpStatus: 400, code: "sticker_unavailable" });
+    await send();
+    await flush();
+    expect(toast).toHaveBeenCalledWith("error", "chat:stickerUnavailable");
+    expect(pendingIn(id)[0]).toMatchObject({ status: "failed", failure: "rejected" });
+    retry();
+    await flush();
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["channel", "dm"] as const)("should never go into an encrypted conversation, not even when it is encrypted while waiting (%s)", async (kind) => {
+    const { id, api, send, retry } = sends[kind];
+    api.mockResolvedValue({ success: false, httpStatus: 0 });
+    await send();
+    await flush();
+    useServerStore.setState({ servers: [{ id: "s1", e2ee_enabled: true }] as never });
+    useDMStore.setState((s) => ({ channels: s.channels.map((ch) => ({ ...ch, e2ee_enabled: true })) }));
+    retry();
+    await flush();
+    expect(await send()).toBe(false);
+    expect(toast).toHaveBeenLastCalledWith("error", "chat:stickerNotEncrypted");
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(messageApi.sendEncryptedMessage).not.toHaveBeenCalled();
+    expect(dmApi.sendEncryptedDMMessage).not.toHaveBeenCalled();
+    expect(pendingIn(id)).toHaveLength(1);
+  });
+
+  it("should count as used when the user's own message arrives, from any of their devices", async () => {
+    const { useStickerStore } = await import("./stickerStore");
+    const used = vi.fn();
+    useStickerStore.setState({ used });
+    const message = { ...stored("m1", ""), client_nonce: undefined, sticker };
+    useMessageStore.getState().handleMessageCreate(message as never);
+    useDMStore.getState().handleDMMessageCreate({ ...message, id: "m2", dm_channel_id: "d1", created_at: "2026-12-28T10:00:00Z" } as never);
+    useMessageStore.getState().handleMessageCreate({ ...message, id: "m3", user_id: "bob" } as never);
+    expect(used.mock.calls).toEqual([["st1"], ["st1"]]);
+  });
+});

@@ -6,7 +6,7 @@ import { isTransientStatus, type UploadOptions } from "../api/client";
 import { buildAttachmentPreview } from "../utils/attachmentPreview";
 import { mapWithConcurrency } from "../utils/concurrency";
 import { PREVIEW_CONCURRENCY } from "../utils/constants";
-import type { DMChannelWithUser, DMMessage, MessageReference } from "../types";
+import type { DMChannelWithUser, DMMessage, MessageReference, Sticker } from "../types";
 import type { TypingUser } from "./shared/messageUtils";
 import { withoutPreviewBody } from "./shared/dmPreview";
 import { sortChannelsByActivity } from "./shared/dmSort";
@@ -88,6 +88,8 @@ type DMCoreState = {
   resyncChannel: (channelId: string) => Promise<string[] | undefined>;
   /** Same contract as messageStore.sendMessage: true once queued, false only when refused up front. */
   sendMessage: (channelId: string, content: string, files?: File[], replyToId?: string, upload?: UploadOptions) => Promise<boolean>;
+  /** The same for a sticker, which is a message of its own. */
+  sendSticker: (channelId: string, sticker: Sticker, replyToId?: string) => Promise<boolean>;
   /**
    * For a caller with no bubble to watch (inviting friends from a modal): resolves once delivery
    * settled, true only if the server stored it. A failure stays in that conversation's outbox.
@@ -182,7 +184,7 @@ function dmAttempt(nonce: string): SendAttempt {
   return async (ctx) => {
     const entry = useOutboxStore.getState().find(nonce);
     if (entry?.kind !== "dm") return "rejected";
-    const { conversationId: channelId, content, files } = entry;
+    const { conversationId: channelId, content, files, sticker } = entry;
     // Nothing has reached the transport. Preserve eligibility for recovery
     // instead of turning a temporary list outage into a permanent refusal.
     if (entry.sendMode === "plaintext" && useDMStore.getState().policyPending) return "transient";
@@ -194,7 +196,7 @@ function dmAttempt(nonce: string): SendAttempt {
       send: ({ encrypted, thumbs }, upload) => encrypted
         ? dmApi.sendEncryptedDMMessage(channelId, encrypted.ciphertext, encrypted.deviceId, encrypted.metadata,
             encrypted.files, reply, upload, thumbs, nonce)
-        : dmApi.sendDMMessage(channelId, content, files, reply, upload, thumbs, nonce),
+        : dmApi.sendDMMessage(channelId, content, files, reply, upload, thumbs, nonce, sticker?.id),
       persist: (message, sealed) => persistSentPlaintext(message.id, channelId, content, sealed.fileMetas, sealed.ciphertext, message.user_id),
       confirm: (message) => useDMStore.getState().handleDMMessageCreate(message),
     });
@@ -202,11 +204,18 @@ function dmAttempt(nonce: string): SendAttempt {
 }
 
 /** Puts a DM in the outbox; null when it was refused up front, so the composer keeps the text. */
-function queueDMSend(channelId: string, content: string, files: File[], replyToId: string | undefined): string | null {
+function queueDMSend(
+  channelId: string, replyToId: string | undefined,
+  { content = "", files = [], sticker }: { content?: string; files?: File[]; sticker?: Sticker },
+): string | null {
   const state = useDMStore.getState();
   const mode = dmSendMode(state.channels.find((ch) => ch.id === channelId));
   if (typeof mode === "object") {
     useToastStore.getState().addToast("error", i18n.t(mode.refusal));
+    return null;
+  }
+  if (sticker && mode === "e2ee") {
+    useToastStore.getState().addToast("error", i18n.t("chat:stickerNotEncrypted"));
     return null;
   }
 
@@ -218,6 +227,7 @@ function queueDMSend(channelId: string, content: string, files: File[], replyToI
     sendMode: mode,
     conversationId: channelId,
     content,
+    sticker,
     files,
     attachments: previewAttachments(files),
     replyToId: replyToId ?? null,
@@ -236,7 +246,7 @@ function deliverDM(nonce: string): Promise<void> {
 function referenceFor(messages: DMMessage[] | undefined, replyToId: string | undefined): MessageReference | null {
   if (!replyToId) return null;
   const target = messages?.find((m) => m.id === replyToId);
-  return target ? { id: target.id, author: target.author, content: target.content } : null;
+  return target ? { id: target.id, author: target.author, content: target.content, sticker: !!target.sticker } : null;
 }
 
 export const useDMStore = create<DMStore>((set, get, store) => ({
@@ -373,14 +383,21 @@ export const useDMStore = create<DMStore>((set, get, store) => ({
   fetchOlderMessages: (channelId) => dmSync.readOlder(channelId),
 
   sendMessage: async (channelId, content, files, replyToId) => {
-    const nonce = queueDMSend(channelId, content, files ?? [], replyToId);
+    const nonce = queueDMSend(channelId, replyToId, { content, files });
+    if (!nonce) return false;
+    void deliverDM(nonce);
+    return true;
+  },
+
+  sendSticker: async (channelId, sticker, replyToId) => {
+    const nonce = queueDMSend(channelId, replyToId, { sticker });
     if (!nonce) return false;
     void deliverDM(nonce);
     return true;
   },
 
   sendMessageAndWait: async (channelId, content) => {
-    const nonce = queueDMSend(channelId, content, [], undefined);
+    const nonce = queueDMSend(channelId, undefined, { content });
     if (!nonce) return false;
     await deliverDM(nonce);
     return !useOutboxStore.getState().find(nonce);

@@ -490,7 +490,7 @@ describe("phone conversation", () => {
     expect(searchGifs).toHaveBeenCalledWith("wave", 24);
     await act(async () => finishTrending());
     await act(async () => { fireEvent.click(screen.getByAltText("wave")); });
-    expect(sendMessage).toHaveBeenCalledWith(gif.url, [], "parent", undefined);
+    expect(sendMessage).toHaveBeenCalledWith(gif.url, [], "parent");
     expect(document.querySelector(".phone-picker-drawer")).toBeNull();
   });
 

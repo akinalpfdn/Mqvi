@@ -6,6 +6,7 @@ import { ChatContext, type ChatContextValue } from "../../hooks/useChatContext";
 import { usePhoneReply } from "../../hooks/usePhoneReply";
 import { groupThread } from "../../stores/groupThread";
 import { groupTab } from "../../stores/groupDMStore";
+import { stickerFailure } from "../../stores/stickerStore";
 import { useToastStore } from "../../stores/toastStore";
 import { isAppInForeground, useAppFocusStore } from "../../stores/appFocusStore";
 import { whenChatVisible } from "../../stores/shared/chatEntrance";
@@ -62,6 +63,11 @@ export default function GroupChatProvider({ entry, me }: { entry: JoinedGroup; m
     canSend: true, canManageMessages: canPin, showRoleColors: false, addFilesRef,
     sendTyping: () => {}, sendsInBackground: false,
     sendMessage: (...args) => notify(thread.send(...args)),
+    sendSticker: async (sticker, reply) => {
+      const result = await thread.sendSticker(sticker, reply);
+      if (result && !result.success) useToastStore.getState().addToast("error", t(`chat:${stickerFailure(result)}`));
+      return !!result?.success;
+    },
     editMessage: (message, content) => thread.modify(message, { kind: "edit", content }),
     deleteMessage: (message) => notify(thread.modify(message, { kind: "delete" })),
     toggleReaction: (message, emoji) => {

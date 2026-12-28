@@ -15,6 +15,7 @@ export function previewOf(message: DMMessage): DMPreview {
   const base = { decrypted: message.encryption_version === 1, id: message.id, user_id: message.user_id, edited_at: message.edited_at };
   if (message.encryption_version === 1 && message.content == null) return { ...base, kind: "encrypted" };
   if (message.message_type === "call") return { ...base, kind: "call", call_meta: message.call_meta };
+  if (message.sticker) return { ...base, kind: "text", content: message.content ?? "", sticker: true };
   const content = message.content?.trim().replace(/\s+/g, " ");
   if (content) return { ...base, kind: "text", content: Array.from(content).slice(0, PREVIEW_LENGTH).join("") };
   const file = message.attachments?.[0];

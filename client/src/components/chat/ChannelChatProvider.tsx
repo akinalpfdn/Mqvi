@@ -8,12 +8,12 @@ import { useMessageStore } from "../../stores/messageStore";
 import type { UploadOptions } from "../../api/client";
 import { usePinStore } from "../../stores/pinStore";
 import { useMemberStore } from "../../stores/memberStore";
-import { useServerStore } from "../../stores/serverStore";
+import { selectServerE2EE, useServerStore } from "../../stores/serverStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useChannelPermissions } from "../../hooks/useChannelPermissions";
 import { hasPermission, Permissions } from "../../utils/permissions";
 import { noteConversationOpened } from "../../cache/conversationCache";
-import type { Message, MemberWithRoles } from "../../types";
+import type { Message, MemberWithRoles, Sticker } from "../../types";
 import type { TypingUser } from "../../stores/shared/messageUtils";
 
 const EMPTY_TYPING: TypingUser[] = [];
@@ -55,6 +55,7 @@ function ChannelChatProvider({
   const storeSetReplyingTo = useMessageStore((s) => s.setReplyingTo);
   const storeSetScrollToMessageId = useMessageStore((s) => s.setScrollToMessageId);
   const storeSendMessage = useMessageStore((s) => s.sendMessage);
+  const storeSendSticker = useMessageStore((s) => s.sendSticker);
   const retryPending = useMessageStore((s) => s.retryPending);
   const discardPending = useMessageStore((s) => s.discardPending);
   const storeEditMessage = useMessageStore((s) => s.editMessage);
@@ -69,6 +70,7 @@ function ChannelChatProvider({
 
   const activeServerId = useServerStore((s) => s.activeServerId);
   const targetServerId = explicitServerId ?? activeServerId;
+  const plaintext = useServerStore((s) => !!targetServerId && selectServerE2EE(targetServerId)(s) === false);
   const membersByServer = useMemberStore((s) => s.membersByServer);
   const members = targetServerId ? (membersByServer[targetServerId] ?? EMPTY_MEMBERS) : EMPTY_MEMBERS;
   const currentUser = useAuthStore((s) => s.user);
@@ -94,6 +96,11 @@ function ChannelChatProvider({
     (content: string, files?: File[], replyToId?: string, upload?: UploadOptions) =>
       storeSendMessage(channelId, content, files, replyToId, explicitServerId, upload),
     [channelId, storeSendMessage, explicitServerId]
+  );
+
+  const sendSticker = useCallback(
+    (sticker: Sticker, replyToId?: string) => storeSendSticker(channelId, sticker, replyToId, explicitServerId),
+    [channelId, storeSendSticker, explicitServerId]
   );
 
   const editMessage = useCallback(
@@ -180,6 +187,7 @@ function ChannelChatProvider({
       replyingTo,
       scrollToMessageId,
       sendMessage,
+      sendSticker: plaintext ? sendSticker : undefined,
       sendsInBackground: true,
       retryPending,
       discardPending,
@@ -203,7 +211,7 @@ function ChannelChatProvider({
     [
       channelId, channelName, explicitServerId, messages, isLoading, isLoadingMore, hasMore, loadFailed,
       replyingTo, scrollToMessageId,
-      sendMessage, retryPending, discardPending, editMessage, deleteMessage, fetchMessages, fetchOlderMessages,
+      sendMessage, sendSticker, plaintext, retryPending, discardPending, editMessage, deleteMessage, fetchMessages, fetchOlderMessages,
       toggleReaction, setReplyingTo, setScrollToMessageId, sendTyping,
       pinMessage, unpinMessage, isMessagePinned,
       canSend, canManageMessages, members, addFilesRef,

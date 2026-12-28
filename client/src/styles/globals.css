@@ -48,6 +48,10 @@
   --panel-gap:14px;
   --panel-radius:14px;
   --action-pill-radius:999px;
+  /* Stickers: in a message, on the card it opens, and the least a grid cell gets. */
+  --sticker-size:160px;
+  --sticker-size-large:256px;
+  --sticker-cell:80px;
   --waveform-shade:rgba(0,0,0,0.4);
   --panel-border:rgba(255,255,255,0.10);
   --panel-inset:inset 0 1px 0 rgba(255,255,255,0.10);

@@ -41,6 +41,7 @@ function restorePending(records: CachedPending[], ownerId: string): void {
       conversationId: r.conversationId,
       serverId: r.serverId,
       content: r.content,
+      sticker: r.sticker,
       files: r.files,
       attachments: previewAttachments(r.files),
       replyToId: r.replyToId,

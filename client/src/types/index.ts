@@ -113,10 +113,42 @@ export type ChannelPermissionOverride = {
  * Reply preview info. If the referenced message was deleted,
  * author and content are null ("Original message was deleted").
  */
+/** A sticker as its keeper's picker shows it. */
+export type Sticker = {
+  id: string;
+  file_url: string;
+  width: number;
+  height: number;
+  animated: boolean;
+};
+
+/** The sticker a message is. Removed: an admin took it down and there is no file any more. */
+export type MessageSticker = Sticker & { removed?: boolean };
+
+export type StickerPack = { id: string; name: string; stickers: Sticker[] };
+
+/** Everything a user keeps. `recent` holds ids of kept stickers, last used first. */
+export type StickerLibrary = {
+  packs: StickerPack[];
+  recent: string[];
+  limits: {
+    max_edge: number;
+    min_edge: number;
+    max_bytes: number;
+    max_animated_bytes: number;
+    max_duration_ms: number;
+    max_per_pack: number;
+    max_packs: number;
+    max_per_user: number;
+  };
+};
+
 export type MessageReference = {
   id: string;
   author: User | null;
   content: string | null;
+  /** The message is a sticker, and its content only stand-in text. */
+  sticker?: boolean;
 };
 
 /** Where one change sits in its conversation's change log. Absent on a message read back in a page. */
@@ -142,6 +174,8 @@ export type Message = ChangePosition & {
   mentions: string[];
   role_mentions: string[];
   reactions: ReactionGroup[];
+  /** The message is this sticker, and its content only stand-in text. */
+  sticker?: MessageSticker;
   encryption_version: EncryptionVersion; // 0=plaintext, 1=E2EE
   ciphertext?: string | null;
   sender_device_id?: string | null;
@@ -438,6 +472,8 @@ export type DMPreview = {
   edited_at: string | null;
   kind: "text" | "encrypted" | "message" | "file" | "audio" | "image" | "video" | "call";
   content?: string;
+  /** The message is a sticker, and its content only stand-in text. */
+  sticker?: boolean;
   call_meta?: CallMeta | null;
 };
 
@@ -481,6 +517,8 @@ export type DMMessage = ChangePosition & {
   author: User;
   attachments: DMAttachment[];
   reactions: ReactionGroup[];
+  /** The message is this sticker, and its content only stand-in text. */
+  sticker?: MessageSticker;
   referenced_message: MessageReference | null;
   encryption_version: EncryptionVersion; // 0=plaintext, 1=E2EE
   ciphertext?: string | null;

@@ -24,6 +24,7 @@ import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useE2EEStore } from "../../stores/e2eeStore";
 import { useBadgeStore } from "../../stores/badgeStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
+import { useStickerStore } from "../../stores/stickerStore";
 import { useJoinRequestStore } from "../../stores/joinRequestStore";
 import { conversationsInterrupted, readOpenConversations } from "../../stores/shared/openConversations";
 import { useGuideStore } from "../../stores/guideStore";
@@ -152,6 +153,10 @@ export async function handleSystemEvent(
       }
       return true;
 
+    case "stickers_changed":
+      useStickerStore.getState().changed();
+      return true;
+
     case "group_dm_sync":
       useGroupDMStore.getState().invalidate();
       return true;
@@ -168,6 +173,7 @@ export async function handleSystemEvent(
         group_dms?: boolean;
         group_calls?: boolean;
         call_move?: boolean;
+        stickers?: boolean;
       };
 
       // Identifies this connection among the user's other devices — see handleCallAccept.
@@ -177,6 +183,7 @@ export async function handleSystemEvent(
       // setSessionId — the server binds the call to THIS connection.
       readyCallMove(data.call_move === true, data.session_id);
       readyGroupCalls(data.group_calls === true, data.session_id);
+      useStickerStore.getState().ready(data.stickers === true);
       useP2PCallStore.getState().resumeCallAfterReconnect();
       if (data.servers) useServerStore.getState().setServersFromReady(data.servers);
       if (data.muted_server_ids) useServerStore.getState().setMutedServersFromReady(data.muted_server_ids);

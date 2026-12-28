@@ -1,0 +1,100 @@
+/* ─── One sticker ─── */
+.sticker-picture { display: grid; place-items: center; width: 100%; height: 100%; }
+.sticker-picture > :is(img, canvas) { display: block; width: 100%; height: 100%; object-fit: contain; }
+.sticker-missing { width: 40%; fill: none; stroke: var(--t3); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ─── In the chat ─── */
+/* The box is there before the picture, so the rows never move when it loads. */
+.msg-sticker {
+  display: block;
+  width: var(--sticker-size);
+  height: var(--sticker-size);
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  border-radius: 12px;
+}
+button.msg-sticker { cursor: pointer; }
+.msg-sticker:focus-visible, .sticker-cell:focus-visible, .sticker-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.chat-bubbles .msg-body.bubble-sticker { background: none; padding-inline: 0; }
+.chat-bubbles [data-side] .msg-body.bubble-sticker::after { content: none; }
+.bubble-sticker .bubble-stamp {
+  float: none;
+  width: fit-content;
+  margin: 4px 0 0 auto;
+  padding: 3px 7px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-0) 78%, transparent);
+  color: var(--t0);
+}
+
+/* ─── Tabs and grid, in the picker and the editor ─── */
+.sticker-tabs { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--b1); }
+.sticker-tab-row { display: flex; flex: 1; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.sticker-tab {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 6px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: var(--t2);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sticker-tab > svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sticker-tab:hover { background: var(--bg-h); color: var(--t0); }
+.sticker-tab:is([aria-selected="true"], [aria-pressed="true"]) { background: var(--primary-m); color: var(--t0); }
+.sticker-picker-body { flex: 0 1 340px; overscroll-behavior: contain; }
+.sticker-pack-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 0; color: var(--t1); font-size: 13px; font-weight: 600; }
+.sticker-pack-line > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sticker-pack-edit { flex: none; padding: 4px 8px; border: none; border-radius: 6px; background: none; color: var(--primary); font-size: 13px; font-weight: 600; cursor: pointer; }
+.sticker-pack-edit:hover { background: var(--bg-h); }
+.sticker-empty { flex-direction: column; gap: 14px; padding: 0 24px; text-align: center; }
+.sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--sticker-cell), 1fr)); gap: 6px; padding: 10px; }
+.sticker-cell { display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 6px; border: none; border-radius: 10px; background: none; cursor: pointer; }
+.sticker-cell:hover { background: var(--bg-h); }
+
+/* ─── The card a sticker opens ─── */
+.sticker-card { display: flex; flex-direction: column; align-items: center; gap: 14px; color: var(--t1); font-size: 14px; }
+.sticker-card-picture { width: min(var(--sticker-size-large), 100%); aspect-ratio: 1; }
+.sticker-card-title { align-self: stretch; color: var(--t0); font-size: 14px; font-weight: 600; }
+.sticker-card-packs { align-self: stretch; display: flex; flex-direction: column; gap: 2px; }
+.sticker-card-pack { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: none; border-radius: 8px; background: none; color: var(--t0); font-size: 14px; text-align: left; cursor: pointer; }
+.sticker-card-pack:hover { background: var(--bg-h); }
+.sticker-card-pack:disabled { opacity: .5; cursor: default; }
+.sticker-card-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; font-weight: 700; }
+
+/* ─── The pack editor ─── */
+.sticker-editor { border-radius: 10px; outline: 2px dashed transparent; outline-offset: 6px; }
+.sticker-editor[data-drop] { outline-color: var(--primary); }
+.sticker-editor > .loading-indicator { margin: 48px auto; }
+.sticker-editor > .sticker-tabs { padding: 0 0 8px; margin-bottom: 12px; }
+.sticker-editor > .sticker-grid { padding: 10px 0; }
+.sticker-name { align-self: stretch; display: flex; gap: 8px; }
+.sticker-name > .settings-input { flex: 1; min-width: 0; max-width: none; }
+.sticker-name > .settings-btn { height: 40px; flex: none; }
+.sticker-rename { max-width: none; }
+.sticker-hint { margin-top: 8px; color: var(--t2); font-size: 13px; }
+.sticker-add { border: 1px dashed var(--b2); color: var(--t2); }
+.sticker-add:disabled { opacity: .5; cursor: not-allowed; }
+.sticker-add > svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.sticker-sortable[data-dragging] { position: relative; z-index: 1; opacity: .85; }
+.sticker-sortable .sticker-cell { touch-action: manipulation; }
+.sticker-editor-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--t2); font-size: 13px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .sticker-cell > .sticker-picture, .sticker-tab > .sticker-picture { transition: scale .15s ease-out; }
+  .sticker-cell:hover > .sticker-picture { scale: 1.1; }
+  .sticker-cell:active > .sticker-picture { scale: .94; }
+  .sticker-tab { transition: background .15s, color .15s; }
+  .sticker-picker-body { animation: sticker-page .16s ease-out; }
+  .sticker-arrives { animation: vpIn .22s cubic-bezier(.22, 1, .36, 1); }
+}
+@keyframes sticker-page { from { opacity: 0; } }

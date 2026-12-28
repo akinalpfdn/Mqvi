@@ -1,12 +1,14 @@
 /** MessageInput — Message compose area. Works in both channel and DM via ChatContext. */
 
-import { useState, useRef, useEffect, useLayoutEffect } from "react";
+import { useState, useRef, useCallback, useEffect, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import { useComposerFiles } from "./useComposerFiles";
 import { useComposerCommands } from "./useComposerCommands";
 import { useTranslation } from "react-i18next";
 import { useChatContext } from "../../hooks/useChatContext";
+import { useStickerStore } from "../../stores/stickerStore";
 import { useToastStore } from "../../stores/toastStore";
+import type { Sticker } from "../../types";
 import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -29,6 +31,8 @@ import EmojiPicker from "../shared/EmojiPicker";
 import PhoneExpressionPicker from "./PhoneExpressionPicker";
 import { usePhonePicker } from "./usePhonePicker";
 import GifPicker from "../shared/GifPicker";
+import StickerPicker from "../stickers/StickerPicker";
+import StickerPacksModal from "../stickers/StickerPacksModal";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
 import UploadProgress from "../shared/UploadProgress";
 import FilePreview from "./FilePreview";
@@ -77,6 +81,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     serverId,
     canSend,
     sendMessage,
+    sendSticker,
     sendsInBackground,
     replyingTo,
     setReplyingTo,
@@ -119,6 +124,11 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
 
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showGifPicker, setShowGifPicker] = useState(false);
+  const hasStickers = useStickerStore((s) => s.available) && !!sendSticker;
+  const [showStickerPicker, setShowStickerPicker] = useState(false);
+  /** The pack editor, on a pack or (null) on a new one. */
+  const [stickerPacks, setStickerPacks] = useState<{ packId: string | null } | null>(null);
+  const closeStickerPacks = useCallback(() => setStickerPacks(null), []);
 
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [commandQuery, setCommandQuery] = useState<string | null>(null);
@@ -182,20 +192,20 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     ta.style.height = `${Math.min(ta.scrollHeight, AUTO_MAX_HEIGHT)}px`;
   }, [content, manualHeight]);
 
-  function clearInput(sentContent = content, gif = false) {
+  /** `alone`: it went out by itself, so only the reply it answered goes. */
+  function clearInput(sentContent = content, alone = false) {
     if (draftId) {
       if (useAuthStore.getState().user?.id !== owner) return;
-      // A GIF is sent independently of any text and files in the composer.
       useMobileStore.getState().updateDraft(draftId, (current) => {
         if (current.identity !== draft?.identity) return current;
-        const left = gif ? current : leftAfterSend(current, sentContent);
+        const left = alone ? current : leftAfterSend(current, sentContent);
         const reply = current.reply?.id === replyingTo?.id ? null : current.reply;
         return { ...current, ...left, reply };
       });
-      if (gif) return;
+      if (alone) return;
     } else {
       setReplyingTo(null);
-      if (gif) return;
+      if (alone) return;
       setLocal((current) => leftAfterSend(current, sentContent));
     }
     undoRef.current = undefined;
@@ -231,15 +241,23 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     await submit(messageContent, files);
   }
 
-  async function submit(text: string, attachments: File[], gif = false) {
+  async function submit(text: string, attachments: File[]) {
+    // Before the upload bar is touched: it belongs to the send that is running.
+    if (sending.current) return;
+    const upload = attachments.length && !sendsInBackground ? beginUpload() : undefined;
+    await runSend(() => sendMessage(text, attachments, replyingTo?.id, upload)).finally(() => endUpload(upload));
+  }
+
+  /** A GIF or a sticker: a message of its own, whatever text and files the composer holds. */
+  const submitAlone = (send: () => Promise<boolean>) => runSend(send, true);
+
+  async function runSend(send: () => Promise<boolean>, alone = false) {
     if (sending.current) return;
     sending.current = true;
     setIsSending(true);
-    const upload = attachments.length && !sendsInBackground ? beginUpload() : undefined;
     try {
-      if (await sendMessage(text, attachments, replyingTo?.id, upload)) clearInput(content, gif);
+      if (await send()) clearInput(content, alone);
     } finally {
-      endUpload(upload);
       sending.current = false;
       setIsSending(false);
     }
@@ -372,7 +390,12 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   async function handleGifSelect(url: string) {
     if (!channelId || isSending) return;
     setShowGifPicker(false);
-    await submit(url, [], true);
+    await submitAlone(() => sendMessage(url, [], replyingTo?.id));
+  }
+
+  async function handleStickerSelect(sticker: Sticker) {
+    if (!sendSticker || isSending) return;
+    await submitAlone(() => sendSticker(sticker, replyingTo?.id));
   }
 
   if (!channelId) return null;
@@ -562,6 +585,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
                 return;
               }
               setShowGifPicker(false);
+              setShowStickerPicker(false);
               setShowEmojiPicker((prev) => !prev);
             }}
           >
@@ -595,6 +619,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
             title={t("gif")}
             onClick={() => {
               setShowEmojiPicker(false);
+              setShowStickerPicker(false);
               setShowGifPicker((prev) => !prev);
             }}
           >
@@ -607,6 +632,37 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
             />
           )}
         </div>
+
+        {hasStickers && !phoneComposer && (
+          <div style={{ position: "relative" }}>
+            <button
+              type="button"
+              className="input-action-btn"
+              title={t("stickers")}
+              aria-label={t("stickers")}
+              aria-expanded={showStickerPicker}
+              // A group sends one thing at a time: a sticker picked during an upload would go nowhere.
+              disabled={isSending}
+              onClick={() => {
+                setShowEmojiPicker(false);
+                setShowGifPicker(false);
+                setShowStickerPicker((prev) => !prev);
+              }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M14 21H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v7zM14 21v-3a4 4 0 0 1 4-4h3M8 13s1 2 3.5 2M8.5 8.5h.01M15 8.5h.01" />
+              </svg>
+            </button>
+            {showStickerPicker && (
+              <StickerPicker
+                onSelect={(sticker) => void handleStickerSelect(sticker)}
+                onManage={(packId) => { setShowStickerPicker(false); setStickerPacks({ packId }); }}
+                onClose={() => setShowStickerPicker(false)}
+              />
+            )}
+          </div>
+        )}
+        {stickerPacks && <StickerPacksModal packId={stickerPacks.packId} onClose={closeStickerPacks} />}
 
         {/* Only the artwork persists across swaps. The live action changes immediately. */}
         <div className="composer-primary">

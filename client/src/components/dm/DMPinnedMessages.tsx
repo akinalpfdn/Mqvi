@@ -9,7 +9,7 @@ import { useIsMobile } from "../../hooks/useMediaQuery";
 import Avatar from "../shared/Avatar";
 import UserAvatarButton from "../shared/UserAvatarButton";
 import { authorDisplayName, authorAvatarURL } from "../../utils/deletedUser";
-import { plainText } from "../../utils/messageText";
+import { messageLine } from "../../utils/messageText";
 import type { DMMessage } from "../../types";
 
 /** Stable empty ref for the selector */
@@ -95,7 +95,7 @@ function DMPinnedMessages({ channelId, onClose }: DMPinnedMessagesProps) {
                 </div>
 
                 <div className="pinned-item-content">
-                  {plainText(msg.content ?? "", peer ? [peer] : [], [])}
+                  {messageLine(msg, peer ? [peer] : [], [])}
                 </div>
 
                 <button

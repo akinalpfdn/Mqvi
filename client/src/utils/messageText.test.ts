@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { isGifLink, plainText } from "./messageText";
+import i18n from "../i18n";
+import { isGifLink, messageLine, plainText } from "./messageText";
 
 const gif = "https://static.klipy.com/ii/abc/00/12/cat.gif";
 
@@ -13,4 +14,13 @@ it("should say GIF instead of a GIF's address, and leave every other text to be 
 
 it("should call nothing a GIF when there is no text", () => {
   expect([null, undefined, ""].map(isGifLink)).toEqual([false, false, false]);
+});
+
+it("should name a sticker in the reader's language, by its flag and not its stored text", async () => {
+  await i18n.changeLanguage("tr");
+  i18n.addResource("tr", "chat", "sticker", "Çıkartma");
+  expect(messageLine({ content: "Sticker", sticker: { id: "s" } }, [], [])).toBe("Çıkartma");
+  expect(messageLine({ content: "Sticker", sticker: true }, [], [])).toBe("Çıkartma");
+  expect(messageLine({ content: "Sticker", sticker: false }, [], [])).toBe("Sticker");
+  expect(messageLine({ content: null }, [], [])).toBe("");
 });
