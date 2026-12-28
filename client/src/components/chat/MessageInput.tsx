@@ -114,6 +114,8 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   }
   const [isSending, setIsSending] = useState(false);
   const sending = useRef(false);
+  const running = useRef<Promise<unknown>>(Promise.resolve());
+  const stickerQueue = useRef<Promise<void>>(Promise.resolve());
   const { progress: uploadProgress, begin: beginUpload, end: endUpload, cancel: cancelUpload } =
     useUploadProgress();
 
@@ -137,7 +139,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dock = usePhonePicker(textareaRef, phoneComposer && canSend ? channelId : null);
   const panel = dock.picker?.panel;
-  const expressionsOpen = panel === "emoji" || panel === "gif";
+  const expressionsOpen = panel === "emoji" || panel === "gif" || panel === "sticker";
   const showKeyboard = expressionsOpen && !dock.closing && dock.picker?.mode !== "return";
   const attachmentsOpen = panel === "attachments" && !dock.closing && dock.picker?.mode !== "return";
   const pickerProps = dock.picker && {
@@ -256,7 +258,9 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     sending.current = true;
     setIsSending(true);
     try {
-      if (await send()) clearInput(content, alone);
+      const attempt = send();
+      running.current = attempt.catch(() => false);
+      if (await attempt) clearInput(content, alone);
     } finally {
       sending.current = false;
       setIsSending(false);
@@ -393,9 +397,14 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     await submitAlone(() => sendMessage(url, [], replyingTo?.id));
   }
 
-  async function handleStickerSelect(sticker: Sticker) {
-    if (!sendSticker || isSending) return;
-    await submitAlone(() => sendSticker(sticker, replyingTo?.id));
+  /** One after another, and after what is still being sent: a group sends one thing at a time, and no tap may be lost. */
+  function handleStickerSelect(sticker: Sticker) {
+    if (!sendSticker) return;
+    const reply = replyingTo?.id;
+    stickerQueue.current = stickerQueue.current.then(async () => {
+      while (sending.current) await running.current;
+      await submitAlone(() => sendSticker(sticker, reply));
+    }).catch((err) => console.error("[MessageInput] sticker send failed:", err));
   }
 
   if (!channelId) return null;
@@ -641,8 +650,6 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
               title={t("stickers")}
               aria-label={t("stickers")}
               aria-expanded={showStickerPicker}
-              // A group sends one thing at a time: a sticker picked during an upload would go nowhere.
-              disabled={isSending}
               onClick={() => {
                 setShowEmojiPicker(false);
                 setShowGifPicker(false);
@@ -655,7 +662,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
             </button>
             {showStickerPicker && (
               <StickerPicker
-                onSelect={(sticker) => void handleStickerSelect(sticker)}
+                onSelect={handleStickerSelect}
                 onManage={(packId) => { setShowStickerPicker(false); setStickerPacks({ packId }); }}
                 onClose={() => setShowStickerPicker(false)}
               />
@@ -732,6 +739,8 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
                   onSearch={dock.toggleSearch}
                   onEmoji={handleEmojiSelect}
                   onGif={handleGifSelect}
+                  onSticker={hasStickers ? handleStickerSelect : undefined}
+                  onManageStickers={(packId) => { dock.close(); setStickerPacks({ packId }); }}
                   onClose={dock.close}
                 />
               )}

@@ -5,8 +5,11 @@ import { lastKeyboardInset } from "../../utils/keyboardSize";
 import { chatLiftLayout } from "../../utils/chatLift";
 import { getCapacitorPlatform } from "../../utils/constants";
 
-type Panel = "emoji" | "attachments" | "gif";
+type Panel = "emoji" | "attachments" | "gif" | "sticker";
 type Picker = { panel: Panel; height?: number; animate: boolean; mode: "open" | "search" | "return" | "closing" };
+
+/** What opens over the drawer. A tap there is not one beside it. */
+const LAYERS = ".mobile-bottom-sheet, .mobile-bottom-sheet-backdrop, .modal-backdrop";
 
 function dismiss(p: Picker | null): Picker | null {
   return p?.mode === "open" ? { ...p, mode: "closing" } : null;
@@ -75,6 +78,7 @@ export function usePhonePicker(field: RefObject<HTMLTextAreaElement | null>, con
     if (!active || closing) return;
     function outside(e: MouseEvent) {
       if (e.target instanceof Node && sheet.current?.contains(e.target)) return;
+      if (e.target instanceof Element && e.target.closest(LAYERS)) return;
       if (e.target instanceof Node && !field.current?.closest(".phone-composer")?.contains(e.target)) setPicker(dismiss);
     }
     function escape(e: KeyboardEvent) {

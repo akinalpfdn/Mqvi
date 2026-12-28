@@ -1,9 +1,16 @@
 /** The cutting screen: what a hand or the keys do to the part that is kept. */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
+import type { CutterState, Subject, SubjectFailure } from "../../native/subjectCutter";
 import type { StickerLibrary } from "../../types";
+import { handleBack } from "../../utils/backStack";
+import chatStyles from "../chat/PhoneChat.css?raw";
+import stickerStyles from "./stickers.css?raw";
 import StickerCutter from "./StickerCutter";
+
+const system = vi.hoisted(() => ({ subjectCutterState: vi.fn<() => Promise<CutterState>>(), findSubject: vi.fn<() => Promise<Subject | SubjectFailure>>() }));
+vi.mock("../../native/subjectCutter", () => system);
 
 const limits = { max_edge: 512, min_edge: 16 } as StickerLibrary["limits"];
 const onCut = vi.fn();
@@ -12,12 +19,18 @@ const onCancel = vi.fn();
 const at = (x: number, y: number) => ({ clientX: 50 + x / 2, clientY: 30 + y / 2 });
 
 // jsdom has no PointerEvent; the screen only needs a mouse event that says it is the first pointer.
-class FakePointer extends MouseEvent { readonly isPrimary = true; readonly pointerId = 1; }
-const pointer = (type: string, el: Element, place = at(0, 0)) => fireEvent(el, new FakePointer(type, { bubbles: true, button: 0, ...place }));
+class FakePointer extends MouseEvent {
+  readonly pointerId: number;
+  readonly isPrimary: boolean;
+  constructor(type: string, init: MouseEventInit, id: number) { super(type, init); this.pointerId = id; this.isPrimary = id === 1; }
+}
+const pointer = (type: string, el: Element, place = at(0, 0), id = 1) =>
+  fireEvent(el, new FakePointer(type, { bubbles: true, button: 0, ...place }, id));
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
   vi.clearAllMocks();
+  system.subjectCutterState.mockResolvedValue("unsupported");
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(50, 30, 200, 100));
   render(<StickerCutter url="blob:x" size={{ width: 400, height: 200 }} limits={limits} onCancel={onCancel} onCut={onCut} />);
 });
@@ -115,4 +128,151 @@ it("should say so and not add a picture too thin for a sticker", () => {
   expect(screen.getByRole("status").textContent).toContain("too small or too thin");
   pick("1:1");
   expect(add().disabled).toBe(false);
+});
+
+it("should size and move the box with two fingers, and not jump when one of them lifts", () => {
+  pick("Rectangle");
+  pointer("pointerdown", stage(), at(150, 100));
+  pointer("pointerdown", stage(), at(250, 100), 2);
+  pointer("pointermove", stage(), at(175, 100));
+  pointer("pointermove", stage(), at(225, 100), 2);
+  pointer("pointerup", stage(), at(225, 100), 2);
+  pointer("pointermove", stage(), at(20, 20));
+  pointer("pointerup", stage(), at(20, 20));
+  const near = (value: number): number => expect.closeTo(value, 6);
+  expect(cut().box).toEqual({ x: near(110), y: near(55), width: near(180), height: near(90) });
+});
+
+it("should take a single finger for one, even if the lift of an earlier one never came", () => {
+  pick("Rectangle");
+  pointer("pointerdown", stage(), at(150, 100));
+  pointer("pointerdown", stage(), at(250, 100), 2);
+  pointer("pointerup", stage(), at(150, 100));
+  pointer("pointerdown", document.querySelector(".sticker-cut-box")!, at(100, 100));
+  pointer("pointermove", stage(), at(110, 105));
+  const near = (value: number): number => expect.closeTo(value, 6);
+  expect(cut().box).toEqual({ width: near(360), height: near(180), x: near(30), y: near(15) });
+});
+
+it("should drop a line when a second finger lands", () => {
+  pick("Freehand");
+  draw(loop);
+  pointer("pointerdown", stage(), at(10, 10));
+  pointer("pointermove", stage(), at(200, 10));
+  pointer("pointermove", stage(), at(200, 190));
+  pointer("pointerdown", stage(), at(300, 100), 2);
+  pointer("pointerup", stage(), at(200, 190));
+  pointer("pointerup", stage(), at(300, 100), 2);
+  expect(cut().points).toHaveLength(4);
+});
+
+describe("the automatic cut", () => {
+  const subject = { picture: Object.assign(new Image(), { src: "data:cut" }), box: { x: 50, y: 20, width: 100, height: 150 } };
+  const hint = () => screen.getByRole("status").textContent;
+  async function open(state: CutterState) {
+    cleanup();
+    system.subjectCutterState.mockResolvedValue(state);
+    render(<StickerCutter url="blob:x" size={{ width: 400, height: 200 }} limits={limits} onCancel={onCancel} onCut={onCut} />);
+    await act(async () => {});
+  }
+
+  it("should be offered only where the system has it", async () => {
+    await open("unsupported");
+    expect(screen.queryByRole("button", { name: "Automatic" })).toBeNull();
+    await open("ready");
+    expect(screen.getByRole("button", { name: "Automatic" })).toBeTruthy();
+    expect(system.findSubject).not.toHaveBeenCalled();
+  });
+
+  it("should be seen before it is added, and looked for once", async () => {
+    let answer!: (found: Subject) => void;
+    system.findSubject.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await open("ready");
+    pick("Automatic");
+    expect(add().disabled).toBe(true);
+    expect(hint()).toContain("Looking");
+    await act(async () => answer(subject));
+    expect(document.querySelector(".sticker-cut-subject")?.getAttribute("src")).toBe("data:cut");
+    expect(cut()).toEqual({ shape: "auto", ...subject });
+    pick("As it is");
+    pick("Automatic");
+    expect(system.findSubject).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[SubjectFailure, string]>([["none", "No clear subject"], ["failed", "could not be removed"], ["slow", "could not be removed"]])(
+    "should say why there is none (%s), leave the other shapes usable, and try again when asked", async (failure, text) => {
+      system.findSubject.mockResolvedValueOnce(failure).mockResolvedValueOnce(subject);
+      await open("ready");
+      await act(async () => { pick("Automatic"); });
+      expect(hint()).toContain(text);
+      expect(add().disabled).toBe(true);
+      pick("Circle");
+      expect(add().disabled).toBe(false);
+      pick("Automatic");
+      await act(async () => { pick("Try again"); });
+      expect(cut().shape).toBe("auto");
+    });
+
+  it("should go on by itself once the phone has the model", async () => {
+    vi.useFakeTimers();
+    try {
+      system.findSubject.mockResolvedValueOnce("downloading").mockResolvedValueOnce(subject);
+      await open("downloading");
+      await act(async () => { pick("Automatic"); });
+      expect(hint()).toContain("still getting this ready");
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(system.findSubject).toHaveBeenCalledTimes(1);
+      system.subjectCutterState.mockResolvedValue("ready");
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(cut().shape).toBe("auto");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("in a narrow window", () => {
+  const trigger = () => screen.getByRole("button", { name: /^How to cut/ });
+  beforeEach(() => {
+    cleanup();
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("520px"), addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    render(<StickerCutter url="blob:x" size={{ width: 400, height: 200 }} limits={limits} onCancel={onCancel} onCut={onCut} />);
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("should name the chosen shape and list every other in a menu", () => {
+    expect(trigger()).toHaveTextContent("As it is");
+    fireEvent.click(trigger());
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["As it is", "1:1", "Rectangle", "Circle", "Ellipse", "Freehand"]);
+    fireEvent.click(screen.getByRole("option", { name: "Circle" }));
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(trigger()).toHaveTextContent("Circle");
+    expect(cut().shape).toBe("circle");
+  });
+
+  it("should close alone on Escape, Back or a press beside it, and keep the shape", () => {
+    const heard = vi.fn();
+    document.addEventListener("keydown", heard);
+    const ways = [() => fireEvent.keyDown(document.activeElement!, { key: "Escape" }), () => { handleBack(); },
+      () => pointer("pointerdown", stage())];
+    for (const close of ways) {
+      fireEvent.click(trigger());
+      expect(screen.getByRole("listbox")).toBeTruthy();
+      act(() => { close(); });
+      expect(screen.queryByRole("listbox")).toBeNull();
+    }
+    document.removeEventListener("keydown", heard);
+    expect(heard).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(cut()).toEqual({ shape: "whole" });
+  });
+});
+
+it("should leave no bubble around a sticker, the user's own included, whichever stylesheet comes last", () => {
+  // Classes and attributes of a selector, which decide between two rules that both apply.
+  const weight = (selector: string) => (selector.match(/\.[\w-]+|\[[^\]]+\]/g) ?? []).length;
+  const without = /^(.*\.bubble-sticker) \{ background: none;/m.exec(stickerStyles)![1];
+  const coloured = Array.from(chatStyles.matchAll(/^\s*(\.chat-bubbles[^{,]*\.msg-body)(?:,[^{]*)? \{[^}]*(?:background|--bubble-surface):/gm), ([, selector]) => selector);
+  expect(coloured).toContain('.chat-bubbles [data-side="out"] .msg-body');
+  for (const selector of coloured) expect(weight(without)).toBeGreaterThan(weight(selector));
 });

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { cutBounds, cutPath, evenBox, firstBox, isLargeEnough, moveBox, resizeBox, type Box, type Handle } from "./stickerCut";
+import { describe, expect, it, vi } from "vitest";
+import { cutBounds, cutPath, drawCut, evenBox, firstBox, isLargeEnough, moveBox, pinchBox, resizeBox, type Box, type Handle } from "./stickerCut";
 
 const size = { width: 400, height: 200 };
 const box: Box = { x: 100, y: 50, width: 100, height: 100 };
@@ -45,6 +45,25 @@ describe("the box", () => {
   });
 });
 
+describe("two fingers", () => {
+  it("should size the box around its middle and move it with them", () => {
+    expect(pinchBox(box, 1.5, { x: 10, y: 5 }, size, false, 10)).toEqual({ x: 85, y: 30, width: 150, height: 150 });
+  });
+
+  it("should stay in the picture and above the least size however they move", () => {
+    for (const even of [true, false]) {
+      for (const factor of [0.001, 0.5, 1, 3, 50]) {
+        for (const by of [{ x: 0, y: 0 }, { x: 999, y: -999 }, { x: -999, y: 999 }]) {
+          const pinched = pinchBox(box, factor, by, size, even, 10);
+          expect(inside(pinched)).toBe(true);
+          expect(Math.min(pinched.width, pinched.height)).toBeGreaterThanOrEqual(10);
+          if (even) expect(pinched.width).toBe(pinched.height);
+        }
+      }
+    }
+  });
+});
+
 describe("a cut", () => {
   const drawn = { shape: "freehand" as const, points: [{ x: 10, y: 20 }, { x: 110, y: 40 }, { x: 60, y: 90 }] };
 
@@ -66,5 +85,18 @@ describe("a cut", () => {
     expect(isLargeEnough({ shape: "rectangle", box: { ...box, height: 15 } }, size, limits)).toBe(false);
     expect(isLargeEnough({ shape: "whole" }, wide, limits)).toBe(false);
     expect(isLargeEnough({ shape: "freehand", points: [] }, size, limits)).toBe(false);
+  });
+
+  it("should draw the system's picture in place of the original for an automatic cut, over the subject only", () => {
+    const calls: unknown[][] = [];
+    const record = (name: string) => (...args: unknown[]) => { calls.push([name, ...args]); };
+    const ctx = { canvas: { width: 50, height: 25 }, save: vi.fn(), restore: vi.fn(), clip: record("clip"),
+      scale: record("scale"), translate: record("translate"), drawImage: record("draw") } as unknown as CanvasRenderingContext2D;
+    const original = new Image();
+    const picture = new Image();
+    drawCut(ctx, original, { shape: "auto", picture, box: { x: 100, y: 50, width: 100, height: 50 } }, size);
+    expect(calls.map(([name]) => name)).toEqual(["scale", "translate", "draw"]);
+    expect(calls[1]).toEqual(["translate", -100, -50]);
+    expect(calls[2][1]).toBe(picture);
   });
 });

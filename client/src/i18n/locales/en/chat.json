@@ -106,7 +106,7 @@
   "encryptionNotAvailable": "This conversation isn't encrypted any more — reload and try again",
   "emoji": "Emoji",
   "emojiSearch": "Search emoji",
-  "expressionTabs": "Emoji and GIFs",
+  "expressionTabs": "Emoji, GIFs and stickers",
   "showKeyboard": "Show keyboard",
   "welcomeDM": "Welcome to your conversation with {{user}}!",
   "dmStart": "This is the beginning of your direct message history with {{user}}.",
@@ -223,5 +223,13 @@
   "stickerCutThin": "This part is too small or too thin for a sticker.",
   "stickerCutUndo": "Undo",
   "stickerCutPreview": "How the sticker will look",
-  "stickerCutAdd": "Add"
+  "stickerCutAdd": "Add",
+  "stickerAddHintPhone": "Tap a sticker to move or delete it. Hold and drag to change the order.",
+  "stickerCutAuto": "Automatic",
+  "stickerCutAutoWorking": "Looking for the subject…",
+  "stickerCutAutoHint": "The background was removed. If the cut is not right, pick another shape.",
+  "stickerCutAutoNone": "No clear subject was found. Pick another shape.",
+  "stickerCutAutoDownloading": "Your phone is still getting this ready. It goes on by itself, or pick another shape.",
+  "stickerCutAutoFailed": "The background could not be removed.",
+  "stickerCutAutoRetry": "Try again"
 }

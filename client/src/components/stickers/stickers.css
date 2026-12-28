@@ -17,7 +17,8 @@
 }
 button.msg-sticker { cursor: pointer; }
 .msg-sticker:focus-visible, .sticker-cell:focus-visible, .sticker-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-.chat-bubbles .msg-body.bubble-sticker { background: none; padding-inline: 0; }
+/* With [data-side], or the colour of an own bubble weighs the same and wins where its file comes later. */
+.chat-bubbles [data-side] .msg-body.bubble-sticker { background: none; padding-inline: 0; }
 .chat-bubbles [data-side] .msg-body.bubble-sticker::after { content: none; }
 .bubble-sticker .bubble-stamp {
   float: none;
@@ -135,6 +136,43 @@ button.msg-sticker { cursor: pointer; }
 .sticker-cut-shapes > button:hover { background: var(--bg-h); color: var(--t0); }
 .sticker-cut-shapes > button[aria-pressed="true"] { background: var(--primary-m); color: var(--t0); }
 .sticker-cut-shapes svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.sticker-shape-menu { position: relative; flex: 1; min-width: 0; }
+.sticker-shape-trigger, .sticker-shape-list > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--mobile-touch-target, 44px);
+  padding: 0 12px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: var(--t0);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.sticker-shape-trigger { border: 1px solid var(--input-border); background: var(--input-bg); }
+.sticker-shape-trigger > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sticker-shape-menu svg { flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.sticker-shape-caret { color: var(--t2); }
+/* Over the picture, which has the room. Inside a frosted card, so the denser surface. */
+.sticker-shape-list {
+  position: absolute;
+  inset: auto 0 calc(100% + 6px);
+  z-index: 1;
+  max-height: min(56dvh, 340px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  background: var(--picker-bg);
+  box-shadow: var(--panel-shadow), var(--panel-inset);
+}
+.sticker-shape-list > button:is(:hover, :focus-visible) { background: var(--bg-h); outline: none; }
+.sticker-shape-list > button[aria-selected="true"] { background: var(--primary-m); }
 /* Squares behind the result show where it is transparent. */
 .sticker-cut-preview { flex: none; width: 112px; height: 112px; overflow: hidden; border-radius: 10px; background: repeating-conic-gradient(var(--b2) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .sticker-cut-preview > canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -142,4 +180,36 @@ button.msg-sticker { cursor: pointer; }
 
 @media (prefers-reduced-motion: no-preference) {
   .sticker-cut-shapes > button { transition: background .15s, color .15s; }
+  .sticker-shape-list { animation: vpIn .12s ease-out; transform-origin: bottom; }
+  .sticker-shape-caret { transition: rotate .15s ease-out; }
+  [aria-expanded="true"] > .sticker-shape-caret { rotate: 180deg; }
 }
+
+/* ─── Phones ─── */
+.sticker-sheet { padding: 4px 16px 16px; -webkit-touch-callout: none; user-select: none; }
+.sticker-sheet-title { margin-bottom: 12px; color: var(--t0); font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.sticker-sheet .sticker-card-picture { margin: 0 auto 12px; }
+/* The packs scroll by themselves; the drawer's own swipe between emoji, GIFs and stickers starts on the grid. */
+.sticker-tab-row { touch-action: pan-x; overscroll-behavior-x: contain; }
+.phone-gif-picker .sticker-tabs { padding-block: 2px; }
+.phone-gif-picker .sticker-tab, .sticker-sheet .sticker-tab { width: var(--mobile-touch-target); height: var(--mobile-touch-target); }
+.phone-gif-picker .sticker-picker-body { flex: 1; }
+.phone-gif-picker .sticker-cell { -webkit-touch-callout: none; user-select: none; }
+.phone-gif-picker .sticker-pack-edit, .sticker-sheet :is(.settings-btn, .sticker-card-pack) { min-height: var(--mobile-touch-target); }
+.sticker-sheet .sticker-hint { font-size: 14px; }
+.sticker-cut-stage[data-shape="auto"] > img:first-child { opacity: .25; }
+.sticker-cut-busy { position: absolute; inset: 0; display: grid; place-items: center; }
+@media (pointer: coarse) {
+  .sticker-cut-box > span { width: var(--mobile-touch-target); height: var(--mobile-touch-target); }
+  .sticker-cut-box > span::after { width: 14px; height: 14px; }
+  .sticker-cut-shapes > button { min-height: var(--mobile-touch-target); }
+}
+/* Too narrow for the shapes beside the result: they go in a menu (NARROW in StickerCutter.tsx). */
+@media (max-width: 520px), (max-height: 560px) {
+  .sticker-cutter { padding: 16px; }
+  .sticker-cutter > .modal-body { margin: 0 -16px -16px; padding: 0 16px 16px; }
+  .sticker-cut-area { padding: 14px; }
+  .sticker-cut-choices { gap: 10px; }
+  .sticker-cut-preview { width: 72px; height: 72px; }
+}
+@media (max-height: 560px) { .sticker-cut-stage { --cut-height: 46dvh; } }

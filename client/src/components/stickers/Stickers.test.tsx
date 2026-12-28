@@ -13,6 +13,7 @@ import { previewOf } from "../../stores/shared/dmPreview";
 import { useStickerStore } from "../../stores/stickerStore";
 import { useToastStore } from "../../stores/toastStore";
 import { useUIStore } from "../../stores/uiStore";
+import { handleBack } from "../../utils/backStack";
 import type { DMMessage, MessageSticker, Sticker, StickerLibrary, User } from "../../types";
 import MessageInput from "../chat/MessageInput";
 import MessageList from "../chat/MessageList";
@@ -27,6 +28,8 @@ const api = vi.hoisted(() => ({
 vi.mock("../../api/stickers", () => api);
 const pictures = vi.hoisted(() => ({ readPicture: vi.fn(), encodeSticker: vi.fn() }));
 vi.mock("../../utils/stickerImage", () => pictures);
+vi.mock("../shared/EmojiPicker", () => ({ default: () => null }));
+vi.mock("../../api/gif", () => ({ trendingGifs: async () => ({ success: true, data: { results: [] } }), searchGifs: vi.fn() }));
 vi.mock("../../hooks/useUserBadges", () => ({ useUserBadges: () => [] }));
 
 const me = { id: "me", username: "Ada" } as User;
@@ -110,6 +113,7 @@ describe("the picker", () => {
     const cell = screen.getByRole("button", { name: "Sticker 1" });
     fireEvent.click(cell);
     fireEvent.click(cell);
+    await act(async () => {});
     expect(sendSticker.mock.calls).toEqual([[sticker("b"), "parent"]]);
     expect(screen.queryByRole("tablist")).toBeNull();
     await act(async () => answer(true));
@@ -133,17 +137,24 @@ describe("the picker", () => {
     }
   });
 
-  it("should wait while a group is still sending files, rather than take a sticker and drop it", async () => {
-    let sent!: (ok: boolean) => void;
-    sendMessage.mockReturnValue(new Promise((resolve) => { sent = resolve; }));
+  it("should send a sticker picked during a group's upload once that is done, and each of two quick ones", async () => {
+    const answers: ((sent: boolean) => void)[] = [];
+    const pending = () => new Promise<boolean>((resolve) => { answers.push(resolve); });
+    sendMessage.mockImplementation(pending);
+    sendSticker.mockImplementation(pending);
     render(chat({ mode: "group", sendsInBackground: false }));
     const field = screen.getByRole("textbox");
     fireEvent.change(field, { target: { value: "hi" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Stickers" });
-    expect(button.disabled).toBe(true);
-    await act(async () => sent(true));
-    expect(button.disabled).toBe(false);
+    for (const name of ["Recently used", "Cats"]) {
+      openPicker();
+      fireEvent.click(screen.getByRole("tab", { name }));
+      fireEvent.click(screen.getByRole("button", { name: "Sticker 1" }));
+    }
+    await act(async () => {});
+    expect(sendSticker).not.toHaveBeenCalled();
+    for (let i = 0; i < 3; i++) await act(async () => answers[i](true));
+    expect(sendSticker.mock.calls.map(([sent]) => sent.id)).toEqual(["b", "a"]);
   });
 
   it("should not be offered by an older server or where the conversation takes no stickers", () => {
@@ -409,5 +420,128 @@ describe("the pack editor", () => {
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("on a phone", () => {
+  const drawer = () => document.querySelector<HTMLElement>(".phone-picker-drawer");
+  const cell = (n = 1) => within(drawer()!).getByRole("button", { name: `Sticker ${n}` });
+  const openDrawer = () => {
+    fireEvent.click(screen.getByTitle("Emoji"));
+    fireEvent.click(screen.getByRole("tab", { name: "Sticker" }));
+  };
+  function hold(el: Element) {
+    vi.useFakeTimers();
+    fireEvent.touchStart(el, { touches: [{ clientX: 50, clientY: 50 }] });
+    act(() => { vi.advanceTimersByTime(500); });
+    vi.useRealTimers();
+    return fireEvent.touchEnd(el, { touches: [], cancelable: true });
+  }
+  beforeEach(() => {
+    calm = true;
+    useUIStore.setState({ singleConversation: true });
+  });
+
+  it("should have stickers as a third tab of the drawer, without a search, only where they can be sent", () => {
+    const { rerender } = render(chat());
+    openDrawer();
+    expect(within(drawer()!).queryByRole("button", { name: "Search emoji" })).toBeNull();
+    expect(shown()).toEqual(["/f/b"]);
+    rerender(chat({ sendSticker: undefined }));
+    expect(screen.queryByRole("tab", { name: "Sticker" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Emoji", selected: true })).toBeTruthy();
+  });
+
+  it("should send every tap and stay open", async () => {
+    render(chat());
+    openDrawer();
+    fireEvent.click(screen.getByRole("tab", { name: "Cats" }));
+    fireEvent.click(cell(1));
+    fireEvent.click(cell(2));
+    fireEvent.click(cell(2));
+    await act(async () => {});
+    expect(sendSticker.mock.calls.map(([sent]) => sent.id)).toEqual(["a", "b", "b"]);
+    expect(drawer()).not.toBeNull();
+  });
+
+  it("should turn the page on a swipe over the grid, but not on one over the packs", () => {
+    render(chat());
+    openDrawer();
+    const swipe = (el: Element) => {
+      fireEvent.touchStart(el, { touches: [{ clientX: 80, clientY: 120 }] });
+      const to = { clientX: 200, clientY: 120 };
+      fireEvent.touchMove(el, { touches: [to] });
+      fireEvent.touchEnd(el, { touches: [], changedTouches: [to] });
+    };
+    swipe(document.querySelector(".sticker-tab-row")!);
+    expect(screen.getByRole("tab", { name: "Sticker", selected: true })).toBeTruthy();
+    swipe(document.querySelector(".sticker-grid")!);
+    expect(screen.getByRole("tab", { name: "GIF", selected: true })).toBeTruthy();
+  });
+
+  it("should show a held sticker large to move or delete, send nothing, and keep the drawer under it", async () => {
+    api.moveSticker.mockResolvedValue(ok());
+    render(chat());
+    openDrawer();
+    expect(hold(cell())).toBe(false);
+    const sheet = within(screen.getByRole("dialog", { name: "Cats" }));
+    const move = sheet.getByRole("button", { name: "Move to Dogs" });
+    fireEvent.click(move);
+    await act(async () => {});
+    expect(api.moveSticker).toHaveBeenCalledWith("p1", "b", "p2");
+    expect(sendSticker).not.toHaveBeenCalled();
+    expect(drawer()).not.toBeNull();
+  });
+
+  it("should delete a held sticker only after the question, and leave one step at a time on Back", async () => {
+    api.removeSticker.mockResolvedValue(ok());
+    render(chat());
+    openDrawer();
+    hold(cell());
+    act(() => { handleBack(); });
+    expect(screen.queryByRole("dialog", { name: "Cats" })).toBeNull();
+    expect(drawer()).not.toBeNull();
+    hold(cell());
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Cats" })).getByRole("button", { name: "Delete" }));
+    expect(api.removeSticker).not.toHaveBeenCalled();
+    const question = document.querySelector<HTMLElement>(".modal-backdrop-confirm")!;
+    await act(async () => { fireEvent.click(within(question).getByRole("button", { name: "Delete" })); });
+    expect(api.removeSticker).toHaveBeenCalledWith("p1", "b");
+    act(() => { handleBack(); });
+    expect(drawer()).toBeNull();
+  });
+
+  it("should open the packs as a sheet in place of the drawer, and ask where a picture comes from", async () => {
+    render(chat());
+    openDrawer();
+    fireEvent.click(screen.getByRole("tab", { name: "Cats" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Edit" })); });
+    expect(drawer()).toBeNull();
+    const sheet = screen.getByRole("dialog", { name: "Sticker packs" });
+    expect(sheet.closest(".mobile-bottom-sheet.open")).toBeTruthy();
+    const opened: (string | null)[] = [];
+    const click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function (this: HTMLInputElement) {
+      opened.push(this.getAttribute("capture"));
+    });
+    for (const source of ["Gallery", "Camera"]) {
+      fireEvent.click(within(sheet).getByRole("button", { name: "Add pictures" }));
+      fireEvent.click(screen.getByRole("button", { name: source }));
+    }
+    click.mockRestore();
+    expect(opened).toEqual([null, "environment"]);
+  });
+
+  it("should save a received sticker from its long press as well as from a tap", async () => {
+    const received = message("m1", { sticker: sticker("x") });
+    render(chat({ messages: [received] }));
+    fireEvent.click(document.querySelector("button.msg-sticker")!);
+    expect(screen.getByRole("dialog", { name: "Sticker" }).closest(".mobile-bottom-sheet.open")).toBeTruthy();
+    act(() => { handleBack(); });
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width: 768px"), addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    cleanup();
+    render(chat({ messages: [received] }));
+    hold(document.querySelector("#msg-m1 .msg")!);
+    fireEvent.click(screen.getByRole("button", { name: "Save to my stickers" }));
+    expect(screen.getByRole("dialog", { name: "Sticker" })).toBeTruthy();
   });
 });

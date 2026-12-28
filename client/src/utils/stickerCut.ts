@@ -8,12 +8,24 @@ export type Box = Point & Size;
 
 /** Shapes drawn from a box; the first two keep its sides equal. */
 export type BoxShape = "square" | "circle" | "rectangle" | "ellipse";
-export type Cut = { shape: "whole" } | { shape: BoxShape; box: Box } | { shape: "freehand"; points: Point[] };
+export type Cut = { shape: "whole" } | { shape: BoxShape; box: Box } | { shape: "freehand"; points: Point[] }
+  /** `picture` is the whole picture with only the subject left in it, and `box` where the subject is. */
+  | { shape: "auto"; picture: CanvasImageSource; box: Box };
 
 /** The sides of the box a handle pulls: "n", "se"... */
 export type Handle = "n" | "e" | "s" | "w" | "ne" | "se" | "sw" | "nw";
 
 export const isEven = (shape: BoxShape) => shape === "square" || shape === "circle";
+
+/** Makes the box larger or smaller around its middle, which moves with the fingers that do it. */
+export function pinchBox(box: Box, factor: number, by: Point, size: Size, even: boolean, least: number): Box {
+  const fit = (side: number, most: number) => clamp(side * factor, least, most);
+  const most = even ? Math.min(size.width, size.height) : 0;
+  const width = fit(box.width, most || size.width);
+  const height = even ? width : fit(box.height, size.height);
+  const grown = { x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height };
+  return moveBox(grown, by, size);
+}
 
 /** Within the limits; the lower one wins when they cross. */
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
@@ -76,8 +88,9 @@ export function isLargeEnough(cut: Cut, size: Size, limits: { max_edge: number; 
   return Math.min(scaled.width, scaled.height) >= limits.min_edge;
 }
 
-/** The outline as an SVG path, which the screen and the canvas both draw. */
+/** The outline as an SVG path, which the screen and the canvas both draw. The automatic cut has none. */
 export function cutPath(cut: Cut, size: Size): string {
+  if (cut.shape === "auto") return "";
   const { x, y, width, height } = cutBounds(cut, size);
   if (cut.shape === "circle" || cut.shape === "ellipse") {
     const rx = width / 2;
@@ -102,7 +115,7 @@ export function drawCut(ctx: CanvasRenderingContext2D, source: CanvasImageSource
   ctx.imageSmoothingQuality = "high";
   ctx.scale(width / bounds.width, height / bounds.height);
   ctx.translate(-bounds.x, -bounds.y);
-  if (cut.shape !== "whole") ctx.clip(new Path2D(cutPath(cut, size)));
-  ctx.drawImage(source, 0, 0, size.width, size.height);
+  if (cut.shape !== "whole" && cut.shape !== "auto") ctx.clip(new Path2D(cutPath(cut, size)));
+  ctx.drawImage(cut.shape === "auto" ? cut.picture : source, 0, 0, size.width, size.height);
   ctx.restore();
 }

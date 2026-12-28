@@ -6,10 +6,10 @@ import type { StickerSource } from "../../api/stickers";
 import { findSticker, useStickerStore } from "../../stores/stickerStore";
 import type { MessageSticker } from "../../types";
 import LoadingIndicator from "../shared/LoadingIndicator";
-import Modal from "../shared/Modal";
 import PackNameForm from "./PackNameForm";
 import { PackIcon } from "./StickerPicker";
 import StickerPicture from "./StickerPicture";
+import StickerSheet from "./StickerSheet";
 import "./stickers.css";
 
 type StickerCardProps = {
@@ -21,12 +21,12 @@ type StickerCardProps = {
 function StickerCard({ sticker, source, onClose }: StickerCardProps) {
   const { t } = useTranslation("chat");
   return (
-    <Modal isOpen onClose={onClose} title={t("sticker")}>
+    <StickerSheet onClose={onClose} title={t("sticker")}>
       <div className="sticker-card">
         <div className="sticker-card-picture"><StickerPicture sticker={sticker} label={t("sticker")} /></div>
         <SaveSticker sticker={sticker} source={source} />
       </div>
-    </Modal>
+    </StickerSheet>
   );
 }
 

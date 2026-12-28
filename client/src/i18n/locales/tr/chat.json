@@ -106,7 +106,7 @@
   "encryptionNotAvailable": "Bu sohbet artık şifreli değil — sayfayı yenileyip tekrar deneyin",
   "emoji": "Emoji",
   "emojiSearch": "Emoji ara",
-  "expressionTabs": "Emoji ve GIF",
+  "expressionTabs": "Emoji, GIF ve sticker",
   "showKeyboard": "Klavyeyi aç",
   "welcomeDM": "{{user}} ile konuşmanıza hoş geldiniz!",
   "dmStart": "{{user}} ile direkt mesaj geçmişinizin başlangıcı.",
@@ -223,5 +223,13 @@
   "stickerCutThin": "Bu kısım sticker için çok küçük ya da çok ince.",
   "stickerCutUndo": "Geri al",
   "stickerCutPreview": "Stickerın görünümü",
-  "stickerCutAdd": "Ekle"
+  "stickerCutAdd": "Ekle",
+  "stickerAddHintPhone": "Taşımak ya da silmek için stickera dokun. Sırayı değiştirmek için basılı tutup sürükle.",
+  "stickerCutAuto": "Otomatik",
+  "stickerCutAutoWorking": "Resimdeki nesne aranıyor…",
+  "stickerCutAutoHint": "Arka plan silindi. Kesim iyi değilse başka bir şekil seç.",
+  "stickerCutAutoNone": "Belirgin bir nesne bulunamadı. Başka bir şekil seç.",
+  "stickerCutAutoDownloading": "Telefonun bunu hâlâ hazırlıyor. Hazır olunca kendisi devam eder, istersen başka bir şekil seç.",
+  "stickerCutAutoFailed": "Arka plan silinemedi.",
+  "stickerCutAutoRetry": "Tekrar dene"
 }

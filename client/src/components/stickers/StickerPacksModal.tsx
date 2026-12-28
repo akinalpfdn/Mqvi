@@ -7,15 +7,17 @@ import { useContextMenu, type ContextMenuItem } from "../../hooks/useContextMenu
 import { useFileDrop } from "../../hooks/useFileDrop";
 import { useConfirmStore } from "../../stores/confirmStore";
 import { useStickerStore } from "../../stores/stickerStore";
+import { useUIStore } from "../../stores/uiStore";
 import type { Sticker, StickerLibrary, StickerPack } from "../../types";
 import ContextMenu from "../shared/ContextMenu";
 import LoadingIndicator from "../shared/LoadingIndicator";
-import Modal from "../shared/Modal";
+import PhoneActionSheet from "../shared/PhoneActionSheet";
 import PackNameForm, { MAX_PACK_NAME } from "./PackNameForm";
 import { Sortable, SortableItem } from "./Sortable";
 import { PackIcon } from "./StickerPicker";
 import StickerCutter from "./StickerCutter";
 import StickerPicture from "./StickerPicture";
+import StickerSheet from "./StickerSheet";
 import { useAddStickers } from "./useAddStickers";
 import "./stickers.css";
 
@@ -33,6 +35,7 @@ function StickerPacksModal({ packId, onClose }: StickerPacksModalProps) {
   const [selected, setSelected] = useState(packId);
   const { add, adding, cutting, addCut, stopCutting } = useAddStickers(library?.limits);
   const { menuState, openMenu, closeMenu } = useContextMenu();
+  const isPhone = useUIStore((s) => s.singleConversation);
   useEffect(() => load(), [load]);
 
   const pack = library?.packs.find((p) => p.id === selected);
@@ -66,7 +69,7 @@ function StickerPacksModal({ packId, onClose }: StickerPacksModalProps) {
   return (
     <div className="sticker-drop-area" onDragEnter={keepDrag(dragHandlers.onDragEnter)} onDragOver={keepDrag(dragHandlers.onDragOver)}
       onDragLeave={keepDrag(dragHandlers.onDragLeave)} onDrop={keepDrag(dragHandlers.onDrop)}>
-    <Modal isOpen onClose={handleClose} title={t("stickerPacks")}>
+    <StickerSheet onClose={handleClose} title={t("stickerPacks")}>
       <div className="sticker-editor" data-drop={(pack && isDragging) || undefined}>
         {!library ? <LoadingIndicator /> : <>
           <div className="sticker-tabs">
@@ -93,8 +96,10 @@ function StickerPacksModal({ packId, onClose }: StickerPacksModalProps) {
             : <PackNameForm autoFocus onCreated={(created) => setSelected(created.id)} />}
         </>}
       </div>
-      <ContextMenu state={menuState} onClose={closeMenu} />
-    </Modal>
+    </StickerSheet>
+      {isPhone && menuState.isOpen
+        ? <PhoneActionSheet title={t("sticker")} items={menuState.items} onClose={closeMenu} />
+        : <ContextMenu state={menuState} onClose={closeMenu} />}
       {cutting && library && (
         <StickerCutter key={cutting.url} url={cutting.url} size={cutting.picture} limits={library.limits}
           onCancel={stopCutting} onCut={(cut) => void addCut(cut)} />
@@ -115,6 +120,8 @@ function PackEditor({ pack, library, adding, onAdd, openMenu }: {
   const { renamePack, deletePack, orderStickers, moveSticker, removeSticker } = useStickerStore.getState();
   const [name, setName] = useState(pack.name);
   const input = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
+  const isPhone = useUIStore((s) => s.singleConversation);
   const ids = pack.stickers.map((s) => s.id);
   const max = library.limits.max_per_pack;
 
@@ -134,6 +141,12 @@ function PackEditor({ pack, library, adding, onAdd, openMenu }: {
     if (await confirm({ message: t("stickerDeleteConfirm"), confirmLabel: t("common:delete"), danger: true })) {
       await removeSticker(pack.id, sticker.id);
     }
+  }
+
+  function handlePicked(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    onAdd(files);
   }
 
   function moveBy(sticker: Sticker, step: number) {
@@ -161,10 +174,16 @@ function PackEditor({ pack, library, adding, onAdd, openMenu }: {
       <input className="settings-input sticker-rename" value={name} maxLength={MAX_PACK_NAME} aria-label={t("stickerPackName")}
         onChange={(e) => setName(e.target.value)} onBlur={() => void saveName()}
         onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
-      <p className="sticker-hint">{t("stickerAddHint")}</p>
+      <p className="sticker-hint">{t(isPhone ? "stickerAddHintPhone" : "stickerAddHint")}</p>
       <div className="sticker-grid">
         <button type="button" className="sticker-cell sticker-add" aria-label={t("stickerAddPictures")} title={t("stickerAddPictures")}
-          disabled={ids.length + adding >= max} onClick={() => input.current?.click()}>
+          disabled={ids.length + adding >= max} onClick={(e) => {
+            if (!isPhone) return input.current?.click();
+            openMenu(e, [
+              { label: t("attachGallery"), onClick: () => input.current?.click() },
+              { label: t("attachCamera"), onClick: () => camera.current?.click() },
+            ]);
+          }}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
         </button>
         <Sortable ids={ids} onOrder={(next) => void orderStickers(pack.id, next)}>
@@ -179,12 +198,8 @@ function PackEditor({ pack, library, adding, onAdd, openMenu }: {
         </Sortable>
         {Array.from({ length: adding }, (_, i) => <span key={i} className="sticker-cell"><LoadingIndicator decorative={i > 0} /></span>)}
       </div>
-      <input ref={input} type="file" accept="image/*" multiple hidden aria-label={t("stickerAddPictures")}
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = "";
-          onAdd(files);
-        }} />
+      <input ref={input} type="file" accept="image/*" multiple hidden aria-label={t("stickerAddPictures")} onChange={handlePicked} />
+      <input ref={camera} type="file" accept="image/*" capture="environment" hidden aria-label={t("attachCamera")} onChange={handlePicked} />
       <div className="sticker-editor-footer">
         <span>{t("stickerCount", { count: ids.length, max })}</span>
         <button type="button" className="settings-btn settings-btn-danger" onClick={() => void handleDeletePack()}>{t("stickerDeletePack")}</button>

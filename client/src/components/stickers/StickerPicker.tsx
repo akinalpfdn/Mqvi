@@ -1,35 +1,40 @@
 /** StickerPicker — the user's stickers under tabs: the ones used last, then each pack. */
 
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useLongPress } from "../../hooks/useLongPress";
 import { findSticker, useStickerStore } from "../../stores/stickerStore";
 import type { Sticker, StickerPack } from "../../types";
 import LoadingIndicator from "../shared/LoadingIndicator";
 import PickerFrame from "../shared/PickerFrame";
+import HeldSticker from "./HeldSticker";
 import StickerPicture from "./StickerPicture";
 import "./stickers.css";
 
 const RECENT = "recent";
 
 type StickerPickerProps = {
+  /** In the phone's composer drawer: it stays open after a send, and a long press offers more. */
+  docked?: boolean;
   onSelect: (sticker: Sticker) => void;
   /** Opens the pack editor: on a pack, or on a new one. */
   onManage: (packId: string | null) => void;
   onClose: () => void;
 };
 
-function StickerPicker({ onSelect, onManage, onClose }: StickerPickerProps) {
+function StickerPicker({ docked = false, onSelect, onManage, onClose }: StickerPickerProps) {
   const { t } = useTranslation("chat");
   const id = useId();
   const library = useStickerStore((s) => s.library);
   const loadFailed = useStickerStore((s) => s.loadFailed);
   const load = useStickerStore((s) => s.load);
   const [picked, setPicked] = useState<string | null>(null);
+  const [held, setHeld] = useState<Sticker | null>(null);
   useEffect(() => load(), [load]);
 
   if (!library) {
     return (
-      <PickerFrame onClose={onClose}>
+      <PickerFrame docked={docked} onClose={onClose}>
         <div className="gif-picker-body sticker-picker-body">
           <div className="gif-picker-empty">
             {loadFailed
@@ -58,7 +63,7 @@ function StickerPicker({ onSelect, onManage, onClose }: StickerPickerProps) {
   }
 
   return (
-    <PickerFrame onClose={onClose}>
+    <PickerFrame docked={docked} onClose={onClose}>
       <div className="sticker-tabs">
         <div className="sticker-tab-row" role="tablist" aria-label={t("stickers")}>
           {tabs.map((name, index) => {
@@ -102,7 +107,8 @@ function StickerPicker({ onSelect, onManage, onClose }: StickerPickerProps) {
             <button type="button" className="sticker-pack-edit" onClick={() => onManage(pack.id)}>{t("stickerEditPack")}</button>
           </div>
         )}
-        <Stickers stickers={pack ? pack.stickers : recent} onSelect={(sticker) => { onSelect(sticker); onClose(); }}
+        <Stickers stickers={pack ? pack.stickers : recent} onHold={docked ? setHeld : undefined}
+          onSelect={(sticker) => { onSelect(sticker); if (!docked) onClose(); }}
           empty={pack ? (
             <button type="button" className="settings-btn" onClick={() => onManage(pack.id)}>{t("stickerAddPictures")}</button>
           ) : packs.length > 0 ? <p>{t("stickersRecentEmpty")}</p> : <>
@@ -110,24 +116,33 @@ function StickerPicker({ onSelect, onManage, onClose }: StickerPickerProps) {
             <button type="button" className="settings-btn" onClick={() => onManage(null)}>{t("stickerNewPack")}</button>
           </>} />
       </div>
+      {held && <HeldSticker sticker={held} packId={pack?.id} onClose={() => setHeld(null)} />}
     </PickerFrame>
   );
 }
 
-function Stickers({ stickers, onSelect, empty }: {
-  stickers: Sticker[]; onSelect: (sticker: Sticker) => void; empty: React.ReactNode;
+function Stickers({ stickers, onSelect, onHold, empty }: {
+  stickers: Sticker[]; onSelect: (sticker: Sticker) => void; onHold?: (sticker: Sticker) => void; empty: React.ReactNode;
 }) {
   const { t } = useTranslation("chat");
   if (stickers.length === 0) return <div className="gif-picker-empty sticker-empty">{empty}</div>;
   return (
     <div className="sticker-grid">
       {stickers.map((sticker, index) => (
-        <button type="button" key={sticker.id} className="sticker-cell"
-          aria-label={t("stickerNumber", { number: index + 1 })} onClick={() => onSelect(sticker)}>
-          <StickerPicture sticker={sticker} label="" />
-        </button>
+        <StickerCell key={sticker.id} sticker={sticker} label={t("stickerNumber", { number: index + 1 })} onSelect={onSelect} onHold={onHold} />
       ))}
     </div>
+  );
+}
+
+function StickerCell({ sticker, label, onSelect, onHold }: {
+  sticker: Sticker; label: string; onSelect: (sticker: Sticker) => void; onHold?: (sticker: Sticker) => void;
+}) {
+  const press = useLongPress(useCallback(() => onHold?.(sticker), [onHold, sticker]));
+  return (
+    <button type="button" className="sticker-cell" aria-label={label} onClick={() => onSelect(sticker)} {...(onHold ? press : {})}>
+      <StickerPicture sticker={sticker} label="" />
+    </button>
   );
 }
 

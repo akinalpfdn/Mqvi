@@ -235,6 +235,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
     onReply: supportsRepliesAndReactions && canSend ? handleReply : undefined,
     onReaction: supportsRepliesAndReactions ? handleReaction : undefined,
     onCopy: message.content && !sticker ? () => copy(mentionsToText(message.content ?? "", members, roles)) : undefined,
+    onSaveSticker: stickerKind ? () => setStickerOpen(true) : undefined,
     onPinToggle: supportsPins && canManageMessages ? handlePinToggle : undefined,
     onEdit: isOwner && !sticker ? startEdit : undefined,
     onDelete: isOwner || (canManageMessages && mode !== "group") ? deleteConfirmed : undefined,
@@ -248,7 +249,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
     if (menu.onReply) items.push({ label: t("replyMessage"), onClick: menu.onReply });
     if (menu.onReaction) items.push({ label: t("addReaction"), onClick: () => setPickerSource("bar") });
     if (menu.onCopy) items.push({ label: t("copyMessage"), onClick: menu.onCopy });
-    if (stickerKind) items.push({ label: t("stickerSave"), onClick: () => setStickerOpen(true) });
+    if (menu.onSaveSticker) items.push({ label: t("stickerSave"), onClick: menu.onSaveSticker });
     if (menu.onPinToggle) items.push({
       label: isPinned ? t("unpinMessage") : t("pinMessage"), onClick: menu.onPinToggle, separator: true,
     });
