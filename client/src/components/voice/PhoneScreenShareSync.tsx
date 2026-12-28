@@ -11,7 +11,7 @@
  * isStreaming off, and the capture has to be stopped then.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { startPhoneShare } from "../../utils/phoneShare";
 import {
@@ -25,8 +25,13 @@ import { announceShare, reportShareStoppedItself } from "../../utils/sharePresen
 
 function PhoneScreenShareSync() {
   const isStreaming = useVoiceStore((s) => s.isStreaming);
-  /** The plugin's start resolved: the share is on the wire. */
-  const [isPublished, setPublished] = useState(false);
+  /** Tells the server, once per change, whether the share is on the wire (the plugin's start resolved). */
+  const announcedRef = useRef(false);
+  const announce = useCallback((isLive: boolean) => {
+    if (announcedRef.current === isLive) return;
+    announcedRef.current = isLive;
+    announceShare(isLive);
+  }, []);
   const publishedAtRef = useRef<number | null>(null);
   // Acts on changes only: a share already wanted at mount is not this instance's to start.
   const appliedRef = useRef(isStreaming);
@@ -42,10 +47,10 @@ function PhoneScreenShareSync() {
       void start(isCancelled);
     } else {
       publishedAtRef.current = null;
-      setPublished(false);
       stopNativeScreenShare().catch((err: unknown) => {
         console.error("[PhoneScreenShareSync] Failed to stop the screen share:", err);
       });
+      announce(false);
     }
 
     async function start(isCancelled: () => boolean) {
@@ -58,7 +63,7 @@ function PhoneScreenShareSync() {
           return;
         }
         publishedAtRef.current = Date.now();
-        setPublished(true);
+        announce(true);
       } catch (err: unknown) {
         if (isCancelled()) return;
         console.error("[PhoneScreenShareSync] Failed to start the screen share:", err);
@@ -78,7 +83,7 @@ function PhoneScreenShareSync() {
     return () => {
       cancelled = true;
     };
-  }, [isStreaming]);
+  }, [isStreaming, announce]);
 
   // A reloaded page takes the running call over, and the share the old page started runs on with it.
   // Without this the button would offer to start one while the screen is being sent.
@@ -91,8 +96,8 @@ function PhoneScreenShareSync() {
         if (stale || !active || appliedRef.current) return;
         appliedRef.current = true;
         publishedAtRef.current = Date.now();
-        setPublished(true);
         useVoiceStore.getState().setStreaming(true);
+        announce(true);
       })
       .catch((err: unknown) => {
         console.error("[PhoneScreenShareSync] Failed to look for a running share:", err);
@@ -100,7 +105,7 @@ function PhoneScreenShareSync() {
     return () => {
       stale = true;
     };
-  }, [callId]);
+  }, [callId, announce]);
 
   // Ended outside the app: Control Center on iOS, the system notification on Android, or the server
   // closing the share's room. Stopping it from the app clears isStreaming first, so a share still
@@ -110,12 +115,12 @@ function PhoneScreenShareSync() {
     let unmounted = false;
 
     void onNativeScreenShareStopped(() => {
-      setPublished(false);
       if (useVoiceStore.getState().isStreaming) {
         reportShareStoppedItself("track_ended", publishedAtRef.current, undefined, "mobile");
         publishedAtRef.current = null;
         useVoiceStore.getState().setStreaming(false);
       }
+      announce(false);
     }).then((cleanup) => {
       if (unmounted) cleanup();
       else removeListener = cleanup;
@@ -125,7 +130,7 @@ function PhoneScreenShareSync() {
       unmounted = true;
       removeListener?.();
     };
-  }, []);
+  }, [announce]);
 
   // Started from iOS Control Center: shared like a start from the app while in a call; with no call there
   // is nowhere to share, so the broadcast is ended.
@@ -152,13 +157,6 @@ function PhoneScreenShareSync() {
       removeListener?.();
     };
   }, []);
-
-  const announcedRef = useRef(false);
-  useEffect(() => {
-    if (announcedRef.current === isPublished) return;
-    announcedRef.current = isPublished;
-    announceShare(isPublished);
-  }, [isPublished]);
 
   return null;
 }
