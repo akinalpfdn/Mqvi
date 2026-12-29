@@ -7,6 +7,7 @@ import { ChatContext, type ChatContextValue, type ChatMessage } from "../../hook
 import { useAuthStore } from "../../stores/authStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useConfirmStore } from "../../stores/confirmStore";
+import { handleSystemEvent } from "../../hooks/ws/systemEventHandlers";
 import { resetOutbox, useOutboxStore } from "../../stores/outboxStore";
 import { resetUserState } from "../../stores/shared/resetUserState";
 import { previewOf } from "../../stores/shared/dmPreview";
@@ -300,6 +301,20 @@ describe("a sticker in the chat", () => {
     expect(api.saveSticker).toHaveBeenCalledWith({ kind: mode, message_id: "m1" });
     expect(card.getByRole("status").textContent).toBe("Saved to your stickers");
     expect(useStickerStore.getState().library?.stickers[0].id).toBe("x");
+  });
+
+  it("should go from the open chat, its card and the picker the moment an admin takes it down", async () => {
+    useStickerStore.setState({ library: { ...library(), recent: ["b", "c"] } });
+    render(chat({ messages: [message("m1", { sticker: sticker("b") }), message("m2", { sticker: sticker("c") })] }));
+    openPicker();
+    fireEvent.click(document.querySelector("#msg-m1 button.msg-sticker")!);
+    expect(document.querySelector(".sticker-card")).toBeTruthy();
+    await act(async () => { await handleSystemEvent({ op: "sticker_removed", d: { sticker_id: "b" } }, {} as never, vi.fn()); });
+    expect(within(document.querySelector<HTMLElement>("#msg-m1")!).getByRole("img", { name: "This sticker was removed" })).toBeTruthy();
+    expect(document.querySelector("#msg-m1 button.msg-sticker")).toBeNull();
+    expect(document.querySelector(".sticker-card")).toBeNull();
+    expect(Array.from(document.querySelectorAll("img"), (img) => img.getAttribute("src")).filter((src) => src === "/f/b")).toEqual([]);
+    expect(document.querySelector("#msg-m2 img")).toBeTruthy();
   });
 
   it("should be saved from the message's menu at once, and say so", async () => {

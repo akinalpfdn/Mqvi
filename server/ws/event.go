@@ -182,6 +182,17 @@ type StickersChangedData struct {
 	To   int64 `json:"to"`
 }
 
+// OpStickerRemoved tells everybody that an admin took a sticker down: its picture goes from open chats at once.
+const OpStickerRemoved = "sticker_removed"
+
+// OpStickerRestored tells everybody that it was put back. Its picture has a new address, which only the messages tell.
+const OpStickerRestored = "sticker_restored"
+
+// StickerModeratedData names the sticker and nothing else: not everybody may see it.
+type StickerModeratedData struct {
+	StickerID string `json:"sticker_id"`
+}
+
 // OpP2PCallRung tells the receiver's apps which devices CallKit is ringing (P2PCallRungData).
 const OpP2PCallRung = "p2p_call_rung"
 

@@ -24,6 +24,7 @@ import AdminServerList from "./AdminServerList";
 import AdminUserList from "./AdminUserList";
 import AdminReportList from "./AdminReportList";
 import AdminServerReportList from "./AdminServerReportList";
+import AdminRemovedStickers from "./AdminRemovedStickers";
 import AdminLogsPanel from "./AdminLogsPanel";
 import EncryptionSettings from "./EncryptionSettings";
 import GeneralSettings from "./GeneralSettings";
@@ -232,6 +233,9 @@ function SettingsContent({ activeTab }: { activeTab: string }) {
 
     case "platform-server-reports":
       return <AdminServerReportList />;
+
+    case "platform-removed-stickers":
+      return <AdminRemovedStickers />;
 
     case "platform-logs":
       return <AdminLogsPanel />;

@@ -23,16 +23,17 @@ func NewSQLiteReportRepo(db database.TxQuerier) ReportRepository {
 }
 
 func (r *sqliteReportRepo) Create(ctx context.Context, report *models.Report) error {
+	// The sticker is looked up again: it may have gone with its message since that was read.
 	query := `
 		INSERT INTO reports (id, reporter_id, reported_user_id, reason, description,
-		                     message_id, dm_message_id, voice_message_id, message_excerpt, excerpt_source)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                     message_id, dm_message_id, voice_message_id, message_excerpt, excerpt_source, sticker_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM sticker_files WHERE id = ?))
 		RETURNING created_at`
 
 	err := r.db.QueryRowContext(ctx, query,
 		report.ID, report.ReporterID, report.ReportedUserID,
 		report.Reason, report.Description,
-		report.MessageID, report.DMMessageID, report.VoiceMessageID, report.MessageExcerpt, report.ExcerptSource,
+		report.MessageID, report.DMMessageID, report.VoiceMessageID, report.MessageExcerpt, report.ExcerptSource, report.StickerID,
 	).Scan(&report.CreatedAt)
 
 	if err != nil {
@@ -116,8 +117,9 @@ func (r *sqliteReportRepo) listByStatus(ctx context.Context, status models.Repor
 		       r.status, r.resolved_by, r.resolved_at, r.created_at,
 		       r.message_id, r.dm_message_id, r.voice_message_id, r.group_dm_message_id,r.message_excerpt, r.excerpt_source,
 		       reporter.username, reporter.display_name,
-		       reported.username, reported.display_name
+		       reported.username, reported.display_name, iif(st.purged_at IS NULL, st.file_url, ''), ` + messageStickerColumns + `
 		FROM reports r
+		LEFT JOIN sticker_files st ON st.id = r.sticker_id
 		JOIN users reporter ON reporter.id = r.reporter_id
 		JOIN users reported ON reported.id = r.reported_user_id`
 
@@ -149,14 +151,16 @@ func (r *sqliteReportRepo) listByStatus(ctx context.Context, status models.Repor
 		var resolvedBy sql.NullString
 		var resolvedAt sql.NullString
 		var reporterDisplay, reportedDisplay sql.NullString
+		var sticker scannedSticker
+		var picture sql.NullString
 
-		if err := rows.Scan(
+		if err := rows.Scan(append([]any{
 			&rw.ID, &rw.ReporterID, &rw.ReportedUserID, &rw.Reason, &rw.Description,
 			&rw.Status, &resolvedBy, &resolvedAt, &rw.CreatedAt,
 			&rw.MessageID, &rw.DMMessageID, &rw.VoiceMessageID, &rw.GroupDMMessageID, &rw.MessageExcerpt, &rw.ExcerptSource,
 			&rw.ReporterUsername, &reporterDisplay,
-			&rw.ReportedUsername, &reportedDisplay,
-		); err != nil {
+			&rw.ReportedUsername, &reportedDisplay, &picture,
+		}, sticker.dest()...)...); err != nil {
 			return nil, 0, fmt.Errorf("failed to scan report row: %w", err)
 		}
 
@@ -173,6 +177,10 @@ func (r *sqliteReportRepo) listByStatus(ctx context.Context, status models.Repor
 			rw.ReportedDisplay = &reportedDisplay.String
 		}
 
+		// Reports are for admins, who see a removed picture until it is deleted for good.
+		if rw.Sticker = sticker.sticker(); rw.Sticker != nil {
+			rw.Sticker.FileURL = picture.String
+		}
 		reports = append(reports, rw)
 	}
 
@@ -288,8 +296,8 @@ func (r *sqliteReportRepo) LatestCreatedAt(ctx context.Context) (*time.Time, err
 // Snapshot the actual content and check membership in the insert itself.
 // A fabricated excerpt, a deleted message or a previous membership cannot be used.
 func (r *sqliteReportRepo) CreateGroupReport(ctx context.Context, report *models.Report, member string) error {
-	err := r.db.QueryRowContext(ctx, `INSERT INTO reports(id,reporter_id,reported_user_id,reason,description,group_dm_message_id,message_excerpt,excerpt_source)
- SELECT ?1,?2,?3,?4,?5,m.id,nullif(substr(m.content,1,?6),''),?7
+	err := r.db.QueryRowContext(ctx, `INSERT INTO reports(id,reporter_id,reported_user_id,reason,description,group_dm_message_id,message_excerpt,excerpt_source,sticker_id)
+ SELECT ?1,?2,?3,?4,?5,m.id,nullif(substr(m.content,1,?6),''),?7,m.sticker_id
  FROM group_dm_messages m JOIN group_dm_members me ON me.group_id=m.group_id
  JOIN users u ON u.id=me.user_id
  WHERE me.user_id=?2 AND me.id=?8 AND m.user_id=?3 AND m.id=?9 AND m.kind='message'

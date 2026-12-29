@@ -33,6 +33,7 @@ const (
 	// Sticker refusals the client words itself. Unavailable: not kept by the sender, or taken down.
 	CodeStickerUnavailable  = "sticker_unavailable"
 	CodeStickerRemoved      = "sticker_removed"
+	CodeStickerFileGone     = "sticker_file_gone"
 	CodeStickerInvalidImage = "sticker_invalid_image"
 	CodeStickerTooLarge     = "sticker_too_large"
 	CodeStickerDimensions   = "sticker_dimensions"

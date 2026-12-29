@@ -186,9 +186,10 @@ func (f *stickerFixture) checkLedger(t *testing.T) {
 	}
 }
 
+// takeDown leaves only the block of a sticker, as a removal whose picture was deleted for good.
 func (f *stickerFixture) takeDown(t *testing.T, id string) {
 	t.Helper()
-	if _, err := f.DB.Exec(`UPDATE sticker_files SET removed_at = CURRENT_TIMESTAMP WHERE id = ?`, id); err != nil {
+	if _, err := f.DB.Exec(`UPDATE sticker_files SET removed_at = CURRENT_TIMESTAMP, purged_at = CURRENT_TIMESTAMP WHERE id = ?`, id); err != nil {
 		t.Fatal(err)
 	}
 }

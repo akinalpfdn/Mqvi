@@ -519,7 +519,7 @@ func sourceError(err error) error {
 	return nil
 }
 
-// DeleteUnused keeps the rows an admin took down: their hash is the block.
+// DeleteUnused keeps the rows an admin took down, whose hash is the block, and what an open report shows.
 func (r *sqliteStickerRepo) DeleteUnused(ctx context.Context, storedBefore time.Time) (int64, error) {
 	result, err := r.db.ExecContext(ctx, `
 		DELETE FROM sticker_files AS f
@@ -528,7 +528,8 @@ func (r *sqliteStickerRepo) DeleteUnused(ctx context.Context, storedBefore time.
 		  AND NOT EXISTS (SELECT 1 FROM sticker_outgoing o WHERE o.sticker_id = f.id)
 		  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.sticker_id = f.id)
 		  AND NOT EXISTS (SELECT 1 FROM dm_messages d WHERE d.sticker_id = f.id)
-		  AND NOT EXISTS (SELECT 1 FROM group_dm_messages g WHERE g.sticker_id = f.id)`,
+		  AND NOT EXISTS (SELECT 1 FROM group_dm_messages g WHERE g.sticker_id = f.id)
+		  AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.sticker_id = f.id AND r.status IN ('pending', 'reviewed'))`,
 		storedBefore.UTC().Format("2006-01-02 15:04:05"))
 	if err != nil {
 		return 0, fmt.Errorf("delete unused stickers: %w", err)

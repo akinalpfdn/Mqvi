@@ -53,6 +53,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       { slug: "mentions", titleKey: "art_mentions" },
       { slug: "pins", titleKey: "art_pins" },
       { slug: "attachments", titleKey: "art_attachments" },
+      { slug: "stickers", titleKey: "art_stickers" },
       { slug: "search-messages", titleKey: "art_search-messages" },
     ],
   },

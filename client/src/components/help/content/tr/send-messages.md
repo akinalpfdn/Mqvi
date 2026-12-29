@@ -18,6 +18,7 @@ Mesajlar Markdown destekler:
 - **Düzenle / sil** — kendi mesajlarını değiştir ya da kaldır
 - **Bahset** — bir kişiden veya rolden bahsetmek için `@` yaz
 - **Dosya ekle** — bir dosyayı içeri sürükle ya da panodan doğrudan bir görsel yapıştır
+- **Sticker** — göndermek için kutunun yanındaki sticker düğmesine bas
 - **Sabitle** — önemli mesajları kanalın sabitlenmiş listesinde tut
 
 > Site destekliyorsa bağlantılar otomatik olarak bir önizleme kartı gösterir.

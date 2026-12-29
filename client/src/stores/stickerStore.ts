@@ -28,6 +28,8 @@ type StickerState = {
   library: StickerLibrary | null;
   /** The first read did not work, and nothing is held to show. */
   loadFailed: boolean;
+  /** Taken down by an admin while this app was open. Messages and lists read before still have the picture. */
+  removedIds: ReadonlySet<string>;
 
   /** The socket is up: whether this server has stickers. Changes made meanwhile were not announced here. */
   ready: (available: boolean) => void;
@@ -37,6 +39,10 @@ type StickerState = {
   loaded: () => Promise<StickerLibrary | null>;
   /** Told of a change made on any device, this one included. Without its numbers one may have been missed. */
   changed: (change?: Pick<StickerChange, "from" | "to">) => void;
+  /** An admin took it down: it goes from everything on the screen. */
+  takenDown: (stickerId: string) => void;
+  /** An admin put it back. */
+  putBack: (stickerId: string) => void;
   /** The user sent it, from this device or another. */
   used: (stickerId: string) => void;
 
@@ -293,6 +299,7 @@ export const useStickerStore = create<StickerState>((set, get) => {
     available: false,
     library: null,
     loadFailed: false,
+    removedIds: new Set(),
 
     ready: (available) => {
       set({ available });
@@ -324,6 +331,10 @@ export const useStickerStore = create<StickerState>((set, get) => {
       // Nothing asked for it yet: the first picker reads it.
       if (library || loadFailed) settle();
     },
+
+    takenDown: (stickerId) => set(({ removedIds }) => ({ removedIds: new Set(removedIds).add(stickerId) })),
+
+    putBack: (stickerId) => set(({ removedIds }) => ({ removedIds: new Set([...removedIds].filter((id) => id !== stickerId)) })),
 
     used: (stickerId) => {
       if (!findSticker(get().library, stickerId)) return;

@@ -337,3 +337,14 @@ func TestCheck_ShouldDenyWhenWhatTheFileBelongedToIsGone(t *testing.T) {
 		}
 	}
 }
+
+func TestCheck_RemovedSticker_PlatformAdminsOnly(t *testing.T) {
+	c := NewChecker(nil, nil, nil, nil, nil, nil, nil)
+	const path = "/api/files/removed-stickers/ab/x.png"
+	if err := c.Check(context.Background(), &models.User{ID: "u"}, path); !errors.Is(err, ErrAccessDenied) {
+		t.Errorf("a user got %v", err)
+	}
+	if err := c.Check(context.Background(), &models.User{ID: "a", IsPlatformAdmin: true}, path); err != nil {
+		t.Errorf("an admin got %v", err)
+	}
+}

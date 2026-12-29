@@ -9,6 +9,7 @@ import { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef } fr
 import { useAdminReports } from "./useAdminReports";
 import { useTranslation } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
+import { useConfirmStore } from "../../stores/confirmStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useUIStore } from "../../stores/uiStore";
@@ -25,6 +26,10 @@ import type { AdminReportListItem } from "../../types";
 import { resolveAssetUrl } from "../../utils/constants";
 import { formatBytes } from "../../utils/formatBytes";
 import type { ContextMenuItem } from "../../hooks/useContextMenu";
+import ReportedSticker from "./ReportedSticker";
+import { useStickerModeration } from "./useStickerModeration";
+import { REPORT_REASON_KEYS } from "./reportReasons";
+import StickerPicture from "../stickers/StickerPicture";
 
 // --- Column Definition ---
 
@@ -110,15 +115,6 @@ function compareSortValue(
 // --- Status filter options ---
 const STATUS_OPTIONS = ["", "pending", "reviewed", "resolved", "dismissed"] as const;
 
-// --- Reason -> i18n key map ---
-const REASON_KEY_MAP: Record<string, string> = {
-  spam: "platformReportReasonSpam",
-  harassment: "platformReportReasonHarassment",
-  inappropriate_content: "platformReportReasonInappropriate",
-  impersonation: "platformReportReasonImpersonation",
-  other: "platformReportReasonOther",
-};
-
 // --- Status -> i18n key map ---
 const STATUS_KEY_MAP: Record<string, string> = {
   pending: "platformReportStatusPending",
@@ -148,6 +144,7 @@ function AdminReportList() {
   const confirm = useConfirm();
   const { menuState, openMenu, closeMenu } = useContextMenu();
   const openAttachment = useAttachmentViewer();
+  const { remove: removeSticker } = useStickerModeration();
 
   // --- Data state ---
   const { reports, isLoading, statusFilter, setStatusFilter, refresh } = useAdminReports(
@@ -163,6 +160,9 @@ function AdminReportList() {
 
   // --- Detail modal: an id, so it always shows the row as last fetched ---
   const [detailId, setDetailId] = useState<string | null>(null);
+
+  // The question about a sticker lies on top of the details, and Escape is its own.
+  const closeDetail = useCallback(() => { if (!useConfirmStore.getState().options) setDetailId(null); }, []);
 
   // --- Table state ---
   const [searchQuery, setSearchQuery] = useState("");
@@ -296,6 +296,14 @@ function AdminReportList() {
         danger: true,
         separator: true,
         onClick: () => handleDeleteReportedMessage(report),
+      });
+    }
+
+    if (report.sticker && !report.sticker.removed) {
+      items.push({
+        label: t("platformStickerRemove"),
+        danger: true,
+        onClick: () => void removeSticker(report.id).then((isDone) => { if (isDone) refresh(); }),
       });
     }
 
@@ -448,7 +456,7 @@ function AdminReportList() {
 
   // --- Reason badge ---
   function reasonBadge(reason: string) {
-    const labelKey = REASON_KEY_MAP[reason] ?? "platformReportReasonOther";
+    const labelKey = REPORT_REASON_KEYS[reason] ?? "platformReportReasonOther";
     return (
       <span className={`admin-report-reason-badge ${reason}`}>
         {t(labelKey)}
@@ -519,6 +527,9 @@ function AdminReportList() {
           return <span className="admin-report-text-muted">{"\u2014"}</span>;
         }
         const excerpt = report.message_excerpt ?? "";
+        if (report.sticker) {
+          return <span className="admin-report-sticker-cell"><StickerPicture sticker={report.sticker} label={t("platformStickerPicture")} forAdmin /></span>;
+        }
         return (
           <span
             className="admin-report-desc-cell"
@@ -746,7 +757,7 @@ function AdminReportList() {
       {/* Detail Modal — the full text the table can only truncate */}
       <Modal
         isOpen={!!detailReport}
-        onClose={() => setDetailId(null)}
+        onClose={closeDetail}
         title={t("platformReportDetails")}
       >
         {detailReport && (
@@ -772,14 +783,16 @@ function AdminReportList() {
             {refersToMessage(detailReport) && (
               <section>
                 <h4 className="admin-report-detail-label">{t("platformReportMessage")}</h4>
-                {detailReport.message_excerpt ? (
+                {detailReport.sticker ? (
+                  <ReportedSticker report={{ ...detailReport, sticker: detailReport.sticker }} onChanged={refresh} />
+                ) : detailReport.message_excerpt ? (
                   <p className="admin-report-detail-text">{detailReport.message_excerpt}</p>
                 ) : (
                   <p className="admin-report-detail-text admin-report-text-muted">
                     {t("platformReportMessageNoText")}
                   </p>
                 )}
-                <p className="admin-report-detail-hint">{t(excerptHintKey(detailReport))}</p>
+                {!detailReport.sticker && <p className="admin-report-detail-hint">{t(excerptHintKey(detailReport))}</p>}
               </section>
             )}
 

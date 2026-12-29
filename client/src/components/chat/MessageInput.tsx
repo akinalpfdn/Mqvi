@@ -129,7 +129,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const [showGifPicker, setShowGifPicker] = useState(false);
   const hasStickers = useStickerStore((s) => s.available) && !!sendSticker;
   const [showStickerPicker, setShowStickerPicker] = useState(false);
-  /** The pack editor, on a pack or (null) on a new one. */
+  /** What the stickers' window opens on; null while it is closed. */
   const [stickerPlace, setStickerPlace] = useState<string | null>(null);
   const closeStickers = useCallback(() => setStickerPlace(null), []);
 

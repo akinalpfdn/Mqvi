@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { resolveAssetUrl } from "../../utils/constants";
+import { useStickerStore } from "../../stores/stickerStore";
 import type { MessageSticker } from "../../types";
 import { useNearView } from "./useNearView";
 import "./stickers.css";
@@ -11,16 +12,19 @@ type StickerPictureProps = {
   sticker: MessageSticker;
   /** Empty where the control around it already says what it is. */
   label: string;
+  /** Shows one that was taken down too, as long as its picture is kept. */
+  forAdmin?: boolean;
 };
 
-function StickerPicture({ sticker, label }: StickerPictureProps) {
+function StickerPicture({ sticker, label, forAdmin = false }: StickerPictureProps) {
   const box = useRef<HTMLSpanElement>(null);
   const isStill = useMediaQuery("(prefers-reduced-motion: reduce)") && sticker.animated;
   const isNear = useNearView(box, sticker.animated && !isStill);
   // By address: a newer link to the same picture is worth another try.
   const [failed, setFailed] = useState<string | null>(null);
   const src = resolveAssetUrl(sticker.file_url);
-  const isMissing = sticker.removed || !src || failed === src;
+  const isTakenDown = useStickerStore((s) => s.removedIds.has(sticker.id)) || sticker.removed;
+  const isMissing = (isTakenDown && !forAdmin) || !src || failed === src;
 
   return (
     <span ref={box} className="sticker-picture">

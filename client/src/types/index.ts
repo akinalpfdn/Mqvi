@@ -109,10 +109,6 @@ export type ChannelPermissionOverride = {
 // Message
 // ──────────────────────────────────
 
-/**
- * Reply preview info. If the referenced message was deleted,
- * author and content are null ("Original message was deleted").
- */
 /** A sticker as its keeper's picker shows it. */
 export type Sticker = {
   id: string;
@@ -154,6 +150,10 @@ export type StickerNews = StickerLibrary & { full: boolean; gone: string[]; pack
 /** One change to it, which took the library from one revision to the next. */
 export type StickerChange = { from: number; to: number; pack?: StickerPack; sticker?: Sticker };
 
+/**
+ * Reply preview info. If the referenced message was deleted,
+ * author and content are null ("Original message was deleted").
+ */
 export type MessageReference = {
   id: string;
   author: User | null;
@@ -818,7 +818,19 @@ export type AdminReportListItem = {
   group_dm_message_id?: string | null;
   message_excerpt: string | null;
   excerpt_source: "server" | "client" | null;
+  /** The reported message is this sticker. Gone from a closed report once nobody uses it. */
+  sticker?: MessageSticker;
   attachments: ReportAttachment[];
+};
+
+/** A sticker an admin took from everybody; its file cannot be uploaded, and only admins see the picture. */
+export type RemovedSticker = Sticker & {
+  removed_at: string;
+  removed_by_username: string | null;
+  report_id: string | null;
+  reason: string | null;
+  description: string | null;
+  reported_username: string | null;
 };
 
 export type ServerReportAttachment = {

@@ -589,11 +589,12 @@ var defaultReferenceSources = map[files.Kind][]string{
 		`SELECT avatar_url FROM users WHERE avatar_url IS NOT NULL AND avatar_url != ''`,
 		`SELECT avatar_url FROM group_dms WHERE avatar_url IS NOT NULL AND avatar_url != ''`,
 	},
-	files.KindSticker:      {`SELECT file_url FROM sticker_files WHERE removed_at IS NULL`},
-	files.KindWallpaper:    {`SELECT wallpaper_url FROM users WHERE wallpaper_url IS NOT NULL AND wallpaper_url != ''`},
-	files.KindServerIcon:   {`SELECT icon_url FROM servers WHERE icon_url IS NOT NULL AND icon_url != ''`},
-	files.KindServerBanner: {`SELECT banner_url FROM servers WHERE banner_url IS NOT NULL AND banner_url != ''`},
-	files.KindBadge:        {`SELECT icon FROM badges WHERE icon_type = 'custom' AND icon IS NOT NULL AND icon != ''`},
+	files.KindSticker:        {`SELECT file_url FROM sticker_files WHERE removed_at IS NULL`},
+	files.KindRemovedSticker: {`SELECT file_url FROM sticker_files WHERE removed_at IS NOT NULL AND purged_at IS NULL`},
+	files.KindWallpaper:      {`SELECT wallpaper_url FROM users WHERE wallpaper_url IS NOT NULL AND wallpaper_url != ''`},
+	files.KindServerIcon:     {`SELECT icon_url FROM servers WHERE icon_url IS NOT NULL AND icon_url != ''`},
+	files.KindServerBanner:   {`SELECT banner_url FROM servers WHERE banner_url IS NOT NULL AND banner_url != ''`},
+	files.KindBadge:          {`SELECT icon FROM badges WHERE icon_type = 'custom' AND icon IS NOT NULL AND icon != ''`},
 }
 
 // sources lets tests inject a partial map; nil means production.

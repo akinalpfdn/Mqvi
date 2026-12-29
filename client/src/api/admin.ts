@@ -17,6 +17,7 @@ import type {
   AdminUserListItem,
   AdminReportListItem,
   AdminServerReportItem,
+  RemovedSticker,
   AppLog,
   Server,
 } from "../types";
@@ -257,6 +258,25 @@ export async function deleteReportedMessage(reportId: string) {
     method: "DELETE",
   });
 }
+
+/** How many people keep the sticker of a report, and how many messages are it. */
+export const getReportedStickerUsage = (reportId: string) =>
+  apiClient<{ kept_by: number; messages: number }>(`/admin/reports/${reportId}/sticker`);
+
+/** Takes the sticker of a report from everybody, blocks its file and resolves the report. */
+export const removeReportedSticker = (reportId: string) =>
+  apiClient<{ message: string }>(`/admin/reports/${reportId}/sticker`, { method: "DELETE" });
+
+export const listRemovedStickers = (limit: number, offset: number) =>
+  apiClient<{ stickers: RemovedSticker[]; total: number }>(`/admin/stickers/removed?limit=${limit}&offset=${offset}`);
+
+/** Back into the messages that have it. */
+export const restoreSticker = (stickerId: string) =>
+  apiClient<{ message: string }>(`/admin/stickers/${stickerId}/restore`, { method: "POST" });
+
+/** Deletes a removed sticker's picture for good. Its file stays blocked. */
+export const purgeSticker = (stickerId: string) =>
+  apiClient<{ message: string }>(`/admin/stickers/${stickerId}`, { method: "DELETE" });
 
 export async function listAdminServerReports(status?: string) {
   const query = status ? `?status=${status}&limit=100` : "?limit=100";

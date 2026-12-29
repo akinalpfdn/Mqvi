@@ -135,6 +135,7 @@ type SettingsTab =
   | "platform-users"
   | "platform-reports"
   | "platform-server-reports"
+  | "platform-removed-stickers"
   | "platform-logs"
   | "platform-feedback"
   | "feedback"

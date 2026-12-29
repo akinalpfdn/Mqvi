@@ -70,6 +70,7 @@ type Services struct {
 	FeedbackUpload     services.FeedbackUploadService
 	Soundboard         services.SoundboardService
 	Sticker            services.StickerService
+	StickerModeration  services.StickerModerationService
 	Storage            services.StorageService
 	Cleanup            services.CleanupService
 	SettingsBadge      services.SettingsBadgeService
@@ -434,6 +435,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		FeedbackUpload:     feedbackUploadService,
 		Soundboard:         soundboardService,
 		Sticker:            services.NewStickerService(repos.Sticker, channelPermService, uploadPipeline, hub, urlSigner),
+		StickerModeration:  services.NewStickerModerationService(repos.StickerModeration, fileLocator, fileCleanupService, hub, urlSigner, appLogService),
 		Storage:            storageService,
 		Cleanup:            cleanupService,
 		SettingsBadge:      settingsBadgeService,

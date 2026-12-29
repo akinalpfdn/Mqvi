@@ -2619,6 +2619,14 @@ dialog.desktop-update {
 }
 .admin-report-detail-text.admin-report-text-muted { color:var(--t3); }
 .admin-report-detail-hint { margin:6px 0 0;font-size:13px;color:var(--t3); }
+.admin-report-sticker { display:flex;flex-direction:column;align-items:flex-start;gap:12px; }
+.admin-report-sticker-picture { width:var(--sticker-size);height:var(--sticker-size); }
+.admin-removed-hint { flex:1;margin:0;font-size:14px;color:var(--t2); }
+.admin-removed-stickers { flex:1;min-height:0;overflow-y:auto; }
+.admin-removed-stickers > .sticker-grid { --sticker-cell:112px;padding:0;margin-bottom:12px; }
+.admin-removed-sticker { display:flex;flex-direction:column;gap:16px; }
+.admin-removed-sticker .settings-btn { min-height:40px; }
+.admin-report-sticker-cell { display:block;width:40px;height:40px; }
 .admin-report-detail-attachments { display:flex;flex-direction:column;gap:16px; }
 
 /* ── Platform Ban Dialog ── */

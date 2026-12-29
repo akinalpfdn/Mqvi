@@ -9,20 +9,13 @@ import Modal from "../shared/Modal";
 import { resolveAssetUrl } from "../../utils/constants";
 import { useAttachmentViewer } from "../../hooks/useAttachmentViewer";
 import type { AdminServerReportItem } from "../../types";
+import { REPORT_REASON_KEYS } from "./reportReasons";
 
 const STATUS_KEY_MAP: Record<string, string> = {
   pending: "platformReportStatusPending",
   reviewed: "platformReportStatusReviewed",
   resolved: "platformReportStatusResolved",
   dismissed: "platformReportStatusDismissed",
-};
-
-const REASON_KEY_MAP: Record<string, string> = {
-  spam: "platformReportReasonSpam",
-  harassment: "platformReportReasonHarassment",
-  inappropriate_content: "platformReportReasonInappropriate",
-  impersonation: "platformReportReasonImpersonation",
-  other: "platformReportReasonOther",
 };
 
 const STATUS_OPTIONS = ["", "pending", "reviewed", "resolved", "dismissed"] as const;
@@ -137,7 +130,7 @@ function AdminServerReportList() {
                     <td>{r.server_name}</td>
                     <td>
                       <span className={`admin-report-reason-badge ${r.reason}`}>
-                        {t(REASON_KEY_MAP[r.reason] ?? "platformReportReasonOther")}
+                        {t(REPORT_REASON_KEYS[r.reason] ?? "platformReportReasonOther")}
                       </span>
                     </td>
                     <td>

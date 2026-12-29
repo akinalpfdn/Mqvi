@@ -122,7 +122,8 @@ func (f *tableFilter) FilterUsersWithPermission(_ context.Context, channelID str
 // is platform-wide by nature. A new call anywhere else fails here before it ships.
 func TestBroadcastToAll_OnlyForPlatformWideData(t *testing.T) {
 	allowed := map[string]bool{
-		"badge_service.go": true, // badges are global profile decorations
+		"badge_service.go":              true, // badges are global profile decorations
+		"sticker_moderation_service.go": true, // the id alone of a sticker that can be in anybody's chats
 	}
 
 	fset := token.NewFileSet()

@@ -161,8 +161,8 @@ func (c *Checker) Check(ctx context.Context, user *models.User, filePath string)
 		// scopeID = reportID
 		return c.checkReportAccess(ctx, user, scopeID)
 
-	case files.KindServerReport:
-		// Server-report evidence is platform-admin-only (no reporter-facing re-view UI).
+	case files.KindServerReport, files.KindRemovedSticker:
+		// Platform admins only: evidence has no reporter-facing re-view UI, and a removed sticker is gone for everyone else.
 		if user.IsPlatformAdmin {
 			return nil
 		}

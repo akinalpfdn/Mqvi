@@ -49,6 +49,7 @@ type Repositories struct {
 	Soundboard        repository.SoundboardRepository
 	Sticker           repository.StickerRepository
 	UnusedStickers    repository.UnusedStickerSweeper
+	StickerModeration repository.StickerModerationRepository
 	Storage           repository.StorageRepository
 	Cleanup           repository.CleanupRepository
 	ScanHashCache     repository.ScanHashCacheRepository
@@ -105,6 +106,7 @@ func initRepositories(conn *sql.DB, defaultQuota int64) *Repositories {
 		Soundboard:        repository.NewSQLiteSoundboardRepo(conn),
 		Sticker:           stickers,
 		UnusedStickers:    stickers,
+		StickerModeration: repository.NewSQLiteStickerModerationRepo(conn),
 		Storage:           repository.NewSQLiteStorageRepo(conn),
 		Cleanup:           repository.NewSQLiteCleanupRepo(conn),
 		ScanHashCache:     repository.NewSQLiteScanHashCacheRepo(conn),

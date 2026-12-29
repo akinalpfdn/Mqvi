@@ -113,13 +113,25 @@ re-enabling it.
 
 Every user has the stickers they saved (`sticker_saved`, newest first), and packs that only group them: one
 can be in several packs or in none, and deleting a pack leaves its stickers saved
-(`services/sticker_service.go`, `repository/sqlite_sticker.go`, migrations `126` to `129`). A message is a sticker when its
+(`services/sticker_service.go`, `repository/sqlite_sticker.go`, migrations `126` to `131`). A message is a sticker when its
 row has a `sticker_id`; its stored text is the fixed word `Sticker`, which older apps, push and lists show.
 
 - **One picture, one row, one file** (`sticker_files`, unique by hash), however many people keep it. A row
   goes when nobody saved it and no message uses it: the nightly sweep drops the row, then the orphan walk the file.
   A new place that refers to a sticker must be added to `DeleteUnused`.
-- **A row with `removed_at` stays** without its file. Its hash is what stops the same bytes coming back.
+- **An admin takes one down from a report** (`services/sticker_moderation_service.go`). The picture is copied to
+  `removed-stickers/`, which only platform admins open; one transaction marks the row removed, points it at the copy, takes
+  the sticker from everyone who saved it or could send it and resolves the report; then the old file is deleted, by the
+  retry queue if the disk refuses. Every copy has a name of its own, so of two admins at once the loser deletes only
+  their own, and old links never open the picture again. `sticker_removed` goes to every client, which hides it wherever it
+  is shown (`stickerStore.removedIds`). A client that was away learns it from the message data or the missing file; a
+  picture its browser holds can show for up to an hour.
+- **A removed row's hash stops the same bytes coming back.** An edited copy has another hash and is not caught.
+- **Putting it back** is the same move the other way. The messages show it again, and `sticker_restored` makes clients read
+  their open conversations anew, because the address changed. Nobody has it saved until they save it again.
+- **Deleting it for good** (`purged_at`, migration `131`) deletes the picture and keeps the block. It leaves the admins' list.
+- **A report of a sticker message keeps the sticker** (`reports.sticker_id`, migration `130`), taken from the stored
+  message. While the report is open the sweep leaves the picture.
 - **Quota is charged to everyone who saved it**, once however many packs it is in. The charge is in the insert's transaction,
   and a trigger on `sticker_saved` gives it back, so cascades are covered.
 - **Who may send it is checked in the transaction that stores the message** (`claimSticker`), for channel,

@@ -132,8 +132,10 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
   const [stickerOpen, setStickerOpen] = useState(false);
   const { sticker } = message;
   const hasStickers = useStickerStore((s) => s.available);
+  /** An admin took it down, before this message was read or since. */
+  const isStickerGone = useStickerStore((s) => !!sticker && (!!sticker.removed || s.removedIds.has(sticker.id)));
   /** Where a sticker can be saved from. */
-  const stickerKind = !!sticker && !sticker.removed && hasStickers && !pending && mode !== "voice" && mode;
+  const stickerKind = !!sticker && !isStickerGone && hasStickers && !pending && mode !== "voice" && mode;
   const [profileTarget, setProfileTarget] = useState<{ user: User; top: number; left: number; source?: HTMLElement } | null>(null);
 
   const isOwner = currentUser?.id === message.user_id;
@@ -501,7 +503,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
                 </button>
               ) : (
                 <span className={pending ? "msg-sticker sticker-arrives" : "msg-sticker"}>
-                  <StickerPicture sticker={sticker} label={t(sticker.removed ? "stickerRemoved" : "sticker")} />
+                  <StickerPicture sticker={sticker} label={t(isStickerGone ? "stickerRemoved" : "sticker")} />
                 </span>
               )) : locked ? <span className="bubble-locked">{t("encryptedMessage", { ns: "e2ee" })}</span>
                 : renderContent(message.content)}

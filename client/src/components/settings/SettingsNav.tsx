@@ -51,6 +51,7 @@ const PLATFORM_ITEMS: NavItem[] = [
   { id: "platform-users", labelKey: "platformUsersTab" },
   { id: "platform-reports", labelKey: "platformReportsTab" },
   { id: "platform-server-reports", labelKey: "platformServerReportsTab" },
+  { id: "platform-removed-stickers", labelKey: "platformStickersRemoved" },
   { id: "platform-feedback", labelKey: "platformFeedbackTab" },
   { id: "platform-logs", labelKey: "platformLogsTab" },
 ];
