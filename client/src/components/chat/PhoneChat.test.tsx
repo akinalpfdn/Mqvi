@@ -490,7 +490,7 @@ describe("phone conversation", () => {
     expect(searchGifs).toHaveBeenCalledWith("wave", 24);
     await act(async () => finishTrending());
     await act(async () => { fireEvent.click(screen.getByAltText("wave")); });
-    expect(sendMessage).toHaveBeenCalledWith(gif.url, [], "parent", undefined);
+    expect(sendMessage).toHaveBeenCalledWith(gif.url, [], "parent");
     expect(document.querySelector(".phone-picker-drawer")).toBeNull();
   });
 
@@ -1458,4 +1458,16 @@ it("releases only removed previews and keeps the remaining thumbnail mounted", (
   expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:a");
   unmount();
   expect(revoke).toHaveBeenLastCalledWith("blob:b");
+});
+
+it("closes the reaction picker on a second press of the button that opened it", async () => {
+  useUIStore.setState({ singleConversation: false });
+  render(chat([message("m", { reactions: [{ emoji: "👍", count: 1, users: ["other"] }] })]));
+  for (const place of [".msg-hover-actions", ".msg-reactions"]) {
+    const button = document.querySelector<HTMLElement>(`${place} .msg-reaction-add-wrap > button`)!;
+    fireEvent.click(button);
+    expect(await screen.findByText("Choose emoji")).toBeTruthy();
+    fireEvent.click(button);
+    expect(screen.queryByText("Choose emoji")).toBeNull();
+  }
 });

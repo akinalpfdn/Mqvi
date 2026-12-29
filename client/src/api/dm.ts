@@ -47,7 +47,8 @@ export async function sendDMMessage(
   replyToId?: string,
   upload?: UploadOptions,
   thumbs?: (GeneratedThumbnail | null)[],
-  clientNonce?: string
+  clientNonce?: string,
+  stickerId?: string
 ) {
   if (files && files.length > 0) {
     const formData = new FormData();
@@ -73,6 +74,7 @@ export async function sendDMMessage(
       content,
       ...(replyToId ? { reply_to_id: replyToId } : {}),
       ...(clientNonce ? { client_nonce: clientNonce } : {}),
+      ...(stickerId ? { sticker_id: stickerId } : {}),
     },
     signal: upload?.signal,
     canRetry: upload?.canRetry,

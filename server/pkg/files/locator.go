@@ -13,6 +13,8 @@
 //	server-icons/<serverID>/<filename>
 //	feedback/<ticketID>/<filename>
 //	reports/<reportID>/<filename>
+//	stickers/<first characters of the sticker's id>/<filename>
+//	removed-stickers/<first characters of the sticker's id>/<filename>
 //
 // URL format (relative, suitable for DB storage):
 //
@@ -31,6 +33,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path"
@@ -57,23 +60,28 @@ const (
 	KindReport       Kind = "reports"
 	KindServerReport Kind = "server-reports"
 	KindVoiceMsg     Kind = "voice-messages"
+	KindSticker      Kind = "stickers"
+	// KindRemovedSticker holds what an admin took down, for admins only.
+	KindRemovedSticker Kind = "removed-stickers"
 )
 
 // validKinds is used by the serve endpoint to reject unknown path segments.
 var validKinds = map[Kind]bool{
-	KindMessage:      true,
-	KindDM:           true,
-	KindGroupDM:      true,
-	KindAvatar:       true,
-	KindWallpaper:    true,
-	KindBadge:        true,
-	KindSoundboard:   true,
-	KindServerIcon:   true,
-	KindServerBanner: true,
-	KindFeedback:     true,
-	KindReport:       true,
-	KindServerReport: true,
-	KindVoiceMsg:     true,
+	KindMessage:        true,
+	KindDM:             true,
+	KindGroupDM:        true,
+	KindAvatar:         true,
+	KindWallpaper:      true,
+	KindBadge:          true,
+	KindSoundboard:     true,
+	KindServerIcon:     true,
+	KindServerBanner:   true,
+	KindFeedback:       true,
+	KindReport:         true,
+	KindServerReport:   true,
+	KindVoiceMsg:       true,
+	KindSticker:        true,
+	KindRemovedSticker: true,
 }
 
 // IsValidKind reports whether s is a recognized upload kind.
@@ -276,6 +284,30 @@ func (l *Locator) SaveFile(kind Kind, scopeID, filename string, write func(dst *
 		return "", err
 	}
 	return rel, nil
+}
+
+// CopyFile stores a second copy of a stored file under another kind and a name of its own, and returns its URL. The error
+// wraps os.ErrNotExist when there is no such file. A copy, not a link: the orphan walk goes by the time a file was made.
+func (l *Locator) CopyFile(storedURL string, kind Kind, scopeID string) (string, error) {
+	disk, err := l.ResolveServePath(strings.TrimPrefix(storedURL, URLPathPrefix+"/"))
+	if err != nil {
+		return "", err
+	}
+	src, err := os.Open(disk)
+	if err != nil {
+		return "", fmt.Errorf("open the file to copy: %w", err)
+	}
+	defer src.Close()
+	name := make([]byte, 16)
+	if _, err := rand.Read(name); err != nil {
+		return "", fmt.Errorf("name the copy: %w", err)
+	}
+	return l.SaveFile(kind, scopeID, hex.EncodeToString(name)+filepath.Ext(disk), func(dst *os.File) error {
+		if _, err := io.Copy(dst, src); err != nil {
+			return fmt.Errorf("copy the file: %w", err)
+		}
+		return nil
+	})
 }
 
 // ResolveServePath validates a raw URL path (the part after URLPathPrefix+"/")

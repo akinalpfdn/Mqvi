@@ -353,6 +353,9 @@ func (s *messageService) newMessage(ctx context.Context, channel *models.Channel
 	if req.ClientNonce != "" {
 		message.ClientNonce = &req.ClientNonce
 	}
+	if req.StickerID != "" {
+		message.Sticker = &models.MessageSticker{ID: req.StickerID}
+	}
 
 	if req.ReplyToID != nil && *req.ReplyToID != "" {
 		reference, err := s.replyReference(ctx, channel.ID, *req.ReplyToID)
@@ -391,7 +394,7 @@ func (s *messageService) replyReference(ctx context.Context, channelID, replyToI
 	if refMsg.ChannelID != channelID {
 		return nil, fmt.Errorf("%w: cannot reply to a message in a different channel", pkg.ErrBadRequest)
 	}
-	return &models.MessageReference{ID: refMsg.ID, Author: refMsg.Author, Content: refMsg.Content}, nil
+	return &models.MessageReference{ID: refMsg.ID, Author: refMsg.Author, Content: refMsg.Content, Sticker: refMsg.Sticker != nil}, nil
 }
 
 // setMentions fills the message's mentions from its content.
@@ -422,6 +425,9 @@ func (s *messageService) Update(ctx context.Context, serverID string, id string,
 
 	if message.UserID != userID {
 		return nil, fmt.Errorf("%w: you can only edit your own messages", pkg.ErrForbidden)
+	}
+	if message.Sticker != nil {
+		return nil, errStickerEdit()
 	}
 
 	channel, err := s.channelRepo.GetByID(ctx, message.ChannelID)
@@ -581,6 +587,7 @@ func (s *messageService) enrichMessages(ctx context.Context, messages []models.M
 
 	for i := range messages {
 		s.signMessageAvatars(&messages[i])
+		SignMessageSticker(s.urlSigner, messages[i].Sticker)
 		messages[i].Attachments = attachmentMap[messages[i].ID]
 		if messages[i].Attachments == nil {
 			messages[i].Attachments = []models.Attachment{}
@@ -605,6 +612,7 @@ func (s *messageService) enrichMessages(ctx context.Context, messages []models.M
 // signMessage signs every URL of a message that was just written. Only after the write: the database keeps them unsigned.
 func (s *messageService) signMessage(msg *models.Message) {
 	s.signMessageAvatars(msg)
+	SignMessageSticker(s.urlSigner, msg.Sticker)
 	for i := range msg.Attachments {
 		SignAttachmentURLs(s.urlSigner, &msg.Attachments[i])
 	}

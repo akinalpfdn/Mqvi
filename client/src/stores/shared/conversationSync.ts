@@ -646,6 +646,23 @@ export function createConversationSync<T extends SyncedMessage>(port: Conversati
       }
     },
 
+    /**
+     * What the log does not cover is old in the rows `concerns` picks. A conversation that has one is read again after
+     * `wait` if it is on screen by then, else when it is opened next.
+     */
+    renew(concerns: (row: T) => boolean, wait: number) {
+      for (const [id, held] of conversations) {
+        if (!rowsOf(id)?.some(concerns)) continue;
+        held.aged = true;
+        setTimeout(() => {
+          // A read that began before may have answered with what was old already.
+          dropRefresh(held);
+          held.aged = true;
+          refresh(id);
+        }, wait);
+      }
+    },
+
     // ─── Keeping and dropping ───
     /** Rows from the device cache, unverified. A list already held is newer. */
     restore(id: string, rows: T[], hasMore: boolean, position?: number) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/akinalp/mqvi/models"
+	"github.com/akinalp/mqvi/pkg"
 )
 
 // StoreFiles stores a message's files under the id the message will get, before the message exists. It returns what it
@@ -21,6 +22,11 @@ func newMessageID() (string, error) {
 		return "", fmt.Errorf("make a message id: %w", err)
 	}
 	return hex.EncodeToString(b), nil
+}
+
+// errStickerEdit refuses to give a sticker message a text.
+func errStickerEdit() error {
+	return fmt.Errorf("%w: a sticker cannot be edited", pkg.ErrBadRequest)
 }
 
 // withPosition adds the change's place in its conversation to an event payload.

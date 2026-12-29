@@ -18,14 +18,15 @@ type GroupMessages struct{ tx *sql.Tx }
 func NewGroupMessages(tx *sql.Tx) GroupMessages { return GroupMessages{tx} }
 
 const groupMessagesSelect = `SELECT m.id,m.group_id,m.seq,coalesce(m.user_id,''),m.kind,m.content,m.pinned,m.created_at,m.edited_at,
- coalesce(q.id,''),coalesce(q.user_id,''),coalesce(q.content,''),coalesce(q.deleted,0),
+ coalesce(q.id,''),coalesce(q.user_id,''),coalesce(q.content,''),coalesce(q.deleted,0),q.sticker_id IS NOT NULL,
  coalesce(u.username,''),u.display_name,u.avatar_url,u.deleted_at,
  coalesce(v.username,''),v.display_name,v.avatar_url,v.deleted_at,
  (SELECT json_group_array(json_object('filename',a.filename,'file_url',a.file_url,'file_size',a.file_size,'mime_type',a.mime_type))
     FROM group_dm_attachments a WHERE a.message_id=m.id),
  (SELECT json_group_array(json_object('emoji',r.emoji,'user_id',u.user_id))
-    FROM group_dm_reactions r JOIN group_dm_members u ON u.id=r.member_id WHERE r.message_id=m.id)
- FROM group_dm_messages m LEFT JOIN group_dm_messages q ON q.group_id=m.group_id AND q.id=m.reply_to
+    FROM group_dm_reactions r JOIN group_dm_members u ON u.id=r.member_id WHERE r.message_id=m.id),
+ ` + messageStickerColumns + `
+ FROM group_dm_messages m ` + messageStickerJoin + ` LEFT JOIN group_dm_messages q ON q.group_id=m.group_id AND q.id=m.reply_to
  LEFT JOIN users u ON u.id=m.user_id LEFT JOIN users v ON v.id=q.user_id
  WHERE m.group_id=? AND m.deleted=0`
 
@@ -33,10 +34,11 @@ func scanGroupMessage(row interface{ Scan(...any) error }) (models.GroupMessage,
 	var m models.GroupMessage
 	var q models.GroupQuote
 	var files, reactions string
-	err := row.Scan(&m.ID, &m.GroupID, &m.Seq, &m.UserID, &m.Kind, &m.Content, &m.Pinned, &m.CreatedAt, &m.EditedAt,
-		&q.ID, &q.UserID, &q.Content, &q.Deleted,
+	var sticker scannedSticker
+	err := row.Scan(append([]any{&m.ID, &m.GroupID, &m.Seq, &m.UserID, &m.Kind, &m.Content, &m.Pinned, &m.CreatedAt, &m.EditedAt,
+		&q.ID, &q.UserID, &q.Content, &q.Deleted, &q.Sticker,
 		&m.Author.Username, &m.Author.DisplayName, &m.Author.AvatarURL, &m.Author.DeletedAt,
-		&q.Author.Username, &q.Author.DisplayName, &q.Author.AvatarURL, &q.Author.DeletedAt, &files, &reactions)
+		&q.Author.Username, &q.Author.DisplayName, &q.Author.AvatarURL, &q.Author.DeletedAt, &files, &reactions}, sticker.dest()...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, pkg.ErrNotFound
 	}
@@ -46,6 +48,7 @@ func scanGroupMessage(row interface{ Scan(...any) error }) (models.GroupMessage,
 	if q.ID != "" {
 		m.Reply = &q
 	}
+	m.Sticker = sticker.sticker()
 	if err = json.Unmarshal([]byte(files), &m.Attachments); err != nil {
 		return m, err
 	}
@@ -78,7 +81,7 @@ func (r GroupMessages) Page(ctx context.Context, group string, filter models.Gro
 		if term == "" {
 			return pkg.ErrBadRequest
 		}
-		query += " AND m.rowid IN (SELECT rowid FROM group_dm_fts WHERE group_dm_fts MATCH ?)"
+		query += " AND m.sticker_id IS NULL AND m.rowid IN (SELECT rowid FROM group_dm_fts WHERE group_dm_fts MATCH ?)"
 		args = append(args, term)
 	}
 	query += " ORDER BY m.seq"
@@ -144,9 +147,14 @@ func (r GroupMessages) RetryID(ctx context.Context, group, user, nonce string) (
 }
 
 func (r GroupMessages) Insert(ctx context.Context, group, user, id string, req models.SendGroupMessage, files []models.GroupAttachment) error {
-	_, err := r.tx.ExecContext(ctx, `INSERT INTO group_dm_messages(id,group_id,user_id,seq,content,client_nonce,reply_to)
- SELECT ?1,?2,?3,coalesce(max(seq),0)+1,?4,?5,nullif(?6,'') FROM group_dm_messages WHERE group_id=?2`,
-		id, group, user, req.Content, req.ClientNonce, req.ReplyTo)
+	if req.StickerID != "" {
+		if err := claimSticker(ctx, r.tx, user, &models.MessageSticker{ID: req.StickerID}); err != nil {
+			return err
+		}
+	}
+	_, err := r.tx.ExecContext(ctx, `INSERT INTO group_dm_messages(id,group_id,user_id,seq,content,client_nonce,reply_to,sticker_id)
+ SELECT ?1,?2,?3,coalesce(max(seq),0)+1,?4,?5,nullif(?6,''),nullif(?7,'') FROM group_dm_messages WHERE group_id=?2`,
+		id, group, user, req.Content, req.ClientNonce, req.ReplyTo, req.StickerID)
 	if err != nil {
 		return fmt.Errorf("insert group message: %w", err)
 	}
@@ -163,7 +171,7 @@ func (r GroupMessages) Edit(ctx context.Context, id, content string) error {
 	return err
 }
 func (r GroupMessages) Delete(ctx context.Context, id string) error {
-	_, err := r.tx.ExecContext(ctx, `UPDATE group_dm_messages SET content='',deleted=1,pinned=0,reply_to=NULL WHERE id=?`, id)
+	_, err := r.tx.ExecContext(ctx, `UPDATE group_dm_messages SET content='',deleted=1,pinned=0,reply_to=NULL,sticker_id=NULL WHERE id=?`, id)
 	return err
 }
 func (r GroupMessages) Pin(ctx context.Context, id string, pin bool) error {
@@ -222,7 +230,7 @@ func (r GroupMessages) ModerationPeers(ctx context.Context, author string) ([]st
 
 func (r GroupMessages) Moderate(ctx context.Context, id string) ([]string, error) {
 	var group string
-	err := r.tx.QueryRowContext(ctx, `UPDATE group_dm_messages SET content='',deleted=1,pinned=0,reply_to=NULL
+	err := r.tx.QueryRowContext(ctx, `UPDATE group_dm_messages SET content='',deleted=1,pinned=0,reply_to=NULL,sticker_id=NULL
  WHERE id=? AND kind='message' AND deleted=0 RETURNING group_id`, id).Scan(&group)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, pkg.ErrNotFound

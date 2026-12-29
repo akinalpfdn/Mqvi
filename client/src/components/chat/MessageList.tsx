@@ -76,6 +76,7 @@ function pendingAsMessage(pending: PendingMessage, author: ChatMessage["author"]
     client_nonce: pending.nonce,
     user_id: author.id,
     content: pending.content,
+    sticker: pending.sticker,
     edited_at: null,
     created_at: pending.createdAt,
     reply_to_id: pending.replyToId,

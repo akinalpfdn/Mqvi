@@ -413,7 +413,7 @@ func listChannelsQuery() string {
 			(SELECT COUNT(*) FROM dm_messages m
 			  WHERE m.dm_channel_id = dc.id
 			    AND ` + dmUnreadPredicate + `),
-			latest.id, latest.user_id, latest.edited_at, latest.encryption_version, latest.message_type,
+			latest.id, latest.user_id, latest.edited_at, latest.encryption_version, latest.message_type, latest.sticker_id IS NOT NULL,
 			CASE WHEN latest.encryption_version = 0 THEN substr(latest.content, 1, 140) END,
 			CASE WHEN latest.encryption_version = 0 AND latest.message_type = 'call' THEN latest.call_meta END,
 			CASE WHEN latest.encryption_version = 0 AND COALESCE(trim(latest.content), '') = '' THEN
@@ -467,6 +467,7 @@ func (r *sqliteDMRepo) ListChannels(ctx context.Context, userID string) ([]model
 		var id, sender, messageType, content, call, mime sql.NullString
 		var edited sql.NullTime
 		var encryption sql.NullInt64
+		var isSticker bool
 		var receivedID, readID sql.NullString
 		var receivedAt, readAt sql.NullTime
 
@@ -474,7 +475,7 @@ func (r *sqliteDMRepo) ListChannels(ctx context.Context, userID string) ([]model
 			&ch.ID, &ch.E2EEEnabled, &ch.Status, &initiatedBy, &ch.CreatedAt, &lastMsgAt,
 			&user.ID, &user.Username, &displayName, &avatarURL, &user.Status, &user.DeletedAt, &user.IsHardDeleted,
 			&isPinned, &isMuted, &ch.UnreadCount,
-			&id, &sender, &edited, &encryption, &messageType, &content, &call, &mime,
+			&id, &sender, &edited, &encryption, &messageType, &isSticker, &content, &call, &mime,
 			&receivedID, &receivedAt, &readID, &readAt,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan DM channel: %w", err)
@@ -491,7 +492,7 @@ func (r *sqliteDMRepo) ListChannels(ctx context.Context, userID string) ([]model
 			case messageType.String == models.MessageTypeCall:
 				preview.Kind, preview.CallMeta = "call", parseCallMeta(call)
 			case strings.TrimSpace(content.String) != "":
-				preview.Kind, preview.Content = "text", content.String
+				preview.Kind, preview.Content, preview.Sticker = "text", content.String, isSticker
 			case mime.Valid:
 				preview.Kind = "file"
 				for _, family := range []string{"audio", "image", "video"} {
@@ -619,9 +620,11 @@ const dmPageSelect = `
 	       m.reply_to_id, m.is_pinned,
 	       m.encryption_version, m.ciphertext, m.sender_device_id, m.e2ee_metadata, m.message_type, m.call_meta, m.client_nonce,
 	       u.id, u.username, u.display_name, u.avatar_url, u.status, u.deleted_at, u.is_hard_deleted,
-	       rm.id, rm.content,
-	       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted
+	       rm.id, rm.content, rm.sticker_id IS NOT NULL,
+	       ru.id, ru.username, ru.display_name, ru.avatar_url, ru.deleted_at, ru.is_hard_deleted,
+	       ` + messageStickerColumns + `
 	FROM dm_messages m
+	` + messageStickerJoin + `
 	LEFT JOIN users u ON m.user_id = u.id
 	LEFT JOIN dm_messages rm ON m.reply_to_id = rm.id
 	LEFT JOIN users ru ON rm.user_id = ru.id`
@@ -737,6 +740,9 @@ func (r *sqliteDMRepo) CreateRequestMessage(ctx context.Context, msg *models.DMM
 }
 
 func createDMMessage(ctx context.Context, tx *sql.Tx, msg *models.DMMessage) error {
+	if err := claimSticker(ctx, tx, msg.UserID, msg.Sticker); err != nil {
+		return err
+	}
 	if err := insertDMMessage(ctx, tx, msg); err != nil {
 		return err
 	}
@@ -774,10 +780,10 @@ func insertDMMessage(ctx context.Context, tx *sql.Tx, msg *models.DMMessage) err
 
 	err := tx.QueryRowContext(ctx,
 		`INSERT INTO dm_messages (id, dm_channel_id, user_id, content, reply_to_id,
-			encryption_version, ciphertext, sender_device_id, e2ee_metadata, message_type, call_meta, client_nonce)
-		 VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(8)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, created_at`,
+			encryption_version, ciphertext, sender_device_id, e2ee_metadata, message_type, call_meta, client_nonce, sticker_id)
+		 VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(8)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, created_at`,
 		msg.ID, msg.DMChannelID, msg.UserID, contentPtr, msg.ReplyToID,
-		msg.EncryptionVersion, msg.Ciphertext, msg.SenderDeviceID, msg.E2EEMetadata, messageType, callMetaJSON, msg.ClientNonce,
+		msg.EncryptionVersion, msg.Ciphertext, msg.SenderDeviceID, msg.E2EEMetadata, messageType, callMetaJSON, msg.ClientNonce, stickerID(msg.Sticker),
 	).Scan(&msg.ID, &msg.CreatedAt)
 
 	if err != nil {
@@ -1113,7 +1119,7 @@ func (r *sqliteDMRepo) SearchMessages(ctx context.Context, channelID string, sea
 		SELECT COUNT(*)
 		FROM dm_messages_fts fts
 		JOIN dm_messages m ON m.rowid = fts.rowid
-		WHERE dm_messages_fts MATCH ? AND m.dm_channel_id = ?`
+		WHERE dm_messages_fts MATCH ? AND m.dm_channel_id = ? AND m.sticker_id IS NULL`
 
 	var totalCount int
 	if err := r.db.QueryRowContext(ctx, countQuery, safeQuery, channelID).Scan(&totalCount); err != nil {
@@ -1127,7 +1133,7 @@ func (r *sqliteDMRepo) SearchMessages(ctx context.Context, channelID string, sea
 	// Paginated results ranked by BM25
 	messages, err := r.queryDMPage(ctx, strings.Replace(dmPageSelect, "FROM dm_messages m",
 		"FROM dm_messages m JOIN dm_messages_fts fts ON fts.rowid = m.rowid", 1)+`
-		WHERE m.dm_channel_id = ? AND fts.content MATCH ?
+		WHERE m.dm_channel_id = ? AND fts.content MATCH ? AND m.sticker_id IS NULL
 		ORDER BY fts.rank
 		LIMIT ? OFFSET ?`, channelID, safeQuery, limit, offset)
 	if err != nil {
@@ -1166,19 +1172,22 @@ func scanDMMessageRow(rows *sql.Rows) (*models.DMMessage, error) {
 	var refAuthorID, refAuthorUsername, refAuthorDisplayName, refAuthorAvatarURL sql.NullString
 	var refAuthorDeletedAt sql.NullTime
 	var refAuthorIsHardDeleted sql.NullBool
+	var refIsSticker bool
+	var sticker scannedSticker
 
-	if err := rows.Scan(
+	if err := rows.Scan(append([]any{
 		&msg.ID, &msg.DMChannelID, &msg.UserID, &content, &editedAt, &msg.CreatedAt,
 		&msg.ReplyToID, &isPinned,
 		&msg.EncryptionVersion, &msg.Ciphertext, &msg.SenderDeviceID, &msg.E2EEMetadata, &msg.MessageType, &callMetaRaw, &msg.ClientNonce,
 		&authorID, &author.Username, &displayName, &avatarURL, &author.Status, &author.DeletedAt, &author.IsHardDeleted,
-		&refMsgID, &refMsgContent,
+		&refMsgID, &refMsgContent, &refIsSticker,
 		&refAuthorID, &refAuthorUsername, &refAuthorDisplayName, &refAuthorAvatarURL, &refAuthorDeletedAt, &refAuthorIsHardDeleted,
-	); err != nil {
+	}, sticker.dest()...)...); err != nil {
 		return nil, fmt.Errorf("failed to scan DM message: %w", err)
 	}
 
 	msg.CallMeta = parseCallMeta(callMetaRaw)
+	msg.Sticker = sticker.sticker()
 	msg.IsPinned = isPinned == 1
 	if content.Valid {
 		msg.Content = &content.String
@@ -1198,7 +1207,7 @@ func scanDMMessageRow(rows *sql.Rows) (*models.DMMessage, error) {
 	}
 
 	msg.ReferencedMessage = buildMessageReference(
-		msg.ReplyToID, refMsgID, refMsgContent,
+		msg.ReplyToID, refMsgID, refMsgContent, refIsSticker,
 		refAuthorID, refAuthorUsername, refAuthorDisplayName, refAuthorAvatarURL,
 		refAuthorDeletedAt, refAuthorIsHardDeleted,
 	)

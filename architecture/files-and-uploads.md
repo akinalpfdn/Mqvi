@@ -109,6 +109,66 @@ other and uploads silently diverge from the rest of the API.
 Related: **HTTP/3 (QUIC) is disabled at Cloudflare** (2026-07-20 decision) — read that entry before
 re-enabling it.
 
+## Stickers
+
+Every user has the stickers they saved (`sticker_saved`, newest first), and packs that only group them: one
+can be in several packs or in none, and deleting a pack leaves its stickers saved
+(`services/sticker_service.go`, `repository/sqlite_sticker.go`, migrations `126` to `131`). A message is a sticker when its
+row has a `sticker_id`; its stored text is the fixed word `Sticker`, which older apps, push and lists show.
+
+- **One picture, one row, one file** (`sticker_files`, unique by hash), however many people keep it. A row
+  goes when nobody saved it and no message uses it: the nightly sweep drops the row, then the orphan walk the file.
+  A new place that refers to a sticker must be added to `DeleteUnused`.
+- **An admin takes one down from a report** (`services/sticker_moderation_service.go`). The picture is copied to
+  `removed-stickers/`, which only platform admins open; one transaction marks the row removed, points it at the copy, takes
+  the sticker from everyone who saved it or could send it and resolves the report; then the old file is deleted, by the
+  retry queue if the disk refuses. Every copy has a name of its own, so of two admins at once the loser deletes only
+  their own, and old links never open the picture again. `sticker_removed` goes to every client, which hides it wherever it
+  is shown (`stickerStore.removedIds`). The row is only changed while the sticker still has the address that was copied; if
+  another admin put it back in between, the removal starts over, so no picture is lost unasked. A client that was away learns it from the message data or the missing file; a
+  picture its browser holds can show for up to an hour.
+- **A removed row's hash stops the same bytes coming back.** An edited copy has another hash and is not caught.
+- **Putting it back** is the same move the other way. The messages show it again, and `sticker_restored` makes clients read
+  the conversations that have it anew, because the address changed: spread over three seconds and only on screen, the
+  others on their next visit (`stores/shared/fileLinks.ts`). Nobody has it saved until they save it again.
+- **Deleting it for good** (`purged_at`, migration `131`) deletes the picture and keeps the block. It leaves the admins' list.
+- **A report of a sticker message keeps the sticker** (`reports.sticker_id`, migration `130`), taken from the stored
+  message. While the report is open the sweep leaves the picture.
+- **Quota is charged to everyone who saved it**, once however many packs it is in. The charge is in the insert's transaction,
+  and a trigger on `sticker_saved` gives it back, so cascades are covered.
+- **Who may send it is checked in the transaction that stores the message** (`claimSticker`), for channel,
+  DM and group alike. A refusal is a 400: clients read 403/404 on a send as having lost the conversation.
+- **One can be sent without being saved** (`sticker_outgoing`, migration `127`, `POST /api/stickers/outgoing`):
+  what an Android keyboard inserts goes out at once and is not saved. The newest 30 stay sendable for 7 days
+  and are charged like kept ones while they do; a trigger gives the charge back.
+- **Saving a received one names the message**, not the sticker, and the server checks that the user can
+  read that message.
+- Type, size and length come from the file's own bytes (`pkg/imageinfo`), never from its name or header.
+- **A device downloads only what changed.** Triggers count a revision per user, per saved sticker and per pack.
+  `GET /api/stickers?since=N` answers what was saved after `N`, the ids of what is gone, the changed packs (ids
+  only) and the order of all packs; every write answers the step it made (`from`, `to`). The device that made a
+  change puts it in by itself (`stores/stickerStore.ts`); `stickers_changed` carries the same step to the others.
+  The newest 1000 deletions are remembered (`sticker_unsaved`); a copy older than that gets everything.
+- An account keeps up to 2000 (`models/sticker.go`). A pack has no limit of its own.
+- **A picture waits its turn** (`components/stickers/usePictureLoad.ts`): the endpoint takes 200 files at once and 33 a
+  second from one address, avatars included, so a client starts 100 and then 25 a second, newest in view first, and never
+  asks for one that flew by. A failure is tried again after 1, 3, 10 and 30 seconds and when the connection is back;
+  the mark for a missing one shows after the third. When the link had run out, open conversations are read for new ones.
+- **Its signed address is the same for an hour** (`SignShared`), so a sticker shown many times is
+  downloaded once. Every other file still gets a new address in each answer.
+
+Not in voice-channel chat, and refused in encrypted conversations.
+
+**Importing on Android** (`StickerFinderPlugin.kt`, `StickerSearch.kt`): the app has no storage permission.
+The user allows one folder in the system's picker, and the search below it takes small pictures from folders
+named after stickers. Nothing is uploaded that the user did not mark.
+
+What is saved already is left out of the list. The phone hashes the files off the main thread, 48 at a time, and
+the page shows only those it has compared, so no cell moves later. The hashes are kept by file, size and time
+(`FingerprintStore.kt`, in the cache folder), so the next search reads only new files. A picture that was scaled
+down has another hash than its file: the device remembers which file became which sticker
+(`utils/stickerSources.ts`). Whether it is still saved is always asked of the library, so a deleted one is listed again.
+
 ## Deletion and cleanup
 
 Soft delete with 30-day recovery for accounts and servers; tombstone hard-delete preserves message

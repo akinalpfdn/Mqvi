@@ -52,9 +52,12 @@ type Report struct {
 	// MessageExcerpt is a snapshot of the reported text that outlives the message.
 	// ExcerptSource says who took it: "server" (copied from stored plaintext) or
 	// "client" (reporter-supplied, E2EE content the server cannot read).
-	MessageExcerpt *string            `json:"message_excerpt"`
-	ExcerptSource  *string            `json:"excerpt_source"`
-	Attachments    []ReportAttachment `json:"attachments"`
+	MessageExcerpt *string `json:"message_excerpt"`
+	ExcerptSource  *string `json:"excerpt_source"`
+	// StickerID is what the reported message is, taken by the server from the stored one. Sticker shows it to an admin.
+	StickerID   *string            `json:"-"`
+	Sticker     *MessageSticker    `json:"sticker,omitempty"`
+	Attachments []ReportAttachment `json:"attachments"`
 }
 
 // ReportAttachment — evidence file (images only). Parallel structure to Attachment/DMAttachment.

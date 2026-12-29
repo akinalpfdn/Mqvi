@@ -76,7 +76,7 @@ function useInboxTime() {
 function PreviewText({ preview, user }: { preview: DMPreview; user: DMChannelWithUser["other_user"] }) {
   const { t } = useTranslation("dm");
   switch (preview.kind) {
-    case "text": return previewLine(preview.content ?? "", [user]) || t("previewMessage");
+    case "text": return preview.sticker ? t("chat:sticker") : previewLine(preview.content ?? "", [user]) || t("previewMessage");
     case "image": return t("previewPhoto");
     case "video": return t("previewVideo");
     case "audio": return t("previewAudio");

@@ -224,6 +224,12 @@ describe("unsent messages", () => {
     await vi.waitFor(() => expect(store.outbox.size).toBe(0));
   });
 
+  it("should keep an unsent sticker, so that a restart sends the same one", async () => {
+    const sticker = { id: "st1", file_url: "/f/st1", width: 10, height: 10, animated: false };
+    useOutboxStore.getState().add({ ...pending("n1"), content: "", sticker });
+    await vi.waitFor(() => expect(store.outbox.get("https://chat.example|alice|n1")).toMatchObject({ sticker }));
+  });
+
   it("should keep the text and say the files are gone when they cannot be stored", async () => {
     store.backend.failFiles = true;
 

@@ -69,6 +69,8 @@ type Services struct {
 	Feedback           services.FeedbackService
 	FeedbackUpload     services.FeedbackUploadService
 	Soundboard         services.SoundboardService
+	Sticker            services.StickerService
+	StickerModeration  services.StickerModerationService
 	Storage            services.StorageService
 	Cleanup            services.CleanupService
 	SettingsBadge      services.SettingsBadgeService
@@ -92,6 +94,9 @@ type RateLimiters struct {
 	Report    *ratelimit.MessageRateLimiter
 	CallMedia *ratelimit.MessageRateLimiter
 	CallSound *ratelimit.MessageRateLimiter
+	// Sticker uploads (each one is scanned and stored), and every other change to a user's packs.
+	StickerUpload *ratelimit.MessageRateLimiter
+	StickerChange *ratelimit.MessageRateLimiter
 	// Moving a running call to another device, and reading the running call (each accept and connect).
 	CallMove    *ratelimit.MessageRateLimiter
 	CallCurrent *ratelimit.MessageRateLimiter
@@ -328,7 +333,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		voiceService,
 	)
 	cleanupService := services.NewCleanupService(
-		db, repos.ChangeLog, repos.Cleanup, repos.ScanHashCache,
+		db, repos.ChangeLog, repos.UnusedStickers, repos.Cleanup, repos.ScanHashCache,
 		repos.User, repos.Server, repos.Session,
 		adminUserService, adminServerService,
 		fileLocator, appLogService,
@@ -429,6 +434,8 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		Feedback:           feedbackService,
 		FeedbackUpload:     feedbackUploadService,
 		Soundboard:         soundboardService,
+		Sticker:            services.NewStickerService(repos.Sticker, channelPermService, uploadPipeline, hub, urlSigner),
+		StickerModeration:  services.NewStickerModerationService(repos.StickerModeration, fileLocator, fileCleanupService, hub, urlSigner, appLogService),
 		Storage:            storageService,
 		Cleanup:            cleanupService,
 		SettingsBadge:      settingsBadgeService,
@@ -442,13 +449,16 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	}
 
 	limiters := &RateLimiters{
-		Login:           loginLimiter,
-		Message:         messageLimiter,
-		Register:        registerLimiter,
-		ForgotPwd:       forgotPwdLimiter,
-		ResetPwd:        resetPwdLimiter,
-		Feedback:        feedbackLimiter,
-		Report:          reportLimiter,
+		Login:     loginLimiter,
+		Message:   messageLimiter,
+		Register:  registerLimiter,
+		ForgotPwd: forgotPwdLimiter,
+		ResetPwd:  resetPwdLimiter,
+		Feedback:  feedbackLimiter,
+		Report:    reportLimiter,
+		// An import brings in hundreds of pictures in one go, one request each.
+		StickerUpload:   ratelimit.NewMessageRateLimiter(1000, time.Minute, 15*time.Second),
+		StickerChange:   ratelimit.NewMessageRateLimiter(120, time.Minute, 15*time.Second),
 		CallSound:       ratelimit.NewMessageRateLimiter(5, 5*time.Second, 5*time.Second),
 		CallMedia:       ratelimit.NewMessageRateLimiter(30, time.Minute, 30*time.Second),
 		CallMove:        ratelimit.NewMessageRateLimiter(10, time.Minute, 15*time.Second),

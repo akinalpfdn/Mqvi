@@ -771,7 +771,7 @@ func (r *sqliteUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID str
 		if _, err := tx.ExecContext(ctx, `DELETE FROM dm_messages WHERE user_id = ?`, userID); err != nil {
 			return fmt.Errorf("failed to delete user DM messages: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE group_dm_messages SET deleted=1,content='',pinned=0,reply_to=NULL
+		if _, err := tx.ExecContext(ctx, `UPDATE group_dm_messages SET deleted=1,content='',pinned=0,reply_to=NULL,sticker_id=NULL
 			WHERE user_id=? AND kind='message' AND deleted=0`, userID); err != nil {
 			return fmt.Errorf("delete group messages: %w", err)
 		}
@@ -793,7 +793,7 @@ func (r *sqliteUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID str
 //	user_roles, sessions, channel_reads, message_mentions, reactions, dm_reactions,
 //	friendships, server_members, password_reset_tokens, server_mutes, channel_mutes,
 //	voice_moderation, e2ee_devices, e2ee_sessions_backup, e2ee_backups, user_badges,
-//	user_preferences, soundboard, user_storage.
+//	user_preferences, soundboard, sticker_packs, sticker_saved, sticker_unsaved, sticker_libraries, sticker_recents, sticker_outgoing, user_storage.
 //
 // Tables NOT deleted (tombstone-preserved via the user row):
 //
@@ -875,6 +875,13 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 			`DELETE FROM user_badges WHERE user_id = ?`,
 			`DELETE FROM user_preferences WHERE user_id = ?`,
 			`DELETE FROM soundboard_sounds WHERE uploaded_by = ?`,
+			// The pictures stay for whoever else keeps or was sent them; the nightly sweep takes the rest.
+			`DELETE FROM sticker_packs WHERE user_id = ?`,
+			`DELETE FROM sticker_saved WHERE user_id = ?`,
+			`DELETE FROM sticker_unsaved WHERE user_id = ?`,
+			`DELETE FROM sticker_libraries WHERE user_id = ?`,
+			`DELETE FROM sticker_recents WHERE user_id = ?`,
+			`DELETE FROM sticker_outgoing WHERE user_id = ?`,
 			`DELETE FROM user_storage WHERE user_id = ?`,
 		}
 		for _, q := range manualCascadeDeletes {
@@ -898,13 +905,15 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 			return fmt.Errorf("failed to delete user pinned_messages: %w", err)
 		}
 		// SET NULL on invites/created_by, badges/created_by, user_badges/assigned_by, servers/deleted_by,
-		// voice_moderation/updated_by (the moderator's flags on others stay)
+		// voice_moderation/updated_by (the moderator's flags on others stay), sticker_files/uploaded_by and removed_by
 		setNullUpdates := []string{
 			`UPDATE invites SET created_by = NULL WHERE created_by = ?`,
 			`UPDATE badges SET created_by = NULL WHERE created_by = ?`,
 			`UPDATE user_badges SET assigned_by = NULL WHERE assigned_by = ?`,
 			`UPDATE servers SET deleted_by = NULL WHERE deleted_by = ?`,
 			`UPDATE voice_moderation SET updated_by = NULL WHERE updated_by = ?`,
+			`UPDATE sticker_files SET uploaded_by = NULL WHERE uploaded_by = ?`,
+			`UPDATE sticker_files SET removed_by = NULL WHERE removed_by = ?`,
 		}
 		for _, q := range setNullUpdates {
 			if _, err := tx.ExecContext(ctx, q, userID); err != nil {

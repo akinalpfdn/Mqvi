@@ -173,6 +173,26 @@ const (
 	OpCallMoved = "call_moved"
 )
 
+// OpStickersChanged tells every device of a user that their sticker packs went from one revision to another. One that has
+// another revision than To asks for what changed since its own.
+const OpStickersChanged = "stickers_changed"
+
+type StickersChangedData struct {
+	From int64 `json:"from"`
+	To   int64 `json:"to"`
+}
+
+// OpStickerRemoved tells everybody that an admin took a sticker down: its picture goes from open chats at once.
+const OpStickerRemoved = "sticker_removed"
+
+// OpStickerRestored tells everybody that it was put back. Its picture has a new address, which only the messages tell.
+const OpStickerRestored = "sticker_restored"
+
+// StickerModeratedData names the sticker and nothing else: not everybody may see it.
+type StickerModeratedData struct {
+	StickerID string `json:"sticker_id"`
+}
+
 // OpP2PCallRung tells the receiver's apps which devices CallKit is ringing (P2PCallRungData).
 const OpP2PCallRung = "p2p_call_rung"
 
@@ -234,6 +254,8 @@ type ReadyData struct {
 	// CallMove: a running DM or group call can be moved to another of the user's devices.
 	CallMove bool `json:"call_move"`
 	GroupDMs bool `json:"group_dms"`
+	// Stickers: this server takes sticker_id in a send and has /api/stickers.
+	Stickers bool `json:"stickers"`
 }
 
 type PresenceData struct {

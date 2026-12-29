@@ -11,9 +11,10 @@
 //  2. Tombstone soft-deleted users whose 30-day TTL has elapsed
 //  3. Hard-delete soft-deleted servers whose 30-day TTL has elapsed
 //  4. Clear stale quarantine and scan-cache rows
-//  5. Walk the upload directory and reclaim orphan files (with 24h grace)
-//  6. Delete expired device sessions and drop encrypted refresh tokens past their grace window
-//  7. Drop message change log rows past their retention
+//  5. Drop stickers nobody uses; their files are orphans for the next step
+//  6. Walk the upload directory and reclaim orphan files (with 24h grace)
+//  7. Delete expired device sessions and drop encrypted refresh tokens past their grace window
+//  8. Drop message change log rows past their retention
 package services
 
 import (
@@ -79,6 +80,7 @@ const changeLogRetention = 30 * 24 * time.Hour
 type cleanupService struct {
 	db            *sql.DB
 	changeLog     repository.ChangeLogPruner
+	stickers      repository.UnusedStickerSweeper
 	cleanupRepo   repository.CleanupRepository
 	scanCache     repository.ScanHashCacheRepository
 	userLister    SoftDeletedUserLister
@@ -104,6 +106,7 @@ type cleanupService struct {
 func NewCleanupService(
 	db *sql.DB,
 	changeLog repository.ChangeLogPruner,
+	stickers repository.UnusedStickerSweeper,
 	cleanupRepo repository.CleanupRepository,
 	scanCache repository.ScanHashCacheRepository,
 	userLister SoftDeletedUserLister,
@@ -120,6 +123,7 @@ func NewCleanupService(
 	return &cleanupService{
 		db:            db,
 		changeLog:     changeLog,
+		stickers:      stickers,
 		cleanupRepo:   cleanupRepo,
 		scanCache:     scanCache,
 		userLister:    userLister,
@@ -230,6 +234,7 @@ type runStats struct {
 	orphansEnqueued    int
 	quarantineDeleted  int
 	scanCachePruned    int
+	stickersDropped    int64
 	sessionsExpired    int64
 	pendingCleared     int64
 	orphanScanDuration time.Duration
@@ -247,6 +252,7 @@ func (s *cleanupService) RunOnce(ctx context.Context) error {
 	s.expireServers(ctx, &st)
 	s.cleanQuarantine(ctx, &st)
 	s.pruneScanCache(ctx, &st)
+	s.dropUnusedStickers(ctx, &st)
 	s.walkOrphans(ctx, &st)
 	s.pruneSessions(ctx, &st)
 	s.pruneChangeLog(ctx)
@@ -260,11 +266,11 @@ func (s *cleanupService) RunOnce(ctx context.Context) error {
 		level = models.LogLevelWarn
 	}
 	msg := fmt.Sprintf(
-		"cleanup sweep: users=%d/%d servers=%d/%d retries=%d/%d (gaveup=%d) quarantine=%d scan_cache=%d orphans=%d (queued=%d) sessions=%d pending=%d duration=%s",
+		"cleanup sweep: users=%d/%d servers=%d/%d retries=%d/%d (gaveup=%d) quarantine=%d scan_cache=%d stickers=%d orphans=%d (queued=%d) sessions=%d pending=%d duration=%s",
 		st.usersExpired, st.usersExpired+st.usersFailed,
 		st.serversExpired, st.serversExpired+st.serversFailed,
 		st.retriesSucceeded, st.retriesProcessed, st.retriesGaveUp,
-		st.quarantineDeleted, st.scanCachePruned,
+		st.quarantineDeleted, st.scanCachePruned, st.stickersDropped,
 		st.orphansDeleted, st.orphansEnqueued,
 		st.sessionsExpired, st.pendingCleared,
 		time.Since(start).Round(time.Millisecond),
@@ -279,6 +285,7 @@ func (s *cleanupService) RunOnce(ctx context.Context) error {
 		"retries_gaveup":     itoa(st.retriesGaveUp),
 		"quarantine_deleted": itoa(st.quarantineDeleted),
 		"scan_cache_pruned":  itoa(st.scanCachePruned),
+		"stickers_dropped":   itoa(int(st.stickersDropped)),
 		"orphans_deleted":    itoa(st.orphansDeleted),
 		"orphans_enqueued":   itoa(st.orphansEnqueued),
 		"orphan_scan_ms":     itoa(int(st.orphanScanDuration.Milliseconds())),
@@ -286,6 +293,24 @@ func (s *cleanupService) RunOnce(ctx context.Context) error {
 		"pending_cleared":    itoa(int(st.pendingCleared)),
 	})
 	return nil
+}
+
+// orphanGrace keeps young files and stickers: an upload may still be on its way to what will use it.
+const orphanGrace = 24 * time.Hour
+
+func (s *cleanupService) dropUnusedStickers(ctx context.Context, st *runStats) {
+	if s.stickers == nil {
+		return
+	}
+	// First, or what only that held would wait for another night.
+	if err := s.stickers.ExpireOutgoing(ctx, time.Now().Add(-models.OutgoingStickerLife)); err != nil {
+		log.Printf("[cleanup] outgoing sticker sweep failed: %v", err)
+	}
+	dropped, err := s.stickers.DeleteUnused(ctx, time.Now().Add(-orphanGrace))
+	if err != nil {
+		log.Printf("[cleanup] unused sticker sweep failed: %v", err)
+	}
+	st.stickersDropped = dropped
 }
 
 func (s *cleanupService) pruneChangeLog(ctx context.Context) {
@@ -480,7 +505,7 @@ func (s *cleanupService) walkOrphans(ctx context.Context, st *runStats) {
 		return
 	}
 	sources := s.sources()
-	cutoff := time.Now().UTC().Add(-24 * time.Hour)
+	cutoff := time.Now().UTC().Add(-orphanGrace)
 
 	walkErr := filepath.WalkDir(s.uploadDir, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -564,10 +589,12 @@ var defaultReferenceSources = map[files.Kind][]string{
 		`SELECT avatar_url FROM users WHERE avatar_url IS NOT NULL AND avatar_url != ''`,
 		`SELECT avatar_url FROM group_dms WHERE avatar_url IS NOT NULL AND avatar_url != ''`,
 	},
-	files.KindWallpaper:    {`SELECT wallpaper_url FROM users WHERE wallpaper_url IS NOT NULL AND wallpaper_url != ''`},
-	files.KindServerIcon:   {`SELECT icon_url FROM servers WHERE icon_url IS NOT NULL AND icon_url != ''`},
-	files.KindServerBanner: {`SELECT banner_url FROM servers WHERE banner_url IS NOT NULL AND banner_url != ''`},
-	files.KindBadge:        {`SELECT icon FROM badges WHERE icon_type = 'custom' AND icon IS NOT NULL AND icon != ''`},
+	files.KindSticker:        {`SELECT file_url FROM sticker_files WHERE removed_at IS NULL`},
+	files.KindRemovedSticker: {`SELECT file_url FROM sticker_files WHERE removed_at IS NOT NULL AND purged_at IS NULL`},
+	files.KindWallpaper:      {`SELECT wallpaper_url FROM users WHERE wallpaper_url IS NOT NULL AND wallpaper_url != ''`},
+	files.KindServerIcon:     {`SELECT icon_url FROM servers WHERE icon_url IS NOT NULL AND icon_url != ''`},
+	files.KindServerBanner:   {`SELECT banner_url FROM servers WHERE banner_url IS NOT NULL AND banner_url != ''`},
+	files.KindBadge:          {`SELECT icon FROM badges WHERE icon_type = 'custom' AND icon IS NOT NULL AND icon != ''`},
 }
 
 // sources lets tests inject a partial map; nil means production.

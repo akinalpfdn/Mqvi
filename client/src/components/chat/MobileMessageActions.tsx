@@ -16,7 +16,7 @@ const QUICK_EMOJIS = ["\uD83D\uDC4D", "\u2764\uFE0F", "\uD83D\uDE02", "\uD83D\uD
 function MobileMessageActions({
   isOpen,
   onClose,
-  onReply, onPinToggle, onEdit, onDelete, onReport, onReaction, onCopy,
+  onReply, onPinToggle, onEdit, onDelete, onReport, onReaction, onCopy, onSaveSticker,
   isPinned,
 }: MobileMessageActionsProps) {
   const { t } = useTranslation("chat");
@@ -68,6 +68,17 @@ function MobileMessageActions({
               </svg>
             </span>
             {t("copyMessage")}
+          </button>
+        )}
+
+        {onSaveSticker && (
+          <button className="mobile-bs-action" onClick={() => handleAction(onSaveSticker)}>
+            <span className="mobile-bs-action-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M14 21H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v7zM14 21v-3a4 4 0 0 1 4-4h3M8 13s1 2 3.5 2M8.5 8.5h.01M15 8.5h.01" />
+              </svg>
+            </span>
+            {t("stickerSave")}
           </button>
         )}
 

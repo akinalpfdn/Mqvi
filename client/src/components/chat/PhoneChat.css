@@ -624,7 +624,7 @@
   height: 26px;
   color: var(--primary);
 }
-/* One header row for the two tabs or the active picker's search field. */
+/* One header row for the tabs or the active picker's search field. */
 .phone-expressions {
   position: relative;
   display: flex;
@@ -654,7 +654,8 @@
   align-self: center;
   position: relative;
   isolation: isolate;
-  width: min(42%, 176px);
+  /* As wide as before for two; a third gets the same room. */
+  width: min(calc(var(--tabs) * 21%), calc(var(--tabs) * 88px));
 }
 .expression-tabs::before, .expression-tabs::after {
   content: "";
@@ -665,10 +666,10 @@
   z-index: -1;
 }
 .expression-tabs::after {
-  width: 50%;
+  width: calc(100% / var(--tabs));
   background: var(--bg-4);
+  transform: translateX(calc(var(--tab) * 100%));
 }
-.expression-tabs[data-tab="gif"]::after { transform: translateX(100%); }
 .expression-tabs button {
   flex: 1;
   font-weight: 800;

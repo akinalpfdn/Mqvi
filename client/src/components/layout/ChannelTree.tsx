@@ -1118,6 +1118,7 @@ function ChannelTree({ onJoinVoice, onVoiceEntry, desktop, serversOnly = false, 
           style={{ position: "fixed", top: emojiPickerPos.top, left: emojiPickerPos.left, zIndex: 9999 }}
         >
           <EmojiPicker
+            toggle={renameEmojiBtnRef}
             onSelect={(emoji) => {
               setRenameValue((prev) => {
                 const next = prev + emoji;

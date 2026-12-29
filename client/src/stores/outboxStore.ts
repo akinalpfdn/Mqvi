@@ -15,7 +15,7 @@ import type { UploadOptions } from "../api/client";
 import type { E2EEPayload } from "../crypto/e2eePayload";
 import type { EncryptedFileMeta } from "../crypto/fileEncryption";
 import type { GeneratedThumbnail } from "../utils/imageEncoding";
-import type { MessageReference } from "../types";
+import type { MessageReference, MessageSticker } from "../types";
 
 /** No answer, a timeout or a 5xx: the server may be fine later, so an unattended retry is safe. */
 export type PendingFailure = "transient" | "rejected";
@@ -38,6 +38,8 @@ export type PendingMessage = {
   /** Channel sends only: the server the channel belongs to. */
   serverId?: string;
   content: string;
+  /** The send is this sticker and nothing else: no text, no files. */
+  sticker?: MessageSticker;
   files: File[];
   attachments: PendingAttachment[];
   replyToId: string | null;

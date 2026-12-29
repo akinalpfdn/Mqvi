@@ -53,6 +53,8 @@ type Handlers struct {
 	Guide             *handlers.GuideHandler
 	Feedback          *handlers.FeedbackHandler
 	Soundboard        *handlers.SoundboardHandler
+	Sticker           *handlers.StickerHandler
+	StickerModeration *handlers.StickerModerationHandler
 	Storage           *handlers.StorageHandler
 	LiveKitWebhook    *handlers.LiveKitWebhookHandler
 	VoiceMessage      *handlers.VoiceMessageHandler
@@ -117,6 +119,8 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		Guide:             handlers.NewGuideHandler(svcs.Guide),
 		Feedback:          handlers.NewFeedbackHandler(svcs.Feedback, svcs.FeedbackUpload, svcs.Storage, svcs.SettingsBadge, cfg.Upload.MaxSize, limiters.Feedback, svcs.AppLog, urlSigner),
 		Soundboard:        handlers.NewSoundboardHandler(svcs.Soundboard, svcs.Storage, cfg.Upload.MaxSize, urlSigner, limiters.CallSound),
+		Sticker:           handlers.NewStickerHandler(svcs.Sticker, limiters.StickerUpload, limiters.StickerChange),
+		StickerModeration: handlers.NewStickerModerationHandler(svcs.StickerModeration),
 		Storage:           handlers.NewStorageHandler(svcs.Storage),
 		LiveKitWebhook:    handlers.NewLiveKitWebhookHandler(repos.LiveKit, encryptionKey, svcs.AppLog, svcs.Voice, svcs.Voice, svcs.GroupCalls),
 		VoiceMessage:      handlers.NewVoiceMessageHandler(svcs.VoiceMessage, svcs.UploadPipeline, limiters.Message, cfg.Upload.MaxSize),

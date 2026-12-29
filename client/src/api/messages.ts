@@ -49,7 +49,8 @@ export async function sendMessage(
   replyToId?: string,
   upload?: UploadOptions,
   thumbs?: (GeneratedThumbnail | null)[],
-  clientNonce?: string
+  clientNonce?: string,
+  stickerId?: string
 ) {
   if (files && files.length > 0) {
     const formData = new FormData();
@@ -75,7 +76,7 @@ export async function sendMessage(
 
   return apiClient<Message>(`/servers/${serverId}/channels/${channelId}/messages`, {
     method: "POST",
-    body: { content, reply_to_id: replyToId, client_nonce: clientNonce },
+    body: { content, reply_to_id: replyToId, client_nonce: clientNonce, sticker_id: stickerId },
     signal: upload?.signal,
     canRetry: upload?.canRetry,
   });

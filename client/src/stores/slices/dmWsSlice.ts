@@ -10,6 +10,7 @@ import { previewOf, resolvePreview } from "../shared/dmPreview";
 import { sortChannelsByActivity } from "../shared/dmSort";
 import { useAuthStore } from "../authStore";
 import { useOutboxStore } from "../outboxStore";
+import { useStickerStore } from "../stickerStore";
 import { useDMPinStore } from "../dmPinStore";
 import { dmSync } from "../dmSync";
 import type { DMStore } from "../dmStore";
@@ -149,8 +150,9 @@ export const createDMWsSlice: StateCreator<
     dmSync.created(message.dm_channel_id, message);
 
     // Only the author's nonce: nobody else can confirm this device's outbox.
-    if (incoming.client_nonce && incoming.user_id === useAuthStore.getState().user?.id) {
-      useOutboxStore.getState().remove(incoming.client_nonce);
+    if (own) {
+      if (incoming.client_nonce) useOutboxStore.getState().remove(incoming.client_nonce);
+      if (incoming.sticker) useStickerStore.getState().used(incoming.sticker.id);
     }
   },
 

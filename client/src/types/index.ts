@@ -109,6 +109,47 @@ export type ChannelPermissionOverride = {
 // Message
 // ──────────────────────────────────
 
+/** A sticker as its keeper's picker shows it. */
+export type Sticker = {
+  id: string;
+  file_url: string;
+  width: number;
+  height: number;
+  animated: boolean;
+  /** Of the picture's bytes. Only on the user's own. */
+  sha256?: string;
+};
+
+/** The sticker a message is. Removed: an admin took it down, and only admins get its address. */
+export type MessageSticker = Sticker & { removed?: boolean };
+
+/** A group of saved stickers. One can be in several, or in none. */
+export type StickerPack = { id: string; name: string; sticker_ids: string[] };
+
+/** Everything a user saved, newest first, and the packs that group it. `recent` holds ids, last used first. */
+export type StickerLibrary = {
+  /** Goes up with every change, on any device. */
+  revision: number;
+  stickers: Sticker[];
+  packs: StickerPack[];
+  recent: string[];
+  limits: {
+    max_edge: number;
+    min_edge: number;
+    max_bytes: number;
+    max_animated_bytes: number;
+    max_duration_ms: number;
+    max_packs: number;
+    max_per_user: number;
+  };
+};
+
+/** The library, or only what changed since a revision: what was added, what is `gone`, and the changed packs. */
+export type StickerNews = StickerLibrary & { full: boolean; gone: string[]; pack_order: string[] };
+
+/** One change to it, which took the library from one revision to the next. */
+export type StickerChange = { from: number; to: number; pack?: StickerPack; sticker?: Sticker };
+
 /**
  * Reply preview info. If the referenced message was deleted,
  * author and content are null ("Original message was deleted").
@@ -117,6 +158,8 @@ export type MessageReference = {
   id: string;
   author: User | null;
   content: string | null;
+  /** The message is a sticker, and its content only stand-in text. */
+  sticker?: boolean;
 };
 
 /** Where one change sits in its conversation's change log. Absent on a message read back in a page. */
@@ -142,6 +185,8 @@ export type Message = ChangePosition & {
   mentions: string[];
   role_mentions: string[];
   reactions: ReactionGroup[];
+  /** The message is this sticker, and its content only stand-in text. */
+  sticker?: MessageSticker;
   encryption_version: EncryptionVersion; // 0=plaintext, 1=E2EE
   ciphertext?: string | null;
   sender_device_id?: string | null;
@@ -438,6 +483,8 @@ export type DMPreview = {
   edited_at: string | null;
   kind: "text" | "encrypted" | "message" | "file" | "audio" | "image" | "video" | "call";
   content?: string;
+  /** The message is a sticker, and its content only stand-in text. */
+  sticker?: boolean;
   call_meta?: CallMeta | null;
 };
 
@@ -481,6 +528,8 @@ export type DMMessage = ChangePosition & {
   author: User;
   attachments: DMAttachment[];
   reactions: ReactionGroup[];
+  /** The message is this sticker, and its content only stand-in text. */
+  sticker?: MessageSticker;
   referenced_message: MessageReference | null;
   encryption_version: EncryptionVersion; // 0=plaintext, 1=E2EE
   ciphertext?: string | null;
@@ -769,7 +818,19 @@ export type AdminReportListItem = {
   group_dm_message_id?: string | null;
   message_excerpt: string | null;
   excerpt_source: "server" | "client" | null;
+  /** The reported message is this sticker. Gone from a closed report once nobody uses it. */
+  sticker?: MessageSticker;
   attachments: ReportAttachment[];
+};
+
+/** A sticker an admin took from everybody; its file cannot be uploaded, and only admins see the picture. */
+export type RemovedSticker = Sticker & {
+  removed_at: string;
+  removed_by_username: string | null;
+  report_id: string | null;
+  reason: string | null;
+  description: string | null;
+  reported_username: string | null;
 };
 
 export type ServerReportAttachment = {

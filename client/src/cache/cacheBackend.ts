@@ -12,6 +12,7 @@ import type { LayoutNode, Panel } from "../stores/uiStore";
 import type {
   CategoryWithChannels,
   MessageReference,
+  MessageSticker,
   DMChannelWithUser,
   DMMessage,
   DMPeerMark,
@@ -75,6 +76,7 @@ export type CachedPending = {
   conversationId: string;
   serverId?: string;
   content: string;
+  sticker?: MessageSticker;
   replyToId: string | null;
   referencedMessage: MessageReference | null;
   createdAt: string;

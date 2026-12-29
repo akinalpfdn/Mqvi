@@ -1,7 +1,7 @@
 import { useEffectEvent, useLayoutEffect, useRef } from "react";
 
 function canPull(target: EventTarget | null, sheet: HTMLElement) {
-  if (!(target instanceof Element) || target.closest('input, textarea, select, em-emoji-picker, [contenteditable], [role="slider"]')) return false;
+  if (!(target instanceof Element) || target.closest('input, textarea, select, em-emoji-picker, [contenteditable], [role="slider"], .sticker-sortable')) return false;
   // Check nested scrollers too. A gesture that starts partway down a list
   // belongs to that list for its entire lifetime, even after reaching the top.
   for (let el: Element | null = target; el; el = el.parentElement) {

@@ -186,6 +186,9 @@ func (s *dmService) EditMessage(ctx context.Context, userID, messageID string, r
 	if msg.UserID != userID {
 		return nil, fmt.Errorf("%w: you can only edit your own messages", pkg.ErrForbidden)
 	}
+	if msg.Sticker != nil {
+		return nil, errStickerEdit()
+	}
 
 	if err := s.rejectIfBlockedInChannel(ctx, userID, channel); err != nil {
 		return nil, err

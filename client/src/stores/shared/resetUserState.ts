@@ -30,6 +30,7 @@ import { useInviteStore } from "../inviteStore";
 import { useJoinRequestStore } from "../joinRequestStore";
 import { useVoiceMessageStore } from "../voiceMessageStore";
 import { useSoundboardStore } from "../soundboardStore";
+import { resetStickers } from "../stickerStore";
 import { useSettingsBadgeStore } from "../settingsBadgeStore";
 import { useSpotlightStore } from "../spotlightStore";
 import { useFileViewerStore } from "../fileViewerStore";
@@ -51,6 +52,7 @@ export function resetUserState(): void {
   abortSessionRequests();
   readyGroupCalls(false);
   readyCallMove(false);
+  resetStickers();
   useGroupDMStore.getState().ready(false);
 
   // What the sync knows about each conversation goes first, or a read for the next account would

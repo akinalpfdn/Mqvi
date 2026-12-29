@@ -22,6 +22,7 @@ export const SETTINGS_TAB_LABEL_KEYS: Record<SettingsTab, string> = {
   "platform-users": "platformUsersTab",
   "platform-reports": "platformReportsTab",
   "platform-server-reports": "platformServerReportsTab",
+  "platform-removed-stickers": "platformStickersRemoved",
   "platform-feedback": "platformFeedbackTab",
   "platform-logs": "platformLogsTab",
 };

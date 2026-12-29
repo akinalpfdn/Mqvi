@@ -218,6 +218,7 @@ async function storePending(w: Writer, entry: PendingMessage, stillCurrent: () =
     conversationId: entry.conversationId,
     serverId: entry.serverId,
     content: entry.content,
+    sticker: entry.sticker,
     replyToId: entry.replyToId,
     referencedMessage: entry.referencedMessage,
     createdAt: entry.createdAt,

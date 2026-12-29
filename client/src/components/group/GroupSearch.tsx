@@ -4,7 +4,7 @@ import { groupHistory, type GroupMessage, type GroupTarget } from "../../api/gro
 import { useChatContext } from "../../hooks/useChatContext";
 import { useBlockStore } from "../../stores/blockStore";
 import { authorDisplayName } from "../../utils/deletedUser";
-import { plainText } from "../../utils/messageText";
+import { messageLine } from "../../utils/messageText";
 import FriendAvatar from "../shared/FriendAvatar";
 import GroupDialog from "./GroupDialog";
 import { groupUser } from "./groupMessages";
@@ -50,7 +50,7 @@ export default function GroupSearch({ entry, initial, pins, close, jump }: {
         <FriendAvatar user={groupUser(m.user_id, m.author)} label={label} size={36} showStatus />
         <button className="group-result" onClick={() => { jump(m.id); close(); }}>
           <strong dir="auto">{label}</strong>
-          <small dir="auto">{!known || blocked.includes(m.user_id) ? t("chat:blockedMessageReply") : plainText(m.content, members, []) || t("previewFile")}</small>
+          <small dir="auto">{!known || blocked.includes(m.user_id) ? t("chat:blockedMessageReply") : messageLine(m, members, []) || t("previewFile")}</small>
         </button>
       </div>;
     })}

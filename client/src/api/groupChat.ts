@@ -2,6 +2,7 @@ import { SERVER_URL } from "../utils/constants";
 import { apiClient, ensureFreshFileToken, getFileToken, uploadRequest, type UploadOptions } from "./client";
 
 import type { GroupProfile } from "./groupDM";
+import type { MessageSticker } from "../types";
 
 export type GroupMessage = {
   author: GroupProfile;
@@ -11,10 +12,12 @@ export type GroupMessage = {
   user_id: string;
   kind: "message" | "joined" | "left" | "removed";
   content: string;
+  /** The message is this sticker, and its content only stand-in text. */
+  sticker?: MessageSticker;
   pinned: boolean;
   created_at: string;
   edited_at?: string;
-  reply?: { author: GroupProfile; id: string; user_id: string; content: string; deleted: boolean };
+  reply?: { author: GroupProfile; id: string; user_id: string; content: string; sticker?: boolean; deleted: boolean };
   attachments: { filename: string; file_url: string; file_size: number; mime_type: string }[];
   reactions: { user_id: string; emoji: string }[];
 };
@@ -42,9 +45,13 @@ export function groupHistory(id: string, filter: Page = {}, signal?: AbortSignal
 
 export function sendGroupMessage(
   group: GroupTarget, nonce: string, content: string, replyTo?: string,
-  files: File[] = [], options?: UploadOptions,
+  files: File[] = [], options?: UploadOptions, stickerId?: string,
 ) {
-  const body = { membership_id: group.membership_id, client_nonce: nonce, content, reply_to: replyTo ?? "" };
+  const body = {
+    membership_id: group.membership_id, client_nonce: nonce, content, reply_to: replyTo ?? "",
+    // Older servers refuse a field they do not know.
+    ...(stickerId ? { sticker_id: stickerId } : {}),
+  };
   if (!files.length) {
     return apiClient<GroupMessage>(path(group.id), { method: "POST", body, signal: options?.signal, canRetry: options?.canRetry });
   }

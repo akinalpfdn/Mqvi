@@ -34,10 +34,19 @@ func NewSigner(active, prev []byte) *Signer {
 
 // Sign appends ?exp=<unix>&sig=<base64url> to the given path.
 func (s *Signer) Sign(path string, ttl time.Duration) string {
-	exp := time.Now().Add(ttl).Unix()
-	expStr := strconv.FormatInt(exp, 10)
+	return s.signUntil(path, time.Now().Add(ttl))
+}
+
+func (s *Signer) signUntil(path string, exp time.Time) string {
+	expStr := strconv.FormatInt(exp.Unix(), 10)
 	sig := s.computeMAC(s.active, path, expStr)
 	return path + "?exp=" + expStr + "&sig=" + base64.RawURLEncoding.EncodeToString(sig)
+}
+
+// SignShared signs a path so that every call within one window gives the same URL: a picture shown many times is then
+// downloaded once. It lives for one to two windows.
+func (s *Signer) SignShared(path string, window time.Duration) string {
+	return s.signUntil(path, time.Now().Truncate(window).Add(2*window))
 }
 
 // Verify checks that the URL has a valid, non-expired signature.
@@ -138,15 +147,6 @@ func (s *Signer) SignIfNeeded(fileURL string, prefix string, ttl time.Duration) 
 	// surviving params would produce a malformed double-? URL.
 	u.RawQuery = ""
 	return s.Sign(u.String(), ttl)
-}
-
-// SignPtr is like SignIfNeeded but for *string fields (avatar_url, icon_url, etc.).
-func (s *Signer) SignPtr(fileURL *string, prefix string, ttl time.Duration) *string {
-	if fileURL == nil || *fileURL == "" {
-		return fileURL
-	}
-	signed := s.SignIfNeeded(*fileURL, prefix, ttl)
-	return &signed
 }
 
 // computeMAC returns HMAC-SHA256 over "path\nexp".

@@ -164,11 +164,12 @@ func (s *pinService) GetPinnedMessages(ctx context.Context, userID string, chann
 	return pins, nil
 }
 
-// signPinnedMessage signs avatar URLs in a message's Author and ReferencedMessage.Author.
+// signPinnedMessage signs a message's sticker and the avatar URLs in its Author and ReferencedMessage.Author.
 func (s *pinService) signPinnedMessage(msg *models.Message) {
 	if msg == nil {
 		return
 	}
+	SignMessageSticker(s.urlSigner, msg.Sticker)
 	if msg.Author != nil {
 		msg.Author.AvatarURL = s.urlSigner.SignURLPtr(msg.Author.AvatarURL)
 	}

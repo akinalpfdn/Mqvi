@@ -7,6 +7,7 @@
  */
 
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 
 /** Gap to the anchor (mirrors the 6px margin the in-flow variants use), clearance to the window
  *  edge, and the smallest panel still worth showing rather than collapsing to a sliver. */
@@ -78,8 +79,9 @@ function useAnchoredPicker(active: boolean, panelRef: RefObject<HTMLElement | nu
     // The panel is measured the frame it mounts, before the emoji grid (a web component) or the
     // GIF thumbnails have laid out — height reads near zero then, which put the panel a few pixels
     // under the trigger and let the finished content run off the bottom of the screen. Re-place
-    // whenever its size settles.
-    const ro = new ResizeObserver(place);
+    // whenever its size settles, within this callback: it runs before the new size is painted, an
+    // ordinary render after, and the panel showed for one frame where its old size had put it.
+    const ro = new ResizeObserver(() => flushSync(place));
     if (panelRef.current) ro.observe(panelRef.current);
     window.addEventListener("resize", place);
     // Capture phase: the message list is the scroller, not the window, and a fixed panel would

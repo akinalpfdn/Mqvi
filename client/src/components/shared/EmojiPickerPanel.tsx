@@ -5,28 +5,35 @@
  * disk, and the bulk of it in the bundle) stays out of the initial load.
  */
 
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, type CSSProperties } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import Picker from "@emoji-mart/react";
 import data from "@emoji-mart/data";
+import turkish from "@emoji-mart/data/i18n/tr.json";
 import { useNarrowChat } from "../../hooks/useNarrowChat";
 import { useAnchoredPicker } from "../../hooks/useAnchoredPicker";
 import { selectThemeScheme, useSettingsStore } from "../../stores/settingsStore";
 
-export type EmojiPickerProps = {
-  docked?: boolean;
-  searching?: boolean;
-  onSelect: (emoji: string) => void;
-  onClose: () => void;
+/** Where the picker opens. Each place but the drawer has a button that also closes it. */
+type EmojiPickerPlace =
+  /** The phone's composer drawer. */
+  | { docked: true; column?: never; toggle?: never }
   /**
    * Rendered inside the chat column. `.chat-area` is both `position:relative` and
    * `overflow-x:hidden`, so it is the containing block for an absolutely positioned popover AND
    * clips it — the picker was cut off at the column edge. Set this and the panel portals to
    * <body> instead: a centered sheet when the column is narrow, otherwise a popover anchored to
-   * the button. Callers outside the chat column leave it off and keep the in-flow popover.
+   * the button, which has to share a wrapper with the picker.
    */
-  column?: boolean;
+  | { column: true; docked?: never; toggle?: never }
+  /** Outside the chat column: an in-flow popover, opened by this button. */
+  | { toggle: RefObject<HTMLElement | null>; docked?: never; column?: never };
+
+export type EmojiPickerProps = EmojiPickerPlace & {
+  searching?: boolean;
+  onSelect: (emoji: string) => void;
+  onClose: () => void;
 };
 
 // Gap to the anchor (mirrors the 6px margin in CSS), clearance to the window edge, and the
@@ -35,7 +42,7 @@ const GAP = 6;
 const EDGE = 8;
 const MIN_HEIGHT = 220;
 
-function EmojiPickerPanel({ onSelect, onClose, column = false, docked = false, searching = false }: EmojiPickerProps) {
+function EmojiPickerPanel({ onSelect, onClose, column, docked, toggle, searching = false }: EmojiPickerProps) {
   const { i18n } = useTranslation();
   const scheme = useSettingsStore(selectThemeScheme);
   const narrow = useNarrowChat();
@@ -43,8 +50,8 @@ function EmojiPickerPanel({ onSelect, onClose, column = false, docked = false, s
   const [flipped, setFlipped] = useState(false);
   const [maxHeight, setMaxHeight] = useState<number>();
 
-  const sheet = column && narrow;
-  const anchored = column && !narrow;
+  const sheet = !!column && narrow;
+  const anchored = !!column && !narrow;
   const { markerRef, box } = useAnchoredPicker(anchored, pickerRef);
 
   // In-flow variant (settings, channel rename, soundboard — outside the clipping column): pick the
@@ -80,7 +87,11 @@ function EmojiPickerPanel({ onSelect, onClose, column = false, docked = false, s
   useEffect(() => {
     if (docked) return;
     function handleClickOutside(e: MouseEvent) {
-      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      // Its own button toggles it: closing here would let the click that follows open it again.
+      const opener = toggle ? toggle.current : markerRef.current?.parentElement;
+      if (opener?.contains(target)) return;
+      if (pickerRef.current && !pickerRef.current.contains(target)) {
         onClose();
       }
     }
@@ -94,7 +105,7 @@ function EmojiPickerPanel({ onSelect, onClose, column = false, docked = false, s
       clearTimeout(timer);
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [onClose, docked]);
+  }, [onClose, docked, toggle, markerRef]);
 
   // The phone drawer handles Escape and Back together.
   useEffect(() => {
@@ -120,9 +131,16 @@ function EmojiPickerPanel({ onSelect, onClose, column = false, docked = false, s
     const el = pickerRef.current.querySelector("em-emoji-picker");
     if (!el?.shadowRoot) return;
     const style = document.createElement("style");
-    // Grid stays transparent (frosted host shows through), but category headers need an opaque
-    // fill so emojis scrolling underneath don't bleed through the label.
-    style.textContent = "#root { background-color: transparent !important; } .sticky { background-color: var(--bg-1) !important; }";
+    // Grid stays transparent (frosted host shows through), but category headers need a fill, or frost of
+    // their own, so emojis scrolling underneath don't bleed through the label.
+    style.textContent = `
+      #root { background-color: transparent !important; }
+      .sticky {
+        background-color: var(--emoji-label-bg, var(--bg-1)) !important;
+        -webkit-backdrop-filter: var(--emoji-label-backdrop, none);
+        backdrop-filter: var(--emoji-label-backdrop, none);
+      }
+    `;
     // Keep the native search and skin-tone controls. The drawer supplies the
     // back button in the leading space when the search row is revealed.
     if (docked) style.textContent += `
@@ -175,6 +193,8 @@ function EmojiPickerPanel({ onSelect, onClose, column = false, docked = false, s
         autoFocus={docked && searching}
         onEmojiSelect={handleEmojiSelect}
         locale={i18n.language === "tr" ? "tr" : "en"}
+        // Without this emoji-mart downloads them from a CDN, and shows an empty box until they arrive.
+        i18n={i18n.language === "tr" ? turkish : undefined}
         theme={scheme}
         set="native"
         previewPosition="none"

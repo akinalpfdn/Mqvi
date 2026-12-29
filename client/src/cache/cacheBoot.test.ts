@@ -132,6 +132,14 @@ describe("cold start from the cache", () => {
     ]);
   });
 
+  it("should bring an unsent sticker back as that sticker", async () => {
+    const sticker = { id: "st1", file_url: "/f/st1", width: 10, height: 10, animated: false };
+    await seed();
+    await backend.putPending({ ...unsent, sendMode: "plaintext", content: "", sticker }, yes);
+    expect(await restoreFromCache()).toBe(true);
+    expect(useOutboxStore.getState().pendingByConversation["c1"]).toMatchObject([{ nonce: "n1", sticker }]);
+  });
+
   it("ignores orphaned server trees and messages while preserving pending sends and unread counts", async () => {
     await seed();
     await backend.putShell({ ...shell(), servers: [] }, yes);

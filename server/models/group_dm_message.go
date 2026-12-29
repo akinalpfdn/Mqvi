@@ -16,6 +16,8 @@ type GroupMessage struct {
 	Reply       *GroupQuote       `json:"reply,omitempty"`
 	Attachments []GroupAttachment `json:"attachments"`
 	Reactions   []GroupReaction   `json:"reactions"`
+	// Sticker: see Message.Sticker.
+	Sticker *MessageSticker `json:"sticker,omitempty"`
 }
 
 type GroupQuote struct {
@@ -24,6 +26,7 @@ type GroupQuote struct {
 	UserID  string       `json:"user_id"`
 	Content string       `json:"content"`
 	Deleted bool         `json:"deleted"`
+	Sticker bool         `json:"sticker,omitempty"`
 }
 
 type GroupAttachment struct {
@@ -63,6 +66,8 @@ type SendGroupMessage struct {
 	ClientNonce  string `json:"client_nonce"`
 	Content      string `json:"content"`
 	ReplyTo      string `json:"reply_to"`
+	// StickerID: see CreateMessageRequest.StickerID.
+	StickerID string `json:"sticker_id"`
 }
 
 // GroupMention names a member that a previewed message mentions. A deleted account comes without its names.
@@ -80,6 +85,7 @@ type GroupPreview struct {
 	Content    string    `json:"content"`
 	Kind       string    `json:"kind"`
 	CreatedAt  time.Time `json:"created_at"`
+	Sticker    bool      `json:"sticker,omitempty"`
 	// Mentions: the current members the content mentions, for a list that holds no roster.
 	Mentions []GroupMention `json:"mentions,omitempty"`
 }

@@ -7,7 +7,7 @@ import { ChatContext, TypingProvider, type ChatContextValue, type ChatMessage } 
 import { useDMStore } from "../../stores/dmStore";
 import type { UploadOptions } from "../../api/client";
 import { noteConversationOpened } from "../../cache/conversationCache";
-import type { DMMessage, MemberWithRoles, User } from "../../types";
+import type { DMMessage, MemberWithRoles, Sticker, User } from "../../types";
 import type { TypingUser } from "../../stores/shared/messageUtils";
 
 const EMPTY_MEMBERS: MemberWithRoles[] = [];
@@ -51,6 +51,8 @@ function DMChatProvider({
   const storeSetReplyingTo = useDMStore((s) => s.setReplyingTo);
   const storeSetScrollToMessageId = useDMStore((s) => s.setScrollToMessageId);
   const storeSendMessage = useDMStore((s) => s.sendMessage);
+  const storeSendSticker = useDMStore((s) => s.sendSticker);
+  const plaintext = useDMStore((s) => s.channels.some((ch) => ch.id === channelId && ch.e2ee_enabled === false));
   const retryPending = useDMStore((s) => s.retryPending);
   const discardPending = useDMStore((s) => s.discardPending);
   const storeEditMessage = useDMStore((s) => s.editMessage);
@@ -74,6 +76,11 @@ function DMChatProvider({
     (content: string, files?: File[], replyToId?: string, upload?: UploadOptions) =>
       storeSendMessage(channelId, content, files, replyToId, upload),
     [channelId, storeSendMessage]
+  );
+
+  const sendSticker = useCallback(
+    (sticker: Sticker, replyToId?: string) => storeSendSticker(channelId, sticker, replyToId),
+    [channelId, storeSendSticker]
   );
 
   const editMessage = useCallback(
@@ -170,6 +177,7 @@ function DMChatProvider({
       replyingTo,
       scrollToMessageId,
       sendMessage,
+      sendSticker: plaintext ? sendSticker : undefined,
       sendsInBackground: true,
       retryPending,
       discardPending,
@@ -192,7 +200,7 @@ function DMChatProvider({
     [
       channelId, channelName, messages, isLoading, isLoadingMore, hasMore, loadFailed,
       replyingTo, scrollToMessageId,
-      sendMessage, retryPending, discardPending, editMessage, deleteMessage, fetchMessages, fetchOlderMessages,
+      sendMessage, sendSticker, plaintext, retryPending, discardPending, editMessage, deleteMessage, fetchMessages, fetchOlderMessages,
       toggleReaction, setReplyingTo, setScrollToMessageId, sendTyping,
       pinMessage, unpinMessage, canSend, members, addFilesRef,
     ]

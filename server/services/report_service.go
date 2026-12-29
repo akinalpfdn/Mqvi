@@ -189,7 +189,7 @@ func (s *reportService) CreateReport(ctx context.Context, reporterID, targetID s
 		return report, nil
 	}
 
-	excerptSource, err := s.resolveMessageContext(ctx, reporterID, targetID, req)
+	excerptSource, sticker, err := s.resolveMessageContext(ctx, reporterID, targetID, req)
 	if err != nil {
 		return nil, err
 	}
@@ -216,6 +216,9 @@ func (s *reportService) CreateReport(ctx context.Context, reporterID, targetID s
 		MessageExcerpt: nilIfEmpty(req.MessageExcerpt),
 		ExcerptSource:  nilIfEmpty(excerptSource),
 	}
+	if sticker != nil {
+		report.StickerID = &sticker.ID
+	}
 
 	if err := s.reportRepo.Create(ctx, report); err != nil {
 		return nil, fmt.Errorf("failed to create report: %w", err)
@@ -229,68 +232,68 @@ func (s *reportService) CreateReport(ctx context.Context, reporterID, targetID s
 // resolveMessageContext verifies the referenced message (exists, written by the
 // reported user, reporter may see it) and fixes the excerpt that will outlive it.
 // Plaintext content is snapshotted server-side and the reporter's text discarded;
-// E2EE content is opaque here, so the reporter's excerpt is kept and labelled.
-func (s *reportService) resolveMessageContext(ctx context.Context, reporterID, targetID string, req *models.CreateReportRequest) (string, error) {
+// E2EE content is opaque here, so the reporter's excerpt is kept and labelled. A sticker message also answers its sticker.
+func (s *reportService) resolveMessageContext(ctx context.Context, reporterID, targetID string, req *models.CreateReportRequest) (string, *models.MessageSticker, error) {
 	switch {
 	case req.MessageID != "":
 		msg, err := s.messageRepo.GetByID(ctx, req.MessageID)
 		if err != nil {
-			return "", messageLookupError("message", err)
+			return "", nil, messageLookupError("message", err)
 		}
 		// Access first, author second: an outsider must not learn whether an id exists
 		// or who wrote it. Same gate as GetByChannelID, same 404 as a missing message.
 		perms, err := s.permResolver.ResolveChannelPermissions(ctx, reporterID, msg.ChannelID)
 		if err != nil {
-			return "", fmt.Errorf("failed to resolve channel permissions: %w", err)
+			return "", nil, fmt.Errorf("failed to resolve channel permissions: %w", err)
 		}
 		if !hasAllPermissions(perms, models.PermViewChannel|models.PermReadMessages) {
-			return "", notAccessible("message")
+			return "", nil, notAccessible("message")
 		}
 		if msg.UserID != targetID {
-			return "", fmt.Errorf("%w: message was not written by the reported user", pkg.ErrForbidden)
+			return "", nil, fmt.Errorf("%w: message was not written by the reported user", pkg.ErrForbidden)
 		}
 		if msg.EncryptionVersion != 0 {
-			return clientExcerpt(req), nil
+			return clientExcerpt(req), nil, nil
 		}
-		return serverExcerpt(req, msg.Content), nil
+		return serverExcerpt(req, msg.Content), msg.Sticker, nil
 
 	case req.DMMessageID != "":
 		msg, err := s.dmRepo.GetMessageByID(ctx, req.DMMessageID)
 		if err != nil {
-			return "", messageLookupError("DM message", err)
+			return "", nil, messageLookupError("DM message", err)
 		}
 		ch, err := s.dmRepo.GetChannelByID(ctx, msg.DMChannelID)
 		if err != nil {
-			return "", fmt.Errorf("failed to look up DM channel: %w", err)
+			return "", nil, fmt.Errorf("failed to look up DM channel: %w", err)
 		}
 		if ch.User1ID != reporterID && ch.User2ID != reporterID {
-			return "", notAccessible("DM message")
+			return "", nil, notAccessible("DM message")
 		}
 		if msg.UserID != targetID {
-			return "", fmt.Errorf("%w: message was not written by the reported user", pkg.ErrForbidden)
+			return "", nil, fmt.Errorf("%w: message was not written by the reported user", pkg.ErrForbidden)
 		}
 		if msg.EncryptionVersion != 0 {
-			return clientExcerpt(req), nil
+			return clientExcerpt(req), nil, nil
 		}
-		return serverExcerpt(req, msg.Content), nil
+		return serverExcerpt(req, msg.Content), msg.Sticker, nil
 
 	case req.VoiceMessageID != "":
 		// Voice chat is wiped when the session ends; the snapshot is the only copy that survives.
 		msg, err := s.voiceMsgRepo.GetByID(ctx, req.VoiceMessageID)
 		if err != nil {
-			return "", messageLookupError("voice message", err)
+			return "", nil, messageLookupError("voice message", err)
 		}
 		// Voice chat is visible to current participants only; same gate as List.
 		session, users := s.voiceMembership.VoiceChatSession(msg.ChannelID)
 		if session != msg.SessionStart || !slices.Contains(users, reporterID) {
-			return "", notAccessible("voice message")
+			return "", nil, notAccessible("voice message")
 		}
 		if msg.UserID != targetID {
-			return "", fmt.Errorf("%w: message was not written by the reported user", pkg.ErrForbidden)
+			return "", nil, fmt.Errorf("%w: message was not written by the reported user", pkg.ErrForbidden)
 		}
-		return serverExcerpt(req, msg.Content), nil
+		return serverExcerpt(req, msg.Content), nil, nil
 	}
-	return "", nil
+	return "", nil, nil
 }
 
 func messageLookupError(kind string, err error) error {
@@ -421,6 +424,7 @@ func (s *reportService) ListReports(ctx context.Context, status string, limit, o
 
 	// Populate attachments for each report
 	for i := range reports {
+		SignMessageSticker(s.urlSigner, reports[i].Sticker)
 		attachments, attErr := s.reportRepo.GetAttachmentsByReportID(ctx, reports[i].ID)
 		if attErr != nil {
 			reports[i].Attachments = []models.ReportAttachment{}

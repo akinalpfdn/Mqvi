@@ -12,6 +12,7 @@ class MqviViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(P2PCallPlugin())
         bridge?.registerPluginInstance(MediaPosterPlugin())
         bridge?.registerPluginInstance(AttachmentSaverPlugin())
+        bridge?.registerPluginInstance(SubjectCutterPlugin())
         bridge?.registerPluginInstance(RememberedLoginPlugin())
         bridge?.registerPluginInstance(PasswordManagerPlugin())
     }

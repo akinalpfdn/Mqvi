@@ -24,6 +24,15 @@ it("keeps the same membership, reply and nonce on both transports", () => {
     .toEqual({ group_dm_message_id: "msg", group_membership_id: "m" });
 });
 
+it("names the sticker only when there is one, since an older server refuses a field it does not know", () => {
+  vi.mocked(apiClient).mockClear();
+  sendGroupMessage(group, "nonce-001", "text");
+  sendGroupMessage(group, "nonce-002", "", undefined, [], undefined, "st1");
+  const bodies = vi.mocked(apiClient).mock.calls.map(([, options]) => options?.body);
+  expect(bodies[0]).not.toHaveProperty("sticker_id");
+  expect(bodies[1]).toMatchObject({ client_nonce: "nonce-002", content: "", sticker_id: "st1" });
+});
+
 it("uses file credentials only for group files on the selected server", async () => {
   const signal = new AbortController().signal;
   const fetchFile = vi.fn().mockResolvedValue({ ok: true, blob: async () => "file" });

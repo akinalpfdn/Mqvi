@@ -21,7 +21,7 @@ import InviteCard from "./InviteCard";
 import LinkPreviewCard from "./LinkPreviewCard";
 import MemberCard from "../members/MemberCard";
 import { OpenMedia } from "../viewers/mediaContext";
-import { isGifLink } from "../../utils/messageText";
+import { isGifLink, messageLine } from "../../utils/messageText";
 import MessageAttachments from "./MessageAttachments";
 import MessageHoverActions from "./MessageHoverActions";
 import MessageReactions from "./MessageReactions";
@@ -32,6 +32,10 @@ import { authorDisplayName } from "../../utils/deletedUser";
 import { deliveryState } from "../../utils/deliveryState";
 import { mentionsToText } from "../../utils/mentions";
 import ReportModal from "../shared/ReportModal";
+import StickerCard from "../stickers/StickerCard";
+import StickerPicture from "../stickers/StickerPicture";
+import { useStickerStore } from "../../stores/stickerStore";
+import type { StickerSource } from "../../api/stickers";
 import { REPORT_EXCERPT_MAX } from "../../api/report";
 import { useUserBadges } from "../../hooks/useUserBadges";
 import type { useMessageDirectory } from "./useMessageDirectory";
@@ -123,7 +127,15 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
   const [isEditing, setIsEditing] = useState(false);
   const startEdit = () => setIsEditing(true);
   const [pickerSource, setPickerSource] = useState<"bar" | "hover" | null>(null);
+  const togglePicker = (source: "bar" | "hover") => setPickerSource((held) => (held === source ? null : source));
   const [reportOpen, setReportOpen] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
+  const { sticker } = message;
+  const hasStickers = useStickerStore((s) => s.available);
+  /** An admin took it down, before this message was read or since. */
+  const isStickerGone = useStickerStore((s) => !!sticker && (!!sticker.removed || s.removedIds.has(sticker.id)));
+  /** Where a sticker can be saved from. */
+  const stickerKind = !!sticker && !isStickerGone && hasStickers && !pending && mode !== "voice" && mode;
   const [profileTarget, setProfileTarget] = useState<{ user: User; top: number; left: number; source?: HTMLElement } | null>(null);
 
   const isOwner = currentUser?.id === message.user_id;
@@ -225,12 +237,17 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
     isPinned,
     onReply: supportsRepliesAndReactions && canSend ? handleReply : undefined,
     onReaction: supportsRepliesAndReactions ? handleReaction : undefined,
-    onCopy: message.content ? () => copy(mentionsToText(message.content ?? "", members, roles)) : undefined,
+    onCopy: message.content && !sticker ? () => copy(mentionsToText(message.content ?? "", members, roles)) : undefined,
+    onSaveSticker: stickerKind ? () => void saveSticker(stickerKind) : undefined,
     onPinToggle: supportsPins && canManageMessages ? handlePinToggle : undefined,
-    onEdit: isOwner ? startEdit : undefined,
+    onEdit: isOwner && !sticker ? startEdit : undefined,
     onDelete: isOwner || (canManageMessages && mode !== "group") ? deleteConfirmed : undefined,
     onReport: canReport ? () => setReportOpen(true) : undefined,
   };
+
+  async function saveSticker(kind: StickerSource["kind"]) {
+    if (await useStickerStore.getState().save({ kind, message_id: message.id })) useToastStore.getState().addToast("success", t("stickerKept"));
+  }
 
   /** Right-click context menu */
   function handleContextMenu(e: React.MouseEvent) {
@@ -239,6 +256,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
     if (menu.onReply) items.push({ label: t("replyMessage"), onClick: menu.onReply });
     if (menu.onReaction) items.push({ label: t("addReaction"), onClick: () => setPickerSource("bar") });
     if (menu.onCopy) items.push({ label: t("copyMessage"), onClick: menu.onCopy });
+    if (menu.onSaveSticker) items.push({ label: t("stickerSave"), onClick: menu.onSaveSticker });
     if (menu.onPinToggle) items.push({
       label: isPinned ? t("unpinMessage") : t("pinMessage"), onClick: menu.onPinToggle, separator: true,
     });
@@ -422,7 +440,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
           </button>
         </div>}
 
-        <div className={media ? "msg-body bubble-media" : "msg-body"}>
+        <div className={media ? "msg-body bubble-media" : bubbleTime && sticker ? "msg-body bubble-sticker" : "msg-body"}>
           {swipeEnabled && (
             <span className="bubble-reply-hint" aria-hidden="true">
               <svg viewBox="0 0 24 24"><path d="M10 5 3 12l7 7v-4c5 0 8 1 11 5-1-7-4-10-11-10z" /></svg>
@@ -478,7 +496,16 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
             <MessageEditor message={message} actions={actions} roles={roles} isTouch={isTouch} onClose={() => setIsEditing(false)} />
           ) : (
             <div className={emojiOnly ? "msg-text bubble-emoji" : "msg-text"}>
-              {locked ? <span className="bubble-locked">{t("encryptedMessage", { ns: "e2ee" })}</span>
+              {sticker ? (stickerKind ? (
+                <button type="button" className="msg-sticker" aria-label={t("sticker")} aria-haspopup="dialog"
+                  onClick={() => setStickerOpen(true)}>
+                  <StickerPicture sticker={sticker} label="" />
+                </button>
+              ) : (
+                <span className={pending ? "msg-sticker sticker-arrives" : "msg-sticker"}>
+                  <StickerPicture sticker={sticker} label={t(isStickerGone ? "stickerRemoved" : "sticker")} />
+                </span>
+              )) : locked ? <span className="bubble-locked">{t("encryptedMessage", { ns: "e2ee" })}</span>
                 : renderContent(message.content)}
               {previewUrls.length > 0 && (
                 <span className="msg-link-previews">
@@ -512,7 +539,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
             <MessageReactions
               message={message}
               pickerSource={pickerSource}
-              onPickerOpen={() => setPickerSource("bar")}
+              onPickerToggle={() => togglePicker("bar")}
               onPickerClose={() => setPickerSource(null)}
               onReaction={handleReaction}
             />
@@ -523,7 +550,7 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
           <MessageHoverActions
             {...menu}
             pickerSource={pickerSource}
-            onPickerOpen={() => setPickerSource("hover")}
+            onPickerToggle={() => togglePicker("hover")}
             onPickerClose={() => setPickerSource(null)}
           />
         )}
@@ -549,11 +576,15 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
             ...(mode === "group" ? { kind: "group" as const, membershipId: message.groupMembership ?? "" }
               : { kind: mode === "dm" ? "dm" as const : mode === "voice" ? "voice" as const : "channel" as const }),
             id: message.id,
-            excerpt: mentionsToText(message.content ?? "", members, roles).slice(0, REPORT_EXCERPT_MAX),
+            excerpt: messageLine(message, members, roles).slice(0, REPORT_EXCERPT_MAX),
             encrypted: message.encryption_version === 1,
           }}
           onClose={() => setReportOpen(false)}
         />
+      )}
+
+      {stickerOpen && stickerKind && sticker && (
+        <StickerCard sticker={sticker} source={{ kind: stickerKind, message_id: message.id }} onClose={() => setStickerOpen(false)} />
       )}
 
       {profileTarget && (

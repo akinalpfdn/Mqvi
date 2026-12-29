@@ -1,11 +1,14 @@
-import { useId } from "react";
+import { useId, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { useSwipePager } from "../../hooks/useSwipePager";
 import EmojiPicker from "../shared/EmojiPicker";
 import GifPicker from "../shared/GifPicker";
+import StickerPicker from "../stickers/StickerPicker";
+import type { Sticker } from "../../types";
 
-const tabs = ["emoji", "gif"] as const;
-type Tab = typeof tabs[number];
+type Tab = "emoji" | "gif" | "sticker";
+const WITHOUT_STICKERS: Tab[] = ["emoji", "gif"];
+const ALL: Tab[] = [...WITHOUT_STICKERS, "sticker"];
 
 type Props = {
   tab: Tab;
@@ -14,18 +17,25 @@ type Props = {
   onSearch: () => void;
   onEmoji: (emoji: string) => void;
   onGif: (url: string) => void;
+  /** Absent where the conversation takes no stickers: the tab is not there. */
+  onSticker?: (sticker: Sticker) => void;
+  onManageStickers: (place: string) => void;
   onClose: () => void;
 };
 
-export default function PhoneExpressionPicker({ tab, searching, onTab, onSearch, onEmoji, onGif, onClose }: Props) {
+export default function PhoneExpressionPicker({ tab: asked, searching, onTab, onSearch, onEmoji, onGif, onSticker, onManageStickers, onClose }: Props) {
   const { t } = useTranslation("chat");
   const id = useId();
+  const tabs = onSticker ? ALL : WITHOUT_STICKERS;
+  // Stickers can go while they are open: another server, or a conversation that became encrypted.
+  const tab = tabs.includes(asked) ? asked : "emoji";
   const index = tabs.indexOf(tab);
   const { track, neighbor, select, handlers } = useSwipePager(index, tabs.length, !searching, (i) => onTab(tabs[i]));
 
   return (
     <div className="phone-expressions" data-searching={searching || undefined}>
-      <button
+      {/* Stickers have no words to search. */}
+      {tab !== "sticker" && <button
         type="button"
         className="expression-search"
         aria-label={searching ? t("common:back") : t(tab === "gif" ? "gifSearch" : "emojiSearch")}
@@ -36,9 +46,9 @@ export default function PhoneExpressionPicker({ tab, searching, onTab, onSearch,
             <circle cx="10.5" cy="10.5" r="7.5" /><path d="m16 16 5 5" />
           </>}
         </svg>
-      </button>
+      </button>}
       {!searching && (
-        <div className="expression-tabs" role="tablist" aria-label={t("expressionTabs")} data-tab={tab}>
+        <div className="expression-tabs" role="tablist" aria-label={t("expressionTabs")} style={{ "--tab": index, "--tabs": tabs.length } as CSSProperties}>
           {tabs.map((name, i) => (
             <button
               type="button"
@@ -75,7 +85,8 @@ export default function PhoneExpressionPicker({ tab, searching, onTab, onSearch,
               role="tabpanel" aria-label={t(name)} inert={tab !== name} data-side={i - index}>
               {(i === index || i === neighbor) && (name === "emoji"
                 ? <EmojiPicker docked searching={searching} onSelect={onEmoji} onClose={onClose} />
-                : <GifPicker docked searching={searching} onSelect={onGif} onClose={onClose} />)}
+                : name === "gif" ? <GifPicker docked searching={searching} onSelect={onGif} onClose={onClose} />
+                : onSticker && <StickerPicker docked onSelect={onSticker} onManage={onManageStickers} onClose={onClose} />)}
             </div>
           ))}
         </div>

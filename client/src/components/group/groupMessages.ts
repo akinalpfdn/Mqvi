@@ -33,10 +33,12 @@ export function chatRows(history: GroupHistory, me: string, t: TFunction<"dm">):
       created_at: m.created_at, edited_at: m.edited_at ?? null, is_pinned: m.pinned,
       message_type: m.kind === "message" ? "text" : "group-event",
       content: m.kind === "message" ? m.content : groupEvent(m, t),
+      sticker: m.sticker,
       attachments: m.attachments.map((a, index) => ({ ...a, id: m.id + "-" + index })),
       reactions: Array.from(reactions.values()),
       reply_to_id: q?.id ?? null, referenced_message: q ? {
         id: q.id, author: q.deleted ? null : groupUser(q.user_id, q.author), content: q.deleted ? null : q.content,
+        sticker: !q.deleted && q.sticker,
       } : null,
       delivered: own && recipients.every((r) => r.delivered_seq >= m.seq),
       read: own && recipients.every((r) => r.read_seq >= m.seq),

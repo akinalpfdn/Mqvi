@@ -9,7 +9,7 @@ import type { ChatMessage } from "../../hooks/useChatContext";
 type MessageReactionsProps = {
   message: ChatMessage;
   pickerSource: "bar" | "hover" | null;
-  onPickerOpen: () => void;
+  onPickerToggle: () => void;
   onPickerClose: () => void;
   onReaction: (emoji: string) => void;
 };
@@ -17,7 +17,7 @@ type MessageReactionsProps = {
 function MessageReactions({
   message,
   pickerSource,
-  onPickerOpen,
+  onPickerToggle,
   onPickerClose,
   onReaction,
 }: MessageReactionsProps) {
@@ -71,7 +71,7 @@ function MessageReactions({
       <div className="msg-reaction-add-wrap">
         <button
           className="msg-reaction-add"
-          onClick={onPickerOpen}
+          onClick={onPickerToggle}
           title={t("addReaction")}
         >
           +

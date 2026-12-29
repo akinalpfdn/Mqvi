@@ -236,6 +236,7 @@ func (s *dmService) signMessage(msg *models.DMMessage) {
 	if msg.ReferencedMessage != nil && msg.ReferencedMessage.Author != nil {
 		msg.ReferencedMessage.Author.AvatarURL = s.urlSigner.SignURLPtr(msg.ReferencedMessage.Author.AvatarURL)
 	}
+	SignMessageSticker(s.urlSigner, msg.Sticker)
 	for i := range msg.Attachments {
 		SignDMAttachmentURLs(s.urlSigner, &msg.Attachments[i])
 	}

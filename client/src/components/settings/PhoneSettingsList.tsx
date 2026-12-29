@@ -9,7 +9,7 @@ import { phoneSettingsIcons } from "./phoneSettingsIcons";
 import "./PhoneSettings.css";
 
 const platformTabs: SettingsTab[] = ["platform", "platform-servers", "platform-users", "platform-reports",
-  "platform-server-reports", "platform-feedback", "platform-logs"];
+  "platform-server-reports", "platform-removed-stickers", "platform-feedback", "platform-logs"];
 
 function icon(name: keyof typeof phoneSettingsIcons) {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={phoneSettingsIcons[name]} /></svg>;

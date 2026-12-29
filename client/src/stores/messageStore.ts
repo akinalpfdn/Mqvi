@@ -32,7 +32,8 @@ import { emptyLists, knownRows, type OlderPageResult } from "./shared/conversati
 import { updateDraftReply } from "./shared/draftReply";
 import { patchedAuthor } from "./shared/rowChanges";
 import { agreeToSendMode, deliverMessage } from "./shared/messageDelivery";
-import type { ChangePosition, Message, MessageReference, ReactionGroup } from "../types";
+import { useStickerStore } from "./stickerStore";
+import type { ChangePosition, Message, MessageReference, ReactionGroup, Sticker } from "../types";
 import {
   encryptFilesForE2EE,
   encryptedEditPayload, plaintextEditLosesFiles,
@@ -79,6 +80,8 @@ type MessageState = {
    * queued — delivery reports through the outbox. False only when it was refused up front.
    */
   sendMessage: (channelId: string, content: string, files?: File[], replyToId?: string, serverId?: string, upload?: UploadOptions) => Promise<boolean>;
+  /** The same for a sticker, which is a message of its own. */
+  sendSticker: (channelId: string, sticker: Sticker, replyToId?: string, serverId?: string) => Promise<boolean>;
   /** Sends a pending message again, under the nonce it already has. */
   retryPending: (nonce: string) => void;
   /** Cancels a pending message, aborting its upload if one is running. */
@@ -178,7 +181,7 @@ function channelAttempt(nonce: string): SendAttempt {
   return async (ctx) => {
     const entry = useOutboxStore.getState().find(nonce);
     if (entry?.kind !== "channel" || !entry.serverId) return "rejected";
-    const { serverId, conversationId: channelId, content, files } = entry;
+    const { serverId, conversationId: channelId, content, files, sticker } = entry;
     const reply = entry.replyToId ?? undefined;
     return deliverMessage<Message>(entry, ctx, {
       mode: () => channelSendMode(serverId),
@@ -186,7 +189,7 @@ function channelAttempt(nonce: string): SendAttempt {
       send: ({ encrypted, thumbs }, upload) => encrypted
         ? messageApi.sendEncryptedMessage(serverId, channelId, encrypted.ciphertext, encrypted.deviceId,
             encrypted.metadata, encrypted.files, reply, upload, thumbs, nonce)
-        : messageApi.sendMessage(serverId, channelId, content, files, reply, upload, thumbs, nonce),
+        : messageApi.sendMessage(serverId, channelId, content, files, reply, upload, thumbs, nonce, sticker?.id),
       confirm: (message) => useMessageStore.getState().handleMessageCreate(message),
     });
   };
@@ -199,7 +202,48 @@ function deliverChannel(nonce: string): void {
 function referenceFor(messages: Message[] | undefined, replyToId: string | undefined): MessageReference | null {
   if (!replyToId) return null;
   const target = messages?.find((m) => m.id === replyToId);
-  return target ? { id: target.id, author: target.author, content: target.content } : null;
+  return target ? { id: target.id, author: target.author, content: target.content, sticker: !!target.sticker } : null;
+}
+
+/** Puts a message in the outbox and starts delivering it. False when it was refused up front. */
+function queueChannelSend(
+  channelId: string, serverId: string | null, replyToId: string | undefined,
+  { content = "", files = [], sticker }: { content?: string; files?: File[]; sticker?: Sticker },
+): boolean {
+  if (!serverId) return false;
+
+  // Refused here, before anything is queued, so the composer keeps what the user wrote. The
+  // attempt checks again: encryption state can change while a message waits its turn.
+  const mode = channelSendMode(serverId);
+  if (typeof mode === "object") {
+    useToastStore.getState().addToast("error", i18n.t(mode.refusal));
+    return false;
+  }
+  if (sticker && mode === "e2ee") {
+    useToastStore.getState().addToast("error", i18n.t("chat:stickerNotEncrypted"));
+    return false;
+  }
+
+  const nonce = randomId();
+  useOutboxStore.getState().add({
+    nonce,
+    kind: "channel",
+    ownerId: useAuthStore.getState().user?.id,
+    sendMode: mode,
+    conversationId: channelId,
+    serverId,
+    content,
+    sticker,
+    files,
+    attachments: previewAttachments(files),
+    replyToId: replyToId ?? null,
+    referencedMessage: referenceFor(knownRows(useMessageStore.getState())[channelId], replyToId),
+    createdAt: new Date().toISOString(),
+    status: "sending",
+    failure: null,
+  });
+  deliverChannel(nonce);
+  return true;
 }
 
 export const useMessageStore = create<MessageState>((set, get) => ({
@@ -214,39 +258,11 @@ export const useMessageStore = create<MessageState>((set, get) => ({
   resyncChannel: (channelId, serverId) => channelSync.readLatest(inServer(channelId, serverId)),
   fetchOlderMessages: (channelId, serverId) => channelSync.readOlder(inServer(channelId, serverId)),
 
-  sendMessage: async (channelId, content, files, replyToId, explicitServerId?) => {
-    const serverId = explicitServerId ?? useServerStore.getState().activeServerId;
-    if (!serverId) return false;
+  sendMessage: async (channelId, content, files, replyToId, explicitServerId?) =>
+    queueChannelSend(channelId, explicitServerId ?? useServerStore.getState().activeServerId, replyToId, { content, files }),
 
-    // Refused here, before anything is queued, so the composer keeps what the user wrote. The
-    // attempt checks again: encryption state can change while a message waits its turn.
-    const mode = channelSendMode(serverId);
-    if (typeof mode === "object") {
-      useToastStore.getState().addToast("error", i18n.t(mode.refusal));
-      return false;
-    }
-
-    const nonce = randomId();
-    const attached = files ?? [];
-    useOutboxStore.getState().add({
-      nonce,
-      kind: "channel",
-      ownerId: useAuthStore.getState().user?.id,
-      sendMode: mode,
-      conversationId: channelId,
-      serverId,
-      content,
-      files: attached,
-      attachments: previewAttachments(attached),
-      replyToId: replyToId ?? null,
-      referencedMessage: referenceFor(knownRows(get())[channelId], replyToId),
-      createdAt: new Date().toISOString(),
-      status: "sending",
-      failure: null,
-    });
-    deliverChannel(nonce);
-    return true;
-  },
+  sendSticker: async (channelId, sticker, replyToId, explicitServerId?) =>
+    queueChannelSend(channelId, explicitServerId ?? useServerStore.getState().activeServerId, replyToId, { sticker }),
 
   retryPending: (nonce) => {
     const serverId = useOutboxStore.getState().find(nonce)?.serverId;
@@ -371,8 +387,9 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
     // This device's own send is stored now — its pending copy goes, whichever of response and
     // echo got here first. Only the author's nonce: nobody else can confirm our outbox.
-    if (message.client_nonce && message.user_id === useAuthStore.getState().user?.id) {
-      useOutboxStore.getState().remove(message.client_nonce);
+    if (message.user_id === useAuthStore.getState().user?.id) {
+      if (message.client_nonce) useOutboxStore.getState().remove(message.client_nonce);
+      if (message.sticker) useStickerStore.getState().used(message.sticker.id);
     }
   },
 

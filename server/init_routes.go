@@ -307,6 +307,11 @@ func initRoutes(
 	mux.Handle("GET /api/admin/reports", authAdmin(h.Admin.ListReports))
 	mux.Handle("PATCH /api/admin/reports/{id}/status", authAdmin(h.Admin.UpdateReportStatus))
 	mux.Handle("DELETE /api/admin/reports/{id}/message", authAdmin(h.Admin.DeleteReportedMessage))
+	mux.Handle("GET /api/admin/reports/{id}/sticker", authAdmin(h.StickerModeration.Usage))
+	mux.Handle("DELETE /api/admin/reports/{id}/sticker", authAdmin(h.StickerModeration.Remove))
+	mux.Handle("GET /api/admin/stickers/removed", authAdmin(h.StickerModeration.Removed))
+	mux.Handle("POST /api/admin/stickers/{id}/restore", authAdmin(h.StickerModeration.Restore))
+	mux.Handle("DELETE /api/admin/stickers/{id}", authAdmin(h.StickerModeration.Purge))
 	mux.Handle("GET /api/admin/server-reports", authAdmin(h.Admin.ListServerReports))
 	mux.Handle("PATCH /api/admin/server-reports/{id}/status", authAdmin(h.Admin.UpdateServerReportStatus))
 	mux.Handle("POST /api/admin/reports/mark-seen", authAdmin(h.Admin.MarkReportsSeen))
@@ -474,6 +479,20 @@ func initRoutes(
 	mux.Handle("PUT /api/voice-channels/{channelId}/messages/{messageId}/reactions", auth(h.VoiceMessage.SetReaction))
 	mux.Handle("PATCH /api/voice-channels/{channelId}/messages/{messageId}", auth(h.VoiceMessage.Update))
 	mux.Handle("DELETE /api/voice-channels/{channelId}/messages/{messageId}", auth(h.VoiceMessage.Delete))
+
+	// Stickers: what each user saved, and the packs that group it
+	mux.Handle("GET /api/stickers", auth(h.Sticker.List))
+	mux.Handle("POST /api/stickers", auth(h.Sticker.Upload))
+	mux.Handle("POST /api/stickers/saved", auth(h.Sticker.Save))
+	mux.Handle("POST /api/stickers/remove", auth(h.Sticker.Unsave))
+	mux.Handle("PUT /api/stickers/order", auth(h.Sticker.OrderPacks))
+	mux.Handle("POST /api/stickers/outgoing", auth(h.Sticker.UploadToSend))
+	mux.Handle("POST /api/stickers/packs", auth(h.Sticker.CreatePack))
+	mux.Handle("PATCH /api/stickers/packs/{packId}", auth(h.Sticker.RenamePack))
+	mux.Handle("DELETE /api/stickers/packs/{packId}", auth(h.Sticker.DeletePack))
+	mux.Handle("PUT /api/stickers/packs/{packId}/order", auth(h.Sticker.OrderStickers))
+	mux.Handle("POST /api/stickers/packs/{packId}/stickers", auth(h.Sticker.AddToPack))
+	mux.Handle("POST /api/stickers/packs/{packId}/stickers/remove", auth(h.Sticker.TakeFromPack))
 
 	// Soundboard
 	mux.Handle("GET /api/servers/{serverId}/soundboard/sounds", authServer(h.Soundboard.List))

@@ -115,6 +115,20 @@ describe("useAnchoredPicker", () => {
     expect(after.top).toBeGreaterThanOrEqual(EDGE);
   });
 
+  it("should move a panel that changed size before that size is painted", () => {
+    // Placed while still empty, the emoji panel starts at the trigger's right edge. Moved a render later, it was painted
+    // there once, complete, and then jumped to its place.
+    measurements.anchor = { top: 700, bottom: 730, left: 600, right: 640 };
+    measurements.panel = { width: 0, height: 0 };
+    render(<Harness />);
+
+    measurements.panel = { width: 350, height: 435 };
+    // Not in act, which would finish a postponed render as well: the browser paints right after this callback.
+    ResizeObserverStub.flush();
+
+    expect(placed()).toMatchObject({ left: 640 - 350, top: 700 - GAP - 435 });
+  });
+
   it("should pull the panel back inside the window when the trigger is near the left edge", () => {
     // Right-aligning a 350px panel to a trigger at x=40 put 310px of it outside the column — this
     // is the clipping that `.chat-area { overflow-x:hidden }` was cutting off.
