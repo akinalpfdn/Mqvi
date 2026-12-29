@@ -1,6 +1,7 @@
 /* ─── One sticker ─── */
 .sticker-picture { display: grid; place-items: center; width: 100%; height: 100%; }
 .sticker-picture > :is(img, canvas) { display: block; width: 100%; height: 100%; object-fit: contain; }
+.sticker-picture > [hidden] { display: none; }
 .sticker-missing { width: 40%; fill: none; stroke: var(--t3); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ─── In the chat ─── */
@@ -58,7 +59,6 @@ button.msg-sticker { cursor: pointer; }
 .sticker-pack-line > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sticker-pack-edit { flex: none; padding: 4px 8px; border: none; border-radius: 6px; background: none; color: var(--primary); font-size: 13px; font-weight: 600; cursor: pointer; }
 .sticker-pack-edit:hover { background: var(--bg-h); }
-.sticker-pack-edit[data-danger] { color: var(--red); }
 .sticker-empty { flex-direction: column; gap: 14px; padding: 0 24px; text-align: center; }
 .sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--sticker-cell), 1fr)); gap: 6px; padding: 10px; }
 .sticker-cell { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 6px; border: none; border-radius: 10px; background: none; cursor: pointer; }
@@ -269,8 +269,6 @@ button.msg-sticker { cursor: pointer; }
 .sticker-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; background: var(--picker-bg); border-top: 1px solid var(--b1); }
 .sticker-bar > p { flex: 1; min-width: 8em; }
 .sticker-bar > progress { flex: 1 1 100%; order: -1; height: 6px; accent-color: var(--primary); }
-.sticker-bar-actions { display: flex; flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.sticker-bar > .sticker-name { flex: 1 1 100%; }
 .sticker-bar > .settings-btn { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sticker-sheet .sticker-bar { margin-inline: -16px; padding-inline: 16px; background: var(--bg-2); }
 @media (prefers-reduced-motion: no-preference) {

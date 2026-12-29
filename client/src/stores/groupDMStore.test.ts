@@ -4,6 +4,7 @@ import { groupThread } from "./groupThread";
 import { getGroupDM, listGroupDMs } from "../api/groupDM";
 import { groupHistory, sendGroupMessage, type GroupHistory } from "../api/groupChat";
 import { useGroupDMStore } from "./groupDMStore";
+import { stickerPutBack } from "./shared/fileLinks";
 
 vi.mock("../api/groupChat", () => ({ groupHistory: vi.fn(), sendGroupMessage: vi.fn() }));
 const history = vi.mocked(groupHistory);
@@ -50,6 +51,31 @@ describe("group DM reconciliation", () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads an open thread again when a sticker in it was put back, and only then", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const message = { seq: 1, content: "Sticker", kind: "message" as const, user_id: "u", group_id: "a", id: "1", created_at: "", pinned: false,
+      author: { username: "user", display_name: null, avatar_url: null }, attachments: [], reactions: [],
+      sticker: { id: "x", file_url: "", width: 1, height: 1, animated: false, removed: true } };
+    list.mockResolvedValue({ success: true, data: { items: [{ ...member, last_message: { ...message, sticker: true } }] } });
+    history.mockResolvedValue({ success: true, data: { ...snapshot, messages: [message] } });
+    state().ready(true);
+    await vi.advanceTimersByTimeAsync(0);
+    const unmount = groupThread(target, "u").mount();
+    await vi.advanceTimersByTimeAsync(0);
+    history.mockClear();
+    stickerPutBack("other");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(history).not.toHaveBeenCalled();
+    stickerPutBack("x");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(history).toHaveBeenCalledTimes(1);
+    unmount();
+    stickerPutBack("x");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(history).toHaveBeenCalledTimes(1);
+    vi.mocked(Math.random).mockRestore();
   });
 
   it("refreshes a burst of receipts once without reloading 1,000 messages, but keeps edits", async () => {

@@ -106,7 +106,7 @@ func CurrentStickerLimits() StickerLimits {
 	}
 }
 
-// MessageSticker is the sticker a message is. Removed: an admin took it down and there is no file any more.
+// MessageSticker is the sticker a message is. Removed: an admin took it down, and it has no address for who reads the message.
 type MessageSticker struct {
 	ID       string `json:"id"`
 	FileURL  string `json:"file_url"`

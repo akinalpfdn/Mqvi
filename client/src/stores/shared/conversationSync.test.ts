@@ -1106,4 +1106,50 @@ describe("what the change log does not know of held messages", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(names()).toEqual(["new"]);
   });
+
+  it("should be read again after the given time only where a row is concerned", async () => {
+    rename("new");
+    sync.renew((m) => m.id === "elsewhere", 0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pages).not.toHaveBeenCalled();
+    sync.renew((m) => m.id === "m5", 1000);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(pages).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(pages).toHaveBeenCalledTimes(1);
+    expect(feeds).not.toHaveBeenCalled();
+    expect(names()).toEqual(["new"]);
+  });
+
+  it("should be read on the next visit when it is renewed out of sight, and not at all once it is forgotten", async () => {
+    onScreen.clear();
+    rename("new");
+    sync.renew(() => true, 0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pages).not.toHaveBeenCalled();
+    onScreen.add("a");
+    await sync.makeCurrent("a");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(names()).toEqual(["new"]);
+    pages.mockClear();
+    sync.renew(() => true, 1000);
+    sync.forgetAll();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(pages).not.toHaveBeenCalled();
+  });
+
+  it("should not take the answer of a read that began before the renewal for the new state", async () => {
+    sync.interrupted();
+    let release = () => {};
+    feeds.mockImplementationOnce(() => { void Promise.resolve().then(() => { release = gate(); }); });
+    await sync.makeCurrent("a");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pages).toHaveBeenCalledTimes(1);
+    rename("new");
+    sync.renew(() => true, 0);
+    await vi.advanceTimersByTimeAsync(0);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(names()).toEqual(["new"]);
+  });
 });

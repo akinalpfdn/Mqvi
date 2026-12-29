@@ -30,6 +30,8 @@ const api = vi.hoisted(() => ({
 vi.mock("../../api/stickers", () => api);
 const pictures = vi.hoisted(() => ({ readPicture: vi.fn(), encodeSticker: vi.fn() }));
 vi.mock("../../utils/stickerImage", () => pictures);
+// Turns are for StickerPicture.test.tsx: here every picture has its own at once.
+vi.mock("../../utils/pacer", () => ({ createPacer: () => ({ ask: (start: () => void) => { start(); return () => {}; } }) }));
 vi.mock("../shared/EmojiPicker", () => ({ default: () => null }));
 vi.mock("../../api/gif", () => ({ trendingGifs: async () => ({ success: true, data: { results: [] } }), searchGifs: vi.fn() }));
 vi.mock("../../hooks/useUserBadges", () => ({ useUserBadges: () => [] }));
@@ -281,12 +283,17 @@ describe("a sticker in the chat", () => {
     expect(items).not.toContain(i18n.t("chat:editMessage"));
   });
 
-  it("should leave a mark in place of one an admin removed or whose file cannot be loaded", () => {
+  it("should leave a mark in place of one an admin removed or whose file cannot be loaded", async () => {
     const { rerender } = render(chat({ messages: [received({ file_url: "", removed: true })] }));
     expect(screen.getByRole("img", { name: "This sticker was removed" })).toBeTruthy();
     expect(menu()).not.toContain("Save to my stickers");
     rerender(chat({ messages: [received()] }));
-    fireEvent.error(document.querySelector(".msg-sticker img")!);
+    vi.useFakeTimers();
+    for (let i = 0; i < 3; i++) {
+      fireEvent.error(document.querySelector(".msg-sticker img")!);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    }
+    vi.useRealTimers();
     expect(document.querySelector(".msg-sticker .sticker-missing")).toBeTruthy();
     rerender(chat({ messages: [received({ file_url: "/f/x?newer" })] }));
     expect(document.querySelector(".msg-sticker img")?.getAttribute("src")).toBe("/f/x?newer");

@@ -6,6 +6,7 @@ import type { Sticker } from "../types";
 import { randomId } from "../utils/randomId";
 import { useStickerStore } from "./stickerStore";
 import type { OlderPageResult } from "./shared/conversationSync";
+import { onLinksRenewed } from "./shared/fileLinks";
 import { joined, mergeGroupChange, useGroupDMStore, type GroupChange } from "./groupDMStore";
 
 type Thread = {
@@ -146,10 +147,14 @@ export function groupThread(target: GroupTarget, owner: string) {
   function mount() {
     mounted = true;
     const release = index().watch(target, (change) => void load(false, change));
+    const releaseLinks = onLinksRenewed((concerns, wait) => {
+      if (store.getState().history?.messages.some(concerns)) setTimeout(() => void load(), wait);
+    });
     void load();
     return () => {
       mounted = false;
       release();
+      releaseLinks();
       queuedPage?.("skipped");
       queuedPage = undefined;
       current?.abort();

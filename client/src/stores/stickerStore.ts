@@ -28,6 +28,8 @@ type StickerState = {
   library: StickerLibrary | null;
   /** The first read did not work, and nothing is held to show. */
   loadFailed: boolean;
+  /** How often the socket came up: what failed to load while it was down is worth another try. */
+  connections: number;
   /** Taken down by an admin while this app was open. Messages and lists read before still have the picture. */
   removedIds: ReadonlySet<string>;
 
@@ -299,10 +301,11 @@ export const useStickerStore = create<StickerState>((set, get) => {
     available: false,
     library: null,
     loadFailed: false,
+    connections: 0,
     removedIds: new Set(),
 
     ready: (available) => {
-      set({ available });
+      set((held) => ({ available, connections: held.connections + 1 }));
       if (available) get().changed();
     },
 

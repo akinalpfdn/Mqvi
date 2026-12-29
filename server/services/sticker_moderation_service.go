@@ -70,26 +70,44 @@ func (s *stickerModerationService) ReportedUsage(ctx context.Context, reportID s
 // A move is a copy, the row, then the old file. Each copy has a name of its own, so whoever loses a race deletes only the
 // copy they made. A copy or an old file left by a crash is no row's, and the nightly orphan walk takes it.
 
+// moveAttempts bounds how often a move starts over because another admin moved the sticker meanwhile.
+const moveAttempts = 5
+
 func (s *stickerModerationService) RemoveReported(ctx context.Context, reportID, adminID string) error {
-	sticker, err := s.repo.Reported(ctx, reportID)
+	var err error
+	for range moveAttempts {
+		if err = s.removeReported(ctx, reportID, adminID); !errors.Is(err, repository.ErrStickerMoved) {
+			break
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("remove the sticker of report %s: %w", reportID, err)
 	}
-	kept := ""
+	return nil
+}
+
+func (s *stickerModerationService) removeReported(ctx context.Context, reportID, adminID string) error {
+	sticker, err := s.repo.Reported(ctx, reportID)
+	if err != nil {
+		return err
+	}
+	var kept models.StickerCopy
 	if !sticker.Removed {
-		kept, err = s.copier.CopyFile(sticker.FileURL, files.KindRemovedSticker, sticker.ID[:2])
+		kept.Of = sticker.FileURL
+		kept.URL, err = s.copier.CopyFile(sticker.FileURL, files.KindRemovedSticker, sticker.ID[:2])
 		// Without a file there is nothing to look at later, and it is taken down all the same.
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("keep the picture of sticker %s: %w", sticker.ID, err)
+		kept.FileGone = errors.Is(err, os.ErrNotExist)
+		if err != nil && !kept.FileGone {
+			return fmt.Errorf("keep the picture: %w", err)
 		}
 	}
 	removal, err := s.repo.RemoveReported(ctx, reportID, adminID, kept)
 	if err != nil {
-		s.deleteFile(kept)
-		return fmt.Errorf("remove the sticker of report %s: %w", reportID, err)
+		s.deleteFile(kept.URL)
+		return err
 	}
 	if !removal.Done {
-		s.deleteFile(kept)
+		s.deleteFile(kept.URL)
 		return nil
 	}
 	s.deleteFile(removal.FileURL)
@@ -113,18 +131,12 @@ func (s *stickerModerationService) ListRemoved(ctx context.Context, limit, offse
 }
 
 func (s *stickerModerationService) Restore(ctx context.Context, stickerID, adminID string) error {
-	kept, err := s.repo.RemovedFile(ctx, stickerID)
+	restored, err := s.copyRemoved(ctx, stickerID)
 	if err != nil {
 		return fmt.Errorf("restore sticker %s: %w", stickerID, err)
 	}
-	restored, err := s.copier.CopyFile(kept, files.KindSticker, stickerID[:2])
-	if errors.Is(err, os.ErrNotExist) {
-		return pkg.WithCode(fmt.Errorf("%w: the picture of this sticker is gone", pkg.ErrConflict), pkg.CodeStickerFileGone)
-	}
+	kept, err := s.repo.Restore(ctx, stickerID, restored)
 	if err != nil {
-		return fmt.Errorf("bring back the picture of sticker %s: %w", stickerID, err)
-	}
-	if kept, err = s.repo.Restore(ctx, stickerID, restored); err != nil {
 		s.deleteFile(restored)
 		return fmt.Errorf("restore sticker %s: %w", stickerID, err)
 	}
@@ -132,6 +144,27 @@ func (s *stickerModerationService) Restore(ctx context.Context, stickerID, admin
 	s.hub.BroadcastToAll(ws.Event{Op: ws.OpStickerRestored, Data: ws.StickerModeratedData{StickerID: stickerID}})
 	s.log(adminID, "sticker restored", map[string]string{"sticker_id": stickerID})
 	return nil
+}
+
+// copyRemoved puts a removed sticker's picture back among the others, and answers its new address.
+func (s *stickerModerationService) copyRemoved(ctx context.Context, stickerID string) (string, error) {
+	missing := ""
+	for range moveAttempts {
+		kept, err := s.repo.RemovedFile(ctx, stickerID)
+		if err != nil {
+			return "", err
+		}
+		// Missing twice at one address: gone, and not moved by another admin between the two steps.
+		if kept == missing {
+			break
+		}
+		restored, err := s.copier.CopyFile(kept, files.KindSticker, stickerID[:2])
+		if err == nil || !errors.Is(err, os.ErrNotExist) {
+			return restored, err
+		}
+		missing = kept
+	}
+	return "", pkg.WithCode(fmt.Errorf("%w: the picture of this sticker is gone", pkg.ErrConflict), pkg.CodeStickerFileGone)
 }
 
 func (s *stickerModerationService) Purge(ctx context.Context, stickerID, adminID string) error {

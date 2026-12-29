@@ -16,7 +16,7 @@ import { useReadStateStore } from "../../stores/readStateStore";
 import { useAuthStore } from "../../stores/authStore";
 import { readyGroupCalls, syncGroupCall } from "../../stores/groupCalls";
 import { handleCallMoved, readyCallMove } from "../../stores/callMove";
-import { joined, useGroupDMStore } from "../../stores/groupDMStore";
+import { useGroupDMStore } from "../../stores/groupDMStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useFriendStore } from "../../stores/friendStore";
 import { useBlockStore } from "../../stores/blockStore";
@@ -26,6 +26,7 @@ import { useBadgeStore } from "../../stores/badgeStore";
 import { useSoundboardStore } from "../../stores/soundboardStore";
 import { useStickerStore } from "../../stores/stickerStore";
 import { useJoinRequestStore } from "../../stores/joinRequestStore";
+import { stickerPutBack } from "../../stores/shared/fileLinks";
 import { conversationsInterrupted, readOpenConversations } from "../../stores/shared/openConversations";
 import { useGuideStore } from "../../stores/guideStore";
 import { replayVoiceLeave } from "../../stores/shared/voiceLeaveOutbox";
@@ -161,15 +162,9 @@ export async function handleSystemEvent(
       useStickerStore.getState().takenDown((msg.d as { sticker_id: string }).sticker_id);
       return true;
 
-    case "sticker_restored": {
-      useStickerStore.getState().putBack((msg.d as { sticker_id: string }).sticker_id);
-      // Its picture has a new address, which only the messages tell. No change log covers it: this is no change of theirs.
-      conversationsInterrupted();
-      void readOpenConversations();
-      const groups = useGroupDMStore.getState();
-      for (const group of groups.entries) if (joined(group)) groups.changed(group.id);
+    case "sticker_restored":
+      stickerPutBack((msg.d as { sticker_id: string }).sticker_id);
       return true;
-    }
 
     case "group_dm_sync":
       useGroupDMStore.getState().invalidate();

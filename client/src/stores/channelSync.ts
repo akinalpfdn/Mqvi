@@ -17,7 +17,7 @@ import { channelPages } from "./shared/messagePages";
 import { getOpenConversations, isConversationOnScreen, useUIStore } from "./uiStore";
 
 /** Bulk changes reach every member at once. */
-const HINT_SPREAD_MS = 3000;
+export const HINT_SPREAD_MS = 3000;
 
 // A channel can be open in more than one place.
 const openTabs = (id: string) => getOpenConversations().filter((tab) => tab.type === "text" && tab.channelId === id);

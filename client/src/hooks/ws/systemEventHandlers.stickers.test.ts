@@ -8,13 +8,11 @@ import { useAuthStore } from "../../stores/authStore";
 import { useBlockStore } from "../../stores/blockStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useFriendStore } from "../../stores/friendStore";
-import { useGroupDMStore } from "../../stores/groupDMStore";
 import { useMemberStore } from "../../stores/memberStore";
 import { useMessageStore } from "../../stores/messageStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useStickerStore } from "../../stores/stickerStore";
-import { useUIStore } from "../../stores/uiStore";
 import type { WSMessage } from "../../types";
 import type { WSHandlerContext } from "./types";
 
@@ -48,23 +46,16 @@ it("should have the packs read again when another device changed them", async ()
   expect(changed).toHaveBeenCalledTimes(1);
 });
 
-it("should hide a sticker an admin took down, and have the messages read again when it is put back", async () => {
-  const fetchChannel = vi.fn(), fetchDM = vi.fn(), changed = vi.fn();
-  useMessageStore.setState({ fetchMessages: fetchChannel });
-  useDMStore.setState({ fetchMessages: fetchDM });
-  useGroupDMStore.setState({ changed, entries: [{ id: "g", name: "G", membership_id: "m", revision: 1 }, { id: "h", name: "H", invitation_id: "i", invited_by: "u" }] });
-  useUIStore.setState({ panels: { p: { id: "p", activeTabId: "1", tabs: [
-    { id: "1", channelId: "c", type: "text", label: "c", serverInfo: { serverId: "s", serverName: "S", serverIconUrl: null } },
-    { id: "2", channelId: "d", type: "dm", label: "d" },
-  ] } } });
+it("should hide a sticker an admin took down, until it is put back", async () => {
   await receive("sticker_removed", { sticker_id: "x" });
   await receive("sticker_removed", { sticker_id: "y" });
   expect([...useStickerStore.getState().removedIds]).toEqual(["x", "y"]);
-  expect(fetchChannel).not.toHaveBeenCalled();
-
-  await receive("sticker_restored", { sticker_id: "x" });
-  await vi.waitFor(() => expect(fetchDM).toHaveBeenCalledWith("d"));
-  expect(fetchChannel).toHaveBeenCalledWith("c", "s");
-  expect(changed.mock.calls).toEqual([["g"]]);
+  expect(await receive("sticker_restored", { sticker_id: "x" })).toBe(true);
   expect([...useStickerStore.getState().removedIds]).toEqual(["y"]);
+});
+
+it("should count how often the socket came up, for what failed to load meanwhile", async () => {
+  const before = useStickerStore.getState().connections;
+  await ready({ stickers: true });
+  expect(useStickerStore.getState().connections).toBe(before + 1);
 });

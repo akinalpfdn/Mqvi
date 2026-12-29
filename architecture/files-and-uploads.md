@@ -124,11 +124,13 @@ row has a `sticker_id`; its stored text is the fixed word `Sticker`, which older
   the sticker from everyone who saved it or could send it and resolves the report; then the old file is deleted, by the
   retry queue if the disk refuses. Every copy has a name of its own, so of two admins at once the loser deletes only
   their own, and old links never open the picture again. `sticker_removed` goes to every client, which hides it wherever it
-  is shown (`stickerStore.removedIds`). A client that was away learns it from the message data or the missing file; a
+  is shown (`stickerStore.removedIds`). The row is only changed while the sticker still has the address that was copied; if
+  another admin put it back in between, the removal starts over, so no picture is lost unasked. A client that was away learns it from the message data or the missing file; a
   picture its browser holds can show for up to an hour.
 - **A removed row's hash stops the same bytes coming back.** An edited copy has another hash and is not caught.
 - **Putting it back** is the same move the other way. The messages show it again, and `sticker_restored` makes clients read
-  their open conversations anew, because the address changed. Nobody has it saved until they save it again.
+  the conversations that have it anew, because the address changed: spread over three seconds and only on screen, the
+  others on their next visit (`stores/shared/fileLinks.ts`). Nobody has it saved until they save it again.
 - **Deleting it for good** (`purged_at`, migration `131`) deletes the picture and keeps the block. It leaves the admins' list.
 - **A report of a sticker message keeps the sticker** (`reports.sticker_id`, migration `130`), taken from the stored
   message. While the report is open the sweep leaves the picture.
@@ -148,6 +150,10 @@ row has a `sticker_id`; its stored text is the fixed word `Sticker`, which older
   change puts it in by itself (`stores/stickerStore.ts`); `stickers_changed` carries the same step to the others.
   The newest 1000 deletions are remembered (`sticker_unsaved`); a copy older than that gets everything.
 - An account keeps up to 2000 (`models/sticker.go`). A pack has no limit of its own.
+- **A picture waits its turn** (`components/stickers/usePictureLoad.ts`): the endpoint takes 200 files at once and 33 a
+  second from one address, avatars included, so a client starts 100 and then 25 a second, newest in view first, and never
+  asks for one that flew by. A failure is tried again after 1, 3, 10 and 30 seconds and when the connection is back;
+  the mark for a missing one shows after the third. When the link had run out, open conversations are read for new ones.
 - **Its signed address is the same for an hour** (`SignShared`), so a sticker shown many times is
   downloaded once. Every other file still gets a new address in each answer.
 

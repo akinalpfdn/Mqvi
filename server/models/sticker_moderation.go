@@ -23,6 +23,15 @@ type ReportedSticker struct {
 	Removed bool
 }
 
+// StickerCopy is what a removal keeps for the admins.
+type StickerCopy struct {
+	// Of is the address the sticker had when it was copied. The removal counts only while it still has it.
+	Of string
+	// URL is the copy. Empty with FileGone: the sticker had an address and there was no file.
+	URL      string
+	FileGone bool
+}
+
 // RemovedSticker is a picture an admin took down, for the list where one puts it back or deletes it for good.
 type RemovedSticker struct {
 	ID        string  `json:"id"`

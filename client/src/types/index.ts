@@ -120,7 +120,7 @@ export type Sticker = {
   sha256?: string;
 };
 
-/** The sticker a message is. Removed: an admin took it down and there is no file any more. */
+/** The sticker a message is. Removed: an admin took it down, and only admins get its address. */
 export type MessageSticker = Sticker & { removed?: boolean };
 
 /** A group of saved stickers. One can be in several, or in none. */

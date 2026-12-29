@@ -11,14 +11,17 @@ import (
 	"github.com/akinalp/mqvi/pkg"
 )
 
+// ErrStickerMoved: another admin's restore came between the copy and the removal. Nothing was changed.
+var ErrStickerMoved = fmt.Errorf("%w: the sticker has moved", pkg.ErrConflict)
+
 // StickerModerationRepository is what an admin does to a picture that other people keep.
 type StickerModerationRepository interface {
 	// ReportedUsage answers how many keep a report's sticker and how many messages are it.
 	ReportedUsage(ctx context.Context, reportID string) (*models.StickerUsage, error)
 	Reported(ctx context.Context, reportID string) (*models.ReportedSticker, error)
-	// RemoveReported takes a report's sticker down and resolves the report, all or nothing. keptURL is the copy that
-	// admins go on seeing; empty when there is no file to keep. The caller deletes the file everybody could open.
-	RemoveReported(ctx context.Context, reportID, adminID, keptURL string) (*models.StickerRemoval, error)
+	// RemoveReported takes a report's sticker down and resolves the report, all or nothing. ErrStickerMoved when the
+	// sticker can be seen at another address than the copied one. The caller deletes the file everybody could open.
+	RemoveReported(ctx context.Context, reportID, adminID string, kept models.StickerCopy) (*models.StickerRemoval, error)
 	// ListRemoved leaves out what was deleted for good.
 	ListRemoved(ctx context.Context, limit, offset int) ([]models.RemovedSticker, int, error)
 	// RemovedFile, Restore and Purge answer pkg.ErrNotFound for what is not taken down, or deleted for good.
@@ -82,20 +85,23 @@ func (r *sqliteStickerModerationRepo) ReportedUsage(ctx context.Context, reportI
 	return &usage, nil
 }
 
-func (r *sqliteStickerModerationRepo) RemoveReported(ctx context.Context, reportID, adminID, keptURL string) (*models.StickerRemoval, error) {
+func (r *sqliteStickerModerationRepo) RemoveReported(ctx context.Context, reportID, adminID string, kept models.StickerCopy) (*models.StickerRemoval, error) {
 	removal := &models.StickerRemoval{Changes: map[string]models.StickerChange{}}
 	err := database.InTx(ctx, r.db, func(tx *sql.Tx) error {
 		sticker, err := reportedSticker(ctx, tx, reportID)
 		if err != nil {
 			return err
 		}
+		if !sticker.Removed && sticker.FileURL != kept.Of {
+			return ErrStickerMoved
+		}
 		if removal.Usage, err = stickerUsage(ctx, tx, sticker.ID); err != nil {
 			return err
 		}
 		err = changeOne(ctx, tx, pkg.ErrNotFound, `
 			UPDATE sticker_files SET removed_at = CURRENT_TIMESTAMP, removed_by = ?1, removed_for = ?2,
-			       file_url = coalesce(nullif(?3, ''), file_url), purged_at = iif(?3 = '', CURRENT_TIMESTAMP, NULL)
-			WHERE id = ?4 AND removed_at IS NULL`, adminID, reportID, keptURL, sticker.ID)
+			       file_url = iif(?4, file_url, ?3), purged_at = iif(?4, CURRENT_TIMESTAMP, NULL)
+			WHERE id = ?5 AND removed_at IS NULL`, adminID, reportID, kept.URL, kept.FileGone, sticker.ID)
 		switch {
 		case errors.Is(err, pkg.ErrNotFound):
 			// Another admin, or a second press: only the report is left to close.

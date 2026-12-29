@@ -563,6 +563,73 @@ func TestStickerRestore_LeavesNothingWhenItIsDeletedMeanwhile(t *testing.T) {
 	}
 }
 
+// interruptedRepo does something else right after a report's sticker was read.
+type interruptedRepo struct {
+	repository.StickerModerationRepository
+	then func()
+}
+
+func (r *interruptedRepo) Reported(ctx context.Context, reportID string) (*models.ReportedSticker, error) {
+	sticker, err := r.StickerModerationRepository.Reported(ctx, reportID)
+	if then := r.then; then != nil {
+		r.then = nil
+		then()
+	}
+	return sticker, err
+}
+
+// A removal that read "removed already" and finds the sticker back has no copy of it. That must not cost the picture.
+func TestStickerRemoval_KeepsThePictureOfOneRestoredMeanwhile(t *testing.T) {
+	f := newTakedownFixture(t, nil)
+	sticker, _, report := f.takenDown(t, 1)
+	service := f.moderation.(*stickerModerationService)
+	service.repo = &interruptedRepo{service.repo, func() {
+		if err := f.moderation.Restore(t.Context(), sticker.ID, "ben"); err != nil {
+			t.Error(err)
+		}
+	}}
+	if err := f.moderation.RemoveReported(t.Context(), report, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	listed := f.removed(t)
+	if len(listed) != 1 || !f.opens(t, listed[0].FileURL) || f.stored(t) != 0 || f.onDisk(t, files.KindRemovedSticker) != 1 {
+		t.Fatalf("listed %+v, %d and %d files", listed, f.stored(t), f.onDisk(t, files.KindRemovedSticker))
+	}
+}
+
+// Nobody asked for it to be deleted for good, so whatever comes first, its picture is there.
+func TestStickerModeration_NeverLosesAPictureByItself(t *testing.T) {
+	for range 20 {
+		f := newTakedownFixture(t, nil)
+		f.User("ben")
+		sticker, _, report := f.takenDown(t, 1)
+		ctx := context.Background()
+		var wg sync.WaitGroup
+		for i := range 8 {
+			wg.Go(func() {
+				var err error
+				if i%2 == 0 {
+					err = f.moderation.Restore(ctx, sticker.ID, "ada")
+				} else {
+					err = f.moderation.RemoveReported(ctx, report, "ben")
+				}
+				if err != nil && !errors.Is(err, pkg.ErrNotFound) {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		var url string
+		var purged bool
+		if err := f.DB.QueryRow(`SELECT file_url, purged_at IS NOT NULL FROM sticker_files`).Scan(&url, &purged); err != nil {
+			t.Fatal(err)
+		}
+		if n := f.stored(t) + f.onDisk(t, files.KindRemovedSticker); purged || !f.opens(t, url) || n != 1 {
+			t.Fatalf("purged %v, %d files, at %s", purged, n, url)
+		}
+	}
+}
+
 func TestOrphanWalk_KeepsRemovedStickersUntilTheyAreDeletedForGood(t *testing.T) {
 	f := newTakedownFixture(t, &testutil.MockFileDeleter{})
 	kept, _, _ := f.takenDown(t, 1)
