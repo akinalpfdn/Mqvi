@@ -1,45 +1,42 @@
-/** StickerImport — brings stickers in many at once: found on an Android phone, or files the user has. */
+/** StickerImport — brings stickers in many at once: the new ones an Android phone has, or files the user chose. */
 
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { canFindStickers } from "../../native/stickerFinder";
-import type { StickerLibrary, StickerPack } from "../../types";
+import type { StickerLibrary } from "../../types";
 import LoadingIndicator from "../shared/LoadingIndicator";
 import Growing from "./Growing";
+import MarkIcon from "./MarkIcon";
 import { useNearView } from "./useNearView";
 import { useStickerImport, type ImportItem, type ImportResult, type ItemState } from "./useStickerImport";
 import "./stickers.css";
 
 type StickerImportProps = {
   library: StickerLibrary;
-  /** The pack they go into as well, if any. */
-  pack: StickerPack | undefined;
+  /** What the user chose; without any it is about what lies on the phone. */
+  files: File[] | undefined;
   /** Hands over what takes dropped and pasted files. */
   takeFiles: (take: ((files: File[]) => void) | null) => void;
 };
 
-function StickerImport({ library, pack, takeFiles }: StickerImportProps) {
+function StickerImport({ library, files, takeFiles }: StickerImportProps) {
   const { t } = useTranslation("chat");
-  const found = useStickerImport(library);
-  const { folder, items, marked, progress, result, addFiles } = found;
-  const input = useRef<HTMLInputElement>(null);
-  const isFinder = canFindStickers();
+  const found = useStickerImport(library, files);
+  const { folder, items, marked, progress, result, checking, keptCount, showsKept } = found;
   const isBusy = !!progress;
 
-  const take = useRef(addFiles);
-  useEffect(() => { take.current = addFiles; });
+  const take = useRef(found.addFiles);
+  useEffect(() => { take.current = found.addFiles; });
   useEffect(() => {
-    takeFiles((files) => take.current(files));
+    takeFiles((more) => take.current(more));
     return () => takeFiles(null);
   }, [takeFiles]);
 
-  const room = library.limits.max_per_user - library.stickers.length;
-  const obstacle = marked.size > room ? t("stickerImportNoRoom", { count: Math.max(0, room) })
-    : found.hasStorage ? null : t("stickerQuota");
+  const room = Math.max(0, library.limits.max_per_user - library.stickers.length);
+  const obstacle = marked.size > room ? t("stickerImportNoRoom", { count: room }) : found.hasStorage ? null : t("stickerQuota");
 
   return (
     <div className="sticker-import">
-      {isFinder && folder === "none" && (
+      {!files && folder === "none" && (
         <div className="sticker-import-intro">
           <p>{t("stickerFindIntro")}</p>
           <ol className="sticker-import-steps">
@@ -49,52 +46,52 @@ function StickerImport({ library, pack, takeFiles }: StickerImportProps) {
           <button type="button" className="settings-btn" onClick={() => void found.choose()}>{t("stickerFindStart")}</button>
         </div>
       )}
-      {isFinder && folder === "failed" && (
+      {folder === "failed" && (
         <div className="sticker-import-intro">
           <p role="alert">{t("stickerFindFailed")}</p>
           <button type="button" className="settings-btn" onClick={() => void found.search()}>{t("stickerCutAutoRetry")}</button>
           <button type="button" className="settings-btn settings-btn-secondary" onClick={() => void found.choose()}>{t("stickerFindAgain")}</button>
         </div>
       )}
-      <div className="sticker-tools">
-        <button type="button" className="settings-btn settings-btn-secondary" disabled={isBusy} onClick={() => input.current?.click()}>
-          {t("stickerImportFiles")}
-        </button>
-        {isFinder && folder === "found" && (
-          <button type="button" className="sticker-pack-edit" disabled={isBusy} onClick={() => void found.forget()}>{t("stickerFindForget")}</button>
-        )}
-        <input ref={input} type="file" accept="image/*" multiple hidden aria-label={t("stickerImportFiles")} onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = "";
-          addFiles(files);
-        }} />
-      </div>
-
       {folder === "searching" && <div className="sticker-import-intro"><LoadingIndicator /><p>{t("stickerFinding")}</p></div>}
-      {folder === "found" && items.length === 0 && (
+      {folder === "found" && !checking && items.length === 0 && (
         <div className="sticker-import-intro">
-          <p>{t("stickerFindNothing")}</p>
-          <button type="button" className="settings-btn" onClick={() => void found.choose()}>{t("stickerFindAgain")}</button>
+          <p>{t(keptCount > 0 ? "stickerImportAllKept" : "stickerFindNothing")}</p>
+          {keptCount === 0 && <button type="button" className="settings-btn" onClick={() => void found.choose()}>{t("stickerFindAgain")}</button>}
         </div>
       )}
-      {items.length > 0 && !progress && (
+      {result && <Outcome result={result} />}
+      {checking && <p className="sticker-hint" role="status">{t("stickerImportChecking", checking)}</p>}
+      {items.length > 0 && !checking && !progress && (
         <div className="sticker-tools">
-          <span>{t("stickerImportFound", { count: items.length })}</span>
-          <button type="button" className="sticker-pack-edit" disabled={room <= 0} onClick={() => found.markAll(room)}>{t("stickerImportMarkAll")}</button>
+          <span>{t(files ? "stickerImportFound" : "stickerImportNew", { count: found.addable })}</span>
+          <button type="button" className="sticker-pack-edit" disabled={room === 0 || found.addable === 0} onClick={() => found.markAll(room)}>
+            {t("stickerImportMarkAll")}
+          </button>
+        </div>
+      )}
+      {keptCount > 0 && !checking && !progress && (
+        <div className="sticker-tools sticker-import-kept">
+          <span>{t("stickerImportKeptCount", { count: keptCount })}</span>
+          <button type="button" className="sticker-pack-edit" aria-pressed={showsKept} onClick={found.toggleKept}>
+            {t(showsKept ? "stickerImportHideKept" : "stickerImportShowKept")}
+          </button>
         </div>
       )}
       {items.length > 0 && (
         <div className="sticker-grid sticker-import-grid" role="group" aria-label={t("stickers")}>
           <Growing items={items}>
             {(item, index) => (
-              <ImportCell key={item.id} item={item} label={t("stickerNumber", { number: index + 1 })} state={found.states[item.id]}
+              <ImportCell key={item.id} item={item} label={t("stickerNumber", { number: index + 1 })} state={found.stateOf(item.id)}
                 isMarked={marked.has(item.id)} isBusy={isBusy} onLook={found.look} onToggle={found.toggle} />
             )}
           </Growing>
         </div>
       )}
+      {folder === "found" && !progress && (
+        <button type="button" className="sticker-pack-edit" onClick={() => void found.forget()}>{t("stickerFindForget")}</button>
+      )}
 
-      {result && <Outcome result={result} />}
       {(marked.size > 0 || progress) && (
         <div className="sticker-bar">
           {progress ? <>
@@ -104,9 +101,7 @@ function StickerImport({ library, pack, takeFiles }: StickerImportProps) {
           </> : <>
             <p role="status">{obstacle ?? t("stickerImportMarked", { count: marked.size })}</p>
             <button type="button" className="sticker-pack-edit" onClick={found.clear}>{t("stickerImportClear")}</button>
-            <button type="button" className="settings-btn" disabled={!!obstacle} onClick={() => void found.add(pack?.id ?? null)}>
-              {pack ? <span lang="" dir="auto">{t("stickerAddTo", { pack: pack.name })}</span> : t("stickerImportSave")}
-            </button>
+            <button type="button" className="settings-btn" disabled={!!obstacle} onClick={() => void found.add()}>{t("stickerImportSave")}</button>
           </>}
         </div>
       )}
@@ -127,9 +122,7 @@ function ImportCell({ item, label, state, isMarked, isBusy, onLook, onToggle }: 
     <button ref={cell} type="button" className="sticker-cell" aria-pressed={isMarked} aria-label={note ? `${label}. ${note}` : label} title={note}
       data-state={state === "kept" ? "kept" : state ? "refused" : undefined} disabled={isBusy || !!state} onClick={() => onToggle(item.id)}>
       <span className="sticker-picture">{isNear && <img src={item.src} alt="" draggable={false} decoding="async" />}</span>
-      {(isMarked || state) && (
-        <svg className="sticker-mark" viewBox="0 0 24 24" aria-hidden="true"><path d={state && state !== "kept" ? "M7 7l10 10M17 7L7 17" : "M5 13l4 4L19 7"} /></svg>
-      )}
+      <MarkIcon kind={state && state !== "kept" ? "refused" : state || isMarked ? "on" : "off"} />
     </button>
   );
 }

@@ -16,7 +16,7 @@
   border-radius: 12px;
 }
 button.msg-sticker { cursor: pointer; }
-.msg-sticker:focus-visible, .sticker-cell:focus-visible, .sticker-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+:is(.msg-sticker, .sticker-cell, .sticker-tab, .sticker-pack, .sticker-action, .sticker-head-btn):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 /* With [data-side], or the colour of an own bubble weighs the same and wins where its file comes later. */
 .chat-bubbles [data-side] .msg-body.bubble-sticker { background: none; padding-inline: 0; }
 .chat-bubbles [data-side] .msg-body.bubble-sticker::after { content: none; }
@@ -74,33 +74,62 @@ button.msg-sticker { cursor: pointer; }
 .sticker-card-kept { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--input-bg); color: var(--t0); font-weight: 600; }
 .sticker-card-kept > svg { flex: none; width: 20px; height: 20px; fill: none; stroke: var(--green); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 
-/* ─── The pack editor ─── */
+/* ─── The window for the user's stickers ─── */
 .sticker-editor { border-radius: 10px; outline: 2px dashed transparent; outline-offset: 6px; }
+/* The screen that slides in must not make it scroll sideways. */
+.modal-body:has(> .sticker-editor) { overflow-x: hidden; }
 .sticker-editor[data-drop] { outline-color: var(--primary); }
 .sticker-editor > .loading-indicator { margin: 48px auto; }
-.sticker-editor > .sticker-tabs { padding: 0 0 8px; margin-bottom: 12px; }
-.sticker-editor > .sticker-grid { padding: 10px 0; }
+.sticker-screen { color: var(--t1); font-size: 14px; }
+.sticker-screen > .sticker-grid { padding: 10px 0; }
+.sticker-head-btn { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: none; border-radius: 8px; background: none; color: var(--t2); cursor: pointer; }
+.sticker-head-btn:hover:not(:disabled) { background: var(--bg-h); color: var(--t0); }
+.sticker-head-btn:disabled { opacity: .4; cursor: default; }
+.sticker-head-btn > svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sticker-head-btn[data-dots] > svg { stroke-width: 3.5; }
+.modal-header:has(> .sticker-head-btn) { gap: 8px; }
+.modal-header:has(> .sticker-head-btn) > .modal-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sticker-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.sticker-action { display: flex; flex: 1 1 0; align-items: center; justify-content: center; gap: 8px; min-width: fit-content; min-height: 44px; padding: 0 12px; border: 1px solid var(--input-border); border-radius: 10px; background: var(--input-bg); color: var(--t0); font-size: 14px; font-weight: 600; cursor: pointer; }
+.sticker-action:hover:not(:disabled) { background: var(--bg-h); }
+.sticker-action:disabled { opacity: .5; cursor: not-allowed; }
+.sticker-action > svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sticker-heading { color: var(--t0); font-size: 14px; font-weight: 700; }
+.sticker-packs { display: flex; gap: 4px; margin: 4px -4px 12px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.sticker-pack { display: flex; flex: none; flex-direction: column; align-items: center; gap: 6px; width: 80px; padding: 6px 4px; border: none; border-radius: 10px; background: none; color: var(--t1); font-size: 13px; font-weight: 600; cursor: pointer; }
+.sticker-pack:hover { background: var(--bg-h); color: var(--t0); }
+.sticker-pack-cover { display: grid; place-items: center; width: 56px; height: 56px; padding: 8px; border: 1px solid var(--input-border); border-radius: 14px; background: var(--input-bg); color: var(--t2); font-size: 20px; font-weight: 700; }
+.sticker-pack-cover[data-new] { border: 1px dashed var(--b2); background: none; }
+.sticker-pack-cover > svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.sticker-pack-name { width: 100%; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
 .sticker-name { align-self: stretch; display: flex; gap: 8px; }
 .sticker-name > .settings-input { flex: 1; min-width: 0; max-width: none; }
 .sticker-name > .settings-btn { height: 40px; flex: none; }
-.sticker-rename { max-width: none; }
-.sticker-hint { margin-top: 8px; color: var(--t2); font-size: 13px; }
+.sticker-rename { max-width: none; margin-bottom: 12px; }
+.sticker-hint { margin-top: 4px; color: var(--t2); font-size: 13px; }
 .sticker-add { border: 1px dashed var(--b2); color: var(--t2); }
 .sticker-add:disabled { opacity: .5; cursor: not-allowed; }
 .sticker-add > svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .sticker-sortable[data-dragging] { position: relative; z-index: 1; opacity: .85; }
-.sticker-sortable .sticker-cell { touch-action: manipulation; }
+.sticker-sortable > :is(.sticker-cell, .sticker-pack) { touch-action: manipulation; }
 
 @media (prefers-reduced-motion: no-preference) {
   .sticker-cell > .sticker-picture, .sticker-tab > .sticker-picture { transition: scale .15s ease-out; }
   .sticker-cell:hover > .sticker-picture { scale: 1.1; }
   .sticker-cell:active > .sticker-picture { scale: .94; }
-  .sticker-tab { transition: background .15s, color .15s; }
+  .sticker-tab, .sticker-head-btn, .sticker-action, .sticker-pack { transition: background .15s, color .15s; }
+  .sticker-pack-cover { transition: scale .15s ease-out; }
+  .sticker-pack:hover > .sticker-pack-cover { scale: 1.05; }
+  .sticker-pack:active > .sticker-pack-cover { scale: .95; }
+  .sticker-screen[data-enter] { animation: sticker-screen .22s cubic-bezier(.22, 1, .36, 1); }
+  .sticker-screen[data-enter="back"] { --screen-from: -24px; }
+  .sticker-rename { animation: vpIn .14s ease-out; }
   .sticker-card-kept { animation: vpIn .18s ease-out; }
   .sticker-picker-body { animation: sticker-page .16s ease-out; }
   .sticker-arrives { animation: vpIn .22s cubic-bezier(.22, 1, .36, 1); }
 }
 @keyframes sticker-page { from { opacity: 0; } }
+@keyframes sticker-screen { from { opacity: 0; translate: var(--screen-from, 24px) 0; } }
 
 /* ─── The cutting screen ─── */
 .sticker-drop-area { display: contents; }
@@ -187,20 +216,28 @@ button.msg-sticker { cursor: pointer; }
 }
 
 /* ─── Phones ─── */
-.sticker-sheet { padding: 4px 16px 16px; -webkit-touch-callout: none; user-select: none; }
-.sticker-sheet-title { margin-bottom: 12px; color: var(--t0); font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.sticker-sheet { overflow-x: clip; padding: 4px 16px 16px; -webkit-touch-callout: none; user-select: none; }
+/* Stays in reach, with its way back, however far the sheet is scrolled. */
+.sticker-sheet-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px; min-height: 36px; margin: 0 -16px 8px; padding: 2px 16px; background: var(--bg-2); }
+.sticker-sheet-head > .sticker-head-btn { width: var(--mobile-touch-target); height: var(--mobile-touch-target); margin-block: -6px; }
+.sticker-sheet-head > .sticker-head-btn:first-child { margin-inline-start: -12px; }
+.sticker-sheet-head > .sticker-head-btn:last-child { margin-inline-end: -12px; }
+.sticker-sheet-title { flex: 1; min-width: 0; color: var(--t0); font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
 .sticker-sheet > .sticker-card-picture { margin-bottom: 12px; }
 /* The packs scroll by themselves; the drawer's own swipe between emoji, GIFs and stickers starts on the grid. */
 .sticker-tab-row { touch-action: pan-x; overscroll-behavior-x: contain; }
 .phone-gif-picker .sticker-tabs { padding-block: 2px; }
-.phone-gif-picker .sticker-tab, .sticker-sheet .sticker-tab { width: var(--mobile-touch-target); height: var(--mobile-touch-target); }
+.phone-gif-picker .sticker-tab { width: var(--mobile-touch-target); height: var(--mobile-touch-target); }
 .phone-gif-picker .sticker-picker-body { flex: 1; }
 .phone-gif-picker .sticker-cell { -webkit-touch-callout: none; user-select: none; }
-.phone-gif-picker .sticker-pack-edit, .sticker-sheet .settings-btn { min-height: var(--mobile-touch-target); }
+.phone-gif-picker .sticker-pack-edit, .sticker-sheet :is(.settings-btn, .sticker-pack-edit) { min-height: var(--mobile-touch-target); }
 .sticker-sheet .sticker-hint { font-size: 14px; }
+/* Five in a row on a phone: a user looks through hundreds. */
+.sticker-sheet .sticker-grid { --sticker-cell: 58px; }
 .sticker-cut-stage[data-shape="auto"] > img:first-child { opacity: .25; }
 .sticker-cut-busy { position: absolute; inset: 0; display: grid; place-items: center; }
 @media (pointer: coarse) {
+  .sticker-head-btn { width: var(--mobile-touch-target, 44px); height: var(--mobile-touch-target, 44px); margin-block: -6px; }
   .sticker-cut-box > span { width: var(--mobile-touch-target); height: var(--mobile-touch-target); }
   .sticker-cut-box > span::after { width: 14px; height: 14px; }
   .sticker-cut-shapes > button { min-height: var(--mobile-touch-target); }
@@ -216,10 +253,6 @@ button.msg-sticker { cursor: pointer; }
 @media (max-height: 560px) { .sticker-cut-stage { --cut-height: 46dvh; } }
 
 /* ─── Bringing many in ─── */
-.sticker-import-open { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin-bottom: 12px; padding: 0 12px; border: 1px solid var(--input-border); border-radius: 10px; background: var(--input-bg); color: var(--t0); font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
-.sticker-import-open:hover { background: var(--bg-h); }
-.sticker-import-open > svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.sticker-import { color: var(--t1); font-size: 14px; }
 .sticker-import-intro { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 0; text-align: center; line-height: 1.5; }
 .sticker-import-steps { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0 0 0 1.4em; color: var(--t0); font-weight: 600; text-align: left; }
 .sticker-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -227,7 +260,8 @@ button.msg-sticker { cursor: pointer; }
 .sticker-cell[aria-pressed="true"] { background: var(--primary-m); }
 .sticker-cell[data-state] { cursor: default; }
 .sticker-cell[data-state] > .sticker-picture { opacity: .35; }
-.sticker-mark { position: absolute; right: 4px; bottom: 4px; width: 22px; height: 22px; padding: 4px; border-radius: 50%; background: var(--primary); fill: none; stroke: var(--t-on-primary); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.sticker-mark { position: absolute; top: 0; right: 0; width: 22px; height: 22px; padding: 4px; border: 2px solid transparent; border-radius: 50%; background: var(--primary); fill: none; stroke: var(--t-on-primary); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.sticker-mark[data-kind="off"] { border-color: var(--t1); background: var(--bg-2); }
 .sticker-cell[data-state] > .sticker-mark { background: var(--bg-4); stroke: var(--t0); }
 .sticker-grid-end { height: 1px; }
 .sticker-import-result { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; }
@@ -240,6 +274,7 @@ button.msg-sticker { cursor: pointer; }
 .sticker-bar > .settings-btn { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sticker-sheet .sticker-bar { margin-inline: -16px; padding-inline: 16px; background: var(--bg-2); }
 @media (prefers-reduced-motion: no-preference) {
-  .sticker-mark { animation: vpIn .14s ease-out; }
+  .sticker-mark:not([data-kind="off"]) > path { animation: vpIn .14s ease-out; transform-origin: center; }
+  .sticker-mark { transition: background .14s, border-color .14s; }
   .sticker-bar { animation: vpIn .18s ease-out; }
 }

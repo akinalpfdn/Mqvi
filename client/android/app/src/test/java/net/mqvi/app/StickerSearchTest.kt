@@ -7,9 +7,7 @@ import org.junit.Test
 class StickerSearchTest {
     /** Folder path to what lies in it. An id is the path. */
     private val folders = mutableMapOf<String, MutableList<FolderEntry>>()
-    private val contents = mutableMapOf<String, String>()
     private val listed = mutableListOf<String>()
-    private val read = mutableListOf<String>()
 
     private fun folder(path: String) {
         var parent = ""
@@ -23,16 +21,14 @@ class StickerSearchTest {
         }
     }
 
-    private fun file(path: String, modified: Long = 1, size: Long = 1000 + modified, type: String = "image/webp", content: String = path) {
+    private fun file(path: String, modified: Long = 1, size: Long = 1000 + modified, type: String = "image/webp") {
         val parent = path.substringBeforeLast("/")
         folder(parent)
         folders.getValue(parent).add(FolderEntry(path, path.substringAfterLast("/"), type, size, modified, false))
-        contents[path] = content
     }
 
     private fun search(root: String = "root", isStopped: () -> Boolean = { false }) = StickerSearch(
         children = { listed.add(it); folders[it].orEmpty() },
-        fingerprint = { read.add(it); contents[it] },
         isStopped = isStopped,
     ).run(root, root.substringAfterLast("/")).map { it.id }
 
@@ -69,24 +65,6 @@ class StickerSearchTest {
         file("root/Stickers/limit.webp", size = StickerSearch.MAX_BYTES, modified = 0)
         file("root/Stickers/large.webp", size = StickerSearch.MAX_BYTES + 1)
         assertEquals(listOf("root/Stickers/ok.webp", "root/Stickers/limit.webp"), search())
-    }
-
-    @Test
-    fun `shows the same picture once, and reads only files that could be the same`() {
-        file("root/Stickers/new.webp", modified = 3, size = 10, content = "cat")
-        file("root/Stickers/copy.webp", modified = 2, size = 10, content = "cat")
-        file("root/Stickers/other.webp", modified = 1, size = 10, content = "dog")
-        file("root/Stickers/alone.webp", modified = 0, size = 11)
-        assertEquals(listOf("root/Stickers/new.webp", "root/Stickers/other.webp", "root/Stickers/alone.webp"), search())
-        assertTrue("root/Stickers/alone.webp" !in read)
-    }
-
-    @Test
-    fun `keeps a file that cannot be read for comparing`() {
-        file("root/Stickers/a.webp", modified = 2, size = 10)
-        file("root/Stickers/b.webp", modified = 1, size = 10)
-        contents.clear()
-        assertEquals(2, search().size)
     }
 
     @Test

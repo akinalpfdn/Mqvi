@@ -1,7 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 
 /** What scrolls stickers: a chat, a picker, a dialog. */
-const SCROLLERS = ".messages-scroll, .gif-picker-body, .modal-body";
+const SCROLLERS = ".messages-scroll, .gif-picker-body, .modal-body, .mobile-bottom-sheet";
 /** Loaded a little before it scrolls into view. */
 const MARGIN = "200px 0px";
 

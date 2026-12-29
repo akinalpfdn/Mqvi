@@ -14,6 +14,7 @@ type StickerFinderPlugin = {
   folder(): Promise<{ allowed: boolean }>;
   choose(): Promise<void>;
   search(): Promise<{ files: FoundPicture[] }>;
+  fingerprints(range: { from: number; count: number }): Promise<{ prints: (string | null)[] }>;
   stop(): Promise<void>;
   forget(): Promise<void>;
 };
@@ -47,10 +48,22 @@ export async function chooseFolder(): Promise<FindFailure | null> {
   }
 }
 
-/** Newest first, each picture once. */
+/** Newest first. The same picture can be there more than once. */
 export async function findStickers(): Promise<FoundPicture[] | FindFailure> {
   try {
     return (await StickerFinder.search()).files;
+  } catch (err) {
+    return failureOf(err);
+  }
+}
+
+/**
+ * SHA-256 of what the last search found, in its order; null for a file that cannot be read. The phone reads a file once
+ * and remembers it, so all but new ones are answered at once.
+ */
+export async function fingerprintsOf(from: number, count: number): Promise<(string | null)[] | FindFailure> {
+  try {
+    return (await StickerFinder.fingerprints({ from, count })).prints;
   } catch (err) {
     return failureOf(err);
   }

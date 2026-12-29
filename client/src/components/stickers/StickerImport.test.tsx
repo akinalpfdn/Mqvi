@@ -11,7 +11,7 @@ import { TOO_FAST_WAIT_MS } from "./useStickerImport";
 
 const finder = vi.hoisted(() => ({
   canFindStickers: vi.fn(), isFolderAllowed: vi.fn(), chooseFolder: vi.fn(), findStickers: vi.fn(),
-  stopFinding: vi.fn(), forgetFolder: vi.fn(), pictureSrc: (uri: string) => `local:${uri}`, readFound: vi.fn(),
+  fingerprintsOf: vi.fn(), stopFinding: vi.fn(), forgetFolder: vi.fn(), pictureSrc: (uri: string) => `local:${uri}`, readFound: vi.fn(),
 }));
 vi.mock("../../native/stickerFinder", () => finder);
 const storage = vi.hoisted(() => ({ getStorageUsage: vi.fn() }));
@@ -31,10 +31,15 @@ const pressed = () => cells().filter((cell) => cell.getAttribute("aria-pressed")
 const settle = () => act(async () => { for (let i = 0; i < 30; i++) await new Promise<void>((r) => setImmediate(() => r())); });
 const addButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
 
-async function open(place = SAVED) {
-  render(<StickersModal place={place} onClose={onClose} />);
-  fireEvent.click(screen.getByRole("button", { name: /Find stickers|Add many/ }));
+async function open() {
+  render(<StickersModal place={SAVED} onClose={onClose} />);
+  fireEvent.click(screen.getByRole("button", { name: "Find on this phone" }));
   await settle();
+}
+/** The phone's answer about what it found: the bytes of a file are its name here. */
+async function printsOf(from: number, count: number) {
+  const found = await finder.findStickers.mock.results.at(-1)!.value as { uri: string }[];
+  return Promise.all(found.slice(from, from + count).map(({ uri }) => hash(uri)));
 }
 
 beforeEach(async () => {
@@ -51,6 +56,8 @@ beforeEach(async () => {
   finder.canFindStickers.mockReturnValue(true);
   finder.isFolderAllowed.mockResolvedValue(true);
   finder.findStickers.mockResolvedValue(["one", "two", "kept", "bad"].map((uri) => ({ uri, size: 10 })));
+  finder.fingerprintsOf.mockImplementation(printsOf);
+  localStorage.clear();
   finder.readFound.mockImplementation(async (uri: string) => new Blob([uri]));
   finder.stopFinding.mockResolvedValue(undefined);
   finder.forgetFolder.mockResolvedValue(undefined);
@@ -74,7 +81,7 @@ describe("finding them on the phone", () => {
     expect(finder.findStickers).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await settle();
-    expect(cells()).toHaveLength(4);
+    expect(cells()).toHaveLength(3);
   });
 
   it("should ask for the folder again when it was taken back, and offer another try when the search failed", async () => {
@@ -87,7 +94,7 @@ describe("finding them on the phone", () => {
     expect(screen.getByRole("alert")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await settle();
-    expect(cells()).toHaveLength(4);
+    expect(cells()).toHaveLength(3);
   });
 
   it("should give the folder back when asked, and stop looking when it is left", async () => {
@@ -104,22 +111,117 @@ describe("finding them on the phone", () => {
     expect(screen.getByText("1 of 500 stickers")).toBeTruthy();
   });
 
-  it("should not be there off Android, where the same screen takes files, dropped ones too", async () => {
+  it("should not be there off Android, where many files open the same grid with all of them marked", async () => {
     finder.canFindStickers.mockReturnValue(false);
-    await open();
+    render(<StickersModal place={SAVED} onClose={onClose} />);
+    expect(screen.queryByRole("button", { name: "Find on this phone" })).toBeNull();
+    const files = [...Array.from({ length: 11 }, (_, i) => `x${i}`), "kept"].map((name) => new File([name], name));
+    fireEvent.change(document.querySelector(".sticker-editor input[type=file]")!, { target: { files } });
+    await settle();
     expect(finder.isFolderAllowed).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
-    const files = ["x", "y"].map((name) => new File([name], name));
-    fireEvent.change(document.querySelector(".sticker-import input[type=file]")!, { target: { files } });
+    expect(finder.stopFinding).not.toHaveBeenCalled();
+    // What the user chose stays in sight, and says why it is not taken.
+    expect(cells()).toHaveLength(12);
+    expect(cells()[11].title).toBe("You already have this one");
+    expect(pressed()).toBe(11);
     await act(async () => {
       fireEvent.drop(document.querySelector(".sticker-editor")!, { dataTransfer: { files: [new File(["z"], "z")], types: ["Files"] } });
     });
     await settle();
-    expect(pressed()).toBe(3);
+    expect(pressed()).toBe(12);
     fireEvent.click(addButton());
     await settle();
-    expect(upload).toHaveBeenCalledTimes(3);
+    expect(upload).toHaveBeenCalledTimes(12);
     expect(upload.mock.calls.every(([, pack]) => pack === null)).toBe(true);
+    expect(cells()).toHaveLength(13);
+  });
+});
+
+describe("leaving out what is saved already", () => {
+  const uris = () => cells().map((cell) => cell.querySelector("img")?.getAttribute("src"));
+
+  it("should not list it, say how many there are, and show them when asked", async () => {
+    await open();
+    expect(uris()).toEqual(["local:one", "local:two", "local:bad"]);
+    expect(screen.getByText("You already have 1 of them")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    await settle();
+    expect(uris()).toEqual(["local:one", "local:two", "local:kept", "local:bad"]);
+    expect(cells()[2].disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(cells()).toHaveLength(3);
+  });
+
+  it("should list it again once it is deleted", async () => {
+    await open();
+    act(() => useStickerStore.setState({ library: { ...library, stickers: [] } }));
+    expect(uris()).toEqual(["local:one", "local:two", "local:kept", "local:bad"]);
+  });
+
+  it("should say so when there is nothing new", async () => {
+    finder.findStickers.mockResolvedValue([{ uri: "kept", size: 1 }]);
+    await open();
+    expect(screen.getByText("You already have every sticker on this phone.")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Stickers" })).toBeNull();
+  });
+
+  it("should show the same picture of two folders once", async () => {
+    finder.findStickers.mockResolvedValue(["a/one", "b/one", "two"].map((uri) => ({ uri, size: 1 })));
+    finder.fingerprintsOf.mockImplementation(async () => Promise.all(["one", "one", "two"].map(hash)));
+    await open();
+    expect(uris()).toEqual(["local:a/one", "local:two"]);
+  });
+
+  it("should list only what was compared, in the same places, while the phone reads the rest", async () => {
+    finder.findStickers.mockResolvedValue(Array.from({ length: 60 }, (_, i) => ({ uri: `s${i}`, size: 1 })));
+    let answer!: () => void;
+    finder.fingerprintsOf.mockImplementation(async (from: number, count: number) => {
+      if (from > 0) await new Promise<void>((resolve) => { answer = resolve; });
+      return printsOf(from, count);
+    });
+    await open();
+    expect(cells()).toHaveLength(48);
+    expect(screen.getByText(/48 of 60/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Mark all" })).toBeNull();
+    const before = uris();
+    answer();
+    await settle();
+    expect(cells()).toHaveLength(60);
+    expect(uris().slice(0, 48)).toEqual(before);
+    expect(screen.getByRole("button", { name: "Mark all" })).toBeTruthy();
+  });
+
+  it("should know the file of a scaled one the next time, until the sticker is deleted", async () => {
+    pictures.readPicture.mockImplementation(async (blob: Blob) => ({ still: blob, width: 900, height: 900, fits: false }));
+    pictures.encodeSticker.mockResolvedValue(new Blob(["small"]));
+    await open();
+    fireEvent.click(cells()[0]);
+    fireEvent.click(addButton());
+    await settle();
+    expect(uris()).toEqual(["local:two", "local:bad"]);
+    cleanup();
+    const small = { ...library.stickers[0], id: "s", sha256: await hash("small") };
+    useStickerStore.setState({ library: { ...library, stickers: [small] } });
+    await open();
+    expect(uris()).toEqual(["local:two", "local:kept", "local:bad"]);
+    act(() => useStickerStore.setState({ library }));
+    expect(uris()).toEqual(["local:one", "local:two", "local:bad"]);
+  });
+
+  it("should show everything when the phone cannot compare, and ask again when the folder was taken back meanwhile", async () => {
+    finder.fingerprintsOf.mockResolvedValueOnce("failed");
+    await open();
+    expect(cells()).toHaveLength(4);
+    fireEvent.click(cells()[2]);
+    fireEvent.click(addButton());
+    await settle();
+    expect(upload).not.toHaveBeenCalled();
+    expect(screen.getByText("You already had 1 of them.")).toBeTruthy();
+    cleanup();
+    finder.fingerprintsOf.mockResolvedValueOnce("denied");
+    await open();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Stickers" })).toBeNull();
   });
 });
 
@@ -127,9 +229,8 @@ describe("marking and adding", () => {
   it("should mark nothing by itself, and not offer what is kept or cannot be a sticker", async () => {
     await open();
     expect(pressed()).toBe(0);
-    expect(cells().map((cell) => cell.disabled)).toEqual([false, false, true, true]);
-    expect(cells()[2].title).toBe("You already have this one");
-    expect(cells()[3].title).toContain("too long");
+    expect(cells().map((cell) => cell.disabled)).toEqual([false, false, true]);
+    expect(cells()[2].title).toContain("too long");
     expect(upload).not.toHaveBeenCalled();
   });
 
@@ -142,22 +243,23 @@ describe("marking and adding", () => {
     await settle();
     expect(await Promise.all(upload.mock.calls.map(([blob]) => blob.text()))).toEqual(["one"]);
     expect(screen.getByText("1 sticker was added.")).toBeTruthy();
-    expect(cells()[0].dataset.state).toBe("kept");
+    expect(cells().map((cell) => cell.querySelector("img")?.getAttribute("src"))).toEqual(["local:two", "local:bad"]);
     expect(pressed()).toBe(0);
   });
 
-  it("should mark the newest that fit at once, and pass over what turns out to be saved already", async () => {
+  it("should mark the newest that fit at once, and tell of the ones that cannot be a sticker", async () => {
     vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
     try {
       library.limits.max_per_user = 4;
       await open();
       fireEvent.click(screen.getByRole("button", { name: "Mark all" }));
       expect(pressed()).toBe(3);
+      expect(cells()).toHaveLength(3);
       fireEvent.click(addButton());
       await settle();
       // The newest goes last: what is saved last is on top.
       expect(await Promise.all(upload.mock.calls.map(([blob]) => blob.text()))).toEqual(["two", "one"]);
-      expect(screen.getByText("You already had 1 of them.")).toBeTruthy();
+      expect(screen.getByText(/1 picture was not added/)).toBeTruthy();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -190,15 +292,6 @@ describe("marking and adding", () => {
     expect(screen.getByText("Your storage is full.")).toBeTruthy();
     expect(addButton().disabled).toBe(true);
   });
-
-  it("should put them into a pack as well when it was opened from one, in the order of the grid", async () => {
-    await open("p1");
-    fireEvent.click(cells()[0]);
-    fireEvent.click(cells()[1]);
-    fireEvent.click(screen.getByRole("button", { name: "Add to Cats" }));
-    await settle();
-    expect(await Promise.all(upload.mock.calls.map(async ([blob, pack]) => [await blob.text(), pack]))).toEqual([["one", "p1"], ["two", "p1"]]);
-  });
 });
 
 describe("when something comes between", () => {
@@ -215,12 +308,14 @@ describe("when something comes between", () => {
     expect(upload.mock.calls.length).toBeLessThan(12);
     expect(screen.getByText("2 stickers were added.")).toBeTruthy();
     expect(pressed()).toBe(18);
+    expect(cells()).toHaveLength(18);
     upload.mockClear();
     upload.mockResolvedValue(null);
     fireEvent.click(addButton());
     await settle();
     expect(upload).toHaveBeenCalledTimes(18);
-    expect(pressed()).toBe(0);
+    expect(screen.queryByRole("group", { name: "Stickers" })).toBeNull();
+    expect(screen.getByText("18 stickers were added.")).toBeTruthy();
   });
 
   it("should take a break when the server asks for one, and lose nothing", async () => {

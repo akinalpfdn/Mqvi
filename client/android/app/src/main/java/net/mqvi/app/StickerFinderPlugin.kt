@@ -3,8 +3,10 @@ package net.mqvi.app
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import android.util.Log
 import androidx.activity.result.ActivityResult
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -13,10 +15,13 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
+import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
 
 /**
  * Lists the stickers other apps left in a folder of the shared storage.
@@ -28,6 +33,9 @@ import java.util.concurrent.atomic.AtomicInteger
 class StickerFinderPlugin : Plugin() {
 
     companion object {
+        private const val TAG = "StickerFinder"
+        /** Files read at the same time: most of it is waiting for the storage provider. */
+        private const val READERS = 4
         /** Where apps keep the media they share. Only where the picker opens; the user can go anywhere. */
         private const val STORAGE = "com.android.externalstorage.documents"
         private const val START = "primary:Android/media"
@@ -38,6 +46,10 @@ class StickerFinderPlugin : Plugin() {
     }
 
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+    private val readers: ExecutorService = Executors.newFixedThreadPool(READERS)
+    /** What the last search found, in its order. This and the store belong to the worker. */
+    private var found: List<FolderEntry> = emptyList()
+    private val prints by lazy { FingerprintStore(File(context.cacheDir, "sticker-fingerprints")) }
     /** The search that counts; a newer one or stop() makes the running one end early. */
     private val current = AtomicInteger()
 
@@ -79,7 +91,11 @@ class StickerFinderPlugin : Plugin() {
     fun forget(call: PluginCall) {
         current.incrementAndGet()
         releaseAll(except = null)
-        call.resolve()
+        worker.execute {
+            found = emptyList()
+            prints.clear()
+            call.resolve()
+        }
     }
 
     private fun releaseAll(except: Uri?) {
@@ -106,14 +122,18 @@ class StickerFinderPlugin : Plugin() {
         worker.execute {
             try {
                 val root = DocumentsContract.getTreeDocumentId(tree)
-                val search = StickerSearch({ list(tree, it) }, { fingerprint(tree, it) }, { current.get() != mine })
-                val found = search.run(root, root.substringAfterLast('/').substringAfterLast(':'))
+                val startedAt = SystemClock.elapsedRealtime()
+                val entries = StickerSearch({ list(tree, it) }, { current.get() != mine })
+                    .run(root, root.substringAfterLast('/').substringAfterLast(':'))
                 if (current.get() != mine) {
                     call.reject("stopped", "stopped")
                     return@execute
                 }
+                found = entries
+                prints.keepOnly(entries)
+                Log.i(TAG, "found ${entries.size} in ${SystemClock.elapsedRealtime() - startedAt} ms")
                 val files = JSArray()
-                for (entry in found) {
+                for (entry in entries) {
                     files.put(JSObject()
                         .put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, entry.id).toString())
                         .put("size", entry.size))
@@ -124,6 +144,46 @@ class StickerFinderPlugin : Plugin() {
                 call.reject("the folder is no longer allowed", "denied", e)
             } catch (e: Exception) {
                 call.reject("search failed: ${e.message}", "failed", e)
+            }
+        }
+    }
+
+    /**
+     * The fingerprints of what the search found, from the place `from` in its list on, in the same order; null for a file
+     * that cannot be read. The page asks in parts, so it shows the first ones while the rest is read.
+     */
+    @PluginMethod
+    fun fingerprints(call: PluginCall) {
+        val tree = allowed()
+        if (tree == null) {
+            call.reject("no folder is allowed", "denied")
+            return
+        }
+        val from = call.getInt("from") ?: 0
+        val count = call.getInt("count") ?: 0
+        val mine = current.get()
+        worker.execute {
+            try {
+                val startedAt = SystemClock.elapsedRealtime()
+                val asked = found.drop(from.coerceAtLeast(0)).take(count.coerceAtLeast(0))
+                val fresh = asked.filter { prints.get(it) == null }
+                val read = readers.invokeAll(fresh.map { entry ->
+                    Callable { if (current.get() == mine) fingerprint(tree, entry.id) else null }
+                }).map { it.get() }
+                if (current.get() != mine) {
+                    call.reject("stopped", "stopped")
+                    return@execute
+                }
+                val now = fresh.zip(read).toMap()
+                prints.add(now.mapNotNull { (entry, print) -> print?.let { entry to it } })
+                if (fresh.isNotEmpty()) {
+                    Log.i(TAG, "read ${fresh.size} files, ${fresh.sumOf { it.size }} bytes, in ${SystemClock.elapsedRealtime() - startedAt} ms")
+                }
+                val answer = JSArray()
+                for (entry in asked) answer.put(prints.get(entry) ?: now[entry] ?: JSONObject.NULL)
+                call.resolve(JSObject().put("prints", answer))
+            } catch (e: Exception) {
+                call.reject("reading failed: ${e.message}", "failed", e)
             }
         }
     }
@@ -157,12 +217,14 @@ class StickerFinderPlugin : Plugin() {
             }
             digest.digest().joinToString("") { "%02x".format(it) }
         }
-    } catch (e: java.io.IOException) {
+    } catch (e: Exception) {
+        // Gone since the search, or its provider refuses it: that one is shown without being compared.
         null
     }
 
     override fun handleOnDestroy() {
         current.incrementAndGet()
         worker.shutdown()
+        readers.shutdown()
     }
 }

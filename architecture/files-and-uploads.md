@@ -145,6 +145,12 @@ Not in voice-channel chat, and refused in encrypted conversations.
 The user allows one folder in the system's picker, and the search below it takes small pictures from folders
 named after stickers. Nothing is uploaded that the user did not mark.
 
+What is saved already is left out of the list. The phone hashes the files off the main thread, 48 at a time, and
+the page shows only those it has compared, so no cell moves later. The hashes are kept by file, size and time
+(`FingerprintStore.kt`, in the cache folder), so the next search reads only new files. A picture that was scaled
+down has another hash than its file: the device remembers which file became which sticker
+(`utils/stickerSources.ts`). Whether it is still saved is always asked of the library, so a deleted one is listed again.
+
 ## Deletion and cleanup
 
 Soft delete with 30-day recovery for accounts and servers; tombstone hard-delete preserves message

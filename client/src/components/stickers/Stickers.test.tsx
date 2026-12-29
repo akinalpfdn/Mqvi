@@ -19,7 +19,7 @@ import MessageInput from "../chat/MessageInput";
 import MessageList from "../chat/MessageList";
 import ConfirmDialog from "../shared/ConfirmDialog";
 import StickersModal from "./StickersModal";
-import { SAVED } from "./stickerPlaces";
+import { EDIT_SAVED, SAVED } from "./stickerPlaces";
 
 const api = vi.hoisted(() => ({
   getStickers: vi.fn(), createStickerPack: vi.fn(), renameStickerPack: vi.fn(), deleteStickerPack: vi.fn(),
@@ -195,7 +195,7 @@ describe("the picker", () => {
     render(chat());
     openPicker();
     expect(screen.getByRole("tab", { name: "Saved", selected: true })).toBeTruthy();
-    fireEvent.click(within(document.querySelector<HTMLElement>(".sticker-empty")!).getByRole("button", { name: "Add pictures" }));
+    fireEvent.click(within(document.querySelector<HTMLElement>(".sticker-empty")!).getByRole("button", { name: "Add stickers" }));
     const file = new File(["n"], "n");
     await act(async () => { fireEvent.change(document.querySelector(".sticker-editor input[type=file]")!, { target: { files: [file] } }); });
     expect(api.uploadSticker).toHaveBeenCalledWith(file, null);
@@ -343,12 +343,16 @@ describe("a sticker in the chat", () => {
 
 describe("the editor", () => {
   const picture = (name: string) => new File([name], name, { type: "image/png" });
-  const choose = (...files: File[]) => act(async () => {
-    fireEvent.change(document.querySelector(".sticker-editor input[type=file]")!, { target: { files } });
-  });
+  /** From the pack that is open, through its plus. */
+  const choose = async (...files: File[]) => {
+    const plus = screen.queryByRole("button", { name: "Add stickers" });
+    if (plus) fireEvent.click(plus);
+    await act(async () => { fireEvent.change(document.querySelector(".sticker-editor input[type=file]")!, { target: { files } }); });
+  };
   const onClose = vi.fn();
   const open = (place = "p1") => render(<><StickersModal place={place} onClose={onClose} /><ConfirmDialog /></>);
   const held = () => useStickerStore.getState().library;
+  const title = () => document.querySelector(".modal-title")?.textContent;
 
   beforeEach(() => {
     api.uploadSticker.mockImplementation(async (blob: File) => took({ sticker: sticker(blob.name ?? "framed") }));
@@ -418,20 +422,30 @@ describe("the editor", () => {
     expect(behind).not.toHaveBeenCalled();
   });
 
-  it("should reorder and group from a sticker's menu, and delete only after the question", async () => {
-    for (const call of [api.addToStickerPack, api.orderStickers, api.takeFromStickerPack, api.removeStickers]) call.mockImplementation(async () => took());
+  const pick = async (label: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "Sticker 1" }));
+    await act(async () => { fireEvent.click(screen.getByText(label)); });
+  };
+
+  it("should show a pack alone, and reorder or take out from a sticker's menu there", async () => {
+    for (const call of [api.orderStickers, api.takeFromStickerPack]) call.mockImplementation(async () => took());
     open();
-    const pick = async (label: string) => {
-      fireEvent.click(screen.getByRole("button", { name: "Sticker 1" }));
-      await act(async () => { fireEvent.click(screen.getByText(label)); });
-    };
+    expect(title()).toBe("Cats");
+    for (const name of ["Dogs", "New pack", "Add pictures", "Back"]) expect(screen.queryByRole("button", { name })).toBeNull();
     await pick("Move later");
     expect(api.orderStickers).toHaveBeenCalledWith("p1", ["b", "a"]);
-    await pick("Add to Dogs");
-    expect(api.addToStickerPack).toHaveBeenCalledWith("p2", ["b"]);
-    await pick("Take out of the pack");
+    fireEvent.click(screen.getByRole("button", { name: "Sticker 1" }));
+    expect(Array.from(document.querySelectorAll(".ctx-item"), (item) => item.textContent)).toEqual(["Select", "Move later", "Take out of the pack"]);
+    await act(async () => { fireEvent.click(screen.getByText("Take out of the pack")); });
     expect(api.takeFromStickerPack).toHaveBeenCalledWith("p1", ["b"]);
     expect(held()?.stickers).toHaveLength(3);
+  });
+
+  it("should group from a saved sticker's menu, and delete only after the question", async () => {
+    for (const call of [api.addToStickerPack, api.removeStickers]) call.mockImplementation(async () => took());
+    open(SAVED);
+    await pick("Add to Dogs");
+    expect(api.addToStickerPack).toHaveBeenCalledWith("p2", ["c"]);
     await pick("Delete");
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(useConfirmStore.getState().options).toBeNull());
@@ -439,8 +453,69 @@ describe("the editor", () => {
     expect(onClose).not.toHaveBeenCalled();
     await pick("Delete");
     await confirmDelete();
-    expect(api.removeStickers).toHaveBeenCalledWith(["a"]);
-    expect(held()?.stickers.map((s) => s.id)).toEqual(["c", "b"]);
+    expect(api.removeStickers).toHaveBeenCalledWith(["c"]);
+    expect(held()?.stickers.map((s) => s.id)).toEqual(["b", "a"]);
+  });
+
+  it("should fill a pack with saved stickers that are not in it, and come back to it", async () => {
+    api.addToStickerPack.mockResolvedValueOnce({ success: false, httpStatus: 429 }).mockImplementation(async () => took());
+    open();
+    await press("Add stickers");
+    expect(title()).toBe("Add to Cats");
+    expect(shown()).toEqual(["/f/c"]);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add" }).disabled).toBe(true);
+    await press("Sticker 1");
+    await press("Add");
+    expect(title()).toBe("Add to Cats");
+    expect(screen.getByText("1 marked")).toBeTruthy();
+    await press("Add");
+    expect(api.addToStickerPack).toHaveBeenLastCalledWith("p1", ["c"]);
+    expect(title()).toBe("Cats");
+    expect(shown()).toEqual(["/f/a", "/f/b", "/f/c"]);
+    await press("Add stickers");
+    expect(screen.getByText("Everything you saved is in this pack already.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+  });
+
+  it("should lead from a new pack's name to what goes into it, then to the pack", async () => {
+    api.createStickerPack.mockImplementation(async () => took({ pack: { id: "p9", name: "Mine", sticker_ids: [] } }));
+    open(SAVED);
+    await press("New pack");
+    fireEvent.change(screen.getByLabelText("Pack name"), { target: { value: "Mine" } });
+    await press("Create");
+    expect(title()).toBe("Add to Mine");
+    await press("Back");
+    expect(title()).toBe("Mine");
+    await press("Back");
+    expect(title()).toBe("My stickers");
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  });
+
+  it("should take one step back on Escape, but close at once on the cross", async () => {
+    open(SAVED);
+    await press("Cats");
+    await press("Add stickers");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(title()).toBe("Cats");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(title()).toBe("My stickers");
+    expect(onClose).not.toHaveBeenCalled();
+    await press("Cats");
+    await press("✕");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("should show many files before it saves them, and save a few at once", async () => {
+    pictures.readPicture.mockImplementation(async (file: File) => ({ moving: file }));
+    open(SAVED);
+    const files = (n: number) => Array.from({ length: n }, (_, i) => picture(`n${i}`));
+    await act(async () => { fireEvent.change(document.querySelector(".sticker-editor input[type=file]")!, { target: { files: files(10) } }); });
+    expect(api.uploadSticker).toHaveBeenCalledTimes(10);
+    expect(title()).toBe("My stickers");
+    await act(async () => { fireEvent.change(document.querySelector(".sticker-editor input[type=file]")!, { target: { files: files(11) } }); });
+    expect(api.uploadSticker).toHaveBeenCalledTimes(10);
+    expect(title()).toBe("Add pictures");
+    expect(document.querySelectorAll(".sticker-import-grid .sticker-cell")).toHaveLength(11);
   });
 
   const confirmDelete = (name = "Delete") => act(async () => {
@@ -448,89 +523,137 @@ describe("the editor", () => {
   });
   const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
 
-  it("should group what is marked into a pack, a new one too, and show it there while it stays saved", async () => {
+  it("should open Saved for editing with nothing on it but the stickers to mark", async () => {
+    render(chat());
+    openPicker();
+    fireEvent.click(screen.getByRole("tab", { name: "Saved" }));
+    await press("Edit");
+    expect(title()).toBe("Edit");
+    for (const name of ["Add pictures", "New pack", "Cats", "Back"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(shown()).toEqual(["/f/c", "/f/b", "/f/a"]);
+    for (const name of ["Add to a pack", "Delete"]) expect(screen.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(true);
+  });
+
+  it("should group what is marked into a pack, a new one too, say so and stay", async () => {
     api.addToStickerPack.mockImplementation(async () => took());
     api.createStickerPack.mockImplementation(async () => took({ pack: { id: "p9", name: "Mine", sticker_ids: [] } }));
-    open(SAVED);
-    await press("Select");
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add to a pack" }).disabled).toBe(true);
+    open(EDIT_SAVED);
     await press("Sticker 3");
     await press("Sticker 1");
     await press("Sticker 2");
     await press("Sticker 2");
-    expect(screen.getByText("2 marked")).toBeTruthy();
+    expect(title()).toBe("2 marked");
     await press("Add to a pack");
     await act(async () => { fireEvent.click(screen.getByText("Dogs")); });
     expect(api.addToStickerPack).toHaveBeenLastCalledWith("p2", ["c", "a"]);
-    expect(shown()).toEqual(["/f/c", "/f/a"]);
-    expect(held()?.stickers).toHaveLength(3);
+    expect(toasts()).toEqual(["2 stickers added to Dogs"]);
+    expect(title()).toBe("Edit");
+    expect(shown()).toHaveLength(3);
 
-    await press("Saved");
-    await press("Select");
     await press("Mark all");
     await press("Add to a pack");
     await act(async () => { fireEvent.click(document.querySelectorAll(".ctx-item")[2]); });
     fireEvent.change(screen.getByLabelText("Pack name"), { target: { value: "Mine" } });
+    api.addToStickerPack.mockResolvedValueOnce({ success: false, httpStatus: 429 });
     await press("Create");
     expect(api.addToStickerPack).toHaveBeenLastCalledWith("p9", ["c", "b", "a"]);
-    expect(screen.getByLabelText<HTMLInputElement>("Pack name").value).toBe("Mine");
-    expect(shown()).toEqual(["/f/c", "/f/b", "/f/a"]);
+    expect(title()).toBe("3 marked");
+    await press("Add to a pack");
+    await act(async () => { fireEvent.click(screen.getByText("Mine")); });
+    expect(title()).toBe("Edit");
+    expect(held()?.packs.find((p) => p.id === "p9")?.sticker_ids).toEqual(["c", "b", "a"]);
+    expect(held()?.stickers).toHaveLength(3);
   });
 
   it("should delete what is marked after one question, and keep the marks when it does not work", async () => {
     api.removeStickers.mockResolvedValueOnce({ success: false, httpStatus: 429 }).mockImplementation(async () => took());
-    open(SAVED);
-    await press("Select");
+    open(EDIT_SAVED);
     await press("Mark all");
     await press("Sticker 2");
     await press("Delete");
     expect(document.querySelector(".modal-backdrop-confirm")?.textContent).toContain("Delete 2 stickers");
     await confirmDelete();
-    expect(screen.getByText("2 marked")).toBeTruthy();
+    expect(title()).toBe("2 marked");
     await press("Delete");
     await confirmDelete();
     expect(api.removeStickers).toHaveBeenLastCalledWith(["c", "a"]);
     expect(shown()).toEqual(["/f/b"]);
-    expect(screen.queryByText(/marked/)).toBeNull();
+    expect(title()).toBe("Edit");
   });
 
-  it("should leave marking first on Escape, then close", async () => {
+  it("should lead to editing from a sticker's menu with that one marked, and leave the marks first on Escape", async () => {
     open(SAVED);
-    await press("Select");
+    await pick("Select");
+    expect(title()).toBe("1 marked");
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByText(/marked/)).toBeNull();
+    expect(title()).toBe("Edit");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(title()).toBe("My stickers");
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("should take what is marked out of a pack, and leave it saved", async () => {
+    api.takeFromStickerPack.mockImplementation(async () => took());
+    open();
+    await press("Select");
+    await press("Sticker 2");
+    await press("Take out of the pack");
+    expect(api.takeFromStickerPack).toHaveBeenCalledWith("p1", ["b"]);
+    expect(shown()).toEqual(["/f/a"]);
+    expect(held()?.stickers).toHaveLength(3);
+  });
+
   it("should delete a pack after a question that says its stickers stay, and go to them", async () => {
     api.deleteStickerPack.mockImplementation(async () => took());
     open();
-    await press("Delete pack");
+    await press("Pack options");
+    await act(async () => { fireEvent.click(screen.getByText("Delete pack")); });
     expect(document.querySelector(".modal-backdrop-confirm")?.textContent).toContain("stay in Saved");
     await confirmDelete("Delete pack");
     expect(api.deleteStickerPack).toHaveBeenCalledWith("p1");
     expect(shown()).toEqual(["/f/c", "/f/b", "/f/a"]);
   });
 
-  it("should save a changed name when the field is left, and put back an empty one", async () => {
+  it("should save a changed name when the field is left, and drop an empty one or one left on Escape", async () => {
     api.renameStickerPack.mockImplementation(async () => took());
     open();
-    const name = screen.getByLabelText<HTMLInputElement>("Pack name");
-    fireEvent.change(name, { target: { value: "  " } });
-    await act(async () => { fireEvent.blur(name); });
-    expect(name.value).toBe("Cats");
-    fireEvent.change(name, { target: { value: "Kittens" } });
+    const rename = async (to: string) => {
+      await press("Pack options");
+      await act(async () => { fireEvent.click(screen.getByText("Rename")); });
+      const name = screen.getByLabelText<HTMLInputElement>("Pack name");
+      expect(document.activeElement).toBe(name);
+      fireEvent.change(name, { target: { value: to } });
+      return name;
+    };
+    const empty = await rename("  ");
+    await act(async () => { fireEvent.blur(empty); });
+    expect(title()).toBe("Cats");
+    await rename("Dropped");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByLabelText("Pack name")).toBeNull();
+    const name = await rename("Kittens");
     await act(async () => { fireEvent.blur(name); });
     expect(api.renameStickerPack.mock.calls).toEqual([["p1", "Kittens"]]);
+    expect(title()).toBe("Kittens");
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("should show everything saved after its pack is deleted on another device", async () => {
     open();
     act(() => useStickerStore.setState({ library: { ...library(), packs: library().packs.slice(1) } }));
-    expect(screen.getByRole("button", { name: "Saved", pressed: true })).toBeTruthy();
+    expect(title()).toBe("My stickers");
     expect(shown()).toEqual(["/f/c", "/f/b", "/f/a"]);
+  });
+
+  it("should drop every screen of a pack that is deleted on another device, with the way back to them", async () => {
+    open(SAVED);
+    await press("Cats");
+    await press("Add stickers");
+    act(() => useStickerStore.setState({ library: { ...library(), packs: library().packs.slice(1) } }));
+    expect(title()).toBe("My stickers");
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   });
 
   it("should leave the cutting screen first on Escape, then close", async () => {
@@ -636,13 +759,14 @@ describe("on a phone", () => {
     expect(drawer()).toBeNull();
   });
 
-  it("should open the packs as a sheet in place of the drawer, and ask where a picture comes from", async () => {
+  it("should open a pack as a sheet in place of the drawer, ask where a picture comes from, and go back by steps", async () => {
     render(chat());
     openDrawer();
     fireEvent.click(screen.getByRole("tab", { name: "Cats" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Edit" })); });
     expect(drawer()).toBeNull();
-    const sheet = screen.getByRole("dialog", { name: "My stickers" });
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Cats" })).getByRole("button", { name: "Add stickers" }));
+    const sheet = screen.getByRole("dialog", { name: "Add to Cats" });
     expect(sheet.closest(".mobile-bottom-sheet.open")).toBeTruthy();
     const opened: (string | null)[] = [];
     const click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function (this: HTMLInputElement) {
@@ -654,6 +778,11 @@ describe("on a phone", () => {
     }
     click.mockRestore();
     expect(opened).toEqual([null, "environment"]);
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    act(() => { handleBack(); });
+    const pack = screen.getByRole("dialog", { name: "Cats" });
+    fireEvent.click(within(pack).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("should save a received sticker from its long press as well as from a tap", async () => {

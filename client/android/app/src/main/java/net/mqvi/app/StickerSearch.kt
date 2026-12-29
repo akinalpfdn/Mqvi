@@ -20,8 +20,6 @@ data class FolderEntry(
  */
 class StickerSearch(
     private val children: (folderId: String) -> List<FolderEntry>,
-    /** Equal for two files with the same bytes. Asked only for files of the same size. */
-    private val fingerprint: (id: String) -> String?,
     private val isStopped: () -> Boolean = { false },
 ) {
     companion object {
@@ -36,7 +34,7 @@ class StickerSearch(
 
     private data class Folder(val id: String, val depth: Int, val isStickers: Boolean)
 
-    /** Newest first, each picture once. */
+    /** Newest first. The same picture can be there twice: only its bytes tell. */
     fun run(rootId: String, rootName: String): List<FolderEntry> {
         val stickers = mutableListOf<FolderEntry>()
         val others = mutableListOf<FolderEntry>()
@@ -58,20 +56,8 @@ class StickerSearch(
                 }
             }
         }
-        val found = stickers.ifEmpty { others }.sortedByDescending { it.modified }.take(MAX_FILES)
-        return withoutCopies(found)
+        return stickers.ifEmpty { others }.sortedByDescending { it.modified }.take(MAX_FILES)
     }
 
     private fun isStickerFolder(name: String) = name.lowercase(Locale.ROOT).contains("sticker")
-
-    /** Reading every file to compare it would take minutes; two equal ones have the same size first. */
-    private fun withoutCopies(found: List<FolderEntry>): List<FolderEntry> {
-        val shared = found.groupingBy { it.size }.eachCount().filterValues { it > 1 }.keys
-        val seen = mutableSetOf<String>()
-        return found.filter { entry ->
-            if (entry.size !in shared || isStopped()) return@filter true
-            val print = fingerprint(entry.id) ?: return@filter true
-            seen.add(print)
-        }
-    }
 }

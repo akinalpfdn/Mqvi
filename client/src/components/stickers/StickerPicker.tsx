@@ -10,7 +10,7 @@ import PickerFrame from "../shared/PickerFrame";
 import Growing from "./Growing";
 import HeldSticker from "./HeldSticker";
 import { PackIcon, PlusIcon, RecentIcon, SavedIcon } from "./StickerIcons";
-import { SAVED } from "./stickerPlaces";
+import { EDIT_SAVED, SAVED } from "./stickerPlaces";
 import StickerPicture from "./StickerPicture";
 import "./stickers.css";
 
@@ -20,7 +20,7 @@ type StickerPickerProps = {
   /** In the phone's composer drawer: it stays open after a send, and a long press offers more. */
   docked?: boolean;
   onSelect: (sticker: Sticker) => void;
-  /** Opens the editor on a pack, or on everything saved. */
+  /** Opens the window: SAVED to add, EDIT_SAVED to group or delete, or a pack. */
   onManage: (place: string) => void;
   onClose: () => void;
 };
@@ -95,7 +95,7 @@ function StickerPicker({ docked = false, onSelect, onManage, onClose }: StickerP
             );
           })}
         </div>
-        <button type="button" className="sticker-tab" title={t("stickerAddPictures")} aria-label={t("stickerAddPictures")}
+        <button type="button" className="sticker-tab" title={t("stickerAdd")} aria-label={t("stickerAdd")}
           onClick={() => onManage(SAVED)}>
           <PlusIcon />
         </button>
@@ -105,14 +105,16 @@ function StickerPicker({ docked = false, onSelect, onManage, onClose }: StickerP
         {tab !== RECENT && (
           <div className="sticker-pack-line">
             {pack ? <span lang="" dir="auto">{pack.name}</span> : <span>{t("stickersSaved")}</span>}
-            <button type="button" className="sticker-pack-edit" onClick={() => onManage(tab)}>{t("stickerEditPack")}</button>
+            {(pack || library.stickers.length > 0) && (
+              <button type="button" className="sticker-pack-edit" onClick={() => onManage(pack ? pack.id : EDIT_SAVED)}>{t("stickerEditPack")}</button>
+            )}
           </div>
         )}
         <Stickers stickers={pack ? stickersOf(library, pack.sticker_ids) : tab === SAVED ? library.stickers : recent} onHold={docked ? setHeld : undefined}
           onSelect={(sticker) => { onSelect(sticker); if (!docked) onClose(); }}
           empty={tab === RECENT ? <p>{t("stickersRecentEmpty")}</p> : <>
             <p>{t(pack ? "stickerPackEmpty" : "stickersEmpty")}</p>
-            <button type="button" className="settings-btn" onClick={() => onManage(tab)}>{t("stickerAddPictures")}</button>
+            <button type="button" className="settings-btn" onClick={() => onManage(tab)}>{t("stickerAdd")}</button>
           </>} />
       </div>
       {held && <HeldSticker sticker={held} packId={pack?.id} onClose={() => setHeld(null)} />}
