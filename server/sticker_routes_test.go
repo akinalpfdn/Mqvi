@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"mime/multipart"
@@ -58,7 +59,7 @@ func TestStickerRoutes(t *testing.T) {
 	auth := groupAuthStub{fileTokenAuthStub{claims: &models.TokenClaims{UserID: "d", TokenVersion: user.TokenVersion}}}
 	acl := fileacl.NewChecker(nil, nil, nil, nil, nil, nil, nil)
 	stickers := services.NewStickerService(repository.NewSQLiteStickerRepo(f.DB, 1<<20), &testutil.MockChannelPermResolver{}, pipeline, hub, urlSigner)
-	uploads := ratelimit.NewMessageRateLimiter(3, time.Minute, time.Minute)
+	uploads := ratelimit.NewMessageRateLimiter(4, time.Minute, time.Minute)
 	defer uploads.Stop()
 	mux := http.NewServeMux()
 	initRoutes(mux, &Handlers{
@@ -90,10 +91,13 @@ func TestStickerRoutes(t *testing.T) {
 			}
 		}
 	}
-	upload := func(pack, name string, data []byte, want int) []byte {
+	uploadTo := func(path, pack, name string, data []byte, want int) []byte {
 		t.Helper()
 		var b bytes.Buffer
 		form := multipart.NewWriter(&b)
+		if err := form.WriteField("pack_id", pack); err != nil {
+			t.Fatal(err)
+		}
 		part, err := form.CreateFormFile("file", name)
 		if err != nil {
 			t.Fatal(err)
@@ -104,9 +108,13 @@ func TestStickerRoutes(t *testing.T) {
 		if err := form.Close(); err != nil {
 			t.Fatal(err)
 		}
-		r := httptest.NewRequest("POST", "/api/stickers/packs/"+pack+"/stickers", &b)
+		r := httptest.NewRequest("POST", path, &b)
 		r.Header.Set("Content-Type", form.FormDataContentType())
 		return run(r, "a", want)
+	}
+	upload := func(pack, name string, data []byte, want int) []byte {
+		t.Helper()
+		return uploadTo("/api/stickers", pack, name, data, want)
 	}
 	var picture bytes.Buffer
 	if err := png.Encode(&picture, image.NewNRGBA(image.Rect(0, 0, 40, 30))); err != nil {
@@ -114,10 +122,11 @@ func TestStickerRoutes(t *testing.T) {
 	}
 
 	call("GET", "/api/stickers", "", "", 401, nil)
-	var mine, theirs models.StickerPack
-	call("POST", "/api/stickers/packs", `{"name":"Mine"}`, "a", 201, &mine)
+	var madeMine, madeTheirs models.StickerChange
+	call("POST", "/api/stickers/packs", `{"name":"Mine"}`, "a", 201, &madeMine)
 	call("POST", "/api/stickers/packs", `{"name":"  "}`, "a", 400, nil)
-	call("POST", "/api/stickers/packs", `{"name":"Saved"}`, "b", 201, &theirs)
+	call("POST", "/api/stickers/packs", `{"name":"Theirs"}`, "b", 201, &madeTheirs)
+	mine, theirs := madeMine.Pack, madeTheirs.Pack
 	// The name a client gives decides nothing: this is a picture, and a page called .png is not.
 	upload(mine.ID, "evil.html", picture.Bytes(), 201)
 	var refused pkg.APIResponse
@@ -125,18 +134,34 @@ func TestStickerRoutes(t *testing.T) {
 		t.Fatalf("refusal %+v, %v", refused, err)
 	}
 	upload("nope", "a.png", picture.Bytes(), 404)
+	var keyboard bytes.Buffer
+	if err := png.Encode(&keyboard, image.NewNRGBA(image.Rect(0, 0, 50, 50))); err != nil {
+		t.Fatal(err)
+	}
+	var handed struct{ Data models.Sticker }
+	if err := json.Unmarshal(uploadTo("/api/stickers/outgoing", "", "k.png", keyboard.Bytes(), 201), &handed); err != nil {
+		t.Fatal(err)
+	}
 	upload(mine.ID, "a.png", picture.Bytes(), 429)
 
 	var library models.StickerLibrary
 	call("GET", "/api/stickers", "", "a", 200, &library)
-	if len(library.Packs) != 1 || len(library.Packs[0].Stickers) != 1 || library.Limits.MaxEdge != models.MaxStickerEdge {
+	if len(library.Stickers) != 1 || len(library.Packs) != 1 || len(library.Packs[0].StickerIDs) != 1 || library.Limits.MaxEdge != models.MaxStickerEdge {
 		t.Fatalf("library %+v", library)
 	}
-	sticker := library.Packs[0].Stickers[0]
+	sticker := library.Stickers[0]
+	var news models.StickerLibrary
+	call("GET", fmt.Sprintf("/api/stickers?since=%d", library.Revision), "", "a", 200, &news)
+	if news.Full || len(news.Stickers) != 0 || len(news.Packs) != 0 || news.Revision != library.Revision || len(news.PackOrder) != 1 {
+		t.Fatalf("nothing changed: %+v", news)
+	}
+	call("GET", "/api/stickers?since=x", "", "a", 400, nil)
 
 	path := "/api/group-dms/" + g.ID + "/messages"
 	var sent models.GroupMessage
 	call("POST", path, `{"membership_id":"`+member.ID+`","client_nonce":"nonce-0001","sticker_id":"`+sticker.ID+`"}`, "a", 201, &sent)
+	call("POST", path, `{"membership_id":"`+member.ID+`","client_nonce":"nonce-0002","sticker_id":"`+handed.Data.ID+`"}`, "a", 201, nil)
+	call("POST", path, `{"membership_id":"`+member.ID+`","client_nonce":"nonce-0003","sticker_id":"`+sticker.ID+`"}`, "a", 201, &sent)
 	var history models.GroupHistory
 	call("GET", path, "", "b", 200, &history)
 	seen := history.Messages[len(history.Messages)-1].Sticker
@@ -150,16 +175,36 @@ func TestStickerRoutes(t *testing.T) {
 	run(httptest.NewRequest("GET", strings.Split(seen.FileURL, "?")[0], nil), "", 401)
 
 	save := `{"kind":"group","message_id":"` + sent.ID + `"}`
-	call("POST", "/api/stickers/packs/"+theirs.ID+"/saved", save, "b", 201, nil)
-	var outsiders models.StickerPack
-	call("POST", "/api/stickers/packs", `{"name":"Out"}`, "d", 201, &outsiders)
-	call("POST", "/api/stickers/packs/"+outsiders.ID+"/saved", save, "d", 404, nil)
+	var saved models.StickerChange
+	call("POST", "/api/stickers/saved", save, "b", 201, &saved)
+	call("POST", "/api/stickers/saved", save, "d", 404, nil)
+	if saved.Sticker == nil || saved.Sticker.ID != sticker.ID {
+		t.Fatalf("saved %+v", saved)
+	}
+	ids := `{"ids":["` + sticker.ID + `"]}`
+	call("POST", "/api/stickers/packs/"+theirs.ID+"/stickers", ids, "b", 200, nil)
+	call("POST", "/api/stickers/packs/"+theirs.ID+"/stickers", ids, "a", 404, nil)
+	call("POST", "/api/stickers/packs/"+theirs.ID+"/stickers/remove", ids, "a", 404, nil)
+	call("GET", "/api/stickers", "", "b", 200, &library)
+	if len(library.Packs[0].StickerIDs) != 1 {
+		t.Fatalf("library %+v", library)
+	}
 
 	call("PUT", "/api/stickers/order", `{"ids":["`+mine.ID+`"]}`, "a", 200, nil)
 	call("PUT", "/api/stickers/packs/"+mine.ID+"/order", `{"ids":[]}`, "a", 409, nil)
+	// The order of a pack with everything in it has to fit in a request: it is read and then refused as another set, not as a broken body.
+	full := make([]string, models.MaxStickersPerUser)
+	for i := range full {
+		full[i] = fmt.Sprintf("%032x", i)
+	}
+	order, err := json.Marshal(map[string][]string{"ids": full})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("PUT", "/api/stickers/packs/"+mine.ID+"/order", string(order), "a", 409, nil)
 	call("PATCH", "/api/stickers/packs/"+mine.ID, `{"name":"New"}`, "a", 200, nil)
-	call("POST", "/api/stickers/packs/"+mine.ID+"/stickers/"+sticker.ID+"/move", `{"pack_id":"`+theirs.ID+`"}`, "a", 404, nil)
-	call("DELETE", "/api/stickers/packs/"+mine.ID+"/stickers/"+sticker.ID, "", "a", 200, nil)
+	call("POST", "/api/stickers/packs/"+mine.ID+"/stickers/remove", ids, "a", 200, nil)
+	call("POST", "/api/stickers/remove", ids, "a", 200, nil)
 	call("DELETE", "/api/stickers/packs/"+mine.ID, "", "a", 200, nil)
 	call("DELETE", "/api/stickers/packs/"+mine.ID, "", "a", 404, nil)
 }

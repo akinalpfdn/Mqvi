@@ -5,12 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const encode = vi.hoisted(() => vi.fn());
 vi.mock("./imageEncoding", async (load) => ({ ...await load<typeof import("./imageEncoding")>(), encodeCanvas: encode }));
 
-import { encodeSticker, isAnimatedPicture, readPicture } from "./stickerImage";
+import { encodeSticker, isAnimatedPicture, isSeeThrough, readPicture } from "./stickerImage";
 import type { StickerLibrary } from "../types";
 
 const limits: StickerLibrary["limits"] = {
   max_edge: 512, min_edge: 16, max_bytes: 1000, max_animated_bytes: 2000, max_duration_ms: 10_000,
-  max_per_pack: 100, max_packs: 20, max_per_user: 500,
+  max_packs: 20, max_per_user: 500,
 };
 const sample = (name: string) => new Uint8Array(readFileSync(`../server/pkg/imageinfo/testdata/${name}`));
 const file = (bytes: Uint8Array, size = bytes.length) => {
@@ -118,4 +118,14 @@ describe("a still picture", () => {
     expect(await encodeSticker(large(2000, 100), limits)).toBeNull();
     expect(encode).toHaveBeenCalledTimes(2);
   });
+});
+
+it("should tell a cut-out from a picture that fills its frame", async () => {
+  const alpha = [255, 255];
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation((() => ({
+    drawImage: vi.fn(), getImageData: () => ({ data: new Uint8ClampedArray(alpha.flatMap((a) => [0, 0, 0, a])) }),
+  })) as never);
+  expect(await isSeeThrough(new Blob())).toBe(false);
+  alpha[1] = 0;
+  expect(await isSeeThrough(new Blob())).toBe(true);
 });

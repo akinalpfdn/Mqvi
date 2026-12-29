@@ -19,7 +19,7 @@ type Props = {
   onGif: (url: string) => void;
   /** Absent where the conversation takes no stickers: the tab is not there. */
   onSticker?: (sticker: Sticker) => void;
-  onManageStickers: (packId: string | null) => void;
+  onManageStickers: (place: string) => void;
   onClose: () => void;
 };
 

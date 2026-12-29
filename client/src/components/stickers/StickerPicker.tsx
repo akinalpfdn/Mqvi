@@ -1,13 +1,16 @@
-/** StickerPicker — the user's stickers under tabs: the ones used last, then each pack. */
+/** StickerPicker — the user's stickers under tabs: the ones used last, everything saved, then each pack. */
 
 import { useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLongPress } from "../../hooks/useLongPress";
-import { findSticker, useStickerStore } from "../../stores/stickerStore";
-import type { Sticker, StickerPack } from "../../types";
+import { findSticker, stickersOf, useStickerStore } from "../../stores/stickerStore";
+import type { Sticker } from "../../types";
 import LoadingIndicator from "../shared/LoadingIndicator";
 import PickerFrame from "../shared/PickerFrame";
+import Growing from "./Growing";
 import HeldSticker from "./HeldSticker";
+import { PackIcon, PlusIcon, RecentIcon, SavedIcon } from "./StickerIcons";
+import { SAVED } from "./stickerPlaces";
 import StickerPicture from "./StickerPicture";
 import "./stickers.css";
 
@@ -17,8 +20,8 @@ type StickerPickerProps = {
   /** In the phone's composer drawer: it stays open after a send, and a long press offers more. */
   docked?: boolean;
   onSelect: (sticker: Sticker) => void;
-  /** Opens the pack editor: on a pack, or on a new one. */
-  onManage: (packId: string | null) => void;
+  /** Opens the editor on a pack, or on everything saved. */
+  onManage: (place: string) => void;
   onClose: () => void;
 };
 
@@ -47,9 +50,9 @@ function StickerPicker({ docked = false, onSelect, onManage, onClose }: StickerP
   }
 
   const { packs } = library;
-  const recent = library.recent.flatMap((stickerId) => findSticker(library, stickerId)?.sticker ?? []);
-  const tabs = [RECENT, ...packs.map((pack) => pack.id)];
-  const first = recent.length > 0 || packs.length === 0 ? RECENT : packs[0].id;
+  const recent = stickersOf(library, library.recent);
+  const tabs = [RECENT, SAVED, ...packs.map((pack) => pack.id)];
+  const first = recent.length > 0 ? RECENT : SAVED;
   const tab = picked && tabs.includes(picked) ? picked : first;
   const pack = packs.find((p) => p.id === tab);
 
@@ -67,8 +70,8 @@ function StickerPicker({ docked = false, onSelect, onManage, onClose }: StickerP
       <div className="sticker-tabs">
         <div className="sticker-tab-row" role="tablist" aria-label={t("stickers")}>
           {tabs.map((name, index) => {
-            const own = packs[index - 1];
-            const label = own?.name ?? t("stickersRecent");
+            const own = packs.find((p) => p.id === name);
+            const label = own?.name ?? t(name === SAVED ? "stickersSaved" : "stickersRecent");
             return (
               <button
                 type="button"
@@ -87,33 +90,29 @@ function StickerPicker({ docked = false, onSelect, onManage, onClose }: StickerP
                 }}
                 onKeyDown={(e) => handleTabKey(e, index)}
               >
-                {own ? <PackIcon pack={own} /> : (
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
-                )}
+                {own ? <PackIcon pack={own} cover={findSticker(library, own.sticker_ids[0])} /> : name === SAVED ? <SavedIcon /> : <RecentIcon />}
               </button>
             );
           })}
         </div>
-        <button type="button" className="sticker-tab" title={t("stickerNewPack")} aria-label={t("stickerNewPack")}
-          onClick={() => onManage(null)}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        <button type="button" className="sticker-tab" title={t("stickerAddPictures")} aria-label={t("stickerAddPictures")}
+          onClick={() => onManage(SAVED)}>
+          <PlusIcon />
         </button>
       </div>
 
       <div className="gif-picker-body sticker-picker-body" id={id + "panel"} role="tabpanel" aria-labelledby={id + tab} key={tab}>
-        {pack && (
+        {tab !== RECENT && (
           <div className="sticker-pack-line">
-            <span lang="" dir="auto">{pack.name}</span>
-            <button type="button" className="sticker-pack-edit" onClick={() => onManage(pack.id)}>{t("stickerEditPack")}</button>
+            {pack ? <span lang="" dir="auto">{pack.name}</span> : <span>{t("stickersSaved")}</span>}
+            <button type="button" className="sticker-pack-edit" onClick={() => onManage(tab)}>{t("stickerEditPack")}</button>
           </div>
         )}
-        <Stickers stickers={pack ? pack.stickers : recent} onHold={docked ? setHeld : undefined}
+        <Stickers stickers={pack ? stickersOf(library, pack.sticker_ids) : tab === SAVED ? library.stickers : recent} onHold={docked ? setHeld : undefined}
           onSelect={(sticker) => { onSelect(sticker); if (!docked) onClose(); }}
-          empty={pack ? (
-            <button type="button" className="settings-btn" onClick={() => onManage(pack.id)}>{t("stickerAddPictures")}</button>
-          ) : packs.length > 0 ? <p>{t("stickersRecentEmpty")}</p> : <>
-            <p>{t("stickersEmpty")}</p>
-            <button type="button" className="settings-btn" onClick={() => onManage(null)}>{t("stickerNewPack")}</button>
+          empty={tab === RECENT ? <p>{t("stickersRecentEmpty")}</p> : <>
+            <p>{t(pack ? "stickerPackEmpty" : "stickersEmpty")}</p>
+            <button type="button" className="settings-btn" onClick={() => onManage(tab)}>{t("stickerAddPictures")}</button>
           </>} />
       </div>
       {held && <HeldSticker sticker={held} packId={pack?.id} onClose={() => setHeld(null)} />}
@@ -128,9 +127,11 @@ function Stickers({ stickers, onSelect, onHold, empty }: {
   if (stickers.length === 0) return <div className="gif-picker-empty sticker-empty">{empty}</div>;
   return (
     <div className="sticker-grid">
-      {stickers.map((sticker, index) => (
-        <StickerCell key={sticker.id} sticker={sticker} label={t("stickerNumber", { number: index + 1 })} onSelect={onSelect} onHold={onHold} />
-      ))}
+      <Growing items={stickers}>
+        {(sticker, index) => (
+          <StickerCell key={sticker.id} sticker={sticker} label={t("stickerNumber", { number: index + 1 })} onSelect={onSelect} onHold={onHold} />
+        )}
+      </Growing>
     </div>
   );
 }
@@ -144,12 +145,6 @@ function StickerCell({ sticker, label, onSelect, onHold }: {
       <StickerPicture sticker={sticker} label="" />
     </button>
   );
-}
-
-/** A pack is known by its first sticker; an empty one by its first letter. */
-export function PackIcon({ pack }: { pack: StickerPack }) {
-  const cover = pack.stickers[0];
-  return cover ? <StickerPicture sticker={cover} label="" /> : <span lang="" aria-hidden="true">{Array.from(pack.name)[0]}</span>;
 }
 
 export default StickerPicker;

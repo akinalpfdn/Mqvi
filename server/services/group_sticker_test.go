@@ -11,14 +11,11 @@ import (
 	"github.com/akinalp/mqvi/testutil"
 )
 
-// keepSticker puts a sticker into a new pack of the user without a file behind it.
+// keepSticker saves a sticker for the user without a file behind it.
 func (x *groupFixture) keepSticker(user, id string) {
 	x.t.Helper()
 	x.exec(`INSERT OR IGNORE INTO sticker_files (id, sha256, file_url, file_size, mime_type, width, height, animated) VALUES (?1, ?1, '/api/files/stickers/ab/x.webp', 10, 'image/webp', 100, 90, 1)`, id)
-	repo := repository.NewSQLiteStickerRepo(x.DB, 1<<30)
-	pack, err := repo.CreatePack(x.ctx, user, "pack")
-	x.check(err, nil)
-	_, err = repo.Keep(x.ctx, user, pack.ID, id)
+	_, err := repository.NewSQLiteStickerRepo(x.DB, 1<<30).Keep(x.ctx, user, id)
 	x.check(err, nil)
 }
 
@@ -73,8 +70,8 @@ func TestGroupSticker_NeedsTheSendersOwnAndCannotBeEdited(t *testing.T) {
 	x.check(err, nil)
 	x.check(chat.Edit(x.ctx, x.actor("a"), sent.ID, "text"), pkg.ErrBadRequest)
 
-	// The retry of a send whose sticker is gone from the pack answers the stored message.
-	x.exec(`DELETE FROM sticker_packs`)
+	// The retry of a send whose sticker was deleted answers the stored message.
+	x.exec(`DELETE FROM sticker_saved`)
 	again, created, err := x.sendSticker(chat, "a", "nonce-0002", "s1")
 	if err != nil || created || again.ID != sent.ID || again.Sticker == nil {
 		t.Fatalf("retry %+v, %v, %v", again, created, err)

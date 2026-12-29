@@ -3608,7 +3608,7 @@ dialog.desktop-update {
 /* ═══════════════════════════════════════
    CONTEXT MENU
    ═══════════════════════════════════════ */
-.ctx-menu { position:fixed;z-index:70;min-width:160px;max-width:240px;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:10px;box-shadow:var(--panel-inset),0 8px 24px rgba(0,0,0,0.5);padding:4px;animation:vpIn .1s ease-out; }
+.ctx-menu { position:fixed;z-index:70;min-width:160px;max-width:240px;max-height:calc(100dvh - 16px);overflow-y:auto;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:10px;box-shadow:var(--panel-inset),0 8px 24px rgba(0,0,0,0.5);padding:4px;animation:vpIn .1s ease-out; }
 .ctx-item { display:block;width:100%;padding:7px 10px;border:none;background:transparent;color:var(--t1);font-size:13px;text-align:left;border-radius:4px;cursor:pointer;transition:background .08s; }
 .ctx-item:hover { background:var(--bg-h);color:var(--t0); }
 .ctx-danger { color:var(--red); }

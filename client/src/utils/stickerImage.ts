@@ -1,6 +1,6 @@
 /** Turns a picked picture into what the server takes as a sticker. */
 
-import { encodeCanvas, fitWithin } from "./imageEncoding";
+import { encodeCanvas, fitWithin, hasTransparentPixels } from "./imageEncoding";
 import { cutBounds, drawCut, type Cut } from "./stickerCut";
 import type { StickerLibrary } from "../types";
 
@@ -93,6 +93,24 @@ export async function readPicture(file: Blob, limits: Limits): Promise<PickedPic
   if (Math.min(width, height) < limits.min_edge) return { refused: "stickerDimensions" };
   const fits = !!formatOf(bytes) && Math.max(width, height) <= limits.max_edge && file.size <= limits.max_bytes;
   return { still: file, width, height, fits };
+}
+
+/** Large enough to find the clear corners of a cut-out in, and quick to look through. */
+const LOOK_EDGE = 128;
+
+/** Whether anything in it is clear. Of a moving picture the first frame tells. */
+export async function isSeeThrough(picture: Blob): Promise<boolean> {
+  const bitmap = await decode(picture);
+  try {
+    const canvas = document.createElement("canvas");
+    Object.assign(canvas, fitWithin(bitmap.width, bitmap.height, LOOK_EDGE, LOOK_EDGE));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return false;
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return hasTransparentPixels(ctx, canvas);
+  } finally {
+    bitmap.close();
+  }
 }
 
 /**

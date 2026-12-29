@@ -24,21 +24,28 @@ type StickerHub interface {
 	BroadcastToUser(userID string, event ws.Event)
 }
 
-// StickerService is a user's own sticker packs. Sending one is part of the message services; this only decides what a
+// StickerService is the stickers a user saved, and the packs that group them. Sending one is part of the message services; this only decides what a
 // user keeps. Addresses come back signed.
 type StickerService interface {
-	List(ctx context.Context, userID string) (*models.StickerLibrary, error)
-	CreatePack(ctx context.Context, userID, name string) (*models.StickerPack, error)
-	RenamePack(ctx context.Context, userID, packID, name string) error
-	DeletePack(ctx context.Context, userID, packID string) error
-	OrderPacks(ctx context.Context, userID string, packIDs []string) error
+	// List answers what changed since a revision the asker has, or everything for 0.
+	List(ctx context.Context, userID string, since int64) (*models.StickerLibrary, error)
+	CreatePack(ctx context.Context, userID, name string) (models.StickerChange, error)
+	RenamePack(ctx context.Context, userID, packID, name string) (models.StickerChange, error)
+	DeletePack(ctx context.Context, userID, packID string) (models.StickerChange, error)
+	OrderPacks(ctx context.Context, userID string, packIDs []string) (models.StickerChange, error)
 
-	Upload(ctx context.Context, userID, packID string, picture io.Reader) (*models.Sticker, error)
-	// SaveFromMessage keeps the sticker of a message the user can read.
-	SaveFromMessage(ctx context.Context, userID, packID string, source models.StickerSource) (*models.Sticker, error)
-	MoveSticker(ctx context.Context, userID, fromPackID, toPackID, stickerID string) error
-	OrderStickers(ctx context.Context, userID, packID string, stickerIDs []string) error
-	RemoveSticker(ctx context.Context, userID, packID, stickerID string) error
+	// Upload saves a picture, and puts it into a pack unless packID is empty.
+	Upload(ctx context.Context, userID, packID string, picture io.Reader) (models.StickerChange, error)
+	// UploadToSend takes a picture that goes into a message and is not saved.
+	UploadToSend(ctx context.Context, userID string, picture io.Reader) (*models.Sticker, error)
+	// SaveFromMessage saves the sticker of a message the user can read.
+	SaveFromMessage(ctx context.Context, userID string, source models.StickerSource) (models.StickerChange, error)
+	// Unsave takes stickers away, out of every pack too.
+	Unsave(ctx context.Context, userID string, stickerIDs []string) (models.StickerChange, error)
+	AddToPack(ctx context.Context, userID, packID string, stickerIDs []string) (models.StickerChange, error)
+	// TakeFromPack leaves them saved.
+	TakeFromPack(ctx context.Context, userID, packID string, stickerIDs []string) (models.StickerChange, error)
+	OrderStickers(ctx context.Context, userID, packID string, stickerIDs []string) (models.StickerChange, error)
 }
 
 type stickerService struct {
@@ -53,77 +60,135 @@ func NewStickerService(repo repository.StickerRepository, permResolver ChannelPe
 	return &stickerService{repo: repo, permResolver: permResolver, pipeline: pipeline, hub: hub, urlSigner: urlSigner}
 }
 
-// changed tells every device of the user to read the packs again, when the write went through.
-func (s *stickerService) changed(userID string, err error) error {
-	if err == nil {
-		s.hub.BroadcastToUser(userID, ws.Event{Op: ws.OpStickersChanged})
+// change runs one write and tells every device of the user which revisions it took the packs through. The one that asked
+// learns it from the answer.
+func (s *stickerService) change(ctx context.Context, userID string, write func(repo repository.StickerRepository) error) (models.StickerChange, error) {
+	from, to, err := s.repo.Change(ctx, userID, write)
+	if err != nil {
+		return models.StickerChange{}, err
 	}
-	return err
+	if from != to {
+		s.hub.BroadcastToUser(userID, ws.Event{Op: ws.OpStickersChanged, Data: ws.StickersChangedData{From: from, To: to}})
+	}
+	return models.StickerChange{From: from, To: to}, nil
 }
 
-func (s *stickerService) kept(userID string, sticker *models.Sticker, err error) (*models.Sticker, error) {
-	if s.changed(userID, err) != nil {
+func (s *stickerService) List(ctx context.Context, userID string, since int64) (*models.StickerLibrary, error) {
+	library, err := s.repo.List(ctx, userID, since)
+	if err != nil {
+		return nil, err
+	}
+	for i := range library.Stickers {
+		library.Stickers[i].FileURL = s.urlSigner.SignURL(library.Stickers[i].FileURL)
+	}
+	return library, nil
+}
+
+func (s *stickerService) CreatePack(ctx context.Context, userID, name string) (models.StickerChange, error) {
+	name, err := models.CleanStickerPackName(name)
+	if err != nil {
+		return models.StickerChange{}, fmt.Errorf("%w: %s", pkg.ErrBadRequest, err.Error())
+	}
+	var pack *models.StickerPack
+	change, err := s.change(ctx, userID, func(repo repository.StickerRepository) (err error) {
+		pack, err = repo.CreatePack(ctx, userID, name)
+		return err
+	})
+	change.Pack = pack
+	return change, err
+}
+
+func (s *stickerService) RenamePack(ctx context.Context, userID, packID, name string) (models.StickerChange, error) {
+	name, err := models.CleanStickerPackName(name)
+	if err != nil {
+		return models.StickerChange{}, fmt.Errorf("%w: %s", pkg.ErrBadRequest, err.Error())
+	}
+	return s.change(ctx, userID, func(repo repository.StickerRepository) error { return repo.RenamePack(ctx, userID, packID, name) })
+}
+
+func (s *stickerService) DeletePack(ctx context.Context, userID, packID string) (models.StickerChange, error) {
+	return s.change(ctx, userID, func(repo repository.StickerRepository) error { return repo.DeletePack(ctx, userID, packID) })
+}
+
+func (s *stickerService) OrderPacks(ctx context.Context, userID string, packIDs []string) (models.StickerChange, error) {
+	return s.change(ctx, userID, func(repo repository.StickerRepository) error { return repo.OrderPacks(ctx, userID, packIDs) })
+}
+
+func (s *stickerService) Unsave(ctx context.Context, userID string, stickerIDs []string) (models.StickerChange, error) {
+	return s.change(ctx, userID, func(repo repository.StickerRepository) error { return repo.Unsave(ctx, userID, stickerIDs) })
+}
+
+func (s *stickerService) AddToPack(ctx context.Context, userID, packID string, stickerIDs []string) (models.StickerChange, error) {
+	return s.change(ctx, userID, func(repo repository.StickerRepository) error {
+		return repo.AddToPack(ctx, userID, packID, stickerIDs)
+	})
+}
+
+func (s *stickerService) TakeFromPack(ctx context.Context, userID, packID string, stickerIDs []string) (models.StickerChange, error) {
+	return s.change(ctx, userID, func(repo repository.StickerRepository) error {
+		return repo.TakeFromPack(ctx, userID, packID, stickerIDs)
+	})
+}
+
+func (s *stickerService) OrderStickers(ctx context.Context, userID, packID string, stickerIDs []string) (models.StickerChange, error) {
+	return s.change(ctx, userID, func(repo repository.StickerRepository) error {
+		return repo.OrderStickers(ctx, userID, packID, stickerIDs)
+	})
+}
+
+// kept is the answer to a sticker that was saved.
+func (s *stickerService) kept(change models.StickerChange, sticker *models.Sticker, err error) (models.StickerChange, error) {
+	if err != nil {
+		return models.StickerChange{}, err
+	}
+	sticker.FileURL = s.urlSigner.SignURL(sticker.FileURL)
+	change.Sticker = sticker
+	return change, nil
+}
+
+func (s *stickerService) Upload(ctx context.Context, userID, packID string, picture io.Reader) (models.StickerChange, error) {
+	// Before any byte is read or scanned.
+	if packID != "" {
+		if err := s.repo.OwnsPack(ctx, userID, packID); err != nil {
+			return models.StickerChange{}, err
+		}
+	}
+	var change models.StickerChange
+	sticker, err := s.take(ctx, picture,
+		func(hash string) (sticker *models.Sticker, err error) {
+			change, err = s.change(ctx, userID, func(repo repository.StickerRepository) (err error) {
+				sticker, err = repo.KeepByHash(ctx, userID, packID, hash)
+				return err
+			})
+			return sticker, err
+		},
+		func(file *models.StickerFile) (sticker *models.Sticker, stored bool, err error) {
+			change, err = s.change(ctx, userID, func(repo repository.StickerRepository) (err error) {
+				sticker, stored, err = repo.KeepNew(ctx, userID, packID, file)
+				return err
+			})
+			// Rolled back at the commit, the row did not take the file.
+			return sticker, stored && err == nil, err
+		})
+	return s.kept(change, sticker, err)
+}
+
+func (s *stickerService) UploadToSend(ctx context.Context, userID string, picture io.Reader) (*models.Sticker, error) {
+	sticker, err := s.take(ctx, picture,
+		func(hash string) (*models.Sticker, error) { return s.repo.SendByHash(ctx, userID, hash) },
+		func(file *models.StickerFile) (*models.Sticker, bool, error) {
+			return s.repo.SendNew(ctx, userID, file)
+		})
+	if err != nil {
 		return nil, err
 	}
 	sticker.FileURL = s.urlSigner.SignURL(sticker.FileURL)
 	return sticker, nil
 }
 
-func (s *stickerService) List(ctx context.Context, userID string) (*models.StickerLibrary, error) {
-	library, err := s.repo.List(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	for _, pack := range library.Packs {
-		for i := range pack.Stickers {
-			pack.Stickers[i].FileURL = s.urlSigner.SignURL(pack.Stickers[i].FileURL)
-		}
-	}
-	return library, nil
-}
-
-func (s *stickerService) CreatePack(ctx context.Context, userID, name string) (*models.StickerPack, error) {
-	name, err := models.CleanStickerPackName(name)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s", pkg.ErrBadRequest, err.Error())
-	}
-	pack, err := s.repo.CreatePack(ctx, userID, name)
-	return pack, s.changed(userID, err)
-}
-
-func (s *stickerService) RenamePack(ctx context.Context, userID, packID, name string) error {
-	name, err := models.CleanStickerPackName(name)
-	if err != nil {
-		return fmt.Errorf("%w: %s", pkg.ErrBadRequest, err.Error())
-	}
-	return s.changed(userID, s.repo.RenamePack(ctx, userID, packID, name))
-}
-
-func (s *stickerService) DeletePack(ctx context.Context, userID, packID string) error {
-	return s.changed(userID, s.repo.DeletePack(ctx, userID, packID))
-}
-
-func (s *stickerService) OrderPacks(ctx context.Context, userID string, packIDs []string) error {
-	return s.changed(userID, s.repo.OrderPacks(ctx, userID, packIDs))
-}
-
-func (s *stickerService) MoveSticker(ctx context.Context, userID, fromPackID, toPackID, stickerID string) error {
-	return s.changed(userID, s.repo.MoveSticker(ctx, userID, fromPackID, toPackID, stickerID))
-}
-
-func (s *stickerService) OrderStickers(ctx context.Context, userID, packID string, stickerIDs []string) error {
-	return s.changed(userID, s.repo.OrderStickers(ctx, userID, packID, stickerIDs))
-}
-
-func (s *stickerService) RemoveSticker(ctx context.Context, userID, packID, stickerID string) error {
-	return s.changed(userID, s.repo.RemoveSticker(ctx, userID, packID, stickerID))
-}
-
-func (s *stickerService) Upload(ctx context.Context, userID, packID string, picture io.Reader) (*models.Sticker, error) {
-	// Before any byte is read or scanned.
-	if err := s.repo.OwnsPack(ctx, userID, packID); err != nil {
-		return nil, err
-	}
+// take reads and checks a picture, then hands it on: known when these bytes are stored already, else fresh with its new file.
+func (s *stickerService) take(ctx context.Context, picture io.Reader, known func(hash string) (*models.Sticker, error),
+	fresh func(file *models.StickerFile) (*models.Sticker, bool, error)) (*models.Sticker, error) {
 	data, err := io.ReadAll(io.LimitReader(picture, models.MaxAnimatedStickerBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to read the picture", pkg.ErrBadRequest)
@@ -135,11 +200,11 @@ func (s *stickerService) Upload(ctx context.Context, userID, packID string, pict
 	digest := sha256.Sum256(data)
 	hash := hex.EncodeToString(digest[:])
 
-	sticker, err := s.repo.KeepByHash(ctx, userID, packID, hash)
+	sticker, err := known(hash)
 	if errors.Is(err, pkg.ErrNotFound) {
-		sticker, err = s.store(ctx, userID, packID, hash, data, info)
+		return s.store(ctx, hash, data, info, fresh)
 	}
-	return s.kept(userID, sticker, err)
+	return sticker, err
 }
 
 // checkSticker reads what the picture is from its bytes and applies the limits.
@@ -171,7 +236,8 @@ type pictureFile struct{ *bytes.Reader }
 func (pictureFile) Close() error { return nil }
 
 // store scans and writes the file, then its row. The file goes again unless the row took it.
-func (s *stickerService) store(ctx context.Context, userID, packID, hash string, data []byte, info imageinfo.Info) (*models.Sticker, error) {
+func (s *stickerService) store(ctx context.Context, hash string, data []byte, info imageinfo.Info,
+	fresh func(file *models.StickerFile) (*models.Sticker, bool, error)) (*models.Sticker, error) {
 	id, err := newStickerID()
 	if err != nil {
 		return nil, err
@@ -183,7 +249,7 @@ func (s *stickerService) store(ctx context.Context, userID, packID, hash string,
 	if err != nil {
 		return nil, err
 	}
-	sticker, stored, err := s.repo.KeepNew(ctx, userID, packID, &models.StickerFile{
+	sticker, stored, err := fresh(&models.StickerFile{
 		ID: id, SHA256: hash, FileURL: saved.RelativeURL, FileSize: saved.Size, MimeType: info.MIME,
 		Width: info.Width, Height: info.Height, Animated: info.Animated(),
 	})
@@ -201,13 +267,17 @@ func newStickerID() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-func (s *stickerService) SaveFromMessage(ctx context.Context, userID, packID string, source models.StickerSource) (*models.Sticker, error) {
+func (s *stickerService) SaveFromMessage(ctx context.Context, userID string, source models.StickerSource) (models.StickerChange, error) {
 	stickerID, err := s.received(ctx, userID, source)
 	if err != nil {
-		return nil, err
+		return models.StickerChange{}, err
 	}
-	sticker, err := s.repo.Keep(ctx, userID, packID, stickerID)
-	return s.kept(userID, sticker, err)
+	var sticker *models.Sticker
+	change, err := s.change(ctx, userID, func(repo repository.StickerRepository) (err error) {
+		sticker, err = repo.Keep(ctx, userID, stickerID)
+		return err
+	})
+	return s.kept(change, sticker, err)
 }
 
 // received is the sticker of a message the user can read. A message that is missing, out of reach or no sticker gets one

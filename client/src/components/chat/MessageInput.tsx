@@ -29,10 +29,11 @@ import {
 } from "../../utils/chatCommands";
 import EmojiPicker from "../shared/EmojiPicker";
 import PhoneExpressionPicker from "./PhoneExpressionPicker";
+import { useKeyboardPictures } from "./useKeyboardPictures";
 import { usePhonePicker } from "./usePhonePicker";
 import GifPicker from "../shared/GifPicker";
 import StickerPicker from "../stickers/StickerPicker";
-import StickerPacksModal from "../stickers/StickerPacksModal";
+import StickersModal from "../stickers/StickersModal";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
 import UploadProgress from "../shared/UploadProgress";
 import FilePreview from "./FilePreview";
@@ -129,8 +130,8 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const hasStickers = useStickerStore((s) => s.available) && !!sendSticker;
   const [showStickerPicker, setShowStickerPicker] = useState(false);
   /** The pack editor, on a pack or (null) on a new one. */
-  const [stickerPacks, setStickerPacks] = useState<{ packId: string | null } | null>(null);
-  const closeStickerPacks = useCallback(() => setStickerPacks(null), []);
+  const [stickerPlace, setStickerPlace] = useState<string | null>(null);
+  const closeStickers = useCallback(() => setStickerPlace(null), []);
 
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [commandQuery, setCommandQuery] = useState<string | null>(null);
@@ -407,6 +408,8 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     }).catch((err) => console.error("[MessageInput] sticker send failed:", err));
   }
 
+  useKeyboardPictures(textareaRef, { onSticker: hasStickers ? handleStickerSelect : undefined, onFile: (file) => acceptFiles([file]) });
+
   if (!channelId) return null;
 
   if (!canSend) {
@@ -663,13 +666,13 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
             {showStickerPicker && (
               <StickerPicker
                 onSelect={handleStickerSelect}
-                onManage={(packId) => { setShowStickerPicker(false); setStickerPacks({ packId }); }}
+                onManage={(place) => { setShowStickerPicker(false); setStickerPlace(place); }}
                 onClose={() => setShowStickerPicker(false)}
               />
             )}
           </div>
         )}
-        {stickerPacks && <StickerPacksModal packId={stickerPacks.packId} onClose={closeStickerPacks} />}
+        {stickerPlace && <StickersModal place={stickerPlace} onClose={closeStickers} />}
 
         {/* Only the artwork persists across swaps. The live action changes immediately. */}
         <div className="composer-primary">
@@ -740,7 +743,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
                   onEmoji={handleEmojiSelect}
                   onGif={handleGifSelect}
                   onSticker={hasStickers ? handleStickerSelect : undefined}
-                  onManageStickers={(packId) => { dock.close(); setStickerPacks({ packId }); }}
+                  onManageStickers={(place) => { dock.close(); setStickerPlace(place); }}
                   onClose={dock.close}
                 />
               )}

@@ -21,11 +21,13 @@ const (
 	MaxAnimatedStickerBytes = 1 << 20
 	MaxStickerDuration      = 10 * time.Second
 	MaxStickerFrames        = 600
-	MaxStickersPerPack      = 100
 	MaxStickerPacks         = 20
-	MaxStickersPerUser      = 500
+	MaxStickersPerUser      = 2000
 	MaxStickerPackName      = 32
 	MaxRecentStickers       = 30
+	// MaxOutgoingStickers and OutgoingStickerLife bound what a user can send without keeping it.
+	MaxOutgoingStickers = 30
+	OutgoingStickerLife = 7 * 24 * time.Hour
 )
 
 // StickerFile is a stored sticker picture, shared by everyone who keeps it.
@@ -48,19 +50,40 @@ type Sticker struct {
 	Width    int    `json:"width"`
 	Height   int    `json:"height"`
 	Animated bool   `json:"animated"`
+	// SHA256 is of the picture's bytes: a client importing pictures sees which ones the user keeps already.
+	SHA256 string `json:"sha256"`
 }
 
+// StickerPack is a group of stickers its user saved. One can be in several packs, or in none.
 type StickerPack struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Stickers []Sticker `json:"stickers"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	StickerIDs []string `json:"sticker_ids"`
 }
 
-// StickerLibrary is everything a user keeps. Recent holds ids of kept stickers, last used first.
+// StickerLibrary is what a user saved, or what of it changed since a revision the asker has. Recent holds ids of saved
+// stickers, last used first.
 type StickerLibrary struct {
-	Packs  []StickerPack `json:"packs"`
-	Recent []string      `json:"recent"`
-	Limits StickerLimits `json:"limits"`
+	Revision int64 `json:"revision"`
+	// Full: Stickers and Packs hold everything. Else only what was added or changed since, Gone what went, and the asker
+	// keeps its copy of the rest, the packs in PackOrder.
+	Full bool `json:"full"`
+	// Stickers are the saved ones, newest first.
+	Stickers  []Sticker     `json:"stickers"`
+	Gone      []string      `json:"gone"`
+	PackOrder []string      `json:"pack_order"`
+	Packs     []StickerPack `json:"packs"`
+	Recent    []string      `json:"recent"`
+	Limits    StickerLimits `json:"limits"`
+}
+
+// StickerChange is one write to what a user saved. A client that has revision From and makes the same change to its copy has To;
+// one with another revision asks for what it missed. From equals To when there was nothing to change.
+type StickerChange struct {
+	From    int64        `json:"from"`
+	To      int64        `json:"to"`
+	Pack    *StickerPack `json:"pack,omitempty"`
+	Sticker *Sticker     `json:"sticker,omitempty"`
 }
 
 // StickerLimits lets a client tell what will be refused before it uploads.
@@ -70,7 +93,6 @@ type StickerLimits struct {
 	MaxBytes         int64 `json:"max_bytes"`
 	MaxAnimatedBytes int64 `json:"max_animated_bytes"`
 	MaxDurationMs    int64 `json:"max_duration_ms"`
-	MaxPerPack       int   `json:"max_per_pack"`
 	MaxPacks         int   `json:"max_packs"`
 	MaxPerUser       int   `json:"max_per_user"`
 }
@@ -80,7 +102,7 @@ func CurrentStickerLimits() StickerLimits {
 	return StickerLimits{
 		MaxEdge: MaxStickerEdge, MinEdge: MinStickerEdge,
 		MaxBytes: MaxStickerBytes, MaxAnimatedBytes: MaxAnimatedStickerBytes, MaxDurationMs: MaxStickerDuration.Milliseconds(),
-		MaxPerPack: MaxStickersPerPack, MaxPacks: MaxStickerPacks, MaxPerUser: MaxStickersPerUser,
+		MaxPacks: MaxStickerPacks, MaxPerUser: MaxStickersPerUser,
 	}
 }
 

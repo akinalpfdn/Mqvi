@@ -58,20 +58,21 @@ button.msg-sticker { cursor: pointer; }
 .sticker-pack-line > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sticker-pack-edit { flex: none; padding: 4px 8px; border: none; border-radius: 6px; background: none; color: var(--primary); font-size: 13px; font-weight: 600; cursor: pointer; }
 .sticker-pack-edit:hover { background: var(--bg-h); }
+.sticker-pack-edit[data-danger] { color: var(--red); }
 .sticker-empty { flex-direction: column; gap: 14px; padding: 0 24px; text-align: center; }
 .sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--sticker-cell), 1fr)); gap: 6px; padding: 10px; }
-.sticker-cell { display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 6px; border: none; border-radius: 10px; background: none; cursor: pointer; }
+.sticker-cell { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 6px; border: none; border-radius: 10px; background: none; cursor: pointer; }
 .sticker-cell:hover { background: var(--bg-h); }
 
 /* ─── The card a sticker opens ─── */
-.sticker-card { display: flex; flex-direction: column; align-items: center; gap: 14px; color: var(--t1); font-size: 14px; }
-.sticker-card-picture { width: min(var(--sticker-size-large), 100%); aspect-ratio: 1; }
-.sticker-card-title { align-self: stretch; color: var(--t0); font-size: 14px; font-weight: 600; }
-.sticker-card-packs { align-self: stretch; display: flex; flex-direction: column; gap: 2px; }
-.sticker-card-pack { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: none; border-radius: 8px; background: none; color: var(--t0); font-size: 14px; text-align: left; cursor: pointer; }
-.sticker-card-pack:hover { background: var(--bg-h); }
-.sticker-card-pack:disabled { opacity: .5; cursor: default; }
-.sticker-card-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; font-weight: 700; }
+.sticker-card { display: flex; flex-direction: column; gap: 16px; color: var(--t1); font-size: 14px; }
+.sticker-card-picture { display: grid; width: 100%; max-width: none; padding: 20px; border: 1px solid var(--input-border); border-radius: var(--panel-radius); background: var(--input-bg); }
+.sticker-card-picture > .sticker-picture { width: min(var(--sticker-size-large), 60vw, 38dvh); height: auto; aspect-ratio: 1; margin: 0 auto; }
+.sticker-card > .loading-indicator { margin: 0 auto; }
+.sticker-card-save { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; }
+.sticker-card-save > svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.sticker-card-kept { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--input-bg); color: var(--t0); font-weight: 600; }
+.sticker-card-kept > svg { flex: none; width: 20px; height: 20px; fill: none; stroke: var(--green); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ─── The pack editor ─── */
 .sticker-editor { border-radius: 10px; outline: 2px dashed transparent; outline-offset: 6px; }
@@ -89,13 +90,13 @@ button.msg-sticker { cursor: pointer; }
 .sticker-add > svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .sticker-sortable[data-dragging] { position: relative; z-index: 1; opacity: .85; }
 .sticker-sortable .sticker-cell { touch-action: manipulation; }
-.sticker-editor-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--t2); font-size: 13px; }
 
 @media (prefers-reduced-motion: no-preference) {
   .sticker-cell > .sticker-picture, .sticker-tab > .sticker-picture { transition: scale .15s ease-out; }
   .sticker-cell:hover > .sticker-picture { scale: 1.1; }
   .sticker-cell:active > .sticker-picture { scale: .94; }
   .sticker-tab { transition: background .15s, color .15s; }
+  .sticker-card-kept { animation: vpIn .18s ease-out; }
   .sticker-picker-body { animation: sticker-page .16s ease-out; }
   .sticker-arrives { animation: vpIn .22s cubic-bezier(.22, 1, .36, 1); }
 }
@@ -188,14 +189,14 @@ button.msg-sticker { cursor: pointer; }
 /* ─── Phones ─── */
 .sticker-sheet { padding: 4px 16px 16px; -webkit-touch-callout: none; user-select: none; }
 .sticker-sheet-title { margin-bottom: 12px; color: var(--t0); font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
-.sticker-sheet .sticker-card-picture { margin: 0 auto 12px; }
+.sticker-sheet > .sticker-card-picture { margin-bottom: 12px; }
 /* The packs scroll by themselves; the drawer's own swipe between emoji, GIFs and stickers starts on the grid. */
 .sticker-tab-row { touch-action: pan-x; overscroll-behavior-x: contain; }
 .phone-gif-picker .sticker-tabs { padding-block: 2px; }
 .phone-gif-picker .sticker-tab, .sticker-sheet .sticker-tab { width: var(--mobile-touch-target); height: var(--mobile-touch-target); }
 .phone-gif-picker .sticker-picker-body { flex: 1; }
 .phone-gif-picker .sticker-cell { -webkit-touch-callout: none; user-select: none; }
-.phone-gif-picker .sticker-pack-edit, .sticker-sheet :is(.settings-btn, .sticker-card-pack) { min-height: var(--mobile-touch-target); }
+.phone-gif-picker .sticker-pack-edit, .sticker-sheet .settings-btn { min-height: var(--mobile-touch-target); }
 .sticker-sheet .sticker-hint { font-size: 14px; }
 .sticker-cut-stage[data-shape="auto"] > img:first-child { opacity: .25; }
 .sticker-cut-busy { position: absolute; inset: 0; display: grid; place-items: center; }
@@ -213,3 +214,32 @@ button.msg-sticker { cursor: pointer; }
   .sticker-cut-preview { width: 72px; height: 72px; }
 }
 @media (max-height: 560px) { .sticker-cut-stage { --cut-height: 46dvh; } }
+
+/* ─── Bringing many in ─── */
+.sticker-import-open { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin-bottom: 12px; padding: 0 12px; border: 1px solid var(--input-border); border-radius: 10px; background: var(--input-bg); color: var(--t0); font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
+.sticker-import-open:hover { background: var(--bg-h); }
+.sticker-import-open > svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sticker-import { color: var(--t1); font-size: 14px; }
+.sticker-import-intro { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 0; text-align: center; line-height: 1.5; }
+.sticker-import-steps { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0 0 0 1.4em; color: var(--t0); font-weight: 600; text-align: left; }
+.sticker-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sticker-import-grid { padding: 10px 0; }
+.sticker-cell[aria-pressed="true"] { background: var(--primary-m); }
+.sticker-cell[data-state] { cursor: default; }
+.sticker-cell[data-state] > .sticker-picture { opacity: .35; }
+.sticker-mark { position: absolute; right: 4px; bottom: 4px; width: 22px; height: 22px; padding: 4px; border-radius: 50%; background: var(--primary); fill: none; stroke: var(--t-on-primary); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.sticker-cell[data-state] > .sticker-mark { background: var(--bg-4); stroke: var(--t0); }
+.sticker-grid-end { height: 1px; }
+.sticker-import-result { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; }
+/* Stays in reach however far the grid is scrolled. */
+.sticker-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; background: var(--picker-bg); border-top: 1px solid var(--b1); }
+.sticker-bar > p { flex: 1; min-width: 8em; }
+.sticker-bar > progress { flex: 1 1 100%; order: -1; height: 6px; accent-color: var(--primary); }
+.sticker-bar-actions { display: flex; flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.sticker-bar > .sticker-name { flex: 1 1 100%; }
+.sticker-bar > .settings-btn { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sticker-sheet .sticker-bar { margin-inline: -16px; padding-inline: 16px; background: var(--bg-2); }
+@media (prefers-reduced-motion: no-preference) {
+  .sticker-mark { animation: vpIn .14s ease-out; }
+  .sticker-bar { animation: vpIn .18s ease-out; }
+}

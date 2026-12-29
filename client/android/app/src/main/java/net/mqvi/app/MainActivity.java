@@ -46,6 +46,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MediaPosterPlugin.class);
         registerPlugin(AttachmentSaverPlugin.class);
         registerPlugin(SubjectCutterPlugin.class);
+        registerPlugin(StickerFinderPlugin.class);
+        registerPlugin(KeyboardPicturePlugin.class);
         registerPlugin(RememberedLoginPlugin.class);
         registerPlugin(PasswordManagerPlugin.class);
         super.onCreate(savedInstanceState);

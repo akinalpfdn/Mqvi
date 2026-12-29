@@ -154,7 +154,7 @@ export async function handleSystemEvent(
       return true;
 
     case "stickers_changed":
-      useStickerStore.getState().changed();
+      useStickerStore.getState().changed(msg.d as { from: number; to: number });
       return true;
 
     case "group_dm_sync":

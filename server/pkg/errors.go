@@ -37,7 +37,6 @@ const (
 	CodeStickerTooLarge     = "sticker_too_large"
 	CodeStickerDimensions   = "sticker_dimensions"
 	CodeStickerTooLong      = "sticker_too_long"
-	CodeStickerPackFull     = "sticker_pack_full"
 	CodeStickerLimit        = "sticker_limit"
 	CodeStickerPackLimit    = "sticker_pack_limit"
 )

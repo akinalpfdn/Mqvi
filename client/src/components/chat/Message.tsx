@@ -35,6 +35,7 @@ import ReportModal from "../shared/ReportModal";
 import StickerCard from "../stickers/StickerCard";
 import StickerPicture from "../stickers/StickerPicture";
 import { useStickerStore } from "../../stores/stickerStore";
+import type { StickerSource } from "../../api/stickers";
 import { REPORT_EXCERPT_MAX } from "../../api/report";
 import { useUserBadges } from "../../hooks/useUserBadges";
 import type { useMessageDirectory } from "./useMessageDirectory";
@@ -235,12 +236,16 @@ function Message({ actions, directory, message, isCompact, pending, bubbleClock,
     onReply: supportsRepliesAndReactions && canSend ? handleReply : undefined,
     onReaction: supportsRepliesAndReactions ? handleReaction : undefined,
     onCopy: message.content && !sticker ? () => copy(mentionsToText(message.content ?? "", members, roles)) : undefined,
-    onSaveSticker: stickerKind ? () => setStickerOpen(true) : undefined,
+    onSaveSticker: stickerKind ? () => void saveSticker(stickerKind) : undefined,
     onPinToggle: supportsPins && canManageMessages ? handlePinToggle : undefined,
     onEdit: isOwner && !sticker ? startEdit : undefined,
     onDelete: isOwner || (canManageMessages && mode !== "group") ? deleteConfirmed : undefined,
     onReport: canReport ? () => setReportOpen(true) : undefined,
   };
+
+  async function saveSticker(kind: StickerSource["kind"]) {
+    if (await useStickerStore.getState().save({ kind, message_id: message.id })) useToastStore.getState().addToast("success", t("stickerKept"));
+  }
 
   /** Right-click context menu */
   function handleContextMenu(e: React.MouseEvent) {

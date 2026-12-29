@@ -6,28 +6,31 @@ import { mapWithConcurrency } from "../../utils/concurrency";
 import { isLargeEnough, type Cut } from "../../utils/stickerCut";
 import { encodeSticker, readPicture, type StillPicture } from "../../utils/stickerImage";
 import type { StickerLibrary } from "../../types";
+import { SAVED } from "./stickerPlaces";
 
 const CONCURRENCY = 3;
 /** Refusals that meet every picture after this one too. */
-const FINAL = new Set(["stickerPackFull", "stickerLimit", "stickerQuota", "stickerTooFast"]);
+const FINAL = new Set(["stickerLimit", "stickerQuota", "stickerTooFast"]);
 
-/** Adds pictures to a pack: a single still one is cut by hand first, several are taken whole. */
+/** Saves pictures, and puts them into a pack if one is named: a single still one is cut by hand first, several are taken whole. */
 export function useAddStickers(limits: StickerLibrary["limits"] | undefined) {
   const { t } = useTranslation("chat");
   const upload = useStickerStore((s) => s.upload);
-  /** Pictures on their way, per pack. */
+  /** Pictures on their way, per place. */
   const [adding, setAdding] = useState<Record<string, number>>({});
-  const [cutting, setCutting] = useState<{ packId: string; url: string; picture: StillPicture } | null>(null);
+  const [cutting, setCutting] = useState<{ packId: string | null; url: string; picture: StillPicture } | null>(null);
 
-  const count = (packId: string, change: number) =>
-    setAdding((held) => ({ ...held, [packId]: (held[packId] ?? 0) + change }));
+  const count = (packId: string | null, change: number) => {
+    const place = packId ?? SAVED;
+    setAdding((held) => ({ ...held, [place]: (held[place] ?? 0) + change }));
+  };
 
-  async function send(packId: string, picture: Blob | StillPicture, cut: Cut = { shape: "whole" }): Promise<string | null> {
+  async function send(packId: string | null, picture: Blob | StillPicture, cut: Cut = { shape: "whole" }): Promise<string | null> {
     if (!limits) return "stickerFailed";
     if (!(picture instanceof Blob) && !isLargeEnough(cut, picture, limits)) return "stickerDimensions";
     try {
       const sticker = picture instanceof Blob ? picture : await encodeSticker(picture, limits, cut);
-      return sticker ? await upload(packId, sticker) : "stickerTooLarge";
+      return sticker ? await upload(sticker, packId) : "stickerTooLarge";
     } catch {
       return "stickerInvalidImage";
     }
@@ -41,7 +44,7 @@ export function useAddStickers(limits: StickerLibrary["limits"] | undefined) {
     }
   }
 
-  async function add(packId: string, files: File[]) {
+  async function add(packId: string | null, files: File[]) {
     if (!limits || files.length === 0) return;
     count(packId, files.length);
     let stopped: string | null = null;

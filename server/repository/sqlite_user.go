@@ -793,7 +793,7 @@ func (r *sqliteUserRepo) DeleteAllMessagesByUser(ctx context.Context, userID str
 //	user_roles, sessions, channel_reads, message_mentions, reactions, dm_reactions,
 //	friendships, server_members, password_reset_tokens, server_mutes, channel_mutes,
 //	voice_moderation, e2ee_devices, e2ee_sessions_backup, e2ee_backups, user_badges,
-//	user_preferences, soundboard, sticker_packs, sticker_recents, user_storage.
+//	user_preferences, soundboard, sticker_packs, sticker_saved, sticker_unsaved, sticker_libraries, sticker_recents, sticker_outgoing, user_storage.
 //
 // Tables NOT deleted (tombstone-preserved via the user row):
 //
@@ -877,7 +877,11 @@ func (r *sqliteUserRepo) HardDeleteUser(ctx context.Context, userID string, byAd
 			`DELETE FROM soundboard_sounds WHERE uploaded_by = ?`,
 			// The pictures stay for whoever else keeps or was sent them; the nightly sweep takes the rest.
 			`DELETE FROM sticker_packs WHERE user_id = ?`,
+			`DELETE FROM sticker_saved WHERE user_id = ?`,
+			`DELETE FROM sticker_unsaved WHERE user_id = ?`,
+			`DELETE FROM sticker_libraries WHERE user_id = ?`,
 			`DELETE FROM sticker_recents WHERE user_id = ?`,
+			`DELETE FROM sticker_outgoing WHERE user_id = ?`,
 			`DELETE FROM user_storage WHERE user_id = ?`,
 		}
 		for _, q := range manualCascadeDeletes {

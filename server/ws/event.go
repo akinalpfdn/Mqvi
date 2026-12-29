@@ -173,8 +173,14 @@ const (
 	OpCallMoved = "call_moved"
 )
 
-// OpStickersChanged tells every device of a user that their sticker packs changed; it reads them again. No payload.
+// OpStickersChanged tells every device of a user that their sticker packs went from one revision to another. One that has
+// another revision than To asks for what changed since its own.
 const OpStickersChanged = "stickers_changed"
+
+type StickersChangedData struct {
+	From int64 `json:"from"`
+	To   int64 `json:"to"`
+}
 
 // OpP2PCallRung tells the receiver's apps which devices CallKit is ringing (P2PCallRungData).
 const OpP2PCallRung = "p2p_call_rung"

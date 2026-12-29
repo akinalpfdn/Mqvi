@@ -1,4 +1,4 @@
-/** StickerCard — a sticker from a message, large, with the choice of pack to save it to. */
+/** StickerCard — a sticker from a message, large, to save it with one press. */
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -6,8 +6,7 @@ import type { StickerSource } from "../../api/stickers";
 import { findSticker, useStickerStore } from "../../stores/stickerStore";
 import type { MessageSticker } from "../../types";
 import LoadingIndicator from "../shared/LoadingIndicator";
-import PackNameForm from "./PackNameForm";
-import { PackIcon } from "./StickerPicker";
+import { SavedIcon } from "./StickerIcons";
 import StickerPicture from "./StickerPicture";
 import StickerSheet from "./StickerSheet";
 import "./stickers.css";
@@ -39,10 +38,10 @@ function SaveSticker({ sticker, source }: Omit<StickerCardProps, "onClose">) {
   const [isSaving, setIsSaving] = useState(false);
   useEffect(() => load(), [load]);
 
-  async function saveTo(packId: string) {
+  async function handleSave() {
     if (isSaving) return;
     setIsSaving(true);
-    await save(packId, source);
+    await save(source);
     setIsSaving(false);
   }
 
@@ -51,24 +50,19 @@ function SaveSticker({ sticker, source }: Omit<StickerCardProps, "onClose">) {
       ? <button type="button" className="settings-btn settings-btn-secondary" onClick={load}>{t("stickersRetry")}</button>
       : <LoadingIndicator />;
   }
-  const kept = findSticker(library, sticker.id);
-  if (kept) return <p role="status">{t("stickerKept", { pack: kept.pack.name })}</p>;
-
+  if (findSticker(library, sticker.id)) {
+    return (
+      <p role="status" className="sticker-card-kept">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7" /></svg>
+        {t("stickerKept")}
+      </p>
+    );
+  }
   return (
-    <>
-      <h3 className="sticker-card-title">{t("stickerSave")}</h3>
-      {library.packs.length > 0 && (
-        <div className="sticker-card-packs">
-          {library.packs.map((pack) => (
-            <button type="button" key={pack.id} className="sticker-card-pack" disabled={isSaving} onClick={() => void saveTo(pack.id)}>
-              <span className="sticker-card-icon"><PackIcon pack={pack} /></span>
-              <span lang="" dir="auto">{pack.name}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {library.packs.length < library.limits.max_packs && <PackNameForm onCreated={(pack) => void saveTo(pack.id)} />}
-    </>
+    <button type="button" className="settings-btn sticker-card-save" disabled={isSaving} onClick={() => void handleSave()}>
+      <SavedIcon />
+      {t("stickerSave")}
+    </button>
   );
 }
 

@@ -111,25 +111,39 @@ re-enabling it.
 
 ## Stickers
 
-Every user keeps their own packs (`services/sticker_service.go`, `repository/sqlite_sticker.go`,
-migration `126_stickers.sql`). A message is a sticker when its row has a `sticker_id`; its stored text is
-the fixed word `Sticker`, which older apps, push and lists show.
+Every user has the stickers they saved (`sticker_saved`, newest first), and packs that only group them: one
+can be in several packs or in none, and deleting a pack leaves its stickers saved
+(`services/sticker_service.go`, `repository/sqlite_sticker.go`, migrations `126` to `129`). A message is a sticker when its
+row has a `sticker_id`; its stored text is the fixed word `Sticker`, which older apps, push and lists show.
 
 - **One picture, one row, one file** (`sticker_files`, unique by hash), however many people keep it. A row
-  goes when no pack and no message uses it: the nightly sweep drops the row, then the orphan walk the file.
+  goes when nobody saved it and no message uses it: the nightly sweep drops the row, then the orphan walk the file.
   A new place that refers to a sticker must be added to `DeleteUnused`.
 - **A row with `removed_at` stays** without its file. Its hash is what stops the same bytes coming back.
-- **Quota is charged to everyone who keeps it**, per pack item. The charge is in the insert's transaction,
-  and a trigger on `sticker_pack_items` gives it back, so cascades are covered.
+- **Quota is charged to everyone who saved it**, once however many packs it is in. The charge is in the insert's transaction,
+  and a trigger on `sticker_saved` gives it back, so cascades are covered.
 - **Who may send it is checked in the transaction that stores the message** (`claimSticker`), for channel,
   DM and group alike. A refusal is a 400: clients read 403/404 on a send as having lost the conversation.
+- **One can be sent without being saved** (`sticker_outgoing`, migration `127`, `POST /api/stickers/outgoing`):
+  what an Android keyboard inserts goes out at once and is not saved. The newest 30 stay sendable for 7 days
+  and are charged like kept ones while they do; a trigger gives the charge back.
 - **Saving a received one names the message**, not the sticker, and the server checks that the user can
   read that message.
 - Type, size and length come from the file's own bytes (`pkg/imageinfo`), never from its name or header.
+- **A device downloads only what changed.** Triggers count a revision per user, per saved sticker and per pack.
+  `GET /api/stickers?since=N` answers what was saved after `N`, the ids of what is gone, the changed packs (ids
+  only) and the order of all packs; every write answers the step it made (`from`, `to`). The device that made a
+  change puts it in by itself (`stores/stickerStore.ts`); `stickers_changed` carries the same step to the others.
+  The newest 1000 deletions are remembered (`sticker_unsaved`); a copy older than that gets everything.
+- An account keeps up to 2000 (`models/sticker.go`). A pack has no limit of its own.
 - **Its signed address is the same for an hour** (`SignShared`), so a sticker shown many times is
   downloaded once. Every other file still gets a new address in each answer.
 
 Not in voice-channel chat, and refused in encrypted conversations.
+
+**Importing on Android** (`StickerFinderPlugin.kt`, `StickerSearch.kt`): the app has no storage permission.
+The user allows one folder in the system's picker, and the search below it takes small pictures from folders
+named after stickers. Nothing is uploaded that the user did not mark.
 
 ## Deletion and cleanup
 

@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -28,46 +29,66 @@ var (
 	_ UnusedStickerSweeper = (*sqliteStickerRepo)(nil)
 )
 
-func (r *sqliteStickerRepo) List(ctx context.Context, userID string) (*models.StickerLibrary, error) {
-	library := &models.StickerLibrary{Packs: []models.StickerPack{}, Recent: []string{}, Limits: models.CurrentStickerLimits()}
+// libraryRevision is 0 for a user who never had a pack.
+func libraryRevision(ctx context.Context, tx *sql.Tx, userID string) (int64, error) {
+	var revision int64
+	err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT revision FROM sticker_libraries WHERE user_id = ?), 0)`, userID).Scan(&revision)
+	if err != nil {
+		return 0, fmt.Errorf("read the sticker library's revision: %w", err)
+	}
+	return revision, nil
+}
+
+func (r *sqliteStickerRepo) Change(ctx context.Context, userID string, write func(repo StickerRepository) error) (from, to int64, err error) {
+	err = database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		if from, err = libraryRevision(ctx, tx, userID); err != nil {
+			return err
+		}
+		if err := write(&sqliteStickerRepo{db: tx, defaultQuota: r.defaultQuota}); err != nil {
+			return err
+		}
+		to, err = libraryRevision(ctx, tx, userID)
+		return err
+	})
+	return from, to, err
+}
+
+func (r *sqliteStickerRepo) List(ctx context.Context, userID string, since int64) (*models.StickerLibrary, error) {
+	library := &models.StickerLibrary{Limits: models.CurrentStickerLimits()}
 	err := database.InReadTx(ctx, r.db, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `
-			SELECT p.id, p.name, f.id, f.file_url, f.width, f.height, f.animated
-			FROM sticker_packs p
-			LEFT JOIN sticker_pack_items i ON i.pack_id = p.id
-			LEFT JOIN sticker_files f ON f.id = i.sticker_id
-			WHERE p.user_id = ?
-			ORDER BY p.position, p.id, i.position, i.sticker_id`, userID)
+		var err error
+		if library.Revision, err = libraryRevision(ctx, tx, userID); err != nil {
+			return err
+		}
+		var forgotten int64
+		if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT forgotten FROM sticker_libraries WHERE user_id = ?), 0)`, userID).Scan(&forgotten); err != nil {
+			return fmt.Errorf("read what the sticker library forgot: %w", err)
+		}
+		// Ahead of this database: it was put back to an older copy, and nothing the asker has can be trusted.
+		if since <= 0 || since < forgotten || since > library.Revision {
+			since, library.Full = 0, true
+		}
+		if library.Stickers, err = savedStickers(ctx, tx, userID, since); err != nil {
+			return err
+		}
+		library.Gone = []string{}
+		if !library.Full {
+			library.Gone, err = stringColumn(ctx, tx, `SELECT sticker_id FROM sticker_unsaved WHERE user_id = ? AND revision > ? ORDER BY revision`, userID, since)
+			if err != nil {
+				return err
+			}
+		}
+		library.PackOrder, err = stringColumn(ctx, tx, `SELECT id FROM sticker_packs WHERE user_id = ? ORDER BY position, id`, userID)
 		if err != nil {
-			return fmt.Errorf("list sticker packs: %w", err)
+			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var pack models.StickerPack
-			var id, url sql.NullString
-			var width, height sql.NullInt64
-			var animated sql.NullBool
-			if err := rows.Scan(&pack.ID, &pack.Name, &id, &url, &width, &height, &animated); err != nil {
-				return fmt.Errorf("scan sticker pack: %w", err)
-			}
-			if n := len(library.Packs); n == 0 || library.Packs[n-1].ID != pack.ID {
-				pack.Stickers = []models.Sticker{}
-				library.Packs = append(library.Packs, pack)
-			}
-			if id.Valid {
-				last := &library.Packs[len(library.Packs)-1]
-				last.Stickers = append(last.Stickers, models.Sticker{
-					ID: id.String, FileURL: url.String, Width: int(width.Int64), Height: int(height.Int64), Animated: animated.Bool,
-				})
-			}
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterate sticker packs: %w", err)
+		if library.Packs, err = stickerPacks(ctx, tx, userID, since); err != nil {
+			return err
 		}
 		library.Recent, err = stringColumn(ctx, tx, `
 			SELECT r.sticker_id FROM sticker_recents r
 			WHERE r.user_id = ?1
-			  AND EXISTS (SELECT 1 FROM sticker_pack_items i WHERE i.user_id = ?1 AND i.sticker_id = r.sticker_id)
+			  AND EXISTS (SELECT 1 FROM sticker_saved s WHERE s.user_id = ?1 AND s.sticker_id = r.sticker_id)
 			ORDER BY r.used_at DESC, r.sticker_id`, userID)
 		return err
 	})
@@ -75,6 +96,61 @@ func (r *sqliteStickerRepo) List(ctx context.Context, userID string) (*models.St
 		return nil, err
 	}
 	return library, nil
+}
+
+func savedStickers(ctx context.Context, tx *sql.Tx, userID string, since int64) ([]models.Sticker, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT f.id, f.file_url, f.width, f.height, f.animated, f.sha256
+		FROM sticker_saved s JOIN sticker_files f ON f.id = s.sticker_id
+		WHERE s.user_id = ? AND s.revision > ?
+		ORDER BY s.revision DESC`, userID, since)
+	if err != nil {
+		return nil, fmt.Errorf("list saved stickers: %w", err)
+	}
+	defer rows.Close()
+	out := []models.Sticker{}
+	for rows.Next() {
+		var s models.Sticker
+		if err := rows.Scan(&s.ID, &s.FileURL, &s.Width, &s.Height, &s.Animated, &s.SHA256); err != nil {
+			return nil, fmt.Errorf("scan saved sticker: %w", err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate saved stickers: %w", err)
+	}
+	return out, nil
+}
+
+func stickerPacks(ctx context.Context, tx *sql.Tx, userID string, since int64) ([]models.StickerPack, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT p.id, p.name, i.sticker_id
+		FROM sticker_packs p LEFT JOIN sticker_pack_items i ON i.pack_id = p.id
+		WHERE p.user_id = ? AND p.revision > ?
+		ORDER BY p.position, p.id, i.position, i.sticker_id`, userID, since)
+	if err != nil {
+		return nil, fmt.Errorf("list sticker packs: %w", err)
+	}
+	defer rows.Close()
+	out := []models.StickerPack{}
+	for rows.Next() {
+		pack := models.StickerPack{StickerIDs: []string{}}
+		var id sql.NullString
+		if err := rows.Scan(&pack.ID, &pack.Name, &id); err != nil {
+			return nil, fmt.Errorf("scan sticker pack: %w", err)
+		}
+		if n := len(out); n == 0 || out[n-1].ID != pack.ID {
+			out = append(out, pack)
+		}
+		if id.Valid {
+			last := &out[len(out)-1]
+			last.StickerIDs = append(last.StickerIDs, id.String)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate sticker packs: %w", err)
+	}
+	return out, nil
 }
 
 func stringColumn(ctx context.Context, db database.TxQuerier, query string, args ...any) ([]string, error) {
@@ -95,7 +171,7 @@ func stringColumn(ctx context.Context, db database.TxQuerier, query string, args
 }
 
 func (r *sqliteStickerRepo) CreatePack(ctx context.Context, userID, name string) (*models.StickerPack, error) {
-	pack := &models.StickerPack{Name: name, Stickers: []models.Sticker{}}
+	pack := &models.StickerPack{Name: name, StickerIDs: []string{}}
 	err := database.InTx(ctx, r.db, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `
 			INSERT INTO sticker_packs (id, user_id, name, position)
@@ -140,7 +216,6 @@ func (r *sqliteStickerRepo) RenamePack(ctx context.Context, userID, packID, name
 	return changeOne(ctx, r.db, packNotFound(), `UPDATE sticker_packs SET name = ? WHERE id = ? AND user_id = ?`, name, packID, userID)
 }
 
-// DeletePack takes its stickers with it by cascade; the trigger on them gives the quota back.
 func (r *sqliteStickerRepo) DeletePack(ctx context.Context, userID, packID string) error {
 	return changeOne(ctx, r.db, packNotFound(), `DELETE FROM sticker_packs WHERE id = ? AND user_id = ?`, packID, userID)
 }
@@ -187,12 +262,54 @@ func (r *sqliteStickerRepo) OrderStickers(ctx context.Context, userID, packID st
 		if !sameSet(held, stickerIDs) {
 			return fmt.Errorf("%w: the sticker pack has changed", pkg.ErrConflict)
 		}
-		for i, id := range stickerIDs {
-			if err := changeOne(ctx, tx, stickerNotFound(), `UPDATE sticker_pack_items SET position = ? WHERE pack_id = ? AND sticker_id = ?`, i+1, packID, id); err != nil {
-				return err
-			}
+		// Materialized, or the list is read again for every sticker of the pack.
+		return withIDs(ctx, tx, `
+			WITH asked (id, place) AS MATERIALIZED (SELECT value, key + 1 FROM json_each(?1))
+			UPDATE sticker_pack_items SET position = asked.place
+			FROM asked WHERE pack_id = ?2 AND sticker_id = asked.id`, stickerIDs, packID)
+	})
+}
+
+// withIDs runs a write with a list of ids as its first argument, for json_each: one statement for however many there are.
+func withIDs(ctx context.Context, tx *sql.Tx, query string, ids []string, args ...any) error {
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return fmt.Errorf("list sticker ids: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, query, append([]any{string(list)}, args...)...); err != nil {
+		return fmt.Errorf("change stickers: %w", err)
+	}
+	return nil
+}
+
+func (r *sqliteStickerRepo) AddToPack(ctx context.Context, userID, packID string, stickerIDs []string) error {
+	return database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		if err := (&sqliteStickerRepo{db: tx}).OwnsPack(ctx, userID, packID); err != nil {
+			return err
 		}
-		return nil
+		// CROSS JOIN keeps the list outside: looked through once per saved sticker it takes over a second.
+		return withIDs(ctx, tx, `
+			INSERT INTO sticker_pack_items (pack_id, sticker_id, user_id, position)
+			SELECT ?2, s.sticker_id, s.user_id, j.key + 1 + (SELECT coalesce(max(position), 0) FROM sticker_pack_items WHERE pack_id = ?2)
+			FROM json_each(?1) j CROSS JOIN sticker_saved s ON s.user_id = ?3 AND s.sticker_id = j.value
+			WHERE true
+			ON CONFLICT(pack_id, sticker_id) DO NOTHING`, stickerIDs, packID, userID)
+	})
+}
+
+func (r *sqliteStickerRepo) TakeFromPack(ctx context.Context, userID, packID string, stickerIDs []string) error {
+	return database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		if err := (&sqliteStickerRepo{db: tx}).OwnsPack(ctx, userID, packID); err != nil {
+			return err
+		}
+		return withIDs(ctx, tx, `DELETE FROM sticker_pack_items WHERE pack_id = ?2 AND sticker_id IN (SELECT value FROM json_each(?1))`, stickerIDs, packID)
+	})
+}
+
+// Unsave leaves the packs to the cascade, and the charge to the trigger.
+func (r *sqliteStickerRepo) Unsave(ctx context.Context, userID string, stickerIDs []string) error {
+	return database.InTx(ctx, r.db, func(tx *sql.Tx) error {
+		return withIDs(ctx, tx, `DELETE FROM sticker_saved WHERE user_id = ?2 AND sticker_id IN (SELECT value FROM json_each(?1))`, stickerIDs, userID)
 	})
 }
 
@@ -202,7 +319,7 @@ func sameSet(held, asked []string) bool {
 	return slices.Equal(a, b)
 }
 
-const stickerFileSelect = `SELECT id, file_url, width, height, animated, file_size, removed_at IS NOT NULL FROM sticker_files `
+const stickerFileSelect = `SELECT id, file_url, width, height, animated, sha256, file_size, removed_at IS NOT NULL FROM sticker_files `
 
 // storedSticker reads one picture row with what keeping it costs. ErrNotFound when there is none; one taken down is
 // refused with its own code.
@@ -211,7 +328,7 @@ func storedSticker(ctx context.Context, tx *sql.Tx, where, value string) (*model
 	var size int64
 	var removed bool
 	err := tx.QueryRowContext(ctx, stickerFileSelect+where, value).
-		Scan(&s.ID, &s.FileURL, &s.Width, &s.Height, &s.Animated, &size, &removed)
+		Scan(&s.ID, &s.FileURL, &s.Width, &s.Height, &s.Animated, &s.SHA256, &size, &removed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, stickerNotFound()
 	}
@@ -224,15 +341,46 @@ func storedSticker(ctx context.Context, tx *sql.Tx, where, value string) (*model
 	return &s, size, nil
 }
 
+// placeFunc puts a stored picture where its user asked for it and charges for it.
+type placeFunc func(ctx context.Context, tx *sql.Tx, stickerID string, size int64) error
+
+// saved keeps it, and puts it into a pack as well unless packID is empty.
+func (r *sqliteStickerRepo) saved(userID, packID string) placeFunc {
+	return func(ctx context.Context, tx *sql.Tx, stickerID string, size int64) error {
+		if err := r.save(ctx, tx, userID, stickerID, size); err != nil || packID == "" {
+			return err
+		}
+		return (&sqliteStickerRepo{db: tx}).AddToPack(ctx, userID, packID, []string{stickerID})
+	}
+}
+
+func (r *sqliteStickerRepo) toSend(userID string) placeFunc {
+	return func(ctx context.Context, tx *sql.Tx, stickerID string, size int64) error {
+		return r.addOutgoing(ctx, tx, userID, stickerID, size)
+	}
+}
+
 func (r *sqliteStickerRepo) KeepByHash(ctx context.Context, userID, packID, sha256 string) (*models.Sticker, error) {
-	return r.keep(ctx, userID, packID, `WHERE sha256 = ?`, sha256)
+	return r.place(ctx, `WHERE sha256 = ?`, sha256, r.saved(userID, packID))
 }
 
-func (r *sqliteStickerRepo) Keep(ctx context.Context, userID, packID, stickerID string) (*models.Sticker, error) {
-	return r.keep(ctx, userID, packID, `WHERE id = ?`, stickerID)
+func (r *sqliteStickerRepo) Keep(ctx context.Context, userID, stickerID string) (*models.Sticker, error) {
+	return r.place(ctx, `WHERE id = ?`, stickerID, r.saved(userID, ""))
 }
 
-func (r *sqliteStickerRepo) keep(ctx context.Context, userID, packID, where, value string) (*models.Sticker, error) {
+func (r *sqliteStickerRepo) SendByHash(ctx context.Context, userID, sha256 string) (*models.Sticker, error) {
+	return r.place(ctx, `WHERE sha256 = ?`, sha256, r.toSend(userID))
+}
+
+func (r *sqliteStickerRepo) KeepNew(ctx context.Context, userID, packID string, file *models.StickerFile) (*models.Sticker, bool, error) {
+	return r.placeNew(ctx, userID, file, r.saved(userID, packID))
+}
+
+func (r *sqliteStickerRepo) SendNew(ctx context.Context, userID string, file *models.StickerFile) (*models.Sticker, bool, error) {
+	return r.placeNew(ctx, userID, file, r.toSend(userID))
+}
+
+func (r *sqliteStickerRepo) place(ctx context.Context, where, value string, put placeFunc) (*models.Sticker, error) {
 	var sticker *models.Sticker
 	err := database.InTx(ctx, r.db, func(tx *sql.Tx) error {
 		found, size, err := storedSticker(ctx, tx, where, value)
@@ -240,7 +388,7 @@ func (r *sqliteStickerRepo) keep(ctx context.Context, userID, packID, where, val
 			return err
 		}
 		sticker = found
-		return r.addToPack(ctx, tx, userID, packID, sticker.ID, size)
+		return put(ctx, tx, sticker.ID, size)
 	})
 	if err != nil {
 		return nil, err
@@ -248,7 +396,7 @@ func (r *sqliteStickerRepo) keep(ctx context.Context, userID, packID, where, val
 	return sticker, nil
 }
 
-func (r *sqliteStickerRepo) KeepNew(ctx context.Context, userID, packID string, file *models.StickerFile) (*models.Sticker, bool, error) {
+func (r *sqliteStickerRepo) placeNew(ctx context.Context, userID string, file *models.StickerFile, put placeFunc) (*models.Sticker, bool, error) {
 	var sticker *models.Sticker
 	err := database.InTx(ctx, r.db, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
@@ -264,7 +412,7 @@ func (r *sqliteStickerRepo) KeepNew(ctx context.Context, userID, packID string, 
 			return err
 		}
 		sticker = found
-		return r.addToPack(ctx, tx, userID, packID, sticker.ID, size)
+		return put(ctx, tx, sticker.ID, size)
 	})
 	if err != nil {
 		return nil, false, err
@@ -272,29 +420,31 @@ func (r *sqliteStickerRepo) KeepNew(ctx context.Context, userID, packID string, 
 	return sticker, sticker.ID == file.ID, nil
 }
 
-// addToPack puts a sticker at the end of the user's pack and charges for it. SQLite has one writer, so what is counted
-// here is still true at the insert.
-func (r *sqliteStickerRepo) addToPack(ctx context.Context, tx *sql.Tx, userID, packID, stickerID string, size int64) error {
-	if err := (&sqliteStickerRepo{db: tx}).OwnsPack(ctx, userID, packID); err != nil {
-		return err
-	}
+// save keeps a sticker and charges for it. SQLite has one writer, so what is counted here is still true at the insert.
+func (r *sqliteStickerRepo) save(ctx context.Context, tx *sql.Tx, userID, stickerID string, size int64) error {
 	var kept bool
-	var inPack, total, last int
-	err := tx.QueryRowContext(ctx, `
-		SELECT coalesce(max(pack_id = ?2 AND sticker_id = ?3), 0), coalesce(sum(pack_id = ?2), 0), count(*),
-		       coalesce(max(iif(pack_id = ?2, position, 0)), 0)
-		FROM sticker_pack_items WHERE user_id = ?1`, userID, packID, stickerID).Scan(&kept, &inPack, &total, &last)
+	var total int
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(max(sticker_id = ?2), 0), count(*) FROM sticker_saved WHERE user_id = ?1`, userID, stickerID).
+		Scan(&kept, &total)
 	if err != nil {
 		return fmt.Errorf("count stickers: %w", err)
 	}
-	switch {
-	case kept:
+	if kept {
 		return nil
-	case inPack >= models.MaxStickersPerPack:
-		return packFull()
-	case total >= models.MaxStickersPerUser:
+	}
+	if total >= models.MaxStickersPerUser {
 		return pkg.WithCode(fmt.Errorf("%w: at most %d stickers", pkg.ErrBadRequest, models.MaxStickersPerUser), pkg.CodeStickerLimit)
 	}
+	if err := r.charge(ctx, tx, userID, size); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sticker_saved (user_id, sticker_id, size) VALUES (?, ?, ?)`, userID, stickerID, size); err != nil {
+		return fmt.Errorf("save sticker: %w", err)
+	}
+	return nil
+}
+
+func (r *sqliteStickerRepo) charge(ctx context.Context, tx *sql.Tx, userID string, size int64) error {
 	charged, err := NewSQLiteStorageRepo(tx).TryIncrement(ctx, userID, size, r.defaultQuota)
 	if err != nil {
 		return err
@@ -302,53 +452,38 @@ func (r *sqliteStickerRepo) addToPack(ctx context.Context, tx *sql.Tx, userID, p
 	if !charged {
 		return pkg.ErrQuotaExceeded
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO sticker_pack_items (pack_id, sticker_id, user_id, size, position) VALUES (?, ?, ?, ?, ?)`,
-		packID, stickerID, userID, size, last+1)
-	if err != nil {
-		return fmt.Errorf("keep sticker: %w", err)
+	return nil
+}
+
+// addOutgoing makes room by dropping the user's oldest first, so that what a keyboard sends never fills the quota. A
+// sticker handed over again counts as new, uncharged.
+func (r *sqliteStickerRepo) addOutgoing(ctx context.Context, tx *sql.Tx, userID, stickerID string, size int64) error {
+	now := time.Now().UnixMilli()
+	err := changeOne(ctx, tx, pkg.ErrNotFound, `UPDATE sticker_outgoing SET added_at = ? WHERE user_id = ? AND sticker_id = ?`, now, userID, stickerID)
+	if !errors.Is(err, pkg.ErrNotFound) {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM sticker_outgoing WHERE user_id = ?1 AND sticker_id NOT IN (
+			SELECT sticker_id FROM sticker_outgoing WHERE user_id = ?1 ORDER BY added_at DESC, sticker_id LIMIT ?2)`,
+		userID, models.MaxOutgoingStickers-1); err != nil {
+		return fmt.Errorf("trim outgoing stickers: %w", err)
+	}
+	if err := r.charge(ctx, tx, userID, size); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sticker_outgoing (user_id, sticker_id, size, added_at) VALUES (?, ?, ?, ?)`,
+		userID, stickerID, size, now); err != nil {
+		return fmt.Errorf("take a sticker to send: %w", err)
 	}
 	return nil
 }
 
-func packFull() error {
-	return pkg.WithCode(fmt.Errorf("%w: at most %d stickers in a pack", pkg.ErrBadRequest, models.MaxStickersPerPack), pkg.CodeStickerPackFull)
-}
-
-func (r *sqliteStickerRepo) RemoveSticker(ctx context.Context, userID, packID, stickerID string) error {
-	return changeOne(ctx, r.db, stickerNotFound(),
-		`DELETE FROM sticker_pack_items WHERE pack_id = ? AND sticker_id = ? AND user_id = ?`, packID, stickerID, userID)
-}
-
-// MoveSticker puts it at the end of the other pack. One that is there already stays once, and the moved copy is given back.
-func (r *sqliteStickerRepo) MoveSticker(ctx context.Context, userID, fromPackID, toPackID, stickerID string) error {
-	return database.InTx(ctx, r.db, func(tx *sql.Tx) error {
-		own := &sqliteStickerRepo{db: tx}
-		if err := own.OwnsPack(ctx, userID, toPackID); err != nil {
-			return err
-		}
-		var held, there bool
-		var count, last int
-		err := tx.QueryRowContext(ctx, `
-			SELECT EXISTS(SELECT 1 FROM sticker_pack_items WHERE pack_id = ?1 AND sticker_id = ?3 AND user_id = ?4),
-			       coalesce(max(sticker_id = ?3), 0), count(*), coalesce(max(position), 0)
-			FROM sticker_pack_items WHERE pack_id = ?2`, fromPackID, toPackID, stickerID, userID).Scan(&held, &there, &count, &last)
-		if err != nil {
-			return fmt.Errorf("read sticker to move: %w", err)
-		}
-		switch {
-		case !held:
-			return stickerNotFound()
-		case fromPackID == toPackID:
-			return nil
-		case there:
-			return own.RemoveSticker(ctx, userID, fromPackID, stickerID)
-		case count >= models.MaxStickersPerPack:
-			return packFull()
-		}
-		return changeOne(ctx, tx, stickerNotFound(),
-			`UPDATE sticker_pack_items SET pack_id = ?, position = ? WHERE pack_id = ? AND sticker_id = ? AND user_id = ?`,
-			toPackID, last+1, fromPackID, stickerID, userID)
-	})
+func (r *sqliteStickerRepo) ExpireOutgoing(ctx context.Context, before time.Time) error {
+	if _, err := r.db.ExecContext(ctx, `DELETE FROM sticker_outgoing WHERE added_at < ?`, before.UnixMilli()); err != nil {
+		return fmt.Errorf("expire outgoing stickers: %w", err)
+	}
+	return nil
 }
 
 func (r *sqliteStickerRepo) ChannelMessageSticker(ctx context.Context, messageID string) (string, string, error) {
@@ -389,7 +524,8 @@ func (r *sqliteStickerRepo) DeleteUnused(ctx context.Context, storedBefore time.
 	result, err := r.db.ExecContext(ctx, `
 		DELETE FROM sticker_files AS f
 		WHERE f.removed_at IS NULL AND f.created_at < ?
-		  AND NOT EXISTS (SELECT 1 FROM sticker_pack_items i WHERE i.sticker_id = f.id)
+		  AND NOT EXISTS (SELECT 1 FROM sticker_saved s WHERE s.sticker_id = f.id)
+		  AND NOT EXISTS (SELECT 1 FROM sticker_outgoing o WHERE o.sticker_id = f.id)
 		  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.sticker_id = f.id)
 		  AND NOT EXISTS (SELECT 1 FROM dm_messages d WHERE d.sticker_id = f.id)
 		  AND NOT EXISTS (SELECT 1 FROM group_dm_messages g WHERE g.sticker_id = f.id)`,

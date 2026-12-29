@@ -42,8 +42,8 @@ func (s *scannedSticker) sticker() *models.MessageSticker {
 	return sticker
 }
 
-// claimSticker checks, in the transaction that stores the message, that its author keeps the sticker, fills it in and
-// marks it used. Nil for a message that is no sticker. One answer for every refusal: an id tells nothing about itself.
+// claimSticker checks, in the transaction that stores the message, that its author saved the sticker or handed it over to
+// send, fills it in and marks it used. Nil for a message that is no sticker. One answer for every refusal: an id tells nothing about itself.
 // A bad request on purpose: clients read a 403 or 404 on a send as having lost the conversation.
 func claimSticker(ctx context.Context, tx *sql.Tx, userID string, sticker *models.MessageSticker) error {
 	if sticker == nil {
@@ -52,7 +52,8 @@ func claimSticker(ctx context.Context, tx *sql.Tx, userID string, sticker *model
 	err := tx.QueryRowContext(ctx, `
 		SELECT f.file_url, f.width, f.height, f.animated FROM sticker_files f
 		WHERE f.id = ?1 AND f.removed_at IS NULL
-		  AND EXISTS (SELECT 1 FROM sticker_pack_items i WHERE i.user_id = ?2 AND i.sticker_id = f.id)`, sticker.ID, userID).
+		  AND (EXISTS (SELECT 1 FROM sticker_saved s WHERE s.user_id = ?2 AND s.sticker_id = f.id)
+		       OR EXISTS (SELECT 1 FROM sticker_outgoing o WHERE o.user_id = ?2 AND o.sticker_id = f.id))`, sticker.ID, userID).
 		Scan(&sticker.FileURL, &sticker.Width, &sticker.Height, &sticker.Animated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pkg.WithCode(fmt.Errorf("%w: you do not have this sticker", pkg.ErrBadRequest), pkg.CodeStickerUnavailable)
@@ -60,9 +61,13 @@ func claimSticker(ctx context.Context, tx *sql.Tx, userID string, sticker *model
 	if err != nil {
 		return fmt.Errorf("read the sticker to send: %w", err)
 	}
+	// One that is not kept has no place in the picker and must not push another out of it.
+	// Always later than the last one, also within the same millisecond.
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO sticker_recents (user_id, sticker_id, used_at) VALUES (?, ?, ?)
-		ON CONFLICT(user_id, sticker_id) DO UPDATE SET used_at = max(used_at + 1, excluded.used_at)`,
+		INSERT INTO sticker_recents (user_id, sticker_id, used_at)
+		SELECT ?1, ?2, max(?3, coalesce((SELECT max(used_at) + 1 FROM sticker_recents WHERE user_id = ?1), 0))
+		WHERE EXISTS (SELECT 1 FROM sticker_saved WHERE user_id = ?1 AND sticker_id = ?2)
+		ON CONFLICT(user_id, sticker_id) DO UPDATE SET used_at = excluded.used_at`,
 		userID, sticker.ID, time.Now().UnixMilli()); err != nil {
 		return fmt.Errorf("mark the sticker used: %w", err)
 	}

@@ -302,6 +302,10 @@ func (s *cleanupService) dropUnusedStickers(ctx context.Context, st *runStats) {
 	if s.stickers == nil {
 		return
 	}
+	// First, or what only that held would wait for another night.
+	if err := s.stickers.ExpireOutgoing(ctx, time.Now().Add(-models.OutgoingStickerLife)); err != nil {
+		log.Printf("[cleanup] outgoing sticker sweep failed: %v", err)
+	}
 	dropped, err := s.stickers.DeleteUnused(ctx, time.Now().Add(-orphanGrace))
 	if err != nil {
 		log.Printf("[cleanup] unused sticker sweep failed: %v", err)

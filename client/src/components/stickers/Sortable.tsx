@@ -36,8 +36,8 @@ export function Sortable({ ids, onOrder, children }: { ids: string[]; onOrder: (
   );
 }
 
-export function SortableItem({ id, children }: { id: string; children: ReactNode }) {
-  const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({ id });
+export function SortableItem({ id, disabled = false, children }: { id: string; disabled?: boolean; children: ReactNode }) {
+  const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({ id, disabled });
   return (
     <div ref={setNodeRef} className="sticker-sortable" data-dragging={isDragging || undefined}
       style={{ transform: CSS.Translate.toString(transform), transition }} {...listeners}>

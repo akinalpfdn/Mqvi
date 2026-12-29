@@ -475,17 +475,19 @@ func initRoutes(
 	mux.Handle("PATCH /api/voice-channels/{channelId}/messages/{messageId}", auth(h.VoiceMessage.Update))
 	mux.Handle("DELETE /api/voice-channels/{channelId}/messages/{messageId}", auth(h.VoiceMessage.Delete))
 
-	// Stickers: each user's own packs
+	// Stickers: what each user saved, and the packs that group it
 	mux.Handle("GET /api/stickers", auth(h.Sticker.List))
+	mux.Handle("POST /api/stickers", auth(h.Sticker.Upload))
+	mux.Handle("POST /api/stickers/saved", auth(h.Sticker.Save))
+	mux.Handle("POST /api/stickers/remove", auth(h.Sticker.Unsave))
 	mux.Handle("PUT /api/stickers/order", auth(h.Sticker.OrderPacks))
+	mux.Handle("POST /api/stickers/outgoing", auth(h.Sticker.UploadToSend))
 	mux.Handle("POST /api/stickers/packs", auth(h.Sticker.CreatePack))
 	mux.Handle("PATCH /api/stickers/packs/{packId}", auth(h.Sticker.RenamePack))
 	mux.Handle("DELETE /api/stickers/packs/{packId}", auth(h.Sticker.DeletePack))
 	mux.Handle("PUT /api/stickers/packs/{packId}/order", auth(h.Sticker.OrderStickers))
-	mux.Handle("POST /api/stickers/packs/{packId}/stickers", auth(h.Sticker.Upload))
-	mux.Handle("POST /api/stickers/packs/{packId}/saved", auth(h.Sticker.Save))
-	mux.Handle("POST /api/stickers/packs/{packId}/stickers/{stickerId}/move", auth(h.Sticker.Move))
-	mux.Handle("DELETE /api/stickers/packs/{packId}/stickers/{stickerId}", auth(h.Sticker.Remove))
+	mux.Handle("POST /api/stickers/packs/{packId}/stickers", auth(h.Sticker.AddToPack))
+	mux.Handle("POST /api/stickers/packs/{packId}/stickers/remove", auth(h.Sticker.TakeFromPack))
 
 	// Soundboard
 	mux.Handle("GET /api/servers/{serverId}/soundboard/sounds", authServer(h.Soundboard.List))

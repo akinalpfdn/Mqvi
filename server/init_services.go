@@ -454,8 +454,8 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		ResetPwd:  resetPwdLimiter,
 		Feedback:  feedbackLimiter,
 		Report:    reportLimiter,
-		// An import adds up to a full pack in one go.
-		StickerUpload:   ratelimit.NewMessageRateLimiter(120, time.Minute, 15*time.Second),
+		// An import brings in hundreds of pictures in one go, one request each.
+		StickerUpload:   ratelimit.NewMessageRateLimiter(1000, time.Minute, 15*time.Second),
 		StickerChange:   ratelimit.NewMessageRateLimiter(120, time.Minute, 15*time.Second),
 		CallSound:       ratelimit.NewMessageRateLimiter(5, 5*time.Second, 5*time.Second),
 		CallMedia:       ratelimit.NewMessageRateLimiter(30, time.Minute, 30*time.Second),

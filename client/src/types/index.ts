@@ -120,15 +120,21 @@ export type Sticker = {
   width: number;
   height: number;
   animated: boolean;
+  /** Of the picture's bytes. Only on the user's own. */
+  sha256?: string;
 };
 
 /** The sticker a message is. Removed: an admin took it down and there is no file any more. */
 export type MessageSticker = Sticker & { removed?: boolean };
 
-export type StickerPack = { id: string; name: string; stickers: Sticker[] };
+/** A group of saved stickers. One can be in several, or in none. */
+export type StickerPack = { id: string; name: string; sticker_ids: string[] };
 
-/** Everything a user keeps. `recent` holds ids of kept stickers, last used first. */
+/** Everything a user saved, newest first, and the packs that group it. `recent` holds ids, last used first. */
 export type StickerLibrary = {
+  /** Goes up with every change, on any device. */
+  revision: number;
+  stickers: Sticker[];
   packs: StickerPack[];
   recent: string[];
   limits: {
@@ -137,11 +143,16 @@ export type StickerLibrary = {
     max_bytes: number;
     max_animated_bytes: number;
     max_duration_ms: number;
-    max_per_pack: number;
     max_packs: number;
     max_per_user: number;
   };
 };
+
+/** The library, or only what changed since a revision: what was added, what is `gone`, and the changed packs. */
+export type StickerNews = StickerLibrary & { full: boolean; gone: string[]; pack_order: string[] };
+
+/** One change to it, which took the library from one revision to the next. */
+export type StickerChange = { from: number; to: number; pack?: StickerPack; sticker?: Sticker };
 
 export type MessageReference = {
   id: string;
