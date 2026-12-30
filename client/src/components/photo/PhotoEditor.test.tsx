@@ -103,6 +103,8 @@ const sentFiles = () => sendMessage.mock.calls.map(([, sent]) => sent?.map((file
 
 beforeEach(async () => {
   vi.useFakeTimers();
+  // Before the mocks are cleared: it lets go of what an earlier test left waiting.
+  resetComposerSends();
   await i18n.changeLanguage("en");
   vi.clearAllMocks();
   sendMessage.mockReset().mockResolvedValue(true);
@@ -131,7 +133,6 @@ beforeEach(async () => {
   useAuthStore.setState({ user: { id: "me", username: "me" } as User });
   useUIStore.setState({ singleConversation: false });
   useMobileStore.setState({ drafts: {} });
-  resetComposerSends();
   resetPhotoSessions();
   useMemberStore.setState({ membersByServer: { s: members } });
   useRoleStore.setState({ rolesByServer: { s: [] } });
@@ -1014,6 +1015,58 @@ describe("while an earlier message is still on its way", () => {
     await answer(1, true);
     expect(sentFiles()).toEqual([["done-1.jpg"], ["done-3.jpg"]]);
     expect(previews()).toBe(1);
+  });
+
+  /** What the server knows a repeated message by. */
+  const nonces = () => sendMessage.mock.calls.map((call) => call[4]);
+
+  it("should send again what may have arrived under the same number, whatever went in between", async () => {
+    const { sendPhoto, answer } = slowly();
+    fireEvent.change(field(), { target: { value: "one" } });
+    await press("Send");
+    await sendPhoto("2.jpg", "two");
+    await answer(0, false);
+    await answer(1, true);
+    expect(field().value).toBe("one");
+    await press("Send");
+    const [first, second, again] = nonces();
+    expect(first).toBeTruthy();
+    expect(second).not.toBe(first);
+    expect(again).toBe(first);
+  });
+
+  it("should count what was changed, or written anew, as another message", async () => {
+    const { answer } = slowly();
+    const type = (value: string) => fireEvent.change(field(), { target: { value } });
+    type("one");
+    await press("Send");
+    await answer(0, false);
+    type("one more");
+    await press("Send");
+    await answer(1, false);
+    type("");
+    type("one more");
+    await press("Send");
+    expect(new Set(nonces()).size).toBe(3);
+  });
+
+  it("should know photos again that came back to the editor, until something is done to them", async () => {
+    const { sendPhoto, answer, show } = slowly();
+    await sendPhoto("1.jpg", "one");
+    await show({ channelId: "other" });
+    await answer(0, false);
+    await show();
+    await press("Send");
+    expect(nonces()[1]).toBe(nonces()[0]);
+    await show({ channelId: "other" });
+    await answer(1, false);
+    await show();
+    await press("Draw");
+    await drag([100, 100], [200, 300]);
+    await press("Done");
+    await press("Send");
+    expect(sentTexts()).toEqual(["one", "one", "one"]);
+    expect(nonces()[2]).not.toBe(nonces()[0]);
   });
 
   it("should take the phone's copies away of what is left behind in the field, but not of what still waits to go", async () => {

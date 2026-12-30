@@ -9,7 +9,7 @@ import { useChatContext } from "../../hooks/useChatContext";
 import { useStickerStore } from "../../stores/stickerStore";
 import { useToastStore } from "../../stores/toastStore";
 import type { Sticker } from "../../types";
-import { onReturned, useComposerSendStore, type ComposerSend, type Returned } from "../../stores/composerSendStore";
+import { forgetText, onReturned, useComposerSendStore, type ComposerSend, type Returned } from "../../stores/composerSendStore";
 import { usePhotoSessionStore } from "../../stores/photoSessionStore";
 import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useUIStore } from "../../stores/uiStore";
@@ -115,6 +115,7 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
     if (draftId && useAuthStore.getState().user?.id !== owner) return;
     undoRef.current = next.before;
     const { text, mentions } = next;
+    if (!text) forgetText(identity);
     if (draftId) useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, text, mentions }));
     else putLocal({ text, mentions });
   }
@@ -248,13 +249,13 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
   }
 
   /** From here on it belongs to a send, and the field is free for the next message. */
-  function begin(send: Pick<ComposerSend, "written" | "files" | "go">, alone = false) {
+  function begin(send: Pick<ComposerSend, "written" | "files" | "go" | "alone">) {
     let id = -1;
     // First as the field still stands: a channel's bubble flies up from there.
     flushSync(() => {
       id = useComposerSendStore.getState().add(identity, { ...send, reply: replyingTo, hasDraft: !!draftId, toOutbox: sendsInBackground });
     });
-    emptyField(alone);
+    emptyField(!!send.alone);
     handOver(send.files);
     return id;
   }
@@ -262,7 +263,7 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
   /** What it says and answers is fixed now; the files are those that are left when it goes. */
   function sendingOf(text: string): NonNullable<ComposerSend["go"]> {
     const reply = replyingTo?.id;
-    return (left, upload) => sendMessage(text, left, reply, upload);
+    return (left, upload, nonce) => sendMessage(text, left, reply, upload, nonce);
   }
 
   async function handleSend() {
@@ -325,8 +326,8 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
   }
 
   /** A GIF or a sticker: a message of its own, whatever text and files the field holds. */
-  function sendAlone(go: ComposerSend["go"]) {
-    begin({ written: NOTHING_WRITTEN, files: [], go }, true);
+  function sendAlone(alone: string, go: ComposerSend["go"]) {
+    begin({ written: NOTHING_WRITTEN, files: [], alone, go });
     focusField();
   }
 
@@ -431,13 +432,13 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
     if (!channelId) return;
     setShowGifPicker(false);
     const reply = replyingTo?.id;
-    sendAlone(() => sendMessage(url, [], reply));
+    sendAlone(url, (_, upload, nonce) => sendMessage(url, [], reply, upload, nonce));
   }
 
   function handleStickerSelect(sticker: Sticker) {
     if (!sendSticker) return;
     const reply = replyingTo?.id;
-    sendAlone(() => sendSticker(sticker, reply));
+    sendAlone(sticker.id, (_files, _upload, nonce) => sendSticker(sticker, reply, nonce));
   }
 
   useKeyboardPictures(textareaRef, { onSticker: hasStickers ? handleStickerSelect : undefined, onFile: (file) => acceptFiles([file]) });

@@ -158,7 +158,7 @@ describe("group DM reconciliation", () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
-  it("gives each sticker its own nonce, and the same one only to a repeat of the same send", async () => {
+  it("sends under the number the message has, and gives one to each that has none", async () => {
     list.mockResolvedValue(page);
     history.mockResolvedValue({ success: true, data: snapshot });
     const post = vi.mocked(sendGroupMessage).mockReset().mockResolvedValue({ success: false, httpStatus: 0 });
@@ -169,17 +169,14 @@ describe("group DM reconciliation", () => {
     const sticker = (id: string) => ({ id, file_url: "/f", width: 1, height: 1, animated: false });
     try {
       await vi.advanceTimersByTimeAsync(0);
+      await thread.sendSticker(sticker("a"), undefined, "n1");
+      await thread.send("text", [], undefined, undefined, "n2");
       await thread.sendSticker(sticker("a"));
       await thread.sendSticker(sticker("a"));
-      await thread.sendSticker(sticker("b"));
-      await thread.send("");
-      post.mockResolvedValue({ success: true });
-      await thread.sendSticker(sticker("b"));
-      await thread.sendSticker(sticker("b"));
-      expect(post.mock.calls.map((call) => call[6])).toEqual(["a", "a", "b", undefined, "b", "b"]);
+      expect(post.mock.calls.map((call) => call[6])).toEqual(["a", undefined, "a", "a"]);
       const nonces = post.mock.calls.map((call) => call[1]);
-      expect(nonces[1]).toBe(nonces[0]);
-      expect(new Set(nonces).size).toBe(5);
+      expect(nonces.slice(0, 2)).toEqual(["n1", "n2"]);
+      expect(new Set(nonces).size).toBe(4);
     } finally {
       unmount();
     }

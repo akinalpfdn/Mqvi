@@ -18,12 +18,12 @@ const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(
 const released = () => phone.release.mock.calls.map(([one]) => one.name);
 const waiting = () => (store().sends.k ?? []).map((send) => send.files.map((one) => one.name));
 
-type Call = { text: string; files: string[]; signal?: AbortSignal; answer: (ok: boolean) => void };
+type Call = { text: string; files: string[]; signal?: AbortSignal; nonce: string; answer: (ok: boolean) => void };
 let calls: Call[];
 function send(value: string, files: File[] = [], over: Partial<ComposerSend> = {}) {
   return store().add("k", {
     written: text(value), files, reply: null, hasDraft: true, toOutbox: false,
-    go: (left, upload) => new Promise((answer) => { calls.push({ text: value, files: left.map((one) => one.name), signal: upload?.signal, answer }); }),
+    go: (left, upload, nonce) => new Promise((answer) => { calls.push({ text: value, files: left.map((one) => one.name), signal: upload?.signal, nonce, answer }); }),
     ...over,
   });
 }
@@ -168,6 +168,31 @@ describe("composerSendStore", () => {
     resetComposerSends();
     send("new");
     expect(calls.map((call) => call.text)).toEqual(["old", "new"]);
+  });
+
+  it("should give a sticker that is picked again its number, but not once something else went", async () => {
+    const again = () => send("", [], { alone: "cat" });
+    for (const isSent of [false, false]) { again(); calls.at(-1)!.answer(isSent); await settle(); }
+    send("text");
+    calls[2].answer(true);
+    await settle();
+    again();
+    expect(calls[1].nonce).toBe(calls[0].nonce);
+    expect(calls[3].nonce).not.toBe(calls[0].nonce);
+  });
+
+  it("should not take a number along into another account or a conversation that is over", async () => {
+    for (const end of [resetComposerSends, () => endSends(() => true)]) {
+      calls = [];
+      send("a");
+      calls[0].answer(false);
+      await settle();
+      end();
+      send("a");
+      expect(calls[1].nonce).not.toBe(calls[0].nonce);
+      calls[1].answer(true);
+      await settle();
+    }
   });
 
   it("should send each file once or give it back once, in any order of events", async () => {

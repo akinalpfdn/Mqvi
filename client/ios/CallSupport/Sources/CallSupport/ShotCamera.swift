@@ -26,7 +26,7 @@ protocol ShotCameraDevice: AnyObject {
 
     /// Throws when the camera does not open.
     func open(front: Bool) async throws -> Capture
-    /// The other way, or the same way in a changed box. A recording goes on. Throws when that camera does not open.
+    /// The other way. A recording goes on. Throws when that camera does not open.
     func turn(_ camera: Capture, front: Bool) async throws
     func free(_ camera: Capture) async
     func lens(_ camera: Capture) -> Lens
@@ -54,7 +54,7 @@ protocol ShotCameraListener: AnyObject {
 }
 
 /// The camera of the photo screen: one capture, taken from a call that has it and given back. Android has the same class
-/// (shot/ShotCamera.kt).
+/// (shot/ShotCamera.kt), which also cuts the picture anew when its box changes: here everything is 16:9, as the box always is.
 ///
 /// As in OwnCamera, callers only say what they want. One loop, one step at a time, brings the camera there and reads the
 /// wishes again before every step. A photo takes its turn between the steps, so nothing is closed or turned under it.
@@ -76,7 +76,6 @@ final class ShotCamera<Device: ShotCameraDevice> {
     private var lastWish = 0
     private var visible = true
     private var front = false
-    private var stale = false
     private var failed: Error?
 
     private var held: Capture?
@@ -141,12 +140,6 @@ final class ShotCamera<Device: ShotCameraDevice> {
         if let failed { throw failed }
     }
 
-    /// The picture's box changed shape.
-    func reshape() {
-        stale = true
-        Task { await settle() }
-    }
-
     func take() async throws -> Shot {
         let asking = screen
         let shot = try await inTurn { [self] in
@@ -181,8 +174,6 @@ final class ShotCamera<Device: ShotCameraDevice> {
     private func recorded(_ shot: Shot?, _ ending: Ending) {
         isRecording = false
         resumeRecorded()
-        // A box that changed while it ran could not be followed.
-        if stale { Task { await settle() } }
         if isOpen, heldFor == screen { listener?.onRecorded(shot, ending) } else if let shot { device.discard(shot) }
     }
 
@@ -222,7 +213,7 @@ final class ShotCamera<Device: ShotCameraDevice> {
         }
         if !wanted || heldFor != screen {
             await release(camera)
-        } else if side != front || (stale && !isRecording) {
+        } else if side != front {
             await turn(camera)
         } else {
             return false
@@ -232,7 +223,6 @@ final class ShotCamera<Device: ShotCameraDevice> {
 
     private func openHeld() async {
         let wish = front
-        stale = false
         heldFor = screen
         do {
             let made = try await device.open(front: wish)
@@ -247,7 +237,6 @@ final class ShotCamera<Device: ShotCameraDevice> {
 
     private func turn(_ camera: Capture) async {
         let wish = front
-        stale = false
         do {
             try await device.turn(camera, front: wish)
             side = wish

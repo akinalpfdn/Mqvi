@@ -206,11 +206,15 @@ internal class CameraXDevice(
 
     private suspend fun bind(session: Session, front: Boolean) {
         val picture = checkNotNull(view)
-        if (picture.width == 0) picture.awaitLayout()
+        // What is shot is cut to the view as it is laid out, and a new box is that only with the next layout. Behind the
+        // screen nothing is laid out.
+        withTimeout(OPEN_TIMEOUT_MS) { while (box?.isSizeOf(picture) == false) picture.awaitLayout() }
         unwatch(session)
         // The recorder stays: a recording goes on in the same file when the camera under it is changed.
         if (session.state == null) create(session)
         session.provider.unbindAll()
+        // The screen as a flash is for front cameras only: any other refuses to be opened with it.
+        session.photo.flashMode = ImageCapture.FLASH_MODE_OFF
         val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
         val group = UseCaseGroup.Builder()
             .addUseCase(session.preview).addUseCase(session.photo).addUseCase(session.video)
@@ -412,6 +416,8 @@ internal class CameraXDevice(
         shot.file.delete()
     }
 }
+
+private fun PageBox.isSizeOf(view: View) = view.width == width && view.height == height
 
 private suspend fun View.awaitLayout() = suspendCancellableCoroutine { done ->
     val listener = object : View.OnLayoutChangeListener {

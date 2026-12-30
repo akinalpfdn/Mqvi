@@ -336,18 +336,13 @@ final class ShotCameraTests: XCTestCase {
         XCTAssertEqual(world.files, 1, "only the first is left")
     }
 
-    func testShouldTurnWhileRecordingAndWaitWithAChangedBox() async throws {
+    func testShouldTurnWhileRecording() async throws {
         let (camera, world) = make()
         try await camera.open(front: false, visible: true)
         try await camera.startRecording(sound: true, maxBytes: 1)
         try await camera.turn(front: true)
         XCTAssertEqual(world.live.first?.front, true)
         XCTAssertNotNil(world.recording, "the same recording goes on")
-        world.refusesTurn = true
-        camera.reshape()
-        await settle()
-        XCTAssertEqual(world.failures, 0, "not under a recording")
-        world.refusesTurn = false
         world.end(.size)
         await settle()
         XCTAssertEqual(world.kept.map(\.ending), [.size])

@@ -391,7 +391,7 @@ describe("phone conversation", () => {
     expect(artwork).toHaveAttribute("data-alternate", "true");
     expect(fireEvent.pointerDown(send)).toBe(false);
     await act(async () => { fireEvent.click(send); });
-    expect(sendMessage).toHaveBeenCalledWith("", [file], undefined, undefined);
+    expect(sendMessage).toHaveBeenCalledWith("", [file], undefined, undefined, expect.any(String));
     expect(screen.getByRole("button", { name: mic })).toBeEnabled();
     expect(artwork).toHaveAttribute("data-alternate", "false");
     expect(field).toHaveFocus();
@@ -490,7 +490,7 @@ describe("phone conversation", () => {
     expect(searchGifs).toHaveBeenCalledWith("wave", 24);
     await act(async () => finishTrending());
     await act(async () => { fireEvent.click(screen.getByAltText("wave")); });
-    expect(sendMessage).toHaveBeenCalledWith(gif.url, [], "parent");
+    expect(sendMessage).toHaveBeenCalledWith(gif.url, [], "parent", undefined, expect.any(String));
     expect(document.querySelector(".phone-picker-drawer")).toBeNull();
   });
 

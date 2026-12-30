@@ -129,7 +129,7 @@ describe("the picker", () => {
     fireEvent.click(cell);
     fireEvent.click(cell);
     await act(async () => {});
-    expect(sendSticker.mock.calls).toEqual([[sticker("b"), "parent"]]);
+    expect(sendSticker.mock.calls).toEqual([[sticker("b"), "parent", expect.any(String)]]);
     expect(screen.queryByRole("tablist")).toBeNull();
     await act(async () => answer(true));
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("half a sentence");
