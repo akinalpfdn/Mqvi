@@ -17,6 +17,7 @@
   "usageItem1": "Deliver messages and files to their intended recipients.",
   "usageItem2": "Send password reset emails if you provided an email address.",
   "usageItem3": "Maintain and operate the platform.",
+  "usageItem4": "Suggest people you may know: we look at the friends, groups and servers you have in common to suggest people to you, and may suggest you to others. A suggestion only says how many friends you have in common and that you are in the same group or server, not who or which. People you removed with the cross, whose request you declined, or with whom a friendship ended are stored so that we do not suggest them again. If you turn off 'Can be suggested to others' under Settings → Profile, you are not suggested to strangers and they cannot find you by typing your name.",
   "noTrackingTitle": "No Tracking or Analytics",
   "noTrackingDesc": "We do not use cookies for tracking, analytics services, advertising networks, or any form of user profiling. There are no third-party trackers embedded in mqvi.",
   "dataSharingTitle": "Data Sharing",

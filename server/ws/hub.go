@@ -87,12 +87,6 @@ type PresencePeerRegistrar interface {
 	RemovePresencePeer(userA, userB string)
 }
 
-// BroadcastAndRegisterPeers — used by the services that create those relationships.
-type BroadcastAndRegisterPeers interface {
-	Broadcaster
-	PresencePeerRegistrar
-}
-
 // PresenceAudienceProvider answers who is entitled to see a user's presence change.
 type PresenceAudienceProvider interface {
 	GetPresenceAudience(userID string) []string
@@ -228,8 +222,8 @@ type Hub struct {
 	// Protected by mu (same lock as clients).
 	serverClients map[string]map[*Client]bool
 
-	// handshakes: connections not registered yet, with the servers their user joined (true) or left (false) meanwhile
-	handshakes map[string]map[*Client]map[string]bool
+	// handshakes: connections not registered yet, with what changed for their user meanwhile
+	handshakes map[string]map[*Client]*missedChanges
 
 	mu sync.RWMutex
 
@@ -320,7 +314,7 @@ func NewHub() *Hub {
 		unregister:     make(chan *Client),
 		connectionLogs: make(chan connectionLog, 256),
 		userInfos:      make(map[string]cachedUserInfo),
-		handshakes:     make(map[string]map[*Client]map[string]bool),
+		handshakes:     make(map[string]map[*Client]*missedChanges),
 		invisibleUsers: make(map[string]bool),
 		manualStatus:   make(map[string]string),
 	}
@@ -907,6 +901,7 @@ func (h *Hub) resolveAudienceLocked(userID string, serverIDs, peerIDs []string) 
 func (h *Hub) RemovePresencePeer(userA, userB string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.notePeerInHandshakesLocked(userA, userB, false)
 
 	// A new slice, not the `s[:0]` filter-in-place idiom: the handler keeps a local pointing at the
 	// same backing array while it builds the ready payload, and rewriting the array's elements
@@ -960,6 +955,7 @@ func (h *Hub) GetVisibleAudienceFor(userID string, serverIDs, peerIDs []string) 
 func (h *Hub) AddPresencePeer(userA, userB string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.notePeerInHandshakesLocked(userA, userB, true)
 
 	// Per connection, not per user: a multi-device user has one Client each, and each carries its
 	// own list. Skipping the rest once one already knows would leave the other devices blind.
@@ -1365,45 +1361,68 @@ func (h *Hub) BroadcastToServerExcept(serverID, excludeUserID string, event Even
 	}
 }
 
-// beginHandshake is called before a connection reads its servers. It is not registered yet, so a server joined or left
+// missedChanges is what a connection may have read too early: the servers joined (true) or left (false), and the presence
+// peers won or lost, since it began.
+type missedChanges struct{ servers, peers map[string]bool }
+
+// beginHandshake is called before a connection reads its servers and peers. It is not registered yet, so what changes
 // from here on is kept for it until addClient.
 func (h *Hub) beginHandshake(client *Client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.handshakes[client.userID] == nil {
-		h.handshakes[client.userID] = make(map[*Client]map[string]bool)
+		h.handshakes[client.userID] = make(map[*Client]*missedChanges)
 	}
-	h.handshakes[client.userID][client] = make(map[string]bool)
+	h.handshakes[client.userID][client] = &missedChanges{servers: make(map[string]bool), peers: make(map[string]bool)}
 }
 
 func (h *Hub) noteHandshakesLocked(userID, serverID string, member bool) {
-	for _, moved := range h.handshakes[userID] {
-		moved[serverID] = member
+	for _, missed := range h.handshakes[userID] {
+		missed.servers[serverID] = member
 	}
 }
 
-// endHandshakeLocked brings the servers the connection read up to date with what moved since.
+func (h *Hub) notePeerInHandshakesLocked(userA, userB string, entitled bool) {
+	for _, missed := range h.handshakes[userA] {
+		missed.peers[userB] = entitled
+	}
+	for _, missed := range h.handshakes[userB] {
+		missed.peers[userA] = entitled
+	}
+}
+
+// endHandshakeLocked brings what the connection read up to date with what changed since.
 func (h *Hub) endHandshakeLocked(client *Client) {
-	moved := h.handshakes[client.userID][client]
+	missed := h.handshakes[client.userID][client]
 	delete(h.handshakes[client.userID], client)
 	if len(h.handshakes[client.userID]) == 0 {
 		delete(h.handshakes, client.userID)
 	}
-	if len(moved) == 0 {
+	if missed == nil {
 		return
 	}
-	servers := make([]string, 0, len(client.serverIDs)+len(moved))
-	for _, id := range client.serverIDs {
-		if _, changed := moved[id]; !changed {
-			servers = append(servers, id)
+	client.serverIDs = upToDate(client.serverIDs, missed.servers)
+	client.presencePeerIDs = upToDate(client.presencePeerIDs, missed.peers)
+}
+
+// upToDate returns ids with changed applied: true puts one in, false takes it out. The list read is left as it was, the
+// handler still holds it.
+func upToDate(ids []string, changed map[string]bool) []string {
+	if len(changed) == 0 {
+		return ids
+	}
+	current := make([]string, 0, len(ids)+len(changed))
+	for _, id := range ids {
+		if _, known := changed[id]; !known {
+			current = append(current, id)
 		}
 	}
-	for id, member := range moved {
-		if member {
-			servers = append(servers, id)
+	for id, in := range changed {
+		if in {
+			current = append(current, id)
 		}
 	}
-	client.serverIDs = servers
+	return current
 }
 
 // AddClientServerID adds a server ID to all connections of a user (on server join).

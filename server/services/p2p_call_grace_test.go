@@ -3,6 +3,7 @@ package services
 import (
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/akinalp/mqvi/models"
@@ -65,47 +66,51 @@ func TestActiveCall_SurvivesAReconnectWithinTheGraceWindow(t *testing.T) {
 // FIX-03's bug must stay fixed: an owner who never comes back leaves both parties permanently
 // "already in a call".
 func TestActiveCall_EndsWhenNobodyReclaimsIt(t *testing.T) {
-	svc, hub := activeCallService(20 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		svc, hub := activeCallService(20 * time.Millisecond)
 
-	svc.HandleSessionDisconnect("rcv", "rcv-sess", false)
-	if !callExists(svc, "x") {
-		t.Fatal("torn down immediately instead of waiting out the grace window")
-	}
+		svc.HandleSessionDisconnect("rcv", "rcv-sess", false)
+		if !callExists(svc, "x") {
+			t.Fatal("torn down immediately instead of waiting out the grace window")
+		}
 
-	// Wait for the broadcast, not for the call to disappear. Teardown removes the call and then
-	// publishes, so polling the first and asserting the second assumes an ordering that does not
-	// hold once anything slows the scheduler down — under -race it lost the event about half the
-	// time.
-	deadline := time.Now().Add(2 * time.Second)
-	for len(hub.eventsFor("caller", ws.OpP2PCallEnd)) == 0 && time.Now().Before(deadline) {
-		time.Sleep(2 * time.Millisecond)
-	}
+		// Wait for the broadcast, not for the call to disappear. Teardown removes the call and then
+		// publishes, so polling the first and asserting the second assumes an ordering that does not
+		// hold once anything slows the scheduler down — under -race it lost the event about half the
+		// time.
+		deadline := time.Now().Add(2 * time.Second)
+		for len(hub.eventsFor("caller", ws.OpP2PCallEnd)) == 0 && time.Now().Before(deadline) {
+			time.Sleep(2 * time.Millisecond)
+		}
 
-	if callExists(svc, "x") {
-		t.Fatal("the abandoned call is still Active — both parties are stuck 'already in a call'")
-	}
-	if n := len(hub.eventsFor("caller", ws.OpP2PCallEnd)); n != 1 {
-		t.Errorf("the other party got %d call-end events, want 1", n)
-	}
+		if callExists(svc, "x") {
+			t.Fatal("the abandoned call is still Active — both parties are stuck 'already in a call'")
+		}
+		if n := len(hub.eventsFor("caller", ws.OpP2PCallEnd)); n != 1 {
+			t.Errorf("the other party got %d call-end events, want 1", n)
+		}
+	})
 }
 
 // Reclaiming a call cancels its pending teardown.
 func TestResume_CancelsThePendingTeardown(t *testing.T) {
-	svc, hub := activeCallService(30 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		svc, hub := activeCallService(30 * time.Millisecond)
 
-	svc.HandleSessionDisconnect("rcv", "rcv-sess", false)
-	if err := svc.ResumeCall("rcv", "rcv-sess-2", "", "x"); err != nil {
-		t.Fatalf("ResumeCall: %v", err)
-	}
+		svc.HandleSessionDisconnect("rcv", "rcv-sess", false)
+		if err := svc.ResumeCall("rcv", "rcv-sess-2", "", "x"); err != nil {
+			t.Fatalf("ResumeCall: %v", err)
+		}
 
-	time.Sleep(120 * time.Millisecond) // long past when the timer would have fired
+		time.Sleep(120 * time.Millisecond) // long past when the timer would have fired
 
-	if !callExists(svc, "x") {
-		t.Fatal("the teardown fired anyway on a call that had been reclaimed")
-	}
-	if n := len(hub.eventsFor("caller", ws.OpP2PCallEnd)); n != 0 {
-		t.Errorf("the other party was told the call ended (%d events)", n)
-	}
+		if !callExists(svc, "x") {
+			t.Fatal("the teardown fired anyway on a call that had been reclaimed")
+		}
+		if n := len(hub.eventsFor("caller", ws.OpP2PCallEnd)); n != 0 {
+			t.Errorf("the other party was told the call ended (%d events)", n)
+		}
+	})
 }
 
 // The race Stop() cannot win. If the timer has ALREADY fired and its func is sitting on the mutex
@@ -155,15 +160,17 @@ func TestResume_OnACallThatAlreadyEndedIsNotFound(t *testing.T) {
 
 // A sibling device dropping is not the call dropping.
 func TestSiblingDisconnect_LeavesTheCallAloneAndSchedulesNothing(t *testing.T) {
-	svc, _ := activeCallService(20 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		svc, _ := activeCallService(20 * time.Millisecond)
 
-	svc.HandleSessionDisconnect("rcv", "some-other-device", false)
+		svc.HandleSessionDisconnect("rcv", "some-other-device", false)
 
-	time.Sleep(80 * time.Millisecond)
+		time.Sleep(80 * time.Millisecond)
 
-	if !callExists(svc, "x") {
-		t.Fatal("a sibling device's socket closing ended the call")
-	}
+		if !callExists(svc, "x") {
+			t.Fatal("a sibling device's socket closing ended the call")
+		}
+	})
 }
 
 // The grace is per CONNECTION, not per call — and this is the bug my first version shipped.
@@ -174,68 +181,74 @@ func TestSiblingDisconnect_LeavesTheCallAloneAndSchedulesNothing(t *testing.T) {
 // receiver never came back, and the call stayed Active forever — both parties permanently
 // "already in a call". That is precisely the bug FIX-03 fixed, resurrected.
 func TestGrace_OneSideReturningDoesNotSpeakForTheOther(t *testing.T) {
-	svc, _ := activeCallService(30 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		svc, _ := activeCallService(30 * time.Millisecond)
 
-	svc.HandleSessionDisconnect("rcv", "rcv-sess", false) // the receiver is gone
+		svc.HandleSessionDisconnect("rcv", "rcv-sess", false) // the receiver is gone
 
-	// The caller reclaims its own connection. The receiver is STILL gone.
-	if err := svc.ResumeCall("caller", "caller-sess-2", "", "x"); err != nil {
-		t.Fatalf("ResumeCall: %v", err)
-	}
+		// The caller reclaims its own connection. The receiver is STILL gone.
+		if err := svc.ResumeCall("caller", "caller-sess-2", "", "x"); err != nil {
+			t.Fatalf("ResumeCall: %v", err)
+		}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for callExists(svc, "x") && time.Now().Before(deadline) {
-		time.Sleep(2 * time.Millisecond)
-	}
+		deadline := time.Now().Add(2 * time.Second)
+		for callExists(svc, "x") && time.Now().Before(deadline) {
+			time.Sleep(2 * time.Millisecond)
+		}
 
-	if callExists(svc, "x") {
-		t.Fatal("the receiver never came back, yet the call is still Active — both parties are now permanently 'already in a call'")
-	}
+		if callExists(svc, "x") {
+			t.Fatal("the receiver never came back, yet the call is still Active — both parties are now permanently 'already in a call'")
+		}
+	})
 }
 
 // Both sides drop together (the same router), then only one comes back.
 func TestGrace_BothDropAndOnlyOneReturns(t *testing.T) {
-	svc, _ := activeCallService(30 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		svc, _ := activeCallService(30 * time.Millisecond)
 
-	svc.HandleSessionDisconnect("rcv", "rcv-sess", false)
-	svc.HandleSessionDisconnect("caller", "caller-sess", false)
+		svc.HandleSessionDisconnect("rcv", "rcv-sess", false)
+		svc.HandleSessionDisconnect("caller", "caller-sess", false)
 
-	if err := svc.ResumeCall("caller", "caller-sess-2", "", "x"); err != nil {
-		t.Fatalf("ResumeCall: %v", err)
-	}
+		if err := svc.ResumeCall("caller", "caller-sess-2", "", "x"); err != nil {
+			t.Fatalf("ResumeCall: %v", err)
+		}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for callExists(svc, "x") && time.Now().Before(deadline) {
-		time.Sleep(2 * time.Millisecond)
-	}
+		deadline := time.Now().Add(2 * time.Second)
+		for callExists(svc, "x") && time.Now().Before(deadline) {
+			time.Sleep(2 * time.Millisecond)
+		}
 
-	if callExists(svc, "x") {
-		t.Fatal("only the caller came back, yet the call is still Active")
-	}
+		if callExists(svc, "x") {
+			t.Fatal("only the caller came back, yet the call is still Active")
+		}
+	})
 }
 
 // And when BOTH come back, the call lives.
 func TestGrace_BothDropAndBothReturn(t *testing.T) {
-	svc, hub := activeCallService(30 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		svc, hub := activeCallService(30 * time.Millisecond)
 
-	svc.HandleSessionDisconnect("rcv", "rcv-sess", false)
-	svc.HandleSessionDisconnect("caller", "caller-sess", false)
+		svc.HandleSessionDisconnect("rcv", "rcv-sess", false)
+		svc.HandleSessionDisconnect("caller", "caller-sess", false)
 
-	if err := svc.ResumeCall("caller", "caller-sess-2", "", "x"); err != nil {
-		t.Fatalf("caller ResumeCall: %v", err)
-	}
-	if err := svc.ResumeCall("rcv", "rcv-sess-2", "", "x"); err != nil {
-		t.Fatalf("receiver ResumeCall: %v", err)
-	}
+		if err := svc.ResumeCall("caller", "caller-sess-2", "", "x"); err != nil {
+			t.Fatalf("caller ResumeCall: %v", err)
+		}
+		if err := svc.ResumeCall("rcv", "rcv-sess-2", "", "x"); err != nil {
+			t.Fatalf("receiver ResumeCall: %v", err)
+		}
 
-	time.Sleep(120 * time.Millisecond)
+		time.Sleep(120 * time.Millisecond)
 
-	if !callExists(svc, "x") {
-		t.Fatal("both parties reconnected and the call was hung up anyway")
-	}
-	if n := len(hub.eventsFor("caller", ws.OpP2PCallEnd)); n != 0 {
-		t.Errorf("a call both parties reclaimed still reported %d end events", n)
-	}
+		if !callExists(svc, "x") {
+			t.Fatal("both parties reconnected and the call was hung up anyway")
+		}
+		if n := len(hub.eventsFor("caller", ws.OpP2PCallEnd)); n != 0 {
+			t.Errorf("a call both parties reclaimed still reported %d end events", n)
+		}
+	})
 }
 
 // The caller's phone moves from Wi-Fi to cellular while the call rings. The old socket is not
@@ -432,26 +445,28 @@ func TestEnd_ByAReloadedPageInTheOldPagesNameHangsUp(t *testing.T) {
 // An iOS app's page is suspended in the background while its native call media runs on; its
 // socket dying is not the call dying. The 20 s window hung up every call locked for 2 minutes.
 func TestNativeMediaOwner_KeepsTheCallPastTheGraceWindow(t *testing.T) {
-	svc, hub := activeCallService(20 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		svc, hub := activeCallService(20 * time.Millisecond)
 
-	svc.HandleSessionDisconnect("rcv", "rcv-sess", true)
-	time.Sleep(80 * time.Millisecond)
+		svc.HandleSessionDisconnect("rcv", "rcv-sess", true)
+		time.Sleep(80 * time.Millisecond)
 
-	if !callExists(svc, "x") {
-		t.Fatal("the call was ended while the iPhone's media was still running")
-	}
-	if n := len(hub.eventsFor("caller", ws.OpP2PCallEnd)); n != 0 {
-		t.Errorf("the caller was told the call ended (%d)", n)
-	}
-	if err := svc.ResumeCall("rcv", "rcv-sess-2", "", "x"); err != nil {
-		t.Fatalf("ResumeCall: %v", err)
-	}
-	svc.mu.RLock()
-	left := len(svc.graceTimers) + len(svc.nativeAbsent)
-	svc.mu.RUnlock()
-	if left != 0 {
-		t.Errorf("coming back left %d timers or marks", left)
-	}
+		if !callExists(svc, "x") {
+			t.Fatal("the call was ended while the iPhone's media was still running")
+		}
+		if n := len(hub.eventsFor("caller", ws.OpP2PCallEnd)); n != 0 {
+			t.Errorf("the caller was told the call ended (%d)", n)
+		}
+		if err := svc.ResumeCall("rcv", "rcv-sess-2", "", "x"); err != nil {
+			t.Fatalf("ResumeCall: %v", err)
+		}
+		svc.mu.RLock()
+		left := len(svc.graceTimers) + len(svc.nativeAbsent)
+		svc.mu.RUnlock()
+		if left != 0 {
+			t.Errorf("coming back left %d timers or marks", left)
+		}
+	})
 }
 
 // The iOS app holding the call was killed and started again: a new instance on the same device.

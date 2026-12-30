@@ -76,7 +76,7 @@ type FriendshipChecker interface {
 type dmService struct {
 	dmRepo         repository.DMRepository
 	userRepo       repository.UserRepository
-	hub            ws.BroadcastAndRegisterPeers
+	hub            ws.Broadcaster
 	blockChecker   BlockChecker
 	friendChecker  FriendshipChecker
 	unhider        DMSettingsUnhider
@@ -84,18 +84,20 @@ type dmService struct {
 	fileDeleter    FileDeleter
 	storageService StorageService
 	pushNotifier   PushNotifier
+	relations      *Relations
 }
 
 func NewDMService(
 	dmRepo repository.DMRepository,
 	userRepo repository.UserRepository,
-	hub ws.BroadcastAndRegisterPeers,
+	hub ws.Broadcaster,
 	blockChecker BlockChecker,
 	friendshipChecker FriendshipChecker,
 	unhider DMSettingsUnhider,
 	urlSigner FileURLSigner,
 	fileDeleter FileDeleter,
 	storageService StorageService,
+	relations *Relations,
 ) DMService {
 	return &dmService{
 		dmRepo:         dmRepo,
@@ -107,6 +109,7 @@ func NewDMService(
 		urlSigner:      urlSigner,
 		fileDeleter:    fileDeleter,
 		storageService: storageService,
+		relations:      relations,
 	}
 }
 

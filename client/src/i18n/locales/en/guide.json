@@ -23,7 +23,7 @@
   },
   "friend": {
     "title": "Add a friend",
-    "desc": "Add friends by their username to message and call them directly.",
+    "desc": "Find friends by name or username to message and call them directly.",
     "done": "You added a friend"
   },
   "profile": {
@@ -75,7 +75,7 @@
       "channel-voice": "Click a voice channel to join it.",
       "friends": "Open Friends.",
       "add-friend-tab": "Go to “Add Friend”.",
-      "add-friend-input": "Type your friend's username and send the request.",
+      "add-friend-input": "Type your friend's name, then pick them to send the request.",
       "user-settings": "Open your settings.",
       "settings-menu": "Open the settings menu.",
       "settings-profile": "Open Profile.",

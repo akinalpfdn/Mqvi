@@ -8,6 +8,7 @@ import BadgePill from "../shared/BadgePill";
 import { useUserBadges } from "../../hooks/useUserBadges";
 import { useDMStore } from "../../stores/dmStore";
 import { useFriendStore } from "../../stores/friendStore";
+import { acceptFriend, askFriend, declineFriend, endFriendship } from "../../utils/friendActions";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useUIStore } from "../../stores/uiStore";
 import type { DMChannelWithUser } from "../../types";
@@ -31,10 +32,6 @@ function DMProfileCard({ dm, position, onClose }: DMProfileCardProps) {
   const friends = useFriendStore((s) => s.friends);
   const incoming = useFriendStore((s) => s.incoming);
   const outgoing = useFriendStore((s) => s.outgoing);
-  const sendRequest = useFriendStore((s) => s.sendRequest);
-  const removeFriend = useFriendStore((s) => s.removeFriend);
-  const acceptRequest = useFriendStore((s) => s.acceptRequest);
-  const declineRequest = useFriendStore((s) => s.declineRequest);
 
   const initiateCall = useP2PCallStore((s) => s.initiateCall);
 
@@ -99,22 +96,22 @@ function DMProfileCard({ dm, position, onClose }: DMProfileCardProps) {
   }
 
   function handleAddFriend() {
-    sendRequest(user.username);
+    void askFriend(user.username);
     onClose();
   }
 
   function handleRemoveFriend() {
-    removeFriend(user.id);
+    void endFriendship(user.id);
     onClose();
   }
 
   function handleAcceptRequest() {
-    if (inReq) acceptRequest(inReq.id);
+    if (inReq) void acceptFriend(inReq.id);
     onClose();
   }
 
   function handleCancelRequest() {
-    if (outReq) declineRequest(outReq.id);
+    if (outReq) void declineFriend(outReq.id);
     onClose();
   }
 

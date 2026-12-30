@@ -23,7 +23,7 @@
   },
   "friend": {
     "title": "Bir arkadaş ekle",
-    "desc": "Arkadaşlarını kullanıcı adlarıyla ekle; onlara doğrudan yazıp arayabilirsin.",
+    "desc": "Arkadaşlarını adlarıyla ya da kullanıcı adlarıyla bul; onlara doğrudan yazıp arayabilirsin.",
     "done": "Bir arkadaş ekledin"
   },
   "profile": {
@@ -75,7 +75,7 @@
       "channel-voice": "Katılmak için bir sesli kanala tıkla.",
       "friends": "Arkadaşlar'ı aç.",
       "add-friend-tab": "“Arkadaş Ekle”ye geç.",
-      "add-friend-input": "Arkadaşının kullanıcı adını yaz ve isteği gönder.",
+      "add-friend-input": "Arkadaşının adını yaz, listeden seçince istek gider.",
       "user-settings": "Ayarlarını aç.",
       "settings-menu": "Ayarlar menüsünü aç.",
       "settings-profile": "Profil'i aç.",

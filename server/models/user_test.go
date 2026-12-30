@@ -107,7 +107,7 @@ func TestUserJSON_ShouldShowOthersOnlyWhatIsPublic(t *testing.T) {
 			t.Errorf("the owner gets %s = %v", key, value)
 		}
 	}
-	if own["read_receipts"] != true || own["email"] != "filled" {
+	if own["read_receipts"] != true || own["can_be_suggested"] != true || own["email"] != "filled" {
 		t.Errorf("own account %v", own)
 	}
 	if _, ok := own["password_hash"]; ok || user.Email == nil || *user.Email != "filled" {

@@ -14,7 +14,7 @@ import (
 
 type toggleHub interface {
 	ws.BroadcastAndManage
-	ws.BroadcastAndRegisterPeers
+	ws.Broadcaster
 }
 
 type recordingToggleHub struct {

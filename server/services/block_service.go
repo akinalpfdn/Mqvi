@@ -44,17 +44,19 @@ type CallEnder interface {
 type blockService struct {
 	friendRepo repository.FriendshipRepository
 	userRepo   repository.UserRepository
-	hub        ws.BroadcastAndRegisterPeers
+	hub        ws.Broadcaster
 	urlSigner  FileURLSigner
 	calls      CallEnder
+	relations  *Relations
 }
 
 func NewBlockService(
 	friendRepo repository.FriendshipRepository,
 	userRepo repository.UserRepository,
-	hub ws.BroadcastAndRegisterPeers,
+	hub ws.Broadcaster,
 	urlSigner FileURLSigner,
 	calls CallEnder,
+	relations *Relations,
 ) BlockService {
 	return &blockService{
 		friendRepo: friendRepo,
@@ -62,10 +64,22 @@ func NewBlockService(
 		calls:      calls,
 		hub:        hub,
 		urlSigner:  urlSigner,
+		relations:  relations,
 	}
 }
 
 func (s *blockService) BlockUser(ctx context.Context, blockerID, targetID string) error {
+	if err := s.block(ctx, blockerID, targetID); err != nil {
+		return err
+	}
+
+	// A call already ringing or running between them does not stop by itself: the media is peer
+	// to peer and never passes the server again, so the blocked person could keep talking.
+	s.calls.EndCallBetween(blockerID, targetID)
+	return nil
+}
+
+func (s *blockService) block(ctx context.Context, blockerID, targetID string) error {
 	if blockerID == targetID {
 		return fmt.Errorf("%w: cannot block yourself", pkg.ErrBadRequest)
 	}
@@ -78,38 +92,11 @@ func (s *blockService) BlockUser(ctx context.Context, blockerID, targetID string
 		return fmt.Errorf("failed to look up user: %w", err)
 	}
 
+	ctx, done := s.relations.begin(ctx)
+	defer done()
+
 	// Each direction owns its own row: blocking back never deletes the other side's block,
 	// so "their messages stay hidden" holds for both parties no matter who blocked last.
-	mine, err := s.friendRepo.GetDirected(ctx, blockerID, targetID)
-	if err != nil && !errors.Is(err, pkg.ErrNotFound) {
-		return err
-	}
-	if mine != nil && mine.Status == models.FriendshipStatusBlocked {
-		return fmt.Errorf("%w: user already blocked", pkg.ErrAlreadyExists)
-	}
-	theirs, err := s.friendRepo.GetDirected(ctx, targetID, blockerID)
-	if err != nil && !errors.Is(err, pkg.ErrNotFound) {
-		return err
-	}
-
-	// A pending/accepted friendship lives in exactly one direction; end it and tell the other
-	// side. Their block row (if that is what "theirs" is) is left untouched.
-	for _, f := range []*models.Friendship{mine, theirs} {
-		if f == nil || f.Status == models.FriendshipStatusBlocked {
-			continue
-		}
-		if err := s.friendRepo.Delete(ctx, f.ID); err != nil {
-			return err
-		}
-		syncGroupDMs(s.hub, []string{blockerID, targetID})
-		s.hub.BroadcastToUser(targetID, ws.Event{
-			Op: ws.OpFriendRemove,
-			Data: map[string]string{
-				"user_id": blockerID,
-			},
-		})
-	}
-
 	now := time.Now().UTC()
 	blocked := &models.Friendship{
 		ID:        uuid.New().String(),
@@ -119,14 +106,39 @@ func (s *blockService) BlockUser(ctx context.Context, blockerID, targetID string
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-
-	if err := s.friendRepo.Create(ctx, blocked); err != nil {
-		return fmt.Errorf("failed to create block record: %w", err)
+	var ended bool
+	if err := s.friendRepo.InTx(ctx, func(tx repository.FriendshipRepository) error {
+		mine, err := tx.GetDirected(ctx, blockerID, targetID)
+		if err != nil && !errors.Is(err, pkg.ErrNotFound) {
+			return err
+		}
+		if mine != nil && mine.Status == models.FriendshipStatusBlocked {
+			return fmt.Errorf("%w: user already blocked", pkg.ErrAlreadyExists)
+		}
+		if ended, err = tx.DeleteOpen(ctx, blockerID, targetID); err != nil {
+			return err
+		}
+		if ended {
+			if err := tx.Dismiss(ctx, blockerID, targetID); err != nil {
+				return err
+			}
+		}
+		return tx.Create(ctx, blocked)
+	}); err != nil {
+		return err
 	}
 
-	// Blocking deletes the friendship row but not the DM channel, so the DM half of the entitlement
-	// would survive. Drop both sides.
-	s.hub.RemovePresencePeer(blockerID, targetID)
+	if ended {
+		syncGroupDMs(s.hub, []string{blockerID, targetID})
+		s.hub.BroadcastToUser(targetID, ws.Event{
+			Op: ws.OpFriendRemove,
+			Data: map[string]string{
+				"user_id": blockerID,
+			},
+		})
+	}
+
+	s.relations.syncPresence(ctx, blockerID, targetID)
 
 	// Notify both parties with one shape — user_id is always the blocker — so every device
 	// of either side (blockStore.handleUserBlock) can tell which role it plays.
@@ -140,29 +152,28 @@ func (s *blockService) BlockUser(ctx context.Context, blockerID, targetID string
 	s.hub.BroadcastToUser(blockerID, blockEvent)
 	s.hub.BroadcastToUser(targetID, blockEvent)
 
-	// A call already ringing or running between them does not stop by itself: the media is peer
-	// to peer and never passes the server again, so the blocked person could keep talking.
-	s.calls.EndCallBetween(blockerID, targetID)
-
 	return nil
 }
 
 // UnblockUser removes the caller's own block row. The other side's block, if any, survives.
 func (s *blockService) UnblockUser(ctx context.Context, blockerID, targetID string) error {
-	mine, err := s.friendRepo.GetDirected(ctx, blockerID, targetID)
-	if err != nil {
-		if errors.Is(err, pkg.ErrNotFound) {
+	ctx, done := s.relations.begin(ctx)
+	defer done()
+	if err := s.friendRepo.InTx(ctx, func(tx repository.FriendshipRepository) error {
+		mine, err := tx.GetDirected(ctx, blockerID, targetID)
+		if err != nil && !errors.Is(err, pkg.ErrNotFound) {
+			return err
+		}
+		if mine == nil || mine.Status != models.FriendshipStatusBlocked {
 			return fmt.Errorf("%w: user is not blocked", pkg.ErrBadRequest)
 		}
+		return tx.Delete(ctx, mine.ID)
+	}); err != nil {
 		return err
-	}
-	if mine.Status != models.FriendshipStatusBlocked {
-		return fmt.Errorf("%w: user is not blocked", pkg.ErrBadRequest)
 	}
 
-	if err := s.friendRepo.Delete(ctx, mine.ID); err != nil {
-		return err
-	}
+	// A conversation the two still have carries presence again, unless the other side blocks too.
+	s.relations.syncPresence(ctx, blockerID, targetID)
 
 	s.hub.BroadcastToUser(blockerID, ws.Event{
 		Op: ws.OpUserUnblock,

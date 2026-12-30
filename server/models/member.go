@@ -57,13 +57,14 @@ func ToMemberWithRoles(user *User, roles []Role) MemberWithRoles {
 
 // UpdateProfileRequest — nil fields are not updated (partial update).
 type UpdateProfileRequest struct {
-	Username     *string `json:"username"`
-	DisplayName  *string `json:"display_name"`
-	AvatarURL    *string `json:"avatar_url"`
-	CustomStatus *string `json:"custom_status"`
-	Language     *string `json:"language"`
-	DMPrivacy    *string `json:"dm_privacy"`
-	ReadReceipts *bool   `json:"read_receipts"`
+	Username       *string `json:"username"`
+	DisplayName    *string `json:"display_name"`
+	AvatarURL      *string `json:"avatar_url"`
+	CustomStatus   *string `json:"custom_status"`
+	Language       *string `json:"language"`
+	DMPrivacy      *string `json:"dm_privacy"`
+	ReadReceipts   *bool   `json:"read_receipts"`
+	CanBeSuggested *bool   `json:"can_be_suggested"`
 }
 
 // DefaultUserLanguage backs users.language. The column is NOT NULL DEFAULT 'en', but every

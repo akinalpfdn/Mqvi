@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/akinalp/mqvi/models"
@@ -20,13 +21,16 @@ type stubBlockFriendRepo struct {
 	rows map[string]*models.Friendship
 }
 
-func (s *stubBlockFriendRepo) GetByPair(_ context.Context, a, b string) (*models.Friendship, error) {
-	for _, f := range s.rows {
-		if (f.UserID == a && f.FriendID == b) || (f.UserID == b && f.FriendID == a) {
-			return f, nil
-		}
-	}
-	return nil, fmt.Errorf("%w: pair", pkg.ErrNotFound)
+func (s *stubBlockFriendRepo) InTx(_ context.Context, fn func(repository.FriendshipRepository) error) error {
+	return fn(s)
+}
+
+func (s *stubBlockFriendRepo) SharePresence(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
+func (s *stubBlockFriendRepo) DeleteOpen(context.Context, string, string) (bool, error) {
+	return false, nil
 }
 
 func (s *stubBlockFriendRepo) GetDirected(_ context.Context, a, b string) (*models.Friendship, error) {
@@ -69,7 +73,7 @@ type capturedEvent struct {
 }
 
 type stubBlockHub struct {
-	ws.BroadcastAndRegisterPeers
+	ws.Broadcaster
 	sent []capturedEvent
 }
 
@@ -77,6 +81,7 @@ func (h *stubBlockHub) BroadcastToUser(userID string, event ws.Event) {
 	h.sent = append(h.sent, capturedEvent{to: userID, event: event})
 }
 
+func (h *stubBlockHub) AddPresencePeer(_, _ string)    {}
 func (h *stubBlockHub) RemovePresencePeer(_, _ string) {}
 
 func dataOf(t *testing.T, e ws.Event) map[string]string {
@@ -90,7 +95,7 @@ func dataOf(t *testing.T, e ws.Event) map[string]string {
 
 func TestBlockEvents_CarryBlockerAndTargetToBothParties(t *testing.T) {
 	hub := &stubBlockHub{}
-	svc := NewBlockService(&stubBlockFriendRepo{rows: map[string]*models.Friendship{}}, stubBlockUserRepo{}, hub, nil, &recordingCallEnder{})
+	svc := NewBlockService(&stubBlockFriendRepo{rows: map[string]*models.Friendship{}}, stubBlockUserRepo{}, hub, nil, &recordingCallEnder{}, NewRelations(&stubBlockFriendRepo{}, &stubBlockHub{}))
 
 	if err := svc.BlockUser(context.Background(), "alice", "bob"); err != nil {
 		t.Fatalf("block: %v", err)
@@ -131,7 +136,7 @@ func TestBlockEvents_CarryBlockerAndTargetToBothParties(t *testing.T) {
 // removes the caller's own row. Before this rule the second block silently deleted the first.
 func TestMutualBlock_KeepsBothRows(t *testing.T) {
 	repo := &stubBlockFriendRepo{rows: map[string]*models.Friendship{}}
-	svc := NewBlockService(repo, stubBlockUserRepo{}, &stubBlockHub{}, nil, &recordingCallEnder{})
+	svc := NewBlockService(repo, stubBlockUserRepo{}, &stubBlockHub{}, nil, &recordingCallEnder{}, NewRelations(&stubBlockFriendRepo{}, &stubBlockHub{}))
 	ctx := context.Background()
 
 	if err := svc.BlockUser(ctx, "bob", "alice"); err != nil {
@@ -161,16 +166,21 @@ func TestMutualBlock_KeepsBothRows(t *testing.T) {
 }
 
 // recordingCallEnder records which pairs had their call ended.
-type recordingCallEnder struct{ ended [][2]string }
+type recordingCallEnder struct {
+	mu    sync.Mutex
+	ended [][2]string
+}
 
 func (r *recordingCallEnder) EndCallBetween(userID, otherID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.ended = append(r.ended, [2]string{userID, otherID})
 }
 
 // Blocking ends a call under way with the blocked person.
 func TestBlockUser_EndsTheCallWithTheBlockedUser(t *testing.T) {
 	calls := &recordingCallEnder{}
-	svc := NewBlockService(&stubBlockFriendRepo{rows: map[string]*models.Friendship{}}, stubBlockUserRepo{}, &stubBlockHub{}, nil, calls)
+	svc := NewBlockService(&stubBlockFriendRepo{rows: map[string]*models.Friendship{}}, stubBlockUserRepo{}, &stubBlockHub{}, nil, calls, NewRelations(&stubBlockFriendRepo{}, &stubBlockHub{}))
 
 	if err := svc.BlockUser(context.Background(), "alice", "bob"); err != nil {
 		t.Fatalf("block: %v", err)
@@ -183,7 +193,7 @@ func TestBlockUser_EndsTheCallWithTheBlockedUser(t *testing.T) {
 // A block that fails must not end anything: the two are still connected as before.
 func TestBlockUser_LeavesTheCallAloneWhenTheBlockFails(t *testing.T) {
 	calls := &recordingCallEnder{}
-	svc := NewBlockService(&stubBlockFriendRepo{rows: map[string]*models.Friendship{}}, stubBlockUserRepo{}, &stubBlockHub{}, nil, calls)
+	svc := NewBlockService(&stubBlockFriendRepo{rows: map[string]*models.Friendship{}}, stubBlockUserRepo{}, &stubBlockHub{}, nil, calls, NewRelations(&stubBlockFriendRepo{}, &stubBlockHub{}))
 
 	if err := svc.BlockUser(context.Background(), "alice", "alice"); err == nil {
 		t.Fatal("blocking yourself should fail")

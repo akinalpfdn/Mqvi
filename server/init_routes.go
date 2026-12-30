@@ -267,6 +267,9 @@ func initRoutes(
 	mux.Handle("POST /api/friends/requests/{id}/accept", auth(h.Friendship.AcceptRequest))
 	mux.Handle("DELETE /api/friends/requests/{id}", auth(h.Friendship.DeclineRequest))
 	mux.Handle("GET /api/friends", auth(h.Friendship.ListFriends))
+	mux.Handle("GET /api/friends/search", auth(h.FriendFinder.Search))
+	mux.Handle("GET /api/friends/suggestions", auth(h.FriendFinder.Suggest))
+	mux.Handle("DELETE /api/friends/suggestions/{userId}", auth(h.FriendFinder.Dismiss))
 	mux.Handle("DELETE /api/friends/{userId}", auth(h.Friendship.RemoveFriend))
 
 	mux.HandleFunc("POST /api/calls/{id}/notification/{action}", h.CallNotification.Respond)

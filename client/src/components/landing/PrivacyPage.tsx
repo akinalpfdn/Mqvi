@@ -37,6 +37,7 @@ function PrivacyPage() {
           <li>{t("usageItem1")}</li>
           <li>{t("usageItem2")}</li>
           <li>{t("usageItem3")}</li>
+          <li>{t("usageItem4")}</li>
         </ul>
       </section>
 

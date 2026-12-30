@@ -11,6 +11,7 @@ import { InboxSearch, InboxSheetHeader } from "../layout/MobileInbox";
 import FriendAvatar from "../shared/FriendAvatar";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
 import FriendRequestForm from "./FriendRequestForm";
+import FriendSuggestions from "./FriendSuggestions";
 import "./PhoneFriends.css";
 
 export function AddFriendButton() {
@@ -23,7 +24,7 @@ export function AddFriendButton() {
         <circle cx="9" cy="7" r="4" /><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2m3-14v6m-3-3h6" />
       </svg>
     </button>
-    <MobileBottomSheet isOpen={open} onClose={close}>
+    <MobileBottomSheet expanded isOpen={open} onClose={close}>
       {open && <section className="phone-add-friend inbox-compose" role="dialog" aria-label={t("addFriend")}>
         <InboxSheetHeader title={t("addFriend")} close={close} />
         <FriendRequestForm />
@@ -67,6 +68,7 @@ export default function PhoneFriends({ preview }: { preview: boolean }) {
   const outgoing = useFriendStore((s) => s.outgoing);
   const requests = filter === "requests";
   const loading = useFriendStore((s) => requests ? s.loadingRequests : s.isLoading);
+  const friendless = useFriendStore((s) => s.friendsLoaded && s.friends.length === 0);
   const failed = useFriendStore((s) => requests ? s.requestsFailed : s.friendsFailed);
   const retry = useFriendStore((s) => requests ? s.fetchRequests : s.fetchFriends);
   const blocked = useBlockStore((s) => s.blockedUserIds);
@@ -136,6 +138,7 @@ export default function PhoneFriends({ preview }: { preview: boolean }) {
         {items.map((friend) => row(friend, group))}
       </section>)}
       {!failed && groups.every(([, items]) => !items.length) && <p className="fv-empty">{t(loading ? "loading" : empty)}</p>}
+      {friendless && !requests && !key && !preview && <FriendSuggestions />}
     </div>
   </section>;
 }

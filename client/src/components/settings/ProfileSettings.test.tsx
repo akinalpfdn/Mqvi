@@ -52,3 +52,21 @@ it("should save read receipts only when the switch was moved", async () => {
   expect(useAuthStore.getState().user?.read_receipts).toBe(false);
   expect(receipts).not.toBeChecked();
 });
+
+it("should save whether the user can be suggested, and offer it only with a server that knows it", async () => {
+  updateProfile.mockClear();
+  updateProfile.mockResolvedValue({ success: true, data: { username: "sam" } });
+  render(<ProfileSettings />);
+  expect(screen.queryByRole("switch", { name: en.canBeSuggested })).toBeNull();
+
+  act(() => useAuthStore.getState().updateUser({ can_be_suggested: true }));
+  const suggested = screen.getByRole("switch", { name: en.canBeSuggested });
+  expect(suggested).toBeChecked();
+  expect(screen.getByTitle(en.canBeSuggestedHint)).toContainElement(suggested);
+  fireEvent.click(suggested);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: en.saveChanges })); });
+  expect(updateProfile.mock.lastCall?.[0]).toMatchObject({ can_be_suggested: false });
+  expect(updateProfile.mock.lastCall?.[0]).not.toHaveProperty("read_receipts");
+  expect(useAuthStore.getState().user?.can_be_suggested).toBe(false);
+  expect(suggested).not.toBeChecked();
+});

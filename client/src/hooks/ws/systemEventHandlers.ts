@@ -210,6 +210,7 @@ export async function handleSystemEvent(
       useDMStore.getState().fetchDMSettings();
       useFriendStore.getState().fetchFriends();
       useFriendStore.getState().fetchRequests();
+      useFriendStore.getState().connected();
       useBlockStore.getState().fetchBlocked();
 
       setConnectionStatus("connected");
@@ -383,6 +384,12 @@ export async function handleSystemEvent(
       return true;
     case "friend_remove":
       useFriendStore.getState().handleFriendRemove(msg.d as { user_id: string });
+      return true;
+    case "friends_changed":
+      useFriendStore.getState().handleFriendsChanged();
+      return true;
+    case "friend_suggestion_dismissed":
+      useFriendStore.getState().handleSuggestionDismissed(msg.d as { user_id: string });
       return true;
 
     // ─── Blocks ───

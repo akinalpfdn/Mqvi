@@ -174,6 +174,7 @@ func newAnnounceFixture(t *testing.T, hangup func()) *announceFixture {
 		dmRepo: hangupDMs{repository.NewSQLiteDMRepo(f.DB), hangup}, userRepo: users, hub: f.hub,
 		blockChecker: fixedBlock{}, urlSigner: &testutil.MockFileURLSigner{}, fileDeleter: &testutil.MockFileDeleter{},
 		storageService: &testutil.MockStorageService{},
+		relations:      NewRelations(repository.NewSQLiteFriendshipRepo(f.DB), &testutil.MockEventPublisher{}),
 	}
 	return f
 }

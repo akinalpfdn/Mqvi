@@ -13,11 +13,11 @@ import (
 )
 
 // The settings screen starts from this answer.
-func TestMe_ShouldTellTheOwnerTheirReadReceiptSetting(t *testing.T) {
+func TestMe_ShouldTellTheOwnerTheirPrivacySettings(t *testing.T) {
 	h := &AuthHandler{urlSigner: &testutil.MockFileURLSigner{}}
-	for on, want := range map[bool]string{false: `"read_receipts":false`, true: `"read_receipts":true`} {
+	for on, want := range map[bool]string{false: `"read_receipts":false,"can_be_suggested":false`, true: `"read_receipts":true,"can_be_suggested":true`} {
 		req := httptest.NewRequest(http.MethodGet, "/api/users/me", nil)
-		req = req.WithContext(context.WithValue(req.Context(), ctxkeys.User, &models.User{ID: "u1", ReadReceipts: on}))
+		req = req.WithContext(context.WithValue(req.Context(), ctxkeys.User, &models.User{ID: "u1", ReadReceipts: on, CanBeSuggested: on}))
 		rec := httptest.NewRecorder()
 		h.Me(rec, req)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) || !strings.Contains(rec.Body.String(), `"id":"u1"`) {

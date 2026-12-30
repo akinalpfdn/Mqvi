@@ -78,8 +78,11 @@ func TestEmbeddedMigrations_FTSTriggersUseDeleteCommand(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Conn.Close() })
 
-	rows, err := db.Conn.Query(
-		`SELECT name, sql FROM sqlite_master WHERE type='trigger' AND sql LIKE '%_fts%'`)
+	// An index that keeps its own text (users_fts) knows the old terms, and a plain DELETE is the way there.
+	rows, err := db.Conn.Query(`
+		SELECT t.name, t.sql FROM sqlite_master t
+		WHERE t.type = 'trigger' AND EXISTS (SELECT 1 FROM sqlite_master f
+			WHERE f.type = 'table' AND f.sql LIKE '%USING fts5%content=%' AND t.sql LIKE '%' || f.name || '%')`)
 	if err != nil {
 		t.Fatalf("read triggers: %v", err)
 	}

@@ -3940,6 +3940,23 @@ dialog.desktop-update {
 .frf-btn { height:40px;padding:0 20px;background:var(--primary);color:var(--t-on-primary);border:none;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;transition:background .15s; }
 .frf-btn:hover:not(:disabled) { background:var(--primary-h);color:var(--t-on-primary-h); }
 .frf-btn:disabled { opacity:0.5;cursor:not-allowed; }
+.frf-container > :is(.fv-list,.fv-empty,.friend-suggestions) { margin-top:16px; }
+.frf-found { cursor:pointer; }
+.frf-found[aria-disabled="true"] { cursor:default; }
+.frf-found.active { background:var(--bg-h);border-color:var(--primary); }
+.frf-add { height:32px;padding:0 14px;display:flex;align-items:center;background:var(--primary);color:var(--t-on-primary);border:none;border-radius:999px;font-size:13px;font-weight:600;font-family:inherit;white-space:nowrap;cursor:pointer;transition:background .15s,opacity .15s,scale .1s; }
+.frf-add:hover:not(:disabled),.frf-found:hover .frf-add { background:var(--primary-h);color:var(--t-on-primary-h); }
+.frf-add:disabled,.frf-found[aria-disabled="true"] .frf-add { opacity:.5;cursor:default; }
+.frf-state { display:flex;align-items:center;height:32px;font-size:13px;color:var(--t2);white-space:nowrap; }
+.friend-suggestion { display:grid;grid-template-rows:minmax(0,1fr);padding-bottom:2px; }
+.friend-suggestion[data-leaving] { overflow:hidden;animation:suggestion-leave .01s both; }
+@keyframes suggestion-leave { 40% { opacity:0;translate:16px 0;grid-template-rows:minmax(0,1fr);padding-bottom:2px; } to { opacity:0;translate:16px 0;grid-template-rows:minmax(0,0fr);padding-bottom:0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .friend-suggestion,.frf-found { animation:vpIn .18s ease-out; }
+  .friend-suggestion[data-leaving] { animation-duration:.28s;animation-timing-function:ease-in-out; }
+  .frf-state { animation:vpIn .18s ease-out; }
+  .frf-add:active:not(:disabled) { scale:.95; }
+}
 .frf-result { margin-top:12px;padding:10px 14px;border-radius:6px;font-size:13px; }
 .frf-success { background:rgba(61,145,64,0.12);color:var(--green); }
 /* A refusal is guidance, not an alarm: a calm tone, not error red. */

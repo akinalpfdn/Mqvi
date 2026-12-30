@@ -75,7 +75,10 @@ func (s *dmService) DeclineRequest(ctx context.Context, userID, channelID string
 func (s *dmService) AcceptPendingChannels(ctx context.Context, userA, userB string) error {
 	u1, u2 := sortUserIDs(userA, userB)
 	ch, err := s.dmRepo.GetChannelByUsers(ctx, u1, u2)
-	if err != nil || ch == nil {
+	if err != nil {
+		return fmt.Errorf("failed to look up pending DM: %w", err)
+	}
+	if ch == nil {
 		return nil // no channel exists, nothing to do
 	}
 	if ch.Status != models.DMStatusPending {

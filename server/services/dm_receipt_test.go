@@ -36,6 +36,7 @@ func newReceiptFixture(t *testing.T) *receiptFixture {
 	return &receiptFixture{Fixture: f, t: t, ctx: t.Context(), hub: hub, svc: &dmService{
 		dmRepo: repository.NewSQLiteDMRepo(f.DB), userRepo: repository.NewSQLiteUserRepo(f.DB), hub: hub,
 		urlSigner: &testutil.MockFileURLSigner{},
+		relations: NewRelations(repository.NewSQLiteFriendshipRepo(f.DB), &testutil.MockEventPublisher{}),
 	}}
 }
 

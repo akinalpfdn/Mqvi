@@ -24,6 +24,7 @@ import { useVoiceModeration, useVoiceModerationStore } from "../../stores/voiceM
 import { useDMStore } from "../../stores/dmStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useFriendStore } from "../../stores/friendStore";
+import { acceptFriend, askFriend, declineFriend, endFriendship } from "../../utils/friendActions";
 import { useBlockStore } from "../../stores/blockStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useConfirm } from "../../hooks/useConfirm";
@@ -259,13 +260,13 @@ function MemberCard({ member, user: userProp, position, source, onClose }: Membe
         confirmLabel: t("removeFriend"),
         danger: true,
       });
-      if (ok) await useFriendStore.getState().removeFriend(userId);
+      if (ok) await endFriendship(userId);
     } else if (outReq) {
-      await useFriendStore.getState().declineRequest(outReq.id);
+      await declineFriend(outReq.id);
     } else if (inReq) {
-      await useFriendStore.getState().acceptRequest(inReq.id);
+      await acceptFriend(inReq.id);
     } else {
-      await useFriendStore.getState().sendRequest(username);
+      await askFriend(username);
     }
   }
 

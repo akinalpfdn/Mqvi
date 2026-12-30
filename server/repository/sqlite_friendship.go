@@ -23,6 +23,10 @@ func NewSQLiteFriendshipRepo(db database.TxQuerier) FriendshipRepository {
 	return &sqliteFriendshipRepo{db: db}
 }
 
+func (r *sqliteFriendshipRepo) InTx(ctx context.Context, fn func(tx FriendshipRepository) error) error {
+	return database.InTx(ctx, r.db, func(tx *sql.Tx) error { return fn(NewSQLiteFriendshipRepo(tx)) })
+}
+
 func (r *sqliteFriendshipRepo) Create(ctx context.Context, f *models.Friendship) error {
 	query := `INSERT INTO friendships (id, user_id, friend_id, status, created_at, updated_at)
 	          VALUES (?, ?, ?, ?, ?, ?)`
@@ -68,11 +72,11 @@ func (r *sqliteFriendshipRepo) GetDirected(ctx context.Context, userID, friendID
 	return &f, nil
 }
 
-// GetByPair returns the friendship between two users (direction-agnostic).
 func (r *sqliteFriendshipRepo) GetByPair(ctx context.Context, userID, friendID string) (*models.Friendship, error) {
 	query := `SELECT id, user_id, friend_id, status, created_at, updated_at
 	          FROM friendships
-	          WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)`
+	          WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)
+	          ORDER BY CASE status WHEN 'blocked' THEN 0 WHEN 'accepted' THEN 1 ELSE 2 END LIMIT 1`
 
 	var f models.Friendship
 	err := r.db.QueryRowContext(ctx, query, userID, friendID, friendID, userID).Scan(
@@ -87,35 +91,24 @@ func (r *sqliteFriendshipRepo) GetByPair(ctx context.Context, userID, friendID s
 	return &f, nil
 }
 
-// ListFriends returns accepted friends with user info.
-// UNION covers both directions (I sent + they accepted, they sent + I accepted).
-// ListPresencePeerIDs answers "who is entitled to this user's presence without necessarily sharing
-// a server with them" — accepted friends, plus anyone they hold a DM channel with.
-//
-// Presence is otherwise scoped to shared servers, which the hub can work out in memory. This is
-// the part it cannot, so it is loaded once at connect rather than queried per idle flip.
-// Soft-deleted users are excluded, matching ListFriends.
-func (r *sqliteFriendshipRepo) ListPresencePeerIDs(ctx context.Context, userID string) ([]string, error) {
-	query := `
-		SELECT DISTINCT peer FROM (
-			SELECT f.friend_id AS peer FROM friendships f
-			JOIN users u ON u.id = f.friend_id
-			WHERE f.user_id = ? AND f.status = 'accepted' AND u.deleted_at IS NULL
-			UNION
-			SELECT f.user_id AS peer FROM friendships f
-			JOIN users u ON u.id = f.user_id
-			WHERE f.friend_id = ? AND f.status = 'accepted' AND u.deleted_at IS NULL
-			UNION
-			SELECT d.user2_id AS peer FROM dm_channels d
-			JOIN users u ON u.id = d.user2_id
-			WHERE d.user1_id = ? AND u.deleted_at IS NULL
-			UNION
-			SELECT d.user1_id AS peer FROM dm_channels d
-			JOIN users u ON u.id = d.user1_id
-			WHERE d.user2_id = ? AND u.deleted_at IS NULL
-		) WHERE peer != ?`
+// presencePeers selects who is entitled to the presence of ?1 without necessarily sharing a server with them: accepted
+// friends and anyone they hold a DM channel with, blocks either way left out. Soft-deleted users are excluded, matching
+// ListFriends.
+const presencePeers = `
+	SELECT peer FROM (
+		SELECT friend_id AS peer FROM friendships WHERE user_id = ?1 AND status = 'accepted'
+		UNION SELECT user_id FROM friendships WHERE friend_id = ?1 AND status = 'accepted'
+		UNION SELECT user2_id FROM dm_channels WHERE user1_id = ?1
+		UNION SELECT user1_id FROM dm_channels WHERE user2_id = ?1
+	) JOIN users u ON u.id = peer
+	WHERE peer <> ?1 AND u.deleted_at IS NULL
+		AND NOT EXISTS (SELECT 1 FROM friendships b WHERE b.status = 'blocked'
+			AND ((b.user_id = ?1 AND b.friend_id = peer) OR (b.user_id = peer AND b.friend_id = ?1)))`
 
-	rows, err := r.db.QueryContext(ctx, query, userID, userID, userID, userID, userID)
+// ListPresencePeerIDs is loaded once at connect: presence is otherwise scoped to shared servers, which the hub can work
+// out in memory, and this is the part it cannot.
+func (r *sqliteFriendshipRepo) ListPresencePeerIDs(ctx context.Context, userID string) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, presencePeers, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list presence peers: %w", err)
 	}
@@ -135,6 +128,17 @@ func (r *sqliteFriendshipRepo) ListPresencePeerIDs(ctx context.Context, userID s
 	return peers, nil
 }
 
+func (r *sqliteFriendshipRepo) SharePresence(ctx context.Context, userA, userB string) (bool, error) {
+	var share bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (`+presencePeers+` AND peer = ?2)`, userA, userB).Scan(&share)
+	if err != nil {
+		return false, fmt.Errorf("friendship share presence: %w", err)
+	}
+	return share, nil
+}
+
+// ListFriends returns accepted friends with user info.
+// UNION covers both directions (I sent + they accepted, they sent + I accepted).
 func (r *sqliteFriendshipRepo) ListFriends(ctx context.Context, userID string) ([]models.FriendshipWithUser, error) {
 	// Soft-deleted/tombstone users are excluded — friendship row stays in DB
 	// (so a recovered user reappears in the list automatically), but they
@@ -240,42 +244,36 @@ func (r *sqliteFriendshipRepo) UpdateStatus(ctx context.Context, id string, stat
 }
 
 func (r *sqliteFriendshipRepo) Delete(ctx context.Context, id string) error {
-	query := `DELETE FROM friendships WHERE id = ?`
-
-	result, err := r.db.ExecContext(ctx, query, id)
-	if err != nil {
-		return fmt.Errorf("friendship delete: %w", err)
-	}
-
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("friendship delete rows affected: %w", err)
-	}
-	if rows == 0 {
+	gone, err := r.delete(ctx, `id = ?`, id)
+	if err == nil && !gone {
 		return fmt.Errorf("%w: friendship %s", pkg.ErrNotFound, id)
 	}
-
-	return nil
+	return err
 }
 
-// DeleteByPair deletes the friendship between two users (direction-agnostic).
-func (r *sqliteFriendshipRepo) DeleteByPair(ctx context.Context, userID, friendID string) error {
-	query := `DELETE FROM friendships
-	          WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)`
+func (r *sqliteFriendshipRepo) DeleteOpen(ctx context.Context, userA, userB string) (bool, error) {
+	return r.delete(ctx,
+		`status <> 'blocked' AND ((user_id = ?1 AND friend_id = ?2) OR (user_id = ?2 AND friend_id = ?1))`, userA, userB)
+}
 
-	result, err := r.db.ExecContext(ctx, query, userID, friendID, friendID, userID)
+func (r *sqliteFriendshipRepo) delete(ctx context.Context, where string, args ...any) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `DELETE FROM friendships WHERE `+where, args...)
 	if err != nil {
-		return fmt.Errorf("friendship delete by pair: %w", err)
+		return false, fmt.Errorf("friendship delete: %w", err)
 	}
-
 	rows, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("friendship delete by pair rows affected: %w", err)
+		return false, fmt.Errorf("friendship delete rows affected: %w", err)
 	}
-	if rows == 0 {
-		return fmt.Errorf("%w: friendship between %s and %s", pkg.ErrNotFound, userID, friendID)
-	}
+	return rows > 0, nil
+}
 
+func (r *sqliteFriendshipRepo) Dismiss(ctx context.Context, userA, userB string) error {
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO friend_suggestion_dismissals (user_id, dismissed_id) VALUES (?1, ?2), (?2, ?1)
+		ON CONFLICT DO NOTHING`, userA, userB); err != nil {
+		return fmt.Errorf("friendship dismiss: %w", err)
+	}
 	return nil
 }
 
