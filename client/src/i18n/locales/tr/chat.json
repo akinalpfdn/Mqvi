@@ -173,6 +173,7 @@
   "videoEnd": "Bitiş",
   "videoSeconds": "{{seconds}} saniye",
   "videoTooLong": "Bu video tek mesaja sığmayacak kadar uzun. Biraz kısalt.",
+  "videoFailed": "Video hazırlanamadı. Tekrar dener misin?",
   "videoUnreadable": "Bu video okunamadı.",
   "videoPreparing": "Video hazırlanıyor",
   "videoPercent": "%{{percent}}",

@@ -121,10 +121,12 @@ export async function finishItems(items: PhotoItem[], how: Finishing): Promise<F
   const weights = items.map((item) => (item.isVideo ? 10 : 1));
   const all = weights.reduce((sum, weight) => sum + weight, 0);
   let before = 0;
+  let isVideo = false;
   try {
     const files: File[] = [];
     for (const [index, item] of items.entries()) {
       goOn(how);
+      isVideo = item.isVideo;
       const from = before, weight = weights[index];
       files.push(await finishItem(item, { ...how, onPart: (part) => onPart((from + weight * part) / all) }));
       before += weight;
@@ -136,7 +138,7 @@ export async function finishItems(items: PhotoItem[], how: Finishing): Promise<F
     if (err instanceof NotFinished) throw err;
     if (signal.aborted) throw new NotFinished(null, err);
     console.error("[photoEditor] a file could not be finished:", err);
-    throw new NotFinished(videoFailure(err) === "storage" ? "shotNoRoom" : "photoFailed", err);
+    throw new NotFinished(videoFailure(err) === "storage" ? "shotNoRoom" : isVideo ? "videoFailed" : "photoFailed", err);
   }
 }
 

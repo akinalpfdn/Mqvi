@@ -28,6 +28,7 @@ class ShotCameraTest {
         val made = mutableListOf<Capture>()
         var opening: CompletableDeferred<Unit>? = null
         var taking: CompletableDeferred<Unit>? = null
+        var refusesNext = false
         var refusesOpen = false
         var refusesTurn = false
         var refusesCall = false
@@ -45,7 +46,7 @@ class ShotCameraTest {
         override suspend fun open(front: Boolean): Capture {
             assertTrue("opened while the call has the camera", lent)
             opening?.await()
-            check(!refusesOpen) { "camera in use" }
+            check(!refusesOpen && !refusesNext.also { refusesNext = false }) { "camera in use" }
             assertEquals("two captures of one camera", 0, live.size)
             return Capture(front).also(made::add)
         }
@@ -179,6 +180,66 @@ class ShotCameraTest {
         assertTrue(world.live.isEmpty())
         assertFalse(world.lent)
         assertNull("a closing screen hears nothing more", world.ready)
+    }
+
+    @Test
+    fun `should open a camera of its own for a screen that comes while the last one is busy`() = runTest {
+        val camera = camera()
+        camera.open(front = false)
+        world.taking = CompletableDeferred()
+        val photo = async { runCatching { camera.take() } }
+        runCurrent()
+        val closing = launch { camera.close() }
+        runCurrent()
+        world.ready = null
+        val opening = launch { camera.open(front = false) }
+        runCurrent()
+        world.taking!!.complete(Unit)
+        opening.join()
+        closing.join()
+        assertTrue(photo.await().isFailure)
+        assertNotNull("the new screen has to hear of its camera", world.ready)
+        assertEquals(listOf(2, 1), listOf(world.made.size, world.live.size))
+        assertEquals("the photo was the closed screen's", 0, world.files)
+    }
+
+    @Test
+    fun `should not blame the next screen for a camera that did not open for the last`() = runTest {
+        val camera = camera()
+        world.opening = CompletableDeferred()
+        world.refusesNext = true
+        val first = async { runCatching { camera.open(front = false) } }
+        runCurrent()
+        val closing = launch { camera.close() }
+        runCurrent()
+        val second = async { runCatching { camera.open(front = true) } }
+        runCurrent()
+        world.opening!!.complete(Unit)
+        first.await()
+        closing.join()
+        assertTrue(second.await().isSuccess)
+        assertEquals(0, world.failures)
+        assertEquals(listOf(true), world.live.map { it.front })
+    }
+
+    @Test
+    fun `should not go on with the recording of a closed screen in the next one`() = runTest {
+        val camera = camera()
+        camera.open(front = false)
+        camera.startRecording(sound = true, maxBytes = 1)
+        world.taking = CompletableDeferred()
+        launch { runCatching { camera.take() } }
+        runCurrent()
+        val closing = launch { camera.close() }
+        runCurrent()
+        val opening = launch { camera.open(front = false) }
+        runCurrent()
+        world.taking!!.complete(Unit)
+        opening.join()
+        closing.join()
+        assertNull(world.recording)
+        assertTrue(world.kept.isEmpty())
+        assertEquals(listOf(0, 1), listOf(world.files, world.live.size))
     }
 
     @Test

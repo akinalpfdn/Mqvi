@@ -658,4 +658,15 @@ describe("the picture", () => {
     await say("shotState", { ...lens, front: true, canTurn: true, hasFlash: false });
     expect(screen.queryByRole("button", { name: /Flash/ })).toBeNull();
   });
+
+  it("should tell the phone its flash with every opening: that one remembers the last screen's", async () => {
+    await open();
+    expect(plugin.open).toHaveBeenLastCalledWith(expect.objectContaining({ flash: "off" }));
+    fireEvent.click(screen.getByRole("button", { name: "Flash off" }));
+    await say("shotState", { state: "failed" });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await settle();
+    expect(plugin.open).toHaveBeenCalledTimes(2);
+    expect(plugin.open).toHaveBeenLastCalledWith(expect.objectContaining({ flash: "auto" }));
+  });
 });

@@ -44,6 +44,8 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null,
   const [attempt, setAttempt] = useState(0);
   const isMounted = useRef(true);
   const front = useRef(false);
+  /** For the next opening: what `flash` shows. */
+  const flashNow = useRef<Flash>("off");
   const nextId = useRef(0);
   const urls = useRef(new Set<string>());
   const isRecording = useRef(false);
@@ -115,7 +117,7 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null,
     ];
     void Promise.all(handles).then(() => {
       if (disposed) return;
-      return ShotCamera.open({ front: front.current, box: boxOf(picture) });
+      return ShotCamera.open({ front: front.current, flash: flashNow.current, box: boxOf(picture) });
     }).catch((err) => {
       if (disposed) return;
       const why = shotFailure(err);
@@ -207,6 +209,7 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null,
 
   function nextFlash() {
     const next = FLASHES[(FLASHES.indexOf(flash) + 1) % FLASHES.length];
+    flashNow.current = next;
     setFlash(next);
     void ShotCamera.setFlash({ mode: next }).catch(() => {});
   }

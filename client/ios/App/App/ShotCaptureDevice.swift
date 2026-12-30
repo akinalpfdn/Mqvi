@@ -80,6 +80,8 @@ final class ShotCaptureDevice: NSObject, ShotCameraDevice {
             UIApplication.shared.isIdleTimerDisabled = true
             followTilt()
         }
+        // Only changes are told, and a new page begins upright.
+        events?.onTilt(tilt)
         place(box)
     }
 

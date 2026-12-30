@@ -18,7 +18,8 @@ export type Lens = { front: boolean; canTurn: boolean; hasFlash: boolean; minZoo
 export type ShotState = ({ state: "ready" } & Lens) | { state: "failed" | "blocked" | "free" };
 
 type ShotCameraPlugin = {
-  open(options: { front: boolean; box: ShotBox }): Promise<void>;
+  /** The phone remembers the last screen's flash: each one says its own. `shotTilt` comes at once. */
+  open(options: { front: boolean; flash: Flash; box: ShotBox }): Promise<void>;
   /** `callCamera` is false when a call did not get its camera back. */
   close(): Promise<{ callCamera: boolean }>;
   place(options: { box: ShotBox }): Promise<void>;

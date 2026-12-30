@@ -173,6 +173,7 @@
   "videoEnd": "End",
   "videoSeconds": "{{seconds}} seconds",
   "videoTooLong": "This video is too long for one message. Shorten it.",
+  "videoFailed": "The video could not be prepared. Please try again.",
   "videoUnreadable": "This video could not be read.",
   "videoPreparing": "Preparing the video",
   "videoPercent": "{{percent}}%",

@@ -59,7 +59,8 @@ protocol ShotCameraListener: AnyObject {
 /// As in OwnCamera, callers only say what they want. One loop, one step at a time, brings the camera there and reads the
 /// wishes again before every step. A photo takes its turn between the steps, so nothing is closed or turned under it.
 ///
-/// What was shot is kept unless the screen was closed.
+/// What was shot is kept unless the screen was closed. The next screen gets a camera of its own, also when the last one is
+/// still held: it knows nothing of that one's zoom or recording.
 @MainActor
 final class ShotCamera<Device: ShotCameraDevice> {
     typealias Capture = Device.Capture
@@ -70,6 +71,8 @@ final class ShotCamera<Device: ShotCameraDevice> {
     private weak var listener: ShotCameraListener?
 
     private var isOpen = false
+    /// Goes up when a screen closes.
+    private var screen = 0
     private var lastWish = 0
     private var visible = true
     private var front = false
@@ -77,6 +80,8 @@ final class ShotCamera<Device: ShotCameraDevice> {
     private var failed: Error?
 
     private var held: Capture?
+    /// The screen it was opened for.
+    private var heldFor = 0
     private var side = false
     private var lent = false
     private var lostCall: Error?
@@ -93,9 +98,12 @@ final class ShotCamera<Device: ShotCameraDevice> {
     /// `admit` asks whoever has to allow it, which can take as long as the user likes, and throws when they do not. `show`
     /// comes after that. Throws when the camera cannot be opened, and when it is not wanted any more once it is allowed.
     /// Closed while the camera opens, it simply returns.
-    func open(front: Bool, admit: @MainActor () async throws -> Void = {}, show: @MainActor () -> Void = {}) async throws {
+    ///
+    /// `visible` comes along because nothing may be waited for before the wish is known: a close would be heard first.
+    func open(front: Bool, visible: Bool, admit: @MainActor () async throws -> Void = {}, show: @MainActor () -> Void = {}) async throws {
         lastWish += 1
         let wish = lastWish
+        self.visible = visible
         try await admit()
         guard wish == lastWish else { throw NotOpen() }
         isOpen = true
@@ -109,6 +117,7 @@ final class ShotCamera<Device: ShotCameraDevice> {
     /// Returns when the camera is free and the call has its own back. Throws when it did not get it.
     func close() async throws {
         lastWish += 1
+        screen += 1
         isOpen = false
         await settle()
         if let lost = lostCall {
@@ -139,18 +148,20 @@ final class ShotCamera<Device: ShotCameraDevice> {
     }
 
     func take() async throws -> Shot {
+        let asking = screen
         let shot = try await inTurn { [self] in
             guard let held else { throw NotOpen() }
             return try await device.take(held)
         }
-        if isOpen { return shot }
+        if isOpen, asking == screen { return shot }
         device.discard(shot)
         throw NotOpen()
     }
 
     func startRecording(sound: Bool, maxBytes: Int64) async throws {
+        let asking = screen
         try await inTurn { [self] in
-            guard isOpen, visible, let held, !isRecording else { throw NotOpen() }
+            guard isOpen, visible, asking == screen, let held, !isRecording else { throw NotOpen() }
             isRecording = true
             do {
                 try await device.record(held, sound: sound, maxBytes: maxBytes) { [weak self] in self?.recorded($0, $1) }
@@ -172,7 +183,7 @@ final class ShotCamera<Device: ShotCameraDevice> {
         resumeRecorded()
         // A box that changed while it ran could not be followed.
         if stale { Task { await settle() } }
-        if isOpen { listener?.onRecorded(shot, ending) } else if let shot { device.discard(shot) }
+        if isOpen, heldFor == screen { listener?.onRecorded(shot, ending) } else if let shot { device.discard(shot) }
     }
 
     private func resumeRecorded() {
@@ -209,7 +220,7 @@ final class ShotCamera<Device: ShotCameraDevice> {
             do { try await call.takeBack() } catch { lostCall = error }
             return true
         }
-        if !wanted {
+        if !wanted || heldFor != screen {
             await release(camera)
         } else if side != front || (stale && !isRecording) {
             await turn(camera)
@@ -222,12 +233,13 @@ final class ShotCamera<Device: ShotCameraDevice> {
     private func openHeld() async {
         let wish = front
         stale = false
+        heldFor = screen
         do {
             let made = try await device.open(front: wish)
             held = made
             side = wish
-            // Not for a screen that is closing.
-            if isOpen { listener?.onReady(device.lens(made)) }
+            // Not for a screen that is closing, nor for the one after it.
+            if isOpen, heldFor == screen { listener?.onReady(device.lens(made)) }
         } catch {
             fail(error)
         }
@@ -239,11 +251,11 @@ final class ShotCamera<Device: ShotCameraDevice> {
         do {
             try await device.turn(camera, front: wish)
             side = wish
-            if isOpen { listener?.onReady(device.lens(camera)) }
+            if isOpen, heldFor == screen { listener?.onReady(device.lens(camera)) }
         } catch {
             // How far it got is not known. The next try starts from nothing, the way it last worked.
             await release(camera)
-            front = side
+            if heldFor == screen { front = side }
             fail(error)
         }
     }
@@ -259,6 +271,8 @@ final class ShotCamera<Device: ShotCameraDevice> {
     }
 
     private func fail(_ error: Error) {
+        // The next screen has not tried yet.
+        guard heldFor == screen else { return }
         failed = error
         if isOpen { listener?.onFailed() }
     }

@@ -382,6 +382,15 @@ describe("a video of the phone", () => {
     expect(editor()).toBeInTheDocument();
   });
 
+  it("should say that it was the video when the phone cannot make it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    phone.probe.mockResolvedValue({ ...facts, isPlain: false });
+    phone.render.mockRejectedValueOnce({ code: "failed" });
+    await shoot({ files: [film()] });
+    await press("Send");
+    expect(toasts()).toEqual(["The video could not be prepared. Please try again."]);
+  });
+
   it("should take it off the phone when it is removed or the editor is left", async () => {
     await shoot({ files: [film({ path: "/shots/1.mp4" }), film({ path: "/shots/2.mp4", from: "row" }), film({ path: "content://3", from: "gallery" })] });
     await press("Remove");
@@ -441,7 +450,7 @@ describe("a video of the phone", () => {
       phone.render.mockRejectedValue({ code: "cancelled" });
       await shoot({ files: [film()] });
       await press("Send");
-      expect(toasts()).toHaveLength(1);
+      expect(toasts()).toEqual(["The video could not be prepared. Please try again."]);
     });
   });
 

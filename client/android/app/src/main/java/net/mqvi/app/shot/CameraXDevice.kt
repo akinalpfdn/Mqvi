@@ -129,9 +129,11 @@ internal class CameraXDevice(
             if (next == rotation) return
             rotation = next
             current?.let(::applyRotation)
-            events.onTilt((4 - next) % 4 * 90)
+            tellTilt()
         }
     }
+
+    private fun tellTilt() = events.onTilt((4 - rotation) % 4 * 90)
 
     // ─── The picture under the page ───
 
@@ -158,6 +160,8 @@ internal class CameraXDevice(
             webView.keepScreenOn = true
             tilt.enable()
         }
+        // Only changes are told, and a new page begins upright.
+        tellTilt()
         place(box)
     }
 

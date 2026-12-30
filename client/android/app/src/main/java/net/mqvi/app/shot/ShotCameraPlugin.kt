@@ -72,7 +72,10 @@ internal class ShotCameraPlugin : Plugin(), ShotCamera.Listener, CameraXDevice.E
         }
     }
 
-    /** { front, box }. Rejects with denied, blocked (only the settings help) or failed. */
+    /**
+     * { front, flash, box }. The page begins anew with every screen, so it says all it shows. Rejects with denied, blocked
+     * (only the settings help) or failed.
+     */
     @PluginMethod
     fun open(call: PluginCall) {
         val box = PageBox.of(call, activity) ?: return call.reject("box is required")
@@ -80,6 +83,7 @@ internal class ShotCameraPlugin : Plugin(), ShotCamera.Listener, CameraXDevice.E
             try {
                 camera.open(call.getBoolean("front") == true, admit = { cameraAllowed(call) }) {
                     shown = true
+                    device.flash = flashOf(call) ?: Flash.OFF
                     device.show(box)
                 }
                 call.resolve()
@@ -90,6 +94,9 @@ internal class ShotCameraPlugin : Plugin(), ShotCamera.Listener, CameraXDevice.E
             }
         }
     }
+
+    private fun flashOf(call: PluginCall, key: String = "flash") =
+        Flash.entries.firstOrNull { it.name.equals(call.getString(key), ignoreCase = true) }
 
     private class Refused(val code: String) : Exception()
 
@@ -189,8 +196,7 @@ internal class ShotCameraPlugin : Plugin(), ShotCamera.Listener, CameraXDevice.E
     /** { mode: "off" | "auto" | "on" } */
     @PluginMethod
     fun setFlash(call: PluginCall) {
-        val mode = Flash.entries.firstOrNull { it.name.equals(call.getString("mode"), ignoreCase = true) }
-            ?: return call.reject("mode is required")
+        val mode = flashOf(call, "mode") ?: return call.reject("mode is required")
         scope.launch {
             device.flash = mode
             call.resolve()

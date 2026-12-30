@@ -31,8 +31,8 @@ final class ShotCameraTests: XCTestCase {
     /// A phone and a call that behave like the real ones, and that fail the test on any misuse.
     private final class World: ShotCameraDevice, ShotCameraCall, ShotCameraListener {
         var made = [Capture]()
-        let opening = Gate(), taking = Gate()
-        var refusesOpen = false, refusesTurn = false, refusesCall = false
+        let opening = Gate(), taking = Gate(), givingBack = Gate()
+        var refusesNext = false, refusesOpen = false, refusesTurn = false, refusesCall = false
         var lent = false
         var files = 0
         var kept = [(shot: Shot?, ending: Ending)]()
@@ -47,7 +47,10 @@ final class ShotCameraTests: XCTestCase {
         func open(front: Bool) async throws -> Capture {
             XCTAssertTrue(lent, "opened while the call has the camera")
             await opening.pass()
-            if refusesOpen { throw Refused() }
+            if refusesOpen || refusesNext {
+                refusesNext = false
+                throw Refused()
+            }
             XCTAssertEqual(live.count, 0, "two captures of one camera")
             made.append(Capture(front: front))
             return made.last!
@@ -101,6 +104,7 @@ final class ShotCameraTests: XCTestCase {
 
         func takeBack() async throws {
             XCTAssertTrue(live.isEmpty, "given back while it is held")
+            await givingBack.pass()
             lent = false
             if refusesCall { throw Refused() }
         }
@@ -121,7 +125,7 @@ final class ShotCameraTests: XCTestCase {
 
     func testShouldTakeTheCameraFromTheCallAndGiveItBackWhenItIsFreeAgain() async throws {
         let (camera, world) = make()
-        try await camera.open(front: false)
+        try await camera.open(front: false, visible: true)
         XCTAssertTrue(world.lent)
         XCTAssertEqual(world.live.count, 1)
         try await camera.close()
@@ -131,7 +135,7 @@ final class ShotCameraTests: XCTestCase {
 
     func testShouldSayWhenTheCallDoesNotGetItsCameraBackOnce() async throws {
         let (camera, world) = make()
-        try await camera.open(front: false)
+        try await camera.open(front: false, visible: true)
         world.refusesCall = true
         await assertThrows { try await camera.close() }
         try await camera.close()
@@ -142,7 +146,7 @@ final class ShotCameraTests: XCTestCase {
         let question = Gate()
         question.close()
         var isShown = false
-        let opening = Task { try await camera.open(front: false, admit: { await question.pass() }, show: { isShown = true }) }
+        let opening = Task { try await camera.open(front: false, visible: true, admit: { await question.pass() }, show: { isShown = true }) }
         await settle()
         try await camera.close()
         question.open()
@@ -157,10 +161,10 @@ final class ShotCameraTests: XCTestCase {
         let (camera, world) = make()
         let question = Gate()
         question.close()
-        let first = Task { try await camera.open(front: false, admit: { await question.pass() }) }
+        let first = Task { try await camera.open(front: false, visible: true, admit: { await question.pass() }) }
         await settle()
         try await camera.close()
-        let second = Task { try await camera.open(front: true, admit: { await question.pass() }) }
+        let second = Task { try await camera.open(front: true, visible: true, admit: { await question.pass() }) }
         await settle()
         question.open()
         let results = (await first.result, await second.result)
@@ -172,7 +176,7 @@ final class ShotCameraTests: XCTestCase {
     func testShouldLeaveNothingOpenWhenItIsClosedWhileOpening() async throws {
         let (camera, world) = make()
         world.opening.close()
-        let opening = Task { try await camera.open(front: false) }
+        let opening = Task { try await camera.open(front: false, visible: true) }
         await settle()
         let closing = Task { try await camera.close() }
         await settle()
@@ -184,9 +188,94 @@ final class ShotCameraTests: XCTestCase {
         XCTAssertNil(world.ready, "a closing screen hears nothing more")
     }
 
+    func testShouldHearACloseThatComesWhileTheCallStillGetsItsCameraBack() async throws {
+        let (camera, world) = make()
+        try await camera.open(front: false, visible: true)
+        world.givingBack.close()
+        let first = Task { try await camera.close() }
+        await settle()
+        let opening = Task { try await camera.open(front: false, visible: true) }
+        await Task.yield()
+        let second = Task { try await camera.close() }
+        await settle()
+        world.givingBack.open()
+        _ = await (first.result, opening.result, second.result)
+        await settle()
+        XCTAssertTrue(world.live.isEmpty, "a camera without a screen")
+        XCTAssertFalse(world.lent)
+    }
+
+    func testShouldLeaveTheCameraToTheCallForAScreenThatOpensBehindTheApp() async throws {
+        let (camera, world) = make()
+        try await camera.open(front: false, visible: false)
+        XCTAssertTrue(world.made.isEmpty)
+        XCTAssertFalse(world.lent)
+        await camera.setVisible(true)
+        XCTAssertEqual(world.live.count, 1)
+    }
+
+    func testShouldOpenACameraOfItsOwnForAScreenThatComesWhileTheLastOneIsBusy() async throws {
+        let (camera, world) = make()
+        try await camera.open(front: false, visible: true)
+        world.taking.close()
+        let photo = Task { try await camera.take() }
+        await settle()
+        let closing = Task { try await camera.close() }
+        await settle()
+        world.ready = nil
+        let opening = Task { try await camera.open(front: false, visible: true) }
+        await settle()
+        world.taking.open()
+        try await opening.value
+        try await closing.value
+        await assertThrows { _ = try await photo.value }
+        XCTAssertNotNil(world.ready, "the new screen has to hear of its camera")
+        XCTAssertEqual(world.made.count, 2)
+        XCTAssertEqual(world.live.count, 1)
+        XCTAssertEqual(world.files, 0, "the photo was the closed screen's")
+    }
+
+    func testShouldNotBlameTheNextScreenForACameraThatDidNotOpenForTheLast() async throws {
+        let (camera, world) = make()
+        world.opening.close()
+        world.refusesNext = true
+        let first = Task { try await camera.open(front: false, visible: true) }
+        await settle()
+        let closing = Task { try await camera.close() }
+        await settle()
+        let second = Task { try await camera.open(front: true, visible: true) }
+        await settle()
+        world.opening.open()
+        _ = await (first.result, closing.result)
+        try await second.value
+        XCTAssertEqual(world.failures, 0)
+        XCTAssertEqual(world.live.map(\.front), [true])
+    }
+
+    func testShouldNotGoOnWithTheRecordingOfAClosedScreenInTheNextOne() async throws {
+        let (camera, world) = make()
+        try await camera.open(front: false, visible: true)
+        try await camera.startRecording(sound: true, maxBytes: 1)
+        world.taking.close()
+        let photo = Task { try? await camera.take() }
+        await settle()
+        let closing = Task { try await camera.close() }
+        await settle()
+        let opening = Task { try await camera.open(front: false, visible: true) }
+        await settle()
+        world.taking.open()
+        _ = await photo.value
+        try await opening.value
+        try await closing.value
+        XCTAssertNil(world.recording)
+        XCTAssertTrue(world.kept.isEmpty)
+        XCTAssertEqual(world.files, 0)
+        XCTAssertEqual(world.live.count, 1)
+    }
+
     func testShouldLetTheCameraGoInTheBackgroundAndOpenItAgainTheSameWay() async throws {
         let (camera, world) = make()
-        try await camera.open(front: true)
+        try await camera.open(front: true, visible: true)
         await camera.setVisible(false)
         XCTAssertTrue(world.live.isEmpty)
         XCTAssertTrue(world.lent, "the call does not light its camera behind the screen")
@@ -196,7 +285,7 @@ final class ShotCameraTests: XCTestCase {
 
     func testShouldKeepARecordingThatTheBackgroundCutsAndDropOneTheUserCloses() async throws {
         let (camera, world) = make()
-        try await camera.open(front: false)
+        try await camera.open(front: false, visible: true)
         try await camera.startRecording(sound: true, maxBytes: 1)
         await camera.setVisible(false)
         XCTAssertEqual(world.kept.count, 1)
@@ -211,7 +300,7 @@ final class ShotCameraTests: XCTestCase {
 
     func testShouldFreeTheCameraOnlyOnceTheRecordingIsWhole() async throws {
         let (camera, world) = make()
-        try await camera.open(front: false)
+        try await camera.open(front: false, visible: true)
         try await camera.startRecording(sound: true, maxBytes: 1)
         world.finishesLate = true
         let hiding = Task { await camera.setVisible(false) }
@@ -224,7 +313,7 @@ final class ShotCameraTests: XCTestCase {
 
     func testShouldFinishAPhotoBeforeTurningAndDropItWhenTheScreenCloses() async throws {
         let (camera, world) = make()
-        try await camera.open(front: false)
+        try await camera.open(front: false, visible: true)
         world.taking.close()
         let photo = Task { try await camera.take() }
         await settle()
@@ -249,7 +338,7 @@ final class ShotCameraTests: XCTestCase {
 
     func testShouldTurnWhileRecordingAndWaitWithAChangedBox() async throws {
         let (camera, world) = make()
-        try await camera.open(front: false)
+        try await camera.open(front: false, visible: true)
         try await camera.startRecording(sound: true, maxBytes: 1)
         try await camera.turn(front: true)
         XCTAssertEqual(world.live.first?.front, true)
@@ -267,12 +356,12 @@ final class ShotCameraTests: XCTestCase {
 
     func testShouldFallBackToTheSideThatWorkedWhenTheOtherDoesNotOpen() async throws {
         let (camera, world) = make()
-        try await camera.open(front: false)
+        try await camera.open(front: false, visible: true)
         world.refusesTurn = true
         await assertThrows { try await camera.turn(front: true) }
         XCTAssertEqual(world.failures, 1)
         XCTAssertTrue(world.live.isEmpty)
-        try await camera.open(front: false)
+        try await camera.open(front: false, visible: true)
         XCTAssertEqual(world.live.first?.front, false)
     }
 
@@ -290,8 +379,8 @@ final class ShotCameraTests: XCTestCase {
                 case 0, 1:
                     open = true
                     front = Bool.random(using: &random)
-                    let side = front
-                    Task { try? await camera.open(front: side) }
+                    let side = front, isVisible = visible
+                    Task { try? await camera.open(front: side, visible: isVisible) }
                 case 2: open = false; Task { try? await camera.close() }
                 case 3: visible = false; Task { await camera.setVisible(false) }
                 case 4: visible = true; Task { await camera.setVisible(true) }

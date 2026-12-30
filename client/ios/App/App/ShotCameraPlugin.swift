@@ -79,19 +79,20 @@ public class ShotCameraPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private struct Refused: Error {}
 
-    /// { front, box }. Rejects with blocked (iOS asks once, then only the settings help) or failed.
+    /// { front, flash, box }. The page begins anew with every screen, so it says all it shows. Rejects with blocked (iOS
+    /// asks once, then only the settings help) or failed.
     @objc func open(_ call: CAPPluginCall) {
         guard let box = CGRect(box: call) else { return call.reject("box is required") }
         Task { @MainActor in
             guard let webView = self.bridge?.webView else { return call.reject("No page", "failed") }
-            await self.camera.setVisible(UIApplication.shared.applicationState != .background)
             do {
-                try await self.camera.open(front: call.getBool("front") ?? false, admit: {
+                try await self.camera.open(front: call.getBool("front") ?? false, visible: UIApplication.shared.applicationState != .background, admit: {
                     self.isAsking = true
                     defer { self.isAsking = false }
                     guard await AVCaptureDevice.requestAccess(for: .video) else { throw Refused() }
                 }, show: {
                     self.isShown = true
+                    self.device.flash = call.getString("flash").flatMap(ShotFlash.init) ?? .off
                     self.device.show(under: webView, box: box)
                 })
                 call.resolve()

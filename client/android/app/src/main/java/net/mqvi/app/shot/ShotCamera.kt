@@ -22,7 +22,8 @@ internal enum class Ending { ASKED, SIZE, STORAGE, INTERRUPTED, FAILED }
  * As in OwnCamera, callers only say what they want. One loop, one step at a time, brings the camera there and reads the
  * wishes again before every step. A photo takes its turn between the steps, so nothing is closed or turned under it.
  *
- * What was shot is kept unless the screen was closed. Main thread only.
+ * What was shot is kept unless the screen was closed. The next screen gets a camera of its own, also when the last one is
+ * still held: it knows nothing of that one's zoom or recording. Main thread only.
  */
 internal class ShotCamera<T : Any>(
     private val scope: CoroutineScope,
@@ -66,6 +67,9 @@ internal class ShotCamera<T : Any>(
     }
 
     private var isOpen = false
+
+    /** Goes up when a screen closes. */
+    private var screen = 0
     private var lastWish = 0
     private var visible = true
     private var front = false
@@ -73,6 +77,9 @@ internal class ShotCamera<T : Any>(
     private var failed: Exception? = null
 
     private var held: T? = null
+
+    /** The screen it was opened for. */
+    private var heldFor = 0
     private var side = false
     private var lent = false
     private var lostCall: Exception? = null
@@ -100,6 +107,7 @@ internal class ShotCamera<T : Any>(
     /** Returns when the camera is free and the call has its own back. Throws when it did not get it. */
     suspend fun close() {
         lastWish++
+        screen++
         isOpen = false
         settle()
         lostCall?.let {
@@ -130,22 +138,26 @@ internal class ShotCamera<T : Any>(
     }
 
     suspend fun take(): Shot {
+        val asking = screen
         val shot = inTurn { device.take(checkNotNull(held) { "Camera not open" }) }
-        if (isOpen) return shot
+        if (isOpen && asking == screen) return shot
         device.discard(shot)
         error("Closed meanwhile")
     }
 
-    suspend fun startRecording(sound: Boolean, maxBytes: Long) = inTurn {
-        check(isOpen && visible)
-        check(recording == null) { "Recording already" }
-        val done = CompletableDeferred<Unit>()
-        recorded = done
-        recording = try {
-            device.record(checkNotNull(held) { "Camera not open" }, sound, maxBytes) { shot, ending -> onEnded(done, shot, ending) }
-        } catch (e: Exception) {
-            done.complete(Unit)
-            throw e
+    suspend fun startRecording(sound: Boolean, maxBytes: Long) {
+        val asking = screen
+        inTurn {
+            check(isOpen && visible && asking == screen)
+            check(recording == null) { "Recording already" }
+            val done = CompletableDeferred<Unit>()
+            recorded = done
+            recording = try {
+                device.record(checkNotNull(held) { "Camera not open" }, sound, maxBytes) { shot, ending -> onEnded(done, shot, ending) }
+            } catch (e: Exception) {
+                done.complete(Unit)
+                throw e
+            }
         }
     }
 
@@ -163,7 +175,7 @@ internal class ShotCamera<T : Any>(
         done.complete(Unit)
         // A box that changed while it ran could not be followed.
         if (stale) scope.async { settle() }
-        if (isOpen) listener.onRecorded(shot, ending) else shot?.let(device::discard)
+        if (isOpen && heldFor == screen) listener.onRecorded(shot, ending) else shot?.let(device::discard)
     }
 
     // In its own scope: a caller that gives up must not leave a step half done.
@@ -177,7 +189,7 @@ internal class ShotCamera<T : Any>(
             camera == null && wanted && failed == null -> if (lent) openHeld() else borrow()
             camera == null && !isOpen && lent -> giveBack()
             camera == null -> return false
-            !wanted -> release(camera)
+            !wanted || heldFor != screen -> release(camera)
             side != front || (stale && recording == null) -> turn(camera)
             else -> return false
         }
@@ -201,11 +213,12 @@ internal class ShotCamera<T : Any>(
     private suspend fun openHeld() {
         val wish = front
         stale = false
+        heldFor = screen
         try {
             held = device.open(wish)
             side = wish
-            // Not for a screen that is closing.
-            if (isOpen) listener.onReady(device.lens(checkNotNull(held)))
+            // Not for a screen that is closing, nor for the one after it.
+            if (isOpen && heldFor == screen) listener.onReady(device.lens(checkNotNull(held)))
         } catch (e: Exception) {
             fail(e)
         }
@@ -217,11 +230,11 @@ internal class ShotCamera<T : Any>(
         try {
             device.turn(camera, wish)
             side = wish
-            if (isOpen) listener.onReady(device.lens(camera))
+            if (isOpen && heldFor == screen) listener.onReady(device.lens(camera))
         } catch (e: Exception) {
             // How far it got is not known. The next try starts from nothing, the way it last worked.
             release(camera)
-            front = side
+            if (heldFor == screen) front = side
             fail(e)
         }
     }
@@ -235,6 +248,8 @@ internal class ShotCamera<T : Any>(
     }
 
     private fun fail(e: Exception) {
+        // The next screen has not tried yet.
+        if (heldFor != screen) return
         failed = e
         if (isOpen) listener.onFailed()
     }
