@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { listGroupDMs, type GroupDMEntry, type JoinedGroup } from "../api/groupDM";
 import type { GroupTarget } from "../api/groupChat";
 import { useMobileStore } from "./mobileStore";
+import { endSends } from "./composerSendStore";
 import { useUIStore } from "./uiStore";
 
 export const groupTab = (g: GroupTarget) => "group:" + g.membership_id;
@@ -43,14 +44,16 @@ function reconcile(entries: GroupDMEntry[]) {
       else if (group.name !== tab.label) ui.updateTabLabel(tab.channelId, group.name);
     }
   }
-  const mobile = useMobileStore.getState();
-  for (const key of Object.keys(mobile.drafts)) {
+  function isOver(key: string) {
     let draftKey: unknown;
-    try { draftKey = JSON.parse(key); } catch { continue; }
-    if (!Array.isArray(draftKey)) continue;
+    try { draftKey = JSON.parse(key); } catch { return false; }
+    if (!Array.isArray(draftKey)) return false;
     const [, mode, id] = draftKey;
-    if (mode === "group" && !active.has(id)) mobile.updateDraft(key, (draft) => ({ ...draft, text: "", reply: null }));
+    return mode === "group" && !active.has(id);
   }
+  const mobile = useMobileStore.getState();
+  for (const key of Object.keys(mobile.drafts).filter(isOver)) mobile.updateDraft(key, (draft) => ({ ...draft, text: "", reply: null }));
+  endSends(isOver);
 }
 
 export const useGroupDMStore = create<GroupDMState>((set, get) => {

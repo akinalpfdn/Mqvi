@@ -49,9 +49,9 @@ export function useComposerFiles(conversation: string, closePicker: () => void) 
   const attachmentLimit = isEncrypted ? MAX_E2EE_FILE_SIZE : MAX_FILE_SIZE;
   const limit = useMemo(() => ({ maxBytes: attachmentLimit, isEncrypted }), [attachmentLimit, isEncrypted]);
 
-  /** The files of `incoming` that the message still takes, beside `held` more. The editor's may be larger. Says what it refused. */
-  const admit = useCallback(
-    <T extends Media>(incoming: T[], held = 0, isForEditor = false): T[] => {
+  /** The files of `incoming` that a message with this much room takes. The editor's may be larger. Says what it refused. */
+  const fit = useCallback(
+    <T extends Media>(incoming: T[], left: number, isForEditor = false): T[] => {
       const limitOf = (one: T) => (one instanceof File ? pickLimit(one.type, limit, isForEditor) : null);
       const isTooLarge = (one: T) => one.size > (limitOf(one)?.maxBytes ?? Infinity);
       const accepted = incoming.filter((one) => !isTooLarge(one));
@@ -59,9 +59,7 @@ export function useComposerFiles(conversation: string, closePicker: () => void) 
       for (const { files, rejection } of tooLargeNotices(tooLarge)) notifyRejected(files, rejection);
       if (accepted.length === 0) return [];
 
-      // Native callbacks and paste can finish in one frame. Apply the limit to
-      // the latest selection without firing notifications inside a React updater.
-      const room = Math.max(0, MAX_ATTACHMENTS_PER_MESSAGE - current.current.length - held);
+      const room = Math.max(0, left);
       if (accepted.length > room) {
         notifyRejected(accepted.slice(room), { reason: "count", max: MAX_ATTACHMENTS_PER_MESSAGE });
       }
@@ -70,12 +68,23 @@ export function useComposerFiles(conversation: string, closePicker: () => void) 
     [limit, notifyRejected]
   );
 
+  // Native callbacks and paste can finish in one frame. Apply the limit to the latest selection without firing notifications
+  // inside a React updater.
+  /** Those that go beside what is here and `held` more. */
+  const admit = useCallback(
+    <T extends Media>(incoming: T[], held = 0, isForEditor = false) =>
+      fit(incoming, MAX_ATTACHMENTS_PER_MESSAGE - current.current.length - held, isForEditor),
+    [fit]
+  );
+
   // Every way a file enters the composer — drop zone, paste, picker, camera — funnels through here,
   // so the limit and the rejection notice cannot diverge between entry points.
   /** Returns everything the composer holds after it. */
   const acceptFiles = useCallback(
     (incoming: File[] | FileList): File[] => {
-      const admitted = admit(Array.from(incoming));
+      const all = Array.from(incoming);
+      const admitted = admit(all);
+      for (const file of all) if (!admitted.includes(file)) releaseNativeFile(file);
       if (admitted.length) replace([...current.current, ...admitted]);
       return current.current;
     },
@@ -160,9 +169,17 @@ export function useComposerFiles(conversation: string, closePicker: () => void) 
     replace(current.current.filter((_, i) => i !== index));
   }
 
-  /** What was added meanwhile stays. */
-  function clearSentFiles(sent: File[]) {
+  // What the user leaves behind here is not sent any more.
+  useEffect(() => () => current.current.forEach(releaseNativeFile), []);
+
+  /** They belong to a send from now on. */
+  function handOver(sent: File[]) {
     replace(current.current.filter((file) => !sent.includes(file)));
+  }
+
+  /** Of a send that did not go: more than a message takes rather than fewer than there were. */
+  function takeBack(returned: File[]) {
+    replace([...returned, ...current.current]);
   }
 
   /** What the photo editor works on, null while it is closed. */
@@ -173,5 +190,5 @@ export function useComposerFiles(conversation: string, closePicker: () => void) 
     admit: (media: Media[], held: number) => admit(media, held, true),
   };
 
-  return { files, clearSentFiles, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove };
+  return { files, fit, handOver, takeBack, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove };
 }

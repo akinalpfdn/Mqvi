@@ -12,27 +12,17 @@ beforeEach(() => {
   mocks.nativePathOf.mockReturnValueOnce("file:///v.mov");
 });
 
-it("should keep a video's picture for a second try, when the phone's file is gone", async () => {
+it("should leave the phone's file to whoever sends it", async () => {
   mocks.createAttachmentPreview.mockResolvedValue(null);
   mocks.extractPoster.mockResolvedValue({ data: btoa("p"), width: 1, height: 2 });
   const file = video();
-  const first = await buildAttachmentPreview(file);
-  expect(first).toMatchObject({ width: 1, height: 2 });
-  expect(mocks.releaseNativeFile).toHaveBeenCalledWith(file);
-  expect(await buildAttachmentPreview(file)).toBe(first);
+  expect(await buildAttachmentPreview(file)).toMatchObject({ width: 1, height: 2 });
+  expect(mocks.releaseNativeFile).not.toHaveBeenCalled();
 });
 
-it("should let the phone's file go when the page made the picture itself", async () => {
-  mocks.createAttachmentPreview.mockResolvedValue({ blob: new Blob(), width: 1, height: 1 });
-  const file = video();
-  await buildAttachmentPreview(file);
-  expect(mocks.releaseNativeFile).toHaveBeenCalledWith(file);
-});
-
-it("should keep the phone's file while there is no picture yet", async () => {
+it("should send without a picture when neither can make one", async () => {
   mocks.createAttachmentPreview.mockResolvedValue(null);
   mocks.extractPoster.mockRejectedValue(new Error("busy"));
   vi.spyOn(console, "warn").mockImplementation(() => {});
   expect(await buildAttachmentPreview(video())).toBeNull();
-  expect(mocks.releaseNativeFile).not.toHaveBeenCalled();
 });

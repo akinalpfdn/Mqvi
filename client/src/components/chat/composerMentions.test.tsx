@@ -90,12 +90,27 @@ it("should keep the mentions of what was typed while the message was being sent"
   const field = open("channel");
   type(field, "first");
   await submit(field);
-  type(field, "first @candan");
+  type(field, "@candan");
   pick("@candan");
   await act(async () => { done(true); });
   expect(field.value).toBe("@candan ");
   await submit(field);
   expect(sent()).toEqual(["first", "<@c2>"]);
+});
+
+it("should keep everyone mentioned when a message that failed comes back before what was written since", async () => {
+  let done!: (ok: boolean) => void;
+  sendMessage.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+  const field = open("channel");
+  type(field, "@can");
+  pick("@can");
+  await submit(field);
+  type(field, "@candan");
+  pick("@candan");
+  await act(async () => { done(false); });
+  expect(field.value).toBe("@can \n@candan ");
+  await submit(field);
+  expect(sent().at(-1)).toBe("<@c1> \n<@c2>");
 });
 
 it("should not offer a deleted account to a command", () => {

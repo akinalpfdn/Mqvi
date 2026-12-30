@@ -749,7 +749,7 @@ describe("phone conversation", () => {
     expect(useMobileStore.getState().drafts).toEqual({});
   });
 
-  it("keeps failed drafts and only clears the sent prefix and original reply on late success", async () => {
+  it("gives a failed draft back, and leaves what is written and chosen while one goes out", async () => {
     let finish: (success: boolean) => void;
     const send = vi.fn().mockResolvedValueOnce(false)
       .mockImplementationOnce(() => new Promise<boolean>((resolve) => { finish = resolve; }));
@@ -761,7 +761,8 @@ describe("phone conversation", () => {
     expect(field).toHaveValue("sent");
     expect(screen.getByText("parent A")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Send"));
-    fireEvent.change(field, { target: { value: "sent next" } });
+    expect(field).toHaveValue("");
+    fireEvent.change(field, { target: { value: "next" } });
     fireEvent.click(screen.getByText("Reply B"));
     await act(async () => finish(true));
     expect(field).toHaveValue("next");

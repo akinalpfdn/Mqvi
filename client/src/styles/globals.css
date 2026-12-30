@@ -1302,7 +1302,8 @@ body.blur-enabled :is(.emoji-picker-anchored,.emoji-picker-sheet,.ch-tree-rename
 /* File preview */
 .file-preview { display:flex;flex-wrap:wrap;gap:8px;padding:0 10px 6px; }
 .file-preview-item { position:relative;width:80px;height:80px;border-radius:8px;overflow:hidden;background:var(--bg-3);border:1px solid var(--b1); }
-.file-preview-item img { width:100%;height:100%;object-fit:cover; }
+.file-preview-item img { width:100%;height:100%;object-fit:cover;transition:opacity 0.2s ease; }
+.file-preview-item[data-state] img, .file-preview-item[data-state] .file-preview-name { opacity:0.55; }
 .file-preview-name { position:absolute;bottom:0;left:0;right:0;padding:2px 4px;background:rgba(0,0,0,0.7);font-size:13px;color:var(--on-media);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .file-preview-remove { position:absolute;top:-4px;right:-4px;width:18px;height:18px;border-radius:999px;background:var(--bg-5);border:1.5px solid var(--bg-1);color:var(--t1);font-size:13px;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:1; }
 .file-preview-remove:hover { background:var(--red);color:#fff; }

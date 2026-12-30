@@ -1,7 +1,7 @@
 /** MessageInput — Message compose area. Works in both channel and DM via ChatContext. */
 
-import { useState, useRef, useCallback, useEffect, useLayoutEffect } from "react";
-import { createPortal } from "react-dom";
+import { useState, useRef, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { useComposerFiles } from "./useComposerFiles";
 import { useComposerCommands } from "./useComposerCommands";
 import { useTranslation } from "react-i18next";
@@ -9,18 +9,17 @@ import { useChatContext } from "../../hooks/useChatContext";
 import { useStickerStore } from "../../stores/stickerStore";
 import { useToastStore } from "../../stores/toastStore";
 import type { Sticker } from "../../types";
-import { discardSession, usePhotoSessionStore } from "../../stores/photoSessionStore";
+import { onReturned, useComposerSendStore, type ComposerSend, type Returned } from "../../stores/composerSendStore";
+import { usePhotoSessionStore } from "../../stores/photoSessionStore";
 import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useRolesForServer } from "../../stores/roleStore";
 import { useIsTouch } from "../../hooks/useMediaQuery";
-import { useUploadProgress } from "../../hooks/useUploadProgress";
 import {
-  editMentions, isUndo, mentionsToTokens, moveMentions, type MentionText, type TextEdit,
+  editMentions, isUndo, joinWritten, mentionsToTokens, NOTHING_WRITTEN, type MentionText, type TextEdit,
 } from "../../utils/mentions";
-import { textLeftAfterSend } from "../../utils/composerText";
-import { MAX_MESSAGE_LENGTH } from "../../utils/constants";
+import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_LENGTH } from "../../utils/constants";
 import {
   executeChatCommand,
   getCommandQuery,
@@ -37,7 +36,7 @@ import StickerPicker from "../stickers/StickerPicker";
 import StickersModal from "../stickers/StickersModal";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
 import UploadProgress from "../shared/UploadProgress";
-import PhotoEditor, { type Finished } from "../photo/PhotoEditor";
+import PhotoEditor, { type Unfinished } from "../photo/PhotoEditor";
 import FilePreview from "./FilePreview";
 import MentionAutocomplete from "./MentionAutocomplete";
 import CommandAutocomplete from "./CommandAutocomplete";
@@ -67,23 +66,7 @@ function CameraIcon({ size = 22 }: { size?: number }) {
   );
 }
 
-const NOTHING_WRITTEN: MentionText = { text: "", mentions: [] };
-
-type Sent = {
-  /** It went out by itself, whatever text and files the composer holds. */
-  alone?: boolean;
-  files?: File[];
-  reply?: string;
-  /** Of a send that waited: what the composer held when its turn came. */
-  text?: string;
-  draftIdentity?: symbol;
-};
-
-function leftAfterSend({ text, mentions }: MentionText, sent: string): MentionText {
-  const left = textLeftAfterSend(text, sent);
-  // Only the front was taken off, as an edit with the cursor there.
-  return { text: left, mentions: moveMentions(mentions, text, left, 0) };
-}
+const NO_SENDS: ComposerSend[] = [];
 
 function MessageInput(props: MessageInputProps) {
   const { mode, channelId } = useChatContext();
@@ -140,19 +123,14 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
     write(edited);
     return edited;
   }
-  const [isSending, setIsSending] = useState(false);
-  const sending = useRef(false);
-  const running = useRef<Promise<unknown>>(Promise.resolve());
-  /** What is being sent and may not be sent again with the next message. */
-  const inFlight = useRef<{ files: File[]; reply?: string } | null>(null);
-  const queue = useRef<Promise<void>>(Promise.resolve());
+  /** On their way or waiting, whoever sent them: this field can have been closed in between. */
+  const sends = useComposerSendStore((s) => s.sends[identity]) ?? NO_SENDS;
+  const uploadProgress = useComposerSendStore((s) => s.progress[identity]);
   const isGone = useRef(false);
   useEffect(() => {
     isGone.current = false;
     return () => { isGone.current = true; };
   }, []);
-  const { progress: uploadProgress, begin: beginUpload, end: endUpload, cancel: cancelUpload } =
-    useUploadProgress();
 
   // Manual resize: null = auto-grow to content (default), a number = user-dragged fixed height.
   const [manualHeight, setManualHeight] = useState<number | null>(null);
@@ -165,22 +143,23 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
   const [showStickerPicker, setShowStickerPicker] = useState(false);
   /** What the stickers' window opens on; null while it is closed. */
   const [stickerPlace, setStickerPlace] = useState<string | null>(null);
-  const closeStickers = useCallback(() => setStickerPlace(null), []);
+  const closeStickers = useCallback(() => setStickerPlace(null), [setStickerPlace]);
 
   const [commandQuery, setCommandQuery] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const readWritten = () => ({ text: content, mentions, before: undoRef.current });
   const mention = useMentionTyping(textareaRef, readWritten, write);
-  const dock = usePhonePicker(textareaRef, phoneComposer && canSend ? channelId : null);
-  const panel = dock.picker?.panel;
+  const { slot, sheet, snap, picker, closing, open: openPanel, close: closePanel, back: closePanelBack, returnToKeyboard, toggleSearch } =
+    usePhonePicker(textareaRef, phoneComposer && canSend ? channelId : null);
+  const panel = picker?.panel;
   const expressionsOpen = panel === "emoji" || panel === "gif" || panel === "sticker";
-  const showKeyboard = expressionsOpen && !dock.closing && dock.picker?.mode !== "return";
-  const attachmentsOpen = panel === "attachments" && !dock.closing && dock.picker?.mode !== "return";
-  const pickerProps = dock.picker && {
+  const showKeyboard = expressionsOpen && !closing && picker?.mode !== "return";
+  const attachmentsOpen = panel === "attachments" && !closing && picker?.mode !== "return";
+  const pickerProps = picker && {
     "data-panel": panel,
-    "data-enter": dock.picker.animate || undefined,
-    "data-mode": dock.picker.mode,
-    style: dock.picker.height ? { "--picker-height": `${dock.picker.height}px` } as React.CSSProperties : undefined,
+    "data-enter": picker.animate || undefined,
+    "data-mode": picker.mode,
+    style: picker.height ? { "--picker-height": `${picker.height}px` } as React.CSSProperties : undefined,
   };
   // Three inputs rather than one whose accept is rewritten before each click: accept is what
   // decides which picker the OS opens, and mutating it imperatively races the click on Android.
@@ -189,8 +168,8 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const [showAttachSheet, setShowAttachSheet] = useState(false);
 
-  const { files, clearSentFiles, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove } =
-    useComposerFiles(identity, () => { dock.close(); setShowAttachSheet(false); });
+  const { files, fit, handOver, takeBack, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove } =
+    useComposerFiles(identity, () => { closePanel(); setShowAttachSheet(false); });
 
   useEffect(() => {
     // On touch, auto-focusing on every channel/DM switch yanks the soft keyboard open unprompted.
@@ -228,30 +207,67 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
     ta.style.height = `${Math.min(ta.scrollHeight, AUTO_MAX_HEIGHT)}px`;
   }, [content, manualHeight]);
 
-  /** `alone`: it went out by itself, so only the reply it answered goes. */
-  function clearInput(sentContent = content, alone = false, sentFiles = files, draftIdentity = draft?.identity, reply = replyingTo?.id) {
+  // The outbox shows its own. These come first: they are older than what the field holds.
+  const onTheWay = useMemo(() => (sendsInBackground ? [] : sends.flatMap((send) => send.files.map((file) => ({ file, send })))), [sends, sendsInBackground]);
+  const shown = useMemo(() => [...onTheWay.map(({ file }) => file), ...files], [onTheWay, files]);
+  function removeShown(index: number) {
+    const sent = onTheWay[index];
+    if (sent) useComposerSendStore.getState().takeAway(identity, sent.send.id, sent.file);
+    else handleFileRemove(index - onTheWay.length);
+  }
+
+  /** What stands there now, also for work that began with an earlier drawing of this field. */
+  const readNow = (): MentionText => (draftId ? useMobileStore.getState().drafts[draftId] ?? NOTHING_WRITTEN : localNow.current);
+
+  /** `alone`: a sticker or a GIF, which leaves the text there. */
+  function emptyField(alone = false) {
     if (draftId) {
-      if (useAuthStore.getState().user?.id !== owner) return;
-      useMobileStore.getState().updateDraft(draftId, (current) => {
-        if (current.identity !== draftIdentity) return current;
-        const left = alone ? current : leftAfterSend(current, sentContent);
-        return { ...current, ...left, reply: current.reply?.id === reply ? null : current.reply };
-      });
-      if (alone) return;
+      useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, ...(alone ? {} : NOTHING_WRITTEN), reply: null }));
     } else {
-      setReplyingTo(null);
-      if (alone) return;
-      putLocal(leftAfterSend(localNow.current, sentContent));
+      // The next conversation has a reply of its own.
+      if (!isGone.current) setReplyingTo(null);
+      if (!alone) putLocal(NOTHING_WRITTEN);
     }
+    if (alone) return;
     undoRef.current = undefined;
-    clearSentFiles(sentFiles);
     setCommandQuery(null);
+  }
+
+  /** Before what was written since. */
+  function refill({ written, files: returned, reply }: Returned) {
+    if (written.text) write(joinWritten(written, readNow()));
+    if (reply && draftId) useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, reply: d.reply ?? reply }));
+    else if (reply && !replyingTo) setReplyingTo(reply);
+    if (returned.length) takeBack(returned);
+  }
+  const takeReturned = useEffectEvent(refill);
+  useEffect(() => onReturned(identity, (back) => takeReturned(back)), [identity]);
+
+  function focusField() {
+    if (!panel) requestAnimationFrame(() => textareaRef.current?.focus());
+  }
+
+  /** From here on it belongs to a send, and the field is free for the next message. */
+  function begin(send: Pick<ComposerSend, "written" | "files" | "go">, alone = false) {
+    let id = -1;
+    // First as the field still stands: a channel's bubble flies up from there.
+    flushSync(() => {
+      id = useComposerSendStore.getState().add(identity, { ...send, reply: replyingTo, hasDraft: !!draftId, toOutbox: sendsInBackground });
+    });
+    emptyField(alone);
+    handOver(send.files);
+    return id;
+  }
+
+  /** What it says and answers is fixed now; the files are those that are left when it goes. */
+  function sendingOf(text: string): NonNullable<ComposerSend["go"]> {
+    const reply = replyingTo?.id;
+    return (left, upload) => sendMessage(text, left, reply, upload);
   }
 
   async function handleSend() {
     if (!channelId) return;
     if (!content.trim() && files.length === 0) return;
-    if (isSending) return;
 
     const commandResult = files.length === 0 ? executeChatCommand(content) : null;
     if (commandResult && !commandResult.ok) {
@@ -260,11 +276,10 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
     }
 
     if (commandResult?.ok && !("content" in commandResult)) {
-      const success = await executeCommandAction(commandResult);
-      if (success) {
-        clearInput();
-        if (!panel && commandResult.action !== "search") requestAnimationFrame(() => textareaRef.current?.focus());
-      }
+      const held = { written: readWritten(), files: [], reply: replyingTo };
+      emptyField();
+      if (!await executeCommandAction(commandResult)) refill(held);
+      else if (commandResult.action !== "search") focusField();
       return;
     }
 
@@ -273,77 +288,46 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
         ? commandResult.content
         : mentionsToTokens(content, mentions).trim();
 
-    await submit(messageContent, files);
-  }
-
-  async function submit(text: string, attachments: File[], from: Partial<Sent> = {}): Promise<boolean> {
-    // Before the upload bar is touched: it belongs to the send that is running.
-    if (sending.current) return false;
-    const upload = attachments.length && !sendsInBackground ? beginUpload() : undefined;
-    const reply = "reply" in from ? from.reply : replyingTo?.id;
-    return runSend(() => sendMessage(text, attachments, reply, upload), { ...from, files: attachments, reply }).finally(() => endUpload(upload));
-  }
-
-  /** One after another, and after what is still being sent: a group sends one thing at a time, and nothing may be lost. */
-  function inOrder(send: () => Promise<unknown>) {
-    queue.current = queue.current.then(async () => {
-      while (sending.current) await running.current;
-      await send();
-    }).catch((err) => console.error("[MessageInput] a send failed:", err));
+    // More can stand here only when some came back from a send that failed: those wait for the next press.
+    begin({ written: readWritten(), files: files.slice(0, MAX_ATTACHMENTS_PER_MESSAGE), go: sendingOf(messageContent) });
+    focusField();
   }
 
   /**
-   * From the photo editor. The composer holds them while they are sent, so what fails to go is still there. What the message
-   * does not take, or came to the editor meanwhile, stays there.
+   * From the photo editor, together with what the field holds. What the message does not take, or came to the editor
+   * meanwhile, stays there.
    */
-  function sendPhotos(finished: Finished[]) {
-    const isOwner = () => useAuthStore.getState().user?.id === owner;
-    if (!isOwner()) return;
-    const before = inFlight.current;
-    const attachments = acceptFiles(finished.map(({ file }) => file)).filter((file) => !before?.files.includes(file));
-    const going = finished.filter(({ file }) => attachments.includes(file)).map(({ id }) => id);
-    const { change, take, putBack } = usePhotoSessionStore.getState();
-    // Refused, and said so: nothing to send, and they stay in the editor.
-    if (!going.length) return change(identity, () => ({ part: null, stopper: null }));
-    const session = take(identity, going);
-    const reply = before?.reply === replyingTo?.id ? undefined : replyingTo?.id;
-    inOrder(async () => {
-      if (!isOwner()) return session && discardSession(session);
-      // By now the text of what went before is gone from it.
-      const kept = draftId ? useMobileStore.getState().drafts[draftId] : undefined;
-      const { text, mentions: named } = draftId ? kept ?? NOTHING_WRITTEN : localNow.current;
-      let isSent = false;
-      try {
-        isSent = await submit(mentionsToTokens(text, named).trim(), attachments, { text, draftIdentity: kept?.identity, reply });
-      } finally {
-        // The composer that held the files is gone: back to where they came from, with every step.
-        if (session && !isSent && isGone.current && isOwner()) putBack(identity, session);
-        else if (session) discardSession(session);
-      }
-    });
+  function beginPhotos(): Unfinished {
+    const written = readNow();
+    const held = files;
+    const go = sendingOf(mentionsToTokens(written.text, written.mentions).trim());
+    const id = begin({ written, files: held });
+    const store = useComposerSendStore.getState;
+    const giveBack = () => store().cancel(identity, id);
+    return {
+      giveBack,
+      send: (finished) => {
+        const { change, take } = usePhotoSessionStore.getState();
+        const isWanted = store().sends[identity]?.some((send) => send.id === id);
+        const taken = isWanted ? fit(finished.map(({ file }) => file), MAX_ATTACHMENTS_PER_MESSAGE - held.length) : [];
+        const going = finished.filter(({ file }) => taken.includes(file));
+        // Refused, and said so, or the conversation is over: they stay in the editor.
+        if (!going.length) {
+          change(identity, () => ({ part: null, stopper: null }));
+          return giveBack();
+        }
+        const session = take(identity, going.map((one) => one.id));
+        const photos = session && { session, idOf: new Map(going.map((one) => [one.file, one.id])) };
+        store().ready(identity, id, { files: [...held, ...taken], photos, go });
+        focusField();
+      },
+    };
   }
 
-  /** A GIF or a sticker: a message of its own, whatever text and files the composer holds. */
-  const submitAlone = (send: () => Promise<boolean>) => runSend(send, { alone: true, reply: replyingTo?.id });
-
-  async function runSend(send: () => Promise<boolean>, sent: Sent): Promise<boolean> {
-    if (sending.current) return false;
-    sending.current = true;
-    inFlight.current = { files: sent.files ?? [], reply: sent.reply };
-    let isSent = false;
-    setIsSending(true);
-    try {
-      const attempt = send();
-      running.current = attempt.catch(() => false);
-      isSent = await attempt;
-      if (isSent) clearInput(sent.text ?? content, sent.alone, sent.files, "draftIdentity" in sent ? sent.draftIdentity : draft?.identity, sent.reply);
-    } finally {
-      sending.current = false;
-      inFlight.current = null;
-      setIsSending(false);
-    }
-    if (!panel) requestAnimationFrame(() => textareaRef.current?.focus());
-    return isSent;
+  /** A GIF or a sticker: a message of its own, whatever text and files the field holds. */
+  function sendAlone(go: ComposerSend["go"]) {
+    begin({ written: NOTHING_WRITTEN, files: [], go }, true);
+    focusField();
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -443,16 +427,17 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
     });
   }
 
-  async function handleGifSelect(url: string) {
-    if (!channelId || isSending) return;
+  function handleGifSelect(url: string) {
+    if (!channelId) return;
     setShowGifPicker(false);
-    await submitAlone(() => sendMessage(url, [], replyingTo?.id));
+    const reply = replyingTo?.id;
+    sendAlone(() => sendMessage(url, [], reply));
   }
 
   function handleStickerSelect(sticker: Sticker) {
     if (!sendSticker) return;
     const reply = replyingTo?.id;
-    inOrder(() => submitAlone(() => sendSticker(sticker, reply)));
+    sendAlone(() => sendSticker(sticker, reply));
   }
 
   useKeyboardPictures(textareaRef, { onSticker: hasStickers ? handleStickerSelect : undefined, onFile: (file) => acceptFiles([file]) });
@@ -536,13 +521,14 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
         />
       )}
 
-      <FilePreview files={files} onRemove={handleFileRemove} />
+      <FilePreview files={shown} onRemove={removeShown}
+        stateOf={(index) => onTheWay[index] && (onTheWay[index].send.stopper ? "going" : "waiting")} />
 
       {uploadProgress && (
         <UploadProgress
           loaded={uploadProgress.loaded}
           total={uploadProgress.total}
-          onCancel={cancelUpload}
+          onCancel={() => useComposerSendStore.getState().stop(identity)}
         />
       )}
 
@@ -568,8 +554,8 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
           aria-expanded={phoneComposer ? attachmentsOpen : undefined}
           onClick={() => {
             if (phoneComposer) {
-              if (attachmentsOpen) dock.back();
-              else dock.open("attachments");
+              if (attachmentsOpen) closePanelBack();
+              else openPanel("attachments");
             } else if (isTouch) setShowAttachSheet(true);
             else fileInputRef.current?.click();
           }}
@@ -618,7 +604,7 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
 
         <textarea
           ref={textareaRef}
-          onFocus={panel ? dock.returnToKeyboard : undefined}
+          onFocus={panel ? returnToKeyboard : undefined}
           data-tour={mode === "channel" ? "composer" : undefined}
           value={content}
           onChange={handleChange}
@@ -637,7 +623,7 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
             onClick={() => {
               if (phoneComposer) {
                 if (showKeyboard) textareaRef.current?.focus({ preventScroll: true });
-                else dock.open("emoji");
+                else openPanel("emoji");
                 return;
               }
               setShowGifPicker(false);
@@ -736,10 +722,11 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
           <PhotoEditor sessionKey={identity} maxFiles={photoEditor.maxFiles} maxBytes={photoEditor.maxBytes} hasStickers={hasStickers}
             recipient={mode === "channel" ? `#${channelName}` : channelName}
             caption={{
-              text: content, read: readWritten, write, edit: (change) => { sendTyping(); return edit(change); },
+              // Taken already while the files are made, and still to be seen.
+              text: sends.find((send) => !send.go)?.written.text ?? content, read: readWritten, write, edit: (change) => { sendTyping(); return edit(change); },
               mentions: mode === "dm" ? undefined : { serverId, participants },
             }}
-            onCamera={photoEditor.openCamera} onAdmit={photoEditor.admit} onSend={sendPhotos} />
+            onCamera={photoEditor.openCamera} onAdmit={photoEditor.admit} onSend={beginPhotos} />
         )}
         {stickerPlace && <StickersModal place={stickerPlace} onClose={closeStickers} />}
 
@@ -751,7 +738,6 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
               className="input-action-btn input-send-btn"
               title={t("sendMessage")}
               aria-label={t("sendMessage")}
-              disabled={isSending}
               // Keep focus on the textarea so the soft keyboard stays up on send. pointerdown covers
               // touch (mousedown doesn't fire before focus moves on Android), preventing the blur.
               onPointerDown={(e) => e.preventDefault()}
@@ -764,7 +750,6 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
             </button>
           ) : (
             <VoiceRecordButton
-              disabled={isSending}
               phone={phoneComposer}
               onRecorded={(file) => acceptFiles([file])}
             />
@@ -792,11 +777,11 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
         </span>
       )}
       {pickerProps && <>
-        <div ref={dock.slot} className="phone-picker-slot" {...pickerProps} data-snap={dock.snap || undefined} aria-hidden="true" />
+        <div ref={slot} className="phone-picker-slot" {...pickerProps} data-snap={snap || undefined} aria-hidden="true" />
         {createPortal(
           <div
-            ref={dock.sheet}
-            inert={dock.closing}
+            ref={sheet}
+            inert={closing}
             className="phone-picker-drawer"
             {...pickerProps}
           >
@@ -807,13 +792,13 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
                 <PhoneExpressionPicker
                   tab={panel}
                   searching={pickerProps["data-mode"] === "search"}
-                  onTab={dock.open}
-                  onSearch={dock.toggleSearch}
+                  onTab={openPanel}
+                  onSearch={toggleSearch}
                   onEmoji={handleEmojiSelect}
                   onGif={handleGifSelect}
                   onSticker={hasStickers ? handleStickerSelect : undefined}
-                  onManageStickers={(place) => { dock.close(); setStickerPlace(place); }}
-                  onClose={dock.close}
+                  onManageStickers={(place) => { closePanel(); setStickerPlace(place); }}
+                  onClose={closePanel}
                 />
               )}
             </div>

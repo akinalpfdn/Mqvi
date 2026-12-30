@@ -17,7 +17,7 @@ vi.mock("@capacitor/core", async (load) => {
       : name === "ShotCamera" ? { discard: phone.discard } : real.registerPlugin(name)),
   };
 });
-const picker = vi.hoisted(() => ({ supportsNativePicker: vi.fn<(kind?: string) => boolean>(), pickNative: vi.fn() }));
+const picker = vi.hoisted(() => ({ supportsNativePicker: vi.fn<(kind?: string) => boolean>(), pickNative: vi.fn(), releaseNativeFile: vi.fn() }));
 vi.mock("../../utils/nativePicker", async (load) => ({ ...await load<typeof import("../../utils/nativePicker")>(), ...picker }));
 const stamps = vi.hoisted(() => ({ emojiStamp: vi.fn(), stickerStamp: vi.fn() }));
 vi.mock("../../utils/photoStamps", () => stamps);
@@ -34,6 +34,7 @@ import { useConfirmStore } from "../../stores/confirmStore";
 import { useMemberStore } from "../../stores/memberStore";
 import { useMobileStore } from "../../stores/mobileStore";
 import { useRoleStore } from "../../stores/roleStore";
+import { resetComposerSends } from "../../stores/composerSendStore";
 import { resetPhotoSessions, usePhotoSessionStore } from "../../stores/photoSessionStore";
 import { useShotCameraStore, type ShotResult } from "../../stores/shotCameraStore";
 import { useStickerStore } from "../../stores/stickerStore";
@@ -130,6 +131,7 @@ beforeEach(async () => {
   useAuthStore.setState({ user: { id: "me", username: "me" } as User });
   useUIStore.setState({ singleConversation: false });
   useMobileStore.setState({ drafts: {} });
+  resetComposerSends();
   resetPhotoSessions();
   useMemberStore.setState({ membersByServer: { s: members } });
   useRoleStore.setState({ rolesByServer: { s: [] } });
@@ -845,6 +847,32 @@ describe("when the user goes to another conversation", () => {
     expect(editor()).toBeNull();
   });
 
+  it("should keep the caption that was written when Send was pressed, and give it back when that is stopped", async () => {
+    let make!: (file: File) => void, answer!: (ok: boolean) => void;
+    sendMessage.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const { go } = await shoot({ files: [photo("a.jpg")] });
+    fireEvent.change(caption(), { target: { value: "one" } });
+    await press("Send");
+    await go(other);
+    await go();
+    openCamera.mockResolvedValueOnce({ files: [photo("b.jpg")], system: false });
+    await press("Attach file");
+    await press("Camera");
+    fireEvent.change(caption(), { target: { value: "two" } });
+    files.finishPhoto.mockReturnValueOnce(new Promise((resolve) => { make = resolve; }));
+    await press("Send");
+    expect(caption().value).toBe("two");
+    await act(async () => answer(false));
+    await act(async () => make(photo("done-b.jpg")));
+    await settle();
+    expect(sendMessage.mock.calls.map(([text]) => text)).toEqual(["one", "two"]);
+    expect(caption().value).toBe("one");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    files.finishPhoto.mockRejectedValueOnce(new Error("broken"));
+    await press("Send");
+    expect(caption().value).toBe("one");
+  });
+
   it("should keep the photos when the send breaks off", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     let fail!: (why: Error) => void;
@@ -887,5 +915,132 @@ describe("while an earlier message is still on its way", () => {
     await settle();
     expect(sendMessage.mock.calls.map(([text]) => text)).toEqual(["first", ""]);
     expect(sentFiles()).toEqual([["scan.jpg"], ["done-a.jpg"]]);
+  });
+
+  const reply = (id: string) => ({ id, content: id, author: { id: "c1", username: "can", display_name: null } }) as unknown as ChatContextValue["replyingTo"];
+  const field = () => document.querySelector<HTMLTextAreaElement>(".input-box textarea")!;
+  const removable = () => [...document.querySelectorAll<HTMLButtonElement>(".file-preview-remove")];
+  const previews = () => document.querySelectorAll(".file-preview-item").length;
+
+  /** A group on a slow line: nothing is answered before the test says so. */
+  function slowly() {
+    const answers: ((ok: boolean) => void)[] = [];
+    sendMessage.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+    const group: Partial<ChatContextValue> = { mode: "group", channelId: "g", sendsInBackground: false };
+    const view = compose(group);
+    return {
+      answer: async (at: number, ok: boolean) => { await act(async () => answers[at](ok)); await settle(); },
+      show: async (over: Partial<ChatContextValue> = {}) => { view.rerender(conversation({ ...group, ...over })); await settle(); },
+      sendPhoto: async (name: string, text = "") => {
+        openCamera.mockResolvedValueOnce({ files: [photo(name)], system: false });
+        await press("Attach file");
+        await press("Camera");
+        if (text) fireEvent.change(caption(), { target: { value: text } });
+        await press("Send");
+      },
+    };
+  }
+  const sentTexts = () => sendMessage.mock.calls.map(([text]) => text);
+
+  it("should send each with its own files and caption, however many wait", async () => {
+    const { sendPhoto, answer } = slowly();
+    await sendPhoto("1.jpg", "one");
+    await sendPhoto("2.jpg", "two");
+    await sendPhoto("3.jpg", "three");
+    fireEvent.change(field(), { target: { value: "half a sen" } });
+    for (const at of [0, 1, 2]) await answer(at, true);
+    expect(sentFiles()).toEqual([["done-1.jpg"], ["done-2.jpg"], ["done-3.jpg"]]);
+    expect(sentTexts()).toEqual(["one", "two", "three"]);
+    expect(field().value).toBe("half a sen");
+    expect(previews()).toBe(0);
+  });
+
+  it("should answer only the message that was chosen when it was sent", async () => {
+    const { sendPhoto, answer, show } = slowly();
+    const setReplyingTo = vi.fn();
+    await show({ replyingTo: reply("m1"), setReplyingTo });
+    await sendPhoto("1.jpg");
+    useMobileStore.setState({ drafts: {} });
+    await show({ replyingTo: reply("m2") });
+    await sendPhoto("2.jpg");
+    await show({ replyingTo: null });
+    await sendPhoto("3.jpg");
+    for (const at of [0, 1, 2]) await answer(at, true);
+    expect(sendMessage.mock.calls.map(([, , to]) => to)).toEqual(["m1", "m2", undefined]);
+  });
+
+  it("should not send what is taken away while it waits, and give its caption back", async () => {
+    const { sendPhoto, answer } = slowly();
+    await sendPhoto("1.jpg");
+    await sendPhoto("2.jpg", "two");
+    await sendPhoto("3.jpg", "three");
+    // The one on its way is stopped by the bar instead.
+    expect([previews(), removable().length]).toEqual([3, 2]);
+    fireEvent.click(removable()[0]);
+    await settle();
+    expect(field().value).toBe("two");
+    await answer(0, true);
+    await answer(1, true);
+    expect(sentFiles()).toEqual([["done-1.jpg"], ["done-3.jpg"]]);
+    expect(sentTexts()).toEqual(["", "three"]);
+  });
+
+  it("should give back what did not go, before what was written since, and send the others", async () => {
+    const { sendPhoto, answer } = slowly();
+    await sendPhoto("1.jpg", "one");
+    await sendPhoto("2.jpg", "two");
+    fireEvent.change(field(), { target: { value: "later" } });
+    await answer(0, false);
+    expect(field().value).toBe("one\nlater");
+    expect(previews()).toBe(2);
+    await answer(1, true);
+    expect(sentFiles()).toEqual([["done-1.jpg"], ["done-2.jpg"]]);
+    expect([previews(), removable().length]).toEqual([1, 1]);
+  });
+
+  it("should go on in one line when the user leaves and comes back, and still let them take one away", async () => {
+    const { sendPhoto, answer, show } = slowly();
+    await sendPhoto("1.jpg");
+    await sendPhoto("2.jpg");
+    await show({ channelId: "other" });
+    expect(previews()).toBe(0);
+    await show();
+    expect([previews(), removable().length]).toEqual([2, 1]);
+    await sendPhoto("3.jpg");
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    fireEvent.click(removable()[0]);
+    await answer(0, false);
+    expect(editor()).toBeNull();
+    await answer(1, true);
+    expect(sentFiles()).toEqual([["done-1.jpg"], ["done-3.jpg"]]);
+    expect(previews()).toBe(1);
+  });
+
+  it("should take the phone's copies away of what is left behind in the field, but not of what still waits to go", async () => {
+    const { show, sendPhoto } = slowly();
+    picker.supportsNativePicker.mockReturnValue(true);
+    const pick = async (name: string) => {
+      picker.pickNative.mockResolvedValueOnce({ media: [photo(name)], skipped: [], oversized: [], surplus: [] });
+      await press("Attach file");
+      await press("Files");
+    };
+    await sendPhoto("1.jpg");
+    await pick("sent.mov");
+    await press("Send");
+    await pick("left.mov");
+    await show({ channelId: "other" });
+    expect(picker.releaseNativeFile.mock.calls.map(([one]) => one.name)).toEqual(["left.mov"]);
+  });
+
+  it("should send a text written meanwhile after them, with one press", async () => {
+    const { sendPhoto, answer } = slowly();
+    await sendPhoto("1.jpg");
+    fireEvent.change(field(), { target: { value: "next" } });
+    await press("Send");
+    expect(field().value).toBe("");
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    await answer(0, true);
+    expect(sentTexts()).toEqual(["", "next"]);
+    expect(sentFiles()).toEqual([["done-1.jpg"], []]);
   });
 });

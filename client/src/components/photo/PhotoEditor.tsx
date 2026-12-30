@@ -33,6 +33,8 @@ import "../camera/shot.css";
 import "./photo.css";
 
 export type Finished = { id: number; file: File };
+/** A message whose files are still being made. It has what was written already. */
+export type Unfinished = { send: (finished: Finished[]) => void; giveBack: () => void };
 
 type Props = {
   /** Of the session in photoSessionStore: it stays when this screen goes. */
@@ -48,8 +50,8 @@ type Props = {
   onCamera: (held: number, add: (media: Media[]) => void, openInput: () => void) => void;
   /** Which of the files the message still takes. */
   onAdmit: (media: Media[], held: number) => Media[];
-  /** Takes the finished files with the numbers of their pictures, also when the user is in another conversation by then. */
-  onSend: (finished: Finished[]) => void;
+  /** Begins the message. It takes the finished files with the numbers of their pictures, also when this screen is gone by then. */
+  onSend: () => Unfinished;
 };
 
 type PlacedKey = "id" | "x" | "y" | "scale" | "turn";
@@ -202,13 +204,15 @@ export default function PhotoEditor({ sessionKey, maxFiles, maxBytes, caption, h
     if (!frames) return;
     const stopper = new AbortController();
     change(sessionKey, () => ({ part: 0, stopper }));
+    const message = onSend();
     try {
       const finished = await finishItems(items, {
         maxBytes, frames, signal: stopper.signal, onPart: (next) => change(sessionKey, () => ({ part: next })),
       });
-      onSend(finished.map((file, i) => ({ id: items[i].id, file })));
+      message.send(finished.map((file, i) => ({ id: items[i].id, file })));
     } catch (err) {
       change(sessionKey, () => ({ part: null, stopper: null }));
+      message.giveBack();
       const says = err instanceof NotFinished ? err.says : "photoFailed";
       if (says) addToast("error", t(says));
     }
