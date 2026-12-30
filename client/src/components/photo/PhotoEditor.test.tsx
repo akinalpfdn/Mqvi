@@ -34,7 +34,7 @@ import { useConfirmStore } from "../../stores/confirmStore";
 import { useMemberStore } from "../../stores/memberStore";
 import { useMobileStore } from "../../stores/mobileStore";
 import { useRoleStore } from "../../stores/roleStore";
-import { resetPhotoSessions } from "../../stores/photoSessionStore";
+import { resetPhotoSessions, usePhotoSessionStore } from "../../stores/photoSessionStore";
 import { useShotCameraStore, type ShotResult } from "../../stores/shotCameraStore";
 import { useStickerStore } from "../../stores/stickerStore";
 import { useToastStore } from "../../stores/toastStore";
@@ -198,6 +198,19 @@ describe("sending", () => {
 });
 
 describe("leaving", () => {
+  it("should keep those in the editor that the message has no room for", async () => {
+    await shoot({ files: Array.from({ length: 10 }, (_, i) => photo(`${i}.jpg`)) });
+    // As when some come back from a send that failed.
+    act(() => usePhotoSessionStore.getState().add(Object.keys(usePhotoSessionStore.getState().sessions)[0], [photo("10.jpg"), photo("11.jpg")]));
+    await settle();
+    await press("Send");
+    expect(sentFiles()[0]).toHaveLength(10);
+    expect(toasts()).toHaveLength(1);
+    expect(editor()).toBeInTheDocument();
+    await press("Send");
+    expect(sentFiles()[1]).toEqual(["done-10.jpg", "done-11.jpg"]);
+  });
+
   it("should ask before photos are thrown away, by the cross and by Back", async () => {
     await shoot({ files: [photo("a.jpg")] });
     await act(async () => { handleBack(); });
@@ -501,6 +514,14 @@ describe("a video of the phone", () => {
     await press("Send");
     expect(sentFiles()).toEqual([["video-1.mp4"]]);
   });
+
+  it("should send one whose size the phone does not know", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    phone.probe.mockRejectedValue({ code: "failed" });
+    await shoot({ files: [{ ...film(), from: "gallery", size: 0 }] });
+    await press("Send");
+    expect(sentFiles()).toEqual([["video-1.mp4"]]);
+  });
 });
 
 describe("working on a photo", () => {
@@ -799,6 +820,42 @@ describe("when the user goes to another conversation", () => {
     expect(button("Redo")).toBeEnabled();
     files.finishPhoto.mockClear();
     expect((await sentEdits())["a.jpg"].strokes).toEqual([]);
+  });
+
+  it("should keep what came back while the next ones were made ready, and send those alone", async () => {
+    let answer!: (ok: boolean) => void, make!: (file: File) => void;
+    sendMessage.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const { go } = await shoot({ files: [photo("a.jpg")] });
+    await press("Send");
+    await go(other);
+    await go();
+    openCamera.mockResolvedValueOnce({ files: [photo("b.jpg")], system: false });
+    await press("Attach file");
+    await press("Camera");
+    files.finishPhoto.mockReturnValueOnce(new Promise((resolve) => { make = resolve; }));
+    await press("Send");
+    await act(async () => answer(false));
+    await settle();
+    await act(async () => make(photo("done-b.jpg")));
+    await settle();
+    expect(sentFiles()).toEqual([["done-a.jpg"], ["done-b.jpg"]]);
+    expect(editor()).toBeInTheDocument();
+    expect(Object.keys(await sentEdits())).toContain("a.jpg");
+    expect(sentFiles().at(-1)).toEqual(["done-a.jpg"]);
+    expect(editor()).toBeNull();
+  });
+
+  it("should keep the photos when the send breaks off", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let fail!: (why: Error) => void;
+    sendMessage.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    const { go } = await shoot({ files: [photo("a.jpg")] });
+    await press("Send");
+    await go(other);
+    await act(async () => fail(new Error("no key")));
+    await settle();
+    await go();
+    expect(editor()).toBeInTheDocument();
   });
 
   it("should forget everything at sign-out", async () => {

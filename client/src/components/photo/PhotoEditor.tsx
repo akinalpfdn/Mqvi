@@ -32,6 +32,8 @@ import { usePhotoItems } from "./usePhotoItems";
 import "../camera/shot.css";
 import "./photo.css";
 
+export type Finished = { id: number; file: File };
+
 type Props = {
   /** Of the session in photoSessionStore: it stays when this screen goes. */
   sessionKey: string;
@@ -46,8 +48,8 @@ type Props = {
   onCamera: (held: number, add: (media: Media[]) => void, openInput: () => void) => void;
   /** Which of the files the message still takes. */
   onAdmit: (media: Media[], held: number) => Media[];
-  /** Takes the finished files, also when the user is in another conversation by then. */
-  onSend: (files: File[]) => void;
+  /** Takes the finished files with the numbers of their pictures, also when the user is in another conversation by then. */
+  onSend: (finished: Finished[]) => void;
 };
 
 type PlacedKey = "id" | "x" | "y" | "scale" | "turn";
@@ -126,7 +128,9 @@ export default function PhotoEditor({ sessionKey, maxFiles, maxBytes, caption, h
     if (!film || isTooLong) return t("videoTooLong");
     const seconds = Math.round((clip.endMs - clip.startMs) / 1000);
     const { width, height } = plan ?? film.facts;
-    return [`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`, `${Math.min(width, height)}p`, formatBytes(plan?.bytes ?? film.media.size)].join(" · ");
+    // 0: the phone did not say.
+    const bytes = plan?.bytes ?? film.media.size;
+    return [`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`, `${Math.min(width, height)}p`, ...(bytes ? [formatBytes(bytes)] : [])].join(" · ");
   }
 
   /** Puts something in the middle of what is seen, upright there. */
@@ -202,7 +206,7 @@ export default function PhotoEditor({ sessionKey, maxFiles, maxBytes, caption, h
       const finished = await finishItems(items, {
         maxBytes, frames, signal: stopper.signal, onPart: (next) => change(sessionKey, () => ({ part: next })),
       });
-      onSend(finished);
+      onSend(finished.map((file, i) => ({ id: items[i].id, file })));
     } catch (err) {
       change(sessionKey, () => ({ part: null, stopper: null }));
       const says = err instanceof NotFinished ? err.says : "photoFailed";

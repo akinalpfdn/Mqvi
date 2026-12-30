@@ -9,6 +9,7 @@ import { discardFile, fileOfShot } from "./shotCamera";
 export type PhoneVideo = {
   path: string;
   name: string;
+  /** 0 when the gallery did not say. */
   size: number;
   mimeType: string;
   from: "camera" | "row" | "gallery";

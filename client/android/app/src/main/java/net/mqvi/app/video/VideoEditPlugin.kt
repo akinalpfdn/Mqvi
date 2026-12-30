@@ -15,9 +15,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -39,15 +37,13 @@ internal class VideoEditPlugin : Plugin() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var running: Job? = null
+    private val work = OneAtATime(scope)
     private val folder get() = File(activity.cacheDir, "shots")
 
     override fun load() {
         bridge.addWebViewListener(object : WebViewListener() {
             // The page that waits for it is gone.
-            override fun onPageStarted(webView: WebView) {
-                running?.cancel()
-            }
+            override fun onPageStarted(webView: WebView) = work.stop()
         })
     }
 
@@ -114,30 +110,22 @@ internal class VideoEditPlugin : Plugin() {
 
     @PluginMethod
     fun cancel(call: PluginCall) {
-        running?.cancel()
+        work.stop()
         call.resolve()
     }
 
-    private fun make(call: PluginCall, how: suspend (File) -> Unit) {
-        val before = running
-        val next = scope.launch {
-            // One at a time: a phone has few encoders.
-            before?.cancelAndJoin()
-            val file = File(folder.apply { mkdirs() }, "${UUID.randomUUID()}.mp4")
-            try {
-                how(file)
-                call.resolve(JSObject().put("path", file.path).put("size", file.length()).put("mimeType", "video/mp4"))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                file.delete()
-                Log.w("VideoEdit", "a video could not be written", e)
-                call.reject("The video cannot be written: ${e.message}", if (activity.cacheDir.usableSpace < SPARE_BYTES) "storage" else "failed")
-            }
+    private fun make(call: PluginCall, how: suspend (File) -> Unit) = work.start(onStopped = { call.reject("Stopped", "cancelled") }) {
+        val file = File(folder.apply { mkdirs() }, "${UUID.randomUUID()}.mp4")
+        try {
+            how(file)
+            call.resolve(JSObject().put("path", file.path).put("size", file.length()).put("mimeType", "video/mp4"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            file.delete()
+            Log.w("VideoEdit", "a video could not be written", e)
+            call.reject("The video cannot be written: ${e.message}", if (activity.cacheDir.usableSpace < SPARE_BYTES) "storage" else "failed")
         }
-        running = next
-        // Here, not in it: one that is stopped before it began says so too.
-        next.invokeOnCompletion { if (it is CancellationException) call.reject("Stopped", "cancelled") }
     }
 
     private fun job(from: JSONObject, file: File): VideoJob {
@@ -170,7 +158,7 @@ internal class VideoEditPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
-        running?.cancel()
+        work.stop()
         super.handleOnDestroy()
     }
 }

@@ -12,7 +12,7 @@ import { discardVideos, isPhoneVideo, type Media } from "../native/videoEdit";
 import { useToastStore } from "../stores/toastStore";
 import { useUIStore } from "../stores/uiStore";
 import { MAX_FILE_SIZE } from "../utils/constants";
-import { canShrink } from "../utils/fileLimits";
+import { canShrink, pickLimit, tooLargeNotices } from "../utils/fileLimits";
 import { partitionFiles } from "../utils/fileValidation";
 import { supportsNativePicker, type PickKind } from "../utils/nativePicker";
 import { useBackHandler } from "./useBackHandler";
@@ -53,6 +53,8 @@ export function usePictures({ label, accept, maxFiles = 1, maxBytes = MAX_FILE_S
   const cameraInput = useRef<HTMLInputElement>(null);
   const openCamera = useShot();
   const isBusy = useRef(false);
+  /** The work on what was brought last. */
+  const running = useRef<Promise<void>>(Promise.resolve());
   const isGone = useRef(false);
   useEffect(() => {
     isGone.current = false;
@@ -71,8 +73,11 @@ export function usePictures({ label, accept, maxFiles = 1, maxBytes = MAX_FILE_S
   }
   useBackHandler(stop, part !== null);
 
-  async function take(bring: () => Promise<Media[]>) {
-    if (isBusy.current) return;
+  function take(bring: () => Promise<Media[]>) {
+    if (!isBusy.current) running.current = make(bring);
+  }
+
+  async function make(bring: () => Promise<Media[]>) {
     isBusy.current = true;
     try {
       const brought = await bring();
@@ -85,7 +90,8 @@ export function usePictures({ label, accept, maxFiles = 1, maxBytes = MAX_FILE_S
       const { signal } = (stopper.current = new AbortController());
       const onPart = media.some(isPhoneVideo) ? setPart : () => {};
       onPart(0);
-      const files = await finishMedia(media, { maxBytes, onPart, signal });
+      const { files, failed } = await finishMedia(media, { maxBytes, onPart, signal });
+      for (const says of failed) addToast("error", t(says));
       const { accepted, rejected } = partitionFiles(files, (file) => takes(accept, file.type));
       notifyRejected(rejected, { reason: "type" });
       if (accepted.length) onFiles(accepted);
@@ -111,22 +117,36 @@ export function usePictures({ label, accept, maxFiles = 1, maxBytes = MAX_FILE_S
     const hasPicker = supportsNativePicker();
     if (!hasPicker && !isPhone) return input.current?.click();
     openMenuAt(e, [
-      { label: t("attachGallery"), onClick: () => (hasPicker ? void take(pick(takesVideos ? "media" : "images")) : input.current?.click()) },
-      { label: t("attachCamera"), onClick: () => (hasShotCamera() ? void take(shoot) : cameraInput.current?.click()) },
-      ...(hasPicker ? [{ label: t("attachFiles"), onClick: () => void take(pick("files")) }] : []),
+      { label: t("attachGallery"), onClick: () => (hasPicker ? take(pick(takesVideos ? "media" : "images")) : input.current?.click()) },
+      { label: t("attachCamera"), onClick: () => (hasShotCamera() ? take(shoot) : cameraInput.current?.click()) },
+      ...(hasPicker ? [{ label: t("attachFiles"), onClick: () => take(pick("files")) }] : []),
     ]);
   }
 
-  function handleInput(e: ChangeEvent<HTMLInputElement>) {
+  /** As the phone's picker does: what is too large and cannot be made smaller is refused by its name. */
+  async function admit(files: File[]): Promise<File[]> {
+    const limitOf = (file: File) => pickLimit(file.type, { maxBytes }, true);
+    const isTooLarge = (file: File) => file.size > limitOf(file).maxBytes;
+    const refused = files.filter((file) => isWanted(file) && isTooLarge(file)).map((file) => ({ name: file.name, limit: limitOf(file) }));
+    for (const { files: same, rejection } of tooLargeNotices(refused)) notifyRejected(same, rejection);
+    return files.filter((file) => !isWanted(file) || !isTooLarge(file));
+  }
+
+  /** A phone's pictures are made ready whichever way they come; a computer's dialog hands on files as they are. */
+  async function handleInput(e: ChangeEvent<HTMLInputElement>, isPrepared: boolean) {
     const files = Array.from(e.target.files ?? []);
     e.target.value = "";
-    if (files.length) onFiles(files);
+    if (!files.length) return;
+    if (!isPrepared) return onFiles(files);
+    // They are chosen already, so they wait instead of being passed over.
+    while (isBusy.current) await running.current;
+    take(() => admit(files));
   }
 
   const sources = (
     <>
-      <input ref={input} type="file" accept={accept} multiple={maxFiles > 1} hidden aria-label={label} onChange={handleInput} />
-      <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden aria-label={t("attachCamera")} onChange={handleInput} />
+      <input ref={input} type="file" accept={accept} multiple={maxFiles > 1} hidden aria-label={label} onChange={(e) => void handleInput(e, isPhone)} />
+      <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden aria-label={t("attachCamera")} onChange={(e) => void handleInput(e, true)} />
       {isPhone
         ? menuState.isOpen && <PhoneActionSheet title={label} items={menuState.items} onClose={closeMenu} />
         : <ContextMenu state={menuState} onClose={closeMenu} />}

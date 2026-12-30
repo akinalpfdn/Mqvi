@@ -73,7 +73,8 @@ export async function fileOfShot(shot: ShotFile): Promise<File> {
   // Status 0: iOS serves files without one (see nativePicker.ts).
   if (response.status !== 0 && !response.ok) throw new Error(`could not read a shot: ${response.status}`);
   const blob = await response.blob();
-  if (blob.size !== shot.size) throw new Error("a shot came back cut");
+  // 0: a gallery did not say how large its file is.
+  if (!blob.size || (shot.size > 0 && blob.size !== shot.size)) throw new Error("a shot came back cut");
   return new File([blob], shot.name ?? nameOfShot(shot.mimeType, new Date()), { type: shot.mimeType });
 }
 

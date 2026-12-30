@@ -158,6 +158,46 @@ describe("pickNative", () => {
     ]);
   });
 
+  describe("when the phone does not say what a file is, or how large", () => {
+    const bytes: Record<string, number[]> = {
+      "a.jpg": [0xff, 0xd8, 0xff, 0xe0], "b.heic": [0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63],
+      "v.mp4": [0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d], "notes.txt": [0x68, 0x69],
+    };
+    const serve = () => vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
+      ok: true, status: 200, blob: async () => new Blob([new Uint8Array(bytes[url.split("/").at(-1)!] ?? [1, 2, 3])]),
+    })));
+    const unnamed = (name: string, size = 0) => ({ ...entry(name, "", size), mimeType: undefined });
+
+    it("should read it from the file, and keep the others that were picked", async () => {
+      getPlatform.mockReturnValue("android");
+      serve();
+      toJpeg.mockResolvedValueOnce({ path: "/shots/b.jpg", size: 3, mimeType: "image/jpeg" });
+      pickMedia.mockResolvedValue({ files: [unnamed("a.jpg"), unnamed("b.heic"), unnamed("v.mp4"), entry("d.png", "image/png")] });
+      const { media, skipped } = await pickNative("media", 10, { maxBytes: 100 }, true);
+      expect(skipped).toEqual([]);
+      expect(media.map((one) => [one.name, one instanceof File ? one.type : one.mimeType, one instanceof File])).toEqual([
+        ["a.jpg", "image/jpeg", true], ["b.jpg", "image/jpeg", true], ["v.mp4", "video/mp4", false], ["d.png", "image/png", true],
+      ]);
+      expect(media[2].size).toBe(12);
+      expect(gone()).not.toContain("file:///caches/v.mp4");
+    });
+
+    it("should take a file that nobody can name as it is", async () => {
+      serve();
+      pickFiles.mockResolvedValue({ files: [unnamed("notes.txt")] });
+      expect((await pickNative("files", 10, { maxBytes: 100 })).media.map((one) => one.name)).toEqual(["notes.txt"]);
+    });
+
+    it("should hold a file to the limit once it is read, and not read one that is too large for any", async () => {
+      fetchReturns(200, 200);
+      pickFiles.mockResolvedValue({ files: [entry("big.pdf", "application/pdf", 0), unnamed("huge", 200 * 1024 * 1024)] });
+      const { media, oversized } = await pickNative("files", 10, { maxBytes: 100 });
+      expect([media.length, oversized.map((one) => one.name)]).toEqual([0, ["big.pdf", "huge"]]);
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(gone()).toHaveLength(2);
+    });
+  });
+
   // The plugin lets the user pick a single file for any other number than none.
   it.each([
     ["android", "media", pickMedia, 5, 0], ["android", "images", pickImages, 1, 1], ["ios", "media", pickMedia, 5, 5],

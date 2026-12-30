@@ -152,6 +152,38 @@ describe("usePictures", () => {
     expect(phone.discard.mock.calls).toEqual([[{ path: "/shots/v.mp4" }]]);
   });
 
+  it("should make ready what a browser or the phone's camera app brings too, and refuse by name what cannot be made to fit", async () => {
+    openCamera.mockResolvedValueOnce({ files: [], system: true });
+    vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    await ask("Camera", { accept: "image/*", maxFiles: 5, maxBytes: 3 });
+    fireEvent.change(document.querySelector("input[capture]")!, { target: { files: [new File(["12345"], "place.jpg", { type: "image/jpeg" })] } });
+    // Chosen while the first is still being made ready.
+    fireEvent.change(document.querySelector("input:not([capture])")!, { target: { files: [new File(["12345"], "cat.gif", { type: "image/gif" }), picture("b.jpg")] } });
+    await settle();
+    await settle();
+    expect(files.finishPhoto.mock.calls.map(([file, , , maxBytes]) => [file.name, maxBytes])).toEqual([["place.jpg", 3], ["b.jpg", 3]]);
+    expect(got()).toEqual([["place.jpg"], ["b.jpg"]]);
+    expect(toasts().join()).toContain("cat.gif");
+  });
+
+  it("should hand on the others when one cannot be made ready, and say so once", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    files.finishPhoto.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("broken"));
+    picker.pickNative.mockResolvedValueOnce(brought(picture("a.jpg"), picture("b.jpg"), picture("c.jpg")));
+    await ask("Gallery", { maxFiles: 5 });
+    expect(got()).toEqual([["c.jpg"]]);
+    expect(toasts()).toEqual(["The photo could not be prepared. Please try again."]);
+  });
+
+  it("should refuse a video that nobody can work on once its size is known and too large", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    phone.probe.mockRejectedValue({ code: "failed" });
+    picker.pickNative.mockResolvedValueOnce(brought({ ...film, from: "gallery", size: 0 }));
+    await ask("Gallery", { accept: "image/jpeg,video/*", maxBytes: 2 });
+    expect(onFiles).not.toHaveBeenCalled();
+    expect(toasts()).toEqual(["This video could not be read."]);
+  });
+
   it("should say so when a photo cannot be made ready", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     files.finishPhoto.mockResolvedValueOnce(null);

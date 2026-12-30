@@ -5,7 +5,8 @@ import { Capacitor } from "@capacitor/core";
 import { FilePicker } from "@capawesome/capacitor-file-picker";
 import { discardFile, readPhoneFormat } from "../native/shotCamera";
 import { hasVideoEdit, type Media } from "../native/videoEdit";
-import { isCapacitor } from "./constants";
+import { isCapacitor, MAX_FILE_SIZE } from "./constants";
+import { kindOf } from "./fileKind";
 import { pickLimit, type FileLimit, type TooLarge } from "./fileLimits";
 
 /** What is asked for. "camera" is no picker's work: the app has its own (shotCameraStore), a browser its input. */
@@ -49,7 +50,8 @@ async function fileFromNativePath(path: string, name: string, mimeType: string):
     throw new Error("Picked file read back empty");
   }
   // blob.type is empty over the custom scheme, so the picker's own mime type leads.
-  return new File([blob], name, { type: mimeType || blob.type });
+  const type = mimeType || kindOf(new Uint8Array(await blob.slice(0, 16).arrayBuffer())) || blob.type;
+  return new File([blob], name, { type });
 }
 
 /**
@@ -116,25 +118,33 @@ async function runPicker(kind: PickKind, maxFiles: number, limit: FileLimit, isW
       skipped.push(entry.name);
       continue;
     }
-    const isVideo = entry.mimeType.startsWith("video/");
-    if (keepsVideos && isVideo) {
-      media.push({ path: entry.path, name: entry.name, size: entry.size, mimeType: entry.mimeType, from: "gallery" });
-      continue;
-    }
-    const own = pickLimit(entry.mimeType, limit, isWorkedOn);
-    if (entry.size > own.maxBytes) {
-      oversized.push({ name: entry.name, limit: own });
-      discardFile(entry.path);
-      continue;
-    }
+    const { path, name } = entry;
+    // Whoever has the file need not say what it is, nor how large. Then the file itself does, once it is read.
+    const isNamed = !!entry.mimeType;
+    const refuse = (own: FileLimit) => {
+      oversized.push({ name, limit: own });
+      discardFile(path);
+    };
     try {
-      const jpeg = isWorkedOn ? await readPhoneFormat({ ...entry, path: entry.path }) : null;
-      const file = jpeg ?? await fileFromNativePath(entry.path, entry.name, entry.mimeType);
+      if (!isNamed && entry.size > MAX_FILE_SIZE) { refuse({ maxBytes: MAX_FILE_SIZE }); continue; }
+      const read = isNamed ? null : await fileFromNativePath(path, name, "");
+      const mimeType = read?.type ?? entry.mimeType;
+      const size = read?.size ?? Math.max(0, entry.size);
+      const isVideo = mimeType.startsWith("video/");
+      if (keepsVideos && isVideo) {
+        media.push({ path, name, size, mimeType, from: "gallery" });
+        continue;
+      }
+      const own = pickLimit(mimeType, limit, isWorkedOn);
+      if (size > own.maxBytes) { refuse(own); continue; }
+      const jpeg = isWorkedOn ? await readPhoneFormat({ path, name, mimeType }) : null;
+      const file = jpeg ?? read ?? await fileFromNativePath(path, name, mimeType);
+      if (file.size > own.maxBytes) { refuse(own); continue; }
       media.push(file);
       if (jpeg) continue;
       // Only a video's picture may have to come from the phone, at the send (attachmentPreview.ts).
-      if (isVideo) nativePaths.set(file, entry.path);
-      else discardFile(entry.path);
+      if (isVideo) nativePaths.set(file, path);
+      else discardFile(path);
     } catch (err) {
       // One unreadable file used to reject the whole call, throwing away everything already read.
       // error, not warn: the production build strips warn (vite.config.ts marks it pure), and this

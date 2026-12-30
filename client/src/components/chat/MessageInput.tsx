@@ -37,7 +37,7 @@ import StickerPicker from "../stickers/StickerPicker";
 import StickersModal from "../stickers/StickersModal";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
 import UploadProgress from "../shared/UploadProgress";
-import PhotoEditor from "../photo/PhotoEditor";
+import PhotoEditor, { type Finished } from "../photo/PhotoEditor";
 import FilePreview from "./FilePreview";
 import MentionAutocomplete from "./MentionAutocomplete";
 import CommandAutocomplete from "./CommandAutocomplete";
@@ -292,27 +292,34 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
     }).catch((err) => console.error("[MessageInput] a send failed:", err));
   }
 
-  /** From the photo editor. The composer holds them while they are sent, so what fails to go is still there. */
-  function sendPhotos(photos: File[]) {
+  /**
+   * From the photo editor. The composer holds them while they are sent, so what fails to go is still there. What the message
+   * does not take, or came to the editor meanwhile, stays there.
+   */
+  function sendPhotos(finished: Finished[]) {
     const isOwner = () => useAuthStore.getState().user?.id === owner;
     if (!isOwner()) return;
     const before = inFlight.current;
-    const attachments = acceptFiles(photos).filter((file) => !before?.files.includes(file));
+    const attachments = acceptFiles(finished.map(({ file }) => file)).filter((file) => !before?.files.includes(file));
+    const going = finished.filter(({ file }) => attachments.includes(file)).map(({ id }) => id);
     const { change, take, putBack } = usePhotoSessionStore.getState();
     // Refused, and said so: nothing to send, and they stay in the editor.
-    if (!photos.some((photo) => attachments.includes(photo))) return change(identity, () => ({ part: null, stopper: null }));
-    const session = take(identity);
+    if (!going.length) return change(identity, () => ({ part: null, stopper: null }));
+    const session = take(identity, going);
     const reply = before?.reply === replyingTo?.id ? undefined : replyingTo?.id;
     inOrder(async () => {
       if (!isOwner()) return session && discardSession(session);
       // By now the text of what went before is gone from it.
       const kept = draftId ? useMobileStore.getState().drafts[draftId] : undefined;
       const { text, mentions: named } = draftId ? kept ?? NOTHING_WRITTEN : localNow.current;
-      const isSent = await submit(mentionsToTokens(text, named).trim(), attachments, { text, draftIdentity: kept?.identity, reply });
-      if (!session) return;
-      // The composer that held the files is gone: back to where they came from, with every step.
-      if (!isSent && isGone.current && isOwner()) putBack(identity, session);
-      else discardSession(session);
+      let isSent = false;
+      try {
+        isSent = await submit(mentionsToTokens(text, named).trim(), attachments, { text, draftIdentity: kept?.identity, reply });
+      } finally {
+        // The composer that held the files is gone: back to where they came from, with every step.
+        if (session && !isSent && isGone.current && isOwner()) putBack(identity, session);
+        else if (session) discardSession(session);
+      }
     });
   }
 

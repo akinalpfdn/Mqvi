@@ -103,7 +103,9 @@ async function finishItem(from: PhotoItem, how: Finishing): Promise<File> {
   if (isPhoneVideo(media)) {
     if (item.facts && edit) return finishVideo(media, item.facts, edit, how);
     if (media.size > how.maxBytes) throw new NotFinished("videoUnreadable");
-    return fileOfVideo(media);
+    const file = await fileOfVideo(media);
+    if (file.size > how.maxBytes) throw new NotFinished("videoUnreadable");
+    return file;
   }
   if (item.isClosed || !size) {
     if (media.size > how.maxBytes) throw new NotFinished(item.isVideo ? "videoUnreadable" : "photoFailed");
@@ -114,39 +116,47 @@ async function finishItem(from: PhotoItem, how: Finishing): Promise<File> {
   return file;
 }
 
-/** In their order. Throws NotFinished. */
-export async function finishItems(items: PhotoItem[], how: Finishing): Promise<File[]> {
+/** In their order. Throws NotFinished when it is stopped, and what `onFailed` throws of one that cannot be made. */
+async function finishEach(items: PhotoItem[], how: Finishing, onFailed: (err: NotFinished) => void): Promise<File[]> {
   const { onPart, signal } = how;
   // A video takes long, a photo no time to speak of.
   const weights = items.map((item) => (item.isVideo ? 10 : 1));
   const all = weights.reduce((sum, weight) => sum + weight, 0);
   let before = 0;
-  let isVideo = false;
-  try {
-    const files: File[] = [];
-    for (const [index, item] of items.entries()) {
+  const files: File[] = [];
+  for (const [index, item] of items.entries()) {
+    const from = before, weight = weights[index];
+    try {
       goOn(how);
-      isVideo = item.isVideo;
-      const from = before, weight = weights[index];
       files.push(await finishItem(item, { ...how, onPart: (part) => onPart((from + weight * part) / all) }));
-      before += weight;
-      onPart(before / all);
+    } catch (err) {
+      if (signal.aborted) throw new NotFinished(null, err);
+      if (err instanceof NotFinished) onFailed(err);
+      else {
+        console.error("[photoEditor] a file could not be finished:", err);
+        onFailed(new NotFinished(videoFailure(err) === "storage" ? "shotNoRoom" : item.isVideo ? "videoFailed" : "photoFailed", err));
+      }
     }
-    goOn(how);
-    return files;
-  } catch (err) {
-    if (err instanceof NotFinished) throw err;
-    if (signal.aborted) throw new NotFinished(null, err);
-    console.error("[photoEditor] a file could not be finished:", err);
-    throw new NotFinished(videoFailure(err) === "storage" ? "shotNoRoom" : isVideo ? "videoFailed" : "photoFailed", err);
+    before += weight;
+    onPart(before / all);
   }
+  if (signal.aborted) throw new NotFinished(null);
+  return files;
 }
 
-/** For places without the editor: what everyone can open, within the limit and without the place it was taken at. */
-export async function finishMedia(media: Media[], how: Omit<Finishing, "frames">): Promise<File[]> {
+/** All of them, or NotFinished: the editor keeps what it has until every one is ready. */
+export const finishItems = (items: PhotoItem[], how: Finishing) => finishEach(items, how, (err) => { throw err; });
+
+/**
+ * For places without the editor: what everyone can open, within the limit and without the place it was taken at. One that
+ * cannot be made does not hold up the others; `failed` has the chat texts of why.
+ */
+export async function finishMedia(media: Media[], how: Omit<Finishing, "frames">): Promise<{ files: File[]; failed: string[] }> {
   const frames: StickerFrames = new Map();
+  const failed = new Set<string>();
   try {
-    return await finishItems(media.map(newItem), { ...how, frames });
+    const files = await finishEach(media.map(newItem), { ...how, frames }, ({ says }) => { if (says) failed.add(says); });
+    return { files, failed: [...failed] };
   } finally {
     discardVideos(media);
     discardFrames(frames);
