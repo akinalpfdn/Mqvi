@@ -169,7 +169,7 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const [showAttachSheet, setShowAttachSheet] = useState(false);
 
-  const { files, fit, handOver, rearrange, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove } =
+  const { files, besidePhotos, fit, handOver, rearrange, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove } =
     useComposerFiles(identity, () => { closePanel(); setShowAttachSheet(false); });
 
   useEffect(() => {
@@ -222,6 +222,7 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
 
   /** `alone`: a sticker or a GIF, which leaves the text there. */
   function emptyField(alone = false) {
+    if (!alone) forgetText(identity);
     if (draftId) {
       useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, ...(alone ? {} : NOTHING_WRITTEN), reply: null }));
     } else {
@@ -301,7 +302,7 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
    */
   function beginPhotos(): Unfinished {
     const written = readNow();
-    const held = files;
+    const held = besidePhotos;
     const go = sendingOf(mentionsToTokens(written.text, written.mentions).trim());
     const id = begin({ written, files: held });
     const store = useComposerSendStore.getState;

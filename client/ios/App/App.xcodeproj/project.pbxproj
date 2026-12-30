@@ -22,6 +22,7 @@
 		F4AB34012FF0A00100AA0330 /* ShotCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB34002FF0A00100AA0330 /* ShotCamera.swift */; };
 		F4AB46012FF0A00100AA0330 /* GalleryPicks.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB46002FF0A00100AA0330 /* GalleryPicks.swift */; };
 		F4AB4A012FF0A00100AA0330 /* PickedCopies.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB4A002FF0A00100AA0330 /* PickedCopies.swift */; };
+		F4AB4C012FF0A00100AA0330 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F4AB4C002FF0A00100AA0330 /* PrivacyInfo.xcprivacy */; };
 		F4AB4B012FF0A00100AA0330 /* PictureJpeg.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB4B002FF0A00100AA0330 /* PictureJpeg.swift */; };
 		F4AB48012FF0A00100AA0330 /* VideoRender.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB48002FF0A00100AA0330 /* VideoRender.swift */; };
 		A693273B8E7711CC00AA0002 /* RoomCameras.swift in Sources */ = {isa = PBXBuildFile; fileRef = A693273B8E7711CC00AA0001 /* RoomCameras.swift */; };
@@ -101,6 +102,7 @@
 
 /* Begin PBXFileReference section */
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
+		F4AB4C002FF0A00100AA0330 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -284,6 +286,7 @@
 				B27AF0402FF0A00100AA0001 /* PasswordManagerPlugin.swift */,
 				F424E6072F785E0D0001B5DF /* App.entitlements */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
+				F4AB4C002FF0A00100AA0330 /* PrivacyInfo.xcprivacy */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
@@ -436,6 +439,7 @@
 				50B271D11FEDC1A000F3C39B /* public in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
+				F4AB4C012FF0A00100AA0330 /* PrivacyInfo.xcprivacy in Resources */,
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
 			);

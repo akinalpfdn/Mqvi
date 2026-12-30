@@ -5,11 +5,13 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useConfirm } from "../../hooks/useConfirm";
+import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
 import { isPhoneVideo, type Media } from "../../native/videoEdit";
 import { usePhotoSessionStore, type PhotoItem } from "../../stores/photoSessionStore";
 import { useToastStore } from "../../stores/toastStore";
 import type { Sticker } from "../../types";
 import { apply, cropView, invert, turnOf, withLook, type Clip, type Item, type Label, type Look } from "../../utils/photoEdit";
+import { MAX_ATTACHMENTS_PER_MESSAGE } from "../../utils/constants";
 import { formatBytes } from "../../utils/formatBytes";
 import { emojiStamp, stickerStamp, type StampPicture } from "../../utils/photoStamps";
 import LoadingIndicator from "../shared/LoadingIndicator";
@@ -67,6 +69,7 @@ export default function PhotoEditor({ sessionKey, maxFiles, maxBytes, caption, h
   const { t } = useTranslation("chat");
   const confirm = useConfirm();
   const addToast = useToastStore((s) => s.addToast);
+  const notifyRejected = useFileRejectionNotice();
   const photos = usePhotoItems(sessionKey);
   const { items, current, source, part } = photos;
   const [tool, setTool] = useState<PhotoTool | null>(null);
@@ -197,7 +200,10 @@ export default function PhotoEditor({ sessionKey, maxFiles, maxBytes, caption, h
   async function send() {
     if (isSending) return;
     setIsPlaying(false);
-    const tooLong = items.find((item) => isItemTooLong(item, maxBytes));
+    // Before any is made, which can take long. The others stay here for the next message.
+    const going = items.slice(0, maxFiles);
+    notifyRejected(items.slice(maxFiles).map(({ media }) => ({ name: media.name })), { reason: "count", max: MAX_ATTACHMENTS_PER_MESSAGE });
+    const tooLong = going.find((item) => isItemTooLong(item, maxBytes));
     if (tooLong) {
       photos.select(tooLong.id);
       return addToast("error", t("videoTooLong"));
@@ -210,10 +216,10 @@ export default function PhotoEditor({ sessionKey, maxFiles, maxBytes, caption, h
     change(sessionKey, () => ({ part: 0, stopper }));
     const message = onSend();
     try {
-      const finished = await finishItems(items, {
+      const finished = await finishItems(going, {
         maxBytes, frames, signal: stopper.signal, onPart: (next) => change(sessionKey, () => ({ part: next })),
       });
-      message.send(finished.map((file, i) => ({ id: items[i].id, file })));
+      message.send(finished.map((file, i) => ({ id: going[i].id, file })));
     } catch (err) {
       change(sessionKey, () => ({ part: null, stopper: null }));
       message.giveBack();

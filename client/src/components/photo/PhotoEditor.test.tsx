@@ -207,6 +207,8 @@ describe("leaving", () => {
     act(() => usePhotoSessionStore.getState().add(Object.keys(usePhotoSessionStore.getState().sessions)[0], [photo("10.jpg"), photo("11.jpg")]));
     await settle();
     await press("Send");
+    // Not even made: a video would take its time.
+    expect(files.finishPhoto).toHaveBeenCalledTimes(10);
     expect(sentFiles()[0]).toHaveLength(10);
     expect(toasts()).toHaveLength(1);
     expect(editor()).toBeInTheDocument();
@@ -1100,6 +1102,50 @@ describe("while an earlier message is still on its way", () => {
     type("one more");
     await press("Send");
     expect(new Set(nonces()).size).toBe(3);
+  });
+
+  it("should not take the same words for the message that failed once something else was made of that", async () => {
+    const { answer } = slowly();
+    const type = (value: string) => fireEvent.change(field(), { target: { value } });
+    type("ok");
+    await press("Send");
+    await answer(0, false);
+    type("ok, coming");
+    await press("Send");
+    await answer(1, true);
+    type("ok");
+    await press("Send");
+    expect(sentTexts()).toEqual(["ok", "ok, coming", "ok"]);
+    expect(new Set(nonces()).size).toBe(3);
+  });
+
+  it("should send the editor's photos alone when so many files came back that both do not fit", async () => {
+    const { answer, sendPhoto, show } = slowly();
+    openCamera.mockResolvedValueOnce({ files: Array.from({ length: 10 }, (_, i) => photo(`${i}.jpg`)), system: false });
+    await press("Attach file");
+    await press("Camera");
+    await press("Send");
+    picker.supportsNativePicker.mockReturnValue(true);
+    picker.pickNative.mockResolvedValueOnce({ media: Array.from({ length: 9 }, (_, i) => photo(`${i}.pdf`)), skipped: [], oversized: [], surplus: [] });
+    await press("Attach file");
+    await press("Files");
+    await press("Send");
+    openCamera.mockResolvedValueOnce({ files: [photo("a.jpg"), photo("b.jpg")], system: false });
+    await press("Attach file");
+    await press("Camera");
+    await answer(0, true);
+    await answer(1, false);
+    files.finishPhoto.mockClear();
+    await press("Send");
+    expect(sentFiles().at(-1)).toEqual(["done-a.jpg", "done-b.jpg"]);
+    expect(toasts()).toEqual([]);
+    expect(editor()).toBeNull();
+    expect(removable()).toHaveLength(9);
+    // Those that fit go together, as before.
+    await answer(2, true);
+    await sendPhoto("c.jpg");
+    expect(sentFiles().at(-1)).toHaveLength(10);
+    await show();
   });
 
   it("should know photos again that came back to the editor, until something is done to them", async () => {

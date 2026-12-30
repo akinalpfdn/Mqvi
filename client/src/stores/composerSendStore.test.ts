@@ -197,6 +197,20 @@ describe("composerSendStore", () => {
     expect(calls[3].nonce).not.toBe(calls[0].nonce);
   });
 
+  it("should give a message another number when something is taken out of it", async () => {
+    const [a, b] = [file("a"), file("b")];
+    send("", [a, b]);
+    calls[0].answer(false);
+    await settle();
+    send("first");
+    const id = send("", [a, b]);
+    store().takeAway("k", id, b);
+    calls[1].answer(true);
+    await settle();
+    expect(calls[2].files).toEqual(["a"]);
+    expect(calls[2].nonce).not.toBe(calls[0].nonce);
+  });
+
   it("should not take a number along into another account or a conversation that is over", async () => {
     for (const end of [resetComposerSends, () => endSends(() => true)]) {
       calls = [];

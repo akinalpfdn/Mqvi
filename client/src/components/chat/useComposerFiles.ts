@@ -33,7 +33,7 @@ export function useComposerFiles(conversation: string, closePicker: () => void) 
   const channelE2EE = useServerStore(selectServerE2EE(serverId ?? activeServerId));
   const [files, setFiles] = useState<File[]>([]);
   /** From the camera or the gallery, to be looked at and worked on first. */
-  const isEditing = usePhotoSessionStore((s) => conversation in s.sessions);
+  const inEditor = usePhotoSessionStore((s) => s.sessions[conversation]?.items.length ?? 0);
   const openShot = useShot();
   const current = useRef<File[]>([]);
   const replace = useCallback((next: File[]) => {
@@ -103,7 +103,7 @@ export function useComposerFiles(conversation: string, closePicker: () => void) 
   function pickFrom(kind: PickKind, ref: React.RefObject<HTMLInputElement | null>) {
     closePicker();
     const openInput = () => ref.current?.click();
-    if (kind === "camera") return openCamera(0, openEditor, openInput);
+    if (kind === "camera") return openCamera(files.length, openEditor, openInput);
     if (!supportsNativePicker(kind)) return openInput();
     const room = MAX_ATTACHMENTS_PER_MESSAGE - files.length;
     if (room <= 0) return addToast("info", t("shotFull"));
@@ -120,10 +120,10 @@ export function useComposerFiles(conversation: string, closePicker: () => void) 
     else discardVideos(media);
   }
 
-  /** For more beside the `held` ones. `openInput` where only the page itself can ask for the phone's own camera. */
+  /** For more beside the `held` files. `openInput` where only the page itself can ask for the phone's own camera. */
   function openCamera(held: number, add: (media: Media[]) => void, openInput: () => void) {
     if (!hasShotCamera()) return openInput();
-    const room = MAX_ATTACHMENTS_PER_MESSAGE - files.length - held;
+    const room = MAX_ATTACHMENTS_PER_MESSAGE - held;
     if (room <= 0) return addToast("info", t("shotFull"));
     void openShot({ maxFiles: room, ...limit }).then((shot) => {
       if (shot.files.length > 0) add(shot.files);
@@ -182,13 +182,19 @@ export function useComposerFiles(conversation: string, closePicker: () => void) 
     replace(by(current.current));
   }
 
+  /**
+   * What goes out with the editor's photos. Files can come back under the editor from a send that failed, where nobody can
+   * take them away: when both are too many for one message, the photos go alone.
+   */
+  const besidePhotos = files.length + inEditor > MAX_ATTACHMENTS_PER_MESSAGE ? [] : files;
+  const editorRoom = MAX_ATTACHMENTS_PER_MESSAGE - besidePhotos.length;
   /** What the photo editor works on, null while it is closed. */
-  const photoEditor = isEditing && {
-    maxFiles: MAX_ATTACHMENTS_PER_MESSAGE - files.length,
+  const photoEditor = inEditor > 0 && {
+    maxFiles: editorRoom,
     maxBytes: attachmentLimit,
-    openCamera,
-    admit: (media: Media[], held: number) => admit(media, held, true),
+    openCamera: (held: number, add: (media: Media[]) => void, openInput: () => void) => openCamera(besidePhotos.length + held, add, openInput),
+    admit: (media: Media[], held: number) => fit(media, editorRoom - held, true),
   };
 
-  return { files, fit, handOver, rearrange, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove };
+  return { files, besidePhotos, fit, handOver, rearrange, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove };
 }

@@ -13,14 +13,14 @@ import type { UploadProgress } from "../hooks/useUploadProgress";
 import { discardVideos } from "../native/videoEdit";
 import { joinWritten, mentionsToTokens, NOTHING_WRITTEN, type MentionText } from "../utils/mentions";
 import { releaseNativeFile } from "../utils/nativePicker";
-import { isUntouched, type Edit } from "../utils/photoEdit";
+import { isUntouched } from "../utils/photoEdit";
 import { randomId } from "../utils/randomId";
 import { useMobileStore } from "./mobileStore";
 import { discardSession, usePhotoSessionStore, type PhotoItem, type PhotoSession } from "./photoSessionStore";
 
 export type ComposerSend = {
   id: number;
-  /** The server stores a message once for it, however often it is sent. Fixed when it goes. */
+  /** The server stores a message once for it, however often it is sent. */
   nonce: string;
   /** As it stood in the field. */
   written: MentionText;
@@ -73,30 +73,38 @@ export function onReturned(key: string, take: (back: Returned) => void): () => v
  * What did not go may have arrived all the same, with only the answer lost. Sent again unchanged it keeps its number; changed
  * by anything it is another message.
  */
-type Tried = {
-  nonce: string;
-  alone?: string;
-  /** With its mentions as tokens. */
-  text: string;
-  reply?: string;
-  files: File[];
-  photos: { id: number; edit: Edit | null }[];
-};
+type Tried = { nonce: string; content: string; kind: "alone" | "text" | "files" };
 const tried = new Map<string, Tried[]>();
 
+/** Files and edits are remembered by number: they are large, and this must not keep them. */
+const numbers = new WeakMap<object, number>();
+let lastNumber = 0;
+function numberOf(one: object): number {
+  const number = numbers.get(one) ?? ++lastNumber;
+  numbers.set(one, number);
+  return number;
+}
+
 /** An untouched photo has no steps before it is opened, and an empty one after. */
-const editOf = ({ history, size }: PhotoItem) => (history && !(size && isUntouched(history.now, size)) ? history.now : null);
+const editOf = ({ history, size }: PhotoItem) => (history && !(size && isUntouched(history.now, size)) ? numberOf(history.now) : 0);
 
-const contentOf = ({ nonce, alone, written, reply, files, photos }: ComposerSend, asFiles = false): Tried => ({
-  nonce, alone, reply: reply?.id, text: mentionsToTokens(written.text, written.mentions).trim(),
-  files: asFiles ? files : files.filter((file) => !photos?.idOf.has(file)),
-  photos: asFiles ? [] : photos?.session.items.map((item) => ({ id: item.id, edit: editOf(item) })) ?? [],
-});
+type Content = Pick<ComposerSend, "alone" | "written" | "reply" | "files" | "photos">;
+/** `asFiles`: its photos are finished files from now on. */
+function contentOf({ alone, written, reply, files, photos }: Content, asFiles = false): string {
+  const own = asFiles ? files : files.filter((file) => !photos?.idOf.has(file));
+  const items = asFiles ? [] : photos?.session.items ?? [];
+  return JSON.stringify([
+    alone, mentionsToTokens(written.text, written.mentions).trim(), reply?.id, own.map(numberOf), items.map((item) => [item.id, editOf(item)]),
+  ]);
+}
 
-const isSame = (a: Tried, b: Tried) =>
-  a.alone === b.alone && a.text === b.text && a.reply === b.reply &&
-  a.files.length === b.files.length && a.files.every((file, i) => file === b.files[i]) &&
-  a.photos.length === b.photos.length && a.photos.every(({ id, edit }, i) => id === b.photos[i].id && edit === b.photos[i].edit);
+/** Its number from an earlier try, or a new one. */
+function nonceFor(key: string, send: Content): string {
+  const content = contentOf(send);
+  const known = tried.get(key)?.find((one) => one.content === content);
+  forget(key, (one) => one === known);
+  return known?.nonce ?? randomId();
+}
 
 function forget(key: string, isGone: (one: Tried) => boolean) {
   const left = tried.get(key)?.filter((one) => !isGone(one)) ?? [];
@@ -104,8 +112,8 @@ function forget(key: string, isGone: (one: Tried) => boolean) {
   else tried.delete(key);
 }
 
-/** The text was cleared away: the same words later are a new message. Files and photos are never the same twice. */
-export const forgetText = (key: string) => forget(key, ({ alone, files, photos }) => !alone && !files.length && !photos.length);
+/** The field was emptied, by hand or by a send: the same words later are a new message. Files and photos are never the same twice. */
+export const forgetText = (key: string) => forget(key, ({ kind }) => kind === "text");
 
 const listOf = (key: string) => useComposerSendStore.getState().sends[key] ?? [];
 
@@ -123,8 +131,8 @@ function remove(key: string, id: number): ComposerSend | undefined {
   return send;
 }
 
-/** What came back since something was last sent from the field, by the order it was sent in. */
-const returned = new Map<string, Pick<ComposerSend, "id" | "written" | "files">[]>();
+/** What came back since something was last sent from the field, by the order it was sent in. Its files by number, as above. */
+const returned = new Map<string, { id: number; text: string; files: number[] }[]>();
 
 function part({ text, mentions }: MentionText, from: number, to = text.length): MentionText {
   return {
@@ -137,7 +145,7 @@ function part({ text, mentions }: MentionText, from: number, to = text.length): 
 export function placeText(key: string, { id, written }: Pick<Returned, "id" | "written">, now: MentionText): MentionText {
   if (!written.text) return now;
   let at = 0;
-  for (const { id: other, written: { text } } of returned.get(key) ?? []) {
+  for (const { id: other, text } of returned.get(key) ?? []) {
     if (other >= id) break;
     if (!text) continue;
     const end = at + text.length;
@@ -151,7 +159,7 @@ export function placeText(key: string, { id, written }: Pick<Returned, "id" | "w
 /** The same for its files. */
 export function placeFiles(key: string, { id, files }: Pick<Returned, "id" | "files">, now: File[]): File[] {
   const earlier = (returned.get(key) ?? []).filter((one) => one.id < id).flatMap((one) => one.files);
-  const at = Math.max(-1, ...earlier.map((file) => now.indexOf(file))) + 1;
+  const at = Math.max(-1, ...now.flatMap((file, i) => (earlier.includes(numberOf(file)) ? [i] : []))) + 1;
   return [...now.slice(0, at), ...files, ...now.slice(at)];
 }
 
@@ -160,11 +168,14 @@ function giveBack(key: string, send: ComposerSend) {
   const field = fields.get(key);
   // The editor lies over the field, and keeps every step. Without it they come back as the finished files.
   const isEditing = !field || key in usePhotoSessionStore.getState().sessions;
-  if (send.stopper) tried.set(key, [...tried.get(key) ?? [], contentOf(send, !isEditing)]);
+  if (send.stopper) {
+    const one: Tried = { nonce: send.nonce, content: contentOf(send, !isEditing), kind: send.alone ? "alone" : files.length ? "files" : "text" };
+    tried.set(key, [...tried.get(key) ?? [], one]);
+  }
   if (photos?.session.items.length && isEditing) usePhotoSessionStore.getState().putBack(key, photos.session);
   else if (photos) discardSession(photos.session);
   const others = photos && isEditing ? files.filter((file) => !photos.idOf.has(file)) : files;
-  returned.set(key, [...returned.get(key) ?? [], { id, written, files: others }].sort((a, b) => a.id - b.id));
+  returned.set(key, [...returned.get(key) ?? [], { id, text: written.text, files: others.map(numberOf) }].sort((a, b) => a.id - b.id));
   if (field) return field({ id, written, files: others, reply });
   others.forEach(releaseNativeFile);
   if (hasDraft) {
@@ -175,7 +186,7 @@ function giveBack(key: string, send: ComposerSend) {
 function settle(key: string, send: ComposerSend, isSent: boolean) {
   if (!isSent) return giveBack(key, send);
   // Picked again after something else went, a sticker is meant once more.
-  forget(key, ({ alone }) => !!alone);
+  forget(key, ({ kind }) => kind === "alone");
   if (!send.toOutbox) send.files.forEach(releaseNativeFile);
   if (send.photos) discardSession(send.photos.session);
 }
@@ -184,16 +195,13 @@ function settle(key: string, send: ComposerSend, isSent: boolean) {
 async function run(key: string) {
   const send = listOf(key).some((one) => one.stopper) ? undefined : listOf(key).find((one) => one.go);
   if (!send?.go) return;
-  const { id, files, toOutbox, go } = send;
-  const now = contentOf(send);
-  const nonce = tried.get(key)?.find((one) => isSame(one, now))?.nonce ?? send.nonce;
-  forget(key, (one) => one.nonce === nonce);
+  const { id, files, toOutbox, go, nonce } = send;
   const stopper = new AbortController();
   const tell = (now: UploadProgress) => {
     if (!stopper.signal.aborted) useComposerSendStore.setState(({ progress }) => ({ progress: { ...progress, [key]: now } }));
   };
   const isUpload = !toOutbox && files.length > 0;
-  change(key, id, { stopper, nonce });
+  change(key, id, { stopper });
   if (isUpload) tell({ loaded: 0, total: null });
   let isSent = false;
   try {
@@ -218,12 +226,14 @@ export const useComposerSendStore = create<ComposerSendState>((set, get) => ({
     set({ nextId: nextId + 1 });
     // It took what the field held along.
     if (!send.alone) returned.delete(key);
-    replace(key, [...listOf(key), { ...send, id: nextId, nonce: randomId() }]);
+    replace(key, [...listOf(key), { ...send, id: nextId, nonce: send.go ? nonceFor(key, send) : "" }]);
     void run(key);
     return nextId;
   },
   ready: (key, id, made) => {
-    change(key, id, made);
+    const send = listOf(key).find((one) => one.id === id);
+    if (!send) return;
+    change(key, id, { ...made, nonce: nonceFor(key, { ...send, ...made }) });
     void run(key);
   },
   cancel: (key, id) => {
@@ -242,7 +252,8 @@ export const useComposerSendStore = create<ComposerSendState>((set, get) => ({
       discardVideos(session.items.filter(isIt).map((item) => item.media));
       photos = { idOf, session: { ...session, items: session.items.filter((item) => !isIt(item)) } };
     }
-    if (files.length) return change(key, id, { files, photos });
+    // Another message than the one that may have arrived.
+    if (files.length) return change(key, id, { files, photos, nonce: randomId() });
     remove(key, id);
     giveBack(key, { ...send, files, photos });
   },
