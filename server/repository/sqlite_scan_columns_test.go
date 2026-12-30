@@ -33,13 +33,13 @@ func TestScanUser_EveryColumnLandsInItsOwnField(t *testing.T) {
 	_, err := db.ExecContext(ctx, `
 		INSERT INTO users (
 			id, username, display_name, avatar_url, wallpaper_url, password_hash, status, pref_status,
-			custom_status, email, language, dm_privacy, read_receipts, is_platform_admin, is_platform_banned,
+			custom_status, email, language, dm_privacy, read_receipts, can_be_suggested, is_platform_admin, is_platform_banned,
 			has_seen_download_prompt, has_seen_welcome, platform_ban_reason, platform_banned_by,
 			platform_banned_at, deleted_at, deleted_by_admin, is_hard_deleted, token_version,
 			feedback_last_seen_at, reports_last_seen_at, created_at
 		) VALUES (
 			'id-1', 'username-1', 'display-1', 'avatar-1', 'wallpaper-1', 'hash-1', 'idle', 'dnd',
-			'custom-1', 'email-1', 'lang-1', 'privacy-1', 0, 1, 1,
+			'custom-1', 'email-1', 'lang-1', 'privacy-1', 0, 1, 1, 1,
 			1, 1, 'reason-1', 'bannedby-1',
 			?, ?, 1, 1, 7,
 			?, ?, ?
@@ -71,6 +71,7 @@ func TestScanUser_EveryColumnLandsInItsOwnField(t *testing.T) {
 	// Booleans cannot be told apart by value, so they are all set to 1: a swap between two of them
 	// is invisible here and is instead covered by the distinct timestamps and strings around them.
 	for name, got := range map[string]bool{
+		"CanBeSuggested":        user.CanBeSuggested,
 		"IsPlatformAdmin":       user.IsPlatformAdmin,
 		"IsPlatformBanned":      user.IsPlatformBanned,
 		"HasSeenDownloadPrompt": user.HasSeenDownloadPrompt,

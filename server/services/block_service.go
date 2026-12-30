@@ -98,7 +98,7 @@ func (s *blockService) BlockUser(ctx context.Context, blockerID, targetID string
 		if f == nil || f.Status == models.FriendshipStatusBlocked {
 			continue
 		}
-		if err := s.friendRepo.Delete(ctx, f.ID); err != nil {
+		if err := s.friendRepo.DeleteAndDismiss(ctx, f); err != nil {
 			return err
 		}
 		syncGroupDMs(s.hub, []string{blockerID, targetID})
@@ -160,7 +160,7 @@ func (s *blockService) UnblockUser(ctx context.Context, blockerID, targetID stri
 		return fmt.Errorf("%w: user is not blocked", pkg.ErrBadRequest)
 	}
 
-	if err := s.friendRepo.Delete(ctx, mine.ID); err != nil {
+	if err := s.friendRepo.Delete(ctx, mine); err != nil {
 		return err
 	}
 

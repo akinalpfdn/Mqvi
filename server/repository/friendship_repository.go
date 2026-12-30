@@ -34,10 +34,14 @@ type FriendshipRepository interface {
 	ListOutgoing(ctx context.Context, userID string) ([]models.FriendshipWithUser, error)
 
 	UpdateStatus(ctx context.Context, id string, status models.FriendshipStatus) error
-	Delete(ctx context.Context, id string) error
-
-	// DeleteByPair deletes the record between two users (direction-independent).
-	DeleteByPair(ctx context.Context, userID, friendID string) error
+	// Delete removes the record if it still has the status it was read with, else ErrNotFound: a request accepted
+	// meanwhile must not go as a request.
+	Delete(ctx context.Context, friendship *models.Friendship) error
+	// DeleteAndDismiss is Delete, and neither of the two is suggested to the other again.
+	DeleteAndDismiss(ctx context.Context, friendship *models.Friendship) error
+	// EndFriendship removes an accepted friendship, whichever side asked for it, and neither is suggested to the other
+	// again. ErrNotFound when they are not friends (any more).
+	EndFriendship(ctx context.Context, userID, friendID string) error
 
 	// ListBlocked returns users blocked by this user (user_id = me, status = blocked).
 	ListBlocked(ctx context.Context, userID string) ([]models.FriendshipWithUser, error)

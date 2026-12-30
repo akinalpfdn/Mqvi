@@ -52,9 +52,13 @@ func (s *stubBlockFriendRepo) Create(_ context.Context, f *models.Friendship) er
 	return nil
 }
 
-func (s *stubBlockFriendRepo) Delete(_ context.Context, id string) error {
-	delete(s.rows, id)
+func (s *stubBlockFriendRepo) Delete(_ context.Context, f *models.Friendship) error {
+	delete(s.rows, f.ID)
 	return nil
+}
+
+func (s *stubBlockFriendRepo) DeleteAndDismiss(ctx context.Context, f *models.Friendship) error {
+	return s.Delete(ctx, f)
 }
 
 type stubBlockUserRepo struct{ repository.UserRepository }

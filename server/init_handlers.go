@@ -33,6 +33,7 @@ type Handlers struct {
 	Reaction          *handlers.ReactionHandler
 	ChannelPermission *handlers.ChannelPermissionHandler
 	Friendship        *handlers.FriendshipHandler
+	FriendFinder      *handlers.FriendFinderHandler
 	Avatar            *handlers.AvatarHandler
 	ClientPolicy      *handlers.ClientPolicyHandler
 	ClientError       *handlers.ClientErrorHandler
@@ -96,7 +97,8 @@ func initHandlers(svcs *Services, repos *Repositories, limiters *RateLimiters, h
 		DM:                handlers.NewDMHandler(svcs.DM, svcs.DMUpload, svcs.Storage, cfg.Upload.MaxSize, limiters.Message, limiters.DMRead, limiters.DMDelivery),
 		Reaction:          handlers.NewReactionHandler(svcs.Reaction),
 		ChannelPermission: handlers.NewChannelPermissionHandler(svcs.ChannelPermission),
-		Friendship:        handlers.NewFriendshipHandler(svcs.Friendship),
+		Friendship:        handlers.NewFriendshipHandler(svcs.Friendship, limiters.FriendRequests),
+		FriendFinder:      handlers.NewFriendFinderHandler(svcs.FriendFinder, limiters.FriendSearch, limiters.FriendSuggestions),
 		Avatar:            handlers.NewAvatarHandler(repos.User, svcs.Member, svcs.Server, fileLocator, svcs.UploadPipeline, urlSigner),
 		ClientPolicy:      handlers.NewClientPolicyHandler(cfg.ClientVersions.MinAndroid, cfg.ClientVersions.MinIOS),
 		ClientError:       handlers.NewClientErrorHandler(svcs.ClientError, limiters.ClientError, limiters.ClientRenderCrash, limiters.ClientErrorDaily),

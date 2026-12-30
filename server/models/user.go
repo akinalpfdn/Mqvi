@@ -38,8 +38,9 @@ type User struct {
 	Email        *string    `json:"email"`
 	Language     string     `json:"language"`
 	DMPrivacy    string     `json:"dm_privacy"`
-	// ReadReceipts has no place in a User's JSON, not even blank; OwnUser carries it.
+	// ReadReceipts and CanBeSuggested have no place in a User's JSON, not even blank; OwnUser carries them.
 	ReadReceipts          bool       `json:"-"`
+	CanBeSuggested        bool       `json:"-"`
 	IsPlatformAdmin       bool       `json:"is_platform_admin"`
 	IsPlatformBanned      bool       `json:"is_platform_banned"`
 	HasSeenDownloadPrompt bool       `json:"has_seen_download_prompt"`
@@ -83,8 +84,9 @@ func NewOwnUser(user *User) OwnUser {
 func (u OwnUser) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		userFields
-		ReadReceipts bool `json:"read_receipts"`
-	}{userFields(u.User), u.ReadReceipts})
+		ReadReceipts   bool `json:"read_receipts"`
+		CanBeSuggested bool `json:"can_be_suggested"`
+	}{userFields(u.User), u.ReadReceipts, u.CanBeSuggested})
 }
 
 type CreateUserRequest struct {

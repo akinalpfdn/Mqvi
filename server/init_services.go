@@ -45,6 +45,7 @@ type Services struct {
 	Reaction           services.ReactionService
 	ChannelPermission  services.ChannelPermissionService
 	Friendship         services.FriendshipService
+	FriendFinder       services.FriendFinderService
 	LiveKitAdmin       services.LiveKitAdminService
 	P2PCall            *services.P2PCallService
 	MetricsHistory     services.MetricsHistoryService
@@ -97,6 +98,10 @@ type RateLimiters struct {
 	// Sticker uploads (each one is scanned and stored), and every other change to a user's packs.
 	StickerUpload *ratelimit.MessageRateLimiter
 	StickerChange *ratelimit.MessageRateLimiter
+	// Looking people up while typing, the suggestions (reading and crossing out), and sending friend requests.
+	FriendSearch      *ratelimit.MessageRateLimiter
+	FriendSuggestions *ratelimit.MessageRateLimiter
+	FriendRequests    *ratelimit.MessageRateLimiter
 	// Moving a running call to another device, and reading the running call (each accept and connect).
 	CallMove    *ratelimit.MessageRateLimiter
 	CallCurrent *ratelimit.MessageRateLimiter
@@ -410,6 +415,7 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		Reaction:           reactionService,
 		ChannelPermission:  channelPermService,
 		Friendship:         friendshipService,
+		FriendFinder:       services.NewFriendFinderService(repos.FriendFinder, hub, urlSigner),
 		LiveKitAdmin:       livekitAdminService,
 		P2PCall:            p2pCallService,
 		MetricsHistory:     metricsHistoryService,
@@ -457,28 +463,32 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		Feedback:  feedbackLimiter,
 		Report:    reportLimiter,
 		// An import brings in hundreds of pictures in one go, one request each.
-		StickerUpload:   ratelimit.NewMessageRateLimiter(1000, time.Minute, 15*time.Second),
-		StickerChange:   ratelimit.NewMessageRateLimiter(120, time.Minute, 15*time.Second),
-		CallSound:       ratelimit.NewMessageRateLimiter(5, 5*time.Second, 5*time.Second),
-		CallMedia:       ratelimit.NewMessageRateLimiter(30, time.Minute, 30*time.Second),
-		CallMove:        ratelimit.NewMessageRateLimiter(10, time.Minute, 15*time.Second),
-		CallCurrent:     ratelimit.NewMessageRateLimiter(60, time.Minute, 15*time.Second),
-		Hangup:          hangupLimiter,
-		SessionProof:    ratelimit.NewLoginRateLimiter(120, time.Minute),
-		AliveIP:         aliveIPLimiter,
-		SpeechIP:        ratelimit.NewMessageRateLimiter(600, time.Minute, 5*time.Second),
-		Discovery:       discoveryLimiter,
-		ScreenShare:     screenShareLimiter,
-		ScreenShareStop: screenShareStopLimiter,
-		NoiseReduction:  noiseReductionLimiter,
-		MicHealth:       micHealthLimiter,
-		VoiceSession:    ratelimit.NewMessageRateLimiter(30, 1*time.Minute, 30*time.Second),
-		DMRead:          dmReadLimiter,
-		GroupActions:    ratelimit.NewMessageRateLimiter(60, 10*time.Second, 3*time.Second),
-		GroupDM:         ratelimit.NewMessageRateLimiter(20, time.Minute, 15*time.Second),
-		ChannelRead:     channelReadLimiter,
-		DMDelivery:      dmDeliveryLimiter,
-		SessionRevoke:   ratelimit.NewLoginRateLimiter(10, time.Minute),
+		StickerUpload: ratelimit.NewMessageRateLimiter(1000, time.Minute, 15*time.Second),
+		StickerChange: ratelimit.NewMessageRateLimiter(120, time.Minute, 15*time.Second),
+		// Enough for typing without a pause, too few to read out the list of accounts.
+		FriendSearch:      ratelimit.NewMessageRateLimiter(60, time.Minute, 10*time.Second),
+		FriendSuggestions: ratelimit.NewMessageRateLimiter(60, time.Minute, 10*time.Second),
+		FriendRequests:    ratelimit.NewMessageRateLimiter(30, 10*time.Minute, time.Minute),
+		CallSound:         ratelimit.NewMessageRateLimiter(5, 5*time.Second, 5*time.Second),
+		CallMedia:         ratelimit.NewMessageRateLimiter(30, time.Minute, 30*time.Second),
+		CallMove:          ratelimit.NewMessageRateLimiter(10, time.Minute, 15*time.Second),
+		CallCurrent:       ratelimit.NewMessageRateLimiter(60, time.Minute, 15*time.Second),
+		Hangup:            hangupLimiter,
+		SessionProof:      ratelimit.NewLoginRateLimiter(120, time.Minute),
+		AliveIP:           aliveIPLimiter,
+		SpeechIP:          ratelimit.NewMessageRateLimiter(600, time.Minute, 5*time.Second),
+		Discovery:         discoveryLimiter,
+		ScreenShare:       screenShareLimiter,
+		ScreenShareStop:   screenShareStopLimiter,
+		NoiseReduction:    noiseReductionLimiter,
+		MicHealth:         micHealthLimiter,
+		VoiceSession:      ratelimit.NewMessageRateLimiter(30, 1*time.Minute, 30*time.Second),
+		DMRead:            dmReadLimiter,
+		GroupActions:      ratelimit.NewMessageRateLimiter(60, 10*time.Second, 3*time.Second),
+		GroupDM:           ratelimit.NewMessageRateLimiter(20, time.Minute, 15*time.Second),
+		ChannelRead:       channelReadLimiter,
+		DMDelivery:        dmDeliveryLimiter,
+		SessionRevoke:     ratelimit.NewLoginRateLimiter(10, time.Minute),
 		// A real failure reports once per login attempt; a handful an hour is plenty.
 		CredentialStore: ratelimit.NewMessageRateLimiter(5, time.Hour, time.Hour),
 		// Two batches (up to ten reports) a minute per IP per class (ordinary or media): under the service's global cap of 20, so

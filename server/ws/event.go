@@ -123,6 +123,10 @@ const (
 	OpFriendRequestAccept  = "friend_request_accept"
 	OpFriendRequestDecline = "friend_request_decline"
 	OpFriendRemove         = "friend_remove"
+	// OpFriendsChanged tells a user's own devices that they did something about a friend or a request on one of them.
+	OpFriendsChanged = "friends_changed"
+	// OpFriendSuggestionDismissed tells a user's own devices whom they crossed out.
+	OpFriendSuggestionDismissed = "friend_suggestion_dismissed"
 )
 
 // Client -> Server voice operations

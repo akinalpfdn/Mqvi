@@ -370,25 +370,25 @@ func TestSessionDeletionRetiresOnlyTheOwningCall(t *testing.T) {
 	}
 }
 
-// The setting starts on, and the answers that carry the account say so: a new account must not look like it is off.
-func TestAuthTokens_ShouldCarryTheOwnersReadReceiptSetting(t *testing.T) {
+// The settings start on, and the answers that carry the account say so: a new account must not look like they are off.
+func TestAuthTokens_ShouldCarryTheOwnersPrivacySettings(t *testing.T) {
 	h, ctx := newSessionHarness(t), context.Background()
 	registered, err := h.svc.Register(ctx, &models.CreateUserRequest{Username: "newcomer", Password: "a long enough passphrase"}, models.ClientInfo{})
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	if !registered.User.ReadReceipts {
-		t.Error("a new account came back with read receipts off")
+	if !registered.User.ReadReceipts || !registered.User.CanBeSuggested {
+		t.Error("a new account came back with a setting off")
 	}
 	// Sent back with the first profile save, which was refused while it was empty.
 	if err := (&models.UpdateProfileRequest{DMPrivacy: &registered.User.DMPrivacy}).Validate(); err != nil {
 		t.Errorf("a new account cannot save its profile: %v", err)
 	}
 
-	if _, err := h.db.Exec(`UPDATE users SET read_receipts = 0 WHERE id = ?`, h.uid); err != nil {
+	if _, err := h.db.Exec(`UPDATE users SET read_receipts = 0, can_be_suggested = 0 WHERE id = ?`, h.uid); err != nil {
 		t.Fatal(err)
 	}
-	if h.signIn().User.ReadReceipts {
-		t.Error("signing in reported the setting on after it was turned off")
+	if user := h.signIn().User; user.ReadReceipts || user.CanBeSuggested {
+		t.Error("signing in reported a setting on after it was turned off")
 	}
 }

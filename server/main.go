@@ -145,6 +145,9 @@ func main() {
 	defer limiters.CallSound.Stop()
 	defer limiters.StickerUpload.Stop()
 	defer limiters.StickerChange.Stop()
+	defer limiters.FriendSearch.Stop()
+	defer limiters.FriendSuggestions.Stop()
+	defer limiters.FriendRequests.Stop()
 
 	// 10b. Wire structured app logger into Hub and services
 	hub.SetAppLogger(svcs.AppLog)

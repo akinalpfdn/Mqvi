@@ -28,6 +28,7 @@ type Repositories struct {
 	Reaction          repository.ReactionRepository
 	ChannelPermission repository.ChannelPermissionRepository
 	Friendship        repository.FriendshipRepository
+	FriendFinder      repository.FriendFinderRepository
 	Guide             repository.GuideRepository
 	LiveKit           repository.LiveKitRepository
 	ResetToken        repository.PasswordResetRepository
@@ -85,6 +86,7 @@ func initRepositories(conn *sql.DB, defaultQuota int64) *Repositories {
 		Reaction:          repository.NewSQLiteReactionRepo(conn),
 		ChannelPermission: repository.NewSQLiteChannelPermRepo(conn),
 		Friendship:        repository.NewSQLiteFriendshipRepo(conn),
+		FriendFinder:      repository.NewSQLiteFriendFinderRepo(conn),
 		Guide:             repository.NewSQLiteGuideRepo(conn),
 		LiveKit:           repository.NewSQLiteLiveKitRepo(conn),
 		ResetToken:        repository.NewSQLiteResetTokenRepo(conn),

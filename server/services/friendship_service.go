@@ -127,6 +127,7 @@ func (s *friendshipService) SendRequest(ctx context.Context, senderID string, re
 	if err := s.friendRepo.Create(ctx, friendship); err != nil {
 		return nil, err
 	}
+	s.tellOwnDevices(senderID)
 
 	sender, err := s.userRepo.GetByID(ctx, senderID)
 	if err != nil {
@@ -169,6 +170,7 @@ func (s *friendshipService) acceptExisting(ctx context.Context, existing *models
 	if err := s.friendRepo.UpdateStatus(ctx, existing.ID, models.FriendshipStatusAccepted); err != nil {
 		return nil, err
 	}
+	s.tellOwnDevices(acceptorID)
 
 	sender, err := s.userRepo.GetByID(ctx, existing.UserID)
 	if err != nil {
@@ -235,6 +237,7 @@ func (s *friendshipService) AcceptRequest(ctx context.Context, userID, requestID
 	if err := s.friendRepo.UpdateStatus(ctx, requestID, models.FriendshipStatusAccepted); err != nil {
 		return nil, err
 	}
+	s.tellOwnDevices(userID)
 
 	sender, err := s.userRepo.GetByID(ctx, friendship.UserID)
 	if err != nil {
@@ -283,6 +286,11 @@ func (s *friendshipService) AcceptRequest(ctx context.Context, userID, requestID
 	}, nil
 }
 
+// tellOwnDevices lets the user's other devices follow what they did on one. The events below go to the other side only.
+func (s *friendshipService) tellOwnDevices(userID string) {
+	s.hub.BroadcastToUser(userID, ws.Event{Op: ws.OpFriendsChanged})
+}
+
 // DeclineRequest declines or cancels a friend request. Both sender and recipient can do this.
 func (s *friendshipService) DeclineRequest(ctx context.Context, userID, requestID string) error {
 	friendship, err := s.friendRepo.GetByID(ctx, requestID)
@@ -298,9 +306,15 @@ func (s *friendshipService) DeclineRequest(ctx context.Context, userID, requestI
 		return fmt.Errorf("%w: request is not pending", pkg.ErrBadRequest)
 	}
 
-	if err := s.friendRepo.Delete(ctx, requestID); err != nil {
+	// Turning somebody down is an answer to keep; taking one's own request back is not.
+	end := s.friendRepo.Delete
+	if friendship.FriendID == userID {
+		end = s.friendRepo.DeleteAndDismiss
+	}
+	if err := end(ctx, friendship); err != nil {
 		return err
 	}
+	s.tellOwnDevices(userID)
 
 	// Notify the other party
 	otherUserID := friendship.UserID
@@ -329,9 +343,10 @@ func (s *friendshipService) RemoveFriend(ctx context.Context, userID, targetUser
 		return fmt.Errorf("%w: not friends with this user", pkg.ErrBadRequest)
 	}
 
-	if err := s.friendRepo.DeleteByPair(ctx, userID, targetUserID); err != nil {
+	if err := s.friendRepo.EndFriendship(ctx, userID, targetUserID); err != nil {
 		return err
 	}
+	s.tellOwnDevices(userID)
 
 	// Removing the friendship also cancels outstanding group returns.
 	syncGroupDMs(s.hub, []string{userID, targetUserID})
